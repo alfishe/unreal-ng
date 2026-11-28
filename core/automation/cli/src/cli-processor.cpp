@@ -129,6 +129,7 @@ CLIProcessor::CLIProcessor() : _emulator(nullptr), _isFirstCommand(true)
                         {"pchist", &CLIProcessor::HandlePcHistory},      // PC history with pages (PcHistory)
                         {"timeline", &CLIProcessor::HandleTimeline},     // The GS debugger's twin timeline (twintimeline.h)
                         {"selected-cpu", &CLIProcessor::HandleSelectedCpu},  // The CPU front-ends show (CpuView::SetSelected)
+                        {"debug-targets", &CLIProcessor::HandleDebugTargets},  // The CPUs a debugger can name (CpuView::Targets)
                         {"board", &CLIProcessor::HandleBoard},  // Device boards (DebugBoards)
                         {"boards", &CLIProcessor::HandleBoard},
                         {"registers", &CLIProcessor::HandleRegisters},
@@ -748,6 +749,7 @@ void CLIProcessor::HandleHelp(const ClientSession& session, const std::vector<st
     oss << "  bevent <kind> [--value V] - Break on a General Sound / NeoGS event (card_command, host_data, int, ...)" << NEWLINE;
     oss << "  bchip <chip> <reg> [--value V] - Break on a sound chip register write (ay, fm, saa, opl4, opl4wave, dac, cbl)" << NEWLINE;
     oss << "  bplist        - List all breakpoints" << NEWLINE;
+    oss << "  bp import|export <file> [--replace] [--cpu C] [--select S] - Breakpoints to / from a JSON file" << NEWLINE;
     oss << "  --cpu gs|ms   - On bp / wp / bport / bplist / bpclear / bpon / bpoff / bptoggle / bphits / bpgroup /" << NEWLINE;
     oss << "                  bpnote / bpcond: the sound card CPU's breakpoints, ms the MultiSound's GS (default: main)" << NEWLINE;
     oss << "  bpclear       - Clear breakpoints" << NEWLINE;

@@ -1616,13 +1616,58 @@ std::string FormatCallbackList(const Json::Value& list)
     return text;
 }
 
+/// A breakpoint never fires while the breakpoints feature is off, and an add or import says nothing of it: switch the
+/// feature on (it switches debug mode on too) and say so in the result's text, then `done`
+static void WithBreakpointsFeatureOn(IApiCaller& caller, const std::string& id, ToolResult added, ToolCallback done)
+{
+    auto result = std::make_shared<ToolResult>(std::move(added));
+    caller.Call("GET", Endpoint(id, "/feature/breakpoints"), nullptr,
+                [id, &caller, done, result](int status, Json::Value feature) {
+        if (status == 200 && feature.get("enabled", false).asBool())
+        {
+            done(std::move(*result));
+            return;
+        }
+        static const Json::Value kOn = [] {
+            Json::Value on;
+            on["enabled"] = true;
+            return on;
+        }();
+        caller.Call("PUT", Endpoint(id, "/feature/breakpoints"), &kOn, [done, result](int putStatus, Json::Value) {
+            result->text += putStatus >= 200 && putStatus < 300
+                                ? " (the breakpoints feature was off: switched on, debug mode with it)"
+                                : " (warning: the breakpoints feature is off and switching it on failed: "
+                                  "the breakpoint will not fire)";
+            done(std::move(*result));
+        });
+    });
+}
+
+/// JSON text as a value; the text itself (a string) when it is no JSON, so the route names the problem
+static Json::Value ParseJsonText(const std::string& text)
+{
+    Json::Value value;
+    Json::CharReaderBuilder builder;
+    std::string errors;
+    std::istringstream in(text);
+    return Json::parseFromStream(builder, in, &value, &errors) ? value : Json::Value(text);
+}
+
+/// Compact JSON text (one line)
+static std::string CompactJson(const Json::Value& value)
+{
+    Json::StreamWriterBuilder builder;
+    builder["indentation"] = "";
+    return Json::writeString(builder, value);
+}
+
 /// The control_execution actions: the schema enum and the unknown-action answer read this one list
 const std::vector<std::string>& ControlExecutionActions()
 {
     static const std::vector<std::string> actions = {"run", "pause", "resume", "step", "step_n", "step_over", "step_out", "run_frame", "run_frames",
                                "run_tstates", "run_to_interrupt", "run_to_scanline", "run_scanlines", "run_to_pixel",
                                "run_until_pc", "card_run_to", "run_until", "watch_add", "watch_list", "watch_remove", "pace", "bp_add", "bp_remove", "bp_enable", "bp_disable", "bp_clear",
-                               "bp_list", "bp_reset_hits", "bp_hits", "bp_toggle", "bp_groups", "bp_group_set", "bp_note", "bp_condition",
+                               "bp_list", "bp_reset_hits", "bp_hits", "bp_toggle", "bp_groups", "bp_group_set", "bp_note", "bp_condition", "bp_import", "bp_export",
                                "callbacks", "callback_resume", "callback_remove", "callback_policy",
                                "set_register", "port_out", "select_cpu", "wait", "take_control", "release_control"};
     return actions;
@@ -1718,7 +1763,7 @@ void RegisterControlExecution(ToolRegistry& registry)
         "For bp_add of chipreg: one chip of the kind (TurboSound / TS-FM 0-1, the Next's AYs 0-2); absent: any";
     schema["properties"]["cpu"]["type"] = "string";
     schema["properties"]["cpu"]["description"] =
-        "For bp_*, set_register, the steps, run_until_pc and select_cpu: whose breakpoints / register / step, main (default), gs (the CPU of the "
+        "For bp_* (bp_export / bp_import: default every CPU), set_register, the steps, run_until_pc and select_cpu: whose breakpoints / register / step, main (default), gs (the CPU of the "
         "General Sound / NeoGS card: execution, read, write, port and card events; a gs stop parks the machine, wait "
         "reports the card instruction) or ms (the General Sound on a MultiSound card, the same way). A card CPU's "
         "step / step_n / step_over / step_out resumes the machine until the card ends it and pauses it again; the "
@@ -1848,7 +1893,20 @@ void RegisterControlExecution(ToolRegistry& registry)
     schema["properties"]["select"]["type"] = "string";
     schema["properties"]["select"]["description"] =
         "Instead of bp_id, for bp_remove/bp_enable/bp_disable/bp_toggle: all, a kind (exec, read, write, mem, port, in, out, "
-        "nextreg, nextreg_read, nextreg_write, beam, copper, magic, keyboard) or group:<name> (bp_toggle default: all)";
+        "nextreg, nextreg_read, nextreg_write, beam, copper, magic, keyboard) or group:<name> (bp_toggle default: all); "
+        "for bp_export / bp_import: only those breakpoints (bp_import: entries outside it are skipped)";
+    schema["properties"]["document"]["type"] = Json::Value(Json::arrayValue);
+    schema["properties"]["document"]["type"].append("object");
+    schema["properties"]["document"]["type"].append("string");
+    schema["properties"]["document"]["description"] =
+        "For bp_import: the breakpoint document bp_export answers ({format: 'unreal-ng-breakpoints', version: 1, "
+        "breakpoints: [{cpu, type, access, address, ..., condition, group, note, enabled}]}), as an object or JSON text";
+    schema["properties"]["replace"]["type"] = "boolean";
+    schema["properties"]["replace"]["description"] =
+        "For bp_import: remove the breakpoints in the scope (cpu, select) first; default false (added to the existing)";
+    schema["properties"]["path"]["type"] = "string";
+    schema["properties"]["path"]["description"] =
+        "For bp_export / bp_import: a host file on the emulator's machine instead of the document (export writes it)";
     schema["properties"]["key"]["type"] = "string";
     schema["properties"]["key"]["description"] =
         "For bp_add of keyboard: the key (space, enter, caps, symbol, a..z, 0..9; default any key)";
@@ -1889,7 +1947,9 @@ void RegisterControlExecution(ToolRegistry& registry)
         "bp_reset_hits; bp_add takes ranges, physical pages, port masks, hit policies, conditions and keyboard keys; "
         "a breakpoint with stop false only counts and records each hit's frame, t and pc, bp_hits lists them; "
         "bp_remove / bp_enable / bp_disable / bp_toggle take a bp_id or a select: all, a kind, group:<name>; bp_groups "
-        "lists the groups, bp_group_set / bp_note / bp_condition change a breakpoint's group / note / condition). "
+        "lists the groups, bp_group_set / bp_note / bp_condition change a breakpoint's group / note / condition; "
+        "bp_export answers every CPU's breakpoints as a JSON document (or writes it to path), bp_import adds them back "
+        "all or nothing, new ids, replace clears the scope first; cpu / select narrow both). "
         "callbacks lists the script callbacks (Lua on_tap / on_breakpoint / on_game_event, Python emu.on_*) with their "
         "state and statistics; callback_resume (a suspended one, fresh statistics), callback_remove and "
         "callback_policy (suspend, disable, ignore; unpaced for frame and sync hooks) manage one by callback_id. "
@@ -2156,6 +2216,70 @@ void RegisterControlExecution(ToolRegistry& registry)
                     ForwardCall("DELETE", Endpoint(id, "/breakpoints" + cpuQuery), nullptr, caller, "Cleared all breakpoints on " + id, done);
                     return;
                 }
+                if (action == "bp_export" || action == "bp_import")
+                {
+                    // The breakpoint document (BreakpointIO): GET / POST .../breakpoints/export, POST .../import. No cpu:
+                    // every CPU's; select all, a kind or group:<name>; path a host file instead of the document
+                    Json::Value body(Json::objectValue);
+                    for (const char* key : {"cpu", "select", "path", "replace"})
+                        if (args.isMember(key))
+                            body[key] = args[key];
+                    const bool exporting = action == "bp_export";
+                    if (!exporting)
+                    {
+                        if (args.isMember("document"))
+                            body["document"] = args["document"].isString() ? ParseJsonText(args["document"].asString())
+                                                                           : args["document"];
+                        else if (!args.isMember("path"))
+                        {
+                            done(ToolResult::Error("bp_import requires 'document' (the bp_export document) or 'path'"));
+                            return;
+                        }
+                    }
+                    caller.Call("POST", Endpoint(id, exporting ? "/breakpoints/export" : "/breakpoints/import"), &body,
+                                [id, &caller, done, exporting](int status, Json::Value response) {
+                        if (status < 200 || status >= 300)
+                        {
+                            // Every refused entry in the text: an agent may see nothing else
+                            std::string text = std::string(exporting ? "bp_export" : "bp_import") + " failed (HTTP " +
+                                               std::to_string(status) + "): " + DescribeErrorBody(response);
+                            for (const Json::Value& e : response["errors"])
+                                text += "\n  entry " + e["index"].asString() + ": " + e["message"].asString() +
+                                        " (code: " + e["code"].asString() + ")";
+                            ToolResult result = ToolResult::Error(text);
+                            if (response.isObject())
+                                result.structured = std::move(response);
+                            done(std::move(result));
+                            return;
+                        }
+                        if (exporting)
+                        {
+                            const std::string text =
+                                response.isMember("path")
+                                    ? "Exported " + response["count"].asString() + " breakpoint(s) to " +
+                                          response["path"].asString()
+                                    : std::to_string(response["breakpoints"].size()) +
+                                          " breakpoint(s); the document (bp_import takes it back):\n" +
+                                          CompactJson(response);
+                            done(ToolResult::Ok(text, std::move(response)));
+                            return;
+                        }
+                        std::string text = "Imported " + response["imported"].asString() + " breakpoint(s) on " + id;
+                        if (response["removed"].asUInt())
+                            text += ", " + response["removed"].asString() + " removed first";
+                        if (response["skipped"].asUInt())
+                            text += ", " + response["skipped"].asString() + " outside the selection skipped";
+                        if (response["ids"].size())
+                        {
+                            text += ":";
+                            for (const Json::Value& item : response["ids"])
+                                text += " " + (item["cpu"].asString() == "main" ? std::string() : item["cpu"].asString() + ":") +
+                                        "#" + item["id"].asString();
+                        }
+                        WithBreakpointsFeatureOn(caller, id, ToolResult::Ok(text, std::move(response)), done);
+                    });
+                    return;
+                }
                 if (action == "bp_add")
                 {
                     const bool magic = args.isMember("type") && args["type"].asString().rfind("magic_", 0) == 0;
@@ -2190,28 +2314,7 @@ void RegisterControlExecution(ToolRegistry& registry)
                             added.text += ": #" + std::to_string(added.structured["id"].asUInt());
                         if (added.structured["condition"].isString())
                             added.text += " if " + added.structured["condition"].asString();
-                        auto result = std::make_shared<ToolResult>(std::move(added));
-                        caller.Call("GET", Endpoint(id, "/feature/breakpoints"), nullptr,
-                                    [id, &caller, done, result](int status, Json::Value feature) {
-                            if (status == 200 && feature.get("enabled", false).asBool())
-                            {
-                                done(std::move(*result));
-                                return;
-                            }
-                            static const Json::Value kOn = [] {
-                                Json::Value on;
-                                on["enabled"] = true;
-                                return on;
-                            }();
-                            caller.Call("PUT", Endpoint(id, "/feature/breakpoints"), &kOn,
-                                        [done, result](int putStatus, Json::Value) {
-                                result->text += putStatus >= 200 && putStatus < 300
-                                                    ? " (the breakpoints feature was off: switched on, debug mode with it)"
-                                                    : " (warning: the breakpoints feature is off and switching it on failed: "
-                                                      "the breakpoint will not fire)";
-                                done(std::move(*result));
-                            });
-                        });
+                        WithBreakpointsFeatureOn(caller, id, std::move(added), done);
                     });
                     return;
                 }
@@ -3056,7 +3159,8 @@ const std::vector<std::string>& InspectStateAspects()
                                "audio_multisound", "audio_midi", "execution", "monitor", "audio_wildsound", "devices",
                                "boards", "board.gs", "board.neogs", "board.neogs_dma", "board.neogs_sd", "board.neogs_mp3",
                                "board.neogs_flash", "board.gs_stats", "audio_gs_stats", "audio_gs_firmware",
-                               "audio_gs_firmware_profiles", "audio_gs_zxdma", "audio_gs_profile", "audio_gs_events"};
+                               "audio_gs_firmware_profiles", "audio_gs_zxdma", "audio_gs_profile", "audio_gs_events",
+                               "debug_targets"};
     return aspects;
 }
 
@@ -3073,6 +3177,7 @@ void RegisterInspectState(ToolRegistry& registry)
     schema["properties"]["aspects"]["default"].append("screen_ocr");
     schema["properties"]["aspects"]["description"] =
         "What to inspect. Default: registers + disasm + screen_ocr. 'stack' reads 32 bytes at SP; 'memory' needs address (hexdump default). "
+        "'debug_targets' = the CPUs a debugger can name now (main, gs, ms: available, card). "
         "'memory_map' = sparse non-zero block overview of the 64K address space or physical RAM banks (view=address|ram, TD-3). "
         "'snapshot' = one coherent debugger picture read at one moment (GET /debug/snapshot): seq, state, last stop, regs, "
         "prev_regs, pages, stack, time, 'count' code lines from PC, the 'windows' memory windows (base64) and 'pchist' PC "
@@ -3385,9 +3490,10 @@ void RegisterInspectState(ToolRegistry& registry)
     schema["properties"]["max_blocks"]["description"] = "'memory_map' block budget before zero-run granularity coarsens";
     schema["properties"]["cpu"]["type"] = "string";
     schema["properties"]["cpu"]["description"] =
-        "Whose 'registers', 'memory', 'disasm', 'memory_map' and 'breakpoints': main (default), gs (the CPU of the "
-        "General Sound / NeoGS card: its registers, its address space, its code from its PC, its four 16K windows) "
-        "or ms (the General Sound on a MultiSound card)";
+        "Whose 'registers', 'memory', 'disasm', 'memory_map', 'memory_banks', 'stack', 'snapshot' and 'breakpoints': "
+        "main (default), gs (the CPU of the General Sound / NeoGS card: its registers, its address space, its code "
+        "from its PC, its four 16K windows) or ms (the General Sound on a MultiSound card). 'pchist' is the main "
+        "CPU's only (a card CPU is refused, code not_supported). 'debug_targets' lists which CPUs are there now";
     schema["properties"]["include_image"]["type"] = "boolean";
     schema["properties"]["include_image"]["default"] = false;
     schema["properties"]["include_image"]["description"] = "Include base64 image data for 'screen_image' (large payload)";
@@ -3450,7 +3556,7 @@ void RegisterInspectState(ToolRegistry& registry)
                     aspect.rfind("board.", 0) != 0 && aspect != "audio_gs_stats" && aspect.rfind("audio_gs_stats.", 0) != 0 &&
                     aspect != "audio_gs_firmware" && aspect.rfind("audio_gs_firmware.", 0) != 0 &&
                     aspect != "audio_gs_firmware_profiles" && aspect != "audio_gs_zxdma" && aspect != "audio_gs_profile" &&
-                    aspect != "audio_gs_events")
+                    aspect != "audio_gs_events" && aspect != "debug_targets")
                 {
                     done(ToolResult::Error(UnknownValueText("aspect", aspect, InspectStateAspects()) +
                                             "; also board.<id>, audio_gs_stats.<section>, audio_gs_firmware.<object>"));
@@ -3625,8 +3731,13 @@ void RegisterInspectState(ToolRegistry& registry)
                         }
                         else if (aspect == "registers" || aspect == "breakpoints" || aspect == "memory_banks")
                         {
-                            std::string suffix = aspect == "registers" ? "/registers" : (aspect == "breakpoints" ? "/breakpoints" : "/state/memory");
-                            const std::string cpuQuery = cpu.empty() || aspect == "memory_banks" ? std::string() : "?cpu=" + cpu;
+                            // memory_banks of a card CPU: its windows and page counts (GET /memory/info?cpu=)
+                            const bool cardBanks = aspect == "memory_banks" && !cpu.empty() && cpu != "main";
+                            std::string suffix = aspect == "registers" ? "/registers"
+                                                 : aspect == "breakpoints" ? "/breakpoints"
+                                                 : cardBanks ? "/memory/info" : "/state/memory";
+                            const std::string cpuQuery =
+                                cpu.empty() || (aspect == "memory_banks" && !cardBanks) ? std::string() : "?cpu=" + cpu;
                             steps.push_back([&caller, id, aspect, suffix, cpuQuery](Json::Value& acc, std::function<void(bool)> next) {
                                 caller.Call("GET", Endpoint(id, suffix + cpuQuery), nullptr, [&caller, id, aspect, cpuQuery, &acc, next](int status, Json::Value body) mutable {
                                     if (status == 200) acc[aspect] = std::move(body);
@@ -3688,10 +3799,24 @@ void RegisterInspectState(ToolRegistry& registry)
                         }
                         else if (aspect == "pchist")
                         {
-                            const std::string path =
-                                Endpoint(id, "/debug/pchist") + "?depth=" + std::to_string(std::min(count, 1024u));
+                            // A card CPU is refused (the PC history is the main CPU's: 400 not_supported)
+                            const std::string path = Endpoint(id, "/debug/pchist") + "?depth=" +
+                                                     std::to_string(std::min(count, 1024u)) +
+                                                     (cpu.empty() ? std::string() : "&cpu=" + cpu);
                             steps.push_back([&caller, path, aspect](Json::Value& acc, std::function<void(bool)> next) {
                                 caller.Call("GET", path, nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                                    acc[aspect] = std::move(body);
+                                    if (status != 200)
+                                        acc[aspect]["http_status"] = status;
+                                    next(true);
+                                });
+                            });
+                        }
+                        else if (aspect == "debug_targets")
+                        {
+                            // The CPUs a debugger can name now (GET /debug/targets): {selected, targets}
+                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+                                caller.Call("GET", Endpoint(id, "/debug/targets"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
                                     acc[aspect] = std::move(body);
                                     if (status != 200)
                                         acc[aspect]["http_status"] = status;
@@ -3718,8 +3843,10 @@ void RegisterInspectState(ToolRegistry& registry)
                         {
                             // One coherent picture (GET /debug/snapshot): registers, previous registers, pages, stack,
                             // time, code from PC and the asked memory windows, read at one moment
-                            const std::string path =
-                                Endpoint(id, "/debug/snapshot") + "?disasm=" + std::to_string(std::min(count, 100u)) + snapshotWindows;
+                            // `cpu` gs / ms: the card CPU's snapshot (debug_cpu names it)
+                            const std::string path = Endpoint(id, "/debug/snapshot") + "?disasm=" +
+                                                     std::to_string(std::min(count, 100u)) + snapshotWindows +
+                                                     (cpu.empty() ? std::string() : "&cpu=" + cpu);
                             steps.push_back([&caller, path, aspect](Json::Value& acc, std::function<void(bool)> next) {
                                 caller.Call("GET", path, nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
                                     acc[aspect] = std::move(body);
@@ -3731,22 +3858,29 @@ void RegisterInspectState(ToolRegistry& registry)
                         }
                         else if (aspect == "stack")
                         {
-                            // Two chained calls: registers (for SP), then 32 bytes at SP decoded as words
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/registers"), nullptr, [&caller, id, aspect, &acc, next](int status, Json::Value registers) mutable {
+                            // Two chained calls: registers (for SP), then 32 bytes at SP decoded as words; `cpu` gs /
+                            // ms: the card CPU's SP and view
+                            const std::string cpuQuery = cpu.empty() ? std::string() : "cpu=" + cpu;
+                            steps.push_back([&caller, id, aspect, cpu, cpuQuery](Json::Value& acc, std::function<void(bool)> next) {
+                                caller.Call("GET", Endpoint(id, "/registers") + (cpuQuery.empty() ? std::string() : "?" + cpuQuery), nullptr, [&caller, id, aspect, cpu, cpuQuery, &acc, next](int status, Json::Value registers) mutable {
                                     if (status != 200 || !registers.isObject() || !registers["special"].isObject())
                                     {
+                                        if (!cpu.empty())
+                                            acc[aspect]["unavailable"] = registers["message"];
                                         next(true);
                                         return;
                                     }
                                     unsigned sp = registers["special"]["sp"].asUInt() & 0xFFFFu;
                                     // format=full: the stack aspect machine-parses the byte
                                     // array; the TD-3 hexdump default would drop data[]
-                                    std::string path = Endpoint(id, "/memory/" + std::to_string(sp)) + "?len=32&format=full";
-                                    caller.Call("GET", path, nullptr, [sp, aspect, &acc, next](int memStatus, Json::Value memory) mutable {
+                                    std::string path = Endpoint(id, "/memory/" + std::to_string(sp)) + "?len=32&format=full" +
+                                                       (cpuQuery.empty() ? std::string() : "&" + cpuQuery);
+                                    caller.Call("GET", path, nullptr, [sp, aspect, cpu, &acc, next](int memStatus, Json::Value memory) mutable {
                                         if (memStatus == 200 && memory["data"].isArray())
                                         {
                                             Json::Value stack;
+                                            if (!cpu.empty())
+                                                stack["cpu"] = cpu;
                                             stack["sp"] = sp;
                                             Json::Value words(Json::arrayValue);
                                             const Json::Value& data = memory["data"];
@@ -7032,10 +7166,10 @@ void RegisterTimeTravel(ToolRegistry& registry)
         "or back past a whole routine to its CALL / RST when the instruction before is the routine's return), 'reverse_continue' (run backward until PC hits one of pcs; "
         "phys_page keeps only runs on that page; all=true lists every hit newest first up to limit and leaves the machine "
         "where it is; next_before pages on; first_per_pc=true lists one hit per PC, its newest, and names the PCs that "
-        "did not run; condition keeps only hits where a breakpoint condition holds), "
+        "did not run; condition keeps only hits where a breakpoint condition holds; async=true: the search as a job), "
         "'find_last' (latest write/read/execute/io at an address before the current point, or before before_frame; "
         "changes_only=true skips writes that store the byte already there and gives old_value; all=true lists the hits "
-        "newest first up to limit, the machine stays; next_before pages on). "
+        "newest first up to limit, the machine stays; next_before pages on; async=true: the search as a job). "
         "'probe_frames' (in which frames did a game profile's probe fire: probes, a list of up to 16 {probe: exec|read|"
         "write|port-in|port-out, address, end?, page?, port_mask?, if?}, the profile's shape; each complete frame of "
         "from_frame..to_frame is replayed with the probes armed as in real time, the coverage index skipping frames no "
@@ -7144,7 +7278,9 @@ void RegisterTimeTravel(ToolRegistry& registry)
         "switch it at any moment, also while recording (each on-off span is a segment); 'journal_build' builds it by "
         "replaying frames from_frame..to_frame (default: the whole session; about 2-4 ms per frame; not while "
         "recording); 'journal_build_cancel' stops a build that runs. find_last works without it too: outside the journal it replays one frame. "
-        "Reads of the past (the machine does not move): 'memory_at' (bytes of space at frame: the state at the start of "
+        "Reads of the past (the machine does not move; memory_at at a frame start, memory_diff and memory_series read "
+        "the store: a running machine runs on and a recording keeps recording, while a tinframe read or screen_at "
+        "pauses both): 'memory_at' (bytes of space at frame: the state at the start of "
         "that frame, before its first instruction - the answer says so in words, with at_tinframe where the CPU "
         "stood; with tinframe: inside the frame; space cpu without frame: the machine now), 'memory_series' (one call "
         "instead of a memory_at loop: memory_ranges at the start of every frame from_frame..to_frame by step (default: "
@@ -7295,9 +7431,13 @@ void RegisterTimeTravel(ToolRegistry& registry)
         "branch_list / branch_prune: only branches created before this time (Unix seconds)";
     schema["properties"]["async"]["type"] = "boolean";
     schema["properties"]["async"]["description"] =
-        "dump, load, probe_frames, memory_series, journal_build, export_clip: run it as a job (default false): the "
-        "answer is the job id at once; the jobs tool (action 'wait', job=<id>) waits for the result. Other long "
-        "verbs: jobs action 'start'";
+        "dump, load, probe_frames, memory_series, journal_build, export_clip, find_last, reverse_continue: run it "
+        "as a job (default false): the answer is the job id at once; the jobs tool (action 'wait', job=<id>) waits "
+        "for the result. find_last / reverse_continue: use it for a search that may replay a long window (an "
+        "address or PC that is rarely touched, a condition that rarely holds, no from_frame: about 1 ms per "
+        "frame of history); the job shows frames done of the window and hits so far, jobs action 'cancel' stops it "
+        "at the next frame with what it found (cancelled, next_before to go on) and the machine where it stood. "
+        "Other long verbs: jobs action 'start'";
     schema["properties"]["lineage"]["type"] = "boolean";
     schema["properties"]["lineage"]["description"] =
         "dump: only the active branch's lineage, as one linear history (default false: every branch)";
@@ -8052,8 +8192,9 @@ void RegisterTimeTravel(ToolRegistry& registry)
             // A long action as a job (PLAN #122 S2): async=true answers {job, state} at once, `jobs` waits for it
             if (args.isMember("async"))
             {
-                static const std::set<std::string> asyncActions = {"dump",          "load",         "probe_frames",
-                                                                   "memory_series", "journal_build", "export_clip"};
+                static const std::set<std::string> asyncActions = {"dump",          "load",          "probe_frames",
+                                                                   "memory_series", "journal_build", "export_clip",
+                                                                   "find_last",     "reverse_continue"};
                 if (!args["async"].isBool())
                 {
                     done(ToolResult::Error("'async' must be true or false"));
@@ -8061,8 +8202,9 @@ void RegisterTimeTravel(ToolRegistry& registry)
                 }
                 if (args["async"].asBool() && asyncActions.count(action) == 0)
                 {
-                    done(ToolResult::Error("'async' is for dump, load, probe_frames, memory_series, journal_build and "
-                                           "export_clip; other long verbs: the jobs tool, action 'start'"));
+                    done(ToolResult::Error("'async' is for dump, load, probe_frames, memory_series, journal_build, "
+                                           "export_clip, find_last and reverse_continue; other long verbs: the jobs "
+                                           "tool, action 'start'"));
                     return;
                 }
                 if (asyncActions.count(action) != 0)

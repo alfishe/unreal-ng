@@ -608,6 +608,9 @@ public:
     ADD_METHOD_TO(EmulatorAPI::getBreakpointsActive, "/api/v1/emulator/{id}/breakpoints/active", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::setBreakpointsActive, "/api/v1/emulator/{id}/breakpoints/active", drogon::Put);
     ADD_METHOD_TO(EmulatorAPI::removeBreakpoints, "/api/v1/emulator/{id}/breakpoints/remove", drogon::Post);
+    // Import / export as JSON (BreakpointIO, docs/emulator/design/debugger/breakpoints-and-traces.md section 11)
+    ADD_METHOD_TO(EmulatorAPI::exportBreakpoints, "/api/v1/emulator/{id}/breakpoints/export", drogon::Get, drogon::Post);
+    ADD_METHOD_TO(EmulatorAPI::importBreakpoints, "/api/v1/emulator/{id}/breakpoints/import", drogon::Post);
     ADD_METHOD_TO(EmulatorAPI::setBreakpointGroup, "/api/v1/emulator/{id}/breakpoints/{bp_id}/group", drogon::Put);
     ADD_METHOD_TO(EmulatorAPI::setBreakpointNote, "/api/v1/emulator/{id}/breakpoints/{bp_id}/note", drogon::Put);
     ADD_METHOD_TO(EmulatorAPI::setBreakpointCondition, "/api/v1/emulator/{id}/breakpoints/{bp_id}/condition",
@@ -650,6 +653,7 @@ public:
     // The GS debugger's twin timeline (gs-debugger design §5.4, §7.2): both lanes on one clock, its lease
     ADD_METHOD_TO(EmulatorAPI::getDebugTimeline, "/api/v1/emulator/{id}/debug/timeline", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::postDebugTimelineArm, "/api/v1/emulator/{id}/debug/timeline/arm", drogon::Post);
+    ADD_METHOD_TO(EmulatorAPI::getDebugTargets, "/api/v1/emulator/{id}/debug/targets", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::getSelectedCpu, "/api/v1/emulator/{id}/debug/selected_cpu", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::putSelectedCpu, "/api/v1/emulator/{id}/debug/selected_cpu", drogon::Put);
     // Device boards (debugger-model widget catalog §4): layout and values as data, the board's actions
@@ -2110,6 +2114,10 @@ void findMemory(const drogon::HttpRequestPtr& req, std::function<void(const drog
                               std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
     void removeBreakpoints(const drogon::HttpRequestPtr& req,
                            std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
+    void exportBreakpoints(const drogon::HttpRequestPtr& req,
+                           std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
+    void importBreakpoints(const drogon::HttpRequestPtr& req,
+                           std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
     void setBreakpointGroup(const drogon::HttpRequestPtr& req,
                             std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id,
                             const std::string& bpIdStr) const;
@@ -2182,6 +2190,9 @@ void findMemory(const drogon::HttpRequestPtr& req, std::function<void(const drog
     void postDebugTimelineArm(const drogon::HttpRequestPtr& req,
                               std::function<void(const drogon::HttpResponsePtr&)>&& callback,
                               const std::string& id) const;
+    /// GET /debug/targets - the CPUs a debugger can name now (core CpuView::Targets)
+    void getDebugTargets(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+                         const std::string& id) const;
     /// GET / PUT /debug/selected_cpu - the CPU the front-ends show (core CpuView::Selected / SetSelected)
     void getSelectedCpu(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
                         const std::string& id) const;

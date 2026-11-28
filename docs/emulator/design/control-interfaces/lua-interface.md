@@ -747,6 +747,14 @@ r = step("gs");  r = steps(10, false, "gs");  r = stepover("gs");  r = step_out(
 r = card_run_to("cycle", 120000);  r = card_run_to("int");  r = card_run_to("command", 0, "gs");  r = card_run_to("main_t", 30000)
 -- The CPU the front-ends show: a card shown follows the main CPU's steps of the paused machine; {cpu, follows}
 c = select_cpu("gs");  c = selected_cpu();  select_cpu("main")
+-- The CPUs a debugger can name now: {selected, targets = {{cpu, available, card}, ...}}
+t = debug_targets()
+-- cpu last on the block, page, find, assemble and breakpoint-note functions; opts.cpu on the snapshot
+b = mem_read_block(0x4000, 16, "gs");  mem_write_block(0x4000, {1, 2}, "gs");  w = mem_read_word(0x4000, "gs")
+v = page_read("ram", 1, 0, "gs");  i = memory_info("gs");  r = mem_find("DEADBEEF", 0, 0xFFFF, 1, 4, nil, nil, "gs")
+a = assemble("ld a,1", 0x4010, true, "gs");  bp_note(id, "text", "gs");  bp_select("group:g", "disable", "gs")
+s, err, code = debug_snapshot({cpu = "gs", stack = 4})   -- s.cpu == "z80", s.debug_cpu == "gs"; nil, error, code
+-- A card CPU is refused (the error ends with "(code: not_supported)"): page_write*, disasm_page; snapshot pchist
 
 -- Properties
 id = emu:get_id()
@@ -925,6 +933,10 @@ id = bp_key("space")           -- keyboard: the first keyboard read that sees SP
 bp_select("group:game", "disable")  -- a selection (all, an id, a kind, group:<name>): enable | disable | toggle | remove
                                -- -> {select, selected, changed, active}; a refusal: ok = false, error
 bp_groups()                    -- {ok, instance, groups = {{name, total, active, ids}, ...}}
+doc = bp_export()              -- every CPU's user breakpoints as the JSON document (a table); {cpu=, select=} keeps to
+bp_export("bps.json")          -- one CPU / a selection; a path writes the file -> {ok, path, count}
+r = bp_import(doc)             -- a table, JSON text or a path; {replace=true, cpu=, select=}: all or nothing ->
+                               -- {ok, imported, removed, skipped, ids}; refused: ok = false, code, errors {{index, code, message}}
 trace("opcode", "start")       -- profilers and traces (tracecontrol): opcode, memory, calltrace, coverage, porttrace,
 trace("audio", "start", {seconds = 2, source = "ay1"})  -- gsporttrace, pchist, aylog, audio, all; start | stop | toggle |
                                -- pause | resume | pause_toggle | clear | status -> {name, state, can_pause}
@@ -1879,7 +1891,11 @@ emu.analysis("cover", "32")                          -- a string: the budget
 
 The long verbs as jobs ([jobs.md](./jobs.md), PLAN #122 S2) through `jobs::Execute`: `emu.jobs(action, opts)`; the
 answer is a table of the reply's fields plus `text`, a refusal `{ ok = false, error = <why> }`. `wait` blocks the
-script until the job ends or `wait_ms` is up.
+script until the job ends or `wait_ms` is up. A search over a long window as a job:
+`emu.jobs("start", {domain = "ttd", verb = "find-last", addr = 0x5B00, access = "read", all = true})` or
+`verb = "reverse-continue", pcs = "0x8000", all = true` (the verbs' own option names); its `progress` counts the
+frames of the window and the `hits` so far, a cancel ends it with what it found (`result.cancelled`,
+`result.next_before`).
 
 ```lua
 local j = emu.jobs("start", {domain = "ttd", verb = "dump", path = "/tmp/a.ttd"})   -- {job, state, status_url, text}

@@ -79,6 +79,30 @@ def test_breakpoint_listed_and_hit(s):
     expect('0x0038' not in s.call('control_execution', {'action': 'bp_list'}).text, 'cleared')
 
 
+def test_breakpoint_export_import(s):
+    """bp_export answers the document in the text; bp_import adds it back with new ids; a refused entry imports
+    nothing and the text names it"""
+    s.call('control_execution', {'action': 'bp_clear'})
+    s.call('control_execution', {'action': 'bp_add', 'address': '0x8123', 'condition': 'A == 7', 'group': 'io'})
+    s.call('control_execution', {'action': 'bp_add', 'type': 'port_in', 'address': '0xFE'})
+    r = s.call('control_execution', {'action': 'bp_export'})
+    match = re.search(r'\{.*\}', r.text, re.S)
+    expect(match and '"unreal-ng-breakpoints"' in r.text, 'the document is in the text', r.text)
+    document = json.loads(match.group(0))
+    expect(len(document.get('breakpoints', [])) == 2, 'two breakpoints exported', document)
+    s.call('control_execution', {'action': 'bp_clear'})
+    r = s.call('control_execution', {'action': 'bp_import', 'document': document})
+    expect('Imported 2 breakpoint(s)' in r.text, 'both imported', r.text)
+    r = s.call('control_execution', {'action': 'bp_list'})
+    expect('0x8123' in r.text and 'A == 7' in r.text, 'the condition came back', r.text)
+    bad = {'format': 'unreal-ng-breakpoints', 'version': 1,
+           'breakpoints': [document['breakpoints'][0], {'cpu': 'main', 'type': 'memory', 'adress': '0x1'}]}
+    r = s.call('control_execution', {'action': 'bp_import', 'document': bad, 'replace': True}, ok=False)
+    expect(r.is_error and 'entry 1' in r.text and 'invalid_argument' in r.text, 'the refused entry named', r.text)
+    expect('0x8123' in s.call('control_execution', {'action': 'bp_list'}).text, 'nothing changed')
+    s.call('control_execution', {'action': 'bp_clear'})
+
+
 def test_breakpoint_on_a_label(s):
     s.call('control_execution', {'action': 'bp_clear'})
     s.call('invoke_api', {'method': 'POST', 'path': '/api/v1/emulator/{id}/labels',

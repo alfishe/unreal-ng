@@ -40,6 +40,9 @@ and the others, its runs to a moment `POST /card_run_to {cpu, until, value}`; th
 the main CPU parked with the card: `pc`, `t_in_instruction`, `gap_t`, `frame_end`, `on_boundary`, and its
 instruction's progress `elapsed_t`, `total_t`, `total_t_alt`, `bus_cycles`, `bus_cycle`, `bus_cycle_index`,
 `contended`; [instruction progress](../debugger/breakpoints-and-traces.md#8-the-sound-card-cpu)).
+The CPU list, the card's snapshot, find, assemble and page reads are the REST routes with `cpu` too (`GET
+/debug/targets`, `GET /debug/snapshot?cpu=gs`, ...). A refused call's `body` carries the error `code` as REST's does
+(the forward adds it where the handler gave none).
 An answer budget works the same way: `?max_chars=2000` in the path fits the result's `body` (a JSON object gets
 `truncated`; [answer budgets](webapi-interface.md#answer-budgets-max_chars)).
 
@@ -151,7 +154,7 @@ The long verbs run as jobs with `"async": true` ([jobs.md](./jobs.md), PLAN #122
 job at once, and the long-poll `GET /api/v1/jobs/{job}?wait_ms=N` is a call like any other. Its `result` comes when the
 job ends (or after `wait_ms`, at most 60000): the hub forwards it to the REST handler, which holds no thread while it
 waits, so the socket's other calls and pushes go on meanwhile. The topics `jobs.progress` and `jobs.done` tell the
-same without a call.
+same without a call (a `find-last` or `reverse-continue` job: `done` of `total` frames and its `hits` so far).
 
 ```json
 → {"op":"subscribe","topics":["jobs.*"]}

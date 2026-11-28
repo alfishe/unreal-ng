@@ -151,8 +151,34 @@ endif (MSVC)
 # Generate debug symbols even in Release mode for crash analysis.
 # Symbols are packaged separately and don't bloat release archives.
 option(RELEASE_WITH_DEBUG_SYMBOLS "Generate debug symbols in Release builds" ON)
+# How much: full (releases, profiling: the default), lines (line tables only: functions, files and lines for backtraces,
+# no variables; the gate builds of tools/build/build.sh and CI), none. Measured 2026-11-28 on a cold gate build:
+# gcc -g1 22 % faster than -g, the cache 4x smaller, core-tests 2.8 GB -> 0.65 GB; MSVC has no line-only form, its
+# lines is none (18 % faster cold). Details: tools/build/README.md, Debug info
+set(UNREAL_DEBUG_INFO "full" CACHE STRING "Debug info of Release builds: full, lines or none")
+set_property(CACHE UNREAL_DEBUG_INFO PROPERTY STRINGS full lines none)
+if (NOT UNREAL_DEBUG_INFO MATCHES "^(full|lines|none)$")
+    message(FATAL_ERROR "UNREAL_DEBUG_INFO is full, lines or none (got '${UNREAL_DEBUG_INFO}')")
+endif ()
+if (NOT RELEASE_WITH_DEBUG_SYMBOLS)
+    set(UNREAL_DEBUG_INFO none)
+endif ()
 
-if (RELEASE_WITH_DEBUG_SYMBOLS AND CMAKE_BUILD_TYPE STREQUAL "Release")
+if (CMAKE_BUILD_TYPE STREQUAL "Release" AND UNREAL_DEBUG_INFO STREQUAL "lines")
+    if (MINGW OR CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        set(_unreal_lines_flag "-g1")
+    elseif (CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
+        set(_unreal_lines_flag "-gline-tables-only")
+    endif ()
+    # MSVC: no line-only form, so no debug info (no /Z7, no /DEBUG)
+    if (_unreal_lines_flag)
+        set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE} ${_unreal_lines_flag}")
+        set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} ${_unreal_lines_flag}")
+        message(STATUS "Release debug info: lines (${_unreal_lines_flag})")
+    else ()
+        message(STATUS "Release debug info: lines (none on MSVC)")
+    endif ()
+elseif (CMAKE_BUILD_TYPE STREQUAL "Release" AND UNREAL_DEBUG_INFO STREQUAL "full")
     if (MSVC)
         # MSVC: Generate PDB files for Release builds
         # /Z7: complete debug info in each object (not /Zi, a PDB shared by a target's compiles: ccache cannot cache

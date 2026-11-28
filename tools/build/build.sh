@@ -8,7 +8,7 @@
 # It re-runs the CMake configure step first (a few seconds): sources are globbed, so a file added by
 # a merge/rebase is invisible to ninja until CMake runs again, and the link fails on missing symbols.
 # A missing build directory is configured from scratch (with -DTESTS=ON, which test.sh needs).
-# UNREAL_NO_CONFIGURE=1 skips the step.
+# UNREAL_NO_CONFIGURE=1 skips the step. Debug info: line tables only (UNREAL_DEBUG_INFO, default lines).
 #
 # The source checks CI runs in its lint job (tools/verification/gui-instance-reads.sh) run first, in a fraction of a
 # second: a failure is printed before the build and does not stop it, so it is seen before the commit, not an hour later
@@ -27,8 +27,10 @@ JOBS=${UNREAL_JOBS:-$(( CORES / 2 ))}
 # The project's own CMake prints a very long source list: keep it in a log, show it only on failure
 CONFIGURE=true
 if [ "${UNREAL_NO_CONFIGURE:-0}" != 1 ]; then
-  ARGS=""
-  [ -f "$BUILD_DIR/CMakeCache.txt" ] || ARGS="-G Ninja -DTESTS=ON"
+  # Gate builds carry line tables only (backtraces keep functions, files and lines): faster compiles, a 4x smaller
+  # cache. UNREAL_DEBUG_INFO=full for variables in a debugger; releases keep full (the CMake default)
+  ARGS="-DUNREAL_DEBUG_INFO=${UNREAL_DEBUG_INFO:-lines}"
+  [ -f "$BUILD_DIR/CMakeCache.txt" ] || ARGS="-G Ninja -DTESTS=ON $ARGS"
   CONFIGURE='mkdir -p "$BUILD_DIR" && { cmake -S "$ROOT" -B "$BUILD_DIR" '$ARGS' > "$BUILD_DIR/configure.log" 2>&1 || { cat "$BUILD_DIR/configure.log"; false; }; }'
 fi
 # Same checks as the CI lint job; only a problem is printed

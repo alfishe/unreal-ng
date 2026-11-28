@@ -108,6 +108,8 @@ class Memory;
 class PortDecoder;
 struct Z80State;
 struct EmulatorState;
+class BreakpointConditionProgram;
+namespace jobs { class Context; }
 namespace ttd { class TTDDirtyTracker; class TimeTravelEngine; }
 
 namespace ttd {
@@ -1373,12 +1375,15 @@ public:
     /// search would cross a marker, returns std::nullopt and (if non-null)
     /// fills *outBlockingMarker with the barrier. *outWindow (if non-null)
     /// receives the part of history the search examined (TD-8).
+    /// @p job: the job the search runs as (RQ-1): the frames walked are its progress; its cancel ends the walk at
+    /// a frame boundary, the machine back where it stood (*outWindow: cancelled, nextBefore).
     ///
     /// Preconditions: emulator paused, state is Recording or Detached.
     std::optional<TTDSearchResult> FindLastAccess(
         const TTDSearchQuery& query,
         TTDExternalEvent* outBlockingMarker = nullptr,
-        TTDSearchWindow* outWindow = nullptr);
+        TTDSearchWindow* outWindow = nullptr,
+        jobs::Context* job = nullptr);
 
     /// @brief Regenerate one recorded frame's memory writes by replaying it
     /// (TTD v2 Phase 3, Step 7: the write journal as an index derived from a
@@ -1693,6 +1698,25 @@ public:
     /// windows' mapping. Replays there silently and puts the machine back exactly where it stood (like a frame
     /// cache build). Fails on a replay barrier before the point, or a point outside the history.
     TTDCpuView ReadCpuView(const TTDTimePoint& at, uint16_t offset, size_t length);
+    /// @brief ReadCpuView where the store alone answers (a frame start whose checkpoint holds the CPU's windows): one
+    /// read of the session, nothing replayed, the machine untouched. A running machine goes on after the call and a
+    /// recording that runs stays as it is (StoredFramesReadableLive). False when only ReadCpuView can answer: it
+    /// replays, and pauses a running recording first (D8)
+    bool ReadCpuViewStored(const TTDTimePoint& at, uint16_t offset, size_t length, TTDCpuView& view);
+
+    /// @brief Run @p read as one read of the session (a caller reading the engine itself, GetEngine): one control
+    /// operation at a time, a running machine of an active session parked for the call and resumed after it. Nothing
+    /// of the session changes
+    void ReadSession(const std::function<void()>& read) const;
+    /// @brief ReadSession for the stored memory at the starts of frames @p loFrame .. @p hiFrame of the viewed line
+    /// (memory-at with a memory's name, memory-diff). A recording that runs goes on untouched when the store holds
+    /// those frames in memory (StoredFramesReadableLive); otherwise it is paused for browsing first (D8), as it is
+    /// with @p insideFrame: the read also needs writes inside a frame (the write journal, which a recording drains
+    /// at frame boundaries and a replay builds where it does not cover the frame)
+    void ReadStoredFrames(uint64_t loFrame, uint64_t hiFrame, bool insideFrame, const std::function<void()>& read);
+    /// @brief Whether ReadStoredFrames would pause a recording now: the caller parks a running machine first, so
+    /// the pause (D8) leaves it parked. False when no recording runs
+    bool StoredFramesPauseRecording(uint64_t loFrame, uint64_t hiFrame) const;
 
     /// @brief Memory over many frames in one walk (memory-series, PLAN #122 S1): each range as at the start of each
     /// asked frame, the same bytes memory-at reads there (frame, tinframe 0). The checkpoints are walked forward
@@ -1701,8 +1725,10 @@ public:
     /// session loaded from a file, the Next's 8K slots) the checkpoint is restored and read through the mapping,
     /// and the machine is put back exactly where it stood. Frames outside the history are refused.
     TTDSeriesResult ReadMemorySeries(const TTDSeriesQuery& query);
-    /// Whether ReadMemorySeries will restore checkpoints for @p query (CPU ranges over checkpoints without stored
-    /// windows): the caller parks a running machine first. False on any doubt the series refuses anyway
+    /// Whether ReadMemorySeries will move the machine for @p query: it restores checkpoints (CPU ranges over
+    /// checkpoints without stored windows), or a recording that runs cannot be left as it is for the read
+    /// (StoredFramesReadableLive) and pauses first (D8). The caller parks a running machine first. False on any
+    /// doubt the series refuses anyway
     bool MemorySeriesRestores(const TTDSeriesQuery& query);
 
     /// The sample points per frame ReadScreenAt looks for a change of the shown screen at
@@ -1723,6 +1749,9 @@ public:
     /// Single mode: the newest hit in (fromFrame, before], the machine moved there. All mode: up to `limit` hits,
     /// newest first; the machine is replayed from checkpoints and put back exactly where it stood.
     TTDReverseContinueResult ReverseContinue(const TTDReverseContinueQuery& query);
+    /// @brief Why ReverseContinue would refuse @p condition (it does not compile on this machine, it reads x@prev);
+    /// empty: it takes it. No session is touched: a job's request is checked with it before the job is made
+    std::string CheckReverseCondition(const std::string& condition) const;
 
     /// Most hits an all-mode reverse search or find-last returns
     static constexpr size_t kReverseHitLimitMax = 10000;
@@ -1925,6 +1954,15 @@ private:
     /// active lineage's first and last checkpoint frames. False with @p error when there is no history or a frame
     /// asked lies outside it
     bool ResolveSeriesQuery(TTDSeriesQuery& query, uint64_t& first, uint64_t& last, std::string& error);
+    /// @brief Whether the stored memory at the starts of frames @p loFrame .. @p hiFrame can be read while a
+    /// recording runs, the recording left exactly as it is (the caller holds a session operation: the machine is
+    /// parked between two instructions, every captured frame's checkpoint and pieces are in the engine). True when
+    /// the read only reads: the frames' segments are whole in memory (no read back from a segment file, which
+    /// changes what the store holds), and with @p lineage (a read that follows the active lineage) the frames
+    /// belong to the line being recorded (viewing an ancestor moves the journals' cursors)
+    bool StoredFramesReadableLive(uint64_t loFrame, uint64_t hiFrame, bool lineage) const;
+    /// StoredFramesReadableLive for a memory series as asked (before its frames are made concrete)
+    bool SeriesReadableLive(const TTDSeriesQuery& query) const;
 
 
     /// @brief Internal seek implementation without the Recording-state guard.
@@ -2453,6 +2491,13 @@ private:
         ~SessionOperation();
         SessionOperation(const SessionOperation&) = delete;
         SessionOperation& operator=(const SessionOperation&) = delete;
+        /// A Read that turned out to change the session (a recording paused for it, a checkpoint restored): its end
+        /// publishes as a Change's does
+        void Changes()
+        {
+            if (_kind == Kind::Read)
+                _kind = Kind::Change;
+        }
 
     private:
         const TimeTravelController& _manager;
@@ -2501,6 +2546,51 @@ private:
     /// Start or stop the devices marking their memory writes for the shadow engine
     void ArmShadowRegions(bool on);
     TTDExternalEvent _barrierScratch;   ///< EnumerateM1InRange's barrier, as a marker
+
+    /// A backward window search run as a job (RQ-1: find-last, reverse-continue with async=true; the caller names
+    /// the job, a search another verb makes inside its own job is not one). The frames walked of the window are the
+    /// job's progress, a cancel ends the walk before the next frame. In a synchronous call `job` is null and the
+    /// walk's check per frame is that one test
+    struct WindowWalk
+    {
+        jobs::Context* job = nullptr;   ///< the job this thread runs; null: a synchronous call
+        bool started = false;           ///< a frame was reported: top and total are set
+        uint64_t floorFrame = 0;        ///< the oldest frame the walk may reach
+        uint64_t top = 0;               ///< the frame the walk started in
+        uint64_t total = 0;             ///< frames from top down to floorFrame
+        uint64_t done = 0;              ///< frames walked before the one being examined
+        uint64_t hits = 0;              ///< hits so far, as the search counts them
+        bool whole = false;             ///< the walk reached its floor (no hit, limit or barrier ended it)
+        bool cancelled = false;         ///< a cancel ended it
+        uint64_t stoppedFrame = 0;      ///< cancelled: the frame it stopped before (not examined)
+    };
+    WindowWalk _walk;
+    /// The outermost search of a call owns the walk: it starts it from the job the thread runs and reports the last
+    /// progress when it ends (the whole window, or the frames walked)
+    class WindowWalkScope
+    {
+    public:
+        WindowWalkScope(TimeTravelController& controller, jobs::Context* job, uint64_t floorFrame);
+        ~WindowWalkScope();
+        WindowWalkScope(const WindowWalkScope&) = delete;
+        WindowWalkScope& operator=(const WindowWalkScope&) = delete;
+
+    private:
+        TimeTravelController& _controller;
+        bool _owner = false;
+    };
+    /// Before the walk examines @p frame: the progress, and true when a cancel ends the walk here (never before the
+    /// first frame was walked, so a cancelled search always moves its bound)
+    bool WindowWalkStops(uint64_t frame)
+    {
+        return _walk.job != nullptr && WindowWalkStep(frame);
+    }
+    bool WindowWalkStep(uint64_t frame);
+    /// The first frame of the active lineage's history (the trunk's start)
+    uint64_t LineageStartFrame() const;
+    /// The condition of a reverse search, compiled; null with @p error
+    std::shared_ptr<const BreakpointConditionProgram> CompileReverseCondition(const std::string& condition,
+                                                                              std::string& error) const;
     TTDV1EventCursor _shadowEvents;   ///< how far the shadow engine has the controller's journals
     std::vector<TTDPendingFact> _shadowFacts;   ///< the live machine's facts since the last boundary
     /// A fact at the current instant (normalized past the frame's end)

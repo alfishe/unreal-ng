@@ -671,6 +671,10 @@ def gui_call(method: str, target: str = "", **params) -> dict:
     # frame (command: command)
     # select_cpu("gs") / selected_cpu(): the CPU the front-ends show, {cpu, follows}; a card shown follows the main
     # CPU's steps of the paused machine (its state at the main CPU's moment); "main" ends it
+    # debug_targets(): {selected, targets: [{cpu, available, card}]}. cpu="gs" on debug_snapshot (debug_cpu names
+    # it), mem_read_block, mem_write_block, mem_hexdump, mem_read_word, mem_write_word, page_read, page_read_block,
+    # memory_info, mem_find, assemble, bp_note, bp_group, bp_select; page_write*, disasm_page and calltrace refuse a
+    # card CPU. Error texts end with "(code: <code>)", error dicts carry code
         
     def run_frame(self):
         """Run exactly one video frame (config.frame t-states)"""
@@ -1339,6 +1343,10 @@ emu.bp_select("group:game", "disable")  # a selection (all, an id, a kind: exec,
                                     # nextreg, beam, copper, magic, keyboard; group:<name>): enable | disable | toggle |
                                     # remove -> {select, selected, changed, active}; a refusal: ok=False, error
 emu.bp_groups()                     # {groups: [{name, total, active, ids}]}
+doc = emu.bp_export()               # every CPU's user breakpoints as the JSON document (a dict); cpu=, select= keep
+emu.bp_export("bps.json")           # to one CPU / a selection; a path writes the file -> {ok, path, count}
+r = emu.bp_import(doc)              # a dict, JSON text or a path; replace=True, cpu=, select=: all or nothing ->
+                                    # {ok, imported, removed, skipped, ids}; refused: ok=False, code, errors
 emu.trace("opcode", "start")        # profilers and traces (tracecontrol): opcode, memory, calltrace, coverage,
                                     # porttrace, gsporttrace, pchist, aylog, audio, all; start | stop | toggle | pause |
 emu.trace("audio", "start", seconds=2, source="ay1")  # resume | pause_toggle | clear | status -> {name, state, can_pause}
@@ -2372,7 +2380,11 @@ emu.analysis("cover", budget=32)                       # {candidates, tried, fli
 
 The long verbs as jobs ([jobs.md](./jobs.md), PLAN #122 S2) through `jobs::Execute`: `emu.jobs(action, **options)`;
 the answer is a dict of the reply's fields plus `text`, a refusal `{"ok": False, "error": <why>}`. `wait` releases the
-GIL while it blocks (until the job ends or `wait_ms` is up).
+GIL while it blocks (until the job ends or `wait_ms` is up). A search over a long window as a job:
+`emu.jobs("start", domain="ttd", verb="find-last", addr=0x5B00, access="read", all=True)` or
+`verb="reverse-continue", pcs="0x8000", all=True` (the verbs' own option names); its `progress` counts the frames of
+the window and the `hits` so far, a cancel ends it with what it found (`result["cancelled"]`,
+`result["next_before"]`).
 
 ```python
 j = emu.jobs("start", domain="ttd", verb="dump", path="/tmp/a.ttd")   # {job, state, status_url, text}

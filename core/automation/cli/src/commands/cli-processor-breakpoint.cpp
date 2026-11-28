@@ -5,7 +5,9 @@
 #include "cli-callbacks.h"
 
 #include <debugger/breakpoints/breakpointmanager.h>
+#include <debugger/breakpoints/breakpointio.h>
 #include <debugger/breakpoints/breakpointselection.h>
+#include <debugger/debugerror.h>
 #include <emulator/monitoring/monitoringapi.h>
 #include <cstdio>
 #include <debugger/debugmanager.h>
@@ -29,7 +31,7 @@ bool CLIProcessor::TakeCpuOption(const ClientSession& session, std::vector<std::
             continue;
         if (i + 1 >= args.size() || !DebugManager::ParseCpuName(args[i + 1], cpu))
         {
-            session.SendResponse("Error: --cpu needs main, gs or ms");
+            session.SendResponse("Error: " + DebugError::WithCode("--cpu needs main, gs or ms", DebugError::kInvalidArgument));
             return false;
         }
         args.erase(args.begin() + static_cast<std::ptrdiff_t>(i), args.begin() + static_cast<std::ptrdiff_t>(i) + 2);
@@ -277,8 +279,86 @@ std::string CLIProcessor::AddBreakpointAndDescribe(BreakpointManager& manager, c
 }
 
 // HandleBreakpoint
+namespace
+{
+/// bp import <file> [--replace] / bp export <file>, [--cpu main|gs|ms] [--select all|<kind>|group:<name>]: the
+/// breakpoint document (BreakpointIO), every CPU unless --cpu names one. The answer's line, "Error: ..." when refused
+constexpr const char* kNewline = CLIProcessor::NEWLINE;
+
+std::string BreakpointFileCommand(EmulatorContext* context, const std::vector<std::string>& rawArgs, bool& changed)
+{
+    changed = false;
+    const bool import = rawArgs[0] == "import";
+    BreakpointIO::Scope scope;
+    bool replace = false;
+    std::string path;
+    for (size_t i = 1; i < rawArgs.size(); i++)
+    {
+        const std::string& a = rawArgs[i];
+        if ((a == "--cpu" || a == "--select") && i + 1 < rawArgs.size())
+            (a == "--cpu" ? scope.cpu : scope.select) = rawArgs[++i];
+        else if (a == "--replace" && import)
+            replace = true;
+        else if (path.empty() && a.rfind("--", 0) != 0)
+            path = a;
+        else
+            path.clear(), i = rawArgs.size();
+    }
+    if (path.empty())
+        return std::string("Usage: bp import <file> [--replace] [--cpu main|gs|ms] [--select all|<kind>|group:<name>]") +
+               kNewline + "       bp export <file> [--cpu main|gs|ms] [--select all|<kind>|group:<name>]" + kNewline +
+               "The breakpoints of every CPU as JSON ({\"format\":\"unreal-ng-breakpoints\",\"version\":1,...}); --cpu, "
+               "--select: only those. Import adds them (new ids); --replace removes the selected ones first. One bad "
+               "entry and nothing is imported.";
+    const BreakpointIO::Reply reply = import ? BreakpointIO::ImportFile(context, path, scope, replace)
+                                             : BreakpointIO::ExportFile(context, path, scope);
+    if (!reply.ok)
+    {
+        std::string text = "Error: " + DebugError::WithCode(reply.message, reply.code.c_str());
+        for (const BreakpointIO::EntryError& e : reply.errors)
+            text += std::string(kNewline) + "  entry " + std::to_string(e.index) + ": " +
+                    DebugError::WithCode(e.message, e.code.c_str());
+        return text;
+    }
+    auto count = [&](const char* name) {
+        const StateNode* n = reply.body.find(name);
+        return n ? std::to_string(n->i) : std::string("0");
+    };
+    if (!import)
+        return "Exported " + count("count") + " breakpoint(s) to " + path;
+    changed = true;
+    std::string text = "Imported " + count("imported") + " breakpoint(s) from " + path;
+    if (replace)
+        text += ", " + count("removed") + " removed first";
+    if (count("skipped") != "0")
+        text += ", " + count("skipped") + " outside the selection skipped";
+    if (const StateNode* ids = reply.body.find("ids"); ids && ids->size())
+    {
+        text += ":";
+        for (const StateNode& item : ids->items)
+            text += " " + (item.find("cpu")->s == "main" ? std::string() : item.find("cpu")->s + ":") + "#" +
+                    std::to_string(item.find("id")->i);
+    }
+    return text;
+}
+}  // namespace
+
 void CLIProcessor::HandleBreakpoint(const ClientSession& session, const std::vector<std::string>& rawArgs)
 {
+    if (!rawArgs.empty() && (rawArgs[0] == "import" || rawArgs[0] == "export"))
+    {
+        auto emulator = GetSelectedEmulator(session);
+        if (!emulator)
+        {
+            session.SendResponse("No emulator selected. Use 'select <id>' or 'status' to see available emulators.");
+            return;
+        }
+        bool changed = false;
+        session.SendResponse(BreakpointFileCommand(emulator->GetContext(), rawArgs, changed));
+        if (changed)
+            onBreakpointsChanged();
+        return;
+    }
     // --cpu main|gs|ms anywhere: whose breakpoints
     std::vector<std::string> args = rawArgs;
     DebugCpuId cpu = DebugCpuId::Main;

@@ -421,7 +421,7 @@ names the extra windows it wants, so one round trip draws a whole window.
 | `bp_remove`, `bp_enable`, `bp_disable` | `id` | `ok` |
 | `bp_clear` | `cpu?`, `group?`, `kind?` | count |
 | `bp_list` | `cpu?`, `group?` | `Breakpoint[]` |
-| `bp_import`, `bp_export` | `format: bpx \| json`, `path` | count |
+| `bp_import`, `bp_export` (built 2026-11-27, [breakpoints-and-traces §11](../../emulator/design/debugger/breakpoints-and-traces.md#11-import-and-export)) | `cpu?`, `select?`; export `path?` (else the document); import the document or `path`, `replace?` (JSON only, no bpx) | the document / `{imported, removed, skipped, ids}`, all or nothing with per-entry `errors` |
 | `label_add` / `label_update` / `label_remove` | `cpu` + `Label` fields | `Label` |
 | `labels_load` / `labels_save` / `labels_import` | `cpu`, `path` or `kind: xas \| alasm` | count |
 | `watch_add` / `watch_update` / `watch_remove` | `cpu`, `address \| expr`, `type` | `Watches` |
@@ -450,6 +450,21 @@ names the extra windows it wants, so one round trip draws a whole window.
 | `not_found` | the id, label or board does not exist |
 
 HTTP status codes: 400 invalid, 404 not found, 409 for every state conflict.
+
+**As built** (2026-11-27, `core/src/debugger/debugerror.h`): `cpu_unavailable`, `invalid_argument`, `not_supported`
+(the capability is not that CPU's or space's: a page write, the call trace, the PC history or the page disassembly of
+a card CPU), `not_found`, `not_paused`, `run_control_held`, `revoked` (the user took control back), `refused` (the
+machine's state refuses it: the recorded past of a time travel session, a write refused; it stands for the planned
+`ttd_recording` / `ttd_replay`), `busy` (no coherent moment: try again) and `internal`. The code goes beside each
+surface's own error text, which stays as it was:
+
+| Surface | Where the code is |
+|---|---|
+| REST, WebSocket `call` | `code` beside `error` and `message` in every JSON error body (status >= 400). Handlers that know the reason set it; the post-handling advice `webapi_gate::AddErrorCode` adds one from the status (400 `invalid_argument`, 404 `not_found`, 409 `refused`, 503 `busy`, 5xx `internal`; `revoked_by_user` `revoked`, a held run control `run_control_held`) where a handler gave none. `/mcp` keeps its JSON-RPC errors |
+| MCP | the error text ends with `(code: <code>)` (an agent may see only `content[]`); `structuredContent` is the error body with `code` |
+| Lua | a refused call's table has `code` beside `error`; a script error's text ends with `(code: <code>)`; `debug_snapshot` returns `nil, error, code` |
+| Python | `code` in the error dicts; an exception's text ends with `(code: <code>)` |
+| CLI | the error line ends with `(code: <code>)` |
 
 ## 5. Events
 
@@ -517,6 +532,12 @@ use (§10).
 
 ### 6.1 CPU, registers, disassembly, memory
 
+As built (Phase 3 stage 3, 2026-11-27): a `cpu` parameter per call on the existing commands, no session default or
+target object; the names below are the planned ones, the built ones are in
+[breakpoints-and-traces.md §8](../../emulator/design/debugger/breakpoints-and-traces.md#8-the-sound-card-cpu) (the CPU
+list is CLI `debug-targets`, the snapshot `debug-snapshot --cpu`; stack and calls have no routes of their own: the
+snapshot's `stack`, the main-only call trace).
+
 | Read / command | WebAPI | CLI | MCP | Lua | Python |
 |---|---|---|---|---|---|
 | list CPUs | `GET /debug/targets` (new) | `cpu list` (new) | `inspect_state` aspect `debug_targets` (new) | `debug_targets()` | `emu.debug_targets()` |
@@ -554,7 +575,7 @@ use (§10).
 | add | `POST /breakpoints` `{cpu, kind, address, address_end, page, port, port_mask, condition, event, event_value, protocol, command_filter, byte_index, hit_target, group, note, enabled}` (fields beyond today's are new) | `bp <addr> [--cpu] [--page RAM5] [--if expr] [--hits N] [--group g] [--note …]`; `wp …`, `bport …` the same; new `bpevent <kind> [--value v] [--cpu]`, `bpproto <kind> [--cmd N] [--byte N]` | `control_execution` `bp_add` + the new fields | `t:bp_add{…}` (globals `bp()`… stay main) | `t.bp_add(…)` |
 | list | `GET /breakpoints?cpu=` | `bplist [--cpu]` | `bp_list` + `cpu` | `t:bp_list()` | same |
 | remove, enable, disable | `DELETE /breakpoints/{id}`, `PUT …/enable`, `…/disable` | `bpclear <id>`, `bpon`, `bpoff` | `bp_remove`, `bp_enable`, `bp_disable` | by id | by id |
-| import / export | `POST /breakpoints/import`, `GET /breakpoints/export?format=` (new) | `bp import/export <file>` | `bp_import`, `bp_export` | `bp_import()` | same |
+| import / export (built 2026-11-27) | `POST /breakpoints/import`, `GET /breakpoints/export?cpu=&select=`, `POST /breakpoints/export {path}` | `bp import/export <file> [--replace] [--cpu] [--select]` | `control_execution` `bp_import`, `bp_export` | `bp_import()`, `bp_export()` | `emu.bp_import()`, `emu.bp_export()` |
 | labels | `GET/POST/DELETE /labels?cpu=`, `/labels/resolve?cpu=`, `/symbols/load?cpu=` | `label … [--cpu]`, `labels [--cpu]`, `symbols load <f> [--cpu]` | `manage_symbols` + `cpu` | `t:label_add()`… | same |
 | firmware profile | `GET /debug/targets` (in `firmware`) | `cpu info` | aspect `debug_targets` | `t:firmware()` | same |
 

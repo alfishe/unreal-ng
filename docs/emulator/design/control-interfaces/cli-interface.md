@@ -189,7 +189,10 @@ works on the General Sound / NeoGS card's Z80 (`registers a 0x10 --cpu gs`, `mem
 (`stepover --cpu gs`); `skip_until <pc> --cpu gs` runs it to the cursor (a breakpoint on the way ends it);
 `card_run_to cycle <N> | int | command | main_t <T> [--cpu gs|ms]` runs it to card cycle N of the frame, its next
 interrupt, the host's next command (paused after that main instruction) or the main CPU's T of the frame. `selected-cpu [main|gs|ms]` sets or shows the CPU the front-ends show: a card shown follows
-the main CPU's steps of the paused machine.
+the main CPU's steps of the paused machine. `debug-targets` lists the CPUs; `--cpu gs` also goes on `debug-snapshot`,
+`find`, `assemble`, `memory fill <addr> <len> <byte>` and `memory read rom|ram <page> <offset> [len]` (the card's
+own page); `calltrace`, `pchist` and `disasm_page` refuse a card CPU. An error line ends with `(code: <code>)`
+([the sound card CPU](../debugger/breakpoints-and-traces.md#8-the-sound-card-cpu)).
 
 **Command Aliases**:
 The CLI supports command aliases for convenience:
@@ -616,6 +619,7 @@ reference: [command-interface.md](./command-interface.md).
 | `companion` / `companion list` / `companion revoke <id\|name\|all\|me>` | This connection, the machine's control state and what the companion may do now ("Available now", "Not now" with the reasons); the companions and pending pairings; revoke. Pairing is approved at the GUI only. |
 | `companion take-back` / `companion allow-again` | A companion with the `takeback` scope ends the session holding the machine (as the GUI's Take back control) / lifts the re-take cooldowns. |
 | `bpon` / `bpoff` / `bpclear` / `bptoggle <target>` | Breakpoints by selection: an id, `all`, a kind (`mem`, `port`, `read`, `write`, `exec`, `in`, `out`, `nextreg`, `nextreg_read`, `nextreg_write`, `beam`, `copper`, `magic`, `keyboard`), `group <name>` or `group:<name>`; `bptoggle` turns the target all on when one of it is off, else all off. `bpgroup on\|off\|toggle <name>` the same for a group. |
+| `bp export <file>` / `bp import <file>` | The user breakpoints of every CPU to / from a JSON file ([format](../debugger/breakpoints-and-traces.md#11-import-and-export)); `--cpu main\|gs\|ms` and `--select <target>` keep to one CPU / a selection; `--replace` removes the selected ones before an import. An import is all or nothing: each refused entry is listed with its index and code. |
 | `bp` / `wp` / `bport ... if <condition>`, `bpcond <id> [condition]` | A conditional breakpoint: the rest of the line after `if` is the condition (`bp 0x8000 if A == 7`, `wp 0x5C78 w if VAL == 0`); `--dialect c` before `if` reads C precedence and decimal numbers. `bpcond` changes it, no condition clears it ([conditional breakpoints](../../../features/conditional-breakpoints.md)). The address is read as the CLI reads it (plain = decimal), the condition's numbers as hex. |
 | `callback [list]`, `callback resume <id>`, `callback remove <id>`, `callback policy <id> <suspend\|disable\|ignore\|unpaced>` | The Lua / Python [script callbacks](../../../features/script-callbacks.md) of the selected emulator (a script registers them: `on_tap`, `on_breakpoint`, `on_game_event`): a line each, `#3 tap write #5C78 if MDT == 0 (lua "lives") active, policy suspend, hits 6, dropped 0, pending 0, calls 6, errors 0, overruns 0, max 60 us, …` with `; reason: …` when suspended or disabled and `; last error: …` (a frame or sync hook adds its mode and `aborted N, instructions N`; with hooks a `Hooks: paced, last frame … us, …` line follows the header); resume a suspended one (fresh statistics; a disabled one is refused), remove one, change its over-budget policy. `callbacks` is an alias. The changing verbs pass the automation gate as `bpcond` does. |
 | `bkey <key\|any> [press\|release\|both]` | Keyboard breakpoint: the first keyboard read that sees the key change (`--hits`, `--group`, a note). `bpnote <id> [text]` sets a note; `--group G` on any `bp*` command puts a new breakpoint in a group. |
@@ -706,10 +710,10 @@ every instance's).
 | CLI Command | Description |
 | :--- | :--- |
 | `jobs [list] [all\|this\|<id>] [state=active\|finished\|all] [limit=N]` | The jobs, oldest first: id, kind, summary, state, progress, times. |
-| `jobs start <ttd\|analysis> <verb> [name=value ...]` | Run a long verb as a job (TTD `dump`, `load`, `probe-frames`, `memory-series`, `find-event`, `replay-check`, `export-clip`, `journal-build`, `branch-create`; analysis `build`, `trace`, `experiment`, `cover`), its options beside: `jobs start ttd dump path=/tmp/a.ttd`. Answers the job id at once. |
+| `jobs start <ttd\|analysis> <verb> [name=value ...]` | Run a long verb as a job (TTD `dump`, `load`, `probe-frames`, `memory-series`, `find-event`, `replay-check`, `export-clip`, `journal-build`, `branch-create`, `find-last`, `reverse-continue`; analysis `build`, `trace`, `experiment`, `cover`), its options beside: `jobs start ttd dump path=/tmp/a.ttd`, `jobs start ttd find-last addr=0x5B00 access=read all=true`, `jobs start ttd reverse-continue pcs=0x8000,0x8100 all=true`. Answers the job id at once. |
 | `jobs status <job> [result=false]` | One job; when it ended its status, error and the verb's text. |
 | `jobs wait <job> [wait_ms]` | Block this session until the job ends or `wait_ms` (default 30000, at most 60000) is up, then as `status`. |
-| `jobs cancel <job>` | A queued job ends cancelled; a running one is asked to stop (`probe-frames`, `memory-series`, `journal-build`, `analysis build`); refused when it cannot stop or ended. |
+| `jobs cancel <job>` | A queued job ends cancelled; a running one is asked to stop (`probe-frames`, `memory-series`, `journal-build`, `find-last`, `reverse-continue`, `analysis build`: they end with what they got); refused when it cannot stop or ended. |
 | `analysis build async=true` | The same through the verb (`trace`, `experiment`, `cover` too). |
 
 `--json` prints the reply's fields.

@@ -1,6 +1,7 @@
 // LuaEmulator bindings: mouse, keyboard, joysticks and breakpoints.
 // One group of registerType (lua_emulator.h): each group in a file of its own, so they compile in parallel
 #include "emulator/lua_emulator.h"
+#include "debugger/breakpoints/breakpointio.h"
 
 void LuaEmulator::RegisterInputAndBreakpoints(sol::state& lua)
 {
@@ -681,11 +682,13 @@ void LuaEmulator::RegisterInputAndBreakpoints(sol::state& lua)
         return bpm ? bpm->DeactivateBreakpoint(id) : false;
     });
 
-    lua.set_function("bp_note", [this](uint16_t id, const std::string& note) -> bool {
+    // bp_note / bp_group / bp_select: `cpu` last ("gs" / "ms": the sound card CPU's breakpoints; a script error for a
+    // CPU that is not there)
+    lua.set_function("bp_note", [this](uint16_t id, const std::string& note, sol::optional<std::string> cpu) -> bool {
         if (!effectiveEmulator()) return false;
         auto* ctx = effectiveEmulator()->GetContext();
         if (!ctx || !ctx->pDebugManager) return false;
-        BreakpointManager* bpm = ctx->pDebugManager->GetBreakpointsManager();
+        BreakpointManager* bpm = ctx->pDebugManager->GetBreakpointsManager(ScriptCpu(cpu));
         return bpm ? bpm->SetBreakpointNote(id, note) : false;
     });
 
@@ -708,27 +711,86 @@ void LuaEmulator::RegisterInputAndBreakpoints(sol::state& lua)
         return {true, sol::nullopt};
     });
 
-    lua.set_function("bp_group", [this](uint16_t id, const std::string& group) -> bool {
+    lua.set_function("bp_group", [this](uint16_t id, const std::string& group, sol::optional<std::string> cpu) -> bool {
         if (!effectiveEmulator()) return false;
         auto* ctx = effectiveEmulator()->GetContext();
         if (!ctx || !ctx->pDebugManager) return false;
-        BreakpointManager* bpm = ctx->pDebugManager->GetBreakpointsManager();
+        BreakpointManager* bpm = ctx->pDebugManager->GetBreakpointsManager(ScriptCpu(cpu));
         return bpm ? bpm->SetBreakpointGroup(id, group) : false;
     });
 
     // Breakpoints by selection (BreakpointSelection: all, an id, a kind, group:<name>): bp_select(select, op) with op
     // enable | disable | toggle | remove answers {select, selected, changed, active}; a refusal: ok = false, error
-    lua.set_function("bp_select", [this](sol::this_state ts, const std::string& select, const std::string& op) -> sol::object {
+    lua.set_function("bp_select", [this](sol::this_state ts, const std::string& select, const std::string& op,
+                                         sol::optional<std::string> cpu) -> sol::object {
         StateNode out = StateNode::Object();
         std::string error;
-        BreakpointManager* bpm = effectiveEmulator() ? effectiveEmulator()->GetBreakpointManager() : nullptr;
+        const char* code = DebugError::kInvalidArgument;
+        EmulatorContext* ctx = effectiveEmulator() ? effectiveEmulator()->GetContext() : nullptr;
+        BreakpointManager* bpm =
+            ctx && ctx->pDebugManager ? ctx->pDebugManager->GetBreakpointsManager(ScriptCpu(cpu)) : nullptr;
         if (!bpm)
+        {
             error = "no emulator";
+            code = DebugError::kNotFound;
+        }
         else if (BreakpointSelection::Run(*bpm, select, op, out, error))
             return StateNodeToLua(ts, out);
         out["ok"] = false;
         out["error"] = error;
+        out["code"] = std::string(code);
         return StateNodeToLua(ts, out);
+    });
+    // Breakpoint import / export (BreakpointIO, the JSON document every surface shares). bp_export([path][, {cpu=,
+    // select=}]): without a path the document as a table, with one the file written ({ok, path, count});
+    // bp_import(source[, {replace=, cpu=, select=}]): source a file path, JSON text or the document as a table; all or
+    // nothing: {ok, imported, removed, skipped, ids = {{index, cpu, id}}}, refused: {ok = false, error, code, errors =
+    // {{index, code, message}}}. No cpu: every CPU's breakpoints
+    auto ioScope = [](const sol::optional<sol::table>& opts) {
+        BreakpointIO::Scope scope;
+        if (opts)
+        {
+            scope.cpu = opts->get_or<std::string>("cpu", "");
+            scope.select = opts->get_or<std::string>("select", "");
+        }
+        return scope;
+    };
+    lua.set_function("bp_export", [this, ioScope](sol::this_state ts, sol::object first,
+                                                  sol::optional<sol::table> opts) -> sol::object {
+        EmulatorContext* ctx = effectiveEmulator() ? effectiveEmulator()->GetContext() : nullptr;
+        if (first.get_type() == sol::type::table && !opts)
+            opts = first.as<sol::table>();
+        const BreakpointIO::Scope scope = ioScope(opts);
+        const BreakpointIO::Reply reply = first.get_type() == sol::type::string
+                                              ? BreakpointIO::ExportFile(ctx, first.as<std::string>(), scope)
+                                              : BreakpointIO::Export(ctx, scope);
+        return StateNodeToLua(ts, reply.body);
+    });
+    lua.set_function("bp_import", [this, ioScope](sol::this_state ts, sol::object source,
+                                                  sol::optional<sol::table> opts) -> sol::object {
+        EmulatorContext* ctx = effectiveEmulator() ? effectiveEmulator()->GetContext() : nullptr;
+        const BreakpointIO::Scope scope = ioScope(opts);
+        const bool replace = opts ? opts->get_or("replace", false) : false;
+        BreakpointIO::Reply reply;
+        if (source.get_type() == sol::type::table)
+            reply = BreakpointIO::Import(ctx, LuaToStateNode(source), scope, replace);
+        else if (source.get_type() == sol::type::string)
+        {
+            const std::string text = source.as<std::string>();
+            const size_t start = text.find_first_not_of(" \t\r\n");
+            reply = start != std::string::npos && text[start] == '{'
+                        ? BreakpointIO::ImportText(ctx, text, scope, replace)
+                        : BreakpointIO::ImportFile(ctx, text, scope, replace);
+        }
+        else
+        {
+            StateNode out = StateNode::Object();
+            out["ok"] = false;
+            out["error"] = "bp_import(source): a file path, JSON text or the document table";
+            out["code"] = std::string(DebugError::kInvalidArgument);
+            return StateNodeToLua(ts, out);
+        }
+        return StateNodeToLua(ts, reply.body);
     });
     // bp_key(key, {on = "press" | "release" | "both", hits =, group =, note =}): stops on the first keyboard read
     // that sees the key ("any": any key) go down / up. The id, or nil and the reason
