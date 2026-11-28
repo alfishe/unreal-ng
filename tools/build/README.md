@@ -104,13 +104,24 @@ on by default; the build hosts run ccache 4.14.3). Two layers:
   each source instead (`unreal_precompile_headers()`), costing about 0.3-0.6 s per `core` source on a miss. MSVC
   writes debug info into the objects (`/Z7`): ccache cannot cache `/Zi`.
 - **Statistics**: `ccache -d <checkout>/scratch/ccache -s` (`Remote storage` = hits in the master cache).
+- **Windows: not Visual Studio's ninja.** Its bundled `ninja.exe` (1.12.1) spends about 12 ms of its single thread on
+  each cache hit's `/showIncludes` output, and ccache waits on the pipe meanwhile: a build of `core` all from the cache
+  took 12 s of ninja's CPU and 16-18 s, with MSYS2's ninja (1.13.2) or Qt's (1.12.1 too, built otherwise) 3 s and
+  8-12 s; a full build from the cache 61-82 s and 53 s (2026-11-28). Configure with
+  `-DCMAKE_MAKE_PROGRAM=C:/msys64/mingw64/bin/ninja.exe` (or `C:/Qt/Tools/Ninja/ninja.exe`); the configure log prints
+  a hint when it sees Visual Studio's.
+- **The runtime data** (`cmake/RuntimeData.cmake`: `data/` into `bin/`, every program waits for it) is copied only when
+  a file below the copied folders changed (a stamp, `bin/.runtime-data.stamp`): it cost 8-14 s of every build on
+  Windows.
 
 ## Linker
 
 gcc and clang off Apple link with **lld** when it is installed (`cmake/Linker.cmake`, every configure, the configure
-log says `Linker: lld`): Linux (`apt install lld`) and MinGW (MSYS2's `mingw64/bin/ld.lld`). Left alone: macOS
-(`ld64.lld` was no faster than Apple's `ld`), MSVC, and LTO builds (gcc's LTO needs GNU ld's plugin; the release
-packages keep their linker). `-DUNREAL_LLD=OFF` keeps the system's linker.
+log says `Linker: lld`): Linux (`apt install lld`) and MinGW (MSYS2's `mingw64/bin/ld.lld`). MSVC links with
+**lld-link** when CMake is 3.29+ and LLVM is installed (`C:/Program Files/LLVM/bin`, or Visual Studio's clang tools; the
+log says `Linker: lld-link (<path>)`). Left alone: macOS (`ld64.lld` was no faster than Apple's `ld`) and LTO builds
+(gcc's LTO needs GNU ld's plugin, MSVC's `/GL` needs `link.exe`; the release packages keep their linker).
+`-DUNREAL_LLD=OFF` keeps the system's linker.
 
 `core-tests` lists its tests for ctest only when ctest runs (`gtest_discover_tests(... DISCOVERY_MODE PRE_TEST)`): as a
 step after every link, CMake's script over the 14k test names took 37 s on macOS. Nothing here runs ctest (`test.sh`
@@ -122,6 +133,9 @@ One lone relink of `core-tests` (and `unreal-qt` on Linux), 2026-11-27:
 |------|--------|-----|-------------------------|
 | macOS (Apple `ld`) | 42 s | - | 0.9 s |
 | Linux | 39 s (GNU ld 2.42); `unreal-qt` 19 s | 8 s; `unreal-qt` 1.7 s | 2.9 s |
+
+MSVC 14.44 on the Windows build host, no debug info (`lines`), 2026-11-28: `core-tests` 21-24 s with `link.exe`,
+9.5 s with `lld-link`; `unreal-qt` 7-12 s and 2.8 s; relinking every program of the build 42 s and 9-26 s.
 
 mold 2.30 was no faster than lld 18 on Linux.
 
