@@ -421,7 +421,7 @@ names the extra windows it wants, so one round trip draws a whole window.
 | `bp_remove`, `bp_enable`, `bp_disable` | `id` | `ok` |
 | `bp_clear` | `cpu?`, `group?`, `kind?` | count |
 | `bp_list` | `cpu?`, `group?` | `Breakpoint[]` |
-| `bp_import`, `bp_export` | `format: bpx \| json`, `path` | count |
+| `bp_import`, `bp_export` (built 2026-11-27, [breakpoints-and-traces §11](../../emulator/design/debugger/breakpoints-and-traces.md#11-import-and-export)) | `cpu?`, `select?`; export `path?` (else the document); import the document or `path`, `replace?` (JSON only, no bpx) | the document / `{imported, removed, skipped, ids}`, all or nothing with per-entry `errors` |
 | `label_add` / `label_update` / `label_remove` | `cpu` + `Label` fields | `Label` |
 | `labels_load` / `labels_save` / `labels_import` | `cpu`, `path` or `kind: xas \| alasm` | count |
 | `watch_add` / `watch_update` / `watch_remove` | `cpu`, `address \| expr`, `type` | `Watches` |
@@ -575,7 +575,7 @@ snapshot's `stack`, the main-only call trace).
 | add | `POST /breakpoints` `{cpu, kind, address, address_end, page, port, port_mask, condition, event, event_value, protocol, command_filter, byte_index, hit_target, group, note, enabled}` (fields beyond today's are new) | `bp <addr> [--cpu] [--page RAM5] [--if expr] [--hits N] [--group g] [--note …]`; `wp …`, `bport …` the same; new `bpevent <kind> [--value v] [--cpu]`, `bpproto <kind> [--cmd N] [--byte N]` | `control_execution` `bp_add` + the new fields | `t:bp_add{…}` (globals `bp()`… stay main) | `t.bp_add(…)` |
 | list | `GET /breakpoints?cpu=` | `bplist [--cpu]` | `bp_list` + `cpu` | `t:bp_list()` | same |
 | remove, enable, disable | `DELETE /breakpoints/{id}`, `PUT …/enable`, `…/disable` | `bpclear <id>`, `bpon`, `bpoff` | `bp_remove`, `bp_enable`, `bp_disable` | by id | by id |
-| import / export | `POST /breakpoints/import`, `GET /breakpoints/export?format=` (new) | `bp import/export <file>` | `bp_import`, `bp_export` | `bp_import()` | same |
+| import / export (built 2026-11-27) | `POST /breakpoints/import`, `GET /breakpoints/export?cpu=&select=`, `POST /breakpoints/export {path}` | `bp import/export <file> [--replace] [--cpu] [--select]` | `control_execution` `bp_import`, `bp_export` | `bp_import()`, `bp_export()` | `emu.bp_import()`, `emu.bp_export()` |
 | labels | `GET/POST/DELETE /labels?cpu=`, `/labels/resolve?cpu=`, `/symbols/load?cpu=` | `label … [--cpu]`, `labels [--cpu]`, `symbols load <f> [--cpu]` | `manage_symbols` + `cpu` | `t:label_add()`… | same |
 | firmware profile | `GET /debug/targets` (in `firmware`) | `cpu info` | aspect `debug_targets` | `t:firmware()` | same |
 

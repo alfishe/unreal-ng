@@ -608,6 +608,9 @@ public:
     ADD_METHOD_TO(EmulatorAPI::getBreakpointsActive, "/api/v1/emulator/{id}/breakpoints/active", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::setBreakpointsActive, "/api/v1/emulator/{id}/breakpoints/active", drogon::Put);
     ADD_METHOD_TO(EmulatorAPI::removeBreakpoints, "/api/v1/emulator/{id}/breakpoints/remove", drogon::Post);
+    // Import / export as JSON (BreakpointIO, docs/emulator/design/debugger/breakpoints-and-traces.md section 11)
+    ADD_METHOD_TO(EmulatorAPI::exportBreakpoints, "/api/v1/emulator/{id}/breakpoints/export", drogon::Get, drogon::Post);
+    ADD_METHOD_TO(EmulatorAPI::importBreakpoints, "/api/v1/emulator/{id}/breakpoints/import", drogon::Post);
     ADD_METHOD_TO(EmulatorAPI::setBreakpointGroup, "/api/v1/emulator/{id}/breakpoints/{bp_id}/group", drogon::Put);
     ADD_METHOD_TO(EmulatorAPI::setBreakpointNote, "/api/v1/emulator/{id}/breakpoints/{bp_id}/note", drogon::Put);
     ADD_METHOD_TO(EmulatorAPI::setBreakpointCondition, "/api/v1/emulator/{id}/breakpoints/{bp_id}/condition",
@@ -2110,6 +2113,10 @@ void findMemory(const drogon::HttpRequestPtr& req, std::function<void(const drog
     void setBreakpointsActive(const drogon::HttpRequestPtr& req,
                               std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
     void removeBreakpoints(const drogon::HttpRequestPtr& req,
+                           std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
+    void exportBreakpoints(const drogon::HttpRequestPtr& req,
+                           std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
+    void importBreakpoints(const drogon::HttpRequestPtr& req,
                            std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
     void setBreakpointGroup(const drogon::HttpRequestPtr& req,
                             std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id,

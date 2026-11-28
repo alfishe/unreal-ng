@@ -1121,6 +1121,14 @@ GET    /api/v1/emulator/{id}/breakpoints/{bp_id}/hits      ?cpu=&from=&limit=: t
 GET    /api/v1/emulator/{id}/breakpoints/active?select=    Is a selection on (all, an id, a kind, group:<name>)
 PUT    /api/v1/emulator/{id}/breakpoints/active            {select, active: true | false | "toggle"}: switch a selection
 POST   /api/v1/emulator/{id}/breakpoints/remove            {select}: remove a selection
+GET    /api/v1/emulator/{id}/breakpoints/export?cpu=&select= The user breakpoints of every CPU (or one CPU / a
+                                                           selection) as the JSON document {format:
+                                                           "unreal-ng-breakpoints", version: 1, breakpoints}
+POST   /api/v1/emulator/{id}/breakpoints/export            {path, cpu?, select?}: write it to a file -> {ok, path, count}
+POST   /api/v1/emulator/{id}/breakpoints/import            The document, or {document | path, replace?, cpu?, select?}:
+                                                           all or nothing -> {ok, imported, removed, skipped, ids
+                                                           [{index, cpu, id}]}; 400 / 404 {code, errors [{index, code,
+                                                           message}]} ([format](../debugger/breakpoints-and-traces.md#11-import-and-export))
 GET    /api/v1/emulator/{id}/breakpoints/groups            The groups: {groups: [{name, total, active, ids}]}
 PUT    /api/v1/emulator/{id}/breakpoints/{bp_id}/group     {group}: move to a group ("" / "default": back)
 PUT    /api/v1/emulator/{id}/breakpoints/{bp_id}/note      {note}: the annotation ("" clears)

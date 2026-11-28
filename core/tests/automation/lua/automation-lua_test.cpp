@@ -676,6 +676,54 @@ TEST(LuaCardCpu_Test, CardRunToAnswersAsATable)
     EmulatorTestHelper::CleanupEmulator(emulator);
 }
 
+/// bp_export / bp_import (BreakpointIO): the document as a table, JSON text or a file, every CPU's breakpoints; a
+/// refused entry imports nothing. The document itself: BreakpointIO_Test
+TEST(LuaCardCpu_Test, BreakpointImportExportTakesTablesTextAndFiles)
+{
+    SoundCardScope sound(TestSound::GeneralSound);
+    Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator("PENTAGON", LoggerLevel::LogError);
+    ASSERT_NE(emulator, nullptr);
+    ASSERT_TRUE(FitGeneralSoundCard(emulator->GetContext()->pSoundManager, GSTypeKind::Z80));
+    const std::string file = TestPathHelper::GetUniqueTestScratchPath("breakpoints.json");
+
+    BoundLua lua;
+    lua.start();
+    lua.Bind(emulator);
+    // Each row after the same setup: two breakpoints of the main CPU, one of the card's
+    const std::string setup = "bp_clear(); bp_clear('gs'); bp(0x8000, {condition = 'A == 7'}); "
+                              "bp_group(bp(0x9000), 'loop'); bp(0x0100, {cpu = 'gs'})\n";
+    const struct
+    {
+        const char* name;
+        std::string code;
+    } rows[] = {
+        {"table", "local d = bp_export(); assert(d.format == 'unreal-ng-breakpoints' and #d.breakpoints == 3);"
+                  "bp_clear(); bp_clear('gs'); local r = bp_import(d); assert(r.ok and r.imported == 3, r.error);"
+                  "assert(#bp_export().breakpoints == 3 and #bp_export({cpu = 'gs'}).breakpoints == 1)"},
+        {"file", "local w = bp_export([[" + file + "]]); assert(w.ok and w.count == 3, w.error);"
+                 "local r = bp_import([[" + file + "]], {replace = true}); assert(r.ok and r.removed == 3 and r.imported == 3, r.error)"},
+        {"text and scope", "local r = bp_import('{\"format\":\"unreal-ng-breakpoints\",\"version\":1,\"breakpoints\":"
+                           "[{\"cpu\":\"main\",\"type\":\"port\",\"access\":[\"in\"],\"address\":254,\"group\":\"io\"},"
+                           "{\"cpu\":\"gs\",\"type\":\"memory\",\"access\":[\"exec\"],\"address\":16}]}', {cpu = 'main'});"
+                           "assert(r.ok and r.imported == 1 and r.skipped == 1, r.error);"
+                           "assert(#bp_export({select = 'group:io'}).breakpoints == 1)"},
+        {"refused", "local r = bp_import({format = 'unreal-ng-breakpoints', version = 1, breakpoints = {"
+                    "{cpu = 'main', type = 'memory', access = {'exec'}, address = 1},"
+                    "{cpu = 'ms', type = 'memory', access = {'exec'}, address = 2}}});"
+                    "assert(r.ok == false and r.code == 'cpu_unavailable' and r.errors[1].index == 1, r.error);"
+                    "assert(#bp_export().breakpoints == 3)"},
+        {"bad source", "local r = bp_import(5); assert(r.ok == false and r.code == 'invalid_argument')"},
+    };
+    for (const auto& row : rows)
+    {
+        std::string message;
+        std::string output;
+        EXPECT_TRUE(lua.executeCode(setup + row.code, message, output)) << row.name << ": " << message;
+    }
+    lua.stop();
+    EmulatorTestHelper::CleanupEmulator(emulator);
+}
+
 /// Q3 (gs-debugger design §8A.7): a logic hook on the card writes the card while TTD records - the byte its read
 /// sees, a poke and a register - and the track keeps them; a seek back and forward replays them without the hook, and
 /// a fork from a checkpoint records its own
