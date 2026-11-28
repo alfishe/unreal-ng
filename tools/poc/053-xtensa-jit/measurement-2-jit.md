@@ -48,3 +48,21 @@ The ESP worker is no longer the longest thread: the emulation thread is, and the
 - Left to the interpreter: `ENTRY` / `RETW` / `CALLn` boundaries (a region ends there), special registers, divisions,
   `CLAMPS` / `NSA`, MAC16, float compares into `MOVF.S`-style moves, the window check (a region is not entered
   when its register groups are not all free: 0.2 M entries).
+
+## ENTRY / RETW at the region boundary (2026-11-28)
+
+Metal Slug VDAC4 (in game, 6000 frames warm, run_frames as fast as it can, interleaved rounds vs master): the region
+JIT ran 94.5 % of the guest instructions natively, yet the interpreter had as many block entries as the regions
+(403 M against 400 M): 263 M of 275 M interpreted entries were one-instruction blocks, `ENTRY` (132 M) and `RETW.N`
+(131 M), two per windowed call. `Exec` now runs an `ENTRY` heading a region in front of it and a `RETW` a region
+leaves at right after it, on their fast paths (no spill, no fill, no loop end next to them); anything else still goes
+to the interpreter's handler (`UNREAL_XTENSA_JIT_WINDOWED=0` turns it off).
+
+| Run | master ms/frame | fold ms/frame | paired |
+|-----|-----------------|---------------|--------|
+| 1 (6 rounds) | 4.888 | 4.612 | -5.7 % |
+| 2 (6 rounds) | 8.317 | 7.251 | -4.9 % |
+| 3 (8 rounds) | 4.364 | 4.166 | -4.4 % |
+
+Same picture and PC on every build. Quake II: neutral (6.74 / 6.53 ms, same picture). The host was shared with other
+builds (load 6-90), hence the spread of the absolute numbers.
