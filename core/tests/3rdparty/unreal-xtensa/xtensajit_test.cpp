@@ -273,4 +273,150 @@ TEST(XtensaJit_Test, DivisionsAndBitCountsMatchTheInterpreter)
     EXPECT_GT(jitInsns, 1000u); // the region ran them, not the interpreter
 }
 
+// Windowed calls: random functions (ENTRY, a body of ALU / stack loads and stores / forward branches / CALL4 / CALL8 /
+// CALL12 to later functions, RETW or RETW.N), called with every call size and from every window base. Deep CALL12
+// chains overflow the 64 registers, so ENTRYs spill and RETWs fill; budgets cut the runs anywhere. Exec runs an ENTRY
+// heading a region and a RETW a region leaves at; the interpreter runs the rest. Both must be the interpreter's.
+namespace
+{
+uint32_t Rrr(uint32_t op2, uint32_t op1, uint32_t r, uint32_t s, uint32_t t)
+{
+    return (op2 << 20) | (op1 << 16) | (r << 12) | (s << 8) | (t << 4);
+}
+uint32_t Rri8(uint32_t r, uint32_t s, uint32_t t, uint32_t imm8)
+{
+    return ((imm8 & 0xFF) << 16) | (r << 12) | (s << 8) | (t << 4) | 2;
+}
+
+struct Emitter
+{
+    std::vector<uint8_t>& code;
+    uint32_t at; ///< offset into code
+
+    void Put(uint32_t word, uint32_t len, Op expect)
+    {
+        uint8_t b[4] = {static_cast<uint8_t>(word), static_cast<uint8_t>(word >> 8), static_cast<uint8_t>(word >> 16), 0};
+        Insn in;
+        ASSERT_TRUE(xtensa::Decode(kCode + at, b, 4, in));
+        ASSERT_EQ(static_cast<int>(expect), static_cast<int>(in.op)) << xtensa::Mnemonic(in.op) << " at " << at;
+        ASSERT_EQ(len, in.len);
+        std::memcpy(&code[at], b, len);
+        at += len;
+    }
+};
+} // namespace
+
+TEST(XtensaJit_Test, WindowedCallsMatchTheInterpreter)
+{
+    constexpr uint32_t kFunctions = 10;
+    constexpr uint32_t kFunctionSize = 0x80;
+    constexpr uint32_t kHalt = kFunctions * kFunctionSize;
+    constexpr uint32_t kStackTop = kData + kDataSize - 0x100;
+    uint64_t compared = 0, entries = 0, returns = 0, regionInsns = 0, executed = 0;
+    for (uint64_t seed = 1; seed <= 150; ++seed)
+    {
+        Rng rng{seed * 0xD1B54A32D192ED03ull};
+        std::vector<uint8_t> code(kCodeSize, 0);
+        for (uint32_t f = 0; f < kFunctions; ++f)
+        {
+            Emitter e{code, f * kFunctionSize};
+            e.Put((4u << 12) | (1u << 8) | (3u << 4) | 6, 3, Op::Entry); // entry a1, 32
+            const uint32_t items = 4 + rng.Next() % 10;
+            uint32_t skipAt = ~0u; // a forward branch's target: the item it lands on
+            for (uint32_t i = 0; i < items && e.at < f * kFunctionSize + kFunctionSize - 12; ++i)
+            {
+                const uint32_t r = 2 + rng.Next() % 6, s = 2 + rng.Next() % 6, t = 2 + rng.Next() % 6;
+                const uint32_t kind = rng.Next() % 8;
+                if (i == skipAt)
+                    skipAt = ~0u;
+                if (kind == 0 && f + 1 < kFunctions && skipAt == ~0u)
+                {
+                    const uint32_t n = 1 + rng.Next() % 3; // CALL4 / CALL8 / CALL12
+                    const uint32_t target = kCode + (f + 1 + rng.Next() % (kFunctions - f - 1)) * kFunctionSize;
+                    const uint32_t pc = kCode + e.at;
+                    const uint32_t offset = ((target - (pc & ~3u) - 4) >> 2) & 0x3FFFF;
+                    e.Put((offset << 6) | (n << 4) | 5, 3, n == 1 ? Op::Call4 : n == 2 ? Op::Call8 : Op::Call12);
+                }
+                else if (kind == 1 && skipAt == ~0u && i + 2 < items)
+                {
+                    // beqz as, over the next one or two items (3 bytes each): pc + 4 + imm = the target
+                    const uint32_t over = 1 + rng.Next() % 2;
+                    const uint32_t imm = over * 3 - 1;
+                    e.Put((imm << 12) | (s << 8) | (1u << 4) | 6, 3, Op::Beqz);
+                    skipAt = i + 1 + over;
+                }
+                else if (kind == 2)
+                    e.Put(Rri8(2, 1, t, rng.Next() % 8), 3, Op::L32i); // l32i at, a1, 0..28
+                else if (kind == 3)
+                    e.Put(Rri8(6, 1, t, rng.Next() % 8), 3, Op::S32i); // s32i at, a1, 0..28
+                else if (kind == 4)
+                    e.Put(Rri8(0xC, s, t, rng.Next()), 3, Op::Addi);
+                else if (kind == 5)
+                    e.Put(Rrr(3, 0, r, s, t), 3, Op::Xor);
+                else
+                    e.Put(Rrr(8, 0, r, s, t), 3, Op::Add);
+            }
+            // a skipped-to item past the end lands on the return
+            if (rng.Next() & 1)
+                e.Put(0xF01D, 2, Op::RetwN);
+            else
+                e.Put(0x000090, 3, Op::Retw);
+        }
+        {
+            Emitter e{code, kHalt};
+            e.Put((0x3FFFCu << 6) | 6, 3, Op::J); // j . : the outermost call returned
+        }
+        std::vector<uint8_t> data(kDataSize);
+        for (uint8_t& b : data)
+            b = static_cast<uint8_t>(rng.Next());
+        Machine a(code, data, false);
+        Machine b(code, data, true);
+        auto start = [&]() {
+            xtensa::CpuState st = a.cpu.State();
+            const uint32_t callInc = 1 + rng.Next() % 3;
+            st.windowBase = rng.Next() % 16;
+            st.windowStart = 1u << st.windowBase;
+            for (uint32_t i = 0; i < 64; ++i)
+                st.ar[i] = rng.Next();
+            st.ar[(st.windowBase * 4 + 1) & 63] = kStackTop; // the caller's a1
+            const uint32_t ret = (callInc << 30) | ((kCode + kHalt) & 0x3FFFFFFFu);
+            st.ar[(st.windowBase * 4 + callInc * 4) & 63] = ret; // CALLn put the return address in a(4n)
+            st.ar[(st.windowBase * 4 + callInc * 4 + 1) & 63] = kStackTop; // and the callee's a1 is the caller's sp
+            st.ps = (st.ps & ~0x30000u) | (callInc << 16);
+            st.lcount = 0;
+            st.pc = kCode + (rng.Next() % 3) * kFunctionSize; // function 0, 1 or 2
+            a.cpu.SetState(st);
+            b.cpu.SetState(st);
+        };
+        start();
+        for (int run = 0; run < 60; ++run)
+        {
+            const uint64_t budget = 1 + rng.Next() % 200;
+            const xtensa::RunResult ra = a.cpu.Run(budget);
+            const xtensa::RunResult rb = b.cpu.Run(budget);
+            ASSERT_EQ(static_cast<int>(ra.reason), static_cast<int>(rb.reason)) << "seed " << seed << " run " << run;
+            ASSERT_EQ(ra.pc, rb.pc) << "seed " << seed << " run " << run;
+            ASSERT_EQ(ra.executed, rb.executed) << "seed " << seed << " run " << run;
+            ASSERT_EQ(ra.faultAddress, rb.faultAddress) << "seed " << seed << " run " << run;
+            ASSERT_EQ(0, std::memcmp(&a.cpu.State(), &b.cpu.State(), sizeof(xtensa::CpuState)))
+                << "seed " << seed << " run " << run;
+            ASSERT_EQ(a.data, b.data) << "seed " << seed << " run " << run;
+            ++compared;
+            executed += ra.executed;
+            if (ra.reason != xtensa::StopReason::Budget || ra.pc == kCode + kHalt)
+                start(); // a stop (a fault on a random register) or the outermost return: call again
+        }
+        entries += b.cpu.GetJitStats().entryRuns;
+        returns += b.cpu.GetJitStats().retwRuns;
+        regionInsns += b.cpu.GetJitStats().insns;
+    }
+    std::printf("compared %llu runs, %llu instructions; Exec ran %llu ENTRYs and %llu RETWs, regions %llu "
+                "instructions\n",
+                static_cast<unsigned long long>(compared), static_cast<unsigned long long>(executed),
+                static_cast<unsigned long long>(entries), static_cast<unsigned long long>(returns),
+                static_cast<unsigned long long>(regionInsns));
+    EXPECT_GT(entries, 1000u);
+    EXPECT_GT(returns, 1000u);
+}
+
 #endif // UNREAL_XTENSA_JIT

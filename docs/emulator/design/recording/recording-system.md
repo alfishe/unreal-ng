@@ -546,6 +546,17 @@ rectangle is rewritten per frame), a source row is gathered once and the output 
 (`RecordingRequest::ValidateProfile`); the picture size may change mid-recording (TS-Conf windows, a resized
 videowall) without leaving the file's size. `native` costs nothing extra.
 
+**Fixed frame through ffmpeg.** The ffmpeg pipe encoder takes the SOURCE picture (`TakesSourcePicture`): the
+emulation thread only queues it, and the frame is built off that thread. Up to 1080p the encoder's writer thread
+fits the picture into an NV12 frame with `FrameScaler::ScaleIntoNv12` (the same bytes as the NVENC path) and ffmpeg
+only tags and encodes it (`-pix_fmt nv12`, `hwupload` for VA-API); one segment for the whole recording. Above 1080p
+(a 4K NV12 frame is 12 MB through the pipe) ffmpeg builds the frame from the source picture: conversion, nearest
+scaling or remap tables, 4:2:0 and bars, a new segment per picture size, the segments concatenated at the end.
+`UNREAL_RECORDING_FFMPEG_SCALE` forces the ffmpeg-built frame at every size (A/B runs). Measured at 1080p on a Linux
+Xeon E5-2696 v4 with 7th Reality, CPU of the app + ffmpeg in % of a core: NVENC H.265 190 -> 116 (GL screen) and
+223 -> 153 (Vulkan), ffmpeg itself 125-138 -> 21-25; software libx264 335 -> 235, libx265 878 -> 760. The writer
+thread spends about 3.4 ms per frame on the scaling there. On macOS the native encoder records instead.
+
 **Zero-copy.** An encoder that owns writable memory lends it (`EncoderBase::AcquireFrameTarget` / `SubmitFrameTarget`,
 `FrameTarget`), and `FrameScaler::ScaleInto` writes the finished frame - picture and bars - straight into it, with the
 caller's row stride; the 33 MB 4K frame is built once and never copied. The macOS native encoder lends a locked
