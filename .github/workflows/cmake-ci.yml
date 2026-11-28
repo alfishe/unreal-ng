@@ -161,6 +161,7 @@ jobs:
           # and capture-cost CI gate live — see core/tests/debugger/ttd/).
           cmake -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
+            -DUNREAL_DEBUG_INFO=lines \
             -DTESTS=ON
           cmake --build build --target core-tests --parallel
 
@@ -212,6 +213,7 @@ jobs:
           gcc --version | head -1
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
+            -DUNREAL_DEBUG_INFO=lines \
             -DBUILD_QT_APPS=OFF \
             -DTESTS=ON
           cmake --build build --target core-tests --parallel
@@ -279,6 +281,7 @@ jobs:
           fi
           cmake -S . -B build-sd -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
+            -DUNREAL_DEBUG_INFO=lines \
             -DBUILD_QT_APPS=OFF \
             -DTESTS=OFF \
             -DUNREAL_STREAMDECK=ON
@@ -333,6 +336,7 @@ jobs:
         run: |
           cmake -S . -B build-sd -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
+            -DUNREAL_DEBUG_INFO=lines \
             -DCMAKE_PREFIX_PATH="${{ env.QT_ROOT_DIR }}" \
             -DBUILD_QT_APPS=OFF \
             -DTESTS=OFF \
@@ -387,6 +391,7 @@ jobs:
         run: |
           cmake -S . -B build-sd -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
+            -DUNREAL_DEBUG_INFO=lines \
             -DCMAKE_PREFIX_PATH="${{ env.QT_ROOT_DIR }}" \
             -DBUILD_QT_APPS=OFF \
             -DTESTS=OFF \
@@ -452,6 +457,7 @@ jobs:
         run: |
           cmake -S . -B build-sd -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
+            -DUNREAL_DEBUG_INFO=lines \
             -DCMAKE_PREFIX_PATH="$(cygpath -u "${{ env.QT_ROOT_DIR }}")" \
             -DBUILD_QT_APPS=OFF \
             -DTESTS=OFF \
@@ -511,6 +517,7 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           cmake -S . -B build-dbg -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
+            -DUNREAL_DEBUG_INFO=lines \
             -DBUILD_QT_APPS=OFF \
             -DTESTS=OFF \
             -DUNREAL_DEBUGGER_QT=ON
@@ -561,6 +568,7 @@ jobs:
         run: |
           cmake -S . -B build-dbg -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
+            -DUNREAL_DEBUG_INFO=lines \
             -DCMAKE_PREFIX_PATH="${{ env.QT_ROOT_DIR }}" \
             -DBUILD_QT_APPS=OFF \
             -DTESTS=OFF \
@@ -617,6 +625,7 @@ jobs:
         run: |
           cmake -S . -B build-dbg -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
+            -DUNREAL_DEBUG_INFO=lines \
             -DCMAKE_PREFIX_PATH="${{ env.QT_ROOT_DIR }}" \
             -DBUILD_QT_APPS=OFF \
             -DTESTS=OFF \
@@ -684,6 +693,7 @@ jobs:
         run: |
           cmake -S . -B build-dbg -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
+            -DUNREAL_DEBUG_INFO=lines \
             -DCMAKE_PREFIX_PATH="$(cygpath -u "${{ env.QT_ROOT_DIR }}")" \
             -DBUILD_QT_APPS=OFF \
             -DTESTS=OFF \

@@ -157,6 +157,7 @@ Read by the scripts in `tools/build/` ([`tools/build/README.md`](../../tools/bui
 | Variable | Values (default) | What it does | Read by |
 |---|---|---|---|
 | `BUILD_DIR` | a folder (`cmake-build-agent-release` in the repository root) | Build directory to configure and build in. | `tools/build/build.sh:18`, `tools/build/test.sh:12` |
+| `UNREAL_DEBUG_INFO` | `full`, `lines`, `none` (`lines`) | Debug info of the build `build.sh` configures, passed as `-DUNREAL_DEBUG_INFO`: `lines` = line tables only (backtraces keep files and lines; MSVC: none), `full` for variables in a debugger. A plain CMake configure defaults to `full`. See [`tools/build/README.md`](../../tools/build/README.md#debug-info). | `tools/build/build.sh:32` |
 | `UNREAL_JOBS` | number (half the logical cores, at least 1) | Parallel compile jobs (`ninja -j`) and the job count of the parallel test run. | `tools/build/build.sh:24`, `tools/build/test.sh:14` |
 | `UNREAL_NO_CONFIGURE` | `1` = skip (configure every time) | Skips the CMake configure step that `build.sh` runs before every build. Only for a tight edit-compile loop on a tree that did not change. | `tools/build/build.sh:29` |
 | `UNREAL_NO_LINT` | `1` = skip (check every time) | Skips the source checks of the CI lint job (`tools/verification/gui-instance-reads.sh`) that `build.sh` runs before every build. They take a fraction of a second and never stop the build; a failure is printed. | `tools/build/build.sh:35` |

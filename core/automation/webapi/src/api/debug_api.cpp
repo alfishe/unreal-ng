@@ -38,6 +38,7 @@
 #include <debugger/snapshot/debugsnapshot.h>
 #include <debugger/boards/debugboards.h>
 #include <debugger/breakpoints/breakpointmanager.h>
+#include <debugger/breakpoints/breakpointio.h>
 #include <debugger/breakpoints/breakpointselection.h>
 #include <debugger/targets/cpuview.h>
 #include <debugger/targets/debugtarget.h>
@@ -1740,6 +1741,107 @@ void EmulatorAPI::removeBreakpoints(const HttpRequestPtr& req, std::function<voi
     ret["removed"] = static_cast<Json::UInt64>(outcome.changed);
     ret["status"] = "success";
     ReplyJson(callback, ret, HttpStatusCode::k200OK);
+}
+
+namespace
+{
+/// An import / export refusal (BreakpointIO::Reply): 400 invalid_argument, 404 cpu_unavailable (a card CPU not there,
+/// as every route that names one) and not_found, 500 for the rest; the core's body plus the route's error phrase
+void ReplyBreakpointIO(const BreakpointIO::Reply& reply, std::function<void(const HttpResponsePtr&)>& callback)
+{
+    Json::Value body = StateNodeToJson(reply.body);
+    if (reply.ok)
+    {
+        ReplyJson(callback, body, HttpStatusCode::k200OK);
+        return;
+    }
+    const bool notThere = reply.code == DebugError::kCpuUnavailable || reply.code == DebugError::kNotFound;
+    const bool bad = reply.code == DebugError::kInvalidArgument;
+    body["error"] = notThere ? "Not Found" : bad ? "Bad Request" : "Internal Error";
+    body["message"] = reply.message;
+    ReplyJson(callback, body,
+              notThere ? HttpStatusCode::k404NotFound
+                       : bad ? HttpStatusCode::k400BadRequest : HttpStatusCode::k500InternalServerError);
+}
+
+/// The scope of an import / export: ?cpu= / ?select= or the body's "cpu" / "select" ("" all)
+BreakpointIO::Scope BreakpointIOScope(const HttpRequestPtr& req, const Json::Value* body)
+{
+    BreakpointIO::Scope scope;
+    scope.cpu = req->getParameter("cpu");
+    scope.select = req->getParameter("select");
+    if (body && body->isObject())
+    {
+        if (scope.cpu.empty() && (*body)["cpu"].isString())
+            scope.cpu = (*body)["cpu"].asString();
+        if (scope.select.empty() && (*body)["select"].isString())
+            scope.select = (*body)["select"].asString();
+    }
+    return scope;
+}
+}  // namespace
+
+/// @brief GET /api/v1/emulator/{id}/breakpoints/export?cpu=&select= - the user's breakpoints as the import document
+/// {format: "unreal-ng-breakpoints", version: 1, breakpoints: [...]} (BreakpointIO::Export): every CPU, or one; all,
+/// a kind or group:<name>. POST takes the same in the body plus "path": the document written to that host file
+/// instead ({ok, path, count})
+void EmulatorAPI::exportBreakpoints(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                                    const std::string& id) const
+{
+    auto emulator = getEmulatorOrError(id, callback);
+    if (!emulator)
+        return;
+    auto json = req->getJsonObject();
+    const Json::Value* body = json && json->isObject() ? json.get() : nullptr;
+    const BreakpointIO::Scope scope = BreakpointIOScope(req, body);
+    const std::string path = body && (*body)["path"].isString() ? (*body)["path"].asString() : std::string();
+    ReplyBreakpointIO(path.empty() ? BreakpointIO::Export(emulator->GetContext(), scope)
+                                   : BreakpointIO::ExportFile(emulator->GetContext(), path, scope),
+                      callback);
+}
+
+/// @brief POST /api/v1/emulator/{id}/breakpoints/import - the body is the document (or {document, ...}, or {path}: a
+/// host file); options
+/// "replace" (true: the scope's breakpoints removed first), "cpu", "select" in the body or the query. All or nothing:
+/// {ok, imported, removed, skipped, ids: [{index, cpu, id}]}, or 400 / 404 with errors: [{index, code, message}]
+void EmulatorAPI::importBreakpoints(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                                    const std::string& id) const
+{
+    auto emulator = getEmulatorOrError(id, callback);
+    if (!emulator)
+        return;
+    auto json = req->getJsonObject();
+    if (!json || !json->isObject())
+    {
+        Json::Value error;
+        error["error"] = "Bad Request";
+        error["message"] = "The body is the breakpoint document: {\"format\":\"unreal-ng-breakpoints\",\"version\":1,"
+                           "\"breakpoints\":[...]} (or {\"document\": {...}, \"replace\": true})";
+        error["code"] = DebugError::kInvalidArgument;
+        ReplyJson(callback, error, HttpStatusCode::k400BadRequest);
+        return;
+    }
+    const Json::Value& body = *json;
+    if (body.isMember("replace") && !body["replace"].isBool())
+    {
+        Json::Value error;
+        error["error"] = "Bad Request";
+        error["message"] = "'replace' must be true or false";
+        error["code"] = DebugError::kInvalidArgument;
+        ReplyJson(callback, error, HttpStatusCode::k400BadRequest);
+        return;
+    }
+    const std::string replaceText = req->getParameter("replace");
+    const bool replace = body.isMember("replace") ? body["replace"].asBool() : (replaceText == "true" || replaceText == "1");
+    const BreakpointIO::Scope scope = BreakpointIOScope(req, &body);
+    if (body["path"].isString() && !body.isMember("document") && !body.isMember("breakpoints"))
+    {
+        ReplyBreakpointIO(BreakpointIO::ImportFile(emulator->GetContext(), body["path"].asString(), scope, replace),
+                          callback);
+        return;
+    }
+    const StateNode document = JsonToStateNode(body.isMember("document") ? body["document"] : body);
+    ReplyBreakpointIO(BreakpointIO::Import(emulator->GetContext(), document, scope, replace), callback);
 }
 
 /// @brief PUT /api/v1/emulator/{id}/breakpoints/{bp_id}/group - {group}: move a breakpoint to a group ("" or

@@ -203,6 +203,65 @@
     paths["/api/v1/emulator/{id}/breakpoints/remove"]["post"]["responses"]["400"]["description"] = "A bad selection";
     paths["/api/v1/emulator/{id}/breakpoints/remove"]["post"]["responses"]["404"]["description"] = "No breakpoint with that id";
 
+    {
+        const std::string e = "/api/v1/emulator/{id}/breakpoints/export";
+        const std::string i = "/api/v1/emulator/{id}/breakpoints/import";
+        auto idParam = [&](const std::string& path, const char* method) {
+            Json::Value& p = paths[path][method]["parameters"][0];
+            p["name"] = "id";
+            p["in"] = "path";
+            p["required"] = true;
+            p["schema"]["type"] = "string";
+        };
+        paths[e]["get"]["summary"] = "Export the breakpoints as JSON";
+        paths[e]["get"]["description"] =
+            "The user breakpoints of every CPU (main, gs, ms) as the document {format: \"unreal-ng-breakpoints\", version: 1, breakpoints: [...]}; ids and hit counts are not kept. Query cpu keeps to one CPU, select to a selection (all, a kind, group:<name>).";
+        paths[e]["get"]["tags"].append("Debug Commands");
+        idParam(e, "get");
+        paths[e]["get"]["parameters"][1]["name"] = "cpu";
+        paths[e]["get"]["parameters"][1]["in"] = "query";
+        paths[e]["get"]["parameters"][1]["schema"]["type"] = "string";
+        paths[e]["get"]["parameters"][2]["name"] = "select";
+        paths[e]["get"]["parameters"][2]["in"] = "query";
+        paths[e]["get"]["parameters"][2]["schema"]["type"] = "string";
+        paths[e]["get"]["responses"]["200"]["description"] = "The document";
+        paths[e]["get"]["responses"]["400"]["description"] = "A bad cpu or selection";
+        paths[e]["get"]["responses"]["404"]["description"] = "No such emulator, or a card CPU without its card (code cpu_unavailable)";
+
+        paths[e]["post"]["summary"] = "Export the breakpoints to a JSON file";
+        paths[e]["post"]["description"] = "Body {path, cpu?, select?}: writes the document to the file; answers {ok, path, count}. Without path answers the document.";
+        paths[e]["post"]["tags"].append("Debug Commands");
+        idParam(e, "post");
+        Json::Value& es = paths[e]["post"]["requestBody"]["content"]["application/json"]["schema"];
+        es["type"] = "object";
+        es["properties"]["path"]["type"] = "string";
+        es["properties"]["cpu"]["type"] = "string";
+        es["properties"]["select"]["type"] = "string";
+        paths[e]["post"]["responses"]["200"]["description"] = "Written";
+        paths[e]["post"]["responses"]["400"]["description"] = "A bad cpu or selection";
+        paths[e]["post"]["responses"]["500"]["description"] = "The file could not be written";
+
+        paths[i]["post"]["summary"] = "Import breakpoints from JSON";
+        paths[i]["post"]["description"] =
+            "Body: the document, or {document | path, replace?, cpu?, select?}. Every entry in scope is checked first: one refused entry and nothing changes, the answer lists each in errors [{index, code, message}]. Else replace removes the scope's breakpoints, each entry is added with a new id; answers {ok, imported, removed, skipped, ids [{index, cpu, id}]}.";
+        paths[i]["post"]["tags"].append("Debug Commands");
+        idParam(i, "post");
+        Json::Value& is = paths[i]["post"]["requestBody"]["content"]["application/json"]["schema"];
+        is["type"] = "object";
+        is["properties"]["format"]["type"] = "string";
+        is["properties"]["version"]["type"] = "integer";
+        is["properties"]["breakpoints"]["type"] = "array";
+        is["properties"]["breakpoints"]["items"]["type"] = "object";
+        is["properties"]["document"]["type"] = "object";
+        is["properties"]["path"]["type"] = "string";
+        is["properties"]["replace"]["type"] = "boolean";
+        is["properties"]["cpu"]["type"] = "string";
+        is["properties"]["select"]["type"] = "string";
+        paths[i]["post"]["responses"]["200"]["description"] = "Imported";
+        paths[i]["post"]["responses"]["400"]["description"] = "A refused document or entry (errors per entry); nothing imported";
+        paths[i]["post"]["responses"]["404"]["description"] = "No such emulator, or an entry of a card CPU without its card (code cpu_unavailable)";
+    }
+
     paths["/api/v1/emulator/{id}/breakpoints/{bp_id}/group"]["put"]["summary"] = "Move a breakpoint to a group";
     paths["/api/v1/emulator/{id}/breakpoints/{bp_id}/group"]["put"]["description"] =
         "Body {group}: the group (made on use); \"\" or \"default\": back to the default group. Answers the breakpoint.";

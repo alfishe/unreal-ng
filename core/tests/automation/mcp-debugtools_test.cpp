@@ -165,6 +165,75 @@ TEST_F(McpDebugTools_Test, ControlExecution_GroupsNotesAndKeyboard)
     EXPECT_EQ(add->body["on"].asString(), "release");
 }
 
+TEST_F(McpDebugTools_Test, ControlExecution_BreakpointImportExportGoToTheirRoutes)
+{
+    const std::string base = "/api/v1/emulator/emu-1/breakpoints";
+    Json::Value document;
+    document["format"] = "unreal-ng-breakpoints";
+    document["version"] = 1;
+    document["breakpoints"][0]["cpu"] = "main";
+    document["breakpoints"][0]["type"] = "memory";
+    _caller->routes["POST " + base + "/export"] = {200, document};
+    Json::Value imported;
+    imported["ok"] = true;
+    imported["imported"] = 1;
+    imported["ids"][0]["cpu"] = "gs";
+    imported["ids"][0]["id"] = 7;
+    _caller->routes["POST " + base + "/import"] = {200, imported};
+
+    const struct
+    {
+        const char* action;
+        const char* key;    // the argument the case adds
+        const char* value;
+        const char* route;  // POST base + route
+        const char* text;   // in the answer's text
+    } cases[] = {
+        {"bp_export", "select", "group:loop", "/export", "\"unreal-ng-breakpoints\""},
+        {"bp_export", "cpu", "gs", "/export", "1 breakpoint(s)"},
+        {"bp_import", "document", "", "/import", "Imported 1 breakpoint(s) on emu-1: gs:#7"},
+        {"bp_import", "path", "/tmp/bps.json", "/import", "gs:#7"},
+    };
+    for (const auto& c : cases)
+    {
+        Json::Value args;
+        args["action"] = c.action;
+        args[c.key] = std::string(c.key) == "document" ? document : Json::Value(c.value);
+        const mcp::ToolResult result = Run("control_execution", args);
+        ASSERT_FALSE(result.isError) << c.action << " " << c.key << ": " << result.text;
+        EXPECT_NE(result.text.find(c.text), std::string::npos) << result.text;
+        const FakeCaller::RecordedCall* call = _caller->Last("POST", base + c.route);
+        ASSERT_NE(call, nullptr) << c.action;
+        if (std::string(c.key) == "document")
+            EXPECT_EQ(call->body["document"]["format"].asString(), "unreal-ng-breakpoints");
+        else
+            EXPECT_EQ(call->body[c.key].asString(), c.value);
+    }
+
+    Json::Value none;
+    none["action"] = "bp_import";
+    EXPECT_TRUE(Run("control_execution", none).isError) << "bp_import needs a document or a path";
+
+    // A refusal names every refused entry in the text
+    Json::Value refused;
+    refused["ok"] = false;
+    refused["error"] = "Bad Request";
+    refused["message"] = "1 of 2 entries refused, nothing imported";
+    refused["code"] = "cpu_unavailable";
+    refused["errors"][0]["index"] = 1;
+    refused["errors"][0]["code"] = "cpu_unavailable";
+    refused["errors"][0]["message"] = "cpu ms not available";
+    _caller->routes["POST " + base + "/import"] = {404, refused};
+    Json::Value args;
+    args["action"] = "bp_import";
+    args["document"] = document;
+    const mcp::ToolResult failed = Run("control_execution", args);
+    EXPECT_TRUE(failed.isError);
+    EXPECT_NE(failed.text.find("entry 1: cpu ms not available (code: cpu_unavailable)"), std::string::npos)
+        << failed.text;
+    EXPECT_EQ(failed.structured["code"].asString(), "cpu_unavailable");
+}
+
 TEST_F(McpDebugTools_Test, ControlExecution_SetRegisterPutsTheValue)
 {
     Json::Value args;

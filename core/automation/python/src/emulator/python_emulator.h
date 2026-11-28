@@ -82,6 +82,7 @@
 #include <debugger/breakpoints/breakpointcondition.h>
 #include <debugger/callbacks/scriptcallbacks.h>
 #include <set>
+#include <debugger/breakpoints/breakpointio.h>
 #include <debugger/breakpoints/breakpointselection.h>
 #include "debugger/tracecontrol/tracecontrol.h"
 #include "debugger/analyzers/analysis/analysiscontrol.h"
@@ -4147,6 +4148,35 @@ namespace PythonBindings
                "magic, keyboard; group:<name>): op enable | disable | toggle | remove. {select, selected, changed, active}; "
                "a refusal: ok = False, error, code; cpu 'gs' / 'ms': the sound card CPU's breakpoints",
                py::arg("select"), py::arg("op"), py::arg("cpu") = "")
+            .def("bp_export", [](Emulator& self, const std::string& path, const std::string& cpu,
+                                 const std::string& select) -> py::object {
+                const BreakpointIO::Scope scope{cpu, select};
+                const BreakpointIO::Reply reply = path.empty() ? BreakpointIO::Export(self.GetContext(), scope)
+                                                               : BreakpointIO::ExportFile(self.GetContext(), path, scope);
+                return StateNodeToPy(reply.body);
+            }, "The user's breakpoints as the JSON document {format: 'unreal-ng-breakpoints', version: 1, breakpoints: "
+               "[...]} (BreakpointIO, as every surface): without a path the document as a dict, with one the file "
+               "written ({ok, path, count}). cpu main / gs / ms: that CPU's only (default: every CPU); select all, a "
+               "kind or group:<name>; a refusal: ok False, error, code",
+               py::arg("path") = "", py::arg("cpu") = "", py::arg("select") = "")
+            .def("bp_import", [](Emulator& self, const py::object& source, bool replace, const std::string& cpu,
+                                 const std::string& select) -> py::object {
+                const BreakpointIO::Scope scope{cpu, select};
+                if (py::isinstance<py::dict>(source))
+                    return StateNodeToPy(BreakpointIO::Import(self.GetContext(), PyToStateNode(source), scope, replace).body);
+                if (!py::isinstance<py::str>(source))
+                    throw py::type_error("bp_import(source): a file path, JSON text or the document dict");
+                const std::string text = source.cast<std::string>();
+                const size_t start = text.find_first_not_of(" \t\r\n");
+                return StateNodeToPy((start != std::string::npos && text[start] == '{'
+                                          ? BreakpointIO::ImportText(self.GetContext(), text, scope, replace)
+                                          : BreakpointIO::ImportFile(self.GetContext(), text, scope, replace))
+                                         .body);
+            }, "Import breakpoints from a file path, JSON text or the document dict (bp_export's): all or nothing, new "
+               "ids. {ok, imported, removed, skipped, ids: [{index, cpu, id}]}; refused: {ok: False, error, code, "
+               "errors: [{index, code, message}]} and nothing changed. replace: the selected breakpoints removed first; "
+               "cpu / select: only those entries (default: all)",
+               py::arg("source"), py::arg("replace") = false, py::arg("cpu") = "", py::arg("select") = "")
             .def("bp_key", [](Emulator& self, const std::string& key, const std::string& on, const std::string& hits,
                               const std::string& group, const std::string& note) -> int {
                 BreakpointManager* bpm = self.GetBreakpointManager();

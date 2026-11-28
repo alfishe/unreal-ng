@@ -1616,13 +1616,58 @@ std::string FormatCallbackList(const Json::Value& list)
     return text;
 }
 
+/// A breakpoint never fires while the breakpoints feature is off, and an add or import says nothing of it: switch the
+/// feature on (it switches debug mode on too) and say so in the result's text, then `done`
+static void WithBreakpointsFeatureOn(IApiCaller& caller, const std::string& id, ToolResult added, ToolCallback done)
+{
+    auto result = std::make_shared<ToolResult>(std::move(added));
+    caller.Call("GET", Endpoint(id, "/feature/breakpoints"), nullptr,
+                [id, &caller, done, result](int status, Json::Value feature) {
+        if (status == 200 && feature.get("enabled", false).asBool())
+        {
+            done(std::move(*result));
+            return;
+        }
+        static const Json::Value kOn = [] {
+            Json::Value on;
+            on["enabled"] = true;
+            return on;
+        }();
+        caller.Call("PUT", Endpoint(id, "/feature/breakpoints"), &kOn, [done, result](int putStatus, Json::Value) {
+            result->text += putStatus >= 200 && putStatus < 300
+                                ? " (the breakpoints feature was off: switched on, debug mode with it)"
+                                : " (warning: the breakpoints feature is off and switching it on failed: "
+                                  "the breakpoint will not fire)";
+            done(std::move(*result));
+        });
+    });
+}
+
+/// JSON text as a value; the text itself (a string) when it is no JSON, so the route names the problem
+static Json::Value ParseJsonText(const std::string& text)
+{
+    Json::Value value;
+    Json::CharReaderBuilder builder;
+    std::string errors;
+    std::istringstream in(text);
+    return Json::parseFromStream(builder, in, &value, &errors) ? value : Json::Value(text);
+}
+
+/// Compact JSON text (one line)
+static std::string CompactJson(const Json::Value& value)
+{
+    Json::StreamWriterBuilder builder;
+    builder["indentation"] = "";
+    return Json::writeString(builder, value);
+}
+
 /// The control_execution actions: the schema enum and the unknown-action answer read this one list
 const std::vector<std::string>& ControlExecutionActions()
 {
     static const std::vector<std::string> actions = {"run", "pause", "resume", "step", "step_n", "step_over", "step_out", "run_frame", "run_frames",
                                "run_tstates", "run_to_interrupt", "run_to_scanline", "run_scanlines", "run_to_pixel",
                                "run_until_pc", "card_run_to", "run_until", "watch_add", "watch_list", "watch_remove", "pace", "bp_add", "bp_remove", "bp_enable", "bp_disable", "bp_clear",
-                               "bp_list", "bp_reset_hits", "bp_hits", "bp_toggle", "bp_groups", "bp_group_set", "bp_note", "bp_condition",
+                               "bp_list", "bp_reset_hits", "bp_hits", "bp_toggle", "bp_groups", "bp_group_set", "bp_note", "bp_condition", "bp_import", "bp_export",
                                "callbacks", "callback_resume", "callback_remove", "callback_policy",
                                "set_register", "port_out", "select_cpu", "wait", "take_control", "release_control"};
     return actions;
@@ -1718,7 +1763,7 @@ void RegisterControlExecution(ToolRegistry& registry)
         "For bp_add of chipreg: one chip of the kind (TurboSound / TS-FM 0-1, the Next's AYs 0-2); absent: any";
     schema["properties"]["cpu"]["type"] = "string";
     schema["properties"]["cpu"]["description"] =
-        "For bp_*, set_register, the steps, run_until_pc and select_cpu: whose breakpoints / register / step, main (default), gs (the CPU of the "
+        "For bp_* (bp_export / bp_import: default every CPU), set_register, the steps, run_until_pc and select_cpu: whose breakpoints / register / step, main (default), gs (the CPU of the "
         "General Sound / NeoGS card: execution, read, write, port and card events; a gs stop parks the machine, wait "
         "reports the card instruction) or ms (the General Sound on a MultiSound card, the same way). A card CPU's "
         "step / step_n / step_over / step_out resumes the machine until the card ends it and pauses it again; the "
@@ -1848,7 +1893,20 @@ void RegisterControlExecution(ToolRegistry& registry)
     schema["properties"]["select"]["type"] = "string";
     schema["properties"]["select"]["description"] =
         "Instead of bp_id, for bp_remove/bp_enable/bp_disable/bp_toggle: all, a kind (exec, read, write, mem, port, in, out, "
-        "nextreg, nextreg_read, nextreg_write, beam, copper, magic, keyboard) or group:<name> (bp_toggle default: all)";
+        "nextreg, nextreg_read, nextreg_write, beam, copper, magic, keyboard) or group:<name> (bp_toggle default: all); "
+        "for bp_export / bp_import: only those breakpoints (bp_import: entries outside it are skipped)";
+    schema["properties"]["document"]["type"] = Json::Value(Json::arrayValue);
+    schema["properties"]["document"]["type"].append("object");
+    schema["properties"]["document"]["type"].append("string");
+    schema["properties"]["document"]["description"] =
+        "For bp_import: the breakpoint document bp_export answers ({format: 'unreal-ng-breakpoints', version: 1, "
+        "breakpoints: [{cpu, type, access, address, ..., condition, group, note, enabled}]}), as an object or JSON text";
+    schema["properties"]["replace"]["type"] = "boolean";
+    schema["properties"]["replace"]["description"] =
+        "For bp_import: remove the breakpoints in the scope (cpu, select) first; default false (added to the existing)";
+    schema["properties"]["path"]["type"] = "string";
+    schema["properties"]["path"]["description"] =
+        "For bp_export / bp_import: a host file on the emulator's machine instead of the document (export writes it)";
     schema["properties"]["key"]["type"] = "string";
     schema["properties"]["key"]["description"] =
         "For bp_add of keyboard: the key (space, enter, caps, symbol, a..z, 0..9; default any key)";
@@ -1889,7 +1947,9 @@ void RegisterControlExecution(ToolRegistry& registry)
         "bp_reset_hits; bp_add takes ranges, physical pages, port masks, hit policies, conditions and keyboard keys; "
         "a breakpoint with stop false only counts and records each hit's frame, t and pc, bp_hits lists them; "
         "bp_remove / bp_enable / bp_disable / bp_toggle take a bp_id or a select: all, a kind, group:<name>; bp_groups "
-        "lists the groups, bp_group_set / bp_note / bp_condition change a breakpoint's group / note / condition). "
+        "lists the groups, bp_group_set / bp_note / bp_condition change a breakpoint's group / note / condition; "
+        "bp_export answers every CPU's breakpoints as a JSON document (or writes it to path), bp_import adds them back "
+        "all or nothing, new ids, replace clears the scope first; cpu / select narrow both). "
         "callbacks lists the script callbacks (Lua on_tap / on_breakpoint / on_game_event, Python emu.on_*) with their "
         "state and statistics; callback_resume (a suspended one, fresh statistics), callback_remove and "
         "callback_policy (suspend, disable, ignore; unpaced for frame and sync hooks) manage one by callback_id. "
@@ -2156,6 +2216,70 @@ void RegisterControlExecution(ToolRegistry& registry)
                     ForwardCall("DELETE", Endpoint(id, "/breakpoints" + cpuQuery), nullptr, caller, "Cleared all breakpoints on " + id, done);
                     return;
                 }
+                if (action == "bp_export" || action == "bp_import")
+                {
+                    // The breakpoint document (BreakpointIO): GET / POST .../breakpoints/export, POST .../import. No cpu:
+                    // every CPU's; select all, a kind or group:<name>; path a host file instead of the document
+                    Json::Value body(Json::objectValue);
+                    for (const char* key : {"cpu", "select", "path", "replace"})
+                        if (args.isMember(key))
+                            body[key] = args[key];
+                    const bool exporting = action == "bp_export";
+                    if (!exporting)
+                    {
+                        if (args.isMember("document"))
+                            body["document"] = args["document"].isString() ? ParseJsonText(args["document"].asString())
+                                                                           : args["document"];
+                        else if (!args.isMember("path"))
+                        {
+                            done(ToolResult::Error("bp_import requires 'document' (the bp_export document) or 'path'"));
+                            return;
+                        }
+                    }
+                    caller.Call("POST", Endpoint(id, exporting ? "/breakpoints/export" : "/breakpoints/import"), &body,
+                                [id, &caller, done, exporting](int status, Json::Value response) {
+                        if (status < 200 || status >= 300)
+                        {
+                            // Every refused entry in the text: an agent may see nothing else
+                            std::string text = std::string(exporting ? "bp_export" : "bp_import") + " failed (HTTP " +
+                                               std::to_string(status) + "): " + DescribeErrorBody(response);
+                            for (const Json::Value& e : response["errors"])
+                                text += "\n  entry " + e["index"].asString() + ": " + e["message"].asString() +
+                                        " (code: " + e["code"].asString() + ")";
+                            ToolResult result = ToolResult::Error(text);
+                            if (response.isObject())
+                                result.structured = std::move(response);
+                            done(std::move(result));
+                            return;
+                        }
+                        if (exporting)
+                        {
+                            const std::string text =
+                                response.isMember("path")
+                                    ? "Exported " + response["count"].asString() + " breakpoint(s) to " +
+                                          response["path"].asString()
+                                    : std::to_string(response["breakpoints"].size()) +
+                                          " breakpoint(s); the document (bp_import takes it back):\n" +
+                                          CompactJson(response);
+                            done(ToolResult::Ok(text, std::move(response)));
+                            return;
+                        }
+                        std::string text = "Imported " + response["imported"].asString() + " breakpoint(s) on " + id;
+                        if (response["removed"].asUInt())
+                            text += ", " + response["removed"].asString() + " removed first";
+                        if (response["skipped"].asUInt())
+                            text += ", " + response["skipped"].asString() + " outside the selection skipped";
+                        if (response["ids"].size())
+                        {
+                            text += ":";
+                            for (const Json::Value& item : response["ids"])
+                                text += " " + (item["cpu"].asString() == "main" ? std::string() : item["cpu"].asString() + ":") +
+                                        "#" + item["id"].asString();
+                        }
+                        WithBreakpointsFeatureOn(caller, id, ToolResult::Ok(text, std::move(response)), done);
+                    });
+                    return;
+                }
                 if (action == "bp_add")
                 {
                     const bool magic = args.isMember("type") && args["type"].asString().rfind("magic_", 0) == 0;
@@ -2190,28 +2314,7 @@ void RegisterControlExecution(ToolRegistry& registry)
                             added.text += ": #" + std::to_string(added.structured["id"].asUInt());
                         if (added.structured["condition"].isString())
                             added.text += " if " + added.structured["condition"].asString();
-                        auto result = std::make_shared<ToolResult>(std::move(added));
-                        caller.Call("GET", Endpoint(id, "/feature/breakpoints"), nullptr,
-                                    [id, &caller, done, result](int status, Json::Value feature) {
-                            if (status == 200 && feature.get("enabled", false).asBool())
-                            {
-                                done(std::move(*result));
-                                return;
-                            }
-                            static const Json::Value kOn = [] {
-                                Json::Value on;
-                                on["enabled"] = true;
-                                return on;
-                            }();
-                            caller.Call("PUT", Endpoint(id, "/feature/breakpoints"), &kOn,
-                                        [done, result](int putStatus, Json::Value) {
-                                result->text += putStatus >= 200 && putStatus < 300
-                                                    ? " (the breakpoints feature was off: switched on, debug mode with it)"
-                                                    : " (warning: the breakpoints feature is off and switching it on failed: "
-                                                      "the breakpoint will not fire)";
-                                done(std::move(*result));
-                            });
-                        });
+                        WithBreakpointsFeatureOn(caller, id, std::move(added), done);
                     });
                     return;
                 }

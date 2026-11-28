@@ -1343,6 +1343,10 @@ emu.bp_select("group:game", "disable")  # a selection (all, an id, a kind: exec,
                                     # nextreg, beam, copper, magic, keyboard; group:<name>): enable | disable | toggle |
                                     # remove -> {select, selected, changed, active}; a refusal: ok=False, error
 emu.bp_groups()                     # {groups: [{name, total, active, ids}]}
+doc = emu.bp_export()               # every CPU's user breakpoints as the JSON document (a dict); cpu=, select= keep
+emu.bp_export("bps.json")           # to one CPU / a selection; a path writes the file -> {ok, path, count}
+r = emu.bp_import(doc)              # a dict, JSON text or a path; replace=True, cpu=, select=: all or nothing ->
+                                    # {ok, imported, removed, skipped, ids}; refused: ok=False, code, errors
 emu.trace("opcode", "start")        # profilers and traces (tracecontrol): opcode, memory, calltrace, coverage,
                                     # porttrace, gsporttrace, pchist, aylog, audio, all; start | stop | toggle | pause |
 emu.trace("audio", "start", seconds=2, source="ay1")  # resume | pause_toggle | clear | status -> {name, state, can_pause}

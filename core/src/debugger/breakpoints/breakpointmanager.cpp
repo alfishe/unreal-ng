@@ -218,18 +218,18 @@ uint16_t BreakpointManager::AddBreakpointAdopting(BreakpointDescriptor* descript
     return result;
 }
 
-uint16_t BreakpointManager::AddBreakpoint(const BreakpointSpec& spec, std::string& error)
+bool BreakpointManager::ValidateSpec(const BreakpointSpec& spec, std::string& error, BreakpointConditionPtr* condition) const
 {
     const uint16_t end = spec.hasEnd ? spec.addressEnd : spec.address;
     if (end < spec.address)
     {
         error = "the range ends before it starts";
-        return BRK_INVALID;
+        return false;
     }
     if (spec.nextSystemPage && (_target || !_context || _context->config.mem_model != MM_NEXT))
     {
         error = "the DivMMC and Multiface pages (divmmcrom, divmmcN, mfrom, mfram) are the ZX Next's";
-        return BRK_INVALID;
+        return false;
     }
     if (spec.bank8k != 0xFFFF && spec.pageOffset == 0xFFFF) [[unlikely]]
     {
@@ -237,52 +237,52 @@ uint16_t BreakpointManager::AddBreakpoint(const BreakpointSpec& spec, std::strin
         if ((spec.address >> 13) != (end >> 13))
         {
             error = "a range on an 8K bank stays inside one 8K slot";
-            return BRK_INVALID;
+            return false;
         }
         BreakpointSpec page = spec;
         page.pageOffset = static_cast<uint16_t>(((spec.bank8k & 1) << 13) | (spec.address & 0x1FFF));
         page.bank8k = 0xFFFF;
-        return AddBreakpoint(page, error);
+        return ValidateSpec(page, error, condition);
     }
     if (spec.type != BRK_NEXTREG && (spec.nrDoors != BRK_NR_DOOR_ALL ||
                                      (spec.nrMask != 0 && spec.type != BRK_EVENT && spec.type != BRK_CHIPREG)))
     {
         error = "doors and a value apply to NextREG breakpoints (a value to event and chip register breakpoints too)";
-        return BRK_INVALID;
+        return false;
     }
     if (spec.type != BRK_CHIPREG && (spec.chip != 0 || spec.chipUnit != kSoundChipAnyUnit))
     {
         error = "a chip and a unit apply to chip register breakpoints";
-        return BRK_INVALID;
+        return false;
     }
     // Another CPU (a card): its memory, its ports and its events; the main CPU takes the host side of the events
     if (_target && spec.type != BRK_MEMORY && spec.type != BRK_IO && spec.type != BRK_EVENT)
     {
         error = std::string("a ") + _target->Name() + " breakpoint watches memory, ports or card events";
-        return BRK_INVALID;
+        return false;
     }
     if (_target && spec.spacePage != 0xFFFF)
     {
         error = std::string("the ") + _target->Name() + " CPU has no other memory space";
-        return BRK_INVALID;
+        return false;
     }
     if (spec.type == BRK_MAGIC)
     {
         if (spec.hasEnd || spec.hasPage || spec.slotOnly || spec.spacePage != 0xFFFF || spec.portMask != 0xFFFF || spec.beamHc != 0)
         {
             error = "a magic breakpoint takes the opcode word only";
-            return BRK_INVALID;
+            return false;
         }
         if (spec.address != BRK_MAGIC_ED_FF && spec.address != BRK_MAGIC_DD_01)
         {
             error = "magic opcodes: ED FF (0xEDFF) or DD 01 (0xDD01)";
-            return BRK_INVALID;
+            return false;
         }
     }
     else if (spec.type != BRK_BEAM && spec.beamHc != 0)
     {
         error = "a pixel clock applies to beam breakpoints";
-        return BRK_INVALID;
+        return false;
     }
     if (spec.type == BRK_MAGIC)
     {
@@ -293,19 +293,19 @@ uint16_t BreakpointManager::AddBreakpoint(const BreakpointSpec& spec, std::strin
         if (spec.address >= static_cast<uint16_t>(GSCardEvent::Count))
         {
             error = "unknown event kind";
-            return BRK_INVALID;
+            return false;
         }
         if (spec.hasEnd || spec.hasPage || spec.slotOnly || spec.spacePage != 0xFFFF || spec.portMask != 0xFFFF)
         {
             error = "an event breakpoint takes the kind and a value only";
-            return BRK_INVALID;
+            return false;
         }
         const bool host = GSCardEventIsHostSide(static_cast<GSCardEvent>(spec.address));
         if (host == (_target != nullptr))
         {
             error = host ? "the host side of the mailbox is the main CPU's: set it without a card CPU"
                          : "a card event is the card CPU's: set it on the gs CPU";
-            return BRK_INVALID;
+            return false;
         }
     }
     else if (spec.type == BRK_CHIPREG)
@@ -313,19 +313,19 @@ uint16_t BreakpointManager::AddBreakpoint(const BreakpointSpec& spec, std::strin
         if (spec.chip >= static_cast<uint8_t>(SoundChipKind::Count))
         {
             error = "unknown sound chip: ay, fm, saa, opl4, opl4wave, dac or cbl";
-            return BRK_INVALID;
+            return false;
         }
         const SoundChipKind chip = static_cast<SoundChipKind>(spec.chip);
         if (end > SoundChipLastRegister(chip))
         {
             error = std::string("a ") + SoundChipKindName(chip) + " register is 0.." +
                     std::to_string(SoundChipLastRegister(chip));
-            return BRK_INVALID;
+            return false;
         }
         if (spec.hasPage || spec.slotOnly || spec.spacePage != 0xFFFF || spec.portMask != 0xFFFF)
         {
             error = "a chip register breakpoint takes a chip, a unit, registers and a value";
-            return BRK_INVALID;
+            return false;
         }
     }
     else if (spec.type == BRK_BEAM || spec.type == BRK_COPPER)
@@ -333,18 +333,18 @@ uint16_t BreakpointManager::AddBreakpoint(const BreakpointSpec& spec, std::strin
         if (spec.hasEnd && spec.type == BRK_BEAM)
         {
             error = "a beam breakpoint is one place in the raster";
-            return BRK_INVALID;
+            return false;
         }
         if (end > (spec.type == BRK_BEAM ? BRK_BEAM_MAX_LINE : BRK_COPPER_LIST_MAX) || spec.beamHc > BRK_BEAM_MAX_HC)
         {
             error = spec.type == BRK_BEAM ? "a beam breakpoint takes line 0..511 and pixel clock 0..511"
                                           : "a copper breakpoint takes list index 0..1023";
-            return BRK_INVALID;
+            return false;
         }
         if (spec.hasPage || spec.slotOnly || spec.spacePage != 0xFFFF || spec.portMask != 0xFFFF)
         {
             error = "a beam / copper breakpoint takes a position only";
-            return BRK_INVALID;
+            return false;
         }
     }
     else if (spec.type == BRK_NEXTREG)
@@ -352,27 +352,27 @@ uint16_t BreakpointManager::AddBreakpoint(const BreakpointSpec& spec, std::strin
         if (end > 0xFF)
         {
             error = "a NextREG breakpoint takes registers 0..255";
-            return BRK_INVALID;
+            return false;
         }
         if (spec.hasPage || spec.slotOnly || spec.spacePage != 0xFFFF || spec.portMask != 0xFFFF)
         {
             error = "a NextREG breakpoint takes a register, an access, doors and a value";
-            return BRK_INVALID;
+            return false;
         }
         if (!(spec.access & (BRK_IO_IN | BRK_IO_OUT)) || (spec.access & ~(BRK_IO_IN | BRK_IO_OUT)))
         {
             error = "a NextREG breakpoint watches read or write";
-            return BRK_INVALID;
+            return false;
         }
         if (spec.nrDoors == 0 || (spec.nrDoors & ~BRK_NR_DOOR_ALL))
         {
             error = "doors: nextreg, port, copper";
-            return BRK_INVALID;
+            return false;
         }
         if (spec.access == BRK_IO_IN && !(spec.nrDoors & BRK_NR_DOOR_PORT))
         {
             error = "a NextREG register is read through port #253B only (door port)";
-            return BRK_INVALID;
+            return false;
         }
     }
     else if (spec.spacePage != 0xFFFF)
@@ -381,12 +381,12 @@ uint16_t BreakpointManager::AddBreakpoint(const BreakpointSpec& spec, std::strin
         if (spec.type != BRK_MEMORY || (spec.access & BRK_MEM_EXECUTE) || !(spec.access & (BRK_MEM_READ | BRK_MEM_WRITE)))
         {
             error = "a page of another memory space (vramN) takes read and write watchpoints";
-            return BRK_INVALID;
+            return false;
         }
         if (spec.hasPage || spec.slotOnly || (spec.address >> 14) != (end >> 14))
         {
             error = "a vram watchpoint's range stays inside its 16 KB page (offsets 0..#3FFF)";
-            return BRK_INVALID;
+            return false;
         }
     }
     else if (spec.type == BRK_MEMORY)
@@ -394,12 +394,12 @@ uint16_t BreakpointManager::AddBreakpoint(const BreakpointSpec& spec, std::strin
         if (spec.portMask != 0xFFFF)
         {
             error = "a mask applies to port breakpoints";
-            return BRK_INVALID;
+            return false;
         }
         if (!(spec.access & (BRK_MEM_EXECUTE | BRK_MEM_READ | BRK_MEM_WRITE)))
         {
             error = "a memory breakpoint watches execute, read or write";
-            return BRK_INVALID;
+            return false;
         }
         if (spec.hasPage)
         {
@@ -407,31 +407,31 @@ uint16_t BreakpointManager::AddBreakpoint(const BreakpointSpec& spec, std::strin
             {
                 error = std::string(_target ? "this CPU has no page " : "this machine has no page ") +
                         PageKindName(spec.pageType) + std::to_string(spec.page);
-                return BRK_INVALID;
+                return false;
             }
             if (spec.pageOffset != 0xFFFF)
             {
                 if (static_cast<uint32_t>(spec.pageOffset) + (end - spec.address) > 0x3FFF)
                 {
                     error = "a range on a page stays inside one 16K page";
-                    return BRK_INVALID;
+                    return false;
                 }
             }
             else if ((spec.address >> 14) != (end >> 14))
             {
                 error = "a range on a page stays inside one 16K page (its offsets come from the address)";
-                return BRK_INVALID;
+                return false;
             }
         }
         else if (spec.pageOffset != 0xFFFF)
         {
             error = "an offset in the page applies to a breakpoint on a page";
-            return BRK_INVALID;
+            return false;
         }
         else if (spec.slotOnly)
         {
             error = "slot_only applies to a breakpoint on a page";
-            return BRK_INVALID;
+            return false;
         }
     }
     else if (spec.type == BRK_KEYBOARD)
@@ -439,19 +439,19 @@ uint16_t BreakpointManager::AddBreakpoint(const BreakpointSpec& spec, std::strin
         if (spec.hasEnd || spec.hasPage || spec.slotOnly || spec.spacePage != 0xFFFF || spec.portMask != 0xFFFF)
         {
             error = "a keyboard breakpoint takes a key and press / release only";
-            return BRK_INVALID;
+            return false;
         }
         uint8_t row = 0;
         uint8_t bit = 0;
         if (spec.address != BRK_KEY_ANY && !Keyboard::MatrixPosition(static_cast<ZXKeysEnum>(spec.address), row, bit))
         {
             error = "a keyboard breakpoint takes a key of the matrix (a cursor or other combined key: its base key)";
-            return BRK_INVALID;
+            return false;
         }
         if (!(spec.access & (BRK_KEY_PRESS | BRK_KEY_RELEASE)) || (spec.access & ~(BRK_KEY_PRESS | BRK_KEY_RELEASE)))
         {
             error = "a keyboard breakpoint watches press or release";
-            return BRK_INVALID;
+            return false;
         }
     }
     else if (spec.type == BRK_IO)
@@ -459,36 +459,89 @@ uint16_t BreakpointManager::AddBreakpoint(const BreakpointSpec& spec, std::strin
         if (spec.hasPage || spec.slotOnly)
         {
             error = "a page applies to execution, read and write breakpoints";
-            return BRK_INVALID;
+            return false;
         }
         if (!(spec.access & (BRK_IO_IN | BRK_IO_OUT)))
         {
             error = "a port breakpoint watches in or out";
-            return BRK_INVALID;
+            return false;
         }
     }
     else
     {
         error = "unsupported breakpoint type";
-        return BRK_INVALID;
+        return false;
     }
     if (spec.hitMode != BRK_HIT_ALWAYS && spec.hitTarget == 0)
     {
         error = "a hit policy needs a target of 1 or more";
-        return BRK_INVALID;
+        return false;
     }
-    BreakpointConditionPtr condition;
+    BreakpointConditionPtr compiled;
     if (!spec.condition.empty())
     {
         if (!TakesCondition(spec.type) || spec.spacePage != 0xFFFF)
         {
             error = kConditionTypes;
+            return false;
+        }
+        compiled = CompileCondition(spec.type, spec.access, spec.condition, spec.conditionDialect, error);
+        if (!compiled)
+            return false;
+    }
+
+    if (!spec.stop && spec.tapSink != BRK_NO_TAP)
+    {
+        error = "a tap never stops: 'stop' false is for a breakpoint of its own";
+        return false;
+    }
+    const uint32_t hitLog = spec.hitLog == BreakpointSpec::kHitLogDefault
+                                ? (spec.stop ? 0u : BreakpointHitLog::kDefaultCapacity)
+                                : spec.hitLog;
+    if (hitLog != 0 && spec.stop)
+    {
+        error = "a hit log is kept by a breakpoint that only counts: 'hit_log' needs 'stop' false";
+        return false;
+    }
+    if (hitLog > BreakpointHitLog::kMaxCapacity)
+    {
+        error = "'hit_log' keeps at most " + std::to_string(BreakpointHitLog::kMaxCapacity) + " hits";
+        return false;
+    }
+    // The card's CPU: its memory, ports and events; the main CPU's also its events and the chips' registers
+    if ((spec.stop ? spec.tapSink : BRK_COUNT_TAP) != BRK_NO_TAP && spec.type != BRK_MEMORY && spec.type != BRK_IO &&
+        spec.type != BRK_EVENT && !(spec.type == BRK_CHIPREG && !_target))
+    {
+        const char* what = spec.stop ? "a tap" : "a breakpoint that only counts";
+        error = std::string(what) + (_target ? " watches memory, ports or card events"
+                                             : " watches memory, ports, machine events or chip registers");
+        return false;
+    }
+    if (condition)
+        *condition = compiled;
+    return true;
+}
+
+uint16_t BreakpointManager::AddBreakpoint(const BreakpointSpec& spec, std::string& error)
+{
+    if (spec.bank8k != 0xFFFF && spec.pageOffset == 0xFFFF) [[unlikely]]
+    {
+        // An 8K bank: its 16K page, the offset its half plus the address's place in its 8K slot (ValidateSpec)
+        const uint16_t last = spec.hasEnd ? spec.addressEnd : spec.address;
+        if (last >= spec.address && (spec.address >> 13) != (last >> 13))
+        {
+            error = "a range on an 8K bank stays inside one 8K slot";
             return BRK_INVALID;
         }
-        condition = CompileCondition(spec.type, spec.access, spec.condition, spec.conditionDialect, error);
-        if (!condition)
-            return BRK_INVALID;
+        BreakpointSpec page = spec;
+        page.pageOffset = static_cast<uint16_t>(((spec.bank8k & 1) << 13) | (spec.address & 0x1FFF));
+        page.bank8k = 0xFFFF;
+        return AddBreakpoint(page, error);
     }
+    BreakpointConditionPtr condition;
+    if (!ValidateSpec(spec, error, &condition))
+        return BRK_INVALID;
+    const uint16_t end = spec.hasEnd ? spec.addressEnd : spec.address;
 
     ChangeScope change(*this);
     auto* d = new BreakpointDescriptor();
@@ -529,41 +582,13 @@ uint16_t BreakpointManager::AddBreakpoint(const BreakpointSpec& spec, std::strin
         d->owner = spec.owner;
     d->shared = spec.shared;
     d->hidden = spec.hidden;
-    if (!spec.stop && spec.tapSink != BRK_NO_TAP)
-    {
-        delete d;
-        error = "a tap never stops: 'stop' false is for a breakpoint of its own";
-        return BRK_INVALID;
-    }
     // The per-hit record (PLAN #122 V4): a breakpoint that only counts keeps one unless asked for none
     const uint32_t hitLog = spec.hitLog == BreakpointSpec::kHitLogDefault
                                 ? (spec.stop ? 0u : BreakpointHitLog::kDefaultCapacity)
                                 : spec.hitLog;
-    if (hitLog != 0 && spec.stop)
-    {
-        delete d;
-        error = "a hit log is kept by a breakpoint that only counts: 'hit_log' needs 'stop' false";
-        return BRK_INVALID;
-    }
-    if (hitLog > BreakpointHitLog::kMaxCapacity)
-    {
-        delete d;
-        error = "'hit_log' keeps at most " + std::to_string(BreakpointHitLog::kMaxCapacity) + " hits";
-        return BRK_INVALID;
-    }
     const uint8_t tapSink = spec.stop ? spec.tapSink : BRK_COUNT_TAP;
     if (tapSink != BRK_NO_TAP)
     {
-        // The card's CPU: its memory, ports and events; the main CPU's also its events and the chips' registers
-        if (spec.type != BRK_MEMORY && spec.type != BRK_IO && spec.type != BRK_EVENT &&
-            !(spec.type == BRK_CHIPREG && !_target))
-        {
-            delete d;
-            const char* what = spec.stop ? "a tap" : "a breakpoint that only counts";
-            error = std::string(what) + (_target ? " watches memory, ports or card events"
-                                                 : " watches memory, ports, machine events or chip registers");
-            return BRK_INVALID;
-        }
         d->tapSink = tapSink;
         d->tapCookie = tapSink == BRK_COUNT_TAP ? 0 : spec.tapCookie;
     }

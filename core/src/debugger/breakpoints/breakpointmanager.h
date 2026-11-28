@@ -508,6 +508,9 @@ public:
     /// (range order, a physical range inside one page, the page exists, masks only on ports, a hit target
     /// for the counting modes) and adds it. BRK_INVALID with the reason in `error`
     uint16_t AddBreakpoint(const BreakpointSpec& spec, std::string& error);
+    /// The checks of AddBreakpoint(spec) alone, nothing added (an import checks every entry before it adds one):
+    /// false with the reason in `error`; `condition`, when given, takes the compiled condition
+    bool ValidateSpec(const BreakpointSpec& spec, std::string& error, BreakpointConditionPtr* condition = nullptr) const;
     /// A copy of the breakpoint, null for an unknown id
     BreakpointSnapshot GetBreakpointById(uint16_t breakpointID) const;
     bool RemoveBreakpoint(BreakpointDescriptor* descriptor);
