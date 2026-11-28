@@ -252,6 +252,8 @@ void Cpu::JitInitFromEnv()
 {
     if (const char* e = std::getenv("UNREAL_XTENSA_JIT"))
         jitOn_ = e[0] == '1';
+    if (const char* e = std::getenv("UNREAL_XTENSA_JIT_WINDOWED"))
+        jitWindowed_ = e[0] != '0';
     if (const char* e = std::getenv("UNREAL_XTENSA_JIT_HOT"))
         jitHot_ = static_cast<uint32_t>(std::max(1, std::atoi(e)));
 }
@@ -267,15 +269,20 @@ void Cpu::JitCompile(Block& head)
 
     // the region: blocks reachable from the head by direct branches, jumps, fall-throughs and its loop's back edge.
     // Its loop: the live one, else the first LOOP found (a second pass then splits the blocks at its end).
+    // A head that is one ENTRY: the region starts after it (Exec runs the ENTRY, see enterBlock)
+    const bool entryHead = jitWindowed_ && head.count == 1 && head.insns[0].op == Op::Entry && head.insns[0].b <= 3;
+    const uint32_t start = entryHead ? head.end : head.start;
     RegionLoop loop;
     if (state_.lcount != 0)
         loop = {true, state_.lbeg, state_.lend};
     std::vector<RegionBlock> blocks;
+    std::vector<uint32_t> retw;
     for (int pass = 0; pass < 2; ++pass)
     {
         blocks.clear();
+        retw.clear();
         RegionLoop found;
-        if (!Discover(head.start, loop, blocks, found))
+        if (!Discover(start, loop, blocks, found, retw))
             break;
         if (loop.has || !found.has)
             break;
@@ -294,14 +301,18 @@ void Cpu::JitCompile(Block& head)
         ++jitStats_.rejected;
         return;
     }
-    uint32_t lo = 0xFFFFFFFFu, hi = 0;
+    uint32_t lo = entryHead ? head.start : 0xFFFFFFFFu, hi = 0;
     uint8_t group = 0;
+    if (!jitWindowed_)
+        retw.clear();
     for (const RegionBlock& rb : blocks)
     {
         lo = std::min(lo, rb.start);
         hi = std::max(hi, rb.end);
         for (uint32_t k = 0; k < rb.native; ++k)
             group = std::max(group, rb.insns[k].maxGroup);
+        if (jitWindowed_ && rb.native < rb.count && (rb.insns[rb.native].op == Op::Retw || rb.insns[rb.native].op == Op::RetwN))
+            retw.push_back(rb.insns[rb.native].pc);
     }
 
     if (!jitArena_)
@@ -318,6 +329,8 @@ void Cpu::JitCompile(Block& head)
         {
             kv.second->jit = nullptr;
             kv.second->jitTried = false;
+            kv.second->jitEntry = false;
+            kv.second->jitRetw.clear();
             kv.second->hot = 0;
         }
         jitArena_->used = 0;
@@ -345,9 +358,14 @@ void Cpu::JitCompile(Block& head)
     head.jitGroup = group;
     head.jitLoopEnd = loop.has ? loop.end : 0;
     head.jitHasLoop = loop.has;
+    head.jitEntry = entryHead;
+    std::sort(retw.begin(), retw.end());
+    retw.erase(std::unique(retw.begin(), retw.end()), retw.end());
+    head.jitRetw = std::move(retw);
 }
 
-bool Cpu::Discover(uint32_t headPc, const RegionLoop& loop, std::vector<RegionBlock>& blocks, RegionLoop& found)
+bool Cpu::Discover(uint32_t headPc, const RegionLoop& loop, std::vector<RegionBlock>& blocks, RegionLoop& found,
+                   std::vector<uint32_t>& retwHeads)
 {
     constexpr size_t kMaxBlocks = 64;
     constexpr uint32_t kMaxInsns = 2048;
@@ -377,7 +395,11 @@ bool Cpu::Discover(uint32_t headPc, const RegionLoop& loop, std::vector<RegionBl
                 }
         const uint32_t native = NativePrefix(b->insns.data(), count, loop);
         if (native == 0 && !blocks.empty())
+        {
+            if (b->insns[0].op == Op::Retw || b->insns[0].op == Op::RetwN)
+                retwHeads.push_back(pc); // the region leaves to a RETW: Exec runs it (jitLeft)
             continue; // nothing native: an exit to it costs less than a block that exits at once
+        }
         for (uint32_t k = 0; k < count; ++k)
             if (IsLoopOp(b->insns[k].op) && !found.has)
                 found = {true, b->insns[k].pc + 3, static_cast<uint32_t>(b->insns[k].imm)};
