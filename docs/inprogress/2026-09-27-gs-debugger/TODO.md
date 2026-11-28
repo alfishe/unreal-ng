@@ -277,10 +277,10 @@ Done when the §8A.10 scenarios V-1 to V-6 pass with their golden logs (design �
 
 ### Phase 5 (U1, U1a, U2, B3; design §10) — the GUI skin
 
-12. [ ] **Main debugger** per [gui-main-debugger.md](../2026-09-28-debugger-model/gui-main-debugger.md), its
-    acceptance checklist.
-13. [ ] **Card debugger** per [gui-card-debugger.md](../2026-09-28-debugger-model/gui-card-debugger.md) (GS, then
-    NeoGS): two Qt windows paused together, its acceptance checklists.
+12. [x] ~~**Main debugger** per [gui-main-debugger.md](../2026-09-28-debugger-model/gui-main-debugger.md), its
+    acceptance checklist.~~ Superseded by the owner decisions of 2026-11-21 below (P5.1-P5.6, all done).
+13. [x] ~~**Card debugger** per [gui-card-debugger.md](../2026-09-28-debugger-model/gui-card-debugger.md) (GS, then
+    NeoGS): two Qt windows paused together, its acceptance checklists.~~ Superseded as item 12.
 
 Owner decisions 2026-11-21: phase 5 extends the two debuggers that exist (the embedded one in unreal-qt and eCat,
 debuggers/qt), not a new window system; both get each step in parallel. Both already debug the card's CPU (a tab per
