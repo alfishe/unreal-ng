@@ -171,14 +171,10 @@
 #if defined(__GNUC__) && !defined(__llvm__) && !defined(__INTEL_COMPILER) && __GNUC__ < 5
 #define CLI11_HAS_CODECVT 0
 #else
-#define CLI11_HAS_CODECVT 1
-#include <codecvt>
+#define CLI11_HAS_CODECVT 1  // unreal-ng: narrow_impl / widen_impl convert by hand, no <codecvt>
 #endif
 #else
 #if defined(CLI11_HAS_CODECVT)
-#if CLI11_HAS_CODECVT > 0
-#include <codecvt>
-#endif
 #else
 #define CLI11_HAS_CODECVT 0
 #endif
@@ -323,72 +319,94 @@ template <typename F> CLI11_NODISCARD CLI11_INLINE scope_guard_t<F> scope_guard(
 
 #endif  // !CLI11_HAS_CODECVT
 
-CLI11_DIAGNOSTIC_PUSH
-CLI11_DIAGNOSTIC_IGNORE_DEPRECATED
-
+// unreal-ng: UTF-8 <-> wchar_t by hand (UTF-16 with surrogate pairs where wchar_t is 16 bits, as on Windows; UTF-32
+// elsewhere), not through std::wstring_convert / <codecvt>: deprecated in C++17 (the macOS 27.2 SDK's libc++ warns
+// at every instantiation, MSVC needs _SILENCE_CXX17_CODECVT_HEADER_DEPRECATION_WARNING) and gone in C++26. Invalid
+// input throws std::range_error, as wstring_convert did
 CLI11_INLINE std::string narrow_impl(const wchar_t *str, std::size_t str_size) {
-#if CLI11_HAS_CODECVT
-#ifdef _WIN32
-    return std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>>().to_bytes(str, str + str_size);
-
-#else
-    return std::wstring_convert<std::codecvt_utf8<wchar_t>>().to_bytes(str, str + str_size);
-
-#endif  // _WIN32
-#else   // CLI11_HAS_CODECVT
-    (void)str_size;
-    std::mbstate_t state = std::mbstate_t();
-    const wchar_t *it = str;
-
-    std::string old_locale = std::setlocale(LC_ALL, nullptr);
-    auto sg = scope_guard([&] { std::setlocale(LC_ALL, old_locale.c_str()); });
-    set_unicode_locale();
-
-    std::size_t new_size = std::wcsrtombs(nullptr, &it, 0, &state);
-    if(new_size == static_cast<std::size_t>(-1)) {
-        throw std::runtime_error("CLI::narrow: conversion error in std::wcsrtombs at offset " +
-                                 std::to_string(it - str));
+    std::string result;
+    result.reserve(str_size);
+    for(std::size_t i = 0; i < str_size; ++i) {
+        std::uint32_t cp = static_cast<std::uint32_t>(str[i]);
+        if constexpr(sizeof(wchar_t) == 2) {
+            cp &= 0xFFFFu;
+            if(cp >= 0xD800u && cp <= 0xDBFFu) {
+                if(i + 1 >= str_size)
+                    throw std::range_error("CLI::narrow: unpaired high surrogate");
+                const std::uint32_t low = static_cast<std::uint32_t>(str[i + 1]) & 0xFFFFu;
+                if(low < 0xDC00u || low > 0xDFFFu)
+                    throw std::range_error("CLI::narrow: unpaired high surrogate");
+                cp = 0x10000u + ((cp - 0xD800u) << 10) + (low - 0xDC00u);
+                ++i;
+            } else if(cp >= 0xDC00u && cp <= 0xDFFFu) {
+                throw std::range_error("CLI::narrow: unpaired low surrogate");
+            }
+        } else if(cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) {
+            throw std::range_error("CLI::narrow: not a Unicode code point");
+        }
+        if(cp < 0x80u) {
+            result.push_back(static_cast<char>(cp));
+        } else if(cp < 0x800u) {
+            result.push_back(static_cast<char>(0xC0u | (cp >> 6)));
+            result.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+        } else if(cp < 0x10000u) {
+            result.push_back(static_cast<char>(0xE0u | (cp >> 12)));
+            result.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+            result.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+        } else {
+            result.push_back(static_cast<char>(0xF0u | (cp >> 18)));
+            result.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
+            result.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+            result.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+        }
     }
-    std::string result(new_size, '\0');
-    std::wcsrtombs(const_cast<char *>(result.data()), &str, new_size, &state);
-
     return result;
-
-#endif  // CLI11_HAS_CODECVT
 }
 
 CLI11_INLINE std::wstring widen_impl(const char *str, std::size_t str_size) {
-#if CLI11_HAS_CODECVT
-#ifdef _WIN32
-    return std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>>().from_bytes(str, str + str_size);
-
-#else
-    return std::wstring_convert<std::codecvt_utf8<wchar_t>>().from_bytes(str, str + str_size);
-
-#endif  // _WIN32
-#else   // CLI11_HAS_CODECVT
-    (void)str_size;
-    std::mbstate_t state = std::mbstate_t();
-    const char *it = str;
-
-    std::string old_locale = std::setlocale(LC_ALL, nullptr);
-    auto sg = scope_guard([&] { std::setlocale(LC_ALL, old_locale.c_str()); });
-    set_unicode_locale();
-
-    std::size_t new_size = std::mbsrtowcs(nullptr, &it, 0, &state);
-    if(new_size == static_cast<std::size_t>(-1)) {
-        throw std::runtime_error("CLI::widen: conversion error in std::mbsrtowcs at offset " +
-                                 std::to_string(it - str));
+    std::wstring result;
+    result.reserve(str_size);
+    std::size_t i = 0;
+    while(i < str_size) {
+        const std::uint32_t lead = static_cast<unsigned char>(str[i]);
+        std::uint32_t cp = 0;
+        std::size_t extra = 0;
+        if(lead < 0x80u) {
+            cp = lead;
+        } else if(lead >= 0xC2u && lead <= 0xDFu) {
+            cp = lead & 0x1Fu;
+            extra = 1;
+        } else if(lead >= 0xE0u && lead <= 0xEFu) {
+            cp = lead & 0x0Fu;
+            extra = 2;
+        } else if(lead >= 0xF0u && lead <= 0xF4u) {
+            cp = lead & 0x07u;
+            extra = 3;
+        } else {
+            throw std::range_error("CLI::widen: invalid UTF-8 at offset " + std::to_string(i));
+        }
+        for(std::size_t k = 1; k <= extra; ++k) {
+            if(i + k >= str_size)
+                throw std::range_error("CLI::widen: truncated UTF-8 at offset " + std::to_string(i));
+            const std::uint32_t next = static_cast<unsigned char>(str[i + k]);
+            if((next & 0xC0u) != 0x80u)
+                throw std::range_error("CLI::widen: invalid UTF-8 at offset " + std::to_string(i));
+            cp = (cp << 6) | (next & 0x3Fu);
+        }
+        const bool overlong = (extra == 2 && cp < 0x800u) || (extra == 3 && cp < 0x10000u);
+        if(overlong || cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu))
+            throw std::range_error("CLI::widen: invalid UTF-8 at offset " + std::to_string(i));
+        if(cp >= 0x10000u && sizeof(wchar_t) == 2) {
+            cp -= 0x10000u;
+            result.push_back(static_cast<wchar_t>(0xD800u + (cp >> 10)));
+            result.push_back(static_cast<wchar_t>(0xDC00u + (cp & 0x3FFu)));
+        } else {
+            result.push_back(static_cast<wchar_t>(cp));
+        }
+        i += extra + 1;
     }
-    std::wstring result(new_size, L'\0');
-    std::mbsrtowcs(const_cast<wchar_t *>(result.data()), &str, new_size, &state);
-
     return result;
-
-#endif  // CLI11_HAS_CODECVT
 }
-
-CLI11_DIAGNOSTIC_POP
 
 }  // namespace detail
 

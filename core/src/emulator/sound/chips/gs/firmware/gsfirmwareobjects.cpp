@@ -2,6 +2,7 @@
 
 #include <array>
 
+#include <algorithm>
 #include <cstdio>
 
 #include "3rdparty/unreal-z80/z80cpu.h"
@@ -434,11 +435,24 @@ StateNode GSReadFirmwareObjects(const GeneralSoundCard& card, const GSFirmwarePr
         node["name"] = instance.name;
         node["struct"] = instance.structName;
         node["at"] = PlaceText(instance.place, instance.page, instance.address);
-        node["count"] = static_cast<int64_t>(instance.count);
+        // The rows that exist: all, or as many as the firmware's counter says. None on a card without this RAM
+        uint32_t existing = instance.count;
+        uint8_t probe = 0;
+        if (instance.countAt)
+        {
+            uint8_t counter = 0;
+            existing = !bytes.Byte(GSPlace::Window, 0, instance.countAt, counter) || counter <= instance.countBase
+                           ? 0
+                           : std::min<uint32_t>(instance.count, (counter - instance.countBase) * instance.countPer);
+        }
+        if (!bytes.Byte(instance.place, instance.page, instance.address, probe))
+            existing = 0;
+        node["count"] = static_cast<int64_t>(existing);
+        node["capacity"] = static_cast<int64_t>(instance.count);
         node["size"] = static_cast<int64_t>(info->size);
         StateNode rows = StateNode::Array();
         const uint32_t step = instance.stride ? instance.stride : info->size;
-        for (uint32_t i = 0; i < instance.count; i++)
+        for (uint32_t i = 0; i < existing; i++)
         {
             const uint32_t address = instance.address + i * step;
             StateNode row = StateNode::Object();
@@ -641,6 +655,9 @@ std::string GSFirmwareObjectsText(const StateNode& body)
         return error->s;
     text += "profile " + body.find("profile")->s + " (" + body.find("title")->s + ")\n";
     for (const StateNode& instance : body.find("instances")->items)
+    {
+        if (instance.find("rows")->items.empty())
+            text += instance.find("name")->s + ": none\n";
         for (const StateNode& row : instance.find("rows")->items)
         {
             text += instance.find("name")->s + "[" + std::to_string(row.find("index")->i) + "] @" + row.find("at")->s + ":";
@@ -649,6 +666,7 @@ std::string GSFirmwareObjectsText(const StateNode& body)
                 text += (i ? ", " : " ") + fields->members[i].first + " " + ValueText(fields->members[i].second);
             text += "\n";
         }
+    }
     for (const char* list : {"variables", "window_variables"})
         for (const StateNode& v : body.find(list)->items)
         {

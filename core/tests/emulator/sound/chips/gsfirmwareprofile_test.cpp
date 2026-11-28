@@ -470,6 +470,138 @@ TEST(GSFirmwareProfile_Test, TheObjectsReadFromTheirPhysicalPage)
         << GSFirmwareObjectsText(body);
 }
 
+namespace
+{
+/// A host of its own for a classic card: every wait bounded, the card run in small steps
+struct CardHost
+{
+    SoundChip_GeneralSound& card;
+
+    /// Up to 100 M card cycles: after a module's load the firmware converts the whole rest of its RAM
+    bool wait(uint8_t bit)
+    {
+        for (int i = 0; i < 200000 && (card.getStatusRaw() & bit); i++)
+            card.runFor(500);
+        return !(card.getStatusRaw() & bit);
+    }
+    bool command(uint8_t code)
+    {
+        card.portDeviceOutMethod(GeneralSoundCard::PORT_COMMAND, code);
+        return wait(0x01);
+    }
+    bool data(uint8_t value)
+    {
+        card.portDeviceOutMethod(GeneralSoundCard::PORT_DATA, value);
+        return wait(0x80);
+    }
+    /// A command with a parameter before it
+    bool command(uint8_t code, uint8_t parameter)
+    {
+        card.portDeviceOutMethod(GeneralSoundCard::PORT_DATA, parameter);
+        return command(code);
+    }
+    /// #30 / #38: the handle, then the bytes between #D1 and #D2
+    bool load(uint8_t code, const std::vector<uint8_t>& bytes)
+    {
+        bool ok = command(code);
+        card.portDeviceInMethod(GeneralSoundCard::PORT_DATA);
+        ok = ok && command(0xD1);
+        for (uint8_t byte : bytes)
+            ok = ok && data(byte);
+        ok = ok && command(0xD2);
+        // The firmware parses (a module: and converts) after it acknowledged #D2; #23 is taken once it is done
+        ok = ok && command(0x23);
+        card.portDeviceInMethod(GeneralSoundCard::PORT_DATA);
+        return ok;
+    }
+};
+
+const std::vector<StateNode>& Rows(const StateNode& body, const std::string& name)
+{
+    for (const StateNode& instance : body.find("instances")->items)
+        if (instance.find("name")->s == name)
+            return instance.find("rows")->items;
+    static const std::vector<StateNode> none;
+    ADD_FAILURE() << "no table " << name;
+    return none;
+}
+
+int64_t Field(const StateNode& row, const char* name)
+{
+    const StateNode* value = row.find("fields")->find(name);
+    return value ? value->i : -1;
+}
+}  // namespace
+
+/// The built-in channel, effect and module sample tables of each classic ROM: what the host loads and sets over the
+/// protocol is what the tables say, and an empty table has no rows
+TEST(GSFirmwareProfile_Test, TheStockTablesHoldTheLoadedEffectAndModule)
+{
+    for (const GSFirmwareProfile* profile : ClassicBuiltins())
+    {
+        SCOPED_TRACE(profile->id);
+        FirmwareCard card(std::string("rom/") + profile->id + ".rom");
+        for (int i = 0; i < 1000 && !card.chip->isReadyForCommands(); i++)
+            card.chip->runFor(240000);
+        ASSERT_TRUE(card.chip->isReadyForCommands());
+        card.chip->runFor(240000);
+        CardHost host{*card.chip};
+
+        StateNode body = GSReadFirmwareObjects(*card.chip, *profile);
+        EXPECT_EQ(Rows(body, "moduleChannels").size(), 8u);
+        EXPECT_EQ(Rows(body, "fxChannels").size(), 8u);
+        EXPECT_TRUE(Rows(body, "fx").empty()) << "no effect loaded";
+        EXPECT_TRUE(Rows(body, "moduleSamples").empty()) << "no module loaded";
+        EXPECT_NE(GSFirmwareObjectsText(body).find("fx: none"), std::string::npos);
+
+        // A module of one empty pattern and two samples, loaded first (the firmware parses it at the start of its
+        // RAM); its table is filled as it loads
+        std::vector<uint8_t> mod(1084 + 1024 + 32 + 64, 0);
+        const auto sample = [&mod](int index, uint16_t words, uint8_t volume) {
+            uint8_t* header = mod.data() + 20 + 30 * index;
+            header[22] = static_cast<uint8_t>(words >> 8);
+            header[23] = static_cast<uint8_t>(words);
+            header[25] = volume;
+            header[29] = 1;
+        };
+        sample(0, 16, 50);
+        sample(1, 32, 33);
+        mod[950] = 1;
+        std::copy_n("M.K.", 4, mod.begin() + 1080);
+        ASSERT_TRUE(host.load(0x30, mod));
+        body = GSReadFirmwareObjects(*card.chip, *profile);
+        const std::vector<StateNode> samples = Rows(body, "moduleSamples");
+        ASSERT_EQ(samples.size(), 31u);
+        EXPECT_EQ(Field(samples[0], "vol"), 50);
+        EXPECT_EQ(Field(samples[1], "vol"), 33);
+        EXPECT_EQ(Field(samples[0], "end") - Field(samples[0], "start"), 32) << "16 words";
+
+        // An effect: 300 bytes, then its volume, priority and note
+        ASSERT_TRUE(host.load(0x38, std::vector<uint8_t>(300, 0x40)));
+        ASSERT_TRUE(host.command(0x41, 0x23));
+        ASSERT_TRUE(host.command(0x45, 0x55));
+        ASSERT_TRUE(host.command(0x40, 48));
+        body = GSReadFirmwareObjects(*card.chip, *profile);
+        ASSERT_EQ(Rows(body, "fx").size(), 1u);
+        const StateNode& fx = Rows(body, "fx")[0];
+        EXPECT_EQ(Field(fx, "length"), 300);
+        EXPECT_EQ(Field(fx, "vol"), 0x23);
+        EXPECT_EQ(Field(fx, "priority"), 0x55);
+        EXPECT_EQ(Field(fx, "note"), 48);
+        EXPECT_EQ(Field(fx, "loop") >> 16, 0xFF) << "no loop";
+
+        // Played: one effect channel takes the header's note, volume and priority
+        ASSERT_TRUE(host.command(0x39, 1));
+        card.chip->runFor(2000);
+        body = GSReadFirmwareObjects(*card.chip, *profile);
+        int playing = 0;
+        for (const StateNode& channel : Rows(body, "fxChannels"))
+            playing += Field(channel, "note") == 48 && Field(channel, "priority") == 0x55 &&
+                       Field(channel, "masterVol") == 0x23;
+        EXPECT_EQ(playing, 1) << GSFirmwareObjectsText(body);
+    }
+}
+
 /// The generator's profile (tools/gsfirmware/profile_from_source.py, M8) parses, and the commands the v1.05a sources
 /// dispatch to a handler are exactly the ones the built-in profile names
 TEST(GSFirmwareProfile_Test, TheGeneratedProfileNamesTheBuiltinCommands)

@@ -302,7 +302,10 @@ The GS side of GS games is studied through workarounds (gs_session.py, 589 lines
 
 **Still present.** **Unverified** (not checked in code).
 
-**Outcome (2026-11-27).** Open.
+**Outcome (2026-11-28).** Verified, no change. The card's port reads record the byte read since `32c862780`
+(`soundchip_gs_porttrace_test.cpp`; live on v1.05a: the COMRG read after the host's `#23` holds 35). SZX has no NeoGS
+block, only the classic card's, without its timing and mailbox: a limit of the format, which the save and load
+reports say; a `ttd dump` keeps a NeoGS whole.
 
 **Proposal.**
 Check the history writer for the COMRG read value; check the SZX writer for NeoGS and GS blocks; fix and add tests.
@@ -622,7 +625,8 @@ games/nether-earth-gs/work/stage1/NOTES.md, lines 76-92.
 A GS state verb: the GS CPU registers, the firmware's channel and sample tables, decoded.
 Combine with F7.
 
-**Outcome (2026-11-27).** Open.
+**Outcome (2026-11-28).** Done. The variables by name since `8626acfaa` (`gs firmware`, `audio_gs_firmware`);
+added: the channel records, effect headers and module samples of the classic ROMs v1.04 / v1.05a / v1.05b as tables.
 
 **Priority / size.** P3, M.
 
@@ -853,13 +857,13 @@ games/nether-earth-editor/work/edB/NOTES.md, lines 4-5.
 | V3 | Lab machine preset in one call; `keys set` | Verb | P2 | M | Yes | done 2026-11-26 (`df5cd5b79`) as the verb `preset` (created beside the existing instances, selected only with `select=true`) and `keys set` |
 | E1 | Unknown action lists valid ones, "did you mean" | Ergonomics | P2 | S | Yes | done 2026-11-25 (`96aea1d42`) |
 | E2 | Bumpy: mouse on `$DF`; features in MCP; mouse / Kempston discoverability | Ergonomics | P2 | S | Capability exists, not discoverable | done 2026-11-26 (`df5cd5b79`) |
-| F7 | GS COMRG value 0; NeoGS not in SZX | Fault | P3 | M | Unverified | open |
+| F7 | GS COMRG value 0; NeoGS not in SZX | Fault | P3 | M | Unverified | closed 2026-11-28: no fault left |
 | F8 | Port history buffered until off; frame counter reset on load | Fault | P3 | S | Unverified | verified 2026-11-24: no fault, no change |
 | F9 | L1 false `root` at a snapshot's first PC | Fault | P3 | S | Unverified | done 2026-11-24 (`2683ddc69`) |
 | S4 | History / trace filters, event-only trace | Slow path | P3 | M | Unverified | done 2026-11-27 (`7f2e66962`, `f8832f6a2`) |
 | V4 | Counting breakpoints with per-hit frames (with PLAN #6) | Verb | P3 | M | Yes | done 2026-11-19 (`ac1ddd256`, Qt `2362bc50c`) |
 | V5 | L1 first / last frame per instruction; reader-PC filter | Verb | P3 | S | Unverified | done 2026-11-24 / 25 (`2683ddc69` first / last frame per instruction, `96aea1d42` `ignore_readers`) |
-| V6 | GS firmware state view | Verb | P3 | M | Unverified | open |
+| V6 | GS firmware state view | Verb | P3 | M | Unverified | done 2026-11-28 |
 | V7 | `--port-base auto` and a ports file | Verb | P3 | S | Yes | done 2026-11-25 (`96aea1d42`, launch scripts `5aeaf906a`) |
 | E3 | `frame` in `/registers` and run answers | Ergonomics | P3 | S | Yes | done (`c3ab886b3` run answers, `2683ddc69` `special.frame` in `/registers`) |
 | E4 | `memory_at` states the moment it read | Ergonomics | P3 | S | Yes | done 2026-11-19 (`9b6e49897`) |
@@ -869,7 +873,7 @@ games/nether-earth-editor/work/edB/NOTES.md, lines 4-5.
 | E8 | Capability check before a session | Ergonomics | P3 | S | Unverified | done 2026-11-24 (`2683ddc69`) |
 
 In total: 28 items (5 P1, 9 P2, 14 P3).
-On 2026-11-27: 23 done or closed, 5 open (F4, S3, F7, V6, E7).
+On 2026-11-28: 25 done or closed, 3 open (F4, S3, E7).
 F1 and E3 share the run answer; S2 carries S1 and S3 when they run long; E2 feeds V3.
 
 ## 7. Review (2026-11-12)
