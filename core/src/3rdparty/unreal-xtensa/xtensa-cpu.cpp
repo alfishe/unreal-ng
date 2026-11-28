@@ -44,6 +44,8 @@ struct Cpu::Block
     uint32_t jitLoopEnd = 0; ///< LEND of the zero-overhead loop the region runs
     uint32_t hot = 0;
     bool jitTried = false;
+    bool jitEntry = false;          ///< the block is one ENTRY: Exec runs it, the region starts after it
+    std::vector<uint32_t> jitRetw;  ///< the region's exits before a RETW / RETW.N: Exec runs the RETW at once
 #endif
 #ifdef UNREAL_XTENSA_PROFILE
     uint64_t profileEntries = 0;
@@ -1184,7 +1186,8 @@ RunResult Cpu::Run(uint64_t maxInstructions)
         if (print && (++jitStats_.runs % 100000) == 0)
             std::fprintf(stderr,
                          "xtensa-jit: native %.1f %% of %llu; regions %llu (rejected %llu) blocks %llu; entries: "
-                         "native %llu, no region %llu, window %llu, loop %llu, budget %llu\n",
+                         "native %llu, no region %llu, window %llu, loop %llu, budget %llu; ENTRY / RETW run by Exec "
+                         "%llu / %llu\n",
                          100.0 * static_cast<double>(jitStats_.insns) / static_cast<double>(jitStats_.total),
                          static_cast<unsigned long long>(jitStats_.total),
                          static_cast<unsigned long long>(jitStats_.compiles),
@@ -1194,7 +1197,9 @@ RunResult Cpu::Run(uint64_t maxInstructions)
                          static_cast<unsigned long long>(jitStats_.noRegion),
                          static_cast<unsigned long long>(jitStats_.declineGroup),
                          static_cast<unsigned long long>(jitStats_.declineLoop),
-                         static_cast<unsigned long long>(jitStats_.declineBudget));
+                         static_cast<unsigned long long>(jitStats_.declineBudget),
+                         static_cast<unsigned long long>(jitStats_.entryRuns),
+                         static_cast<unsigned long long>(jitStats_.retwRuns));
     }
 #endif
     res.pc = state_.pc;
@@ -1338,12 +1343,49 @@ enterBlock:
             ++jitStats_.declineLoop;
         else if (maxInstructions - executed - handlerCycles_ < b->count)
             ++jitStats_.declineBudget;
-        if (b->jit && b->jitGroup <= safeGroups_ && (st.lcount == 0 || st.lend < b->jitLo || st.lend > b->jitHi || (b->jitHasLoop && st.lend == b->jitLoopEnd)))
+        using JitFn = uint64_t (*)(uint32_t*, uint32_t, CpuState*, const void*, uint32_t);
+        if (b->jit && b->jitEntry)
+        {
+            // The region starts after this ENTRY. Run the ENTRY here as its handler does when no frame has to be
+            // spilled (the new frame's groups are free) and no loop ends right after it, then the region from the
+            // body with the rotated window. Otherwise the interpreter runs the ENTRY block.
+            const Insn& e = b->insns[0];
+            const uint32_t callInc = (st.ps >> 16) & 3;
+            if (callInc <= safeGroups_ && !(st.lcount != 0 && st.lend == b->end))
+            {
+                const uint32_t sp = AR(e.b) - static_cast<uint32_t>(e.imm);
+                AR(callInc * 4 + e.b) = sp;
+                st.windowBase = (st.windowBase + callInc) & 15;
+                st.windowStart |= 1u << st.windowBase;
+                UpdateSafeGroups();
+                wb4 = st.windowBase * 4;
+                ++executed;
+                ++jitStats_.entryRuns;
+                nextPc = b->end;
+                const uint64_t rem = maxInstructions - executed - handlerCycles_;
+                if (rem != 0 && b->jitGroup <= safeGroups_ &&
+                    (st.lcount == 0 || st.lend < b->jitLo || st.lend > b->jitHi || (b->jitHasLoop && st.lend == b->jitLoopEnd)))
+                {
+                    const uint64_t r = reinterpret_cast<JitFn>(b->jit)(ar, wb4, &st, l1_,
+                                                                       rem > 0x7FFFFFFFu ? 0x7FFFFFFFu : static_cast<uint32_t>(rem));
+                    const uint32_t ran = static_cast<uint32_t>(r);
+                    ++jitStats_.calls;
+                    if (ran != 0)
+                    {
+                        jitStats_.insns += ran;
+                        executed += ran;
+                        nextPc = static_cast<uint32_t>(r >> 32);
+                        goto jitLeft;
+                    }
+                }
+                goto chain; // the body in the interpreter
+            }
+        }
+        else if (b->jit && b->jitGroup <= safeGroups_ && (st.lcount == 0 || st.lend < b->jitLo || st.lend > b->jitHi || (b->jitHasLoop && st.lend == b->jitLoopEnd)))
         {
             const uint64_t rem = maxInstructions - executed - handlerCycles_;
             if (rem >= b->count)
             {
-                using JitFn = uint64_t (*)(uint32_t*, uint32_t, CpuState*, const void*, uint32_t);
                 const uint64_t r = reinterpret_cast<JitFn>(b->jit)(ar, wb4, &st, l1_,
                                                                    rem > 0x7FFFFFFFu ? 0x7FFFFFFFu : static_cast<uint32_t>(rem));
                 const uint32_t ran = static_cast<uint32_t>(r);
@@ -1353,7 +1395,7 @@ enterBlock:
                     jitStats_.insns += ran;
                     executed += ran;
                     nextPc = static_cast<uint32_t>(r >> 32);
-                    goto chain;
+                    goto jitLeft;
                 }
             }
         }
@@ -1984,6 +2026,32 @@ blockEnd: // sequential end of the block: loop-back check
 taken:
     executed += static_cast<uint64_t>(ip - begin) + 1;
     goto chain;
+
+#if UNREAL_XTENSA_JIT
+jitLeft: // a region left at nextPc; when that is one of its RETWs, run it here as its handler does, without a fill
+    for (const uint32_t at : b->jitRetw)
+        if (at == nextPc)
+        {
+            if (executed + handlerCycles_ >= maxInstructions)
+                break;
+            const uint32_t a0 = AR(0);
+            const uint32_t n = a0 >> 30;
+            const uint32_t c = st.windowBase;
+            const uint32_t rot = Rotr16(st.windowStart, c);
+            const uint32_t mm = ((rot >> 15) & 1) ? 1u : ((rot >> 14) & 1) ? 2u : ((rot >> 13) & 1) ? 3u : 0u;
+            const uint32_t m = (c - n) & 15;
+            if (n == 0 || (mm != 0 && mm != n) || !((st.windowStart >> m) & 1))
+                break; // a stop or a fill: the interpreter runs it
+            st.windowStart &= ~(1u << c);
+            st.windowBase = m;
+            UpdateSafeGroups();
+            nextPc = (nextPc & 0xC0000000u) | (a0 & 0x3FFFFFFFu);
+            ++executed;
+            ++jitStats_.retwRuns;
+            break;
+        }
+    goto chain;
+#endif
 
 chain:
     st.pc = nextPc;

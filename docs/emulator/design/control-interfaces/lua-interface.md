@@ -933,6 +933,10 @@ id = bp_key("space")           -- keyboard: the first keyboard read that sees SP
 bp_select("group:game", "disable")  -- a selection (all, an id, a kind, group:<name>): enable | disable | toggle | remove
                                -- -> {select, selected, changed, active}; a refusal: ok = false, error
 bp_groups()                    -- {ok, instance, groups = {{name, total, active, ids}, ...}}
+doc = bp_export()              -- every CPU's user breakpoints as the JSON document (a table); {cpu=, select=} keeps to
+bp_export("bps.json")          -- one CPU / a selection; a path writes the file -> {ok, path, count}
+r = bp_import(doc)             -- a table, JSON text or a path; {replace=true, cpu=, select=}: all or nothing ->
+                               -- {ok, imported, removed, skipped, ids}; refused: ok = false, code, errors {{index, code, message}}
 trace("opcode", "start")       -- profilers and traces (tracecontrol): opcode, memory, calltrace, coverage, porttrace,
 trace("audio", "start", {seconds = 2, source = "ay1"})  -- gsporttrace, pchist, aylog, audio, all; start | stop | toggle |
                                -- pause | resume | pause_toggle | clear | status -> {name, state, can_pause}

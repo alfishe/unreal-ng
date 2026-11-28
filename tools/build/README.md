@@ -125,6 +125,40 @@ One lone relink of `core-tests` (and `unreal-qt` on Linux), 2026-11-27:
 
 mold 2.30 was no faster than lld 18 on Linux.
 
+## Debug info
+
+`UNREAL_DEBUG_INFO` (CMake, Release builds) sets how much debug info the objects carry:
+
+| Value | gcc, MinGW | clang | MSVC | Used by |
+|-------|------------|-------|------|---------|
+| `full` (the CMake default) | `-g` (MinGW `-g1`) | `-g` | `/Z7`, `/DEBUG:FULL` | releases, profiling, a plain `cmake` configure |
+| `lines` | `-g1` | `-gline-tables-only` | none | `build.sh` (so `test.sh`, `ccache-master.sh`), CI |
+| `none` | none | none | none | `-DRELEASE_WITH_DEBUG_SYMBOLS=OFF` too |
+
+`lines` keeps functions, files and line numbers, so a backtrace or a crash report still points at the line; a debugger
+shows no variables. For a debugging session: `UNREAL_DEBUG_INFO=full tools/build/build.sh` (`build.sh` passes the
+variable to every configure, so the next plain call goes back to `lines`). MSVC has no line-only form: its `lines` is
+none.
+
+Measured 2026-11-28, `all` + `core-tests`, a cold build (empty own cache, no master cache), then the same build from
+that cache (warm), and a lone relink of `core-tests`:
+
+| Host | Variant | Cold | Warm | Relink | Cache | Build dir |
+|------|---------|------|------|--------|-------|-----------|
+| Linux gcc 13, 88 CPUs | `-g` | 695 s | 15 s | 2.8 s | 2.3 GB | 25 GB |
+| | `-g1` | 544 s | 7 s | 1.6 s | 562 MB | 5.5 GB |
+| | none | 530 s | 5 s | 1.2 s | 251 MB | 1.7 GB |
+| macOS clang (loaded host: times not comparable) | `-g` | 405 s | 23 s | 0.9 s | 2.2 GB | 13 GB |
+| | `-gline-tables-only` | 425 s | 21 s | | 589 MB | 2.9 GB |
+| Windows MSVC 2022, 64 CPUs | `/Z7` | 798 s | 112 s | 28-34 s | 2.8 GB | 22 GB |
+| | `/Z7` + `/DEBUG:FASTLINK` | 763 s | 99 s | 24-27 s | 2.8 GB | 23 GB |
+| | none | 655 s | 106 s | 21-24 s | 487 MB | 4.5 GB |
+| Windows MinGW gcc | `-g1` | 869 s | 106 s | 4-16 s | 504 MB | 5.9 GB |
+| | none | 809 s | 83 s | 13-15 s | 219 MB | 1.9 GB |
+
+`core-tests` on Linux: 2.8 GB with `-g`, 653 MB with `-g1`. On Windows a build from the cache costs about 100 s with
+any debug info (a hit there is far slower than on Linux), and so does the link of `core-tests`.
+
 ## Landing on master
 
 Work happens in a worktree (`scratch/wt-<name>`), never on a branch switched in the shared main checkout. When the

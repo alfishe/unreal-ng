@@ -535,3 +535,47 @@ demo is `data/examples/01-section-timing` (`profile_sections.py --native`).
   reference exactly on the 48K and the Pentagon.
 - **Limits.** The markers are CPU addresses (a paged-out copy of the code at the same address counts too); the main
   Z80 only.
+
+## 11. Import and export
+
+`BreakpointIO` (`core/src/debugger/breakpoints/breakpointio.h`) writes the user's breakpoints of every CPU (the main
+one and the sound card CPUs, `gs` / `ms`) to one JSON document and reads it back; every plane calls it, nothing else
+parses the format.
+
+```json
+{"format": "unreal-ng-breakpoints", "version": 1, "breakpoints": [
+  {"cpu": "main", "type": "memory", "access": ["exec"], "address": "0x8000", "condition": "A == 7", "group": "loop", "note": "main loop", "enabled": true},
+  {"cpu": "main", "type": "memory", "access": ["read", "write"], "address": "0xC000", "address_end": "0xC0FF", "page": "ram5", "hit_mode": "at_least", "hit_target": 3, "enabled": true},
+  {"cpu": "main", "type": "port", "access": ["in"], "address": "0x00FE", "port_mask": "0x00FF", "enabled": false},
+  {"cpu": "main", "type": "keyboard", "key": "space", "on": "both", "enabled": true},
+  {"cpu": "gs", "type": "memory", "access": ["exec"], "address": "0x0038", "stop": false, "hit_log": 10, "hit_log_keep": "last", "enabled": true}
+]}
+```
+
+- **Entry.** `cpu`, `type` (`memory`, `port`, `nextreg`, `keyboard`, `beam`, `copper`, `magic`, `event`, `chipreg`)
+  and what the kind needs: `access`, `address` / `address_end`, `page` (+ `page_offset`, `slot_only`), `port_mask`,
+  `doors`, `value` / `value_mask`, `hc`, `opcode`, `key` / `on`, `event`, `chip` / `unit`; then `condition` (its
+  canonical text), the hit policy (`hit_mode` + `hit_target`, left out for "every hit"), count-only (`stop: false`,
+  `hit_log`, `hit_log_keep`), `group`, `note`, `enabled`. Addresses are written as hex text; an import takes a
+  number or text (`0x8000`, `#8000`, `$8000`, `32768`). A field the format does not know is refused, so a misspelt
+  one never drops silently.
+- **Not kept.** Ids (an import gives new ones and answers them per entry), hit counts and hit records, the breakpoints
+  the analyzers, adapters, step traps and taps own.
+- **Scope.** `cpu` keeps to one CPU, `select` to a selection (§1; not an id: ids are not in the file). An export of a
+  card CPU without its card is `cpu_unavailable`; an import skips the entries outside the scope (`skipped`).
+- **All or nothing.** An import checks every entry in scope first (`BreakpointManager::ValidateSpec`, the checks of an
+  add): a bad field or value, a range out of order, a condition that does not compile, a card CPU without its card
+  (`cpu_unavailable`). One refusal and nothing changes; the answer lists each refused entry with its `index` and
+  code (the shared code, or `invalid_argument` when they differ). Then, per CPU in one `Batch`, `replace` removes the
+  scope's breakpoints first (`removed`) and each entry is added (`imported`, `ids: [{index, cpu, id}]`); an entry equal
+  to an existing breakpoint merges into it (`merged`), as an add does.
+- **TTD.** As `bp add`: an import while a recorded past is shown is not refused.
+
+| Plane | Export | Import |
+| :--- | :--- | :--- |
+| CLI | `bp export <file> [--cpu C] [--select S]` | `bp import <file> [--replace] [--cpu C] [--select S]` |
+| Lua | `bp_export([path][, {cpu=, select=}])`: no path answers the document as a table | `bp_import(table \| JSON text \| path[, {replace=, cpu=, select=}])` |
+| Python | `emu.bp_export(path="", cpu="", select="")`: no path answers a dict | `emu.bp_import(dict \| JSON text \| path, replace=False, cpu="", select="")` |
+| MCP | `control_execution` `bp_export` (`cpu`, `select`, `path`): the text carries the document | `bp_import` (`document` or `path`, `replace`, `cpu`, `select`): the text lists the ids or every refused entry |
+| REST | `GET /breakpoints/export?cpu=&select=`; `POST /breakpoints/export {path, cpu, select}` writes a file | `POST /breakpoints/import`: the document, or `{document \| path, replace, cpu, select}`; 400 / 404 with `errors` |
+| WebSocket | the REST routes as `call`s; an import is pushed as `breakpoints_changed` | the same |

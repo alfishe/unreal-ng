@@ -52,6 +52,28 @@ std::string RunFFmpeg(const std::vector<std::string>& args)
     return out;
 }
 
+/// UNREAL_RECORDING_FFMPEG_SCALE set for a scope: ffmpeg builds the frame from the source picture (above 1080p it
+/// always does; up to it the frame is NV12 built by the encoder)
+class ScopedFFmpegScale
+{
+public:
+    explicit ScopedFFmpegScale(bool on) { Set(on ? "1" : nullptr); }
+    ~ScopedFFmpegScale() { Set(nullptr); }
+
+private:
+    static void Set(const char* value)
+    {
+#ifdef _WIN32
+        _putenv_s("UNREAL_RECORDING_FFMPEG_SCALE", value ? value : "");
+#else
+        if (value)
+            setenv("UNREAL_RECORDING_FFMPEG_SCALE", value, 1);
+        else
+            unsetenv("UNREAL_RECORDING_FFMPEG_SCALE");
+#endif
+    }
+};
+
 /// The Y of a pixel in decoded yuv420p frames (limited range as coded: black 16, white 235)
 uint8_t LumaAt(const std::string& frames, size_t frame, uint32_t x, uint32_t y)
 {
@@ -60,69 +82,77 @@ uint8_t LumaAt(const std::string& frames, size_t frame, uint32_t x, uint32_t y)
 }
 }  // namespace
 
-/// A fixed frame built by ffmpeg from the source picture: a picture that changes size starts a new segment, and the
-/// file is the segments one after another with the sound of the whole recording. 64x48 into 640x360 is 7.5x (swscale's
-/// nearest where it is FrameScaler's mapping, the remap tables elsewhere), 64x24 is 10x (whole factor), 128x96 is
-/// 3.75x (the remap tables of the picture, then the bars): picture and bars land where FrameScaler puts them
+/// A fixed frame from source pictures of changing size, both ways: built as NV12 by the encoder (one segment), and
+/// built by ffmpeg (a picture that changes size starts a new segment; the file is the segments one after another).
+/// Either way the sound of the whole recording is one track. 64x48 into 640x360 is 7.5x (swscale's nearest where it is
+/// FrameScaler's mapping, the remap tables elsewhere), 64x24 is 10x (whole factor), 128x96 is 3.75x (the remap tables
+/// of the picture, then the bars): picture and bars land where FrameScaler puts them
 TEST(FFmpegPipeEncoder_Test, FixedFrame_PictureSizeChangesBecomeSegmentsOfOneFile)
 {
     if (FFmpegProbe::findFFmpeg().empty())
         GTEST_SKIP() << "ffmpeg not available on this machine";
 
-    const std::string file = TestPathHelper::GetUniqueTestScratchPath("ffmpeg-segments") + ".mkv";
-    EncoderConfig config;
-    config.videoWidth = kFrameWidth;
-    config.videoHeight = kFrameHeight;
-    config.videoCodec = "h264";
-    config.fixedOutput = true;
-    config.useHardwareAccel = false;
-    config.audioSampleRate = 44100;
-    config.audioChannels = 2;
-
-    FFmpegPipeEncoder encoder;
-    encoder.setBlocking(true);
-    ASSERT_TRUE(encoder.Start(file, config)) << encoder.GetLastError();
-    EXPECT_TRUE(encoder.TakesSourcePicture());
-
-    std::vector<uint8_t> tall = WhitePicture(64, 48);
-    std::vector<uint8_t> wide = WhitePicture(64, 24);
-    std::vector<uint8_t> fine = WhitePicture(128, 96);
-    for (int i = 0; i < 4; i++)
-        SendPicture(encoder, tall, 64, 48);
-    for (int i = 0; i < 4; i++)
-        SendPicture(encoder, wide, 64, 24);
-    for (int i = 0; i < 4; i++)
-        SendPicture(encoder, tall, 64, 48);
-    for (int i = 0; i < 4; i++)
-        SendPicture(encoder, fine, 128, 96);
-    encoder.Stop();
-    ASSERT_TRUE(encoder.GetLastError().empty()) << encoder.GetLastError() << "\n" << encoder.getDiagnostics();
-
-    // Every frame as coded (yuv420p, no range conversion): 16 frames of 640x360. Passthrough: the AAC priming starts
-    // the file 21 ms before the picture, and a constant-rate output would repeat the first frame to fill it (ffmpeg 8)
-    const std::string luma =
-        RunFFmpeg({"-v", "error", "-i", file, "-map", "0:v", "-fps_mode", "passthrough", "-f", "rawvideo", "-"});
-    ASSERT_EQ(luma.size(), static_cast<size_t>(16) * kFrameWidth * kFrameHeight * 3 / 2);
-    for (size_t frame : {0u, 3u, 8u, 11u, 12u, 15u})
+    for (const bool ffmpegScales : {false, true})
     {
-        // 64x48 and 128x96: 480x360 at x 80 - white in the middle, black bars left and right
-        EXPECT_NEAR(LumaAt(luma, frame, 320, 20), 235, 3) << "frame " << frame;
-        EXPECT_NEAR(LumaAt(luma, frame, 20, 180), 16, 3) << "frame " << frame;
-    }
-    for (size_t frame : {4u, 7u})
-    {
-        // 64x24: 640x240 at y 60 - bars above and below
-        EXPECT_NEAR(LumaAt(luma, frame, 320, 20), 16, 3) << "frame " << frame;
-        EXPECT_NEAR(LumaAt(luma, frame, 320, 180), 235, 3) << "frame " << frame;
-    }
+        SCOPED_TRACE(ffmpegScales ? "ffmpeg builds the frame" : "NV12 frame");
+        ScopedFFmpegScale scale(ffmpegScales);
+        const std::string file = TestPathHelper::GetUniqueTestScratchPath("ffmpeg-segments") + ".mkv";
+        EncoderConfig config;
+        config.videoWidth = kFrameWidth;
+        config.videoHeight = kFrameHeight;
+        config.videoCodec = "h264";
+        config.fixedOutput = true;
+        config.useHardwareAccel = false;
+        config.audioSampleRate = 44100;
+        config.audioChannels = 2;
 
-    // The sound of all 16 frames in one track (decoded at the output rate)
-    const std::string sound = RunFFmpeg({"-v", "error", "-i", file, "-map", "0:a", "-f", "s16le", "-ac", "2", "-ar", "44100",
-                                   "-"});
-    EXPECT_NEAR(static_cast<double>(sound.size()) / 4, 16 * 882, 2048) << "samples per channel";
+        FFmpegPipeEncoder encoder;
+        encoder.setBlocking(true);
+        ASSERT_TRUE(encoder.Start(file, config)) << encoder.GetLastError();
+        EXPECT_TRUE(encoder.TakesSourcePicture());
 
-    std::error_code ec;
-    std::filesystem::remove(file, ec);
+        std::vector<uint8_t> tall = WhitePicture(64, 48);
+        std::vector<uint8_t> wide = WhitePicture(64, 24);
+        std::vector<uint8_t> fine = WhitePicture(128, 96);
+        for (int i = 0; i < 4; i++)
+            SendPicture(encoder, tall, 64, 48);
+        for (int i = 0; i < 4; i++)
+            SendPicture(encoder, wide, 64, 24);
+        for (int i = 0; i < 4; i++)
+            SendPicture(encoder, tall, 64, 48);
+        for (int i = 0; i < 4; i++)
+            SendPicture(encoder, fine, 128, 96);
+        encoder.Stop();
+        ASSERT_TRUE(encoder.GetLastError().empty()) << encoder.GetLastError() << "\n" << encoder.getDiagnostics();
+
+        // Every frame as coded (yuv420p, no range conversion): 16 frames of 640x360. Passthrough: the AAC priming
+        // starts the file 21 ms before the picture, and a constant-rate output would repeat the first frame to fill
+        // it (ffmpeg 8)
+        const std::string luma =
+            RunFFmpeg({"-v", "error", "-i", file, "-map", "0:v", "-fps_mode", "passthrough", "-f", "rawvideo", "-"});
+        ASSERT_EQ(luma.size(), static_cast<size_t>(16) * kFrameWidth * kFrameHeight * 3 / 2);
+        for (size_t frame : {0u, 3u, 8u, 11u, 12u, 15u})
+        {
+            // 64x48 and 128x96: 480x360 at x 80 - white in the middle, black bars left and right
+            EXPECT_NEAR(LumaAt(luma, frame, 320, 20), 235, 3) << "frame " << frame;
+            EXPECT_NEAR(LumaAt(luma, frame, 20, 180), 16, 3) << "frame " << frame;
+        }
+        for (size_t frame : {4u, 7u})
+        {
+            // 64x24: 640x240 at y 60 - bars above and below
+            EXPECT_NEAR(LumaAt(luma, frame, 320, 20), 16, 3) << "frame " << frame;
+            EXPECT_NEAR(LumaAt(luma, frame, 320, 180), 235, 3) << "frame " << frame;
+        }
+
+        // The sound of all 16 frames in one track (decoded at the output rate)
+        const std::string sound = RunFFmpeg({"-v", "error", "-i", file, "-map", "0:a", "-f", "s16le", "-ac", "2", "-ar",
+                                             "44100",
+                                       "-"});
+        EXPECT_NEAR(static_cast<double>(sound.size()) / 4, 16 * 882, 2048) << "samples per channel";
+
+        std::error_code ec;
+        std::filesystem::remove(file, ec);
+    }
 }
 
 /// The fixed frame on the machine's GPU encoder (VideoToolbox, NVENC, VA-API: the frame uploaded as NV12 and the bars
