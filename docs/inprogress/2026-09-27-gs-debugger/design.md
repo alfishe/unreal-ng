@@ -1971,6 +1971,9 @@ the same structure):
   (`profile`, `object`) and `/firmware/profiles`, CLI `gs firmware`, MCP aspects `audio_gs_firmware[.<object>]` /
   `audio_gs_firmware_profiles`, Lua / Python `gs_firmware`, `gs_firmware_profiles`.
 - Not yet: `isrExit`. The M6 handshake (item 7) is in §6.3; the profile stack and the dispatch view are below.
+- 2026-11-28: the classic built-ins have `structs` and `instances` too (channel records at `#4400` / `#4600`, effect
+  headers at `#4800` / `#5900`, module samples at `#5400`); an instance may take its row count from a firmware
+  counter (`countAt`, built-in tables only; re-api V6, `TheStockTablesHoldTheLoadedEffectAndModule`).
 
 **As built (2026-11-19, TODO items 8-10: M4, M5, M8, AU6).**
 

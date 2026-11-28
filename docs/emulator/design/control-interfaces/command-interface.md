@@ -772,6 +772,11 @@ kind (pre first), the reply bytes and their meaning, documented, note and transf
 from it and sends with `gs send`. Without `--profile` it decodes by the profile of the code running on the card (an
 upload started by `#13`), else the ROM's. Command log entries carry `card_pc` (the handler from the table) and
 `card_label`.
+The classic ROMs' profiles (v1.04, v1.05a, v1.05b) have the firmware's tables as instances: `moduleChannels` and
+`fxChannels` (8 channel records each: status, position, end, loop, period, frequency, volume, note, priority),
+`fx` and `fxHigh` (the effect headers of handles 1-32 and 33-60, as many rows as effects are loaded) and
+`moduleSamples` (31 rows once a module is loaded; addresses as page and 16-bit address). The firmware parses a module
+at the start of its RAM, so a host loads it before any effect. NeoGS and the lightweight player have none.
 `gs firmware profiles` lists the profiles known: the built-in v1.04 / v1.05a / v1.05b and the JSON files of
 `<symbols>/gs/profiles/`. Every plane: WebAPI `GET /state/audio/gs/firmware?profile=&object=&cpu=` and
 `GET /state/audio/gs/firmware/profiles`; MCP `inspect_state` aspects `audio_gs_firmware[.<object>]`
