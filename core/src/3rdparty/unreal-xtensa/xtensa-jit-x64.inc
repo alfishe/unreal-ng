@@ -276,12 +276,14 @@ class RegionCompiler
 {
 public:
     RegionCompiler(const std::vector<RegionBlock>& blocks, const RegionLoop& loop, Cpu& cpu,
-                   uint8_t* (*xlate)(Cpu&, uint32_t)) :
+                   uint8_t* (*xlate)(Cpu&, uint32_t), const RegionChain&) :
         _blocks(blocks), _loop(loop), _cpu(cpu), _xlate(xlate)
     {
         for (size_t i = 0; i < blocks.size(); ++i)
             _index[blocks[i].start] = i;
     }
+
+    size_t ChainEntry() const { return 0; } // TODO chained exits
 
     std::vector<uint8_t> Compile()
     {

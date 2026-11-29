@@ -278,7 +278,7 @@ public:
         uint64_t declineBudget = 0;
         uint64_t noRegion = 0;       ///< block entries without a region (cold or rejected)
         uint64_t entryRuns = 0;      ///< ENTRYs Exec ran in front of their region
-        uint64_t retwRuns = 0;       ///< RETWs Exec ran after their region
+        uint64_t retwRuns = 0;       ///< one-RETW blocks chain ran on their fast path
         uint64_t runs = 0;
     };
     const JitStats& GetJitStats() const { return jitStats_; }
@@ -372,13 +372,13 @@ private:
         void operator()(JitArena* a) const;
     };
     void JitCompile(Block& head);
-    bool Discover(uint32_t headPc, const RegionLoop& loop, std::vector<RegionBlock>& blocks, RegionLoop& found,
-                  std::vector<uint32_t>& retwHeads);
+    bool Discover(uint32_t headPc, const RegionLoop& loop, std::vector<RegionBlock>& blocks, RegionLoop& found);
     void JitInitFromEnv();
     bool jitOn_ = false;
     uint32_t jitHot_ = 8;
     bool jitWindowed_ = true; ///< Exec runs region-heading ENTRYs and region-leaving RETWs (UNREAL_XTENSA_JIT_WINDOWED)
     bool jitShare_ = true;    ///< a region ends at a block heading its own region (UNREAL_XTENSA_JIT_SHARE)
+    bool jitChain_ = true;    ///< region exits enter the next region directly (UNREAL_XTENSA_JIT_CHAIN)
     std::unique_ptr<JitArena, JitArenaDelete> jitArena_;
     JitStats jitStats_;
 #endif

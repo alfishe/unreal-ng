@@ -137,3 +137,25 @@ head compiled its own copy of the code after it.
 
 Dense placement of the hot regions was not tried: the instruction cache works in 64-byte lines, so the order of the
 regions in the arena does not change the misses, and the instruction TLB (what placement would help) costs 0.1 %.
+
+## Native chaining again, on the shared regions (2026-11-28)
+
+With regions ending at blocks that head their own region (above) there are more region-to-region exits, so the
+chaining dropped earlier was rebased on the shared exit tail: the stub of an exit after a whole block, `Jx`, `RET`,
+`CALL0` / `CALLX0` branch to a chain tail (write back, look the next block up in `lookup_`, its region's groups
+free and no loop live: drop the frame and branch into it, else return), `CALLn` to a call tail running the callee's
+`ENTRY` natively, a block ending in `RETW` runs it natively and chains. arm64 only (`UNREAL_XTENSA_JIT_CHAIN`);
+x64 keeps the plain exits (builds and passes on MSVC 2022).
+
+| Game | chained ms/frame | `CHAIN=0` ms/frame | paired |
+|------|------------------|--------------------|--------|
+| Metal Slug (16 rounds, run_frames as fast as it can) | 3.388 | 3.407 | -0.60 % |
+| Quake II (12 rounds, run_frames as fast as it can, warm 15000) | 4.612 | 4.761 | -3.31 % |
+
+Longer, against master (282cdbe98), same picture on all three: Metal Slug 24 rounds 3.473 (master) / 3.451
+(chained, -0.85 %) / 3.455 ms (`CHAIN=0`, -0.50 %); Quake II 20 rounds 4.947 / 4.745 (-4.00 %) / 4.894 ms (-0.96 %).
+`CHAIN=0` is not slower than master either: `Exec` now folds a one-instruction RETW block after any block.
+
+Same picture digest on both. The real-time Quake II A/B (frame time over 2.5 s samples while the demo plays) gave
++3.1 % and +2.5 % the other way: its samples swing from 2.5 to 6.6 ms with the scenes of the demo, so it is not used
+for decisions any more; Quake II is measured with run_frames like Metal Slug.
