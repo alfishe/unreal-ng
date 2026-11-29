@@ -1139,6 +1139,22 @@ TEST_SHARDS=8 ./scripts/run-tests-parallel.sh              # via environment
 
 Measured wall time (2176 tests, 16P + 4E machine): 4 shards = 12.0s, 8 = 7.2s, 12 = 6.3s, 16 = 5.9s, 17 (auto) = 6.0s, 20 = 5.6s.
 
+**Shards split by time, not by count.** GTest deals the tests out round-robin, so one shard draws several of the
+long boot tests and the run waits for it. The runner scripts set `UNREAL_TEST_TIMES` (default: `test-times/` beside the
+binary, in the build folder); each shard process then reads the previous run's times from `current/`, deals every test
+longest first to the least loaded shard (the same deal in every process) and runs its share through the filter flag
+(`core/tests/_helpers/testschedule.h`). It writes this run's times to `next/shard-<n>.txt`; the script makes `next` the
+new `current` once every shard wrote its file (a crashed shard keeps the old times). The first run of a build folder,
+a run with `--gtest_filter` and `UNREAL_TEST_TIMES=off` use GTest's own sharding. Measured 2026-11-28, 12.4k tests:
+
+| Host | Shards | By count | By time | Bound |
+|------|--------|----------|---------|-------|
+| Linux build host (88 threads) | 88 | 32-36 s, shards 7-32 s | 24 s | the longest test, 22 s |
+| Mac Studio M3 Ultra (shared, loaded) | 32 | 20-24 s | 21-22 s | an even share, 19 s |
+
+The longest tests now set the run's length: a test past the share of one shard (sum of all times / shards) runs alone
+on its shard while the others finish early.
+
 ```bash
 # Via CMake (recommended)
 cmake --build build --target test-parallel
