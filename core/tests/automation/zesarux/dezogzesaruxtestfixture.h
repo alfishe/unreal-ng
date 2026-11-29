@@ -55,6 +55,9 @@ public:
             closeSocket(_sock);
             _sock = INVALID_SOCKET;
         }
+        // A new connection starts with an empty stream: what the old one had sent (a "run" that hit its breakpoint
+        // before the drop sends its prompt) was read as the next session's banner
+        _buffer.clear();
     }
 
     // Sends one command line and returns everything the server emits before

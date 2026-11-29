@@ -97,7 +97,13 @@ on by default; the build hosts run ccache 4.14.3). Two layers:
   remove it) and builds it; when master has not moved since its last build it returns at once. One run at a time (pool
   `ccache-master`). `--status` prints where it is.
 - **A clone (the Windows host)** has no main checkout to find the master cache in: pass its directory,
-  `-DUNREAL_CCACHE_MASTER_DIR=C:/Projects/GitHub/unreal-ng-ccache-master/scratch/ccache`.
+  `-DUNREAL_CCACHE_MASTER_DIR=C:/Projects/GitHub/unreal-ng-ccache-master/scratch/ccache`. That clone belongs to
+  `tools/build/ccache-master.ps1` (`powershell -ExecutionPolicy Bypass -File tools\build\ccache-master.ps1` from any
+  clone of the host, after a landing; `-Status` prints where it is): it follows github/master and builds `all` +
+  `core-tests` with MSVC and with MinGW into one cache. A task clone hits it only with the same options: `-G Ninja
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_QT_APPS=ON -DTESTS=ON -DENABLE_PYTHON_AUTOMATION=OFF -DTRANTOR_USE_TLS=none
+  -DBUILD_C-ARES=OFF -DUNREAL_DEBUG_INFO=lines`, Qt's `CMAKE_PREFIX_PATH` (`msvc2022_64` / `mingw_64`), for MSVC
+  `-DCMAKE_MAKE_PROGRAM=C:/Qt/Tools/Ninja/ninja.exe`.
 - **What makes a cache shareable** (set on the launcher's command line, above any `ccache.conf`): `base_dir` = the
   checkout's root, `hash_dir=false`, `depend_mode=true`. Precompiled headers are off with ccache: a PCH holds absolute
   paths and ccache hashes its bytes, so its users never hit in another checkout; `core`'s `stdafx.h` is included in

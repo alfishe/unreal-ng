@@ -1864,6 +1864,14 @@ void gs_profiling_check(ecatshim::Emulator * m, QWidget * window, ecatshim::CPU 
 // running (timeline-paused.png, timeline-running.png, timeline-window.png)
 QString g_timeline_shots;
 
+//A refresh and its tries: right after a stop the machine answers busy (the stop is on its way) and the strip keeps
+//its last picture until a later try reads the new one (TwinTimeline::read)
+void refresh_settled(TwinTimeline * tl)
+{
+    tl->refresh();
+    wait_for([tl]() { return !tl->retrying(); }, TwinTimeline::RETRY_MS * (TwinTimeline::RETRIES + 2));
+}
+
 void timeline_check(ecatshim::Emulator * m, QWidget * window, ecatshim::CPU * cpu, const std::function<void(bool, const char *)> &check)
 {
     auto * dw = dynamic_cast<DebuggerWindow *>(window);
@@ -1894,7 +1902,7 @@ void timeline_check(ecatshim::Emulator * m, QWidget * window, ecatshim::CPU * cp
     show->setChecked(false);
     QApplication::processEvents();
     const int reads_off = tl->reads();
-    tl->refresh();
+    refresh_settled(tl);
     const bool off_ok = !tl->isVisible() && !tl->armed() && tl->reads() == reads_off;
     {
         const ecatshim::Emulator::GsJson r = m->read_timeline(std::string(), 60, 8, 1, false);
@@ -1937,7 +1945,7 @@ void timeline_check(ecatshim::Emulator * m, QWidget * window, ecatshim::CPU * cp
     const bool ran = wait_for([m, cpu]() { return m->debug_paused() && !m->debug_stepping() && reg(cpu, "PC") == 0x800E; }, 3000);
     QApplication::processEvents();
     tl->set_view(0, TwinTimeline::kDefaultSpan);
-    tl->refresh();
+    refresh_settled(tl);
     const QJsonObject n0 = tl->node();
     check(ran && tl->paused_detail() && tl->block_count("main") > 0 && tl->block_count("card") > 0,
           "timeline: paused: blocks on both lanes");
@@ -1963,7 +1971,7 @@ void timeline_check(ecatshim::Emulator * m, QWidget * window, ecatshim::CPU * cp
     m->debug_step(cpu);
     wait_for([m]() { return m->debug_paused() && !m->debug_stepping(); }, 2000);
     QApplication::processEvents();
-    tl->refresh();
+    refresh_settled(tl);
     const QJsonObject n1 = tl->node();
     const QJsonArray main1 = n1.value("recent").toObject().value("main").toArray();
     const QJsonObject now1 = n1.value("now").toObject();
@@ -1996,7 +2004,7 @@ void timeline_check(ecatshim::Emulator * m, QWidget * window, ecatshim::CPU * cp
             wait_for([m]() { return m->debug_paused() && !m->debug_stepping(); }, 2000);
             if (!had) card->remove_breakpoint(at);
             QApplication::processEvents();
-            tl->refresh();
+            refresh_settled(tl);
             const QJsonObject main = tl->node().value("position").toObject().value("main").toObject();
             if (!main.value("on_boundary").toBool() && main.value("elapsed_t").toDouble() > 0)
                 inside = main.value("bus_cycles").toArray().size();
@@ -2015,7 +2023,7 @@ void timeline_check(ecatshim::Emulator * m, QWidget * window, ecatshim::CPU * cp
         cpu->set_context_value("PC", 0x800E);
         m->debug_step(cpu);
         wait_for([m]() { return m->debug_paused() && !m->debug_stepping(); }, 2000);
-        tl->refresh();
+        refresh_settled(tl);
     }
 
     // The view: the wheel zooms in around the pointer, a drag pans, a double-click recenters
@@ -2043,7 +2051,7 @@ void timeline_check(ecatshim::Emulator * m, QWidget * window, ecatshim::CPU * cp
     wait_for([tl]() { return tl->merged("card"); }, 1000);
     const bool merged = tl->merged("card");
     tl->set_view(0, TwinTimeline::kDefaultSpan);
-    tl->refresh();
+    refresh_settled(tl);
     check(merged && !tl->merged("main"), "timeline: zoomed out the card's blocks merge; at ± 60 T they are blocks");
 
     // A click on a block: that CPU's listing

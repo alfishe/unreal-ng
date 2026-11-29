@@ -53,6 +53,8 @@ public:
     //Reads the machine was busy for (tried again), reads done: for the self-check
     int busy_reads() const { return m_busy_reads; }
     int reads() const { return m_reads; }
+    //A read the machine was busy for waits for its next try: the picture is still the one before
+    bool retrying() const;
     //The lease off (the window closes, the machine goes offline); a later show takes it again
     void release();
     //The machine's connection: offline nothing is read, the lease is let go; back, it is taken again while shown

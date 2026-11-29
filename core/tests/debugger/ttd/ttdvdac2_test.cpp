@@ -12,13 +12,15 @@
 ///
 /// Workload: test6.spg of the TS-Labs FT812 SDK - a 1940 x 768 "DXT" image
 /// uploaded to RAM_G by DMA, scrolled every frame, so every frame differs and
-/// RAM_G is full. Runtime: booting the program to its scrolling picture and
-/// drawing 1024 x 768 FT812 frames takes about a second (justified: a real
-/// program on the real machine is the point). That boot is the floor of every
-/// test here, so the default run keeps two of them (TTDVdac2_Test: the seek by
-/// frame and the seek while RAM_G changes, each with a shorter recording) and the
-/// card check that needs no program (TTDVdac2Card_Test). Long tier: the rest
-/// (TTDVdac2Long_Test) and the full recordings.
+/// RAM_G is full. Runtime: booting the program to its scrolling picture takes
+/// about a second on Linux (justified: a real program on the real machine is
+/// the point). A suite boots it once and every test starts from a clone of that
+/// machine (MachineStateTransfer); the upload frames run in turbo, undrawn.
+/// Drawing 1024 x 768 FT812 frames is the rest of each test, so the default run
+/// keeps two of them (TTDVdac2_Test: the seek by frame and the seek while RAM_G
+/// changes, each with a shorter recording) and the card check that needs no
+/// program (TTDVdac2Card_Test). Long tier: the rest (TTDVdac2Long_Test) and the
+/// full recordings.
 
 #include <gtest/gtest.h>
 
@@ -29,6 +31,7 @@
 #include <random>
 #include <set>
 #include <sstream>
+#include <string>
 #include <vector>
 
 #include "_helpers/testpathhelper.h"
@@ -40,10 +43,12 @@
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/emulatormanager.h"
+#include "emulator/io/spi/zcontrollerspi.h"
 #include "emulator/platforms/tsconf/vdac2card.h"
 #include "emulator/ports/models/portdecoder_tsconf.h"
 #include "emulator/video/screen.h"
 #include "loaders/snapshot/loaderspg.h"
+#include "loaders/snapshot/machinestatetransfer.h"
 
 #if ENABLE_VDAC2
 #include <eve/eve.h>
@@ -71,10 +76,33 @@ protected:
     ttd::TimeTravelController* _ttd = nullptr;
     EveHostCard* _card = nullptr;
 
+    /// The suite's machine with test6 booted (SetUpTestSuite): every test starts from a clone of it
+    /// (MachineStateTransfer, the full state a TTD restore puts back), so the suite boots once, not once a test
+    static std::shared_ptr<Emulator> s_booted;
+    static std::string s_bootFailure;
+
+    static void SetUpTestSuite() { BootSuiteMachine(); }
+    static void TearDownTestSuite()
+    {
+        if (s_booted)
+            EmulatorManager::GetInstance()->RemoveEmulator(s_booted->GetId());
+        s_booted.reset();
+    }
+
     void SetUp() override
     {
+        ASSERT_TRUE(s_booted && s_bootFailure.empty()) << s_bootFailure;
         ASSERT_NO_FATAL_FAILURE(CreateMachine());
-        ASSERT_NO_FATAL_FAILURE(StartProgram());
+        const MachineStateTransfer::Report report = MachineStateTransfer::Transfer(*s_booted, *_emulator);
+        ASSERT_TRUE(report.ok && report.clone) << report.reason;
+        // The FT812 sits on the Z-Controller's SPI bus, whose state a clone leaves to the target (MachineStateTransfer
+        // keeps the target's SD controller): without it the program ran on from another bus state than the source's
+        BusOf(_context).SetState(BusOf(s_booted->GetContext()).GetState());
+    }
+
+    static ZControllerSpi& BusOf(EmulatorContext* context)
+    {
+        return dynamic_cast<PortDecoder_TSConf*>(context->pPortDecoder)->GetZController();
     }
 
     /// The TS-Conf machine with the VDAC2 card, its FT812 ready, time travel on
@@ -85,9 +113,7 @@ protected:
         _context = _emulator->GetContext();
         _ttd = _context->pTimeTravelController;
         ASSERT_NE(_ttd, nullptr);
-        auto* decoder = dynamic_cast<PortDecoder_TSConf*>(_context->pPortDecoder);
-        ASSERT_NE(decoder, nullptr);
-        _card = decoder->GetEveCard();
+        _card = CardOf(_context);
         ASSERT_NE(_card, nullptr);
         ASSERT_TRUE(_card->IsReady());
 
@@ -96,27 +122,55 @@ protected:
         fm->setFeature(Features::kTimeTravel, true);
     }
 
-    /// test6.spg loaded and run until it scrolls its picture (the boot: about a second)
-    void StartProgram()
+    static EveHostCard* CardOf(EmulatorContext* context)
     {
+        auto* decoder = dynamic_cast<PortDecoder_TSConf*>(context->pPortDecoder);
+        return decoder ? decoder->GetEveCard() : nullptr;
+    }
+
+    /// The suite's machine: test6.spg loaded and run until it scrolls its picture (about a second, a third of it
+    /// drawing). s_bootFailure says what went wrong
+    static void BootSuiteMachine()
+    {
+        s_booted = EmulatorManager::GetInstance()->CreateEmulatorWithModel("ttd-vdac2-booted", "TSL-VDAC2",
+                                                                           LoggerLevel::LogError);
+        s_bootFailure = s_booted ? BootTest6(*s_booted) : "no TSL-VDAC2 instance";
+    }
+
+    static std::string BootTest6(Emulator& emulator)
+    {
+        EmulatorContext* context = emulator.GetContext();
+        EveHostCard* card = CardOf(context);
+        if (!card || !card->IsReady())
+            return "the VDAC2 card is not ready";
         const std::string program =
             (TestPathHelper::FindProjectRoot() / "testdata" / "machines" / "tsconf" / "vdac2-sdk" / "test6.spg").string();
-        LoaderSPG loader(_context, program);
-        ASSERT_TRUE(loader.load()) << program;
+        LoaderSPG loader(context, program);
+        if (!loader.load())
+            return "cannot load " + program;
 
-        // Until the program scrolls its picture: three different pictures in a row (about
-        // 60 frames: the image goes to RAM_G by DMA first)
+        // The image goes to RAM_G by DMA first (about 40 frames): those frames in turbo, which draws no FT812 frame
+        // (EveHostCard::Drawing) and changes nothing the program sees (it scrolls from the same machine frame)
+        emulator.EnableTurboMode();
+        emulator.RunNFrames(30, true);
+        emulator.DisableTurboMode();
+
+        // Until the program scrolls its picture: three different pictures in a row
         std::vector<uint32_t> previous;
         int changes = 0;
         for (int i = 0; i < 400 && changes < 3; ++i)
         {
-            _emulator->RunNFrames(1, true);
-            std::vector<uint32_t> picture = Shown();
-            changes = (_card->IsShowing() && !previous.empty() && picture != previous) ? changes + 1 : 0;
+            emulator.RunNFrames(1, true);
+            std::vector<uint32_t> picture = ShownOf(context);
+            changes = (card->IsShowing() && !previous.empty() && picture != previous) ? changes + 1 : 0;
             previous = std::move(picture);
         }
-        ASSERT_TRUE(_card->IsShowing()) << "test6 did not switch the monitor to the FT812";
-        ASSERT_EQ(changes, 3) << "test6 did not start scrolling";
+        if (!card->IsShowing())
+            return "test6 did not switch the monitor to the FT812";
+        if (changes != 3)
+            return "test6 did not start scrolling";
+
+        return {};
     }
 
     void TearDown() override
@@ -125,13 +179,15 @@ protected:
             EmulatorManager::GetInstance()->RemoveEmulator(_emulator->GetId());
     }
 
-    std::vector<uint32_t> Shown()
+    static std::vector<uint32_t> ShownOf(EmulatorContext* context)
     {
         uint32_t* fb = nullptr;
         size_t size = 0;
-        _context->pScreen->GetFramebufferData(&fb, &size);
+        context->pScreen->GetFramebufferData(&fb, &size);
         return std::vector<uint32_t>(fb, fb + size / sizeof(uint32_t));
     }
+
+    std::vector<uint32_t> Shown() { return ShownOf(_context); }
 
     /// What the monitor shows: the FT812 frame that finished last (the present queue; a direct run's frames are
     /// due at once). The framebuffer (Shown) of a stopped machine holds the frame in flight drawn up to the stop
@@ -183,17 +239,26 @@ protected:
     }
 };
 
+std::shared_ptr<Emulator> TTDVdac2_Test::s_booted;
+std::string TTDVdac2_Test::s_bootFailure;
+
 /// The card alone, no program: the checks that need no boot
 class TTDVdac2Card_Test : public TTDVdac2_Test
 {
 protected:
+    static void SetUpTestSuite() {}
     void SetUp() override { ASSERT_NO_FATAL_FAILURE(CreateMachine()); }
 };
 
-/// The long tier only: the program's boot (about a second) is the floor of each of these
+/// The long tier only
 class TTDVdac2Long_Test : public TTDVdac2_Test
 {
 protected:
+    static void SetUpTestSuite()
+    {
+        if (TestTier::Long())
+            BootSuiteMachine();
+    }
     void SetUp() override
     {
         SKIP_UNLESS_LONG();
@@ -212,12 +277,12 @@ TEST_F(TTDVdac2Card_Test, ChipBlobsAreRecorded)
 }
 
 /// Seek by frame number: picture of the frame's end, and state, memory and the
-/// metrics block exactly as live at {f, 0}. Default run: 6 frames recorded, 4 seeks; long tier: 10 frames, 6 seeks
+/// metrics block exactly as live at {f, 0}. Default run: 4 frames recorded, 3 seeks; long tier: 10 frames, 6 seeks
 TEST_F(TTDVdac2_Test, SeekByFrameMatchesTheLiveRun)
 {
     std::map<uint64_t, Moment> stateAt;
     std::map<uint64_t, std::vector<uint32_t>> finalPicture;
-    Record(TestTier::Pick(6u, 10u), stateAt, finalPicture);
+    Record(TestTier::Pick(4u, 10u), stateAt, finalPicture);
 
     const uint64_t first = finalPicture.begin()->first + 1;  // the first frame has a full lead-in in the session
     const uint64_t last = finalPicture.rbegin()->first;
@@ -229,7 +294,7 @@ TEST_F(TTDVdac2_Test, SeekByFrameMatchesTheLiveRun)
     // Back and forth, so every seek restores against a different live state
     const std::vector<uint64_t> seeks = TestTier::Long()
                                             ? std::vector<uint64_t>{last, first, first + 4, first + 1, last - 1, first + 2}
-                                            : std::vector<uint64_t>{last, first, first + 2, last - 1};
+                                            : std::vector<uint64_t>{last, first, last - 1};
     for (uint64_t f : seeks)
     {
         SCOPED_TRACE(f);
@@ -255,7 +320,7 @@ TEST_F(TTDVdac2_Test, SeekByFrameMatchesTheLiveRun)
         EveGetFrameMetrics(_card->Chip(), &metrics, nullptr, 0);
         EXPECT_EQ(metrics.frame, live.metricsFrame) << "metrics block of that moment";
     }
-    EXPECT_LE(inexact, 2) << "most positions must be reached exactly";
+    EXPECT_LE(inexact, TestTier::Pick(1, 2)) << "most positions must be reached exactly";
 }
 
 /// What the monitor shows (the UI, screenshots, the video wall read the present queue, not the
