@@ -44,7 +44,9 @@ flowchart LR
 
 ## Status
 
-Design (2026-10-08). No code. Source: a design discussion with the owner (Russian, informal),
+**Frozen (owner, 2026-11-28).** The Steam Deck runs the unreal-qt bundle ([install/steamdeck](../../../install/steamdeck/README.md)), on GL; the Deck needs neither Vulkan nor interpolation. The proofs of concept in [apps/steamdeck-client](../../../apps/steamdeck-client/README.md) stay as they are: five of 25 built (P-01, P-03, P-08, P-18, P-19), none measured on a Deck; they built with zero warnings on master of 2026-11-28 (steamrt4 SDK). The raw Vulkan items (P-2, M-6) are dropped. The SDL3 client may be resumed later, but only for a reason: a need the unreal-qt bundle cannot meet, shown by a measurement.
+
+Design (2026-10-08). Source: a design discussion with the owner (Russian, informal),
 turned into requirements here; claims from that discussion were checked against the code and the
 vendor documentation, and corrected where they were wrong (see
 [goals-and-requirements.md §11](goals-and-requirements.md#11-corrections-to-the-source-discussion)).

@@ -18,6 +18,7 @@
 #include "emulator/media/mediamanager.h"
 #include "emulator/sound/chips/neogs/soundchip_neogs.h"
 #include "emulator/sound/soundmanager.h"
+#include "emulator/state/devicecatalog.h"
 
 namespace
 {
@@ -59,12 +60,14 @@ protected:
         return v ? *v : kMissing;
     }
 
-    std::string Ids() const
+    /// The ids List gives, of one source: the hand-written device boards, or the catalog reports converted
+    std::string Ids(const std::string& source = "device") const
     {
         std::string ids;
         const DebugBoardReply list = DebugBoards::List(_ctx); // the items live in it
         for (const StateNode& b : list.body.find("boards")->items)
-            ids += (ids.empty() ? "" : " ") + b.find("id")->s;
+            if (b.find("source")->s == source)
+                ids += (ids.empty() ? "" : " ") + b.find("id")->s;
         return ids;
     }
 };
@@ -180,4 +183,138 @@ TEST_F(DebugBoards_Test, TheSdBoardInsertsAFolderThroughTheMediaManager)
     EXPECT_EQ(DebugBoards::Action(_ctx, "neogs_sd", "format", "").status, 404);
     EXPECT_EQ(DebugBoards::Action(_ctx, "neogs_sd", "insert", path + ".missing").status, 422);
     EXPECT_EQ(DebugBoards::Action(_ctx, "gs", "eject", "").status, 404) << "the classic card has no SD board";
+}
+
+/// Every available device catalog report follows the hand-written boards as a board of its own (id = the catalog id),
+/// converted on read; the reports a hand-written board covers are not repeated
+TEST_F(DebugBoards_Test, CatalogReportsFollowAsBoards)
+{
+    const DebugBoardReply list = DebugBoards::List(_ctx);
+    const std::vector<StateNode>& boards = list.body.find("boards")->items;
+    ASSERT_GE(boards.size(), 3u);
+    EXPECT_EQ(boards[0].find("id")->s, "gs") << "the hand-written boards first";
+    const std::string catalog = " " + Ids("catalog") + " ";
+    EXPECT_NE(catalog.find(" screen "), std::string::npos) << catalog;
+    EXPECT_NE(catalog.find(" execution "), std::string::npos) << catalog;
+    for (const char* covered : {" gs ", " gs-stats ", " ms-gs-stats "})
+        EXPECT_EQ(catalog.find(covered), std::string::npos) << covered << "in" << catalog << " (a hand-written board covers it)";
+    EXPECT_EQ(catalog.find(" next "), std::string::npos) << "an absent report is no board";
+    EXPECT_NE(list.text.find("screen - Screen (cpu main)"), std::string::npos) << list.text;
+
+    const DebugBoardReply screen = DebugBoards::Read(_ctx, "screen");
+    ASSERT_EQ(screen.status, 200) << screen.text;
+    EXPECT_EQ(screen.body.find("source")->s, "catalog");
+    EXPECT_EQ(screen.body.find("cpu")->s, "main");
+    EXPECT_TRUE(screen.body.find("available")->b);
+    const StateNode& groups = *screen.body.find("columns")->items[0].find("groups");
+    ASSERT_FALSE(groups.items.empty());
+    EXPECT_EQ(groups.items[0].find("title")->s, "general");
+    EXPECT_NE(screen.text.find("screen - Screen"), std::string::npos) << screen.text;
+    const DebugBoardReply values = DebugBoards::Read(_ctx, "screen", /*valuesOnly=*/true);
+    ASSERT_EQ(values.status, 200);
+    EXPECT_GT(values.body.find("values")->size(), 0u);
+    EXPECT_EQ(values.body.find("columns"), nullptr);
+
+    const DebugBoardReply next = DebugBoards::Read(_ctx, "next");
+    EXPECT_EQ(next.status, 404);
+    EXPECT_NE(next.text.find("not on this machine"), std::string::npos) << next.text;
+    EXPECT_EQ(DebugBoards::Read(_ctx, "gs-stats").body.find("error") != nullptr, true) << "covered: not a board";
+    const DebugBoardReply action = DebugBoards::Action(_ctx, "screen", "eject", "");
+    EXPECT_EQ(action.status, 404);
+    EXPECT_NE(action.text.find("has no actions"), std::string::npos) << action.text;
+}
+
+namespace
+{
+/// A control of a built board by id; null when there is none
+const StateNode* Control(const StateNode& board, const std::string& id, std::string* group = nullptr)
+{
+    for (const StateNode& column : board.find("columns")->items)
+        for (const StateNode& g : column.find("groups")->items)
+            for (const StateNode& c : g.find("controls")->items)
+                if (c.find("id")->s == id)
+                {
+                    if (group)
+                        *group = g.find("title")->s;
+                    return &c;
+                }
+    return nullptr;
+}
+
+std::string TypeOf(const StateNode& board, const std::string& id)
+{
+    const StateNode* c = Control(board, id);
+    return c ? c->find("type")->s : std::string("(none)");
+}
+} // namespace
+
+/// The converter maps by type, groups by object, and says what its caps left out
+TEST(DebugBoardsCatalog, TheConverterMapsTypesGroupsAndCaps)
+{
+    StateNode report = StateNode::Object();
+    report["available"] = true;
+    report["device"] = "Test chip";
+    report["enabled"] = true;
+    report["count"] = 42;
+    report["value"] = 0x7F;
+    report["value_hex"] = "#7F";
+    report["pc"] = 0x1234;
+    report["ratio"] = 0.5;
+    report["nothing"] = StateNode();
+    StateNode bytes = StateNode::Array();
+    for (int i = 0; i < 70; i++)
+        bytes.push(i);
+    report["bytes"] = bytes;
+    report["config"]["mode"] = "fast";
+    report["config"]["dac"]["on"] = false;
+    StateNode chips = StateNode::Array();
+    for (int i = 0; i < 20; i++)
+    {
+        StateNode chip = StateNode::Object();
+        chip["volume"] = i;
+        chips.push(std::move(chip));
+    }
+    report["chips"] = chips;
+
+    const DeviceState::ReportEntry entry{"test", "Test device", "state/test", "state test", "test_state", "test",
+                                         nullptr, nullptr, nullptr};
+    const StateNode board = DebugBoards::CatalogBoard(entry, report).Build(false);
+    EXPECT_EQ(board.find("id")->s, "test");
+    EXPECT_EQ(board.find("device")->s, "Test chip");
+    EXPECT_TRUE(board.find("available")->b);
+    EXPECT_EQ(Control(board, "available"), nullptr) << "the board's own field";
+    EXPECT_EQ(Control(board, "nothing"), nullptr);
+    EXPECT_EQ(TypeOf(board, "enabled"), "bool");
+    EXPECT_EQ(TypeOf(board, "count"), "dec");
+    EXPECT_EQ(TypeOf(board, "value"), "hex8") << "the report's hex text gives the format";
+    EXPECT_EQ(Control(board, "value_hex"), nullptr) << "and is not repeated";
+    EXPECT_EQ(TypeOf(board, "pc"), "hex16") << "an address by name";
+    EXPECT_EQ(TypeOf(board, "ratio"), "text");
+    EXPECT_EQ(TypeOf(board, "device"), "text");
+    const StateNode* compact = Control(board, "bytes");
+    ASSERT_NE(compact, nullptr);
+    EXPECT_EQ(compact->find("value")->s.rfind("0 1 2 ", 0), 0u) << compact->find("value")->s;
+    EXPECT_NE(compact->find("value")->s.find("(6 more)"), std::string::npos) << compact->find("value")->s;
+
+    std::string group;
+    ASSERT_NE(Control(board, "count", &group), nullptr);
+    EXPECT_EQ(group, "general");
+    ASSERT_NE(Control(board, "config.mode", &group), nullptr);
+    EXPECT_EQ(group, "config");
+    ASSERT_NE(Control(board, "config.dac.on", &group), nullptr);
+    EXPECT_EQ(group, "config.dac");
+    ASSERT_NE(Control(board, "chips[15].volume", &group), nullptr);
+    EXPECT_EQ(group, "chips[15]");
+    EXPECT_EQ(Control(board, "chips[16].volume"), nullptr) << "kCatalogArrayGroups elements";
+    const StateNode* dropped = Control(board, "chips.not_shown", &group);
+    ASSERT_NE(dropped, nullptr);
+    EXPECT_EQ(group, "not shown");
+    EXPECT_NE(dropped->find("value")->s.find("4 of 20"), std::string::npos) << dropped->find("value")->s;
+
+    const std::string text = DebugBoards::Text(board);
+    EXPECT_NE(text.find("value: #7F"), std::string::npos) << text;
+    EXPECT_NE(text.find("pc: #1234"), std::string::npos) << text;
+
+    report["available"] = false;
+    EXPECT_FALSE(DebugBoards::CatalogBoard(entry, report).Build(true).find("available")->b);
 }

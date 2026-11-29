@@ -377,6 +377,7 @@ public:
         std::string message, id, title;
         std::vector<BoardGroup> groups;
         std::vector<std::pair<std::string, std::string>> actions;  // id, title
+        std::vector<std::string> action_params;  // per action: the argument it takes ("path"), "" none
         const BoardControl * control(const std::string &control_id) const
         {
             for (const BoardGroup &g : groups)
@@ -392,6 +393,21 @@ public:
         b.message = "This machine has no device boards";
         return b;
     }
+    // Every board the machine has now (not in ecat; the Devices tab's board tabs): the core's DebugBoards::List (over
+    // the WebAPI GET /debug/boards), the hand-written boards (source "device": gs, neogs*, gs_stats) then one per
+    // available device catalog report (source "catalog": screen, ay, fdc, next-regs, ...). False: not read (yet: a
+    // remote machine's answer is on its way, ask again later), @p out untouched
+    struct BoardInfo {
+        std::string id, title, device, cpu, source;
+    };
+    virtual bool list_boards(std::vector<BoardInfo> &out)
+    {
+        out.clear();
+        return true;
+    }
+    // The machine the views show (not in ecat): another value when it is another emulator (a remote one found again
+    // after a loss); "" while there is none
+    virtual std::string machine_id() const { return std::string(); }
     // A board's action (DebugBoards::Action; over the WebAPI POST /debug/boards/{board}/actions/{action} {arg}):
     // neogs_sd insert <path: an image or a host folder> / eject (the media manager's slot sd.ngs), neogs_flash save.
     // ok false on a refusal, the core's words in message

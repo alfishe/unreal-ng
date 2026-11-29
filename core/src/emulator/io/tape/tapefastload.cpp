@@ -102,6 +102,7 @@ bool TapeFastLoad::HandleLDBytesTrap(Z80& cpu)
 
     ApplyLoadEffects(cpu, block);
     _tape.ConsumeBlock(cursor);
+    _tape.NoteBlockDelivered(cursor);
 
     return true;
 }

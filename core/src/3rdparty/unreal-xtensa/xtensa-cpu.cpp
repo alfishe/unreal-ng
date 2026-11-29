@@ -44,8 +44,12 @@ struct Cpu::Block
     uint32_t jitLoopEnd = 0; ///< LEND of the zero-overhead loop the region runs
     uint32_t hot = 0;
     bool jitTried = false;
-    bool jitEntry = false;          ///< the block is one ENTRY: Exec runs it, the region starts after it
-    std::vector<uint32_t> jitRetw;  ///< the region's exits before a RETW / RETW.N: Exec runs the RETW at once
+    void* jitChain = nullptr; ///< where another region's exit enters this one (RegionChain); nullptr: via Exec
+    void* jitEntryChain = nullptr; ///< jitEntry: where a CALLn exit enters the region after running the ENTRY
+    bool jitEntry = false; ///< the block is one ENTRY: Exec runs it, the region starts after it
+    bool retw = false;     ///< the block is one RETW / RETW.N: chain runs its fast path (no fill) itself
+    uint8_t entryS = 0;    ///< jitEntry: the ENTRY's as and frame size (copied out of insns: one cache line less)
+    uint32_t entryImm = 0;
 #endif
 #ifdef UNREAL_XTENSA_PROFILE
     uint64_t profileEntries = 0;
@@ -1120,6 +1124,9 @@ Cpu::Block* Cpu::Build(uint32_t pc)
     b->insns.push_back(endMark);
     b->end = a;
     b->maxGroup = static_cast<uint8_t>(maxGroup);
+#if UNREAL_XTENSA_JIT
+    b->retw = b->count == 1 && (b->insns[0].op == Op::Retw || b->insns[0].op == Op::RetwN);
+#endif
     Block* raw = b.get();
     blockMap_[pc] = std::move(b);
     lookup_[(pc >> 1) & (kLookupSize - 1)] = raw;
@@ -1330,73 +1337,80 @@ enterBlock:
     // POC 053: the compiled region headed by this block, where it holds as a whole (xtensa-jit-a64.inc)
     if (jitOn_)
     {
-        if (!b->jit && !b->jitTried && ++b->hot >= jitHot_)
-        {
-            b->jitTried = true;
-            JitCompile(*b);
-        }
         if (!b->jit)
-            ++jitStats_.noRegion;
-        else if (b->jitGroup > safeGroups_)
-            ++jitStats_.declineGroup;
-        else if (!(st.lcount == 0 || st.lend < b->jitLo || st.lend > b->jitHi || (b->jitHasLoop && st.lend == b->jitLoopEnd)))
-            ++jitStats_.declineLoop;
-        else if (maxInstructions - executed - handlerCycles_ < b->count)
-            ++jitStats_.declineBudget;
-        using JitFn = uint64_t (*)(uint32_t*, uint32_t, CpuState*, const void*, uint32_t);
-        if (b->jit && b->jitEntry)
         {
-            // The region starts after this ENTRY. Run the ENTRY here as its handler does when no frame has to be
-            // spilled (the new frame's groups are free) and no loop ends right after it, then the region from the
-            // body with the rotated window. Otherwise the interpreter runs the ENTRY block.
-            const Insn& e = b->insns[0];
-            const uint32_t callInc = (st.ps >> 16) & 3;
-            if (callInc <= safeGroups_ && !(st.lcount != 0 && st.lend == b->end))
+            if (!b->jitTried && ++b->hot >= jitHot_)
             {
-                const uint32_t sp = AR(e.b) - static_cast<uint32_t>(e.imm);
-                AR(callInc * 4 + e.b) = sp;
-                st.windowBase = (st.windowBase + callInc) & 15;
-                st.windowStart |= 1u << st.windowBase;
-                UpdateSafeGroups();
-                wb4 = st.windowBase * 4;
-                ++executed;
-                ++jitStats_.entryRuns;
-                nextPc = b->end;
-                const uint64_t rem = maxInstructions - executed - handlerCycles_;
-                if (rem != 0 && b->jitGroup <= safeGroups_ &&
-                    (st.lcount == 0 || st.lend < b->jitLo || st.lend > b->jitHi || (b->jitHasLoop && st.lend == b->jitLoopEnd)))
+                b->jitTried = true;
+                JitCompile(*b);
+            }
+            if (!b->jit)
+                ++jitStats_.noRegion;
+        }
+        if (b->jit)
+        {
+            using JitFn = uint64_t (*)(uint32_t*, uint32_t, CpuState*, const void*, uint32_t);
+            // the region holds as a whole: no live loop end inside it but its own (ENTRY does not touch the loop)
+            const bool loopOk = st.lcount == 0 || st.lend < b->jitLo || st.lend > b->jitHi ||
+                                (b->jitHasLoop && st.lend == b->jitLoopEnd);
+            if (b->jitEntry)
+            {
+                // The region starts after this ENTRY. Run the ENTRY here as its handler does when no frame has to
+                // be spilled (the new frame's groups are free) and no loop ends right after it, then the region
+                // from the body with the rotated window. Otherwise the interpreter runs the ENTRY block.
+                const uint32_t callInc = (st.ps >> 16) & 3;
+                if (callInc <= safeGroups_ && !(st.lcount != 0 && st.lend == b->end))
                 {
-                    const uint64_t r = reinterpret_cast<JitFn>(b->jit)(ar, wb4, &st, l1_,
-                                                                       rem > 0x7FFFFFFFu ? 0x7FFFFFFFu : static_cast<uint32_t>(rem));
+                    const uint32_t sp = AR(b->entryS) - b->entryImm;
+                    AR(callInc * 4 + b->entryS) = sp;
+                    st.windowBase = (st.windowBase + callInc) & 15;
+                    st.windowStart |= 1u << st.windowBase;
+                    UpdateSafeGroups();
+                    wb4 = st.windowBase * 4;
+                    ++executed;
+                    ++jitStats_.entryRuns;
+                    nextPc = b->end;
+                    const uint64_t rem = maxInstructions - executed - handlerCycles_;
+                    if (rem != 0 && b->jitGroup <= safeGroups_ && loopOk)
+                    {
+                        const uint64_t r = reinterpret_cast<JitFn>(b->jit)(
+                            ar, wb4, &st, l1_, rem > 0x7FFFFFFFu ? 0x7FFFFFFFu : static_cast<uint32_t>(rem));
+                        const uint32_t ran = static_cast<uint32_t>(r);
+                        ++jitStats_.calls;
+                        if (ran != 0)
+                        {
+                            jitStats_.insns += ran;
+                            executed += ran;
+                            nextPc = static_cast<uint32_t>(r >> 32);
+                        }
+                    }
+                    goto chain; // on after the region, or the body in the interpreter
+                }
+                ++jitStats_.declineGroup;
+            }
+            else if (b->jitGroup > safeGroups_)
+                ++jitStats_.declineGroup;
+            else if (!loopOk)
+                ++jitStats_.declineLoop;
+            else
+            {
+                const uint64_t rem = maxInstructions - executed - handlerCycles_;
+                if (rem >= b->count)
+                {
+                    const uint64_t r = reinterpret_cast<JitFn>(b->jit)(
+                        ar, wb4, &st, l1_, rem > 0x7FFFFFFFu ? 0x7FFFFFFFu : static_cast<uint32_t>(rem));
                     const uint32_t ran = static_cast<uint32_t>(r);
                     ++jitStats_.calls;
-                    if (ran != 0)
+                    if (ran != 0) // else nothing ran (its first instruction left at once): the interpreter runs it
                     {
                         jitStats_.insns += ran;
                         executed += ran;
                         nextPc = static_cast<uint32_t>(r >> 32);
-                        goto jitLeft;
+                        goto chain;
                     }
                 }
-                goto chain; // the body in the interpreter
-            }
-        }
-        else if (b->jit && b->jitGroup <= safeGroups_ && (st.lcount == 0 || st.lend < b->jitLo || st.lend > b->jitHi || (b->jitHasLoop && st.lend == b->jitLoopEnd)))
-        {
-            const uint64_t rem = maxInstructions - executed - handlerCycles_;
-            if (rem >= b->count)
-            {
-                const uint64_t r = reinterpret_cast<JitFn>(b->jit)(ar, wb4, &st, l1_,
-                                                                   rem > 0x7FFFFFFFu ? 0x7FFFFFFFu : static_cast<uint32_t>(rem));
-                const uint32_t ran = static_cast<uint32_t>(r);
-                ++jitStats_.calls;
-                if (ran != 0) // else nothing ran (its first instruction left at once): the interpreter runs the block
-                {
-                    jitStats_.insns += ran;
-                    executed += ran;
-                    nextPc = static_cast<uint32_t>(r >> 32);
-                    goto jitLeft;
-                }
+                else
+                    ++jitStats_.declineBudget;
             }
         }
     }
@@ -2027,32 +2041,6 @@ taken:
     executed += static_cast<uint64_t>(ip - begin) + 1;
     goto chain;
 
-#if UNREAL_XTENSA_JIT
-jitLeft: // a region left at nextPc; when that is one of its RETWs, run it here as its handler does, without a fill
-    for (const uint32_t at : b->jitRetw)
-        if (at == nextPc)
-        {
-            if (executed + handlerCycles_ >= maxInstructions)
-                break;
-            const uint32_t a0 = AR(0);
-            const uint32_t n = a0 >> 30;
-            const uint32_t c = st.windowBase;
-            const uint32_t rot = Rotr16(st.windowStart, c);
-            const uint32_t mm = ((rot >> 15) & 1) ? 1u : ((rot >> 14) & 1) ? 2u : ((rot >> 13) & 1) ? 3u : 0u;
-            const uint32_t m = (c - n) & 15;
-            if (n == 0 || (mm != 0 && mm != n) || !((st.windowStart >> m) & 1))
-                break; // a stop or a fill: the interpreter runs it
-            st.windowStart &= ~(1u << c);
-            st.windowBase = m;
-            UpdateSafeGroups();
-            nextPc = (nextPc & 0xC0000000u) | (a0 & 0x3FFFFFFFu);
-            ++executed;
-            ++jitStats_.retwRuns;
-            break;
-        }
-    goto chain;
-#endif
-
 chain:
     st.pc = nextPc;
     if (executed + handlerCycles_ >= maxInstructions)
@@ -2060,6 +2048,30 @@ chain:
     b = lookup_[(nextPc >> 1) & (kLookupSize - 1)];
     if (!b || b->start != nextPc)
         return out; // Run looks it up / builds it (and checks traps: no block is ever built at a trap address)
+#if UNREAL_XTENSA_JIT
+    if (b->retw && jitOn_ && jitWindowed_)
+    {
+        // A block that is one RETW / RETW.N: its handler's fast path here (the caller's frame live, no stop). A
+        // fill or a stop: the interpreter's handler runs it. wb4 is stale after an interpreted ENTRY / RETW
+        const uint32_t c = st.windowBase;
+        const uint32_t a0 = ar[(c * 4) & 63];
+        const uint32_t n = a0 >> 30;
+        const uint32_t rot = Rotr16(st.windowStart, c); // bit k = WS[c + k]; WS[c - k] = bit 16 - k
+        const uint32_t mm = ((rot >> 15) & 1) ? 1u : ((rot >> 14) & 1) ? 2u : ((rot >> 13) & 1) ? 3u : 0u;
+        const uint32_t m = (c - n) & 15;
+        if (n != 0 && (mm == 0 || mm == n) && ((st.windowStart >> m) & 1))
+        {
+            st.windowStart &= ~(1u << c);
+            st.windowBase = m;
+            UpdateSafeGroups();
+            wb4 = m * 4;
+            nextPc = (nextPc & 0xC0000000u) | (a0 & 0x3FFFFFFFu);
+            ++executed;
+            ++jitStats_.retwRuns;
+            goto chain;
+        }
+    }
+#endif
     goto enterBlock;
 
 modified: // a store hit decoded code: leave so Run frees the retired blocks

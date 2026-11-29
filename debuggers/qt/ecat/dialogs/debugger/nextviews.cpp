@@ -9,6 +9,8 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
+#include <QSignalBlocker>
+#include <QTabWidget>
 #include <QScrollBar>
 #include <QSplitter>
 #include <QTableWidget>
@@ -23,6 +25,7 @@
 
 #include "addressmenu.h"
 #include "debugstyle.h"
+#include "tabscrollarrows.h"
 
 namespace
 {
@@ -136,6 +139,7 @@ ComputerDevice * NextReportView::device() const
 
 bool NextReportView::present() const
 {
+    if (!m_board.empty()) return true;  //listed by the machine's boards
     ComputerDevice * d = device();
     if (d == nullptr) return false;
     if (m_needs.empty() && m_part.empty()) return true;
@@ -197,17 +201,19 @@ void NextReportView::mark_stop()
 
 void NextReportView::refresh()
 {
-    ComputerDevice * d = device();
-    if (d == nullptr) {
+    DeviceNode report;
+    bool shaped = false;
+    ComputerDevice * d = m_board.empty() ? device() : nullptr;
+    if (!m_board.empty()) {
+        if (!read_board(report)) return;
+        shaped = true;
+    } else if (d == nullptr) {
         m_status->setText(m_absent);
         m_status->show();
         if (m_trace != nullptr) m_trace->refresh(false);
         return;
-    }
-    DeviceNode report;
-    if (!read(d, report)) return;
-    bool shaped = false;
-    if (m_shape) {
+    } else if (!read(d, report)) return;
+    if (m_board.empty() && m_shape) {
         DeviceNode shown;
         if (m_shape(report, shown)) {
             report = std::move(shown);
@@ -1158,6 +1164,178 @@ void ZxDmaTraceView::activated(int row, int column)
     } else if (column == ColAddress) {
         if (Memory * ram = card_ram()) emit router->show_memory_offset(ram, m_rows[(size_t)row].card_address);
     }
+}
+
+//------------------------------------------------------------------- board views and the Devices tab
+
+void NextReportView::set_board(const std::string &id)
+{
+    m_board = id;
+    m_device.clear();
+    m_absent = tr("Not on this machine");
+    m_status->setWordWrap(true);
+    m_caption->setWordWrap(true);
+}
+
+bool NextReportView::read_board(DeviceNode &report)
+{
+    m_reads++;
+    const Board b = e->read_board(m_board);
+    if (!b.ok) {
+        m_status->setText(QString::fromStdString(b.message.empty() ? std::string("Not on this machine") : b.message).trimmed());
+        m_status->show();
+        m_fields->clear();
+        for (const Table &t : m_tables) t.widget->setRowCount(0);
+        return false;
+    }
+    report = DeviceNode{b.id, std::string(), {}};
+    for (const Emulator::BoardGroup &g : b.groups) report.children.push_back(board_group(g, std::string(), nullptr));
+    //The board's actions as buttons, made once: a path argument asks for an image file or a host folder
+    if (!m_board_actions && !b.actions.empty()) {
+        m_board_actions = true;
+        const std::string board = m_board;
+        for (size_t i = 0; i < b.actions.size(); i++) {
+            const std::string action = b.actions[i].first;
+            const QString title = QString::fromStdString(b.actions[i].second);
+            const bool path = i < b.action_params.size() && !b.action_params[i].empty();
+            Emulator * em = e;
+            if (!path) {
+                add_action(title, [em, board, action]() {
+                    const Emulator::BoardAnswer a = em->board_action(board, action, std::string());
+                    return QString::fromStdString(a.ok ? a.message : "refused: " + a.message);
+                });
+                continue;
+            }
+            add_action(title + tr(" image..."), [this, em, board, action]() {
+                const QString file = QFileDialog::getOpenFileName(this, tr("Image file"));
+                if (file.isEmpty()) return QString();
+                const Emulator::BoardAnswer a = em->board_action(board, action, file.toStdString());
+                return QString::fromStdString(a.ok ? a.message : "refused: " + a.message);
+            });
+            add_action(title + tr(" folder..."), [this, em, board, action]() {
+                const QString folder = QFileDialog::getExistingDirectory(this, tr("Host folder"));
+                if (folder.isEmpty()) return QString();
+                const Emulator::BoardAnswer a = em->board_action(board, action, folder.toStdString());
+                return QString::fromStdString(a.ok ? a.message : "refused: " + a.message);
+            });
+        }
+        if (m_answer != nullptr) m_answer->setWordWrap(true);
+    }
+    return true;
+}
+
+DeviceTabs::DeviceTabs(Emulator * e, QWidget * all, QWidget *parent):
+    QWidget(parent),
+    e(e),
+    m_all(all)
+{
+    setObjectName("devices");
+    QVBoxLayout * layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    m_tabs = new QTabWidget(this);
+    m_tabs->setObjectName("device_tabs");
+    m_tabs->setDocumentMode(true);
+    //The window gives every tab bar its style, end arrows and wheel (a Next has some 30 boards: the bar scrolls)
+    all->setParent(m_tabs);
+    m_tabs->addTab(all, tr("All"));
+    m_tabs->setTabToolTip(0, tr("Every device report of the machine as a tree (the device catalog)"));
+    layout->addWidget(m_tabs);
+    connect(m_tabs, &QTabWidget::currentChanged, this, [this](int) { emit current_changed(); });
+}
+
+bool DeviceTabs::sync(bool force)
+{
+    const std::string machine = e->loaded ? e->machine_id() : std::string();
+    if (!force && m_listed && machine == m_machine) return false;
+    std::vector<Emulator::BoardInfo> boards;
+    if (e->loaded && !e->list_boards(boards)) {
+        m_listed = false;  //not read yet (a remote answer on its way): asked again at the next look
+        return false;
+    }
+    m_listed = true;
+    const bool another = machine != m_machine;
+    m_machine = machine;
+    std::vector<std::string> ids;
+    for (const Emulator::BoardInfo &b : boards) ids.push_back(b.id);
+    auto tooltip = [](const Emulator::BoardInfo &b) {
+        std::string tip = b.title + " (" + b.id + ")";
+        if (!b.device.empty()) tip += "\n" + b.device;
+        if (!b.cpu.empty() && b.cpu != "main") tip += "\nCPU " + b.cpu;
+        tip += b.source == "catalog" ? "\nThe device report as a board (board " + b.id + " on every plane)"
+                                     : "\nA device board (board " + b.id + " on every plane)";
+        return QString::fromStdString(tip);
+    };
+    if (ids == m_ids) {
+        for (size_t i = 0; i < boards.size(); i++) m_tabs->setTabToolTip((int)i + 1, tooltip(boards[i]));
+        if (another)
+            for (const std::string &id : m_ids) board_view(id)->clear_marks();  //another machine: nothing to compare with
+        return false;
+    }
+    QWidget * front = m_tabs->currentWidget();
+    std::map<std::string, NextReportView *> kept;
+    for (const std::string &id : m_ids) kept[id] = board_view(id);
+    {
+        const QSignalBlocker block(m_tabs);
+        m_tabs->setUpdatesEnabled(false);
+        while (m_tabs->count() > 1) m_tabs->removeTab(1);
+        for (const Emulator::BoardInfo &b : boards) {
+            NextReportView * view = nullptr;
+            if (auto it = kept.find(b.id); it != kept.end()) {
+                view = it->second;
+                kept.erase(it);
+            } else {
+                view = new NextReportView(e, std::string(), {}, std::string(), {}, m_tabs);
+                view->set_board(b.id);
+                view->setObjectName(QString::fromStdString("board:" + b.id));
+            }
+            const int at = m_tabs->addTab(view, ShortTabTitle(QString::fromStdString(b.title.empty() ? b.id : b.title)));
+            m_tabs->setTabToolTip(at, tooltip(b));
+        }
+        for (auto &gone : kept) delete gone.second;
+        m_ids = std::move(ids);
+        const int at = front != nullptr ? m_tabs->indexOf(front) : -1;
+        m_tabs->setCurrentIndex(at >= 0 ? at : 0);
+        m_tabs->setUpdatesEnabled(true);
+    }
+    if (another)
+        for (const std::string &id : m_ids) board_view(id)->clear_marks();  //another machine: nothing to compare with
+    if (m_tabs->currentWidget() != front) emit current_changed();
+    return true;
+}
+
+bool DeviceTabs::all_in_sight() const
+{
+    return m_tabs->currentWidget() == m_all;
+}
+
+void DeviceTabs::refresh()
+{
+    if (NextReportView * v = board_in_sight()) v->refresh();
+}
+
+void DeviceTabs::mark_stop()
+{
+    for (const std::string &id : m_ids)
+        if (NextReportView * v = board_view(id)) v->mark_stop();
+}
+
+NextReportView * DeviceTabs::board_view(const std::string &id) const
+{
+    for (size_t i = 0; i < m_ids.size(); i++)
+        if (m_ids[i] == id) return qobject_cast<NextReportView *>(m_tabs->widget((int)i + 1));
+    return nullptr;
+}
+
+NextReportView * DeviceTabs::board_in_sight() const
+{
+    return all_in_sight() ? nullptr : qobject_cast<NextReportView *>(m_tabs->currentWidget());
+}
+
+void DeviceTabs::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    //In sight: the boards as they are now (a chip switched on since); the board in front is read by the window
+    if (sync(true) && board_in_sight() != nullptr) board_in_sight()->refresh();
 }
 
 #include "moc_nextviews.cpp"

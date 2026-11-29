@@ -55,6 +55,14 @@ EventWords WordsOf(GSCardEvent kind)
         case GSCardEvent::FdcDone: return {"the disk controller ends", "the disk controller ended", "a command", "a command, status %1"};
         case GSCardEvent::IntAccept: return {"the CPU accepts", "the CPU accepted", "an INT or NMI", ""};
         case GSCardEvent::IntReturn: return {"the CPU returns", "the CPU returned", "from an interrupt", ""};
+        case GSCardEvent::TapeBlockStart: return {"the tape starts", "the tape started", "a block", "a block of kind %1"};
+        case GSCardEvent::TapeBlockEnd: return {"the tape ends", "the tape ended", "a block", "a block of kind %1"};
+        case GSCardEvent::TapeEnd: return {"the tape runs", "the tape ran", "out", ""};
+        case GSCardEvent::FdcStep: return {"the disk controller steps", "the disk controller stepped", "the head", "the head, direction %1"};
+        case GSCardEvent::FdcCrcError: return {"the disk controller ends", "the disk controller ended", "a command with a CRC error", "command %1 with a CRC error"};
+        case GSCardEvent::FdcRecordNotFound: return {"the disk controller misses", "the disk controller missed", "a sector", "a sector, command %1"};
+        case GSCardEvent::BorderChange: return {"the border changes", "the border changed", "its color", "to color %1"};
+        case GSCardEvent::VideoModeChange: return {"the screen switches", "the screen switched", "its video mode", "to video mode %1"};
         case GSCardEvent::Count: break;
     }
     return {"event", "event", "unknown", ""};

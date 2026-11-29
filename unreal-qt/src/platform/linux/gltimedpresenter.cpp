@@ -28,6 +28,7 @@
 #include "common/timehelper.h"
 #include "emulator/video/screenbeat.h"
 #include "gpu/glwindowbuffer.h"
+#include "platform/boundedthread.h"
 #include "platform/linux/x11display.h"
 #include "platform/linuxpresent.h"
 #include "platform/presentlead.h"
@@ -89,6 +90,10 @@ constexpr size_t kSlots = 3;
 constexpr int64_t kSwapCostNs = 300'000;
 /// The adaptive lead's first margin: the wake's slack, the draw, the blit (the present thread swaps at the time)
 constexpr int64_t kLeadStartNs = 8'000'000;
+/// How long the GUI thread waits for the present thread to end. A present thread stuck in a call with no timeout
+/// (glXWaitForSbcOML, a swap waiting for a display that is off) is let go after it: the window goes on (the recovery's
+/// restart, the plain GL swap), the stuck thread ends on its own whenever the call returns
+constexpr std::chrono::milliseconds kStopWait{500};
 /// Present intervals kept for the VRR check
 constexpr size_t kIntervalWindow = 120;
 /// The window system asked again (VRR capable, fullscreen) at most this often
@@ -125,12 +130,16 @@ struct Item
 /// comes), interval 1 on a fixed display (the first refresh after the time). GLX_OML_sync_control (Mesa on X11)
 /// gives each swap's screen time (glXWaitForSbcOML's UST) and the vblank grid; without it (Wayland, EGL) nothing is
 /// measured and the window uses this presenter only for policy vrr (linuxpresent::UseTimedSwap)
+/// The timed swap's state, shared by the window's handle (GlTimedPresenterHandle) and the present thread: a present
+/// thread let go at the stop (kStopWait) keeps it alive until it ends
 class GlTimedPresenter final : public NativePresenter
 {
 public:
     explicit GlTimedPresenter(QWindow* window) : _window(window) {}
 
-    ~GlTimedPresenter() override
+    /// GUI thread: the present thread stopped. Ended within kStopWait: the draw context's objects deleted. Still in a
+    /// call: let go, its objects left (deleting a texture it may still copy from is worse than leaking three)
+    void Shutdown()
     {
         {
             std::lock_guard<std::mutex> lock(_queueMutex);
@@ -138,8 +147,12 @@ public:
         }
         _queueCv.notify_all();
         _wake.Notify();
-        if (_thread.joinable())
-            _thread.join();
+        if (!_thread.JoinFor(kStopWait))
+        {
+            qWarning().noquote() << "GlTimedPresenter: the present thread did not stop within" << kStopWait.count()
+                                 << "ms (stuck in the swap or its wait), let go";
+            return;
+        }
         // The draw context's objects (current: the window's releaseGLObjects / renderNative)
         QOpenGLContext* gl = QOpenGLContext::currentContext();
         if (!gl)
@@ -159,8 +172,9 @@ public:
                 f->glDeleteSync(item.drawn);
     }
 
-    /// GUI thread, the window's context current: the present thread made its context and is ready
-    bool Init()
+    /// GUI thread, the window's context current: the present thread made its context and is ready. `self` is this
+    /// presenter: the present thread holds it
+    bool Init(const std::shared_ptr<GlTimedPresenter>& self)
     {
         _drawContext = QOpenGLContext::currentContext();
         if (!_drawContext)
@@ -176,7 +190,7 @@ public:
         const char* vendor = reinterpret_cast<const char*>(_drawContext->functions()->glGetString(GL_VENDOR));
         _nvidia = vendor && std::strstr(vendor, "NVIDIA");
         Decide(SteadyNowNs());
-        _thread = std::thread([this] { RunPresent(); });
+        _thread.Start([self] { self->RunPresent(); });
         std::unique_lock<std::mutex> lock(_queueMutex);
         if (!_readyCv.wait_for(lock, std::chrono::seconds(2), [&] { return _ready || _failed; }) || _failed)
         {
@@ -188,7 +202,7 @@ public:
                 _stop = true;
             }
             _queueCv.notify_all();
-            _thread.join();
+            _thread.JoinFor(kStopWait);
             return false;
         }
         return true;
@@ -723,7 +737,7 @@ private:
     std::atomic<bool> _failed{false};
     std::atomic<bool> _stop{false};
     WakeSignal _wake;
-    std::thread _thread;
+    BoundedThread _thread;
 
     mutable std::mutex _statsMutex;
     linuxpresent::VrrDecision _decision;
@@ -739,18 +753,45 @@ private:
     uint64_t _dropped = 0;
     presentstats::Trace _trace;
 };
+/// The window's presenter: the timed swap's state, stopped with a bounded wait when the window lets it go
+class GlTimedPresenterHandle final : public NativePresenter
+{
+public:
+    explicit GlTimedPresenterHandle(std::shared_ptr<GlTimedPresenter> impl) : _impl(std::move(impl)) {}
+    ~GlTimedPresenterHandle() override { _impl->Shutdown(); }
+
+    unsigned BeginFrame(int width, int height) override { return _impl->BeginFrame(width, height); }
+    void PresentFrame(int64_t atNs, const TraceInfo& trace) override { _impl->PresentFrame(atNs, trace); }
+    void SetPolicy(PresentPolicy policy) override { _impl->SetPolicy(policy); }
+    bool IsVisible() const override { return _impl->IsVisible(); }
+    int64_t LeadNs(int64_t refreshPeriodNs) const override { return _impl->LeadNs(refreshPeriodNs); }
+    bool RefreshGrid(int64_t& refreshNs, int64_t& periodNs) const override
+    {
+        return _impl->RefreshGrid(refreshNs, periodNs);
+    }
+    uint64_t LatePresents() const override { return _impl->LatePresents(); }
+    uint64_t SteppedPresents() const override { return _impl->SteppedPresents(); }
+    std::string LastFailure() const override { return _impl->LastFailure(); }
+    bool Lost() const override { return _impl->Lost(); }
+    Stats GetStats() const override { return _impl->GetStats(); }
+    std::string Describe() const override { return _impl->Describe(); }
+
+private:
+    std::shared_ptr<GlTimedPresenter> _impl;
+};
 }  // namespace
 
 std::unique_ptr<NativePresenter> NativePresenter::Create(void* windowHandle)
 {
-    auto presenter = std::make_unique<GlTimedPresenter>(static_cast<QWindow*>(windowHandle));
-    if (!presenter->Init())
+    auto presenter = std::make_shared<GlTimedPresenter>(static_cast<QWindow*>(windowHandle));
+    if (!presenter->Init(presenter))
     {
         qWarning().noquote() << "GlTimedPresenter:" << QString::fromStdString(presenter->Error());
+        presenter->Shutdown();
         return nullptr;
     }
     gPresentFeedback.store(presenter->Feedback() ? 1 : 0);
-    return presenter;
+    return std::make_unique<GlTimedPresenterHandle>(std::move(presenter));
 }
 
 int NativePresenter::PresentFeedback()

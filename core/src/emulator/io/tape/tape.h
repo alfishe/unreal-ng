@@ -471,6 +471,9 @@ public:
 
     /// Advance the consumption cursor past block `index` (trap consumption path).
     void ConsumeBlock(size_t index);
+    /// The fast load took block `index` whole (ConsumeBlock before): its start and end, and the end of the tape when
+    /// no block with a signal follows, for whoever watches the machine's events
+    void NoteBlockDelivered(size_t index);
 
     /// Start signal playback honoring the consumption cursor (signal fallback
     /// path). No-op without blocks; a cursor at end-of-tape leaves the tape off.
@@ -598,6 +601,23 @@ protected:
 
     /// A frozen position inside a block that a resume can continue from (nothing consumed past it)
     bool HasFrozenBlockInFlight() const;
+
+    /// The machine's tape events (tape_block_start / tape_block_end / tape_end, gsdebughooks.h), only while they are
+    /// watched (EmulatorContext::machineEventWatch). The signal path queues them and tells them when the head has
+    /// moved (FlushEvents): a breakpoint parks the machine inside the report, never in the middle of the deck's state
+    struct PendingEvent
+    {
+        uint8_t kind;   ///< GSCardEvent
+        uint8_t value;
+        int arg;
+    };
+    static constexpr size_t kPendingEvents = 16;
+    PendingEvent _pendingEvents[kPendingEvents] = {};
+    size_t _pendingEventCount = 0;
+    /// The block's kind as the events tell it (TapeBlockKindEnum)
+    uint8_t BlockKindValue(size_t index) const;
+    void QueueEvent(uint8_t kind, uint8_t value, int arg);
+    void FlushEvents();
 
     bool generateBitstreamForStandardBlock(TapeBlock& tapeBlock);
 

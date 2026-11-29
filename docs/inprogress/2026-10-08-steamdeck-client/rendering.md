@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Date** | 2026-10-08 |
-| **Status** | Design, for review |
+| **Status** | Frozen (owner, 2026-11-28): the Deck runs unreal-qt on GL; see the [README](README.md#status) |
 | **Requirements** | [goals-and-requirements.md](goals-and-requirements.md) (G-1, NFR-1, NFR-2, NFR-5) |
 
 The owner's decision is to build **the fastest and most native render path**. This document chooses
@@ -221,4 +221,3 @@ Audio: an SDL3 audio stream to PipeWire with a 256–512 frame quantum at 48 kHz
 | M-3 | Repeated / dropped frames over 10 min at 50 Hz and 60 Hz | present timestamps logged by the render thread |
 | M-4 | Audio drift and DRC trim in display-locked mode | the core's DRC telemetry |
 | M-5 | Power draw, idle library, 128K game, TS-Conf demo | SteamOS performance overlay (battery W) |
-| M-6 | If M-1 misses NFR-1: the same with a raw-Vulkan prototype using `VK_KHR_present_wait` | `tools/poc/` |

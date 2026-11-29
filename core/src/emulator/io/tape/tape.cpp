@@ -16,6 +16,8 @@
 #include <cstring>
 #include "debugger/ttd/timetravelhooks.h"  // ITimeTravelHooks (Item 6 markers)
 #include "debugger/ttd/ttdexternalevents.h"
+#include "debugger/targets/gscardtarget.h"  // GSReportHostEvent (the machine's tape events)
+#include "emulator/sound/chips/gs/gsdebughooks.h"
 
 /// region <Constructors / destructors>
 
@@ -652,6 +654,47 @@ void Tape::ConsumeBlock(size_t index)
         _currentTapeBlockIndex = index + 1;
 }
 
+void Tape::NoteBlockDelivered(size_t index)
+{
+    if (!_context->machineEventWatch || index >= _tapeBlocks.size()) [[likely]]
+        return;
+    const uint8_t kind = BlockKindValue(index);
+    const int at = static_cast<int>(index);
+    GSReportHostEvent(_context, GSCardEvent::TapeBlockStart, kind, at);
+    GSReportHostEvent(_context, GSCardEvent::TapeBlockEnd, kind, at);
+    if (NextSignalBlock(index + 1) >= _tapeBlocks.size())
+        GSReportHostEvent(_context, GSCardEvent::TapeEnd, 1, static_cast<int>(_tapeBlocks.size()));
+}
+
+uint8_t Tape::BlockKindValue(size_t index) const
+{
+    if (index < _catalog.size())
+        return static_cast<uint8_t>(_catalog[index].kind);
+    // No catalog (a tape installed without one): what the block itself says
+    const TapeBlock& block = _tapeBlocks[index];
+    if (block.data.empty())
+        return static_cast<uint8_t>(TapeBlockKindEnum::PulseStream);
+    return static_cast<uint8_t>(block.type == TAP_BLOCK_FLAG_HEADER ? TapeBlockKindEnum::Header : TapeBlockKindEnum::Data);
+}
+
+void Tape::QueueEvent(uint8_t kind, uint8_t value, int arg)
+{
+    if (_pendingEventCount == kPendingEvents)
+        FlushEvents();  // a whole frame over many tiny blocks: told early rather than lost
+    _pendingEvents[_pendingEventCount++] = PendingEvent{kind, value, arg};
+}
+
+void Tape::FlushEvents()
+{
+    // Copied out first: a breakpoint parks inside the report, and the deck may queue again after it
+    PendingEvent events[kPendingEvents];
+    const size_t count = _pendingEventCount;
+    std::copy(_pendingEvents, _pendingEvents + count, events);
+    _pendingEventCount = 0;
+    for (size_t i = 0; i < count; i++)
+        GSReportHostEvent(_context, static_cast<GSCardEvent>(events[i].kind), events[i].value, events[i].arg);
+}
+
 void Tape::StartPlaybackAtCursor()
 {
     if (_tapeBlocks.empty())
@@ -1244,11 +1287,20 @@ void Tape::ParkAtNextBlock()
         _context->pTimeTravelHooks->RecordExternalEvent(
             ttd::TTDExternalEventKind::TapeControl, "tape park");
 
+    // The block's signal is over: the deck parks in its trailing pause
+    if (_context->machineEventWatch && _currentTapeBlockIndex < _tapeBlocks.size()) [[unlikely]]
+        QueueEvent(static_cast<uint8_t>(GSCardEvent::TapeBlockEnd), BlockKindValue(_currentTapeBlockIndex),
+                   static_cast<int>(_currentTapeBlockIndex));
+
     // On to the next block with a signal: control entries are passed here, so the parked position is the
     // block the next start plays. Off already: the pause after the last block is the end of the tape, and a
     // TZX $2A on the way stopped it on a machine in 48K mode
     if (!AdvanceToNextBlock())
+    {
+        if (_pendingEventCount != 0) [[unlikely]]
+            FlushEvents();
         return;
+    }
 
     MLOGINFO("Tape parked at block %zu (no loader listening)", _currentTapeBlockIndex);
 
@@ -1259,6 +1311,8 @@ void Tape::ParkAtNextBlock()
     _playbackFrozen = true;
     _pauseReason = TapePauseReason::Parked;
     _currentClockCount = 0;
+    if (_pendingEventCount != 0) [[unlikely]]
+        FlushEvents();
 }
 
 size_t Tape::NextSignalBlock(size_t from) const
@@ -1296,6 +1350,8 @@ bool Tape::AdvanceToNextBlock()
         // Natural end of tape: stop playback, keep the image (the cursor sits at end-of-tape; a rewind or a
         // new insert restarts it)
         stopPlayback();
+        if (_context->machineEventWatch) [[unlikely]]
+            QueueEvent(static_cast<uint8_t>(GSCardEvent::TapeEnd), 0, static_cast<int>(_tapeBlocks.size()));
         return false;
     }
 
@@ -1363,6 +1419,11 @@ bool Tape::getTapeStreamBit(uint64_t clockCount)
             continue;
         }
 
+        // The head enters the block: its first pulse begins
+        if (_context->machineEventWatch && _currentOffsetWithinPulse == 0 && _currentPulseIdxInBlock == 0) [[unlikely]]
+            QueueEvent(static_cast<uint8_t>(GSCardEvent::TapeBlockStart), BlockKindValue(_currentTapeBlockIndex),
+                       static_cast<int>(_currentTapeBlockIndex));
+
         uint32_t currentPulseDuration = block.edgePulseTimings[_currentOffsetWithinPulse];
         uint32_t remainingInPulse = (currentPulseDuration > _currentPulseIdxInBlock)
                                       ? (currentPulseDuration - static_cast<uint32_t>(_currentPulseIdxInBlock))
@@ -1382,6 +1443,9 @@ bool Tape::getTapeStreamBit(uint64_t clockCount)
 
             if (_currentOffsetWithinPulse >= block.edgePulseTimings.size())
             {
+                if (_context->machineEventWatch) [[unlikely]]
+                    QueueEvent(static_cast<uint8_t>(GSCardEvent::TapeBlockEnd), BlockKindValue(_currentTapeBlockIndex),
+                               static_cast<int>(_currentTapeBlockIndex));
                 // The block's last edge is out (the flip above). Off: the natural end of the tape (an ended
                 // tape holds the level of that edge, handlePortIn), or a TZX $2A stop in 48K mode
                 if (!AdvanceToNextBlock())
@@ -1390,6 +1454,8 @@ bool Tape::getTapeStreamBit(uint64_t clockCount)
         }
     }
 
+    if (_pendingEventCount != 0) [[unlikely]]
+        FlushEvents();
     return _tapeBitState;
 }
 

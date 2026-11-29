@@ -2,7 +2,9 @@
 """The device catalog (GET /state/devices) over the machines and their cards: for every model of the build and every
 card that fits it alone (the slot catalog says which), the catalog lists what the machine has, every listed report
 answers on its route, every absent one says why, and every plane answers the same - REST, a WebSocket call, CLI
-`state devices --json`, MCP `inspect_state devices`, Lua and Python `devices_state()`.
+`state devices --json`, MCP `inspect_state devices`, Lua and Python `devices_state()`. Every listed report is a board of
+its own (GET /debug/boards, source catalog) readable on every plane, and the event-kind catalog (GET
+/debug/event-kinds) says which kinds can fire by the model and the cards, the same on every plane.
 
 The expectation comes from outside the catalog: the slot report names the cards, the model names the platform.
 Quick tier: a model of each family with its cards; UNREAL_LONG_TESTS=1: every model with every card."""
@@ -218,7 +220,78 @@ def check_machine(s, model, slots, label, log):
     out = interpreter(s, 'lua', 'for _, r in ipairs(devices_state().reports) do print(r.id) end')
     if out is not None:
         expect(out.split() == listed, f'{label}: Lua lists the same ids', (out, listed))
+    check_boards(s, emu, base, label, listed)
+    check_event_kinds(s, emu, base, label, model, cards)
     return 1
+
+
+# The catalog reports a hand-written board covers (DebugBoards::CatalogCovered): not boards of their own
+COVERED = {'gs', 'gs-stats', 'ms-gs-stats'}
+
+
+def check_boards(s, emu, base, label, listed):
+    """Every listed report but the covered ones is a board (source catalog, id = the catalog id), readable on every
+    plane"""
+    status, boards = http(s, 'GET', base + '/debug/boards')
+    expect(status == 200, f'{label}: the boards answer', boards)
+    catalog_boards = [b['id'] for b in boards['boards'] if b.get('source') == 'catalog']
+    want = [r for r in listed if r not in COVERED]
+    expect(catalog_boards == want, f'{label}: a board per listed report', (catalog_boards, want))
+    for board in catalog_boards:
+        status, one = http(s, 'GET', f'{base}/debug/boards/{board}')
+        expect(status == 200 and one.get('columns') is not None and one.get('source') == 'catalog',
+               f'{label}: board {board} reads', (status, str(one)[:300]))
+        status, values = http(s, 'GET', f'{base}/debug/boards/{board}?values=1')
+        expect(status == 200 and isinstance(values.get('values'), dict), f'{label}: board {board} values', values)
+    if catalog_boards:
+        first = catalog_boards[0]
+        text = cli(s, emu, f'board {first}')
+        expect(not text.startswith('Error') and first in text, f'{label}: CLI board {first}', text[:300])
+        text = cli(s, emu, 'board list')
+        for board in catalog_boards:
+            expect(re.search(rf'^{re.escape(board)} - ', text, re.M), f'{label}: CLI board list names {board}', text)
+        r = s.call('inspect_state', {'aspects': [f'board.{first}'], 'target': emu})
+        expect(f'[board.{first}]' in r.text or first in r.text, f'{label}: MCP board.{first}', r.text[:300])
+        out = interpreter(s, 'lua', 'for _, b in ipairs(boards()) do if b.source == "catalog" then print(b.id) end end')
+        if out is not None:
+            expect(out.split() == catalog_boards, f'{label}: Lua boards() lists the catalog boards', out)
+        out = interpreter(s, 'python', 'import unreal_emulator as ue\n'
+                                       f'print(ue.emu_get_selected().board("{first}")["source"])\n')
+        if out is not None:
+            expect(out.strip().splitlines()[-1] == 'catalog', f'{label}: Python board({first})', out)
+
+
+def check_event_kinds(s, emu, base, label, model, cards):
+    """The event-kind catalog: every plane answers the same, and what can fire follows the model and the cards"""
+    status, kinds = http(s, 'GET', base + '/debug/event-kinds')
+    expect(status == 200 and kinds.get('available'), f'{label}: the event kinds answer', kinds)
+    fires = {e['name']: e['fires'] for e in kinds['events']}
+    m = model.upper()
+    expect(fires.get('int_accept') is True, f'{label}: int_accept fires everywhere', fires)
+    expect(fires.get('cpu_nmi') == m.startswith('NEXT'), f'{label}: cpu_nmi on the Next only', fires)
+    expect(fires.get('tsdma_start') == m.startswith('TS'), f'{label}: tsdma_start on TS-Conf only', fires)
+    expect(fires.get('pld_read') == (m == 'SPRINTER'), f'{label}: pld_read on the Sprinter only', fires)
+    fitted = set(cards.values())
+    if fitted & {'gs', 'neogs'}:
+        expect(fires.get('card_command') is True, f'{label}: card kinds with a GS card (cards {cards})', fires)
+    if not (fitted & (GS_CARDS | {'multisound'})):
+        expect(fires.get('host_command') is False, f'{label}: no host kinds without a GS (cards {cards})', fires)
+    expect(ws_call(s, base + '/debug/event-kinds') == kinds, f'{label}: a WebSocket call of event-kinds answers as REST')
+    text = cli(s, emu, 'bevent kinds')
+    for e in kinds['events']:
+        mark = '+' if e['fires'] else '-'
+        expect(re.search(rf"^  \{mark} {e['name']}\s", text, re.M), f"{label}: CLI bevent kinds names {e['name']}", text)
+    r = s.call('control_execution', {'action': 'bp_event_kinds', 'target': emu})
+    expect(r.structured.get('events') == kinds['events'], f'{label}: MCP structured answers as REST')
+    expect(f"\n{'+' if fires['int_accept'] else '-'} int_accept [main]" in r.text, f'{label}: MCP text', r.text[:400])
+    out = interpreter(s, 'lua', 'for _, e in ipairs(event_kinds().events) do print(e.name, e.fires) end')
+    if out is not None:
+        got = {line.split()[0]: line.split()[1] == 'true' for line in out.strip().splitlines() if line.strip()}
+        expect(got == fires, f'{label}: Lua event_kinds() as REST', out[:400])
+    out = interpreter(s, 'python', 'import json, unreal_emulator as ue\n'
+                                   'print(json.dumps(ue.emu_get_selected().event_kinds()))\n')
+    if out is not None:
+        expect(json.loads(out.strip().splitlines()[-1]) == kinds, f'{label}: Python event_kinds() as REST', out[:400])
 
 
 def models(s):

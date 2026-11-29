@@ -2093,6 +2093,67 @@ void timeline_check(ecatshim::Emulator * m, QWidget * window, ecatshim::CPU * cp
     QApplication::processEvents();
 }
 
+// The Devices tab's board tabs (the machine's device boards, DebugBoards::List through the shim): "All" (the reports'
+// tree) then a tab per board, short texts with the full title in the tooltip, a bar that scrolls; reading every board
+// in turn never widens the side tabs or the window; only the board in front is read
+void device_tabs_check(ecatshim::Emulator * m, QWidget * window, const std::function<void(bool, const char *)> &check)
+{
+    QTabWidget * side = tabs_with(window, "Devices");
+    DeviceTabs * devices = side != nullptr ? window->findChild<DeviceTabs *>() : nullptr;
+    check(devices != nullptr && side->indexOf(devices) >= 0, "device tabs: inside the Devices tab");
+    if (devices == nullptr) return;
+    std::vector<ecatshim::Emulator::BoardInfo> boards;
+    check(m->list_boards(boards), "device tabs: the machine's boards listed through the shim");
+    QTabWidget * tabs = devices->tabs();
+    devices->sync(true);
+    bool listed = tabs->count() == (int)boards.size() + 1 && tabs->tabText(0) == "All" && boards.size() > 3;
+    for (size_t i = 0; listed && i < boards.size(); i++)
+        listed = tabs->tabText((int)i + 1).size() <= 16 &&
+                 tabs->tabToolTip((int)i + 1).startsWith(QString::fromStdString(boards[i].title)) &&
+                 devices->board_view(boards[i].id) != nullptr;
+    check(listed, "device tabs: All, then a tab per board (short text, title in the tooltip)");
+    check(tabs->tabBar()->usesScrollButtons(), "device tabs: the bar scrolls instead of growing");
+    printf("  (device boards: %zu on this machine)\n", boards.size());
+
+    // Every board read in turn: neither the side tabs nor the window need more width than with the tree in front
+    const int prior = side->currentIndex();
+    side->setCurrentWidget(devices);
+    tabs->setCurrentIndex(0);
+    const int side_width = side->minimumSizeHint().width(), window_width = window->minimumSizeHint().width();
+    int widest = side_width, widest_window = window_width;
+    std::string widest_id;
+    int shown = 0;
+    for (const ecatshim::Emulator::BoardInfo &b : boards) {
+        NextReportView * v = devices->board_view(b.id);
+        if (v == nullptr) continue;
+        tabs->setCurrentWidget(v);
+        devices->refresh();
+        shown += v->fields()->topLevelItemCount() > 0 ? 1 : 0;
+        if (side->minimumSizeHint().width() > widest) {
+            widest = side->minimumSizeHint().width();
+            widest_id = b.id;
+        }
+        widest_window = std::max(widest_window, window->minimumSizeHint().width());
+    }
+    printf("  (device tabs: %d of %zu boards drawn; side min width %d -> %d%s%s, window %d -> %d)\n", shown, boards.size(),
+           side_width, widest, widest_id.empty() ? "" : " at ", widest_id.c_str(), window_width, widest_window);
+    check(shown == (int)boards.size(), "device tabs: every board drawn as groups of fields");
+    check(widest <= side_width && widest_window <= window_width, "device tabs: no board widens the side tabs or the window");
+
+    // Only the board in front is read
+    if (boards.size() >= 2) {
+        NextReportView * front = devices->board_view(boards[0].id);
+        NextReportView * back = devices->board_view(boards[1].id);
+        tabs->setCurrentWidget(front);
+        const int front_reads = front->reads(), back_reads = back->reads();
+        devices->refresh();
+        devices->refresh();
+        check(front->reads() == front_reads + 2 && back->reads() == back_reads, "device tabs: only the board in front is read");
+    }
+    tabs->setCurrentIndex(0);
+    side->setCurrentIndex(prior);
+}
+
 int self_check(ecatshim::Emulator * m, QWidget * window)
 {
     int failed = 0;
@@ -2483,6 +2544,7 @@ int self_check(ecatshim::Emulator * m, QWidget * window)
         }
     }
 
+    device_tabs_check(m, window, check);
     gs_monitor_check(m, window, cpu, check);
     gs_log_menu_check(m, window, cpu, check);
     gs_send_check(m, window, check);

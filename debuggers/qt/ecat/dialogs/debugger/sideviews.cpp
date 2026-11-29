@@ -268,6 +268,14 @@ const EventKindInfo kEventKinds[] = {
     {"pld_event", kGroupMachine, QT_TRANSLATE_NOOP("BreakpointsView", "the PLD logs an event")},
     {"fdc_command", kGroupMachine, QT_TRANSLATE_NOOP("BreakpointsView", "the disk controller takes a command")},
     {"fdc_done", kGroupMachine, QT_TRANSLATE_NOOP("BreakpointsView", "the disk controller ends a command")},
+    {"fdc_step", kGroupMachine, QT_TRANSLATE_NOOP("BreakpointsView", "the disk head steps")},
+    {"fdc_crc_error", kGroupMachine, QT_TRANSLATE_NOOP("BreakpointsView", "a disk command ends with a CRC error")},
+    {"fdc_rnf", kGroupMachine, QT_TRANSLATE_NOOP("BreakpointsView", "a disk command misses its sector")},
+    {"tape_block_start", kGroupMachine, QT_TRANSLATE_NOOP("BreakpointsView", "a tape block starts")},
+    {"tape_block_end", kGroupMachine, QT_TRANSLATE_NOOP("BreakpointsView", "a tape block ends")},
+    {"tape_end", kGroupMachine, QT_TRANSLATE_NOOP("BreakpointsView", "the tape runs out")},
+    {"border_change", kGroupMachine, QT_TRANSLATE_NOOP("BreakpointsView", "the border changes color")},
+    {"video_mode", kGroupMachine, QT_TRANSLATE_NOOP("BreakpointsView", "the screen switches its video mode")},
 };
 
 const EventKindInfo * event_kind_info(const std::string &kind)

@@ -2339,7 +2339,20 @@ void WD1793::endCommand()
     }
 
     if (_context->machineEventWatch) [[unlikely]]
+    {
+        // The errors the command ends with, before its end: CRC ERROR where status bit 3 means it (a Type I verify,
+        // READ ADDRESS, READ SECTOR, WRITE SECTOR), RECORD NOT FOUND where bit 4 does (the Type II commands and
+        // READ ADDRESS; a Type I command's bit 4 is SEEK ERROR)
+        const bool typeI = isType1Command(_commandRegister);
+        const bool sectorCommand = _lastDecodedCmd == WD_CMD_READ_ADDRESS || _lastDecodedCmd == WD_CMD_READ_SECTOR ||
+                                   _lastDecodedCmd == WD_CMD_WRITE_SECTOR;
+        const int registers = _trackRegister << 8 | _sectorRegister;
+        if ((typeI || sectorCommand) && (_statusRegister & WDS_CRCERR))
+            GSReportHostEvent(_context, GSCardEvent::FdcCrcError, _commandRegister, registers);
+        if (sectorCommand && (_statusRegister & WDS_NOTFOUND))
+            GSReportHostEvent(_context, GSCardEvent::FdcRecordNotFound, _commandRegister, registers);
         GSReportHostEvent(_context, GSCardEvent::FdcDone, _statusRegister, _commandRegister);
+    }
 
     // Clear FIFO
     std::queue<FSMEvent> emptyQueue;
@@ -2851,6 +2864,9 @@ void WD1793::processStep()
     // A pulse the drive's stepper takes (outward at track 0 too: the head knocks the stop)
     if (_hapticSteps < UINT16_MAX)
         _hapticSteps++;
+    if (_context->machineEventWatch) [[unlikely]]
+        GSReportHostEvent(_context, GSCardEvent::FdcStep, _stepDirectionIn ? 1 : 0,
+                          (_drive & 0x03) << 8 | static_cast<uint8_t>(_selectedDrive->getTrack()));
 
     /// endregion </Make head step>
 

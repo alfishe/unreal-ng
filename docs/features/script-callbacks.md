@@ -150,7 +150,7 @@ The function gets one argument: the hit, a table (Lua) or a dict (Python).
 | `kind` | `exec`, `read`, `write`, `port_in`, `port_out`, `card_event` (a sound card event), `machine_event` (the main CPU's event), `chip_register` (a sound chip's register write), `stop` (a breakpoint stop) or `event` (a game event) |
 | `event` | the game event's, the card event's or the machine event's name; the chip's of a chip register tap (absent for the others) |
 | `cpu` | `main`, or `gs` / `ms` for a tap of a sound card's CPU (then `pc` and `regs` are the card's; `ms` the MultiSound's General Sound) |
-| `arg` | an event's detail: the DAC channel of `dac_fetch`, the clock in MHz of `clock_change`, 1 (finished) or 0 (aborted) of `dma_done`, the IM2 vector of `cpu_int`, track << 8 \| sector of `fdc_command`, ...; a chip register write's unit; absent (Lua) / not in the dict (Python) otherwise |
+| `arg` | an event's detail: the DAC channel of `dac_fetch`, the clock in MHz of `clock_change`, 1 (finished) or 0 (aborted) of `dma_done`, the IM2 vector of `cpu_int`, track << 8 \| sector of `fdc_command`, the block index of `tape_block_start`, the old color of `border_change`, ...; a chip register write's unit; absent (Lua) / not in the dict (Python) otherwise |
 | `regs` | `af bc de hl af_ bc_ de_ hl_ ix iy sp pc i r a f` at the hit |
 
 The hit is a snapshot taken when it happened. Live state read inside the function (`memory`, `get_registers`) is the
@@ -208,7 +208,9 @@ chip register breakpoints stop on ([breakpoints-and-traces](../emulator/design/d
 
 - **Machine events**: `cpu_int`, `cpu_reti`, `cpu_nmi`, `cpu_retn`, `machine_reset`, `divmmc_map`, `divmmc_unmap`,
   `esxdos_call`, `zxndma_start`, `zxndma_done`, `tsdma_start`, `tsdma_done`, `pld_read`, `pld_write`, `pld_event`,
-  `fdc_command`, `fdc_done`, `int_accept`, `int_return` (every model), and the host side of the General Sound mailbox (`host_command`, `host_data`,
+  `fdc_command`, `fdc_done`, `fdc_step`, `fdc_crc_error`, `fdc_rnf` (every WD1793, the +3's uPD765), `tape_block_start`,
+  `tape_block_end`, `tape_end` (the tape), `border_change`, `video_mode` (the screen), `int_accept`, `int_return`
+  (every model), and the host side of the General Sound mailbox (`host_command`, `host_data`,
   `host_reply`). An event name picks its side: these are the main CPU's, the card's events (`int`, `page`, ...) the
   card CPU's. `value` / `vmask` keep the hits whose byte matches. No condition.
 - **Chip registers**: `chip` (`ay`, `fm`, `saa`, `opl4`, `opl4wave`, `dac`, `cbl`), `reg` (Python: the address) and

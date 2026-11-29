@@ -375,7 +375,9 @@ protected:
     /// Leave the execution phase: the result phase starts at `time`
     void scheduleResult(uint64_t time);
     void enterDataResult();
-    void enterResult(const uint8_t* bytes, uint8_t count);
+    /// The result phase with `count` bytes; `dataResult`: ST0 ST1 ST2 C H R N of a data command (its errors are told
+    /// before fdc_done while the machine's events are watched)
+    void enterResult(const uint8_t* bytes, uint8_t count, bool dataResult = false);
     /// endregion </Helper methods>
 };
 

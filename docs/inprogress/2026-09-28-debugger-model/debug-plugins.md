@@ -1,7 +1,7 @@
 # Device debug plugins
 
 - **Date:** 2026-09-28
-- **Status:** draft for review.
+- **Status:** phases 1-3 done in another shape (see As built); §3-§5 kept as the original design.
 - **Part of:** [the debugger model](README.md).
 - **What this is:** how every peripheral of the emulator plugs into the
   debugger, and a catalog of the plugins: sound chips, disk controllers,
@@ -20,8 +20,54 @@
 > memory spaces, events, traces, statistics), and every front-end and every
 > automation surface shows it with no device-specific code.
 
+## As built (2026-11-28)
+
+The design below is from September; the code went another way for the first two pieces:
+
+- **A board for every catalog device.** No plugin interface: the device catalog (`DeviceState::CatalogEntries`,
+  `core/src/emulator/state/devicecatalog.h`) already has a side-effect free report per device, and one generic
+  converter (`DebugBoards::CatalogBoard`, `core/src/debugger/boards/debugboards.h`) turns any report into a board.
+  `DebugBoards::List` gives the hand-written boards first (`source` `device`: `gs`, `neogs*`, `gs_stats`), then a
+  board per available report (`source` `catalog`, id = the catalog id: `screen`, `fdc`, `next-regs`). The reports a
+  hand-written board covers are not repeated: `gs` (the card boards), `gs-stats` (`gs_stats`), and `ms-gs-stats`
+  (reading the statistics turns their publishing on and may wait for a frame). Mapping: bool → `bool`; an integer →
+  `hex8` / `hex16` / `hex21` when the report gives its `<name>_hex` text (then not repeated) or the name is an address
+  (`pc`, `sp`, `port`, `address`, `addr`, `vector`, `*_addr`, `*_address`, `*_port`, `*_pc`, `*_vector`) and it fits,
+  else `dec`; a double or a string → `text`; the top level's scalars → the group `general`; a nested object → a group
+  titled by its path (`config.turbosound`); an array of objects → a group per element (`chips[0]`) up to 16; an array
+  of scalars → one `text` (`1 2 3`, up to 64 items, then `... (N more)`); at most 1024 controls a board. What a cap
+  leaves out is listed in a last group, `not shown`. Control ids are the paths (`config.chip_model`,
+  `chips[0].volume`), so `?values=1` polls them. List builds every report to know which are there (as `state devices`
+  does); Read builds and converts only the one asked. An absent report is no board (Read: 404 with the report's
+  reason). Catalog boards have no actions. Every plane gets them through DebugBoards: CLI `board [list]` /
+  `board <id> [values]`, Lua / Python `boards()` / `board(id)`, REST `GET /debug/boards[/{id}]`, MCP `inspect_state`
+  aspects `boards` / `board.<id>`.
+- **The event kinds as data.** `EventKinds::Catalog` (`core/src/debugger/breakpoints/eventkinds.h`) lists every
+  event breakpoint kind and chip register kind with its CPU side, what `value` and `arg` carry and whether it can fire
+  on this machine: [breakpoints-and-traces §9](../../emulator/design/debugger/breakpoints-and-traces.md#the-event-kind-catalog).
+- **New device events** (`BRK_EVENT`, appended to `GSCardEvent`): `tape_block_start`, `tape_block_end`, `tape_end`,
+  `fdc_step`, `fdc_crc_error`, `fdc_rnf`, `border_change` (only a change of the color: every `#FE` write is the port
+  breakpoint), `video_mode`; each behind one `machineEventWatch` test where the device already works (A/B of the `#FE`
+  write path: inside the A/A noise). Then the gaps: TS-Conf's BORDER register (#nnAF and #FE) as `border_change`, the
+  +3's uPD765 with the floppy kinds, and `video_mode` on the Next (its layer setup) and the Sprinter (its picture's
+  kind) by a code of their own, compared at the frame start
+  ([breakpoints-and-traces](../../emulator/design/debugger/breakpoints-and-traces.md)).
+- **No plugin registry.** A device set changes only with a new emulator instance (the `instances` topic), so
+  `IDebugPlugin`, `plugins_changed` and the per-plugin routes of §3 and §5 are not built; §5's spaces, traces and
+  actions stay a design for when a device needs them.
+- **Device tabs in both Qt debuggers (2026-11-28).** Not the Hardware workspace of §6 (the owner's rule of
+  2026-11-21: extend the two debuggers, no new windows or docks): a **Devices** side tab with an inner tab per board
+  `DebugBoards::List` gives, each drawn by the generic board renderer over the board read alone (`DebugBoards::Read`).
+  Embedded debugger: `DeviceTabs` (`unreal-qt/src/debugger/devicetabs.{h,cpp}`), a `BoardPane` per board
+  (`Part::alone`), test `DeviceTabs_Test.*`; eCat: the Devices tab's **All** tree then the board tabs
+  ([README, Device tabs](../../../debuggers/qt/README.md#device-tabs)), `--self-check` "device tabs". The bars scroll,
+  tab texts are short with the full title in the tooltip, boards scroll inside: no tab or board raises the window's
+  minimum width. Only the board in front is read; the list follows the machine (another instance, model or card, and
+  the tab brought to the front).
+
 ## Contents
 
+- [As built (2026-11-28)](#as-built-2026-11-28)
 - [1. Why plugins](#1-why-plugins)
 - [2. What a plugin can contribute](#2-what-a-plugin-can-contribute)
 - [3. The plugin interface](#3-the-plugin-interface)

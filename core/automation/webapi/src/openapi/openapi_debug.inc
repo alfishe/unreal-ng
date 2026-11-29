@@ -397,7 +397,9 @@
         idParam["schema"]["type"] = "string";
         Json::Value boardParam = idParam;
         boardParam["name"] = "board";
-        boardParam["description"] = "gs (the classic card), neogs, neogs_dma, neogs_sd, neogs_mp3, neogs_flash";
+        boardParam["description"] =
+            "gs (the classic card), neogs, neogs_dma, neogs_sd, neogs_mp3, neogs_flash, gs_stats, or a device catalog "
+            "id (screen, ay, fdc, next-regs, ...: GET /state/devices)";
 
         Json::Value& list = paths["/api/v1/emulator/{id}/debug/boards"]["get"];
         list["summary"] = "The device boards the machine has now";
@@ -406,8 +408,11 @@
             "A device board is a device's hardware state as data: a layout of columns, groups and controls with their "
             "values, which any front-end renders with one generic renderer. {boards: [{id, title, device, cpu, "
             "available, actions[{id, title, param}]}]}. The GS slot publishes gs (classic GS, lightweight player) or "
-            "the NeoGS boards neogs, neogs_dma, neogs_sd, neogs_mp3 (available: a decoder is fitted), neogs_flash. "
-            "Built on read, side-effect free (CLI board list, MCP inspect_state aspect boards, Lua / Python boards()).";
+            "the NeoGS boards neogs, neogs_dma, neogs_sd, neogs_mp3 (available: a decoder is fitted), neogs_flash "
+            "(source: device). Every available device catalog report follows as a board of its own, id = the catalog id "
+            "(source: catalog; GET /state/devices; the gs, gs-stats and ms-gs-stats reports excepted), converted "
+            "generically: scalars as controls, nested objects and array elements as groups. Built on read, "
+            "side-effect free (CLI board list, MCP inspect_state aspect boards, Lua / Python boards()).";
         list["parameters"].append(idParam);
         list["responses"]["200"]["description"] = "{boards: [...]}";
 
@@ -452,6 +457,28 @@
         act["responses"]["404"]["description"] = "No such board or action";
         act["responses"]["409"]["description"] = "A TTD replay owns the machine";
         act["responses"]["422"]["description"] = "No file or folder at the path; the request failed";
+    }
+
+    // GET /api/v1/emulator/{id}/debug/event-kinds - the event-kind catalog (core EventKinds)
+    {
+        Json::Value& op = paths["/api/v1/emulator/{id}/debug/event-kinds"]["get"];
+        op["summary"] = "The event breakpoint kinds and chip register kinds, and which can fire here";
+        op["tags"].append("Debug Commands");
+        op["description"] =
+            "Every kind an event breakpoint (POST /breakpoints type event, event <name>) and a chip register breakpoint "
+            "(type chipreg, chip <name>) can name: {available, events: [{name, id, cpu (main / gs: the default CPU), "
+            "side (card / host / machine), fires (it can fire on this machine), requires, description, value (what "
+            "the hit's value byte carries), arg (what the hit's arg carries)}], chips: [{name, id, first, last (the "
+            "register range), fitted, units, description}]} (CLI bevent kinds, MCP control_execution bp_event_kinds, "
+            "Lua / Python event_kinds()).";
+        Json::Value idParam;
+        idParam["name"] = "id";
+        idParam["in"] = "path";
+        idParam["required"] = true;
+        idParam["schema"]["type"] = "string";
+        op["parameters"].append(idParam);
+        op["responses"]["200"]["description"] = "{available, events: [...], chips: [...]}";
+        op["responses"]["404"]["description"] = "No such emulator";
     }
 
     // GET /api/v1/emulator/{id}/debug/wait - long-poll on the snapshot's seq (debugger additions tdd §6)

@@ -65,6 +65,28 @@ BENCHMARK(BM_FrameScaler_ScaleIntoNv12_4K)
     ->Args({352, 288})
     ->Unit(benchmark::kMillisecond);
 
+/// Scale + convert into a 1080p NV12 frame (the ffmpeg content recording's frame up to 1080p, built on the encoder's
+/// writer thread): args = source width, height (352x288 and 448x320: fit 3.75x / 3.375x; 256x192: 5.625x; 960x540: 2x)
+void BM_FrameScaler_ScaleIntoNv12_1080p(benchmark::State& state)
+{
+    const uint32_t sw = static_cast<uint32_t>(state.range(0)), sh = static_cast<uint32_t>(state.range(1));
+    const uint32_t w = 1920, h = 1080;
+    const std::vector<uint8_t> src = MakePicture(sw, sh);
+    std::vector<uint8_t> yPlane(static_cast<size_t>(w) * h), uvPlane(static_cast<size_t>(w) * h / 2);
+    for (auto _ : state)
+    {
+        FrameScaler::ScaleIntoNv12(src.data(), sw, sh, yPlane.data(), w, uvPlane.data(), w, w, h);
+        benchmark::DoNotOptimize(yPlane.data());
+        benchmark::DoNotOptimize(uvPlane.data());
+    }
+}
+BENCHMARK(BM_FrameScaler_ScaleIntoNv12_1080p)
+    ->Args({352, 288})
+    ->Args({448, 320})
+    ->Args({256, 192})
+    ->Args({960, 540})
+    ->Unit(benchmark::kMicrosecond);
+
 /// Scale into RGBA at 4K (the encoders that take RGBA / BGRA): args = source width, height, swap R and B
 void BM_FrameScaler_ScaleInto_4K(benchmark::State& state)
 {

@@ -1,5 +1,6 @@
 // platform-debugging P7: the Sprinter's accelerator through the CPU's watchpoints, the Z84C15's interrupts, the PLD's
-// internal codes and journal events as event breakpoints (docs/inprogress/2026-10-27-platform-debugging/README.md)
+// internal codes and journal events as event breakpoints (docs/inprogress/2026-10-27-platform-debugging/README.md);
+// the picture's mode as video_mode
 
 #include "stdafx.h"
 #include "pch.h"
@@ -21,6 +22,8 @@
 #include "emulator/ports/models/portdecoder_sprinter.h"
 #include "emulator/ports/models/sprinter/sprinterpldstate.h"
 #include "emulator/sound/chips/gs/gsdebughooks.h"
+#include "emulator/video/sprinter/screensprinter.h"
+#include "emulator/video/sprinter/sprintervideoram.h"
 
 namespace
 {
@@ -207,6 +210,65 @@ TEST_F(SprinterMachineEvents_Test, TheCovoxBlastersControlAndDataAreChipRegister
     EXPECT_EQ(stop.breakpoint.breakpointId, data);
     EXPECT_EQ(stop.breakpoint.address, 0);
     EXPECT_STREQ(SoundChipKindName(SoundChipKind::Cbl), "cbl");
+}
+
+// The picture's mode is compared at each frame start: RGMOD switching to a mode page of graphics 320 squares (page 0
+// is graphics 640) is one video_mode with the new code and the old one, told at the next frame boundary; a stopping
+// breakpoint stops there
+TEST_F(SprinterMachineEvents_Test, AModePageOfAnotherKindIsAVideoModeAtTheFrameStart)
+{
+    auto* screen = dynamic_cast<ScreenSprinter*>(_context->pScreen);
+    ASSERT_NE(screen, nullptr);
+    ASSERT_EQ(_ports->BeamVideo(), nullptr) << "the Standard configuration";
+    uint8_t* vram = _ports->GetVideoRam().Data();
+    for (uint8_t b = 0; b < SprinterPicture::kRows; b++)
+        for (uint8_t a = 0; a < SprinterPicture::kColumns; a++)
+        {
+            vram[SprinterVideoRam::ModeAddress(a, b, 0)] = 0x00;  // graphics 640
+            vram[SprinterVideoRam::ModeAddress(a, b, 1)] = 0x20;  // graphics 320
+        }
+    _ports->GetPldState().rgMod = 0;
+    const uint8_t before = screen->ModeCode();
+    EXPECT_EQ(before, static_cast<uint8_t>(SprinterSquare::Kind::Graphics640));
+
+    uint8_t* table = _context->pMemory->RAMPageAddress(SprinterMemory::kPortTablePage);
+    table[_ports->LookupIndex(kAllModePort, false)] = SprinterCode::RgMod;
+    std::vector<std::pair<uint8_t, int>> heard;
+    struct Sink : IBreakpointTapSink
+    {
+        std::vector<std::pair<uint8_t, int>>* heard = nullptr;
+        void OnTap(const BreakpointTapHit& hit) override
+        {
+            if (hit.kind == BRK_TAP_MACHINE_EVENT && hit.address == static_cast<uint16_t>(GSCardEvent::VideoModeChange))
+                heard->emplace_back(static_cast<uint8_t>(hit.value), hit.arg);
+        }
+    } sink;
+    sink.heard = &heard;
+    const uint8_t sinkId = _manager->RegisterTapSink(&sink);
+    BreakpointSpec tap;
+    tap.type = BRK_EVENT;
+    tap.address = static_cast<uint16_t>(GSCardEvent::VideoModeChange);
+    tap.tapSink = sinkId;
+    tap.hidden = true;
+    Add(tap);
+    const uint16_t id = AddEvent(GSCardEvent::VideoModeChange);
+
+    Load({});
+    _emulator->RunNFrames(1, false);  // the code is known from this frame boundary on
+    EXPECT_TRUE(heard.empty());
+    // LD BC,kAllModePort : LD A,#01 : OUT (C),A
+    Load({0x01, kAllModePort & 0xFF, kAllModePort >> 8, 0x3E, 0x01, 0xED, 0x79});
+    _emulator->RunNFrames(1, false);  // the OUT switches the page; the change is told at the next frame boundary
+    EXPECT_EQ(_ports->GetPldState().rgMod, 0x01);
+    for (int i = 0; i < 2 && _emulator->LastStop().reason != Emulator::DebugStop::Reason::Breakpoint; i++)
+        _emulator->RunNFrames(1, false);
+    EXPECT_EQ(_emulator->LastStop().reason, Emulator::DebugStop::Reason::Breakpoint);
+    EXPECT_EQ(_emulator->LastStop().breakpoint.breakpointId, id);
+    EXPECT_EQ(Hits(id), 1u);
+    ASSERT_EQ(heard.size(), 1u);
+    EXPECT_EQ(heard[0].first, static_cast<uint8_t>(SprinterSquare::Kind::Graphics320));
+    EXPECT_EQ(heard[0].second, before);
+    _manager->UnregisterTapSink(sinkId);
 }
 
 TEST(SprinterMachineEventNames_Test, ThePldsEventsAreTheMainCpus)

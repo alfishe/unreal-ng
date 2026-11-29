@@ -192,6 +192,32 @@ QString BoardPane::ValueText(const StateNode& control)
 
 std::vector<StateNode> BoardPane::Collect(EmulatorContext* context)
 {
+    _reads++;
+    _readError.clear();
+    // Device tabs: each board read alone, as every plane reads it (a catalog report built on this read only)
+    if (!_parts.empty() && std::all_of(_parts.begin(), _parts.end(), [](const Part& p) { return p.alone; }))
+    {
+        std::vector<StateNode> boards;
+        for (const Part& part : _parts)
+        {
+            DebugBoardReply reply = DebugBoards::Read(context, part.board);
+            if (reply.status != 200)
+            {
+                _readError = QString::fromStdString(reply.text).trimmed();
+                continue;
+            }
+            StateNode& columns = reply.body["columns"];
+            for (StateNode& column : columns.items)
+            {
+                std::vector<StateNode>& groups = column["groups"].items;
+                groups.erase(std::remove_if(groups.begin(), groups.end(),
+                                            [&part](const StateNode& g) { return part.skipGroups.contains(Str(g, "title")); }),
+                             groups.end());
+            }
+            boards.push_back(std::move(reply.body));
+        }
+        return boards;
+    }
     bool needStats = !_tableSpec.section.empty();
     for (const Part& part : _parts)
         needStats = needStats || !part.statsSection.empty();
@@ -530,7 +556,9 @@ void BoardPane::refresh(EmulatorContext* context, bool live)
         QStringList ids;
         for (const Part& part : _parts)
             ids << QString::fromStdString(part.board);
-        SetStatus(tr("No board %1 on this machine: a NeoGS card publishes it (slots plug zxbus.next neogs)").arg(ids.join(", ")));
+        SetStatus(!_readError.isEmpty() ? _readError
+                                        : tr("No board %1 on this machine: a NeoGS card publishes it (slots plug zxbus.next neogs)")
+                                              .arg(ids.join(", ")));
         return;
     }
     SetStatus(live ? tr("live: the machine runs (changes are marked at the next stop)") : QString());

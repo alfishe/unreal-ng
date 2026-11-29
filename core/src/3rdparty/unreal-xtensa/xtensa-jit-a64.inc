@@ -70,6 +70,9 @@ public:
     void BicsZr(uint32_t n, uint32_t m) { Emit(0x6A200000u | (m << 16) | (n << 5) | ZR); } // flags of n & ~m
     void Mov(uint32_t d, uint32_t m) { if (d != m) Emit(0x2A0003E0u | (m << 16) | d); }
     void Neg(uint32_t d, uint32_t m) { Emit(0x4B0003E0u | (m << 16) | d); }
+    void LdpW(uint32_t t1, uint32_t t2, uint32_t n, uint32_t off) { Emit(0x29400000u | ((off / 4) << 15) | (t2 << 10) | (n << 5) | t1); }
+    void StpW(uint32_t t1, uint32_t t2, uint32_t n, uint32_t off) { Emit(0x29000000u | ((off / 4) << 15) | (t2 << 10) | (n << 5) | t1); }
+    void AddUxtw(uint32_t d, uint32_t n, uint32_t m, uint32_t lsl) { Emit(0x8B204000u | (m << 16) | (lsl << 10) | (n << 5) | d); } // xn + (uint64)wm << lsl
     void AddImm12(uint32_t d, uint32_t n, uint32_t imm, uint32_t sh = 0) { Emit(0x11000000u | (sh << 22) | (imm << 10) | (n << 5) | d); }
     void SubImm12(uint32_t d, uint32_t n, uint32_t imm, uint32_t sh = 0) { Emit(0x51000000u | (sh << 22) | (imm << 10) | (n << 5) | d); }
     void CmpImm12(uint32_t n, uint32_t imm) { Emit(0x71000000u | (imm << 10) | (n << 5) | ZR); }
@@ -149,6 +152,10 @@ public:
     size_t Tbz(uint32_t t, uint32_t bit) { Emit(0x36000000u | ((bit >> 5) << 31) | ((bit & 31) << 19) | t); return Pos() - 1; }
     size_t Tbnz(uint32_t t, uint32_t bit) { Emit(0x37000000u | ((bit >> 5) << 31) | ((bit & 31) << 19) | t); return Pos() - 1; }
     void Ret() { Emit(0xD65F03C0u); }
+    void Br(uint32_t n) { Emit(0xD61F0000u | (n << 5)); }
+    void BicReg(uint32_t d, uint32_t n, uint32_t m) { Emit(0x0A200000u | (m << 16) | (n << 5) | d); }
+    void Rbit(uint32_t d, uint32_t n) { Emit(0x5AC00000u | (n << 5) | d); }
+    void LdrbImm(uint32_t t, uint32_t n, uint32_t off) { Emit(0x39400000u | (off << 10) | (n << 5) | t); }
 
     void Bind(size_t at, size_t target)
     {
@@ -209,8 +216,8 @@ class RegionCompiler
 {
 public:
     RegionCompiler(const std::vector<RegionBlock>& blocks, const RegionLoop& loop, Cpu& cpu,
-                   uint8_t* (*xlate)(Cpu&, uint32_t)) :
-        _blocks(blocks), _loop(loop), _cpu(cpu), _xlate(xlate)
+                   uint8_t* (*xlate)(Cpu&, uint32_t), const RegionChain& chain) :
+        _blocks(blocks), _loop(loop), _cpu(cpu), _xlate(xlate), _chain(chain)
     {
         for (size_t i = 0; i < blocks.size(); ++i)
             _index[blocks[i].start] = i;
@@ -226,6 +233,9 @@ public:
                 used = static_cast<uint16_t>(used | u.read | u.write);
                 _written = static_cast<uint16_t>(_written | u.write);
             }
+        for (const RegionBlock& rb : _blocks)
+            if (NativeRetw(rb))
+                used |= 1; // its a0
         uint32_t slot = 0;
         for (uint32_t g = 0; g < 16; ++g)
             if (used & (1u << g))
@@ -250,7 +260,9 @@ public:
                 if (!EmitInsn(rb.insns[k]))
                     return std::vector<uint8_t>{};
             }
-            if (rb.native < rb.count)
+            if (NativeRetw(rb))
+                EmitRetw(rb.insns[rb.native]);
+            else if (rb.native < rb.count)
                 ExitTo(_a.B(), rb.insns[rb.native].pc, rb.count - rb.native);
             else
             {
@@ -266,8 +278,27 @@ public:
             const size_t at = _a.Pos();
             for (size_t f : s.fixups)
                 _a.Bind(f, at);
-            EmitExit(s.pc, s.adjust, ZR);
+            if (s.chain)
+            {
+                _a.MovImm32(T5, s.pc);
+                ChainTo(_a.B());
+            }
+            else
+                EmitExit(s.pc, s.adjust, ZR);
         }
+        for (uint32_t nn = 1; nn <= 3; ++nn)
+            if (!_callFixups[nn].empty())
+                EmitCallTail(nn);
+        if (!_chainFixups.empty() || !_lookupFixups.empty())
+            EmitChainTail();
+        // the one exit tail every exit branches to: keeps each exit a few instructions (instruction cache)
+        const size_t tail = _a.Pos();
+        for (size_t f : _tailFixups)
+            _a.Bind(f, tail);
+        MoveRegs(_written, false);
+        _a.SubReg(T1, XB0, XREM);
+        _a.OrrRegX(XAR, T1, T5, 32);
+        Epilogue();
         std::vector<uint8_t> bytes(_a.code.size() * 4);
         std::memcpy(bytes.data(), _a.code.data(), bytes.size());
         return bytes;
@@ -284,63 +315,310 @@ private:
         uint32_t pc;
         uint32_t adjust;
         std::vector<size_t> fixups;
+        bool chain;
     };
 
     uint32_t H(uint8_t g) const { return _host[g & 15]; }
 
     void Prologue(uint16_t used)
     {
+        _a.Mov(XB0, XREM); // a chained entry (ChainEntry) keeps the budget the first region was called with
+        _chainEntry = _a.Pos() * 4;
         for (uint32_t i = 0; i < _saved; i += 2)
             _a.StpPre(19 + i, 20 + i, -16);
-        _a.Mov(XB0, XREM);
+        MoveRegs(used, true);
+    }
+
+    /// Loads (or stores) the guest registers in `mask` from (to) ar[(wb4 + g) & 63]. A window that does not wrap
+    /// (wb4 <= 48) is one base: single loads / stores, pairs of neighbors as LDP / STP. Uses T3.
+    void MoveRegs(uint16_t mask, bool load)
+    {
+        if (!mask)
+            return;
+        _a.CmpImm12(XWB, 48);
+        const size_t wraps = _a.BCond(HI);
+        _a.AddUxtw(T3, XAR, XWB, 2); // ar + wb4 * 4 (the upper half of x1 is undefined)
         for (uint32_t g = 0; g < 16; ++g)
-            if (used & (1u << g))
+            if (mask & (1u << g))
+            {
+                if (g + 1 < 16 && (mask & (1u << (g + 1))))
+                {
+                    if (load)
+                        _a.LdpW(_host[g], _host[g + 1], T3, g * 4);
+                    else
+                        _a.StpW(_host[g], _host[g + 1], T3, g * 4);
+                    ++g;
+                }
+                else if (load)
+                    _a.LdrWImm(_host[g], T3, g * 4);
+                else
+                    _a.StrWImm(_host[g], T3, g * 4);
+            }
+        const size_t done = _a.B();
+        _a.Bind(wraps, _a.Pos());
+        for (uint32_t g = 0; g < 16; ++g)
+            if (mask & (1u << g))
             {
                 _a.AddImm12(T3, XWB, g);
                 _a.AndImm(T3, T3, static_cast<uint32_t>(LogicalImm32(63)));
-                _a.LdrWReg(_host[g], XAR, T3, true);
+                if (load)
+                    _a.LdrWReg(_host[g], XAR, T3, true);
+                else
+                    _a.StrWReg(_host[g], XAR, T3, true);
             }
+        _a.Bind(done, _a.Pos());
     }
 
     void Epilogue()
     {
-        for (uint32_t i = (_saved + 1) & ~1u; i >= 2; i -= 2)
-            _a.LdpPost(19 + i - 2, 20 + i - 2, 16);
+        PopSaved();
         _a.Ret();
     }
 
-    /// Writes back the registers, returns (pc << 32) | executed; executed = consumed budget - adjust.
-    void EmitExit(uint32_t pc, uint32_t adjust, uint32_t pcReg)
+    void PopSaved()
     {
-        for (uint32_t g = 0; g < 16; ++g)
-            if (_written & (1u << g))
-            {
-                _a.AddImm12(T3, XWB, g);
-                _a.AndImm(T3, T3, static_cast<uint32_t>(LogicalImm32(63)));
-                _a.StrWReg(_host[g], XAR, T3, true);
-            }
-        _a.SubReg(T1, XB0, XREM);
-        if (adjust)
-            _a.SubImm12(T1, T1, adjust);
-        if (pcReg == ZR)
+        for (uint32_t i = (_saved + 1) & ~1u; i >= 2; i -= 2)
+            _a.LdpPost(19 + i - 2, 20 + i - 2, 16);
+    }
+
+    void StoreWritten()
+    {
+        MoveRegs(_written, false);
+    }
+
+    /// An exit after a whole instruction to the guest pc in T5: on into the region headed there (RegionChain), or
+    /// back to Exec. Without a chain: the plain exit.
+    void ChainExit()
+    {
+        if (!_chain.lookup)
         {
-            _a.MovImm32(T0, pc);
-            pcReg = T0;
+            EmitExit(0, 0, T5);
+            return;
         }
-        _a.OrrRegX(XAR, T1, pcReg, 32);
+        ChainTo(_a.B());
+    }
+
+    void ChainTo(size_t fixup)
+    {
+        _chainFixups.push_back(fixup);
+    }
+
+    /// The shared tail of the chained exits (pc in T5): write the registers back, find the block lookup_ holds for
+    /// the pc; when it has a chain entry, its register groups are free and no loop is live, drop this frame and jump
+    /// there with ar, wb4, st, l1, the budget left and the first region's budget (XB0). Else return to Exec.
+    void EmitChainTail()
+    {
+        const size_t at = _a.Pos();
+        for (size_t f : _chainFixups)
+            _a.Bind(f, at);
+        StoreWritten();
+        const size_t lookup = _a.Pos();
+        for (size_t f : _lookupFixups)
+            _a.Bind(f, lookup);
+        _a.LsrImm(T0, T5, 1);
+        _a.AndImm(T0, T0, static_cast<uint32_t>(LogicalImm32(_chain.mask)));
+        _a.MovImm64(T1, reinterpret_cast<uintptr_t>(_chain.lookup));
+        _a.LdrXRegScaled(T1, T1, T0);
+        const size_t noBlock = _a.CbzX(T1);
+        _a.LdrWImm(T0, T1, _chain.offStart);
+        _a.CmpReg(T0, T5);
+        const size_t other = _a.BCond(NE);
+        _a.LdrXImm(T2, T1, _chain.offChain);
+        const size_t noRegion = _a.CbzX(T2);
+        _a.LdrbImm(T0, T1, _chain.offGroup);
+        _a.MovImm64(T3, reinterpret_cast<uintptr_t>(_chain.safeGroups));
+        _a.LdrWImm(T3, T3, 0);
+        _a.CmpReg(T0, T3);
+        const size_t spill = _a.BCond(HI);
+        _a.LdrWImm(T0, XST, offsetof(CpuState, lcount));
+        const size_t looping = _a.Cbnz(T0);
+        PopSaved();
+        _a.Br(T2);
+        const size_t back = _a.Pos();
+        for (size_t f : {noBlock, other, noRegion, spill, looping})
+            _a.Bind(f, back);
+        _a.SubReg(T1, XB0, XREM);
+        _a.OrrRegX(XAR, T1, T5, 32);
         Epilogue();
     }
 
-    /// A branch (fixup) to the exit continuing at `pc` (not running the `adjust` last counted instructions)
-    void ExitTo(size_t fixup, uint32_t pc, uint32_t adjust)
+    /// The block lookup_ holds for the pc in T5 into T1, or a branch to each of `fail`
+    void Lookup(std::vector<size_t>& fail)
     {
+        _a.LsrImm(T0, T5, 1);
+        _a.AndImm(T0, T0, static_cast<uint32_t>(LogicalImm32(_chain.mask)));
+        _a.MovImm64(T1, reinterpret_cast<uintptr_t>(_chain.lookup));
+        _a.LdrXRegScaled(T1, T1, T0);
+        fail.push_back(_a.CbzX(T1));
+        _a.LdrWImm(T0, T1, _chain.offStart);
+        _a.CmpReg(T0, T5);
+        fail.push_back(_a.BCond(NE));
+    }
+
+    /// d's safe groups (UpdateSafeGroups) for window base wb and WindowStart ws: ctz(WS[wb + 1 .. wb + 3] | 8)
+    void SafeGroups(uint32_t d, uint32_t ws, uint32_t wb, uint32_t tmp)
+    {
+        _a.LslImm(d, ws, 16);
+        _a.OrrReg(d, d, ws);
+        _a.AddImm12(tmp, wb, 1);
+        _a.Lsrv(d, d, tmp);
+        _a.AndImm(d, d, static_cast<uint32_t>(LogicalImm32(7)));
+        _a.Movz(tmp, 8);
+        _a.OrrReg(d, d, tmp);
+        _a.Rbit(d, d);
+        _a.Clz(d, d);
+    }
+
+    /// A block ending in a RETW / RETW.N after its native prefix: the RETW runs here when its handler's fast path
+    /// holds (no fill, no stop), then on into the region at the return address (or back to Exec)
+    bool NativeRetw(const RegionBlock& rb) const
+    {
+        if (!_chain.lookup || rb.native + 1 != rb.count)
+            return false;
+        const Op op = rb.insns[rb.native].op;
+        return op == Op::Retw || op == Op::RetwN;
+    }
+
+    void EmitRetw(const Insn& in)
+    {
+        // The guest registers go back to the frame first: from here on the pool registers are free (w9..w15)
+        StoreWritten();
+        _a.Mov(T5, H(0)); // a0
+        std::vector<size_t> fail;
+        _a.LsrImm(T0, T5, 30); // n
+        fail.push_back(_a.Cbz(T0));
+        _a.LsrImm(T1, XWB, 2); // c = WindowBase
+        _a.LdrWImm(T2, XST, offsetof(CpuState, windowStart));
+        // mm: the caller's frame size by the first set WS[c - 1], WS[c - 2], WS[c - 3] (1, 2, 3; none 0)
+        _a.LslImm(T3, T2, 16);
+        _a.OrrReg(T3, T3, T2);
+        _a.AddImm12(9, T1, 13);
+        _a.Lsrv(9, T3, 9);
+        _a.AndImm(9, 9, static_cast<uint32_t>(LogicalImm32(7)));
+        const size_t anyMm = _a.Cbz(9);
+        _a.Clz(9, 9);
+        _a.SubImm12(9, 9, 28);
+        _a.CmpReg(9, T0);
+        fail.push_back(_a.BCond(NE));
+        _a.Bind(anyMm, _a.Pos());
+        _a.SubReg(10, T1, T0);
+        _a.AndImm(10, 10, static_cast<uint32_t>(LogicalImm32(15))); // m
+        _a.Lsrv(11, T2, 10);
+        fail.push_back(_a.Tbz(11, 0)); // the caller's frame is spilled: a fill
+        _a.Movz(12, 1);
+        _a.Lslv(12, 12, T1);
+        _a.BicReg(T2, T2, 12);
+        _a.StrWImm(T2, XST, offsetof(CpuState, windowStart));
+        _a.StrWImm(10, XST, offsetof(CpuState, windowBase));
+        SafeGroups(T3, T2, 10, 11);
+        _a.MovImm64(11, reinterpret_cast<uintptr_t>(_chain.safeGroups));
+        _a.StrWImm(T3, 11, 0);
+        _a.LslImm(XWB, 10, 2);
+        _a.AndImm(T5, T5, static_cast<uint32_t>(LogicalImm32(0x3FFFFFFFu)));
+        if (in.pc & 0xC0000000u)
+        {
+            _a.MovImm32(T0, in.pc & 0xC0000000u);
+            _a.OrrReg(T5, T5, T0);
+        }
+        _lookupFixups.push_back(_a.B());
+        // the interpreter runs the RETW: the registers are written back already (and the pool is clobbered)
+        const size_t back = _a.Pos();
+        for (size_t f : fail)
+            _a.Bind(f, back);
+        _a.SubReg(T1, XB0, XREM);
+        _a.SubImm12(T1, T1, 1);
+        _a.MovImm32(T0, in.pc);
+        _a.OrrRegX(XAR, T1, T0, 32);
+        Epilogue();
+    }
+
+    /// The tail of a CALLn exit (target in T5, PS.CALLINC = nn set): when the target block is an ENTRY heading a
+    /// region, run the ENTRY as Exec does (no spill: nn <= safeGroups_, no loop live, a budget left) and jump into
+    /// the region with the rotated window. Else back to Exec at the target.
+    void EmitCallTail(uint32_t nn)
+    {
+        const size_t at = _a.Pos();
+        for (size_t f : _callFixups[nn])
+            _a.Bind(f, at);
+        StoreWritten();
+        std::vector<size_t> fail;
+        Lookup(fail);
+        _a.LdrXImm(T2, T1, _chain.offEntryChain);
+        fail.push_back(_a.CbzX(T2));
+        _a.LdrWImm(T0, XST, offsetof(CpuState, lcount));
+        fail.push_back(_a.Cbnz(T0));
+        fail.push_back(_a.Cbz(XREM));
+        _a.MovImm64(15, reinterpret_cast<uintptr_t>(_chain.safeGroups));
+        _a.LdrWImm(T3, 15, 0);
+        _a.CmpImm12(T3, nn);
+        fail.push_back(_a.BCond(LO)); // the new frame's groups hold a live frame: a spill
+        _a.LsrImm(9, XWB, 2);
+        _a.AddImm12(10, 9, nn);
+        _a.AndImm(10, 10, static_cast<uint32_t>(LogicalImm32(15))); // the new WindowBase
+        _a.LdrWImm(11, XST, offsetof(CpuState, windowStart));
+        _a.Movz(12, 1);
+        _a.Lslv(12, 12, 10);
+        _a.OrrReg(11, 11, 12);
+        SafeGroups(13, 11, 10, 12);
+        _a.LdrbImm(T0, T1, _chain.offGroup);
+        _a.CmpReg(T0, 13);
+        fail.push_back(_a.BCond(HI)); // the region's groups are not free in the new window: Exec runs it
+        // ENTRY as, imm: a(nn * 4 + s) = a(s) - imm in the caller's window
+        _a.LdrbImm(T0, T1, _chain.offEntryS);
+        _a.LdrWImm(T3, T1, _chain.offEntryImm);
+        _a.AddReg(14, XWB, T0);
+        _a.AndImm(14, 14, static_cast<uint32_t>(LogicalImm32(63)));
+        _a.LdrWReg(12, XAR, 14, true);
+        _a.SubReg(12, 12, T3);
+        _a.AddImm12(14, 14, nn * 4);
+        _a.AndImm(14, 14, static_cast<uint32_t>(LogicalImm32(63)));
+        _a.StrWReg(12, XAR, 14, true);
+        _a.StrWImm(11, XST, offsetof(CpuState, windowStart));
+        _a.StrWImm(10, XST, offsetof(CpuState, windowBase));
+        _a.StrWImm(13, 15, 0);
+        _a.LslImm(XWB, 10, 2);
+        _a.SubImm12(XREM, XREM, 1);
+        PopSaved();
+        _a.Br(T2);
+        const size_t back = _a.Pos();
+        for (size_t f : fail)
+            _a.Bind(f, back);
+        _a.SubReg(T1, XB0, XREM);
+        _a.OrrRegX(XAR, T1, T5, 32);
+        Epilogue();
+    }
+
+public:
+    /// Byte offset of the entry a chained exit jumps to (after the budget copy)
+    size_t ChainEntry() const { return _chainEntry; }
+
+private:
+
+    /// Leaves the region at `pc` (or the guest pc in `pcReg`), the `adjust` last counted instructions not run: gives
+    /// them back to the budget and branches to the shared tail, which writes back the registers and returns
+    /// (pc << 32) | executed (executed = consumed budget).
+    void EmitExit(uint32_t pc, uint32_t adjust, uint32_t pcReg)
+    {
+        if (adjust)
+            _a.AddImm12(XREM, XREM, adjust);
+        if (pcReg == ZR)
+            _a.MovImm32(T5, pc);
+        else if (pcReg != T5)
+            _a.Mov(T5, pcReg);
+        _tailFixups.push_back(_a.B());
+    }
+
+    /// A branch (fixup) to the exit continuing at `pc` (not running the `adjust` last counted instructions)
+    void ExitTo(size_t fixup, uint32_t pc, uint32_t adjust, bool chain = false)
+    {
+        chain = chain && _chain.lookup && adjust == 0;
         for (Stub& s : _stubs)
-            if (s.pc == pc && s.adjust == adjust)
+            if (s.pc == pc && s.adjust == adjust && s.chain == chain)
             {
                 s.fixups.push_back(fixup);
                 return;
             }
-        _stubs.push_back({pc, adjust, {fixup}});
+        _stubs.push_back({pc, adjust, {fixup}, chain});
     }
 
     /// Exit before the current instruction
@@ -356,7 +634,7 @@ private:
         if (it != _index.end())
             _toLabel.push_back({fixup, it->second});
         else
-            ExitTo(fixup, pc, 0);
+            ExitTo(fixup, pc, 0, true); // after the whole block: on into the next region
     }
 
     /// The sequential end of a block: at the region's loop end the loop-back check (blockEnd in Exec), then on
@@ -764,18 +1042,19 @@ private:
                 }
                 return true;
             case Op::J: BranchTo(_a.B(), imm); return true;
-            case Op::Jx: _a.Mov(T5, B); EmitExit(0, 0, T5); return true;
-            case Op::Ret: case Op::RetN: _a.Mov(T5, H(0)); EmitExit(0, 0, T5); return true;
+            case Op::Jx: _a.Mov(T5, B); ChainExit(); return true;
+            case Op::Ret: case Op::RetN: _a.Mov(T5, H(0)); ChainExit(); return true;
             case Op::Call0:
                 _a.MovImm32(H(0), in.pc + 3);
                 StoreCallKind(0);
-                EmitExit(imm, 0, ZR);
+                _a.MovImm32(T5, imm);
+                ChainExit();
                 return true;
             case Op::Callx0:
                 _a.Mov(T5, B);
                 _a.MovImm32(H(0), in.pc + 3);
                 StoreCallKind(0);
-                EmitExit(0, 0, T5);
+                ChainExit();
                 return true;
             case Op::Call4: case Op::Call8: case Op::Call12: case Op::Callx4: case Op::Callx8: case Op::Callx12:
             {
@@ -791,7 +1070,14 @@ private:
                 _a.OrrReg(T0, T0, T1);
                 _a.StrWImm(T0, XST, offsetof(CpuState, ps));
                 StoreCallKind(nn);
-                EmitExit(imm, 0, indirect ? T5 : ZR);
+                if (_chain.lookup)
+                {
+                    if (!indirect)
+                        _a.MovImm32(T5, imm);
+                    _callFixups[nn].push_back(_a.B());
+                }
+                else
+                    EmitExit(imm, 0, indirect ? T5 : ZR);
                 return true;
             }
             default:
@@ -809,6 +1095,11 @@ private:
     RegionLoop _loop;
     Cpu& _cpu;
     uint8_t* (*_xlate)(Cpu&, uint32_t);
+    RegionChain _chain;
+    size_t _chainEntry = 0;
+    std::vector<size_t> _chainFixups;
+    std::vector<size_t> _lookupFixups;  ///< RETWs done: the lookup with the registers written back
+    std::vector<size_t> _callFixups[4]; ///< CALLn exits by n
     std::map<uint32_t, size_t> _index;
     A64 _a;
     uint32_t _host[16] = {};
@@ -817,6 +1108,7 @@ private:
     std::vector<size_t> _labels;
     std::vector<Fixup> _toLabel;
     std::vector<Stub> _stubs;
+    std::vector<size_t> _tailFixups;
     const RegionBlock* _cur = nullptr;
     size_t _curIndex = 0;
     uint32_t _k = 0;

@@ -11,6 +11,11 @@
   - how things behave: [rules.md](rules.md);
   - the data: [protocol.md](protocol.md).
 - **Not a reference:** the current Qt debugger. It is replaced, not restyled.
+- **As built so far** (the owner's rule of 2026-11-21: the two Qt debuggers are extended, not replaced): the device
+  boards of §6 / [debug-plugins](debug-plugins.md) §6 are a **Devices** side tab with a tab per board in both
+  debuggers ([gs-debugger TODO P5.7](../2026-09-27-gs-debugger/TODO.md),
+  [eCat README](../../../debuggers/qt/README.md#device-tabs)); the card zone of
+  [gui-card-debugger](gui-card-debugger.md) A5.2 is the card side tabs (TODO P5.1-P5.6).
 - **The content reference:** the Unreal Speccy monitor
   ([TDD-DBG-01](../2026-09-24-tui-debugger/TDD-DBG-01_unreal-speccy-debugger-tui.md),
   [TDD-DBG-02](../2026-09-24-tui-debugger/TDD-DBG-02_unreal-tsconf-debugger-tui.md)).

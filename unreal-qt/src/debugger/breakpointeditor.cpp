@@ -120,7 +120,9 @@ void BreakpointEditor::addEventKinds()
         machine = {E::CpuInt, E::TsDmaStart, E::TsDmaDone};
     else if (model == MM_SPRINTER)
         machine = {E::CpuInt, E::CpuReti, E::PldRead, E::PldWrite, E::PldEvent};
-    machine.insert(machine.end(), {E::IntAccept, E::IntReturn, E::FdcCommand, E::FdcDone});
+    machine.insert(machine.end(), {E::IntAccept, E::IntReturn, E::FdcCommand, E::FdcDone, E::FdcStep, E::FdcCrcError,
+                                   E::FdcRecordNotFound, E::TapeBlockStart, E::TapeBlockEnd, E::TapeEnd,
+                                   E::BorderChange, E::VideoModeChange});
 
     QStandardItemModel* items = qobject_cast<QStandardItemModel*>(_eventCombo->model());
     const auto addGroup = [&](const QString& title, const std::vector<E>& kinds) {

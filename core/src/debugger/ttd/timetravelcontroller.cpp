@@ -2088,6 +2088,10 @@ void TimeTravelController::ResyncScreenState()
 {
     if (!_context || !_context->pScreen)
         return;
+    // A restore, not the machine: the mode it re-detects is no video_mode event (breakpoints never fire on a tool's
+    // access)
+    const bool wasToolAccess = _context->toolAccessActive;
+    _context->toolAccessActive = true;
 
     // 1. Re-detect video mode from restored port values. InitRaster()
     //    handles all machine models: standard ZX (p7FFD), ATM (pFF77),
@@ -2120,6 +2124,7 @@ void TimeTravelController::ResyncScreenState()
     //    changes the border, attributes or screen bank mid-frame, and
     //    ComposeDisplay renders the real picture for user-facing positions.
     _context->pScreen->InitFrame();
+    _context->toolAccessActive = wasToolAccess;
 }
 
 // ---------------------------------------------------------------------------

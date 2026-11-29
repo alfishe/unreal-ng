@@ -28,7 +28,8 @@ class QToolButton;
 ///
 /// Blocks (a board's columns, or one card per board) stand side by side while the pane is wide and stack when it is
 /// narrow. Refresh rules as ReportPane (rules.md section 4): a stop refresh marks every value that differs from the last
-/// stop; a live refresh shows the values unmarked. The pane never reads by itself: its owner calls refresh with a context
+/// stop; a live refresh shows the values unmarked. A device tab (DeviceTabs) is one pane over one board read alone
+/// (Part::alone). The pane never reads by itself: its owner calls refresh with a context
 /// it holds a lease on, and carries out a board action (actionRequested) the same way (runAction).
 class BoardPane : public QWidget
 {
@@ -40,6 +41,9 @@ public:
         std::string board;            ///< the board's id ("neogs", "neogs_sd")
         std::string statsSection;     ///< the `gs_stats` section whose counters join the board as a group ("" none)
         QStringList skipGroups;       ///< the board's groups not shown (the table shows them)
+        /// Read alone through DebugBoards::Read (a device tab, any board: a catalog report is built and converted on
+        /// this read only), not with the card's boards; no statistics counters join it
+        bool alone = false;
     };
     /// A table over a section of the `gs_stats` board: one row per child (`dma.zx`, `dma.sd`, `dma.mp3`), one column per
     /// member path under it (`starts`, `last.bytes`)
@@ -89,6 +93,8 @@ public:
     QToolButton* actionButton(const QString& board, const QString& action) const;
     bool isMarked(const QString& board, const QString& id) const { return _marked.count(board + '/' + id) != 0; }
     bool stacked() const;
+    /// The board reads done by refresh (a device tab in the back reads nothing)
+    int reads() const { return _reads; }
     /// endregion
 
 signals:
@@ -142,4 +148,6 @@ private:
     std::vector<UiAction> _uiActions;            ///< addUiAction's, in order
     std::map<QString, QString> _lastStop;
     std::map<QString, bool> _marked;
+    int _reads = 0;
+    QString _readError;  ///< an `alone` read's refusal (the board is not on this machine), said in the status line
 };
