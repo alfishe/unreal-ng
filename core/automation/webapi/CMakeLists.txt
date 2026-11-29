@@ -165,11 +165,6 @@ set(ZLIB_INCLUDE_DIRS ${ZLIB_INCLUDE_DIR} CACHE PATH "" FORCE)
 
 # Add Drogon
 add_subdirectory(lib/drogon)
-# trantor builds itself with -Werror; the macOS 27.2 SDK's libc++ marks std::future::get [[nodiscard]], which its
-# TaskQueue::syncTaskInQueue ignores (vendored code: silenced there, not fixed)
-if(TARGET trantor AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    target_compile_options(trantor PRIVATE -Wno-unused-result)
-endif()
 
 
 # The socket hubs and the upload sweep: jsoncpp and core headers, no drogon. Their own library in the unified build

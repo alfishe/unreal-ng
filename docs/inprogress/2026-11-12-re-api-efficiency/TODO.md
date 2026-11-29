@@ -4,7 +4,7 @@
 
 **Status (2026-11-27):** 23 of 28 items done and on master: F1-F3, F5, F6, F8 (verified, no change), F9, S1, S2, S4,
 V1-V5, V7, E1-E6, E8. Left: F4 (waits for RZX interop, PLAN #27 R5), S3 (waits for the owner's choice of the runner:
-Lua + C or WASM), F7, V6, E7. PLAN row **#122** (T2). The "uncommitted on <branch>" notes below are from the day each
+Lua + C or WASM), E7. PLAN row **#122** (T2). The "uncommitted on <branch>" notes below are from the day each
 item was built; all of them have landed since (commits in the
 [TTD index](../../emulator/design/debugger/time-travel-debug/README.md#plan-and-history-folders-docsinprogress)).
 
@@ -198,7 +198,10 @@ item was built; all of them have landed since (commits in the
   repository.
 
 ### P3
-- [ ] F7: GS COMRG value 0; NeoGS / GS in SZX (verify first) (M).
+- [x] F7: GS COMRG value 0; NeoGS / GS in SZX (verify first) (M). Verified 2026-11-28, no change: the card's reads
+  record the byte read since `32c862780` (`soundchip_gs_porttrace_test.cpp`; live: the COMRG read of `#23` holds 35).
+  SZX has no NeoGS block, only the classic card's, without its timing and mailbox: a limit of the format, said by
+  the save and load reports; a `ttd dump` keeps a NeoGS whole.
 - [x] F8: port history flush and frame counter (verify first) (S). Verified 2026-11-24, no change needed: the
   device histories are read while they record (memory: under the history's lock; disk: flushed every 100 ms or 256
   records), a record carries the emulator's frame counter, the one TTD uses. A snapshot load restarts that counter
@@ -240,7 +243,8 @@ item was built; all of them have landed since (commits in the
   the recording's frames). Reader filter 2026-11-25: `analysis build
   ignore_readers=5B00-5BFF,...` (Z80 ranges of a depacker): the data reads of instructions there set no flag, reader
   or count on the bytes; their writes and code are folded as ever. Test `AnalysisL1_Test.IgnoredReadersLeaveNoReads`.
-- [ ] V6: GS firmware state view (M).
+- [x] V6: GS firmware state view (M). The variables by name since `8626acfaa`; the channel, effect header and module
+  sample tables of the classic ROMs added 2026-11-28 (`gs firmware`, `audio_gs_firmware.fxChannels`, ...).
 - [x] V7: `--port-base auto` and a ports file (S). As built (2026-11-25, uncommitted on `re-backlog2`): unreal-qt
   had no port option (six `UNREAL_*_PORT` variables set by each script); it takes `--port-base <N | auto>` now and
   sets them for itself before automation starts (WebAPI N, CLI +100, MCP +200, GDB +300, DeZog +400, ZRCP +500).

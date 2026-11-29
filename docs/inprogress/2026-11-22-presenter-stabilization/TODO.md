@@ -8,8 +8,10 @@ fixed, and checked on macOS, Linux (.238), Windows and the Steam Deck where it a
 - [ ] 2. A waiting present is replaced: the timed GL swap done (a pile of two); Vulkan and Metal: back-pressure in
   the window (`PresentSlot`, README 1.2), Metal's pool full held too and its lead no longer widened by the pool's
   waits; unit tests positive and negative, live on Metal and on Vulkan FIFO on the Deck (README 1.2). Found on the
-  way and fixed: K10, K7. Open, found on the way: the Deck bundle has no Vulkan renderer (its build image lacks the
-  Vulkan headers); smooth motion stays off under Vulkan on the Deck
+  way and fixed: K10, K7. GL against Vulkan on the Deck measured (README 1.15): Vulkan costs 0.7 W and twice the GPU's
+  busy time through gamescope's compositing, the same smoothness; the Deck stays on GL (owner, 2026-11-28). Open: the
+  Linux suite AppImage (and the Deck bundle) has no Vulkan renderer (the CI image lacks the Vulkan headers); smooth
+  motion does not start on the Deck in Game Mode under either renderer
 - [x] 3. Smooth motion: S1-S5 (counters `present.smooth.behind` / `starved`)
 - [ ] 4. Vulkan: K1-K10 done (K8 measured on .238 with the session locked); V6 in code, open: a Linux VRR display
   (README 1.4)

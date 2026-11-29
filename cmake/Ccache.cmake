@@ -82,6 +82,15 @@ if (UNREAL_CCACHE)
             set(CMAKE_${lang}_COMPILER_LAUNCHER ${UNREAL_CCACHE_LAUNCHER})
         endforeach ()
         message(STATUS "ccache: ${UNREAL_CCACHE_VERSION}, own cache ${UNREAL_CCACHE_BASE_DIR}/scratch/ccache${_master}")
+        # Visual Studio's bundled ninja spends ~12 ms of its single thread per cache hit on the /showIncludes output
+        # (ccache waits on the pipe meanwhile): about 4x MSYS2's or Qt's ninja, 61-82 s vs 53 s for a full build
+        # from the cache on the Windows build host (2026-11-28). Only a hint: the ninja is the caller's choice
+        # (its path may come in 8.3 form, C:/PROGRA~1/MICROS~2/...: Common7/IDE keeps its name)
+        string(TOLOWER "${CMAKE_MAKE_PROGRAM}" _unreal_make_program)
+        if (MSVC AND CMAKE_GENERATOR MATCHES "Ninja" AND _unreal_make_program MATCHES "/common7/ide/")
+            message(STATUS "ccache: Visual Studio's ninja is slow on cache hits; a faster one: "
+                           "-DCMAKE_MAKE_PROGRAM=C:/msys64/mingw64/bin/ninja.exe or C:/Qt/Tools/Ninja/ninja.exe")
+        endif ()
     endif ()
 endif ()
 

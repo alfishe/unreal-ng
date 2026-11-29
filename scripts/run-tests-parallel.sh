@@ -9,7 +9,8 @@
 # How it works:
 #   - GTEST_TOTAL_SHARDS tells GTest the total number of parallel runners
 #   - GTEST_SHARD_INDEX tells each runner which subset of tests to run
-#   - GTest automatically distributes tests evenly across shards
+#   - Each shard takes its share of the tests by their times in the previous run
+#     (UNREAL_TEST_TIMES, below); with no times yet GTest deals them by count
 #
 # Usage:
 #   ./scripts/run-tests-parallel.sh                    # Uses default binary
@@ -111,6 +112,17 @@ if command -v realpath > /dev/null 2>&1; then
     BINARY=$(realpath "$BINARY")
 fi
 
+# Shards split the tests by the times of the previous run (core/tests/_helpers/testschedule.h): the binary reads
+# $UNREAL_TEST_TIMES/current and writes $UNREAL_TEST_TIMES/next, which becomes current once every shard wrote its
+# file. Default: test-times beside the binary (the build folder); UNREAL_TEST_TIMES=off deals by count
+TIMES="${UNREAL_TEST_TIMES:-$(dirname "$BINARY")/test-times}"
+if [ "$TIMES" != "off" ]; then
+    export UNREAL_TEST_TIMES="$TIMES"
+    rm -rf "$TIMES/next"
+else
+    unset UNREAL_TEST_TIMES
+fi
+
 # Launch all shards in parallel
 # Each shard runs a different subset of tests based on GTEST_SHARD_INDEX
 pids=""
@@ -131,6 +143,12 @@ for entry in $pids; do
         echo "Shard $i FAILED"
     fi
 done
+
+# A shard that crashed wrote no times: keep the previous ones
+if [ "$TIMES" != "off" ] && [ -d "$TIMES/next" ] \
+    && [ "$(find "$TIMES/next" -name 'shard-*.txt' | wc -l | tr -d ' ')" -eq "$SHARDS" ]; then
+    rm -rf "$TIMES/current" && mv "$TIMES/next" "$TIMES/current"
+fi
 
 echo "=========================================="
 if [ -n "$failedShards" ]; then

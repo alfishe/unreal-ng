@@ -118,7 +118,9 @@ machine running; add `"gs_stats_fresh": true` for a block from after the call.
 The firmware's data as named structures: `inspect_state {"aspects":["audio_gs_firmware"]}` (or
 `audio_gs_firmware.<instance or variable>`) reads the instances and variables the card's profile declares, from their
 physical page even when it is not mapped; `"gs_firmware_profile": "<id>"` reads through another profile,
-`audio_gs_firmware_profiles` lists them. A new firmware gets a JSON profile in `data/symbols/gs/profiles/` (schema:
+`audio_gs_firmware_profiles` lists them. On a classic GS ROM the
+firmware's tables are among them: `audio_gs_firmware.fxChannels` / `.moduleChannels` (what each channel plays),
+`.fx` / `.fxHigh` (the loaded effects' headers), `.moduleSamples`. A new firmware gets a JSON profile in `data/symbols/gs/profiles/` (schema:
 gs-debugger design §8A.9) with its `symbolFile` (relative to `data/symbols/gs`); no code changes.
 `audio_gs_firmware.dispatch` shows each command's handler against the ROM (patched entries, e.g. the NedoOS SD driver's
 `#1E`), and `unknown_commands` the commands the host sent that no profile names. A profile from the firmware's

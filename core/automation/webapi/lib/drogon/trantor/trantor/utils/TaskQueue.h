@@ -43,11 +43,12 @@ class TaskQueue : public NonCopyable
      */
     void syncTaskInQueue(const std::function<void()> &task)
     {
-        std::promise<int> prom;
-        std::future<int> fut = prom.get_future();
+        // unreal-ng: a void promise (std::future<int>::get is [[nodiscard]] in the macOS 27.2 SDK's libc++)
+        std::promise<void> prom;
+        std::future<void> fut = prom.get_future();
         runTaskInQueue([&]() {
             task();
-            prom.set_value(1);
+            prom.set_value();
         });
         fut.get();
     };

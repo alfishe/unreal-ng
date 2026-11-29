@@ -2,10 +2,8 @@
 
 Draft (2026-09-28): [README](README.md), [widget-catalog](widget-catalog.md), [rules](rules.md), [protocol](protocol.md), [gui-main-debugger](gui-main-debugger.md), [gui-card-debugger](gui-card-debugger.md) (delta: GS, then NeoGS), [debug-plugins](debug-plugins.md). No code.
 
-- [ ] Fold in the emulator-debugger survey (Mesen2, MAME, WinUAE, vAmiga, FCEUX, BizHawk, Spectaculator, ZXSpin …) and the NedoOS metadata ideas
-- [ ] Review
-- [ ] Hand gui-main-debugger.md (M01-M13), gui-card-debugger.md (C01-C11, N01-N08) and debug-plugins.md (P01-P08) to a design agent
-- [ ] Engine phases 1-2 of [gs-debugger design](../2026-09-27-gs-debugger/design.md) §10 (targets gs + neogs, coordinator)
+- [x] ~~Fold in the emulator-debugger survey and the NedoOS metadata ideas; review; hand the GUI mockups to a design agent~~ — closed 2026-11-28, superseded: the owner chose (2026-11-21) to extend the two existing debuggers (embedded in unreal-qt, eCat) instead of new windows from these mockups ([gs-debugger TODO, phase 5](../2026-09-27-gs-debugger/TODO.md#phase-5-u1-u1a-u2-b3-design-10--the-gui-skin)); the [survey](../2026-09-28-emulator-debugger-survey/README.md) and the mockups stay as reference
+- [x] Engine phases 1-2 of [gs-debugger design](../2026-09-27-gs-debugger/design.md) §10 (targets gs + neogs, coordinator): done in the GS debugger (card targets for GS and NeoGS, card hooks, one time line; see its [TODO](../2026-09-27-gs-debugger/TODO.md))
 - [x] Ahead of Phase 3 (2026-10-03): WebSocket events for the main CPU (`debug` topic: `paused`, `resumed`, `step_done`, `breakpoints_changed`, `seq` per emulator) and the step's stop reason on WebAPI / CLI / MCP / Lua / Python; a direct step never parks on a breakpoint (`Emulator::OnBreakpointHit`)
 - [x] Phase 3, as built (StateNode builders, `*control` namespaces, a per-call `cpu`; no `DebugService`, `debugjson`, target object, `timeline` / `cmdlog` topics, `positions`):
   - [x] Stage 1 (2026-11-12): `debug` events `edited` (every tool edit, from `Emulator::EditMemoryFromTool`), `run_control`, `labels_changed` (with the instance), `targets_changed` (on a change of the card CPUs)
@@ -14,6 +12,6 @@ Draft (2026-09-28): [README](README.md), [widget-catalog](widget-catalog.md), [r
   - [x] Stage 4 (2026-11-27): surface-parity test `AutomationParity_Test` (`core/tests/automation/lua/automation-parity_test.cpp`): a card breakpoint ending a step over, a card step and a main step, then the card's registers, memory and snapshot and the main snapshot, through Lua and through the core calls the CLI / REST / WebSocket / MCP planes answer with (RunControl, CpuView, DebugSnapshot), compared field by field; a refusal's code too. core-tests links neither the CLI processor, the drogon handlers nor Python: those are covered by their own table tests (`LuaCardCpu_Test.EveryCpuFunctionTakesTheCardCpu`, `McpDebugTools_Test.CardCpu_EveryCpuActionSendsTheCpuAndTheErrorCode`, `CpuParam_Test`) and the MCP live run
   - [x] Breakpoint import / export (2026-11-27): one JSON document `unreal-ng-breakpoints` v1 of every CPU's user breakpoints (`core/src/debugger/breakpoints/breakpointio.h`), on CLI, Lua, Python, MCP, REST and WebSocket; scope by `cpu` / `select`, import all or nothing with per-entry errors, `replace`; no bpx ([breakpoints-and-traces §11](../../emulator/design/debugger/breakpoints-and-traces.md#11-import-and-export))
 - [ ] Plugins phases 1-3 (registry, event breakpoints, wrap the existing `DeviceState` builders)
-- [ ] The GUI skin (main, then card), then the classic Unreal skin; the TUI skin (#49) on the same protocol
+- [ ] The classic Unreal skin. The GUI skin (main and card) landed as GS debugger phase 5 in the existing debuggers (P5.1-P5.6, closed 2026-11-26); the TUI skin (#49) is not planned (TUI debuggers frozen)
 
 Plan: [PLAN.md](../PLAN.md) #45 (T2), #46 (debugger parity), #49 (TUI).

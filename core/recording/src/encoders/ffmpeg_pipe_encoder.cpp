@@ -134,6 +134,7 @@ bool FFmpegPipeEncoder::Start(const std::string& filename, const EncoderConfig& 
     _height = config.videoHeight;
     _config = config;
     _segmented = false;
+    _nv12 = false;
     _segmentWidth = _segmentHeight = 0;
     _vaapiDevice.clear();
     _segmentFiles.clear();
@@ -178,6 +179,11 @@ bool FFmpegPipeEncoder::Start(const std::string& filename, const EncoderConfig& 
         _segmented = config.fixedOutput;
         if (_segmented)
             MAX_QUEUE_FRAMES = kMaxSegmentQueueFrames;  // source pictures, not 33 MB frames
+        // Up to 1080p the frame goes as NV12 built here (3 MB, a pipe's few ms on the writer thread): ffmpeg's
+        // conversion, scaling, 4:2:0 and bars of each frame (65-145 % of a core on Linux at 1080p) are gone
+        _nv12 = _segmented && _width % 2 == 0 && _height % 2 == 0 &&
+                static_cast<uint64_t>(_width) * _height <= 1920ull * 1088ull &&
+                std::getenv("UNREAL_RECORDING_FFMPEG_SCALE") == nullptr;
     }
 
     // Create temp directory for named pipes
@@ -657,18 +663,38 @@ void FFmpegPipeEncoder::videoWriterMain()
             _videoQueue.pop_front();
         }
 
-        // A picture of another size (or the first one): the segment for that size
-        if (_segmented && (frame.width != _segmentWidth || frame.height != _segmentHeight))
+        // A picture of another size (or the first one): the segment for that size. NV12 frames are all the file's
+        // size: one segment
+        const uint32_t segmentWidth = _nv12 ? _width : frame.width;
+        const uint32_t segmentHeight = _nv12 ? _height : frame.height;
+        if (_segmented && (segmentWidth != _segmentWidth || segmentHeight != _segmentHeight))
         {
             retireSegment();
-            if (!startSegment(frame.width, frame.height))
+            if (!startSegment(segmentWidth, segmentHeight))
             {
                 failWorker(_lastError);
                 return;
             }
         }
 
-        if (!_videoPipe->write(frame.data.data(), frame.data.size(), &_cancelRequested))
+        const uint8_t* bytes = frame.data.data();
+        size_t size = frame.data.size();
+        if (_nv12)
+        {
+            // The source picture fitted into the frame (bars, aspect kept, nearest), converted per source pixel
+            const size_t ySize = static_cast<size_t>(_width) * _height;
+            _nv12Frame.resize(ySize * 3 / 2);
+            if (!FrameScaler::ScaleIntoNv12(frame.data.data(), frame.width, frame.height, _nv12Frame.data(), _width,
+                                            _nv12Frame.data() + ySize, _width, _width, _height))
+            {
+                failWorker("Failed to scale a " + std::to_string(frame.width) + "x" + std::to_string(frame.height) +
+                           " picture into the frame");
+                return;
+            }
+            bytes = _nv12Frame.data();
+            size = _nv12Frame.size();
+        }
+        if (!_videoPipe->write(bytes, size, &_cancelRequested))
         {
             failWorker("Failed to write video frame: " + _videoPipe->getLastError());
             return;
@@ -1566,9 +1592,25 @@ std::vector<std::string> FFmpegPipeEncoder::buildSegmentArgs(uint32_t width, uin
     const FrameScaler::Layout layout = FrameScaler::ComputeLayout(width, height, _width, _height);
     std::vector<std::string> args = {"-y", "-nostats", "-loglevel", "warning", "-threads", "0",
                                      "-probesize", "32", "-analyzeduration", "0", "-f", "rawvideo",
-                                     "-pix_fmt", "rgba", "-s", std::to_string(width) + "x" + std::to_string(height),
+                                     "-pix_fmt", _nv12 ? "nv12" : "rgba",
+                                     "-s", std::to_string(width) + "x" + std::to_string(height),
                                      "-r", std::to_string(static_cast<int>(std::round(_fps))),
                                      "-i", getFFmpegPipePath(segment.pipePath)};
+    if (_nv12)
+    {
+        // The frame as the file has it (FrameScaler's BT.709 limited range): tagged, uploaded for VA-API, encoded
+        if (!_vaapiDevice.empty())
+            args.insert(args.begin(), {"-vaapi_device", _vaapiDevice});
+        args.push_back("-vf");
+        args.push_back(std::string(FrameScaler::FfmpegColorTags) + (_vaapiDevice.empty() ? "" : ",hwupload"));
+        args.push_back("-c:v");
+        args.push_back(_videoEncoderName);
+        appendVideoCodecArgs(args, _config, _videoEncoderName, "mkv");
+        for (const char* word : {"-an", "-f", "matroska"})
+            args.push_back(word);
+        args.push_back(segmentFile);
+        return args;
+    }
 
     // The colour first, at the source size: converting a pixel and repeating it is repeating the converted pixel, so
     // the 4:4:4 picture is byte for byte the conversion of FrameScaler's frame. 4:2:0 next: the area average of the
@@ -1652,8 +1694,8 @@ bool FFmpegPipeEncoder::startSegment(uint32_t width, uint32_t height)
     markWriterStarting();
     const std::string index = std::to_string(_segmentFiles.size());
     auto segment = std::make_unique<Segment>();
-    segment->neighbor =
-        layout.scale > 0 || NeighborIsFrameScaler(_ffmpegPath, _tempDir, width, height, layout.width, layout.height);
+    segment->neighbor = _nv12 || layout.scale > 0 ||
+                        NeighborIsFrameScaler(_ffmpegPath, _tempDir, width, height, layout.width, layout.height);
     if (!segment->neighbor)
     {
         // Per segment: a retired segment's ffmpeg may still be reading its own tables

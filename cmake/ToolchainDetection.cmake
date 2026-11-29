@@ -143,8 +143,11 @@ if(NOT UNREAL_USING_MINGW AND NOT UNREAL_USING_MSVC)
     endif()
 endif()
 
-# Check make program (Ninja from MSYS2 vs Visual Studio)
-if(NOT UNREAL_USING_MINGW AND CMAKE_MAKE_PROGRAM MATCHES "mingw|msys")
+# Check make program (Ninja from MSYS2 vs Visual Studio). Not when the compiler already says MSVC or a VS developer
+# shell is active: MSYS2's ninja also drives MSVC builds (Visual Studio's own ninja is about 4x slower there: 12 s of
+# its CPU on a build of core all from ccache, 3 s for MSYS2's or Qt's, 2026-11-28)
+if(NOT UNREAL_USING_MINGW AND NOT UNREAL_USING_MSVC AND NOT DEFINED ENV{VCToolsInstallDir}
+   AND CMAKE_MAKE_PROGRAM MATCHES "mingw|msys")
     set(UNREAL_USING_MINGW TRUE)
 endif()
 
