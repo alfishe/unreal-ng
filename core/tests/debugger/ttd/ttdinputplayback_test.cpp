@@ -293,12 +293,20 @@ TEST_F(TTD_InputPlayback_Test, HostInputFromAnotherThreadReplaysExactly)
     MessageCenter& messageCenter = MessageCenter::DefaultMessageCenter();
     const std::string id = _emulator->GetUUID();
     const ZXKeysEnum keys[] = {ZXKEY_A, ZXKEY_Q, ZXKEY_SPACE, ZXKEY_ENTER};
+    // Each event is posted asynchronously: wait until the emulator thread applied it (the journal grew), then let
+    // the guest poll it for two frames. Counting frames from the post alone lets a loaded machine apply a press and
+    // its release in the same frame, and the poller never sees the key
+    const auto postApplied = [&](const char* message, ZXKeysEnum key, KeyEventEnum type)
+    {
+        const size_t before = _ttd->GetInputJournal().Size();
+        messageCenter.Post(message, new KeyboardEvent(key, type, id));
+        TestWait::For([this, before] { return _ttd->GetInputJournal().Size() > before; }, std::chrono::seconds(10));
+        waitFrames(2);
+    };
     for (ZXKeysEnum key : keys)
     {
-        messageCenter.Post(MC_KEY_PRESSED, new KeyboardEvent(key, KEY_PRESSED, id));
-        waitFrames(2);
-        messageCenter.Post(MC_KEY_RELEASED, new KeyboardEvent(key, KEY_RELEASED, id));
-        waitFrames(2);
+        postApplied(MC_KEY_PRESSED, key, KEY_PRESSED);
+        postApplied(MC_KEY_RELEASED, key, KEY_RELEASED);
     }
     TestWait::For([this] { return _ttd->GetInputJournal().Size() >= 8; }, std::chrono::seconds(10));
     ASSERT_GE(_ttd->GetInputJournal().Size(), 8u) << "host keystrokes were not applied by the emulator thread";
