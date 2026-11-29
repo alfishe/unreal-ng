@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Date** | 2026-10-08 |
-| **Status** | Plan, for review. No POC started |
+| **Status** | Frozen (owner, 2026-11-28): five POCs built, none measured; see the [README](README.md#status) |
 | **Related** | [goals-and-requirements.md](goals-and-requirements.md) · [rendering.md §10](rendering.md#10-measurements-to-take) · [integration.md §4](integration.md#4-core-changes) |
 
 Each POC answers one question that the design takes for granted, before the phase that depends
@@ -33,7 +33,6 @@ needed by a POC (C-1, C-2, C-4) are made on the POC branch, not on master, until
 | ID | Question / goal | What to build | Measure · pass criterion | De-risks | Size |
 |----|-----------------|---------------|--------------------------|----------|------|
 | **P-1** (gate) | Does SDL3 + SDL_GPU give us the latency and pacing control we need on the Deck under gamescope? | Minimal SDL3 app: core linked, 128K running, `CopyPresentedFramebuffer` into a mapped transfer buffer (`cycle=true`), one blit draw, VSYNC present, frames in flight 1 vs 2. A border-flip test program driven by a Deck button | Input → photon with a 240 fps camera, 30 samples per configuration · **pass: median ≤ 40 ms at a 50 Hz panel**; CPU host < 1 ms, GPU < 2 ms per frame | G-1, NFR-1, [rendering.md §2](rendering.md#2-api-choice)–§3 | M |
-| P-2 | If P-1 misses: does raw Vulkan with `VK_KHR_present_wait` / `present_id` win enough to justify a second backend? | The same app on raw Vulkan, with present-wait-based late start | Same as P-1 · **pass: ≥ 8 ms median gain**, otherwise stay on SDL_GPU | rendering.md §2 option B | M |
 | **P-3** (gate) | Does gamescope actually deliver vblanks at the panel refresh set in Quick Access (50 / 49 Hz on LCD and OLED), and can the app measure it reliably? | Log present timestamps; change the refresh slider and the frame limiter while running; dock to an external display | Measured interval vs the setting, detection time after a change, behaviour with the limiter on · **pass: interval within ±0.1 %, change detected < 1 s** | [rendering.md §4](rendering.md#4-frame-pacing-50-hz-machines-on-a-6090-hz-panel) display-locked mode | S |
 | **P-4** (gate) | Does an external frame tick in `MainLoop` (C-1) keep DRC, emergency refill, turbo and TTD working? | Branch with `PacingMode::External` + `SignalFrameTick()`; the P-1 app drives the tick from vblank | 10 min runs at 50 Hz with 128K (+0.04 %) and at 49 Hz with Pentagon (+0.35 %): audio underruns, DRC trim, repeated / dropped frames · **pass: 0 underruns, 0 repeats, trim within ±0.5 %** | C-1, NFR-2 | M |
 | P-5 | How low can the audio latency be with an SDL3 audio stream to PipeWire on SteamOS, with no crackle? | `AudioOut`: `SetAudioCallback` → `SDL_PutAudioStreamData`; occupancy from `SDL_GetAudioStreamQueued`; try 256 / 512 / 1024 quantum (`PIPEWIRE_LATENCY`) | Underruns per hour, end-to-end audio latency (loopback mic), A/V offset with present delay 0 / 1 · **pass: ≤ 15 ms audio, A/V within ±10 ms, 0 underruns/h** | NFR-1 audio part, C-6 | S |
@@ -114,7 +113,6 @@ flowchart LR
         P24["P-24 music engine"]
         P25["P-25 reference track"]
     end
-    P1 --> P2["P-2 raw Vulkan<br/>(only if P-1 fails)"]
     P1 --> P4 --> P6
     P3 --> P4
     P14 --> P15

@@ -66,3 +66,74 @@ to the interpreter's handler (`UNREAL_XTENSA_JIT_WINDOWED=0` turns it off).
 
 Same picture and PC on every build. Quake II: neutral (6.74 / 6.53 ms, same picture). The host was shared with other
 builds (load 6-90), hence the spread of the absolute numbers.
+
+## Native region-to-region chaining: dropped (2026-11-28)
+
+Tried on top of the fold above (arm64 only): a region exit looks the next block up inline and branches into the next
+region without returning to `Exec` (window groups and loop state checked in the exit); a region ending in `RETW` runs
+the return natively and chains; a `CALLn` tail runs the callee's `ENTRY` natively (fast path: no spill, budget left,
+callee groups free) and branches into the callee's region. Bit-exact (143 xtensa tests, same Metal Slug picture
+digest on every build).
+
+The mechanics worked: region calls from `Exec` 400 M -> 194 M, `RETW` in `Exec` 190 M -> 15 M, `ENTRY` in `Exec`
+199 M -> 96 M. The frame did not move: Metal Slug in game, 16 interleaved rounds, chained +0.07 %, chaining built in
+but off -0.23 % (noise; an earlier 8-round run gave -1.28 % that later runs did not repeat). Sampling showed the time
+moving from `Exec` (10.7 % -> 5.4 % of the thread) into the JIT code (22.1 % -> 27.9 %): the work `Exec` did per
+boundary went into larger exits, not away.
+
+CPU counters (Instruments CPU Counters, emulation thread, M3 Ultra, two recordings per build):
+
+| Mode / metric | master | chained |
+|---------------|--------|---------|
+| Bottlenecks: useful | 54.3 / 61.3 % | 59.0 / 59.1 % |
+| processing | 9.6 / 7.2 % | 6.8 / 6.8 % |
+| delivery (frontend) | 24.8 / 19.5 % | 22.1 / 22.1 % |
+| discarded (mispredicts) | 11.3 / 11.9 % | 12.1 / 12.0 % |
+| Delivery: L1 instruction cache misses | 8.3 / 7.9 % | 5.3 / (15.9) % |
+| instruction TLB misses | 0.1 / 0.2 % | 0.1 / 0.3 % |
+| other latency (fetch restarts) | 6.1 / 5.7 % | 6.5 / (4.7) % |
+| fetch bandwidth | 9.0 / 8.7 % | 10.3 / (7.1) % |
+
+(The second chained delivery recording was shorter and disturbed; in brackets.) The `Exec` dispatch was not what
+cost the time: mispredicts stayed at 12 %, the indirect branch in `Exec` was replaced by indirect branches in the
+exits. The frontend loses about a fifth of the bandwidth, split between L1 instruction cache misses, fetch restarts
+and fetch width; the instruction TLB plays no part (the 64 MB arena is fine). Per-address attribution was not
+available: event-sampled PMIs from `xctrace` carry no call stacks, so the split between JIT code, the Z80 and TSConf
+stays unknown. The code is kept outside the tree; the next try is a smaller JIT footprint (one shared exit per
+region, denser placement of hot regions), aimed at the instruction cache share.
+
+## Smaller exits and register moves (2026-11-28)
+
+Every exit of a region wrote back the written registers itself (three instructions per register: index, wrap, store)
+before its epilogue, up to some 55 instructions per exit, most of them never run but all of them in the instruction
+cache next to the hot path. Now an exit gives the not-run instructions back to the budget, sets the guest pc and
+branches to the one shared tail of the region (two to four instructions); the tail writes back and returns. Both
+backends. On arm64 the prologue and the tail also move the registers at fixed offsets from `ar + wb4 * 4` in
+`LDP` / `STP` pairs when the window does not wrap (`wb4 <= 48`), else one by one as before.
+
+Metal Slug in game, interleaved rounds vs master, same picture digest on every build:
+
+| Run | master ms/frame | new ms/frame | paired |
+|-----|-----------------|--------------|--------|
+| shared tail, 12 rounds | 3.407 | 3.381 | -0.61 % |
+| + paired moves, 12 rounds (load up to 89) | 3.584 | 3.538 | -0.90 % |
+| + paired moves, 16 rounds | 3.548 | 3.534 | -0.74 % |
+
+Small but the same sign in every run. x64 (MSVC 2022): builds without warnings, the 143 xtensa / VDAC4 tests pass.
+
+## The compiled code: where it is, what it holds (2026-11-28)
+
+A temporary dump of every region (size, calls; Metal Slug in game, 6000 frames warm) gave the map: 33 MB of code in
+19.5 k regions, no flush; 50 % of the region calls in 67 KB, 90 % in 745 KB, 99 % in 3.7 MB (the M3's L1 instruction
+cache: 192 KB); the 300 hottest regions spread over 22 MB of the arena; median region 650 bytes, 22 guest
+instructions per call. A region took everything it reached from its head (up to 2048 instructions), so every hot
+head compiled its own copy of the code after it.
+
+| Try | Code | 90 % of calls in | Frame |
+|-----|------|------------------|-------|
+| Region ends at a block heading its own region (exits to it) | 33 -> 18 MB | 689 KB | Metal Slug -0.84 % (12 rounds, loaded host), -0.26 % (16 rounds, quiet); Quake II -1.9 % (6 rounds), kept, `UNREAL_XTENSA_JIT_SHARE` |
+| + only blocks the interpreter has run (others exit) | 14 MB | 387 KB | +2.94 %: a third more region calls, the exits cost more than the cache saves; dropped |
+| + blocks never run placed after the hot ones (no new exits) | 18 MB | 688 KB | -0.23 %, noise: by compile time nearly every reachable block of a hot region has run; dropped |
+
+Dense placement of the hot regions was not tried: the instruction cache works in 64-byte lines, so the order of the
+regions in the arena does not change the misses, and the instruction TLB (what placement would help) costs 0.1 %.

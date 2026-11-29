@@ -50,6 +50,12 @@ constexpr uint64_t kAcquireTimeoutNs = 100'000'000;
 constexpr uint64_t kAcquireTryNs = 2'000'000;
 /// The window system asked again (X11: VRR capable, full screen) at most this often
 constexpr int64_t kDecideEveryNs = 1'000'000'000;
+/// The surface's size asked of the driver: each frame while the window's size changes and this many frames after, after
+/// the swapchain had to be made anew, and once in this time besides. On X11 the question is a round trip to the
+/// server (XGetWindowAttributes) under the connection's lock the present thread also takes: asked every frame, the GUI
+/// thread wrote to the X connection 7 times as often (Xvfb, NVIDIA: 105 writev/s, 15 now)
+constexpr int kSurfaceSizeFramesAfterChange = 30;
+constexpr int64_t kSurfaceSizeEveryNs = 250'000'000;
 
 int64_t SteadyNs()
 {
@@ -191,6 +197,12 @@ struct VulkanPresenter::Impl
     static constexpr size_t kStepWindow = 120;
     static constexpr uint32_t kJudgeEvery = 60;
     int64_t decidedNs = 0;  ///< GUI thread
+    // GUI thread: the surface's size as last asked (kSurfaceSizeFramesAfterChange)
+    VkExtent2D surfaceExtent{};
+    int askedWidth = 0;
+    int askedHeight = 0;
+    int surfaceFrames = 0;  ///< frames left to ask every frame
+    int64_t surfaceAskedNs = 0;
     bool optedIn = false;   ///< GUI thread: _VARIABLE_REFRESH as last set
     bool optInSet = false;
     bool nvidia = false;
@@ -1106,12 +1118,27 @@ Texture* VulkanPresenter::BeginTexture(int width, int height)
         impl.Fail("the device or the surface is lost");
         return nullptr;
     }
-    if (const int64_t now = SteadyNs(); now - impl.decidedNs > kDecideEveryNs)
+    const int64_t now = SteadyNs();
+    if (now - impl.decidedNs > kDecideEveryNs)
         impl.Decide(now);
-    // The size the surface has (macOS: the layer's drawable size), else the window's
-    VkSurfaceCapabilitiesKHR caps{};
-    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(impl.device->Physical(), impl.surface, &caps);
-    VkExtent2D want = caps.currentExtent;
+    // The size the surface has (macOS: the layer's drawable size), else the window's. Asked while the window's size
+    // changes and a while after, for a new swapchain, and every kSurfaceSizeEveryNs (kSurfaceSizeFramesAfterChange)
+    if (width != impl.askedWidth || height != impl.askedHeight)
+    {
+        impl.askedWidth = width;
+        impl.askedHeight = height;
+        impl.surfaceFrames = kSurfaceSizeFramesAfterChange;
+    }
+    if (impl.surfaceFrames > 0 || !impl.swapchain || impl.recreate || now - impl.surfaceAskedNs > kSurfaceSizeEveryNs)
+    {
+        VkSurfaceCapabilitiesKHR caps{};
+        vkGetPhysicalDeviceSurfaceCapabilitiesKHR(impl.device->Physical(), impl.surface, &caps);
+        impl.surfaceExtent = caps.currentExtent;
+        impl.surfaceAskedNs = now;
+        if (impl.surfaceFrames > 0)
+            impl.surfaceFrames--;
+    }
+    VkExtent2D want = impl.surfaceExtent;
     if (want.width == 0xFFFFFFFFu)
         want = {static_cast<uint32_t>(width), static_cast<uint32_t>(height)};
     const bool resized = want.width != impl.extent.width || want.height != impl.extent.height;

@@ -344,6 +344,25 @@ public:
                 _a.Bind(f, at);
             EmitExit(s.pc, s.adjust, false);
         }
+        // the one exit tail every exit jumps to: keeps each exit a few instructions (instruction cache)
+        const size_t tail = _a.Pos();
+        for (size_t f : _tailFixups)
+            _a.Bind(f, tail);
+        if (_written)
+            _a.Load64(T2, Frame(kFrAr));
+        for (uint32_t g = 0; g < 16; ++g)
+            if (_written & (1u << g))
+            {
+                GuestIndex(T1, g);
+                const uint32_t v = Src(static_cast<uint8_t>(g), T0);
+                _a.Store(Mem{T2, 0, T1, 2}, v);
+            }
+        _a.Load(T1, Frame(kFrB0));
+        _a.Alu(0x29, T1, XREM);
+        _a.Mov(T0, T3);
+        _a.Shift(4, T0, 32, true);
+        _a.Alu(0x09, T0, T1, true);
+        Epilogue();
         return std::move(_a.code);
     }
 
@@ -452,30 +471,16 @@ private:
         _a.Ret();
     }
 
-    /// Writes back the registers, returns (pc << 32) | executed; executed = consumed budget - adjust. The pc is
-    /// `pc`, or T3 when pcInT3.
+    /// Leaves the region at `pc` (or the guest pc in T3 when pcInT3), the `adjust` last counted instructions not
+    /// run: gives them back to the budget and jumps to the shared tail, which writes back the registers and returns
+    /// (pc << 32) | executed (executed = consumed budget).
     void EmitExit(uint32_t pc, uint32_t adjust, bool pcInT3)
     {
-        if (_written)
-            _a.Load64(T2, Frame(kFrAr));
-        for (uint32_t g = 0; g < 16; ++g)
-            if (_written & (1u << g))
-            {
-                GuestIndex(T1, g);
-                const uint32_t v = Src(static_cast<uint8_t>(g), T0);
-                _a.Store(Mem{T2, 0, T1, 2}, v);
-            }
-        _a.Load(T1, Frame(kFrB0));
-        _a.Alu(0x29, T1, XREM);
         if (adjust)
-            _a.AluImm(5, T1, adjust);
-        if (pcInT3)
-            _a.Mov(T0, T3);
-        else
-            _a.MovImm(T0, pc);
-        _a.Shift(4, T0, 32, true);
-        _a.Alu(0x09, T0, T1, true);
-        Epilogue();
+            _a.AluImm(0, XREM, adjust);
+        if (!pcInT3)
+            _a.MovImm(T3, pc);
+        _tailFixups.push_back(_a.Jmp());
     }
 
     void ExitTo(size_t fixup, uint32_t pc, uint32_t adjust)
@@ -1238,6 +1243,7 @@ private:
     std::vector<size_t> _labels;
     std::vector<Fixup> _toLabel;
     std::vector<Stub> _stubs;
+    std::vector<size_t> _tailFixups;
     const RegionBlock* _cur = nullptr;
     size_t _curIndex = 0;
     uint32_t _k = 0;
