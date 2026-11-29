@@ -16,6 +16,7 @@
 #include "common/filehelper.h"
 #include "emulator/io/storage/hddimageformats.h"
 #include "emulator/io/storage/iblockdevice.h"
+#include "platform/fileio.h"
 
 namespace
 {
@@ -65,11 +66,14 @@ bool CommitJournal::Sync(const std::filesystem::path& file)
     if (!f)
         return false;
     bool ok = std::fflush(f) == 0;
+    if (platform::DurableWrites())
+    {
 #ifdef _WIN32
-    ok = _commit(_fileno(f)) == 0 && ok;
+        ok = _commit(_fileno(f)) == 0 && ok;
 #else
-    ok = fsync(fileno(f)) == 0 && ok;
+        ok = fsync(fileno(f)) == 0 && ok;
 #endif
+    }
     std::fclose(f);
     return ok;
 }

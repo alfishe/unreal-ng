@@ -471,6 +471,7 @@ void Server::acceptLoop()
 
 void Server::sessionLoop(SOCKET clientSocket)
 {
+    m_pending.clear();  // nothing of a previous connection's answer
     // Welcome banner + prompt (DeZog waits for the prompt after connect)
     sendLine(clientSocket, "Welcome to " + m_config.serverName +
                                " - ZEsarUX ZRCP " + SERVER_VERSION + " compatible debug server");
@@ -660,9 +661,9 @@ bool Server::handleCommand(int sock, const std::string& line)
             sendLine(sock, "Error. You must first enter cpu-step mode");
             return true;
         }
-        if (!sendLine(sock,
-                      "Running until a breakpoint, key press or data sent, menu "
-                      "opening or other event"))
+        // Sent now, not with the prompt at the stop: the client waits for it before it may interrupt
+        sendLine(sock, "Running until a breakpoint, key press or data sent, menu opening or other event");
+        if (!flushPending(sock))
             return false;  // broken socket: do not start an uninterruptable run
         runUntilStop(sock);
         return true;
@@ -1820,8 +1821,17 @@ bool Server::resolveConditionAddress(const std::string& condition, uint16_t& add
 
 /// region <Low-level I/O>
 
-bool Server::sendRaw(int sock, const std::string& text)
+bool Server::sendRaw(int /*sock*/, const std::string& text)
 {
+    // Queued: sendPrompt sends the whole answer (every answer ends with a prompt)
+    m_pending += text;
+    return true;
+}
+
+bool Server::flushPending(int sock)
+{
+    const std::string text = std::move(m_pending);
+    m_pending.clear();
     size_t sent = 0;
     while (sent < text.size())
     {
@@ -1847,10 +1857,11 @@ bool Server::sendPrompt(int sock)
     // answer that sent no data line needs an empty line of its own to keep the
     // prompt off split index 0 - otherwise DeZog times out ("did not answer in
     // time") on commands like close-all-menus or hard-reset-cpu.
-    if (!m_answerHasData && !sendRaw(sock, "\n"))
-        return false;
-    // No trailing newline, exactly like ZEsarUX
-    return sendRaw(sock, PROMPT);
+    if (!m_answerHasData)
+        sendRaw(sock, "\n");
+    // No trailing newline, exactly like ZEsarUX; the answer and the prompt in one send()
+    sendRaw(sock, PROMPT);
+    return flushPending(sock);
 }
 
 void Server::sendLog(int sock, const std::string& text)

@@ -4,6 +4,7 @@
 #include <string>
 
 #include "_helpers/romeditortesthelper.h"
+#include "_helpers/testtier.h"
 #include "debugger/analyzers/basic-lang/editormonitor.h"
 #include "debugger/analyzers/basic-lang/romcontrolpoints.h"
 #include "debugger/analyzers/basic-lang/zxkeydecoder.h"
@@ -110,13 +111,22 @@ protected:
 INSTANTIATE_TEST_SUITE_P(Editors, ZXKeyDecoder_Test, ::testing::Values("48K", "Plus3-48BASIC"),
                          RomEditorFixture::ParamName);
 
+// Every key is a press of a few frames. Long tier: all 26 letters and 10 digits in every mode (203 presses, ~1 s); the
+// default run a sample from every key row (6 letters, 4 digits: 51 presses)
 TEST_P(ZXKeyDecoder_Test, EveryKeyDecodesAsTheRomDoes)
 {
     Prepare();
     ASSERT_FALSE(HasFatalFailure());
 
+    const std::vector<ZXKeysEnum> letters =
+        TestTier::Long() ? Letters() : std::vector<ZXKeysEnum>{ ZXKEY_A, ZXKEY_G, ZXKEY_J, ZXKEY_M, ZXKEY_P, ZXKEY_Z };
+    const std::vector<ZXKeysEnum> digits =
+        TestTier::Long() ? std::vector<ZXKeysEnum>{ ZXKEY_0, ZXKEY_1, ZXKEY_2, ZXKEY_3, ZXKEY_4, ZXKEY_5, ZXKEY_6, ZXKEY_7,
+                                                    ZXKEY_8, ZXKEY_9 }
+                         : std::vector<ZXKeysEnum>{ ZXKEY_0, ZXKEY_1, ZXKEY_5, ZXKEY_9 };
+
     // K mode: an empty line; each keyword is deleted again to stay in K mode
-    for (ZXKeysEnum key : Letters())
+    for (ZXKeysEnum key : letters)
     {
         ASSERT_EQ(State().flags & 0x08, 0) << "not in K mode";
         Check(key, Shift::None, "K");
@@ -128,20 +138,20 @@ TEST_P(ZXKeyDecoder_Test, EveryKeyDecodesAsTheRomDoes)
     // L mode: after REM (E in K mode) everything is L mode
     Check(ZXKEY_E, Shift::None, "K");
     ASSERT_NE(State().flags & 0x08, 0) << "not in L mode after REM";
-    for (ZXKeysEnum key : Letters())
+    for (ZXKeysEnum key : letters)
     {
         Check(key, Shift::None, "L");
         Check(key, Shift::Caps, "L");
         Check(key, Shift::Symbol, "L");
     }
-    for (ZXKeysEnum key : { ZXKEY_0, ZXKEY_1, ZXKEY_2, ZXKEY_3, ZXKEY_4, ZXKEY_5, ZXKEY_6, ZXKEY_7, ZXKEY_8, ZXKEY_9 })
+    for (ZXKeysEnum key : digits)
     {
         Check(key, Shift::None, "L");
         Check(key, Shift::Symbol, "L");
     }
 
     // E mode: CAPS + SYMBOL, then the key (plain and with SYMBOL)
-    for (ZXKeysEnum key : Letters())
+    for (ZXKeysEnum key : letters)
     {
         for (Shift shift : { Shift::None, Shift::Symbol })
         {
@@ -151,7 +161,8 @@ TEST_P(ZXKeyDecoder_Test, EveryKeyDecodesAsTheRomDoes)
         }
     }
 
-    EXPECT_EQ(_checked, 203);  // K 52 + REM 1 + L 78 + digits 20 + E 52
+    // K 2 + L 3 + E 2 per letter, 2 per digit, REM: 52 + 78 + 52 + 20 + 1 = 203 in the long tier
+    EXPECT_EQ(_checked, static_cast<int>(7 * letters.size() + 2 * digits.size() + 1));
 }
 
 TEST(ZXKeyDecoderUnit_Test, FindPrefersPlainKeysAndUsesEModeWhenNeeded)

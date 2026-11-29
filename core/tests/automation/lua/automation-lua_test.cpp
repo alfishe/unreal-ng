@@ -18,6 +18,7 @@
 #include "_helpers/testpathhelper.h"
 #include "_helpers/testwaithelper.h"
 #include "_helpers/ttdcardbench.h"
+#include "_helpers/testtier.h"
 #include "automation-lua.h"
 #include <sol/sol.hpp>
 #include "debugger/callbacks/scriptcallbacks.h"
@@ -729,6 +730,7 @@ TEST(LuaCardCpu_Test, BreakpointImportExportTakesTablesTextAndFiles)
 /// a fork from a checkpoint records its own
 TEST(LuaGSCardHook_Test, ALogicCardHookIsRecordedAndReplayedWithoutRunningIt)
 {
+    SKIP_UNLESS_LONG();
     SoundCardScope sound(TestSound::GeneralSound);
     Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator("PENTAGON", LoggerLevel::LogError);
     ASSERT_NE(emulator, nullptr);

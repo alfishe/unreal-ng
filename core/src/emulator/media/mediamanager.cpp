@@ -44,6 +44,7 @@
 #include "emulator/notifications.h"
 #include "loaders/tape/writer_tap.h"
 #include "loaders/tape/writer_tzx.h"
+#include "platform/fileio.h"
 
 namespace
 {
@@ -2222,7 +2223,7 @@ MediaResult MediaManager::CommitComposite(const std::string& slotId, Medium& med
         }
         device.reset();
         std::error_code ec;
-        std::filesystem::resize_file(basePath, (last + 1) * IBlockDevice::kSectorSize, ec);
+        platform::ResizeFile(basePath, (last + 1) * IBlockDevice::kSectorSize, ec);
         device = ec ? nullptr : HddImageFormats::OpenBlock(base, format, RawImage::Access::ReadWrite, &error);
         if (!device)
             return MediaResult::Fail(MediaError::IoError, "cannot grow " + base + ": the journal " +

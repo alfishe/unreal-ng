@@ -8,6 +8,7 @@
 #include <string>
 
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "debugger/debugmanager.h"
 #include "debugger/labels/labelmanager.h"
 #include "debugger/labels/symbolcontrol.h"
@@ -226,11 +227,22 @@ TEST_F(SymbolControl_Test, ExportFiltersBySpaceRangeKindAndName)
     EXPECT_EQ(Run("export", {{"path", Scratch("x.sym")}, {"from", "#10000"}}).HttpStatus(), 400);
 }
 
+// Long tier: the ALASM project on TheLink.trd, read and assembled four times (~3 s). The default run imports the
+// one-file text source only; the disk project's import runs by default in SymbolControl_Machine_Test (once, ~1 s).
 TEST_F(SymbolControl_Test, TheLabelsOfASourceComeWithTheirValues)
 {
+    // A text source of one file
+    const std::string text = Write("probe.asm", "        org #8000\nstart:  ld a,1\nloop:   jr loop\n");
+    SymbolReply reply = Run("import-source", {{"path", text}});
+    ASSERT_TRUE(reply.Ok()) << reply.message;
+    EXPECT_EQ(_labels->GetLabelByName("loop")->address, 0x8002);
+    EXPECT_EQ(Run("import-source", {{"path", Scratch("none.asm")}}).HttpStatus(), 404);
+    if (!TestTier::Long())
+        return;
+
     const std::string disk = (TestPathHelper::FindProjectRoot() / "testdata" / "machines" / "pentagon1024sl" / "TheLink.trd").string();
     // Several sources and no main: refused with the list
-    SymbolReply reply = Run("import-source", {{"path", disk}});
+    reply = Run("import-source", {{"path", disk}});
     EXPECT_EQ(reply.HttpStatus(), 400);
     ASSERT_NE(reply.body.find("sources"), nullptr);
     EXPECT_GT(reply.body.find("sources")->items.size(), 10u);
@@ -250,14 +262,7 @@ TEST_F(SymbolControl_Test, TheLabelsOfASourceComeWithTheirValues)
     ASSERT_TRUE(reply.Ok()) << reply.message;
     EXPECT_EQ(reply.body.find("labels")->i, count);
 
-    // A text source of one file
-    const std::string text = Write("probe.asm", "        org #8000\nstart:  ld a,1\nloop:   jr loop\n");
-    reply = Run("import-source", {{"path", text}});
-    ASSERT_TRUE(reply.Ok()) << reply.message;
-    EXPECT_EQ(_labels->GetLabelByName("loop")->address, 0x8002);
-
     EXPECT_EQ(Run("import-source", {{"path", disk}, {"main", "NOSUCH"}}).HttpStatus(), 400);
-    EXPECT_EQ(Run("import-source", {{"path", Scratch("none.asm")}}).HttpStatus(), 404);
 }
 
 TEST_F(SymbolControl_Test, DetectRanksTheCodecs)
@@ -323,6 +328,7 @@ TEST_F(SymbolControl_Test, AliasesShowAsLabels)
     EXPECT_NE(_labels->GetLabelByName("MAIN"), nullptr);
 }
 
+// One import of the ALASM project on TheLink.trd (~1 s): the default run's only check of a disk project's labels
 TEST(SymbolControl_Machine_Test, TheDiskInADriveIsTheSourcesProject)
 {
     EmulatorManager* manager = EmulatorManager::GetInstance();

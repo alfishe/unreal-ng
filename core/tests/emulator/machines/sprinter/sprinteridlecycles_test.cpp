@@ -33,6 +33,7 @@
 
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/soundcardscope.h"
+#include "_helpers/testtier.h"
 #include "emulator/io/fdc/wd1793.h"
 #include "emulator/io/z84c15/z84c15engine.h"
 #include "emulator/sound/chips/neogs/soundchip_neogs.h"
@@ -269,6 +270,7 @@ protected:
 // At 21 MHz (the BIOS leaves the turbo on): the idle cycle's length follows the 6-clock wait phase
 TEST_F(SprinterIdleCycles_Test, HaltedCtcLoop_RunsAsOneCyclePerStep)
 {
+    SKIP_UNLESS_LONG();
     Run perStep;
     Run inOneGo;
     StartProgram(perStep, "sprinter-idle-per-step", false);
@@ -293,6 +295,7 @@ TEST_F(SprinterIdleCycles_Test, HaltedCtcLoop_RunsAsOneCyclePerStep)
 // Running code (no HALT): the INT question at every boundary answered from the kept "no" between source events
 TEST_F(SprinterIdleCycles_Test, BusyCtcLoop_RunsAsAskingEveryBoundary)
 {
+    SKIP_UNLESS_LONG();
     Run perStep;
     Run fast;
     StartProgram(perStep, "sprinter-busy-per-step", false, true);

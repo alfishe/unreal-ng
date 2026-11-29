@@ -10,6 +10,7 @@
 #include "_helpers/romeditortesthelper.h"
 #include "_helpers/testpathhelper.h"
 #include "_helpers/zxprogramfiles.h"
+#include "_helpers/testtier.h"
 #include "debugger/assembler/z80textassembler.h"
 #include "emulator/cpu/core.h"
 #include "emulator/cpu/z80.h"
@@ -295,13 +296,17 @@ TEST_F(TurboTest_Test, CountsAgreeWithTheResearchFigures)
         << Describe(evo);
 }
 
-/// The finished program names the firmware the Scorpion has, starting from the turbo its ROM leaves on
+/// The finished program names the firmware the Scorpion has, starting from the turbo its ROM leaves on.
+/// A Scorpion boot through its menu per firmware: the long tier names both, the default run SC15.3 (one boot)
 TEST_F(TurboTest_Test, NamesTheScorpionFirmware)
 {
     const TurboProgram p = BuildTurboTest();
     ASSERT_FALSE(p.bytes.empty());
     SetUp();
-    for (ScorpionTurboLogic logic : { ScorpionTurboLogic::SC151, ScorpionTurboLogic::SC153 })
+    std::vector<ScorpionTurboLogic> logics = { ScorpionTurboLogic::SC153 };
+    if (TestTier::Long())
+        logics = { ScorpionTurboLogic::SC151, ScorpionTurboLogic::SC153 };
+    for (ScorpionTurboLogic logic : logics)
     {
         Run("Scorpion-48BASIC", p, &logic, false);
         ASSERT_FALSE(HasFatalFailure());
@@ -316,9 +321,12 @@ TEST_F(TurboTest_Test, NamesTheScorpionFirmware)
     }
 }
 
-/// The finished program on the ZX-Evo: as modeled, and back at 3.5 MHz at the end
+/// The finished program on the ZX-Evo: as modeled, and back at 3.5 MHz at the end.
+/// Boot-bound (the ZX-Evo's BIOS into TR-DOS, ~1 s): long tier; the default run checks the ZX-Evo's counts in
+/// CountsAgreeWithTheResearchFigures
 TEST_F(TurboTest_Test, MatchesOnTheZxEvo)
 {
+    SKIP_UNLESS_LONG();
     const TurboProgram p = BuildTurboTest();
     ASSERT_FALSE(p.bytes.empty());
     SetUp();
@@ -337,6 +345,7 @@ TEST_F(TurboTest_Test, MatchesOnTheZxEvo)
 /// reads change nothing there; nothing is written to #xx77, the ATM's system port
 TEST_F(TurboTest_Test, LeavesOtherMachinesAlone)
 {
+    SKIP_UNLESS_LONG();
     const TurboProgram p = BuildTurboTest();
     ASSERT_FALSE(p.bytes.empty());
     SetUp();

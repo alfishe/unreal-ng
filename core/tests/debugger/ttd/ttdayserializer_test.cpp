@@ -25,6 +25,7 @@
 
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/soundcardscope.h"
+#include "_helpers/testtier.h"
 #include "_helpers/ttdrecordedstate.h"
 #include "common/modulelogger.h"
 #include "base/featuremanager.h"
@@ -481,6 +482,12 @@ AyReplayPoint ObserveAyReplay(EmulatorContext* context)
 }
 
 
+/// Frames the driver is recorded for: 12 in the default run, 24 in the long tier
+int AyReplayFrames()
+{
+    return TestTier::Pick(12, 24);
+}
+
 /// Records the driver (optionally without its #DFFD flips) and replays it from the session start, a per-frame
 /// checkpoint and a mid-frame seek; each must reach the recorded end with the same CPU, RAM and TurboSound bytes
 void RunAyClockReplay(const char* model, bool flipHires, bool ayClockNew, int* hiresFrames)
@@ -511,7 +518,8 @@ void RunAyClockReplay(const char* model, bool flipHires, bool ayClockNew, int* h
     ASSERT_TRUE(ttd->StartRecording());
     const uint64_t startFrame = ttd->GetCheckpoint(0)->time.frame;
     *hiresFrames = 0;
-    for (int f = 0; f < 24; f++)
+    const int frames = AyReplayFrames();
+    for (int f = 0; f < frames; f++)
     {
         emulator->RunNFrames(1);
         *hiresFrames += device->GetPsgClock() == 1'500'000u ? 1 : 0;
@@ -520,7 +528,9 @@ void RunAyClockReplay(const char* model, bool flipHires, bool ayClockNew, int* h
     const AyReplayPoint recorded = ObserveAyReplay(context);
     ttd->StopRecording();
 
-    const ttd::TTDTimePoint starts[] = {{startFrame, 0}, {startFrame + 11, 0}, {startFrame + 17, 23456}};
+    // The start, a checkpoint near the middle, a mid-frame point near the end (frames 11 and 17 of 24 in the long tier)
+    const uint64_t middle = static_cast<uint64_t>(frames) * 11 / 24, late = static_cast<uint64_t>(frames) * 17 / 24;
+    const ttd::TTDTimePoint starts[] = {{startFrame, 0}, {startFrame + middle, 0}, {startFrame + late, 23456}};
     for (const ttd::TTDTimePoint& start : starts)
     {
         SCOPED_TRACE("from frame " + std::to_string(start.frame) + " unit " + std::to_string(start.tInFrame));
@@ -546,13 +556,14 @@ void RunAyClockReplay(const char* model, bool flipHires, bool ayClockNew, int* h
 /// A recording on a Profi v5 (SB7 "old") whose program flips hi-res - the CPU between 3.5 and 5 MHz, the AY between
 /// 1.75 and 1.5 MHz - several times a frame replays byte for byte from the session start, a per-frame checkpoint and
 /// a mid-frame seek: the clock, the cursor's fraction and any switch still queued at a checkpoint come back with the
-/// TurboSound blob, and the machine re-derives the same clock from #DFFD after the restore.
+/// TurboSound blob, and the machine re-derives the same clock from #DFFD after the restore. Default run: 12 frames
+/// recorded; long tier: 24
 TEST(TTD_AyClock_Replay_Test, HiresAyClockSwitchesReplayExactly)
 {
     int hiresFrames = 0;
     RunAyClockReplay("PROFI", true, false, &hiresFrames);
     EXPECT_GT(hiresFrames, 0) << "the AY must have run at 1.5 MHz";
-    EXPECT_LT(hiresFrames, 24) << "and at 1.75 MHz";
+    EXPECT_LT(hiresFrames, AyReplayFrames()) << "and at 1.75 MHz";
 }
 
 /// The v3: its hi-res switch also changes the frame (the 0a1d PROM's upper half: 320 lines) and runs the CPU at
@@ -562,7 +573,7 @@ TEST(TTD_AyClock_Replay_Test, V3HiresFrameSwitchesReplayExactly)
     int hiresFrames = 0;
     RunAyClockReplay("PROFI3", true, false, &hiresFrames);
     EXPECT_GT(hiresFrames, 0);
-    EXPECT_LT(hiresFrames, 24);
+    EXPECT_LT(hiresFrames, AyReplayFrames());
 }
 
 /// endregion </AY clock switch replay>

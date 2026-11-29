@@ -40,6 +40,7 @@
 #include "emulator/io/fdc/fdd.h"
 #include "emulator/io/fdc/diskimage.h"
 
+#include "_helpers/testtier.h"
 #include "_helpers/testwaithelper.h"
 
 // =============================================================================
@@ -839,7 +840,8 @@ TEST_F(TRDOSIntegration_test, RealExecution_CATCommand_CollectsEvents)
 }
 
 /// @brief End-to-end test: Direct FORMAT operation and verify Write Track events
-/// This is the most intensive test - it actually formats a disk through TR-DOS
+/// It formats a disk through TR-DOS. Long tier: the whole FORMAT (~65 emulated seconds, ~4 s host). The default run
+/// stops once the analyzer has reported a few Write Track commands (the first cylinders, a fraction of a second host).
 TEST_F(TRDOSIntegration_test, RealExecution_DirectFormat_CollectsEvents)
 {
     if (!_emulator || !_manager || !hasTRDOSRom() || !hasFDC())
@@ -867,10 +869,30 @@ TEST_F(TRDOSIntegration_test, RealExecution_DirectFormat_CollectsEvents)
     
     std::cout << "[E2E FORMAT Test] Executing direct FORMAT via TRDOSTestHelper...\n";
     
-    // Real TR-DOS FORMAT (80T DS) through the ROM's own routine
+    // Real TR-DOS FORMAT (80T DS) through the ROM's own routine: to the end in the long tier, otherwise until the
+    // analyzer has seen the first Write Track commands
+    static constexpr int kQuickWriteTracks = 3;
     uint64_t cycles = 0;
-    const bool formatted = _helper->formatDisk(TRDOSTestHelper::FORMAT_MAX_CYCLES, &cycles);
-    EXPECT_TRUE(formatted) << "FORMAT did not complete within the emulated-time budget";
+    if (TestTier::Long())
+    {
+        const bool formatted = _helper->formatDisk(TRDOSTestHelper::FORMAT_MAX_CYCLES, &cycles);
+        EXPECT_TRUE(formatted) << "FORMAT did not complete within the emulated-time budget";
+    }
+    else
+    {
+        _helper->startCommand("FORMAT \"testdisk\"");
+        _helper->skipFormatTypePrompt();
+        const bool started = _helper->runUntil(
+            [this] {
+                int writeTracks = 0;
+                for (const auto& e : _analyzer->getEvents())
+                    if (e.type == TRDOSEventType::FDC_CMD_WRITE_TRACK)
+                        writeTracks++;
+                return writeTracks >= kQuickWriteTracks;
+            },
+            TRDOSTestHelper::FORMAT_MAX_CYCLES, TRDOSTestHelper::DEFAULT_POLL_FRAMES, &cycles);
+        EXPECT_TRUE(started) << "FORMAT reported fewer than " << kQuickWriteTracks << " Write Track commands";
+    }
     
     std::cout << "[E2E FORMAT Test] Executed " << cycles << " cycles\n";
     std::cout << "[E2E FORMAT Test] Events collected: " << _analyzer->getEventCount() << "\n";
@@ -906,6 +928,8 @@ TEST_F(TRDOSIntegration_test, RealExecution_DirectFormat_CollectsEvents)
     // FORMAT should generate many events (one Write Track per track = 160 events minimum)
     EXPECT_GT(_analyzer->getEventCount(), 0) 
         << "FORMAT should generate events through real execution";
+    if (!TestTier::Long())
+        EXPECT_GE(writeTrackEvents, kQuickWriteTracks) << "the first cylinders' Write Track commands must be reported";
 }
 
 /// @brief Prove that Z80 execution at TR-DOS entry triggers events

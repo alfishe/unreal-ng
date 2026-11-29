@@ -30,6 +30,7 @@
 #include "_helpers/snapshotdigest.h"
 #include "_helpers/soundcardscope.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatormanager.h"
 #include "emulator/emulatorcontext.h"
@@ -133,13 +134,16 @@ std::map<std::string, std::string> ReadGolden()
 }
 }  // namespace
 
-/// One test per machine (the 884 loads split into 17 shards-friendly pieces of about 0.3 s)
+/// One test per machine (the 884 loads split into 17 shard-friendly pieces; a sixth of them in the default run)
 class SnapshotGolden_Test : public ::testing::TestWithParam<Machine>
 {
 };
 
 // Booting a fresh machine per fixture is the point: the latches a Reset leaves alone must not leak from one fixture
-// into the next, so each row starts from a new machine (about 6 ms each)
+// into the next, so each row starts from a new machine (about 20 ms each, 50 ms on the ATM3 / TS-Conf).
+// Long tier: every fixture on every machine (1-3 s per machine). The default run checks every 6th fixture, the
+// sixth that starts at the machine's place in kMachines: together the 17 machines still load every fixture (each on
+// about three machines), and the slowest machine takes ~0.5 s
 TEST_P(SnapshotGolden_Test, EveryFixtureLeavesTheRecordedState)
 {
     if (std::getenv("UNREAL_SNAPSHOT_GOLDEN_UPDATE"))
@@ -151,8 +155,17 @@ TEST_P(SnapshotGolden_Test, EveryFixtureLeavesTheRecordedState)
     const std::map<std::string, std::string> golden = ReadGolden();
     ASSERT_FALSE(golden.empty()) << kGoldenFile << " is missing";
 
-    for (const std::string& fixture : fixtures)
+    constexpr size_t kStride = 6;
+    size_t offset = 0;
+    for (size_t i = 0; i < std::size(kMachines); i++)
     {
+        if (std::string(kMachines[i].tag) == machine.tag)
+            offset = i % kStride;
+    }
+    const size_t stride = TestTier::Long() ? 1 : kStride;
+    for (size_t index = TestTier::Long() ? 0 : offset; index < fixtures.size(); index += stride)
+    {
+        const std::string& fixture = fixtures[index];
         Emulator* emulator = Create(machine);
         ASSERT_NE(emulator, nullptr) << "cannot create " << machine.tag;
         const std::string key = fixture + "@" + machine.tag;

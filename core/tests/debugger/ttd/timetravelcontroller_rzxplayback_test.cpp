@@ -19,6 +19,7 @@
 
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "base/featuremanager.h"
 #include "debugger/ttd/timetravelengine.h"
 #include "debugger/ttd/timetravelcontroller.h"
@@ -272,15 +273,19 @@ void ExpectParity(const std::string& model, const std::string& rzx, unsigned fra
 }
 }  // namespace
 
-/// The recordings in testdata (48K, 128K, +2, Pentagon; Spectaculator and SPIN)
+/// The recordings in testdata (48K, 128K, +2, Pentagon; Spectaculator and SPIN). Default run: a 48K and a 128K
+/// recording, 60 frames each; long tier: all six, 150 frames each
 TEST(TimeTravelController_RzxPlayback_Test, SeekToAnRzxFrameEqualsTheKeyframeSeek)
 {
-    ExpectParity("48K", Fixture("archive/ericfloaters.rzx"), 150);
-    ExpectParity("48K", Fixture("archive/garfield.rzx"), 150);
-    ExpectParity("128K", Fixture("archive/greenberet.rzx"), 150);
-    ExpectParity("128K", Fixture("archive/thundercats.rzx"), 150);
-    ExpectParity("PLUS2", Fixture("archive/dargonscrypt.rzx"), 150);
-    ExpectParity("PENTAGON", Fixture("archive/darkwingduck.rzx"), 150);
+    const unsigned frames = TestTier::Pick(60u, 150u);
+    ExpectParity("48K", Fixture("archive/ericfloaters.rzx"), frames);
+    ExpectParity("128K", Fixture("archive/greenberet.rzx"), frames);
+    if (!TestTier::Long())
+        return;
+    ExpectParity("48K", Fixture("archive/garfield.rzx"), frames);
+    ExpectParity("128K", Fixture("archive/thundercats.rzx"), frames);
+    ExpectParity("PLUS2", Fixture("archive/dargonscrypt.rzx"), frames);
+    ExpectParity("PENTAGON", Fixture("archive/darkwingduck.rzx"), frames);
 }
 
 /// Every .rzx in $UNREAL_RZX_CORPUS (the 16 RZX Archive recordings), on the

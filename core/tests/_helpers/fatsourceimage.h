@@ -29,6 +29,7 @@
 #include "emulator/io/storage/fat/fatsynthvolume.h"
 #include "emulator/io/storage/hostfolder/foldersnapshot.h"
 #include "emulator/io/storage/iblockdevice.h"
+#include "platform/fileio.h"
 
 /// A disk in memory that stores only the sectors written: a FAT32 source is at
 /// least 32 MiB and with 4 KiB clusters 256 MiB, nearly all of it zeros, which a
@@ -133,8 +134,7 @@ inline bool SaveSparse(const FatSourceImage& image, const std::filesystem::path&
             return false;
     }
     std::error_code ec;
-    std::filesystem::resize_file(path, image.disk->SectorCount() * 512, ec);
-    return !ec;
+    return platform::ResizeFile(path, image.disk->SectorCount() * 512, ec);
 }
 
 /// A 1.44 MB FAT12 floppy (superfloppy: no MBR): files in the root, each

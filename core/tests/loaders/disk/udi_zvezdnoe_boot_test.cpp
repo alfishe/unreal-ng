@@ -12,6 +12,7 @@
 #include "3rdparty/message-center/messagecenter.h"
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "common/filehelper.h"
 #include "common/modulelogger.h"
 #include "debugger/analyzers/basic-lang/basicencoder.h"
@@ -231,6 +232,7 @@ std::string DecodeCommand(uint8_t value)
 
 TEST_F(UdiZvezdnoeBoot_Test, CatThenLoadFiles)
 {
+    SKIP_UNLESS_LONG();
     if (!_emulator)
     {
         GTEST_SKIP() << "Emulator initialization failed";

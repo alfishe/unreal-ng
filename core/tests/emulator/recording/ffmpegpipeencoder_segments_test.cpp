@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "common/subprocess.h"
 #include "emulator/video/screen.h"
 #include "encoders/ffmpeg_pipe_encoder.h"
@@ -86,13 +87,18 @@ uint8_t LumaAt(const std::string& frames, size_t frame, uint32_t x, uint32_t y)
 /// built by ffmpeg (a picture that changes size starts a new segment; the file is the segments one after another).
 /// Either way the sound of the whole recording is one track. 64x48 into 640x360 is 7.5x (swscale's nearest where it is
 /// FrameScaler's mapping, the remap tables elsewhere), 64x24 is 10x (whole factor), 128x96 is 3.75x (the remap tables
-/// of the picture, then the bars): picture and bars land where FrameScaler puts them
+/// of the picture, then the bars): picture and bars land where FrameScaler puts them.
+/// Cost: two ffmpeg runs per way (encode, decode). Long tier: both ways (~1.5 s); the default run takes the one with
+/// segments, ffmpeg building the frame (~0.7 s)
 TEST(FFmpegPipeEncoder_Test, FixedFrame_PictureSizeChangesBecomeSegmentsOfOneFile)
 {
     if (FFmpegProbe::findFFmpeg().empty())
         GTEST_SKIP() << "ffmpeg not available on this machine";
 
-    for (const bool ffmpegScales : {false, true})
+    std::vector<bool> ways = {true};
+    if (TestTier::Long())
+        ways = {false, true};
+    for (const bool ffmpegScales : ways)
     {
         SCOPED_TRACE(ffmpegScales ? "ffmpeg builds the frame" : "NV12 frame");
         ScopedFFmpegScale scale(ffmpegScales);
@@ -127,9 +133,11 @@ TEST(FFmpegPipeEncoder_Test, FixedFrame_PictureSizeChangesBecomeSegmentsOfOneFil
 
         // Every frame as coded (yuv420p, no range conversion): 16 frames of 640x360. Passthrough: the AAC priming
         // starts the file 21 ms before the picture, and a constant-rate output would repeat the first frame to fill
-        // it (ffmpeg 8)
+        // it (ffmpeg 8). The same run decodes the sound to a file (at the output rate)
+        const std::string soundFile = file + ".s16";
         const std::string luma =
-            RunFFmpeg({"-v", "error", "-i", file, "-map", "0:v", "-fps_mode", "passthrough", "-f", "rawvideo", "-"});
+            RunFFmpeg({"-v", "error", "-i", file, "-map", "0:v", "-fps_mode", "passthrough", "-f", "rawvideo", "-",
+                       "-map", "0:a", "-f", "s16le", "-ac", "2", "-ar", "44100", "-y", soundFile});
         ASSERT_EQ(luma.size(), static_cast<size_t>(16) * kFrameWidth * kFrameHeight * 3 / 2);
         for (size_t frame : {0u, 3u, 8u, 11u, 12u, 15u})
         {
@@ -144,14 +152,14 @@ TEST(FFmpegPipeEncoder_Test, FixedFrame_PictureSizeChangesBecomeSegmentsOfOneFil
             EXPECT_NEAR(LumaAt(luma, frame, 320, 180), 235, 3) << "frame " << frame;
         }
 
-        // The sound of all 16 frames in one track (decoded at the output rate)
-        const std::string sound = RunFFmpeg({"-v", "error", "-i", file, "-map", "0:a", "-f", "s16le", "-ac", "2", "-ar",
-                                             "44100",
-                                       "-"});
-        EXPECT_NEAR(static_cast<double>(sound.size()) / 4, 16 * 882, 2048) << "samples per channel";
-
+        // The sound of all 16 frames in one track
         std::error_code ec;
+        const uintmax_t soundBytes = std::filesystem::file_size(soundFile, ec);
+        ASSERT_FALSE(ec) << "the sound was not decoded: " << ec.message();
+        EXPECT_NEAR(static_cast<double>(soundBytes) / 4, 16 * 882, 2048) << "samples per channel";
+
         std::filesystem::remove(file, ec);
+        std::filesystem::remove(soundFile, ec);
     }
 }
 
@@ -202,7 +210,9 @@ TEST(FFmpegPipeEncoder_Test, FixedFrame_RecordsOnTheHardwareEncoder)
 
 /// The probe's two thin pictures speak for the whole picture: ffmpeg's nearest scaling of a random yuv444p picture
 /// takes FrameScaler's source pixel (i * src / picture) everywhere exactly when NeighborIsFrameScaler says so. Factors
-/// 7.5, 3.75, 11.25 and 4.5: swscale agreed at 7.5 only (ffmpeg 8.0, 9.0)
+/// 7.5, 3.75, 11.25 and 4.5: swscale agreed at 7.5 only (ffmpeg 8.0, 9.0).
+/// Cost: two ffmpeg runs per size. Long tier: the four sizes (~1 s); the default run takes 7.5 (agrees) and 3.75 (does
+/// not) (~0.5 s)
 TEST(FFmpegPipeEncoder_Test, NeighborProbe_SpeaksForTheWholePicture)
 {
     const std::string ffmpeg = FFmpegProbe::findFFmpeg();
@@ -215,8 +225,13 @@ TEST(FFmpegPipeEncoder_Test, NeighborProbe_SpeaksForTheWholePicture)
     {
         uint32_t width, height, pictureWidth, pictureHeight;
     };
-    for (const Sizes& sizes : {Sizes{64, 48, 480, 360}, Sizes{128, 96, 480, 360}, Sizes{64, 48, 720, 540},
-                               Sizes{40, 30, 180, 135}})
+    std::vector<Sizes> sizesList = {Sizes{64, 48, 480, 360}, Sizes{128, 96, 480, 360}};
+    if (TestTier::Long())
+    {
+        sizesList.push_back(Sizes{64, 48, 720, 540});
+        sizesList.push_back(Sizes{40, 30, 180, 135});
+    }
+    for (const Sizes& sizes : sizesList)
     {
         const size_t plane = static_cast<size_t>(sizes.width) * sizes.height;
         std::vector<uint8_t> picture(plane * 3);

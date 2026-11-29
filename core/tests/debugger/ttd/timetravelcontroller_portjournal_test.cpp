@@ -10,6 +10,7 @@
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/soundcardscope.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include <json/json.h>
 #include "base/featuremanager.h"
 #include "debugger/debugmanager.h"
@@ -799,7 +800,8 @@ TEST_F(TimeTravelController_PortReadJournalNeoGS_Test, NeoGSSessionsRecordTheirJ
 /// Beret loading from tape) and every question the WebAPI answered when they
 /// were recorded (expected.json, scripts/record_port_journal_fixtures.py). The
 /// file search must answer each the same - and so must the analyzer
-/// (tools/verification/ttd-analyzer/tests/test_port_search.py)
+/// (tools/verification/ttd-analyzer/tests/test_port_search.py). Each question reads its session file: the default run
+/// asks every third question of each session and its last (11 of 27), the long tier all of them
 TEST(TimeTravelController_PortJournalFixture_Test, FileSearchesAnswerAsTheEmulatorDidWhenRecording)
 {
     const auto dir = TestPathHelper::FindProjectRoot() / "testdata/ttd/port-journals";
@@ -817,8 +819,12 @@ TEST(TimeTravelController_PortJournalFixture_Test, FileSearchesAnswerAsTheEmulat
     {
         // The sessions in the engine's format (converted from the v1 files once, 2026-10-09: what v1 recorded)
         const std::string path = (dir / "engine" / fixture["file"].asString()).string();
-        for (const Json::Value& item : fixture["answers"])
+        const Json::Value& answers = fixture["answers"];
+        for (Json::ArrayIndex k = 0; k < answers.size(); ++k)
         {
+            if (!TestTier::Long() && k % 3 != 0 && k + 1 != answers.size())
+                continue;   // the default run: a sample of the questions
+            const Json::Value& item = answers[k];
             const Json::Value& query = item["query"];
             const Json::Value& answer = item["answer"];
             SCOPED_TRACE(fixture["file"].asString() + " " + query.toStyledString());
@@ -858,6 +864,6 @@ TEST(TimeTravelController_PortJournalFixture_Test, FileSearchesAnswerAsTheEmulat
             checked++;
         }
     }
-    EXPECT_GE(checked, 20u);
+    EXPECT_GE(checked, TestTier::Long() ? 20u : 8u);
     m.Destroy();
 }

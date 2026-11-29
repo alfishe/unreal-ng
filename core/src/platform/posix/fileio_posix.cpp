@@ -65,7 +65,7 @@ namespace platform
                     _lastError = "fsync: the file is closed";
                     return false;
                 }
-                if (::fsync(_fd) == 0)
+                if (!DurableWrites() || ::fsync(_fd) == 0)
                     return true;
                 Failed("fsync", errno);
                 return false;
@@ -140,5 +140,11 @@ namespace platform
             return nullptr;
         }
         return std::make_unique<PosixRandomAccessFile>(fd, static_cast<uint64_t>(st.st_size));
+    }
+
+    bool ResizeFile(const std::filesystem::path& path, uint64_t size, std::error_code& ec)
+    {
+        std::filesystem::resize_file(path, size, ec);
+        return !ec;
     }
 }  // namespace platform

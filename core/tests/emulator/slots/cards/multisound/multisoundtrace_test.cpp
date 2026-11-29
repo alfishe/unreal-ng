@@ -29,6 +29,7 @@
 
 #include "_helpers/multisoundscenario.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "debugger/ttd/ttdcompression.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/slots/cards/multisound/multisoundcard.h"
@@ -611,6 +612,7 @@ TEST(MultiSoundTrace_Test, GsModPlayerMailboxAgreesWithTheRtl)
 /// live run and does the same port cycles and DAC fetches; the MOD plays on the DACs hard left and right
 TEST(MultiSoundTrace_Test, GsModPlayerReplaysOnTheCard)
 {
+    SKIP_UNLESS_LONG();
     REPLAY_TRACE("gs-modplayer", trace, replay);
     EXPECT_GT(replay.Rms(MultiSoundRow::Pcm, 0), 500.0);
     EXPECT_GT(replay.Rms(MultiSoundRow::Pcm, 1), 500.0);
@@ -653,9 +655,12 @@ TEST(MultiSoundTrace_Test, BallQuestControlBytesProAndClassic)
 
 /// The trace replayed on a fresh card (~1.4 s, over the 50 ms budget: 1595 frames - the ZX-Evo's start, the title
 /// and the in-game demo up to the issue #11 writes 30 s in): the AY music on both SSG parts; the FM unmutes are
-/// silent (no FM voice is programmed: the click of the real card is not modeled, owner decision 2026-10-05)
+/// silent (no FM voice is programmed: the click of the real card is not modeled, owner decision 2026-10-05).
+/// Long tier: the whole stored trace is the scenario (the digests cover all of it); the default run keeps
+/// BallQuestControlBytesProAndClassic on the same trace
 TEST(MultiSoundTrace_Test, BallQuestReplaysOnTheCard)
 {
+    SKIP_UNLESS_LONG();
     REPLAY_TRACE("ballquest", trace, replay);
     EXPECT_GT(replay.Rms(MultiSoundRow::Ssg1, 0), 200.0);
     EXPECT_GT(replay.Rms(MultiSoundRow::Ssg2, 0), 200.0);
@@ -684,9 +689,11 @@ TEST(MultiSoundTrace_Test, VgmPlayAgreesWithTheRtl)
 }
 
 /// The trace replayed on a fresh card (~1 s, over the 50 ms budget: 1152 frames - Wild Commander's start from the SD
-/// card, two tunes of about 3 s): FM and SSG of chip 0, then the SAA; chip 1 untouched
+/// card, two tunes of about 3 s): FM and SSG of chip 0, then the SAA; chip 1 untouched. Long tier: the whole stored
+/// trace is the scenario (the digests cover all of it); the default run keeps VgmPlayAgreesWithTheRtl on the same trace
 TEST(MultiSoundTrace_Test, VgmPlayReplaysOnTheCard)
 {
+    SKIP_UNLESS_LONG();
     REPLAY_TRACE("wc-vgmplay", trace, replay);
     EXPECT_GT(replay.Rms(MultiSoundRow::Fm1, 0), 100.0);
     EXPECT_GT(replay.Rms(MultiSoundRow::Ssg1, 0), 50.0);
@@ -726,9 +733,11 @@ TEST(MultiSoundTrace_Test, WcMidiPlayerAgreesWithTheRtl)
 
 /// The trace replayed on a fresh card (~700 ms, over the 50 ms budget: 927 frames - Wild Commander's start, then
 /// 4 s of the file): the synthesizer receives the line's 96 bytes, its only framing error the start-up break, and
-/// plays them
+/// plays them. Long tier: the whole stored trace is the scenario (the levels cover all of it); the default run keeps
+/// WcMidiPlayerAgreesWithTheRtl on the same trace
 TEST(MultiSoundTrace_Test, WcMidiPlayerReplaysOnTheCard)
 {
+    SKIP_UNLESS_LONG();
     REPLAY_TRACE("wc-midi", trace, replay);
     sam2695::SynthReport synth;
     replay.Card().DescribeSynth(synth);

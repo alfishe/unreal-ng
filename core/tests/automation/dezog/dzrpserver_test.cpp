@@ -7,6 +7,7 @@
 #include "emulator/io/z80n/nextboard.h"
 #include "emulator/ports/models/portdecoder_next.h"
 
+#include "_helpers/testtier.h"
 #include "_helpers/testwaithelper.h"
 
 #include "automation-dezog.h"
@@ -704,14 +705,17 @@ TEST_F(DZRPServer_test, ReadMemZeroLengthOverWire)
     EXPECT_TRUE(r.payload.empty());
 }
 
+// Each step is a wire round trip plus a resume and a stop (~40 ms). Long tier: 40 steps (~1.7 s); the default run
+// takes 9, three times around the loop's three instructions (~0.4 s)
 TEST_F(DZRPServer_test, RapidStepLoopOverWire)
 {
     init();
     installProgram();
     _adapter->setRegister(dzrp::RegisterId::PC, PROGRAM_LOOP);
 
+    const int steps = TestTier::Pick(9, 40);
     uint16_t pc = PROGRAM_LOOP;
-    for (int i = 0; i < 40; ++i)
+    for (int i = 0; i < steps; ++i)
     {
         uint16_t target = (pc == PROGRAM_LOOP) ? PROGRAM_STORE : (pc == PROGRAM_STORE) ? PROGRAM_JP : PROGRAM_LOOP;
         auto cont = _client.command(dzrp::CommandId::CMD_CONTINUE,

@@ -1759,6 +1759,26 @@ if (!TestTier::Long())
 CI's full run (`build-gcc-latest`) sets `UNREAL_LONG_TESTS=1`. Use this one
 variable for every long variant, never a new per-suite switch.
 
+**A test that boots an operating system or a firmware runs in the long tier
+only.** A BIOS POST, DSS, CP/M, NedoOS, NextZXOS, TR-DOS loading from a disk or
+the GS firmware's start is seconds of emulated time and can not fit the budget.
+Its first statement is `SKIP_UNLESS_LONG();`. Where the fixture's `SetUp` boots,
+put the macro there, so that a skipped test does not pay for the boot. A test
+that only needs a booted machine to check something else starts from a snapshot
+or a short prepared state:
+
+```cpp
+TEST_F(SprinterBoot_Test, Dss162_BootsFromAHardDiskImage)
+{
+    SKIP_UNLESS_LONG();   // BIOS POST, the DSS kernel and shell from the disk
+    ...
+}
+```
+
+Files written by the tests are not flushed to the disk: `core/tests/main.cpp`
+turns `platform::SetDurableWrites` off. With dozens of shards, each flush waits
+for the whole volume cache on Windows (61 -> 49 s a parallel run).
+
 Measure before optimising:
 
 ```bash

@@ -7,8 +7,9 @@
 /// (Until Phase 6 the engine recorded next to v1's TimeTravelManager and v1's
 /// checkpoints were the reference.)
 ///
-/// Each case boots its model from ROM and records 150 frames: slower than the
-/// 50 ms guideline, one acceptance check per model.
+/// Each case starts its model from ROM and records 30 frames, seeking every
+/// third one and the oldest (newest first). Long tier: 150 frames recorded,
+/// every one of them sought.
 
 #include <gtest/gtest.h>
 
@@ -16,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <iterator>
 #include <map>
 #include <string>
 #include <vector>
@@ -23,6 +25,7 @@
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/gsslot.h"
 #include "_helpers/soundcardscope.h"
+#include "_helpers/testtier.h"
 #include "base/featuremanager.h"
 #include "debugger/ttd/timetravelcontroller.h"
 #include "debugger/ttd/timetravelengine.h"
@@ -179,8 +182,9 @@ protected:
             EXPECT_TRUE(seen.devices.count(id) && seen.devices.at(id) == bytes) << "device " << int(id);
     }
 
-    /// The engine's tables, and every kept point (newest first) seeks to the machine it was
-    void CheckEveryCheckpoint()
+    /// The engine's tables, and every @p stride -th kept point (newest first, and always the oldest) seeks to the
+    /// machine it was
+    void CheckEveryCheckpoint(size_t stride = 1)
     {
         ASSERT_FALSE(Engine().Regions().empty());
 
@@ -210,6 +214,9 @@ protected:
         ASSERT_FALSE(_live.empty());
         for (auto it = _live.rbegin(); it != _live.rend(); ++it)
         {
+            const size_t fromNewest = static_cast<size_t>(it - _live.rbegin());
+            if (fromNewest % stride != 0 && std::next(it) != _live.rend())
+                continue;
             SCOPED_TRACE("frame " + std::to_string(it->at.frame) + " T " + std::to_string(it->at.tInFrame));
             ttd::TTDSeekResult r;
             ASSERT_TRUE(_ttd->SeekTo(it->at, &r));
@@ -241,8 +248,8 @@ class TTDEngineModels_Test : public TTDEngineModels_Fixture, public ::testing::W
 TEST_P(TTDEngineModels_Test, EveryFrameRestoresTheLiveMachine)
 {
     ASSERT_NO_FATAL_FAILURE(Start(GetParam()));
-    ASSERT_NO_FATAL_FAILURE(RecordFrames(150));
-    CheckEveryCheckpoint();
+    ASSERT_NO_FATAL_FAILURE(RecordFrames(TestTier::Pick(30, 150)));
+    CheckEveryCheckpoint(TestTier::Pick<size_t>(3, 1));
 }
 
 /// The engine restores every device (Phase 2, Step 3): the machine runs on
@@ -322,7 +329,8 @@ INSTANTIATE_TEST_SUITE_P(LargeMemoryModels, TTDEngineModels_Test,
 /// The VDAC2 card's FT812 written while recording: RAM_G, the display list
 /// and the command FIFO change every frame through the chip's bus (ports #77 /
 /// #57, as VDAC2 software writes), so its seven memory regions record what
-/// eve-emu's dirty bitmap reports and each frame restores the live card
+/// eve-emu's dirty bitmap reports and each frame restores the live card.
+/// Default run: 20 frames, every third sought; long tier: 40 frames, each sought
 TEST_F(TTDEngineModels_Fixture, Vdac2MemoryWrittenWhileRecording)
 {
     ASSERT_NO_FATAL_FAILURE(Start("TSL-VDAC2"));
@@ -356,8 +364,9 @@ TEST_F(TTDEngineModels_Fixture, Vdac2MemoryWrittenWhileRecording)
     host(0x68);
     _emulator->RunNFrames(5, /*skipBreakpoints=*/true);
 
+    const uint32_t frames = TestTier::Pick(20u, 40u);
     ASSERT_TRUE(_ttd->StartRecording());
-    for (uint32_t f = 0; f < 40; ++f)
+    for (uint32_t f = 0; f < frames; ++f)
     {
         const uint8_t v = static_cast<uint8_t>(f * 37 + 1);
         write((f * 0x6A35u) % 0x100000u, {v, uint8_t(v ^ 0x5A), uint8_t(v + 1)});   // RAM_G, a page per frame
@@ -383,9 +392,9 @@ TEST_F(TTDEngineModels_Fixture, Vdac2MemoryWrittenWhileRecording)
     size_t changed = 0;
     for (size_t i = 1; i < Engine().CheckpointCount(); ++i)
         changed += Engine().ChangeCount(i, ramG);
-    EXPECT_GE(changed, 30u) << "the frames' RAM_G writes reach the engine as changed pieces";
+    EXPECT_GE(changed, size_t(frames) * 3 / 4) << "the frames' RAM_G writes reach the engine as changed pieces";
 
-    CheckEveryCheckpoint();
+    CheckEveryCheckpoint(TestTier::Pick<size_t>(3, 1));
 }
 
 /// The VDAC4 ESP is computed again on a seek, from its keyframe on the input journal (ttd-design.md): a seek
@@ -550,7 +559,8 @@ TEST_F(TTDEngineModels_Fixture, Vdac4EspMemoryWithoutAReplayPointIsRestoredByThe
 /// The Tang's Quake II core under time travel (quake2.md §8): recorded across core_load and core_back, every
 /// checkpoint restores the core (registers, stream in flight, latched picture), its 8 MB SDRAM (a region marked
 /// by the core: WRITE as it lands, the frames and z of the drawing) and the picture the monitor shows, in
-/// either direction over the personality change
+/// either direction over the personality change. Default run: the seeks back and forth across core_load / core_back
+/// only; long tier: every live frame in order first
 TEST_F(TTDEngineModels_Fixture, Vdac4Quake2CoreRestoresAtEveryCheckpoint)
 {
     ASSERT_NO_FATAL_FAILURE(Start("TSL-VDAC4"));
@@ -652,8 +662,9 @@ TEST_F(TTDEngineModels_Fixture, Vdac4Quake2CoreRestoresAtEveryCheckpoint)
 
     // Each live frame at its checkpoint, back and forth across core_load / core_back
     std::vector<size_t> order;
-    for (size_t k = 0; k < live.size(); ++k)
-        order.push_back(k);
+    if (TestTier::Long())
+        for (size_t k = 0; k < live.size(); ++k)
+            order.push_back(k);
     for (size_t k : {size_t(kReloadAt + 3), size_t(kLoadAt - 1), size_t(kBackAt + 2), size_t(kLoadAt + 5),
                      size_t(kFrames - 1), size_t(kReloadAt - 1), size_t(kLoadAt + 1)})
         order.push_back(k);

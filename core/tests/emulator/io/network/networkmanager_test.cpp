@@ -14,6 +14,7 @@
 
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "base/featuremanager.h"
 #include "debugger/debugmanager.h"
 #include "debugger/keyboard/debugkeyboardmanager.h"
@@ -140,6 +141,7 @@ TEST_F(NetworkManager_Test, BuildConfigReadsHostsAndForwards)
 /// of the gateway is answered. Slow (~2 s): boots the ERS and NedoOS
 TEST_F(NetworkManager_Test, NedoOsGetsALeaseAndPingsTheGateway)
 {
+    SKIP_UNLESS_LONG();
     const std::filesystem::path card = TestPathHelper::FindProjectRoot() / "testdata/machines/zxevo/nedoos/sdcard-net";
     ASSERT_TRUE(std::filesystem::is_directory(card));
 

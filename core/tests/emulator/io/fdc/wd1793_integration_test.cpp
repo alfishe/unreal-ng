@@ -9,6 +9,7 @@
 #include "3rdparty/message-center/messagecenter.h"
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "_helpers/testtiminghelper.h"
 #include "_helpers/trdostesthelper.h"
 #include "common/dumphelper.h"
@@ -213,6 +214,8 @@ TEST_F(WD1793_Integration_Test, AllTracksPopulated)
 /// Executes the REAL TR-DOS FORMAT command: the machine is reset into TR-DOS and its cold start runs the
 /// command (the same mechanism as disk autostart). Synchronous, emulated time only - no emulator thread,
 /// no frame pacing, no keyboard or screen automation to reach the command.
+/// Long tier: the whole FORMAT (160 tracks, ~4 s host) and the disk it leaves. The default run stops once the head of
+/// the running FORMAT reaches cylinder 3: the format-type prompt was skipped, tracks were written without an FDC error.
 TEST_F(WD1793_Integration_Test, TRDOS_FORMAT_FullOperation)
 {
     if (!_emulator)
@@ -254,9 +257,14 @@ TEST_F(WD1793_Integration_Test, TRDOS_FORMAT_FullOperation)
     constexpr unsigned kFramesPerPoll = 50;
     constexpr uint64_t kMaxCycles = 180ull * WD1793::Z80_FREQUENCY;  // 180 emulated seconds
 
+    // Default run: stop once FORMAT has written the first cylinders (the whole FORMAT in the long tier)
+    const bool wholeFormat = TestTier::Long();
+    constexpr uint8_t kQuickCylinders = 3;
+
     int progress = 0;
     std::string lastProgress;
     bool formatDone = false;
+    bool formatProgressing = false;
     bool formatFailed = false;
     std::string failureReason;
 
@@ -362,6 +370,13 @@ TEST_F(WD1793_Integration_Test, TRDOS_FORMAT_FullOperation)
                 return true;
             }
 
+            // FORMAT past its prompt with the head moved to cylinder 3: cylinders 0-2 are written
+            if (!wholeFormat && trdos.formatPromptSkipped() && wdConst.getTrackRegister() >= kQuickCylinders)
+            {
+                formatProgressing = true;
+                return true;
+            }
+
             if (!currentProgress.empty() && currentProgress != lastProgress)
             {
                 std::cout << "[STEP 3] " << currentProgress << "\n" << std::flush;
@@ -379,6 +394,14 @@ TEST_F(WD1793_Integration_Test, TRDOS_FORMAT_FullOperation)
     if (formatFailed)
     {
         FAIL() << "FORMAT failed: " << failureReason << "\nScreen:\n" << finalScreen;
+    }
+    if (!wholeFormat)
+    {
+        ASSERT_TRUE(formatProgressing || formatDone)
+            << "FORMAT never wrote past cylinder " << int(kQuickCylinders) << "\nScreen:\n" << finalScreen;
+        ASSERT_TRUE(trdos.formatPromptSkipped()) << "FORMAT never reached the format-type prompt at $1EDD";
+        fdd->ejectDisk();
+        return;
     }
     ASSERT_TRUE(formatDone) << "FORMAT did not complete within 180 emulated seconds";
     ASSERT_TRUE(trdos.formatPromptSkipped()) << "FORMAT never reached the format-type prompt at $1EDD";

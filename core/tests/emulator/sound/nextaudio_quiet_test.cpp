@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "_helpers/emulatortesthelper.h"
+#include "_helpers/testtier.h"
 #include "base/featuremanager.h"
 #include "emulator/cpu/core.h"
 #include "emulator/cpu/z80.h"
@@ -89,8 +90,11 @@ private:
 };
 }  // namespace
 
-// Machine-bound: two Next machines run until the chips' output filters settle (about two seconds of emulated silence)
-// three times, far longer than 50 ms
+// The default run: the machine's own silence (the DC filter rests on 0 from power-on, so the quiet runs take over within a
+// few frames) and out of it on all three chips at once (tone and envelope on chip 0, noise and an envelope on chip 1, a
+// panned tone on chip 2) with the DAC held off its middle: about 25 frames of two Next machines.
+// Long tier: twice more through a silence after a sound, where the DC filter must settle all the way (seconds of emulated
+// time, more than a thousand frames), and out again on an envelope that ran through the silences unwritten.
 TEST(NextAudioQuietTicks_Test, SoundThroughSilenceAndOutOnEveryChipMatchesEveryTickRendered)
 {
     Twin quiet(true);
@@ -126,11 +130,8 @@ TEST(NextAudioQuietTicks_Test, SoundThroughSilenceAndOutOnEveryChipMatchesEveryT
         EXPECT_GT(quiet.QuietTicks(), before) << "the quiet runs never took over again (frame " << frame << ")";
     };
 
-    untilQuiet();  // the machine's own silence
-    EXPECT_EQ(every.QuietTicks(), 0u);
-
-    // Chip 0: a tone on A, an envelope shaped on it (heard only at the end), then silence
-    both([](Twin& t) {
+    // Chip 0: a tone on A, an envelope shaped on it (heard only at the end)
+    const auto chip0 = [](Twin& t) {
         t.Out(0xFFFD, 0xFF);
         t.Reg(0x00, 0x40);
         t.Reg(0x01, 0x01);
@@ -139,14 +140,9 @@ TEST(NextAudioQuietTicks_Test, SoundThroughSilenceAndOutOnEveryChipMatchesEveryT
         t.Reg(0x0B, 0x00);
         t.Reg(0x0C, 0x04);
         t.Reg(0x0D, 0x0A);
-    });
-    frames(15);
-    both([](Twin& t) { t.Reg(0x08, 0x00); });
-    untilQuiet();
-
-    // Chips 1 and 2 at once: noise on B and an envelope on C of chip 1, a tone on chip 2 panned left only; then silence with
-    // the DAC held off its middle
-    both([](Twin& t) {
+    };
+    // Chips 1 and 2: noise on B and an envelope on C of chip 1, a tone on chip 2 panned left only
+    const auto chips12 = [](Twin& t) {
         t.Out(0xFFFD, 0xFE);
         t.Reg(0x06, 0x05);
         t.Reg(0x07, 0x2D);
@@ -159,7 +155,29 @@ TEST(NextAudioQuietTicks_Test, SoundThroughSilenceAndOutOnEveryChipMatchesEveryT
         t.Reg(0x02, 0x90);
         t.Reg(0x07, 0x3D);
         t.Reg(0x09, 0x0D);
-    });
+    };
+
+    untilQuiet();  // the machine's own silence
+    EXPECT_EQ(every.QuietTicks(), 0u);
+
+    if (!TestTier::Long())
+    {
+        // Out of the silence on every chip at once, the DAC held off its middle
+        both(chip0);
+        both(chips12);
+        both([](Twin& t) { t.NextReg(0x2D, 0xA0); });  // DAC A and D
+        frames(15);
+        return;
+    }
+
+    // Chip 0, then silence
+    both(chip0);
+    frames(15);
+    both([](Twin& t) { t.Reg(0x08, 0x00); });
+    untilQuiet();
+
+    // Chips 1 and 2 at once; then silence with the DAC held off its middle
+    both(chips12);
     frames(15);
     both([](Twin& t) {
         t.Reg(0x09, 0x00);    // chip 2
