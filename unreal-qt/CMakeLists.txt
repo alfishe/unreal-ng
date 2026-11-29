@@ -13,6 +13,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/../cmake/Sanitize.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/Lto.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/Linker.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/Ccache.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/../cmake/Autogen.cmake)
 
 # Automation options follow the root CMakeLists.txt (single source of truth).
 # option() never overrides an existing cache entry: in a root-level build the values
