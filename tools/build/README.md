@@ -179,6 +179,23 @@ that cache (warm), and a lone relink of `core-tests`:
 `core-tests` on Linux: 2.8 GB with `-g`, 653 MB with `-g1`. On Windows a build from the cache costs about 100 s with
 any debug info (a hit there is far slower than on Linux), and so does the link of `core-tests`.
 
+## Qt autogen
+
+`cmake/Autogen.cmake` (root and standalone `unreal-qt` configure) sets two things for every AUTOMOC target:
+
+- **Autogen does not wait for its target's dependencies** (`CMAKE_AUTOGEN_ORIGIN_DEPENDS OFF`). By default `unreal-qt`'s
+  moc waited for `core`, the catalogue tools and the copy of the runtime data, and its compiles waited for moc. A header
+  a dependency generates during the build, included by a moc input, needs `AUTOGEN_TARGET_DEPENDS` on that dependency.
+- **MinGW: moc without the compiler's own include folders** (libstdc++, gcc's, `mingw64/include`). Parsing those
+  standard headers made each moc 2.5 times slower (3.1 s instead of 1.3 s for `mainwindow.h`), and the output of all
+  182 `unreal-qt` headers stayed byte for byte the same. Imported targets of the root folder lose those folders from
+  their include folders (MSYS2's OpenSSL names `mingw64/include`), so the compile lines stay as before.
+  `-DUNREAL_MOC_SYSTEM_INCLUDES=ON` keeps CMake's default.
+
+Measured 2026-11-29 on the Windows build host, MinGW, `all` + `core-tests`, a new build folder from the master cache:
+179 s before, 164 s with moc alone, 115 s with both (`unreal-qt`'s autogen 86 s before, 39 s after). MSVC, the same
+build: 91 / 113 s before, 105 / 85 s after (the host was shared: the same within noise).
+
 ## Landing on master
 
 Work happens in a worktree (`scratch/wt-<name>`), never on a branch switched in the shared main checkout. When the
