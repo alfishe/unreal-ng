@@ -189,6 +189,15 @@ int main(int argc, char *argv[])
         headless |= std::string_view(argv[i]) == "--headless";
     if (headless && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
+#ifdef Q_OS_LINUX
+    // Wayland: Qt marks a window hidden when its frame callback has not come within 100 ms, and the emulator screen
+    // (a subsurface) is hidden with its main window. Full screen, the opaque screen covers the main window entirely,
+    // and a compositor may then send the main window no frame callback at all (GNOME under a remote desktop,
+    // 2026-11-28): Qt hid it for good, the screen with it, and the picture stopped. 0: no such timeout by the clock;
+    // a GL swap still waits at most 100 ms for the screen's own callback. An explicit value wins
+    if (!qEnvironmentVariableIsSet("QT_WAYLAND_FRAME_CALLBACK_TIMEOUT"))
+        qputenv("QT_WAYLAND_FRAME_CALLBACK_TIMEOUT", "0");
+#endif
     QApplication app(argc, argv);
 #ifdef Q_OS_MACOS
     // No windows to show (agents' automation instances): not a Dock app that looks hung
