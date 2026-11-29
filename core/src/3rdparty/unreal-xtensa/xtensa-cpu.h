@@ -378,6 +378,7 @@ private:
     bool jitOn_ = false;
     uint32_t jitHot_ = 8;
     bool jitWindowed_ = true; ///< Exec runs region-heading ENTRYs and region-leaving RETWs (UNREAL_XTENSA_JIT_WINDOWED)
+    bool jitShare_ = true;    ///< a region ends at a block heading its own region (UNREAL_XTENSA_JIT_SHARE)
     std::unique_ptr<JitArena, JitArenaDelete> jitArena_;
     JitStats jitStats_;
 #endif
