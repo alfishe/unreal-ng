@@ -79,6 +79,8 @@ When started from the library in Game Mode (the gamescope session, `XDG_CURRENT_
 - opens full screen, without the menu, toolbars or status bar, and stays that way (the fullscreen shortcut does not
   leave it);
 - starts a Pentagon 128K, unless a file is named on the command line;
+- renders with OpenGL: Vulkan measured on the Deck costs 0.7 W more for the same smoothness, through gamescope's
+  compositing ([presenter stabilization, section 1.15](../../docs/inprogress/2026-11-22-presenter-stabilization/README.md#115-gl-or-vulkan-on-the-steam-deck-2026-11-28));
 - scales the picture to the panel's height with its aspect ratio kept;
 - turns the `lowlatency` feature on for the machine it shows: each frame goes to the screen as soon as it is made,
   not when its sound is heard, so the picture comes about 50 ms sooner and leads the sound by as much. `feature

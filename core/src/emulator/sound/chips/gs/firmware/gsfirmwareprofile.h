@@ -207,6 +207,11 @@ struct GSInstanceInfo
     uint16_t page = 0;
     uint16_t count = 1;
     uint16_t stride = 0;    // between instances (0: the struct's size)
+    /// A table the firmware fills: the byte at this address of the fixed window says how many rows exist,
+    /// min(count, (byte - countBase) * countPer). 0: all `count` rows always
+    uint16_t countAt = 0;
+    uint16_t countBase = 0;
+    uint16_t countPer = 1;
 };
 
 enum class GSVariableKind : uint8_t

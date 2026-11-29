@@ -1,6 +1,7 @@
 #include "emulator/sound/chips/gs/firmware/gsfirmwareprofile.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <deque>
 #include <filesystem>
@@ -853,6 +854,72 @@ std::vector<std::unique_ptr<GSFirmwareProfile>> LoadProfileFiles()
 
 /// endregion </Profile files>
 
+/// The stock firmware's tables in the fixed window, as structs (sources: __MAIN.a80 CH* / SMP* offsets, COM_H.a80
+/// COM38 / PLAYFX for the effect headers, PLAY.a80 and QUANTUM.a80 GETSMP for the module's samples; the test
+/// TheStockTablesHoldTheLoadedEffectAndModule checks them on each shipped ROM)
+void AddStockTables(GSFirmwareProfile& p)
+{
+    const auto field = [](const char* name, uint16_t offset, uint16_t size, const char* meaning) {
+        GSStructField f;
+        f.name = name;
+        f.offset = offset;
+        f.size = size;
+        f.type = size == 1 ? GSFieldType::U8 : size == 2 ? GSFieldType::U16 : GSFieldType::U24;
+        f.meaning = meaning;
+        return f;
+    };
+    const auto table = [&p](const char* name, const char* structName, uint16_t address, uint16_t count,
+                            uint16_t countAt = 0, uint16_t countBase = 0, uint16_t countPer = 1) {
+        GSInstanceInfo i;
+        i.name = name;
+        i.structName = structName;
+        char at[8];
+        std::snprintf(at, sizeof(at), "#%04X", address);
+        i.at = at;
+        i.address = address;
+        i.count = count;
+        i.countAt = countAt;
+        i.countBase = countBase;
+        i.countPer = countPer;
+        p.instances.push_back(std::move(i));
+    };
+    // A channel record (#40 bytes). Sample addresses: low 16 bits in window 2 / 3 form, then the RAM page
+    p.structs.push_back({"channel", 0x40,
+                         {field("status", 0x00, 1, "bit 7: sounding"), field("flags", 0x01, 1, ""),
+                          field("pos", 0x02, 3, "the play position"), field("end", 0x05, 3, ""),
+                          field("loop", 0x08, 3, "loop start, page #FF: no loop"), field("loopEnd", 0x0B, 3, ""),
+                          field("freq", 0x10, 2, ""), field("period", 0x12, 2, ""), field("fine", 0x15, 1, "finetune"),
+                          field("pan", 0x17, 1, ""), field("vol", 0x19, 1, "volume"),
+                          field("masterVol", 0x1A, 1, ""), field("note", 0x28, 1, ""),
+                          field("instrument", 0x29, 1, "the module's instrument, 0: none"),
+                          field("priority", 0x39, 1, "an effect's priority")},
+                         "a channel record"});
+    // An effect header (#40 bytes), one per handle
+    p.structs.push_back({"fx", 0x40,
+                         {field("start", 0x08, 3, "the sample's linear card address"),
+                          field("length", 0x0B, 3, ""), field("loop", 0x0E, 3, "loop start, high #FF: no loop"),
+                          field("loopEnd", 0x11, 3, ""), field("vol", 0x14, 1, "#41"), field("fine", 0x15, 1, "#42"),
+                          field("pan", 0x17, 1, ""), field("seekFirst", 0x18, 1, "#46"),
+                          field("seekLast", 0x19, 1, "#47"), field("priority", 0x1A, 1, "#45"),
+                          field("note", 0x1F, 1, "#40"), field("period", 0x36, 2, ""), field("freq", 0x38, 2, "")},
+                         "an effect (sample) header"});
+    // A module's sample (16 bytes), filled as the module loads. Addresses: the RAM page first, then the
+    // 16-bit window address
+    p.structs.push_back({"modsample", 0x10,
+                         {field("startPage", 0x00, 1, ""), field("start", 0x01, 2, ""), field("endPage", 0x03, 1, ""),
+                          field("end", 0x04, 2, ""), field("fine", 0x06, 1, "finetune"), field("vol", 0x07, 1, "volume"),
+                          field("loopPage", 0x08, 1, ""), field("loop", 0x09, 2, ""),
+                          field("loopEndPage", 0x0B, 1, ""), field("loopEnd", 0x0C, 2, "")},
+                         "a module sample"});
+    table("moduleChannels", "channel", 0x4600, 8);
+    table("fxChannels", "channel", 0x4400, 8);
+    // CNTFX (#4092) effects loaded: handles 1-32 at #4800, 33-60 at #5900
+    table("fx", "fx", 0x4800, 32, 0x4092, 0);
+    table("fxHigh", "fx", 0x5900, 28, 0x4092, 32);
+    // CNTMOD (#4090): a module brings 31 samples
+    table("moduleSamples", "modsample", 0x5400, 31, 0x4090, 0, 31);
+}
+
 /// A built-in profile: the tables of this file, in the structure the JSON files use
 GSFirmwareProfile Builtin(const char* id, const char* title, const char* sha256, const char* page0, const char* page1,
                           const std::array<GSCommandInfo, 256>& commands, const GSVariableInfo* variables,
@@ -1036,6 +1103,9 @@ const std::vector<const GSFirmwareProfile*>& GSFirmwareProfiles()
             "7decef1ec3afe8d6eec52371f89b650afaaecbc527fa80c47bbb1ea67603e3f1",
             "6e724b4db2a88ae6a430e3f939f85ed0c0ee8fa040f2924fa257e584e67e10dc", Table105(), kVariables105,
             std::size(kVariables105));
+        // The record layouts are the classic ROMs'; NeoGS's are not verified, so it has none
+        for (GSFirmwareProfile* stock : {&gs104, &gs105a, &gs105b})
+            AddStockTables(*stock);
         std::vector<const GSFirmwareProfile*> list{&gs104, &gs105a, &gs105b, &neogs};
         static std::vector<std::unique_ptr<GSFirmwareProfile>> files;
         for (std::unique_ptr<GSFirmwareProfile>& file : LoadProfileFiles())

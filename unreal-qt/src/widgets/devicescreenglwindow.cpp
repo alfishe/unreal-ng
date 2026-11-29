@@ -252,13 +252,12 @@ DeviceScreenGLWindow::DeviceScreenGLWindow(QWindow* parent)
         _presentTimer->setTimerType(Qt::PreciseTimer);
         connect(_presentTimer, &QTimer::timeout, this, [this]() { renderNative(false); });
     }
-    else
-    {
-        _glTimer = new QTimer(this);
-        _glTimer->setSingleShot(true);
-        _glTimer->setTimerType(Qt::PreciseTimer);
-        connect(_glTimer, &QTimer::timeout, this, [this]() { renderGL(); });
-    }
+    // Made for the native way too: a presenter given up (fallBackToGl, useGlSwap) presents with GL from then on,
+    // and the GL way's timed look (scheduleGl) needs it
+    _glTimer = new QTimer(this);
+    _glTimer->setSingleShot(true);
+    _glTimer->setTimerType(Qt::PreciseTimer);
+    connect(_glTimer, &QTimer::timeout, this, [this]() { renderGL(); });
     _smoothTraced = smoothmotion::TraceWriter::FromEnvironment(_smoothTrace);
 #ifdef UNREAL_TEST_HOOKS
     // UNREAL_TEST_GPU_HANG=gl:<s>: the recovery test, the window's GL work never ends that long from now

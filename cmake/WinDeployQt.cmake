@@ -25,6 +25,24 @@ function(setup_windows_qt_deployment TARGET_NAME)
     if(WINDEPLOYQT_EXECUTABLE)
         message(STATUS "[${TARGET_NAME}] Found windeployqt: ${WINDEPLOYQT_EXECUTABLE}")
         
+        # The POST_BUILD step runs inside the link step, and every Qt program deploys into the same bin/: two at once
+        # race on its folders ("Cannot create ... styles/qmodernwindowsstyle.dll", MinGW gate build 2026-11-28). One
+        # pool slot for these links (Ninja); release.yml's CMAKE_JOB_POOL_LINK=qt_deployment names the same pool
+        if(CMAKE_GENERATOR MATCHES "Ninja")
+            get_property(_unreal_pools GLOBAL PROPERTY JOB_POOLS)
+            if(NOT _unreal_pools MATCHES "qt_deployment=")
+                if(CMAKE_JOB_POOLS AND NOT _unreal_pools)
+                    # CMAKE_JOB_POOLS counts only while the property is unset: keep the caller's pools
+                    set_property(GLOBAL PROPERTY JOB_POOLS ${CMAKE_JOB_POOLS})
+                endif()
+                get_property(_unreal_pools GLOBAL PROPERTY JOB_POOLS)
+                if(NOT _unreal_pools MATCHES "qt_deployment=")
+                    set_property(GLOBAL APPEND PROPERTY JOB_POOLS qt_deployment=1)
+                endif()
+            endif()
+            set_property(TARGET ${TARGET_NAME} PROPERTY JOB_POOL_LINK qt_deployment)
+        endif()
+
         # Add post-build step to deploy Qt DLLs automatically
         add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
             COMMAND "${WINDEPLOYQT_EXECUTABLE}"

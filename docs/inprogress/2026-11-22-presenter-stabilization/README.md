@@ -81,8 +81,8 @@ So the pile is not reached in what a user can set today; a machine clearly faste
   60 Hz 41 -> 21.5 ms, 75 Hz 46 -> 27 ms, 120 Hz 46 -> 15.7 ms, 0 dropped. Negative: 50 Hz frames and the machine at
   48.83 Hz: 0 dropped, the same error (the machine: 4 frames of 977 held, two frames of a jittered clock asked for one
   refresh, none given way). The Deck bundle builds without Vulkan (its image has no Vulkan headers: `Vulkan renderer:
-  OFF`); the check added `libvulkan-dev` and glslang in the container. Smooth motion stayed off under Vulkan on the
-  Deck in both builds (`present.smooth.mode` off with `smooth_motion` interpolate): not checked further here.
+  OFF`); the check added `libvulkan-dev` and glslang in the container. GL against Vulkan on the Deck, and why the
+  Deck stays on GL: section 1.15.
 
 ### 1.3 Smooth motion (step 3)
 
@@ -772,6 +772,34 @@ takes over (interpolate then has no refresh grid and draws nothing). A 1 s `next
 before its refresh: the lates on the owner's Mac are holds of the system (most likely the other GPU load), counted
 4-5 times each by the queue. To confirm: 30 s of `UNREAL_PRESENT_TRACE` per mode on that Mac with the game open and
 closed; the lates' `asked - submitted` (all above a refresh: held) and their run lengths (one hold per run) settle it.
+
+### 1.15 GL or Vulkan on the Steam Deck (2026-11-28)
+
+Measured on the Deck in Game Mode (gamescope, LCD 60 Hz, on the charger, low latency, muted from the start), one
+build with both renderers (master of 2026-11-27 with the Vulkan headers in the build container), only
+`UNREAL_RENDERER` changed: an idle Pentagon 128K (static) and Aleste (a scrolling shooter, moving), three rounds in
+alternating order, 8 s of warm-up and 20 s measured per run. CPU: the unit's cgroup (`cpu.stat`); GPU: the
+process's DRM `fdinfo` (gfx + compute) and `gpu_busy_percent` of the whole GPU (gamescope included); memory: PSS and
+the process's VRAM / GTT from `fdinfo`; power: amdgpu `power1_input` (the APU's socket), sampled at 10 Hz. Medians:
+
+| Run | APU power | GPU busy | emulator CPU | gamescope CPU | emulator GPU | PSS | VRAM / GTT | dropped |
+|-----|-----------|----------|--------------|---------------|--------------|-----|------------|---------|
+| no emulator | 2.45 W | 0 % | — | 2.8 % | — | — | — | — |
+| GL, static | 3.37 W | 7.2 % | 15.4 % | 4.6 % | 8.1 % | 186 MB | 47 / 16 MB | 0 |
+| Vulkan, static | 3.50 W | 8.6 % | 19.1 % | 4.9 % | 8.8 % | 194 MB | 55 / 67 MB | 0 |
+| GL, moving | 3.37 W | 7.1 % | 22.4 % | 4.6 % | 8.0 % | 188 MB | 47 / 16 MB | 0 |
+| Vulkan, moving | 4.07 W | 15.9 % | 25.5 % | 9.8 % | 6.9 % | 197 MB | 55 / 67 MB | 0 |
+
+The CPU and the gamescope figures repeat within a few tenths across the rounds; power and GPU busy vary more (one
+idle round read 3.37 W). On the moving scene Vulkan costs 0.7 W more (1.6 W over idle against GL's 0.9 W), 3 points
+of the emulator's CPU (the Vulkan presenter's thread: 8 % against GL's 3.4 %), twice gamescope's CPU and twice the
+GPU's busy time, while the emulator's own GPU time is about the same: the difference is gamescope's compositing of
+the Vulkan window. Smoothness is the same: 0 dropped, 0 late, error p50 / p99 GL 9.3 / 17.4 ms, Vulkan 10.4 / 18.5 ms.
+
+Decision (owner, 2026-11-28): the Deck stays on GL. The bundle carries the Linux suite AppImage, built in the CI image
+`qt6.9.3-ubuntu24.04`, which has no Vulkan headers (`Could NOT find WrapVulkanHeaders` in the release log of
+2026-11-21): the Linux AppImage, and with it the Deck bundle, has no Vulkan renderer today. Smooth motion did not
+start on the Deck under either renderer in Game Mode (`smooth_motion` interpolate, `present.smooth.mode` off): open.
 
 ## 2. Platform by mode, from the code (before the steps)
 
