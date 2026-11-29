@@ -15,7 +15,6 @@ constexpr int kBlock = MotionField::kBlock;
 constexpr int kMaxPlanes = 8;
 constexpr int kMarginRows = 24;  ///< rows above and below a frame's planes: a read of a shifted row stays inside
 constexpr int kMaxWords = LiteFlow::kMaxWidth / 64;
-constexpr int kMaxBlocksWide = LiteFlow::kMaxWidth / kBlock;
 constexpr uint64_t kLowBits = 0x0101010101010101ull;
 constexpr uint64_t kHighBits = 0x8080808080808080ull;
 
@@ -67,6 +66,14 @@ struct Indices
     {
         for (int i = 0; i < 4; i++)
             bits[i] |= o.bits[i];
+    }
+    /// The highest index + 1, 0: none
+    int End() const
+    {
+        for (int i = 3; i >= 0; i--)
+            if (bits[i])
+                return 64 * i + std::bit_width(bits[i]);
+        return 0;
     }
     int Count() const
     {
@@ -131,6 +138,21 @@ struct Planes
             {
                 uint64_t word[kMaxPlanes] = {};
                 const int end = std::min(width, 64 * j + 64);
+                if (end - 64 * j == 64)
+                {
+                    // 64 pixels of the last colour (paper, border): its index's bits over the word
+                    uint32_t others = 0;
+                    for (int i = 0; i < 64; i++)
+                        others |= row[64 * j + i] ^ lastColour;
+                    if (others == 0)
+                    {
+                        if (j == 0)
+                            first = index;
+                        for (int p = 0; p < kMaxPlanes; p++)
+                            out[p][1 + j] = ((index >> p) & 1) ? ~0ull : 0;
+                        continue;
+                    }
+                }
                 // eight pixels' indices in a word, then each plane's eight bits out of it with one multiply
                 for (int x = 64 * j; x < end; x += 8)
                 {
@@ -141,9 +163,32 @@ struct Planes
                     if (count == 8)
                         for (int i = 0; i < 8; i++)
                             others |= row[x + i] ^ lastColour;
-                    if (count == 8 && others == 0)
+                    bool done = count == 8 && others == 0;
+                    if (done)
                         eight = static_cast<uint64_t>(index) * kLowBits;
-                    else
+                    else if (count == 8)
+                    {
+                        // eight pixels of the last two colours (ink and paper): no colour new, the indices by masks
+                        uint64_t two = 0;
+                        bool another = false;
+                        for (int i = 0; i < 8; i++)
+                        {
+                            const bool isLast = row[x + i] == lastColour;
+                            another |= !isLast && row[x + i] != otherColour;
+                            two |= static_cast<uint64_t>(isLast ? index : otherIndex) << (8 * i);
+                        }
+                        if (!another)
+                        {
+                            eight = two;
+                            done = true;
+                            if (row[x + 7] != lastColour)
+                            {
+                                std::swap(lastColour, otherColour);
+                                std::swap(index, otherIndex);
+                            }
+                        }
+                    }
+                    if (!done)
                         for (int i = 0; i < count; i++)
                         {
                             if (row[x + i] != lastColour)
@@ -256,19 +301,14 @@ inline uint64_t Shifted(const uint64_t* row, int j, int dx)
     return (row[j] << -dx) | (row[j - 1] >> (64 + dx));
 }
 
-/// `words` words of a row from word 1, read `dx` pixels to the right
-inline void ShiftedRow(const uint64_t* row, int dx, int words, uint64_t* out)
+/// A row read `dx` pixels to the right with no branch (|dx| < 64): [w] is Shifted(row, w + 1, dx)
+struct ShiftedRow
 {
-    if (dx == 0)
-        for (int w = 0; w < words; w++)
-            out[w] = row[w + 1];
-    else if (dx > 0)
-        for (int w = 0; w < words; w++)
-            out[w] = (row[w + 1] >> dx) | (row[w + 2] << (64 - dx));
-    else
-        for (int w = 0; w < words; w++)
-            out[w] = (row[w + 1] << -dx) | (row[w] >> (64 + dx));
-}
+    const uint64_t* base;  ///< word 1 + (dx < 0 ? -1 : 0): [w] is its word w and the next, by dx & 63
+    int s;
+    ShiftedRow(const uint64_t* row, int dx) : base(row + 1 + (dx >> 6)), s(dx & 63) {}
+    uint64_t operator[](int w) const { return (base[w] >> s) | ((base[w + 1] << (63 - s)) << 1); }
+};
 
 /// The ones of each byte of `word`, in that byte (8 at most)
 inline uint64_t ByteOnes(uint64_t word)
@@ -331,6 +371,16 @@ public:
         _open.assign(static_cast<size_t>(_bh), _bw);
         _ties.assign(count, Tie{});
         Plain();
+        // every block's best and asked bit as Counts reads them, per block row: kept up to date by Score
+        _bestW.assign(static_cast<size_t>(_bh) * _words, 0);
+        _askW.assign(static_cast<size_t>(_bh) * _words, 0);
+        for (int j = 0; j < _bh; j++)
+            for (int i = 0; i < _bw; i++)
+            {
+                _bestW[static_cast<size_t>(j) * _words + (i >> 3)] |=
+                    static_cast<uint64_t>(MotionField::kAccept + 1) << (8 * (i & 7));
+                _askW[static_cast<size_t>(j) * _words + (i >> 3)] |= 0x80ull << (8 * (i & 7));
+            }
 
         // zero, then the kept vectors on every row that moves: of the vectors that fit a block equally the slowest
         // wins, so a row a kept vector explains still meets the slower ones
@@ -476,23 +526,21 @@ private:
 
     /// The mismatch counts of `v` for the blocks of the block row `j`. false: stopped at the pixel row after which no
     /// asked block could equal its best any more (the counts only grow), `counts` not written
-    bool Counts(V v, int j, uint8_t* counts, const uint64_t* bestW, const uint64_t* askW) const
+    bool Counts(V v, int j, uint64_t* sums, const uint64_t* bestW, const uint64_t* askW) const
     {
         const int sx = (kOne / 2 * v.x + kOne / 2) >> 8;
         const int sy = (kOne / 2 * v.y + kOne / 2) >> 8;
         const int ax = -sx, ay = -sy, bx = v.x - sx, by = v.y - sy;
         // the arrays are kMaxWords long, only _words of them are used: zeroing the rest costs more than the counts
-        uint64_t sums[kMaxWords];
         std::fill_n(sums, _words, 0);
         for (int r = 0; r < kBlock; r++)
         {
             const int y = j * kBlock + r;
-            uint64_t differ[kMaxWords], ra[kMaxWords], rb[kMaxWords];
+            uint64_t differ[kMaxWords];
             std::fill_n(differ, _words, 0);
             for (int p = 0; p < _planes; p++)
             {
-                ShiftedRow(_a->Row(p, y + ay), ax, _words, ra);
-                ShiftedRow(_b->Row(p, y + by), bx, _words, rb);
+                const ShiftedRow ra(_a->Row(p, y + ay), ax), rb(_b->Row(p, y + by), bx);
                 for (int w = 0; w < _words; w++)
                     differ[w] |= ra[w] ^ rb[w];
             }
@@ -509,8 +557,6 @@ private:
                     return false;
             }
         }
-        for (int i = 0; i < _bw; i++)
-            counts[i] = static_cast<uint8_t>(sums[i >> 3] >> (8 * (i & 7)));
         return true;
     }
 
@@ -518,42 +564,48 @@ private:
     /// equally slow ones the first in the search order). true: it matched a block better than what the block had
     bool Score(V v, int j)
     {
-        uint8_t counts[kMaxBlocksWide];
-        uint64_t bestW[kMaxWords], askW[kMaxWords];
-        std::fill_n(bestW, _words, 0);
-        std::fill_n(askW, _words, 0);
-        for (int i = 0; i < _bw; i++)
-        {
-            const size_t block = static_cast<size_t>(j) * _bw + i;
-            bestW[i >> 3] |= static_cast<uint64_t>(_best[block]) << (8 * (i & 7));
-            // a one-colour block zero explains is not asked: zero wins its every tie
-            if (!(_plain[block] && _best[block] == 0 && _bestV[block] == V{}))
-                askW[i >> 3] |= 0x80ull << (8 * (i & 7));
-        }
+        uint64_t sums[kMaxWords];
+        uint64_t* bestW = _bestW.data() + static_cast<size_t>(j) * _words;
+        uint64_t* askW = _askW.data() + static_cast<size_t>(j) * _words;
         rowScores++;
-        if (!Counts(v, j, counts, bestW, askW))
+        if (!Counts(v, j, sums, bestW, askW))
             return false;
         bool matchedOne = false;
-        for (int i = 0; i < _bw; i++)
+        for (int wd = 0; wd < _words; wd++)
         {
-            const size_t block = static_cast<size_t>(j) * _bw + i;
-            if (counts[i] > _best[block])
-                continue;
-            Tie& tie = _ties[block];
-            if (counts[i] < _best[block])
-                tie.count = 0;
-            if (tie.count < LiteFlow::kTied)
-                tie.v[tie.count] = v;
-            tie.count++;
-            if (counts[i] == _best[block] &&
-                !(Length2(v) < Length2(_bestV[block]) ||
-                  (Length2(v) == Length2(_bestV[block]) && Before(v, _bestV[block]))))
-                continue;
-            matchedOne |= counts[i] <= MotionField::kAccept;
-            if (counts[i] == 0 && _best[block] != 0)
-                _open[static_cast<size_t>(j)]--;
-            _best[block] = counts[i];
-            _bestV[block] = v;
+            // the blocks whose count is no more than their best (the bytes past the row's last block are no block)
+            uint64_t fits = ((bestW[wd] | kHighBits) - sums[wd]) & kHighBits;
+            if (wd == _words - 1 && (_bw & 7))
+                fits &= (1ull << (8 * (_bw & 7))) - 1;
+            for (; fits; fits &= fits - 1)
+            {
+                const int byte = std::countr_zero(fits) >> 3;
+                const int i = wd * 8 + byte;
+                const int count = static_cast<int>((sums[wd] >> (8 * byte)) & 0xFF);
+                const size_t block = static_cast<size_t>(j) * _bw + i;
+                Tie& tie = _ties[block];
+                if (count < _best[block])
+                    tie.count = 0;
+                if (tie.count < LiteFlow::kTied)
+                    tie.v[tie.count] = v;
+                tie.count++;
+                if (count == _best[block] &&
+                    !(Length2(v) < Length2(_bestV[block]) ||
+                      (Length2(v) == Length2(_bestV[block]) && Before(v, _bestV[block]))))
+                    continue;
+                matchedOne |= count <= MotionField::kAccept;
+                if (count == 0 && _best[block] != 0)
+                    _open[static_cast<size_t>(j)]--;
+                _best[block] = count;
+                _bestV[block] = v;
+                const int shift = 8 * byte;
+                bestW[wd] = (bestW[wd] & ~(0xFFull << shift)) | (static_cast<uint64_t>(count) << shift);
+                // a one-colour block zero explains is not asked: zero wins its every tie
+                if (_plain[block] && count == 0 && v == V{})
+                    askW[wd] &= ~(0x80ull << shift);
+                else
+                    askW[wd] |= 0x80ull << shift;
+            }
         }
         return matchedOne;
     }
@@ -632,6 +684,7 @@ private:
     std::vector<Kept> _kept;
     // of the pair being estimated
     std::vector<int> _best, _open;
+    std::vector<uint64_t> _bestW, _askW;  ///< per block row and word: a block's best a byte; 0x80 in an asked one
     std::vector<V> _bestV, _before;
     std::vector<uint8_t> _plain, _moves;
     std::vector<Tie> _ties;
@@ -650,7 +703,9 @@ struct LiteFlow::Impl
     Planes cached[kCached];
     uint64_t clock = 0;  ///< Planes::used
     KeptField field;
-    int planes = 0;  ///< the palette's, for the pair being drawn
+    /// The planes of the frames being compared: as many as their highest index has bits (the planes above are zero
+    /// in all of them, alike)
+    int planes = 0;
 
     /// A pair estimated: what its pictures are drawn from
     struct Pair
@@ -1131,7 +1186,7 @@ struct LiteFlow::Impl
         explains.assign(n * blocks, 0);
         unexplained.assign(blocks, 0);
         any.assign(static_cast<size_t>(height) * words, 0);
-        candidate.resize(static_cast<size_t>(bh));
+        candidate.resize(n * bh);
         // a and b alike, every row: the still pixels; per block row the changed ones (the next pair's `unlike`)
         std::vector<uint64_t>& same = pair.same;
         same.resize(static_cast<size_t>(height) * words);
@@ -1158,27 +1213,35 @@ struct LiteFlow::Impl
                 for (int w = 0; w < words; w++)
                     some |= own[c * per + static_cast<size_t>(j) * words + w] |
                             nearby[c * per + static_cast<size_t>(j) * words + w];
-                candidate[static_cast<size_t>(j)] = some != 0;
+                candidate[c * bh + static_cast<size_t>(j)] = some != 0;
             }
             for (int j = 0; j < bh; j++)
             {
-                if (!candidate[static_cast<size_t>(j)] && !(j > 0 && candidate[static_cast<size_t>(j) - 1]) &&
-                    !(j + 1 < bh && candidate[static_cast<size_t>(j) + 1]))
+                const uint8_t* of = candidate.data() + c * bh;
+                if (!of[j] && !(j > 0 && of[j - 1]) && !(j + 1 < bh && of[j + 1]))
                     continue;
                 uint64_t sums[kMaxWords];
                 std::fill_n(sums, words, 0);
                 for (int r = 0; r < kBlock; r++)
                 {
                     const int y = j * kBlock + r;
+                    uint64_t onwardBad[kMaxWords], fromBad[kMaxWords];
+                    std::fill_n(onwardBad, words, 0);
+                    std::fill_n(fromBad, words, 0);
+                    for (int p = 0; p < planes; p++)
+                    {
+                        const uint64_t* rowA = a.Row(p, y) + 1;
+                        const uint64_t* rowB = b.Row(p, y) + 1;
+                        const ShiftedRow toB(b.Row(p, y + v.y), v.x), fromA(a.Row(p, y - v.y), -v.x);
+                        for (int w = 0; w < words; w++)
+                        {
+                            onwardBad[w] |= rowA[w] ^ toB[w];
+                            fromBad[w] |= rowB[w] ^ fromA[w];
+                        }
+                    }
                     for (int w = 0; w < words; w++)
                     {
-                        const int jj = w + 1;
-                        uint64_t onward = ~0ull, from = ~0ull;
-                        for (int p = 0; p < planes; p++)
-                        {
-                            onward &= ~(a.Row(p, y)[jj] ^ Shifted(b.Row(p, y + v.y), jj, v.x));
-                            from &= ~(b.Row(p, y)[jj] ^ Shifted(a.Row(p, y - v.y), jj, -v.x));
-                        }
+                        const uint64_t onward = ~onwardBad[w], from = ~fromBad[w];
                         pair.carries[(c * height + y) * words + w] = onward | from;
                         const uint64_t explained = onward & from & ~same[static_cast<size_t>(y) * words + w];
                         any[static_cast<size_t>(y) * words + w] |= explained;
@@ -1208,28 +1271,43 @@ struct LiteFlow::Impl
             for (int i = 0; i < bw; i++)
                 unexplained[static_cast<size_t>(j) * bw + i] = static_cast<int>((sums[i >> 3] >> (8 * (i & 7))) & 0xFF);
         }
-        // 3 x 3 sums, in place: along the rows, then down the columns
-        const auto round = [&](int* counts) {
+        // 3 x 3 sums, in place: along the rows, then down the columns. Only the block rows `rows` says (null: all):
+        // the sums are asked there, the rows next to them are read
+        const auto round = [&](int* counts, const uint8_t* rows) {
             roundRow.resize(blocks);
             int* across = roundRow.data();
+            const auto asked = [&](int j) { return !rows || (j >= 0 && j < bh && rows[j]); };
             for (int j = 0; j < bh; j++)
+            {
+                if (!asked(j - 1) && !asked(j) && !asked(j + 1))
+                    continue;
                 for (int i = 0; i < bw; i++)
                 {
                     const int* at = counts + static_cast<size_t>(j) * bw + i;
                     across[static_cast<size_t>(j) * bw + i] = at[0] + (i > 0 ? at[-1] : 0) + (i + 1 < bw ? at[1] : 0);
                 }
+            }
             for (int j = 0; j < bh; j++)
+            {
+                if (!asked(j))
+                    continue;
                 for (int i = 0; i < bw; i++)
                 {
                     const int* at = across + static_cast<size_t>(j) * bw + i;
                     counts[static_cast<size_t>(j) * bw + i] = at[0] + (j > 0 ? at[-bw] : 0) + (j + 1 < bh ? at[bw] : 0);
                 }
+            }
         };
-        round(unexplained.data());
+        round(unexplained.data(), nullptr);
         for (size_t c = 0; c < n; c++)
         {
-            round(explains.data() + c * blocks);
+            // own and nearby are empty off the vector's candidate rows: nothing to cut there
+            const uint8_t* rows = candidate.data() + c * bh;
+            round(explains.data() + c * blocks, rows);
             for (int j = 0; j < bh; j++)
+            {
+                if (!rows[j])
+                    continue;
                 for (int i = 0; i < bw; i++)
                 {
                     const int support = explains[c * blocks + static_cast<size_t>(j) * bw + i];
@@ -1239,11 +1317,14 @@ struct LiteFlow::Impl
                     own[c * per + static_cast<size_t>(j) * words + (i >> 3)] &= byte;
                     nearby[c * per + static_cast<size_t>(j) * words + (i >> 3)] &= byte;
                 }
+            }
         }
     }
 
-    /// `before`: the frame before a (null: none kept), for the carried step's still samples
-    void Draw(const Pair& pair, const Planes* before, const Planes& a, const Planes& b, int w, uint32_t* out) const
+    /// `before`: the frame before a (null: none kept), for the carried step's still samples. `nearerPixels`: the
+    /// pixels the nearer frame's planes were packed from (a pixel drawn from it in place is copied)
+    void Draw(const Pair& pair, const Planes* before, const Planes& a, const Planes& b, int w,
+              const uint32_t* nearerPixels, uint32_t* out) const
     {
         const std::vector<V>& vectors = pair.vectors;
         const std::vector<uint64_t>& own = pair.own;
@@ -1269,6 +1350,9 @@ struct LiteFlow::Impl
                 uint64_t fit[kVectors];
                 uint64_t res[kMaxPlanes] = {};
                 uint64_t taken = 0;
+                // the vectors whose blocks are near the word, in order: the only ones the steps below ask
+                int active[kVectors];
+                int m = 0;
                 // per vector: a(x - s) against b(x - s + v), and the vector carries the pixel's own colour in one
                 // frame: a(x) to b(x + v), or b(x) from a(x - v). A still pixel over a moving layer keeps its place
                 for (int c = 0; c < n; c++)
@@ -1276,10 +1360,8 @@ struct LiteFlow::Impl
                     const V v = vectors[static_cast<size_t>(c)];
                     // a fit is asked only under the vector's blocks (nearby holds own)
                     if (!nearby[static_cast<size_t>(c) * per + blockRow + j])
-                    {
-                        fit[c] = 0;
                         continue;
-                    }
+                    active[m++] = c;
                     uint64_t eq = ~0ull;
                     for (int p = 0; p < planes; p++)
                         eq &= ~(Shifted(a.Row(p, y - sy[c]), jj, -sx[c]) ^
@@ -1294,9 +1376,10 @@ struct LiteFlow::Impl
                         res[p] |= mask & Shifted(a.Row(p, y - sy[c]), jj, -sx[c]);
                 };
                 // the block's own vector
-                for (int c = 0; c < n; c++)
-                    take(fit[c] & own[static_cast<size_t>(c) * per + blockRow + j] & ~taken, c);
+                for (int k = 0; k < m; k++)
+                    take(fit[active[k]] & own[static_cast<size_t>(active[k]) * per + blockRow + j] & ~taken, active[k]);
                 // still
+                uint64_t inPlace;  // the pixels of the nearer frame where they stand (still: a and b alike)
                 {
                     uint64_t same = ~0ull;
                     if (!pair.same.empty())
@@ -1306,19 +1389,22 @@ struct LiteFlow::Impl
                             same &= ~(a.Row(p, y)[jj] ^ b.Row(p, y)[jj]);
                     const uint64_t mask = same & ~taken;
                     taken |= mask;
+                    inPlace = mask;
                     for (int p = 0; p < planes; p++)
                         res[p] |= mask & a.Row(p, y)[jj];
                 }
                 // a vector of the blocks round it
-                for (int c = 0; c < n; c++)
-                    take(fit[c] & nearby[static_cast<size_t>(c) * per + blockRow + j] & ~taken, c);
+                for (int k = 0; k < m; k++)
+                    take(fit[active[k]] & nearby[static_cast<size_t>(active[k]) * per + blockRow + j] & ~taken,
+                         active[k]);
                 // nothing fits in a block that moves: the nearer frame moved as the block is (content coming in at a
                 // layer's edge, a shape changing on the move), not the nearer frame where it stood. From the other
                 // frame where the nearer one's sample stood still over the three frames in a block the field matched
                 // still, and the other's did not (another layer, still, the moving one goes under: stripes going down
                 // under the paper's edge)
-                for (int c = 0; c < n; c++)
+                for (int k = 0; k < m; k++)
                 {
+                    const int c = active[k];
                     const uint64_t mask = own[static_cast<size_t>(c) * per + blockRow + j] & ~taken;
                     if (!mask)
                         continue;
@@ -1351,6 +1437,7 @@ struct LiteFlow::Impl
                 // nothing fits: the nearer frame
                 for (int p = 0; p < planes; p++)
                     res[p] |= ~taken & nearer.Row(p, y)[jj];
+                inPlace |= ~taken;
 
                 // the indices, eight pixels at a time, and their colours
                 uint32_t* line = out + static_cast<size_t>(y) * width + static_cast<size_t>(j) * 64;
@@ -1368,13 +1455,24 @@ struct LiteFlow::Impl
                     std::fill(line, line + count, colours[flatIndex]);
                     continue;
                 }
+                // pixels in place: copied (their indices' colours are those pixels). The width is whole bytes (Fits)
+                const uint32_t* source = nearerPixels + static_cast<size_t>(y) * width + static_cast<size_t>(j) * 64;
+                if (count == 64 ? inPlace == ~0ull : (inPlace | (~0ull << count)) == ~0ull)
+                {
+                    std::memcpy(line, source, sizeof(uint32_t) * count);
+                    continue;
+                }
                 for (int byte = 0; byte * 8 < count; byte++)
                 {
+                    if (((inPlace >> (8 * byte)) & 0xFF) == 0xFF)
+                    {
+                        std::memcpy(line + byte * 8, source + byte * 8, sizeof(uint32_t) * 8);
+                        continue;
+                    }
                     uint64_t index = 0;
                     for (int p = 0; p < planes; p++)
                         index |= spread[(res[p] >> (8 * byte)) & 0xFF] << p;
-                    const int pixels = std::min(8, count - byte * 8);
-                    for (int i = 0; i < pixels; i++)
+                    for (int i = 0; i < 8; i++)
                         line[byte * 8 + i] = colours[(index >> (8 * i)) & 0xFF];
                 }
             }
@@ -1421,7 +1519,12 @@ bool LiteFlow::Compose(const Picture& a, const Picture& b, int w, uint32_t* out)
         impl.stats.refused++;
         return false;
     }
-    impl.planes = impl.palette.Planes();
+    const auto planesFor = [&](const Planes* before) {
+        int end = std::max(pa->colours.End(), pb->colours.End());
+        if (before)
+            end = std::max(end, before->colours.End());
+        return Palette::PlanesFor(static_cast<size_t>(end));
+    };
     using Pair = Impl::Pair;
     const auto isPair = [&](const Pair& p) {
         return p.valid && p.a == a.id && p.b == b.id && p.width == a.width && p.height == a.height;
@@ -1446,10 +1549,15 @@ bool LiteFlow::Compose(const Picture& a, const Picture& b, int w, uint32_t* out)
         pair->a = a.id;
         pair->b = b.id;
         pair->before = follows ? last.a : 0;
-        impl.Prepare(*pair, follows ? &last : nullptr, impl.Before(*pair, a), *pa, *pb);
+        const Planes* before = impl.Before(*pair, a);
+        impl.planes = planesFor(before);
+        impl.Prepare(*pair, follows ? &last : nullptr, before, *pa, *pb);
         pair->valid = true;
     }
-    impl.Draw(*pair, impl.Before(*pair, a), *pa, *pb, std::clamp(w, 0, kOne), out);
+    const int weight = std::clamp(w, 0, kOne);
+    const Planes* before = impl.Before(*pair, a);
+    impl.planes = planesFor(before);
+    impl.Draw(*pair, before, *pa, *pb, weight, weight < kOne / 2 ? a.pixels : b.pixels, out);
     return true;
 }
 
