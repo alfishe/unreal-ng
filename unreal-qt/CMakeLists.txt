@@ -1036,6 +1036,9 @@ if (TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/presentslot.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/qt/presenterrecovery_test.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/presenterrecovery.h"
+        # The timed GL swap's present thread, stopped with a bounded wait: a thread stuck in the swap's wait is let go
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/qt/boundedthread_test.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/boundedthread.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/qt/presentstats_test.cpp"
         # The presenters' VRR verdict: from the screen's refreshes against the presents alone
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/qt/vrrprobe_test.cpp"
