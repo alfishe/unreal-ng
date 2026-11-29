@@ -10,6 +10,7 @@
 #include "emulator/mainloop.h"
 #include "_helpers/soundcardscope.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testschedule.h"
 #include "common/encoderconfig.h"
 #include "common/filehelper.h"
 #include "emulator/io/storage/sessionwritemap.h"
@@ -101,6 +102,10 @@ int main(int argc, char **argv)
 
   auto* leakGuard = new ManagerLeakGuard();  // owned by gtest once appended
   ::testing::UnitTest::GetInstance()->listeners().Append(leakGuard);
+
+  // A parallel run's shards split the tests by last run's times, not by count (testschedule.h)
+  if (TestSchedule* schedule = TestSchedule::Install())
+    ::testing::UnitTest::GetInstance()->listeners().Append(schedule);
 
   int result = RUN_ALL_TESTS();
   if (leakGuard->Leaked() && result == 0)

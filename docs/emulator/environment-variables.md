@@ -166,6 +166,7 @@ Read by the scripts in `tools/build/` ([`tools/build/README.md`](../../tools/bui
 | `UNREAL_SLOTS_BUILD`, `UNREAL_SLOTS_TEST`, `UNREAL_SLOTS_<POOL>` | positive number (build 2, test 1, others 1) | How many builds / test runs may run at once machine-wide. Not to be confused with the slot tests' variables (section 4). | `tools/build/slot.py:58` |
 | `UNREAL_SLOTS_DIR` | a folder (`$XDG_CACHE_HOME/unreal-ng/slots`, else `~/.cache/unreal-ng/slots`) | Where the lock files of the build / test slots live. Everything sharing a folder shares the limits. | `tools/build/slot.py:50` |
 | `TEST_SHARDS` | number or `auto` (`auto` = logical cores) | Number of parallel shards; the script's second argument wins. | `scripts/run-tests-parallel.sh:40` ([`core/tests/README.md`](../../core/tests/README.md)) |
+| `UNREAL_TEST_TIMES` | a folder or `off` (`test-times/` beside the test binary) | The parallel runners' per-test times: the shards split the tests by the previous run's times in `current/` and write theirs to `next/`. `off`: GTest deals the tests by count. | `scripts/run-tests-parallel.sh`, `core/tests/_helpers/testschedule.h` ([`core/tests/README.md`](../../core/tests/README.md#parallel-test-execution)) |
 
 CMake reads a few standard variables while configuring: `VCPKG_ROOT` (Windows dependencies,
 `cmake/ToolchainDetection.cmake:268`, `cmake/DependencyCheck.cmake:20`), `QT_INSTALL_PATH`, `QTDIR`,

@@ -56,6 +56,15 @@ Write-Host "Running $Shards-way parallel tests"
 Write-Host "Binary: $Binary"
 Write-Host "=========================================="
 
+# Shards split the tests by the times of the previous run (core/tests/_helpers/testschedule.h): the binary reads
+# $env:UNREAL_TEST_TIMES\current and writes $env:UNREAL_TEST_TIMES\next, which becomes current once every shard
+# wrote its file. Default: test-times beside the binary (the build folder); UNREAL_TEST_TIMES=off deals by count
+$Times = $env:UNREAL_TEST_TIMES
+if (-not $Times) { $Times = Join-Path (Split-Path -Parent $Binary) "test-times" }
+$TimesNext = Join-Path $Times "next"
+$TimesCurrent = Join-Path $Times "current"
+if ($Times -ne "off" -and (Test-Path $TimesNext)) { Remove-Item -Recurse -Force $TimesNext }
+
 # Launch all shards in parallel as direct child processes (no Start-Job:
 # jobs spawn a whole powershell.exe per shard, buffer output and lose exit codes).
 # Each process gets its own GTEST_SHARD_INDEX; console output is inherited and
@@ -69,6 +78,11 @@ for ($i = 0; $i -lt $Shards; $i++) {
     $psi.CreateNoWindow = $true
     $psi.EnvironmentVariables['GTEST_TOTAL_SHARDS'] = "$Shards"
     $psi.EnvironmentVariables['GTEST_SHARD_INDEX'] = "$i"
+    if ($Times -ne "off") {
+        $psi.EnvironmentVariables['UNREAL_TEST_TIMES'] = $Times
+    } elseif ($psi.EnvironmentVariables.ContainsKey('UNREAL_TEST_TIMES')) {
+        $psi.EnvironmentVariables.Remove('UNREAL_TEST_TIMES')
+    }
 
     try {
         $proc = [System.Diagnostics.Process]::Start($psi)
@@ -88,6 +102,13 @@ foreach ($shard in $shardInfo) {
         Write-Host "Shard $($shard.Index) FAILED with exit code $($shard.Proc.ExitCode)"
     }
     $shard.Proc.Dispose()
+}
+
+# A shard that crashed wrote no times: keep the previous ones
+if ($Times -ne "off" -and (Test-Path $TimesNext) -and
+    @(Get-ChildItem -Path $TimesNext -Filter "shard-*.txt").Count -eq $Shards) {
+    if (Test-Path $TimesCurrent) { Remove-Item -Recurse -Force $TimesCurrent }
+    Move-Item $TimesNext $TimesCurrent
 }
 
 Write-Host "=========================================="
