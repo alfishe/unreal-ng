@@ -1748,7 +1748,7 @@ void PortDecoder_TSConf::PortFeOut(uint16_t port, uint8_t value, uint16_t pc)
     _context->emulatorState.pFE = value;
     _context->emulatorState.border_attr = value & 0x07;
     _tape->handlePortOut(value);
-    _screen->SetBorderColor(value & 0x07);
+    SetBorderFromPort(value & 0x07);
     DacWrite((value & 0x10) ? 0xFF : 0x00);
 }
 

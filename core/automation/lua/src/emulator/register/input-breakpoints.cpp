@@ -2,6 +2,7 @@
 // One group of registerType (lua_emulator.h): each group in a file of its own, so they compile in parallel
 #include "emulator/lua_emulator.h"
 #include "debugger/breakpoints/breakpointio.h"
+#include "debugger/breakpoints/eventkinds.h"
 
 void LuaEmulator::RegisterInputAndBreakpoints(sol::state& lua)
 {
@@ -569,8 +570,8 @@ void LuaEmulator::RegisterInputAndBreakpoints(sol::state& lua)
     });
     // bp_event(kind, {value=, vmask=, hits=, cpu=}) stops on a General Sound / NeoGS protocol event: the card's (int, nmi,
     // reset, page, card_command, card_data, card_reply, dac_fetch, clock_change, dma_start, dma_done, gscfg0) on the gs
-    // CPU, the host's (host_command, host_data, host_reply) and the machine's (cpu_int, cpu_reti, cpu_nmi, cpu_retn, machine_reset, divmmc_map, divmmc_unmap, esxdos_call, zxndma_start, zxndma_done, tsdma_start, tsdma_done, pld_read, pld_write, pld_event, fdc_command, fdc_done, int_accept, int_return)
-    // on the main one; cpu defaults to the kind's side. The id; -1 and the reason when refused
+    // CPU, the host's (host_command, host_data, host_reply) and the machine's (cpu_int, cpu_reti, cpu_nmi, cpu_retn, machine_reset, divmmc_map, divmmc_unmap, esxdos_call, zxndma_start, zxndma_done, tsdma_start, tsdma_done, pld_read, pld_write, pld_event, fdc_command, fdc_done, fdc_step, fdc_crc_error, fdc_rnf, tape_block_start, tape_block_end, tape_end, border_change, video_mode,
+    // int_accept, int_return) on the main one; cpu defaults to the kind's side. The id; -1 and the reason when refused
     lua.set_function("bp_event", [this](const std::string& kindName, sol::optional<sol::table> options)
                                      -> std::tuple<int, sol::optional<std::string>> {
         GSCardEvent kind = GSCardEvent::Count;
@@ -608,6 +609,13 @@ void LuaEmulator::RegisterInputAndBreakpoints(sol::state& lua)
         if (id == BRK_INVALID)
             return {-1, error};
         return {static_cast<int>(id), sol::nullopt};
+    });
+    // event_kinds(): every event kind bp_event names and every chip bp_chipreg names, and which can fire on this
+    // machine: {available, events = {{name, id, cpu, side, fires, requires, description, value, arg}, ...},
+    // chips = {{name, id, first, last, fitted, units, description}, ...}} (core EventKinds, GET /debug/event-kinds)
+    lua.set_function("event_kinds", [this](sol::this_state s) -> sol::object {
+        EmulatorContext* ctx = effectiveEmulator() ? effectiveEmulator()->GetContext() : nullptr;
+        return StateNodeToLua(s, EventKinds::Catalog(ctx));
     });
     // bp_chipreg(chip, reg, {to=, unit=, value=, vmask=, hits=}) stops the main CPU after its OUT wrote a sound chip's
     // register: chip ay, fm, saa, opl4, opl4wave, dac or cbl (chipregister.h), to= the last register of a range, unit= one

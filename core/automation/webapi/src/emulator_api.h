@@ -660,6 +660,8 @@ public:
     ADD_METHOD_TO(EmulatorAPI::getDebugBoards, "/api/v1/emulator/{id}/debug/boards", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::getDebugBoard, "/api/v1/emulator/{id}/debug/boards/{board}", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::postDebugBoardAction, "/api/v1/emulator/{id}/debug/boards/{board}/actions/{action}", drogon::Post);
+    // The event breakpoint kinds and chip register kinds, and whether each can fire on this machine (core EventKinds)
+    ADD_METHOD_TO(EmulatorAPI::getDebugEventKinds, "/api/v1/emulator/{id}/debug/event-kinds", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::getDisasmPage, "/api/v1/emulator/{id}/disasm/page", drogon::Get);
     // endregion Debug Commands
 
@@ -2205,6 +2207,9 @@ void findMemory(const drogon::HttpRequestPtr& req, std::function<void(const drog
                        const std::string& id, const std::string& board) const;
     void postDebugBoardAction(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
                               const std::string& id, const std::string& board, const std::string& action) const;
+    /// GET /debug/event-kinds - the event breakpoint kinds and chip register kinds (core EventKinds::Catalog)
+    void getDebugEventKinds(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+                            const std::string& id) const;
     void getDisasm(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
                    const std::string& id) const;
     void getDisasmPage(const drogon::HttpRequestPtr& req,

@@ -148,7 +148,11 @@ void ScreenTSConf::DetectRaster()
     _vid.mode = mode;
     _vid.raster = raster[R_360_288];
     if (mode != _mode)
+    {
+        const VideoModeEnum from = _mode;
         SetVideoMode(mode);
+        NoteVideoModeChange(from);
+    }
 }
 
 PictureRect ScreenTSConf::WorkingWindow() const
