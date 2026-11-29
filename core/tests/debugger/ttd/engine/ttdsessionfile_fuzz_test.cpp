@@ -7,7 +7,8 @@
 /// undamaged file's does (damage is found by the CRCs, or the bytes it hit
 /// were not needed, as an index the reader rebuilds by scanning).
 ///
-/// Over four thousand loads, about a second: the reader's acceptance check.
+/// Default run: 830 loads (a fifth of each fixture's rounds), about 0.3 s. Long tier: over four thousand loads,
+/// about a second: the reader's acceptance check.
 ///
 /// F-1 (docs/inprogress/2026-11-08-ttd-branches/test-strategy.md §4): the same on files with branches, made here
 /// (a save of every branch, and a recording folder's files joined) plus the branch table's create records damaged
@@ -346,9 +347,9 @@ void FuzzBranched(const char* name, const std::vector<uint8_t>& original, TimeTr
 
 TEST(TTDSessionFileFuzz_Test, DamageNeverLoadsAnotherSession)
 {
-    Fuzz("synthetic.ttd", 3000, 1);
-    Fuzz("synthetic-unfinished.ttd", 1000, 2);
-    Fuzz("active-demo-converted.ttd", 120, 3);
+    Fuzz("synthetic.ttd", TestTier::Pick(600, 3000), 1);
+    Fuzz("synthetic-unfinished.ttd", TestTier::Pick(200, 1000), 2);
+    Fuzz("active-demo-converted.ttd", TestTier::Pick(30, 120), 3);
 }
 
 TEST(TTDSessionFileFuzz_Test, DamageNeverLoadsAnotherBranch)

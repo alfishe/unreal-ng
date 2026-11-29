@@ -156,6 +156,9 @@ public:
     void BicReg(uint32_t d, uint32_t n, uint32_t m) { Emit(0x0A200000u | (m << 16) | (n << 5) | d); }
     void Rbit(uint32_t d, uint32_t n) { Emit(0x5AC00000u | (n << 5) | d); }
     void LdrbImm(uint32_t t, uint32_t n, uint32_t off) { Emit(0x39400000u | (off << 10) | (n << 5) | t); }
+    void LdrhImm(uint32_t t, uint32_t n, uint32_t off) { Emit(0x79400000u | ((off / 2) << 10) | (n << 5) | t); }
+    void StrbImm(uint32_t t, uint32_t n, uint32_t off) { Emit(0x39000000u | (off << 10) | (n << 5) | t); }
+    void StrhImm(uint32_t t, uint32_t n, uint32_t off) { Emit(0x79000000u | ((off / 2) << 10) | (n << 5) | t); }
 
     void Bind(size_t at, size_t target)
     {
@@ -240,6 +243,17 @@ public:
         for (uint32_t g = 0; g < 16; ++g)
             if (used & (1u << g))
                 _host[g] = kPool[slot++];
+        // the stack page: a region that keeps a1 and reaches memory through it twice or more translates a1's page
+        // once (Prologue) and reaches a1 + imm directly (StackAccess)
+        uint32_t stackOps = 0;
+        for (const RegionBlock& rb : _blocks)
+            for (uint32_t k = 0; k < rb.native; ++k)
+                stackOps += StackOp(rb.insns[k]) ? 1u : 0u;
+        if (!(_written & 2u) && stackOps >= 2 && slot + 2 <= 16)
+        {
+            _stackHost = kPool[slot++];
+            _stackRoom = kPool[slot++];
+        }
         _saved = slot > 7 ? slot - 7 : 0;
         Prologue(used);
 
@@ -270,6 +284,16 @@ public:
                 if (!last.ender || last.conditional)
                     SequentialEnd(rb.end);
             }
+        }
+        for (const Slow& sl : _slow)
+        {
+            // a stack access off the translated page (or no page): the full path, then back
+            _a.Bind(sl.from, _a.Pos());
+            _cur = &_blocks[sl.block];
+            _curIndex = sl.block;
+            _k = sl.k;
+            MemoryAccess(_cur->insns[sl.k]);
+            _a.Bind(_a.B(), sl.back);
         }
         for (const Fixup& f : _toLabel)
             _a.Bind(f.at, _labels[f.block]);
@@ -327,6 +351,75 @@ private:
         for (uint32_t i = 0; i < _saved; i += 2)
             _a.StpPre(19 + i, 20 + i, -16);
         MoveRegs(used, true);
+        if (_stackHost)
+        {
+            // a1's page readable, writable, without code: host pointer of a1 and the bytes from a1 to the page end;
+            // else no room (every stack access takes the full path)
+            const uint32_t a1 = H(1);
+            std::vector<size_t> fail;
+            _a.LsrImm(T1, a1, 22);
+            _a.LdrXRegScaled(T1, XL1, T1);
+            fail.push_back(_a.CbzX(T1));
+            _a.Ubfx(T2, a1, 12, 10);
+            _a.Emit(0x8B000000u | (T2 << 16) | (4u << 10) | (T1 << 5) | T1); // add x1, x1, x2, lsl #4
+            _a.Emit(0x8B000000u | (T2 << 16) | (3u << 10) | (T1 << 5) | T1); // add x1, x1, x2, lsl #3
+            _a.LdrWImm(T2, T1, offsetof(PageEntryLayout, flags));
+            _a.AndImm(T2, T2, static_cast<uint32_t>(LogicalImm32(RegionRead | RegionWrite)));
+            _a.CmpImm12(T2, RegionRead | RegionWrite);
+            fail.push_back(_a.BCond(NE));
+            _a.LdrXImm(T2, T1, offsetof(PageEntryLayout, code));
+            fail.push_back(_a.CbnzX(T2));
+            _a.LdrXImm(T1, T1, offsetof(PageEntryLayout, bias));
+            _a.AddUxtw(_stackHost, T1, a1, 0);
+            _a.AndImm(_stackRoom, a1, static_cast<uint32_t>(LogicalImm32(0xFFF)));
+            _a.Movz(T2, 0x1000);
+            _a.SubReg(_stackRoom, T2, _stackRoom);
+            const size_t done = _a.B();
+            for (size_t f : fail)
+                _a.Bind(f, _a.Pos());
+            _a.Movz(_stackRoom, 0);
+            _a.Bind(done, _a.Pos());
+        }
+    }
+
+    static uint32_t AccessSize(Op op)
+    {
+        switch (op)
+        {
+            case Op::L8ui: case Op::S8i: return 1;
+            case Op::L16ui: case Op::L16si: case Op::S16i: return 2;
+            case Op::L32i: case Op::L32iN: case Op::S32i: case Op::S32iN: case Op::S32nb: return 4;
+            default: return 0;
+        }
+    }
+
+    /// A load / store at a1 + imm inside one page from a1
+    static bool StackOp(const Insn& in)
+    {
+        const uint32_t size = AccessSize(in.op);
+        return size != 0 && in.b == 1 && static_cast<uint32_t>(in.imm) + size <= 0x1000 - 1 &&
+               static_cast<uint32_t>(in.imm) % size == 0;
+    }
+
+    /// The stack access through the translated page: room for imm + size, else the full path out of line
+    void StackAccess(const Insn& in)
+    {
+        const uint32_t size = AccessSize(in.op);
+        const uint32_t imm = static_cast<uint32_t>(in.imm);
+        const uint32_t A = H(in.a);
+        _a.CmpImm12(_stackRoom, imm + size);
+        const size_t slow = _a.BCond(LO);
+        switch (in.op)
+        {
+            case Op::L8ui: _a.LdrbImm(A, _stackHost, imm); break;
+            case Op::L16ui: _a.LdrhImm(A, _stackHost, imm); break;
+            case Op::L16si: _a.LdrhImm(A, _stackHost, imm); _a.Sbfx(A, A, 0, 16); break;
+            case Op::S8i: _a.StrbImm(A, _stackHost, imm); break;
+            case Op::S16i: _a.StrhImm(A, _stackHost, imm); break;
+            case Op::L32i: case Op::L32iN: _a.LdrWImm(A, _stackHost, imm); break;
+            default: _a.StrWImm(A, _stackHost, imm); break;
+        }
+        _slow.push_back({slow, _a.Pos(), _curIndex, _k});
     }
 
     /// Loads (or stores) the guest registers in `mask` from (to) ar[(wb4 + g) & 63]. A window that does not wrap
@@ -717,8 +810,58 @@ private:
         }
     }
 
+    /// A load / store through the full translation (Translate)
+    void MemoryAccess(const Insn& in)
+    {
+        const uint32_t A = H(in.a), B = H(in.b);
+        const uint32_t imm = static_cast<uint32_t>(in.imm);
+        switch (in.op)
+        {
+            case Op::L8ui: case Op::L16ui: case Op::L16si: case Op::L32i: case Op::L32iN:
+            {
+                const uint32_t size = in.op == Op::L8ui ? 1 : (in.op == Op::L16ui || in.op == Op::L16si) ? 2 : 4;
+                _a.AddConst(T0, B, imm, T1);
+                Translate(size, RegionRead, false);
+                if (size == 1)
+                    _a.LdrbReg(A, T1, T0);
+                else if (size == 2)
+                {
+                    _a.LdrhReg(A, T1, T0);
+                    if (in.op == Op::L16si)
+                        _a.Sbfx(A, A, 0, 16);
+                }
+                else
+                    _a.LdrWReg(A, T1, T0, false);
+                return;
+            }
+            case Op::S8i: case Op::S16i: case Op::S32i: case Op::S32iN: case Op::S32nb:
+            {
+                const uint32_t size = in.op == Op::S8i ? 1 : in.op == Op::S16i ? 2 : 4;
+                _a.AddConst(T0, B, imm, T1);
+                Translate(size, RegionWrite, true);
+                if (size == 1)
+                    _a.StrbReg(A, T1, T0);
+                else if (size == 2)
+                    _a.StrhReg(A, T1, T0);
+                else
+                    _a.StrWReg(A, T1, T0, false);
+                return;
+            }
+            default:
+                return;
+        }
+    }
+
     bool EmitInsn(const Insn& in)
     {
+        if (AccessSize(in.op) != 0)
+        {
+            if (_stackHost && StackOp(in))
+                StackAccess(in);
+            else
+                MemoryAccess(in);
+            return true;
+        }
         const uint32_t A = H(in.a), B = H(in.b), C = H(in.c);
         const uint32_t imm = static_cast<uint32_t>(in.imm);
         constexpr Cond VS = static_cast<Cond>(6);
@@ -835,23 +978,6 @@ private:
             case Op::Extw: case Op::Nop: case Op::NopN:
                 return true;
 
-            case Op::L8ui: case Op::L16ui: case Op::L16si: case Op::L32i: case Op::L32iN:
-            {
-                const uint32_t size = in.op == Op::L8ui ? 1 : (in.op == Op::L16ui || in.op == Op::L16si) ? 2 : 4;
-                _a.AddConst(T0, B, imm, T1);
-                Translate(size, RegionRead, false);
-                if (size == 1)
-                    _a.LdrbReg(A, T1, T0);
-                else if (size == 2)
-                {
-                    _a.LdrhReg(A, T1, T0);
-                    if (in.op == Op::L16si)
-                        _a.Sbfx(A, A, 0, 16);
-                }
-                else
-                    _a.LdrWReg(A, T1, T0, false);
-                return true;
-            }
             case Op::L32r:
             {
                 const uint8_t* p = (imm & 0xFFF) <= 0x1000 - 4 ? _xlate(_cpu, imm) : nullptr;
@@ -862,19 +988,6 @@ private:
                 }
                 _a.MovImm64(T0, reinterpret_cast<uintptr_t>(p));
                 _a.LdrWImm(A, T0, 0);
-                return true;
-            }
-            case Op::S8i: case Op::S16i: case Op::S32i: case Op::S32iN: case Op::S32nb:
-            {
-                const uint32_t size = in.op == Op::S8i ? 1 : in.op == Op::S16i ? 2 : 4;
-                _a.AddConst(T0, B, imm, T1);
-                Translate(size, RegionWrite, true);
-                if (size == 1)
-                    _a.StrbReg(A, T1, T0);
-                else if (size == 2)
-                    _a.StrhReg(A, T1, T0);
-                else
-                    _a.StrWReg(A, T1, T0, false);
                 return true;
             }
 
@@ -1109,6 +1222,16 @@ private:
     std::vector<Fixup> _toLabel;
     std::vector<Stub> _stubs;
     std::vector<size_t> _tailFixups;
+    struct Slow
+    {
+        size_t from;  ///< the branch to the full path
+        size_t back;  ///< after the fast access
+        size_t block;
+        uint32_t k;
+    };
+    std::vector<Slow> _slow;
+    uint32_t _stackHost = 0; ///< host register: a1's host address (0: no stack page)
+    uint32_t _stackRoom = 0; ///< host register: bytes from a1 to its page end (0: the full path)
     const RegionBlock* _cur = nullptr;
     size_t _curIndex = 0;
     uint32_t _k = 0;

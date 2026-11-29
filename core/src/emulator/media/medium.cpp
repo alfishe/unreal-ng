@@ -12,6 +12,7 @@
 
 #include "common/filehelper.h"
 #include "emulator/io/storage/sessionwritemap.h"
+#include "platform/fileio.h"
 
 namespace
 {
@@ -209,7 +210,7 @@ bool ExportBlockDevice(IBlockDevice& device, const std::string& path, std::strin
     out.close();
     // Trailing zero sectors were skipped too: the file gets its full size
     std::error_code ec;
-    std::filesystem::resize_file(FileHelper::ToFsPath(path), sectors * IBlockDevice::kSectorSize, ec);
+    platform::ResizeFile(FileHelper::ToFsPath(path), sectors * IBlockDevice::kSectorSize, ec);
     if (ec && error)
         *error = "cannot size " + path + ": " + ec.message();
     return !ec;

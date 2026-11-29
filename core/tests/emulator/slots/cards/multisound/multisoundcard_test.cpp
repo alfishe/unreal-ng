@@ -336,11 +336,14 @@ protected:
         _context->emulatorState.hw_turbo_ratio_applied = 1;
     }
 
-    /// The card with a GS ROM that halts at once (DI : HALT): the tests that do not exercise the GS keep its CPU cheap
+    /// The card with a GS ROM that halts at once (DI : HALT): the tests that do not exercise the GS keep its CPU cheap.
+    /// No MIDI bank: the shipped one is a 32 MB SF2 read and parsed by every card (165-250 ms each); the MIDI tests
+    /// set their own (TinyBank, a missing path)
     MultiSoundCardConfig QuietConfig()
     {
         MultiSoundCardConfig config;
         config.gsRomPath = WriteGsRom("multisound-gs-halt.rom", {0xF3, 0x76});
+        config.midiBankPath.clear();
         return config;
     }
 

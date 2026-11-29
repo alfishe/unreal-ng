@@ -133,6 +133,7 @@ private:
     bool sendRaw(int sock, const std::string& text);
     bool sendLine(int sock, const std::string& line);   // appends '\n'
     bool sendPrompt(int sock);                          // no trailing newline (like ZEsarUX)
+    bool flushPending(int sock);                        // sends what sendRaw queued
     void sendLog(int sock, const std::string& text);    // "log> " prefixed
 
     // Byte read helper shared with the condition evaluator
@@ -156,6 +157,9 @@ private:
     // gets an empty line before the prompt (DeZog splits the chunk on '\n'
     // and requires the prompt to be a line of its own).
     bool m_answerHasData = false;
+    // The answer so far: sendRaw appends, sendPrompt adds the prompt and sends it all in one send(). Two small writes
+    // (the answer, then the prompt) met Nagle's algorithm and the peer's delayed ACK: ~40 ms a command
+    std::string m_pending;
     std::unordered_map<uint16_t, BreakpointEntry> m_breakpoints;
     std::vector<WatchKey> m_watchpoints;
     bool m_historyEnabled = false;

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "_helpers/emulatortesthelper.h"
+#include "_helpers/testtier.h"
 #include "base/featuremanager.h"
 #include "emulator/cpu/core.h"
 #include "emulator/cpu/z80.h"
@@ -202,8 +203,10 @@ TEST(AyStepGate_Test, AFasterHostClockMatchesEveryStepTakenTheFullWay)
 }
 
 // The device sleeps through each silence (the quiet deferral: the gate holds to the next entry) and wakes at the CPU's
-// write in the middle of a frame; three beeps
+// write in the middle of a frame. A beep comes every 167-191 frames (3.4 s of silence and a random wait). The default
+// run: 200 frames, the first silence slept through and the next beep's wake (~0.5 s at load); the long tier: 600
+// frames, three beeps after silences
 TEST(AyStepGate_Test, BeepsAfterSilencesMatchEveryStepTakenTheFullWay)
 {
-    Lockstep(TurboSoundKind::AY, true, 1, false, 600, true);
+    Lockstep(TurboSoundKind::AY, true, 1, false, TestTier::Pick(200, 600), true);
 }

@@ -184,7 +184,7 @@ class ZXPolyGroupPlay_Test : public ZXPolyGroupCorpus_Test
 /// Gameplay: a deterministic input script (menu keys, then Sinclair/QAOP
 /// directions and fire) drives a title past its menu; the group must stay
 /// in lockstep with keys applied at frame boundaries to all four instances.
-/// One title per model for 240 frames; every title for 1500 in the long tier
+/// One title per model for 120 frames (~0.5 s); every title for 1500 in the long tier
 TEST_P(ZXPolyGroupPlay_Test, ScriptedPlayStaysInLockstep)
 {
     const std::string model = std::get<0>(GetParam());
@@ -208,8 +208,8 @@ TEST_P(ZXPolyGroupPlay_Test, ScriptedPlayStaysInLockstep)
         return rng >> 16;
     };
 
-    const unsigned FRAMES = TestTier::Pick(240u, 1500u);   // 4.8 s / 30 s of emulated time
-    const unsigned menuStep = TestTier::Pick(20u, 100u);  // frames per menu key: six of them, then play keys
+    const unsigned FRAMES = TestTier::Pick(120u, 1500u);   // 2.4 s / 30 s of emulated time
+    const unsigned menuStep = TestTier::Pick(10u, 100u);  // frames per menu key: six of them, then play keys
     ZXPolyGroup::Divergence divergence;
     ZXKeysEnum held = ZXKEY_NONE;
     unsigned done = 0;
@@ -275,6 +275,7 @@ class ZXPolyGroupDisk_Test : public ZXPolyGroup_Test, public ::testing::WithPara
 /// four run in lockstep. Boot-bound: TR-DOS loading takes thousands of frames
 TEST_P(ZXPolyGroupDisk_Test, MultiloaderBootsAndRunsInLockstep)
 {
+    SKIP_UNLESS_LONG();
     const ZXPolyDiskCase& param = GetParam();
     const std::string title = std::string(param.file).substr(0, std::string(param.file).find('.')) + "-disk";
 
@@ -382,6 +383,7 @@ TEST_P(ZXPolyGroupModels_Test, MasterResetReturnsToLoaderPhase)
 /// unpacking run for hundreds of frames)
 TEST_P(ZXPolyGroupModels_Test, TestRomPassesAllChecks)
 {
+    SKIP_UNLESS_LONG();
     CreateGroup(GetParam());
     std::string error;
     ASSERT_TRUE(_group->LoadPROM(TestPathHelper::GetTestDataPath("machines/zxpoly/rom/zxpolytest.prom"), &error))
@@ -857,9 +859,11 @@ TEST_P(ZXPolyGroupModels_Test, PictureFollowsTheBeamAtHostSpeed)
 }
 
 /// Running the slaves on worker threads gives the same machine as running them
-/// one after another: identical per-frame composed pictures and CPU state
+/// one after another: identical per-frame composed pictures and CPU state.
+/// Long tier: 150 frames each way (~1.3 s); the default run 60, the key press at frame 40 included (~0.5 s)
 TEST_P(ZXPolyGroupModels_Test, ParallelSlavesMatchSequentialSlaves)
 {
+    const unsigned frames = TestTier::Pick(60u, 150u);
     auto run = [&](bool parallel, std::vector<uint64_t>& hashes) {
         CreateGroup(GetParam());
         _group->SetParallelSlaves(parallel);
@@ -867,7 +871,7 @@ TEST_P(ZXPolyGroupModels_Test, ParallelSlavesMatchSequentialSlaves)
         ASSERT_TRUE(_group->LoadZXP(TestPathHelper::GetTestDataPath("machines/zxpoly/zxp/SummerSanta2022.zxp"), &error))
             << error;
         std::vector<uint32_t> picture;
-        for (unsigned f = 0; f < 150; f++)
+        for (unsigned f = 0; f < frames; f++)
         {
             if (f == 40)
                 _group->PressKey(ZXKEY_1);
@@ -1235,6 +1239,7 @@ TEST_F(ZXPolyGroup_Test, TimeTravelIsRefusedOnEveryMember)
 /// Boot-bound (150 frames on four machines, twice)
 TEST_P(ZXPolyGroupModels_Test, AutomationInputReachesAllFourModules)
 {
+    SKIP_UNLESS_LONG();
     auto run = [&](bool throughAutomation, std::vector<uint64_t>& hashes) {
         CreateGroup(GetParam());
         std::string error;
@@ -1541,6 +1546,7 @@ TEST_F(ZXPolyGroup_Test, AModuleAloneRefusesTimeTravelWithTheReason)
 /// Boot-bound (hundreds of frames on four machines, recorded)
 TEST_P(ZXPolyGroupModels_Test, GroupTimeTravelSeeksAndReplays)
 {
+    SKIP_UNLESS_LONG();
     CreateGroup(GetParam());
     std::string error;
     ASSERT_TRUE(_group->LoadZXP(TestPathHelper::GetTestDataPath("machines/zxpoly/zxp/SummerSanta2022.zxp"), &error))

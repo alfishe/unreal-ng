@@ -49,6 +49,6 @@ public:
     /// Before `image` is opened: undo an interrupted commit. `detail` is a report line when not None
     static Recovery Recover(const std::filesystem::path& image, std::string* detail);
 
-    /// Push a file's written data to the disk (fsync / _commit)
+    /// Push a file's written data to the disk (fsync / _commit; only fflush with platform::DurableWrites() off)
     static bool Sync(const std::filesystem::path& file);
 };

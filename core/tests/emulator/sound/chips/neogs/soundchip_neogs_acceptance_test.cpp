@@ -246,10 +246,13 @@ TEST_F(NeoGSAcceptance_Test, TestNgsDetectsTheCardAndTestsItsPages)
 
 TEST_F(NeoGSAcceptance_Test, FlasherReprogramsTheFlashFromTheSdCard)
 {
+    SKIP_UNLESS_LONG();
     // The NedoPC flasher (ngs/z80/flasher) on the host: it loads NGS_ROM.UPD
     // from the card's SD slot through the loader's command mode, shows its
     // menu, and on ENTER erases and reprograms the loader and main ROM blocks
     // with the card's own CPU, then restarts the card through CPLD port #80.
+    // Long tier: a TR-DOS boot and load, 8 s for the update file, then the
+    // erase and program of two sectors by the card's firmware (~1.1 s at load)
     ASSERT_TRUE(createMachine(4096, NeoGSTestSd::Fat16Mbr));
     auto* ngs = dynamic_cast<SoundChip_NeoGS*>(_emulator->GetContext()->pSoundManager->getGeneralSound());
     ASSERT_NE(ngs, nullptr);
@@ -372,6 +375,7 @@ TEST_F(NeoGSAcceptance_Test, TestEmuNgsPassesWithAnSdCard)
 
 TEST_F(NeoGSAcceptance_Test, NeoPlayerLightPlaysAnMp3FromTheSdCard)
 {
+    SKIP_UNLESS_LONG();
     // Neo Player Light v0.60 (NedoPC ngs/zx/Neo_Player_Light): finds the MP3
     // files on the card, and on "2" streams one to the decoder through the
     // SPI ports (no DMA), polling DREQ
@@ -634,7 +638,10 @@ TEST_P(NeoPlayerLight_Test, FindsTheFilesAndPlaysOnEveryCardLayout)
 
 /// The transport keys of both versions: play, pause (the decoder gets no
 /// data), play again (continues), next file (the 22.05 kHz mono VBR file with
-/// an ID3v2 tag), stop (no data), previous file (back to the first)
+/// an ID3v2 tag), stop (no data), previous file (back to the first).
+/// The default run: play, pause, play again and next file, with shorter waits
+/// after each key (about 220 frames after the player's start); the long tier
+/// adds stop and previous file, two seconds after each play (about 620 frames)
 class NeoPlayerLightKeys_Test : public NeoPlayerLight_Test
 {
 };
@@ -644,30 +651,35 @@ TEST_P(NeoPlayerLightKeys_Test, TransportKeysWork)
     const NplPlayer& player = kNplPlayers[std::get<0>(GetParam())];
     ASSERT_TRUE(start(player, kNplCards[0]));
 
+    // A play: 2 s of it in the long tier, 1 s in the default run (still about 38 decoded frames)
+    const unsigned playFrames = TestTier::Pick(50u, 100u);
+    const unsigned holdFrames = TestTier::Pick(25u, 100u);   // pause: no data meanwhile
     key(ZXKEY_2);
-    _trdos->runFrames(100);
+    _trdos->runFrames(playFrames);
     ASSERT_EQ(mp3()->streamRate(), 44100u) << printable(screen());
     const uint64_t framesPlaying = mp3()->framesDecoded();
-    EXPECT_GT(framesPlaying, 60u);
+    EXPECT_GT(framesPlaying, TestTier::Pick<uint64_t>(20u, 60u));
 
     key(ZXKEY_3); // pause
     uint64_t at = mp3()->bytesReceived();
-    _trdos->runFrames(100);
+    _trdos->runFrames(holdFrames);
     EXPECT_EQ(mp3()->bytesReceived(), at) << "paused: no data to the decoder";
 
     key(ZXKEY_2); // play again: continues
-    _trdos->runFrames(50);
+    _trdos->runFrames(TestTier::Pick(25u, 50u));
     EXPECT_GT(mp3()->bytesReceived(), at);
     EXPECT_NE(screen().find("EYEACHE .MP3"), std::string::npos);
 
     key(ZXKEY_5); // next file: plays at once
-    _trdos->runFrames(100);
+    _trdos->runFrames(playFrames);
     std::string now = screen();
     EXPECT_EQ(mp3()->streamRate(), 22050u) << printable(now);
     EXPECT_EQ(mp3()->streamChannels(), 1);
     EXPECT_NE(now.find("EYE22K  .MP3"), std::string::npos) << printable(now);
     EXPECT_NE(now.find("Play Number:     2"), std::string::npos) << printable(now);
     EXPECT_NE(now.find("22050 Hz"), std::string::npos) << printable(now);
+    if (!TestTier::Long())
+        return;   // stop and previous file: the long tier
 
     key(ZXKEY_4); // stop
     at = mp3()->bytesReceived();
@@ -723,6 +735,7 @@ uint64_t FramebufferHash(Emulator* emulator)
 /// ~70 emulated seconds.
 TEST(NeoGSTheLink_Test, DemoAssemblesItselfAndRunsItsCardRenderedEffects)
 {
+    SKIP_UNLESS_LONG();
     constexpr uint64_t kTStatesPerSecond = 3500000;
     SoundCardScope sound; // TSFM plays the music, NeoGS renders
     auto emulator = EmulatorManager::GetInstance()->CreateEmulatorWithModelAndRAM("thelink", "PENTAGON", 1024, LoggerLevel::LogError);
@@ -790,6 +803,7 @@ std::string TheLinkReleaseDisk()
 /// of host time.
 TEST(NeoGSTheLink_Test, ReleaseDiskBootsIntoTheDemo)
 {
+    SKIP_UNLESS_LONG();
     constexpr uint64_t kTStatesPerSecond = 3500000;
     SoundCardScope sound;
     auto emulator = EmulatorManager::GetInstance()->CreateEmulatorWithModelAndRAM("thelink-scl", "PENTAGON", 1024, LoggerLevel::LogError);
@@ -837,6 +851,7 @@ TEST(NeoGSTheLink_Test, ReleaseDiskBootsIntoTheDemo)
 /// error box (red frame, blue box) with what it found: 512K paging, a classic GS
 TEST(NeoGSTheLink_Test, ReleaseDiskNamesWhatIsMissing)
 {
+    SKIP_UNLESS_LONG();
     constexpr uint64_t kTStatesPerSecond = 3500000;
     struct Machine
     {

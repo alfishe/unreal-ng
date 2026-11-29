@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "_helpers/emulatortesthelper.h"
+#include "_helpers/testtier.h"
 #include "base/featuremanager.h"
 #include "emulator/cpu/core.h"
 #include "emulator/cpu/z80.h"
@@ -275,8 +276,10 @@ TEST(TsfmStepGate_Test, TurboWithoutAudioMatchesEveryStepTakenTheFullWay)
     Lockstep(false, 1, true, 40, false, true);
 }
 
-// ~420 frames: asleep, an SSG write wakes the device, then a CSM expiry with FM muted and one audible (no write)
+// Asleep, an SSG write wakes the device, then a CSM expiry with FM muted (no write; at frame 192 at the latest, after
+// 3.4 s of silence and a random wait) and one audible. The default run: 220 frames, up to the muted CSM's expiries
+// (~0.65 s at load); the long tier: 420 frames, the audible one too
 TEST(TsfmStepGate_Test, BeepsAfterSilencesMatchEveryStepTakenTheFullWay)
 {
-    Lockstep(true, 1, false, 420, true);
+    Lockstep(true, 1, false, TestTier::Pick(220, 420), true);
 }

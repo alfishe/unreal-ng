@@ -17,6 +17,7 @@
 #include "emulator/media/mediamanager.h"
 #include "emulator/memory/atm/evoflash.h"
 #include "emulator/ports/models/portdecoder_scorpion256.h"
+#include "platform/fileio.h"
 
 /// Tests share one process-wide EmulatorManager. An instance a test leaves
 /// registered outlives it and changes what later tests see (sole-instance
@@ -78,6 +79,15 @@ int main(int argc, char **argv)
   // Recordings with the defaults (Auto, a plain EncoderConfig) encode in software: the shards opened a GPU session for
   // each and VideoToolbox refuses past about 20 at once. The tests of the hardware path ask for it
   EncoderConfig::SetHardwareDefault(false);
+  // No Sync waits for the disk (platform::DurableWrites): a test checks what a file holds, never a power loss, and on
+  // Windows each flush of 64 shards writing at once waited for the whole volume's cache
+  platform::SetDurableWrites(false);
+  // stdout fully buffered: on Windows a console (and the MinGW runtime's pipe or file) takes each printf as one
+  // synchronous write, and the Logger writes a line in three. 64 MinGW shards spent about a fifth of their CPU
+  // writing logs through the kernel (xperf, 2026-11-28). gtest flushes stdout after every test: a crash loses only
+  // that test's lines
+  static char stdoutBuffer[64 * 1024];
+  setvbuf(stdout, stdoutBuffer, _IOFBF, sizeof(stdoutBuffer));
   ::testing::InitGoogleTest(&argc, argv);
 
   // The settings folder (FileHelper::GetWritablePath) is this process's scratch folder: files a machine saves there

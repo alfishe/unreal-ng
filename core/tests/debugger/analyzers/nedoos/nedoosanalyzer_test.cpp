@@ -9,6 +9,7 @@
 
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "debugger/analyzers/analyzermanager.h"
 #include "debugger/analyzers/nedoos/nedoosanalyzer.h"
 #include "debugger/analyzers/osaware/osaware_event.h"
@@ -215,6 +216,7 @@ protected:
 /// synthetic program that exits owning pages. Real-ROM + OS boot: slow by nature.
 TEST_F(NedoOsAnalyzer_Boot_Test, DetectsKernelStreamsCallsAndFlagsLeakedPages)
 {
+    SKIP_UNLESS_LONG();
     const auto card = MakeCardWithLeakProgram();
     ASSERT_TRUE(std::filesystem::is_directory(card / "bin"));
 

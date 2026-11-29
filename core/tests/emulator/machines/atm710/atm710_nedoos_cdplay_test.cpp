@@ -20,6 +20,7 @@
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/scratchfolder.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "debugger/debugmanager.h"
 #include "debugger/keyboard/debugkeyboardmanager.h"
 #include "emulator/io/ide/ata/atapicdrom.h"
@@ -84,6 +85,7 @@ namespace
 
 TEST(ATM710NedoOsCdplay_Test, PlaysPausesAndStopsATrack)
 {
+    SKIP_UNLESS_LONG();
     EmulatorManager* manager = EmulatorManager::GetInstance();
     auto emulator = manager->CreateEmulatorWithModelAndRAM("atm710-cdplay", "ATM710", 1024, LoggerLevel::LogError);
     ASSERT_NE(emulator, nullptr);

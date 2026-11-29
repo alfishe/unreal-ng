@@ -655,10 +655,10 @@ TEST_F(FramesByTime_Test, TemporalEffectSwitchCutsTheFrameClock)
         LatchProcessed();
     PresentTimingStats stats = _screen->GetPresentTimingStats();
     EXPECT_EQ(stats.carryNs, 0) << "the delay's step taken at once, not carried";
-    // At least the switch's cut: a worker slower than 4 periods on the wall clock (the first frames of the effect on
-    // a loaded host) cuts as a stall too
+    // At least the switch's cut: the latch times are the host's, and a test thread starved for 4 periods between two
+    // latches (64 loaded shards) cuts once more by the gap. The targets below prove the step was not carried
     EXPECT_GE(stats.cuts, cutsBefore + 1);
-    const uint64_t cutsOn = stats.cuts;
+    const uint64_t cutsAfterSwitch = stats.cuts;
     // The frames after the switch: each due its look-ahead (7 frames) after its end
     std::vector<uint8_t> out(_size);
     PresentFrameInfo info;
@@ -674,7 +674,7 @@ TEST_F(FramesByTime_Test, TemporalEffectSwitchCutsTheFrameClock)
         LatchAndStamp();
     stats = _screen->GetPresentTimingStats();
     EXPECT_EQ(stats.carryNs, 0);
-    EXPECT_GE(stats.cuts, cutsOn + 1);
+    EXPECT_GT(stats.cuts, cutsAfterSwitch);
     while (_screen->CopyNextFrame(serial, out.data(), out.size(), &info, false))
         serial = info.serial;
     EXPECT_EQ(serial, 33u);

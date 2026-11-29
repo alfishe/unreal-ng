@@ -11,6 +11,7 @@
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/gsslot.h"
 #include "_helpers/soundcardscope.h"
+#include "_helpers/testtier.h"
 #include "debugger/ttd/ttdmachineperipherals.h"
 #include "debugger/ttd/ttdperipheralregistry.h"
 #include "_helpers/testpathhelper.h"
@@ -302,14 +303,19 @@ TEST(TTDPeripheralIdTable_Test, NumbersAreStableAndDocumentedInTheFormat)
 /// Phase 2, Step 4: every device of every creatable model, with every sound
 /// card fitted, matches its own descriptor, and the engine's device table
 /// builds from them (dependencies present, time fields inside the state).
-/// Creates 32 machine configurations (no ROM boot): above the 50 ms guideline,
-/// one contract check over every model
+/// Creates machine configurations (no ROM boot), about 50 ms each. Default run: four models with either GS card
+/// (8) and the ZX-MultiSound on three (a Pentagon, the Scorpion that refuses it, an ATM through its CPU socket).
+/// Long tier: every model (36) and every ZX-bus model with the ZX-MultiSound (7)
 TEST(TTDModelStateContract_Test, EveryDeviceMatchesItsDescriptorOnEveryModel)
 {
     SoundCardScope cards{TestSound::All};
+    const std::vector<const char*> allModels = {"48K",   "128k",   "PLUS2", "PLUS2A", "PLUS3",    "PENTAGON",
+                                                "SCORPION", "PROFSCORP", "GMX", "ATM710", "ATM450", "ATM3",
+                                                "PROFI", "PROFI3", "TSL",   "TSL-VDAC2", "SPRINTER", "P2666"};
+    const std::vector<const char*> models =
+        TestTier::Long() ? allModels : std::vector<const char*>{"PENTAGON", "PROFI", "TSL-VDAC2", "SPRINTER"};
     size_t checked = 0;
-    for (const char* model : {"48K", "128k", "PLUS2", "PLUS2A", "PLUS3", "PENTAGON", "SCORPION", "PROFSCORP", "GMX",
-                              "ATM710", "ATM450", "ATM3", "PROFI", "PROFI3", "TSL", "TSL-VDAC2", "SPRINTER", "P2666"})
+    for (const char* model : models)
     {
         for (GSTypeKind gs : {GSTypeKind::Z80, GSTypeKind::NGS})
         {
@@ -342,14 +348,17 @@ TEST(TTDModelStateContract_Test, EveryDeviceMatchesItsDescriptorOnEveryModel)
             EmulatorTestHelper::CleanupEmulator(emulator);
         }
     }
-    EXPECT_EQ(checked, 36u) << "every model is creatable in this build";
+    EXPECT_EQ(checked, models.size() * 2) << "every model is creatable in this build";
 
     // The cards the slots build themselves (the ZX-MultiSound), on every model with a ZX-bus: the card's devices
     // (MultiSound, SAA1099, SAM2695, its GS) next to the machine's own. The card replaces the config's slot set (a GS
     // card would conflict with the card's GS). Where the bus cannot take it (the Scorpion's system port has no +12 V)
     // the card is left out with the reason and nothing is checked; ~25 ms per machine
     std::vector<std::string> fitted;
-    for (const char* model : {"PENTAGON", "SCORPION", "PROFSCORP", "ATM3", "TSL", "ATM710", "ATM450"})
+    const std::vector<const char*> busModels =
+        TestTier::Long() ? std::vector<const char*>{"PENTAGON", "SCORPION", "PROFSCORP", "ATM3", "TSL", "ATM710", "ATM450"}
+                         : std::vector<const char*>{"PENTAGON", "SCORPION", "ATM710"};
+    for (const char* model : busModels)
     {
         SCOPED_TRACE(std::string(model) + " + ZX-MultiSound");
         const bool atm = std::string(model) == "ATM710" || std::string(model) == "ATM450";
@@ -393,8 +402,11 @@ TEST(TTDModelStateContract_Test, EveryDeviceMatchesItsDescriptorOnEveryModel)
         EXPECT_TRUE(registry.CheckDeviceTable(tableError)) << tableError;
         EXPECT_EQ(registry.DeviceEntries().size(), registry.Count());
     }
-    EXPECT_EQ(fitted, (std::vector<std::string>{"PENTAGON", "PROFSCORP", "ATM3", "TSL", "ATM710", "ATM450"}))
-        << "every ZX-bus but the Scorpion's (no +12 V) takes the card";
+    std::vector<std::string> expectedFitted;
+    for (const char* model : busModels)
+        if (std::string(model) != "SCORPION")
+            expectedFitted.push_back(model);
+    EXPECT_EQ(fitted, expectedFitted) << "every ZX-bus but the Scorpion's (no +12 V) takes the card";
 }
 
 namespace

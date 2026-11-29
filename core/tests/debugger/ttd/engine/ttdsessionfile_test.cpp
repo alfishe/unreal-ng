@@ -9,8 +9,9 @@
 /// session is read-only.
 ///
 /// The corpus's ZX-MultiSound sessions are recorded in the test process first
-/// (ttdmultisoundsessions.h). Decodes every checkpoint of the corpus twice: an
-/// acceptance check of a few seconds, not a unit test.
+/// (ttdmultisoundsessions.h), in the long tier only. Default run: two stored
+/// sessions (a 128K recording, a port journal of a tape load), about 0.5 s each.
+/// Long tier: every checkpoint of the whole corpus decoded twice, a few seconds.
 
 #include <gtest/gtest.h>
 
@@ -63,11 +64,13 @@ std::vector<fs::path> CorpusFiles()
     return files;
 }
 
-/// One session of each kind (a 128K recording, a port journal of a tape load, a slot card); the whole corpus in the
-/// long tier (about 0.5 s a session)
+/// A 128K recording and a port journal of a tape load (stored: no recording first); the whole corpus, the slot-card
+/// sessions recorded in this process too, in the long tier (about 0.5 s a session)
 std::vector<fs::path> CorpusSample()
 {
-    return TestTier::Sample(CorpusFiles(), {"idle_session.ttd", "greenberet-load.ttd", "multisound-zxevo.ttd"});
+    if (TestTier::Long())
+        return CorpusFiles();
+    return TestTier::Sample(StoredFiles(), {"idle_session.ttd", "greenberet-load.ttd"});
 }
 
 TTDSessionSaveParams Params(uint32_t perPart = 50)
@@ -192,7 +195,7 @@ protected:
 TEST_F(TTDSessionFile_Test, EveryCorpusSessionSurvivesTheFile)
 {
     const auto files = CorpusSample();
-    ASSERT_GE(files.size(), 3u);
+    ASSERT_GE(files.size(), TestTier::Long() ? 3u : 2u);
     for (const fs::path& file : files)
     {
         SCOPED_TRACE(file.filename().string());
@@ -569,7 +572,7 @@ TEST(TTDSessionWriter_Test, AWriteErrorKeepsTheFileValid)
     EXPECT_EQ(loaded.CheckpointCount(), reader.Parts().size() * 5);
 }
 
-/// The emulator dies while recording (a child process aborts with parts
+/// The emulator dies while recording (a child process exits at once with parts
 /// still queued and one half written): the file opens up to its last
 /// complete part, and those parts load back exactly (FR-13)
 TEST(TTDSessionWriterDeathTest, ACrashKeepsTheCompleteParts)
@@ -607,7 +610,9 @@ TEST(TTDSessionWriterDeathTest, ACrashKeepsTheCompleteParts)
                 rec.Frame();
                 writer.Collect(rec.engine);
             }
-            std::abort();
+            // The process dies at once (no destructors, no atexit, queued parts lost), as std::abort would, without
+            // the core dump an abort costs where cores are collected
+            std::_Exit(3);
         },
         "");
 

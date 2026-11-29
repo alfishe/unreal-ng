@@ -20,6 +20,7 @@
 
 #include "_helpers/processmemory.h"
 #include "_helpers/scratchfolder.h"
+#include "_helpers/testtier.h"
 #include "common/filehelper.h"
 #include "emulator/io/storage/rawimage.h"
 #include "emulator/io/storage/sessionwritemap.h"
@@ -195,10 +196,12 @@ TEST(SparseMemory_Test, HoldsWrittenChunksAndItsTable)
     EXPECT_EQ(card.StoredBytes(), kMiB);
 }
 
-/// Resident memory per mode. 64 MiB moves through each mode (about 1.5 s in all, over the 50 ms rule on purpose):
-/// small enough for the suite, large enough that a mode holding its data stands out from the allocator's noise
+/// Resident memory per mode. 64 MiB moves through each mode (~2.5 s in all): large enough that a mode holding its
+/// data stands out from the allocator's noise, so no shorter run can fail for the claim. Long tier only; the default
+/// run keeps the exact accounting tests above (SessionMemory_Test, SparseMemory_Test)
 TEST(MediaMemory_Test, ResidentGrowthPerMode)
 {
+    SKIP_UNLESS_LONG();
     ScratchFolder folder("media-memory");
     SpillHere here(folder.Path());
     constexpr uint64_t kSectors = 64 * kMiB / 512;

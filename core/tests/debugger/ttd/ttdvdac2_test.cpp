@@ -14,7 +14,11 @@
 /// uploaded to RAM_G by DMA, scrolled every frame, so every frame differs and
 /// RAM_G is full. Runtime: booting the program to its scrolling picture and
 /// drawing 1024 x 768 FT812 frames takes about a second (justified: a real
-/// program on the real machine is the point).
+/// program on the real machine is the point). That boot is the floor of every
+/// test here, so the default run keeps two of them (TTDVdac2_Test: the seek by
+/// frame and the seek while RAM_G changes, each with a shorter recording) and the
+/// card check that needs no program (TTDVdac2Card_Test). Long tier: the rest
+/// (TTDVdac2Long_Test) and the full recordings.
 
 #include <gtest/gtest.h>
 
@@ -28,6 +32,7 @@
 #include <vector>
 
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "base/featuremanager.h"
 #include "debugger/ttd/timetravelcontroller.h"
 #include "emulator/cpu/core.h"
@@ -68,6 +73,13 @@ protected:
 
     void SetUp() override
     {
+        ASSERT_NO_FATAL_FAILURE(CreateMachine());
+        ASSERT_NO_FATAL_FAILURE(StartProgram());
+    }
+
+    /// The TS-Conf machine with the VDAC2 card, its FT812 ready, time travel on
+    void CreateMachine()
+    {
         _emulator = EmulatorManager::GetInstance()->CreateEmulatorWithModel("ttd-vdac2", "TSL-VDAC2", LoggerLevel::LogError);
         ASSERT_NE(_emulator, nullptr);
         _context = _emulator->GetContext();
@@ -82,7 +94,11 @@ protected:
         FeatureManager* fm = _emulator->GetFeatureManager();
         fm->setFeature(Features::kDebugMode, true);
         fm->setFeature(Features::kTimeTravel, true);
+    }
 
+    /// test6.spg loaded and run until it scrolls its picture (the boot: about a second)
+    void StartProgram()
+    {
         const std::string program =
             (TestPathHelper::FindProjectRoot() / "testdata" / "machines" / "tsconf" / "vdac2-sdk" / "test6.spg").string();
         LoaderSPG loader(_context, program);
@@ -167,8 +183,26 @@ protected:
     }
 };
 
+/// The card alone, no program: the checks that need no boot
+class TTDVdac2Card_Test : public TTDVdac2_Test
+{
+protected:
+    void SetUp() override { ASSERT_NO_FATAL_FAILURE(CreateMachine()); }
+};
+
+/// The long tier only: the program's boot (about a second) is the floor of each of these
+class TTDVdac2Long_Test : public TTDVdac2_Test
+{
+protected:
+    void SetUp() override
+    {
+        SKIP_UNLESS_LONG();
+        TTDVdac2_Test::SetUp();
+    }
+};
+
 /// The FT812 is in the checkpoints: its blobs are registered and sized
-TEST_F(TTDVdac2_Test, ChipBlobsAreRecorded)
+TEST_F(TTDVdac2Card_Test, ChipBlobsAreRecorded)
 {
     const auto ids = _context->pPortDecoder->GetTTDModelStateTypes();
     EXPECT_NE(std::find(ids.begin(), ids.end(), ttd::TTDDeviceType::Vdac2Memory), ids.end());
@@ -178,12 +212,12 @@ TEST_F(TTDVdac2_Test, ChipBlobsAreRecorded)
 }
 
 /// Seek by frame number: picture of the frame's end, and state, memory and the
-/// metrics block exactly as live at {f, 0}
+/// metrics block exactly as live at {f, 0}. Default run: 6 frames recorded, 4 seeks; long tier: 10 frames, 6 seeks
 TEST_F(TTDVdac2_Test, SeekByFrameMatchesTheLiveRun)
 {
     std::map<uint64_t, Moment> stateAt;
     std::map<uint64_t, std::vector<uint32_t>> finalPicture;
-    Record(10, stateAt, finalPicture);
+    Record(TestTier::Pick(6u, 10u), stateAt, finalPicture);
 
     const uint64_t first = finalPicture.begin()->first + 1;  // the first frame has a full lead-in in the session
     const uint64_t last = finalPicture.rbegin()->first;
@@ -193,7 +227,10 @@ TEST_F(TTDVdac2_Test, SeekByFrameMatchesTheLiveRun)
     ASSERT_GE(distinct.size(), finalPicture.size() / 2) << "the pictures must differ, or a seek proves nothing";
     int inexact = 0;
     // Back and forth, so every seek restores against a different live state
-    for (uint64_t f : {last, first, first + 4, first + 1, last - 1, first + 2})
+    const std::vector<uint64_t> seeks = TestTier::Long()
+                                            ? std::vector<uint64_t>{last, first, first + 4, first + 1, last - 1, first + 2}
+                                            : std::vector<uint64_t>{last, first, first + 2, last - 1};
+    for (uint64_t f : seeks)
     {
         SCOPED_TRACE(f);
         // By frame number: the picture at the end of the frame
@@ -225,7 +262,7 @@ TEST_F(TTDVdac2_Test, SeekByFrameMatchesTheLiveRun)
 /// framebuffer): after a seek the FT812 picture of that position, and a throwaway replay that composes
 /// nothing for the user (a frame-cache build) leaves it alone. Found with Zuma on 2026-10-08: the queue
 /// kept the picture from before the seek
-TEST_F(TTDVdac2_Test, TheMonitorShowsTheSeekedPicture)
+TEST_F(TTDVdac2Long_Test, TheMonitorShowsTheSeekedPicture)
 {
     std::map<uint64_t, Moment> stateAt;
     std::map<uint64_t, std::vector<uint32_t>> finalPicture;
@@ -248,7 +285,7 @@ TEST_F(TTDVdac2_Test, TheMonitorShowsTheSeekedPicture)
 }
 
 /// Seek to a T-state inside a frame: the FT812 frame drawn up to there over its previous frame
-TEST_F(TTDVdac2_Test, SeekInsideFrameShowsTheFrameDrawnSoFar)
+TEST_F(TTDVdac2Long_Test, SeekInsideFrameShowsTheFrameDrawnSoFar)
 {
     struct Probe
     {
@@ -336,7 +373,8 @@ std::vector<uint8_t> RamGWriterProgram(const std::vector<std::pair<uint32_t, uin
 /// live machine, stopped there, showed the FT812 frame that finished last instead of the frame in flight. Found
 /// with Metal Slug on VDAC4 (it writes RAM_G all the time), 2026-11-27: some seeks showed another picture than the
 /// live machine at the same position while the state was exact. Every position, at every FT812 phase, shows the
-/// live picture; one in the session's first frame, which no replay can draw, says so in the check
+/// live picture; one in the session's first frame, which no replay can draw, says so in the check.
+/// Default run: 5 positions; long tier: 10
 TEST_F(TTDVdac2_Test, SeekShowsTheLivePictureWhileRamGChanges)
 {
     // The program stops test6 (its own drawing would overwrite the display list); a frame first lets the
@@ -385,7 +423,10 @@ TEST_F(TTDVdac2_Test, SeekShowsTheLivePictureWhileRamGChanges)
     ASSERT_EQ(inFirstFrame.frame, firstFrame);
     _emulator->RunNFrames(2, true);
     // 14 MHz frame: 4 x 71680 T-states. Positions early in a frame and late, at drifting FT812 phases
-    for (uint32_t t : {3000u, 150000u, 9000u, 270000u, 30000u, 60000u, 5000u, 90000u, 15000u, 1000u})
+    const std::vector<uint32_t> positions = TestTier::Long() ? std::vector<uint32_t>{3000u, 150000u, 9000u, 270000u, 30000u,
+                                                                                     60000u, 5000u, 90000u, 15000u, 1000u}
+                                                             : std::vector<uint32_t>{3000u, 150000u, 9000u, 270000u, 30000u};
+    for (uint32_t t : positions)
     {
         _emulator->RunTStates(t, true);
         // What the rule shows at this moment on a live machine: the FT812 frame in flight over the one before.
@@ -428,7 +469,7 @@ TEST_F(TTDVdac2_Test, SeekShowsTheLivePictureWhileRamGChanges)
 }
 
 /// A session written to a stream and read back seeks to the same pictures and state
-TEST_F(TTDVdac2_Test, SavedSessionReplaysTheSame)
+TEST_F(TTDVdac2Long_Test, SavedSessionReplaysTheSame)
 {
     std::map<uint64_t, Moment> stateAt;
     std::map<uint64_t, std::vector<uint32_t>> finalPicture;
@@ -456,7 +497,7 @@ TEST_F(TTDVdac2_Test, SavedSessionReplaysTheSame)
 
 /// With the history limit: the FT812 blobs go with the evicted checkpoints, and what
 /// stays (also after saving and loading) seeks to the live pictures and state
-TEST_F(TTDVdac2_Test, HistoryLimitKeepsTheChipRight)
+TEST_F(TTDVdac2Long_Test, HistoryLimitKeepsTheChipRight)
 {
     _ttd->SetHistoryLimit(6, 0);
     std::map<uint64_t, Moment> stateAt;
@@ -492,7 +533,7 @@ TEST_F(TTDVdac2_Test, HistoryLimitKeepsTheChipRight)
 /// number the FT812 frame that finished last by the end of that machine frame, after
 /// a seek inside a frame plus the lines of the frame in flight drawn so far - each
 /// equal to the live run at the same moment (line-budget-metrics.md §3.3)
-TEST_F(TTDVdac2_Test, PresentedMetricsFollowTheScreen)
+TEST_F(TTDVdac2Long_Test, PresentedMetricsFollowTheScreen)
 {
     Vdac2Control::FrameMetrics m;
     _card->SetMeasureAlways(true);

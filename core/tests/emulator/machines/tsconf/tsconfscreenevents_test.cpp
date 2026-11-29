@@ -12,6 +12,7 @@
 
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "base/featuremanager.h"
 #include "emulator/emulator.h"
 #include "emulator/cpu/core.h"
@@ -89,8 +90,11 @@ TEST(TsConfScreenEvents_Test, SpritesOverTilesMatchThePerInstructionDraw)
     CompareFrames("spg/sprites.spg", 25);
 }
 
+// Long tier: the first slide needs its ~60 frames of unpacking on both machines (~1.2 s), no shorter run reaches it; the
+// default run keeps the sprites, the boot and the DMA cases
 TEST(TsConfScreenEvents_Test, SlideShowWithItsUnpackingMatchesThePerInstructionDraw)
 {
+    SKIP_UNLESS_LONG();
     CompareFrames("spg/slideshow.spg", 70);
 }
 

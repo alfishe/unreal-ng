@@ -23,6 +23,7 @@
 #include "emulator/memory/atm/evoavr.h"
 #include "emulator/emulatormanager.h"
 #include "emulator/emulator.h"
+#include "platform/fileio.h"
 
 #include <cstdio>
 #include <fstream>
@@ -1038,7 +1039,8 @@ TEST(ZXEvoSdSlot_Test, LargeSparseImage)
         create.write("HEAD", 4);
     }
     // Only extended, never written past the head: NTFS would zero-fill up to a late write
-    std::filesystem::resize_file(imagePath, kSize);
+    std::error_code sized;
+    ASSERT_TRUE(platform::ResizeFile(imagePath, kSize, sized)) << sized.message();
 
     Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator("ATM3", LoggerLevel::LogError);
     ASSERT_NE(emulator, nullptr);

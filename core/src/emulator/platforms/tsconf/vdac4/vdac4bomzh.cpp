@@ -34,10 +34,12 @@ constexpr uint32_t kWindowEnd = 0x2000;
 constexpr uint32_t kQueue = 0x40000;
 constexpr uint32_t kQueueEnd = 0x80000;
 
-constexpr uint32_t kLinkId = 0x5644'4334;   // "VDC4"
 constexpr uint32_t kSizeKey = 0x535A;
+
+// The core the model draws like (bomzh.h): the LINK VERSION the ESP reads is that core's
+static_assert(Vdac4BomzhCore::kVersion == BZ_CORE_VERSION, "kVersion follows the vendored model's core");
+
 constexpr uint32_t kBootKey = 0x424F'4F54;  // "BOOT"
-constexpr uint32_t kGrayTag = 0x47u << 24;
 /// M_SEL = 0 and the Evo's SPI quiet this long after M_SEL was 1: the Evo was reset (IDLE_CLKS, 0.5 s)
 constexpr uint64_t kIdleMs = 500;
 /// WRITE data goes to SDRAM in pieces of this many words
@@ -68,11 +70,6 @@ bool Overlap(uint32_t a, uint32_t aBytes, uint32_t b, uint32_t bBytes)
     if (aBytes == 0 || bBytes == 0)
         return false;
     return ((a - b) & mask) < bBytes || ((b - a) & mask) < aBytes;
-}
-
-uint32_t Gray(uint32_t value)
-{
-    return value ^ (value >> 1);
 }
 
 /// bz_exec's lengths: the words of the command `w0` starts, 0 for a word that starts none
@@ -132,7 +129,7 @@ uint32_t Vdac4BomzhCore::LinkRead(uint32_t address) const
     switch (address)
     {
         case kRegId:
-            return kLinkId;
+            return BZ_CORE_ID;
         case kRegVersion:
             return kVersion;
         case kRegStatus:
@@ -144,7 +141,7 @@ uint32_t Vdac4BomzhCore::LinkRead(uint32_t address) const
         case kRegFifoFree:
             return kQueueWords;
         case kRegFreeGray:
-            return kGrayTag | Gray(kQueueWords);
+            return bz_free_gray(kQueueWords);
         case kRegFrames:
             return _frames;
         case kRegEvoPage:

@@ -3,7 +3,9 @@
 // with the fast-forward off, and are compared at every checkpoint through every driver that allows it: RunNFrames,
 // RunTStates chunks that end inside idle stretches, and MainLoop's frame (the GUI's run).
 //
-// Boot-bound: every case boots two machines (turbo) and runs about 200 frames on each.
+// Boot-bound: every case boots two machines (turbo) and runs about 200 frames on each. The TS-Conf cases (a heavier
+// frame, per-step fetches at 14 MHz) drive 10 frames (about 20 with the chunks and MainLoop's frames) in the default run,
+// 100 in the long tier (UNREAL_LONG_TESTS=1).
 
 #include "stdafx.h"
 #include "pch.h"
@@ -19,6 +21,7 @@
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/soundcardscope.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "base/featuremanager.h"
 #include "debugger/breakpoints/breakpointmanager.h"
 #include "debugger/debugmanager.h"
@@ -261,6 +264,10 @@ protected:
     TapTimes _perStepTaps;  ///< the exec taps' sinks: they outlive the machines (TearDown)
     TapTimes _inOneGoTaps;
 
+    /// The frames a TS-Conf case drives: 10 in the default run (still thousands of idle fetches, every driver), 100 in
+    /// the long tier
+    static int TsConfFrames() { return TestTier::Pick(10, 100); }
+
     /// TS-Conf register `reg` through its port (#rrAF)
     static void TsConfWrite(Run& run, uint8_t reg, uint8_t value)
     {
@@ -299,7 +306,7 @@ TEST_F(HaltedIdle_Test, HaltLoopAtm3) { Compare("ATM3", nullptr, 0x8000, true); 
 TEST_F(HaltedIdle_Test, HaltLoopTsConf)
 {
     _setup = [](Run& run) { TsConfWrite(run, TsConfReg::SysConfig, 0x00); };
-    Compare("TSL", nullptr, 0x8000, true);
+    Compare("TSL", nullptr, 0x8000, true, TsConfFrames());
 }
 // A cache hit takes no DRAM cycle: in one go up to the INT
 TEST_F(HaltedIdle_Test, HaltLoopTsConfCached)
@@ -308,18 +315,18 @@ TEST_F(HaltedIdle_Test, HaltLoopTsConfCached)
         TsConfWrite(run, TsConfReg::SysConfig, 0x00);
         TsConfWrite(run, TsConfReg::CacheConfig, 0x04);
     };
-    Compare("TSL", nullptr, 0x8000, true);
+    Compare("TSL", nullptr, 0x8000, true, TsConfFrames());
 }
 TEST_F(HaltedIdle_Test, HaltLoopTsConf7MHz)
 {
     _setup = [](Run& run) { TsConfWrite(run, TsConfReg::SysConfig, 0x01); };
-    Compare("TSL", nullptr, 0x8000, true);
+    Compare("TSL", nullptr, 0x8000, true, TsConfFrames());
 }
 // 14 MHz: every DRAM fetch waits for the arbiter, one per step
 TEST_F(HaltedIdle_Test, HaltLoopTsConf14MHz)
 {
     _setup = [](Run& run) { TsConfWrite(run, TsConfReg::SysConfig, 0x02); };
-    Compare("TSL", nullptr, 0x8000, false);
+    Compare("TSL", nullptr, 0x8000, false, TsConfFrames());
 }
 // The frame and the line INT in IM 2 (EI : RET at #A200): the CPU wakes at every line end
 TEST_F(HaltedIdle_Test, HaltLoopTsConfLineInt)
@@ -338,7 +345,7 @@ TEST_F(HaltedIdle_Test, HaltLoopTsConfLineInt)
         TsConfWrite(run, TsConfReg::SysConfig, 0x00);
         TsConfWrite(run, TsConfReg::IntMask, 0x03);
     };
-    Compare("TSL", nullptr, 0x8000, true, 100, 100);
+    Compare("TSL", nullptr, 0x8000, true, TsConfFrames(), 100);
 }
 
 // The HALT in slow memory: the fetch after it is contended, so it runs one per step (on the Pentagon it is not)

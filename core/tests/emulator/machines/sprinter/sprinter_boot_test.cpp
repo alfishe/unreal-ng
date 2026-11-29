@@ -43,6 +43,7 @@
 #include "_helpers/busreport.h"
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "common/filehelper.h"
 #include "debugger/analyzers/rom-print/screenocr.h"
 #include "pch.h"
@@ -474,6 +475,7 @@ TEST_F(SprinterBoot_Test, FloppySlots_FourWd1793Drives)
 // Boot-bound (BIOS POST, SETUP, DSS from the floppy at 21 MHz): ~2.7 s host time with the turbo mode
 TEST_F(SprinterBoot_Test, Dss162_BootsFromTheHdFloppyToThePrompt)
 {
+    SKIP_UNLESS_LONG();
     const std::string image = TestPathHelper::GetTestDataPath("machines/sprinter/dss_1_62_92.img");
     if (!FileHelper::FileExists(image))
         GTEST_SKIP() << "testdata/machines/sprinter/dss_1_62_92.img is missing";
@@ -519,6 +521,7 @@ TEST_F(SprinterBoot_Test, Dss162_BootsFromTheHdFloppyToThePrompt)
 // Boot-bound (BIOS, DSS, the launcher, TR-DOS): ~4 s host time with the turbo mode
 TEST_F(SprinterBoot_Test, Dss162_SpectrumModeTrDosReadsATrd)
 {
+    SKIP_UNLESS_LONG();
     const std::string image = TestPathHelper::GetTestDataPath("machines/sprinter/dss_1_62_92.img");
     const std::string trd = TestPathHelper::GetTestDataPath("loaders/trd/zx-format8.trd");
     if (!FileHelper::FileExists(image) || !FileHelper::FileExists(trd))
@@ -634,6 +637,7 @@ uint8_t SetupChecksum(const Ds12887& rtc)
 // Boot-bound (the logo, SETUP and its restart: ~400 frames of real ROM), the turbo mode on
 TEST_F(SprinterBoot_Test, Bios304_SetupSavesSettingToCmos)
 {
+    SKIP_UNLESS_LONG();
     const std::string cmosPath = TestPathHelper::GetUniqueTestScratchPath("sprinter-acc2.cmos");
     std::strncpy(_context->config.sprinter.cmos_path, cmosPath.c_str(), sizeof(_context->config.sprinter.cmos_path) - 1);
     Ds12887& rtc = _decoder->GetRtc();
@@ -707,6 +711,7 @@ TEST_F(SprinterBoot_Test, Bios304_SetupSavesSettingToCmos)
 // Boot-bound (BIOS POST, SETUP, the slave probe, DSS from the hard disk): ~500 frames of real ROM, the turbo mode on
 TEST_F(SprinterBoot_Test, Dss162_BootsFromAHardDiskImage)
 {
+    SKIP_UNLESS_LONG();
     const std::string image = DssHddFile("dss-hdd.img", "ver\r\nmkdir c:\\s3b\r\n");
     if (image.empty())
         GTEST_SKIP() << "testdata/machines/sprinter/dss_1_62_92.img is missing";
@@ -744,6 +749,7 @@ TEST_F(SprinterBoot_Test, Dss162_BootsFromAHardDiskImage)
 // register write while BSY). Boot-bound like ACC-4 (~500 frames, turbo)
 TEST_F(SprinterBoot_Test, Dss162_IdeDriverIsCleanOnTheBus)
 {
+    SKIP_UNLESS_LONG();
     const std::string image = DssHddFile("dss-bus.img", "ver\r\n");
     if (image.empty())
         GTEST_SKIP() << "testdata/machines/sprinter/dss_1_62_92.img is missing";
@@ -769,6 +775,7 @@ TEST_F(SprinterBoot_Test, Dss162_IdeDriverIsCleanOnTheBus)
 // Boot-bound (BIOS POST, the slave probe, DSS from the hard disk): ~500 frames of real ROM, the turbo mode on
 TEST_F(SprinterBoot_Test, ComposeDssGraftedUtilFolder)
 {
+    SKIP_UNLESS_LONG();
     const std::string image = DssHddFile("dss-graft-base.img", "ver\r\n");
     if (image.empty())
         GTEST_SKIP() << "testdata/machines/sprinter/dss_1_62_92.img is missing";
@@ -802,6 +809,7 @@ TEST_F(SprinterBoot_Test, ComposeDssGraftedUtilFolder)
 // Boot-bound (BIOS POST, the slave probe, DSS from the hard disk): ~500 frames of real ROM, the turbo mode on
 TEST_F(SprinterBoot_Test, ComposeDssGuestWriteAttributed)
 {
+    SKIP_UNLESS_LONG();
     const std::string image = DssHddFile("dss-attr-base.img", "ver\r\n");
     if (image.empty())
         GTEST_SKIP() << "testdata/machines/sprinter/dss_1_62_92.img is missing";
@@ -842,6 +850,7 @@ TEST_F(SprinterBoot_Test, ComposeDssGuestWriteAttributed)
 // Boot-bound (BIOS POST, the slave probe, DSS from the hard disk, two boots): ~1000 frames of real ROM, turbo mode
 TEST_F(SprinterBoot_Test, ComposeCommitBootsFromTheBase)
 {
+    SKIP_UNLESS_LONG();
     const std::string image = DssHddFile("dss-commit-base.img", "ver\r\n");
     if (image.empty())
         GTEST_SKIP() << "testdata/machines/sprinter/dss_1_62_92.img is missing";
@@ -883,6 +892,7 @@ TEST_F(SprinterBoot_Test, ComposeCommitBootsFromTheBase)
 // Boot-bound (BIOS POST, the slave probe, DSS from the hard disk, two boots): ~1000 frames of real ROM, turbo mode
 TEST_F(SprinterBoot_Test, ComposeDeltaSurvivesRestart)
 {
+    SKIP_UNLESS_LONG();
     const std::string image = DssHddFile("dss-delta-base.img", "ver\r\n");
     if (image.empty())
         GTEST_SKIP() << "testdata/machines/sprinter/dss_1_62_92.img is missing";
@@ -957,6 +967,7 @@ TEST_F(SprinterBoot_Test, ComposeDeltaSurvivesRestart)
 // Boot-bound (BIOS POST, the slave probe, DSS from the hard disk, four boots): ~2000 frames of real ROM, turbo mode
 TEST_F(SprinterBoot_Test, ComposeFlatImageBootsAlone)
 {
+    SKIP_UNLESS_LONG();
     const std::string image = DssHddFile("dss-flat-base.img", "ver\r\n");
     if (image.empty())
         GTEST_SKIP() << "testdata/machines/sprinter/dss_1_62_92.img is missing";
@@ -1208,6 +1219,7 @@ TEST_F(SprinterBoot_Test, Bios306_Dss171BootsFromACompactFlashCard)
 // Boot-bound (BIOS POST, SETUP and the IDE scan of three BIOS images per test, ~300-500 frames each), turbo mode on
 TEST_F(SprinterBoot_Test, EmptyChannels_DiskOnThePrimaryMasterOnly)
 {
+    SKIP_UNLESS_LONG();
     const std::string image = BlankHddFile("ide-empty-pm.img");
     ASSERT_FALSE(image.empty());
     ExpectIdeDetection([&] { InsertHdd(image, "ide0.master"); }, [](const std::string& unit) { return unit == "Primary Master" ? "UNREAL-NG HDD" : "None"; },
@@ -1217,11 +1229,13 @@ TEST_F(SprinterBoot_Test, EmptyChannels_DiskOnThePrimaryMasterOnly)
 
 TEST_F(SprinterBoot_Test, EmptyChannels_NoDrives)
 {
+    SKIP_UNLESS_LONG();
     ExpectIdeDetection([] {}, [](const std::string&) { return "None"; }, [](const std::string&) { return true; });
 }
 
 TEST_F(SprinterBoot_Test, EmptyChannels_DiskOnTheSecondaryMasterOnly)
 {
+    SKIP_UNLESS_LONG();
     const std::string image = BlankHddFile("ide-empty-sm.img");
     ASSERT_FALSE(image.empty());
     ExpectIdeDetection([&] { InsertHdd(image, "ide1.master"); }, [](const std::string& unit) { return unit == "Secondary Master" ? "UNREAL-NG HDD" : "None"; },
@@ -1277,6 +1291,7 @@ TEST_F(SprinterBoot_Test, RealHdd_Dss16293BootsFromTheZxmak2Vhd)
 // Boot-bound (BIOS POST, SETUP, the slave probe, DSS from the hard disk), the turbo mode on
 TEST_F(SprinterBoot_Test, Dss162_BootsFromAChdAndSavesTheGuestWrites)
 {
+    SKIP_UNLESS_LONG();
     const std::string image = DssHddFile("dss-hdd-for-chd.img", "ver\r\nmkdir c:\\chd\r\n");
     if (image.empty())
         GTEST_SKIP() << "testdata/machines/sprinter/dss_1_62_92.img is missing";
@@ -1466,6 +1481,7 @@ bool PutRootFile(std::vector<uint8_t>& disk, const std::string& name11, const st
 // Boot-bound (BIOS, DSS from the floppy, the program): ~3 s host time with the turbo mode
 TEST_F(SprinterBoot_Test, Dss162_AccTestCopiesItsPictureWithTheAccelerator)
 {
+    SKIP_UNLESS_LONG();
     const std::string image = TestPathHelper::GetTestDataPath("machines/sprinter/dss_1_62_92.img");
     const std::string program = TestPathHelper::GetTestDataPath("machines/sprinter/software/acctest.exe");
     if (!FileHelper::FileExists(image) || !FileHelper::FileExists(program))
@@ -1516,6 +1532,7 @@ TEST_F(SprinterBoot_Test, Dss162_AccTestCopiesItsPictureWithTheAccelerator)
 // Boot-bound (BIOS, DSS, Flex Navigator loading from the floppy): ~6 s host time with the turbo mode
 TEST_F(SprinterBoot_Test, Dss162_FlexNavigatorDrawsWithTheAccelerator)
 {
+    SKIP_UNLESS_LONG();
     const std::string image = TestPathHelper::GetTestDataPath("machines/sprinter/dss_1_62_92.img");
     if (!FileHelper::FileExists(image))
         GTEST_SKIP() << "testdata/machines/sprinter/dss_1_62_92.img is missing";
@@ -1767,6 +1784,7 @@ protected:
 // with the turbo mode
 TEST_F(SprinterFlexNavigator_Test, Dss162_Fn110KeysAndMouse)
 {
+    SKIP_UNLESS_LONG();
     const std::string image = TestPathHelper::GetTestDataPath("machines/sprinter/dss_1_62_92.img");
     if (!FileHelper::FileExists(image))
         GTEST_SKIP() << "testdata/machines/sprinter/dss_1_62_92.img is missing";

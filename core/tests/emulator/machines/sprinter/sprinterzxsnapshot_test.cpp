@@ -23,6 +23,7 @@
 #include "loaders/snapshot/snapshotcapture.h"
 #include "loaders/snapshot/snapshotpipeline.h"
 #include "loaders/snapshot/snapshotpolicy.h"
+#include "_helpers/testtier.h"
 
 namespace
 {
@@ -257,6 +258,7 @@ TEST_F(SprinterZxSnapshot_Test, ASnaGoesIntoTheCellTable)
 // Z80 and SZX go the same road, and a 48K snapshot leaves the paging the way a 128K runs a 48K program
 TEST_F(SprinterZxSnapshot_Test, Z80AndSzxAndA48kSnapshot)
 {
+    SKIP_UNLESS_LONG();
     ToTheZxMenu();
     Memory& memory = *_context->pMemory;
     const SprinterPldState& pld = _decoder->GetPldState();
@@ -282,6 +284,7 @@ TEST_F(SprinterZxSnapshot_Test, Z80AndSzxAndA48kSnapshot)
 // The mode is made by setting the CNF bit the 48K launcher modes set (the PLD's clean rule), not by booting one
 TEST_F(SprinterZxSnapshot_Test, A128kSnapshotIsRefusedWhereTheModeHasNo7ffdPaging)
 {
+    SKIP_UNLESS_LONG();
     ToTheZxMenu();
     SprinterPldState& pld = _decoder->GetPldState();
     pld.cnf = static_cast<uint8_t>(pld.cnf | 0x20);   // CNF bit 5: #7FFD clean (off)
@@ -300,6 +303,7 @@ TEST_F(SprinterZxSnapshot_Test, A128kSnapshotIsRefusedWhereTheModeHasNo7ffdPagin
 // A bank whose cell points at the port table or the launcher's marker page is not RAM for programs: refused
 TEST_F(SprinterZxSnapshot_Test, ABankWithoutARamPageIsRefused)
 {
+    SKIP_UNLESS_LONG();
     ToTheZxMenu();
     SprinterPldState& pld = _decoder->GetPldState();
     pld.Cell(0xF3) = SprinterMemory::kPortTablePage;
@@ -553,6 +557,7 @@ TEST_F(SprinterZxSnapshot_Test, ASprinterThatRunsNoZxModeIsNoTarget)
 
 TEST_F(SprinterZxSnapshot_Test, ASprinterZxModeMovesOutToA128k)
 {
+    SKIP_UNLESS_LONG();
     ToTheZxMenu();
     const SprinterPldState& pld = _decoder->GetPldState();
     for (uint16_t bank = 0; bank < 8; bank++)

@@ -13,9 +13,10 @@
 /// stored: the test records them with the engine in its own process first
 /// (ttdmultisoundsessions.h) and loads them like the stored ones, on a machine
 /// with the card in ZX-bus slot 1 (ttdslotcards.h).
-/// Over the 50 ms budget (~8 s): nine sessions (two of them recorded here
-/// first), each loaded, seeked 55 times and replayed; this is the engine
-/// corpus's only C++ gate.
+/// Default run: two stored sessions (a 48K demo, the TurboSound FM), each loaded,
+/// seeked 16 times and 6 frames replayed (well under a second). Long tier (~8 s):
+/// all nine sessions (the two ZX-MultiSound ones recorded here first), 25 frames
+/// replayed each; this is the engine corpus's only C++ gate.
 
 #include <gtest/gtest.h>
 
@@ -61,9 +62,10 @@ std::vector<fs::path> EngineCorpus()
             if (entry.path().extension() == ".ttd")
                 files.push_back(entry.path());
     std::sort(files.begin(), files.end());
-    // The ZX-MultiSound sessions, recorded by the engine in this process
-    for (const fs::path& recorded : ttdtest::MultiSoundSessions())
-        files.push_back(recorded);
+    // The ZX-MultiSound sessions, recorded by the engine in this process (about 0.7 s): the long tier only
+    if (TestTier::Long())
+        for (const fs::path& recorded : ttdtest::MultiSoundSessions())
+            files.push_back(recorded);
     return files;
 }
 
@@ -202,11 +204,11 @@ protected:
 TEST_F(TimeTravelControllerCorpus_Test, EveryFixtureLoadsRestoresAndContinuesExactly)
 {
     const std::vector<fs::path> corpus = EngineCorpus();
-    ASSERT_GE(corpus.size(), 9u) << "testdata/ttd/engine/ should hold the engine-recorded corpus";
-    // A 48K demo, a quiet 128K session, the TurboSound FM; every fixture in the long tier (about 0.4 s each)
-    const std::vector<fs::path> files =
-        TestTier::Sample(corpus, {"active_demo.ttd", "idle_session.ttd", "tsfm_tech_support.ttd"});
-    ASSERT_EQ(files.size(), TestTier::Long() ? corpus.size() : 3u);
+    ASSERT_GE(corpus.size(), TestTier::Long() ? 9u : 7u)
+        << "testdata/ttd/engine/ should hold the engine-recorded corpus";
+    // A 48K demo and the TurboSound FM; every fixture in the long tier (about 0.4 s each)
+    const std::vector<fs::path> files = TestTier::Sample(corpus, {"active_demo.ttd", "tsfm_tech_support.ttd"});
+    ASSERT_EQ(files.size(), TestTier::Long() ? corpus.size() : 2u);
 
     for (const fs::path& file : files)
     {
@@ -226,10 +228,10 @@ TEST_F(TimeTravelControllerCorpus_Test, EveryFixtureLoadsRestoresAndContinuesExa
         for (const size_t index : {size_t(0), size_t(50), size_t(51), count - 1})
             ASSERT_NO_FATAL_FAILURE(SeekToCheckpoint(index));
 
-        // What the recording shows at checkpoints 38..45 (..62 in the long tier), then the same frames run live
+        // What the recording shows at checkpoints 38..43 (..62 in the long tier), then the same frames run live
         // from checkpoint 37 of the loaded session
         constexpr size_t kFrom = 37;
-        const size_t replay = TestTier::Pick<size_t>(8, 25);
+        const size_t replay = TestTier::Pick<size_t>(6, 25);
         std::vector<LiveMachine> recorded;
         for (size_t step = 1; step <= replay; ++step)
         {

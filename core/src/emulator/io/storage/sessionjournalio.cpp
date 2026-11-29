@@ -10,6 +10,7 @@
 #include <thread>
 
 #include "common/filehelper.h"
+#include "platform/fileio.h"
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -133,9 +134,9 @@ bool SessionJournalFile::ReadAt(uint64_t offset, void* data, size_t size) const
 bool SessionJournalFile::Sync()
 {
 #if defined(_WIN32)
-    return _handle && FlushFileBuffers(static_cast<HANDLE>(_handle));
+    return _handle && (!platform::DurableWrites() || FlushFileBuffers(static_cast<HANDLE>(_handle)));
 #else
-    return _fd >= 0 && ::fsync(_fd) == 0;
+    return _fd >= 0 && (!platform::DurableWrites() || ::fsync(_fd) == 0);
 #endif
 }
 

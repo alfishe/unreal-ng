@@ -42,6 +42,7 @@
 
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "common/filehelper.h"
 #include "debugger/analyzers/basic-lang/basicencoder.h"
 #include "debugger/disassembler/z80disasm.h"
@@ -1880,6 +1881,7 @@ void ATM710Game2048Repro_Test::RunScenario(bool forensic)
 
 TEST_F(ATM710Game2048Repro_Test, RunBootReachesGameScreen)
 {
+    SKIP_UNLESS_LONG();
     // Fast regression pass first. If anything fails, replay the identical
     // scenario with the full forensic capture so a red run still prints the
     // complete diagnostic dump (bus/M1 traces, FDC timeline, page dumps).

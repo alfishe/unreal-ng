@@ -218,7 +218,7 @@ TEST(Vdac4BomzhCore_Test, RegistersAtReset)
     Vdac4BomzhCore core;
     ASSERT_TRUE(core.IsReady());
     EXPECT_EQ(core.LinkRead(0x00), 0x56444334u);
-    EXPECT_EQ(core.LinkRead(0x04), 0x51010003u);
+    EXPECT_EQ(core.LinkRead(0x04), 0x51010004u);
     EXPECT_EQ(core.LinkRead(0x08), 1u << 2) << "mem_ready only";
     EXPECT_EQ(core.LinkRead(0x0C), 2048u);
     EXPECT_EQ(core.LinkRead(0x1C), 0x4700'0C00u) << "tag + gray(2048)";

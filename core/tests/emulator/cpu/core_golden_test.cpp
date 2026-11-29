@@ -10,8 +10,9 @@
 // memory map), run with UNREALNG_RECORD_CORE_GOLDEN=1 and paste the printed
 // table below.
 //
-// Runtime justification: 10 runs x 2 modes x 150 frames; about a second on
-// the development machine.
+// Long tier: every row (11 runs x 2 modes x 150 frames, ~4 s). The default run
+// checks two rows, the 48K boot and the Pentagon demo snapshot, in both modes
+// (~0.7 s); recording always runs every row.
 
 #include <gtest/gtest.h>
 
@@ -21,6 +22,7 @@
 
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "base/featuremanager.h"
 #include "debugger/ttd/machinestatehash.h"
 #include "debugger/ttd/ttdcheckpoint.h"
@@ -131,8 +133,14 @@ Result run(const Golden& g, bool debug)
 TEST(CoreGolden, EveryModelRunsExactlyAsRecordedInFastAndDebugMode)
 {
     const bool record = std::getenv("UNREALNG_RECORD_CORE_GOLDEN") != nullptr;
+    const bool everyRow = record || TestTier::Long();
     for (const Golden& g : kGolden)
     {
+        // Default run: a plain ROM boot and a demo run from a snapshot
+        const bool sampled = (std::string(g.model) == "48K" && !g.snapshot) ||
+                             (std::string(g.model) == "PENTAGON" && g.snapshot);
+        if (!everyRow && !sampled)
+            continue;
         const std::string what = std::string(g.model) + (g.snapshot ? std::string(" + ") + g.snapshot : "");
         SCOPED_TRACE(what);
         const Result fast = run(g, false);
