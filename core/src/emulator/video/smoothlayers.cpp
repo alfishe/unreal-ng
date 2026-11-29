@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "common/threadpool.h"
+#include "sysdefs.h"
 
 namespace smoothmotion
 {
@@ -46,89 +47,148 @@ struct View
     const uint32_t* Row(int x, int y) const { return origin + static_cast<ptrdiff_t>(y) * stride + x; }
 };
 
-/// `out` = the sums of `in` (width x height) over the window of `radius` round every pixel, clipped to the picture:
-/// per row, the column sums of the window's rows, then the window along the row
-template <typename T>
-void WindowSums(const uint8_t* in, int width, int height, int radius, T* out, std::vector<int>& column)
+/// `out` = the sums of a 0/1 image `in` (width x height) over the window of `radius` round every pixel, clipped to
+/// the picture: per row the window along it (zeros past the row's ends; at most 2 radius + 1, a byte), by sums of
+/// 1, 2, 4 ... pixels each the sum of two of the step before (no running sum: every byte of a row at once); then per
+/// column the window's rows of those, kept in a ring of rows. A row of zeros or of ones (sparse changes, paper a
+/// vector fits) takes a row worked out once. Not inlined: inlined into the per-vector pass, gcc stopped making vector
+/// code of its compares (too many aliasing checks)
+/// to[x] += from[x] for n bytes (restrict: clang makes vector code of it only so)
+inline void AddBytes(uint8_t* __restrict to, const uint8_t* __restrict from, int n)
 {
-    column.assign(width, 0);
+    for (int x = 0; x < n; x++)
+        to[x] = static_cast<uint8_t>(to[x] + from[x]);
+}
+
+/// to[x] = a[x] + b[x] for n bytes (a, b only read)
+inline void SumBytes(uint8_t* __restrict to, const uint8_t* __restrict a, const uint8_t* __restrict b, int n)
+{
+    for (int x = 0; x < n; x++)
+        to[x] = static_cast<uint8_t>(a[x] + b[x]);
+}
+
+template <typename T>
+UNREAL_NOINLINE void WindowSums(const uint8_t* in, int width, int height, int radius, T* out,
+                                LayerFlow::WindowBuffers& buffers)
+{
+    const int span = 2 * radius + 1, padded = width + 2 * radius, ring = span + 1;
+    buffers.padded.assign(static_cast<size_t>(padded), 0);
+    buffers.level.resize(static_cast<size_t>(2 * padded));
+    buffers.rows.resize(static_cast<size_t>(ring + 2) * width);
+    buffers.kinds.resize(static_cast<size_t>(ring));
+    buffers.column.assign(static_cast<size_t>(width), 0);
     // local pointers: a byte store may alias a vector's own pointer, its reload would stop the vectorizer
-    int* const sums = column.data();
-    for (int y = 0; y < std::min(radius, height); y++)
+    uint8_t *const row = buffers.padded.data(), *const level = buffers.level.data();
+    uint16_t* const column = buffers.column.data();
+    uint8_t *const zeros = buffers.rows.data() + static_cast<size_t>(ring) * width, *const ones = zeros + width;
+    // the window along `from` (width bytes) into `to`: `sums` holds the sums of `step` pixels from each on (the
+    // padded row, then two buffers in turn), the window's span taken as the sum of its binary digits' steps
+    const auto along = [&](const uint8_t* from, uint8_t* to) {
+        std::memcpy(row + radius, from, static_cast<size_t>(width));
+        const uint8_t* sums = row;
+        bool first = true;
+        for (int step = 1, at = 0, turn = 0;; step *= 2, turn ^= 1)
+        {
+            if (span & step)
+            {
+                if (first)
+                    std::memcpy(to, sums + at, static_cast<size_t>(width));
+                else
+                    AddBytes(to, sums + at, width);
+                first = false;
+                at += step;
+            }
+            if (2 * step > span)
+                break;
+            uint8_t* const next = level + turn * padded;
+            SumBytes(next, sums, sums + step, padded - step);
+            sums = next;
+        }
+    };
+    std::fill(zeros, zeros + width, uint8_t{0});
+    std::fill(ones, ones + width, uint8_t{1});
+    along(ones, ones);
+    // per ring slot its row: its own (0), zeros or ones (1, 2)
+    uint8_t* const kindOf = buffers.kinds.data();
+    const auto ringAt = [&](int y) {
+        const size_t slot = static_cast<size_t>(y % ring);
+        return kindOf[slot] == 0 ? buffers.rows.data() + slot * width : kindOf[slot] == 1 ? zeros : ones;
+    };
+    // the row y's window along it into its ring slot
+    const auto rowAt = [&](int y) {
+        const uint8_t* const from = in + static_cast<size_t>(y) * width;
+        uint8_t any = 0, all = 1;
         for (int x = 0; x < width; x++)
-            sums[x] += in[static_cast<size_t>(y) * width + x];
+        {
+            any |= from[x];
+            all &= from[x];
+        }
+        const size_t slot = static_cast<size_t>(y % ring);
+        kindOf[slot] = !any ? 1 : all ? 2 : 0;
+        if (kindOf[slot] == 0)
+            along(from, buffers.rows.data() + slot * width);
+        return ringAt(y);
+    };
+    for (int y = 0; y < std::min(radius, height); y++)
+    {
+        const uint8_t* const sums = rowAt(y);
+        for (int x = 0; x < width; x++)
+            column[x] = static_cast<uint16_t>(column[x] + sums[x]);
+    }
     for (int y = 0; y < height; y++)
     {
-        if (y + radius < height)
-        {
-            const uint8_t* enter = in + static_cast<size_t>(y + radius) * width;
-            for (int x = 0; x < width; x++)
-                sums[x] += enter[x];
-        }
-        if (y - radius - 1 >= 0)
-        {
-            const uint8_t* leave = in + static_cast<size_t>(y - radius - 1) * width;
-            for (int x = 0; x < width; x++)
-                sums[x] -= leave[x];
-        }
-        T* line = out + static_cast<size_t>(y) * width;
-        int sum = 0;
-        for (int x = 0; x < std::min(radius, width); x++)
-            sum += sums[x];
-        if (width > 2 * radius + 1)
-        {
-            // the window enters, slides, leaves: no clipping tests in the row
-            int x = 0;
-            for (; x <= radius; x++)
-            {
-                sum += sums[x + radius];
-                line[x] = static_cast<T>(sum);
-            }
-            for (; x + radius < width; x++)
-            {
-                sum += sums[x + radius] - sums[x - radius - 1];
-                line[x] = static_cast<T>(sum);
-            }
-            for (; x < width; x++)
-            {
-                sum -= sums[x - radius - 1];
-                line[x] = static_cast<T>(sum);
-            }
-            continue;
-        }
+        const uint8_t* const enter = y + radius < height ? rowAt(y + radius) : zeros;
+        const uint8_t* const leave = y - radius - 1 >= 0 ? ringAt(y - radius - 1) : zeros;
+        T* const line = out + static_cast<size_t>(y) * width;
         for (int x = 0; x < width; x++)
         {
-            if (x + radius < width)
-                sum += sums[x + radius];
-            if (x - radius - 1 >= 0)
-                sum -= sums[x - radius - 1];
+            const uint16_t sum = static_cast<uint16_t>(column[x] + enter[x] - leave[x]);
+            column[x] = sum;
             line[x] = static_cast<T>(sum);
         }
     }
 }
 
-/// `counts` = per kBlock x kBlock block of a 0/1 image (width x height), its ones (a block's 64 at most)
+/// `counts` = per kBlock x kBlock block of a 0/1 image (width x height), its ones (a block's 64 at most): a block
+/// row's rows added up first (every byte of a row at once), then a block's eight sums at once
 void BlockCounts(const uint8_t* ones, int width, int height, uint8_t* counts)
 {
     constexpr int kb = MotionField::kBlock;
     static_assert(kb == 8, "a block's row is one 64-bit word");
+    constexpr int kSpan = 256;  // the columns added up at a time: whole blocks
     const int blocksWide = (width + kb - 1) / kb, blocksHigh = (height + kb - 1) / kb;
-    std::fill(counts, counts + static_cast<size_t>(blocksWide) * blocksHigh, uint8_t{0});
-    for (int y = 0; y < height; y++)
+    for (int j = 0; j < blocksHigh; j++)
     {
-        const uint8_t* row = ones + static_cast<size_t>(y) * width;
-        uint8_t* line = counts + static_cast<size_t>(y / kb) * blocksWide;
-        int i = 0;
-        for (; (i + 1) * kb <= width; i++)
+        const int y0 = j * kb, y1 = std::min(y0 + kb, height);
+        for (int x0 = 0; x0 < width; x0 += kSpan)
         {
-            // Eight bytes of 0 or 1: their sum is the top byte of the word times 0x01..01 (no carry: 8 at most).
-            // std::popcount without a popcnt instruction in the build's baseline is a library call per word
-            uint64_t word;
-            std::memcpy(&word, row + i * kb, sizeof(word));
-            line[i] = static_cast<uint8_t>(line[i] + ((word * 0x0101010101010101ull) >> 56));
+            const int count = std::min(kSpan, width - x0);
+            uint8_t sums[kSpan];
+            std::memcpy(sums, ones + static_cast<size_t>(y0) * width + x0, static_cast<size_t>(count));
+            for (int y = y0 + 1; y < y1; y++)
+            {
+                const uint8_t* const row = ones + static_cast<size_t>(y) * width + x0;
+                for (int x = 0; x < count; x++)
+                    sums[x] = static_cast<uint8_t>(sums[x] + row[x]);
+            }
+            uint8_t* const line = counts + static_cast<size_t>(j) * blocksWide + x0 / kb;
+            int i = 0;
+            for (; (i + 1) * kb <= count; i++)
+            {
+                // Eight bytes of 8 at most: their sum is the top byte of the word times 0x01..01 (no carry: 64 at
+                // most)
+                uint64_t word;
+                std::memcpy(&word, sums + i * kb, sizeof(word));
+                line[i] = static_cast<uint8_t>((word * 0x0101010101010101ull) >> 56);
+            }
+            if (i * kb < count)
+            {
+                int sum = 0;
+                for (int x = i * kb; x < count; x++)
+                    sum += sums[x];
+                line[i] = static_cast<uint8_t>(sum);
+            }
         }
-        for (int x = i * kb; x < width; x++)
-            line[i] = static_cast<uint8_t>(line[i] + row[x]);
     }
 }
 
@@ -157,8 +217,12 @@ bool ExplainsIn(const Reader& a, const Reader& b, int width, int height, int bi,
 class CpuEvidence final : public LayerFlow::Evidence
 {
 public:
-    using Top = LayerFlow::TopOf;
-    using TopBlock = std::array<std::array<Top, 2>, static_cast<size_t>(MotionField::kBlock) * MotionField::kBlock>;
+    /// per vector, a block's pixels (a bit each, row by row) it fits and the ones it holds the most support at
+    /// (of the vectors fitting the pixel)
+    struct Masks
+    {
+        std::array<uint64_t, LayerFlow::kMaxVectors> fit, own;
+    };
 
     /// `answers`, `askOf`: the caller's buffers
     CpuEvidence(const View& a, int blocksWide, const std::vector<V>& all, const uint8_t* fits, const uint16_t* support,
@@ -187,9 +251,9 @@ public:
             if (answer >= 0)
                 return answer;
         }
-        TopBlock top;
-        TopsOf(block, top);
-        return OwnOf(block, c, s, top);
+        Masks masks;
+        MasksOf(block, masks);
+        return OwnOf(block, c, s, masks);
     }
 
     void Ask(const std::vector<std::pair<size_t, int>>& blocks, const std::vector<LayerFlow::Edge>& edges) override
@@ -207,18 +271,18 @@ public:
             _askVector[i] = blocks[i].second;
         }
         const auto work = [&](int i0, int i1) {
-            TopBlock top;
+            Masks masks;
             for (int i = i0; i < i1; i++)
             {
                 const auto [block, c] = blocks[i];
-                TopsOf(block, top);
+                MasksOf(block, masks);
                 for (int s = 0; s < _n; s++)
                     if (!(_all[s] == V{}) && Slower(_all[s], _all[c]))
                     {
                         int* answer = &_answers[(static_cast<size_t>(i) * _n + s) * 2];
-                        answer[0] = OwnOf(block, s, -1, top);
+                        answer[0] = OwnOf(block, s, -1, masks);
                         if (answer[0] > 0)
-                            answer[1] = OwnOf(block, c, s, top);
+                            answer[1] = OwnOf(block, c, s, masks);
                     }
             }
         };
@@ -308,61 +372,98 @@ private:
 
     static constexpr int kAskParts = 12;  ///< the asks' split over a pool
 
-    /// per pixel of the block, the two fitting vectors with the most support (equals: the earlier first)
-    void TopsOf(size_t block, TopBlock& topAt) const
+    /// The block's masks, of the vectors fitting some of it (the others none)
+    void MasksOf(size_t block, Masks& masks) const
     {
         const int kb = MotionField::kBlock;
         const int x0 = static_cast<int>(block % _blocksWide) * kb, x1 = std::min(x0 + kb, _a.width);
         const int y0 = static_cast<int>(block / _blocksWide) * kb, y1 = std::min(y0 + kb, _a.height);
+        const int wide = x1 - x0;
         // the vectors fitting some of the block, in order
         std::array<int, LayerFlow::kMaxVectors> fitting;
         int count = 0;
         for (int u = 0; u < _n; u++)
+        {
+            masks.fit[static_cast<size_t>(u)] = masks.own[static_cast<size_t>(u)] = 0;
             if (_fitCounts[u * _blocks + block] > 0)
                 fitting[static_cast<size_t>(count++)] = u;
-        for (int y = y0; y < y1; y++)
-            for (int x = x0; x < x1; x++)
+        }
+        // per pixel the most support of the vectors fitting it (-1: none; support is at most 33 x 33)
+        std::array<int16_t, kBlockPixels> most;
+        most.fill(-1);
+        for (int k = 0; k < count; k++)
+        {
+            const size_t plane = static_cast<size_t>(fitting[static_cast<size_t>(k)]) * _pixels;
+            for (int y = y0; y < y1; y++)
             {
-                auto& top = topAt[static_cast<size_t>(y - y0) * kb + (x - x0)];
-                top = {};
-                const size_t q = static_cast<size_t>(y) * _a.width + x;
-                for (int k = 0; k < count; k++)
-                {
-                    const int u = fitting[static_cast<size_t>(k)];
-                    const size_t uq = static_cast<size_t>(u) * _pixels + q;
-                    if (!_fits[uq])
-                        continue;
-                    Top t{u, _support[uq]};
-                    for (auto& slot : top)
-                        if (t.support > slot.support)
-                            std::swap(t, slot);
-                }
+                const size_t q = plane + static_cast<size_t>(y) * _a.width + x0;
+                const uint8_t* const fits = _fits + q;
+                const uint16_t* const support = _support + q;
+                int16_t* const line = most.data() + static_cast<size_t>(y - y0) * kb;
+                // branch free, a full row eight at once: fits ? support : -1
+                const auto most8 = [&](int n) {
+                    for (int x = 0; x < n; x++)
+                    {
+                        const int16_t mask = static_cast<int16_t>(-static_cast<int16_t>(fits[x] != 0));
+                        const int16_t value = static_cast<int16_t>((static_cast<int16_t>(support[x]) & mask) | ~mask);
+                        line[x] = std::max(line[x], value);
+                    }
+                };
+                if (wide == kb)
+                    most8(kb);
+                else
+                    most8(wide);
             }
+        }
+        for (int k = 0; k < count; k++)
+        {
+            const int u = fitting[static_cast<size_t>(k)];
+            const size_t plane = static_cast<size_t>(u) * _pixels;
+            uint64_t fit = 0, own = 0;
+            for (int y = y0; y < y1; y++)
+            {
+                const size_t q = plane + static_cast<size_t>(y) * _a.width + x0;
+                const uint8_t* const fits = _fits + q;
+                const uint16_t* const support = _support + q;
+                const int16_t* const line = most.data() + static_cast<size_t>(y - y0) * kb;
+                // a row's eight 0/1 bytes to eight bits: byte i times 0x0102040810204080 lands on bit 56 + i (no
+                // carry); the row's place in the masks the same for every vector, whatever the byte order
+                uint8_t fitRow[MotionField::kBlock] = {}, ownRow[MotionField::kBlock] = {};
+                for (int x = 0; x < wide; x++)
+                {
+                    fitRow[x] = fits[x] ? 1 : 0;
+                    ownRow[x] = static_cast<uint8_t>(fitRow[x] & (static_cast<int16_t>(support[x]) == line[x] ? 1 : 0));
+                }
+                uint64_t fitWord, ownWord;
+                std::memcpy(&fitWord, fitRow, sizeof(fitWord));
+                std::memcpy(&ownWord, ownRow, sizeof(ownWord));
+                const int shift = (y - y0) * kb;
+                fit |= ((fitWord * 0x0102040810204080ull) >> 56) << shift;
+                own |= ((ownWord * 0x0102040810204080ull) >> 56) << shift;
+            }
+            masks.fit[static_cast<size_t>(u)] = fit;
+            masks.own[static_cast<size_t>(u)] = own;
+        }
+    }
+
+    /// The ones of a word (std::popcount without a popcnt instruction in the build's baseline is a library call)
+    static int Ones(uint64_t bits)
+    {
+        bits -= (bits >> 1) & 0x5555555555555555ull;
+        bits = (bits & 0x3333333333333333ull) + ((bits >> 2) & 0x3333333333333333ull);
+        bits = (bits + (bits >> 4)) & 0x0F0F0F0F0F0F0F0Full;
+        return static_cast<int>((bits * 0x0101010101010101ull) >> 56);
     }
 
     /// own(c, s) in the block: the pixels c fits and s (if any) does not, less those another vector explains with
-    /// more support. Of the vectors other than c and s fitting a pixel, the one with the most support is the first
-    /// of the two that is not c: s fits none of the pixels counted
-    int OwnOf(size_t block, int c, int s, const TopBlock& topAt) const
+    /// more support. Of the two fitting vectors with the most support (the earlier of equals first), the one that
+    /// is not c is the most of the others (s fits none of the pixels counted): it has more than c where c's support
+    /// is under the pixel's most, never where c's is the most
+    int OwnOf(size_t block, int c, int s, const Masks& masks) const
     {
         if (_fitCounts[c * _blocks + block] == 0)
             return 0;
-        const int kb = MotionField::kBlock;
-        const int x0 = static_cast<int>(block % _blocksWide) * kb, x1 = std::min(x0 + kb, _a.width);
-        const int y0 = static_cast<int>(block / _blocksWide) * kb, y1 = std::min(y0 + kb, _a.height);
-        int count = 0;
-        for (int y = y0; y < y1; y++)
-            for (int x = x0; x < x1; x++)
-            {
-                const size_t q = static_cast<size_t>(y) * _a.width + x;
-                if (!_fits[static_cast<size_t>(c) * _pixels + q] ||
-                    (s >= 0 && _fits[static_cast<size_t>(s) * _pixels + q]))
-                    continue;
-                const auto& top = topAt[static_cast<size_t>(y - y0) * kb + (x - x0)];
-                const Top& other = top[0].vector == c ? top[1] : top[0];
-                count += !(other.vector >= 0 && other.support > _support[static_cast<size_t>(c) * _pixels + q]);
-            }
-        return count;
+        return Ones(masks.own[static_cast<size_t>(c)] & (s >= 0 ? ~masks.fit[static_cast<size_t>(s)] : ~uint64_t{0}));
     }
 
     const View& _a;
@@ -872,7 +973,7 @@ void LayerFlow::Compose(const Picture& pictureP, const Picture& pictureA, const 
     auto &fits = _fits, &score = _score, &usableAt = _usable;
     auto &changed = _changed, &explained = _explained, &calm = _calm;
     auto& support = _support;
-    auto &column = _column, &sums = _sums, &unexplained = _unexplained;
+    auto &sums = _sums, &unexplained = _unexplained;
     fits.resize(pixels * n);
     score.resize(pixels * n);
     support.resize(pixels * n);
@@ -883,14 +984,22 @@ void LayerFlow::Compose(const Picture& pictureP, const Picture& pictureA, const 
     explained.assign(pixels, 0);
     const auto shift = [&](int c) { return (w * c + kOne / 2) >> 8; };
     for (int y = 0; y < height; y++)
+    {
+        const uint32_t *const rowA = a.Row(0, y), *const rowB = b.Row(0, y);
+        uint8_t* const line = changed.data() + static_cast<size_t>(y) * width;
         for (int x = 0; x < width; x++)
-            changed[static_cast<size_t>(y) * width + x] = a.At(x, y) != b.At(x, y);
+            line[x] = rowA[x] != rowB[x];
+    }
     // stopped: the pixels with no change from a to b anywhere in the window
-    WindowSums(changed.data(), width, height, kRadius, sums.data(), column);
+    WindowSums(changed.data(), width, height, kRadius, sums.data(), _window);
     for (size_t q = 0; q < pixels; q++)
         calm.data()[q] = sums.data()[q] == 0;
     // per vector its fits, score and support; the moving ones' explained changes. Split over the pool by vectors,
     // each part with its own buffers, its explained changes or'ed in after (the same whatever the split)
+    // per moving vector and block, the changes it explains there (the cover's candidates below)
+    const size_t blocks = _layers.allowed.size();
+    std::vector<uint8_t>& changeCounts = _changeCounts;
+    changeCounts.resize(blocks * n);
     const int parts = _pool ? std::min(n, kVectorParts) : 1;
     const int perPart = (n + parts - 1) / parts;
     _parts.resize(static_cast<size_t>(parts));
@@ -928,33 +1037,35 @@ void LayerFlow::Compose(const Picture& pictureP, const Picture& pictureA, const 
                 for (int x0 = 0; x0 < width; x0 += kChunk)
                 {
                     const int count = std::min(kChunk, width - x0);
-                    uint32_t fit32[kChunk], stay32[kChunk], change32[kChunk];
+                    uint8_t fit8[kChunk], stay8[kChunk], change8[kChunk];
                     for (int i = 0; i < count; i++)
                     {
                         const int x = x0 + i;
                         const uint32_t va = sampleA[x], vb = sampleB[x];
-                        const uint32_t fit = (va == sampleOn[x]) & ((hereA[x] == onB[x]) | (hereB[x] == fromA[x]));
-                        fit32[i] = fit;
-                        stay32[i] = hereP[x] == va;
-                        change32[i] = fit & (va != vb) & (vb == sampleFrom[x]);
+                        const bool fit = (va == sampleOn[x]) & ((hereA[x] == onB[x]) | (hereB[x] == fromA[x]));
+                        fit8[i] = fit;
+                        stay8[i] = hereP[x] == va;
+                        change8[i] = fit & (va != vb) & (vb == sampleFrom[x]);
                     }
+                    const size_t q0 = row + static_cast<size_t>(x0);
+                    // still3: zero fits only a pixel the same in k - 1, k and k + 1 (static stays static at any
+                    // cadence); stopped: or where nothing changes round the pixel either (the layer stopped)
                     for (int i = 0; i < count; i++)
-                    {
-                        const size_t q = row + static_cast<size_t>(x0 + i);
-                        const uint8_t fit = static_cast<uint8_t>(fit32[i]);
-                        // still3: zero fits only a pixel the same in k - 1, k and k + 1 (static stays static at any
-                        // cadence); stopped: or where nothing changes round the pixel either (the layer stopped)
-                        fitsOf[q] = fit & (moving | static_cast<uint8_t>(stay32[i]) | calmOf[q]);
-                        fittingOf[q] = fit;
-                        changesOf[q] = static_cast<uint8_t>(change32[i]);
-                    }
+                        fitsOf[q0 + i] = fit8[i] & (moving | stay8[i] | calmOf[q0 + i]);
+                    std::memcpy(fittingOf + q0, fit8, static_cast<size_t>(count));
+                    std::memcpy(changesOf + q0, change8, static_cast<size_t>(count));
+                    // from the chunk's own array: or'ed from the byte buffer the loop stayed scalar
+                    if (!still)
+                        for (int i = 0; i < count; i++)
+                            explainedOf[q0 + i] |= change8[i];
                 }
-                if (!still)
-                    for (int x = 0; x < width; x++)
-                        explainedOf[row + x] |= changesOf[row + x];
             }
-            WindowSums(part.fitting.data(), width, height, kRadius, score.data() + static_cast<size_t>(c) * pixels, part.column);
-            WindowSums(part.changes.data(), width, height, kSupportRadius, support.data() + static_cast<size_t>(c) * pixels, part.column);
+            WindowSums(part.fitting.data(), width, height, kRadius, score.data() + static_cast<size_t>(c) * pixels,
+                       part.window);
+            WindowSums(part.changes.data(), width, height, kSupportRadius,
+                       support.data() + static_cast<size_t>(c) * pixels, part.window);
+            if (!still)
+                BlockCounts(part.changes.data(), width, height, changeCounts.data() + static_cast<size_t>(c) * blocks);
         }
     };
     if (_pool && parts > 1)
@@ -971,10 +1082,10 @@ void LayerFlow::Compose(const Picture& pictureP, const Picture& pictureA, const 
     const Picture& nearer = w < kOne / 2 ? pictureA : pictureB;
     // credible: a moving vector explains at least the window's changes no vector explains (flux: none); the
     // changes of the window no vector explains are the bar a moving vector's support must reach
-    WindowSums(changed.data(), width, height, kSupportRadius, unexplained.data(), column);
-    WindowSums(explained.data(), width, height, kSupportRadius, sums.data(), column);
+    WindowSums(changed.data(), width, height, kSupportRadius, unexplained.data(), _window);
+    WindowSums(explained.data(), width, height, kSupportRadius, sums.data(), _window);
     for (size_t q = 0; q < pixels; q++)
-        unexplained.data()[q] = std::max(unexplained.data()[q] - sums.data()[q], 0);
+        unexplained.data()[q] = static_cast<uint16_t>(std::max(unexplained.data()[q] - sums.data()[q], 0));
     // cover: a moving layer's content passes over a still pixel when the layer covers that still colour round here
     // (still pixels of it turn into the layer's content) more than it goes under it (the layer's content due there
     // and the still colour staying): a fast sprite's holes. Per moving vector, the still pixels whose colour the
@@ -1014,18 +1125,19 @@ void LayerFlow::Compose(const Picture& pictureP, const Picture& pictureA, const 
             const uint8_t* fitsOf = fits.data() + static_cast<size_t>(c) * pixels;
             const uint16_t* supportOf = support.data() + static_cast<size_t>(c) * pixels;
             uint8_t* usableOf = usableAt.data() + static_cast<size_t>(c) * pixels;
-            const int* const bar = unexplained.data();
+            const uint16_t* const bar = unexplained.data();
             // A chunk at a time through an array of this scope, as the fits above: 16- and 32-bit compares stored
-            // as bytes in one loop stayed scalar
+            // as bytes in one loop stayed scalar. 16-bit signed compares (both at most (2 kSupportRadius + 1)^2):
+            // twice the lanes of 32-bit ones, and the baseline x86-64 has no unsigned one
             constexpr size_t kChunk = 256;
             for (size_t q0 = 0; q0 < pixels; q0 += kChunk)
             {
                 const size_t count = std::min(kChunk, pixels - q0);
-                int32_t reached[kChunk];
+                int16_t reached[kChunk];
                 for (size_t i = 0; i < count; i++)
                 {
-                    const int32_t s = supportOf[q0 + i];
-                    reached[i] = (s > 0) & (s >= bar[q0 + i]);
+                    const int16_t s = static_cast<int16_t>(supportOf[q0 + i]);
+                    reached[i] = static_cast<int16_t>((s > 0) & (s >= static_cast<int16_t>(bar[q0 + i])));
                 }
                 for (size_t i = 0; i < count; i++)
                     usableOf[q0 + i] = fitsOf[q0 + i] & static_cast<uint8_t>(reached[i]);
@@ -1034,7 +1146,6 @@ void LayerFlow::Compose(const Picture& pictureP, const Picture& pictureA, const 
     });
     const auto usable = [&](int c, size_t q) { return usableAt[static_cast<size_t>(c) * pixels + q] != 0; };
     // per vector and block, the pixels it fits and the ones it may take
-    const size_t blocks = _layers.allowed.size();
     std::vector<uint8_t>&fitCounts = _fitCounts, &usableCounts = _usableCounts;
     fitCounts.resize(blocks * n);
     usableCounts.resize(blocks * n);
@@ -1067,6 +1178,32 @@ void LayerFlow::Compose(const Picture& pictureP, const Picture& pictureA, const 
                                    std::clamp(sx, 0, width - 1) / MotionField::kBlock];
         return bv >= 0 && all[bv] == V{};
     };
+    // per block the cover's candidates: its allowed moving vectors (zero is all[0] alone), in order, with support
+    // somewhere in it: a change the vector explains within kSupportRadius, in the 5 x 5 blocks round it
+    static_assert(kSupportRadius == 2 * MotionField::kBlock, "support reaches two blocks out");
+    const int blocksHigh = _layers.blocksHigh;
+    std::vector<int>& moving = _moving;
+    std::vector<size_t>& movingEnd = _movingEnd;
+    moving.clear();
+    movingEnd.resize(blocks);
+    for (int bj = 0; bj < blocksHigh; bj++)
+        for (int bi = 0; bi < blocksWide; bi++)
+        {
+            const size_t block = static_cast<size_t>(bj) * blocksWide + bi;
+            for (int c : _layers.allowed[block])
+            {
+                if (c == 0)
+                    continue;
+                const uint8_t* const countsOf = changeCounts.data() + static_cast<size_t>(c) * blocks;
+                bool nearby = false;
+                for (int j = std::max(bj - 2, 0); j <= std::min(bj + 2, blocksHigh - 1) && !nearby; j++)
+                    for (int i = std::max(bi - 2, 0); i <= std::min(bi + 2, blocksWide - 1); i++)
+                        nearby |= countsOf[static_cast<size_t>(j) * blocksWide + i] > 0;
+                if (nearby)
+                    moving.push_back(c);
+            }
+            movingEnd[block] = moving.size();
+        }
     // The pixels, split over the pool by block rows: a block's lazy answers (explainsAt) are its band's alone; each
     // band its own cover windows (summed at the pixel or built, the same count either way), over its rows and the
     // window's reach round them
@@ -1123,12 +1260,13 @@ void LayerFlow::Compose(const Picture& pictureP, const Picture& pictureA, const 
                     // take, a moving layer passes over (a sprite's hole): its content, carried from a, other than
                     // the pixel's
                     int over = -1;
-                    for (int c : allowed)
+                    for (size_t m = block > 0 ? movingEnd[block - 1] : 0; m < movingEnd[block]; m++)
                     {
-                        const V v = all[c];
+                        const int c = moving[m];
                         const size_t cq = static_cast<size_t>(c) * pixels + q;
-                        if (v == V{} || support[cq] == 0)
+                        if (support[cq] == 0)
                             continue;
+                        const V v = all[c];
                         const int ax = x - shift(v.x), ay = y - shift(v.y);
                         const uint32_t va = a.At(ax, ay);
                         // the sample moves: it leaves its place (b has another color there) and arrives at its
@@ -1243,7 +1381,17 @@ int LayerFlow::Box::Window(int x, int y)
 
 void LayerFlow::KeepInk(const Picture& a, const Picture& b, const Picture& nearer, uint32_t* out)
 {
+    InkTiles tiles;
+    tiles.Prepare(a, b);
+    tiles.Apply(nearer, out);
+}
+
+void LayerFlow::InkTiles::Prepare(const Picture& a, const Picture& b)
+{
     const int width = a.width, height = a.height;
+    _width = width;
+    _height = height;
+    _tiles.clear();
     std::array<uint32_t, kInkTile * kInkTile> colours;
     std::array<int, kInkTile * kInkTile> counts;
     for (int y0 = 0; y0 < height; y0 += kInkTile)
@@ -1270,22 +1418,42 @@ void LayerFlow::KeepInk(const Picture& a, const Picture& b, const Picture& neare
             for (size_t i = 1; i < kinds; i++)
                 if (counts[i] > counts[top])
                     top = i;
-            const uint32_t paper = colours[top];
-            int inkA = 0, inkB = 0, inkOut = 0;
+            Tile tile;
+            tile.paper = colours[top];
+            int inkA = 0, inkB = 0;
             for (int y = y0; y < y1; y++)
                 for (int x = x0; x < x1; x++)
                 {
                     const size_t q = static_cast<size_t>(y) * width + x;
-                    inkA += a.pixels[q] != paper;
-                    inkB += b.pixels[q] != paper;
-                    inkOut += out[q] != paper;
+                    inkA += a.pixels[q] != tile.paper;
+                    inkB += b.pixels[q] != tile.paper;
                 }
-            const int low = std::min(inkA, inkB), high = std::max(inkA, inkB);
-            const int lost = low - inkOut, gained = inkOut - high;
-            if ((lost > 0 && lost * kInkOff > low) || (gained > 0 && gained * kInkOff > high))
+            tile.low = std::min(inkA, inkB);
+            tile.high = std::max(inkA, inkB);
+            _tiles.push_back(tile);
+        }
+}
+
+void LayerFlow::InkTiles::Apply(const Picture& nearer, uint32_t* out) const
+{
+    const int width = _width, height = _height;
+    size_t t = 0;
+    for (int y0 = 0; y0 < height; y0 += kInkTile)
+        for (int x0 = 0; x0 < width; x0 += kInkTile)
+        {
+            const Tile& tile = _tiles[t++];
+            const int x1 = std::min(x0 + kInkTile, width), y1 = std::min(y0 + kInkTile, height);
+            int inkOut = 0;
+            for (int y = y0; y < y1; y++)
+                for (int x = x0; x < x1; x++)
+                    inkOut += out[static_cast<size_t>(y) * width + x] != tile.paper;
+            const int lost = tile.low - inkOut, gained = inkOut - tile.high;
+            if ((lost > 0 && lost * kInkOff > tile.low) || (gained > 0 && gained * kInkOff > tile.high))
                 for (int y = y0; y < y1; y++)
-                    std::copy(nearer.pixels + static_cast<size_t>(y) * width + x0,
-                              nearer.pixels + static_cast<size_t>(y) * width + x1, out + static_cast<size_t>(y) * width + x0);
+                {
+                    const size_t row = static_cast<size_t>(y) * width;
+                    std::copy(nearer.pixels + row + x0, nearer.pixels + row + x1, out + row + x0);
+                }
         }
 }
 

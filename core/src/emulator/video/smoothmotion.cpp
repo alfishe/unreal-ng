@@ -207,10 +207,24 @@ void MotionField::Estimate(const Picture& a, const Picture& b, int range, Thread
             }
             return bad;
         }
+        // near an edge: the reads clamped as Picture::At, the columns worked out once a block
+        int columnA[kBlock], columnB[kBlock];
+        for (int x = x0; x < x1; x++)
+        {
+            columnA[x - x0] = std::clamp(x + k.ax, 0, a.width - 1);
+            columnB[x - x0] = std::clamp(x + k.bx, 0, b.width - 1);
+        }
         for (int y = y0; y < y1; y++)
-            for (int x = x0; x < x1; x++)
-                if (a.At(x + k.ax, y + k.ay) != b.At(x + k.bx, y + k.by) && ++bad > limit)
-                    return bad;
+        {
+            const uint32_t* const rowA =
+                a.pixels + static_cast<size_t>(std::clamp(y + k.ay, 0, a.height - 1)) * a.width;
+            const uint32_t* const rowB =
+                b.pixels + static_cast<size_t>(std::clamp(y + k.by, 0, b.height - 1)) * b.width;
+            for (int x = 0; x < x1 - x0; x++)
+                bad += rowA[columnA[x]] != rowB[columnB[x]];
+            if (bad > limit)
+                return bad;
+        }
         return bad;
     };
 

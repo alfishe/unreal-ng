@@ -153,6 +153,25 @@ public:
     /// takes `nearer` instead. The CPU's and the GPU's pictures both go through it
     static void KeepInk(const Picture& a, const Picture& b, const Picture& nearer, uint32_t* out);
 
+    /// keepInk in two halves, the same bits: Prepare takes per tile what a and b alone decide (the paper, their ink),
+    /// Apply tests `out` against it. The GPU prepares while it draws the picture, applies once it is read back
+    class InkTiles
+    {
+    public:
+        void Prepare(const Picture& a, const Picture& b);
+        /// `out`: the picture of the size Prepare saw
+        void Apply(const Picture& nearer, uint32_t* out) const;
+
+    private:
+        struct Tile
+        {
+            uint32_t paper = 0;
+            int low = 0, high = 0;  // the less and the more ink of a and b
+        };
+        std::vector<Tile> _tiles;  // row by row
+        int _width = 0, _height = 0;
+    };
+
     /// The cover rule's window sums of a moving vector's balance over the pixels of one colour (an integral image
     /// of the rows y0 .. y1 - 1, the windows clipped to the picture's `height` rows): a refresh builds them only for
     /// the vectors and colours many pixels ask about
@@ -175,10 +194,12 @@ public:
         int Window(int x, int y);
     };
 
-    /// The aliases rule's fitting vector with its support
-    struct TopOf
+    /// The CPU's window sums' buffers: a row padded with zeros, two of its partial sums in turn, the window's rows
+    /// summed along (a ring, then a row of zeros and one of ones), the ring's kinds of row, the columns
+    struct WindowBuffers
     {
-        int vector = -1, support = -1;
+        std::vector<uint8_t> padded, level, rows, kinds;
+        std::vector<uint16_t> column;
     };
 
 private:
@@ -186,11 +207,12 @@ private:
     // aside)
     std::vector<uint32_t> _paddedP, _paddedA, _paddedB;
     std::vector<uint8_t> _fits, _score, _usable, _changed, _explained, _calm;
-    std::vector<uint16_t> _support;
-    std::vector<int> _column, _sums, _unexplained;
+    std::vector<uint16_t> _support, _sums, _unexplained;
+    WindowBuffers _window;
     std::vector<uint32_t> _palette;
-    std::vector<uint8_t> _colourAt, _fitCounts, _usableCounts, _tied;
-    std::vector<int> _blockVector;
+    std::vector<uint8_t> _colourAt, _fitCounts, _usableCounts, _changeCounts, _tied;
+    std::vector<int> _blockVector, _moving;
+    std::vector<size_t> _movingEnd;
     std::vector<int8_t> _explainsAt;
     DecideScratch _decide;
     std::vector<int> _ownAnswers, _askOf;  ///< the aliases rule's answers per ask, the asks per block
@@ -202,7 +224,7 @@ private:
     struct Part
     {
         std::vector<uint8_t> fitting, changes, explained;
-        std::vector<int> column;
+        WindowBuffers window;
     };
     std::vector<Part> _parts;
     /// A band's own cover windows: per (vector, colour) its window image's index (-1: none yet) and the asks so far
