@@ -329,8 +329,7 @@ Where the 4-thread picture's time is now (ms): the vectors' pass 5.4 (the pixel 
 vector, 32 vectors), `Decide` 3.2 (one thread), the field 2.3, the pixels' pass 1.3, the rest 2. Still over the
 8 ms a picture has before its refresh on a 60 Hz display, so the Deck keeps the guard's blend; the Deck's own way
 to a smooth picture is its display at the machine's rate (`display_rate=match`, gamescope's 50 Hz: frame for frame).
-Next, should the Deck interpolate: `Decide` split over the pool or its per-block reads laid out by block, the
-window sums only over the rows a vector is allowed in, and the GPU path's read-backs.
+The Deck needs no interpolation (owner, 2026-11-28): nothing more is planned for it there.
 
 ### 1.8 The cheap interpolation (2026-11-23)
 
@@ -798,8 +797,9 @@ the Vulkan window. Smoothness is the same: 0 dropped, 0 late, error p50 / p99 GL
 
 Decision (owner, 2026-11-28): the Deck stays on GL. The bundle carries the Linux suite AppImage, built in the CI image
 `qt6.9.3-ubuntu24.04`, which has no Vulkan headers (`Could NOT find WrapVulkanHeaders` in the release log of
-2026-11-21): the Linux AppImage, and with it the Deck bundle, has no Vulkan renderer today. Smooth motion did not
-start on the Deck under either renderer in Game Mode (`smooth_motion` interpolate, `present.smooth.mode` off): open.
+2026-11-21): the Linux AppImage, and with it the Deck bundle, has no Vulkan renderer, and the Deck needs none. Smooth
+motion did not start on the Deck under either renderer in Game Mode (`smooth_motion` interpolate,
+`present.smooth.mode` off): not pursued, the Deck needs no interpolation (owner, 2026-11-28).
 
 ## 2. Platform by mode, from the code (before the steps)
 
