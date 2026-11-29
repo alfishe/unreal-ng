@@ -573,20 +573,27 @@ void GsAnalysisPane::refreshObjects(EmulatorContext* context, int targetValue)
     // The object picker: the instances, then the variables; kept by name across refreshes
     QStringList keys;
     QStringList labels;
+    QString firstWithRows;  // the object shown first: one with rows (a card without the RAM reads no instance)
     for (const StateNode& instance : instances)
     {
         keys << Str(instance, "name");
         labels << tr("%1 [%2] (struct %3)").arg(Str(instance, "name")).arg(Int(instance, "count")).arg(Str(instance, "struct"));
+        if (firstWithRows.isEmpty() && Int(instance, "count") > 0)
+            firstWithRows = keys.back();
     }
     if (!variables.empty())
     {
         keys << QStringLiteral(":variables");
         labels << tr("Variables (%1)").arg(static_cast<int>(variables.size()));
+        if (firstWithRows.isEmpty())
+            firstWithRows = keys.back();
     }
     if (!window.empty())
     {
         keys << QStringLiteral(":window");
         labels << tr("Window variables (%1)").arg(static_cast<int>(window.size()));
+        if (firstWithRows.isEmpty())
+            firstWithRows = keys.back();
     }
     QStringList shown;
     for (int i = 0; i < _objects->count(); i++)
@@ -599,7 +606,7 @@ void GsAnalysisPane::refreshObjects(EmulatorContext* context, int targetValue)
             _objects->addItem(labels[i], keys[i]);
     }
     if (!keys.contains(QString::fromStdString(_object)))
-        _object = keys.isEmpty() ? std::string() : keys.front().toStdString();
+        _object = keys.isEmpty() ? std::string() : (firstWithRows.isEmpty() ? keys.front() : firstWithRows).toStdString();
     {
         const QSignalBlocker block(_objects);
         _objects->setCurrentIndex(static_cast<int>(keys.indexOf(QString::fromStdString(_object))));
