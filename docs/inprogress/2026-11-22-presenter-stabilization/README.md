@@ -812,6 +812,79 @@ Decision (owner, 2026-11-28): the Deck stays on GL. The bundle carries the Linux
 motion did not start on the Deck under either renderer in Game Mode (`smooth_motion` interpolate,
 `present.smooth.mode` off): not pursued, the Deck needs no interpolation (owner, 2026-11-28).
 
+### 1.16 The interpolation's cost, round 3 (2026-11-29)
+
+Four items, each kept only with the same bits and a gain beyond an A/A run; what did not pass is listed refused.
+
+**LiteFlow on the CPU.** The same bits: the hash of every picture of POC 055's 12 scenes unchanged on clang (.20) and
+gcc (.74), `score.sh` 57.65 with every scene as before, `ThePicturesAreTheSameEverywhere` unchanged. What was left
+after 1.13 was the field search, `Pack`, `Draw` and `Credible` in about equal parts; now:
+
+- `Score` keeps each block row's best and asked bytes up to date instead of building them for every vector, and
+  visits only the blocks whose count is no more than their best.
+- `Counts` and `Credible` read a shifted row with no branch (`ShiftedRow`), planes outer and words inner.
+- `Credible` makes its 3 x 3 sums and cuts only on each vector's candidate block rows (`own` and `nearby` are empty
+  elsewhere).
+- `Draw` asks only the vectors whose blocks are near the word, and copies the pixels it takes from the nearer frame
+  in place (still, or nothing fits) from that frame's pixels instead of turning indices into colors.
+- `Pack` fills a word of one color at once and indexes 8 pixels of the last two colors by masks.
+- The planes compared are as many as the highest index of the frames compared has bits (a, b, the frame before),
+  not the palette's (a fade's palette holds colors the frames no longer have).
+
+One thread, the 12 scenes through `Compose` as POC 055's `core` filter asks (-O3, `Compose` only), best of 7
+interleaved rounds on .20, ms a refresh: strips 0.355 -> 0.232, vertical 0.364 -> 0.262, diagonal 0.325 -> 0.219,
+overlay 0.242 -> 0.181, textlines 0.215 -> 0.136, parallax 0.366 -> 0.253, sprites 0.253 -> 0.155, cadence 0.254 ->
+0.154, dotmatrix 0.269 -> 0.167, thin 0.270 -> 0.171, flux 0.277 -> 0.166, animated 0.290 -> 0.192 (-25 to -40 %; the
+sum of medians -33.8 %, A/A within 2.7 % a scene). gcc x86-64 (.74, callgrind, `Compose` only): 30.9 % fewer
+instructions. Refused: each vector's samples read once in `Draw` (+0.8 %), a branch-free `Shifted` everywhere
+(-1.4 %, inside the noise), the single-color test folded into `Pack`'s two-color loop (gcc -4 % instructions, clang
++1.3 %, parallax +5 %), the plane and row steps hoisted in `Counts` (-0.9 %, inside the noise).
+
+**LayerFlow on the CPU.** Measured on .74 (gcc 13 and clang 18, -O3) by callgrind instruction counts and the best of
+7 interleaved rounds (A/A up to 6 %). The same 420 hashes of fields and pictures (two synthetic scenes and POC 047's
+12, 1 and 4 threads, three start frames, five sizes down to 20 x 12) on gcc and clang, .74 and .20; POC 055
+`score.sh` 42.93 before and after.
+
+- The window sums build a row's window by doubling (sums of 1, 2, 4 ... pixels in two buffers taking turns,
+  `__restrict`: without it clang made no vector code and dots doubled), sum columns in a uint16 ring, and use a row
+  built once for rows of all zeros or all ones. Not inlined: inlined into the vectors' pass, gcc stopped making
+  vector code of its compares.
+- The vectors' pass works in byte chunks and ORs `explained` there; the usable pass compares 16 bits.
+- The cover asks only the vectors with a change in the 5 x 5 blocks around (support reaches 2 blocks).
+- Block counts sum the 8 rows of a block row first, then one multiply a block.
+- The aliases' own(c, s) is a popcount of 64-bit masks (own = fits and the most support among the vectors fitting
+  the pixel, the old top-two rule).
+- The field's edge blocks use clamped column tables.
+
+`Compose` a call, gcc: dots 282 -> 186 M instructions (clang 287 -> 166 M), flux 137 -> 81 M, parallax 83 -> 54 M,
+sprites 67 -> 42 M, strips 102 -> 67 M, layers 70 -> 44 M. Time at 1 thread: dots 45.9 -> 22.1 ms (clang 18.6), flux
+13.4 -> 7.8, sprites 6.4 -> 4.2, layers 6.5 -> 4.1; at 4 threads: dots 21.5 -> 14.2, flux 10.2 -> 7.0. `Estimate`:
+dots 181 -> 141 M (18.9 -> 14.1 ms), the others -5 %. Refused: the window sums in place (clang dots 543 M), the
+field's fixed 8-wide inner loop (+1 % on three scenes), the masks in a scalar double pass (+8 % on dots).
+
+**LayerFlow's GPU waits.** Timing each stage of `SmoothMotionGPU::ComposeLayers` on .20 (GL over Metal, 352 x 288)
+showed the read-backs themselves are cheap (0.03-0.12 ms each); the cost is the wait for the GPU before them, at least
+~0.33 ms a sync even after a trivial pass (Blend: 0.33 of 0.43 ms), and the CPU sat idle in those waits while the
+palette (up to 0.66 ms) and keepInk (up to 0.73 ms) ran after them. The CPU work that needs no GPU answer now runs
+while the GPU draws, each stretch flushed first: `Prepare` while the changes and still windows are drawn, `Palette`
+and the color upload while the counts are drawn, keepInk's per-tile paper and ink of a and b
+(`LayerFlow::InkTiles`, keepInk in two halves, the CPU's `KeepInk` built of the same two) while the picture is drawn.
+Best of 7 interleaved rounds, A/A within 2.8 %: layers 3.02 -> 2.57 ms (-15 %), dots past the cap 4.94 -> 4.42
+(-11 %), border 3.42 -> 2.70 (-21 %), text flip 2.56 -> 2.00 (-22 %), scroll 3.34 -> 2.44 (-27 %), multicolor 3.10 ->
+2.17 (-30 %); the same picture hash. Refused: keepInk's half in the counts or the answers' wait (mixed or within
+noise), merging the two answer reads (0.03 ms at most), asynchronous reads (every result is needed at once), the
+window drawing the GPU texture (the copy is 0.08 ms; the CPU still uses the picture). Left: three syncs a picture
+(~1 ms); only `Decide` on the GPU would remove two of them. `KeepInkGivesATileThatGainedDotsTheNearerFrame` covers the
+branch no test reached.
+
+**Windows and gcc builds of LiteFlow (step 7).** MSVC 19.44 (VS 2022) and MinGW g++ 16.2 on .40, gcc 13.3 on .74 (on
+the code before this round): the `*Lite*`, `*Smooth*`, `*Layer*`, `*FramesByTime*` tests pass in both tiers (222 of
+222 each, `ThePicturesAreTheSameEverywhere` and `SameBitsOnEveryCompiler` among them), no warning in the smooth code.
+POC 055's harness built by each compiler: every picture of the 12 scenes (4284) has the hash of clang's on .20,
+`score.sh` 57.65 with every scene as before. The cost, ms a refresh, one thread, best of 5 interleaved rounds: on a
+Threadripper PRO 3975WX (Zen 2) MSVC 0.42-0.74, MinGW 0.30-0.54 (MSVC 1.33-1.45 times MinGW); gcc on .74 (shared:
+indicative) 0.44-0.75; clang on the M3 Ultra (indicative) 0.23-0.39.
+
 ## 2. Platform by mode, from the code (before the steps)
 
 | | Fixed grid | VRR | Display rate switch | Smooth motion | Low latency |
