@@ -335,6 +335,31 @@ TEST(SmoothMotion_Test, KeepInkGivesATileThatGainedDotsTheNearerFrame)
             ASSERT_EQ(out.At(x, y), x < 24 ? b.At(x, y) : before.At(x, y)) << x << "," << y;
 }
 
+TEST(SmoothMotion_Test, KeepInkTakesTheFirstMetOfTheMostFrequentColors)
+{
+    // The paper of a tile is a's most frequent colour there, the first met of equals. Tile 0: every pixel its own
+    // colour (true color), so the paper is the first pixel's; a picture all of it lost all ink: the nearer frame.
+    // Tile 1: colors X, Y (200 pixels each, X first) and Z (176); the picture turned 100 Z into X: a quarter of the
+    // ink lost if X is the paper (the nearer frame), none if Y were
+    Image a(48, 24), out(48, 24), nearer(48, 24);
+    constexpr uint32_t GREEN = 0xFF00FF00u;
+    std::fill(nearer.pixels.begin(), nearer.pixels.end(), GREEN);
+    constexpr uint32_t X = 0xFF102030u, Y = 0xFF405060u, Z = 0xFF708090u;
+    for (int y = 0; y < 24; y++)
+        for (int x = 0; x < 24; x++)
+        {
+            const int i = y * 24 + x;
+            a.At(x, y) = 0xFF000000u | static_cast<uint32_t>(i + 1) * 7919u;
+            a.At(24 + x, y) = i < 200 ? X : i < 400 ? Y : Z;
+            out.At(x, y) = a.At(0, 0);
+            out.At(24 + x, y) = i >= 400 && i < 500 ? X : a.At(24 + x, y);
+        }
+    LayerFlow::KeepInk(a.View(), a.View(), nearer.View(), out.pixels.data());
+    for (int y = 0; y < 24; y++)
+        for (int x = 0; x < 48; x++)
+            ASSERT_EQ(out.At(x, y), GREEN) << x << "," << y;
+}
+
 TEST(SmoothMotion_Test, NoMotionFoundIsTheBlend)
 {
     // Unrelated noise: no block matches, the output is the blend everywhere

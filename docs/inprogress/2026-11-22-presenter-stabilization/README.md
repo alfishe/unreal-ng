@@ -885,6 +885,44 @@ POC 055's harness built by each compiler: every picture of the 12 scenes (4284) 
 Threadripper PRO 3975WX (Zen 2) MSVC 0.42-0.74, MinGW 0.30-0.54 (MSVC 1.33-1.45 times MinGW); gcc on .74 (shared:
 indicative) 0.44-0.75; clang on the M3 Ultra (indicative) 0.23-0.39.
 
+### 1.17 Decide on the GPU measured: not worth it; keepInk's tiles fixed instead (2026-11-29)
+
+Each stage of `SmoothMotionGPU::ComposeLayers` timed on .20 (GL over Metal, 352 x 288, 11 scenes from
+`smoothscenes.h`, 30 pictures each). Of the three waits a picture, the picture's own read is 0.07-0.2 ms (its wait is
+hidden behind keepInk's first half). The answers' wait (the second) comes in 3 scenes of 11 (layers, dots past the
+cap, border effects), never on scrolls, text flips, multicolor, interlace or loaders; it is all `Decide` on the GPU
+could remove there, about one sync (~0.33 ms), because the passes' own GPU work stays. The counts' wait (0.4-1.2 ms)
+is mostly the GPU drawing the passes; only all of `Decide` (the regions' flood fill included, with no compute shaders
+in macOS GL) would take it off the CPU's path, and the GPU would still draw. Not done: under 10 % on a quarter of the
+scenes.
+
+The same timing found the CPU's share larger than the waits: keepInk's first half (`LayerFlow::InkTiles::Prepare`,
+the tiles' paper and ink of a and b) took 0.26-0.76 ms and **8.9 ms** on a true-color picture (every pixel its own
+color: the paper's search walked every color met so far, up to 576 a pixel). It now looks a run of a color up once in
+an open-addressed table (2048 slots, emptied by a generation), the colors kept in the order first met: the same paper,
+the same bits. The CPU's `KeepInk` is built of the same code, so `LayerFlow::Compose` gains too. Best of 5
+interleaved rounds (.20 under load, so the stage alone):
+
+| Scene | `InkTiles::Prepare` before | After |
+|-------|----------------------------|-------|
+| true color (band) | 8.90 ms | 0.39 ms |
+| multicolor | 0.76 | 0.39 |
+| interlace | 0.67 | 0.38 |
+| scroll by 4 / 12 | 0.69 / 0.70 | 0.40 / 0.40 |
+| dots, layered | 0.53 | 0.35 |
+| border effect / loader | 0.46 / 0.42 | 0.22 / 0.22 |
+| layers | 0.37 | 0.10 |
+| dots past the cap / text flip | 0.29 / 0.26 | 0.22 / 0.22 |
+
+`KeepInkTakesTheFirstMetOfTheMostFrequentColors` (a true-color tile, a three-way tie) fails with the last met of
+equals taken. Refused: `Palette` by the same table (true color 0.67 -> 1.05 ms: a full palette of 32 is a vectorized
+`std::find`) or by runs with `std::find` (slower on 9 scenes of 11).
+
+**The wall's software grid: closed (owner, 2026-11-29).** `TileGrid` draws the frames as they are and stays so. The
+wall takes it only when no OpenGL context can be made at all (`probeGPUAcceleration` in `TileGridWrapper.cpp`);
+llvmpipe, Windows' GDI GL 1.1 and any driver pass, so no machine reaches it in practice, and one that did would pay
+smooth motion on its CPU with nothing to measure the gain on.
+
 ## 2. Platform by mode, from the code (before the steps)
 
 | | Fixed grid | VRR | Display rate switch | Smooth motion | Low latency |

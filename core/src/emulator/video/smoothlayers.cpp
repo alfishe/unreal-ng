@@ -19,6 +19,52 @@ namespace
 {
 using V = LayerFlow::V;
 
+/// Colors to their indices in the order first met: an open-addressed table of 2^kBits slots, emptied in O(1) by a
+/// new generation. At most half full (InkTiles: a tile's 576 pixels in 2048 slots)
+template <int kBits>
+class ColorIndex
+{
+public:
+    void Clear()
+    {
+        if (++_generation == 0)
+        {
+            _stamps.fill(0);
+            _generation = 1;
+        }
+    }
+    /// The color's slot; `found` whether it holds the color already (else the empty slot it would take)
+    size_t Find(uint32_t color, bool& found) const
+    {
+        size_t slot = (color * 0x9E3779B1u) >> (32 - kBits);
+        while (_stamps[slot] == _generation)
+        {
+            if (_keys[slot] == color)
+            {
+                found = true;
+                return slot;
+            }
+            slot = (slot + 1) & (kSize - 1);
+        }
+        found = false;
+        return slot;
+    }
+    uint32_t Value(size_t slot) const { return _values[slot]; }
+    void Put(size_t slot, uint32_t color, uint32_t value)
+    {
+        _stamps[slot] = _generation;
+        _keys[slot] = color;
+        _values[slot] = value;
+    }
+
+private:
+    static constexpr size_t kSize = size_t{1} << kBits;
+    std::array<uint32_t, kSize> _stamps{};
+    std::array<uint32_t, kSize> _keys{};
+    std::array<uint32_t, kSize> _values{};
+    uint32_t _generation = 0;
+};
+
 /// A picture read clamped to its edges like Picture::At: a copy with its edges repeated `margin` pixels out, read
 /// without a clamp (the per-pixel passes read it most); reads stay within the margin
 struct View
@@ -1392,28 +1438,40 @@ void LayerFlow::InkTiles::Prepare(const Picture& a, const Picture& b)
     _width = width;
     _height = height;
     _tiles.clear();
+    static_assert(kInkTile * kInkTile * 2 <= 2048, "InkTiles: a tile's colors fill its table at most half");
+    ColorIndex<11> index;
     std::array<uint32_t, kInkTile * kInkTile> colours;
     std::array<int, kInkTile * kInkTile> counts;
     for (int y0 = 0; y0 < height; y0 += kInkTile)
         for (int x0 = 0; x0 < width; x0 += kInkTile)
         {
             const int x1 = std::min(x0 + kInkTile, width), y1 = std::min(y0 + kInkTile, height);
-            // the paper: a's most frequent colour in the tile, the first met of equals
+            // the paper: a's most frequent color in the tile, the first met of equals (runs of a color looked up
+            // once)
             size_t kinds = 0;
+            index.Clear();
             for (int y = y0; y < y1; y++)
-                for (int x = x0; x < x1; x++)
+            {
+                const uint32_t* row = a.pixels + static_cast<size_t>(y) * width;
+                for (int x = x0; x < x1;)
                 {
-                    const uint32_t colour = a.pixels[static_cast<size_t>(y) * width + x];
-                    size_t i = 0;
-                    while (i < kinds && colours[i] != colour)
-                        i++;
-                    if (i == kinds)
+                    const uint32_t colour = row[x];
+                    int end = x + 1;
+                    while (end < x1 && row[end] == colour)
+                        end++;
+                    bool found = false;
+                    const size_t slot = index.Find(colour, found);
+                    size_t i = found ? index.Value(slot) : kinds;
+                    if (!found)
                     {
+                        index.Put(slot, colour, static_cast<uint32_t>(kinds));
                         colours[kinds] = colour;
                         counts[kinds++] = 0;
                     }
-                    counts[i]++;
+                    counts[i] += end - x;
+                    x = end;
                 }
+            }
             size_t top = 0;
             for (size_t i = 1; i < kinds; i++)
                 if (counts[i] > counts[top])

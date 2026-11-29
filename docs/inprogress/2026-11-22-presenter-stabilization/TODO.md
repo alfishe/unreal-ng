@@ -30,8 +30,10 @@ fixed, and checked on macOS, Linux (.238), Windows and the Steam Deck where it a
   wall per tile with its two guards, measured on the Deck, off at no cost (README 1.9). The flicker search four
   times faster with the same masks on a corpus of 26 clips; the wall of 12 Across the Edge keeps 9-10 tiles smooth, 3-5 before (README 1.10). Windows (MSVC,
   MinGW) and gcc builds: the same bits, the cost measured; a third round a third faster, LayerFlow 31-41 % fewer
-  instructions, its GPU waits overlapped (README 1.16). Open: a real low-end machine, the game cadence modes by it,
-  the wall's software grid
+  instructions, its GPU waits overlapped (README 1.16). `Decide` on the GPU measured and not done (one sync on a
+  quarter of the scenes); keepInk's tiles 1.2-23 times faster instead, true color 8.9 -> 0.4 ms (README 1.17). The
+  wall's software grid closed without smooth motion (README 1.17). Open: a real low-end machine, the game cadence
+  modes by it
 - [ ] 8. The seams of the temporal filters (README 1.11): D1-D9 fixed with a test each, the frame copy skipped for
   the version held, the wall's auto per tile; each test fails with its fix undone (gcc, .74). D2b: the smooth guard
   steps down after three bad windows in a row, counts nothing in a window's first 3 s, retries after 10 s doubling to
