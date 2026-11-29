@@ -11,6 +11,7 @@
 #include "vdac4esplink.h"
 #include "vdac4espstate.h"
 #include "vdac4mediarange.h"
+#include "vdac4usbdrive.h"
 
 // Port of VDAC4 Firmware src/main.cpp (Application) and src/apps/module_app.cpp (ModuleApp)
 // (MIT, andrewinsidelazarev); see the header.
@@ -956,6 +957,8 @@ void Vdac4EspFirmware::StopApp()
     _linkReloads = 0;
     _appModule.clear();
     _appInfo = Vdac4AppInfo{};
+    if (_drive != nullptr)
+        _drive->CloseAll();  // AppDataFiles::closeAll: the next run searches the drive again
 }
 
 void Vdac4EspFirmware::PollFtDetach()
@@ -1178,17 +1181,34 @@ bool Vdac4EspFirmware::AddRemote(const std::string& app, const std::string& name
     return true;
 }
 
+void Vdac4EspFirmware::ForgetRemote(const std::string& app, const std::string& name)
+{
+    std::string upperApp = app;
+    Upper(upperApp);
+    const size_t before = _remotes.size();
+    _remotes.erase(std::remove_if(_remotes.begin(), _remotes.end(),
+                                  [&](const RemoteFile& r) { return r.app == upperApp && r.name == name; }),
+                   _remotes.end());
+    if (_remotes.size() != before && _runtime != nullptr)
+        _runtime->DataFilesChanged();
+}
+
 void Vdac4EspFirmware::HandleDataQuery(const std::string& name, uint32_t size, uint32_t stamp, const std::string& app,
                                        int index)
 {
-    char line[200];
+    // module_app.cpp handleDataQuery (0.1.175): with the Z80 program's file number the file is registered (5),
+    // whether a USB drive is in or not (data_open then looks on the drive first); without one only the drive can
+    // have it: 0 when it does, else 4. Nothing is copied to the drive
+    const bool drive = _drive != nullptr && _drive->Ready();
+    char line[300];
     if (index >= 0)
     {
         if (AddRemote(app, name, size, stamp, static_cast<uint8_t>(index)))
         {
             std::snprintf(line, sizeof(line),
-                          "data file %s of %s, %u bytes: read from the Evo card on request (file %d of the Z80 program)",
-                          name.c_str(), app.c_str(), static_cast<unsigned>(size), index);
+                          "data file %s of %s, %u bytes: registered from the Evo card (file %d of the Z80 program)%s",
+                          name.c_str(), app.c_str(), static_cast<unsigned>(size), index,
+                          drive ? "; a copy on the USB drive goes first" : "");
             Log(line);
             ReplyQuery(5);  // kRemote
             return;
@@ -1199,26 +1219,99 @@ void Vdac4EspFirmware::HandleDataQuery(const std::string& name, uint32_t size, u
         ReplyQuery(3);  // kBadName
         return;
     }
-    // The emulated board has no USB drive
-    std::snprintf(line, sizeof(line), "data file %s of %s: no USB drive", name.c_str(), app.c_str());
+    if (!drive)
+    {
+        std::snprintf(line, sizeof(line), "data file %s of %s: no USB drive", name.c_str(), app.c_str());
+        Log(line);
+        ReplyQuery(4);  // kNoDrive
+        return;
+    }
+    ForgetRemote(app, name);  // no number: the Z80 program cannot read it
+    std::string path;
+    uint32_t length = 0;
+    bool fresh = false;
+    const bool found = _drive->Find(app, name, path, length, fresh);
+    if (found)
+        std::snprintf(line, sizeof(line), "data file %s of %s, %u bytes: on the USB drive %s, %u bytes", name.c_str(),
+                      app.c_str(), static_cast<unsigned>(size), path.c_str(), static_cast<unsigned>(length));
+    else
+        std::snprintf(line, sizeof(line), "data file %s of %s, %u bytes: not on the USB drive (nothing is copied there)",
+                      name.c_str(), app.c_str(), static_cast<unsigned>(size));
     Log(line);
-    ReplyQuery(4);  // kNoDrive
+    ReplyQuery(found ? 0 : 4);  // kHave : kNoDrive
 }
 
-int Vdac4EspFirmware::DataFile(const std::string& app, const std::string& name, uint8_t& index, uint32_t& size)
+int Vdac4EspFirmware::DataFile(const std::string& app, const std::string& name, uint16_t& index, uint32_t& size)
 {
+    // AppDataFiles::open (0.1.175): a copy on the USB drive (the app's folder or any folder of /SYSTEM/CACHE) is
+    // read from there, even when the same file is registered from the Evo card; one log line per file and run
     std::string upperApp = app;
     Upper(upperApp);
+    std::string upperName = name;
+    Upper(upperName);
+    std::string path;
+    uint32_t driveLength = 0;
+    bool fresh = false;
+    const bool onDrive = _drive != nullptr && _drive->Find(upperApp, upperName, path, driveLength, fresh);
+    char line[400];
     for (const RemoteFile& file : _remotes)
     {
-        if (file.app == upperApp && file.name == name)
+        if (file.app != upperApp || file.name != upperName)
+            continue;
+        if (onDrive)
         {
-            index = file.index;
-            size = file.size;
-            return kZmOk;
+            if (fresh && file.size != driveLength)
+            {
+                std::snprintf(line, sizeof(line),
+                              "data file %s/%s: the Evo card file is %u bytes, the USB drive copy %u bytes; reading the "
+                              "USB drive",
+                              upperApp.c_str(), upperName.c_str(), static_cast<unsigned>(file.size),
+                              static_cast<unsigned>(driveLength));
+                Log(line);
+            }
+            break;  // registered, but the drive is read
         }
+        if (fresh)
+        {
+            std::snprintf(line, sizeof(line), "data file %s/%s: Evo card (file %u of the Z80 program), %u bytes",
+                          upperApp.c_str(), upperName.c_str(), static_cast<unsigned>(file.index),
+                          static_cast<unsigned>(file.size));
+            Log(line);
+        }
+        index = file.index;
+        size = file.size;
+        return kZmOk;
     }
-    return kZmNotFound;
+    if (!onDrive)
+    {
+        if (fresh)
+        {
+            std::snprintf(line, sizeof(line), "data file %s/%s: neither on the USB drive nor registered from the Evo card",
+                          upperApp.c_str(), upperName.c_str());
+            Log(line);
+        }
+        return kZmNotFound;
+    }
+    if (fresh)
+    {
+        std::snprintf(line, sizeof(line), "data file %s/%s: USB drive %s, %u bytes", upperApp.c_str(), upperName.c_str(),
+                      path.c_str(), static_cast<unsigned>(driveLength));
+        Log(line);
+    }
+    const int file = _drive->OpenFile(path, driveLength);
+    if (file < 0)
+        return kZmError;
+    index = static_cast<uint16_t>(kDataOnDrive | static_cast<uint16_t>(file));
+    size = driveLength;
+    return kZmOk;
+}
+
+int Vdac4EspFirmware::DriveRead(uint8_t file, uint32_t offset, uint8_t* data, uint32_t count, uint32_t& got)
+{
+    got = 0;
+    if (_drive == nullptr)
+        return kZmError;
+    return _drive->Read(file, offset, data, count, got) ? kZmOk : kZmError;
 }
 
 int Vdac4EspFirmware::CoreLoad(const std::string& name, uint32_t& version)
@@ -1402,6 +1495,17 @@ void Vdac4EspFirmware::Save(Vdac4EspStateWriter& out) const
     out.U32(_linkReloads);
     // Tail (delivery): the bytes received so far, from a 4 KB boundary of the state (the app state and the strings
     // above change size: the bytes stay put while the step holds); absent in older states (they had them above)
+    // 0.1.175: the data files the app opened on the USB drive (its handles name them by number), behind a mark an
+    // older state cannot have there (it had the alignment's length, below 4096)
+    const std::vector<Vdac4UsbDrive::OpenEntry> driveFiles =
+        _drive != nullptr ? _drive->FileTable() : std::vector<Vdac4UsbDrive::OpenEntry>{};
+    out.U32(kDriveStateMark);
+    out.U8(static_cast<uint8_t>(driveFiles.size()));
+    for (const Vdac4UsbDrive::OpenEntry& file : driveFiles)
+    {
+        out.String(file.path);
+        out.U32(file.length);
+    }
     out.AlignBlob(4096, 4);
     out.Blob(_delivery.data(), _deliveryActive ? _deliveryReceived : 0);
 }
@@ -1476,6 +1580,8 @@ bool Vdac4EspFirmware::Load(Vdac4EspStateReader& in)
     if (!in.Ok())
         return false;
     _remotes.clear();
+    if (_drive != nullptr)
+        _drive->RestoreFiles({});  // an older state opened nothing on the drive
     if (!in.AtEnd())
     {
         _deliveryCore = in.Bool();
@@ -1516,9 +1622,34 @@ bool Vdac4EspFirmware::Load(Vdac4EspStateReader& in)
             _linkReloads = in.U32();
             if (!in.Ok())
                 return false;
-            std::vector<uint8_t> pad;
-            if (!in.AtEnd() && !in.Blob(pad, 4096))
-                return false;
+            if (!in.AtEnd())
+            {
+                uint32_t pad = in.U32();
+                if (pad == kDriveStateMark)
+                {
+                    const uint8_t count = in.U8();
+                    if (count > Vdac4UsbDrive::kMaxFiles)
+                        return false;
+                    std::vector<Vdac4UsbDrive::OpenEntry> driveFiles;
+                    for (uint8_t i = 0; i < count; ++i)
+                    {
+                        Vdac4UsbDrive::OpenEntry file;
+                        in.String(file.path, Vdac4UsbDrive::kDirPath + 16);
+                        file.length = in.U32();
+                        driveFiles.push_back(std::move(file));
+                    }
+                    if (!in.Ok())
+                        return false;
+                    if (_drive != nullptr)
+                        _drive->RestoreFiles(driveFiles);
+                    pad = in.AtEnd() ? 0 : in.U32();
+                }
+                if (!in.Ok() || pad > 4096)
+                    return false;
+                in.Skip(pad);
+                if (!in.Ok())
+                    return false;
+            }
             if (!in.AtEnd())
             {
                 received.clear();

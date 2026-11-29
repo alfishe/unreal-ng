@@ -6,8 +6,11 @@
 
 #include <string>
 
+#include "_helpers/fatsourceimage.h"
+#include "_helpers/scratchfolder.h"
 #include "emulator/platforms/tsconf/vdac4/esp/espmemory.h"
 #include "emulator/platforms/tsconf/vdac4/vdac4bomzh.h"
+#include "emulator/platforms/tsconf/vdac4/vdac4usbdrive.h"
 
 using namespace Vdac4EspTest;
 
@@ -164,7 +167,7 @@ TEST_F(Vdac4Quake2Firmware_Test, DataQueryReplies)
     EXPECT_EQ(Exchange(0x69, Query(4, "PAK1.PAK", 99, 3, "TOOLONGAPP", 1), 0xE9).data[0], 3);
     EXPECT_EQ(Exchange(0x69, Query(4, "PAK1.PAK", 99, 3), 0xE9).data[0], 3) << "no app name";
     ASSERT_EQ(_esp->Firmware().RemoteFiles().size(), 1u);
-    uint8_t index = 0xFF;
+    uint16_t index = 0xFF;
     uint32_t size = 0;
     EXPECT_EQ(Host().DataFile("Q2", "PAK0.PAK", index, size), kZmOk);
     EXPECT_EQ(index, 0);
@@ -174,6 +177,70 @@ TEST_F(Vdac4Quake2Firmware_Test, DataQueryReplies)
     EXPECT_EQ(Exchange(0x69, Query(4, "PAK0.PAK", 5000, 4, "Q2", 2), 0xE9).data[0], 5);
     ASSERT_EQ(_esp->Firmware().RemoteFiles().size(), 1u);
     EXPECT_EQ(_esp->Firmware().RemoteFiles()[0].index, 2);
+}
+
+/// 0.1.175 with a USB drive: a file the Z80 program names is still registered (5); without a number the drive
+/// answers (0 on it, 4 not). data_open reads a drive copy first, even over a registered Evo card file, and says
+/// where each file comes from once
+TEST_F(Vdac4Quake2Firmware_Test, UsbDriveGoesFirst)
+{
+    ScratchFolder folder("vdac4q2-usb");
+    folder.File("SYSTEM/CACHE/Q2/PAK0.PAK", std::string(3000, 'p'));
+    folder.File("SYSTEM/CACHE/Q2/PAK1.PAK", std::string(10, 'q'));
+    const FatSourceImage image = FolderToFatDisk(folder.Path(), FatType::Fat16);
+    ASSERT_TRUE(image.ok()) << image.error;
+    Vdac4UsbDrive drive;
+    drive.SetLog([this](const std::string& line) { _log += line + "\n"; });
+    drive.Attach(image.disk.get());
+    _esp->Firmware().SetUsbDrive(&drive);
+    BootAndInit();
+
+    EXPECT_EQ(Exchange(0x69, Query(4, "PAK0.PAK", 123456, 3, "Q2", 0), 0xE9).data[0], 5);
+    EXPECT_NE(_log.find("a copy on the USB drive goes first"), std::string::npos) << _log;
+    EXPECT_EQ(Exchange(0x69, Query(4, "PAK1.PAK", 10, 3, "Q2"), 0xE9).data[0], 0);
+    EXPECT_EQ(Exchange(0x69, Query(4, "PAK2.PAK", 10, 3, "Q2"), 0xE9).data[0], 4);
+    EXPECT_NE(_log.find("not on the USB drive (nothing is copied there)"), std::string::npos) << _log;
+
+    uint16_t index = 0;
+    uint32_t size = 0;
+    ASSERT_EQ(Host().DataFile("Q2", "PAK0.PAK", index, size), kZmOk);
+    EXPECT_EQ(index & IVdac4AppHost::kDataOnDrive, IVdac4AppHost::kDataOnDrive);
+    EXPECT_EQ(size, 3000u) << "the drive copy, not the Evo card's length";
+    EXPECT_NE(_log.find("data file Q2/PAK0.PAK: the Evo card file is 123456 bytes, the USB drive copy 3000 bytes; "
+                        "reading the USB drive"),
+              std::string::npos)
+        << _log;
+    uint8_t bytes[16] = {};
+    uint32_t got = 0;
+    EXPECT_EQ(Host().DriveRead(static_cast<uint8_t>(index), 2990, bytes, 16, got), kZmOk);
+    EXPECT_EQ(got, 10u);
+    EXPECT_EQ(bytes[0], 'p');
+    EXPECT_EQ(Host().DataFile("Q2", "PAK9.PAK", index, size), kZmNotFound);
+    EXPECT_NE(_log.find("data file Q2/PAK9.PAK: neither on the USB drive nor registered from the Evo card"),
+              std::string::npos)
+        << _log;
+
+    // Without the drive the registered file is read from the Evo card again
+    drive.Attach(nullptr);
+    ASSERT_EQ(Host().DataFile("Q2", "PAK0.PAK", index, size), kZmOk);
+    EXPECT_EQ(index, 0);
+    EXPECT_EQ(size, 123456u);
+    EXPECT_NE(_log.find("data file Q2/PAK0.PAK: Evo card (file 0 of the Z80 program), 123456 bytes"),
+              std::string::npos)
+        << _log;
+
+    // The files opened on the drive go into the state (the app's handles name them by number)
+    std::vector<uint8_t> state;
+    _esp->Save(state);
+    _esp->Firmware().SetUsbDrive(nullptr);
+    Vdac4UsbDrive restored;
+    Create();
+    _esp->Firmware().SetUsbDrive(&restored);
+    ASSERT_TRUE(_esp->Load(state.data(), state.size()));
+    ASSERT_EQ(restored.FileTable().size(), 1u);
+    EXPECT_EQ(restored.FileTable()[0].path, "/usb/SYSTEM/CACHE/Q2/PAK0.PAK");
+    EXPECT_EQ(restored.FileTable()[0].length, 3000u);
+    _esp->Firmware().SetUsbDrive(nullptr);
 }
 
 /// A data piece (0x6F) reaches the app runtime with its prefix
@@ -218,7 +285,7 @@ TEST(Vdac4BomzhCore_Test, RegistersAtReset)
     Vdac4BomzhCore core;
     ASSERT_TRUE(core.IsReady());
     EXPECT_EQ(core.LinkRead(0x00), 0x56444334u);
-    EXPECT_EQ(core.LinkRead(0x04), 0x51010003u);
+    EXPECT_EQ(core.LinkRead(0x04), 0x51010004u);
     EXPECT_EQ(core.LinkRead(0x08), 1u << 2) << "mem_ready only";
     EXPECT_EQ(core.LinkRead(0x0C), 2048u);
     EXPECT_EQ(core.LinkRead(0x1C), 0x4700'0C00u) << "tag + gray(2048)";

@@ -34,7 +34,7 @@ TEST_F(Vdac4EspFirmware_Test, SysInfoAcksThenReportsAndSetsStep8)
     EXPECT_EQ(text.rfind("RAM:", 0), 0u);
     EXPECT_NE(text.find("BOARD:VDAC4-A3.1"), std::string::npos);
     EXPECT_NE(text.find("CORE:SPI+"), std::string::npos);
-    EXPECT_EQ(text.substr(text.size() - 30), "FW:vdac4-0.1.174-unreal-ng-hle");
+    EXPECT_EQ(text.substr(text.size() - 30), "FW:vdac4-0.1.175-unreal-ng-hle");
     frame = Exchange(0x05, {}, 0x85);
     ASSERT_EQ(frame.data.size(), 1u);
     EXPECT_EQ(frame.data[0], 8);

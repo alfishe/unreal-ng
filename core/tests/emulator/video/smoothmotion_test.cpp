@@ -313,6 +313,28 @@ TEST(SmoothMotion_Test, KeepInkGivesATileThatLostItsDotsTheNearerFrame)
             ASSERT_EQ(out.At(x, y), x < 24 ? b.At(x, y) : before.At(x, y)) << x << "," << y;
 }
 
+TEST(SmoothMotion_Test, KeepInkGivesATileThatGainedDotsTheNearerFrame)
+{
+    // The same tiles; the first tile's picture shows 3 dots more than a and b (over a quarter): the nearer frame
+    // there. The second's gained 1 (an eighth), the third none: left alone
+    Image a(72, 24), b(72, 24), out(72, 24);
+    for (int i = 0; i < 8; i++)
+        for (int tile = 0; tile < 3; tile++)
+        {
+            a.At(tile * 24 + 2 + i * 2, 4 + i) = WHITE;
+            b.At(tile * 24 + 3 + i * 2, 5 + i) = WHITE;
+        }
+    out = a;
+    for (int i = 0; i < 3; i++)
+        out.At(2 + i * 2, 20) = WHITE;
+    out.At(24 + 2, 20) = WHITE;
+    const Image before = out;
+    LayerFlow::KeepInk(a.View(), b.View(), b.View(), out.pixels.data());
+    for (int y = 0; y < 24; y++)
+        for (int x = 0; x < 72; x++)
+            ASSERT_EQ(out.At(x, y), x < 24 ? b.At(x, y) : before.At(x, y)) << x << "," << y;
+}
+
 TEST(SmoothMotion_Test, NoMotionFoundIsTheBlend)
 {
     // Unrelated noise: no block matches, the output is the blend everywhere

@@ -35,6 +35,26 @@
 extern "C" {
 #endif
 
+/*
+ * ВЕРСИЯ ЯДРА ПЛИС, КОТОРОЙ СООТВЕТСТВУЕТ МОДЕЛЬ (28.11.2026; пользователь: «версия ядра на C должна соответствовать
+ * версии ядра для FPGA — для программиста Unreal NG»). Модель рисует точка в точку как ядро 0.04
+ * (gpu/rtl/release/0.04: стенды tb_raster и tb_gpu на трассах demo1 и city3 — вся память до байта). В 0.04 сама модель
+ * не менялась: ПЛИС подогнана под неё (ножницы со знаком). Эмулятору ядра (Unreal NG, vdac4q2core) — регистры LINK
+ * ядра 0.04 (gpu/rtl/bz_top.sv, раздел 8; что поменять в эмуляторе — gpu/model/UNREAL_NG.md):
+ *   0x00 ID «VDC4»; 0x04 VERSION — BZ_CORE_VERSION; 0x08 STATUS (0 — очередь переполнялась, 1 — неизвестная команда,
+ *   2 — SDRAM готова, 3 — BOOT, 6 — RD_BUSY); 0x0C FIFO_FREE (двоичное); 0x10 FRAMES; 0x1C FREE_GRAY (с 0.03 —
+ *   bz_free_gray: его читает Q2.ELF; нет метки 0x47 — Q2.ELF берёт 0x0C, как у 0.02); 0x3C SCRATCH; 0x84 SIZE;
+ *   0x88 RD_ADDR, 0x8C RD_LEN, 0x90 MARK, 0x1000…0x1FFC окно чтения SDRAM (с 0.02); 0x40000…0x7FFFC — очередь.
+ */
+#define BZ_CORE_ID       0x56444334u   /* «VDC4» */
+#define BZ_CORE_VERSION  0x51010004u   /* 'Q', протокол LINK 1, ядро 0.04 */
+
+/* FREE_GRAY (LINK 0x1C, ядро 0.03+): {0x47 'G', 12'd0, FIFO_FREE в коде Грея} — как free_gray_q в bz_top.sv. */
+static BZ_INLINE uint32_t bz_free_gray (uint32_t fifo_free)
+{
+	return 0x47000000u | ((fifo_free ^ (fifo_free >> 1)) & 0xFFFu);
+}
+
 /* Коды команд: старший байт первого слова (SPEC.md, «Команды»). */
 enum {
 	BZ_TEX = 0x01, BZ_LMAP = 0x02, BZ_POLY = 0x03, BZ_POINT = 0x04, BZ_PIC = 0x05,
@@ -136,6 +156,7 @@ void bz_state_save (const bz_t *bz, uint8_t *dst);
 void bz_state_load (bz_t *bz, const uint8_t *src);
 void bz_reset (bz_t *bz);
 void bz_layout (const bz_t *bz, uint32_t out[4]);
+
 
 /* Помощники для переднего края: кодирование команд и чисел. */
 static BZ_INLINE uint32_t bz_xy (int x, int y) { return (uint32_t)(uint16_t)x | ((uint32_t)(uint16_t)y << 16); }

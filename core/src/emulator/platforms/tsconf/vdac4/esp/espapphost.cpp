@@ -1368,28 +1368,31 @@ int EspAppHost::DataOpen(uint32_t name, uint32_t file, uint32_t size)
     if (file == 0 || _memory.Bytes(file, 4) == nullptr || !DataNameValid(text) || app.empty())
         return kZmNotFound;
     const std::string upper = Upper(text);
-    uint8_t index = 0;
+    uint16_t index = 0;
     uint32_t length = 0;
     int found = kZmNotFound;
     if (_outer.dataLookup)
     {
         found = JournalResult([&]() { return _outer.dataLookup(app, upper, index, length); });
-        index = static_cast<uint8_t>(JournalResult([&]() { return static_cast<int>(index); }));
+        index = static_cast<uint16_t>(JournalResult([&]() { return static_cast<int>(index); }));
         length = static_cast<uint32_t>(JournalResult([&]() { return static_cast<int>(length); }));
     }
-    if (found != kZmOk)
+    if (found == kZmError)
     {
-        Log("data_open " + text + " of " + app + ": neither on the USB drive nor registered from the Evo card");
-        return kZmNotFound;
+        Log("data_open " + text + " of " + app + ": no free handle");
+        return kZmError;
     }
+    if (found != kZmOk)
+        return kZmNotFound;  // the firmware said where it looked (once per file and run)
     for (int i = 0; i < kMaxDataFiles; ++i)
     {
         DataFile& slot = _data.files[i];
         if (slot.used)
             continue;
         slot.used = true;
-        slot.index = index;
+        slot.index = static_cast<uint8_t>(index);
         slot.size = length;
+        slot.drive = (index & kDataOnDrive) != 0;
         _memory.Write32(file, kDataHandleBase + kDataHandleStride * static_cast<uint32_t>(i));
         if (size != 0 && _memory.Bytes(size, 4) != nullptr)
             _memory.Write32(size, length);
@@ -1439,7 +1442,7 @@ bool EspAppHost::DataReadCall(Task& task)
         return true;
     }
     read.file = static_cast<uint8_t>(slot);
-    read.phase = DataRead::Turn;
+    read.phase = file.drive ? DataRead::DriveStart : DataRead::Turn;
     task.data = read;
     if (DataReadStep(task))
     {
@@ -1562,6 +1565,47 @@ bool EspAppHost::DataReadStep(Task& task)
                 read.phase = DataRead::Wait;
                 _data.failed = true;
                 break;
+            }
+            case DataRead::DriveStart:
+            {
+                // AppDataFiles::read of a drive handle: the sectors the read covers at the drive's speed, after the
+                // reads queued before it (one drive, one transfer at a time)
+                const uint64_t first = read.offset / kDataSectorBytes;
+                const uint64_t last = (static_cast<uint64_t>(read.offset) + read.count - 1) / kDataSectorBytes;
+                const uint64_t bytes = (last - first + 1) * kDataSectorBytes;
+                const uint64_t takes = (bytes * 1'000'000 + kUsbDriveBytesPerSecond - 1) / kUsbDriveBytesPerSecond;
+                const uint64_t start = std::max(now, _data.driveBusyUs);
+                read.beganUs = now;
+                read.sendUs = start + takes;
+                _data.driveBusyUs = read.sendUs;
+                read.phase = DataRead::Drive;
+                break;
+            }
+            case DataRead::Drive:
+            {
+                if (now < read.sendUs)
+                    return wait(read.sendUs);
+                const DataFile& file = _data.files[read.file];
+                uint32_t got = 0;
+                const int result = JournalDriveRead(file.index, read.offset, _memory.Bytes(read.dest, read.count),
+                                                    read.count, got);
+                read.done = std::min(got, read.count);
+                _data.driveUs += now - read.beganUs;
+                if (result != kZmOk || read.done != read.count)
+                {
+                    ++_data.driveFailures;
+                    char line[160];
+                    std::snprintf(line, sizeof(line), "data file %u on the USB drive: read of %u bytes at %u FAILED",
+                                  static_cast<unsigned>(file.index), static_cast<unsigned>(read.count),
+                                  static_cast<unsigned>(read.offset));
+                    Log(line);
+                    DataReadFinish(task, false);
+                    return true;
+                }
+                ++_data.driveReads;
+                _data.driveBytes += read.done;
+                DataReadFinish(task, true);
+                return true;
             }
             case DataRead::Wait:
             {
@@ -1702,6 +1746,15 @@ void EspAppHost::DataCloseAll()
                       static_cast<unsigned>(_data.longestMs));
         Log(line);
     }
+    if (_data.driveReads != 0 || _data.driveFailures != 0)
+    {
+        char line[200];
+        std::snprintf(line, sizeof(line), "app %s: data files read from the USB drive: %u KB in %u ms, %u reads (%u failed)",
+                      _app.name.c_str(), static_cast<unsigned>(_data.driveBytes / 1024),
+                      static_cast<unsigned>(_data.driveUs / 1000), static_cast<unsigned>(_data.driveReads),
+                      static_cast<unsigned>(_data.driveFailures));
+        Log(line);
+    }
     const int blockIndex = _data.blockIndex;
     const uint32_t blockAt = _data.blockAt, blockLength = _data.blockLength;
     std::vector<uint8_t> block = std::move(_data.block);
@@ -1727,6 +1780,10 @@ EspAppHost::DataStats EspAppHost::GetDataStats() const
     stats.pieces = _data.pieces;
     stats.bytes = _data.bytes;
     stats.longestMs = _data.longestMs;
+    stats.driveReads = _data.driveReads;
+    stats.driveBytes = _data.driveBytes;
+    stats.driveMs = _data.driveUs / 1000;
+    stats.driveFailures = _data.driveFailures;
     return stats;
 }
 
@@ -2434,6 +2491,41 @@ int EspAppHost::JournalModule(const std::string& name, std::vector<uint8_t>& byt
     return result;
 }
 
+int EspAppHost::JournalDriveRead(uint8_t file, uint32_t offset, uint8_t* data, uint32_t count, uint32_t& got)
+{
+    got = 0;
+    JournalState& j = _journal;
+    if (j.mode == JournalMode::Replay)
+    {
+        if (!JournalTakeToken(TokDriveRead))
+            return kZmError;
+        const uint64_t z = JournalTakeVarint();
+        const uint64_t size = JournalTakeVarint();
+        if (j.diverged || size > j.bytes.size() - j.position || size > count || (size != 0 && data == nullptr))
+        {
+            JournalDiverged("bad drive read");
+            return kZmError;
+        }
+        std::memcpy(data, j.bytes.data() + j.position, static_cast<size_t>(size));
+        j.position += static_cast<size_t>(size);
+        got = static_cast<uint32_t>(size);
+        return static_cast<int>(static_cast<int64_t>(z >> 1) ^ -static_cast<int64_t>(z & 1));
+    }
+    int result = kZmError;
+    if (_outer.driveRead && data != nullptr)
+        result = _outer.driveRead(file, offset, data, count, got);
+    got = std::min(got, count);
+    if (j.mode == JournalMode::Record)
+    {
+        JournalPutToken(TokDriveRead);
+        const int64_t v = result;
+        JournalPutVarint(static_cast<uint64_t>((v << 1) ^ (v >> 63)));
+        JournalPutVarint(got);
+        JournalPutBytes(data, got);
+    }
+    return result;
+}
+
 /// endregion
 
 
@@ -2686,6 +2778,14 @@ void EspAppHost::SaveState(std::vector<uint8_t>& out) const
         w.U64(d.sendUs);
         w.U64(d.beganUs);
     }
+    // Tail (0.1.175 USB drive): absent in older states, which read no drive
+    for (const DataFile& file : _data.files)
+        w.Bool(file.drive);
+    w.U64(_data.driveBusyUs);
+    w.U64(_data.driveReads);
+    w.U64(_data.driveBytes);
+    w.U64(_data.driveUs);
+    w.U64(_data.driveFailures);
 }
 
 bool EspAppHost::LoadState(const uint8_t* data, size_t size)
@@ -2891,7 +2991,7 @@ bool EspAppHost::LoadState(const uint8_t* data, size_t size)
         {
             DataRead& d = task->data;
             const uint8_t phase = r.U8();
-            if (phase > DataRead::Wait)
+            if (phase > DataRead::Drive)
                 return fail();
             d.phase = static_cast<DataRead::Phase>(phase);
             d.file = r.U8();
@@ -2905,6 +3005,16 @@ bool EspAppHost::LoadState(const uint8_t* data, size_t size)
             d.beganUs = r.U64();
             if (d.file >= kMaxDataFiles)
                 return fail();
+        }
+        if (!r.AtEnd())
+        {
+            for (DataFile& file : _data.files)
+                file.drive = r.Bool();
+            _data.driveBusyUs = r.U64();
+            _data.driveReads = r.U64();
+            _data.driveBytes = r.U64();
+            _data.driveUs = r.U64();
+            _data.driveFailures = r.U64();
         }
         // A block shorter than its length, or a request past the block, is a broken state
         if (!r.Ok() || !r.AtEnd() || _data.blockLength > _data.block.size() || _data.count > kDataRequestMax ||

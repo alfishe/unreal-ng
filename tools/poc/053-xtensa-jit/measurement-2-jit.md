@@ -159,3 +159,19 @@ Longer, against master (282cdbe98), same picture on all three: Metal Slug 24 rou
 Same picture digest on both. The real-time Quake II A/B (frame time over 2.5 s samples while the demo plays) gave
 +3.1 % and +2.5 % the other way: its samples swing from 2.5 to 6.6 ms with the scenes of the demo, so it is not used
 for decisions any more; Quake II is measured with run_frames like Metal Slug.
+
+## Stack-page fast path (2026-11-29)
+
+Windowed code reaches its stack frame through `a1` (`l32i` / `s32i` / `l8ui` / `l16ui` / `l16si` / `s8i` / `s16i`
+with base `a1`), and every such access went through the full translation. A region that does not write `a1` and
+has at least two such accesses now translates `a1`'s page once in its prologue: two pool registers hold the host
+address of `a1` and the bytes left in its page (0 when the page is not plain read-write memory, e.g. code or a
+device). Each stack access then is `cmp room, imm + size; b.lo slow` and one host load or store; the slow path,
+emitted after the blocks, is the old translation. arm64 only (`xtensa-jit-a64.inc`), x64 unchanged.
+
+| Game | master ms/frame | stack path ms/frame | paired |
+|------|-----------------|---------------------|--------|
+| Metal Slug (16 rounds, run_frames as fast as it can) | 3.424 | 3.391 | -0.87 % |
+| Quake II (12 rounds, run_frames as fast as it can, warm 15000) | 4.826 | 4.803 | -0.44 % |
+
+Same picture digests; the xtensa JIT tests (interpreter vs compiled comparisons) pass.

@@ -117,15 +117,29 @@ public:
     virtual IVdac4TangLink* Tang() = 0;
     /// Events SendEvent takes now before it answers kZmBusy (the free places of the 8-deep queue)
     virtual size_t EventQueueRoom() const { return 8; }
-    /// data_open (0.1.166): the data file `name` (upper case 8.3) of app `app` the Z80 program registered with
-    /// MOD_QUERY flag 4: kZmOk with its number at the Z80 and its length, else kZmNotFound
-    virtual int DataFile(const std::string& app, const std::string& name, uint8_t& index, uint32_t& size)
+    /// DataFile's `index` of a file on the USB drive: kDataOnDrive | the drive file number for DriveRead
+    static constexpr uint16_t kDataOnDrive = 0x100;
+    /// data_open (0.1.175): the data file `name` (upper case 8.3) of app `app`. On the USB drive (it goes first):
+    /// kZmOk with kDataOnDrive | its drive file number; else registered by the Z80 program with MOD_QUERY flag 4
+    /// (0.1.166): kZmOk with its number at the Z80. Its length in `size`; kZmNotFound when neither
+    virtual int DataFile(const std::string& app, const std::string& name, uint16_t& index, uint32_t& size)
     {
         (void)app;
         (void)name;
         (void)index;
         (void)size;
         return kZmNotFound;
+    }
+    /// data_read of a file on the USB drive (DataFile's number without kDataOnDrive): up to `count` bytes from
+    /// `offset`, how many in `got`. kZmOk, or kZmError (the drive is gone, the file no longer on it)
+    virtual int DriveRead(uint8_t file, uint32_t offset, uint8_t* data, uint32_t count, uint32_t& got)
+    {
+        (void)file;
+        (void)offset;
+        (void)data;
+        (void)count;
+        got = 0;
+        return kZmError;
     }
     /// core_load: the held FPGA core `name` (from MOD_QUERY flag 2) onto the Tang; kZmOk with the core's LINK
     /// VERSION word, kZmNotFound when the board holds no such core, kZmBusy / kZmError otherwise

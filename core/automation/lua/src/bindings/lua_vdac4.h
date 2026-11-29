@@ -110,6 +110,14 @@ inline void registerBindings(sol::state& lua, std::function<Emulator*()> getEmul
         data["failures"] = s.dataFailures;
         data["bytes"] = s.dataBytes;
         data["longest_ms"] = s.dataLongestMs;
+        sol::table usb = view.create_table();
+        usb["ready"] = s.usbReady;
+        usb["open"] = s.usbOpen;
+        usb["reads"] = s.usbReads;
+        usb["bytes"] = s.usbBytes;
+        usb["ms"] = s.usbMs;
+        usb["failures"] = s.usbFailures;
+        data["usb"] = usb;
         t["data"] = data;
 
         sol::table app = view.create_table();

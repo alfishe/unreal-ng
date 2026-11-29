@@ -196,6 +196,10 @@ void CLIProcessor::HandleVdac4(const ClientSession& session, const std::vector<s
             out << "  Reads:   " << s.dataRequests << " requests, " << s.dataBytes / 1024 << " KB, repeats "
                 << s.dataRepeats << ", failures " << s.dataFailures << ", longest " << s.dataLongestMs << " ms, open "
                 << s.dataOpen << (s.dataReading ? ", reading now" : "") << NEWLINE;
+        if (s.usbReady || s.usbReads != 0 || s.usbFailures != 0)
+            out << "  USB:     " << (s.usbReady ? "drive in" : "no drive") << ", " << s.usbReads << " reads, "
+                << s.usbBytes / 1024 << " KB in " << s.usbMs << " ms, failures " << s.usbFailures << ", open "
+                << s.usbOpen << NEWLINE;
         if (!s.lastError.empty())
             out << "  ESP error: " << s.lastError << NEWLINE;
         out << "  App:     ";

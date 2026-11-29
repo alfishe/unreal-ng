@@ -1,6 +1,7 @@
 #include "smoothmotiongpu.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 
@@ -1359,15 +1360,27 @@ bool SmoothMotionGPU::ComposeLayers(const Picture& p, const Picture& a, const Pi
 bool SmoothMotionGPU::ComposeLayersHere(const Picture& p, const Picture& a, const Picture& b, const MotionField& prev,
                                         const MotionField& next, int w, uint32_t* out)
 {
-    LayerFlow::Prepare(prev, next, p, a, b, _layerSet);
     const int width = a.width, height = a.height;
+    if (!AllocateLayers(width, height))
+        return false;
+    // The changes and the still windows round them need no vectors: on their way while the CPU prepares the layers
+    UploadFrames(p, a, b);
+    BindTexture(_changed.get(), "frameA", FrameA);
+    BindTexture(_changed.get(), "frameB", FrameB);
+    bool ok = DrawInto(_changed.get(), Changed, width, height, kPixelReads);
+    ok = ok && WindowSums(Changed, 1, LayerFlow::kRadius, 1, LayerFlow::kSupportRadius, false, StillSums, width, height);
+    if (!ok)
+        return false;
+    GpuEnd();
+    _device->Flush();
+    LayerFlow::Prepare(prev, next, p, a, b, _layerSet);
     const int n = static_cast<int>(_layerSet.all.size());
     const int bw = _layerSet.blocksWide, bh = _layerSet.blocksHigh;
     const size_t blocks = static_cast<size_t>(bw) * bh;
     bool fitsAllowed = n <= static_cast<int>(LayerFlow::kMaxVectors);
     for (const auto& allowed : _layerSet.allowed)
         fitsAllowed = fitsAllowed && allowed.size() <= LayerFlow::kMaxAllowed;
-    if (!fitsAllowed || !AllocateLayers(width, height))
+    if (!fitsAllowed)
         return false;
     // Only the tile rows the refresh's vectors take are drawn
     const int groups = (n + 3) / 4;
@@ -1378,17 +1391,10 @@ bool SmoothMotionGPU::ComposeLayersHere(const Picture& p, const Picture& a, cons
     _answered = true;
     _layerCounts = {n, 0, 0};
 
-    UploadFrames(p, a, b);
     _ints.clear();
     for (const auto& v : _layerSet.all)
         _ints.insert(_ints.end(), {v.x, v.y});
     Grow(Vectors, n, 1, _ints.data());
-
-    // The changes and the still windows round them
-    BindTexture(_changed.get(), "frameA", FrameA);
-    BindTexture(_changed.get(), "frameB", FrameB);
-    bool ok = DrawInto(_changed.get(), Changed, width, height, kPixelReads);
-    ok = ok && WindowSums(Changed, 1, LayerFlow::kRadius, 1, LayerFlow::kSupportRadius, false, StillSums, width, height);
 
     // Per vector what it fits; the changes a moving vector explains and the windows round them; per vector its
     // score, support and what it may take; the cover rule's masks
@@ -1421,7 +1427,17 @@ bool SmoothMotionGPU::ComposeLayersHere(const Picture& p, const Picture& a, cons
     {
         BindLayerFields(_counts.get());
         BindTexture(_counts.get(), "rowCounts", RowCounts);
-        ok = DrawInto(_counts.get(), Counts, bw, bh * groups, kCountsReads) && ReadInts(Counts, bw, bh * groups, _ints);
+        ok = DrawInto(_counts.get(), Counts, bw, bh * groups, kCountsReads);
+    }
+    if (ok)
+    {
+        // While the GPU draws: the picture pass's palette from a alone (the CPU waited idle in the read before)
+        GpuEnd();
+        _device->Flush();
+        _colourAt.resize(static_cast<size_t>(width) * height);
+        LayerFlow::Palette(a, _palette, _colourAt.data());
+        Allocate(Colour, width, height, _colourAt.data());
+        ok = ReadInts(Counts, bw, bh * groups, _ints);
     }
     if (!ok)
         return false;
@@ -1462,18 +1478,22 @@ bool SmoothMotionGPU::ComposeLayersHere(const Picture& p, const Picture& a, cons
     Allocate(BlockInfo, bw, bh, _ints.data());
     // A block's allowed vectors in a row of kMaxAllowed, the blocks row by row
     Allocate(Allowed, bw * static_cast<int>(LayerFlow::kMaxAllowed), bh, _allowedOf.data());
-    _colourAt.resize(static_cast<size_t>(width) * height);
-    LayerFlow::Palette(a, _palette, _colourAt.data());
-    Allocate(Colour, width, height, _colourAt.data());
     BindLayerFields(_layers.get());
     BindTexture(_layers.get(), "blockInfo", BlockInfo);
     BindTexture(_layers.get(), "allowed", Allowed);
     BindTexture(_layers.get(), "colour", Colour);
     BindTexture(_layers.get(), "coverMasks", CoverMasks);
-    ok = DrawInto(_layers.get(), Output, width, height, kLayersReads) && ReadPicture(width, height, out);
-    if (ok)
-        LayerFlow::KeepInk(a, b, w < smoothmotion::kOne / 2 ? a : b, out);
-    return ok;
+    ok = DrawInto(_layers.get(), Output, width, height, kLayersReads);
+    if (!ok)
+        return false;
+    // keepInk's half from the frames while the GPU draws the picture, its other half on the picture read back
+    GpuEnd();
+    _device->Flush();
+    _ink.Prepare(a, b);
+    if (!ReadPicture(width, height, out))
+        return false;
+    _ink.Apply(w < smoothmotion::kOne / 2 ? a : b, out);
+    return true;
 }
 
 void SmoothMotionGPU::BindLayerFields(gpu::Program* program)
