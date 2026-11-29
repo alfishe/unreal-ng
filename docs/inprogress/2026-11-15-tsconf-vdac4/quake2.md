@@ -154,7 +154,7 @@ Firmware `module_app.cpp`:
 `core_load(name, &version)` (`coreCoreLoad` 2464-2499, `core_store.cpp load` 527-575, `waitCore` 355-395):
 
 1. Programs the Tang through BL616 JTAG.
-2. Waits for LINK `VERSION` with personality >= 3, returns that word (`0x51010003` for core 0.03, `0x51` = `Q`).
+2. Waits for LINK `VERSION` with personality >= 3, returns that word (`0x51010004` for core 0.04, `0x51` = `Q`).
 
 `core_back` (2501-2520), called on app unload too, returns the Tang to slot 0 (TS-Conf).
 
@@ -197,7 +197,7 @@ LINK map of the core (`bz_top.sv:138-156`, read mux 504-518). The game uses all 
 | Addr | Name | R/W | Model |
 |------|------|-----|-------|
 | 0x00 | ID | R | `0x56444334` "VDC4" |
-| 0x04 | VERSION | R | `0x51010003` |
+| 0x04 | VERSION | R | `0x51010004` (core 0.04: the FPGA was fitted to the C model, signed rasterizer scissors; the model and the LINK map are those of 0.03) |
 | 0x08 | STATUS | R | bit 0 fifo overflow (sticky), 1 bad command (sticky), 2 SDRAM ready (1), 3 boot request, 4 armed (M_SEL seen), 5 M_SEL now, 6 read copy busy |
 | 0x0C | FIFO_FREE | R | free words, depth 2048, binary |
 | 0x10 | FRAMES | R | FRAME commands done |
@@ -302,7 +302,7 @@ loader's border or the game's log further.
 | 5 | ABI 1.20: `data_open` / `data_read` / `data_close` slots (`ZmDataOpen`, ...), `kAbiMinor` 20, 8 handles, three 4 s attempts, `data_read` waits in Z80 time | Q2 `start()` passes, the log shows `data_open pak0.pak` and the first reads; unit tests for not-found / handles exhausted / short read at EOF |
 | 6 | ABI 1.21: `link_read_checked` = plain reads (the emulated LINK has no bit errors); `kAbiMinor` 21 | Q2 log: `checked reads` |
 | 7 | `CoreRealloc` shrink (and grow) in place | Unit: pointer kept on shrink; Q2 passes `Hunk_End` |
-| 8 | `core_load` / `core_back`: look up the held core, switch the Tang to the new `Q2` personality, return `0x51010003`; APP_STOP / unload -> `core_back` -> TS | State: personality `q2` after start, `ts` after a key; Q2 log `LINK check (core open)` clean |
+| 8 | `core_load` / `core_back`: look up the held core, switch the Tang to the new `Q2` personality, return `0x51010004`; APP_STOP / unload -> `core_back` -> TS | State: personality `q2` after start, `ts` after a key; Q2 log `LINK check (core open)` clean |
 | 9 | `Vdac4BomzhCore`: vendor `gpu/model/bomzh.c` / `.h` into `core/src/3rdparty/bomzh/` (zero warnings on all compilers), LINK map §3.2, queue + synchronous `bz_exec`, RD window, MARK / FRAMES, STATUS | Unit: a short command stream (FILL, POLY, FRAME) against a golden hash from the model; register reads per the table |
 | 10 | Picture: FRAME -> external picture (palette, flash, SIZE crop), shown while the personality is `Q2` | Screenshot through WebAPI after the demo starts; frame hash stable across runs |
 | 11 | PSRAM budget at board level while an app with a held core runs (Q4); new env variable gets its row in `docs/emulator/environment-variables.md` | Q2 log shows the free PSRAM figure close to the board's 4192 KB |
@@ -414,3 +414,23 @@ shown serial), `Vdac4Tang_Test.Quake2StateRestoresAcrossCoreLoadAndBack`, and
 `TTDEngineModels_Fixture.Vdac4Quake2CoreRestoresAtEveryCheckpoint` (20 frames across `core_load`, `core_back` and a
 reload: personality, `SaveQ2` bytes, SDRAM and screen equal at every checkpoint),
 `Vdac4Quake2CoreOffTheJournalIsReportedNotExact`, `Vdac4Tang_Test.Quake2ReplayFeedEpochAndLivePart`.
+
+### 8.2 The 2026-11-28 package (game repo `ac46d61`)
+
+Three game commits after the first port (`68f99c2`, `7cd9164`, `ac46d61`): core 0.04, the hot render module
+`Q2HOT.ELF` in internal RAM, models on ESP core 0 in the LINK task, its own Z80 launcher (91 KB instead of 969: the
+core, `Q2.ELF` and `Q2HOT.ELF` come from the card), Evo input, and the game's files written to the Evo card. What
+the emulator needed and what it already had:
+
+| Game side | Emulator |
+|-----------|----------|
+| Core 0.04: the FPGA fitted to the C model (signed rasterizer scissors), the model unchanged | `Vdac4BomzhCore::kVersion` = `0x51010004`, tied by a `static_assert` to `BZ_CORE_VERSION` of the vendored `bomzh.h` (refreshed to `ac46d61`: adds `BZ_CORE_ID`, `BZ_CORE_VERSION`, `bz_free_gray`, which `LinkRead` now uses). FREE_GRAY and the 2048-word queue were there |
+| `Q2HOT.ELF` through `code_ram` + `module_open_ex` (ABI 1.19) | present: "Q2HOT.ELF code in internal RAM (code_ram 16384 bytes)" |
+| `link_burst_dma` (ABI 1.22, firmware 0.1.176), pak from the USB drive (0.1.175) | not modelled and not needed: we report `vdac4-0.1.174`, the game keeps `link_burst` and the Evo card |
+| Launcher input: PS/2 queue (Gluk `#EFF7` / `#DFF7` / `#BFF7`, register `#F0`), Kempston mouse `#FADF` / `#FBDF` / `#FFDF`, Kempston joystick `#1F` | present (`EvoAvr` on TS-Conf); `POST /keyboard/tap {"key":"esc"}` reaches the game as PS/2 |
+| Files on the card (ESP event E5, Z80 answers 74 / 76 with 56-byte pieces): `CONFIG.CFG`, `SAVEn.Q2S`, `QUICK.Q2S` | present: the folder card takes the writes in its change layer |
+| `SCRATCH 00000000 BAD` in the core-open LINK check | as on the board: a fresh bitstream holds 0 until the firmware's next 2 s check writes its mark (`PollLinkWatch`) |
+
+Checked on .20 (headless, muted, WebAPI, the package with the old release's PAKs): splash and loading bar, demo 1
+(base2) whole, then waste2 loading; Esc -> menu -> Game -> easy: `CONFIG.CFG` and `SAVE0.Q2S` written, base1 loaded;
+F6: `QUICK.Q2S` (70 KB, 12.6 s of emulated time; the README says 10-15 s on the board); F9: the level reloaded from it.
