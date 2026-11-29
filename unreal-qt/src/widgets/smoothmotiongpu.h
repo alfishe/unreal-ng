@@ -23,6 +23,8 @@ class GpuPassTimes;
 /// LayerFlow (smoothlayers.h) the same way: the per-pixel passes over every vector on the GPU (a tile of one texture
 /// per vector, all in one draw), the block decisions on the CPU with the reference's own code (LayerFlow::Decide) from the
 /// counts read back; the aliases and regions rules' per-pixel questions answered by passes of their own, all at once.
+/// Three waits for the GPU a picture (the counts, the answers, the picture); the CPU's work that needs none of them
+/// (Prepare, the palette, keepInk's half from the frames) runs while the GPU draws, flushed before it.
 ///
 /// Every pass costs a bounded number of reads per fragment, whatever the picture shows (LayerFlow::kMaxVectors
 /// vectors, LayerFlow::kMaxAllowed per block, the cover rule's windows from per-row masks), and a draw is cut into
@@ -205,6 +207,7 @@ private:
     int _tileCols = 1;
     int _layersWidth = 0, _layersHeight = 0;  // the size AllocateLayers allocated for
     std::vector<uint8_t> _colourAt;
+    smoothmotion::LayerFlow::InkTiles _ink;
     bool _answered = true;  // false: a question's pass failed, the refresh goes to the CPU
     LayerCounts _layerCounts;
     std::vector<uint32_t> _frameCopies[3];
