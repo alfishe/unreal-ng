@@ -120,3 +120,20 @@ Metal Slug in game, interleaved rounds vs master, same picture digest on every b
 | + paired moves, 16 rounds | 3.548 | 3.534 | -0.74 % |
 
 Small but the same sign in every run. x64 (MSVC 2022): builds without warnings, the 143 xtensa / VDAC4 tests pass.
+
+## The compiled code: where it is, what it holds (2026-11-28)
+
+A temporary dump of every region (size, calls; Metal Slug in game, 6000 frames warm) gave the map: 33 MB of code in
+19.5 k regions, no flush; 50 % of the region calls in 67 KB, 90 % in 745 KB, 99 % in 3.7 MB (the M3's L1 instruction
+cache: 192 KB); the 300 hottest regions spread over 22 MB of the arena; median region 650 bytes, 22 guest
+instructions per call. A region took everything it reached from its head (up to 2048 instructions), so every hot
+head compiled its own copy of the code after it.
+
+| Try | Code | 90 % of calls in | Frame |
+|-----|------|------------------|-------|
+| Region ends at a block heading its own region (exits to it) | 33 -> 18 MB | 689 KB | Metal Slug -0.84 % (12 rounds, loaded host), -0.26 % (16 rounds, quiet); Quake II -1.9 % (6 rounds), kept, `UNREAL_XTENSA_JIT_SHARE` |
+| + only blocks the interpreter has run (others exit) | 14 MB | 387 KB | +2.94 %: a third more region calls, the exits cost more than the cache saves; dropped |
+| + blocks never run placed after the hot ones (no new exits) | 18 MB | 688 KB | -0.23 %, noise: by compile time nearly every reachable block of a hot region has run; dropped |
+
+Dense placement of the hot regions was not tried: the instruction cache works in 64-byte lines, so the order of the
+regions in the arena does not change the misses, and the instruction TLB (what placement would help) costs 0.1 %.

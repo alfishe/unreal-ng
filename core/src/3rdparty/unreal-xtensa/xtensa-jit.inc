@@ -254,6 +254,8 @@ void Cpu::JitInitFromEnv()
         jitOn_ = e[0] == '1';
     if (const char* e = std::getenv("UNREAL_XTENSA_JIT_WINDOWED"))
         jitWindowed_ = e[0] != '0';
+    if (const char* e = std::getenv("UNREAL_XTENSA_JIT_SHARE"))
+        jitShare_ = e[0] != '0';
     if (const char* e = std::getenv("UNREAL_XTENSA_JIT_HOT"))
         jitHot_ = static_cast<uint32_t>(std::max(1, std::atoi(e)));
 }
@@ -381,6 +383,9 @@ bool Cpu::Discover(uint32_t headPc, const RegionLoop& loop, std::vector<RegionBl
         if (!b)
             b = Build(pc);
         if (!b)
+            continue;
+        // a block heading its own region: exit to it instead of compiling a copy of it (and of all it reaches)
+        if (jitShare_ && b->jit && !blocks.empty() && !(loop.has && pc == loop.beg))
             continue;
         // a block running over the loop end ends there in the region (the interpreter cuts it there too)
         uint32_t count = b->count;
