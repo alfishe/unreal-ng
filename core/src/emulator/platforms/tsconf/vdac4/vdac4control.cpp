@@ -15,6 +15,7 @@
 #include "vdac4espfirmware.h"
 #include "vdac4ftworker.h"
 #include "vdac4tang.h"
+#include "vdac4usbdrive.h"
 
 namespace Vdac4Control
 {
@@ -130,6 +131,12 @@ void CaptureLive(Vdac4Board& board, const Vdac4Tang& tang, BoardState& state)
     state.dataFailures = data.failures;
     state.dataBytes = data.bytes;
     state.dataLongestMs = data.longestMs;
+    state.usbReady = board.UsbDrive().Ready();
+    state.usbOpen = static_cast<uint32_t>(board.UsbDrive().OpenFiles());
+    state.usbReads = data.driveReads;
+    state.usbBytes = data.driveBytes;
+    state.usbMs = data.driveMs;
+    state.usbFailures = data.driveFailures;
     state.psramFree = board.Runtime().Host().PsramFree();
     state.clockRestarts = board.ClockRestarts();
     state.clockOffsetUs = board.ClockOffsetNs() / 1000;

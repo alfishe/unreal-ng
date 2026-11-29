@@ -60,9 +60,13 @@ struct EspAppHostPorts
     std::function<void(const std::string& line)> log;
     /// A module's ELF from the firmware's cache (module_open); a zm result. Unset: no module is found
     std::function<int(const std::string& name, std::vector<uint8_t>& bytes)> moduleBytes;
-    /// data_open: the data file `name` (upper case 8.3) of app `app` the Z80 program registered (MOD_QUERY flag 4
-    /// with a file number): kZmOk with its number at the Z80 and its length, else kZmNotFound. Unset: none
-    std::function<int(const std::string& app, const std::string& name, uint8_t& index, uint32_t& size)> dataLookup;
+    /// data_open: the data file `name` (upper case 8.3) of app `app`: kZmOk with its length and, on the USB drive,
+    /// kDataOnDrive | its drive file number, else its number at the Z80 (MOD_QUERY flag 4 with a file number);
+    /// kZmNotFound when neither. Unset: none
+    std::function<int(const std::string& app, const std::string& name, uint16_t& index, uint32_t& size)> dataLookup;
+    /// data_read of a file on the USB drive (dataLookup's number without kDataOnDrive): up to `count` bytes from
+    /// `offset` into `data`, how many in `got`; a zm result. Unset: such reads fail
+    std::function<int(uint8_t file, uint32_t offset, uint8_t* data, uint32_t count, uint32_t& got)> driveRead;
     /// core_load: the held FPGA core `name` onto the Tang; kZmOk with the core's LINK VERSION word. Unset: not found
     std::function<int(const std::string& name, uint32_t& version)> coreLoad;
     /// core_back (and the app's unload after a core_load): the Tang back to slot 0 (TS-Conf); a zm result
@@ -96,7 +100,7 @@ public:
     static constexpr uint32_t kZmCoreSize = 12 + 4 * ZmSlotCount;
     static constexpr uint16_t kAbiMinor = 21;
     /// zm_core_t::firmware: the vdac4-A.B.C form apps parse (Quake II wants 0.1.166+), then who made it
-    static constexpr const char* kFirmware = "vdac4-0.1.174-unreal-ng-hle";
+    static constexpr const char* kFirmware = "vdac4-0.1.175-unreal-ng-hle";
     /// The trap a module's entry returns to (module_open runs it nested in the caller's trap)
     static constexpr uint32_t kModuleReturnTrap = EspMemory::kZmTrapBase + 4 * ZmSlotCount;
     /// module_app.hpp kMaxModules (0.1.159)
@@ -115,6 +119,14 @@ public:
     static constexpr uint64_t kDataEventWaitUs = 1'000'000;
     /// protocol.hpp kEventDataRead: the ESP asks the Z80 for a piece of a data file
     static constexpr uint8_t kEventDataRead = 0x6E;
+    /// dataLookup's index of a file on the USB drive (IVdac4AppHost::kDataOnDrive)
+    static constexpr uint16_t kDataOnDrive = 0x100;
+    /// The USB drive's read speed (0.1.175 data files on the OTG drive): the ESP32-S3's OTG is full speed (12 Mbit/s);
+    /// ESP-IDF's MSC host example measures about 0.88 MiB/s of file reads. The model reads twice as fast (the owner's
+    /// choice, 2026-11-29): a dedicated constant, to tune later or make settable at run time. A data_read of the
+    /// drive takes the sectors it covers at this speed; reads of several tasks queue on the one drive
+    static constexpr uint64_t kUsbDriveMeasuredBytesPerSecond = 922'747;  // 0.88 MiB/s
+    static constexpr uint64_t kUsbDriveBytesPerSecond = 2 * kUsbDriveMeasuredBytesPerSecond;
     /// PSRAM the board's firmware keeps for itself beyond what the HLE takes: 1440 KB, the figure the game's author
     /// measured (PROGRESS.md 24.11.2026: with it his emulator had 4192 KB free before Qcommon_Init, as the board).
     /// Here it leaves 4336 KB; 1584 KB gives exactly 4192 but Quake II then runs out of PSRAM loading base2: this
@@ -180,6 +192,10 @@ public:
         uint64_t pieces = 0;         ///< 0x6F pieces taken
         uint64_t bytes = 0;          ///< bytes the requests brought
         uint32_t longestMs = 0;      ///< the slowest request, ESP ms
+        uint64_t driveReads = 0;     ///< data_read calls served by the USB drive
+        uint64_t driveBytes = 0;     ///< bytes they gave
+        uint64_t driveMs = 0;        ///< ESP ms they took (kUsbDriveBytesPerSecond)
+        uint64_t driveFailures = 0;  ///< drive reads that failed (drive out, file gone)
     };
     DataStats GetDataStats() const;
     /// PSRAM free now (the guest heap), bytes
@@ -306,6 +322,8 @@ private:
             Next,         ///< take the next part: from the block, or a new request
             Send,         ///< the request event waits for room in the event queue (up to 1 s)
             Wait,         ///< the request is out: pieces come, up to 4 s
+            DriveStart,   ///< a file on the USB drive: take the drive's next free time
+            Drive,        ///< the drive transfers until `sendUs`, then the bytes are in the buffer
         };
         Phase phase = None;
         uint8_t file = 0;          ///< handle slot
@@ -315,7 +333,7 @@ private:
         uint32_t got = 0;          ///< guest uint32_t* (0: none)
         uint32_t done = 0;
         uint32_t attempt = 0;
-        uint64_t sendUs = 0;       ///< when the event first waited for room
+        uint64_t sendUs = 0;       ///< when the event first waited for room (Drive: when the transfer ends)
         uint64_t beganUs = 0;      ///< the request's first attempt
     };
 
@@ -404,8 +422,9 @@ private:
     struct DataFile
     {
         bool used = false;
-        uint8_t index = 0;         ///< the file's number at the Z80 program
+        uint8_t index = 0;         ///< the file's number at the Z80 program, or on the USB drive
         uint32_t size = 0;
+        bool drive = false;        ///< on the USB drive (0.1.175), read through driveRead
     };
     struct DataState
     {
@@ -431,6 +450,9 @@ private:
         // Totals for the log line at unload and the state
         uint64_t requests = 0, repeats = 0, failures = 0, pieces = 0, bytes = 0, ms = 0;
         uint32_t longestMs = 0;
+        // The USB drive: busy until (reads queue on it) and its totals
+        uint64_t driveBusyUs = 0;
+        uint64_t driveReads = 0, driveBytes = 0, driveUs = 0, driveFailures = 0;
     };
 
     // Firmware boot: zm_core_t, strings, host tasks
@@ -515,6 +537,7 @@ private:
         TokModule,       ///< a module's bytes from the cache: result zigzag, size, bytes
         TokDataPiece,    ///< a 0x6F piece: size, bytes
         TokDataChanged,  ///< the firmware's data file table changed
+        TokDriveRead,    ///< a data_read of the USB drive: result zigzag, size, bytes
     };
     struct JournalState
     {
@@ -555,6 +578,8 @@ private:
     int JournalResult(const std::function<int()>& live);
     /// The moduleBytes port through the journal
     int JournalModule(const std::string& name, std::vector<uint8_t>& bytes);
+    /// driveRead through the journal: the bytes it gave are recorded (replay: taken from the journal)
+    int JournalDriveRead(uint8_t file, uint32_t offset, uint8_t* data, uint32_t count, uint32_t& got);
     bool Replaying() const { return _journal.mode == JournalMode::Replay; }
     void InstallPorts();
 

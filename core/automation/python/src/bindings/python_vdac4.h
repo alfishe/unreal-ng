@@ -89,6 +89,14 @@ inline void registerVdac4Bindings(EmulatorClass& emulatorClass)
             data["failures"] = s.dataFailures;
             data["bytes"] = s.dataBytes;
             data["longest_ms"] = s.dataLongestMs;
+            py::dict usb;
+            usb["ready"] = s.usbReady;
+            usb["open"] = s.usbOpen;
+            usb["reads"] = s.usbReads;
+            usb["bytes"] = s.usbBytes;
+            usb["ms"] = s.usbMs;
+            usb["failures"] = s.usbFailures;
+            data["usb"] = usb;
             py::dict app;
             app["running"] = s.appRunning;
             app["module"] = s.appModule;

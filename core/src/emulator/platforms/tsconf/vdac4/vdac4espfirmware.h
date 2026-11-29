@@ -49,6 +49,7 @@ class EspSpiLink;
 class Vdac4MediaRange;
 class Vdac4EspStateWriter;
 class Vdac4EspStateReader;
+class Vdac4UsbDrive;
 struct EspPacket;
 
 class Vdac4EspFirmware final : private IVdac4AppHost
@@ -56,7 +57,7 @@ class Vdac4EspFirmware final : private IVdac4AppHost
 public:
     static constexpr const char* kVersion = "unreal-ng";
     /// SYS_INFO FW: (ZIFI_BUILD_VERSION): the board's form vdac4-A.B.C, then who made it
-    static constexpr const char* kFirmwareVersion = "vdac4-0.1.174-unreal-ng-hle";
+    static constexpr const char* kFirmwareVersion = "vdac4-0.1.175-unreal-ng-hle";
     /// core_store.cpp: cores from the Evo card it keeps track of; tang::kSlotBytes
     static constexpr size_t kEvoCores = 4;
     static constexpr uint32_t kMaxCoreBytes = 1024 * 1024;
@@ -69,6 +70,8 @@ public:
     static constexpr uint32_t kAbandonedMs = 5000;
     static constexpr uint32_t kFtDetachPeriodMs = 100;
     static constexpr size_t kMaxPacketsPerPass = 64;
+    /// State: the USB drive's open files follow ("USB1"; an older state has the alignment's length here)
+    static constexpr uint32_t kDriveStateMark = 0x31425355;
 
     /// `cacheDirectory` stands for the ESP's LittleFS: modules in `<dir>/zm`, `<dir>/path.cfg`
     Vdac4EspFirmware(EspFrameTransport& transport, EspSpiLink& link, Vdac4MediaRange& media,
@@ -77,6 +80,8 @@ public:
 
     void SetRuntime(IVdac4AppRuntime* runtime) { _runtime = runtime; }
     void SetTang(IVdac4TangLink* tang) { _tang = tang; }
+    /// The USB drive on the OTG port (0.1.175: data files are found and read there first); nullptr: none
+    void SetUsbDrive(Vdac4UsbDrive* drive) { _drive = drive; }
     /// The firmware's own log lines (bringupLog of ModuleApp: cores, data files)
     void SetLog(std::function<void(const std::string&)> log) { _log = std::move(log); }
     /// SCRATCH checks that found a foreign value (the FPGA reloaded) and wrote the mark again
@@ -166,6 +171,7 @@ private:
     void HandleCoreQuery(const std::string& name, uint32_t size, uint32_t stamp);
     void HandleDataQuery(const std::string& name, uint32_t size, uint32_t stamp, const std::string& app, int index);
     bool AddRemote(const std::string& app, const std::string& name, uint32_t size, uint32_t stamp, uint8_t index);
+    void ForgetRemote(const std::string& app, const std::string& name);
     /// The accepted core: checked, then held (the BL616 cache); false: not a VDAC4 core
     bool CommitCore();
     void Log(const std::string& line);
@@ -191,7 +197,8 @@ private:
     void FtOpened(bool selected) override;
     size_t EventQueueRoom() const override;
     IVdac4TangLink* Tang() override { return _tang; }
-    int DataFile(const std::string& app, const std::string& name, uint8_t& index, uint32_t& size) override;
+    int DataFile(const std::string& app, const std::string& name, uint16_t& index, uint32_t& size) override;
+    int DriveRead(uint8_t file, uint32_t offset, uint8_t* data, uint32_t count, uint32_t& got) override;
     int CoreLoad(const std::string& name, uint32_t& version) override;
     int CoreBack() override;
 
@@ -202,6 +209,7 @@ private:
     EspModuleCache _cache;
     IVdac4AppRuntime* _runtime = nullptr;
     IVdac4TangLink* _tang = nullptr;
+    Vdac4UsbDrive* _drive = nullptr;
     std::function<void(const std::string&)> _log;
     uint32_t _nowMs = 0;
 

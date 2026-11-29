@@ -11,7 +11,7 @@ Sources:
 | Game, ESP side | `Quake-II-for-ZX-Evolution-VDAC4`: `esp/main/` (q2_app.c, bz_link.c, store_esp.c, sys_esp.c, compat.c, in_esp.c) |
 | bomzh-3D core | same repo: `gpu/SPEC.md` (0.4), `gpu/model/bomzh.c` / `bomzh.h` (C model, bit-exact with the RTL), `gpu/rtl/bz_top.sv` |
 | Author's notes | same repo: `PROGRESS.md` (includes his own Unreal NG branch `vdac4-q2`, not available to us) |
-| Firmware | `VDAC4`: `ESP32 S3 Zero N8R8/Firmware` (vdac4-0.1.174, ABI 1.21): `modules/sdk/include/zm_app.h`, `src/apps/module_app.cpp`, `src/core_store.cpp`, `src/spi_link_core.cpp`, `src/protocol.cpp` |
+| Firmware | `VDAC4`: `ESP32 S3 Zero N8R8/Firmware` (vdac4-0.1.174, ABI 1.21; the USB drive from 0.1.175, `src/app_data_files.cpp`): `modules/sdk/include/zm_app.h`, `src/apps/module_app.cpp`, `src/core_store.cpp`, `src/spi_link_core.cpp`, `src/protocol.cpp` |
 | Z80 loader | `_Q2.SPG` only (no source; the VDAC4 repo's `Network/ESP App SPG/esp_app.asm` is an old version without core, data files or paths). Disassembled from the SPG (header 0x400, MegaLZ / Hrust blocks, `core/src/loaders/snapshot/loaderspg.cpp`): main code is block 0, page 2 at `#8000` |
 | Our side | `core/src/emulator/platforms/tsconf/vdac4/` (paths below are relative to it unless they start with `core/`) |
 
@@ -426,7 +426,8 @@ the emulator needed and what it already had:
 |-----------|----------|
 | Core 0.04: the FPGA fitted to the C model (signed rasterizer scissors), the model unchanged | `Vdac4BomzhCore::kVersion` = `0x51010004`, tied by a `static_assert` to `BZ_CORE_VERSION` of the vendored `bomzh.h` (refreshed to `ac46d61`: adds `BZ_CORE_ID`, `BZ_CORE_VERSION`, `bz_free_gray`, which `LinkRead` now uses). FREE_GRAY and the 2048-word queue were there |
 | `Q2HOT.ELF` through `code_ram` + `module_open_ex` (ABI 1.19) | present: "Q2HOT.ELF code in internal RAM (code_ram 16384 bytes)" |
-| `link_burst_dma` (ABI 1.22, firmware 0.1.176), pak from the USB drive (0.1.175) | not modelled and not needed: we report `vdac4-0.1.174`, the game keeps `link_burst` and the Evo card |
+| `link_burst_dma` (ABI 1.22, firmware 0.1.176) | not modelled and not needed: the HLE reports ABI 1.21, the game keeps `link_burst` |
+| PAKs from the USB drive on the ESP's OTG port (0.1.175) | modelled since 2026-11-29, §8.3: the HLE reports `vdac4-0.1.175` |
 | Launcher input: PS/2 queue (Gluk `#EFF7` / `#DFF7` / `#BFF7`, register `#F0`), Kempston mouse `#FADF` / `#FBDF` / `#FFDF`, Kempston joystick `#1F` | present (`EvoAvr` on TS-Conf); `POST /keyboard/tap {"key":"esc"}` reaches the game as PS/2 |
 | Files on the card (ESP event E5, Z80 answers 74 / 76 with 56-byte pieces): `CONFIG.CFG`, `SAVEn.Q2S`, `QUICK.Q2S` | present: the folder card takes the writes in its change layer |
 | `SCRATCH 00000000 BAD` in the core-open LINK check | as on the board: a fresh bitstream holds 0 until the firmware's next 2 s check writes its mark (`PollLinkWatch`) |
@@ -434,3 +435,43 @@ the emulator needed and what it already had:
 Checked on .20 (headless, muted, WebAPI, the package with the old release's PAKs): splash and loading bar, demo 1
 (base2) whole, then waste2 loading; Esc -> menu -> Game -> easy: `CONFIG.CFG` and `SAVE0.Q2S` written, base1 loaded;
 F6: `QUICK.Q2S` (70 KB, 12.6 s of emulated time; the README says 10-15 s on the board); F9: the level reloaded from it.
+
+### 8.3 Data files on the USB drive (firmware 0.1.175)
+
+The game's author: "if the game finds its data files in any folder under `/SYSTEM/CACHE` of the OTG flash drive, it
+reads them from there; the game does not copy them there itself". On the board the PAKs then come from the ESP's own
+USB port instead of the Evo card through the Z80 program (0x6E / 0x6F), which spares the Z80 and loads levels faster.
+
+| Firmware 0.1.175 (`src/app_data_files.cpp`, `src/apps/module_app.cpp`) | Emulator |
+|-----------|----------|
+| The drive: FatFs on `/usb` (FAT12/16/32; exFAT and NTFS drives do not mount) | media slot `usb.esp` (alias `usb`, removable, read only): a FAT image or a host folder (a FAT32 stick with an MBR). `Vdac4UsbDrive` (`vdac4usbdrive.h`) reads it with `FatVolumeReader`; a device without a FAT volume is no drive |
+| `findOnDrive`: `/usb/SYSTEM/CACHE/<APP>` first, then `/usb/SYSTEM/CACHE` and every folder under it to depth 8, at most 64 folders, paths case-insensitively with `/` before any character; the folder of the first file found is the app's home, its other files are searched only there; found and missing names remembered until the app unloads, the drive changes or a new file | `Vdac4UsbDrive::Find`, the same order, limits and memory; the log line `data files of Q2: USB drive folder ...` |
+| `open`: a drive copy goes first, even over a file registered from the Evo card; one log line per file and run (drive / Evo card / size mismatch / neither) | `Vdac4EspFirmware::DataFile`: the same rule and lines; a drive file comes back as `kDataOnDrive` (0x100) with its drive file number |
+| MOD_QUERY flag 4: with the Z80 program's file number always 5 (registered; "a copy on the USB drive goes first" when one is in); without a number 0 (on the drive) or 4 | `HandleDataQuery`, the same replies and lines |
+| `read` of a drive handle: `fread` in 4 KB pieces from the FatFs file | `EspAppHost` phases `DriveStart` / `Drive`: the read takes the 512-byte sectors it covers at `kUsbDriveBytesPerSecond`, queued after the drive's earlier reads; then the bytes land in the guest buffer (`driveRead` port, allowed in jobs) |
+| `closeAll` at unload: handles closed, the search forgotten | `Vdac4EspFirmware::StopApp` -> `Vdac4UsbDrive::CloseAll`; the unload log adds `data files read from the USB drive: N KB in M ms, R reads (F failed)` |
+
+**Speed.** The ESP32-S3's OTG port is USB full speed (12 Mbit/s). ESP-IDF's MSC host example measures about
+0.88 MiB/s of file reads; Espressif quotes about 540 KB/s for device mode. The model reads twice the measured host
+figure, `EspAppHost::kUsbDriveBytesPerSecond` = 2 x 922 747 = 1 845 494 bytes/s (the owner's choice, 2026-11-29): a
+dedicated constant, to tune or make settable at run time later. For comparison: the Evo card through the Z80 program
+gives about 100-125 KB/s, the LINK SPI at 40 MHz about 5 MB/s.
+
+**Time travel.** Every drive read is an input of the ESP host's journal (`TokDriveRead`: the result and the bytes, as
+`TokModule`), so a replay needs no drive; the host state adds the handles' drive flag, the drive's busy time and its
+totals; the firmware state the drive's open files (path and length, behind the mark `USB1`, before the delivery
+bytes, which stay last on a 4 KB boundary). Older states load as before.
+
+**Use.** `POST /api/v1/emulator/{id}/media/usb.esp/insert {"path":"<folder>"}` with the PAKs anywhere under
+`<folder>/SYSTEM/CACHE/` (for example `SYSTEM/CACHE/Q2/PAK0.PAK`); `GET /vdac4/state` shows `data.usb` (`ready`,
+`open`, `reads`, `bytes`, `ms`, `failures`), as do the CLI, Lua, Python and MCP `vdac4_state`.
+
+**Measured** (.20, headless, muted, the 2026-11-28 package, the same SD folder; one instance with the PAKs also in
+`SYSTEM/CACHE/QUAKE2/` of a folder in `usb.esp`, one without; 30 000 machine frames each, 10 min of emulated time):
+
+| | Evo card through the Z80 | USB drive |
+|---|---|---|
+| Where the PAKs came from (log) | `Evo card (file 0 of the Z80 program)` | `data files of Q2: USB drive folder /usb/SYSTEM/CACHE/QUAKE2`, then `USB drive .../PAK0.PAK, 183997730 bytes` |
+| First 3D frames of demo 1 | between machine frames 17 500 and 20 000 (5.8-6.7 min) | before machine frame 5 000 (under 1.7 min) |
+| Bytes read by frame 30 000 | 42.0 MB in 4 169 requests | 127.1 MB in 8 977 reads, 76.9 s of drive time (1.65 MB/s: sector rounding and the drive queue) |
+| bomzh-3D frames drawn by frame 30 000 | 4 406 (at frame 30 000: `LOADING` of the next demo) | 37 324 (the demos play on) |

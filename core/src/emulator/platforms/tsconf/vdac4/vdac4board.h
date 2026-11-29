@@ -25,6 +25,7 @@ class Vdac4Audio;
 class Vdac4Esp;
 class Vdac4FtWorker;
 class Vdac4Tang;
+class Vdac4UsbDrive;
 
 namespace vdac4
 {
@@ -50,6 +51,8 @@ public:
     /// The ESP's sound on the mixer ("VDAC4 ESP" row)
     Vdac4Audio& Audio() { return *_audio; }
     Vdac4FtWorker& FtWorker() { return *_ft; }
+    /// The USB drive on the ESP's OTG port (media slot "usb.esp"): data files of apps (firmware 0.1.175)
+    Vdac4UsbDrive& UsbDrive() { return *_usbDrive; }
 
     /// Machine clock restarts (resets) the ESP's clock stepped over, and the ESP time they took back in total
     uint64_t ClockRestarts() const { return _backSteps; }
@@ -96,6 +99,7 @@ public:
 
 private:
     class TangLink;
+    class UsbSlot;
     void Log(const std::string& line);
     void Publish();
     /// The esp_jit feature (or UNREAL_XTENSA_JIT) to the ESP runtime when it changed; main thread
@@ -113,6 +117,8 @@ private:
     std::unique_ptr<Vdac4FtWorker> _ft;  ///< the Tang's work for the ESP's jobs (vdac4ftworker.h)
     uint64_t _jobStamp = 0;              ///< the running ESP job's stamp (its thread)
     std::unique_ptr<Vdac4Esp> _esp;
+    std::unique_ptr<Vdac4UsbDrive> _usbDrive;
+    std::unique_ptr<UsbSlot> _usbSlot;  ///< registered with the media manager while the board lives
     std::filesystem::path _ownCache;  ///< the ESP flash folder made for this board (none configured): removed with it
     std::ofstream _logFile;
     mutable std::mutex _ringLock;  ///< the log and packet rings: written on the emulation thread, read by any

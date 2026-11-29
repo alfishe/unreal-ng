@@ -113,10 +113,17 @@ EspXtensaRuntime::EspXtensaRuntime(std::function<void(const int16_t*, size_t, ui
     };
     // The firmware's core and data file tables: never from a job (they are the main thread's); the board answers
     // a busy firmware the same way
-    ports.dataLookup = [this](const std::string& app, const std::string& name, uint8_t& index, uint32_t& size) {
+    ports.dataLookup = [this](const std::string& app, const std::string& name, uint16_t& index, uint32_t& size) {
         if (_deferring || _appHost == nullptr)
             return static_cast<int>(kZmBusy);
         return _appHost->DataFile(app, name, index, size);
+    };
+    // Drive reads touch only the drive (it has its own lock): allowed in a job too
+    ports.driveRead = [this](uint8_t file, uint32_t offset, uint8_t* data, uint32_t count, uint32_t& got) {
+        got = 0;
+        if (_appHost == nullptr)
+            return static_cast<int>(kZmError);
+        return _appHost->DriveRead(file, offset, data, count, got);
     };
     ports.coreLoad = [this](const std::string& name, uint32_t& version) {
         if (_deferring || _appHost == nullptr)

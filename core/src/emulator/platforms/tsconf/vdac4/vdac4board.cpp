@@ -7,6 +7,9 @@
 #include "emulator/config.h"
 #include "base/featuremanager.h"
 #include "emulator/emulatorcontext.h"
+#include "emulator/media/mediamanager.h"
+#include "emulator/media/medium.h"
+#include "emulator/media/mediaslot.h"
 #include "emulator/sound/soundmanager.h"
 #include "esp/espxtensaruntime.h"
 #include "vdac4audio.h"
@@ -14,6 +17,7 @@
 #include "vdac4espfirmware.h"
 #include "vdac4ftworker.h"
 #include "vdac4tang.h"
+#include "vdac4usbdrive.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -91,6 +95,36 @@ private:
     }
 
     Vdac4Board& _board;
+};
+
+/// The OTG port's USB drive as a media slot: a FAT image or a host folder (read only: the firmware only reads data
+/// files there since 0.1.175)
+class Vdac4Board::UsbSlot : public IMediaSlot
+{
+public:
+    explicit UsbSlot(Vdac4UsbDrive& drive) : _drive(drive)
+    {
+        _descriptor.id = "usb.esp";
+        _descriptor.kind = MediaKind::Block;
+        _descriptor.label = "USB drive (VDAC4 ESP OTG)";
+        _descriptor.removable = true;
+        _descriptor.acceptsFolder = true;
+        _descriptor.defaultAccess = AccessMode::ReadOnly;
+        // FatFs on the board reads FAT12/16/32; a dropped folder becomes a FAT32 stick with an MBR, as they ship
+        _descriptor.defaultFs = FatType::Fat32;
+        _descriptor.folderMbr = true;
+        _descriptor.tags = {"usb", "esp", "vdac4", "otg"};
+        _descriptor.aliases = {"usb"};
+        _descriptor.guestName = "/usb of the VDAC4 ESP firmware (data files in /SYSTEM/CACHE)";
+    }
+
+    const SlotDescriptor& Descriptor() const override { return _descriptor; }
+    void Attach(Medium& medium) override { _drive.Attach(medium.Block()); }
+    void Detach() override { _drive.Attach(nullptr); }
+
+private:
+    Vdac4UsbDrive& _drive;
+    SlotDescriptor _descriptor;
 };
 
 Vdac4Board::Vdac4Board(EmulatorContext* context, Vdac4Tang& tang, std::function<uint64_t()> nowNs,
@@ -182,6 +216,12 @@ Vdac4Board::Vdac4Board(EmulatorContext* context, Vdac4Tang& tang, std::function<
     _esp->SetRuntime(_runtime.get());
     _esp->SetTang(_link.get());
     _esp->Firmware().SetLog([this](const std::string& line) { Log(line); });
+    _usbDrive = std::make_unique<Vdac4UsbDrive>();
+    _usbDrive->SetLog([this](const std::string& line) { Log(line); });
+    _esp->Firmware().SetUsbDrive(_usbDrive.get());
+    _usbSlot = std::make_unique<UsbSlot>(*_usbDrive);
+    if (_context && _context->pMediaManager)
+        _context->pMediaManager->RegisterSlot(*_usbSlot);
     _esp->Firmware().SetPacketObserver([this](uint8_t command, size_t length, uint32_t nowMs) {
         std::lock_guard<std::mutex> lock(_ringLock);
         ++_packetCount;
@@ -194,6 +234,9 @@ Vdac4Board::Vdac4Board(EmulatorContext* context, Vdac4Tang& tang, std::function<
 Vdac4Board::~Vdac4Board()
 {
     _tang.SetEspWait(nullptr);
+    // The drive's medium goes back to the manager (parked: a rebuilt board gets it again)
+    if (_context && _context->pMediaManager)
+        _context->pMediaManager->UnregisterSlot(_usbSlot->Descriptor().id);
     // The ESP stops first (no more PCM), then the row leaves the mixer
     _esp.reset();
     _runtime.reset();

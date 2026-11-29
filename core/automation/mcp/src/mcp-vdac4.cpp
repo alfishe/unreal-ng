@@ -48,6 +48,11 @@ std::string Vdac4StateText(const Json::Value& reply, size_t logLines)
             << ", longest " << data["longest_ms"].asUInt64() << " ms, open " << data["open"].asUInt64()
             << (data["reading"].asBool() ? ", reading now" : "");
     }
+    const Json::Value& usb = data["usb"];
+    if (usb["ready"].asBool() || usb["reads"].asUInt64() != 0 || usb["failures"].asUInt64() != 0)
+        out << "\nUSB drive: " << (usb["ready"].asBool() ? "in" : "out") << ", " << usb["reads"].asUInt64()
+            << " reads, " << usb["bytes"].asUInt64() / 1024 << " KB in " << usb["ms"].asUInt64() << " ms, failures "
+            << usb["failures"].asUInt64() << ", open " << usb["open"].asUInt64();
     if (!esp["last_error"].asString().empty())
         out << "\nESP error: " << esp["last_error"].asString();
     out << "\nApp: ";

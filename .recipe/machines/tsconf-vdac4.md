@@ -48,6 +48,12 @@ VDAC2 program behaves on a VDAC4 board (the Tang's late FT812, its profile diffe
 - **The game files** go on the Evo SD (slot `sd.zc`) as a host folder; the launcher reads them from there. DOOM:
   `DOOM/_DOOM.SPG`, `DOOM.ELF`, `DOOM1.WAD` (shareware) in one folder. R-Type VDAC4: `_rtype_vdac4.spg`, `RTYPE.ELF`,
   `RTYPE.DAT`. HMM2-VDAC4 needs the game's own `HMM2.DAT` (not shipped).
+- **The USB drive** on the ESP's OTG port (slot `usb.esp`, alias `usb`; firmware 0.1.175): apps find their data files
+  under `SYSTEM/CACHE/` of it, in any folder (the app's own `SYSTEM/CACHE/<APP>` first), and read them there instead
+  of through the Z80 program from the Evo card. Quake II: `PAK0.PAK` .. `PAK2.PAK` in, say, `SYSTEM/CACHE/Q2/` of a
+  host folder, inserted with `POST /media/usb.esp/insert {"path":"/path/to/usb"}` (read only, FAT12/16/32 images too).
+  Reads take the modelled drive speed (`EspAppHost::kUsbDriveBytesPerSecond`, about 1.8 MB/s); `vdac4_state` shows
+  them in `data.usb`. Details: [quake2.md §8.3](../../docs/inprogress/2026-11-15-tsconf-vdac4/quake2.md).
 - **ini** (`[VDAC4]`, all optional):
 
   ```ini
@@ -146,6 +152,7 @@ data = emu.vdac4_esp_memory(0x6b7ac, 64, app=True)   # bytes
 | `audio` | the ESP DAC: rates, `queued`, `underruns`, `dropped` |
 | `threads` | the worker modes and host time per job / FT work (speed work) |
 | `log` | the ESP's log lines (the app's `printf`), oldest first |
+| `data` | data files: `files` registered from the Evo card, reads through the Z80 (`requests`, `bytes`, `repeats`, `failures`, `longest_ms`), `usb` (`ready`, `open`, `reads`, `bytes`, `ms`, `failures`) for the USB drive |
 
 A healthy DOOM run (checked live): `personality: "ft"`, `armed: true`, `esp_host: true` (DOOM draws from the ESP, so
 the Z80's own FT812 reads return 0), `esp.phase: "running"`, `app.running: true`, `app.name: "doom"`, version `1.1`,

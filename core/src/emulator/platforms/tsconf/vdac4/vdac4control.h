@@ -72,6 +72,13 @@ struct BoardState
     uint64_t dataFailures = 0;      ///< data_read calls failed after three attempts
     uint64_t dataBytes = 0;
     uint32_t dataLongestMs = 0;
+    // The USB drive on the ESP's OTG port (media slot usb.esp; firmware 0.1.175 reads data files there first)
+    bool usbReady = false;          ///< a FAT volume is in
+    uint32_t usbOpen = 0;           ///< files the running app opened on it
+    uint64_t usbReads = 0;          ///< data_read calls it served
+    uint64_t usbBytes = 0;
+    uint64_t usbMs = 0;             ///< ESP ms they took (EspAppHost::kUsbDriveBytesPerSecond)
+    uint64_t usbFailures = 0;       ///< reads that failed (drive out, file gone)
     uint64_t clockRestarts = 0; ///< machine resets the ESP's clock stepped over (it keeps running)
     uint64_t clockOffsetUs = 0; ///< ESP time ahead of the machine's emulated time
 
