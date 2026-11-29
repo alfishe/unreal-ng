@@ -20,7 +20,9 @@
 
 class QLabel;
 class QPushButton;
+class QShowEvent;
 class QSplitter;
+class QTabWidget;
 class QTableWidget;
 class QToolButton;
 class QTreeWidget;
@@ -72,8 +74,23 @@ public:
     ZxDmaTraceView * add_zxdma_trace();
     ZxDmaTraceView * zxdma_trace() const { return m_trace; }
 
+    //A board view (the Devices tab's board tabs): the device board @p id (Emulator::read_board: a hand-written board or
+    //a device report as a board) read alone, its groups as the tree's groups (the register next to the title), its
+    //actions as buttons; no catalog report read. Long words wrap: the view never widens the window
+    void set_board(const std::string &id);
+    const std::string &board() const { return m_board; }
+    //Forgets the values shown and the last stop's (another machine)
+    void clear_marks()
+    {
+        m_now.clear();
+        m_stop.clear();
+    }
+    //The reads refresh did (a board view in the back reads nothing)
+    int reads() const { return m_reads; }
+
     //For the self-check
     QTreeWidget * fields() const { return m_fields; }
+    QLabel * status() const { return m_status; }
     QTableWidget * table(size_t i = 0) const { return i < m_tables.size() ? m_tables[i].widget : nullptr; }
     QLabel * caption() const { return m_caption; }
     QLabel * answer() const { return m_answer; }
@@ -89,6 +106,8 @@ private:
     };
     //A table's rows (none: empty)
     void fill(const Table &t, const DeviceNode * rows);
+    //A board view's read: the board's groups as the report; false: not on this machine (said)
+    bool read_board(DeviceNode &report);
     //Keeps @p value as shown at @p path; true when it differs from the last stop
     bool changed(const std::string &path, const std::string &value);
 
@@ -110,6 +129,9 @@ private:
     QTreeWidget * m_fields;
     std::map<std::string, std::string> m_now;   //every value shown, by path
     std::map<std::string, std::string> m_stop;  //the values at the last stop
+    std::string m_board;   //a board view's board ("" a report view)
+    bool m_board_actions = false;  //its action buttons made (at its first read)
+    int m_reads = 0;
 };
 
 //The NeoGS ZX-DMA trace (gui-card-debugger B3.2; Emulator::read_zxdma_trace): a "Trace ▸" toggle that expands, in
@@ -161,6 +183,45 @@ private:
     uint64_t m_last_seq = 0;
     bool m_read = false;          //a first read done since expanded or cleared
     std::deque<Emulator::ZxDmaRow> m_rows;  //the table's rows, oldest first
+};
+
+//The Devices side tab (not in ecat): the device catalog's reports as a tree ("All": the window's DevicesView), then a
+//tab per device board the machine has (Emulator::list_boards: the hand-written GS / NeoGS boards, then one per device
+//report: screen, ay, fdc, next-regs, sprinter, ...), each a NextReportView over that board alone (set_board, named
+//"board:<id>"). The bar scrolls, a tab's text is short with the full title in its tooltip, a view scrolls inside: the
+//tabs never widen the window. Only the tab in front is read. The boards are listed again when the machine is another
+//(Emulator::machine_id) and when the tab comes into sight; the same ids keep their views
+class DeviceTabs : public QWidget
+{
+    Q_OBJECT
+public:
+    DeviceTabs(Emulator * e, QWidget * all, QWidget *parent);
+    //Lists the boards when the machine is another than the last listed one, or @p force; true when the tabs changed
+    bool sync(bool force = false);
+    //The tree in front (the window refreshes it)
+    bool all_in_sight() const;
+    //Reads the board in front (nothing when the tree is)
+    void refresh();
+    void mark_stop();
+    QTabWidget * tabs() const { return m_tabs; }
+    NextReportView * board_view(const std::string &id) const;
+    NextReportView * board_in_sight() const;
+    const std::vector<std::string> &ids() const { return m_ids; }
+
+signals:
+    //Another tab in front: the window reads it
+    void current_changed();
+
+protected:
+    void showEvent(QShowEvent *event) override;
+
+private:
+    Emulator * e;
+    QTabWidget * m_tabs;
+    QWidget * m_all;
+    std::string m_machine;
+    bool m_listed = false;
+    std::vector<std::string> m_ids;  //the boards' ids, in tab order after the tree
 };
 
 struct NextTab {

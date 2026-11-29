@@ -29,6 +29,7 @@ class StackView;
 class BreakpointsView;
 class HistoryView;
 class DevicesView;
+class DeviceTabs;
 class AddressRouter;
 class TtdControls;
 class GsMonitorView;
@@ -172,6 +173,8 @@ private:
     BreakpointsView * m_breakpoints;
     HistoryView * m_history;
     DevicesView * m_devices;
+    //The Devices side tab: the reports' tree (m_devices, "All") and a tab per device board
+    DeviceTabs * m_device_tabs;
     std::vector<NextTab> m_next_tabs;
     //a General Sound card's (or the MultiSound's GS), a NeoGS's and the LW player's own too (gs-debugger P5.1, P5.5)
     std::vector<NextTab> m_card_tabs;

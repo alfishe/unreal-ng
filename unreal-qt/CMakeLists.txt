@@ -951,6 +951,10 @@ if (TESTS)
         # The NeoGS boards (gs-debugger TODO P5.5): the core's device boards drawn by one renderer
         "${CMAKE_CURRENT_SOURCE_DIR}/src/debugger/boardpane.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/debugger/boardpane.h"
+        # The Devices tab: a tab per device board (hand-written and catalog), the board renderer per tab
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/qt/devicetabs_test.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/debugger/devicetabs.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/debugger/devicetabs.h"
         # The NeoGS DMA pane's ZX-DMA trace (Trace ▸, gui-card-debugger.md B3.2)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/debugger/zxdmatraceview.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/debugger/zxdmatraceview.h"

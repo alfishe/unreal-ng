@@ -4,7 +4,7 @@ eCat3's debugger window (Mikhail Revzin, <https://github.com/Ptr314/ecat3>, GPL-
 the machine, a tab per processor (the main Z80, a General Sound card's Z80: its step buttons step the card's CPU, in
 this process and over the WebAPI's `?cpu=gs`), dumps of every address space and memory
 page, stack, breakpoints, history and a Devices tab with every report the machine has (the device catalog,
-`GET /state/devices`); on a ZX Spectrum Next also NextREG, MMU, Copper, Sprites, DMA and CTC / IM2 tabs, each a catalog report
+`GET /state/devices`) and a tab per device board ([below](#device-tabs)); on a ZX Spectrum Next also NextREG, MMU, Copper, Sprites, DMA and CTC / IM2 tabs, each a catalog report
 read whole (fields, its list as a table, values changed since the last stop in the changed colour). Ported and measured in [POC 041](../../tools/poc/041-ecat-debugger/README.md); the port is ours
 and is adapted freely.
 
@@ -203,6 +203,34 @@ A6 S1-S4; gs-debugger P5.2, P5.5):
 | Card CPU's registers | row `T`: the card's cycle in the ZX frame and the change since the value shown before, `c119985 Δ12` (`CPU::card_cycle`: in process `GeneralSoundCard::cardCycles`; over the WebAPI the `gs` report's `cpu.frame_cycle`, the change then taken within one frame) |
 | Main CPU's listing and dump | the ZX-DMA banner, a line over each while the NeoGS's ZX module is on (`ZX-DMA active: reads at #0000-#3FFF return card RAM @#012345; next byte #A7`, the RAM-paged and Watch wordings too); in Divert with the ROM paged the listing's rows `#0000-#3FFF` have their bytes in amber, `card bytes at run time` on the first and the top row, the reason in the tooltip. `Emulator::zxdma_banner` (in process `DeviceState::ZxDmaBanner` at a coherent moment; over the WebAPI the `gs` report's `neogs.dma.zx`), read at the stops and with the card line |
 | GS hardware (NeoGS) | the board's Paging group has `MPAGEX` and `extended paging` (the header `MPAG=#03 MPAGEX=#05` while EXPAG is on) |
+
+## Device tabs
+
+The Devices side tab holds an inner tab bar: **All**, the device catalog's reports as a tree (as before), then a tab
+per device board the machine has, in the order of `DebugBoards::List` (shim `Emulator::list_boards`; over the WebAPI
+`GET /debug/boards`): the hand-written boards first (`gs` or `neogs`, `neogs_dma`, `neogs_sd`, `neogs_mp3`,
+`neogs_flash`, `gs_stats`), then a board for every available device report (`screen`, `contention`, `ay`, `fdc`,
+`rtc`, `tsconf`, `next-regs`, `sprinter`, ...: the generic converter of
+[debug-plugins, As built](../../docs/inprogress/2026-09-28-debugger-model/debug-plugins.md#as-built-2026-11-28)). Each
+tab is a `NextReportView` over that board alone (`set_board`, named `board:<id>`; `Emulator::read_board`, over the
+WebAPI `GET /debug/boards/{id}`): its groups as the tree's groups with the register next to the title, the values in
+the changed color after a stop, a board's actions as buttons (a path argument asks for an image file or a host
+folder). The same renderer as the NeoGS card tabs, no per-device code; unreal-qt's Embedded debugger has the same tabs
+(`DeviceTabs`, BoardPane per board).
+
+- **Never wider.** The bar scrolls (an arrow at each end, the wheel switches tabs) instead of growing; a tab's text is
+  at most 16 characters (`ShortTabTitle`: "MultiSound GS c…"), the full title, id, the device's summary and the CPU in
+  its tooltip; a board scrolls inside its tree, status lines wrap.
+- **Only the tab in front is read**, at every stop and, running, with the devices' once-a-second tick; a board in the
+  back costs nothing.
+- **The tabs follow the machine.** The boards are listed again when the machine is another (`Emulator::machine_id`:
+  in process the emulator's id, remote the instance taken over) and when the Devices tab comes into sight (a chip
+  switched on since); a list waits for a remote answer (`list_boards` false) and is asked again at the next look. The
+  same ids keep their views (no rebuild, no flicker); another machine drops the last stop's values.
+
+`--self-check` "device tabs": All then a tab per listed board (short text, title in the tooltip), the bar scrolls,
+every board drawn, reading every board in turn widens neither the side tabs nor the window (minimum size hints), only
+the board in front is read.
 
 ## Breakpoints
 

@@ -159,10 +159,18 @@ DebuggerWindow::DebuggerWindow(QWidget *parent, Emulator * e):
     m_breakpoints = new BreakpointsView(e, m_side_tabs);
     m_history = new HistoryView(e, m_side_tabs);
     m_devices = new DevicesView(e, m_side_tabs);
+    m_device_tabs = new DeviceTabs(e, m_devices, m_side_tabs);
     m_side_tabs->addTab(m_stack, tr("Stack"));
     m_side_tabs->addTab(m_breakpoints, tr("Breakpoints"));
     m_side_tabs->addTab(m_history, tr("History"));
-    m_side_tabs->addTab(m_devices, tr("Devices"));
+    m_side_tabs->addTab(m_device_tabs, tr("Devices"));
+    m_side_tabs->setTabToolTip(m_side_tabs->indexOf(m_device_tabs),
+                               tr("The machine's device reports (All) and every device board, one tab each: the screen, "
+                                  "contention, sound chips, disk controller, RTC, a Next's or Sprinter's registers, a "
+                                  "sound card's boards"));
+    connect(m_device_tabs, &DeviceTabs::current_changed, this, [this]() {
+        if (m_side_tabs->currentWidget() == m_device_tabs) refresh_side();
+    });
     //A Next's own tabs: shown while the machine has their reports
     m_next_tabs = CreateNextTabs(e, m_side_tabs);
     for (const NextTab &t : m_next_tabs) m_side_tabs->setTabVisible(m_side_tabs->addTab(t.view, t.title), false);
@@ -1005,6 +1013,7 @@ void DebuggerWindow::mark_all()
     m_stack->mark_stop();
     for (const NextTab &t : m_next_tabs) t.view->mark_stop();
     for (const NextTab &t : m_card_tabs) t.view->mark_stop();
+    m_device_tabs->mark_stop();
 }
 
 //The Next tabs while the machine is one, the card tabs while it has a General Sound, a NeoGS's own while the card is
@@ -1013,6 +1022,8 @@ void DebuggerWindow::mark_all()
 //both, the card CPU's tab in front, else the first card CPU (as the card runs); else the one there
 void DebuggerWindow::update_next_tabs()
 {
+    //The Devices tab's boards follow the machine (listed again only for another one: listing builds every report)
+    m_device_tabs->sync();
     CPU * card = card_cpu();
     const std::string source = CardTabsCard(e, card != nullptr ? card->name : std::string());
     if (source != m_card_source) {
@@ -1077,7 +1088,10 @@ void DebuggerWindow::refresh_side()
     if (side == m_stack) m_stack->refresh();
     m_breakpoints->refresh([this](CPU * cpu, unsigned int a) { return code_text(cpu, a); });
     if (side == m_history) m_history->refresh(c, fmt);
-    if (side == m_devices) m_devices->refresh();
+    if (side == m_device_tabs) {
+        if (m_device_tabs->all_in_sight()) m_devices->refresh();
+        else m_device_tabs->refresh();
+    }
     update_next_tabs();
     if (NextReportView * v = next_view_in_sight()) v->refresh();
     if (m_gs_monitor != nullptr && side == m_gs_monitor) m_gs_monitor->refresh();
@@ -1310,10 +1324,11 @@ void DebuggerWindow::on_timer()
         //The devices and the history cost a read of the machine each: once a second, the one in sight
         QWidget * side = m_side_tabs->currentWidget();
         NextReportView * next = next_view_in_sight();
-        if ((side == m_devices || side == m_history || next != nullptr) && ++m_device_tick >= 5) {
+        if ((side == m_device_tabs || side == m_history || next != nullptr) && ++m_device_tick >= 5) {
             m_device_tick = 0;
             if (next != nullptr) next->refresh();
-            else if (side == m_devices) m_devices->refresh();
+            else if (side == m_device_tabs && m_device_tabs->all_in_sight()) m_devices->refresh();
+            else if (side == m_device_tabs) m_device_tabs->refresh();  //the board in front only
             else m_history->refresh(current_cpu(), [this](unsigned int a) { return code_text(a); });
         }
     }

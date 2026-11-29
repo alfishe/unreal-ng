@@ -54,7 +54,16 @@ The design below is from September; the code went another way for the first two 
   ([breakpoints-and-traces](../../emulator/design/debugger/breakpoints-and-traces.md)).
 - **No plugin registry.** A device set changes only with a new emulator instance (the `instances` topic), so
   `IDebugPlugin`, `plugins_changed` and the per-plugin routes of §3 and §5 are not built; §5's spaces, traces and
-  actions stay a design for when a device needs them. The Qt board pane still shows the hand-written boards only.
+  actions stay a design for when a device needs them.
+- **Device tabs in both Qt debuggers (2026-11-28).** Not the Hardware workspace of §6 (the owner's rule of
+  2026-11-21: extend the two debuggers, no new windows or docks): a **Devices** side tab with an inner tab per board
+  `DebugBoards::List` gives, each drawn by the generic board renderer over the board read alone (`DebugBoards::Read`).
+  Embedded debugger: `DeviceTabs` (`unreal-qt/src/debugger/devicetabs.{h,cpp}`), a `BoardPane` per board
+  (`Part::alone`), test `DeviceTabs_Test.*`; eCat: the Devices tab's **All** tree then the board tabs
+  ([README, Device tabs](../../../debuggers/qt/README.md#device-tabs)), `--self-check` "device tabs". The bars scroll,
+  tab texts are short with the full title in the tooltip, boards scroll inside: no tab or board raises the window's
+  minimum width. Only the board in front is read; the list follows the machine (another instance, model or card, and
+  the tab brought to the front).
 
 ## Contents
 

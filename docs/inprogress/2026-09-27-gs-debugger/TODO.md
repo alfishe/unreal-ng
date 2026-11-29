@@ -598,6 +598,22 @@ what an agent reads):
     volume field, a bad field refused, #23 done with its reply), in process and --connect.
     Left: a transfer command (#14 and the like) sends only its command bytes, not the block; the send addresses the
     GS slot's card only (no `cpu=ms` on the planes).
+- [x] **P5.7 Device tabs (2026-11-28, both debuggers).** Every board `DebugBoards::List` gives (the hand-written GS /
+  NeoGS boards, then one per available device catalog report: [debug-plugins, As
+  built](../2026-09-28-debugger-model/debug-plugins.md#as-built-2026-11-28)) as a tab of a **Devices** side tab, each
+  drawn by the generic board renderer over the board read alone. Embedded: the Devices tab after the card panes,
+  `DeviceTabs` (`unreal-qt/src/debugger/devicetabs.{h,cpp}`) with a `BoardPane` per board (`Part::alone`:
+  `DebugBoards::Read`), listed again when the instance, model or card changes and when the tab comes to the front;
+  test `DeviceTabs_Test.*` (a Next's and a Sprinter's boards, the side zone's minimum width with the widest boards
+  drawn not above a Pentagon's, the bar's scroll buttons, reads counted: only the board in front). eCat: the Devices
+  tab's tree became its first inner tab (All), the board tabs follow (`DeviceTabs` in `nextviews.{h,cpp}`, a
+  `NextReportView` per board, shim `list_boards` / `machine_id` in process and over the WebAPI), `--self-check`
+  "device tabs" ([README, Device tabs](../../../debuggers/qt/README.md#device-tabs)). Layout rules (owner): no tab bar
+  or board raises the window's minimum width (the bars scroll, tab texts at most 16 characters with the full title in
+  the tooltip, boards scroll inside, status lines wrap).
+  Left: the hand-written boards also show in the card tabs (the device tabs list every board); a device set changed
+  without another instance, model or card (a chip switched on) shows when the Devices tab next comes to the front;
+  eCat's board tabs refresh once a second while running (its devices' tick), the embedded ones at 5 Hz.
 
 ### eCat remote mode without waits — landed d34628a90 (2026-11-26)
 
