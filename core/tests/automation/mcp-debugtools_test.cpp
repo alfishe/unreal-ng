@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "common/statenode_json.h"
+#include "debugger/breakpoints/eventkinds.h"
 #include "debugger/callbacks/callbackcontrol.h"
 #include "mcp-tool-utils.h"
 #include "mcp-tools.h"
@@ -1142,4 +1143,52 @@ TEST_F(McpDebugTools_Test, CardCpu_EveryCpuActionSendsTheCpuAndTheErrorCode)
     EXPECT_NE(traced.text.find("(code: not_supported)"), std::string::npos) << traced.text;
     for (const FakeCaller::RecordedCall& call : _caller->calls)
         EXPECT_EQ(call.path.find("calltrace"), std::string::npos) << call.path;
+}
+
+/// bp_event_kinds reads the event-kind catalog (core EventKinds) through GET /debug/event-kinds; the text names every
+/// kind with its CPU and what it needs where it cannot fire, then the chips
+TEST_F(McpDebugTools_Test, ControlExecution_EventKindsListsTheCatalog)
+{
+    StateNode catalog = EventKinds::Catalog(nullptr);
+    for (auto& [key, value] : catalog.members)
+        if (key == "events")
+            for (StateNode& e : value.items)
+                if (e.find("name")->s == "int_accept")
+                    e["fires"] = true;
+    _caller->routes["GET /api/v1/emulator/emu-1/debug/event-kinds"] = {200, StateNodeToJson(catalog)};
+    Json::Value args;
+    args["action"] = "bp_event_kinds";
+    const mcp::ToolResult result = Run("control_execution", args);
+    ASSERT_FALSE(result.isError) << result.text;
+    ASSERT_NE(_caller->Last("GET", "/api/v1/emulator/emu-1/debug/event-kinds"), nullptr);
+    EXPECT_EQ(result.structured["events"].size(), static_cast<Json::ArrayIndex>(GSCardEvent::Count));
+    EXPECT_NE(result.text.find("Event kinds on emu-1: " + std::to_string(static_cast<int>(GSCardEvent::Count)) +
+                               ", 1 can fire here"),
+              std::string::npos)
+        << result.text;
+    EXPECT_NE(result.text.find("\n+ int_accept [main] "), std::string::npos) << result.text;
+    EXPECT_NE(result.text.find("\n- card_command [gs] the card read the host's command"), std::string::npos) << result.text;
+    EXPECT_NE(result.text.find("(needs a NeoGS card)"), std::string::npos) << result.text;
+    EXPECT_NE(result.text.find("\n- opl4 0x0000-0x01FF "), std::string::npos) << result.text;
+}
+
+/// inspect_state boards: a catalog board's line carries its report's summary
+TEST_F(McpDebugTools_Test, InspectState_BoardsShowTheCatalogSummary)
+{
+    Json::Value board;
+    board["id"] = "fdc";
+    board["title"] = "Disk controller";
+    board["device"] = "WD1793 (Beta Disk)";
+    board["cpu"] = "main";
+    board["available"] = true;
+    board["source"] = "catalog";
+    board["actions"] = Json::Value(Json::arrayValue);
+    Json::Value list;
+    list["boards"].append(board);
+    _caller->routes["GET /api/v1/emulator/emu-1/debug/boards"] = {200, list};
+    Json::Value args;
+    args["aspects"].append("boards");
+    const mcp::ToolResult result = Run("inspect_state", args);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_NE(result.text.find("fdc - Disk controller (cpu main): WD1793 (Beta Disk)"), std::string::npos) << result.text;
 }

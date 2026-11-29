@@ -72,6 +72,30 @@ enum class GSCardEvent : uint8_t
                        ///< address): `port` the acknowledge's T-states (it began at the hit's T minus them)
     IntReturn,         ///< the RET / RETI / RETN that popped the return address an accepted interrupt pushed, told at
                        ///< its end (the interrupted instruction's start): `port` the return address
+    // The machine's devices, every model that has the device (appended). `value` the byte a breakpoint's value /
+    // vmask matches, `port` (the tap hit's `arg`) the detail
+    TapeBlockStart,    ///< the tape head enters a block with a signal (its first pulse), or the fast load (the ROM's
+                       ///< LD-BYTES trap) takes a block whole: `value` the block's kind (TapeBlockKindEnum: 0 header,
+                       ///< 1 data, 2 custom, 3 tone, 4 pulse stream), `port` the block's index. A block a quiet loader
+                       ///< made the deck rewind to its pilot starts again when the loader listens again
+    TapeBlockEnd,      ///< the block's last pulse (its trailing pause included) went under the head, the deck parked
+                       ///< in that pause, or the fast load delivered the block: `value` its kind, `port` its index
+    TapeEnd,           ///< no block with a signal is left: `value` 0 the signal ran out, 1 the fast load took the last
+                       ///< block; `port` the tape's block count
+    FdcStep,           ///< a WD1793 step pulse moved the head (RESTORE, SEEK, STEP, STEP IN / OUT): `value` 1 in
+                       ///< (toward higher cylinders), 0 out; `port` the drive (bits 8-9) and the head's physical
+                       ///< cylinder after the pulse (bits 0-7)
+    FdcCrcError,       ///< a WD1793 command ended (INTRQ) with CRC ERROR (status bit 3: a Type I verify, READ
+                       ///< ADDRESS, READ SECTOR, WRITE SECTOR), told just before its fdc_done: `value` the command
+                       ///< byte, `port` track << 8 | sector register
+    FdcRecordNotFound, ///< a WD1793 READ ADDRESS / READ SECTOR / WRITE SECTOR ended (INTRQ) with RECORD NOT FOUND
+                       ///< (status bit 4), told just before its fdc_done: `value` the command byte, `port`
+                       ///< track << 8 | sector register (the sector it looked for)
+    BorderChange,      ///< a port write gave the border another color (#FE, the Scorpion's #FF alias; a write of
+                       ///< the color it has is not told): `value` the new color (with the bright bit on a machine
+                       ///< with a 16 color border), `port` the old one
+    VideoModeChange,   ///< the screen switched its video mode (a port write, or the frame start's re-detection):
+                       ///< `value` the new VideoModeEnum, `port` the old one
     Count
 };
 
@@ -121,6 +145,14 @@ inline const char* GSCardEventName(GSCardEvent kind)
         case GSCardEvent::FdcDone: return "fdc_done";
         case GSCardEvent::IntAccept: return "int_accept";
         case GSCardEvent::IntReturn: return "int_return";
+        case GSCardEvent::TapeBlockStart: return "tape_block_start";
+        case GSCardEvent::TapeBlockEnd: return "tape_block_end";
+        case GSCardEvent::TapeEnd: return "tape_end";
+        case GSCardEvent::FdcStep: return "fdc_step";
+        case GSCardEvent::FdcCrcError: return "fdc_crc_error";
+        case GSCardEvent::FdcRecordNotFound: return "fdc_rnf";
+        case GSCardEvent::BorderChange: return "border_change";
+        case GSCardEvent::VideoModeChange: return "video_mode";
         case GSCardEvent::Count: break;
     }
     return "unknown";

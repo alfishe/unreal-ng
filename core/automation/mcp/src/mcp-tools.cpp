@@ -1661,13 +1661,44 @@ static std::string CompactJson(const Json::Value& value)
     return Json::writeString(builder, value);
 }
 
+/// GET /debug/event-kinds as text: one line per event kind and chip, "+" can fire / fitted, "-" not and what it needs
+static std::string FormatEventKinds(const std::string& id, const Json::Value& body)
+{
+    std::ostringstream out;
+    size_t fire = 0;
+    for (const Json::Value& e : body["events"])
+        fire += e["fires"].asBool() ? 1 : 0;
+    out << "Event kinds on " << id << ": " << body["events"].size() << ", " << fire
+        << " can fire here (bp_add type event, event <name>; cpu the default)";
+    for (const Json::Value& e : body["events"])
+    {
+        out << "\n" << (e["fires"].asBool() ? "+ " : "- ") << e["name"].asString() << " [" << e["cpu"].asString() << "] "
+            << e["description"].asString();
+        if (e.isMember("value"))
+            out << "; value: " << e["value"].asString();
+        if (e.isMember("arg"))
+            out << "; arg: " << e["arg"].asString();
+        if (!e["fires"].asBool())
+            out << " (needs " << e["requires"].asString() << ")";
+    }
+    out << "\nChips (bp_add type chipreg, chip <name>, address = the register):";
+    for (const Json::Value& c : body["chips"])
+    {
+        out << "\n" << (c["fitted"].asBool() ? "+ " : "- ") << c["name"].asString() << " " << Hex16(c["first"].asUInt())
+            << "-" << Hex16(c["last"].asUInt()) << " " << c["description"].asString();
+        if (c.isMember("units"))
+            out << "; unit: " << c["units"].asString();
+    }
+    return out.str();
+}
+
 /// The control_execution actions: the schema enum and the unknown-action answer read this one list
 const std::vector<std::string>& ControlExecutionActions()
 {
     static const std::vector<std::string> actions = {"run", "pause", "resume", "step", "step_n", "step_over", "step_out", "run_frame", "run_frames",
                                "run_tstates", "run_to_interrupt", "run_to_scanline", "run_scanlines", "run_to_pixel",
                                "run_until_pc", "card_run_to", "run_until", "watch_add", "watch_list", "watch_remove", "pace", "bp_add", "bp_remove", "bp_enable", "bp_disable", "bp_clear",
-                               "bp_list", "bp_reset_hits", "bp_hits", "bp_toggle", "bp_groups", "bp_group_set", "bp_note", "bp_condition", "bp_import", "bp_export",
+                               "bp_list", "bp_reset_hits", "bp_hits", "bp_toggle", "bp_groups", "bp_group_set", "bp_note", "bp_condition", "bp_import", "bp_export", "bp_event_kinds",
                                "callbacks", "callback_resume", "callback_remove", "callback_policy",
                                "set_register", "port_out", "select_cpu", "wait", "take_control", "release_control"};
     return actions;
@@ -1681,7 +1712,8 @@ void RegisterControlExecution(ToolRegistry& registry)
     SetSchemaEnum(schema["properties"]["action"], ControlExecutionActions());
     schema["properties"]["action"]["description"] =
         "Execution primitive. Stepping/running actions return the new register state. bp_* actions manage breakpoints "
-        "(bp_add switches the breakpoints feature on). run_frame / run_to_interrupt skip breakpoints: to stop at one, "
+        "(bp_add switches the breakpoints feature on); bp_event_kinds lists every event kind of bp_add type event and "
+        "chip of type chipreg: its CPU, what value / arg carry, whether it can fire on this machine. run_frame / run_to_interrupt skip breakpoints: to stop at one, "
         "resume and then wait; run_frames / run_tstates / run_until_pc skip them unless breakpoints=true. run_frames / "
         "run_tstates / step_n run all they are asked or refuse (no silent limit) and say what ran (frames_run, frame, t, "
         "stop). run_to_scanline / run_scanlines / run_to_pixel skip breakpoints too. run_until: whole frames until a rule holds "
@@ -1776,7 +1808,7 @@ void RegisterControlExecution(ToolRegistry& registry)
         "For run_until / watch_add: a game event of the profile (events:) fires. For bp_add of event: int, nmi, reset, page, card_command, card_data, card_reply, dac_fetch, clock_change, "
         "dma_start, dma_done, gscfg0 (cpu gs; the last five from the card's hardware, the DMA ones and gscfg0 NeoGS "
         "only), host_command, host_data, host_reply (cpu main: the host's access to #B3 / #BB), the ZX Next's machine "
-        "events cpu_int, cpu_reti, cpu_nmi, cpu_retn, machine_reset, divmmc_map, divmmc_unmap, esxdos_call, zxndma_start, zxndma_done, tsdma_start, tsdma_done, pld_read, pld_write, pld_event, fdc_command, fdc_done, int_accept, int_return (every model: the CPU accepted an INT or NMI / returned from it; cpu main); value / value_mask filter the byte (the DAC byte, GSCFG0, the DMA module "
+        "events cpu_int, cpu_reti, cpu_nmi, cpu_retn, machine_reset, divmmc_map, divmmc_unmap, esxdos_call, zxndma_start, zxndma_done, tsdma_start, tsdma_done, pld_read, pld_write, pld_event, fdc_command, fdc_done, fdc_step, fdc_crc_error, fdc_rnf (every WD1793), tape_block_start, tape_block_end, tape_end (the tape), border_change, video_mode (the screen), int_accept, int_return (every model: the CPU accepted an INT or NMI / returned from it; cpu main); value / value_mask filter the byte (the DAC byte, GSCFG0, the DMA module "
         "0 ZX / 1 SD / 2 MP3, the interrupt or NMI source, the esxDOS call, the interrupt mode 0-2 or 3 an NMI)";
     schema["properties"]["hc"]["type"] = "integer";
     schema["properties"]["hc"]["description"] = "For bp_add of beam: the pixel clock in the row (0..511, default 0)";
@@ -1949,7 +1981,8 @@ void RegisterControlExecution(ToolRegistry& registry)
         "bp_remove / bp_enable / bp_disable / bp_toggle take a bp_id or a select: all, a kind, group:<name>; bp_groups "
         "lists the groups, bp_group_set / bp_note / bp_condition change a breakpoint's group / note / condition; "
         "bp_export answers every CPU's breakpoints as a JSON document (or writes it to path), bp_import adds them back "
-        "all or nothing, new ids, replace clears the scope first; cpu / select narrow both). "
+        "all or nothing, new ids, replace clears the scope first; cpu / select narrow both; bp_event_kinds lists the "
+        "event kinds and chips bp_add takes, which can fire on this machine, what value / arg carry). "
         "callbacks lists the script callbacks (Lua on_tap / on_breakpoint / on_game_event, Python emu.on_*) with their "
         "state and statistics; callback_resume (a suspended one, fresh statistics), callback_remove and "
         "callback_policy (suspend, disable, ignore; unpaced for frame and sync hooks) manage one by callback_id. "
@@ -2146,6 +2179,16 @@ void RegisterControlExecution(ToolRegistry& registry)
                                 out << " \"" << bp["note"].asString() << "\"";
                         }
                         result.text = out.str();
+                        done(std::move(result));
+                    });
+                    return;
+                }
+                if (action == "bp_event_kinds")
+                {
+                    // The event-kind catalog (core EventKinds): one line per kind in the text, "-" = cannot fire here
+                    ForwardCall("GET", Endpoint(id, "/debug/event-kinds"), nullptr, caller, "", [id, done](ToolResult result) {
+                        if (!result.isError)
+                            result.text = FormatEventKinds(id, result.structured);
                         done(std::move(result));
                     });
                     return;
@@ -3219,7 +3262,9 @@ void RegisterInspectState(ToolRegistry& registry)
         "classic GS card), board.neogs (GSCFG0, paging, clock, DAC, output, interrupts, SPI, SSTAT, LED, mailbox, "
         "firmware), board.neogs_dma (the DMA modules, ZX-DMA), board.neogs_sd (the slot sd.ngs: medium, protocol; "
         "emulator_manage board_action insert / eject), board.neogs_mp3 (the decoder, SCI registers), board.neogs_flash, "
-        "board.gs_stats (the slot statistics below as a board); "
+        "board.gs_stats (the slot statistics below as a board), and a board per available device report (source "
+        "catalog, id = the 'devices' id: board.screen, board.ay, board.fdc, board.next-regs, ...: the report's fields "
+        "as controls, its nested objects and array elements as groups); "
         "'audio_gs_stats' = the GS slot's statistics (GET /state/audio/gs/stats): what the card did - both mailbox sides, "
         "resets, interrupts, cpu, audio; on NeoGS DMA transactions, SPI, SD commands and errors, MP3, flash; rates per "
         "second over 50 frames and the error counters; 'audio_gs_stats.<section>' one section (card, mailbox, "
@@ -5653,6 +5698,8 @@ void RegisterInspectState(ToolRegistry& registry)
                                 {
                                     out << "\n  " << b["id"].asString() << " - " << b["title"].asString() << " (cpu "
                                         << b["cpu"].asString() << (b["available"].asBool() ? "" : ", not available") << ")";
+                                    if (b["source"].asString() == "catalog" && !b["device"].asString().empty())
+                                        out << ": " << b["device"].asString();
                                     for (const Json::Value& a : b["actions"])
                                         out << (&a == &b["actions"][0] ? "; actions:" : ",") << " " << a["id"].asString()
                                             << (a.isMember("param") ? " <" + a["param"].asString() + ">" : std::string());

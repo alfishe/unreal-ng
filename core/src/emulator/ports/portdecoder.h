@@ -718,6 +718,9 @@ public:
     /// Border colour bits above the FE colour Default_Port_FE_Out hands the screen: the bright bit (8) of a machine
     /// with a 16 colour border, set by its FE handler before the call (Pentagon 2.666 LE: NOT A3)
     uint8_t _borderHighBits = 0;
+    /// The border color a port write sets (#FE, a model's alias of it): the screen takes it, and while the machine's
+    /// events are watched a change of the color is border_change (gsdebughooks.h). One load and test otherwise
+    void SetBorderFromPort(uint8_t color);
 
     /// Standard Kempston Mouse address decode (A5-A0 = 011111, A9 = 1; A8/A10 select the register)
     static bool Standard_IsPort_KempstonMouse(uint16_t port, uint8_t& outRegister);

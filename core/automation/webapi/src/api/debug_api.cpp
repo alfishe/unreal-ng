@@ -37,6 +37,7 @@
 #include <debugger/ports/portwrite.h>
 #include <debugger/snapshot/debugsnapshot.h>
 #include <debugger/boards/debugboards.h>
+#include <debugger/breakpoints/eventkinds.h>
 #include <debugger/breakpoints/breakpointmanager.h>
 #include <debugger/breakpoints/breakpointio.h>
 #include <debugger/breakpoints/breakpointselection.h>
@@ -1159,7 +1160,7 @@ void EmulatorAPI::addBreakpoint(const HttpRequestPtr& req, std::function<void(co
         if (!body["event"].isString() || !ParseGSCardEvent(body["event"].asString().c_str(), kind))
         {
             badRequest("'event': int, nmi, reset, page, card_command, card_data, card_reply, dac_fetch, clock_change, "
-                       "dma_start, dma_done, gscfg0 (cpu gs), host_command, host_data, host_reply, cpu_int, cpu_reti, cpu_nmi, cpu_retn, machine_reset, divmmc_map, divmmc_unmap, esxdos_call, zxndma_start, zxndma_done, tsdma_start, tsdma_done, pld_read, pld_write, pld_event, fdc_command, fdc_done, int_accept, int_return (cpu main)");
+                       "dma_start, dma_done, gscfg0 (cpu gs), host_command, host_data, host_reply, cpu_int, cpu_reti, cpu_nmi, cpu_retn, machine_reset, divmmc_map, divmmc_unmap, esxdos_call, zxndma_start, zxndma_done, tsdma_start, tsdma_done, pld_read, pld_write, pld_event, fdc_command, fdc_done, fdc_step, fdc_crc_error, fdc_rnf, tape_block_start, tape_block_end, tape_end, border_change, video_mode, int_accept, int_return (cpu main)");
             return;
         }
         value = static_cast<uint32_t>(kind);
@@ -3690,6 +3691,20 @@ void EmulatorAPI::postDebugBoardAction(const HttpRequestPtr& req, std::function<
             arg = (*json)["path"].asString();
     }
     ReplyBoard(DebugBoards::Action(emulator->GetContext(), board, action, arg), callback);
+}
+
+/// @brief GET /api/v1/emulator/{id}/debug/event-kinds - every event breakpoint kind (GSCardEvent) and chip register
+/// kind (SoundChipKind): {available, events: [{name, id, cpu, side, fires, requires, description, value, arg}],
+/// chips: [{name, id, first, last, fitted, units, description}]}
+void EmulatorAPI::getDebugEventKinds(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                                     const std::string& id) const
+{
+    (void)req;
+    auto emulator = getEmulatorOrError(id, callback);
+    if (!emulator) return;
+    auto resp = HttpResponse::newHttpJsonResponse(StateNodeToJson(EventKinds::Catalog(emulator->GetContext())));
+    addCorsHeaders(resp);
+    callback(resp);
 }
 
 void EmulatorAPI::getDisasm(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,

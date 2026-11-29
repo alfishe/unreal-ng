@@ -471,7 +471,7 @@ whatever port pair, latch order or board the program reaches it through.
 
 ### The floppy controller (platform-debugging P8)
 
-Every machine with a WD1793 (the Beta 128 interface and the boards that carry one) reports two events on the main
+Every machine with a WD1793 (the Beta 128 interface and the boards that carry one) reports these events on the main
 CPU:
 
 - `fdc_command` when the controller accepts a command (a write to the command register while it is not busy, or a
@@ -480,6 +480,46 @@ CPU:
   stops on its first sector read with the track and sector in the detail.
 - `fdc_done` when a command ends (BUSY cleared, INTRQ raised): the value is the status register, the detail the
   command byte. `--value 0x10 --vmask 0x10` stops on a Record Not Found.
+- `fdc_step` on every step pulse that moves the head (RESTORE, SEEK, STEP, STEP IN / OUT; outward at cylinder 0 too,
+  where the head knocks the stop): the value is the direction (1 in, toward higher cylinders; 0 out), the detail the
+  drive in bits 8-9 and the head's physical cylinder after the pulse in bits 0-7. A SEEK from 0 to 3 is three of them.
+- `fdc_crc_error` when a command ends with CRC ERROR (status bit 3: a Type I verify, READ ADDRESS, READ SECTOR, WRITE
+  SECTOR), `fdc_rnf` when a READ ADDRESS / READ SECTOR / WRITE SECTOR ends with RECORD NOT FOUND (status bit 4; a Type I
+  command's bit 4 is SEEK ERROR, not told here). Both come at the command's end, just before its `fdc_done`, once per
+  command: the value is the command byte, the detail `track << 8 | sector` (for `fdc_rnf` the sector it looked for).
+  `bevent fdc_rnf` stops on a protection's missing sector without filtering every `fdc_done`.
+
+### The tape
+
+The tape deck reports its blocks on the main CPU, every model:
+
+- `tape_block_start` when the head enters a block with a signal (its first pulse begins), `tape_block_end` when the
+  block's last pulse, its trailing pause included, has gone under the head, or the deck parked in that pause because no
+  loader listened. The value is the block's kind (0 header, 1 data, 2 custom, 3 tone, 4 pulse stream: the catalog's
+  `kind`), the detail its index. Control entries (TZX `$20`-`$2B`) have no signal and are not told. A block the deck
+  rewound to its pilot because the loader went quiet starts again when the loader listens again.
+- `tape_end` when no block with a signal is left: the value 0 when the signal ran out, 1 when the fast load took the
+  last block; the detail the tape's block count.
+- The fast load (the ROM's LD-BYTES trap) takes a block whole: its `tape_block_start` and `tape_block_end` come at once,
+  at the trap.
+- The signal path queues the events while it moves the head and tells them when the head stands, so a stop never
+  parks the machine in the middle of the deck's state.
+
+### The border and the video mode
+
+- `border_change` when a port write gives the border another color: #FE on every model (the TS-Conf write of #FE with
+  its DAC on as well), and the Scorpion's #FF alias. The value is the new color as the screen latches it (with the
+  bright bit on a machine with a 16 color border, the Pentagon 2.666), the detail the old one. A write of the color
+  the border already has is not told: beeper sound and tape saving write #FE thousands of times a frame with the same
+  border, and a port breakpoint on #FE (`bport`) already stops on every write. A change is what "who turns the
+  border red" asks. TS-Conf's own BORDER register (a palette index written through #nnAF) is not a border_change.
+- `video_mode` when the screen switches its video mode, wherever the switch is decided (Screen::DetectRaster): a port
+  write that re-detects at once (#EFF7 on the Pentagon 1024 and the ATM3, #xx77 on the ATM 7.10 and the ATM3, the
+  #FE address latch on the ATM 4.50, #DFFD on the Profi, the GMX ports, TS-Conf's VConfig), or the frame start's
+  re-detection. The value is the new mode, the detail the old one (VideoModeEnum, `core/src/emulator/video/screen.h`:
+  3 Pentagon 128K, 4 Pentagon multicolor, 5 Pentagon 16 colors, ...). A
+  machine with one mode (the ZX Next, the Sprinter, whose modes are per square of the video RAM) tells none. A TTD
+  restore or a state transfer that re-detects the mode tells nothing: they are not the machine.
 
 ### The CPU's interrupts (every model)
 
@@ -498,6 +538,43 @@ controllers' `cpu_int` / `cpu_reti` above (which name a source and exist where a
 
 Exact section timing with interrupts excluded needs both: the time between them is the handler's, contention and
 waits included. The section timer below uses them.
+
+### The event-kind catalog
+
+A front end or an agent discovers the kinds instead of knowing their names: core `EventKinds::Catalog`
+(`core/src/debugger/breakpoints/eventkinds.h`) lists every `GSCardEvent` and every `SoundChipKind`, and whether each
+can fire on this machine. An event row: `name`, `id`, `cpu` (the default CPU of `bevent`: `gs` for the card's kinds,
+`main` for the others), `side` (`card`, `host`, `machine`), `fires`, `requires` (what it needs, for people),
+`description`, `value` and `arg` (what the hit's value byte and arg carry; absent when nothing). A chip row: `name`,
+`id`, `first` / `last` (the register range), `fitted`, `units`, `description`.
+
+| A kind fires with | Kinds |
+| :--- | :--- |
+| a General Sound / NeoGS card running its Z80 (the GS slot; the ZX-MultiSound's: cpu `ms`) | `int`, `nmi`, `reset`, `page`, `card_command`, `card_data`, `card_reply`, `dac_fetch` |
+| a NeoGS card | `clock_change`, `dma_start`, `dma_done`, `gscfg0` |
+| any General Sound (the lightweight player too) | `host_command`, `host_data`, `host_reply` |
+| the ZX Spectrum Next | `cpu_nmi`, `cpu_retn`, `machine_reset`, `divmmc_map`, `divmmc_unmap`, `esxdos_call`, `zxndma_start`, `zxndma_done` |
+| the Next, TS-Conf or the Sprinter / the Next or the Sprinter | `cpu_int` / `cpu_reti` |
+| TS-Conf | `tsdma_start`, `tsdma_done` |
+| the Sprinter | `pld_read`, `pld_write`, `pld_event` |
+| a WD1793 / WD1772 (Beta Disk with TR-DOS, MGT +D / DISCiPLE) | `fdc_command`, `fdc_done` |
+| every model | `int_accept`, `int_return` |
+
+A chip is fitted as its report says: `ay` (an AY of the machine or TurboSound, the Next, a MultiSound), `fm` (TS-FM, a
+MultiSound), `saa` (a MultiSound), `opl4` / `opl4wave` (MoonSound), `dac` (a Covox / SounDrive, a MultiSound; not the
+machine's own DAC), `cbl` (the Sprinter). The table has one row per kind (`eventkinds.cpp`, `{kind, scope, description,
+value, arg}`), in `GSCardEvent` order: a kind appended without its row fails `EventKindsTable.EveryKindHasARow`. The set
+changes only with the machine's devices (a slot change makes a new instance, which the `instances` topic announces),
+so the catalog has no topic of its own.
+
+| Plane | The event-kind catalog |
+| :--- | :--- |
+| CLI | `bevent kinds` (`bevent list`): one kind a line, `+` / `-`, the default CPU, description, value, arg, then the chips |
+| Lua | `event_kinds()` → `{available, events = {...}, chips = {...}}` |
+| Python | `emu.event_kinds()` → `{available, events: [...], chips: [...]}` |
+| MCP | `control_execution` `bp_event_kinds` (text: one line per kind, `+` / `-` and what it needs) |
+| REST | `GET /api/v1/emulator/{id}/debug/event-kinds` |
+| WebSocket | the REST route as a `call` |
 
 ## 10. Section timing
 

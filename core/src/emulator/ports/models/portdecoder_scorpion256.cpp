@@ -678,7 +678,7 @@ void PortDecoder_Scorpion256::DecodePortOut(uint16_t port, uint8_t value, uint16
         // Reached only when the gating arm above left the FDC system port
         // undecoded; inside a session the byte goes to the FDC instead
         state.border_attr = value & 0b111;
-        _screen->SetBorderColor(value & 0b111);
+        SetBorderFromPort(value & 0b111);
         disp.decodedPort = 0x00FF;
         disp.wasDecoded = true;
         disp.wasHandledInline = true;

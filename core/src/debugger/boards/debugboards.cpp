@@ -1,7 +1,9 @@
 #include "debugboards.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <optional>
 #include <sstream>
 
@@ -14,6 +16,7 @@
 #include "emulator/sound/chips/neogs/neogsmedia.h"
 #include "emulator/sound/chips/neogs/soundchip_neogs.h"
 #include "emulator/sound/soundmanager.h"
+#include "emulator/state/devicecatalog.h"
 
 /// region <DebugBoardBuilder>
 
@@ -414,14 +417,6 @@ DebugBoardReply Refused(int status, const std::string& message)
     return reply;
 }
 
-std::string Known(const std::vector<DebugBoardBuilder>& boards)
-{
-    std::string ids;
-    for (const DebugBoardBuilder& b : boards)
-        ids += (ids.empty() ? "" : ", ") + b.Id();
-    return ids.empty() ? "none (no device publishes a board on this machine)" : ids;
-}
-
 int MediaStatus(NeoGSMediaResult r)
 {
     switch (r)
@@ -520,6 +515,292 @@ DebugBoardBuilder StatsBoard(EmulatorContext* context, const GeneralSoundCard& g
 }
 } // namespace
 
+namespace
+{
+/// The generic converter of a catalog report (CatalogBoard): walks the tree, groups by object, caps what grows
+class CatalogBoardWriter
+{
+public:
+    explicit CatalogBoardWriter(DebugBoardBuilder& b) : _b(b) {}
+
+    void Report(const StateNode& report)
+    {
+        Object(report, "", "general", true);
+        if (!_dropped.empty())
+        {
+            NewGroup("not shown");
+            for (const auto& [id, what] : _dropped)
+                _b.Text(id + ".not_shown", id, what);
+        }
+    }
+
+private:
+    static bool IsScalar(const StateNode& n)
+    {
+        return n.kind == StateNode::Kind::Bool || n.kind == StateNode::Kind::Int || n.kind == StateNode::Kind::Double ||
+               n.kind == StateNode::Kind::String;
+    }
+
+    static bool IsObject(const StateNode& n) { return n.isObject(); }
+
+    static bool AllOf(const StateNode& array, bool (*test)(const StateNode&))
+    {
+        return std::all_of(array.items.begin(), array.items.end(), test);
+    }
+
+    /// An array whose elements are all objects: a group per element
+    static bool ObjectArray(const StateNode& n) { return n.isArray() && !n.items.empty() && AllOf(n, IsObject); }
+
+    static std::string Join(const std::string& path, const std::string& key)
+    {
+        return path.empty() ? key : path + "." + key;
+    }
+
+    static std::string Label(const std::string& key)
+    {
+        std::string label = key;
+        std::replace(label.begin(), label.end(), '_', ' ');
+        return label;
+    }
+
+    static bool EndsWith(const std::string& s, const char* suffix)
+    {
+        const size_t n = std::strlen(suffix);
+        return s.size() >= n && s.compare(s.size() - n, n, suffix) == 0;
+    }
+
+    /// An integer the name says is an address
+    static bool AddressName(const std::string& key)
+    {
+        for (const char* name : {"pc", "sp", "port", "address", "addr", "vector"})
+            if (key == name)
+                return true;
+        for (const char* suffix : {"_addr", "_address", "_port", "_pc", "_vector"})
+            if (EndsWith(key, suffix))
+                return true;
+        return false;
+    }
+
+    /// The hex digits of a report's `<name>_hex` text ("#7F", "0x7FFD", "$12"); 0 when it is none
+    static size_t HexDigits(const StateNode* text)
+    {
+        if (text == nullptr || text->kind != StateNode::Kind::String || text->s.empty())
+            return 0;
+        std::string digits = text->s;
+        if (digits[0] == '#' || digits[0] == '$')
+            digits.erase(0, 1);
+        else if (digits.size() > 2 && digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X'))
+            digits.erase(0, 2);
+        const bool hex = !digits.empty() && std::all_of(digits.begin(), digits.end(), [](char c) {
+            return std::isxdigit(static_cast<unsigned char>(c)) != 0;
+        });
+        return hex ? digits.size() : 0;
+    }
+
+    static std::string Number(double value)
+    {
+        char buffer[32];
+        std::snprintf(buffer, sizeof(buffer), "%g", value);
+        return buffer;
+    }
+
+    void NewGroup(const std::string& title)
+    {
+        if (_groups > 0 && _groups % 4 == 0)
+            _b.Column();
+        _b.Group(title);
+        _groups++;
+    }
+
+    bool Room(const std::string& id)
+    {
+        if (_controls < DebugBoards::kCatalogControls)
+        {
+            _controls++;
+            return true;
+        }
+        if (!_full)
+            _dropped.emplace_back(id, "this and the rest: the board's " + std::to_string(DebugBoards::kCatalogControls) +
+                                          " controls are full (read the report itself)");
+        _full = true;
+        return false;
+    }
+
+    /// An array of scalars as one line; an array of anything else as its size
+    static std::string Compact(const StateNode& array)
+    {
+        if (!AllOf(array, IsScalar))
+            return std::to_string(array.items.size()) + " items";
+        std::string out;
+        const bool strings = AllOf(array, [](const StateNode& n) { return n.kind == StateNode::Kind::String; });
+        const size_t shown = std::min(array.items.size(), DebugBoards::kCatalogArrayItems);
+        for (size_t i = 0; i < shown; i++)
+        {
+            const StateNode& item = array.items[i];
+            if (i > 0)
+                out += strings ? ", " : " ";
+            switch (item.kind)
+            {
+                case StateNode::Kind::Bool: out += item.b ? "yes" : "no"; break;
+                case StateNode::Kind::Int: out += std::to_string(item.i); break;
+                case StateNode::Kind::Double: out += Number(item.d); break;
+                default: out += item.s; break;
+            }
+        }
+        if (array.items.size() > shown)
+            out += " ... (" + std::to_string(array.items.size() - shown) + " more)";
+        return out;
+    }
+
+    /// An integer: hex when the report gives its hex text or the name is an address and it fits, else decimal
+    void Integer(const std::string& id, const std::string& key, int64_t value, const StateNode& parent)
+    {
+        const size_t digits = HexDigits(parent.find(key + "_hex"));
+        if ((digits > 0 || AddressName(key)) && value >= 0)
+        {
+            if (digits > 0 && digits <= 2 && value <= 0xFF)
+            {
+                _b.Hex8(id, Label(key), static_cast<uint8_t>(value));
+                return;
+            }
+            if (digits <= 4 && value <= 0xFFFF)
+            {
+                _b.Hex16(id, Label(key), static_cast<uint16_t>(value));
+                return;
+            }
+            if (digits <= 6 && value <= 0x1FFFFF)
+            {
+                _b.Hex21(id, Label(key), static_cast<uint32_t>(value));
+                return;
+            }
+        }
+        _b.Dec(id, Label(key), value);
+    }
+
+    /// An object's scalars and scalar arrays in its group, then its objects and arrays of objects as their own groups
+    void Object(const StateNode& node, const std::string& path, const std::string& title, bool top)
+    {
+        bool grouped = false;
+        for (const auto& [key, value] : node.members)
+        {
+            if ((top && key == "available") || value.kind == StateNode::Kind::Null || value.isObject() || ObjectArray(value))
+                continue;  // the board's own field; nothing; their own groups, below
+            // A `<name>_hex` text of an integer `<name>` is that integer's format, not a control of its own
+            if (value.kind == StateNode::Kind::String && EndsWith(key, "_hex"))
+                if (const StateNode* number = node.find(key.substr(0, key.size() - 4)); number && number->kind == StateNode::Kind::Int)
+                    continue;
+            const std::string id = Join(path, key);
+            if (!Room(id))
+                return;
+            if (!grouped)
+                NewGroup(title);
+            grouped = true;
+            switch (value.kind)
+            {
+                case StateNode::Kind::Bool: _b.Bool(id, Label(key), value.b); break;
+                case StateNode::Kind::Int: Integer(id, key, value.i, node); break;
+                case StateNode::Kind::Double: _b.Text(id, Label(key), Number(value.d)); break;
+                case StateNode::Kind::String: _b.Text(id, Label(key), value.s); break;
+                case StateNode::Kind::Array: _b.Text(id, Label(key), Compact(value)); break;
+                default: break;
+            }
+        }
+        for (const auto& [key, value] : node.members)
+        {
+            if (_full)
+                return;
+            const std::string id = Join(path, key);
+            if (value.isObject())
+                Object(value, id, id, false);
+            else if (ObjectArray(value))
+            {
+                const size_t shown = std::min(value.items.size(), DebugBoards::kCatalogArrayGroups);
+                for (size_t i = 0; i < shown && !_full; i++)
+                {
+                    const std::string element = id + "[" + std::to_string(i) + "]";
+                    Object(value.items[i], element, element, false);
+                }
+                if (value.items.size() > shown)
+                    _dropped.emplace_back(id, std::to_string(value.items.size() - shown) + " of " +
+                                                  std::to_string(value.items.size()) + " entries (read the report itself)");
+            }
+        }
+    }
+
+    DebugBoardBuilder& _b;
+    size_t _controls = 0;
+    size_t _groups = 0;
+    bool _full = false;
+    std::vector<std::pair<std::string, std::string>> _dropped;
+};
+
+/// A catalog report says its device is there (as DeviceState::Catalog decides)
+bool CatalogPresent(const DeviceState::ReportEntry& entry, const StateNode& report)
+{
+    const StateNode* available = report.find("available");
+    return available != nullptr && available->kind == StateNode::Kind::Bool && available->b &&
+           (entry.present == nullptr || entry.present(report));
+}
+
+std::string CatalogCpu(const std::string& id)
+{
+    if (id.rfind("ms-gs-", 0) == 0)
+        return "ms";
+    if (id.rfind("gs-", 0) == 0)
+        return "gs";
+    return "main";
+}
+
+std::string CatalogSummary(const DeviceState::ReportEntry& entry, const StateNode& report)
+{
+    return entry.summary != nullptr ? entry.summary(report) : DeviceState::ReportSummary(report);
+}
+
+const DeviceState::ReportEntry* FindCatalogEntry(const std::string& id)
+{
+    if (CatalogCovered(id))
+        return nullptr;
+    for (const DeviceState::ReportEntry& e : DeviceState::CatalogEntries())
+        if (id == e.id)
+            return &e;
+    return nullptr;
+}
+
+/// The catalog boards' list entries: the reports present now, as Summary() with `source` "catalog"
+std::vector<StateNode> CatalogSummaries(EmulatorContext* context)
+{
+    std::vector<StateNode> out;
+    if (!context)
+        return out;
+    for (const DeviceState::ReportEntry& e : DeviceState::CatalogEntries())
+    {
+        if (CatalogCovered(e.id))
+            continue;
+        const StateNode report = e.build(context);
+        if (!CatalogPresent(e, report))
+            continue;
+        StateNode summary = DebugBoardBuilder(e.id, e.title, CatalogSummary(e, report), CatalogCpu(e.id)).Summary();
+        summary["source"] = "catalog";
+        out.push_back(std::move(summary));
+    }
+    return out;
+}
+} // namespace
+
+bool CatalogCovered(const std::string& id)
+{
+    return id == "gs" || id == "gs-stats" || id == "ms-gs-stats";
+}
+
+DebugBoardBuilder CatalogBoard(const DeviceState::ReportEntry& entry, const StateNode& report)
+{
+    DebugBoardBuilder b(entry.id, entry.title, CatalogSummary(entry, report), CatalogCpu(entry.id),
+                        CatalogPresent(entry, report));
+    b.Column();
+    CatalogBoardWriter(b).Report(report);
+    return b;
+}
+
 std::vector<DebugBoardBuilder> Build(EmulatorContext* context, const std::string& statsBoard)
 {
     const bool readStats = statsBoard == "gs_stats";
@@ -553,16 +834,37 @@ DebugBoardReply List(EmulatorContext* context)
     for (const DebugBoardBuilder& b : Build(context, ""))
     {
         StateNode summary = b.Summary();
+        summary["source"] = "device";
         text << b.Id() << " - " << summary["title"].s << " (cpu " << summary["cpu"].s << ")"
              << (summary["available"].b ? "" : ", not available") << "\n";
         list.push(std::move(summary));
     }
+    // The device reports (DeviceState catalog) as boards: one line each, the report's summary after the title
+    for (StateNode& summary : CatalogSummaries(context))
+    {
+        text << summary["id"].s << " - " << summary["title"].s << " (cpu " << summary["cpu"].s << ")"
+             << (summary["device"].s.empty() ? std::string() : ": " + summary["device"].s) << "\n";
+        list.push(std::move(summary));
+    }
     if (list.items.empty())
-        text << "No boards: no device publishes one on this machine (the GS-slot cards do: slots plug zxbus.next neogs)\n";
+        text << "No boards: no machine\n";
     reply.body["boards"] = std::move(list);
     reply.text = text.str();
     return reply;
 }
+
+namespace
+{
+/// The ids List gives, for a refusal
+std::string KnownIds(EmulatorContext* context)
+{
+    const DebugBoardReply list = List(context);
+    std::string ids;
+    for (const StateNode& b : list.body.find("boards")->items)
+        ids += (ids.empty() ? "" : ", ") + b.find("id")->s;
+    return ids.empty() ? "none (no machine)" : ids;
+}
+} // namespace
 
 DebugBoardReply Read(EmulatorContext* context, const std::string& id, bool valuesOnly)
 {
@@ -576,7 +878,25 @@ DebugBoardReply Read(EmulatorContext* context, const std::string& id, bool value
         reply.text = Text(b.Build(false));
         return reply;
     }
-    return Refused(404, "No board '" + id + "'. Boards: " + Known(boards));
+    // A catalog report: built and converted on this read only
+    if (const DeviceState::ReportEntry* entry = context ? FindCatalogEntry(id) : nullptr)
+    {
+        const StateNode report = entry->build(context);
+        if (!CatalogPresent(*entry, report))
+        {
+            const StateNode* why = report.find("description");
+            return Refused(404, "Board '" + id + "' is not on this machine" +
+                                    (why && why->kind == StateNode::Kind::String && !why->s.empty() ? ": " + why->s : std::string()));
+        }
+        const DebugBoardBuilder b = CatalogBoard(*entry, report);
+        DebugBoardReply reply;
+        reply.body = b.Build(valuesOnly);
+        if (!valuesOnly)
+            reply.body["source"] = "catalog";
+        reply.text = Text(b.Build(false));
+        return reply;
+    }
+    return Refused(404, "No board '" + id + "'. Boards: " + KnownIds(context));
 }
 
 DebugBoardReply Action(EmulatorContext* context, const std::string& id, const std::string& action, const std::string& arg)
@@ -585,8 +905,10 @@ DebugBoardReply Action(EmulatorContext* context, const std::string& id, const st
     bool found = false;
     for (const DebugBoardBuilder& b : boards)
         found = found || b.Id() == id;
+    if (!found && FindCatalogEntry(id) != nullptr)
+        return Refused(404, "Board '" + id + "' has no actions (a device report)");
     if (!found)
-        return Refused(404, "No board '" + id + "'. Boards: " + Known(boards));
+        return Refused(404, "No board '" + id + "'. Boards: " + KnownIds(context));
 
     NeoGSMediaResult result;
     if (id == "neogs_sd" && action == "insert")

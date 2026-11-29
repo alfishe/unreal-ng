@@ -16,6 +16,7 @@
 #include "common/modulelogger.h"
 #include "common/stringhelper.h"
 #include "common/video/videoutils.h"
+#include "debugger/targets/gscardtarget.h"  // GSReportHostEvent (video_mode)
 #include "emulator/video/screendigest.h"
 #include "emulator/video/smoothmotion.h"
 #include "emulator/video/atm/atmgeometry.h"
@@ -249,7 +250,10 @@ void Screen::DetectRaster()
     if (video.mode != _mode || selection.paperHidden != _paperHidden)
     {
         _paperHidden = selection.paperHidden;
+        const VideoModeEnum from = _mode;
         SetVideoMode(video.mode);
+        if (_mode != from)
+            NoteVideoModeChange(from);
 
         /// region <Sanity checks>
 #ifdef _DEBUG
@@ -273,6 +277,12 @@ void Screen::DetectRaster()
 #endif  // _DEBUG
         /// endregion </Sanity checks>
     }
+}
+
+void Screen::NoteVideoModeChange(VideoModeEnum from)
+{
+    if (_context && _context->machineEventWatch) [[unlikely]]
+        GSReportHostEvent(_context, GSCardEvent::VideoModeChange, static_cast<uint8_t>(_mode), static_cast<int>(from));
 }
 
 Screen::ModeSelection Screen::DetectVideoMode(MEM_MODEL model) const

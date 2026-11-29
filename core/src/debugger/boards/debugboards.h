@@ -7,6 +7,11 @@
 /// Boards are built on read from the device's report getters (side-effect free, the same data as `DeviceState`); a
 /// board's actions are requests through the device's managers (an SD card insert goes through the media manager's
 /// slot `sd.ngs`). Every plane calls these: WebAPI `/debug/boards`, CLI `board`, MCP, Lua and Python.
+///
+/// Two sources: the hand-written device boards (the GS-slot card's `gs`, `neogs*`, `gs_stats`; `source` "device"),
+/// and a board for every available report of the device catalog (`DeviceState::CatalogEntries`; `source` "catalog"),
+/// converted by one generic converter (CatalogBoard) with no per-device code. A catalog board's id is the catalog id
+/// ("screen", "fdc", "next-regs"); the catalog reports a hand-written board covers are not converted (CatalogCovered).
 
 #include <cstdint>
 #include <string>
@@ -15,6 +20,11 @@
 #include "emulator/state/statenode.h"
 
 class EmulatorContext;
+
+namespace DeviceState
+{
+struct ReportEntry;
+}
 
 /// Builds one board (the schema of widget catalog §4): `{id, title, device, cpu, available, columns[{groups[{title,
 /// raw, controls[{id, label, type, value, names / values / min / max, note}]}]}], actions[{id, title, param}]}`
@@ -86,4 +96,24 @@ DebugBoardReply Action(EmulatorContext* context, const std::string& id, const st
 std::vector<DebugBoardBuilder> Build(EmulatorContext* context, const std::string& statsBoard = "gs_stats");
 /// A board (Build's layout) as lines: "group: label value ..."
 std::string Text(const StateNode& board);
+
+/// The caps of the catalog converter: the elements of an array of objects shown as groups, the items of an array of
+/// scalars shown in its text, the controls of one board. What a cap leaves out is said on the board ("not shown")
+constexpr size_t kCatalogArrayGroups = 16;
+constexpr size_t kCatalogArrayItems = 64;
+constexpr size_t kCatalogControls = 1024;
+
+/// A catalog report as a board (id = the catalog id, cpu by the report: gs-* the card's, ms-gs-* the ZX-MultiSound
+/// GS's, the others main): the report's scalars become controls by type (bool -> bool; an integer -> hex8 / hex16 /
+/// hex21 when the report gives its `<name>_hex` text (that text is then not repeated) or the name is an address
+/// (`pc`, `sp`, `port`, `address`, `addr`, `vector`, `*_addr`, `*_address`, `*_port`, `*_pc`, `*_vector`) and the value
+/// fits, else dec; a double -> text; a string -> text); the top level's scalars form the group "general", every
+/// nested object a group titled by its path ("config.turbosound"), every element of an array of objects a group
+/// ("chips[0]") up to kCatalogArrayGroups; an array of scalars is one text control ("1 2 3"); control ids are the
+/// paths ("config.chip_model", "chips[0].volume"). `available` becomes the board's, the summary its `device`
+DebugBoardBuilder CatalogBoard(const DeviceState::ReportEntry& entry, const StateNode& report);
+/// The catalog reports a hand-written board covers, never converted: `gs` (the card boards `gs` / `neogs*`),
+/// `gs-stats` (the board `gs_stats`), `ms-gs-stats` (reading the statistics turns their publishing on and may wait for
+/// a frame: not a side-effect free read)
+bool CatalogCovered(const std::string& id);
 } // namespace DebugBoards

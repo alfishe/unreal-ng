@@ -791,6 +791,9 @@ public:
 protected:
     /// The model's mode detection behind InitRaster
     virtual void DetectRaster();
+    /// After a detection switched the mode from `from`: video_mode for whoever watches the machine's events
+    /// (gsdebughooks.h). One load and test when nobody does
+    void NoteVideoModeChange(VideoModeEnum from);
 
 public:
 
