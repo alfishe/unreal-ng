@@ -1,6 +1,7 @@
 # TODO — VDAC4 for TS-Conf
 
-Status 2026-11-24: on master. `TSL-VDAC4` runs DOOM-VDAC4 and R-Type VDAC4 and the VDAC2 programs: the Tang FT812
+Status 2026-11-29: on master. `TSL-VDAC4` runs DOOM-VDAC4, R-Type VDAC4, Quake II (data files from the Evo card or
+the ESP's USB drive) and the VDAC2 programs: the Tang FT812
 core (eve-emu VDAC4 profile), the ESP32-S3 (`unreal-xtensa` with a block JIT, the firmware ABI as HLE, the app as
 jobs on a worker thread), the board state on every automation plane and time travel
 ([ttd-design.md](ttd-design.md)). Design and phase status:
@@ -15,6 +16,12 @@ jobs on a worker thread), the board state on every automation plane and time tra
 - [ ] Metal Slug frame cost, in the owner's order (2026-11-26), every step with an A/B and no regression: the FT812
   (done, below), then the Xtensa JIT (regions chained across CALL / ENTRY / RETW: as many interpreter entries as
   native ones today), then the TS-Conf side (DramWait, the arbiter, DrawRange, the interrupt catch-up).
+
+- [ ] Quake II USB drive: a unit test of the `EspAppHost` drive-read timing (`DriveStart` / `Drive`, the queue
+  behind `driveBusyUs`) and of a TTD seek replaying `TokDriveRead`; today the live A/B and the round trip of the
+  state cover them ([quake2.md](quake2.md) §8.3).
+- [ ] USB drive speed at run time: `kUsbDriveBytesPerSecond` is a constant (2 x the measured 0.88 MiB/s, owner
+  2026-11-29); a setting on every plane if the owner asks for it.
 
 - [x] Quake II: time travel for the `q2` personality (2026-11-27): record, seek, step back, branch and session files
   across `core_load` / `core_back`, exact in the live demo; the SDRAM as a dirty-page region ([quake2.md](quake2.md) §8.1).
@@ -37,6 +44,15 @@ jobs on a worker thread), the board state on every automation plane and time tra
 - The Tang's renderer omissions, HDMI 1366×768, dithering, frame drops: eve-emu draws the full FT812; cosmetic.
 
 ## Done
+
+- [x] Quake II data files on the ESP's USB drive (2026-11-29, `921f738a9`, [quake2.md](quake2.md) §8.3): firmware
+  string `vdac4-0.1.175-unreal-ng-hle`, media slot `usb.esp` (a FAT image or a host folder), `Vdac4UsbDrive` with the
+  firmware's search (`/SYSTEM/CACHE/<APP>`, then the folders under `/SYSTEM/CACHE`), a drive copy before the Evo
+  card's, reads timed by `EspAppHost::kUsbDriveBytesPerSecond`, journaled for TTD, `data.usb` on every plane. The
+  demo's first 3D frames before machine frame 5 000 instead of 17 500-20 000 through the Evo card; the owner checked
+  it in the window.
+- [x] Quake II game package of 2026-11-28 (game repo `ac46d61`, core 0.04, `Q2HOT.ELF` through `code_ram`, own
+  launcher): `0e308ca84` ([quake2.md](quake2.md) §8.2).
 
 - [x] Quake II for ZX Evolution VDAC4 (2026-11-27, [quake2.md](quake2.md)): firmware string
   `vdac4-0.1.174-unreal-ng-hle`, ABI 1.21 (`data_open` / `data_read` / `data_close` over 0x6E / 0x6F through the Z80
