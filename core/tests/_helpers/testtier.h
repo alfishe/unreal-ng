@@ -63,6 +63,19 @@ inline std::vector<std::filesystem::path> Sample(const std::vector<std::filesyst
 }
 }  // namespace TestTier
 
+/// @brief First line of a boot-bound test: skips unless `UNREAL_LONG_TESTS=1`.
+///
+/// A test that boots an operating system or a firmware (a BIOS POST, DSS, CP/M, NedoOS, NextZXOS, TR-DOS from a disk,
+/// the GS firmware) runs seconds of emulated time: it can not fit the default run's budget, so it runs in the long tier
+/// only (core/tests/README.md, The budget). A test that needs a booted machine for something else starts from a snapshot
+/// or a short prepared state instead.
+#define SKIP_UNLESS_LONG()                                                                                   \
+    do                                                                                                        \
+    {                                                                                                         \
+        if (!TestTier::Long())                                                                                \
+            GTEST_SKIP() << "boot-bound: set UNREAL_LONG_TESTS=1";                                            \
+    } while (0)
+
 /// @brief First line of a functional test (and of its fixture's SetUp): skips unless `UNREAL_FUNCTIONAL_TESTS=1`
 #define SKIP_UNLESS_FUNCTIONAL()                                                                              \
     do                                                                                                        \

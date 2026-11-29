@@ -242,7 +242,9 @@ TEST(TTD_CoverageOffsetSet_Test, SetQueryAgreesWithTheIntervalQuery)
             }
 }
 
-/// Wide and wrapping ranges, with and without a page: the index must not change the answer
+/// Wide and wrapping ranges, with and without a page: the index must not change the answer. Each query runs twice,
+/// the unindexed one replaying every frame: the default run asks each range for one access kind (in turn) and two
+/// pages for one wrapping range (8 queries); the long tier every range for every kind and four pages for two ranges
 TEST_P(TTD_ReverseSearchIndex_Test, WideAndWrappingRangesAreUnchangedByPruning)
 {
     const std::vector<std::pair<uint16_t, uint16_t>> ranges = {
@@ -253,10 +255,15 @@ TEST_P(TTD_ReverseSearchIndex_Test, WideAndWrappingRangesAreUnchangedByPruning)
         {0x5B00, 0xFFFF},   // wider than a page, not aligned
         {0x0000, 0xFFFF},   // everything
     };
-    for (const ttd::TTDAccessType access :
-         {ttd::TTDAccessType::Read, ttd::TTDAccessType::Write, ttd::TTDAccessType::Execute})
-        for (const auto& [lo, hi] : ranges)
+    const std::vector<ttd::TTDAccessType> accesses = {ttd::TTDAccessType::Read, ttd::TTDAccessType::Write,
+                                                      ttd::TTDAccessType::Execute};
+    for (size_t a = 0; a < accesses.size(); ++a)
+        for (size_t r = 0; r < ranges.size(); ++r)
         {
+            if (!TestTier::Long() && r % accesses.size() != a)
+                continue;   // the default run: each range for one access kind
+            const ttd::TTDAccessType access = accesses[a];
+            const auto& [lo, hi] = ranges[r];
             ttd::TTDSearchQuery q;
             q.access = access;
             q.addrFrom = lo;
@@ -266,8 +273,11 @@ TEST_P(TTD_ReverseSearchIndex_Test, WideAndWrappingRangesAreUnchangedByPruning)
         }
 
     // Page-filtered wide ranges: only the frames that touched that page are replayed
-    for (const ttd::PhysPage page : s.PagesSeen(4))
-        for (const auto& [lo, hi] : std::vector<std::pair<uint16_t, uint16_t>>{{0x4000, 0xFFFF}, {0x3FFF, 0x8000}})
+    const std::vector<std::pair<uint16_t, uint16_t>> pageRanges =
+        TestTier::Long() ? std::vector<std::pair<uint16_t, uint16_t>>{{0x4000, 0xFFFF}, {0x3FFF, 0x8000}}
+                         : std::vector<std::pair<uint16_t, uint16_t>>{{0x3FFF, 0x8000}};
+    for (const ttd::PhysPage page : s.PagesSeen(TestTier::Pick<size_t>(2, 4)))
+        for (const auto& [lo, hi] : pageRanges)
         {
             ttd::TTDSearchQuery q;
             q.access = ttd::TTDAccessType::Read;

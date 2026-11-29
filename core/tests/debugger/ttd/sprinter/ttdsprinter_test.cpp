@@ -26,6 +26,7 @@
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/testpathhelper.h"
 #include "_helpers/ttdrecordedstate.h"
+#include "_helpers/testtier.h"
 #include "emulator/io/sprinter/isa/cards/isawildsoundcard.h"
 #include "base/featuremanager.h"
 #include "common/filehelper.h"
@@ -410,7 +411,8 @@ TEST_F(TTDSprinterMachine_Test, PortJournal_RecordsAndAnswersPortEvents)
 /// Mid PLD load: the full start, a checkpoint while the ROM's loader feeds the PLD (the bitstream count,
 /// the hashes and the watchdog in the PLD blob, the loader's fast RAM window and the Z84C15's power-on
 /// waits). Replays from there reach the configured machine and the BIOS with the same frames.
-/// Boot-bound: ~130 frames of the loader and the BIOS, each replayed
+/// Default run: recorded until 20 frames past the configuration, replayed from the middle of the load. Long tier:
+/// ~130 frames of the loader and the BIOS, replayed from the first checkpoint too
 TEST_F(TTDSprinterMachine_Test, ExactRestore_MidPldLoad)
 {
     PowerOn(false);
@@ -418,10 +420,16 @@ TEST_F(TTDSprinterMachine_Test, ExactRestore_MidPldLoad)
     ASSERT_EQ(_decoder->GetPldState().configState, SprinterConfigState::Loading);
     StartRecording();
     size_t configuredAt = 0;
-    Record(130, {}, [&] {
+    const auto watch = [&] {
         if (!configuredAt && _decoder->GetPldState().configState == SprinterConfigState::Configured)
             configuredAt = _ttd->GetCheckpointCount() - 1;
-    });
+    };
+    for (int frame = 0; frame < 130 && !HasFatalFailure(); ++frame)
+    {
+        if (!TestTier::Long() && configuredAt && _ttd->GetCheckpointCount() > configuredAt + 20)
+            break;   // the replay from the middle needs no more
+        Record(1, {}, watch);
+    }
     _ttd->StopRecording();
     ASSERT_GT(configuredAt, 30u) << "the load must still run at the checkpoints the replays start from";
 
@@ -434,7 +442,8 @@ TEST_F(TTDSprinterMachine_Test, ExactRestore_MidPldLoad)
     EXPECT_GT(count, 0u);
     EXPECT_LT(count, 473720u) << "the checkpoint is in the middle of the bitstream";
 
-    ExpectExactReplay(0, 130, "from the first checkpoint of the load");
+    if (TestTier::Long())
+        ExpectExactReplay(0, 130, "from the first checkpoint of the load");
     ExpectExactReplay(mid, configuredAt + 20 - mid, "from the middle of the load");
 }
 
@@ -447,6 +456,7 @@ TEST_F(TTDSprinterMachine_Test, ExactRestore_MidPldLoad)
 /// Boot-bound: the floppy boot and DSS at 21 MHz (a few hundred frames), replayed
 TEST_F(TTDSprinterMachine_Test, DssFloppyBoot_RecordAndReplayWithKeysAndMouse)
 {
+    SKIP_UNLESS_LONG();
     const std::string image = TestPathHelper::GetTestDataPath("machines/sprinter/dss_1_62_92.img");
     if (!FileHelper::FileExists(image))
         GTEST_SKIP() << "testdata/machines/sprinter/dss_1_62_92.img is missing";
@@ -522,6 +532,7 @@ TEST_F(TTDSprinterMachine_Test, DssFloppyBoot_RecordAndReplayWithKeysAndMouse)
 /// Boot-bound: DSS from the disk (up to the first boundary inside a sector), 40 frames replayed
 TEST_F(TTDSprinterMachine_Test, ExactRestore_MidIdeSector)
 {
+    SKIP_UNLESS_LONG();
     const std::vector<uint8_t> floppy = [] {
         std::vector<uint8_t> bytes;
         const std::string path = TestPathHelper::GetTestDataPath("machines/sprinter/dss_1_62_92.img");
@@ -581,6 +592,7 @@ TEST_F(TTDSprinterMachine_Test, ExactRestore_MidIdeSector)
 /// Boot-bound: DSS from the disk and the batch (a few hundred frames), replayed once from the start
 TEST_F(TTDSprinterMachine_Test, AReplayAfterASeekReadsTheRecordedSectorsNotTheImage)
 {
+    SKIP_UNLESS_LONG();
     const std::vector<uint8_t> floppy = [] {
         std::vector<uint8_t> bytes;
         const std::string path = TestPathHelper::GetTestDataPath("machines/sprinter/dss_1_62_92.img");
@@ -688,7 +700,8 @@ TEST_F(TTDSprinterMachine_Test, AReplayAfterASeekReadsTheRecordedSectorsNotTheIm
 /// The mouse goes through the MouseManager's journal with no Kempston interface fitted ([INPUT]
 /// Mouse=NONE): moves and the left / right buttons reach the board mouse, whose counters travel in
 /// blob 31 with the packet in flight.
-/// ~120 frames at 3.5 MHz, replayed from three points
+/// Default run: two rounds (the left button and the right one, 28 frames at 3.5 MHz), replayed whole and 10 frames
+/// from each awkward point. Long tier: six rounds (84 frames), 30 frames from each point
 TEST_F(TTDSprinterMachine_Test, ExactRestore_MidPs2ByteAndMidMousePacket)
 {
     PowerOn(true);
@@ -743,8 +756,11 @@ TEST_F(TTDSprinterMachine_Test, ExactRestore_MidPs2ByteAndMidMousePacket)
             midPacket = idx;
     };
     auto late = [&](int) { _emulator->RunTStates(_z80->_frameLimit - _z80->t - 1500, true); };
-    for (int round = 0; round < 6; round++)
+    const int rounds = TestTier::Pick(2, 6);
+    int moved = 0;   // the X moves of every round
+    for (int round = 0; round < rounds; round++)
     {
+        moved += 4 + round;
         Record(1, [&](int i) {
             late(i);
             Keys()->PressKey("f4");  // F4: #0C on the wire, 917 us = ~3 210 T per byte
@@ -777,7 +793,7 @@ TEST_F(TTDSprinterMachine_Test, ExactRestore_MidPs2ByteAndMidMousePacket)
     EXPECT_EQ(last[85], board.x);
     EXPECT_EQ(last[86], board.y);
     EXPECT_EQ(last[87], 0xFF) << "every button released";
-    EXPECT_EQ(BlobOf(0, ttd::PeripheralId::SprinterInput)[85], static_cast<uint8_t>(board.x - (4 + 5 + 6 + 7 + 8 + 9)))
+    EXPECT_EQ(BlobOf(0, ttd::PeripheralId::SprinterInput)[85], static_cast<uint8_t>(board.x - moved))
         << "the first checkpoint: before the moves";
     ASSERT_GT(midPs2, 0u) << "no boundary with a PS/2 byte on the wire";
     ASSERT_GT(midPacket, 0u) << "no boundary in the middle of a mouse packet";
@@ -806,8 +822,9 @@ TEST_F(TTDSprinterMachine_Test, ExactRestore_MidPs2ByteAndMidMousePacket)
     EXPECT_TRUE(sawRight) << "no packet with the right button";
 
     ExpectExactReplay(0, _ttd->GetCheckpointCount(), "the whole session");
-    ExpectExactReplay(midPs2, 30, "from a PS/2 byte on the wire");
-    ExpectExactReplay(midPacket, 30, "from the middle of a mouse packet");
+    const size_t window = TestTier::Pick<size_t>(10, 30);
+    ExpectExactReplay(midPs2, window, "from a PS/2 byte on the wire");
+    ExpectExactReplay(midPacket, window, "from the middle of a mouse packet");
     _context->pMouse->SetPresent(true);
 }
 
@@ -929,6 +946,7 @@ TEST_F(TTDSprinterMachine_Test, SeekAnywhere_InsideFramesBackAndForth)
 /// ~60 frames recorded, replayed from two points
 TEST_F(TTDSprinterMachine_Test, ExactRestore_AcceleratorArmedAndInIntSuspendWindow)
 {
+    SKIP_UNLESS_LONG();
     PowerOn(true);
     _context->config.sprinter.accel_int_suspend = 1;  // the option (default off since S6)
     Skip(150);  // BIOS POST and SETUP: the mode table places the frame INT

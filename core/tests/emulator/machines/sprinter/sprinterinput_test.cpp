@@ -23,6 +23,7 @@
 #include "debugger/keyboard/debugkeyboardmanager.h"
 #include "debugger/mouse/debugmousemanager.h"
 #include "_helpers/testwaithelper.h"
+#include "_helpers/testtier.h"
 #include "emulator/io/keyboard/keyboard.h"
 #include "emulator/io/keyboard/pckey.h"
 #include "emulator/io/mouse/mouse.h"
@@ -791,6 +792,7 @@ protected:
 // Boot-bound (the logo, the IDE detection, the failed boot, and SETUP's restart: ~900 frames of real ROM)
 TEST_F(SprinterInputBoot_Test, Bios304_F4EnterDel)
 {
+    SKIP_UNLESS_LONG();
     SkipTheSlaveWaitWithF4();
     const char* prompt = "PRESS <ENTER> TO REBOOT, <ESC> TO CANCEL";
     ASSERT_TRUE(RunUntilScreen(prompt, 1000)) << ScreenText();
@@ -836,6 +838,7 @@ TEST_F(SprinterInputBoot_Test, Bios304_EscThenCtrlAltDel)
 // Boot-bound (BIOS POST, the IDE waits, DSS from the floppy at 21 MHz, the typing): ~3 s host time
 TEST_F(SprinterInputBoot_Test, Dss162_TypeInputReachesTheShell)
 {
+    SKIP_UNLESS_LONG();
     const std::string image = TestPathHelper::GetTestDataPath("machines/sprinter/dss_1_62_92.img");
     if (!FileHelper::FileExists(image))
         GTEST_SKIP() << "testdata/machines/sprinter/dss_1_62_92.img is missing";

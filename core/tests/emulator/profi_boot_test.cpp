@@ -268,6 +268,7 @@ TEST_F(ProfiBoot_Test, DISABLED_ProbeBootScreen)
 ///        purpose: each one boots the real BIOS to its menu first
 TEST_F(ProfiBoot_Test, MenuEntriesStartWhatTheyName)
 {
+    SKIP_UNLESS_LONG();
     // text = nullptr: the screen uses its own font, so the check is the ROM page instead
     struct Entry { const char* keys; const char* text; uint8_t romPage; const char* what; };
     const Entry entries[] = {
@@ -322,6 +323,7 @@ static uint32_t SpeedTestBarEnd(EmulatorContext* context)
 
 TEST_F(ProfiBoot_Test, BiosSpeedTestReadsWhatARealBoardReads)
 {
+    SKIP_UNLESS_LONG();
     // The real BIOS boots, then runs its own timing loop: emulated time, so the frames before the bar is drawn need
     // no picture (turbo: no rendering, no audio); the last two render it
     for (const bool turbo : {false, true})
@@ -362,6 +364,7 @@ static uint32_t HiresLinesWithInk(EmulatorContext* context)
 ///        and every read ends in Lost Data (WD1793::SetBaseClockTimeBase, set by PortDecoder_Profi)
 TEST_F(ProfiBoot_Test, SpDosBootsToItsShell)
 {
+    SKIP_UNLESS_LONG();
     // An integration test: the BIOS and SP-DOS boot from a floppy, until the shell is in memory
     const std::string disk = TestPathHelper::GetTestDataPath("machines/profi/cpm/sp-dos/unicopy-sp-dos.td0");
     EmulatorContext* context = _emulator->GetContext();
@@ -386,6 +389,7 @@ TEST_F(ProfiBoot_Test, SpDosBootsToItsShell)
 ///        runs its AUTOEXEC.BAT (KEYHELP, PRSCR, then PAUSE, which waits for Space)
 TEST_F(ProfiBoot_Test, CpmBootsFromTheKondorSystemDisk)
 {
+    SKIP_UNLESS_LONG();
     // An integration test: the BIOS and CP/M boot from a floppy, until the screen fills
     const std::string disk = TestPathHelper::GetTestDataPath("machines/profi/cpm/v5/kondor-system-copyk.fdi");
     EmulatorContext* context = _emulator->GetContext();
@@ -409,6 +413,7 @@ TEST_F(ProfiBoot_Test, CpmBootsFromTheKondorSystemDisk)
 
 TEST_F(ProfiBoot_Test, CpmBootsFromAProDump)
 {
+    SKIP_UNLESS_LONG();
     // A .pro dump keeps no sector IDs: the BIOS boots from R = 9 on cylinder 0 side 0, so the loader must give that
     // track IDs 1, 2, 3, 4, 9 (docs/file-formats/disk-images/pro.md). CP/M mode on = the boot sector ran
     const std::string disk = TestPathHelper::GetTestDataPath("loaders/pro/ReadFile.pro");
@@ -1041,6 +1046,7 @@ protected:
 ///        PQ-DOS shows its startup menu and, when the 30 s timeout picks the shell entry, runs DOS Navigator
 TEST_F(ProfiPlusPqDos_Test, BootsFromTheFloppyToDosNavigator)
 {
+    SKIP_UNLESS_LONG();
     // Slower than the 50 ms guideline on purpose: the BIOS and PQ-DOS boot from a floppy (about 2700 frames)
     _emulator->EnableTurboMode();
     _emulator->RunNFrames(300, true);   // the BIOS board test, then its boot prompt
@@ -1057,6 +1063,7 @@ TEST_F(ProfiPlusPqDos_Test, BootsFromTheFloppyToDosNavigator)
 ///        into DOS Navigator on C:\ with no floppy (the hard disk is the BIOS's first boot choice)
 TEST_F(ProfiPlusPqDos_Test, BootsFromTheHardDiskToDosNavigator)
 {
+    SKIP_UNLESS_LONG();
     // Slower than the 50 ms guideline on purpose: the BIOS and PQ-DOS boot from a hard disk (about 1300 frames)
     EmulatorContext* context = _emulator->GetContext();
     MediaSource source;
@@ -1122,6 +1129,7 @@ protected:
 
 TEST_F(ProfiPlusComposed_Test, Fat16SecondPartition)
 {
+    SKIP_UNLESS_LONG();
     // Slower than the 50 ms guideline on purpose: the BIOS and PQ-DOS boot from a hard disk (about 1300 frames)
     std::string note;
     EXPECT_TRUE(BootAndMakeDirectoryOnD("fat16", note)) << "PQ-DOS did not make D:\\ACC4 on the composed FAT16 partition ("

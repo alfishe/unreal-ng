@@ -37,6 +37,7 @@
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/fatimagebuilder.h"
 #include "_helpers/scratchfolder.h"
+#include "_helpers/testtier.h"
 #include "emulator/io/ide/ata/atapicdrom.h"
 #include "emulator/io/ide/idecontroller.h"
 #include "emulator/io/storage/cd/cdimage.h"
@@ -862,6 +863,7 @@ TEST_F(ZXEvoErs_Test, NedoOsSdDriverIsCleanOnTheBus)
 /// Slow (~4 s): boots the ERS and NedoOS
 TEST_F(ZXEvoErs_Test, NedoOsCdplayPlaysAudioTracks)
 {
+    SKIP_UNLESS_LONG();
     const std::filesystem::path root = TestPathHelper::FindProjectRoot() / "testdata/machines/zxevo/nedoos";
     ASSERT_TRUE(std::filesystem::exists(root / "cdplay/cdplay.com"));
     ScratchFolder card("nedoos-cdplay");
@@ -1313,6 +1315,7 @@ TEST_F(ZXEvoErs_Test, CdBootWithAHardDiskOnTheSlaveKeepsAsking)
 /// Slow (~1.5 s): boots the ERS and NedoOS from the SD card, then types
 TEST_F(ZXEvoErs_Test, NedoOsShellRunsATypedCommand)
 {
+    SKIP_UNLESS_LONG();
     const std::filesystem::path card = TestPathHelper::FindProjectRoot() / "testdata/machines/zxevo/nedoos/sdcard";
     ASSERT_TRUE(std::filesystem::is_directory(card)) << Utf8(card);
 

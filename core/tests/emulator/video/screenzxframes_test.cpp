@@ -11,8 +11,10 @@
 // To re-record after an intended change of a model's picture, run with
 // UNREALNG_RECORD_FRAME_GOLDEN=1 and paste the printed table below.
 //
-// Runtime justification: 12 runs x 2 render paths x 150 frames (booting a real ROM
-// is the point); about a second on the development machine.
+// Long tier: every row (12 runs x 2 render paths x 150 frames, ~3 s). The
+// default run checks two rows on both render paths: the Pentagon border /
+// multicolor demo (352x288) and the ATM710 (640x288) (~0.6 s); recording always
+// runs every row.
 
 #include <gtest/gtest.h>
 
@@ -23,6 +25,7 @@
 
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "base/featuremanager.h"
 #include "emulator/cpu/core.h"
 #include "emulator/emulator.h"
@@ -129,8 +132,13 @@ Frame RunModel(const FrameGolden& g, bool beam)
 TEST(ScreenZXFrames_Test, EveryClassicModelRendersExactlyAsRecorded)
 {
     const bool record = std::getenv("UNREALNG_RECORD_FRAME_GOLDEN") != nullptr;
+    const bool everyRow = record || TestTier::Long();
     for (const FrameGolden& g : kFrameGolden)
     {
+        // Default run: the demo on the 352x288 geometry and the 640x288 one
+        const bool sampled = (std::string(g.model) == "PENTAGON" && g.snapshot) || std::string(g.model) == "ATM710";
+        if (!everyRow && !sampled)
+            continue;
         const std::string what = std::string(g.model) + (g.snapshot ? std::string(" + ") + g.snapshot : "");
         SCOPED_TRACE(what);
         const Frame beam = RunModel(g, true);

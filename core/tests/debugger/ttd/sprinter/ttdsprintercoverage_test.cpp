@@ -138,6 +138,7 @@ TEST_F(TTDSprinterCoverage_Test, DontBlink_TheAcceleratorAndTheCovoxBlasterFedFr
 /// the picture appearing
 TEST_F(TTDSprinterCoverage_Test, AccTest_TheAcceleratorCopiesThePicture)
 {
+    SKIP_UNLESS_LONG();
     ASSERT_NO_FATAL_FAILURE(BootDss({File("ACCTEST EXE", "software/acctest.exe")}, "acctest\r\n"));
     const uint32_t before = _decoder->GetAccelerator()->State().operations;
     StartRecording();
@@ -195,6 +196,7 @@ protected:
 
 TEST_F(TTDSprinterZxMode_Test, TrDosListsAndLoadsFromATrd)
 {
+    SKIP_UNLESS_LONG();
     const std::string image = TestPathHelper::GetTestDataPath("machines/sprinter/dss_1_62_92.img");
     const std::string trd = TestPathHelper::GetTestDataPath("loaders/trd/zx-format8.trd");
     std::vector<uint8_t> disk = ReadAll(image);
@@ -283,6 +285,7 @@ protected:
 
 TEST_P(TTDSprinterGs_Test, TheMailboxBetweenBothCpus)
 {
+    SKIP_UNLESS_LONG();
     GeneralSoundCard* gs = _context->pSoundManager->getGeneralSound();
     ASSERT_NE(gs, nullptr) << "the card behind the adapter in ISA slot 1";
     PowerOn(true);
@@ -344,6 +347,7 @@ INSTANTIATE_TEST_SUITE_P(Cards, TTDSprinterGs_Test, ::testing::Values(GSTypeKind
 /// audio head, its sectors read from the image (the media read journal) and the mix run under the recording
 TEST_F(TTDSprinterShipped_Test, CdDrive_PlaysAudioThroughAnAtapiPacket)
 {
+    SKIP_UNLESS_LONG();
     ScratchFolder folder("ttd-sprinter-cd");
     const std::string cue = cdtest::WriteMusicDisc(folder.Path(), 3, 4);
     std::string error;
@@ -415,6 +419,7 @@ TEST_F(TTDSprinterShipped_Test, CdDrive_PlaysAudioThroughAnAtapiPacket)
 /// envelope) - so the chip's generators and envelope state change inside every frame
 TEST_F(TTDSprinterShipped_Test, Ay_EveryRegisterChangingInsideFrames)
 {
+    SKIP_UNLESS_LONG();
     PowerOn(true);
     Skip(150);
     RunToBoundary();
@@ -465,6 +470,7 @@ TEST_F(TTDSprinterShipped_Test, Ay_EveryRegisterChangingInsideFrames)
 /// position, the ring and the DAC level change inside every frame
 TEST_F(TTDSprinterShipped_Test, CovoxBlaster_TheRingPlaysWhileTheHostRefillsIt)
 {
+    SKIP_UNLESS_LONG();
     PowerOn(true);
     Skip(150);
     RunToBoundary();
@@ -625,6 +631,7 @@ TEST_P(TTDSprinterSpaces_Test, FindLastNamesTheWriterOfAVideoAndAFastRamByte)
 // from the engine's store without moving the machine; the coverage index answers for a video RAM byte (space)
 TEST_P(TTDSprinterSpaces_Test, MemoryAtMemoryDiffAndCoverageReadTheSpaces)
 {
+    SKIP_UNLESS_LONG();
     std::map<uint64_t, uint8_t> seen;   // video RAM #4805 at every recorded boundary
     ASSERT_NO_FATAL_FAILURE(RecordTheProgram([&] { seen[Frame()] = _decoder->GetVideoRam().Read(0x4805); }));
     ASSERT_GE(seen.size(), 4u);

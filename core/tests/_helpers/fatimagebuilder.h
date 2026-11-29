@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "_helpers/testpathhelper.h"
+#include "platform/fileio.h"
 
 struct FatImageFile
 {
@@ -328,7 +329,7 @@ inline bool BuildFatImage(const std::string& path, const FatImageSpec& spec, Fat
         if (!out)
             return fail("cannot create " + path);
     }
-    std::filesystem::resize_file(path, totalSectors * SECTOR, ec);
+    platform::ResizeFile(path, totalSectors * SECTOR, ec);
     if (ec)
         return fail("cannot size " + path + ": " + ec.message());
     std::fstream io(path, std::ios::binary | std::ios::in | std::ios::out);

@@ -392,6 +392,20 @@ std::string RakCaseName(const ::testing::TestParamInfo<RakCase>& info)
 class RakTimingTest_Test : public RomEditorFixture
 {
 protected:
+    /// Runs until `text` is on screen, reading the screen every 10 frames: the OCR costs about as much as a turbo
+    /// frame, and the menu and the result grid stay on screen until a key is pressed
+    bool RunUntilScreenHas(const std::string& text, int maxFrames)
+    {
+        constexpr int kOcrEvery = 10;
+        for (int frames = 0; frames < maxFrames; frames += kOcrEvery)
+        {
+            if (ScreenHas(text))
+                return true;
+            RunFrames(kOcrEvery);
+        }
+        return ScreenHas(text);
+    }
+
     /// Boot the model's 48 BASIC, LOAD the tape, pick `test`, wait for its grid; the 20 rows' durations
     std::vector<std::string> RunRak(const std::string& model, int test)
     {
@@ -410,7 +424,7 @@ protected:
         CommandTyper* typer = _context->pDebugManager->GetCommandTyper();
         EXPECT_TRUE(typer->Request("LOAD \"\"", CommandTyper::Options{}));
         RunUntil([&] { return typer->GetStatus() == CommandTyper::Status::Done; }, 4000);
-        EXPECT_TRUE(RunUntil([&] { return Screen().find("Choose test") != std::string::npos; }, 3000)) << Screen();
+        EXPECT_TRUE(RunUntilScreenHas("Choose test", 3000)) << Screen();
 
         auto type = [&](ZXKeysEnum key) {
             _context->pKeyboard->PressKey(key);
@@ -420,7 +434,7 @@ protected:
         };
         type(static_cast<ZXKeysEnum>(ZXKEY_0 + test));
         type(ZXKEY_ENTER);
-        EXPECT_TRUE(RunUntil([&] { return Screen().find("Press any key") != std::string::npos; }, 20000)) << Screen();
+        EXPECT_TRUE(RunUntilScreenHas("Press any key", 20000)) << Screen();
 
         // "14328     4  4 ..." -> "4 4 ..."
         static const std::regex row(R"(^\s*1\d{4}\s+(.*\S)\s*$)");
@@ -444,8 +458,8 @@ protected:
 };
 
 /// Contended NOP on the 48K against the published early-timing screen: the opcode fetch waits the ULA
-/// pattern from the same T-state as the hardware. Boots the ROM and loads the tape (~1 s): the one
-/// end-to-end check of M1 contention against a hardware reference in the default run
+/// pattern from the same T-state as the hardware. Boots the ROM and loads the tape (~1 s, the screen read every 10th
+/// frame while waiting): the one end-to-end check of M1 contention against a hardware reference in the default run
 TEST_F(RakTimingTest_Test, ContendedNop48KMatchesTheHardware)
 {
     const RakCase& c = RakCases().front();

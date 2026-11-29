@@ -16,6 +16,7 @@
 #include <map>
 
 #include "_helpers/zxprogramfiles.h"
+#include "_helpers/testtier.h"
 #include "debugger/assembler/z80textassembler.h"
 #include "emulator/io/fdc/wd1793.h"
 #include "base/featuremanager.h"
@@ -198,6 +199,7 @@ protected:
 // frames): ~1 s host time with the turbo mode
 TEST_F(SprinterZxTimeEsc_Test, Pentagon_FrameIntAndNoWaits)
 {
+    SKIP_UNLESS_LONG();
     const ZxTimeProgram p = BuildZxTime();
     ASSERT_FALSE(p.bytes.empty());
     const std::string trd = TestPathHelper::GetUniqueTestScratchPath("zxtime.trd");

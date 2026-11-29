@@ -9,7 +9,8 @@
 // the last Advance, a few T-states off the frame's end, so a residual would change sign from frame to frame. The
 // UART saves its clocks as 0 while no character is on a line instead: 0.0 / 6.8 each.
 //
-// Runtime: boot-bound (each machine boots 300 frames in turbo, then 160 recorded frames), 1-2 s per machine.
+// Runtime: boot-bound (each machine boots 300 frames in turbo, then 160 recorded frames), 1-4 s per machine. The default
+// run keeps the Profi (its boot is the shortest, under 1 s); long tier: every machine.
 
 #include <gtest/gtest.h>
 
@@ -17,6 +18,7 @@
 
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/soundcardscope.h"
+#include "_helpers/testtier.h"
 #include "base/featuremanager.h"
 #include "debugger/ttd/timetravelcontroller.h"
 #include "debugger/ttd/timetravelengine.h"
@@ -46,6 +48,8 @@ class TTDDeviceTimeFields_Test : public ::testing::TestWithParam<Case>
 TEST_P(TTDDeviceTimeFields_Test, AnIdleFrameCostsTheClocksNothing)
 {
     const Case c = GetParam();
+    if (!TestTier::Long() && std::string(c.model) != "PROFI")
+        GTEST_SKIP() << "boot-bound: the default run keeps the Profi; set UNREAL_LONG_TESTS=1 for every machine";
     SoundCardScope cards;
     Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator(c.model, LoggerLevel::LogError);
     ASSERT_NE(emulator, nullptr);

@@ -60,7 +60,7 @@ namespace platform
                     _lastError = "flush: the file is closed";
                     return false;
                 }
-                if (FlushFileBuffers(_handle) != 0)
+                if (!DurableWrites() || FlushFileBuffers(_handle) != 0)
                     return true;
                 Failed("flush");
                 return false;
@@ -142,5 +142,23 @@ namespace platform
             return nullptr;
         }
         return std::make_unique<WindowsRandomAccessFile>(handle, static_cast<uint64_t>(size.QuadPart));
+    }
+
+    bool ResizeFile(const std::filesystem::path& path, uint64_t size, std::error_code& ec)
+    {
+        ec.clear();
+        const HANDLE handle = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                          OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE)
+        {
+            ec.assign(static_cast<int>(GetLastError()), std::system_category());
+            return false;
+        }
+        FILE_END_OF_FILE_INFO end{};
+        end.EndOfFile.QuadPart = static_cast<LONGLONG>(size);
+        if (!SetFileInformationByHandle(handle, FileEndOfFileInfo, &end, sizeof(end)))
+            ec.assign(static_cast<int>(GetLastError()), std::system_category());
+        CloseHandle(handle);
+        return !ec;
     }
 }  // namespace platform

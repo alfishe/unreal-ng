@@ -14,6 +14,8 @@
 #include <3rdparty/unreal-xtensa/xtensa-cpu.h>
 #include <3rdparty/unreal-xtensa/xtensa-isa.h>
 
+#include "_helpers/testtier.h"
+
 #if UNREAL_XTENSA_JIT
 
 namespace xtensa
@@ -123,11 +125,13 @@ struct Machine
 
 } // namespace
 
+// Long tier: 600 random programs (~3 s). The default run compares the first 100 (~0.5 s)
 TEST(XtensaJit_Test, RandomProgramsMatchTheInterpreter)
 {
+    const uint64_t seeds = TestTier::Pick<uint64_t>(100, 600);
     uint64_t compared = 0, executed = 0;
     uint64_t jitCalls = 0, jitInsns = 0;
-    for (uint64_t seed = 1; seed <= 600; ++seed)
+    for (uint64_t seed = 1; seed <= seeds; ++seed)
     {
         Rng rng{seed * 0x9E3779B97F4A7C15ull};
         const std::vector<uint8_t> code = RandomCode(rng);
@@ -193,7 +197,7 @@ TEST(XtensaJit_Test, RandomProgramsMatchTheInterpreter)
         jitCalls += b.cpu.GetJitStats().calls;
         jitInsns += b.cpu.GetJitStats().insns;
     }
-    EXPECT_GT(jitCalls, 1000u);
+    EXPECT_GT(jitCalls, 1000u * seeds / 600u);  // 1000 compiled-block calls per 600 programs
     RecordProperty("compared", static_cast<int>(compared));
     std::printf("compared %llu runs, %llu instructions, %llu compiled-block calls running %llu of them\n",
                 static_cast<unsigned long long>(compared), static_cast<unsigned long long>(executed),

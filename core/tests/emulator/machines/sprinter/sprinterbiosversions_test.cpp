@@ -33,6 +33,7 @@
 #include "3rdparty/lodepng/lodepng.h"
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "common/filehelper.h"
 #include "emulator/ports/models/sprinter/sprinterpldconfig.h"
 #include "pch.h"
@@ -189,6 +190,7 @@ class SprinterBiosVersions_Test : public SprinterBiosBoot, public ::testing::Wit
 // Boot-bound (330-520 frames of real ROM: the logo delay, the IDE scan), the turbo mode on
 TEST_P(SprinterBiosVersions_Test, FastStart_ReachesTheBootPrompt)
 {
+    SKIP_UNLESS_LONG();
     const SprinterBiosImage& image = GetParam();
     const std::string path = (TestPathHelper::FindProjectRoot() / "data" / "rom" / "sprinter" / image.file).string();
     if (!FileHelper::FileExists(path))

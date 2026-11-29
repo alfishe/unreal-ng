@@ -25,6 +25,7 @@
 #include "emulator/media/blockformats.h"
 #include "emulator/media/mediacontrol.h"
 #include "emulator/media/mediamanager.h"
+#include "platform/fileio.h"
 
 namespace
 {
@@ -366,7 +367,8 @@ TEST_F(BlockFormats_Test, SparseRawExport)
         std::ofstream out(disk, std::ios::binary);
         out << "start";
     }
-    std::filesystem::resize_file(disk, 4ull * 1024 * 1024);  // 4 MiB of zeros, sparse itself
+    std::error_code sized;
+    ASSERT_TRUE(platform::ResizeFile(disk, 4ull * 1024 * 1024, sized)) << sized.message();  // 4 MiB of zeros
     ASSERT_TRUE(Insert(Utf8(disk), AccessMode::Session).Ok());
     GuestWrite(6000, 0x33);
 

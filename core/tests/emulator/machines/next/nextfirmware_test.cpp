@@ -148,6 +148,7 @@ TEST_F(NextFirmware_Test, TheBootRomSdDriverOnTheBusHasOneKnownEarlyReadPerBlock
 // personality ROM then runs from the system area the firmware filled
 TEST_F(NextFirmware_Test, FirmwareWritesTheRegistersAndSoftResetsIntoThePersonality)
 {
+    SKIP_UNLESS_LONG();
     std::vector<NextRegWrite> log;
     uint16_t pcMirror = 0;
     _ports->Board().SetWriteLog(&log, &pcMirror);
@@ -393,6 +394,7 @@ TEST_F(NextFirmware_Test, PersonalityRomRestartHunt)
 // checked by eye against the jnext screenshot of the same boot. Boot-bound: ~800 frames at 28 MHz
 TEST_F(NextFirmware_Test, NextZxosMainMenuIsDrawn)
 {
+    SKIP_UNLESS_LONG();
     std::vector<NextRegWrite> log;
     uint16_t pcMirror = 0;
     _ports->Board().SetWriteLog(&log, &pcMirror);

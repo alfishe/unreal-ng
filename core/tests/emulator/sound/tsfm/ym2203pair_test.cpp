@@ -19,6 +19,7 @@
 
 #include "_helpers/soundcardscope.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "base/featuremanager.h"
 #include "debugger/analyzers/analyzermanager.h"
 #include "debugger/ttd/timetravelcontroller.h"
@@ -896,15 +897,16 @@ INSTANTIATE_TEST_SUITE_P(
                pairboards::EventName(std::get<1>(info.param)) + "_T" + std::to_string(std::get<2>(info.param));
     });
 
-/// The steady state over a long run, both boards (~3.5 s in all, on purpose: drift shows only over many frames):
-/// 1000 frames (20 s of emulated time; PAIR_LONG_RUN_FRAMES overrides, 10 000 checked by hand 2026-10-05) with the
-/// note and the tone playing, the cursor in bounds every frame, the queues bounded, not one re-anchor, and the note
-/// still at its frequency with regular periods at the end
+/// The steady state over a long run, both boards: frames with the note and the tone playing, the cursor in bounds every
+/// frame, the queues bounded, not one re-anchor, and the note still at its frequency with regular periods at the end.
+/// The default run: 100 frames (2 s of emulated time, ~0.4 s: a slip of the cursor or a re-anchor shows at once).
+/// Long tier: 1000 frames (20 s of emulated time, ~3.5 s: a slow drift shows only over many frames;
+/// PAIR_LONG_RUN_FRAMES overrides, 10 000 checked by hand 2026-10-05)
 TEST(Ym2203PairBoardsLongRun_Test, NoDriftOverAThousandFrames)
 {
     using namespace pairboards;
     const char* framesOverride = std::getenv("PAIR_LONG_RUN_FRAMES");
-    const int frames = framesOverride != nullptr ? std::atoi(framesOverride) : 1000;
+    const int frames = framesOverride != nullptr ? std::atoi(framesOverride) : TestTier::Pick(100, 1000);
     for (const Board board : {Board::Tsfm, Board::MultiSound})
     {
         const char* name = board == Board::Tsfm ? "TSFM" : "MultiSound";
@@ -931,7 +933,8 @@ TEST(Ym2203PairBoardsLongRun_Test, NoDriftOverAThousandFrames)
 /// TTD: a seek at any T-state inside a frame and the replay from there bring the cursor back exactly where it was
 /// live (the same lag behind the chips at every later frame end) and the same audio: the FM capture taken at the same
 /// frames live and replayed agrees within 1 % of its peak once the flushed output layers (coupling, decimator
-/// history) have settled. Both boards, three offsets (~1 s in all: two machines, TTD recording, 50 frames x 4 runs)
+/// history) have settled. Both boards; the default run seeks to one offset inside the frame per board (mid-frame on the
+/// TSFM, the frame's last T on the card: ~0.6 s), the long tier to three on each (~1.1 s: 50 frames x 4 runs per board)
 TEST(Ym2203PairBoardsTtd_Test, SeekAndReplayKeepTheCursorAndTheAudio)
 {
     using namespace pairboards;
@@ -965,7 +968,10 @@ TEST(Ym2203PairBoardsTtd_Test, SeekAndReplayKeepTheCursorAndTheAudio)
         ttd->StopRecording();
         ASSERT_GT(live.size(), 8000u) << name;
 
-        for (const uint32_t offset : {0u, kFrameT / 2, kFrameT - 1})
+        const std::vector<uint32_t> offsets = TestTier::Long() ? std::vector<uint32_t>{0u, kFrameT / 2, kFrameT - 1}
+                                              : board == Board::Tsfm ? std::vector<uint32_t>{kFrameT / 2}
+                                                                     : std::vector<uint32_t>{kFrameT - 1};
+        for (const uint32_t offset : offsets)
         {
             const std::string where = std::string(name) + " seek at T " + std::to_string(offset);
             ASSERT_TRUE(ttd->SeekTo({10, offset})) << where;
@@ -1003,8 +1009,9 @@ TEST(Ym2203PairBoardsTtd_Test, SeekAndReplayKeepTheCursorAndTheAudio)
 /// TSFM_FmLevelDb, the audio settings' FM trim drives both). Per chip, the FM row's RMS of the TSFM in the socket and of
 /// the MultiSound agree within 0.1 dB at the shipped trim and at another one, and so do the master mixes of an
 /// FM-only program; the SSG rows differ by the MultiSound board's own SSG weight, at every AY / SSG tone voicing preset
-/// (both boards' SSG is voiced alike, FM on neither). (~0.5 s: two machines per trim and
-/// chip, 0.3 s captures)
+/// (both boards' SSG is voiced alike, FM on neither). Two machines per case, 0.3 s captures. The default run: three
+/// cases (Flat at the shipped trim on chip 0, Flat at the other trim on chip 1, Classic on chip 0: ~1 s at load); the
+/// long tier: every preset and both chips (eight cases, ~2.8 s at load)
 TEST(Ym2203PairBoardsLevel_Test, FmRowsAndMasterAtTheSameLevelOnBothBoards)
 {
     using namespace pairboards;
@@ -1025,8 +1032,13 @@ TEST(Ym2203PairBoardsLevel_Test, FmRowsAndMasterAtTheSameLevelOnBothBoards)
     {
         if (trim != 0.0 && voicing != FilterVoicing::Preset::Flat)
             continue;   // the trim is independent of the voicing: one preset covers it
+        if (!TestTier::Long() && voicing == FilterVoicing::Preset::Headphones)
+            continue;   // the default run: Flat and Classic
         for (const int fmChip : {0, 1})
         {
+            // The default run: Flat at the shipped trim and Classic on chip 0, Flat at the other trim on chip 1
+            if (!TestTier::Long() && fmChip != (trim != 0.0 ? 1 : 0))
+                continue;
             double fmRms[2] = {};
             double ssgRms[2] = {};
             double masterRms[2] = {};
@@ -1115,7 +1127,8 @@ TEST(Ym2203PairBoardsLevel_Test, FmRowsAndMasterAtTheSameLevelOnBothBoards)
 /// board by its own wiring: the emulator's ABC pan law puts 0.1 of the socket chip's A on the right, the board wires
 /// the card's A to the left only, so the room (the opposite channel 2 ms late at 0.35) changes the TSFM's left (+0.14
 /// dB at the 427 Hz test tone, the square's triangle autocorrelation at that lag) and puts the card's A on its right.
-/// (~0.8 s: eight machines, 0.7 s of audio each - two boards x punch x room)
+/// Two machines (the boards) per punch / room setting, 0.7 s of audio each. The default run: off, room only, punch and
+/// room (six machines, ~0.9 s at load); the long tier adds punch only (eight machines, ~1.2 s at load)
 TEST(Ym2203PairBoardsLevel_Test, SsgRatioIsTheSchematicWeightAndTheChainActsAlikeOnBothBoards)
 {
     using namespace pairboards;
@@ -1127,6 +1140,8 @@ TEST(Ym2203PairBoardsLevel_Test, SsgRatioIsTheSchematicWeightAndTheChainActsAlik
     for (const bool room : {false, true})
     for (const Board board : {Board::Tsfm, Board::MultiSound})
     {
+        if (!TestTier::Long() && punch && !room)
+            continue;   // punch only: the long tier (punch and room covers the punch in the default run)
         PairMachine m(board);
         ASSERT_TRUE(m.Init());
         SoundManager* sound = m.Context()->pSoundManager;
@@ -1177,6 +1192,8 @@ TEST(Ym2203PairBoardsLevel_Test, SsgRatioIsTheSchematicWeightAndTheChainActsAlik
     {
         if (!punch && !room)
             continue;
+        if (!TestTier::Long() && punch && !room)
+            continue;   // not captured in the default run
         for (int b = 0; b < 2; b++)
         {
             const std::string where = std::string(b == 0 ? "TSFM" : "card") + (punch ? ", punch on" : ", punch off") +

@@ -2,6 +2,7 @@
 #include "gtest/gtest.h"
 
 #include "_helpers/testwaithelper.h"
+#include "_helpers/testtier.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/emulatormanager.h"
@@ -114,6 +115,7 @@ TEST(ScorpionKempstonMouse_Test, ProfRomColdBootKeepsMouseEnabled)
 /// End to end: service monitor pointer follows MessageCenter mouse moves tagged with the emulator UUID
 TEST(ScorpionKempstonMouse_Test, ProfRomServiceMonitorPointerFollowsMouse)
 {
+    SKIP_UNLESS_LONG();
     std::shared_ptr<Emulator> emulator = CreateProfScorp();
     ASSERT_TRUE(emulator);
     const std::string target = emulator->GetId();

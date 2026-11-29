@@ -16,6 +16,7 @@
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/media/floppyformats.h"
+#include "platform/fileio.h"
 
 namespace
 {
@@ -122,7 +123,8 @@ TEST(FloppyFormats_Test, RawPcFloppyIsRecognizedBySize)
     auto sized = [&](const char* name, size_t size, const std::string& head)
     {
         const std::filesystem::path path = folder.File(name, head);
-        std::filesystem::resize_file(path, size);
+        std::error_code ec;
+        EXPECT_TRUE(platform::ResizeFile(path, size, ec)) << ec.message();
         return Utf8(path);
     };
     std::string head(0x900, '\xF6');

@@ -273,7 +273,7 @@ TEST_F(AnalysisControlL1_Test, BuildOverSeveralSessions)
               analysis::Error::BadRequest);
 
     const analysis::Reply built =
-        analysis::Execute(*_emulator, "build", {{"sessions", file + ", current"}, {"wait", "20000"}});
+        analysis::Execute(*_emulator, "build", {{"sessions", file + ", current"}, {"wait", "30000"}});
     ASSERT_TRUE(built.Ok()) << built.message;
     ASSERT_EQ(Member(built.body, "state").s, "done") << built.text;
     EXPECT_NE(built.text.find("2 sessions"), std::string::npos) << built.text;
@@ -295,7 +295,7 @@ TEST_F(AnalysisControlL1_Test, BuildOverSeveralSessions)
     EXPECT_NE(cover.message.find("2 sessions"), std::string::npos) << cover.message;
 
     // One session file alone, on this machine
-    const analysis::Reply one = analysis::Execute(*_emulator, "build", {{"sessions", file}, {"wait", "20000"}});
+    const analysis::Reply one = analysis::Execute(*_emulator, "build", {{"sessions", file}, {"wait", "30000"}});
     ASSERT_TRUE(one.Ok()) << one.message;
     ASSERT_EQ(Member(one.body, "state").s, "done") << one.text;
     const std::shared_ptr<const analysis::L1Result> single = analysis::L1Jobs::Instance().Result(_emulator->GetId());
@@ -319,7 +319,9 @@ TEST_F(AnalysisControlL1_Test, BuildThenExplainARoutine)
     EXPECT_TRUE(Member(started.body, "recording").b);
     _emulator->RunNFrames(2);
 
-    const analysis::Reply built = analysis::Execute(*_emulator, "build", {{"wait", "20000"}});
+    // The longest wait the verb takes (it returns once the job is done): 64 loaded test shards stretch the replay of
+    // two frames on an analysis instance past 20 s
+    const analysis::Reply built = analysis::Execute(*_emulator, "build", {{"wait", "30000"}});
     ASSERT_TRUE(built.Ok()) << built.message;
     EXPECT_GT(Member(built.body, "job").i, 0u);
     ASSERT_EQ(Member(built.body, "state").s, "done") << built.text;
@@ -363,7 +365,7 @@ TEST_F(AnalysisControlL1_Test, QueryAndExportTheStructure)
 
     ASSERT_TRUE(analysis::Execute(*_emulator, "start", {{"record", "true"}}).Ok());
     _emulator->RunNFrames(2);
-    const analysis::Reply built = analysis::Execute(*_emulator, "build", {{"wait", "20000"}});
+    const analysis::Reply built = analysis::Execute(*_emulator, "build", {{"wait", "30000"}});
     ASSERT_TRUE(built.Ok()) << built.message;
     ASSERT_EQ(Member(built.body, "state").s, "done") << built.text;
     const analysis::Reply status = analysis::Execute(*_emulator, "status");
@@ -436,7 +438,7 @@ TEST_F(AnalysisControlL1_Test, GalleryListsAndDrawsTheGraphics)
 
     ASSERT_TRUE(analysis::Execute(*_emulator, "start", {{"record", "true"}}).Ok());
     _emulator->RunNFrames(10);  // each animation frame on the screen at two frame ends
-    const analysis::Reply built = analysis::Execute(*_emulator, "build", {{"wait", "20000"}});
+    const analysis::Reply built = analysis::Execute(*_emulator, "build", {{"wait", "30000"}});
     ASSERT_TRUE(built.Ok()) << built.message;
     ASSERT_EQ(Member(built.body, "state").s, "done") << built.text;
 

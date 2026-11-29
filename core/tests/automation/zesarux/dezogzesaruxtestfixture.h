@@ -59,7 +59,9 @@ public:
 
     // Sends one command line and returns everything the server emits before
     // the prompt (lines still '\n'-terminated, prompt stripped).
-    std::string command(const std::string& line, int timeoutMs = 3000)
+    // The timeouts below bound liveness only (a read returns as soon as the data is there): 64 test shards of a
+    // MinGW run starve the server's thread for seconds
+    std::string command(const std::string& line, int timeoutMs = 15000)
     {
         sendLine(line);
         return readUntilPrompt(timeoutMs);
@@ -81,7 +83,7 @@ public:
     void sendBlank() { sendLine(""); }
 
     // Reads exactly one '\n'-terminated line (newline stripped)
-    std::string readLine(int timeoutMs = 3000)
+    std::string readLine(int timeoutMs = 15000)
     {
         while (true)
         {
@@ -104,7 +106,7 @@ public:
     // the chunk BEFORE that check, exactly like DeZog (they are collected in
     // logs). Returns the content before the final newline ("" when only the
     // prompt line arrived).
-    std::string readUntilPrompt(int timeoutMs = 3000, bool* timedOut = nullptr)
+    std::string readUntilPrompt(int timeoutMs = 15000, bool* timedOut = nullptr)
     {
         const std::string promptEnd = std::string("\n") + zrcp::PROMPT;
         while (true)
