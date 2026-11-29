@@ -17,8 +17,8 @@ fixed, and checked on macOS, Linux (.238), Windows and the Steam Deck where it a
 - [ ] 5. Display events: the screen's rate followed, smooth motion starts over when it comes on again; sleep / wake
   from the code (a lead held by the gap, a failure run across a hidden window: fixed); V7 for gamescope (its root
   atoms); the GL window where the swap waits for nothing draws only what is new (remote desktop: ~250 a second for
-  49 Hz frames). Open: the timed GL swap's wait without a deadline, V7 for a Wayland client, a sleep on hardware
-  (README 1.5)
+  49 Hz frames); a present thread stuck in the timed GL swap's wait no longer holds the GUI thread (let go after
+  500 ms, live A/B on .74). Open: V7 for a Wayland client, a sleep on hardware (README 1.5)
 - [ ] 6. Content and displays. Done: interpolation too slow for the refresh blends (`too_slow`), gamescope's screen
   time offset measured (no false lates), smooth motion by hand only where the display beats. Scenes for the classes
   not covered written; the two LayerFlow / LiteFlow defects on border effects fixed (README 1.6). Open:
