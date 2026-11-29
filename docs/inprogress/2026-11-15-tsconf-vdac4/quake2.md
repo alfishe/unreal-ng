@@ -1,6 +1,7 @@
 # Quake II for ZX Evolution VDAC4 on TSL-VDAC4
 
-Status 2026-11-27: implemented (§8), uncommitted on branch `quake2`. The demo runs on `TSL-VDAC4`. This document
+Status 2026-11-29: on master (`e2e5c17a5`; the 2026-11-28 package `0e308ca84`, §8.2; the USB drive `921f738a9`,
+§8.3). The demo runs on `TSL-VDAC4`. This document
 started as the research of what `TSL-VDAC4` lacked to run the game `Quake-II-for-ZX-Evolution-VDAC4` (release
 folder `QUAKE2`: `_Q2.SPG`, `Q2.ELF`, `Q2.BIN`, `PAK0.PAK`..`PAK2.PAK`); §1-§6 are that research.
 
@@ -437,6 +438,9 @@ Checked on .20 (headless, muted, WebAPI, the package with the old release's PAKs
 F6: `QUICK.Q2S` (70 KB, 12.6 s of emulated time; the README says 10-15 s on the board); F9: the level reloaded from it.
 
 ### 8.3 Data files on the USB drive (firmware 0.1.175)
+
+Landed 2026-11-29 (`921f738a9`); the owner checked the demo with the PAKs on a `usb.esp` folder. Open: a unit test
+of the drive-read timing and of a seek replaying `TokDriveRead`; the speed as a run-time setting ([TODO.md](TODO.md)).
 
 The game's author: "if the game finds its data files in any folder under `/SYSTEM/CACHE` of the OTG flash drive, it
 reads them from there; the game does not copy them there itself". On the board the PAKs then come from the ESP's own
