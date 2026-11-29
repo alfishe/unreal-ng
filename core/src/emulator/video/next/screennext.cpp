@@ -41,6 +41,46 @@ void ScreenNext::DetectRaster()
         SetVideoMode(M_NEXT);
     else if (_state && (_lastTimingClass != _state->ula_timing_class || _lastSixty != _state->ula_sixty_hz))
         SetVideoMode(M_NEXT);
+
+    // video_mode by the layer setup (ModeCode), compared at each frame start: the registers change by NextREG writes, the
+    // copper and ports, and a split inside the frame is the program's picture, not a mode switch
+    if (_context && _context->machineEventWatch) [[unlikely]]
+        NoteMachineModeCode(ModeCode());
+    else
+        ForgetMachineModeCode();
+}
+
+uint8_t ScreenNext::ModeCode(uint8_t portFf, bool shadowScreen, bool layer2Enabled, uint8_t nr15, uint8_t nr68, uint8_t nr6B,
+                             uint8_t nr70)
+{
+    uint8_t code = 0;
+    if (nr68 & 0x80)
+        code |= 0x04;  // the ULA off: neither the ULA nor LoRes draws (NextVideoRenderer::DrawLayers)
+    else if (nr15 & 0x80)
+        code |= 0x03;  // LoRes in the ULA's place
+    else
+    {
+        const unsigned timex = shadowScreen ? 0 : (portFf & 7);  // zxula.vhd: no Timex modes on the shadow screen
+        if (timex & 4)
+            code |= 0x02;
+        else if (timex & 2)
+            code |= 0x01;
+    }
+    if (nr6B & 0x80)
+        code |= static_cast<uint8_t>(0x08 | ((nr6B & 0x40) ? 0x10 : 0));
+    if (layer2Enabled)
+        code |= static_cast<uint8_t>(0x20 | (((nr70 >> 4) & 3) << 6));
+    return code;
+}
+
+uint8_t ScreenNext::ModeCode() const
+{
+    PortDecoder_Next* decoder = Decoder();
+    if (!decoder)
+        return 0;
+    const NextBoard& board = decoder->Board();
+    return ModeCode(board.Video().PortFf(), _state && (_state->p7FFD & 0x08), board.Video().Layer2Enabled(), board.Stored(0x15),
+                    board.Stored(0x68), board.Stored(0x6B), board.Stored(0x70));
 }
 
 void ScreenNext::InitFrame()

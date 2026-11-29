@@ -285,6 +285,16 @@ void Screen::NoteVideoModeChange(VideoModeEnum from)
         GSReportHostEvent(_context, GSCardEvent::VideoModeChange, static_cast<uint8_t>(_mode), static_cast<int>(from));
 }
 
+void Screen::NoteMachineModeCode(uint8_t code)
+{
+    const bool known = _machineModeKnown;
+    const uint8_t from = _machineModeCode;
+    _machineModeCode = code;
+    _machineModeKnown = true;
+    if (known && code != from)
+        GSReportHostEvent(_context, GSCardEvent::VideoModeChange, code, from);
+}
+
 Screen::ModeSelection Screen::DetectVideoMode(MEM_MODEL model) const
 {
     const EmulatorState& state = _context->emulatorState;

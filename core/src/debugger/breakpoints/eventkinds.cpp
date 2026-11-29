@@ -49,18 +49,18 @@ const std::vector<EventKindRow>& EventRows()
         {GSCardEvent::PldRead, EventScope::Sprinter, "a port read the Sprinter's PLD decodes", "the internal code (the port table)", "the port"},
         {GSCardEvent::PldWrite, EventScope::Sprinter, "a port write the Sprinter's PLD decodes", "the internal code (the port table)", "the port"},
         {GSCardEvent::PldEvent, EventScope::Sprinter, "a Sprinter PLD journal event", "its kind (the journal kinds in order)", "its value, -1 none"},
-        {GSCardEvent::FdcCommand, EventScope::Wd1793, "the floppy controller accepted a command", "the command byte", "track << 8 | sector register"},
-        {GSCardEvent::FdcDone, EventScope::Wd1793, "a floppy controller command ended (INTRQ)", "the status register", "the command byte"},
+        {GSCardEvent::FdcCommand, EventScope::FloppyController, "the floppy controller accepted a command (uPD765: its last byte came)", "the command byte (uPD765: the first)", "WD1793: track << 8 | sector register; uPD765: HD US1 US0 << 8 | the third byte (C, NCN, N), -1 none (SPECIFY, SENSE INTERRUPT STATUS)"},
+        {GSCardEvent::FdcDone, EventScope::FloppyController, "a floppy controller command ended (WD1793: INTRQ; uPD765: its result phase began)", "WD1793: the status register; uPD765: ST0 (ST3 of SENSE DRIVE STATUS)", "the command byte"},
         {GSCardEvent::IntAccept, EventScope::Every, "the CPU accepted an INT or NMI (after the acknowledge: PC the handler)", "the INT's mode 0-2, 3 an NMI", "the acknowledge's T-states"},
         {GSCardEvent::IntReturn, EventScope::Every, "the return that popped the address an accepted interrupt pushed", "the INT's mode 0-2, 3 an NMI", "the return address"},
         {GSCardEvent::TapeBlockStart, EventScope::Every, "the tape began a block (its first edge, or the fast load took it)", "the block's kind: 0 header, 1 data, 2 custom, 3 tone, 4 pulse stream", "the block index"},
         {GSCardEvent::TapeBlockEnd, EventScope::Every, "the tape ended a block (its last edge, or the fast load took it)", "the block's kind, as tape_block_start", "the block index"},
         {GSCardEvent::TapeEnd, EventScope::Every, "the tape ran out of blocks", "0 the signal ran out, 1 the fast load took the last block", "the block count"},
-        {GSCardEvent::FdcStep, EventScope::Wd1793, "the WD1793 stepped the head (every pulse, SEEK and RESTORE too)", "1 in, 0 out", "drive << 8 | the cylinder after the pulse"},
-        {GSCardEvent::FdcCrcError, EventScope::Wd1793, "a WD1793 command ended with a CRC error", "the command byte", "track << 8 | sector register"},
-        {GSCardEvent::FdcRecordNotFound, EventScope::Wd1793, "a WD1793 sector command ended with record not found", "the command byte", "track << 8 | sector register"},
-        {GSCardEvent::BorderChange, EventScope::Every, "a port write changed the border color (not every #FE write)", "the new color", "the old color"},
-        {GSCardEvent::VideoModeChange, EventScope::Every, "the screen's video mode changed (models with modes)", "the new mode (VideoModeEnum)", "the old mode"},
+        {GSCardEvent::FdcStep, EventScope::FloppyController, "the head stepped (WD1793: every pulse, SEEK and RESTORE too; uPD765: one per SEEK / RECALIBRATE that moved it, at its end)", "1 in, 0 out", "drive (uPD765: unit) << 8 | the cylinder after it"},
+        {GSCardEvent::FdcCrcError, EventScope::FloppyController, "a command ended with a CRC error (WD1793: status bit 3; uPD765: ST1 DE)", "the command byte", "WD1793: track << 8 | sector register; uPD765: ST1 << 8 | ST2"},
+        {GSCardEvent::FdcRecordNotFound, EventScope::FloppyController, "a sector command found no sector (WD1793: record not found; uPD765: ST1 ND or MA)", "the command byte", "WD1793: track << 8 | sector register; uPD765: ST1 << 8 | ST2"},
+        {GSCardEvent::BorderChange, EventScope::Every, "a port write changed the border color (not every #FE write; TS-Conf: its BORDER register, #FE or #nnAF)", "the new color (TS-Conf: the palette index)", "the old color"},
+        {GSCardEvent::VideoModeChange, EventScope::Every, "the screen's video mode changed (models with modes; the Next and the Sprinter by their own code, at the frame start)", "the new mode: VideoModeEnum; the Next: the layer setup (ScreenNext::ModeCode); the Sprinter: the picture's kind (ScreenSprinter::ModeCode)", "the old mode"},
     };
     return rows;
 }
@@ -100,7 +100,7 @@ const char* ScopeText(EventScope scope)
         case EventScope::NextSprinter: return "the ZX Spectrum Next or the Sprinter";
         case EventScope::TsConf: return "TS-Conf";
         case EventScope::Sprinter: return "the Sprinter";
-        case EventScope::Wd1793: return "a WD1793 / WD1772 floppy controller (Beta Disk, MGT +D)";
+        case EventScope::FloppyController: return "a floppy controller (WD1793 / WD1772: Beta Disk, MGT +D; uPD765: the +3)";
         case EventScope::Every: return "every model";
     }
     return "";
@@ -186,7 +186,7 @@ bool ScopeFits(EmulatorContext* context, EventScope scope)
         case EventScope::NextSprinter: return DecoderIs<PortDecoder_Next>(context) || IsSprinter(context);
         case EventScope::TsConf: return DecoderIs<PortDecoder_TSConf>(context);
         case EventScope::Sprinter: return IsSprinter(context);
-        case EventScope::Wd1793: return HasWdController(context);
+        case EventScope::FloppyController: return HasWdController(context) || context->pUPD765 != nullptr;
         case EventScope::Every: return true;
     }
     return false;

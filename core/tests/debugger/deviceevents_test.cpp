@@ -1,6 +1,7 @@
 // The machine's device events as event breakpoints and taps on the main CPU: the tape (tape_block_start,
-// tape_block_end, tape_end), the WD1793 (fdc_step, fdc_crc_error, fdc_rnf), the border (border_change) and the screen
-// (video_mode). gsdebughooks.h documents each kind's value and detail
+// tape_block_end, tape_end), the WD1793 and the +3's uPD765 (fdc_command, fdc_done, fdc_step, fdc_crc_error, fdc_rnf),
+// the border (border_change, TS-Conf's BORDER register too) and the screen (video_mode, the Next's layer setup).
+// gsdebughooks.h documents each kind's value and detail
 
 #include "stdafx.h"
 #include "pch.h"
@@ -20,11 +21,17 @@
 #include "emulator/emulatorcontext.h"
 #include "emulator/io/fdc/diskimage.h"
 #include "emulator/io/fdc/fdd.h"
+#include "emulator/io/fdc/upd765.h"
 #include "emulator/io/fdc/wd1793.h"
+#include "emulator/io/z80n/nextboard.h"
+#include "emulator/platforms/tsconf/tsconfstate.h"
+#include "emulator/ports/models/portdecoder_next.h"
+#include "emulator/ports/models/portdecoder_tsconf.h"
 #include "emulator/io/tape/tape.h"
 #include "emulator/memory/memory.h"
 #include "emulator/ports/portdecoder.h"
 #include "emulator/sound/chips/gs/gsdebughooks.h"
+#include "emulator/video/next/screennext.h"
 #include "emulator/video/screen.h"
 
 #include <fstream>
@@ -200,7 +207,67 @@ TEST_F(DeviceEvents_Test, DisarmedTheBorderTellsNothing)
     EXPECT_EQ(_context->pScreen->GetBorderColor(), 5) << "the program ran";
 }
 
-/// endregion </Border>
+/// region <TS-Conf BORDER>
+
+namespace
+{
+// DI : LD BC,#0FAF : LD A,#42 : OUT (C),A : OUT (C),A : LD A,#55 : OUT (C),A : LD A,2 : OUT (#FE),A : OUT (#FE),A : JR $
+const std::vector<uint8_t> kTsBorderProgram = {0xF3, 0x01, 0xAF, 0x0F, 0x3E, 0x42, 0xED, 0x79, 0xED, 0x79, 0x3E,
+                                               0x55, 0xED, 0x79, 0x3E, 0x02, 0xD3, 0xFE, 0xD3, 0xFE, 0x18, 0xFE};
+constexpr uint16_t kAfterTsRegisterOut = kCode + 14;
+}  // namespace
+
+// TS-Conf's border is BORDER, a palette index: the register writes through #0FAF and the #FE write (PAL_SEL << 4 | the
+// color) each tell a change once, with the new index and the old one; the repeated writes are not told
+TEST_F(DeviceEvents_Test, TsConfBorderRegisterChangesAreBorderChanges)
+{
+    Start("TSL");
+    ASSERT_FALSE(HasFatalFailure());
+    auto* ports = dynamic_cast<PortDecoder_TSConf*>(_context->pPortDecoder);
+    ASSERT_NE(ports, nullptr);
+    Load(kTsBorderProgram);
+    const uint8_t initial = ports->GetState().regs[TsConfReg::Border];
+    ASSERT_NE(initial, 0x42);
+    Tap({GSCardEvent::BorderChange});
+    _emulator->RunNFrames(1, false);
+    const uint8_t fromFe = static_cast<uint8_t>(((ports->GetState().latPalSel & 0x0F) << 4) | 0x02);
+    ASSERT_NE(fromFe, 0x55);
+    EXPECT_EQ(ports->GetState().regs[TsConfReg::Border], fromFe) << "the program ran";
+    const std::vector<Heard> changes = _recorder.Of(GSCardEvent::BorderChange);
+    ASSERT_EQ(changes.size(), 3u) << "one per change, none for the repeated writes nor twice for the #FE path";
+    EXPECT_EQ(changes[0].value, 0x42);
+    EXPECT_EQ(changes[0].arg, initial);
+    EXPECT_EQ(changes[1].value, 0x55);
+    EXPECT_EQ(changes[1].arg, 0x42);
+    EXPECT_EQ(changes[2].value, fromFe) << "#FE: PAL_SEL << 4 | the color";
+    EXPECT_EQ(changes[2].arg, 0x55);
+}
+
+// A stopping breakpoint on index #55 stops after the register write that set it; disarmed, the program tells nothing
+TEST_F(DeviceEvents_Test, TsConfBorderRegisterStopsAndDisarmedTellsNothing)
+{
+    Start("TSL");
+    ASSERT_FALSE(HasFatalFailure());
+    _emulator->DebugOn();
+    Load(kTsBorderProgram);
+    const uint16_t id = AddEvent(GSCardEvent::BorderChange, 0x55);
+    _emulator->RunNFrames(1, false);
+    ASSERT_TRUE(Stopped());
+    EXPECT_EQ(_emulator->LastStop().breakpoint.breakpointId, id);
+    EXPECT_EQ(_z80->pc, kAfterTsRegisterOut);
+    EXPECT_EQ(Hits(id), 1u);
+
+    _manager->RemoveBreakpointByID(id);
+    EXPECT_FALSE(_context->machineEventWatch);
+    Load(kTsBorderProgram);
+    Tap({GSCardEvent::FdcDone});  // the watch on, another kind: none of the border's reach it
+    _emulator->RunNFrames(1, false);
+    EXPECT_TRUE(_recorder.heard.empty());
+    EXPECT_EQ(dynamic_cast<PortDecoder_TSConf*>(_context->pPortDecoder)->GetState().regs[TsConfReg::Border] & 0x0F, 0x02)
+        << "the program ran to its #FE writes";
+}
+
+/// endregion </TS-Conf BORDER>
 
 /// region <Video mode>
 
@@ -236,7 +303,101 @@ TEST_F(DeviceEvents_Test, AnEff7WriteIsAVideoModeChange)
     EXPECT_EQ(changes[0].arg, static_cast<int>(before));
 }
 
-/// endregion </Video mode>
+/// region <The Next's video mode>
+
+class DeviceEventsNext_Test : public DeviceEvents_Test
+{
+protected:
+    NextBoard* _board = nullptr;
+    ScreenNext* _screen = nullptr;
+
+    void SetUp() override
+    {
+        Start("NEXT");
+        ASSERT_FALSE(HasFatalFailure());
+        auto* ports = dynamic_cast<PortDecoder_Next*>(_context->pPortDecoder);
+        ASSERT_NE(ports, nullptr);
+        _board = &ports->Board();
+        _screen = dynamic_cast<ScreenNext*>(_context->pScreen);
+        ASSERT_NE(_screen, nullptr);
+        Load({0xF3, 0x18, 0xFE});  // DI : JR $
+    }
+    void Nr(uint8_t reg, uint8_t value) { _board->WriteNextReg(reg, value); }
+    uint8_t Stored(uint8_t reg) const { return _board->Stored(reg); }
+};
+
+// The layer setup is compared at each frame start: LoRes on is one change; the tilemap on and off again inside the
+// frame, and a write of the same setup, are none; Layer 2 at 320 x 256 is the next
+TEST_F(DeviceEventsNext_Test, ALayerSetupChangeIsAVideoModeAtTheFrameStart)
+{
+    Tap({GSCardEvent::VideoModeChange});
+    _emulator->RunNFrames(1, false);  // the code is known from this frame start on
+    EXPECT_TRUE(_recorder.heard.empty());
+    const uint8_t before = _screen->ModeCode();
+
+    Nr(0x15, static_cast<uint8_t>(Stored(0x15) | 0x80));
+    Nr(0x6B, 0x80);
+    Nr(0x6B, 0x00);
+    _emulator->RunNFrames(1, false);
+    ASSERT_EQ(_recorder.heard.size(), 1u);
+    EXPECT_EQ(_recorder.heard[0].value, _screen->ModeCode());
+    EXPECT_EQ(_recorder.heard[0].value & 0x07, 0x03) << "LoRes";
+    EXPECT_EQ(_recorder.heard[0].arg, before);
+
+    Nr(0x15, Stored(0x15));
+    _emulator->RunNFrames(1, false);
+    EXPECT_EQ(_recorder.heard.size(), 1u) << "the same setup again";
+
+    Nr(0x70, 0x10);
+    Nr(0x69, static_cast<uint8_t>(Stored(0x69) | 0x80));
+    _emulator->RunNFrames(1, false);
+    ASSERT_EQ(_recorder.heard.size(), 2u);
+    EXPECT_EQ(_recorder.heard[1].value & 0xE0, 0x60) << "Layer 2 on, 320 x 256";
+    EXPECT_EQ(_recorder.heard[1].arg, _recorder.heard[0].value);
+}
+
+// A stopping breakpoint stops at the frame start after the change; a change made while nobody watched is not told
+// late
+TEST_F(DeviceEventsNext_Test, ALayerSetupChangeStopsAndAnUnwatchedOneIsNotToldLate)
+{
+    Nr(0x6B, 0x80);  // nobody watches
+    _emulator->RunNFrames(1, false);
+    Tap({GSCardEvent::VideoModeChange});
+    _emulator->RunNFrames(2, false);
+    EXPECT_TRUE(_recorder.heard.empty()) << "the tilemap went on before the watch";
+
+    _emulator->DebugOn();
+    const uint16_t id = AddEvent(GSCardEvent::VideoModeChange);
+    Nr(0x6B, 0x00);
+    for (int i = 0; i < 2 && !Stopped(); i++)
+        _emulator->RunNFrames(1, false);
+    ASSERT_TRUE(Stopped());
+    EXPECT_EQ(_emulator->LastStop().breakpoint.breakpointId, id);
+    EXPECT_EQ(Hits(id), 1u);
+    ASSERT_EQ(_recorder.heard.size(), 1u);
+    EXPECT_EQ(_recorder.heard[0].value & 0x08, 0) << "the tilemap off";
+    EXPECT_EQ(_recorder.heard[0].arg & 0x08, 0x08);
+}
+
+// The code's fields (ScreenNext::ModeCode)
+TEST(NextModeCode_Test, TheCodeNamesTheLayers)
+{
+    // portFf, shadow, layer2, nr15, nr68, nr6B, nr70
+    EXPECT_EQ(ScreenNext::ModeCode(0x00, false, false, 0x00, 0x00, 0x00, 0x00), 0x00) << "the standard screen";
+    EXPECT_EQ(ScreenNext::ModeCode(0x01, false, false, 0x00, 0x00, 0x00, 0x00), 0x00) << "the second display file";
+    EXPECT_EQ(ScreenNext::ModeCode(0x02, false, false, 0x00, 0x00, 0x00, 0x00), 0x01) << "Timex hi-colour";
+    EXPECT_EQ(ScreenNext::ModeCode(0x06, false, false, 0x00, 0x00, 0x00, 0x00), 0x02) << "Timex hi-res";
+    EXPECT_EQ(ScreenNext::ModeCode(0x06, true, false, 0x00, 0x00, 0x00, 0x00), 0x00) << "no Timex modes on the shadow screen";
+    EXPECT_EQ(ScreenNext::ModeCode(0x06, false, false, 0x80, 0x00, 0x00, 0x00), 0x03) << "LoRes wins";
+    EXPECT_EQ(ScreenNext::ModeCode(0x06, false, false, 0x80, 0x80, 0x00, 0x00), 0x04) << "the ULA off";
+    EXPECT_EQ(ScreenNext::ModeCode(0x00, false, false, 0x00, 0x00, 0x80, 0x00), 0x08) << "the tilemap";
+    EXPECT_EQ(ScreenNext::ModeCode(0x00, false, false, 0x00, 0x00, 0xC0, 0x00), 0x18) << "the tilemap 80 x 32";
+    EXPECT_EQ(ScreenNext::ModeCode(0x00, false, false, 0x00, 0x00, 0x40, 0x00), 0x00) << "80 x 32 with the tilemap off";
+    EXPECT_EQ(ScreenNext::ModeCode(0x00, false, true, 0x00, 0x00, 0x00, 0x20), 0xA0) << "Layer 2 640 x 256";
+    EXPECT_EQ(ScreenNext::ModeCode(0x00, false, false, 0x00, 0x00, 0x00, 0x20), 0x00) << "a resolution with Layer 2 off";
+}
+
+/// endregion </The Next's video mode>
 
 /// region <WD1793>
 
@@ -337,6 +498,178 @@ TEST_F(DeviceEventsFdc_Test, ABadDataCrcIsFdcCrcErrorAndStops)
 }
 
 /// endregion </WD1793>
+
+/// region <uPD765>
+
+namespace
+{
+// DI : LD BC,#2FFD : IN A,(C) : JR back to the IN (the CPU polls the main status register, as +3DOS does: the
+// controller runs its deadlines on the CPU's accesses)
+const std::vector<uint8_t> kPollMsr = {0xF3, 0x01, 0xFD, 0x2F, 0xED, 0x78, 0x18, 0xFC};
+constexpr uint16_t kAfterMsrIn = kCode + 6;
+constexpr uint8_t kReadData = static_cast<uint8_t>(UPD765::CMD_READ_DATA) | static_cast<uint8_t>(UPD765::CMD_FLAG_MF);
+}  // namespace
+
+class DeviceEventsUpd765_Test : public DeviceEvents_Test
+{
+protected:
+    UPD765* _fdc = nullptr;
+
+    void SetUp() override
+    {
+        Start("PLUS3");
+        ASSERT_FALSE(HasFatalFailure());
+        std::string error;
+        ASSERT_TRUE(_emulator->LoadDisk(TestPathHelper::GetTestDataPath("loaders/dsk/plus3-blank.dsk"), 0, &error)) << error;
+        _fdc = _context->pUPD765;
+        ASSERT_NE(_fdc, nullptr);
+        Load(kPollMsr);
+        _fdc->setMotor(true);
+        // The motor's ready change waits for SENSE INTERRUPT STATUS
+        for (int i = 0; i < 4; i++)
+        {
+            Command({UPD765::CMD_SENSE_INTERRUPT_STATUS});
+            if (Result()[0] == UPD765::ST0_IC_INVALID)
+                break;
+        }
+    }
+
+    void Command(std::initializer_list<uint8_t> bytes)
+    {
+        for (uint8_t byte : bytes)
+            _fdc->writeData(byte);
+    }
+    std::vector<uint8_t> Result()
+    {
+        std::vector<uint8_t> bytes;
+        while (_fdc->getPhase() == UPD765::PHASE_RESULT && bytes.size() < 8)
+            bytes.push_back(_fdc->readData());
+        return bytes;
+    }
+    /// Frames (the CPU polling) until the command reaches its result phase, or a breakpoint stops the machine
+    void RunToResult(int frames = 40)
+    {
+        for (int i = 0; i < frames && _fdc->getPhase() != UPD765::PHASE_RESULT && !Stopped(); i++)
+            _emulator->RunNFrames(1, false);
+    }
+    /// Frames until the recorder heard `count` events of `kind`
+    void RunUntilHeard(GSCardEvent kind, size_t count, int frames = 10)
+    {
+        for (int i = 0; i < frames && _recorder.Of(kind).size() < count; i++)
+            _emulator->RunNFrames(1, false);
+    }
+};
+
+// SPECIFY (no unit byte, no result phase) and SENSE DRIVE STATUS: each command once with its first byte; the result
+// phase is fdc_done with ST3 and the command byte
+TEST_F(DeviceEventsUpd765_Test, EveryCommandAndItsResultPhase)
+{
+    Tap({GSCardEvent::FdcCommand, GSCardEvent::FdcDone});
+    Command({UPD765::CMD_SPECIFY, 0xAF, 0x03});
+    Command({UPD765::CMD_SENSE_DRIVE_STATUS, 0x04});  // head 1, unit 0
+    const std::vector<uint8_t> result = Result();
+    ASSERT_EQ(result.size(), 1u);
+    ASSERT_EQ(_recorder.heard.size(), 3u);
+    EXPECT_EQ(_recorder.heard[0].kind, GSCardEvent::FdcCommand);
+    EXPECT_EQ(_recorder.heard[0].value, UPD765::CMD_SPECIFY);
+    EXPECT_EQ(_recorder.heard[0].arg, -1) << "SPECIFY has no unit byte";
+    EXPECT_EQ(_recorder.heard[1].kind, GSCardEvent::FdcCommand);
+    EXPECT_EQ(_recorder.heard[1].value, UPD765::CMD_SENSE_DRIVE_STATUS);
+    EXPECT_EQ(_recorder.heard[1].arg, 0x04 << 8) << "HD US1 US0 << 8, no third byte";
+    EXPECT_EQ(_recorder.heard[2].kind, GSCardEvent::FdcDone);
+    EXPECT_EQ(_recorder.heard[2].value, result[0]) << "ST3";
+    EXPECT_NE(_recorder.heard[2].value & UPD765::ST3_RY, 0);
+    EXPECT_EQ(_recorder.heard[2].arg, UPD765::CMD_SENSE_DRIVE_STATUS);
+}
+
+// SEEK to cylinder 3 is one fdc_step at its end (the model moves the head in one jump), RECALIBRATE one back; a SEEK
+// to the cylinder the head is on moves nothing and tells nothing
+TEST_F(DeviceEventsUpd765_Test, ASeekThatMovesTheHeadIsOneFdcStep)
+{
+    Tap({GSCardEvent::FdcStep, GSCardEvent::FdcCommand});
+    Command({UPD765::CMD_SEEK, 0x00, 3});
+    ASSERT_EQ(_recorder.Of(GSCardEvent::FdcCommand).size(), 1u);
+    EXPECT_EQ(_recorder.Of(GSCardEvent::FdcCommand)[0].arg, 0 << 8 | 3) << "unit 0, NCN 3";
+    RunUntilHeard(GSCardEvent::FdcStep, 1);
+    std::vector<Heard> steps = _recorder.Of(GSCardEvent::FdcStep);
+    ASSERT_EQ(steps.size(), 1u);
+    EXPECT_EQ(steps[0].value, 1) << "in";
+    EXPECT_EQ(steps[0].arg, 0 << 8 | 3) << "unit 0, cylinder 3";
+    EXPECT_EQ(_fdc->getPresentCylinder(0), 3);
+    Command({UPD765::CMD_SENSE_INTERRUPT_STATUS});
+    EXPECT_EQ(Result().size(), 2u);
+
+    Command({UPD765::CMD_SEEK, 0x00, 3});
+    _emulator->RunNFrames(2, false);
+    Command({UPD765::CMD_SENSE_INTERRUPT_STATUS});
+    EXPECT_EQ(Result().size(), 2u);
+    EXPECT_EQ(_recorder.Of(GSCardEvent::FdcStep).size(), 1u) << "the head did not move";
+
+    Command({UPD765::CMD_RECALIBRATE, 0x00});
+    RunUntilHeard(GSCardEvent::FdcStep, 2);
+    steps = _recorder.Of(GSCardEvent::FdcStep);
+    ASSERT_EQ(steps.size(), 2u);
+    EXPECT_EQ(steps[1].value, 0) << "out";
+    EXPECT_EQ(steps[1].arg, 0 << 8 | 0);
+}
+
+// A sector the track does not have: READ DATA ends with ND after two index pulses, fdc_rnf once before fdc_done
+TEST_F(DeviceEventsUpd765_Test, AMissingSectorIsFdcRnf)
+{
+    Tap({GSCardEvent::FdcRecordNotFound, GSCardEvent::FdcCrcError, GSCardEvent::FdcDone});
+    Command({kReadData, 0x00, 0, 0, 10, 2, 10, 0x2A, 0xFF});  // a +3 track has sectors 1-9
+    RunToResult();
+    ASSERT_EQ(_fdc->getPhase(), UPD765::PHASE_RESULT) << "the search never ended";
+    ASSERT_EQ(_recorder.heard.size(), 2u);
+    EXPECT_EQ(_recorder.heard[0].kind, GSCardEvent::FdcRecordNotFound);
+    EXPECT_EQ(_recorder.heard[0].value, kReadData) << "the command byte";
+    EXPECT_EQ(_recorder.heard[0].arg, UPD765::ST1_ND << 8 | 0) << "ST1 << 8 | ST2";
+    EXPECT_EQ(_recorder.heard[1].kind, GSCardEvent::FdcDone);
+    EXPECT_EQ(_recorder.heard[1].value & UPD765::ST0_IC, UPD765::ST0_IC_ABNORMAL) << "ST0";
+    EXPECT_EQ(_recorder.heard[1].arg, kReadData);
+}
+
+// An ID field with a bad CRC: READ DATA ends with DE, fdc_crc_error once; a stopping breakpoint stops after the
+// CPU's IN that ran the deadline
+TEST_F(DeviceEventsUpd765_Test, ABadIdCrcIsFdcCrcErrorAndStops)
+{
+    DiskImage* disk = _context->coreState.diskDrives[0]->getDiskImage();
+    ASSERT_NE(disk, nullptr);
+    DiskImage::Sector* sector = disk->getTrackForCylinderAndSide(0, 0)->findSector(2);
+    ASSERT_NE(sector, nullptr);
+    sector->id->id_crc ^= 0x0101;  // in memory only: the file stays
+    ASSERT_FALSE(sector->isIDCRCValid());
+
+    _emulator->DebugOn();
+    Tap({GSCardEvent::FdcCrcError, GSCardEvent::FdcRecordNotFound});
+    const uint16_t id = AddEvent(GSCardEvent::FdcCrcError);
+    Command({kReadData, 0x00, 0, 0, 2, 2, 2, 0x2A, 0xFF});
+    RunToResult();
+    ASSERT_TRUE(Stopped()) << "no CRC error";
+    EXPECT_EQ(_emulator->LastStop().breakpoint.breakpointId, id);
+    EXPECT_EQ(_z80->pc, kAfterMsrIn);
+    EXPECT_EQ(Hits(id), 1u);
+    ASSERT_EQ(_recorder.heard.size(), 1u);
+    EXPECT_EQ(_recorder.heard[0].kind, GSCardEvent::FdcCrcError);
+    EXPECT_EQ(_recorder.heard[0].value, kReadData);
+    EXPECT_EQ(_recorder.heard[0].arg, UPD765::ST1_DE << 8 | 0);
+}
+
+// Disarmed: the controller tells nothing
+TEST_F(DeviceEventsUpd765_Test, DisarmedTheControllerTellsNothing)
+{
+    EXPECT_FALSE(_context->machineEventWatch);
+    Command({UPD765::CMD_SEEK, 0x00, 2});
+    _emulator->RunNFrames(3, false);
+    EXPECT_EQ(_fdc->getPresentCylinder(0), 2) << "the seek ran";
+    Tap({GSCardEvent::BorderChange});
+    Command({kReadData, 0x00, 2, 0, 10, 2, 10, 0x2A, 0xFF});
+    RunToResult();
+    EXPECT_EQ(_fdc->getPhase(), UPD765::PHASE_RESULT);
+    EXPECT_TRUE(_recorder.heard.empty());
+}
+
+/// endregion </uPD765>
 
 /// region <Tape>
 

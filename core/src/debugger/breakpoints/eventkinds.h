@@ -38,7 +38,7 @@ enum class EventScope : uint8_t
     NextSprinter,        ///< the Next or the Sprinter (RETI ends a hardware IM2 source)
     TsConf,              ///< TS-Conf
     Sprinter,            ///< the Sprinter (its PLD)
-    Wd1793,              ///< a WD1793 / WD1772 floppy controller (Beta Disk, MGT +D / DISCiPLE)
+    FloppyController,    ///< a floppy controller: a WD1793 / WD1772 (Beta Disk, MGT +D / DISCiPLE) or the +3's uPD765
     Every,               ///< every model (the CPU's own view)
 };
 

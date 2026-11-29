@@ -63,6 +63,24 @@ void ScreenSprinter::DetectRaster()
     if (_mode != M_SPRINTER)
         SetVideoMode(M_SPRINTER);
     ApplyFrameLines();
+
+    // video_mode by the picture's mode (ModeCode), compared at each frame start: the mode bytes are video RAM, written
+    // by plain memory writes, and RGMOD only picks their page
+    if (_context && _context->machineEventWatch) [[unlikely]]
+        NoteMachineModeCode(ModeCode());
+    else
+        ForgetMachineModeCode();
+}
+
+uint8_t ScreenSprinter::ModeCode() const
+{
+    PortDecoder_Sprinter* decoder = Decoder();
+    if (!decoder)
+        return static_cast<uint8_t>(SprinterSquare::Kind::Blank);
+    if (decoder->BeamVideo())
+        return static_cast<uint8_t>(SprinterSquare::Kind::Graphics320);  // the Game configuration (pld.game)
+    const SprinterPicture picture = SprinterPicture::Of(decoder->GetVideoRam().Data(), decoder->GetPldState().rgMod & 1);
+    return static_cast<uint8_t>(static_cast<uint8_t>(picture.mode) | (picture.mixed ? 0x80 : 0));
 }
 
 void ScreenSprinter::InitFrame()

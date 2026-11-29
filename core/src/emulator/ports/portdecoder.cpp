@@ -1558,7 +1558,7 @@ uint8_t PortDecoder::Default_Port_KempstonMouse_In(uint16_t port, [[maybe_unused
 
 void PortDecoder::SetBorderFromPort(uint8_t color)
 {
-    if (!_context->machineEventWatch) [[likely]]
+    if (!_context->machineEventWatch || _borderEventsByModel) [[likely]]
     {
         _screen->SetBorderColor(color);
         return;

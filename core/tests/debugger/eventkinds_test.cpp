@@ -192,6 +192,34 @@ TEST_F(EventKinds_Test, TheNextFiresItsMachineKinds)
     EXPECT_TRUE(Fitted(catalog, "ay"));
 }
 
+/// The +3: its uPD765 fires the floppy kinds (no Beta Disk there)
+TEST_F(EventKinds_Test, ThePlus3FiresTheFloppyKinds)
+{
+    EmulatorContext* context = Create("PLUS3");
+    ASSERT_NE(context, nullptr);
+    ASSERT_NE(context->pUPD765, nullptr);
+    const StateNode catalog = EventKinds::Catalog(context);
+    for (const char* kind : {"fdc_command", "fdc_done", "fdc_step", "fdc_crc_error", "fdc_rnf", "border_change", "video_mode"})
+        EXPECT_TRUE(Fires(catalog, kind)) << kind;
+    EXPECT_NE(EventNamed(catalog, "fdc_step")->find("requires")->s.find("uPD765"), std::string::npos);
+    EXPECT_FALSE(Fires(catalog, "cpu_int"));
+}
+
+/// TS-Conf, the Next and the Sprinter: the border and the video mode fire on each (their own register / code)
+TEST_F(EventKinds_Test, TsConfNextAndSprinterFireTheBorderAndTheVideoMode)
+{
+    for (const char* model : {"TSL", "NEXT", "SPRINTER"})
+    {
+        EmulatorContext* context = Create(model);
+        ASSERT_NE(context, nullptr) << model;
+        const StateNode catalog = EventKinds::Catalog(context);
+        EXPECT_TRUE(Fires(catalog, "border_change")) << model;
+        EXPECT_TRUE(Fires(catalog, "video_mode")) << model;
+        EmulatorTestHelper::CleanupEmulator(_emulator);
+        _emulator = nullptr;
+    }
+}
+
 /// Lua's event_kinds() is the core catalog
 TEST_F(EventKinds_Test, LuaEventKindsIsTheCatalog)
 {

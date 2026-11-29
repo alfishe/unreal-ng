@@ -208,7 +208,7 @@ chip register breakpoints stop on ([breakpoints-and-traces](../emulator/design/d
 
 - **Machine events**: `cpu_int`, `cpu_reti`, `cpu_nmi`, `cpu_retn`, `machine_reset`, `divmmc_map`, `divmmc_unmap`,
   `esxdos_call`, `zxndma_start`, `zxndma_done`, `tsdma_start`, `tsdma_done`, `pld_read`, `pld_write`, `pld_event`,
-  `fdc_command`, `fdc_done`, `fdc_step`, `fdc_crc_error`, `fdc_rnf` (every WD1793), `tape_block_start`,
+  `fdc_command`, `fdc_done`, `fdc_step`, `fdc_crc_error`, `fdc_rnf` (every WD1793, the +3's uPD765), `tape_block_start`,
   `tape_block_end`, `tape_end` (the tape), `border_change`, `video_mode` (the screen), `int_accept`, `int_return`
   (every model), and the host side of the General Sound mailbox (`host_command`, `host_data`,
   `host_reply`). An event name picks its side: these are the main CPU's, the card's events (`int`, `page`, ...) the

@@ -721,6 +721,9 @@ public:
     /// The border color a port write sets (#FE, a model's alias of it): the screen takes it, and while the machine's
     /// events are watched a change of the color is border_change (gsdebughooks.h). One load and test otherwise
     void SetBorderFromPort(uint8_t color);
+    /// The model tells border_change from its own border register (TS-Conf: BORDER, the palette index #FE and #nnAF
+    /// write), so SetBorderFromPort only sets the screen's color. Read only while the machine's events are watched
+    bool _borderEventsByModel = false;
 
     /// Standard Kempston Mouse address decode (A5-A0 = 011111, A9 = 1; A8/A10 select the register)
     static bool Standard_IsPort_KempstonMouse(uint16_t port, uint8_t& outRegister);

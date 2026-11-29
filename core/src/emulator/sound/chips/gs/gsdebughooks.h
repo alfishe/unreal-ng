@@ -64,8 +64,15 @@ enum class GSCardEvent : uint8_t
     PldWrite,          ///< a Sprinter port write the PLD decodes: `value` the internal code, `port` the port
     PldEvent,          ///< a Sprinter PLD journal event: `value` its kind (the journal kinds in order:
                        ///< portdecoder_sprinter.cpp kJournalKinds), `port` its value or -1
-    FdcCommand,        ///< a WD1793 accepted a command: `value` the command byte, `port` track << 8 | sector register
-    FdcDone,           ///< a WD1793 command ended (INTRQ): `value` the status register, `port` the command byte
+    FdcCommand,        ///< a floppy controller accepted a command. WD1793: `value` the command byte, `port` track << 8 |
+                       ///< sector register. uPD765 (the +3; its last command byte came): `value` the first command
+                       ///< byte, `port` HD US1 US0 (the second byte's bits 2-0) << 8 | the third byte (C of a data
+                       ///< command, NCN of SEEK, N of FORMAT TRACK; 0 when the command has two bytes), -1 for SPECIFY
+                       ///< and SENSE INTERRUPT STATUS (no unit byte)
+    FdcDone,           ///< a floppy controller command ended. WD1793 (INTRQ): `value` the status register, `port` the
+                       ///< command byte. uPD765 (its result phase began; SPECIFY, SEEK and RECALIBRATE have none, a
+                       ///< seek's end is the next SENSE INTERRUPT STATUS's): `value` ST0 (ST3 of SENSE DRIVE STATUS),
+                       ///< `port` the first command byte
     // The CPU's own interrupt view, every model (Z80::NoteInterruptAccepted; appended). `value` the kind: the INT's
     // mode 0-2, 3 an NMI
     IntAccept,         ///< an INT or NMI accepted, told after the acknowledge (PC the handler, SP the pushed return
@@ -82,20 +89,31 @@ enum class GSCardEvent : uint8_t
                        ///< in that pause, or the fast load delivered the block: `value` its kind, `port` its index
     TapeEnd,           ///< no block with a signal is left: `value` 0 the signal ran out, 1 the fast load took the last
                        ///< block; `port` the tape's block count
-    FdcStep,           ///< a WD1793 step pulse moved the head (RESTORE, SEEK, STEP, STEP IN / OUT): `value` 1 in
-                       ///< (toward higher cylinders), 0 out; `port` the drive (bits 8-9) and the head's physical
-                       ///< cylinder after the pulse (bits 0-7)
-    FdcCrcError,       ///< a WD1793 command ended (INTRQ) with CRC ERROR (status bit 3: a Type I verify, READ
-                       ///< ADDRESS, READ SECTOR, WRITE SECTOR), told just before its fdc_done: `value` the command
-                       ///< byte, `port` track << 8 | sector register
-    FdcRecordNotFound, ///< a WD1793 READ ADDRESS / READ SECTOR / WRITE SECTOR ended (INTRQ) with RECORD NOT FOUND
-                       ///< (status bit 4), told just before its fdc_done: `value` the command byte, `port`
-                       ///< track << 8 | sector register (the sector it looked for)
+    FdcStep,           ///< the head stepped: `value` 1 in (toward higher cylinders), 0 out; `port` the drive (bits
+                       ///< 8-9) and the head's physical cylinder after the step (bits 0-7). WD1793: every step pulse
+                       ///< (RESTORE, SEEK, STEP, STEP IN / OUT). uPD765: the model moves the head in one jump, so one
+                       ///< event per SEEK / RECALIBRATE that moved it, at the seek's end (told at the CPU's next access
+                       ///< to the controller after it); bits 8-9 the unit the command named (units 2 / 3 are drives
+                       ///< 0 / 1 on the +3)
+    FdcCrcError,       ///< a command ended with a CRC error, told just before its fdc_done: `value` the command byte.
+                       ///< WD1793 (INTRQ, status bit 3: a Type I verify, READ ADDRESS, READ SECTOR, WRITE SECTOR):
+                       ///< `port` track << 8 | sector register. uPD765 (a data command's ST1 DE: the ID or the data
+                       ///< field; ST2 DD the data field): `port` ST1 << 8 | ST2
+    FdcRecordNotFound, ///< a sector command found no sector, told just before its fdc_done: `value` the command byte.
+                       ///< WD1793 (READ ADDRESS / READ SECTOR / WRITE SECTOR with RECORD NOT FOUND, status bit 4):
+                       ///< `port` track << 8 | sector register (the sector it looked for). uPD765 (a data command's
+                       ///< ST1 ND no such sector, or MA no address mark; ST2 MD / WC / BC tell more): `port` ST1 << 8 |
+                       ///< ST2
     BorderChange,      ///< a port write gave the border another color (#FE, the Scorpion's #FF alias; a write of
                        ///< the color it has is not told): `value` the new color (with the bright bit on a machine
-                       ///< with a 16 color border), `port` the old one
+                       ///< with a 16 color border), `port` the old one. TS-Conf: its BORDER register, the 8-bit
+                       ///< palette (CRAM) index the border is drawn with, written by #nnAF (register #0F) or by #FE
+                       ///< (PAL_SEL << 4 | the color)
     VideoModeChange,   ///< the screen switched its video mode (a port write, or the frame start's re-detection):
-                       ///< `value` the new VideoModeEnum, `port` the old one
+                       ///< `value` the new mode, `port` the old one. VideoModeEnum on every model but two whose mode
+                       ///< number never changes, which tell their own code, compared at each frame start (a switch
+                       ///< and back inside one frame is not told): the Next its layer setup (ScreenNext::ModeCode),
+                       ///< the Sprinter its picture's kind (ScreenSprinter::ModeCode)
     Count
 };
 

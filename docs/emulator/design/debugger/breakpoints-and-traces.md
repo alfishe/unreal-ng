@@ -472,7 +472,7 @@ whatever port pair, latch order or board the program reaches it through.
 ### The floppy controller (platform-debugging P8)
 
 Every machine with a WD1793 (the Beta 128 interface and the boards that carry one) reports these events on the main
-CPU:
+CPU (the +3's uPD765 too: its differences follow the list):
 
 - `fdc_command` when the controller accepts a command (a write to the command register while it is not busy, or a
   Force Interrupt): the value is the command byte, the detail `track << 8 | sector` from its registers. The stop comes
@@ -488,6 +488,25 @@ CPU:
   command's bit 4 is SEEK ERROR, not told here). Both come at the command's end, just before its `fdc_done`, once per
   command: the value is the command byte, the detail `track << 8 | sector` (for `fdc_rnf` the sector it looked for).
   `bevent fdc_rnf` stops on a protection's missing sector without filtering every `fdc_done`.
+
+The +3's uPD765 reports the same kinds; where its values differ from the WD1793's:
+
+| Kind | When (uPD765) | Value | Detail |
+| :--- | :--- | :--- | :--- |
+| `fdc_command` | the command's last byte came (the command runs) | the first command byte | HD US1 US0 (the second byte's bits 2-0) << 8 \| the third byte (C of a read / write / scan, NCN of SEEK, N of FORMAT TRACK; 0 for a two-byte command); -1 for SPECIFY and SENSE INTERRUPT STATUS, which have no unit byte |
+| `fdc_done` | the result phase begins | ST0 (ST3 of SENSE DRIVE STATUS, #80 of an invalid command) | the first command byte |
+| `fdc_step` | a SEEK or RECALIBRATE that moved the head ends | 1 in, 0 out | the unit the command named (bits 8-9; units 2 / 3 are drives 0 / 1 on the +3) and the drive's physical cylinder after the seek |
+| `fdc_crc_error` | a data command's result has ST1 DE (a CRC error in the ID or the data field; ST2 DD: the data field) | the command byte | ST1 << 8 \| ST2 |
+| `fdc_rnf` | a data command's result has ST1 ND (no such sector) or MA (no address mark; ST2 MD / WC / BC say more) | the command byte | ST1 << 8 \| ST2 |
+
+- SPECIFY, SEEK and RECALIBRATE have no result phase and no `fdc_done`: a seek's end is the next SENSE INTERRUPT
+  STATUS's `fdc_done` (ST0 with SE).
+- The model moves the head in one jump when the seek's time is up, so a seek is one `fdc_step` (a SEEK from 0 to 3 is
+  one, the WD1793's is three); a seek to the cylinder the head is on is none.
+- The controller has no clock of its own in the emulator: it runs its deadlines when the CPU touches its ports
+  (#2FFD, #3FFD) or the motor (#1FFD), so the step, the errors and the result phase are told at the CPU's first access
+  after they happened, and a stop comes after that IN or OUT. +3DOS polls the main status register all the time, so
+  that is at most a few T-states late.
 
 ### The tape
 
@@ -507,19 +526,43 @@ The tape deck reports its blocks on the main CPU, every model:
 
 ### The border and the video mode
 
-- `border_change` when a port write gives the border another color: #FE on every model (the TS-Conf write of #FE with
-  its DAC on as well), and the Scorpion's #FF alias. The value is the new color as the screen latches it (with the
-  bright bit on a machine with a 16 color border, the Pentagon 2.666), the detail the old one. A write of the color
-  the border already has is not told: beeper sound and tape saving write #FE thousands of times a frame with the same
-  border, and a port breakpoint on #FE (`bport`) already stops on every write. A change is what "who turns the
-  border red" asks. TS-Conf's own BORDER register (a palette index written through #nnAF) is not a border_change.
+- `border_change` when a port write gives the border another color: #FE on every model, and the Scorpion's #FF
+  alias. The value is the new color as the screen latches it (with the bright bit on a machine with a 16 color
+  border, the Pentagon 2.666), the detail the old one. A write of the color the border already has is not told: beeper
+  sound and tape saving write #FE thousands of times a frame with the same border, and a port breakpoint on #FE
+  (`bport`) already stops on every write. A change is what "who turns the border red" asks.
+- On TS-Conf the border is drawn from its BORDER register, an 8-bit palette (CRAM) index, and `border_change` follows
+  that register whichever port wrote it: a register write through #nnAF (register #0F, `OUT (#0FAF)`) sets the index
+  as written, a #FE write sets it to PAL_SEL << 4 | the color (PAL_SEL as latched at the line start). The value is the
+  new index, the detail the old one; a write that leaves the index as it was is not told (a #FE write of the same
+  color under another PAL_SEL is a change).
 - `video_mode` when the screen switches its video mode, wherever the switch is decided (Screen::DetectRaster): a port
   write that re-detects at once (#EFF7 on the Pentagon 1024 and the ATM3, #xx77 on the ATM 7.10 and the ATM3, the
   #FE address latch on the ATM 4.50, #DFFD on the Profi, the GMX ports, TS-Conf's VConfig), or the frame start's
   re-detection. The value is the new mode, the detail the old one (VideoModeEnum, `core/src/emulator/video/screen.h`:
-  3 Pentagon 128K, 4 Pentagon multicolor, 5 Pentagon 16 colors, ...). A
-  machine with one mode (the ZX Next, the Sprinter, whose modes are per square of the video RAM) tells none. A TTD
-  restore or a state transfer that re-detects the mode tells nothing: they are not the machine.
+  3 Pentagon 128K, 4 Pentagon multicolor, 5 Pentagon 16 colors, ...). A TTD restore or a state transfer that
+  re-detects the mode tells nothing: they are not the machine.
+- The ZX Next and the Sprinter keep one VideoModeEnum (M_NEXT, M_SPRINTER) and tell `video_mode` by a code of their
+  own, one meaning per machine, compared at each frame start (the screen's re-detection): a switch is told at the first
+  frame start after it, and a switch and back inside one frame (a copper split, a raster effect) is none. The value is
+  the new code, the detail the old one. A change made while nothing watched the machine's events is not told late.
+
+  The Next's code is its layer setup (ScreenNext::ModeCode); scrolls, palettes, clip windows, the layer order and the
+  sprites are not part of it:
+
+  | Bits | Meaning |
+  | :--- | :--- |
+  | 1-0 | the ULA layer: 0 the standard screen (either display file), 1 Timex hi-colour, 2 Timex hi-res (port #FF / NR #69 bits 2:0; none on the shadow screen), 3 LoRes (NR #15 bit 7); 0 while the ULA is off |
+  | 2 | the ULA off (NR #68 bit 7) |
+  | 3, 4 | the tilemap on (NR #6B bit 7); its 80 x 32 mode (NR #6B bit 6), only with bit 3 |
+  | 5, 7-6 | Layer 2 on (port #123B bit 1 / NR #69 bit 7); its resolution (NR #70 bits 5:4: 0 256 x 192, 1 320 x 256, 2 640 x 256), only with bit 5 |
+
+  The Sprinter's code is the picture's kind (ScreenSprinter::ModeCode), the summary the GUI status bar shows
+  (SprinterPicture): bits 2-0 the dominant kind of the 40 x 32 picture squares in the mode page RGMOD selects (0
+  graphics 320, 1 graphics 640, 2 text 40, 3 text 80, 4 Spectrum, 5 border only, 6 blank), bit 7 more than one content
+  kind. The mode bytes are video RAM, written by plain memory writes, so a change of a square's mode is seen at the
+  frame start like an RGMOD write. The Game configuration's picture is graphics 320 (0). While the machine's events are
+  watched the Sprinter classifies the 1280 squares once a frame.
 
 ### The CPU's interrupts (every model)
 
@@ -557,8 +600,8 @@ can fire on this machine. An event row: `name`, `id`, `cpu` (the default CPU of 
 | the Next, TS-Conf or the Sprinter / the Next or the Sprinter | `cpu_int` / `cpu_reti` |
 | TS-Conf | `tsdma_start`, `tsdma_done` |
 | the Sprinter | `pld_read`, `pld_write`, `pld_event` |
-| a WD1793 / WD1772 (Beta Disk with TR-DOS, MGT +D / DISCiPLE) | `fdc_command`, `fdc_done` |
-| every model | `int_accept`, `int_return` |
+| a floppy controller: a WD1793 / WD1772 (Beta Disk with TR-DOS, MGT +D / DISCiPLE) or the +3's uPD765 | `fdc_command`, `fdc_done`, `fdc_step`, `fdc_crc_error`, `fdc_rnf` |
+| every model | `int_accept`, `int_return`, `tape_block_start`, `tape_block_end`, `tape_end`, `border_change`, `video_mode` |
 
 A chip is fitted as its report says: `ay` (an AY of the machine or TurboSound, the Next, a MultiSound), `fm` (TS-FM, a
 MultiSound), `saa` (a MultiSound), `opl4` / `opl4wave` (MoonSound), `dac` (a Covox / SounDrive, a MultiSound; not the

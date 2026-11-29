@@ -699,6 +699,10 @@ protected:
     uint8_t _screenSwitchCount = 0;
 
     VideoModeEnum _mode = M_NUL;
+    /// The machine's own mode code of a model whose VideoModeEnum never changes (NoteMachineModeCode); known only while the
+    /// machine's events are watched
+    uint8_t _machineModeCode = 0;
+    bool _machineModeKnown = false;
     RasterState _rasterState;
     FramebufferDescriptor _framebuffer;
     DisplayViewport _displayViewport;  // Current viewport for display cropping
@@ -794,6 +798,12 @@ protected:
     /// After a detection switched the mode from `from`: video_mode for whoever watches the machine's events
     /// (gsdebughooks.h). One load and test when nobody does
     void NoteVideoModeChange(VideoModeEnum from);
+    /// A model with one VideoModeEnum and modes of its own (the Next's layer setup, the Sprinter's picture) tells
+    /// video_mode by its own code: `code` is the code now, compared with the one of the last detection (the frame start),
+    /// told when it differs (value the new code, detail the old one). Call it only while the machine's events are watched,
+    /// and ForgetMachineModeCode otherwise: a change made while nobody watched is never told late
+    void NoteMachineModeCode(uint8_t code);
+    void ForgetMachineModeCode() { _machineModeKnown = false; }
 
 public:
 

@@ -48,8 +48,10 @@ The design below is from September; the code went another way for the first two 
 - **New device events** (`BRK_EVENT`, appended to `GSCardEvent`): `tape_block_start`, `tape_block_end`, `tape_end`,
   `fdc_step`, `fdc_crc_error`, `fdc_rnf`, `border_change` (only a change of the color: every `#FE` write is the port
   breakpoint), `video_mode`; each behind one `machineEventWatch` test where the device already works (A/B of the `#FE`
-  write path: inside the A/A noise). Not reported: the TS-Conf BORDER register, the uPD765, the Next / Sprinter layer
-  modes ([breakpoints-and-traces](../../emulator/design/debugger/breakpoints-and-traces.md)).
+  write path: inside the A/A noise). Then the gaps: TS-Conf's BORDER register (#nnAF and #FE) as `border_change`, the
+  +3's uPD765 with the floppy kinds, and `video_mode` on the Next (its layer setup) and the Sprinter (its picture's
+  kind) by a code of their own, compared at the frame start
+  ([breakpoints-and-traces](../../emulator/design/debugger/breakpoints-and-traces.md)).
 - **No plugin registry.** A device set changes only with a new emulator instance (the `instances` topic), so
   `IDebugPlugin`, `plugins_changed` and the per-plugin routes of §3 and §5 are not built; §5's spaces, traces and
   actions stay a design for when a device needs them. The Qt board pane still shows the hand-written boards only.
