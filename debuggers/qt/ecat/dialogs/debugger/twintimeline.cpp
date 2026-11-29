@@ -149,6 +149,11 @@ double TwinTimeline::wanted_span() const
     return std::clamp(std::max(kDefaultSpan, std::fabs(m_center) + m_span), kMinSpan, kMaxSpan);
 }
 
+bool TwinTimeline::retrying() const
+{
+    return m_retry->isActive();
+}
+
 void TwinTimeline::refresh()
 {
     m_retries_left = RETRIES;  //a new moment: a fresh round of tries
