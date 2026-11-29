@@ -70,6 +70,9 @@ public:
     void BicsZr(uint32_t n, uint32_t m) { Emit(0x6A200000u | (m << 16) | (n << 5) | ZR); } // flags of n & ~m
     void Mov(uint32_t d, uint32_t m) { if (d != m) Emit(0x2A0003E0u | (m << 16) | d); }
     void Neg(uint32_t d, uint32_t m) { Emit(0x4B0003E0u | (m << 16) | d); }
+    void LdpW(uint32_t t1, uint32_t t2, uint32_t n, uint32_t off) { Emit(0x29400000u | ((off / 4) << 15) | (t2 << 10) | (n << 5) | t1); }
+    void StpW(uint32_t t1, uint32_t t2, uint32_t n, uint32_t off) { Emit(0x29000000u | ((off / 4) << 15) | (t2 << 10) | (n << 5) | t1); }
+    void AddUxtw(uint32_t d, uint32_t n, uint32_t m, uint32_t lsl) { Emit(0x8B204000u | (m << 16) | (lsl << 10) | (n << 5) | d); } // xn + (uint64)wm << lsl
     void AddImm12(uint32_t d, uint32_t n, uint32_t imm, uint32_t sh = 0) { Emit(0x11000000u | (sh << 22) | (imm << 10) | (n << 5) | d); }
     void SubImm12(uint32_t d, uint32_t n, uint32_t imm, uint32_t sh = 0) { Emit(0x51000000u | (sh << 22) | (imm << 10) | (n << 5) | d); }
     void CmpImm12(uint32_t n, uint32_t imm) { Emit(0x71000000u | (imm << 10) | (n << 5) | ZR); }
@@ -268,6 +271,14 @@ public:
                 _a.Bind(f, at);
             EmitExit(s.pc, s.adjust, ZR);
         }
+        // the one exit tail every exit branches to: keeps each exit a few instructions (instruction cache)
+        const size_t tail = _a.Pos();
+        for (size_t f : _tailFixups)
+            _a.Bind(f, tail);
+        MoveRegs(_written, false);
+        _a.SubReg(T1, XB0, XREM);
+        _a.OrrRegX(XAR, T1, T5, 32);
+        Epilogue();
         std::vector<uint8_t> bytes(_a.code.size() * 4);
         std::memcpy(bytes.data(), _a.code.data(), bytes.size());
         return bytes;
@@ -293,13 +304,47 @@ private:
         for (uint32_t i = 0; i < _saved; i += 2)
             _a.StpPre(19 + i, 20 + i, -16);
         _a.Mov(XB0, XREM);
+        MoveRegs(used, true);
+    }
+
+    /// Loads (or stores) the guest registers in `mask` from (to) ar[(wb4 + g) & 63]: when the window does not wrap
+    /// (wb4 <= 48) at fixed offsets from ar + wb4 * 4, in pairs; else one by one with the wrap.
+    void MoveRegs(uint16_t mask, bool load)
+    {
+        if (!mask)
+            return;
+        _a.CmpImm12(XWB, 48);
+        const size_t wraps = _a.BCond(HI);
+        _a.AddUxtw(T3, XAR, XWB, 2); // ar + wb4 * 4 (the upper half of x1 is undefined)
         for (uint32_t g = 0; g < 16; ++g)
-            if (used & (1u << g))
+            if (mask & (1u << g))
+            {
+                if (g + 1 < 16 && (mask & (1u << (g + 1))))
+                {
+                    if (load)
+                        _a.LdpW(_host[g], _host[g + 1], T3, g * 4);
+                    else
+                        _a.StpW(_host[g], _host[g + 1], T3, g * 4);
+                    ++g;
+                }
+                else if (load)
+                    _a.LdrWImm(_host[g], T3, g * 4);
+                else
+                    _a.StrWImm(_host[g], T3, g * 4);
+            }
+        const size_t done = _a.B();
+        _a.Bind(wraps, _a.Pos());
+        for (uint32_t g = 0; g < 16; ++g)
+            if (mask & (1u << g))
             {
                 _a.AddImm12(T3, XWB, g);
                 _a.AndImm(T3, T3, static_cast<uint32_t>(LogicalImm32(63)));
-                _a.LdrWReg(_host[g], XAR, T3, true);
+                if (load)
+                    _a.LdrWReg(_host[g], XAR, T3, true);
+                else
+                    _a.StrWReg(_host[g], XAR, T3, true);
             }
+        _a.Bind(done, _a.Pos());
     }
 
     void Epilogue()
@@ -309,26 +354,18 @@ private:
         _a.Ret();
     }
 
-    /// Writes back the registers, returns (pc << 32) | executed; executed = consumed budget - adjust.
+    /// Leaves the region at `pc` (or the guest pc in `pcReg`), the `adjust` last counted instructions not run: gives
+    /// them back to the budget and branches to the shared tail, which writes back the registers and returns
+    /// (pc << 32) | executed (executed = consumed budget).
     void EmitExit(uint32_t pc, uint32_t adjust, uint32_t pcReg)
     {
-        for (uint32_t g = 0; g < 16; ++g)
-            if (_written & (1u << g))
-            {
-                _a.AddImm12(T3, XWB, g);
-                _a.AndImm(T3, T3, static_cast<uint32_t>(LogicalImm32(63)));
-                _a.StrWReg(_host[g], XAR, T3, true);
-            }
-        _a.SubReg(T1, XB0, XREM);
         if (adjust)
-            _a.SubImm12(T1, T1, adjust);
+            _a.AddImm12(XREM, XREM, adjust);
         if (pcReg == ZR)
-        {
-            _a.MovImm32(T0, pc);
-            pcReg = T0;
-        }
-        _a.OrrRegX(XAR, T1, pcReg, 32);
-        Epilogue();
+            _a.MovImm32(T5, pc);
+        else if (pcReg != T5)
+            _a.Mov(T5, pcReg);
+        _tailFixups.push_back(_a.B());
     }
 
     /// A branch (fixup) to the exit continuing at `pc` (not running the `adjust` last counted instructions)
@@ -817,6 +854,7 @@ private:
     std::vector<size_t> _labels;
     std::vector<Fixup> _toLabel;
     std::vector<Stub> _stubs;
+    std::vector<size_t> _tailFixups;
     const RegionBlock* _cur = nullptr;
     size_t _curIndex = 0;
     uint32_t _k = 0;
