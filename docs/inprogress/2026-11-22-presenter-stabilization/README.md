@@ -181,6 +181,18 @@ place of `glXWaitForSbcOML` (which has none). On the Deck it moved the screen ti
 and after turbo smooth motion drew half its pictures (`starved` +29 to +51 in 5 s). The wait without a deadline stays;
 the hang it can cause (a window hidden with a swap in flight, then closed) was not reproduced.
 
+Done (2026-11-28), the stop without a deadline: a present thread stuck in the swap or its wait held the GUI thread
+for good, not at the swap but at the presenter's end: `BeginFrame` gives up after 100 ms without a free slot, the
+recovery makes a new presenter after 2 s, and the old one's destructor joined the stuck thread. The swap's wait stays
+as it is (no polling, the screen times untouched); the GUI thread waits for the present thread 500 ms
+(`kStopWait`) and then lets it go (`BoundedThread`, `platform/boundedthread.h`): the timed swap's state is shared with
+the present thread (`GlTimedPresenterHandle` holds it, the thread keeps its own reference), so a thread that comes
+back later ends on it and frees it; the draw context's three textures are left in that case. Live on .74 (Xvfb,
+llvmpipe with `UNREAL_GPU_ALLOW_SOFTWARE=1`, policy `vrr`, an `LD_PRELOAD` shim whose `glXSwapBuffers` never returns
+for the present thread once a file appears): before, the window logged the restart and then nothing (the GUI thread
+in `join`); after, the restart, `let go` 500 ms later, and the new presenter presenting (241, 492, 737 presented in
+the 5 s logs). `BoundedThread_Test` (3 tests).
+
 Done (2026-11-25), sleep and wake, from a pass over the code (no machine here may be put to sleep): steady clocks go
 on in sleep on macOS (libc++ CLOCK_MONOTONIC_RAW) and Windows (QPC) and stop on Linux, so a sleep is a gap in time on
 two platforms and a display off without sleep a gap on all. Handled already: the frame clock cuts at a gap of 4
@@ -203,8 +215,7 @@ repaint asked) and times its next look by the next frame's target. Xvfb on .238 
 99-128 swaps a second before the switch, 486 in 10 s after it (a gdb count on `QOpenGLContext::swapBuffers`): the
 machine's 48.8 Hz. A display whose swap waits is not touched.
 
-Open: the hang above (the swap wait is skipped for a window not exposed; a display off with the window still exposed
-not reproduced); a stuck present on a visible window restarts the presenter every 2 s and the fourth restart in a
+Open: a stuck present on a visible window restarts the presenter every 2 s and the fourth restart in a
 minute falls back to GL: not seen (K8 on .238 with the session locked kept presenting about once a second, which ends
 each run); MoltenVK's `actualPresentTime` may be Core Animation's time (stopped in sleep) on the Vulkan build for
 macOS; V7 for a Wayland client.
@@ -329,8 +340,7 @@ Where the 4-thread picture's time is now (ms): the vectors' pass 5.4 (the pixel 
 vector, 32 vectors), `Decide` 3.2 (one thread), the field 2.3, the pixels' pass 1.3, the rest 2. Still over the
 8 ms a picture has before its refresh on a 60 Hz display, so the Deck keeps the guard's blend; the Deck's own way
 to a smooth picture is its display at the machine's rate (`display_rate=match`, gamescope's 50 Hz: frame for frame).
-Next, should the Deck interpolate: `Decide` split over the pool or its per-block reads laid out by block, the
-window sums only over the rows a vector is allowed in, and the GPU path's read-backs.
+The Deck needs no interpolation (owner, 2026-11-28): nothing more is planned for it there.
 
 ### 1.8 The cheap interpolation (2026-11-23)
 
@@ -798,8 +808,9 @@ the Vulkan window. Smoothness is the same: 0 dropped, 0 late, error p50 / p99 GL
 
 Decision (owner, 2026-11-28): the Deck stays on GL. The bundle carries the Linux suite AppImage, built in the CI image
 `qt6.9.3-ubuntu24.04`, which has no Vulkan headers (`Could NOT find WrapVulkanHeaders` in the release log of
-2026-11-21): the Linux AppImage, and with it the Deck bundle, has no Vulkan renderer today. Smooth motion did not
-start on the Deck under either renderer in Game Mode (`smooth_motion` interpolate, `present.smooth.mode` off): open.
+2026-11-21): the Linux AppImage, and with it the Deck bundle, has no Vulkan renderer, and the Deck needs none. Smooth
+motion did not start on the Deck under either renderer in Game Mode (`smooth_motion` interpolate,
+`present.smooth.mode` off): not pursued, the Deck needs no interpolation (owner, 2026-11-28).
 
 ## 2. Platform by mode, from the code (before the steps)
 

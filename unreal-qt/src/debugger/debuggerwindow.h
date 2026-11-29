@@ -254,6 +254,7 @@ public:
     QLabel* zxDmaDisasmBanner() const { return _zxDmaDisasmBanner; }
     const std::vector<class ReportPane*>& nextPanes() const { return _nextPanes; }
     const std::vector<CardPanes::Pane>& cardPanes() const { return _cardPanes; }
+    class DeviceTabs* deviceTabs() const { return _deviceTabs; }
     /// endregion
 
 protected:
@@ -337,6 +338,13 @@ private:
     CardPanes::Follow _cardFollow = std::make_shared<DebugCpuId>(DebugCpuId::Main);
     std::vector<bool> _cardShown;
     CardPanes::Target _cardTarget = CardPanes::Target::None;
+    // The Devices tab: a tab per device board (DebugBoards::List), listed again when the machine changes (instance,
+    // model, cards: _deviceKey) and when the tab comes to the front
+    class DeviceTabs* _deviceTabs = nullptr;
+    QString _deviceKey;
+    /// List the machine's boards into the Devices tab (under a lease); the tab shown while there are any.
+    /// `anotherMachine`: the panes' last stop values are dropped
+    void listDeviceBoards(bool anotherMachine);
     /// Refresh the report or board tab in front (a Next's, a card's; when shown); `live`: the machine runs
     void refreshNextPanes(bool live);
     /// A board pane's action (NeoGS SD insert / eject, flash save) under the context's lease, then its refresh

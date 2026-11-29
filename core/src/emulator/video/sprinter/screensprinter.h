@@ -61,6 +61,12 @@ public:
     void DetectRaster() override;
     /// The frame start: also closes the beam-ordered picture's previous frame (SprinterBeamVideo::CloseFrame)
     void InitFrame() override;
+    /// The picture's mode as one byte, the video_mode event's code on the Sprinter (its VideoModeEnum is always
+    /// M_SPRINTER): bits 2-0 the dominant kind of the picture's squares in the mode page RGMOD selects (SprinterPicture, the
+    /// GUI status bar's summary: 0 graphics 320, 1 graphics 640, 2 text 40, 3 text 80, 4 Spectrum, 5 border only, 6 blank),
+    /// bit 7 more than one content kind (mixed). The Game configuration's picture is graphics 320 (0) whatever the mode
+    /// bytes say. 6 without a Sprinter port decoder
+    uint8_t ModeCode() const;
     void SetVideoMode(VideoModeEnum mode) override;
     void UpdateScreen() override;
     /// Every picture input has its catch-up (the video RAM's before-change listener, CatchUpToBorderLatch, the

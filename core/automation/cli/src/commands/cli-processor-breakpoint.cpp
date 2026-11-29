@@ -7,6 +7,7 @@
 #include <debugger/breakpoints/breakpointmanager.h>
 #include <debugger/breakpoints/breakpointio.h>
 #include <debugger/breakpoints/breakpointselection.h>
+#include <debugger/breakpoints/eventkinds.h>
 #include <debugger/debugerror.h>
 #include <emulator/monitoring/monitoringapi.h>
 #include <cstdio>
@@ -736,6 +737,13 @@ void CLIProcessor::HandleEventBreakpoint(const ClientSession& session, const std
         session.SendResponse("No emulator selected. Use 'select <id>' or 'status' to see available emulators.");
         return;
     }
+    // bevent kinds: every event kind and chip register kind, and which can fire on this machine (core EventKinds)
+    if (rawArgs.size() == 1 && (rawArgs[0] == "kinds" || rawArgs[0] == "list"))
+    {
+        std::string text = EventKinds::CatalogText(EventKinds::Catalog(emulator->GetContext()), NEWLINE);
+        session.SendResponse(text);
+        return;
+    }
     std::vector<std::string> args = rawArgs;
     DebugCpuId cpu = DebugCpuId::Main;
     GSCardEvent kind = GSCardEvent::Count;
@@ -747,6 +755,7 @@ void CLIProcessor::HandleEventBreakpoint(const ClientSession& session, const std
     {
         std::stringstream ss;
         ss << "Usage: bevent <kind> [--value V [--vmask M]] [--hits N|>=N|%N] [--count [--log N] [--log-keep first|last]] [--group G] [note]" << NEWLINE
+           << "       bevent kinds   - every kind (and the bchip chips): what value / arg carry, which can fire on this machine" << NEWLINE
            << "Stops on a General Sound / NeoGS protocol event (gs-debugger design §4) or a machine event. The card's events stop the" << NEWLINE
            << "machine at the card's next instruction boundary; the host's stop the main CPU after its access." << NEWLINE
            << "Card (the gs CPU): int, nmi, reset, page (a page register written), card_command, card_data (the card" << NEWLINE
@@ -762,7 +771,13 @@ void CLIProcessor::HandleEventBreakpoint(const ClientSession& session, const std
            << "  tsdma_start (the device), tsdma_done (1 the end, 0 aborted)" << NEWLINE
            << "Machine (the main CPU, Sprinter): cpu_int / cpu_reti (0-3 CTC, 4-5 SIO, 6-7 PIO, 8 the PLD's /INT)," << NEWLINE
            << "  pld_read / pld_write (the PLD's internal code), pld_event (the journal's kind: 9 all_mode, ...)" << NEWLINE
-           << "Machine (the main CPU, every WD1793): fdc_command (the command byte), fdc_done (the status)" << NEWLINE
+           << "Machine (the main CPU, every WD1793 and the +3's uPD765): fdc_command (the command byte), fdc_done" << NEWLINE
+           << "  (the status; uPD765: ST0 at the result phase), fdc_step (1 in, 0 out; uPD765: one per seek, at its end)," << NEWLINE
+           << "  fdc_crc_error / fdc_rnf (the command byte, at its end)" << NEWLINE
+           << "Machine (the main CPU, the tape): tape_block_start / tape_block_end (the block's kind: 0 header," << NEWLINE
+           << "  1 data, 2 custom, 3 tone, 4 pulses), tape_end (0 the signal ran out, 1 the fast load took the last)" << NEWLINE
+           << "Machine (the main CPU, the screen): border_change (the new color; a change only; TS-Conf: the BORDER" << NEWLINE
+           << "  palette index), video_mode (the new video mode; the Next / Sprinter: their own mode code, at the frame start)" << NEWLINE
            << "Machine (the main CPU, every model): int_accept (after the acknowledge; the mode 0-2, 3 an NMI)," << NEWLINE
            << "  int_return (the return that popped the address it pushed; the same kind)" << NEWLINE
            << "--value / --vmask filter the event's byte." << NEWLINE << "Examples:" << NEWLINE

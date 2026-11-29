@@ -84,6 +84,7 @@
 #include <set>
 #include <debugger/breakpoints/breakpointio.h>
 #include <debugger/breakpoints/breakpointselection.h>
+#include <debugger/breakpoints/eventkinds.h>
 #include "debugger/tracecontrol/tracecontrol.h"
 #include "debugger/analyzers/analysis/analysiscontrol.h"
 #include "emulator/jobs/jobcontrol.h"
@@ -2168,7 +2169,7 @@ namespace PythonBindings
                "(its registers in hit.regs); kind 'event' with event= a card event (int, nmi, reset, page, "
                "card_command, card_data, card_reply, dac_fetch, clock_change, dma_start, dma_done, gscfg0: cpu 'gs' "
                "by default) or a machine event (cpu_int, cpu_nmi, machine_reset, divmmc_map, zxndma_done, tsdma_done, "
-               "pld_write, fdc_command, fdc_done, int_accept, int_return, host_command, ...: the main CPU's), hit['arg'] its detail; kind "
+               "pld_write, fdc_command, fdc_done, fdc_step, fdc_rnf, tape_block_start, tape_end, border_change, video_mode, int_accept, int_return, host_command, ...: the main CPU's), hit['arg'] its detail; kind "
                "'chipreg' with chip= (ay, fm, saa, opl4, opl4wave, dac, cbl), address the register, to=, unit=: the "
                "main CPU's write of a sound chip's register (hit['arg'] the unit). value= / vmask= match an event's "
                "or a register's byte. A sync chunk on a card read or port_in may return a byte: the "
@@ -4012,6 +4013,11 @@ namespace PythonBindings
                 return PythonScriptPositionBreakpoint(self, BRK_MAGIC, opcode == "ed_ff" ? BRK_MAGIC_ED_FF : BRK_MAGIC_DD_01, 0, -1, hits);
             }, "Add a ZX Next magic-opcode breakpoint: stops after the CPU ran 'ed_ff' or 'dd_01' (a NOP / LD BC,nn on the hardware). -1 when refused",
                py::arg("opcode"), py::arg("hits") = "")
+            .def("event_kinds", [](Emulator& self) -> py::object {
+                return StateNodeToPy(EventKinds::Catalog(self.GetContext()));
+            }, "Every event kind bp_event names and chip bp_chipreg names, and which can fire on this machine: "
+               "{available, events: [{name, id, cpu, side, fires, requires, description, value, arg}], chips: [{name, "
+               "id, first, last, fitted, units, description}]} (GET /debug/event-kinds)")
             .def("bp_event", [](Emulator& self, const std::string& kind, int32_t value, int32_t vmask, const std::string& hits,
                                 const std::string& cpu) -> int {
                 GSCardEvent event = GSCardEvent::Count;
@@ -4041,7 +4047,7 @@ namespace PythonBindings
                 return id;
             }, "Add a General Sound / NeoGS protocol event breakpoint: the card's (int, nmi, reset, page, card_command, "
                "card_data, card_reply) stop the machine at the card's next instruction, the host's (host_command, "
-               "host_data, host_reply) after the main CPU's access, the machine's events (the ZX Next's cpu_int, cpu_reti, cpu_nmi, cpu_retn, machine_reset, divmmc_map, divmmc_unmap, esxdos_call, zxndma_start, zxndma_done; TS-Conf's cpu_int, tsdma_start, tsdma_done; the Sprinter's cpu_int, cpu_reti, pld_read, pld_write, pld_event; every WD1793's fdc_command, fdc_done; every model's int_accept, int_return) on "
+               "host_data, host_reply) after the main CPU's access, the machine's events (the ZX Next's cpu_int, cpu_reti, cpu_nmi, cpu_retn, machine_reset, divmmc_map, divmmc_unmap, esxdos_call, zxndma_start, zxndma_done; TS-Conf's cpu_int, tsdma_start, tsdma_done; the Sprinter's cpu_int, cpu_reti, pld_read, pld_write, pld_event; every WD1793's and the +3 uPD765's fdc_command, fdc_done, fdc_step, fdc_crc_error, fdc_rnf; the tape's tape_block_start, tape_block_end, tape_end; the screen's border_change, video_mode; every model's int_accept, int_return) on "
                "the main CPU; value / vmask filter the byte; cpu defaults to the kind's side. Returns the id; ValueError with the reason when refused",
                py::arg("kind"), py::arg("value") = -1, py::arg("vmask") = -1, py::arg("hits") = "", py::arg("cpu") = "")
             .def("bp_chipreg", [](Emulator& self, const std::string& chipName, int32_t reg, int32_t end, int32_t unit,

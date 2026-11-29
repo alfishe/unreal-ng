@@ -9,21 +9,20 @@ fixed, and checked on macOS, Linux (.238), Windows and the Steam Deck where it a
   the window (`PresentSlot`, README 1.2), Metal's pool full held too and its lead no longer widened by the pool's
   waits; unit tests positive and negative, live on Metal and on Vulkan FIFO on the Deck (README 1.2). Found on the
   way and fixed: K10, K7. GL against Vulkan on the Deck measured (README 1.15): Vulkan costs 0.7 W and twice the GPU's
-  busy time through gamescope's compositing, the same smoothness; the Deck stays on GL (owner, 2026-11-28). Open: the
-  Linux suite AppImage (and the Deck bundle) has no Vulkan renderer (the CI image lacks the Vulkan headers); smooth
-  motion does not start on the Deck in Game Mode under either renderer
+  busy time through gamescope's compositing, the same smoothness. The Deck stays on GL and needs neither Vulkan nor
+  interpolation (owner, 2026-11-28): no Deck items are planned for either
 - [x] 3. Smooth motion: S1-S5 (counters `present.smooth.behind` / `starved`)
 - [ ] 4. Vulkan: K1-K10 done (K8 measured on .238 with the session locked); V6 in code, open: a Linux VRR display
   (README 1.4)
 - [ ] 5. Display events: the screen's rate followed, smooth motion starts over when it comes on again; sleep / wake
   from the code (a lead held by the gap, a failure run across a hidden window: fixed); V7 for gamescope (its root
   atoms); the GL window where the swap waits for nothing draws only what is new (remote desktop: ~250 a second for
-  49 Hz frames). Open: the timed GL swap's wait without a deadline, V7 for a Wayland client, a sleep on hardware
-  (README 1.5)
+  49 Hz frames); a present thread stuck in the timed GL swap's wait no longer holds the GUI thread (let go after
+  500 ms, live A/B on .74). Open: V7 for a Wayland client, a sleep on hardware (README 1.5)
 - [ ] 6. Content and displays. Done: interpolation too slow for the refresh blends (`too_slow`), gamescope's screen
   time offset measured (no false lates), smooth motion by hand only where the display beats. Scenes for the classes
   not covered written; the two LayerFlow / LiteFlow defects on border effects fixed (README 1.6). Open:
-  75-240 Hz and hi-res measured, the interpolation's cost on the Deck's GPU (README 1.6)
+  75-240 Hz and hi-res measured (README 1.6)
 - [ ] 7. The cheap interpolation (README 1.8, POC 055 `47ef92056`). Done: `LiteFlow` in the core, `interpolate-lite`,
   the two-step guard (also by drawing time: the software screen), `present.smooth.lite` / `stepped_down`. Measured in the live window on the Steam Deck: 56-57
   pictures a second, no late present, 1.3 ms a picture (README 1.8). The flicker search of

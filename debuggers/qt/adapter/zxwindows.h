@@ -58,7 +58,7 @@ inline std::string ZxRomPageNote(const std::string &title)
 
 // The event breakpoint kinds (the core's names, gsdebughooks.h GSCardEventName) a machine's main CPU takes: the host's
 // side of a sound card's mailbox when the machine has a card, then the events its model tells (the port decoders of
-// the Next, TS-Conf and the Sprinter; every WD1793 and every Z80 the rest)
+// the Next, TS-Conf and the Sprinter; every WD1793, tape deck, border and screen and every Z80 the rest)
 inline std::vector<std::string> ZxMainEventKinds(const std::string &full_name, bool card)
 {
     auto has = [&full_name](const char * s) { return full_name.find(s) != std::string::npos; };
@@ -71,7 +71,8 @@ inline std::vector<std::string> ZxMainEventKinds(const std::string &full_name, b
         r.insert(r.end(), {"cpu_int", "tsdma_start", "tsdma_done"});
     else if (has("Sprinter"))
         r.insert(r.end(), {"cpu_int", "cpu_reti", "pld_read", "pld_write", "pld_event"});
-    r.insert(r.end(), {"int_accept", "int_return", "fdc_command", "fdc_done"});
+    r.insert(r.end(), {"int_accept", "int_return", "fdc_command", "fdc_done", "fdc_step", "fdc_crc_error", "fdc_rnf",
+                       "tape_block_start", "tape_block_end", "tape_end", "border_change", "video_mode"});
     return r;
 }
 

@@ -51,6 +51,19 @@ public:
     PictureRect ContentWindow() const override;
     /// endregion
 
+    /// The picture's layer setup as one byte, the video_mode event's code on the Next (its VideoModeEnum is always M_NEXT):
+    ///   bits 1-0 the ULA layer: 0 the standard screen (either display file), 1 Timex hi-colour, 2 Timex hi-res (port #FF
+    ///            bits 2:0; none on the shadow screen), 3 LoRes (NR #15 bit 7); 0 while the ULA is off
+    ///   bit 2    the ULA off (NR #68 bit 7)
+    ///   bit 3    the tilemap on (NR #6B bit 7); bit 4 its 80 x 32 mode (NR #6B bit 6), only with bit 3
+    ///   bit 5    Layer 2 on (port #123B bit 1 / NR #69 bit 7); bits 7-6 its resolution (NR #70 bits 5:4: 0 256 x 192,
+    ///            1 320 x 256, 2 640 x 256), only with bit 5
+    /// Scrolls, palettes, clip windows, the layer order and the sprites are not part of it
+    static uint8_t ModeCode(uint8_t portFf, bool shadowScreen, bool layer2Enabled, uint8_t nr15, uint8_t nr68, uint8_t nr6B,
+                            uint8_t nr70);
+    /// The code of the machine's registers now; 0 without a Next port decoder
+    uint8_t ModeCode() const;
+
     /// Copper time (28 MHz clocks from the first paper line) of a T-state of the frame
     uint64_t CopperClock(uint32_t tstate) const;
     /// The beam now as copper time

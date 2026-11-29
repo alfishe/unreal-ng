@@ -1285,10 +1285,28 @@ public:
                 }
                 out.groups.push_back(std::move(group));
             }
-        for (const QJsonValue &a : body.value("actions").toArray())
+        for (const QJsonValue &a : body.value("actions").toArray()) {
             out.actions.emplace_back(str(a.toObject(), "id"), str(a.toObject(), "title"));
+            out.action_params.push_back(str(a.toObject(), "param"));
+        }
         return out;
     }
+    // The boards: GET /debug/boards
+    bool list_boards(std::vector<BoardInfo> &out) override
+    {
+        if (!m_online.load()) return false;
+        int status = 0;
+        const QJsonObject body = m_http.json("GET", m_base + "/debug/boards", QJsonObject(), &status);
+        if (status != 200) return false;  // the answer on its way (kPending), or none
+        out.clear();
+        auto str = [](const QJsonObject &o, const char * key) { return o.value(key).toString().toStdString(); };
+        for (const QJsonValue &v : body.value("boards").toArray()) {
+            const QJsonObject b = v.toObject();
+            out.push_back(BoardInfo{str(b, "id"), str(b, "title"), str(b, "device"), str(b, "cpu"), str(b, "source")});
+        }
+        return true;
+    }
+    std::string machine_id() const override { return id().toStdString(); }
     // A board's action: POST /debug/boards/{board}/actions/{action} {arg}
     BoardAnswer board_action(const std::string &board, const std::string &action, const std::string &arg) override
     {

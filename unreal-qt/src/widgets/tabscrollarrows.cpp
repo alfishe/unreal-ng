@@ -135,3 +135,11 @@ void UseWheelToSwitchTabs(QTabBar* bar)
 {
     bar->installEventFilter(new WheelSwitchesTabs(bar));
 }
+
+QString ShortTabTitle(const QString& title, int maxChars)
+{
+    const QString trimmed = title.trimmed();
+    if (maxChars < 2 || trimmed.size() <= maxChars)
+        return trimmed;
+    return trimmed.left(maxChars - 1).trimmed() + QChar(0x2026);
+}

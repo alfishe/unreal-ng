@@ -1355,9 +1355,30 @@ private:
                         out.groups.push_back(std::move(group));
                     }
         if (const StateNode * actions = body.find("actions"))
-            for (const StateNode &a : actions->items) out.actions.emplace_back(str(a, "id"), str(a, "title"));
+            for (const StateNode &a : actions->items) {
+                out.actions.emplace_back(str(a, "id"), str(a, "title"));
+                out.action_params.push_back(str(a, "param"));
+            }
         return out;
     }
+    // The boards in process: DebugBoards::List where the machine stands still
+    bool list_boards(std::vector<BoardInfo> &out) override
+    {
+        DebugBoardReply reply;
+        ::Emulator * emu = m_emu.get();
+        at_coherent_moment(emu, [&reply, emu]() { reply = DebugBoards::List(emu->GetContext()); });
+        out.clear();
+        const StateNode * boards = reply.body.find("boards");
+        if (boards == nullptr) return true;
+        auto str = [](const StateNode &n, const char * key) {
+            const StateNode * v = n.find(key);
+            return v != nullptr && v->kind == StateNode::Kind::String ? v->s : std::string();
+        };
+        for (const StateNode &b : boards->items)
+            out.push_back(BoardInfo{str(b, "id"), str(b, "title"), str(b, "device"), str(b, "cpu"), str(b, "source")});
+        return true;
+    }
+    std::string machine_id() const override { return m_emu->GetId(); }
     // A board's action in process: DebugBoards::Action (the NeoGS media requests: checked here, applied on the
     // machine's thread)
     BoardAnswer board_action(const std::string &board, const std::string &action, const std::string &arg) override

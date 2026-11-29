@@ -115,7 +115,6 @@ Status: **planned** · **built** (compiles; not yet measured on a Deck) · **mea
 | ID | Folder | Question | Gate | Status |
 |----|--------|----------|------|--------|
 | P-01 | [p01-sdl-gpu-latency](p01-sdl-gpu-latency/README.md) | SDL_GPU render path latency, core-clocked | ✓ | built |
-| P-02 | `p02-vulkan-present-wait` | raw Vulkan + `present_wait`, only if P-01 fails | | planned |
 | P-03 | [p03-vblank-pacing](p03-vblank-pacing/README.md) | vblank at the Quick Access refresh (50 / 49 Hz), change detection | ✓ | built |
 | P-04 | `p04-external-tick` | external frame tick in `MainLoop` (C-1), DRC, turbo, TTD | ✓ | planned |
 | P-05 | `p05-audio-latency` | SDL3 audio stream to PipeWire: latency, underruns, A/V offset | | planned |
@@ -143,6 +142,8 @@ Status: **planned** · **built** (compiles; not yet measured on a Deck) · **mea
 A folder is created when its experiment starts. Names in `code` are reserved.
 
 ## Status (added 2026-10-10)
+
+**Frozen (owner, 2026-11-28).** The Steam Deck runs the unreal-qt bundle on GL ([install/steamdeck](../../install/steamdeck/README.md)); no further experiments are planned. It may be resumed later, but only for a reason: a need the unreal-qt bundle cannot meet, shown by a measurement. The code builds with zero warnings on master of 2026-11-28 (`build.sh`, steamrt4 SDK). P-02 (raw Vulkan) is dropped.
 
 **running (pre-guideline)** — five of 25 experiments exist (P-01, P-03, P-08, P-18, P-19), all "built", none yet measured
 on a Deck ("Index" above); the rest are planned. Verdicts go to the results table of

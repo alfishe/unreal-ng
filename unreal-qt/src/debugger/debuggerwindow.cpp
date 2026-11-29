@@ -1,6 +1,7 @@
 #include "debuggerwindow.h"
 #include "debugger/debuggercardrun.h"
 #include "debugger/debuggercpu.h"
+#include "debugger/devicetabs.h"
 #include "debugger/debuggertimetravel.h"
 #include "emulator/remotecontrolguard.h"
 
@@ -137,12 +138,32 @@ DebuggerWindow::DebuggerWindow(std::shared_ptr<Emulator> emulator, QWidget* pare
             connectGsCpuAnalysis(cpuPane);
         _cardPanes.push_back(pane);
     }
+    // The Devices tab, after the card's: every device board of the machine, one inner tab each (the planes'
+    // /debug/boards; hand-written GS / NeoGS boards, then a board per device report), drawn by the board renderer
+    _deviceTabs = new DeviceTabs(_sideTabs);
+    {
+        const int index = _sideTabs->addTab(_deviceTabs, "Devices");
+        _sideTabs->setTabToolTip(index, "Every device board of the machine, one tab each: the screen, contention, sound "
+                                        "chips, disk controller, RTC, a Next's or Sprinter's registers, a sound card's "
+                                        "boards (board / /debug/boards on every plane)");
+        _sideTabs->setTabVisible(index, false);
+    }
+    connect(_deviceTabs, &DeviceTabs::currentChanged, this, [this]() {
+        if (_sideTabs->currentWidget() == _deviceTabs)
+            refreshNextPanes(_emulator && !_emulator->IsPaused());
+    });
+    connect(_deviceTabs, &DeviceTabs::actionRequested, this,
+            [this](BoardPane* pane, const QString& board, const QString& action, const QString& arg) {
+                runBoardAction(pane, board, action, arg);
+            });
     historyLayout->addWidget(_sideTabs);
     // Ctrl+Shift+S (gui-card-debugger.md A5.3): the GS send tab in front when a card shows it
     auto* sendShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+S")), this);
     connect(sendShortcut, &QShortcut::activated, this, &DebuggerWindow::showGsSend);
     ui->mainSplitter->addWidget(_sideGroup);
     connect(_sideTabs, &QTabWidget::currentChanged, this, [this]() {
+        if (_sideTabs->currentWidget() == _deviceTabs)
+            listDeviceBoards(false);  // brought to the front: the boards as they are now (a chip switched on since)
         updateSidePane();
         refreshNextPanes(_emulator && !_emulator->IsPaused());
     });
@@ -2138,6 +2159,18 @@ void DebuggerWindow::updateSidePane()
                        : target == CardPanes::Target::Slot     ? " / GS"
                                                                : "";
     _sideGroup->setTitle(QString("PC history") + (next ? " / Next" : "") + card);
+    // The Devices tab follows the machine: another instance, model or card lists the boards again (a stop alone
+    // does not: listing builds every device report)
+    QString deviceKey;
+    if (_emulator && context)
+        deviceKey = QString::fromStdString(_emulator->GetId()) + '/' + QString::number(context->config.mem_model) + '/' +
+                    QString::number(static_cast<int>(target)) + (neogs ? "/neogs" : "") + '/' +
+                    QString::number(std::count(_cardShown.begin(), _cardShown.end(), true));
+    if (deviceKey != _deviceKey)
+    {
+        _deviceKey = deviceKey;
+        listDeviceBoards(true);
+    }
     // The PC history records while its tab is in front of a shown window (records cost every instruction); the live
     // refresh of a Next tab runs while one is in front, a paused machine is refreshed by its stop (updateState)
     const bool shown = isVisible();
@@ -2145,6 +2178,7 @@ void DebuggerWindow::updateSidePane()
     if (_pcHistoryPane->isRecording() != history)
         _pcHistoryPane->setRecording(history);
     if (shown && (qobject_cast<ReportPane*>(_sideTabs->currentWidget()) || qobject_cast<BoardPane*>(_sideTabs->currentWidget()) ||
+                  qobject_cast<DeviceTabs*>(_sideTabs->currentWidget()) ||
                   qobject_cast<GsLwPane*>(_sideTabs->currentWidget()) || qobject_cast<GsMonitorPane*>(_sideTabs->currentWidget()) ||
                   qobject_cast<GsSendPane*>(_sideTabs->currentWidget()) ||
                   qobject_cast<GsAnalysisPane*>(_sideTabs->currentWidget()) ||
@@ -2165,7 +2199,8 @@ void DebuggerWindow::refreshNextPanes(bool live)
     GsSendPane* sendPane = qobject_cast<GsSendPane*>(_sideTabs->currentWidget());
     GsAnalysisPane* analysisPane = qobject_cast<GsAnalysisPane*>(_sideTabs->currentWidget());
     GsCpuAnalysisPane* cpuPane = qobject_cast<GsCpuAnalysisPane*>(_sideTabs->currentWidget());
-    if ((!pane && !board && !inspector && !monitor && !sendPane && !analysisPane && !cpuPane) ||
+    DeviceTabs* devices = qobject_cast<DeviceTabs*>(_sideTabs->currentWidget());
+    if ((!pane && !board && !inspector && !monitor && !sendPane && !analysisPane && !cpuPane && !devices) ||
         !_sideTabs->isTabVisible(_sideTabs->currentIndex()))
         return;
     if (!live && _emulator->IsDirectStepping())
@@ -2185,8 +2220,22 @@ void DebuggerWindow::refreshNextPanes(bool live)
         analysisPane->refresh(_emulator->GetContext(), live);  // lifetime-ok: the lease holds it for this refresh
     else if (cpuPane)
         cpuPane->refresh(_emulator->GetContext(), live);  // lifetime-ok: the lease holds it for this refresh
+    else if (devices)
+        devices->refresh(_emulator->GetContext(), live);  // lifetime-ok: the lease holds it for this refresh (the board in front only)
     else
         inspector->refresh(_emulator->GetContext(), live);  // lifetime-ok: the lease holds it for this refresh
+}
+
+void DebuggerWindow::listDeviceBoards(bool anotherMachine)
+{
+    std::vector<DeviceTabs::Board> boards;
+    if (_emulator)
+        if (Emulator::ContextLease lease = _emulator->LeaseContext())
+            boards = DeviceTabs::List(lease.get());
+    _deviceTabs->setBoards(boards);
+    if (anotherMachine)
+        _deviceTabs->clearMarks();  // another machine: nothing to compare with
+    _sideTabs->setTabVisible(_sideTabs->indexOf(_deviceTabs), !boards.empty());
 }
 
 void DebuggerWindow::runBoardAction(BoardPane* pane, const QString& board, const QString& action, const QString& arg)

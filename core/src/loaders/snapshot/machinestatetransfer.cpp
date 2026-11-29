@@ -865,11 +865,15 @@ namespace
         Screen* screen = target.pScreen;
         if (!screen)
             return;
+        // A transfer, not the machine: the mode it re-detects is no video_mode event
+        const bool wasToolAccess = target.toolAccessActive;
+        target.toolAccessActive = true;
         screen->InitRaster();
         screen->SetActiveScreen((target.emulatorState.p7FFD & P7FFD_SCREEN) ? SCREEN_SHADOW : SCREEN_NORMAL);
         screen->SetBorderColor(target.emulatorState.pFE & 0x07);
         screen->ResetPrevTstate();
         screen->InitFrame();
+        target.toolAccessActive = wasToolAccess;
     }
 
     void CopyPage(EmulatorContext& source, EmulatorContext& target, uint16_t page)

@@ -219,6 +219,9 @@ public:
 
     /// `OUT (reg << 8 | #AF), value` - also reached through the FM window (§2.4)
     void WriteRegister(uint8_t reg, uint8_t value);
+    /// BORDER was written (#nnAF register 0x0F, or #FE: PAL_SEL << 4 | the color), `before` its old value: a change is
+    /// border_change while the machine's events are watched (value the new palette index, detail the old one)
+    void NoteBorderRegister(uint8_t before);
     /// `IN (reg << 8 | #AF)`: only 0x00, 0x12, 0x13, 0x27 are readable (§3.2)
     uint8_t ReadRegister(uint8_t reg);
     /// A #7FFD write (§2.3)

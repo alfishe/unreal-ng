@@ -1316,6 +1316,9 @@ id = emu.bp_event("card_command", value=0x23)  # a GS event (int, nmi, reset, pa
                                     # dma_start, dma_done, gscfg0, host_*; the ZX Next's cpu_int, cpu_nmi,
                                     # esxdos_call, divmmc_map, zxndma_start, ...: the main CPU's);
                                     # cpu= defaults to the kind's side; ValueError with the reason when refused
+kinds = emu.event_kinds()           # every event kind and chip: {available, events: [{name, id, cpu, side, fires,
+                                    # requires, description, value, arg}], chips: [{name, id, first, last, fitted, units,
+                                    # description}]}; fires / fitted: possible on this machine
 id = emu.bp_chipreg("ay", 7, value=0x3F, vmask=0x3F)  # a sound chip register write by the main CPU (ay, fm, saa,
                                     # opl4, opl4wave, dac, cbl); end= a range end, unit= one chip of the kind
 id = emu.gs_on_dma_done(fn)          # a card event callback (hit["arg"] its detail); also gs_on_command, gs_on_data,

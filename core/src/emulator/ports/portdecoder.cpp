@@ -9,6 +9,7 @@
 #include "common/stringhelper.h"
 #include "debugger/breakpoints/breakpointmanager.h"
 #include "debugger/debugmanager.h"
+#include "debugger/targets/gscardtarget.h"  // GSReportHostEvent (border_change)
 #include "debugger/ttd/timetravelcontroller.h"  // Phase 4 — RecordIoWrite hot-path call
 #include "emulator/cpu/core.h"
 #include "emulator/emulator.h"
@@ -1555,6 +1556,22 @@ uint8_t PortDecoder::Default_Port_KempstonMouse_In(uint16_t port, [[maybe_unused
     return 0xFF;
 }
 
+void PortDecoder::SetBorderFromPort(uint8_t color)
+{
+    if (!_context->machineEventWatch || _borderEventsByModel) [[likely]]
+    {
+        _screen->SetBorderColor(color);
+        return;
+    }
+    // A change only: beeper sound and tape saving write #FE thousands of times a frame with the same border, and a
+    // port breakpoint on #FE already stops on every write
+    const uint8_t before = _screen->GetBorderColor();
+    _screen->SetBorderColor(color);
+    const uint8_t after = _screen->GetBorderColor();
+    if (after != before)
+        GSReportHostEvent(_context, GSCardEvent::BorderChange, after, before);
+}
+
 /// Default implementation for 'out (#FE)'
 /// Bits [0:2]  - Border color
 /// Bit  [3]    - MIC output bit
@@ -1583,7 +1600,7 @@ void PortDecoder::Default_Port_FE_Out(uint16_t port, uint8_t value, uint16_t pc)
     _soundManager->getBeeper().handlePortOut(value, _context->emulatorState.AudioTstate(tState));
 
     // Set border color (with the bright bit of a machine whose border has 16 colours)
-    _screen->SetBorderColor(static_cast<uint8_t>(borderColor | _borderHighBits));
+    SetBorderFromPort(static_cast<uint8_t>(borderColor | _borderHighBits));
 
     /// region <Debug logging>
 

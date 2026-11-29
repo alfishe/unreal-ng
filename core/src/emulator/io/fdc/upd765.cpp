@@ -4,6 +4,8 @@
 #include <cstring>
 
 #include "common/modulelogger.h"
+#include "debugger/targets/gscardtarget.h"  // GSReportHostEvent (the floppy events)
+#include "emulator/sound/chips/gs/gsdebughooks.h"
 #include "emulator/io/fdc/flakysectoremulator.h"
 #include "emulator/io/fdc/floppydriveslot.h"
 
@@ -239,6 +241,17 @@ void UPD765::writeData(uint8_t value)
 
             if (_commandPos >= _commandLength)
             {
+                if (_context->machineEventWatch) [[unlikely]]
+                {
+                    // The unit byte (HD US1 US0) and the third byte (C of a data command, NCN of SEEK, N of FORMAT
+                    // TRACK) where the command has them; SPECIFY's second byte is no unit, SENSE INTERRUPT STATUS has
+                    // none
+                    const uint8_t code = commandCode();
+                    const int detail = (_commandLength < 2 || code == CMD_SPECIFY)
+                                           ? -1
+                                           : ((_command[1] & 0x07) << 8 | (_commandLength >= 3 ? _command[2] : 0));
+                    GSReportHostEvent(_context, GSCardEvent::FdcCommand, _command[0], detail);
+                }
                 _commandLength = 0;
                 executeCommand();
             }
@@ -595,10 +608,20 @@ void UPD765::completeSeeks()
         if (FDD* fdd = driveFor(unitNumber))
             fdd->setTrack(static_cast<int8_t>(fdd->getTrack() + unitState.stepDelta));
 
+        const int16_t moved = unitState.stepDelta;
         unitState.pcn = unitState.ncn;
         unitState.seeking = false;
         unitState.stepDelta = 0;
         unitState.interruptPending = true;
+
+        // The model moves the head in one jump at the seek's end: one fdc_step for the whole seek, none when the head
+        // did not move
+        if (_context->machineEventWatch && moved != 0) [[unlikely]]
+        {
+            FDD* fdd = driveFor(unitNumber);
+            const uint8_t cylinder = fdd != nullptr ? static_cast<uint8_t>(fdd->getTrack()) : unitState.pcn;
+            GSReportHostEvent(_context, GSCardEvent::FdcStep, moved > 0 ? 1 : 0, unitNumber << 8 | cylinder);
+        }
     }
 }
 
@@ -1319,16 +1342,33 @@ void UPD765::enterDataResult()
     _dataReady = false;
     _dataRequested = false;
     _sectorIndex = -1;
-    enterResult(bytes, 7);
+    enterResult(bytes, 7, true);
 }
 
-void UPD765::enterResult(const uint8_t* bytes, uint8_t count)
+void UPD765::enterResult(const uint8_t* bytes, uint8_t count, bool dataResult)
 {
     std::memcpy(_result, bytes, count);
     _resultLength = count;
     _resultPos = 0;
     _state = S_IDLE;
     _phase = PHASE_RESULT;
+
+    // The result phase is the command's end: its errors first (a data command's ST1: DE a CRC error in the ID or the
+    // data field; ND no such sector, MA no address mark), then fdc_done with ST0 (ST3 of SENSE DRIVE STATUS)
+    if (_context->machineEventWatch) [[unlikely]]
+    {
+        const uint8_t command = _command[0];
+        if (dataResult)
+        {
+            const uint8_t st1 = _result[1];
+            const int flags = st1 << 8 | _result[2];
+            if (st1 & ST1_DE)
+                GSReportHostEvent(_context, GSCardEvent::FdcCrcError, command, flags);
+            if (st1 & (ST1_ND | ST1_MA))
+                GSReportHostEvent(_context, GSCardEvent::FdcRecordNotFound, command, flags);
+        }
+        GSReportHostEvent(_context, GSCardEvent::FdcDone, _result[0], command);
+    }
 }
 
 /// endregion </Execution phase>
