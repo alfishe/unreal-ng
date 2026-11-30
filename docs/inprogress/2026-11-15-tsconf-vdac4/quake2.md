@@ -232,8 +232,7 @@ Proposed emulation model:
     `link_burst`, and before any read of FIFO_FREE / FREE_GRAY / FRAMES / MARK / STATUS / the window.
   - The model then reports FIFO_FREE = 2048 and the game never waits.
   - This is deterministic (the work is fixed by the stream) and needs no thread of its own.
-  - A cost model (the RTL's cycles per pixel, so frame pacing is right) can come later, through the FRAMES /
-    MARK lag.
+  - Superseded by the timed queue (§8.4): the core is busy for the RTL's cycles, FIFO_FREE / FRAMES / MARK lag.
 - `bz_exec` returns the index of a bad word. Set STATUS bit 1 and log it; the game reports "command stream
   broken" (`bz_link.c:300-345`).
 - RD_ADDR / RD_LEN copy `bz_read` into the 4 KB window at once; STATUS bit 6 stays 0.
@@ -343,13 +342,13 @@ the reset rule only. Q6 was revised later the same day: `q2` joins time travel (
 | 4 0x6E / 0x6F | `vdac4espframes.cpp`, `vdac4esplinkcore.cpp` (prefix 5), the firmware routes pieces to the runtime |
 | 7 realloc in place | `esp/espmemory.cpp` `EspHeap::Resize` |
 | 8 `core_load` / `core_back` | `vdac4espfirmware.cpp` `CoreLoad` -> `IVdac4TangLink::LoadCore` -> `Vdac4Tang::LoadCore` (only UserCode `0x56443451` is emulated); `core_back` clears the app's core only on success |
-| 9 bomzh-3D | `core/src/3rdparty/bomzh/` (MIT, `VENDORED.md`; two local changes: `bz_shown_rgb` reads through `rd8`, and the state functions `bz_state_save` / `bz_state_load` / `bz_reset` / `bz_layout` for time travel), `vdac4bomzh.h/.cpp` (`bz_top.sv` LINK map, queue parsed per command and run at once, WRITE streamed, RD window, boot rules) |
+| 9 bomzh-3D | `core/src/3rdparty/bomzh/` (MIT, `VENDORED.md`; two local changes: `bz_shown_rgb` reads through `rd8`, and the state functions `bz_state_save` / `bz_state_load` / `bz_reset` / `bz_layout` for time travel), `vdac4bomzh.h/.cpp` (`bz_top.sv` LINK map, queue parsed per command and timed (§8.4), WRITE streamed, RD window, boot rules) |
 | 10 picture | `Vdac4Tang::PresentQ2` (`PresentFrame`, called by `Vdac4Board::OnFrameEnd` after the runtime's flush): a new FRAME -> RGBA -> `Screen::LatchExternalFrame` at the frame end (not in a TTD replay); the Tang owns the external picture while `q2` runs, whatever M_SEL says |
 | 11 PSRAM | `UNREAL_VDAC4_PSRAM_RESERVE_KB`, default 1440 KB (the author's board figure): Q2 logs `PSRAM free 4336 KB` before init (board 4192). With 1584 KB it logs exactly 4192 KB but runs out of PSRAM on base2 (`malloc: no memory for 58200 bytes`, level area 2240 KB): Qcommon_Init takes 1248 KB here against 1024 KB in the author's emulator (PROGRESS.md: 4192 -> 3168). Open: find those ~220 KB, then calibrate to 4192 |
 | 12 automation | `tang.q2`, `esp.psram_free`, `esp.cores`, `data` on WebAPI / WebSocket, CLI, Lua, Python, MCP; time travel and TTD session files cover `q2` (§8.1) |
 
-Timing model: the core draws a command when its last word arrives, so FIFO_FREE is always 2048 and `rd_busy` is 0;
-a word that starts no command sets the sticky `bad_cmd` and is dropped. Back to slot 0 on BOOT, on the Evo's
+Timing model: §8.4 (until then the core drew a command when its last word arrived and FIFO_FREE was always 2048);
+`rd_busy` is 0; a word that starts no command sets the sticky `bad_cmd` and is dropped. Back to slot 0 on BOOT, on the Evo's
 RST_PULSE (`68 00 00`), or after M_SEL 1 -> 0 and 0.5 s without Evo SPI traffic.
 
 Live run (WebAPI, headless, .20 M3 Ultra): loader -> core and three PAKs registered -> app started -> `core_load`
@@ -479,3 +478,85 @@ bytes, which stay last on a 4 KB boundary). Older states load as before.
 | First 3D frames of demo 1 | between machine frames 17 500 and 20 000 (5.8-6.7 min) | before machine frame 5 000 (under 1.7 min) |
 | Bytes read by frame 30 000 | 42.0 MB in 4 169 requests | 127.1 MB in 8 977 reads, 76.9 s of drive time (1.65 MB/s: sector rounding and the drive queue) |
 | bomzh-3D frames drawn by frame 30 000 | 4 406 (at frame 30 000: `LOADING` of the next demo) | 37 324 (the demos play on) |
+
+### 8.4 The core's draw cost (timed queue)
+
+On the board the game waits for the core: the author measured the queue full 11-14 ms per frame and the demo at 30-35
+fps. The untimed model drew every command when its last word arrived, so the game never waited and the demo ran at
+about 78 fps of emulated time (the core would have needed 1.6 s of drawing per second).
+
+**Calibration.**
+- The demo's command stream was dumped from the emulator: 20 000 machine frames, 1.2 GB, every queue word in the
+  testbench's format.
+- It then went through the core's own testbench: `gpu/sim/tb_gpu.cpp` over Verilator `bz_gpu_sim`, the RTL of core
+  0.04 at 60.75 MHz, on .238. The RTL's pictures match the C model bit for bit on every frame (the testbench compares
+  them).
+- The RTL takes 19.5 ms per demo frame on average, 7.4 cycles per rasterized point (texel 0.44, z 3.44, color 0.07
+  stall cycles per point).
+- The cycles per frame were fitted by non-negative least squares to the model's work counters (`bz_stats_t`), with
+  the terms below; the rest add nothing the fit can tell apart.
+
+| Counter (`bz_stats_t`) | Cycles per unit | What it stands for |
+|---|---|---|
+| `write_bytes` | 3.254 | a byte of WRITE data (textures, lightmaps) |
+| `tris` | 292.008 | a TRIS triangle (culled ones included): its set-up |
+| `px_raster` | 2.736 | a point inside a polygon, after the scissor |
+| `px_fill` | 0.210 | a point written by FILL |
+| `divides` | 2.686 | a divide 2^46 / zi (the ends of the pieces) |
+| `seg` | 3.015 | a piece of a line (up to 16 points, aligned to 16) |
+| `seg_cread` | 27.679 | a piece that reads color (transparency) |
+| `seg_cwrite` | 19.562 | a piece that writes color (16 bytes) |
+
+Held-out error per frame (995 RTL frames, 19.6 ms each on average):
+
+| Split | Mean | p95 | Max | Sum over the test frames |
+|---|---|---|---|---|
+| fit on the first half, test on the second | 1.45 % | 4.19 % | 5.91 % | 1.03 % |
+| fit on even frames, test on odd ones | 0.76 % | | | |
+| fit and test on all (the table above) | 0.75 % | | 7.3 % | |
+
+**Model** (`Vdac4BomzhCore`, `SetClock`):
+- Time: the ESP's time in ns (`EspAppHost::SliceNowNs`, the running CPU's time inside its slice) as core cycles
+  (x 243 / 4000).
+- Queue: a whole command (or a WRITE piece of 256 words, with the model's own 2-word header, which is not counted
+  against the queue) goes into the queue with the time its last word came.
+- Draw: the core takes the next entry at max(free, arrival), draws it with the C model at once, and stays busy for
+  the cost (the fit's terms over the counters the command moved, milli-cycles, rounded up).
+- FRAME: the core then waits for the next 1/60 s boundary (`S_FWAIT`, `swap_ack` at the output frame's start).
+- Registers: reads of FIFO_FREE, FREE_GRAY, FRAMES, MARK and STATUS run the queue up to now first. FIFO_FREE is 2048
+  minus the words the ESP wrote that the core has not taken. RD_LEN copies after the commands done by then.
+- Overflow: a word written into a full queue is kept (the board drops it) and counted (`overflows`). The game never
+  does it: it reads the space first.
+- No clock (unit tests, `UNREAL_VDAC4_Q2_TIMING=0`): every command runs when its last word arrives, as before.
+
+**Time travel.**
+- The queue and the core's time are in the state (`BZC2`; a `BZC1` state loads with the queue empty).
+- The state at a time does not depend on the reads before it: an entry starts at max(free, arrival) whenever
+  `Advance` runs. A TTD replay, which reads nothing (its reads come from the journal), reaches the same state.
+- `PresentQ2` runs the queue to the frame's end before the capture. `LoadQ2` (Live) does the same before it compares
+  the hash. The ESP's time is the recorded one there.
+- The cut and no-reads checks are in `vdac4quake2timing_test.cpp`.
+
+**Live (.20, headless, demo base2, the same 20 000 frames).**
+
+| Mode | Gameplay fps | Level loads | Core busy | Swap wait | Overflows |
+|---|---|---|---|---|---|
+| timed (default) | 32-37 | 20-26 | ~65 % | 30-37 % | 0 |
+| untimed (`UNREAL_VDAC4_Q2_TIMING=0`) | 78.5 | | 162 % (more than one core) | 0 | 0 |
+
+The queue is often full in the timed run, as the author saw on the board: the game waits for the core, not the other
+way round. Seeks to six frames of the recording match the live run at the same frame in frames, commands, words,
+MARK, queue length and the latched picture (6 of 6, timed and untimed). The replay check over the run finds no
+divergence (*Replay check* below).
+
+**Replay check.** The check (`ttd replay-check`) compared every region with the engine's version at the next
+checkpoint. The ESP memories and the core's SDRAM are stored at the ESP's keyframes only; between them that version
+is the keyframe's, so every frame whose ESP memory moved was reported diverged (PSRAM, SRAM, SDRAM), in this demo and
+before the timed queue alike, while the device states matched. Such regions now carry
+`TTDRegionDesc::storedAtKeyframes`, and the check leaves them to the device's full state, which holds their bytes
+as the restore of the next checkpoint re-ran them (`Vdac4EspMemoryBetweenKeyframesReplaysExactly`, which fails
+without the change). The demo after it: 586 of 586 frames match in each of three windows of 586 frames (timed from
+frames 9 000 and 16 000, untimed from 16 000), and the seek checks find no divergence.
+
+A queue that was full at the last run is run to now before a write counts as an overflow: a TTD replay writes
+without reading FIFO_FREE first, so a seek counted overflows the live run never had (0 now).

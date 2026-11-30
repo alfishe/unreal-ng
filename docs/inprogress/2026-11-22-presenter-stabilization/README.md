@@ -874,7 +874,7 @@ Best of 7 interleaved rounds, A/A within 2.8 %: layers 3.02 -> 2.57 ms (-15 %), 
 2.17 (-30 %); the same picture hash. Refused: keepInk's half in the counts or the answers' wait (mixed or within
 noise), merging the two answer reads (0.03 ms at most), asynchronous reads (every result is needed at once), the
 window drawing the GPU texture (the copy is 0.08 ms; the CPU still uses the picture). Left: three syncs a picture
-(~1 ms); only `Decide` on the GPU would remove two of them. `KeepInkGivesATileThatGainedDotsTheNearerFrame` covers the
+(~1 ms); only `Decide` on the GPU would remove two of them (measured in section 1.17: not worth it). `KeepInkGivesATileThatGainedDotsTheNearerFrame` covers the
 branch no test reached.
 
 **Windows and gcc builds of LiteFlow (step 7).** MSVC 19.44 (VS 2022) and MinGW g++ 16.2 on .40, gcc 13.3 on .74 (on

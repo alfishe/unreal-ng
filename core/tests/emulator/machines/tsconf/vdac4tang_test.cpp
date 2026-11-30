@@ -274,6 +274,7 @@ TEST_F(Vdac4Tang_Test, Quake2CoreBackAndBoot)
 TEST_F(Vdac4Tang_Test, Quake2StateRestoresAcrossCoreLoadAndBack)
 {
     PastEspBoot();
+    Tang()->SetQ2Clock(nullptr);  // the queue untimed: the ESP's time stands still here (timing: vdac4quake2timing_test)
     uint32_t version = 0;
     ASSERT_EQ(Tang()->LoadCore(Vdac4BomzhCore::kUserCode, version), 0);
     auto queue = [&](std::initializer_list<uint32_t> words) {
@@ -345,6 +346,7 @@ TEST_F(Vdac4Tang_Test, Quake2StateRestoresAcrossCoreLoadAndBack)
 TEST_F(Vdac4Tang_Test, Quake2ReplayFeedEpochAndLivePart)
 {
     PastEspBoot();
+    Tang()->SetQ2Clock(nullptr);  // the queue untimed: the feed runs twice at one ESP time
     const uint64_t epoch = Tang()->Q2Epoch();
     uint32_t version = 0;
     ASSERT_EQ(Tang()->LoadCore(Vdac4BomzhCore::kUserCode, version), 0);

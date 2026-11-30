@@ -14,9 +14,13 @@
 ///   into the window)   0x90 MARK   0xEC SD_TRAIN   0xF0 BOOT   0x1000..0x1FFC the 4 KB read window
 ///   0x40000..0x7FFFC the command queue (2048 words).
 ///
-/// Timing: the model draws a command as soon as its last word arrives, so the queue is always empty to the ESP
-/// (FIFO_FREE 2048) and an SDRAM copy into the window is done when RD_LEN is written (rd_busy stays 0). WRITE
-/// data goes to SDRAM in pieces as it comes (the core streams it from the queue as well).
+/// Timing (SetClock): a command waits in the queue until the core is free, then the model draws it at once and the
+/// core stays busy for the cycles the RTL takes (a formula over the model's work counters, fitted to the RTL
+/// testbench, quake2.md §8.4); FRAME then waits for the next frame of the 720p60 output (swap_ack). So FIFO_FREE,
+/// FRAMES, MARK and bad_cmd lag the ESP's writes as on the board and the ESP waits for queue space. Without a clock
+/// every command runs when its last word arrives (FIFO_FREE stays 2048). An SDRAM copy into the window is done when
+/// RD_LEN is written (rd_busy stays 0), after the commands the core finished by then. WRITE data goes to the queue in
+/// pieces as it comes (the core streams it to SDRAM as well).
 ///
 /// Back to slot 0 (boot_req): BOOT written over the LINK; the Evo's reset (the FT812 RST_PULSE 68 00 00 the Evo
 /// BIOS sends over the SPI); or M_SEL was 1 and is now 0 with the Evo's SPI quiet for 0.5 s. The Evo's other SPI
@@ -24,6 +28,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
+#include <functional>
 #include <vector>
 
 struct bz_s;
@@ -77,7 +83,19 @@ public:
     uint64_t ShownSerial() const { return _shownSerial; }
     /// endregion
 
-    uint32_t LinkRead(uint32_t address) const;
+    /// The time the core runs by, in ns (the ESP's clock: the writes and reads of the queue are the ESP's). Empty:
+    /// no timing, a command runs when its last word arrives
+    void SetClock(std::function<uint64_t()> nowNs);
+    /// The core's clock (clk_mem, 60.75 MHz) and its 720p60 output's frame
+    static constexpr uint64_t kCoreHz = 60'750'000;
+    static constexpr uint64_t kOutputFrameCycles = kCoreHz / 60;
+    /// The core runs the queue up to now: what it finished by then is in SDRAM and the registers. Reads and writes
+    /// of the LINK do it themselves; a state taken at another time (TTD) does it first. The state a time gives does
+    /// not depend on the calls before it (a replay that reads nothing reaches the same state)
+    void Advance();
+
+    /// Reads of FIFO_FREE, FREE_GRAY, FRAMES, MARK and STATUS run the queue up to now first
+    uint32_t LinkRead(uint32_t address);
     void LinkWrite(uint32_t address, uint32_t value);
 
     /// M_SEL as the core samples it (the Evo's plugin shows the Tang's picture: the reset rule's arming)
@@ -105,14 +123,27 @@ public:
         uint32_t width = 0, height = 0;
         bool badCommand = false;
         bool bootRequest = false;
+        // Timing (SetClock); not state: counted since the model was made
+        uint32_t queued = 0;        ///< words in the queue now (FIFO_FREE = 2048 - queued)
+        uint64_t busyCycles = 0;    ///< core cycles spent drawing (60.75 MHz)
+        uint64_t swapCycles = 0;    ///< core cycles FRAME waited for the output frame
+        uint64_t overflows = 0;     ///< words written while the queue was full (kept: the board drops them)
     };
     Stats GetStats() const;
 
 private:
     void Push(uint32_t word);
-    /// The command in _pending is whole: run it
-    void Execute();
+    /// A command (or a piece of WRITE data with its header) is whole: into the queue, then the core runs
+    void Enqueue(const uint32_t* words, uint32_t count, uint32_t linkWords);
     void FlushWrite();
+    /// The core runs the queue up to `now` (core cycles; UINT64_MAX: everything)
+    void AdvanceTo(uint64_t now);
+    /// Runs one command of the queue; its cost in core cycles
+    uint64_t Execute(const uint32_t* words, uint32_t count);
+    /// The ESP's time as core cycles (UINT64_MAX without a clock)
+    uint64_t NowCycles() const;
+    /// Words in the queue and being received
+    uint32_t QueuedWords() const;
     void CopyToWindow(uint32_t bursts);
     /// The SETUP's frames and z overlap one another (a draw may change the shown frame)
     void UpdateAliasing();
@@ -124,6 +155,21 @@ private:
     uint32_t _writeLeft = 0;
     uint32_t _writeAddress = 0;
     std::vector<uint32_t> _writeChunk;
+    // The queue: whole commands and WRITE pieces the core has not run yet, each with the time its last word came
+    struct Entry
+    {
+        uint32_t words = 0;
+        uint32_t linkWords = 0;      ///< the words of the ESP it holds (a WRITE piece's header is the model's own)
+        uint64_t arrival = 0;        ///< core cycles
+    };
+    std::deque<Entry> _entries;
+    std::deque<uint32_t> _queue;     ///< their words, in order
+    uint32_t _queuedLink = 0;        ///< the entries' linkWords
+    uint32_t _writeHeader = 0;       ///< the WRITE header's words, counted with its first piece
+    uint64_t _busyUntil = 0;         ///< the core is free from here (core cycles)
+    uint64_t _lastArrival = 0;
+    uint64_t _clockOffset = 0;       ///< added to the ESP's time: it went back (an ESP reboot), the core's did not
+    std::vector<uint32_t> _running;  ///< the command Execute runs (not state)
 
     uint32_t _frames = 0;
     uint32_t _scratch = 0;
@@ -148,4 +194,8 @@ private:
     // Not state: derived from it (Load computes them again) or the recording's
     bool _aliased = false;           ///< UpdateAliasing
     uint64_t _shownSerial = 0;
+    std::function<uint64_t()> _clock;
+    uint64_t _busyCycles = 0;
+    uint64_t _swapCycles = 0;
+    uint64_t _overflows = 0;
 };

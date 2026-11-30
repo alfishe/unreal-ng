@@ -5,7 +5,7 @@ fixed, and checked on macOS, Linux (.238), Windows and the Steam Deck where it a
 
 - [x] 0. Video Synchronization window: tiles, only what judges the mode in effect (`0d30e77ea`)
 - [ ] 1. One VRR verdict for every presenter (V1-V5 in code, `9c45c7c79`; hardware checks: G-Sync on .101, ProMotion)
-- [ ] 2. A waiting present is replaced: the timed GL swap done (a pile of two); Vulkan and Metal: back-pressure in
+- [x] 2. A waiting present is replaced: the timed GL swap done (a pile of two); Vulkan and Metal: back-pressure in
   the window (`PresentSlot`, README 1.2), Metal's pool full held too and its lead no longer widened by the pool's
   waits; unit tests positive and negative, live on Metal and on Vulkan FIFO on the Deck (README 1.2). Found on the
   way and fixed: K10, K7. GL against Vulkan on the Deck measured (README 1.15): Vulkan costs 0.7 W and twice the GPU's
@@ -34,7 +34,7 @@ fixed, and checked on macOS, Linux (.238), Windows and the Steam Deck where it a
   quarter of the scenes); keepInk's tiles 1.2-23 times faster instead, true color 8.9 -> 0.4 ms (README 1.17). The
   wall's software grid closed without smooth motion (README 1.17). Open: a real low-end machine, the game cadence
   modes by it
-- [ ] 8. The seams of the temporal filters (README 1.11): D1-D9 fixed with a test each, the frame copy skipped for
+- [x] 8. The seams of the temporal filters (README 1.11): D1-D9 fixed with a test each, the frame copy skipped for
   the version held, the wall's auto per tile; each test fails with its fix undone (gcc, .74). D2b: the smooth guard
   steps down after three bad windows in a row, counts nothing in a window's first 3 s, retries after 10 s doubling to
   5 min. D2c: the Video Synchronization box shows the setting, not the step in effect. The live check of ZX DLSS with
@@ -45,3 +45,6 @@ fixed, and checked on macOS, Linux (.238), Windows and the Steam Deck where it a
   the presenter draws ~40 ms ahead), fixed, and D13 (whole runs every present a refresh late, evenly: the compositor's,
   not the drawing's, with or without ZX DLSS; the guard stepped down to a blend as late), fixed: the guard counts
   steps of the lag, not lates. The earlier ~5 % lates were the window hidden under a full-screen remote desktop client
+
+What is left needs hardware not at hand: G-Sync on .101 and ProMotion (1), a Linux VRR display (4), a sleep on
+hardware and a Wayland client for V7 (5), 75-240 Hz and hi-res displays (6), a real low-end machine (7).
