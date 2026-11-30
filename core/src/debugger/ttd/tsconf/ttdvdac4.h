@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -88,6 +89,7 @@ public:
     static constexpr size_t kJournalLimit = 256 * 1024;
 
     explicit TTDVdac4EspCpu(Vdac4Board& board);
+    ~TTDVdac4EspCpu() override;
 
     /// Whole state: the host now and its memory, zero runs dropped (a live save, a tool edit)
     size_t TTDStateSize() const override;
@@ -151,6 +153,7 @@ public:
     const uint64_t* MemoryHashes() const { return _memSum; }
 
 private:
+    class Q2Feeder;
     void MarkAllMemory();
     uint64_t HostHash() const;
 
@@ -195,12 +198,19 @@ private:
         uint32_t length = 0;           ///< the journal's length at the capture
         std::vector<uint8_t> state;    ///< the host's state
         std::map<uint32_t, uint32_t> reads;
-        std::vector<uint8_t> q2State;  ///< the Quake II core's (empty: not running)
     };
     struct WindowStep  ///< capture i -> i + 1: the pages that changed
     {
         std::vector<uint32_t> pages;   ///< region << 24 | page
         std::vector<uint8_t> before, after;
+    };
+    /// The Quake II core's part of the window: the replay's core thread (Q2Feeder) takes it at each capture, so it
+    /// is apart from the ESP's (the main thread's) until the feeder drained
+    struct WindowQ2
+    {
+        std::vector<std::vector<uint8_t>> states;  ///< per capture: Vdac4BomzhCore::Save (empty: not running)
+        std::vector<WindowStep> steps;             ///< the SDRAM's pages (region 3)
+        size_t bytes = 0;
     };
     struct ScrubWindow
     {
@@ -208,10 +218,11 @@ private:
         bool q2 = false;
         std::vector<uint8_t> journal;  ///< the longest journal replayed into it
         std::vector<WindowCapture> entries;
-        std::vector<WindowStep> steps;
+        std::vector<WindowStep> steps;   ///< the ESP memory's pages (regions 0-2)
+        WindowQ2 core;
         std::vector<uint8_t> shadow[4];  ///< the memory at entries[at]: psram, sram, rom, the SDRAM
         size_t at = 0;
-        size_t bytes = 0;
+        size_t bytes = 0;                ///< the ESP part's (core.bytes apart)
         /// The ESP memory's piece hashes and sums of the shadow, moved with it page by page: a load the window
         /// serves takes them instead of hashing 8.7 MB
         std::vector<uint64_t> pieceHash[3];
@@ -223,14 +234,24 @@ private:
     /// The live memory to the shadow (the pages that differ), the shadow to entries[to] first
     void WindowMoveTo(size_t to, Vdac4BomzhCore* q2);
     void WindowSyncLive(Vdac4BomzhCore* q2);
-    /// The capture now (the replay stopped at `length`): its state and the pages that changed since the last one
+    /// The capture now (the replay stopped at `length`): its state and the pages that changed since the last one.
+    /// The Quake II core's part goes through the feeder when it runs (the core reaches the capture there)
     void WindowAppend(uint32_t length, Vdac4BomzhCore* q2);
+    /// The core's part of a capture: its state and the SDRAM pages that changed (any thread; nothing else of the
+    /// window)
+    static void WindowAppendQ2(ScrubWindow& w, Vdac4BomzhCore* q2);
     void WindowStart(uint64_t keyHash, Vdac4BomzhCore* q2);
     uint8_t* WindowRegion(size_t r, Vdac4BomzhCore* q2, size_t& size) const;
     /// The shadow's piece `page` of ESP region `r` changed: its hash and the region's sum follow
     void WindowRehash(size_t r, size_t page);
     ScrubWindow _window;
     std::vector<uint32_t> _bounds;  ///< the journal's length at each capture of this span after its keyframe
+    /// The Quake II core of a replay on a thread of its own (made on first use): it runs the ESP's LINK writes
+    /// while the ESP goes on (ttd-design.md §13)
+    std::unique_ptr<Q2Feeder> _feeder;
+    /// A window replay with the ESP memory's write watch since the shadow was the live memory: a capture compares
+    /// only the pages written
+    bool _windowWatch = false;
 
     Vdac4Board& _board;
     TTDRegionTracker _trackers[3];

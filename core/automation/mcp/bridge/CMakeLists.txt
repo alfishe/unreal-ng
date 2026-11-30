@@ -17,6 +17,9 @@ add_executable(${PROJECT_NAME}
     src/mini-http.h
 )
 
+find_package(Threads REQUIRED)
+target_link_libraries(${PROJECT_NAME} PRIVATE Threads::Threads)
+
 if (WIN32)
     # Covers MSVC and MinGW (the #pragma comment(lib) only helps MSVC)
     target_link_libraries(${PROJECT_NAME} PRIVATE ws2_32)

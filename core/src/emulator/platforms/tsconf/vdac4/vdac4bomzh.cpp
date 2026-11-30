@@ -153,10 +153,18 @@ void Vdac4BomzhCore::SetClock(std::function<uint64_t()> nowNs)
 
 uint64_t Vdac4BomzhCore::NowCycles() const
 {
-    if (!_clock)
+    if (_pinned ? _pinnedNs == UINT64_MAX : !_clock)
         return UINT64_MAX;
     // ns x 60.75 MHz: x 243 / 4000
-    return _clock() * 243 / 4000 + _clockOffset;
+    return (_pinned ? _pinnedNs : _clock()) * 243 / 4000 + _clockOffset;
+}
+
+void Vdac4BomzhCore::LinkWriteAt(uint32_t address, uint32_t value, uint64_t nowNs)
+{
+    _pinned = true;
+    _pinnedNs = nowNs;
+    LinkWrite(address, value);
+    _pinned = false;
 }
 
 uint32_t Vdac4BomzhCore::QueuedWords() const

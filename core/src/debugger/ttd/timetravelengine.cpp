@@ -12,6 +12,7 @@
 
 #include "debugger/ttd/engine/ttdsessionfile.h"
 #include "debugger/ttd/ttdcompression.h"
+#include "common/threadpool.h"
 
 namespace ttd
 {
@@ -2184,6 +2185,33 @@ TTDRestoreResult TimeTravelEngine::RestoreToMemory(size_t index, const TTDWritte
         decoded.pieceSlots.resize(_regions.size());
         std::fill(decoded.ids.begin(), decoded.ids.end(), kUnknown);   // the slots stay, their content goes
     }
+    // A piece of memory gets a slot of the decoded copy the first time it is decoded from it; a zero piece needs none
+    auto giveSlot = [&decoded](uint32_t r, uint32_t p) {
+        uint32_t& slot = decoded.pieceSlots[r][p];
+        if (slot != DecodedMemory::kNoSlot)
+            return;
+        slot = static_cast<uint32_t>(decoded.ids.size());
+        decoded.ids.push_back(kUnknown);
+        if (decoded.ids.size() > decoded.chunks.size() * DecodedMemory::kChunkPieces)
+            decoded.chunks.push_back(std::make_unique<uint8_t[]>(DecodedMemory::kChunkPieces * kTTDPieceSize));
+    };
+    // The pieces decoded straight into memory, each on its own bytes, its own slot and its own _inMemory entry: they
+    // run on the decode pool's threads (a seek far from the last restore decodes megabytes; the work and the bytes
+    // are the same in any order). Gathered first, here; their outcomes counted after, in order
+    struct PieceJob
+    {
+        uint32_t r, p;
+        TTDPieceId target;
+        bool memoryKnown;   ///< memory holds _inMemory[r][p], unwritten: move it along the chain first
+        enum Outcome : uint8_t
+        {
+            Decoded,
+            Damaged,
+            NeedsSlot   ///< the chain move failed and the copy has no slot yet: done after, on this thread
+        } outcome;
+    };
+    std::vector<PieceJob> jobs;
+    std::vector<uint32_t> restoredRegions;
     std::vector<TTDPieceId> map;
     for (uint32_t r = 0; r < _regions.size(); ++r)
     {
@@ -2196,14 +2224,18 @@ TTDRestoreResult TimeTravelEngine::RestoreToMemory(size_t index, const TTDWritte
             std::fill(_inMemory[r].begin(), _inMemory[r].end(), kUnknown);
             continue;
         }
+        restoredRegions.push_back(r);
         BuildMap(index, r, map);
+        if (decoded.pieceSlots[r].size() != map.size())
+            decoded.pieceSlots[r].resize(map.size(), DecodedMemory::kNoSlot);
         uint8_t piece[kTTDPieceSize];
         for (uint32_t p = 0; p < map.size(); ++p)
         {
             const TTDPieceId target = map[p];
             if (target == TTDPieceStore::kNone)
                 continue;
-            if (_inMemory[r][p] == target && !(written && written(r, p)))
+            const bool unwritten = !(written && written(r, p));
+            if (_inMemory[r][p] == target && unwritten)
             {
                 local.piecesSkipped++;
                 continue;
@@ -2212,53 +2244,19 @@ TTDRestoreResult TimeTravelEngine::RestoreToMemory(size_t index, const TTDWritte
             // SMUC EEPROM, 2 KB) is decoded aside: only its real bytes reach memory
             const size_t offset = size_t(p) * kTTDPieceSize;
             const bool partial = offset + kTTDPieceSize > desc.bytes;
-            uint8_t* dst = (desc.restorePiece || partial) ? piece : desc.memory + offset;
-            // Memory that holds a known version of the same chain moves by the differences between the two (the
-            // picture's restore of the frame before a seek's, a replay's next checkpoint: one difference, not the
-            // chain; P1.S10 seek tails). Its bytes are unwritten: the written pieces were not skipped above
-            bool damaged = false;
-            if (dst != piece && _inMemory[r][p] != kUnknown && !(written && written(r, p)) &&
-                _store->DecodeFrom(target, _inMemory[r][p], dst, damaged))
+            if (!desc.restorePiece && !partial)
             {
-                _inMemory[r][p] = target;
-                local.piecesDecoded++;
+                // Memory that holds a known version of the same chain moves by the differences between the two (the
+                // picture's restore of the frame before a seek's, a replay's next checkpoint: one difference, not the
+                // chain; P1.S10 seek tails). Its bytes are unwritten: the written pieces were not skipped above.
+                // Memory not known: from the decoded copy (as it is, moved along its chain, or decoded again)
+                const bool memoryKnown = _inMemory[r][p] != kUnknown && unwritten;
+                if (!memoryKnown && _store->EncodingOf(target) != TTDPieceStore::Encoding::Zero)
+                    giveSlot(r, p);
+                jobs.push_back({r, p, target, memoryKnown, PieceJob::Decoded});
                 continue;
             }
-            if (dst != piece && _store->EncodingOf(target) != TTDPieceStore::Encoding::Zero)
-            {
-                // Memory not known: from the decoded copy (as it is, moved along its chain, or decoded again). A
-                // piece gets a slot the first time it is decoded so; a zero piece needs none
-                std::vector<uint32_t>& pieceSlot = decoded.pieceSlots[r];
-                if (pieceSlot.size() != map.size())
-                    pieceSlot.resize(map.size(), DecodedMemory::kNoSlot);
-                if (pieceSlot[p] == DecodedMemory::kNoSlot)
-                {
-                    pieceSlot[p] = static_cast<uint32_t>(decoded.ids.size());
-                    decoded.ids.push_back(kUnknown);
-                    if (decoded.ids.size() > decoded.chunks.size() * DecodedMemory::kChunkPieces)
-                        decoded.chunks.push_back(std::make_unique<uint8_t[]>(DecodedMemory::kChunkPieces * kTTDPieceSize));
-                }
-                const uint32_t slot = pieceSlot[p];
-                TTDPieceId& have = decoded.ids[slot];
-                uint8_t* copy = decoded.chunks[slot / DecodedMemory::kChunkPieces].get() +
-                                size_t(slot % DecodedMemory::kChunkPieces) * kTTDPieceSize;
-                bool copyDamaged = false;
-                if (have != target &&
-                    !(have != kUnknown && _store->DecodeFrom(target, have, copy, copyDamaged)) &&
-                    !_store->Decode(target, copy))
-                {
-                    have = kUnknown;
-                    result.Add(DamageIssue(index, r, p));
-                    _inMemory[r][p] = kUnknown;
-                    continue;
-                }
-                have = target;
-                std::memcpy(dst, copy, kTTDPieceSize);
-                _inMemory[r][p] = target;
-                local.piecesDecoded++;
-                continue;
-            }
-            if (!_store->Decode(target, dst))
+            if (!_store->Decode(target, piece))
             {
                 result.Add(DamageIssue(index, r, p));
                 _inMemory[r][p] = kUnknown;
@@ -2266,14 +2264,89 @@ TTDRestoreResult TimeTravelEngine::RestoreToMemory(size_t index, const TTDWritte
             }
             if (desc.restorePiece)
                 desc.restorePiece(p, piece);
-            else if (partial)
+            else
                 std::memcpy(desc.memory + offset, piece, desc.bytes - offset);
             _inMemory[r][p] = target;
             local.piecesDecoded++;
         }
-        if (desc.onRestored)
-            desc.onRestored();
     }
+
+    // One piece into memory; `mayGiveSlot` only on this thread (the slots' tables grow)
+    auto decodePiece = [this, &decoded, &giveSlot](PieceJob& job, bool mayGiveSlot) {
+        uint8_t* dst = _regions[job.r].memory + size_t(job.p) * kTTDPieceSize;
+        TTDPieceId& inMemory = _inMemory[job.r][job.p];
+        bool damaged = false;
+        if (job.memoryKnown && _store->DecodeFrom(job.target, inMemory, dst, damaged))
+        {
+            inMemory = job.target;
+            job.outcome = PieceJob::Decoded;
+            return;
+        }
+        if (_store->EncodingOf(job.target) != TTDPieceStore::Encoding::Zero)
+        {
+            if (decoded.pieceSlots[job.r][job.p] == DecodedMemory::kNoSlot)
+            {
+                if (!mayGiveSlot)
+                {
+                    job.outcome = PieceJob::NeedsSlot;
+                    return;
+                }
+                giveSlot(job.r, job.p);
+            }
+            const uint32_t slot = decoded.pieceSlots[job.r][job.p];
+            TTDPieceId& have = decoded.ids[slot];
+            uint8_t* copy = decoded.chunks[slot / DecodedMemory::kChunkPieces].get() +
+                            size_t(slot % DecodedMemory::kChunkPieces) * kTTDPieceSize;
+            bool copyDamaged = false;
+            if (have != job.target && !(have != kUnknown && _store->DecodeFrom(job.target, have, copy, copyDamaged)) &&
+                !_store->Decode(job.target, copy))
+            {
+                have = kUnknown;
+                inMemory = kUnknown;
+                job.outcome = PieceJob::Damaged;
+                return;
+            }
+            have = job.target;
+            std::memcpy(dst, copy, kTTDPieceSize);
+            inMemory = job.target;
+            job.outcome = PieceJob::Decoded;
+            return;
+        }
+        if (!_store->Decode(job.target, dst))
+        {
+            inMemory = kUnknown;
+            job.outcome = PieceJob::Damaged;
+            return;
+        }
+        inMemory = job.target;
+        job.outcome = PieceJob::Decoded;
+    };
+    const int count = static_cast<int>(jobs.size());
+    if (count >= kParallelRestorePieces)
+    {
+        if (!_decodePool)
+            _decodePool = std::make_unique<ThreadPool>(kRestoreThreads - 1, "ttd-restore");
+        const int chunks = std::min(count / (kParallelRestorePieces / 2), 4 * kRestoreThreads);
+        _decodePool->ParallelFor(count, chunks, [&jobs, &decodePiece](int begin, int end) {
+            for (int i = begin; i < end; ++i)
+                decodePiece(jobs[size_t(i)], false);
+        });
+    }
+    else
+        for (PieceJob& job : jobs)
+            decodePiece(job, true);
+    for (PieceJob& job : jobs)
+    {
+        if (job.outcome == PieceJob::NeedsSlot)
+            decodePiece(job, true);
+        if (job.outcome == PieceJob::Damaged)
+            result.Add(DamageIssue(index, job.r, job.p));
+        else
+            local.piecesDecoded++;
+    }
+    for (uint32_t r : restoredRegions)
+        if (_regions[r].onRestored)
+            _regions[r].onRestored();
     local.linksDecoded = _store->GetWork().linksDecoded - linksBefore;
     if (stats)
         *stats = local;
