@@ -10,6 +10,7 @@
 #include "_helpers/gsslot.h"
 #include "_helpers/soundcardscope.h"
 #include "_helpers/testwaithelper.h"
+#include "base/featuremanager.h"
 #include "debugger/analyzers/sectiontimer/sectiontimeranalyzer.h"
 #include "debugger/callbacks/scriptcallbacks.h"
 #include "debugger/debugmanager.h"
@@ -404,6 +405,8 @@ TEST_F(DebugEventHub_Test, SectionTimerEventsCarryTheStop)
     Inbox inbox;
     _hub.HandleMessage(&inbox, R"({"op":"subscribe","id":"s","emulator":")" + emulator->GetId() + R"(","topics":["debug"]})",
                        inbox.Sender());
+    // The feature on starts the timer with the default markers: a first started, before the spec's own
+    ASSERT_TRUE(context->pFeatureManager->setFeature(Features::kSectionTimer, true));
     auto timerEvents = [&inbox] {
         std::vector<Json::Value> found;
         for (const Json::Value& event : inbox.Events())
@@ -416,6 +419,7 @@ TEST_F(DebugEventHub_Test, SectionTimerEventsCarryTheStop)
     SectionTimerAnalyzer::Spec spec;
     spec.sections = {"Work=#8001:#8005"};
     spec.breakIf = {"Work>834"};
+    spec.opcodes = SectionTimerAnalyzer::Opcodes::Off;
     std::string error;
     ASSERT_TRUE(timer->Start(spec, error)) << error;
     emulator->RunNFrames(2);  // skips breakpoints: no stop, no break
@@ -425,9 +429,12 @@ TEST_F(DebugEventHub_Test, SectionTimerEventsCarryTheStop)
     ASSERT_TRUE(emulator->LastDirectStop().hit);
     timer->Clear();
     EXPECT_TRUE(timer->Stop());
-    ASSERT_TRUE(TestWait::For([&] { return timerEvents().size() == 4; }, std::chrono::seconds(2)))
+    ASSERT_TRUE(TestWait::For([&] { return timerEvents().size() == 6; }, std::chrono::seconds(2)))
         << timerEvents().size();
-    const std::vector<Json::Value> events = timerEvents();
+    std::vector<Json::Value> events = timerEvents();
+    EXPECT_EQ(events[0]["event"].asString(), "section_timer_started") << "the feature's start";
+    EXPECT_EQ(events[1]["event"].asString(), "section_timer_stopped") << "the spec's start replaces it";
+    events.erase(events.begin(), events.begin() + 2);
     EXPECT_EQ(events[0]["event"].asString(), "section_timer_started");
     EXPECT_EQ(events[1]["event"].asString(), "section_timer_break");
     EXPECT_EQ(events[1]["condition"].asString(), "Work>834");

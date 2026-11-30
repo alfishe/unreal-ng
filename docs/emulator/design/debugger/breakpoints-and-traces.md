@@ -625,7 +625,31 @@ so the catalog has no topic of its own.
 code sections take while the machine runs at full speed: exec taps on the markers (an entry and one or more exits per
 section) and on `int_accept` / `int_return`, no stop per marker, no script. The commands on every plane are in
 [command-interface §5.5c](../control-interfaces/command-interface.md#55c-section-timer); a worked example with a
-demo is `data/examples/01-section-timing` (`profile_sections.py --native`).
+demo is `data/examples/01-section-timing` (`profile_sections.py --native`); the agent recipe is
+[`.recipe/analysis/section-timer-markers.md`](../../../../.recipe/analysis/section-timer-markers.md).
+
+- **On demand.** The feature `sectiontimer` (alias `st`, off by default, not saved in `features.ini`) gates the timer.
+  Off: a start or a marker edit is refused on every plane naming the feature (REST 409), nothing is armed, the
+  timer holds no memory. Switching it on starts the timer with the default markers and answers which opcode markers
+  are on (or why none); switching it off stops the timer and frees its sections, passes, stack words and statistics.
+- **Marker pairs.** Two kinds, side by side in one timer:
+  - *Address pairs*: an entry address and one or more exits (labels or numbers).
+  - *Opcode markers*: the code marks itself with an `LD r,r` of one register, a no-op on the Z80. By default
+    `op1` = `LD B,B` (#40) start / `LD C,C` (#49) end and `op2` = `LD D,D` (#52) / `LD E,E` (#5B); a spec may name
+    its own pairs from #40 #49 #52 #5B #64 #6D #7F (each opcode once) or leave them out (`opcodes: false`). They are
+    on unless the spec turns them off. **Sprinter** (its PLD accelerator takes `LD r,r` of one register as commands)
+    and **ZX Spectrum Next** never get them: asking for them there is refused with the reason; address pairs work.
+  - Opcode detection: when opcode taps are armed (`BreakpointManager::SetOpcodeTaps`, bit `kExecOpcodeTaps` of
+    `hasExec`), the instruction-start check the exec taps already run (`HandlePCChange` / `HandlePCTaps`, the
+    `execTapHold` branch of both the native step and `EngineStep`) reads the opcode at PC side-effect-free from the
+    current mapping and looks it up in a 256-entry table; silent in a TTD replay and a tool's access, on a halted CPU
+    and on the step on from a stop at that instruction. Main Z80 only.
+  - Where an opcode marker and an address marker meet on one instruction, both are applied in nesting order (the
+    exits of the innermost open passes first, then the entries), so equal bounds of the two kinds nest cleanly.
+- **Live edits.** The pairs can be listed, added, changed and removed one at a time, and the opcode markers switched
+  off and on, also while the timer runs: the CPU is held, the taps re-armed. An unchanged section keeps its
+  statistics and passes; a changed or removed one loses them. Switching the opcode markers off keeps their pairs for
+  switching them on again.
 
 - **Time.** Global T-states: frame x frame length + T in the frame, read at the start of the marker's instruction, so
   a pass may cross frames. Gross = exit minus entry; net = gross minus the interrupts accepted inside the pass, each
@@ -637,9 +661,13 @@ demo is `data/examples/01-section-timing` (`profile_sections.py --native`).
   drops the passes above it; an exit with no open pass is an orphan once the section was entered. An address that
   is both an exit and an entry closes first.
 - **Results.** Per section count, min, max, average, net min / max / average, interrupted passes, the last pass and
-  where the longest started; the passes one by one up to `capacity` (100000 by default; the statistics count all);
-  marker hits, orphans, dropped and open passes. Read at any time, running or paused: the timer takes a lock per
-  marker hit, a reader copies under it.
+  where the longest started; marker hits, orphans, dropped and open passes. Each pass records its section, start
+  frame and T, gross, net, interrupts inside and SP at the start; `stack: true` adds the top 8 stack words at the
+  start (a parallel buffer, nothing when off). The passes are a ring of the last `capacity` (100000 by default, at
+  most 10000000), allocated as they come; the statistics count all of them, the answer says `passes_total`,
+  `passes_kept` and `passes_overwritten`. A read pages them oldest first (`offset` / `limit`, 1000 by default, at most
+  10000 a call). Read at any time, running or paused: the timer takes a lock per marker hit, a reader copies under
+  it.
 - **Stop on a slow pass.** A break condition `[net:]NAME<op>T` stops the machine at the exit of the pass that meets
   it, before the exit's instruction: the tap asks the breakpoint manager for a stop (`StopAtThisTap`), the hit then
   goes through `Emulator::OnBreakpointHit` as an execution breakpoint's would (a pause with the reason breakpoint on
@@ -647,14 +675,20 @@ demo is `data/examples/01-section-timing` (`profile_sections.py --native`).
   it stops the runs that honour breakpoints: the machine's own run, `steps`, `run_until` / `run_until_pc` with
   `breakpoints: true`; `run_frames` and the other runs that skip breakpoints measure and never stop, and record no
   stop (the tap asks `TapStopsHere` first).
-- **Events.** `NC_SECTION_TIMER` (`SectionTimerPayload`): started, stopped, cleared, and break with the pass at a
-  stop, posted out of the timer's lock; the WebSocket sends them as `section_timer_*` on `debug.events`.
-- **Cost.** A marker hit is a tap: the instruction-start check the taps already need, a lock and a few stores. In
+- **Events.** `NC_SECTION_TIMER` (`SectionTimerPayload`): started, stopped, cleared, markers (a live edit), and
+  break with the pass at a stop, posted out of the timer's lock; the WebSocket sends them as `section_timer_*` on
+  `debug.events`.
+- **Cost.** Off (the feature, or the timer stopped): nothing is armed, `execTapHold` is as without the timer, the
+  instruction start has no extra work. With exec breakpoints and no opcode markers, one more bit test inside the
+  branch already taken. With opcode markers on, every instruction start takes the tap branch and a side-effect-free
+  read plus a table lookup. A marker hit is a tap: the instruction-start check the taps already need, a lock and a
+  few stores. In
   POC 050 (`tools/poc/050-section-timing-taps`) the timer was within noise of no taps at all on the demo and on a
   marker hit 558 times a frame, 4.7x faster than the same timer in a Lua hook there; its passes matched the stepping
   reference exactly on the 48K and the Pentagon.
-- **Limits.** The markers are CPU addresses (a paged-out copy of the code at the same address counts too); the main
-  Z80 only.
+- **Limits.** The address markers are CPU addresses (a paged-out copy of the code at the same address counts too);
+  an opcode marker counts wherever the code runs (also an `LD B,B` the program uses for its own ends); the main Z80
+  only.
 
 ## 11. Import and export
 

@@ -27,14 +27,18 @@
         "Feature id or alias (e.g., sound, breakpoints, calltrace, turbomode / turbo)";
     paths["/api/v1/emulator/{id}/feature/{name}"]["get"]["parameters"][1]["schema"]["type"] = "string";
     paths["/api/v1/emulator/{id}/feature/{name}"]["get"]["responses"]["200"]["description"] =
-        "Feature state in effect (a feature TTD holds off reads as disabled)";
+        "Feature state in effect (a feature TTD holds off reads as disabled). A feature with an effect that depends on "
+        "the machine adds `detail` (one line) and its fields: sectiontimer adds active, pairs[] and opcode_markers "
+        "{enabled, allowed, reason, pairs, text}";
     paths["/api/v1/emulator/{id}/feature/{name}"]["get"]["responses"]["404"]["description"] =
         "Unknown emulator id or unknown feature";
 
     paths["/api/v1/emulator/{id}/feature/{name}"]["put"]["summary"] = "Enable or disable a feature";
     paths["/api/v1/emulator/{id}/feature/{name}"]["put"]["description"] =
         "Body {\"enabled\": true|false}. POST to the same path does the same. Disabling always succeeds; "
-        "enabling a feature that time-travel debugging holds off answers 409 (see the 409 response).";
+        "enabling a feature that time-travel debugging holds off answers 409 (see the 409 response). The answer "
+        "carries `detail` and the feature's fields as GET does; for sectiontimer on, which opcode markers the timer "
+        "took (or why none: Sprinter, Next), also appended to `message`.";
     paths["/api/v1/emulator/{id}/feature/{name}"]["put"]["tags"].append("Feature Management");
     paths["/api/v1/emulator/{id}/feature/{name}"]["put"]["parameters"][0]["name"] = "id";
     paths["/api/v1/emulator/{id}/feature/{name}"]["put"]["parameters"][0]["in"] = "path";

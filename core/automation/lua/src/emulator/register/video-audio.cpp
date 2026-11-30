@@ -506,18 +506,40 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
         return result;
     });
 
-    // Section timing (SectionTimerAnalyzer): section_timer_start{sections = {"Plasma", "spark=#8000:#8010"},
-    // break_if = {"Frame>69888"}, extra = {...}, recursive = false, frame_t = 0, capacity = N} -> the results
-    // without the passes, or nil and the reason; section_timer_stop(), section_timer_clear(),
-    // section_timer_result([offset [, limit]]) -> a table, section_timer_text() -> a table as text
+    // Section timing (SectionTimerAnalyzer), behind the feature 'sectiontimer' (feature_set("sectiontimer", true)):
+    // section_timer_start{sections = {"Plasma", "spark=#8000:#8010"}, break_if = {"Frame>69888"}, extra = {...},
+    // recursive = false, frame_t = 0, capacity = N, stack = false, opcodes = true|false, opcode_pairs = {"op1=b:c"}}
+    // -> the results without the passes (opcode_markers.text says which opcode markers are on), or nil and the
+    // reason; section_timer_stop(), section_timer_clear(), section_timer_result([offset [, limit <= 10000]]) -> a
+    // table, section_timer_text() -> a table as text. Live edits of the marker pairs: section_timer_markers() ->
+    // {active, pairs, opcode_markers}; section_timer_add("address"|"opcode", PAIR), section_timer_update(NAME,
+    // PAIR), section_timer_remove(NAME), section_timer_opcodes(on) -> true, or nil and the reason
     auto sectionTimer = [this]() -> SectionTimerAnalyzer* {
         Emulator* emulator = effectiveEmulator();
         return SectionTimerAnalyzer::Find(emulator ? emulator->GetContext() : nullptr);
     };
-    auto sectionTimerTable = [](sol::state_view view, const SectionTimerAnalyzer::Result& r) -> sol::table {
+    auto opcodeMarkersTable = [](sol::state_view view, const SectionTimerAnalyzer::OpcodeMarkers& m) -> sol::table {
         sol::table t = view.create_table();
+        t["enabled"] = m.enabled;
+        t["allowed"] = m.allowed;
+        t["reason"] = m.reason;
+        t["text"] = m.text;
+        sol::table pairs = view.create_table();
+        for (size_t i = 0; i < m.pairs.size(); i++)
+            pairs[i + 1] = view.create_table_with("name", m.pairs[i].name, "start", m.pairs[i].start, "end",
+                                                  m.pairs[i].end);
+        t["pairs"] = pairs;
+        return t;
+    };
+    auto sectionTimerTable = [opcodeMarkersTable](sol::state_view view,
+                                                  const SectionTimerAnalyzer::Result& r) -> sol::table {
+        sol::table t = view.create_table();
+        t["feature"] = r.feature;
         t["active"] = r.active;
         t["frame_t"] = r.frameT;
+        t["capacity"] = r.capacity;
+        t["stack"] = r.stack;
+        t["opcode_markers"] = opcodeMarkersTable(view, r.opcodeMarkers);
         sol::table sections = view.create_table();
         for (size_t i = 0; i < r.sections.size(); i++)
         {
@@ -525,11 +547,21 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
             const auto x = i < r.stats.size() ? r.stats[i] : SectionTimerAnalyzer::Stats{};
             sol::table one = view.create_table();
             one["name"] = section.name;
-            one["entry"] = section.entry;
-            sol::table exits = view.create_table();
-            for (size_t e = 0; e < section.exits.size(); e++)
-                exits[e + 1] = section.exits[e];
-            one["exits"] = exits;
+            if (section.kind == SectionTimerAnalyzer::Kind::Opcode)
+            {
+                one["kind"] = "opcode";
+                one["start_opcode"] = section.startOpcode;
+                one["end_opcode"] = section.endOpcode;
+            }
+            else
+            {
+                one["kind"] = "address";
+                one["entry"] = section.entry;
+                sol::table exits = view.create_table();
+                for (size_t e = 0; e < section.exits.size(); e++)
+                    exits[e + 1] = section.exits[e];
+                one["exits"] = exits;
+            }
             one["count"] = x.count;
             one["min"] = x.min;
             one["max"] = x.max;
@@ -551,12 +583,22 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
         for (size_t i = 0; i < r.passes.size(); i++)
         {
             const auto& p = r.passes[i];
-            passes[i + 1] = view.create_table_with("name", name(p.section), "frame", p.frame, "t", p.t, "elapsed",
-                                                   p.elapsed, "net", p.net, "interrupts", p.interrupts);
+            sol::table row = view.create_table_with("name", name(p.section), "frame", p.frame, "t", p.t, "elapsed",
+                                                    p.elapsed, "net", p.net, "interrupts", p.interrupts, "sp", p.sp);
+            if (i < r.stacks.size())
+            {
+                sol::table words = view.create_table();
+                for (size_t w = 0; w < r.stacks[i].size(); w++)
+                    words[w + 1] = r.stacks[i][w];
+                row["stack"] = words;
+            }
+            passes[i + 1] = row;
         }
         t["passes"] = passes;
+        t["first"] = r.first;
         t["passes_total"] = r.passesTotal;
         t["passes_kept"] = r.passesKept;
+        t["passes_overwritten"] = r.overwritten;
         t["hits"] = r.hits;
         t["orphan"] = r.orphans;
         t["dropped"] = r.dropped;
@@ -566,7 +608,7 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
             const auto& p = r.stop.pass;
             t["stopped"] = view.create_table_with("condition", r.stop.condition, "section", name(p.section), "frame",
                                                   p.frame, "t", p.t, "elapsed", p.elapsed, "net", p.net,
-                                                  "interrupts", p.interrupts);
+                                                  "interrupts", p.interrupts, "sp", p.sp);
         }
         return t;
     };
@@ -606,6 +648,11 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
             spec.recursive = t.get_or("recursive", false);
             spec.frameT = t.get_or("frame_t", 0u);
             spec.capacity = t.get_or("capacity", SectionTimerAnalyzer::kDefaultCapacity);
+            spec.stack = t.get_or("stack", false);
+            sol::object opcodes = t["opcodes"];
+            if (opcodes.is<bool>())
+                spec.opcodes = opcodes.as<bool>() ? SectionTimerAnalyzer::Opcodes::On : SectionTimerAnalyzer::Opcodes::Off;
+            spec.opcodePairs = strings(t, "opcode_pairs");
         }
         std::string error;
         if (!timer->Start(spec, error))
@@ -626,7 +673,82 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
         SectionTimerAnalyzer* timer = sectionTimer();
         if (!timer)
             return sol::lua_nil;
-        return sectionTimerTable(sol::state_view(ts), timer->GetResult(offset.value_or(0), limit.value_or(1000)));
+        const size_t count = std::min(limit.value_or(SectionTimerAnalyzer::kDefaultReadLimit),
+                                      SectionTimerAnalyzer::kMaxReadLimit);
+        return sectionTimerTable(sol::state_view(ts), timer->GetResult(offset.value_or(0), count));
+    });
+    lua.set_function("section_timer_markers", [sectionTimer, opcodeMarkersTable](sol::this_state ts) -> sol::object {
+        SectionTimerAnalyzer* timer = sectionTimer();
+        if (!timer)
+            return sol::lua_nil;
+        sol::state_view view(ts);
+        SectionTimerAnalyzer::OpcodeMarkers markers;
+        const std::vector<SectionTimerAnalyzer::Section> pairs = timer->ListPairs(&markers);
+        sol::table t = view.create_table();
+        t["active"] = timer->IsActive();
+        t["opcode_markers"] = opcodeMarkersTable(view, markers);
+        sol::table list = view.create_table();
+        for (size_t i = 0; i < pairs.size(); i++)
+        {
+            const auto& pair = pairs[i];
+            sol::table one = view.create_table_with(
+                "name", pair.name, "kind", pair.kind == SectionTimerAnalyzer::Kind::Opcode ? "opcode" : "address",
+                "text", SectionTimerAnalyzer::PairText(pair));
+            if (pair.kind == SectionTimerAnalyzer::Kind::Opcode)
+            {
+                one["start_opcode"] = pair.startOpcode;
+                one["end_opcode"] = pair.endOpcode;
+            }
+            else
+            {
+                one["entry"] = pair.entry;
+                sol::table exits = view.create_table();
+                for (size_t e = 0; e < pair.exits.size(); e++)
+                    exits[e + 1] = pair.exits[e];
+                one["exits"] = exits;
+            }
+            list[i + 1] = one;
+        }
+        t["pairs"] = list;
+        return t;
+    });
+    // An edit's answer: true, or nil and the reason
+    auto editResult = [](sol::this_state ts, bool ok, const std::string& error) -> std::tuple<sol::object, sol::object> {
+        sol::state_view view(ts);
+        if (ok)
+            return {sol::make_object(view, true), sol::lua_nil};
+        return {sol::lua_nil, sol::make_object(view, error)};
+    };
+    lua.set_function("section_timer_add", [sectionTimer, editResult](const std::string& kind, const std::string& pair,
+                                                                     sol::this_state ts) {
+        SectionTimerAnalyzer* timer = sectionTimer();
+        std::string error = "section timer not available";
+        bool ok = false;
+        if (timer && kind != "address" && kind != "opcode")
+            error = "kind is address or opcode: " + kind;
+        else if (timer)
+            ok = timer->AddPair(kind == "opcode" ? SectionTimerAnalyzer::Kind::Opcode : SectionTimerAnalyzer::Kind::Address,
+                                pair, error);
+        return editResult(ts, ok, error);
+    });
+    lua.set_function("section_timer_update", [sectionTimer, editResult](const std::string& name,
+                                                                        const std::string& pair, sol::this_state ts) {
+        SectionTimerAnalyzer* timer = sectionTimer();
+        std::string error = "section timer not available";
+        const bool ok = timer && timer->UpdatePair(name, pair, error);
+        return editResult(ts, ok, error);
+    });
+    lua.set_function("section_timer_remove", [sectionTimer, editResult](const std::string& name, sol::this_state ts) {
+        SectionTimerAnalyzer* timer = sectionTimer();
+        std::string error = "section timer not available";
+        const bool ok = timer && timer->RemovePair(name, error);
+        return editResult(ts, ok, error);
+    });
+    lua.set_function("section_timer_opcodes", [sectionTimer, editResult](bool on, sol::this_state ts) {
+        SectionTimerAnalyzer* timer = sectionTimer();
+        std::string error = "section timer not available";
+        const bool ok = timer && timer->SetOpcodeMarkers(on, error);
+        return editResult(ts, ok, error);
     });
     lua.set_function("section_timer_text", [sectionTimer]() -> std::string {
         SectionTimerAnalyzer* timer = sectionTimer();

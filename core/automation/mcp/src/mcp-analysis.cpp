@@ -36,9 +36,11 @@
 //                                       → GET|POST|DELETE /profiler/memory/watches, DELETE /profiler/memory/watches/{name}
 //   cpuprofile {op, ...}                → POST /cpuprofile/{op} (the CPU time per routine, profilecontrol.h; the
 //                                        answer's text is the core's)
-//   section_timer {op, sections, break_if, extra, recursive, frame_t, capacity, offset, limit}
-//                                       → POST /section-timer {action, ...} (start / stop / clear),
-//                                        GET /section-timer?text=true&offset=&limit= (status)
+//   section_timer {op, sections, break_if, extra, recursive, frame_t, capacity, stack, opcodes, opcode_pairs,
+//                  kind, pair, name, offset, limit}
+//                                       → POST /section-timer {action, ...} (start / stop / clear / add / update /
+//                                        remove / opcodes), GET /section-timer?text=true&offset=&limit= (status),
+//                                        GET /section-timer/markers (markers)
 //
 // analysis actions (the analysis layers, core analysis::Execute behind the routes):
 //   start {level?, mode?, record?} → POST /analysis/start
@@ -701,13 +703,22 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
         "(since? = a mark, top?, sort? self | inclusive | calls, callers?, beam?: self / inclusive T-states, permille, "
         "callers, JP entries / dispatches / abandoned frames said per routine), frames (last?, top?: the per-frame "
         "series), export (format kit | json | entries | sym | ann, path?, since?). "
-        "section_timer times code sections between marker addresses at full speed (exec taps, no stop per marker; "
-        "interrupts accounted exactly, net = gross minus the interrupts inside): op start (sections = NAME for the "
-        "labels NAME and NAME.End, or name=ENTRY:EXIT[,EXIT]; none = every label X with an X.End; break_if = "
-        "[net:]NAME<op>T pauses at the exit of the pass that meets it in a run that honours breakpoints - resume, "
-        "run_until with breakpoints true; run_frames skips them; extra?, recursive?, frame_t?, capacity?), then "
-        "run the machine; op status (default: the table per section - count, min, avg, max, net max, interrupted - "
-        "the stop; offset / limit add the passes), stop (results stay), clear.";
+        "section_timer times code sections between markers at full speed (exec taps, no stop per marker; "
+        "interrupts accounted exactly, net = gross minus the interrupts inside). It needs the feature sectiontimer "
+        "(emulator_control action feature, name sectiontimer, enabled true: starts the timer with the default "
+        "opcode markers; off stops it and frees its memory). Opcode markers: the code itself marks a section with "
+        "an LD r,r of one register, op1 = LD B,B (#40) start / LD C,C (#49) end, op2 = LD D,D (#52) / LD E,E "
+        "(#5B) by default; not on Sprinter (its accelerator) or ZX Spectrum Next. op start (sections = NAME for the "
+        "labels NAME and NAME.End, or name=ENTRY:EXIT[,EXIT]; none = every label X with an X.End; opcodes false: "
+        "no opcode markers; opcode_pairs [name=]START:END; break_if = [net:]NAME<op>T pauses at the exit of the "
+        "pass that meets it in a run that honours breakpoints - resume, run_until with breakpoints true; "
+        "run_frames skips them; extra?, recursive?, frame_t?, capacity? = passes kept, stack? = the top 8 stack "
+        "words of each pass), then run the machine; op status (default: the table per section - count, min, avg, "
+        "max, net max, interrupted - the stop; offset / limit page the passes oldest first, limit at most 10000; "
+        "a pass row is [name, frame, t, gross, net, interrupts, sp(, stack)]), stop (results stay), clear. Live "
+        "edits of the marker pairs, also while it runs (the other sections' results stay): op markers (the pairs "
+        "and the opcode markers' state), add (kind address | opcode, pair = name=ENTRY:EXIT[,EXIT] or "
+        "[name=]START:END), update (name, pair), remove (name), opcodes (opcodes true | false).";
     schema["properties"]["profiler"]["type"] = "string";
     schema["properties"]["profiler"]["enum"] = Json::Value(Json::arrayValue);
     for (const char* name : {"opcode", "memory", "calltrace", "porttrace", "all"})
@@ -718,7 +729,7 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
     schema["properties"]["name"]["type"] = "string";
     schema["properties"]["name"]["description"] =
         "analyzers: the analyzer id (trdos, editor-input, coverage, aylog, audiocapture, profile); memory_watch: the "
-        "watch's name; cpuprofile mark: the mark's name";
+        "watch's name; cpuprofile mark: the mark's name; section_timer update / remove: the pair's name";
     schema["properties"]["space"]["type"] = "string";
     schema["properties"]["space"]["description"] = "memory_counters: cpu (default), phys, ram, or a page ram5 / rom2 / cache0";
     schema["properties"]["length"]["type"] = "string";
@@ -765,7 +776,8 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
     schema["properties"]["frame_t"]["type"] = "integer";
     schema["properties"]["frame_t"]["description"] = "section_timer start: T-states a frame for the clock (0: the machine's)";
     schema["properties"]["offset"]["type"] = "integer";
-    schema["properties"]["offset"]["description"] = "section_timer status: the first pass to list (with limit)";
+    schema["properties"]["offset"]["description"] =
+        "section_timer status: the first kept pass to list, oldest first (with limit, at most 10000 a call)";
     schema["properties"]["target"]["type"] = "string";
     schema["properties"]["target"]["default"] = "auto";
     schema["properties"]["clear"]["type"] = "boolean";
@@ -796,7 +808,8 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
     schema["properties"]["max_gaps"]["description"] = "Maximum gap ranges for coverage_gaps (default 256)";
     schema["properties"]["limit"]["type"] = "integer";
     schema["properties"]["limit"]["default"] = 32;
-    schema["properties"]["limit"]["description"] = "Entry cap for profile_report / porttrace reads";
+    schema["properties"]["limit"]["description"] =
+        "Entry cap for profile_report / porttrace reads; section_timer status: passes a page (1000, at most 10000)";
     schema["properties"]["frames"]["type"] = "integer";
     schema["properties"]["frames"]["default"] = 10;
     schema["properties"]["frames"]["description"] = "Emulated frames to run for porttrace (1-1000)";
@@ -821,7 +834,26 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
         "vdac2_line_budget_set: draw and measure every FT812 frame, also while the monitor shows the Evo or turbo skips";
     for (const char* name : {"stack", "beam", "series", "reset", "drop"})
         schema["properties"][name]["type"] = "boolean";
-    schema["properties"]["stack"]["description"] = "cpuprofile start: routines with self / inclusive time (default true)";
+    schema["properties"]["stack"]["description"] =
+        "cpuprofile start: routines with self / inclusive time (default true); section_timer start: keep the top 8 "
+        "stack words of each pass (default false)";
+    schema["properties"]["opcodes"]["type"] = "boolean";
+    schema["properties"]["opcodes"]["description"] =
+        "section_timer start: false = no opcode markers (default on where the machine allows them); op opcodes: "
+        "switch them on or off";
+    schema["properties"]["opcode_pairs"]["type"] = "array";
+    schema["properties"]["opcode_pairs"]["items"]["type"] = "string";
+    schema["properties"]["opcode_pairs"]["description"] =
+        "section_timer start: opcode marker pairs [name=]START:END, START / END one of #40 #49 #52 #5B #64 #6D #7F "
+        "(or b c d e h l a), each opcode once (default op1=#40:#49, op2=#52:#5B)";
+    schema["properties"]["kind"]["type"] = "string";
+    schema["properties"]["kind"]["enum"] = Json::Value(Json::arrayValue);
+    for (const char* kind : {"address", "opcode"})
+        schema["properties"]["kind"]["enum"].append(kind);
+    schema["properties"]["kind"]["description"] = "section_timer add: the pair's kind (default address)";
+    schema["properties"]["pair"]["type"] = "string";
+    schema["properties"]["pair"]["description"] =
+        "section_timer add / update: name=ENTRY:EXIT[,EXIT] (kind address) or [name=]START:END (kind opcode)";
     schema["properties"]["beam"]["description"] = "cpuprofile start: self time per 1/64 of the frame; report: show it";
     schema["properties"]["series"]["description"] = "cpuprofile start: the per-frame series ring (default true)";
     schema["properties"]["reset"]["description"] = "cpuprofile start: a fresh window (default: go on with the last one)";
@@ -1410,20 +1442,47 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
                     // The passes only when asked for (a limit or an offset): the table is what an agent reads
                     const bool passes = args.isMember("limit") || args.isMember("offset");
                     const std::string query = "?text=true&offset=" + std::to_string(args.get("offset", 0).asUInt()) +
-                                              "&limit=" + std::to_string(passes ? args.get("limit", 100).asUInt() : 0u);
+                                              "&limit=" + std::to_string(passes ? args.get("limit", 1000).asUInt() : 0u);
                     ResolveAndForward(args, "GET", "/section-timer" + query, nullptr, caller, "Section timer", withText);
                     return;
                 }
-                if (op != "start" && op != "stop" && op != "clear")
+                if (op == "markers")
                 {
-                    done(ToolResult::Error("section_timer op: start, stop, clear or status"));
+                    ResolveAndForward(args, "GET", "/section-timer/markers", nullptr, caller, "Section timer markers",
+                                      withText);
+                    return;
+                }
+                if (op != "start" && op != "stop" && op != "clear" && op != "add" && op != "update" &&
+                    op != "remove" && op != "opcodes")
+                {
+                    done(ToolResult::Error(
+                        "section_timer op: start, stop, clear, status, markers, add, update, remove or opcodes"));
                     return;
                 }
                 Json::Value body(Json::objectValue);
                 body["action"] = op;
-                for (const char* name : {"sections", "break_if", "extra", "recursive", "frame_t", "capacity"})
-                    if (args.isMember(name) && !args[name].isNull())
-                        body[name] = args[name];
+                if (op == "start")
+                {
+                    for (const char* name : {"sections", "break_if", "extra", "recursive", "frame_t", "capacity",
+                                             "stack", "opcodes", "opcode_pairs"})
+                        if (args.isMember(name) && !args[name].isNull())
+                            body[name] = args[name];
+                }
+                else if (op == "opcodes")
+                {
+                    if (!args["opcodes"].isBool())
+                    {
+                        done(ToolResult::Error("section_timer op opcodes needs opcodes: true | false"));
+                        return;
+                    }
+                    body["enabled"] = args["opcodes"];
+                }
+                else
+                {
+                    for (const char* name : {"kind", "pair", "name"})
+                        if (args.isMember(name) && !args[name].isNull())
+                            body[name] = args[name];
+                }
                 ResolveAndForward(args, "POST", "/section-timer", &body, caller, "Section timer: " + op, withText);
                 return;
             }
