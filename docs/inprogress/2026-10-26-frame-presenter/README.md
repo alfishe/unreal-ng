@@ -1053,11 +1053,23 @@ Each phase lands on its own with tests and docs.
   D3D11 device (a compute shader that never ends), `gl:<s>` the screen's GL context. On NVIDIA (.101, driver
   32.0.16.1088) the `gl` hang crashes the driver's own thread after the reset, so the GL side's recovery is a test of
   the driver there, not of the window. A reset on macOS (Metal) is not exercised.
-- **The audio clock is measured only through the presents.** The POC timed frames on a steady clock. On master the
-  targets come from the fitted line of the real device (`present.clock` = `audio`), so the present interval errors
-  of section 8 phase 4 (WASAPI, G-Sync: p50 0.25 / p99 0.9 ms) and the Steam Deck's (section 4.7) include its
-  error. The clock's own target interval error (the goal: under 0.1 ms beyond the DRC trim) is not isolated; a probe
-  in `AudioClock` reporting the fit's residuals would do it.
+- **The audio clock's own error, isolated (checked 2026-11-29, closed).** A one-off probe in `AudioClock` (not kept in
+  the code) counted, over the callbacks of a valid fit, how far each callback lies off the line before it (the jitter
+  the fit smooths) and how far its update moves the line's time of the current frame (the clock's own error between
+  two frames timed before and after it), with the device's rate against its nominal one. Muted offscreen unreal-qt, a
+  running Pentagon, 120 s, numbers since the start:
+
+  | Device | Callbacks | Rate | Off the line p50 / p99 / max | Line moved p50 / p99 / max |
+  |:--|:--|:--|:--|:--|
+  | CoreAudio, M3 Ultra (.20) | 187/s | -0.6 to -1.3 ppm | 0.01 / 0.03 / 0.30 ms | 0.1 / 0.5 / 33.8 us |
+  | WASAPI, Windows 11 (.40) | 100/s | -57 to +21 ppm (wanders) | 0.16 / 1.8 / 4.7 ms | 1.3 / 21.4 / 150.9 us |
+
+  The goal (under 0.1 ms beyond the DRC trim) holds: CoreAudio by a factor of 3 at worst, WASAPI at p99 by a factor
+  of 5. WASAPI's maximum, 0.15 ms, comes in the first 10 s of the fit (256 callbacks of memory are 2.6 s there; a
+  young line over 1-5 ms late callbacks swings its slope) and never grew over the next 11 000 callbacks; its p99 fell
+  from 86 us at 10 s to 21 us at 120 s. Such a start is a clock step the presenter carries and pays back
+  (`timing.carried`), so the fit stays as it is. The Steam Deck (PipeWire) was not measured (offline that day); its
+  present errors (section 4.7) bound the clock's from above.
 - **Linux, level 1 limits.** No Vulkan presenter yet, so Wayland has no screen times (the beat counts stay 0) and no
   refresh grid for smooth motion on the timed swap; no client query for VRR there (`vrr_support` unknown); no mode
   switch on Wayland / XWayland (the compositor owns it). X11 VRR needs the window flipped, so it is fullscreen only.
