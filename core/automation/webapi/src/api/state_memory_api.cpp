@@ -204,7 +204,7 @@ void EmulatorAPI::getStateMemory(const HttpRequestPtr& /*req*/, std::function<vo
             // The keyboard on the connector: matrix, xt (the PROFI-XT firmware), xttable (its key table)
             paging["profi_keyboard"] = ProfiKeyboardName(ProfiKeyboardInForce(context));
             // The hi-res clocks (design-hires.md): the CPU clock there (no turbo), the v5's ZQ3 and SB7
-            paging["profi_hires_cpu_hz"] = ProfiHiresCpuHz(config.mem_model == MM_PROFI, config.profi_zq3_mhz);
+            paging["profi_hires_cpu_hz"] = ProfiHiresCpuHz(config);
             paging["profi_zq3_mhz"] = static_cast<int>(ProfiClampZq3(config.profi_zq3_mhz));
             paging["profi_ay_clock"] = (config.mem_model == MM_PROFI && config.profi_ay_clock_new) ? "new" : "old";
             paging["port_dffd"] = static_cast<int>(state.pDFFD);
@@ -1697,7 +1697,7 @@ void EmulatorAPI::getStatePaging(const HttpRequestPtr& /*req*/, std::function<vo
         ret["profi_sync_prom"] =
             ProfiSyncPromName(ProfiResolveSyncProm(static_cast<ProfiSyncProm>(config.profi_sync_prom), config.mem_model));
         ret["profi_keyboard"] = ProfiKeyboardName(ProfiKeyboardInForce(context));
-        ret["profi_hires_cpu_hz"] = ProfiHiresCpuHz(config.mem_model == MM_PROFI, config.profi_zq3_mhz);
+        ret["profi_hires_cpu_hz"] = ProfiHiresCpuHz(config);
         ret["profi_zq3_mhz"] = static_cast<int>(ProfiClampZq3(config.profi_zq3_mhz));
         ret["profi_ay_clock"] = (config.mem_model == MM_PROFI && config.profi_ay_clock_new) ? "new" : "old";
     }

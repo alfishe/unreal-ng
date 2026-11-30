@@ -8,6 +8,7 @@
 
 #include "emulator/io/z80n/nextboardissue.h"
 #include "emulator/platform.h"
+#include "emulator/ports/models/profiboard.h"
 #include "emulator/slots/slotmanager.h"
 
 namespace
@@ -77,6 +78,27 @@ bool ProfiPlusSupported(std::string* reason)
 {
     (void)reason;
     return true;
+}
+
+/// The Karabas-Pro FPGA clone in its Profi mode (karabas-pro firmware/src/fpga/profi): the v5 port map with the
+/// extended ports also under the SYS ROM (karabas-pro.vhd), the Pentagon raster in Spectrum mode, hi-res at 3 MHz
+/// with its own counters, no wait states (profiboard.h ProfiKarabas). Programs written on it time their border
+/// effects to 192 CPU T per hi-res line, which the Kondor v5's 5 MHz breaks
+constexpr const char* kProfiKarabasRom = "rom\\profi\\karabas-romain-2a1-ramdisk-d.rom";
+
+void ApplyProfiKarabas(CONFIG& config)
+{
+    // The core's default ROM bank: ROMain 2.A1 (ROM selector menu, File Simplorer, RAM disk D), as flashed
+    std::snprintf(config.profi_rom_path, sizeof(config.profi_rom_path), "%s", kProfiKarabasRom);
+    config.profi_karabas = 1;
+    config.profi_sync_prom = static_cast<uint8_t>(ProfiSyncProm::Karabas);
+    config.profi_ext_ports = 1;
+    config.profi_ay_clock_new = 0;
+}
+
+bool IsProfiKarabas(const CONFIG& config)
+{
+    return config.mem_model == MM_PROFI && config.profi_karabas != 0;
 }
 
 /// The ZX Spectrum Next on its other boards (research-variants.md; NEXT itself is the KS2, Issue 4): the KS1's Issue 2 (Spartan-6:
@@ -237,6 +259,9 @@ const std::vector<MachineVariant> kVariants = {
     {"PROFI-PLUS", "ZX Profi+ (BIOS Plus, PQ-DOS)",
      "ZX Profi v5 with the V0.03 port decoder and ROM BIOS Plus 0.41h1: PQ-DOS, DOS Navigator, IDE", "PROFI", 1024,
      ApplyProfiPlus, IsProfiPlus, ProfiPlusSupported},
+    {"PROFI-KARABAS", "Karabas-Pro (Profi mode)",
+     "The Karabas-Pro FPGA clone of the Profi v5: Pentagon timing in Spectrum mode, hi-res at 3 MHz, no wait states",
+     "PROFI", 1024, ApplyProfiKarabas, IsProfiKarabas, ProfiPlusSupported},
     {"NEXT-KS1", "ZX Spectrum Next KS1 (Issue 2)",
      "ZX Spectrum Next on the Kickstarter 1 board: Spartan-6, video timings VGA 0 / 1 only, no DNA / XADC, 1 MB", "NEXT", 1024,
      ApplyNextKs1, IsNextKs1, NextBoardSupported},
@@ -262,6 +287,8 @@ const Alias kAliases[] = {
     {"TSCONF-VDAC2", "TSL-VDAC2"},
     {"TSCONF-VDAC4", "TSL-VDAC4"},
     {"PROFIPLUS", "PROFI-PLUS"},
+    {"KARABAS-PRO", "PROFI-KARABAS"},
+    {"KARABAS", "PROFI-KARABAS"},
     {"NEXT-ISSUE2", "NEXT-KS1"},
     {"NEXT-ISSUE5", "NEXT-KS3"},
 };
