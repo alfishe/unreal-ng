@@ -146,6 +146,8 @@ public:
     /// The app's code translated to host code (the JIT) or interpreted, from the next instruction run on; any thread
     void SetJit(bool on) { _cpu->SetJit(on); }
     uint64_t NowUs() const { return _nowUs; }
+    /// The running CPU's time inside the slice, in ns (the Quake II core's queue times the app's LINK writes by it)
+    uint64_t SliceNowNs() const { return _nowUs * 1000 + _sliceUsedCycles * 1000 / _mhz; }
 
     /// region <The firmware's app commands (ModuleApp)>
 

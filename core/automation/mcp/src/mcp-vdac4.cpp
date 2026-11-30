@@ -31,7 +31,9 @@ std::string Vdac4StateText(const Json::Value& reply, size_t logLines)
             << " shown), " << q2["width"].asUInt64() << "x" << q2["height"].asUInt64() << ", commands "
             << q2["commands"].asUInt64() << ", words " << q2["words"].asUInt64() << ", bad words "
             << q2["bad_words"].asUInt64() << (q2["bad_command"].asBool() ? ", bad_cmd set" : "") << ", MARK "
-            << q2["mark"].asUInt64();
+            << q2["mark"].asUInt64() << "; queue " << q2["queued"].asUInt64() << " words, busy "
+            << q2["busy_ms"].asDouble() << " ms, swap wait " << q2["swap_wait_ms"].asDouble() << " ms, overflows "
+            << q2["overflows"].asUInt64();
     }
     for (const Json::Value& core : esp["cores"])
         out << "\nCore held: " << core["name"].asString() << ", " << core["size"].asUInt64() << " bytes, UserCode 0x"

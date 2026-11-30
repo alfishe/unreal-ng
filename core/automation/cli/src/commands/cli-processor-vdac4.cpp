@@ -185,7 +185,9 @@ void CLIProcessor::HandleVdac4(const ClientSession& session, const std::vector<s
         if (s.personality == "q2")
             out << "  Quake II core: " << s.q2Frames << " frames (" << s.q2Latched << " shown), " << s.q2Width << "x"
                 << s.q2Height << ", commands " << s.q2Commands << ", words " << s.q2Words << ", bad words "
-                << s.q2BadWords << (s.q2BadCommand ? ", bad_cmd set" : "") << ", MARK " << s.q2Mark << NEWLINE;
+                << s.q2BadWords << (s.q2BadCommand ? ", bad_cmd set" : "") << ", MARK " << s.q2Mark << NEWLINE
+                << "  Quake II queue: " << s.q2Queued << " words, busy " << s.q2BusyMs << " ms, swap wait "
+                << s.q2SwapWaitMs << " ms, overflows " << s.q2Overflows << NEWLINE;
         for (const auto& core : s.cores)
             out << "  Core:    " << core.name << ", " << core.size << " bytes, UserCode 0x" << std::hex << core.usercode
                 << std::dec << " (BL616 cache)" << NEWLINE;

@@ -166,6 +166,8 @@ public:
     /// edges are not looked at (the ESP is the FT host then: INT_N is held inactive)
     void SetEspJobOutstanding(bool outstanding) { _espJob = outstanding; }
     void SetEspWait(std::function<void()> waitEsp) { _waitEsp = std::move(waitEsp); }
+    /// The ESP's time in ns: the Quake II core's queue runs by it (Vdac4BomzhCore::SetClock); empty: no timing
+    void SetQ2Clock(std::function<uint64_t()> nowNs);
     /// endregion
     /// endregion
 
@@ -244,6 +246,7 @@ private:
 
     State _state;
     std::unique_ptr<Vdac4BomzhCore> _q2Model;  ///< made on first use, kept (Q2Model)
+    std::function<uint64_t()> _q2Clock;
     Vdac4BomzhCore* _q2 = nullptr;            ///< the model while the core runs
     Q2Picture _q2PictureSource = Q2Picture::Black;
     uint64_t _q2PictureSerial = 0;

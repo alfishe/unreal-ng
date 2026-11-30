@@ -106,6 +106,10 @@ void CaptureLive(Vdac4Board& board, const Vdac4Tang& tang, BoardState& state)
         state.q2Mark = stats.mark;
         state.q2Width = stats.width;
         state.q2Height = stats.height;
+        state.q2Queued = stats.queued;
+        state.q2BusyMs = static_cast<double>(stats.busyCycles) * 1000.0 / Vdac4BomzhCore::kCoreHz;
+        state.q2SwapWaitMs = static_cast<double>(stats.swapCycles) * 1000.0 / Vdac4BomzhCore::kCoreHz;
+        state.q2Overflows = stats.overflows;
     }
 
     Vdac4Esp& esp = board.Esp();

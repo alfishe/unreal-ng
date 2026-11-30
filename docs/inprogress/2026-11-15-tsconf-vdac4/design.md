@@ -546,7 +546,7 @@ emulation thread. The answer is the same JSON tree on every plane:
 
 | Block | Keys |
 |---|---|
-| `tang` | `personality` (`ts`, `loading`, `ft`, `q2`), `armed`, `esp_host`, `ram_g_3mb`, `ft_cfg`, `q2` (the Quake II core, [quake2.md](quake2.md): `frames`, `latched`, `commands`, `words`, `bad_words`, `bad_command`, `mark`, `width`, `height`) |
+| `tang` | `personality` (`ts`, `loading`, `ft`, `q2`), `armed`, `esp_host`, `ram_g_3mb`, `ft_cfg`, `q2` (the Quake II core, [quake2.md](quake2.md): `frames`, `latched`, `commands`, `words`, `bad_words`, `bad_command`, `mark`, `width`, `height`, `queued`, `busy_ms`, `swap_wait_ms`, `overflows`) |
 | `esp` | `phase` (`off`, `booting`, `running`, `flushing`, `restart_wait`), `ms`, `boots`, `boot_nonce`, `last_step`, `last_error`, `resources`, `clock_restarts`, `clock_offset_us`, `psram_free`, `cores` (held in the BL616 cache: `name`, `size`, `usercode`) |
 | `data` | the app's data files from the Evo card: `files` (`app`, `name`, `size`, `index`), `open`, `reading`, `requests`, `repeats`, `failures`, `bytes`, `longest_ms`; `usb`: the USB drive of slot `usb.esp` (`ready`, `open`, `reads`, `bytes`, `ms`, `failures`; [quake2.md §8.3](quake2.md)) |
 | `app` | `running`, `module`, `name`, `version`, `command_first`, `command_last`, `error` |

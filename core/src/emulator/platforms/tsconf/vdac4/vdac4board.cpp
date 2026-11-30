@@ -11,6 +11,7 @@
 #include "emulator/media/medium.h"
 #include "emulator/media/mediaslot.h"
 #include "emulator/sound/soundmanager.h"
+#include "esp/espapphost.h"
 #include "esp/espxtensaruntime.h"
 #include "vdac4audio.h"
 #include "vdac4esp.h"
@@ -183,6 +184,11 @@ Vdac4Board::Vdac4Board(EmulatorContext* context, Vdac4Tang& tang, std::function<
     _runtime->SetLatency(latency);
     ApplyJitFeature();
     _tang.SetEspWait([this]() { _runtime->WaitIdle(); });
+    // The Quake II core's queue runs by the ESP's time: the app's writes fill it, its reads see what the core did
+    // UNREAL_VDAC4_Q2_TIMING=0: every command runs when its last word arrives (the queue never fills)
+    const char* q2Timing = std::getenv("UNREAL_VDAC4_Q2_TIMING");
+    if (!q2Timing || std::strcmp(q2Timing, "0") != 0)
+        _tang.SetQ2Clock([this]() { return _runtime->Host().SliceNowNs(); });
 
     Vdac4Esp::Config espConfig;
     // [VDAC4] EspCache, else the desktop app's folder that outlives it, else (tests, headless) an empty one of this
@@ -234,6 +240,7 @@ Vdac4Board::Vdac4Board(EmulatorContext* context, Vdac4Tang& tang, std::function<
 Vdac4Board::~Vdac4Board()
 {
     _tang.SetEspWait(nullptr);
+    _tang.SetQ2Clock(nullptr);
     // The drive's medium goes back to the manager (parked: a rebuilt board gets it again)
     if (_context && _context->pMediaManager)
         _context->pMediaManager->UnregisterSlot(_usbSlot->Descriptor().id);

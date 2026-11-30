@@ -53,6 +53,10 @@
         field(q2, "mark", "integer", "The MARK register");
         field(q2, "width", "integer", "The picture width SETUP set");
         field(q2, "height", "integer", "The picture height SETUP set");
+        field(q2, "queued", "integer", "Words in its command queue now (FIFO_FREE = 2048 - queued)");
+        field(q2, "busy_ms", "number", "Time the core spent drawing, by the RTL cost model (since the model was made)");
+        field(q2, "swap_wait_ms", "number", "Time FRAME waited for the 720p60 output to take the new frame");
+        field(q2, "overflows", "integer", "Words written into a full queue (the board drops them; the model keeps them)");
 
         Json::Value& esp = block("esp", "The ESP32-S3 and its firmware");
         field(esp, "phase", "string", "off, booting, running, flushing, restart_wait");

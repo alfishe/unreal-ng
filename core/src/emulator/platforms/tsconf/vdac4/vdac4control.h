@@ -37,6 +37,10 @@ struct BoardState
     uint32_t q2Mark = 0;        ///< MARK
     uint32_t q2Width = 0;       ///< the picture SETUP set
     uint32_t q2Height = 0;
+    uint32_t q2Queued = 0;      ///< words in its queue now (FIFO_FREE = 2048 - queued)
+    double q2BusyMs = 0;        ///< time it spent drawing (since the model was made)
+    double q2SwapWaitMs = 0;    ///< time FRAME waited for the output frame
+    uint64_t q2Overflows = 0;   ///< words written into a full queue
 
     // ESP
     std::string espPhase;       ///< "off", "booting", "running", "flushing", "restart_wait"

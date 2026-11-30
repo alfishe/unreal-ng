@@ -81,6 +81,10 @@ void EmulatorAPI::vdac4State(const HttpRequestPtr& req, std::function<void(const
     q2["mark"] = state.q2Mark;
     q2["width"] = state.q2Width;
     q2["height"] = state.q2Height;
+    q2["queued"] = state.q2Queued;
+    q2["busy_ms"] = state.q2BusyMs;
+    q2["swap_wait_ms"] = state.q2SwapWaitMs;
+    q2["overflows"] = static_cast<Json::UInt64>(state.q2Overflows);
     Json::Value& esp = body["esp"];
     esp["phase"] = state.espPhase;
     esp["ms"] = state.espMs;
