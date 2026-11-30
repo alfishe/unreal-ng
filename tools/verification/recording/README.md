@@ -40,6 +40,27 @@ the platform writer. ffmpeg and ffprobe must be on `PATH`; the ffmpeg CPU figure
 On Linux without a display: `QT_QPA_PLATFORM=xcb xvfb-run -a -s "-screen 0 1920x1080x24" python3 live.py ...` (the
 `offscreen` platform composes differently from a real window).
 
+## `matrix.py`: every renderer and mode, live
+
+```bash
+SECONDS_RUN=8 ROUNDS=2 python3 tools/verification/recording/matrix.py <unreal-qt> scratch/recording-matrix
+python3 tools/verification/recording/matrix.py <unreal-qt> scratch/recording-matrix 'software-.*x2fit'
+```
+
+One fresh unreal-qt per cell (`--port-base PORT`, default 19800; muted), renderer x mode: the software screen, GL,
+Vulkan (not on macOS) against ffmpeg hardware and software H.264 / H.265 with each transfer, ProRes, the x2 `fit`
+picture, the Mac's native writer, and the content recorder (`video/record`) for comparison. Each cell loads `SNA`, runs
+`SECONDS_RUN` seconds idle, then as long recording a 1920 x 1080 window, and writes a row of `matrix.tsv`: the app's
+CPU idle and recording, ffmpeg's CPU, the emulated and presented frame rates, the writer's p50 / p90 per picture, the
+status's slowest picture, encoder start and first picture, and the file's frames (ffprobe). Rounds are interleaved,
+every second one in reverse order. `THREADS=1` adds CPU per thread on Linux, `KEEP=1` keeps the files.
+
+The ffmpeg recordings are variable rate: a picture like the one before is not sent, so a still scene leaves fewer
+frames in the file than the status counts. Measure on a real display: Xvfb has no DRI3 (Vulkan presents through the
+CPU, GL falls back to the software screen, `gpu=False` in a cell's `run.txt`), and a Windows RDP session paces neither
+the sound nor the presents (rates of 7..67 fps): run on the console session. On a headless Linux GPU host a
+`gnome-shell --headless --wayland --no-x11 --virtual-monitor 1920x1080@60` with an own `Xwayland :N` gives DRI3.
+
 ## `ab.py`: two builds
 
 ```bash
