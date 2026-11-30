@@ -87,6 +87,32 @@ defects, both fixed:
 | ZX Next | device `nextstate`, 9..27 bytes in the AY generators (tone counters, noise) every frame | the audio render clock (`_tickT`, `_frameStartT`) was not in the image and a load reset it (`_timeKnown = false`): the replayed frame did not tick the generators at all; with the output stage off (turbo without audio) they did not tick while recording either, so the state depended on host audio settings | image version 17 carries the clock; with a TTD session recording or replaying the generators tick with the output stage off too (the TSFM rule) |
 
 
+### 6.1 The sweep over the benchmark matrix (2026-11-29)
+
+A hand-run sweep over longer recordings than the ROM boots found four more defects on 2026-11-29 (`b4168c10d`: the
+Profi turbo clock, the Next frame family, the Profi Covox, TurboSound under the ATM 7.10 turbo).
+`TTDReplayCheckSweep_Test` (`core/tests/debugger/ttd/ttdreplaychecksweep_test.cpp`) keeps it repeatable. It runs the TTD
+benchmark matrix's recordings (`ttd::bench::ReplayCheckCase`, the `full`, `heavy` and `turbo` sets: every model at
+idle, the Next, the Pentagon's game, demos, music, disk and sound card uploads, the turbo set-ups, the peripheral
+sets: 48 cases). Each one is checked twice: once in the machine that recorded it, then again after the session went
+through a file into a fresh machine with the same disk in its drive.
+
+- Quick tier: the active workloads (20 frames) and the turbo set-ups (3 frames), 0.15-0.35 s each.
+- Long tier (`UNREAL_LONG_TESTS=1`): every case over its whole recording (1,500-3,000 frames), 7.5 min on the M3 Ultra.
+- Across hosts and compilers: `UNREAL_TTD_REPLAY_SWEEP_KEEP=<dir>` keeps the session files and
+  `UNREAL_TTD_REPLAY_SWEEP_FROM=<dir>` checks them on another host instead of recording. Run 2026-11-30: the 48
+  sessions recorded on macOS (clang, arm64) replay on Linux (gcc 13, x86-64) and Windows (MSVC 2022, x86-64) after
+  the fixes below.
+
+Its first runs found:
+
+| Machines | What diverged | Mechanism | Fix |
+|---|---|---|---|
+| Scorpion with TSFM, the turbo switched off just before the recording | the first frame: `fm0.clock_phase`, `fm1.clock_phase`, `render_cursor` | the recording's first checkpoint falls inside a frame, with the YM2203 pair 1 T behind the CPU; a load puts the pair at the restored CPU position, so the replay clocked the chips one T fewer | when a recording starts, the TSFM brings the pair to the CPU's position before the baseline capture (`SoundChip_TurboSoundFM::TTDRecordingStarted`; the engine's FR-19 rule for devices that run behind the CPU). Not in every capture: syncing there moved the live machine whenever its state was only read (`AFastTapeTrapInTheBlackBoxIsReplayed`) |
+| ZX Next, a session checked on another host (`UNREAL_TTD_REPLAY_SWEEP_FROM`: recorded on macOS, replayed on Linux) | frame 249: `nextstate` 22 bytes in the SD card's output queue | the folder card's FAT carries the files' dates, which differ per checkout; a replay bound the media read journal only in `EnterReplayMode`, before any playback ran, so every replay read the live card instead of the recorded sectors (unnoticed with the same card) | `RestoreCheckpointForReplay` binds the journal once playback starts; `TTDReplayCheckSweepMedia_Test` replays a Next session with its card's files five years older |
+| Pentagon with a disk (disk loading, GS and MoonSound uploads), only the loaded session | `betadisk` from the first disk access | the harness loaded the session into a machine with an empty drive; a restore sets a medium to its recorded version only when it is the same medium, and says so (`MediaVersionDiffers`) | harness: the case's disk goes in the drive before the load (`MountCaseMedia`), as a user loading a session has it |
+| Pentagon demo (TSFM), a macOS session replayed on Windows (MSVC release) | frames 1490 and 1886: `fm0.ssg.envelope.out` | the AY envelope told its segment handlers apart by address; the linker's identical-code folding (`/OPT:ICF`) merged the two empty hold handlers, so a hold-high segment (shapes B, D) started at 0 instead of 31. A sound bug in every Windows release build, not only a replay one | the segments are an enum table (`EnvelopeGenerator::_segmentTypes`); `EveryEnvelopeShapeFollowsTheDatasheet` checks all 16 shapes, tick by tick and by `advance` |
+
 ## 7. Cost
 
 Measured 2026-11-05 (release build, a ROM boot, minimum over repetitions on a loaded shared host), ms:

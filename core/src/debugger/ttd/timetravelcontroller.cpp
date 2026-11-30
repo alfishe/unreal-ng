@@ -2817,6 +2817,12 @@ void TimeTravelController::RestoreCheckpointForReplay(const TTDCheckpoint& cp)
     }
     else
         SyncPortJournalHook();
+    // In a replay the media take their sector reads from the journal just started: EnterReplayMode bound the media
+    // manager before any playback ran, so a replay read the live images (a session loaded with another card, or the
+    // same folder card with other file dates, replayed different sectors; a ZX Next boot from its folder card).
+    // Outside a replay the binding stays as the session state set it
+    if (_inReplayMode)
+        SyncMediaReadJournal();
 }
 
 void TimeTravelController::DropPortJournal(const char* reason)

@@ -16,6 +16,7 @@
 #include "debugger/ttd/engine/ttdsessionfile.h"
 #include "debugger/ttd/timetravelcontroller.h"
 #include "debugger/ttd/timetravelengine.h"
+#include "debugger/ttd/ttdreplaycheck.h"
 #include "emulator/config.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
@@ -96,8 +97,11 @@ public:
         const Config::ConfigLoadedHook previous = Config::GetConfigLoadedHook();
         Config::SetConfigLoadedHook({});
         const PeripheralSet set = config.peripherals;
-        auto configOverride = [set](CONFIG& c) {
+        const std::string nextSdCard = config.nextSdCard;
+        auto configOverride = [set, nextSdCard](CONFIG& c) {
             c.ramPowerOn = RamPowerOn::Zero;
+            if (!nextSdCard.empty())
+                std::snprintf(c.next_sd_path, sizeof c.next_sd_path, "%s", nextSdCard.c_str());
             switch (set.turboSound)
             {
                 case PeripheralSet::Slot::None: c.sound.turboSoundKind = TurboSoundKind::None; break;
@@ -447,6 +451,9 @@ public:
         _ctl->OnFrameBoundary();
         return _ctl->GetPerfCounters().lastCaptureNs;
     }
+
+    /// The controller of the machine this engine last started on or loaded into
+    TimeTravelController* Controller() const { return _ctl; }
 
 private:
     /// The machine owns the controller (Emulator::Release deletes it): this engine
@@ -918,6 +925,120 @@ Result RunCase(Engine& engine, const Case& c, const Options& options)
 }
 
 /// endregion </Runner>
+
+/// region <Replay check>
+
+namespace
+{
+/// The replay check over the session @p engine holds; false when it could not run
+bool CheckSession(EngineController& engine, const char* where, ReplayCheckOutcome& out)
+{
+    TTDReplayCheckQuery query;
+    query.limit = 4;
+    const TTDReplayCheckResult r = engine.Controller()->QueryReplayCheck(query);
+    if (!r.error.empty())
+    {
+        out.error = std::string(where) + ": " + r.error;
+        return false;
+    }
+    out.checked += r.checked;
+    out.diverged += r.diverged;
+    if (r.diverged)
+        out.report += std::string(where) + ":\n" + TTDReplayCheckText(r) + "\n";
+    return true;
+}
+
+/// A fresh machine about to load a case's session: the medium the recording read goes in its drive, as it was
+/// (a restore sets a medium to its recorded version only when it is the same medium)
+bool MountCaseMedia(Emulator& emulator, const Case& c, const Options& options, std::string& error)
+{
+    if (c.workload.start != Workload::Start::DiskAutostart)
+        return true;
+    const std::string path = options.resolveTestData ? options.resolveTestData(c.workload.file) : c.workload.file;
+    if (emulator.LoadDisk(path, 0, &error))
+        return true;
+    if (error.empty())
+        error = "cannot insert " + path;
+    return false;
+}
+}  // namespace
+
+std::string ReplayCheckFileName(const Case& c)
+{
+    std::string safe = c.Name();
+    for (char& ch : safe)
+        if (ch == '/' || ch == '+' || ch == ' ')
+            ch = '_';
+    return "replay-check-" + safe + ".ttd";
+}
+
+ReplayCheckOutcome ReplayCheckFile(const Case& c, const std::string& file, const Options& options)
+{
+    ReplayCheckOutcome out;
+    EngineController engine;
+    Machine target(c.config, out.error);
+    if (!target.Get() || !MountCaseMedia(*target.Get(), c, options, out.error))
+        return out;
+    if (!engine.Load(*target.Get(), file, out.error))
+    {
+        if (out.error.empty())
+            out.error = "cannot load " + file;
+        return out;
+    }
+    out.checkpoints = engine.Checkpoints();
+    out.ok = CheckSession(engine, "file", out);
+    return out;
+}
+
+ReplayCheckOutcome ReplayCheckCase(const Case& c, const Options& options)
+{
+    ReplayCheckOutcome out;
+    EngineController engine;
+    Machine machine(c.config, out.error);
+    Emulator* emulator = machine.Get();
+    if (!emulator || !Prepare(*emulator, c, options, out.error) ||
+        !engine.Start(*emulator, Mode::JournalCoverage, out.error))
+        return out;
+    std::vector<double> frameUs;
+    RunFrames(*emulator, c, options, &engine, frameUs, nullptr);
+    engine.Stop();
+    out.checkpoints = engine.Checkpoints();
+    if (!engine.LastError().empty() || out.checkpoints == 0)
+    {
+        out.error = engine.LastError().empty() ? "no checkpoint recorded" : engine.LastError();
+        return out;
+    }
+    if (!CheckSession(engine, "recorded", out))
+        return out;
+
+    const std::string file =
+        (options.keepSessionDir.empty() ? (options.scratchDir.empty() ? std::string(".") : options.scratchDir)
+                                        : options.keepSessionDir) +
+        "/" + ReplayCheckFileName(c);
+    uint64_t bytes = 0;
+    if (!engine.Save(file, bytes, out.error))
+    {
+        std::remove(file.c_str());
+        return out;
+    }
+    Machine target(c.config, out.error);
+    const bool loaded = target.Get() && MountCaseMedia(*target.Get(), c, options, out.error) &&
+                        engine.Load(*target.Get(), file, out.error);
+    if (options.keepSessionDir.empty())
+        std::remove(file.c_str());
+    if (!loaded)
+    {
+        if (out.error.empty())
+            out.error = "cannot load the session into a fresh machine";
+        return out;
+    }
+    if (!CheckSession(engine, "loaded", out))
+        return out;
+    out.ok = true;
+    return out;
+}
+
+/// endregion </Replay check>
 
 /// region <Matrix>
 

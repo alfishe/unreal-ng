@@ -137,24 +137,25 @@ void SoundChip_AY8910::NoiseGenerator::updateState()
 /// 4 lowest bits of R13 (Envelope shape) register determine envelope shape
 /// at the Envelope Generator Output
 /// See more in AY-8910 datasheet (page 5-22): http://map.grauw.nl/resources/sound/generalinstrument_ay-3-8910.pdf
-SoundChip_AY8910::EnvelopeGenerator::EnvelopeHandler SoundChip_AY8910::EnvelopeGenerator::_handlers[ENVELOPE_SHAPE_COUNT][ENVELOPE_SEGMENTS] =
+const SoundChip_AY8910::EnvelopeGenerator::EnvelopeSegmentTypeEnum
+    SoundChip_AY8910::EnvelopeGenerator::_segmentTypes[ENVELOPE_SHAPE_COUNT][ENVELOPE_SEGMENTS] =
 {
-    { &SoundChip_AY8910::EnvelopeGenerator::slideDown, &SoundChip_AY8910::EnvelopeGenerator::holdBottom },       // 00 - 0b0000 - \___ ;
-    { &SoundChip_AY8910::EnvelopeGenerator::slideDown, &SoundChip_AY8910::EnvelopeGenerator::holdBottom },       // 01 - 0b0001 - \___ ;
-    { &SoundChip_AY8910::EnvelopeGenerator::slideDown, &SoundChip_AY8910::EnvelopeGenerator::holdBottom },       // 02 - 0b0010 - \___ ;
-    { &SoundChip_AY8910::EnvelopeGenerator::slideDown, &SoundChip_AY8910::EnvelopeGenerator::holdBottom },       // 03 - 0b0011 - \___ ;
-    { &SoundChip_AY8910::EnvelopeGenerator::slideUp,   &SoundChip_AY8910::EnvelopeGenerator::holdBottom },       // 04 - 0b0100 - /___ ;
-    { &SoundChip_AY8910::EnvelopeGenerator::slideUp,   &SoundChip_AY8910::EnvelopeGenerator::holdBottom },       // 05 - 0b0101 - /___ ;
-    { &SoundChip_AY8910::EnvelopeGenerator::slideUp,   &SoundChip_AY8910::EnvelopeGenerator::holdBottom },       // 06 - 0b0110 - /___ ;
-    { &SoundChip_AY8910::EnvelopeGenerator::slideUp,   &SoundChip_AY8910::EnvelopeGenerator::holdBottom },       // 07 - 0b0111 - /___ ;
-    { &SoundChip_AY8910::EnvelopeGenerator::slideDown, &SoundChip_AY8910::EnvelopeGenerator::slideDown  },       // 08 - 0b1000 - \\\\ ;
-    { &SoundChip_AY8910::EnvelopeGenerator::slideDown, &SoundChip_AY8910::EnvelopeGenerator::holdBottom },       // 09 - 0b1001 - \___ ;
-    { &SoundChip_AY8910::EnvelopeGenerator::slideDown, &SoundChip_AY8910::EnvelopeGenerator::slideUp    },       // 0A - 0b1010 - \/\/ ;
-    { &SoundChip_AY8910::EnvelopeGenerator::slideDown, &SoundChip_AY8910::EnvelopeGenerator::holdTop    },       // 0B - 0b1011 - \--- ;
-    { &SoundChip_AY8910::EnvelopeGenerator::slideUp,   &SoundChip_AY8910::EnvelopeGenerator::slideUp    },       // 0C - 0b1100 - //// ;
-    { &SoundChip_AY8910::EnvelopeGenerator::slideUp,   &SoundChip_AY8910::EnvelopeGenerator::holdTop    },       // 0D - 0b1101 - /--- ;
-    { &SoundChip_AY8910::EnvelopeGenerator::slideUp,   &SoundChip_AY8910::EnvelopeGenerator::slideDown  },       // 0E - 0b1110 - /\/\ ;
-    { &SoundChip_AY8910::EnvelopeGenerator::slideUp,   &SoundChip_AY8910::EnvelopeGenerator::holdBottom }        // 0F - 0b1111 - /___ ;
+    { Envelope_Decay,  Envelope_StayLow  },     // 00 - 0b0000 - \___ ;
+    { Envelope_Decay,  Envelope_StayLow  },     // 01 - 0b0001 - \___ ;
+    { Envelope_Decay,  Envelope_StayLow  },     // 02 - 0b0010 - \___ ;
+    { Envelope_Decay,  Envelope_StayLow  },     // 03 - 0b0011 - \___ ;
+    { Envelope_Attack, Envelope_StayLow  },     // 04 - 0b0100 - /___ ;
+    { Envelope_Attack, Envelope_StayLow  },     // 05 - 0b0101 - /___ ;
+    { Envelope_Attack, Envelope_StayLow  },     // 06 - 0b0110 - /___ ;
+    { Envelope_Attack, Envelope_StayLow  },     // 07 - 0b0111 - /___ ;
+    { Envelope_Decay,  Envelope_Decay    },     // 08 - 0b1000 - \\\\ ;
+    { Envelope_Decay,  Envelope_StayLow  },     // 09 - 0b1001 - \___ ;
+    { Envelope_Decay,  Envelope_Attack   },     // 0A - 0b1010 - \/\/ ;
+    { Envelope_Decay,  Envelope_StayHigh },     // 0B - 0b1011 - \--- ;
+    { Envelope_Attack, Envelope_Attack   },     // 0C - 0b1100 - //// ;
+    { Envelope_Attack, Envelope_StayHigh },     // 0D - 0b1101 - /--- ;
+    { Envelope_Attack, Envelope_Decay    },     // 0E - 0b1110 - /\/\ ;
+    { Envelope_Attack, Envelope_StayLow  }      // 0F - 0b1111 - /___ ;
 };
 
 SoundChip_AY8910::EnvelopeGenerator::EnvelopeGenerator()
@@ -204,8 +205,7 @@ uint8_t SoundChip_AY8910::EnvelopeGenerator::updateState()
     {
         _counter = 0;
 
-        // Call envelope handler according handler matrix
-        _handlers[_shape][_segment](this);
+        step();
     }
 
     _counter++;
@@ -241,8 +241,8 @@ void SoundChip_AY8910::EnvelopeGenerator::advance(uint32_t ticks)
     // leaves the range turns to the other segment (resetSegment); a hold does not move
     while (steps > 0)
     {
-        const EnvelopeHandler handler = _handlers[_shape][_segment];
-        if (handler == &slideDown)
+        const EnvelopeSegmentTypeEnum type = _segmentTypes[_shape][_segment];
+        if (type == Envelope_Decay)
         {
             const uint32_t toWrap = static_cast<uint32_t>(_out) + 1;  // the step that takes _out below 0
             if (steps < toWrap)
@@ -254,7 +254,7 @@ void SoundChip_AY8910::EnvelopeGenerator::advance(uint32_t ticks)
             _segment ^= 1;
             resetSegment();
         }
-        else if (handler == &slideUp)
+        else if (type == Envelope_Attack)
         {
             const uint32_t toWrap = 32u - static_cast<uint32_t>(_out);  // the step that takes _out above 31
             if (steps < toWrap)
@@ -268,68 +268,53 @@ void SoundChip_AY8910::EnvelopeGenerator::advance(uint32_t ticks)
         }
         else
         {
-            return;  // holdTop / holdBottom
+            return;  // a hold does not move
         }
     }
 }
 
 void SoundChip_AY8910::EnvelopeGenerator::resetSegment()
 {
-    EnvelopeHandler handler = _handlers[_shape][_segment];
-
-    // Set initial value based on direction of current segment
-    if (handler == &slideDown)
+    // Initial value by the direction of the current segment: a decay and a high hold start at max (31), an attack and
+    // a low hold at min (0)
+    switch (_segmentTypes[_shape][_segment])
     {
-        _out = 0x1F;    // slideDown starts at max (31)
-    }
-    else if (handler == &slideUp)
-    {
-        _out = 0x00;    // slideUp starts at min (0)
-    }
-    else if (handler == &holdBottom)
-    {
-        _out = 0x00;    // holdBottom holds at 0
-    }
-    else if (handler == &holdTop)
-    {
-        _out = 0x1F;    // holdTop holds at 31
+        case Envelope_Decay:
+        case Envelope_StayHigh:
+            _out = 0x1F;
+            break;
+        case Envelope_Attack:
+        case Envelope_StayLow:
+            _out = 0x00;
+            break;
     }
 }
 
-/// region <Envelope handlers>
-void SoundChip_AY8910::EnvelopeGenerator::slideUp(EnvelopeGenerator* obj)
+void SoundChip_AY8910::EnvelopeGenerator::step()
 {
-    obj->_out += 1;
-
-    if (obj->_out > 31)
+    switch (_segmentTypes[_shape][_segment])
     {
-        obj->_segment ^= 1;
-        obj->resetSegment();
+        case Envelope_Attack:
+            _out += 1;
+            if (_out > 31)
+            {
+                _segment ^= 1;
+                resetSegment();
+            }
+            break;
+        case Envelope_Decay:
+            _out -= 1;
+            if (_out < 0)
+            {
+                _segment ^= 1;
+                resetSegment();
+            }
+            break;
+        case Envelope_StayLow:
+        case Envelope_StayHigh:
+            break;
     }
 }
-
-void SoundChip_AY8910::EnvelopeGenerator::slideDown(EnvelopeGenerator* obj)
-{
-    obj->_out -= 1;
-
-    if (obj->_out < 0)
-    {
-        obj->_segment ^= 1;
-        obj->resetSegment();
-    }
-}
-
-void SoundChip_AY8910::EnvelopeGenerator::holdTop([[maybe_unused]] EnvelopeGenerator* obj)
-{
-    // Do nothing
-}
-
-void SoundChip_AY8910::EnvelopeGenerator::holdBottom([[maybe_unused]] EnvelopeGenerator* obj)
-{
-    // Do nothing
-}
-
-/// endregion </Envelope handlers>
 
 /// endregion </EnvelopeGenerator>
 

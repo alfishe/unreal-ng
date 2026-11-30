@@ -52,6 +52,43 @@ TEST_F(SoundChip_AY8910_Test, ToneGenerator)
     ToneGeneratorCUT toneGenerator;
 }
 
+// Every R13 shape follows the datasheet (GI AY-3-8910 p. 5-22) for three ramps, stepping both ways: tick by tick and
+// with advance(). R13 bits: 3 continue, 2 attack, 1 alternate, 0 hold. A hold-high shape (B, D) once read 0 instead of
+// 31 on Windows: MSVC's /OPT:ICF folded the two empty hold handlers that the generator told apart by address
+TEST_F(SoundChip_AY8910_Test, EveryEnvelopeShapeFollowsTheDatasheet)
+{
+    for (uint8_t shape = 0; shape < 16; shape++)
+    {
+        const bool cont = shape & 0b1000, attack = shape & 0b0100, alternate = shape & 0b0010, hold = shape & 0b0001;
+        const auto expected = [&](uint32_t step) -> int
+        {
+            const uint32_t ramp = step / 32, position = step % 32;
+            if (ramp > 0 && !cont)
+                return 0;
+            if (ramp > 0 && hold)
+                return (attack != alternate) ? 31 : 0;
+            const bool up = attack != (alternate && (ramp & 1));
+            return up ? static_cast<int>(position) : 31 - static_cast<int>(position);
+        };
+
+        EnvelopeGeneratorCUT ticked;
+        EnvelopeGeneratorCUT advanced;
+        for (EnvelopeGeneratorCUT* g : {&ticked, &advanced})
+        {
+            g->setPeriod(1, 0);
+            g->setShape(shape);
+            g->updateState();  // the first tick only counts; each later one steps (period 1)
+        }
+        for (uint32_t step = 0; step < 96; step++)
+        {
+            ASSERT_EQ(expected(step), ticked.out()) << "shape " << int(shape) << " step " << step << " (ticked)";
+            ASSERT_EQ(expected(step), advanced.out()) << "shape " << int(shape) << " step " << step << " (advance)";
+            ticked.updateState();
+            advanced.advance(1);
+        }
+    }
+}
+
 /// region <Reset state and I/O ports>
 
 // The /RESET (power-on, machine reset) state is the datasheets' one: every register is 0

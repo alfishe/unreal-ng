@@ -997,6 +997,14 @@ void SoundChip_TurboSoundFM::TTDLoadState(const uint8_t* src)
 void SoundChip_TurboSoundFM::TTDRecordingStarted()
 {
     catchUp();
+    // The baseline checkpoint comes next and may fall inside a frame, where the chips stand behind the CPU (they
+    // sync at port accesses, steps and the frame end); the engine wants a device that runs behind the CPU at the
+    // capture's position (FR-19), and a load puts the chips at the restored CPU position. Behind it, the replay of the
+    // first frame clocked the chips fewer times than the recording (a Scorpion turbo switched off just before the
+    // recording: 1 T, the FM clock phase and the render cursor off). Only here: a capture that merely reads the state
+    // must not move the live machine
+    if (!_pair.adoptsCpuClock())
+        _pair.syncTo(nowT());
     // Pinned already: a recording resumed in a session keeps the session's quality. Otherwise the host's quality as
     // the manager has it now: the recording lock may have just ended turbo, whose LQ override the device would see
     // only at the next frame start
