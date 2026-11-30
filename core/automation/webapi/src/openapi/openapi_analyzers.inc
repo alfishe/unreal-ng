@@ -306,7 +306,7 @@
     // Section timer (SectionTimerAnalyzer: entry / exit markers as exec taps, interrupts from int_accept / int_return)
     {
         Json::Value& op = paths["/api/v1/emulator/{id}/section-timer"]["post"];
-        op["summary"] = "Start, stop or clear the section timer";
+        op["summary"] = "Start, stop or clear the section timer, or edit its marker pairs";
         op["tags"].append("Analyzer Management");
         op["description"] =
             "The time of code sections between marker addresses while the machine runs at full speed (no stop per "
@@ -317,14 +317,24 @@
             "T-states a frame for the global clock (0: the machine's); `capacity` = passes kept one by one (default "
             "100000; the statistics count them all). A pass's gross time is exit minus entry in global T-states "
             "(frame * frame_t + t); net = gross minus the interrupts that ran inside it (acknowledge to the return's "
-            "end). stop disarms the taps, the results stay; clear drops them. Answers the results without the "
-            "passes, and `text`. 400 with the reason for an unknown label, no section or a bad condition.";
+            "end). stop disarms the taps, the results stay; clear drops them. Needs the feature sectiontimer (PUT "
+            "/feature/sectiontimer {enabled: true} starts the timer with the default markers; off frees all its "
+            "memory): every action but stop and clear answers 409 while it is off. Opcode markers: an LD r,r of one "
+            "register in the code marks a section, by default op1 = LD B,B (#40) start / LD C,C (#49) end and op2 = "
+            "LD D,D (#52) / LD E,E (#5B); `opcodes: false` leaves them out, `opcode_pairs` = [name=]START:END of #40 "
+            "#49 #52 #5B #64 #6D #7F (or b c d e h l a), each opcode once. Never on Sprinter (its accelerator) or "
+            "Next: asking for them there is a 400 with the reason. `stack: true` keeps the top 8 stack words of each "
+            "pass. Live edits, also while it runs (unchanged sections keep their results, a changed or removed one "
+            "loses them): add {kind: address | opcode, pair: name=ENTRY:EXIT[,EXIT] | [name=]START:END}, update "
+            "{name, pair}, remove {name}, opcodes {enabled}. Answers the results without the passes, and `text` "
+            "(start: the opcode markers line first; an edit: the pairs). 400 with the reason for an unknown label, "
+            "no section, a bad condition or pair.";
         op["parameters"][0]["name"] = "id";
         op["parameters"][0]["in"] = "path";
         op["parameters"][0]["required"] = true;
         op["parameters"][0]["schema"]["type"] = "string";
         Json::Value& props = op["requestBody"]["content"]["application/json"]["schema"]["properties"];
-        for (const char* action : {"start", "stop", "clear"})
+        for (const char* action : {"start", "stop", "clear", "add", "update", "remove", "opcodes"})
             props["action"]["enum"].append(action);
         for (const char* list : {"sections", "extra", "break_if"})
         {
@@ -334,20 +344,34 @@
         props["recursive"]["type"] = "boolean";
         props["frame_t"]["type"] = "integer";
         props["capacity"]["type"] = "integer";
+        props["stack"]["type"] = "boolean";
+        props["opcodes"]["type"] = "boolean";
+        props["opcode_pairs"]["type"] = "array";
+        props["opcode_pairs"]["items"]["type"] = "string";
+        props["kind"]["type"] = "string";
+        props["kind"]["enum"].append("address");
+        props["kind"]["enum"].append("opcode");
+        props["pair"]["type"] = "string";
+        props["name"]["type"] = "string";
+        props["enabled"]["type"] = "boolean";
         op["responses"]["200"]["description"] = "The results (as GET, without the passes)";
-        op["responses"]["400"]["description"] = "The spec does not resolve";
+        op["responses"]["400"]["description"] = "The spec or the edit does not resolve";
+        op["responses"]["409"]["description"] = "The feature sectiontimer is off";
     }
     {
         Json::Value& op = paths["/api/v1/emulator/{id}/section-timer"]["get"];
         op["summary"] = "The section timer's results";
         op["tags"].append("Analyzer Management");
         op["description"] =
-            "Read at any time, running or paused. active, frame_t, sections[] {name, entry, exits, count, min, max, "
-            "avg, net_min, net_max, net_avg, interrupted, last, max_frame, max_t}, passes[] [name, frame, t, elapsed, "
-            "net, interrupts] from `offset` (at most `limit`, default 1000), passes_total, passes_kept, hits (marker "
-            "hits), orphan (exits with no entry), dropped (passes left without their exit), open, stopped (the pass a "
-            "break condition paused at: condition, section, frame, t, elapsed, net, interrupts; or null); `text=true` "
-            "adds a table.";
+            "Read at any time, running or paused. feature, active, frame_t, capacity, stack, sections[] {name, "
+            "kind, text, entry + exits | start_opcode + end_opcode, count, min, max, avg, net_min, net_max, net_avg, "
+            "interrupted, last, max_frame, max_t}, passes[] [name, frame, t, elapsed, net, interrupts, sp(, [8 stack "
+            "words])] of the kept ones, oldest first, from `offset` (at most `limit`, default 1000, at most 10000), "
+            "first (the number of passes[0] since the start), passes_total (all, the statistics count them), "
+            "passes_kept (the ring: the last `capacity`), passes_overwritten, hits (marker hits), orphan (exits with "
+            "no entry), dropped (passes left without their exit), open, stopped (the pass a break condition paused "
+            "at: condition, section, frame, t, elapsed, net, interrupts, sp; or null), opcode_markers {enabled, "
+            "allowed, reason, pairs, text}; `text=true` adds a table.";
         op["parameters"][0]["name"] = "id";
         op["parameters"][0]["in"] = "path";
         op["parameters"][0]["required"] = true;
@@ -360,4 +384,18 @@
             op["parameters"][i + 1]["schema"]["type"] = i < 2 ? "integer" : "boolean";
         }
         op["responses"]["200"]["description"] = "The results";
+    }
+    {
+        Json::Value& op = paths["/api/v1/emulator/{id}/section-timer/markers"]["get"];
+        op["summary"] = "The section timer's marker pairs";
+        op["tags"].append("Analyzer Management");
+        op["description"] =
+            "The marker pairs now, address and opcode, with their names (the names update and remove take): "
+            "feature, active, pairs[] {name, kind, text, entry + exits | start_opcode + end_opcode}, opcode_markers "
+            "{enabled, allowed, reason, pairs, text} (on Sprinter and Next allowed is false with the reason), text.";
+        op["parameters"][0]["name"] = "id";
+        op["parameters"][0]["in"] = "path";
+        op["parameters"][0]["required"] = true;
+        op["parameters"][0]["schema"]["type"] = "string";
+        op["responses"]["200"]["description"] = "The pairs and the opcode markers' state";
     }

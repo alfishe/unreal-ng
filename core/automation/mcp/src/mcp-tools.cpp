@@ -778,8 +778,13 @@ void RegisterEmulatorManage(ToolRegistry& registry)
                                 [id, name, enabled, done](int status, Json::Value body) {
                                     if (status == 200)
                                     {
-                                        done(ToolResult::Ok("Feature " + name + (enabled ? ": on" : ": off") + " [target " + id + "]",
-                                                            std::move(body)));
+                                        // The feature's effect on this machine (e.g. which opcode markers
+                                        // the section timer took), in the text an agent reads
+                                        std::string text = "Feature " + name + (enabled ? ": on" : ": off") +
+                                                           " [target " + id + "]";
+                                        if (body["detail"].isString() && !body["detail"].asString().empty())
+                                            text += "\n" + body["detail"].asString();
+                                        done(ToolResult::Ok(text, std::move(body)));
                                         return;
                                     }
                                     if (status == 404 && body["available_features"].isArray())

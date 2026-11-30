@@ -315,6 +315,7 @@ public:
     ADD_METHOD_TO(EmulatorAPI::audioCaptureResult, "/api/v1/emulator/{id}/audio/capture/result", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::sectionTimer, "/api/v1/emulator/{id}/section-timer", drogon::Post);
     ADD_METHOD_TO(EmulatorAPI::getSectionTimer, "/api/v1/emulator/{id}/section-timer", drogon::Get);
+    ADD_METHOD_TO(EmulatorAPI::getSectionTimerMarkers, "/api/v1/emulator/{id}/section-timer/markers", drogon::Get);
     // Per-device mixer (implementation: api/state_audio_api.cpp; core AudioMixer, DeviceState::AudioMixer)
     ADD_METHOD_TO(EmulatorAPI::getAudioMixer, "/api/v1/emulator/{id}/audio/mixer", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::setAudioMixer, "/api/v1/emulator/{id}/audio/mixer/{source}", drogon::Put, drogon::Post);
@@ -1412,10 +1413,16 @@ public:
                             std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
 
     /// @brief POST /api/v1/emulator/{id}/section-timer - start (sections, extra, break_if, recursive, frame_t,
-    /// capacity), stop or clear the section timer (SectionTimerAnalyzer); answers the results without the passes
+    /// capacity, stack, opcodes, opcode_pairs), stop or clear the section timer (SectionTimerAnalyzer), or edit its
+    /// marker pairs (add, update, remove, opcodes); answers the results without the passes
     void sectionTimer(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
                       const std::string& id) const;
-    /// @brief GET /api/v1/emulator/{id}/section-timer?offset&limit&text - the statistics, the kept passes, the stop
+    /// @brief GET /api/v1/emulator/{id}/section-timer/markers - the marker pairs and the opcode markers' state
+    void getSectionTimerMarkers(const drogon::HttpRequestPtr& req,
+                                std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+                                const std::string& id) const;
+    /// @brief GET /api/v1/emulator/{id}/section-timer?offset&limit&text - the statistics, the kept passes (at most
+    /// 10000 a call), the stop, the opcode markers
     void getSectionTimer(const drogon::HttpRequestPtr& req,
                          std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
     // endregion Analyzer Management Methods
