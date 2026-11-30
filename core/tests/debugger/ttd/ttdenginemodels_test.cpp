@@ -510,10 +510,10 @@ TEST_F(TTDEngineModels_Fixture, Vdac4EspSeekReportsAMemoryDivergence)
     EXPECT_EQ(seek(8).status, ttd::TTDRestoreStatus::Exact);
 }
 
-/// The engine leaves the ESP regions to the device's load only when that load goes on from a replay point
-/// (TTDLoadRestoresRegions; its hits are checked on DOOM, ttd-design.md §9.2). Without one (no app: an empty
-/// journal keeps none) the engine restores them as before: ESP memory changed behind the engine comes back exact
-TEST_F(TTDEngineModels_Fixture, Vdac4EspMemoryWithoutAReplayPointIsRestoredByTheEngine)
+/// The engine leaves the ESP regions to the device's load when its scrub window holds the span
+/// (TTDLoadRestoresRegions, ttd-design.md §12): the window writes back every page that differs from the capture, so
+/// ESP memory changed behind the engine between seeks comes back exact
+TEST_F(TTDEngineModels_Fixture, Vdac4EspMemoryChangedBetweenSeeksComesBack)
 {
     ASSERT_NO_FATAL_FAILURE(Start("TSL-VDAC4"));
     auto* ports = dynamic_cast<PortDecoder_TSConf*>(_emulator->GetContext()->pPortDecoder);
@@ -554,7 +554,8 @@ TEST_F(TTDEngineModels_Fixture, Vdac4EspMemoryWithoutAReplayPointIsRestoredByThe
         EXPECT_TRUE(memory.PsramBytes() == psram) << "round " << round;
         EXPECT_TRUE(memory.SramBytes() == sram) << "round " << round;
     }
-    EXPECT_EQ(esp->GetStats().regionsLeft, 0u) << "no replay point, nothing left to the device";
+    EXPECT_GT(esp->GetStats().windowHits, 0u) << "the seeks after the first one come from the window";
+    EXPECT_GT(esp->GetStats().windowPagesMoved, 0u) << "the changed pages were written back by the window";
     EXPECT_EQ(esp->GetStats().divergences, 0u) << esp->GetStats().lastDivergence;
 }
 

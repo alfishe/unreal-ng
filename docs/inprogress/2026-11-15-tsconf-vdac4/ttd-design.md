@@ -293,7 +293,7 @@ same blob, its own save). Same host, 4 interleaved rounds of 216 seeks (random, 
 About 1.3 ms of every seek (the 8.4 MB the picture's restore no longer copies twice), 1.6 ms of the fastest. All
 seeks exact; the ESP memory (PSRAM and SRAM, 7.9 MB) hashed after every seek against the recording's. Guard:
 `TTDEngineModels_Fixture.Vdac4EspMemoryWithoutAReplayPointIsRestoredByTheEngine` (no point: the engine still
-restores memory changed behind it).
+restores memory changed behind it; since §12 `Vdac4EspMemoryChangedBetweenSeeksComesBack`, the window writes it).
 
 ### 9.3 Seek time: the FT812 memory blob scanned by words (2026-11-25)
 
@@ -413,3 +413,65 @@ exact.
 Tests: `Vdac4Tang_Test.Quake2ReplayFeedEpochAndLivePart`, `Vdac4BomzhState_Test.EvoSideGoesApartFromTheLinkSide`,
 `TTDEngineModels_Fixture.Vdac4Quake2CoreRestoresAtEveryCheckpoint` (the firmware's writes key every capture) and
 `Vdac4Quake2CoreOffTheJournalIsReportedNotExact`, `Vdac4EspFirmware_Test.DeliveryBytesGoLastOnAPieceBoundary`.
+
+## 12. Scrub steps: the picture from the state, the scrub window (2026-11-30)
+
+The owner's Quake II measure: 600 frames back took about 26 s, the slowest call 1138 ms, 150 frames forward up to
+295 ms a call. The goal: every step at most 10 ms, ideally 5 ms, as on a plain Spectrum. Reproduced headless on .20
+(the demo, 1500 frames recorded after 6000, then 600 single steps back and 150 forward over the WebAPI): steps back
+32 ms median, 142 ms p90, 176 ms max; forward 34 ms. Where a step went:
+
+- **The picture: 70-95 % of a step.** `ComposeDisplay` restored the checkpoint two frames earlier (the FT812
+  lead-in, `EveHostCard::TTDLeadInFrames`) and ran two whole machine frames with the ESP and the core (24 ms median,
+  up to 172 ms), then restored the live state back.
+- **The ESP replay from its keyframe on every other step back.** The picture's restore lay before the three replay
+  points (§6.2): up to 50 frames of the ESP and the core again, about 2.8 ms a frame.
+- **Copies of a replay point**: 17 MB (PSRAM, SRAM, ROM, the SDRAM) per hit, about 8 ms of a step forward.
+
+### 12.1 The picture is state
+
+The core's picture is latched at frame ends (`Vdac4Tang::PresentQ2`) and restored with its state (`LoadQ2`,
+`ApplyQ2Picture`): at any position the restored picture is the one the live machine shows there, inside a frame
+and at its end alike. `ITTDDisplayParticipant::TTDPictureIsState` says so (`Vdac4Tang`: while the core runs), and
+`ComposeDisplay` then runs nothing for the position's picture or the ended frame's (the current frame's own end, or
+another frame, still runs). The FT812 personalities (DOOM, Metal Slug) keep the lead-in: the FT812 draws on its own
+clock. Steps forward 34 -> 8 ms; steps back now replayed from the keyframe every other step (the picture's restore
+had left the point they hit).
+
+### 12.2 The scrub window
+
+One keyframe span replayed once, every capture of it kept:
+
+- **The blob.** Each capture's blob carries the journal's length at every capture of its span since the keyframe
+  (tag `VD4B` after the memory hashes, at most 50 numbers while Quake II runs; XOR with the frame before leaves
+  almost nothing). Blobs without it (sessions from before 2026-11-30) go through the replay points as before.
+- **Building.** A restore whose span the window does not hold loads the keyframe and replays the journal capture
+  by capture (`EspAppHost::JournalReplay` to each length). At each capture the window keeps the host's state, its
+  read map and the Quake II core's state (about 27 KB each), and the 4 KB pages of PSRAM, SRAM, ROM and the SDRAM
+  that changed since the capture before, both their old and new bytes, found against a shadow copy of the memory.
+- **Moving.** A restore inside the span moves the shadow by those pages to its capture, writes every live page that
+  differs from the shadow (whatever the live memory went through: a run, a live state, the engine's keyframe), then
+  loads the capture's states: no replay. One past the window's end goes on from its last capture and adds the new
+  ones. The engine leaves the ESP regions to the window (`TTDLoadRestoresRegions`), and `vdac4-q2` its SDRAM when the
+  span runs the core (`TTDVdac4EspCpu::SdramLeftNow`).
+- **The memory check (§6.3)** takes the shadow's piece hashes, moved page by page with it, instead of hashing
+  8.7 MB per restore; still compared with the recording's.
+- **Size.** About 80 MB for a Quake II span of 50 captures (the 17 MB shadow, about 1.2 MB of pages per capture),
+  capped at 256 MB (`kWindowBytesLimit`: captures past it replay). One window: a step into another span builds it.
+
+### 12.3 Results (.20, headless, the Quake II demo, 600 steps back then 150 forward)
+
+| | Before | 12.1 | 12.1 + 12.2 |
+|---|---|---|---|
+| Step back, median / p90 / max | 32 / 142 / 176 ms | 6.4 / 108 / 148 ms | **3.1 / 3.5 / 180 ms** |
+| Step forward, median / p90 / max | 34 / 36 / 39 ms | 7.9 / 8.9 / 9.8 ms | **6.3 / 7.7 / 8.6 ms** |
+| 600 steps back | 38 s | 22 s | **4.5 s** |
+
+In process (the controller's seek); over the WebAPI about 1 ms more. The 13 steps of 600 over 10 ms are the first
+step into each span (it builds the window: a replay of up to 50 frames, 100-180 ms). A step forward past the window
+replays one frame (about 3 ms of the 6.3). All 750 steps exact; `replay-check` over the 610 frames stepped: 610 of
+610 match.
+
+Tests: `TTDEngineModels_Fixture.Vdac4EspMemoryChangedBetweenSeeksComesBack` (ESP memory changed between seeks comes
+back from the window), `Vdac4Quake2CoreRestoresAtEveryCheckpoint` (the SDRAM is left to the window only where the
+span runs the core: a restore after `core_back` once kept the SDRAM of another span).

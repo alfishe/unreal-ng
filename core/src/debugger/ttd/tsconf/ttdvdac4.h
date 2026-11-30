@@ -27,6 +27,7 @@
 
 class Vdac4Board;
 class Vdac4Tang;
+class Vdac4BomzhCore;
 
 namespace ttd
 {
@@ -112,7 +113,7 @@ public:
     size_t TTDStateWithoutRegionsLimit() const override;
     bool TTDLoadDiverged(std::string& detail) override;
     /// A replay point is kept: a load that goes on from one writes the whole ESP memory itself
-    bool TTDLoadMayRestoreRegions() const override { return !_points.empty(); }
+    bool TTDLoadMayRestoreRegions() const override { return !_points.empty() || !_window.entries.empty(); }
     bool TTDLoadRestoresRegions(const uint8_t* state, size_t size) override;
     /// endregion
 
@@ -129,12 +130,22 @@ public:
         uint64_t memoryPiecesHashed = 0;  ///< pieces of the ESP memory hashed at captures (the written ones)
         uint64_t memoryFullHashes = 0;    ///< hashes of the whole ESP memory (a capture after a load, a restore)
         uint64_t watchMisses = 0;         ///< UNREAL_VDAC4_TTD_MEMORY_CHECK: captures whose memory hash was wrong
+        uint64_t windowBuilds = 0;        ///< restores that replayed a span from its keyframe into the window
+        uint64_t windowHits = 0;          ///< restores served by the window (no replay, or on from its last capture)
+        uint64_t windowPagesMoved = 0;    ///< 4 KB pages the window's moves wrote into the live memory
     };
+    /// The scrub window's memory at most (its captures' states and page differences); a span over it keeps the
+    /// captures that fit and replays the rest
+    static constexpr size_t kWindowBytesLimit = 256u << 20;
     /// Replay points kept (each the ESP's whole memory, about 9 MB)
     static constexpr size_t kReplayPoints = 3;
     const Stats& GetStats() const { return _stats; }
     /// The last capture was a keyframe of the ESP (Vdac4Q2 offers the SDRAM then)
     bool LastCaptureKeyed() const { return _keyedNow; }
+
+    /// TTDLoadRestoresRegions said yes for the restore in progress and the span runs the Quake II core: the replay
+    /// point or the scrub window writes the SDRAM too, so Vdac4Q2 leaves it
+    bool SdramLeftNow() const { return _sdramLeft; }
 
     /// The ESP memory's hash per region (psram, sram, rom) at the last capture, as the blob records it
     const uint64_t* MemoryHashes() const { return _memSum; }
@@ -174,6 +185,53 @@ private:
     ReplayPoint* FindReplayPoint(uint64_t keyHash, const std::vector<uint8_t>& journal);
     void KeepReplayPoint(uint64_t keyHash, const uint8_t* journal, size_t size, bool q2);
 
+    /// The scrub window (ttd-design.md §12): one keyframe span replayed once, every capture of it kept as the host's
+    /// and the Quake II core's state plus the 4 KB pages of the ESP memory and the SDRAM that changed from the
+    /// capture before (both ways). A restore inside the span moves the memory by those pages instead of replaying;
+    /// one after its last capture replays on from there. A blob without its span's capture lengths (from before
+    /// 2026-11-30) goes through the replay points
+    struct WindowCapture
+    {
+        uint32_t length = 0;           ///< the journal's length at the capture
+        std::vector<uint8_t> state;    ///< the host's state
+        std::map<uint32_t, uint32_t> reads;
+        std::vector<uint8_t> q2State;  ///< the Quake II core's (empty: not running)
+    };
+    struct WindowStep  ///< capture i -> i + 1: the pages that changed
+    {
+        std::vector<uint32_t> pages;   ///< region << 24 | page
+        std::vector<uint8_t> before, after;
+    };
+    struct ScrubWindow
+    {
+        uint64_t keyHash = 0;
+        bool q2 = false;
+        std::vector<uint8_t> journal;  ///< the longest journal replayed into it
+        std::vector<WindowCapture> entries;
+        std::vector<WindowStep> steps;
+        std::vector<uint8_t> shadow[4];  ///< the memory at entries[at]: psram, sram, rom, the SDRAM
+        size_t at = 0;
+        size_t bytes = 0;
+        /// The ESP memory's piece hashes and sums of the shadow, moved with it page by page: a load the window
+        /// serves takes them instead of hashing 8.7 MB
+        std::vector<uint64_t> pieceHash[3];
+        uint64_t memSum[3] = {};
+        bool full = false;             ///< over kWindowBytesLimit: no more captures
+    };
+    /// The window holds this keyframe and journal (a capture of it, or its end to go on from)
+    bool WindowCovers(uint64_t keyHash, const std::vector<uint8_t>& journal) const;
+    /// The live memory to the shadow (the pages that differ), the shadow to entries[to] first
+    void WindowMoveTo(size_t to, Vdac4BomzhCore* q2);
+    void WindowSyncLive(Vdac4BomzhCore* q2);
+    /// The capture now (the replay stopped at `length`): its state and the pages that changed since the last one
+    void WindowAppend(uint32_t length, Vdac4BomzhCore* q2);
+    void WindowStart(uint64_t keyHash, Vdac4BomzhCore* q2);
+    uint8_t* WindowRegion(size_t r, Vdac4BomzhCore* q2, size_t& size) const;
+    /// The shadow's piece `page` of ESP region `r` changed: its hash and the region's sum follow
+    void WindowRehash(size_t r, size_t page);
+    ScrubWindow _window;
+    std::vector<uint32_t> _bounds;  ///< the journal's length at each capture of this span after its keyframe
+
     Vdac4Board& _board;
     TTDRegionTracker _trackers[3];
     bool _armed = false;
@@ -191,6 +249,7 @@ private:
     Stats _stats;
     std::string _loadDivergence;  ///< the last load's divergence, until the engine takes it (empty: none)
     bool _regionsLeft = false;    ///< TTDLoadRestoresRegions said yes: the next load must write the memory
+    bool _sdramLeft = false;      ///< and the Quake II core's SDRAM with it (SdramLeftNow)
     bool _keyedNow = false;       ///< LastCaptureKeyed
     std::vector<uint8_t> _q2Key;  ///< the Quake II core's state at the keyframe (Vdac4BomzhCore::Save; empty: not running)
     uint64_t _q2Epoch = 0;        ///< Vdac4Tang::Q2Epoch and Q2OutsideInputs at the last capture: a change keys
@@ -224,6 +283,9 @@ public:
     bool TTDStateWithoutRegions(std::vector<uint8_t>& state) const override;
     bool TTDLoadStateWithoutRegions(const uint8_t* state, size_t size) override;
     size_t TTDStateWithoutRegionsLimit() const override;
+    /// The ESP's load writes the SDRAM itself when it goes on from a replay point or the scrub window
+    bool TTDLoadMayRestoreRegions() const override { return _espCpu.TTDLoadMayRestoreRegions(); }
+    bool TTDLoadRestoresRegions(const uint8_t*, size_t) override { return _espCpu.SdramLeftNow(); }
     bool TTDLoadDiverged(std::string& detail) override;
     /// endregion
 
