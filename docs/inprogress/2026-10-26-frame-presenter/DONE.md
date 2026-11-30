@@ -47,7 +47,8 @@ The agent's shell has no window server on these hosts, and windows are not opene
 - [ ] The iOS host on `FrameClock` and the Metal presenter
 - [ ] Late input sampling in `c-vrr` (input-latency doc, option B)
 - [ ] A hint naming the driver setting when G-Sync stays off in a window (the fallback to `b-vsync` is built)
-- [ ] The audio clock's own target interval error, isolated (measured so far only inside the present errors)
+- [x] The audio clock's own target interval error, isolated (2026-11-29, a one-off probe, README section 9): CoreAudio
+  and WASAPI within the 0.1 ms goal, the fit unchanged
 - [ ] ProMotion on macOS 14+ and a GPU reset on Metal: not measured (no such machine at hand)
 - [ ] `display_rate=match` on KDE Wayland (`kde_output_management_v2`)
 - [ ] Smooth motion: `Decide` on the GPU (one read-back per refresh instead of four); the profile field
