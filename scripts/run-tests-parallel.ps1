@@ -13,6 +13,11 @@
 #   .\scripts\run-tests-parallel.ps1                              # Default binary, auto shards
 #   .\scripts\run-tests-parallel.ps1 .\build\bin\core-tests.exe   # Explicit path, auto shards
 #   .\scripts\run-tests-parallel.ps1 -Shards 16                   # Explicit shard count
+#   .\scripts\run-tests-parallel.ps1 -Binary core-tests.exe -With asm-tests.exe,disk-tests.exe -WithSharded qt-tests.exe
+#
+# Other test programs run at the same time as the shards (-With: one process each; -WithSharded: each in
+# UNREAL_SIDE_SHARDS GoogleTest shards, default 8; comma-separated, as powershell -File passes one string). They ran
+# one after the other before the shards: 25-28 s of a ~50 s run on Windows (2026-11-29), more than the shards.
 #
 # Shards default to auto-detection: the logical processor count reported by
 # Windows (NUMBER_OF_PROCESSORS). Overshooting slightly is harmless - the OS
@@ -25,8 +30,14 @@
 
 param(
     [string]$Binary = ".\build\bin\core-tests.exe",
-    [int]$Shards = 0
+    [int]$Shards = 0,
+    [string]$With = "",
+    [string]$WithSharded = ""
 )
+$SideOne = @($With -split ',' | Where-Object { $_ })
+$SideSharded = @($WithSharded -split ',' | Where-Object { $_ })
+$SideShards = [int]$env:UNREAL_SIDE_SHARDS
+if ($SideShards -lt 1) { $SideShards = 8 }
 
 # Auto-detect shard count from the logical processor count when not specified
 if ($Shards -le 0) {
@@ -68,16 +79,60 @@ if ($Times -ne "off" -and (Test-Path $TimesNext)) { Remove-Item -Recurse -Force 
 # Launch all shards in parallel as direct child processes (no Start-Job:
 # jobs spawn a whole powershell.exe per shard, buffer output and lose exit codes).
 # Each process gets its own GTEST_SHARD_INDEX; console output is inherited and
-# live, exactly like the bash variant.
+# live, exactly like the bash variant. No CreateNoWindow: with it a child's output
+# never reached a redirected stdout (the cmake --build / CI log stayed empty).
+#
+# Each process also writes a GoogleTest XML report to test-results beside the binary
+# (unless GTEST_OUTPUT is set): the summary below names the failed tests of a failed
+# process, which 70 interleaved outputs hide
+$Results = Join-Path (Split-Path -Parent $Binary) "test-results"
+$WriteXml = -not $env:GTEST_OUTPUT
+if ($WriteXml) {
+    if (Test-Path $Results) { Remove-Item -Recurse -Force $Results }
+    New-Item -ItemType Directory -Force $Results | Out-Null
+}
+function Set-Report($Psi, [string]$Name) {
+    if ($WriteXml) {
+        $Psi.EnvironmentVariables['GTEST_OUTPUT'] = "xml:" + (Join-Path $Results (($Name -replace '[^A-Za-z0-9._-]', '_') + ".xml"))
+    }
+}
 $shardInfo = @()
+# The other test programs first (their slowest share is longer than a core-tests shard). Only core-tests deals its
+# shards by the recorded times: the others must not write shard files there
+function Start-Side([string]$Path, [string]$Name, [int]$Total, [int]$Index) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = [System.IO.Path]::GetFullPath($Path)
+    $psi.UseShellExecute = $false
+    if ($psi.EnvironmentVariables.ContainsKey('UNREAL_TEST_TIMES')) { $psi.EnvironmentVariables.Remove('UNREAL_TEST_TIMES') }
+    if ($Total -gt 0) {
+        $psi.EnvironmentVariables['GTEST_TOTAL_SHARDS'] = "$Total"
+        $psi.EnvironmentVariables['GTEST_SHARD_INDEX'] = "$Index"
+    }
+    Set-Report $psi $Name
+    try {
+        $proc = [System.Diagnostics.Process]::Start($psi)
+    } catch {
+        Write-Error "Failed to launch ${Name}: $($_.Exception.Message)"
+        exit 1
+    }
+    return New-Object PSObject -Property @{ Index = $Name; Proc = $proc }
+}
+foreach ($side in $SideOne) {
+    $shardInfo += Start-Side $side ([System.IO.Path]::GetFileName($side)) 0 0
+}
+foreach ($side in $SideSharded) {
+    for ($i = 0; $i -lt $SideShards; $i++) {
+        $shardInfo += Start-Side $side "$([System.IO.Path]::GetFileName($side)) shard $i/$($SideShards-1)" $SideShards $i
+    }
+}
 for ($i = 0; $i -lt $Shards; $i++) {
     Write-Host "Starting shard $i/$($Shards-1)..."
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $Binary
     $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
     $psi.EnvironmentVariables['GTEST_TOTAL_SHARDS'] = "$Shards"
     $psi.EnvironmentVariables['GTEST_SHARD_INDEX'] = "$i"
+    Set-Report $psi "core-tests shard $i"
     if ($Times -ne "off") {
         $psi.EnvironmentVariables['UNREAL_TEST_TIMES'] = $Times
     } elseif ($psi.EnvironmentVariables.ContainsKey('UNREAL_TEST_TIMES')) {
@@ -95,11 +150,29 @@ for ($i = 0; $i -lt $Shards; $i++) {
 
 # Wait for every shard and track its exit code (nonzero = failed or crashed)
 $failedShards = @()
+$failedLines = @()
 foreach ($shard in $shardInfo) {
     $shard.Proc.WaitForExit()
     if ($shard.Proc.ExitCode -ne 0) {
         $failedShards += $shard.Index
-        Write-Host "Shard $($shard.Index) FAILED with exit code $($shard.Proc.ExitCode)"
+        $name = if ($shard.Index -is [int]) { "core-tests shard $($shard.Index)" } else { $shard.Index }
+        Write-Host "$name FAILED with exit code $($shard.Proc.ExitCode)"
+        $failedLines += "$name (exit code $($shard.Proc.ExitCode)):"
+        $xmlPath = Join-Path $Results (($name -replace '[^A-Za-z0-9._-]', '_') + ".xml")
+        if (-not $WriteXml) {
+            $failedLines += "  (no report: GTEST_OUTPUT was set)"
+        } elseif (-not (Test-Path $xmlPath)) {
+            # GoogleTest writes the report at the end: none means a crash or an exit in the middle of a test
+            $failedLines += "  no report: the process crashed or exited before the end"
+        } else {
+            $failed = @(([xml](Get-Content -Raw $xmlPath)).SelectNodes('//testcase[failure]'))
+            if ($failed.Count -eq 0) { $failedLines += "  no failed test in the report (failed outside a test)" }
+            foreach ($case in $failed) {
+                # The message starts with file:line, then the failed expectation
+                $message = (@($case.SelectSingleNode('failure').GetAttribute('message') -split "`n" | Where-Object { $_.Trim() }) | Select-Object -First 5) -join ' | '
+                $failedLines += "  $($case.GetAttribute('classname')).$($case.GetAttribute('name')): $message"
+            }
+        }
     }
     $shard.Proc.Dispose()
 }
@@ -113,7 +186,8 @@ if ($Times -ne "off" -and (Test-Path $TimesNext) -and
 
 Write-Host "=========================================="
 if ($failedShards.Count -gt 0) {
-    Write-Host "$($failedShards.Count) of $Shards shards FAILED (indices: $($failedShards -join ', '))"
+    Write-Host "$($failedShards.Count) FAILED:"
+    foreach ($line in $failedLines) { Write-Host $line }
     Write-Host "=========================================="
     exit 1
 }

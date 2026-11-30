@@ -182,7 +182,7 @@ std::shared_ptr<Emulator> EmulatorManager::CreateEmulator(const std::string& sym
 
 std::shared_ptr<Emulator> EmulatorManager::CreateEmulatorWithId(const std::string& emulatorId, const std::string& symbolicId, LoggerLevel level)
 {
-    std::lock_guard<std::mutex> lock(_emulatorsMutex);
+    std::unique_lock<std::mutex> lock(_emulatorsMutex);
 
     // Check if an emulator with this UUID already exists
     if (_emulators.find(emulatorId) != _emulators.end())
@@ -190,12 +190,22 @@ std::shared_ptr<Emulator> EmulatorManager::CreateEmulatorWithId(const std::strin
         LOGERROR("EmulatorManager::CreateEmulatorWithId - Emulator with UUID '%s' already exists", emulatorId.c_str());
         return nullptr;
     }
+    lock.unlock();
 
     // Create a new emulator instance with the specified UUID
     auto emulator = std::make_shared<Emulator>(symbolicId, level);
 
-    // Initialize the emulator
-    if (emulator->Init())
+    // Init runs without _emulatorsMutex: a model that fails to start releases its subsystems, which wait for the
+    // message worker's running dispatch (EventQueue::WaitForDispatchesToComplete), and that dispatch may be asking
+    // this manager for its instances (TargetState::Publish -> GetEmulatorIds): a deadlock under the lock
+    const bool initialized = emulator->Init();
+    lock.lock();
+    if (initialized && _emulators.find(emulatorId) != _emulators.end())
+    {
+        LOGERROR("EmulatorManager::CreateEmulatorWithId - Emulator with UUID '%s' already exists", emulatorId.c_str());
+        return nullptr;
+    }
+    if (initialized)
     {
         _emulators[emulatorId] = emulator;
         emulator->SetState(StateInitialized);
@@ -287,8 +297,6 @@ std::shared_ptr<Emulator> EmulatorManager::CreateEmulatorWithModel(const std::st
         return created;
     }
 
-    std::lock_guard<std::mutex> lock(_emulatorsMutex);
-
     // Create a new emulator instance
     auto emulator = std::make_shared<Emulator>(symbolicId, level);
 
@@ -311,6 +319,9 @@ std::shared_ptr<Emulator> EmulatorManager::CreateEmulatorWithModel(const std::st
     // port decoder, missing device support) throws std::logic_error out of
     // Emulator::Init - translate it into a reason instead of letting the
     // exception escape into HTTP handlers.
+    // Init runs without _emulatorsMutex: a model that fails to start releases its subsystems, which wait for the
+    // message worker's running dispatch (EventQueue::WaitForDispatchesToComplete), and that dispatch may be asking
+    // this manager for its instances (TargetState::Publish -> GetEmulatorIds): a deadlock under the lock
     bool initialized = false;
     try
     {
@@ -326,6 +337,7 @@ std::shared_ptr<Emulator> EmulatorManager::CreateEmulatorWithModel(const std::st
 
     if (initialized)
     {
+        std::lock_guard<std::mutex> lock(_emulatorsMutex);
         std::string uuid = emulator->GetId();
         _emulators[uuid] = emulator;
         emulator->SetState(StateInitialized);
@@ -414,8 +426,6 @@ std::shared_ptr<Emulator> EmulatorManager::CreateEmulatorWithModelAndRAM(const s
         return created;
     }
 
-    std::lock_guard<std::mutex> lock(_emulatorsMutex);
-
     // Create a new emulator instance
     auto emulator = std::make_shared<Emulator>(symbolicId, level);
 
@@ -457,6 +467,9 @@ std::shared_ptr<Emulator> EmulatorManager::CreateEmulatorWithModelAndRAM(const s
     // port decoder, missing device support) throws std::logic_error out of
     // Emulator::Init - translate it into a reason instead of letting the
     // exception escape into HTTP handlers.
+    // Init runs without _emulatorsMutex: a model that fails to start releases its subsystems, which wait for the
+    // message worker's running dispatch (EventQueue::WaitForDispatchesToComplete), and that dispatch may be asking
+    // this manager for its instances (TargetState::Publish -> GetEmulatorIds): a deadlock under the lock
     bool initialized = false;
     try
     {
@@ -472,6 +485,7 @@ std::shared_ptr<Emulator> EmulatorManager::CreateEmulatorWithModelAndRAM(const s
 
     if (initialized)
     {
+        std::lock_guard<std::mutex> lock(_emulatorsMutex);
         std::string uuid = emulator->GetId();
         _emulators[uuid] = emulator;
         emulator->SetState(StateInitialized);

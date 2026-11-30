@@ -1155,6 +1155,23 @@ a run with `--gtest_filter` and `UNREAL_TEST_TIMES=off` use GTest's own sharding
 The longest tests now set the run's length: a test past the share of one shard (sum of all times / shards) runs alone
 on its shard while the others finish early.
 
+**The other test programs run beside the shards.** `test-parallel` passes `unreal-asm-tests` and `unreal-disk-tests`
+as one process each (`--with` / `-With`) and `unreal-qt-tests` in GoogleTest shards (`--with-sharded` /
+`-WithSharded`, `UNREAL_SIDE_SHARDS`, default 8) to the runner, which starts them with the core-tests shards and fails
+the run if any of them fails. They run without `UNREAL_TEST_TIMES`: only core-tests deals its shards by the recorded
+times. Run one after the other before the shards, they took 9 s on macOS, 30 s on Linux and 25-28 s on Windows, more
+than the core-tests shards themselves there. On Windows every process writes a GoogleTest XML report to
+`test-results/` beside the binary (unless `GTEST_OUTPUT` is set), and the runner ends with the failed tests of each
+failed process, or "no report" for a crash; the processes' own output reaches a redirected log (it was lost before).
+`test.sh` / `test-parallel`, warm runs, 2026-11-29:
+
+| Host | Serial before the shards | Beside the shards |
+|------|--------------------------|-------------------|
+| Mac Studio M3 Ultra, 32 shards | 22.4-22.6 s | 12.9-13.2 s |
+| Linux build host, 88 shards | 53.7-56.4 s | 20.6-21.3 s |
+| Windows, 64 threads, MinGW | 47.4-56.1 s | 42.4-43.8 s |
+| Windows, 64 threads, MSVC | 54.6-57.1 s | 42.2-42.4 s |
+
 ```bash
 # Via CMake (recommended)
 cmake --build build --target test-parallel

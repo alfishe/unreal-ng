@@ -51,6 +51,7 @@ The agent's shell has no window server on these hosts, and windows are not opene
   and WASAPI within the 0.1 ms goal, the fit unchanged
 - [ ] ProMotion on macOS 14+ and a GPU reset on Metal: not measured (no such machine at hand)
 - [ ] `display_rate=match` on KDE Wayland (`kde_output_management_v2`)
-- [ ] Smooth motion: `Decide` on the GPU (one read-back per refresh instead of four); the profile field
-  `picture_ready`
+- [x] Smooth motion: `Decide` on the GPU measured and not done: the answers' sync on 3 of 11 scenes, ~0.3 ms saved
+  there (presenter stabilization README 1.17)
+- [ ] The profile field `picture_ready`
 - [ ] The on-screen tail under G-Sync (p99 1.7-3.5 ms): an optical measurement would tell the kernel from the panel
