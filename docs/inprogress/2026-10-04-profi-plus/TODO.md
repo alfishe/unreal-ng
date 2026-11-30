@@ -22,8 +22,10 @@ Design: [design.md](design.md). Started and landed on `master` 2026-10-04 (branc
   the machine's own serial port (`SerialPort::Profi8251`, `ComPort=` peers, `MachineSerialPeer` in TTD), `#B3`
   (D0 latch; RI / DCD reads); BIOS Plus "Serial interface: Ok"; loopback round trip at 9600 baud
 - [ ] The COM interrupt (`#B3` D0: RST `#20` receive / `#28` transmit through an interrupt controller): needs a
-  vectored device INT (IM 0 RST) and an 8251 time event between accesses; not modeled (the latch is kept)
-- [ ] What the 8253's counters 1 / 2 drive on the board; the polarity of `#B3`'s RI / DCD bits
+  vectored device INT (IM 0 RST) and an 8251 time event between accesses; not modeled (the latch is kept). Waits for
+  software that needs it (BIOS Plus polls)
+- [ ] What the 8253's counters 1 / 2 drive on the board; the polarity of `#B3`'s RI / DCD bits: waits for the 5.06
+  album's COM schematic or a real board
 - [x] P4a `PROFI-PLUS` variant (Machine menu, every create path) with ROM BIOS Plus 0.41h1 in `data/rom/profi/`;
   checked by hand: PQ-DOS 2023 HDD image boots into DOS Navigator 2.0.16
 - [x] P4b `ProfiPlusBoot_Test`: the board test reports FDC, parallel, serial, RTC and the sound chip Ok (BIOS result
@@ -40,7 +42,7 @@ Design: [design.md](design.md). Started and landed on `master` 2026-10-04 (branc
   PROFI-PLUS in DOS Navigator: 704x576 at scale 2
 - [x] P5 TTD, automation, recipe, docs. Done in the branch: the `DeviceState::ProfiPeripherals` report (port map in force,
   8255, 8253 counters, 8251, `#B3` latch) on CLI `state profi`, WebAPI `GET /state/profi` + OpenAPI, MCP aspect `profi`,
-  Lua / Python `profi_state()`, the interface docs. The recipe is checked live on the WebAPI and the CLI (MCP / Lua / Python built, not driven live). The Qt panel waits for the debugger plan
+  Lua / Python `profi_state()`, the interface docs. The recipe is checked live on the WebAPI and the CLI (MCP / Lua / Python built, not driven live). Qt: the `profi` report shows as a board in the debugger's Devices tab (generic catalog boards, `49c5f2836`, 2026-11-29); no Profi-specific panel planned
 - [x] `profi.ext_ports` is in the TTD config fingerprint (`PortDecoder_Profi::AddTTDBoardSettings`, agreed with the TTD v2
   session 2026-10-04, `ttd-engine` landed): a recording made under another ExtPorts value is refused at load. TTD v2 takes
   PeripheralIds 54-57 (Smuc, EvoAvrVolatile, KeyboardMatrix, RzxPlayback): do not use them for new Profi chips (ours are
@@ -52,7 +54,7 @@ Design: [design.md](design.md). Started and landed on `master` 2026-10-04 (branc
 - [x] COLUMNS root cause (2026-10-04): PQ-DOS's BDOS open (0Fh) returns A = 0 for a file that does not exist (zero size, current
   date and time in the FCB, nothing created) while search first (11h) answers FF; the emulated disk path is fine (a probe
   `.COM` on the PQ-DOS HDD image, table in [pqdos-hdd-programs](../../disasm/machines/profi-plus/pqdos-hdd-programs/README.md))
-- [ ] JAZZY (runs data as code under PQ-DOS) root cause; `S_MIN'.COM` by hand; confirm the PQ-DOS findings with a second source
+- [ ] JAZZY (runs data as code under PQ-DOS) root cause; `S_MIN'.COM` by hand; confirm the PQ-DOS findings with a second source (nobody on it)
 
 ## Housekeeping (2026-10-04)
 
@@ -61,6 +63,5 @@ Design: [design.md](design.md). Started and landed on `master` 2026-10-04 (branc
 - [x] The two stashes of the old `profi` branch are deleted: `wd1793-fix` (its change landed as `02a03797a`, the BUSY hold on a
   synchronous WD1793 completion) and `wip-rework` (obsolete: the sound manager, TSFM and the test folders moved on). Their SHAs
   were not recorded, so they cannot be restored; nothing in them is missing from `master`
-- [ ] The disabled probe `ProfiXtKbcMachine_Test.DISABLED_ProbeDigitsOnF7FE` is still an uncommitted edit in the worktree
-  `scratch/wt-profi` (a development aid that only prints `#F7FE` / `#7FFE` for the digit keys): revert it with
-  `git checkout -- core/tests/emulator/io/keyboard/profixtkbc_test.cpp`
+- [x] The disabled probe `ProfiXtKbcMachine_Test.DISABLED_ProbeDigitsOnF7FE` (an uncommitted edit in `scratch/wt-profi`):
+  moot, the worktree is gone (checked 2026-11-29) and the probe never reached master

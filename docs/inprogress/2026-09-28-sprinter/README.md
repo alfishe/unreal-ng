@@ -1,8 +1,6 @@
 # Peters Plus Sprinter Sp2000 machine support
 
-**Created:** 2026-09-28 · **Status:** design drafted, review round 1 done (2026-09-28); S0 done
-(2026-10-01, MAME captures included, branch `sprinter-mame`); **S1 done** (2026-10-01, branch `sprinter-s1`: creatable `SPRINTER`, BIOS 3.04 reaches its boot prompt); **CPU library** (2026-10-01, branch `sprinter-cpu`: the Z84C15 runs on its own CPU library, [2026-10-01-z84c15-cpu-library](../2026-10-01-z84c15-cpu-library/README.md)); **S2 done** (2026-10-01, branch `sprinter-s2`: the video renderer, the BIOS logo equals MAME's frame); **S3a done** (2026-10-01, branch `sprinter-s3a`: DSS 1.62 boots from the floppy, Spectrum mode with TR-DOS); **S3b done** (2026-10-02, branch `sprinter-s3b`: IDE on two channels, DSS boots from a hard disk image); S4-S7 not started; PLAN row #59, started by the owner on 2026-10-01, with the shared-infrastructure row #60 done (see
-[TODO.md](TODO.md))
+**Created:** 2026-09-28 · **Status:** on master: phases S0-S7 (S1 `23e32ba85` 2026-10-01 to ISA I2 `c0cce1294` 2026-10-04) and the ZX mode Z1-Z5; open items in [TODO.md](TODO.md)
 
 Add the Sprinter Sp2000 (Peters Plus, 2000) as a creatable machine `SPRINTER`: its own BIOS boots,
 fills its programmable port table and boots Estex DSS from a floppy, a hard-disk image or a PC

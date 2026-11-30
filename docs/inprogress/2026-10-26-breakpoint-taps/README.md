@@ -26,7 +26,7 @@ taps into named events per frame, and haptics is one consumer of them.
 | `subscribeMemoryRead` / `subscribeMemoryWrite` | `AnalyzerManager` | | **dead**: `dispatchMemoryRead` / `dispatchMemoryWrite` are never called; a subscriber gets nothing |
 | Frame-end byte watches | `ControllerManager::_hapticWatches` | free on the CPU: one read per watch per frame | private to the haptic feed |
 
-The condition engine (F1) is not in `core/src` yet ([conditional-breakpoints/TODO.md](../2026-08-17-conditional-breakpoints/TODO.md));
+The condition engine (F1) is not in `core/src` yet ([conditional-breakpoints/DONE.md](../2026-08-17-conditional-breakpoints/DONE.md));
 the hit-count policies (F5) are.
 
 ## 2. Goals
