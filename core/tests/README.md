@@ -1172,6 +1172,13 @@ failed process, or "no report" for a crash; the processes' own output reaches a 
 | Windows, 64 threads, MinGW | 47.4-56.1 s | 42.4-43.8 s |
 | Windows, 64 threads, MSVC | 54.6-57.1 s | 42.2-42.4 s |
 
+On the Windows host MinGW and MSVC core-tests are equally fast (suites run alone, 2026-11-30: SnapshotGolden 3.8 s
+both, Ym2203PairBoards 7.0 vs 9.7 s, TurboSound events 10.1 vs 11.5 s). A run there that is about 2.4 s longer than
+the last one, with tiny tests in many shards each taking about 2.4 s, is not the compiler: an ETW trace showed every
+test process waiting on a kernel resource (`WrResource`) and readied by `vmmem`, the WSL 2 virtual machine of a Docker
+Desktop on that host, in 500 ms steps. Compare such runs by the sum of test times or repeat them; the code cannot
+avoid it.
+
 ```bash
 # Via CMake (recommended)
 cmake --build build --target test-parallel
