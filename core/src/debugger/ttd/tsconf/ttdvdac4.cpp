@@ -70,6 +70,8 @@ uint64_t PieceHash(const uint8_t* data, size_t size, uint64_t seed)
 }
 
 constexpr uint32_t kMemHashTag = 0x4D344456;  // "VD4M": the ESP memory's hashes after the key blob's fields
+constexpr uint32_t kBoundsTag = 0x42344456;   // "VD4B": the journal's length at each capture of the span (2026-11-30)
+constexpr uint32_t kMaxBounds = 4096;
 constexpr const char* kEspRegionNames[] = {"vdac4.esp.psram", "vdac4.esp.sram", "vdac4.esp.rom"};
 
 /// A self-delimiting blob: u32 total length (itself included), then the body
@@ -189,6 +191,8 @@ struct CpuKeyBlob
     uint64_t prev = 0;
     bool hasMemory = false;  ///< the ESP memory's hashes follow (blobs since 2026-11-27)
     uint64_t memory[3] = {};
+    bool hasBounds = false;  ///< the span's capture lengths follow (blobs since 2026-11-30)
+    std::vector<uint32_t> bounds;
 };
 
 bool ReadCpuKeyBlob(const uint8_t* state, size_t size, CpuKeyBlob& out, size_t maxState)
@@ -203,13 +207,35 @@ bool ReadCpuKeyBlob(const uint8_t* state, size_t size, CpuKeyBlob& out, size_t m
     r.Blob(out.journal, maxState);
     out.hash = r.U64();
     out.prev = r.AtEnd() ? 0 : r.U64();
-    out.hasMemory = !r.AtEnd();
-    if (out.hasMemory)
+    // Tagged parts, each at most once
+    while (r.Ok() && !r.AtEnd())
     {
-        if (r.U32() != kMemHashTag)
+        const uint32_t tag = r.U32();
+        if (tag == kMemHashTag && !out.hasMemory)
+        {
+            out.hasMemory = true;
+            for (uint64_t& h : out.memory)
+                h = r.U64();
+        }
+        else if (tag == kBoundsTag && !out.hasBounds)
+        {
+            out.hasBounds = true;
+            const uint32_t count = r.U32();
+            if (!r.Ok() || count > kMaxBounds)
+                return false;
+            out.bounds.resize(count);
+            uint32_t last = 0;
+            for (uint32_t& b : out.bounds)
+            {
+                b = r.U32();
+                // Ascending, inside the journal: a capture's length
+                if (b < last || b > out.journal.size())
+                    return false;
+                last = b;
+            }
+        }
+        else
             return false;
-        for (uint64_t& h : out.memory)
-            h = r.U64();
     }
     return r.Ok() && r.AtEnd();
 }
@@ -475,6 +501,8 @@ void TTDVdac4EspCpu::TTDRecordingStarted()
 {
     _keyDue = true;
     _points.clear();  // another session's memory: let it go
+    _window = ScrubWindow{};
+    _bounds.clear();
     _board.Runtime().WaitIdle();
     _memWatch = true;
     _memValid = false;
@@ -656,6 +684,7 @@ void TTDVdac4EspCpu::TTDCaptureBegins(bool rescan)
             MarkAllMemory();
         _hashNow = Hash64(_keyState.data(), _keyState.size());
         _journalLast = _journalPrev = 0;
+        _bounds.clear();
     }
     else
     {
@@ -663,6 +692,9 @@ void TTDVdac4EspCpu::TTDCaptureBegins(bool rescan)
         _journalPrev = _journalLast;
         _journalLast = host.JournalBytes().size();
         _hashNow = HostHash();
+        // The capture before this one ends there (the keyframe's, length 0, is the span's start)
+        if (_journalPrev > 0 && (_bounds.empty() || _bounds.back() < _journalPrev) && _bounds.size() < kMaxBounds)
+            _bounds.push_back(static_cast<uint32_t>(_journalPrev));
     }
     if (_memWatch)
         UpdateMemoryHash();
@@ -680,6 +712,7 @@ void TTDVdac4EspCpu::TTDBeforeRestore()
     // A seek inside one run of an app brings the same code bytes back: the load keeps the translated code then
     _board.Runtime().Host().HoldCode();
     _regionsLeft = false;
+    _sdramLeft = false;
 }
 
 bool TTDVdac4EspCpu::TTDLoadRestoresRegions(const uint8_t* state, size_t size)
@@ -690,7 +723,11 @@ bool TTDVdac4EspCpu::TTDLoadRestoresRegions(const uint8_t* state, size_t size)
     CpuKeyBlob blob;
     if (!ReadCpuKeyBlob(state, size, blob, kCpuMaxState) || blob.key.empty())
         return false;
-    _regionsLeft = FindReplayPoint(KeyHash(blob.key, blob.q2Key), blob.journal) != nullptr;
+    const uint64_t keyHash = KeyHash(blob.key, blob.q2Key);
+    _regionsLeft = blob.hasBounds ? WindowCovers(keyHash, blob.journal) && _window.q2 == !blob.q2Key.empty()
+                                  : FindReplayPoint(keyHash, blob.journal) != nullptr;
+    // The SDRAM goes with them only where the span runs the Quake II core: the point or the window holds it then
+    _sdramLeft = _regionsLeft && !blob.q2Key.empty();
     return _regionsLeft;
 }
 
@@ -718,6 +755,11 @@ bool TTDVdac4EspCpu::TTDStateWithoutRegions(std::vector<uint8_t>& state) const
         for (uint64_t h : _memSum)
             w.U64(h);
     }
+    // The span's capture lengths: a restore replays it capture by capture into the scrub window
+    w.U32(kBoundsTag);
+    w.U32(static_cast<uint32_t>(_bounds.size()));
+    for (uint32_t b : _bounds)
+        w.U32(b);
     return true;
 }
 
@@ -785,74 +827,186 @@ bool TTDVdac4EspCpu::TTDLoadStateWithoutRegions(const uint8_t* state, size_t siz
     } feed(host, q2 ? &tang : nullptr);
 
     size_t from = 0;
-    if (const ReplayPoint* point = FindReplayPoint(keyHash, journal))
-    {
-        vdac4::EspMemory& memory = host.Memory();
-        // In place: the CPU maps these buffers
-        std::copy(point->psram.begin(), point->psram.end(), memory.PsramBytes().begin());
-        std::copy(point->sram.begin(), point->sram.end(), memory.SramBytes().begin());
-        std::copy(point->rom.begin(), point->rom.end(), memory.RomBytes().begin());
-        bool q2Back = q2 == nullptr;
-        if (q2 != nullptr && point->q2Sdram.size() == Vdac4BomzhCore::kMemoryBytes)
-        {
-            Vdac4EspStateReader r(point->q2State.data(), point->q2State.size());
-            q2Back = q2->Load(r);
-            if (q2Back)
-                std::copy(point->q2Sdram.begin(), point->q2Sdram.end(), q2->Memory());
-        }
-        if (q2Back && host.LoadState(point->state.data(), point->state.size()))
-        {
-            host.SetJournalReadMap(point->reads);
-            from = point->journal.size();
-            ++_stats.replayPointHits;
-        }
-        else
-            _points.clear();  // cannot happen (its own save): start over from the keyframe
-    }
-    if (from == 0 && regionsLeft)
-    {
-        // Cannot happen (the same blob found the point a moment ago, its own save loads): the engine left the
-        // memory to the point, so the keyframe's is not in it
-        ++_stats.divergences;
-        _stats.lastDivergence = _loadDivergence = "replay point lost: the ESP memory was not restored";
-        _keyDue = true;
-        return true;
-    }
-    if (from > 0 && regionsLeft)
-        ++_stats.regionsLeft;
-    if (from == 0 && !host.LoadState(key.data(), key.size()))
-    {
-        ++_stats.divergences;
-        _stats.lastDivergence = "keyframe state does not load";
-        return false;
-    }
-    if (from == 0 && q2 != nullptr)
-    {
-        Vdac4EspStateReader r(blob.q2Key.data(), blob.q2Key.size());
-        if (!q2->Load(r) || !r.AtEnd())
-        {
-            ++_stats.divergences;
-            _stats.lastDivergence = _loadDivergence = "the Quake II core's keyframe state does not load";
-        }
-    }
     std::string error;
     bool replayed = true;
-    if (prev > from && prev < journal.size())
+    bool atPoint = false;
+    if (blob.hasBounds)
     {
-        replayed = host.JournalReplay(journal.data(), journal.size(), from, prev, error);
+        // The scrub window: inside its span a move by pages, past its end a replay on from its last capture, else
+        // the span replayed from the keyframe into a new window, capture by capture
+        const bool covered = WindowCovers(keyHash, journal) && _window.q2 == !blob.q2Key.empty();
+        if (!covered && regionsLeft)
+        {
+            // Cannot happen (the same blob found the window a moment ago): the engine left the memory to it
+            ++_stats.divergences;
+            _stats.lastDivergence = _loadDivergence = "scrub window lost: the ESP memory was not restored";
+            _window = ScrubWindow{};
+            _keyDue = true;
+            return true;
+        }
+        if (covered)
+        {
+            // The last capture at or before the journal's end
+            size_t j = 0;
+            for (size_t i = 0; i < _window.entries.size() && _window.entries[i].length <= journal.size(); ++i)
+                j = i;
+            WindowMoveTo(j, q2);
+            const WindowCapture& e = _window.entries[j];
+            bool back = host.LoadState(e.state.data(), e.state.size());
+            if (back && q2 != nullptr)
+            {
+                Vdac4EspStateReader r(e.q2State.data(), e.q2State.size());
+                back = q2->Load(r);
+            }
+            if (!back)
+            {
+                // cannot happen (its own save): the memory is the window's, not the keyframe's
+                ++_stats.divergences;
+                _stats.lastDivergence = _loadDivergence = "scrub window state does not load";
+                _window = ScrubWindow{};
+                _keyDue = true;
+                return true;
+            }
+            host.SetJournalReadMap(e.reads);
+            from = e.length;
+            ++_stats.windowHits;
+            if (regionsLeft)
+                ++_stats.regionsLeft;
+        }
+        else
+        {
+            // The keyframe: the engine restored its memory
+            if (!host.LoadState(key.data(), key.size()))
+            {
+                ++_stats.divergences;
+                _stats.lastDivergence = "keyframe state does not load";
+                return false;
+            }
+            if (q2 != nullptr)
+            {
+                Vdac4EspStateReader r(blob.q2Key.data(), blob.q2Key.size());
+                if (!q2->Load(r) || !r.AtEnd())
+                {
+                    ++_stats.divergences;
+                    _stats.lastDivergence = _loadDivergence = "the Quake II core's keyframe state does not load";
+                }
+            }
+            WindowStart(keyHash, q2);
+            ++_stats.windowBuilds;
+        }
+        // On to the journal's end, capture by capture: each one the window does not hold yet goes into it
+        const bool growing = from == _window.entries.back().length && _window.at + 1 == _window.entries.size();
+        for (uint32_t bound : blob.bounds)
+        {
+            if (bound <= from || bound >= journal.size())
+                continue;
+            if (!host.JournalReplay(journal.data(), journal.size(), from, bound, error))
+            {
+                replayed = false;
+                break;
+            }
+            from = bound;
+            if (growing)
+                WindowAppend(bound, q2);
+        }
+        atPoint = from == journal.size();
         if (replayed)
-            KeepReplayPoint(keyHash, journal.data(), prev, q2 != nullptr);
-        from = prev;
+            replayed = host.JournalReplay(journal.data(), journal.size(), from, journal.size(), error);
+        else
+            host.JournalBegin();  // stopped inside: the journal starts here (the next capture keys anyway)
+        if (replayed && growing && !atPoint)
+            WindowAppend(static_cast<uint32_t>(journal.size()), q2);
+        if (replayed && growing && journal.size() > _window.journal.size())
+            _window.journal = journal;
+        if (!replayed)
+            _window = ScrubWindow{};
     }
-    const bool atPoint = from == journal.size();
-    if (replayed)
-        replayed = host.JournalReplay(journal.data(), journal.size(), from, journal.size(), error);
     else
-        host.JournalBegin();  // stopped inside: the journal starts here (the next capture keys anyway)
+    {
+        if (const ReplayPoint* point = FindReplayPoint(keyHash, journal))
+        {
+            vdac4::EspMemory& memory = host.Memory();
+            // In place: the CPU maps these buffers
+            std::copy(point->psram.begin(), point->psram.end(), memory.PsramBytes().begin());
+            std::copy(point->sram.begin(), point->sram.end(), memory.SramBytes().begin());
+            std::copy(point->rom.begin(), point->rom.end(), memory.RomBytes().begin());
+            bool q2Back = q2 == nullptr;
+            if (q2 != nullptr && point->q2Sdram.size() == Vdac4BomzhCore::kMemoryBytes)
+            {
+                Vdac4EspStateReader r(point->q2State.data(), point->q2State.size());
+                q2Back = q2->Load(r);
+                if (q2Back)
+                    std::copy(point->q2Sdram.begin(), point->q2Sdram.end(), q2->Memory());
+            }
+            if (q2Back && host.LoadState(point->state.data(), point->state.size()))
+            {
+                host.SetJournalReadMap(point->reads);
+                from = point->journal.size();
+                ++_stats.replayPointHits;
+                }
+            else
+                _points.clear();  // cannot happen (its own save): start over from the keyframe
+        }
+        if (from == 0 && regionsLeft)
+        {
+            // Cannot happen (the same blob found the point a moment ago, its own save loads): the engine left the
+            // memory to the point, so the keyframe's is not in it
+            ++_stats.divergences;
+            _stats.lastDivergence = _loadDivergence = "replay point lost: the ESP memory was not restored";
+            _keyDue = true;
+            return true;
+        }
+        if (from > 0 && regionsLeft)
+            ++_stats.regionsLeft;
+        if (from == 0 && !host.LoadState(key.data(), key.size()))
+        {
+            ++_stats.divergences;
+            _stats.lastDivergence = "keyframe state does not load";
+            return false;
+        }
+        if (from == 0 && q2 != nullptr)
+        {
+            Vdac4EspStateReader r(blob.q2Key.data(), blob.q2Key.size());
+            if (!q2->Load(r) || !r.AtEnd())
+            {
+                ++_stats.divergences;
+                _stats.lastDivergence = _loadDivergence = "the Quake II core's keyframe state does not load";
+            }
+        }
+        if (prev > from && prev < journal.size())
+        {
+            replayed = host.JournalReplay(journal.data(), journal.size(), from, prev, error);
+            if (replayed)
+                KeepReplayPoint(keyHash, journal.data(), prev, q2 != nullptr);
+            from = prev;
+        }
+        atPoint = from == journal.size();
+        if (replayed)
+            replayed = host.JournalReplay(journal.data(), journal.size(), from, journal.size(), error);
+        else
+            host.JournalBegin();  // stopped inside: the journal starts here (the next capture keys anyway)
+    }
     _stats.replayedBytes += journal.size() - std::min(journal.size(), from);
     // The memory too (§6.3): the replay's writes the watch holds are of no use, the whole memory is hashed once
     std::string memoryDiffers;
-    if (replayed && blob.hasMemory)
+    // Served by the window and standing at its capture: the live memory is the shadow, whose hashes moved with it
+    const bool windowHashes = blob.hasBounds && replayed && !_window.entries.empty() &&
+                              _window.entries[_window.at].length == journal.size();
+    if (replayed && blob.hasMemory && windowHashes)
+    {
+        for (size_t r = 0; r < 3; ++r)
+        {
+            _pieceHash[r] = _window.pieceHash[r];
+            _memSum[r] = _window.memSum[r];
+        }
+        _writes.clear();
+        (void)host.TakeWrites(_writes);
+        _memValid = _memWatch;
+        for (size_t r = 0; r < 3; ++r)
+            if (_memSum[r] != blob.memory[r])
+                memoryDiffers += (memoryDiffers.empty() ? "" : ", ") + std::string(kEspRegionNames[r]);
+    }
+    else if (replayed && blob.hasMemory)
     {
         HashAllMemory();
         _writes.clear();
@@ -871,8 +1025,9 @@ bool TTDVdac4EspCpu::TTDLoadStateWithoutRegions(const uint8_t* state, size_t siz
                                             : "replay ended at another ESP memory (" + memoryDiffers + ")";
         _loadDivergence = _stats.lastDivergence;
         _points.clear();  // a point on the way may hold the same difference
+        _window = ScrubWindow{};
     }
-    else if (!atPoint)
+    else if (!atPoint && !blob.hasBounds)
         KeepReplayPoint(keyHash, journal.data(), journal.size(), q2 != nullptr);
     _keyState.swap(key);
     _q2Key.swap(blob.q2Key);
@@ -881,6 +1036,153 @@ bool TTDVdac4EspCpu::TTDLoadStateWithoutRegions(const uint8_t* state, size_t siz
     // The next capture is a rescan (the engine's after every restore): a keyframe
     _keyDue = true;
     return true;
+}
+
+bool TTDVdac4EspCpu::WindowCovers(uint64_t keyHash, const std::vector<uint8_t>& journal) const
+{
+    // The same span, the same inputs as far as both go: a capture of it, or its end to go on from
+    if (_window.entries.empty() || _window.keyHash != keyHash)
+        return false;
+    const size_t common = std::min(journal.size(), _window.journal.size());
+    return std::equal(journal.begin(), journal.begin() + static_cast<std::ptrdiff_t>(common), _window.journal.begin());
+}
+
+uint8_t* TTDVdac4EspCpu::WindowRegion(size_t r, Vdac4BomzhCore* q2, size_t& size) const
+{
+    if (r < 3)
+    {
+        size = RegionSize(r);
+        return RegionBytes(r);
+    }
+    size = q2 != nullptr && q2->Memory() != nullptr ? Vdac4BomzhCore::kMemoryBytes : 0;
+    return size ? q2->Memory() : nullptr;
+}
+
+void TTDVdac4EspCpu::WindowRehash(size_t r, size_t page)
+{
+    const std::vector<uint8_t>& shadow = _window.shadow[r];
+    const size_t at = page * kTTDPieceSize;
+    const uint64_t h = PieceHash(shadow.data() + at, std::min<size_t>(kTTDPieceSize, shadow.size() - at),
+                                 (uint64_t(r) << 32) | page);
+    _window.memSum[r] += h - _window.pieceHash[r][page];
+    _window.pieceHash[r][page] = h;
+}
+
+void TTDVdac4EspCpu::WindowStart(uint64_t keyHash, Vdac4BomzhCore* q2)
+{
+    _window = ScrubWindow{};
+    _window.keyHash = keyHash;
+    _window.q2 = q2 != nullptr;  // the keyframe's core runs (a q2Key without it diverged already)
+    for (size_t r = 0; r < 4; ++r)
+    {
+        size_t size = 0;
+        const uint8_t* bytes = WindowRegion(r, q2, size);
+        _window.shadow[r].assign(bytes, bytes + size);
+        _window.bytes += size;
+    }
+    // The live memory is the shadow now: its hashes are the window's
+    HashAllMemory();
+    for (size_t r = 0; r < 3; ++r)
+    {
+        _window.pieceHash[r] = _pieceHash[r];
+        _window.memSum[r] = _memSum[r];
+    }
+    _window.at = 0;
+    WindowAppend(0, q2);
+}
+
+void TTDVdac4EspCpu::WindowAppend(uint32_t length, Vdac4BomzhCore* q2)
+{
+    ScrubWindow& w = _window;
+    if (w.full)
+        return;
+    vdac4::EspAppHost& host = _board.Runtime().Host();
+    if (!w.entries.empty())
+    {
+        // The pages that changed since the capture before: the shadow holds that capture's memory
+        WindowStep step;
+        for (size_t r = 0; r < 4; ++r)
+        {
+            size_t size = 0;
+            const uint8_t* live = WindowRegion(r, q2, size);
+            uint8_t* shadow = w.shadow[r].data();
+            for (size_t at = 0; at < size; at += kTTDPieceSize)
+            {
+                const size_t n = std::min<size_t>(kTTDPieceSize, size - at);
+                if (std::memcmp(live + at, shadow + at, n) == 0)
+                    continue;
+                step.pages.push_back(static_cast<uint32_t>(r << 24 | at / kTTDPieceSize));
+                step.before.insert(step.before.end(), shadow + at, shadow + at + n);
+                step.after.insert(step.after.end(), live + at, live + at + n);
+                std::memcpy(shadow + at, live + at, n);
+                if (r < 3)
+                    WindowRehash(r, at / kTTDPieceSize);
+            }
+        }
+        w.bytes += step.before.size() + step.after.size() + step.pages.size() * sizeof(uint32_t);
+        w.steps.push_back(std::move(step));
+    }
+    WindowCapture& e = w.entries.emplace_back();
+    e.length = length;
+    host.SaveState(e.state);
+    e.reads = host.JournalReadMap();
+    if (q2 != nullptr)
+    {
+        Vdac4EspStateWriter writer(e.q2State);
+        q2->Save(writer);
+    }
+    w.bytes += e.state.size() + e.q2State.size() + e.reads.size() * 16;
+    w.at = w.entries.size() - 1;
+    if (w.bytes > kWindowBytesLimit)
+        w.full = true;
+}
+
+void TTDVdac4EspCpu::WindowMoveTo(size_t to, Vdac4BomzhCore* q2)
+{
+    ScrubWindow& w = _window;
+    // The shadow, step by step, to that capture's memory
+    auto apply = [this, &w](const WindowStep& step, bool back) {
+        const std::vector<uint8_t>& bytes = back ? step.before : step.after;
+        size_t offset = 0;
+        for (uint32_t page : step.pages)
+        {
+            const size_t r = page >> 24;
+            std::vector<uint8_t>& shadow = w.shadow[r];
+            const size_t at = static_cast<size_t>(page & 0xFFFFFF) * kTTDPieceSize;
+            const size_t n = std::min<size_t>(kTTDPieceSize, shadow.size() - at);
+            std::memcpy(shadow.data() + at, bytes.data() + offset, n);
+            offset += n;
+            if (r < 3)
+                WindowRehash(r, page & 0xFFFFFF);
+        }
+    };
+    while (w.at > to)
+        apply(w.steps[--w.at], true);
+    while (w.at < to)
+        apply(w.steps[w.at++], false);
+    WindowSyncLive(q2);
+}
+
+void TTDVdac4EspCpu::WindowSyncLive(Vdac4BomzhCore* q2)
+{
+    // Whatever the live memory went through since (a run, the engine's restore of a keyframe, a live state), the
+    // pages that differ from the shadow are written back: the live memory is the capture's
+    for (size_t r = 0; r < 4; ++r)
+    {
+        size_t size = 0;
+        uint8_t* live = WindowRegion(r, q2, size);
+        const uint8_t* shadow = _window.shadow[r].data();
+        if (size != _window.shadow[r].size())
+            continue;
+        for (size_t at = 0; at < size; at += kTTDPieceSize)
+        {
+            const size_t n = std::min<size_t>(kTTDPieceSize, size - at);
+            if (std::memcmp(live + at, shadow + at, n) == 0)
+                continue;
+            std::memcpy(live + at, shadow + at, n);
+            ++_stats.windowPagesMoved;
+        }
+    }
 }
 
 TTDVdac4EspCpu::ReplayPoint* TTDVdac4EspCpu::FindReplayPoint(uint64_t keyHash, const std::vector<uint8_t>& journal)

@@ -25,6 +25,7 @@
 #include "emulator/emulator.h"
 #include "platform/fileio.h"
 
+#include <array>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -1058,20 +1059,19 @@ TEST(ZXEvoSdSlot_Test, LargeSparseImage)
     SetShadow(context->emulatorState, false);
     decoder->DecodePortOut(0x0077, 0x00, 0);
     ASSERT_TRUE(SdInit(decoder, 0x0057));
-    auto readBlock = [decoder](uint32_t lba, std::vector<uint8_t>& data) {
+    auto readBlock = [decoder](uint32_t lba, std::array<uint8_t, 512>& data) {
         if (SdCommand(decoder, 0x0057, 17, lba) != 0x00)  // SDHC: the argument is the block number
             return false;
         bool token = false;
         for (int i = 0; i < 64 && !token; i++)
             token = decoder->DecodePortIn(0x0057, 0) == 0xFE;
-        data.resize(512);
         for (auto& b : data)
             b = decoder->DecodePortIn(0x0057, 0);
         for (int i = 0; i < 2; i++)
             decoder->DecodePortIn(0x0057, 0);  // CRC
         return token;
     };
-    std::vector<uint8_t> data;
+    std::array<uint8_t, 512> data{};
     ASSERT_TRUE(readBlock(0, data));
     EXPECT_EQ(std::string(data.begin(), data.begin() + 4), "HEAD");
     ASSERT_TRUE(readBlock(kLastLba, data)) << "the last block of 4 GiB";

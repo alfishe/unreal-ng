@@ -220,4 +220,11 @@ bars are 0, 0, 0; against libx264 the NVENC frames score PSNR Y 43.9 / U 51.5 / 
   The buffer on Qt's Windows llvmpipe was 4.3 -> 5.0 ms (one more copy in memory), hence the software exclusion.
   Live wall recording through the wall's menu and dialog (2026-11-23, macOS, `--gpu`, 5 tiles): 403 frames in
   8 s at 800x600, the picture upright, colors right, AAC sound.
+- ~~Window recording on the software screen: the picture composed twice per frame~~ done 2026-11-30. The recorder
+  grabbed each frame by `QWidget::render` (a second CRT composition of the frame the paint had just drawn),
+  `toImage` and `copy`. The software screen now keeps the frame its paint draws while a recording captures
+  (`DeviceScreen::setRecordingCapture`, the GPU window's way), the image itself, shared: the next paint draws into a
+  spare the writer let go. A picture of its own height (`picture_height`) is still drawn on request. macOS, M3 Ultra,
+  native ProRes at the window's 1332x1090, `sample` of the process: the recorder's GUI-thread part
+  (`WindowRecorder::onRefreshed`) 74 of 523 samples (1.4 ms per frame) -> none; a still frame byte-identical.
 - Qt toolbar widget offers h264 only (the dialog also h265).

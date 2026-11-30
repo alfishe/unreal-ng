@@ -4083,6 +4083,13 @@ void TimeTravelController::ComposeDisplay(bool frameTarget, uint64_t targetFrame
     const uint64_t frame = _context->emulatorState.frame_counter;
     const uint32_t tInFrame = TInFrameNow();
 
+    // A picture that is state (latched at frame ends) is the restored one, inside the frame and for the frame that
+    // ended here alike: nothing to replay. The frame's own end, or another frame, still needs the run
+    ITTDDisplayParticipant* const pictureOwner = _context->pTtdDisplayParticipant;
+    if (pictureOwner && pictureOwner->TTDPictureIsState() &&
+        (!frameTarget || (targetFrame == kEndedFrame && frame > 0) || (frame > 0 && targetFrame == frame - 1)))
+        return;
+
     // Last checkpoint at or before `f`; nullptr when `f` precedes the session.
     auto checkpointAtOrBefore = [this](uint64_t f) -> const TTDCheckpoint* {
         const int64_t i = TimelineIndexAtOrBefore(TTDTimePoint{f, 0});

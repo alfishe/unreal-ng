@@ -46,9 +46,11 @@ Layout ComputeLayout(uint32_t srcW, uint32_t srcH, uint32_t dstW, uint32_t dstH)
 /// BYTES apart, every pixel of the dstW x dstH output written (picture and black bars; the buffer may hold anything).
 /// `swapRedBlue` writes B,G,R,A from an R,G,B,A source - done once per SOURCE pixel, before the pixels are repeated,
 /// so the swap costs a few hundred thousand pixels, not the 8.3 million of a 4K frame.
+/// `barsDrawn`: the buffer already holds the bars of this very layout (a reused pixel buffer, see
+/// FrameTarget::layoutKey), only the picture is drawn - at 1080p the bars are a third of the frame's bytes.
 /// False for a size of zero or an output row shorter than dstW pixels
 bool ScaleInto(const uint8_t* src, uint32_t srcW, uint32_t srcH, uint8_t* dst, size_t dstStride, uint32_t dstW,
-               uint32_t dstH, bool swapRedBlue);
+               uint32_t dstH, bool swapRedBlue, bool barsDrawn = false);
 
 /// The same picture into an NV12 target (the hardware encoders' input: Y plane, then interleaved U,V at half
 /// resolution, BT.709 limited range: the matrix HD players assume and the files are tagged with). The color conversion runs once per

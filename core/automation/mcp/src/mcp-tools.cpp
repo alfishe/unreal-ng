@@ -254,7 +254,7 @@ void RegisterEmulatorManage(ToolRegistry& registry)
     schema["properties"]["model"]["description"] =
         "Hardware model short name for 'create' / 'preset' / 'switch_model' / 'transfer_state' (new destination) — e.g. 48K, 128k, PLUS2, PLUS2A, "
         "PLUS3, PENTAGON, P2666, SCORPION, PROFSCORP, GMX, ATM450, ATM710, ATM3, TSL, PROFI, PROFI3, NEXT, SPRINTER; machine "
-        "variants TSL-VDAC2 and PROFI-PLUS (a base model with a fixed board) (see list_models; creatability is "
+        "variants TSL-VDAC2, PROFI-PLUS and PROFI-KARABAS (a base model with a fixed board) (see list_models; creatability is "
         "build-dependent — check the 'creatable' flags: KAY, QUORUM, LSY256 and PHOENIX are listed but not creatable). ZX-Poly "
         "configurations ZXPOLY-48K, ZXPOLY-128K, ZXPOLY-PENTAGON create the four-instance machine by name "
         "(same as 'zxpoly': true with the base model)";

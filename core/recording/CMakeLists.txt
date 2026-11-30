@@ -84,6 +84,7 @@ if(APPLE)
     find_library(COREVIDEO_LIB CoreVideo REQUIRED)
     find_library(VIDEOTOOLBOX_LIB VideoToolbox REQUIRED)
     find_library(AUDIOTOOLBOX_LIB AudioToolbox REQUIRED)
+    find_library(IOSURFACE_LIB IOSurface REQUIRED)
 
     target_link_libraries(${PROJECT_NAME} PUBLIC
         ${FOUNDATION_LIB}
@@ -93,6 +94,7 @@ if(APPLE)
         ${COREVIDEO_LIB}
         ${VIDEOTOOLBOX_LIB}
         ${AUDIOTOOLBOX_LIB}
+        ${IOSURFACE_LIB}
     )
 endif()
 

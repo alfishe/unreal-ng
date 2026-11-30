@@ -1035,6 +1035,7 @@ struct CONFIG
 	                                      // decoder PROM), 1 sys (also with the DOS latch on and ROM14 = 0, as Karabas Pro),
 	                                      // 2 v003 (Djoni's V0.03 PROM, the Profi+: the SYS ROM state, and the long ports
 	                                      // beside the VG93 at #1F.. while TR-DOS runs with ROM14 = 1)
+	uint8_t profi_karabas;                // [PROFI] Clone=karabas: the Karabas-Pro FPGA clone's clocks and waits (ProfiKarabas)
 	uint8_t profi_keyboard;               // [PROFI] Keyboard: a ProfiKeyboard (ports/models/profiboard.h), 0 = the board's own
 	char profi_xt_rom_path[FILENAME_MAX]; // [ROM] PROFIXT: the PROFI-XT controller firmware instead of rom/profixt/profi-xt-v1.27.rom
 	char kay_rom_path[FILENAME_MAX];
