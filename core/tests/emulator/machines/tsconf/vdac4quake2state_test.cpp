@@ -7,7 +7,9 @@
 
 #include <cstring>
 #include <initializer_list>
+#include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "3rdparty/bomzh/bomzh.h"
@@ -100,6 +102,138 @@ size_t IndexOf(const std::vector<Op>& ops, uint32_t address, uint32_t value)
     return ops.size();
 }
 }  // namespace
+
+/// The model's fast line pieces (`segment_fast`, used with no pixel hook) draw what its reference `segment` draws
+/// (run with a pixel hook that does nothing): random polygons in every mode, half of them in the modes with their own
+/// instances, over random textures, lightmaps and tables give the same SDRAM, state and counters
+TEST(Vdac4BomzhState_Test, FastPiecesDrawAsTheReference)
+{
+    constexpr uint32_t kMem = 1u << 20;
+    uint32_t seed = 0x2468ACE1u;
+    auto next = [&seed]() {
+        seed = seed * 1664525u + 1013904223u;
+        return seed;
+    };
+    std::vector<uint8_t> sdram(kMem);
+    for (uint8_t& b : sdram)
+        b = static_cast<uint8_t>(next() >> 24);
+    std::vector<uint32_t> w = {(uint32_t{BZ_SETUP} << 24), 0x10000, 0x20000, 0x30000, (64u << 16) | 96u,
+                               0x40000, 0x50000, 0x60000, 0x61000};
+    auto range = [&next](int lo, int hi) { return lo + static_cast<int>(next() % static_cast<uint32_t>(hi - lo + 1)); };
+    for (int k = 0; k < 600; ++k)
+    {
+        if (k % 8 == 0)
+        {
+            const bool linear = (next() & 1) != 0;
+            w.push_back((uint32_t{BZ_TEX} << 24) | (linear ? (1u << 16) | static_cast<uint32_t>(range(1, 70)) : 0u));
+            w.push_back(0x70000u + (next() & 0x3FFFFu));
+            w.push_back(linear ? (static_cast<uint32_t>(range(64, 200)) << 16) | static_cast<uint32_t>(range(1, 70))
+                               : static_cast<uint32_t>(range(0, 7) | (range(0, 7) << 4)));
+            w.push_back(uint32_t{BZ_LMAP} << 24);
+            w.push_back(0xC0000u + (next() & 0xFFFFu));
+            w.push_back((static_cast<uint32_t>(range(0, 6)) << 24) | (static_cast<uint32_t>(range(1, 20)) << 16) |
+                        static_cast<uint32_t>(range(1, 20)));
+            w.push_back(next() & 0x00FFFFFFu);
+            w.push_back(next() & 0x00FFFFFFu);
+            w.push_back(uint32_t{BZ_TIME} << 24);
+            w.push_back(next());
+        }
+        const int n = range(3, 6);
+        uint32_t mode = next() & 0x7FFu;
+        if (k % 2 == 1)
+        {   // the modes the model has its own instances for (Quake II's world, water, sky, models)
+            const uint32_t own[4] = {0x419u, 0x025u, 0x01Au, 0x14Du};
+            mode = own[(k / 2) % 4];
+        }
+        if ((mode & BZ_M_LIGHT) == (3u << 1))
+            mode &= ~static_cast<uint32_t>(BZ_M_LIGHT);
+        w.push_back((uint32_t{BZ_POLY} << 24) | (mode << 8) | static_cast<uint32_t>(n));
+        const int cx = range(-20, 115), cy = range(-20, 85), r = range(8, 60);
+        for (int v = 0; v < n; ++v)
+        {   // a convex fan around (cx, cy), in Q12.4
+            const int ax[6] = {16, 11, -6, -16, -11, 6}, ay[6] = {0, 12, 15, 0, -12, -15};
+            const int x = (cx * 16) + ax[(v * 6) / n] * r;
+            const int y = (cy * 16) + ay[(v * 6) / n] * r;
+            w.push_back((static_cast<uint32_t>(static_cast<uint16_t>(y)) << 16) | static_cast<uint16_t>(x));
+        }
+        const int grads = (mode & BZ_M_LIGHT) == BZ_L_VERT ? 4 : 3;
+        for (int g = 0; g < grads; ++g)
+        {
+            const bool zi = g == 0;
+            w.push_back(zi ? static_cast<uint32_t>(range(1 << 15, 1 << 29)) : next());
+            w.push_back(static_cast<uint32_t>(static_cast<int32_t>(next() % 400001u) - 200000) * (zi ? 64u : 1u));
+            w.push_back(static_cast<uint32_t>(static_cast<int32_t>(next() % 400001u) - 200000) * (zi ? 64u : 1u));
+        }
+    }
+    auto run = [&](bool hook) {
+        bz_t* bz = bz_create(kMem);
+        std::memcpy(bz_mem(bz), sdram.data(), kMem);
+        if (hook)
+            bz_set_hooks(bz, nullptr, [](void*, int, int, int32_t, int32_t, int32_t, int32_t) {}, nullptr);
+        EXPECT_EQ(bz_exec(bz, w.data(), static_cast<uint32_t>(w.size())), 0u);
+        std::vector<uint8_t> out(bz_mem(bz), bz_mem(bz) + kMem);
+        const size_t memBytes = out.size();
+        out.resize(memBytes + BZ_STATE_BYTES);
+        bz_state_save(bz, out.data() + memBytes);
+        const bz_stats_t* st = bz_stats(bz);
+        const uint8_t* sp = reinterpret_cast<const uint8_t*>(st);
+        out.insert(out.end(), sp, sp + sizeof(bz_stats_t));
+        const uint64_t written = st->px_written;
+        bz_free(bz);
+        return std::make_pair(out, written);
+    };
+    const auto fast = run(false);
+    const auto reference = run(true);
+    EXPECT_GT(fast.second, 20000u) << "the polygons should cover the screen many times";
+    ASSERT_EQ(fast.first.size(), reference.first.size());
+    size_t first = fast.first.size();
+    for (size_t i = 0; i < fast.first.size() && first == fast.first.size(); ++i)
+        if (fast.first[i] != reference.first[i])
+            first = i;
+    EXPECT_EQ(first, fast.first.size()) << "first different byte (SDRAM, then state, then counters) at " << first;
+}
+
+/// The shown frame as RGBA is the model's original per-point formula (palette, then the FRAME's blend), the frame
+/// placed at the top of SDRAM wrapping to its start
+TEST(Vdac4BomzhState_Test, ShownPictureIsTheBlendedPalette)
+{
+    constexpr uint32_t kMem = 1u << 16;
+    constexpr int kW = 40, kH = 30, kS = 48;
+    uint32_t seed = 0x13579BDFu;
+    auto next = [&seed]() {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<uint8_t>(seed >> 24);
+    };
+    bz_t* bz = bz_create(kMem);
+    uint8_t* mem = bz_mem(bz);
+    for (uint32_t i = 0; i < kMem; ++i)
+        mem[i] = next();
+    const uint32_t fb0 = kMem - 7 * kS;  // the shown frame after one FRAME (draw goes to 1): its last rows wrap
+    const uint32_t blend = 0x9C305AE0u;
+    const uint32_t w[] = {uint32_t{BZ_SETUP} << 24, fb0, 0x1000, 0x3000, (uint32_t{kH} << 16) | kW,
+                          0x4000, 0x8000, 0x9000, 0xA000, uint32_t{BZ_FRAME} << 24, blend};
+    ASSERT_EQ(bz_exec(bz, w, static_cast<uint32_t>(std::size(w))), 0u);
+    std::vector<uint8_t> rgba(kW * kH * 4);
+    bz_shown_rgba(bz, rgba.data());
+    std::vector<uint8_t> rgb(kW * kH * 3);
+    bz_shown_rgb(bz, rgb.data());
+    const int a = static_cast<int>(blend >> 24);
+    for (int i = 0; i < kW * kH; ++i)
+        for (int c = 0; c < 4; ++c)
+        {
+            int v = 0xFF;
+            if (c < 3)
+            {
+                const uint8_t index = mem[(fb0 + static_cast<uint32_t>((i / kW) * kS + i % kW)) & (kMem - 1)];
+                v = mem[0x9000 + index * 3 + c];
+                const int b = static_cast<int>((blend >> (8 * c)) & 0xFF);
+                v += ((b - v) * a) >> 8;  // asr: the products are below 2^16 in size
+                ASSERT_EQ(rgb[i * 3 + c], static_cast<uint8_t>(v)) << "rgb point " << i << " channel " << c;
+            }
+            ASSERT_EQ(rgba[i * 4 + c], static_cast<uint8_t>(v)) << "rgba point " << i << " channel " << c;
+        }
+    bz_free(bz);
+}
 
 /// The model's state has the size the header says, the same bytes on every host
 TEST(Vdac4BomzhState_Test, ModelStateHasItsFixedSize)
