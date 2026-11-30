@@ -21,8 +21,8 @@ What differs between the boards (`ProfiBoard`, `core/src/emulator/ports/models/p
 | RTC, IDE | none | yes |
 | Frame and INT (default `[PROFI] SyncProm=`) | 69888 T, INT 12580 T before paper (the PROM of a 3.2 board) | 69888 T, INT 14368 T before paper (the PROM of a Kondor 5.04 board) |
 
-`[PROFI] SyncProm=` selects another sync PROM: `0a1d`, `samx6`, `fb0579b6` (71680 T, INT 48 T before paper) or
-`v503`. The evidence for every difference, and the PROM decodes, are in
+`[PROFI] SyncProm=` selects another sync PROM: `0a1d`, `samx6`, `fb0579b6` (71680 T, INT 48 T before paper),
+`v503`, or `karabas` (the Karabas-Pro clone's counters, see below). The evidence for every difference, and the PROM decodes, are in
 [docs/inprogress/2026-10-01-profi-v3-v5](../inprogress/2026-10-01-profi-v3-v5/README.md); the original Profi design
 is [technical-design.md](../inprogress/2026-09-21-profi/technical-design.md).
 
@@ -113,6 +113,27 @@ choose from ([design](../inprogress/2026-10-01-profi-v3-v5/design.md) section 5)
 `state video`, Lua/Python `screen_video_state()` and MCP `inspect_state aspects:["video"]` report the mode name and
 resolution.
 
+## Karabas-Pro (`PROFI-KARABAS`)
+
+The [Karabas-Pro](https://github.com/andykarpov/karabas-pro) is an FPGA clone whose Profi mode follows the v5 port
+map but not its clocks. Software written on it (the demo `prof_v12fin.trd`, for one) times its border effects to the
+clone and falls apart on a Kondor v5, so it has its own machine variant: `PROFI-KARABAS` (aliases `KARABAS-PRO`,
+`KARABAS`), a `PROFI` with `[PROFI] Clone=karabas`, `SyncProm=karabas`, `ExtPorts=sys` and the clone's default ROM
+bank, ROMain 2.A1 (`data/rom/profi/karabas-romain-2a1-ramdisk-d.rom`: its ROM selector menu, File Simplorer, RAM
+disk on drive D).
+
+| | Kondor v5 (`PROFI`) | Karabas-Pro (`PROFI-KARABAS`), from its RTL |
+|:--|:--|:--|
+| Spectrum mode | 69888 T, INT 14368 T before paper, video WAIT | the Pentagon: 71680 T, INT 17988 T before paper (`pentagon_video.vhd`), no waits |
+| Hi-res CPU | ZQ3 / 4 = 5 MHz (320 T per line) | bus 24 MHz / 8 = **3 MHz** (192 T per line, `karabas_pro.vhd`) |
+| Hi-res frame | 312 lines, INT 12553 base T before paper | 768 dots x 312 lines at 12 MHz, INT from line 256 dot 658 to the line end: 12354 base T before paper, 32 T long (`profi_video.vhd`) |
+| Waits | video WAIT, turbo waits | none: no video WAIT in the Pentagon screen mode or in DS80, the I/O WAIT only from turbo x4 on |
+| TURBO | x2 | x2 (the core also has x4 from its OSD, not modelled) |
+| AY | 1.75 MHz, 1.5 MHz in hi-res | the same (`ena_div16` of the 28 / 24 MHz bus) |
+
+Not modelled: the core's OSD options (the "classic" 69888 T screen mode with contention, 60 Hz, turbo x4) and the
+shorter turbo INT of its counters.
+
 ## CPU clock, wait states, floating bus
 
 The v5 CP/M switch holds `#DFFD` at `#00` while it is on (`[PROFI] CpmSwitch=`, CLI `switch cpm on`), and
@@ -149,6 +170,7 @@ address latch, time base) as `PeripheralId::Ds12887` (id 18); see
   SYS ROM runs: fast disk loading is disarmed there, and a Type II command on a not-ready drive keeps BUSY set for
   64 T-states before ending. With both in place the BIOS reaches its main menu with or without a disk (menu entries:
   CP/M, TR-DOS 48K/128K, Sinclair 48/128, test menu). TR-DOS and Sinclair 48 / 128 start on both boards (tests).
-- Hi-res frame timing is not verified against real hardware.
+- Hi-res frame timing is not verified against real hardware. `PROFI-KARABAS` follows the clone's RTL instead, and
+  the border of `prof_v12fin.trd` matches a photo of a real Karabas-Pro.
 
 An MCP client gets a condensed version of this page from the resource `unreal://machine/profi`.

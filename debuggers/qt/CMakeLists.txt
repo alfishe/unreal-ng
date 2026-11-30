@@ -26,6 +26,7 @@ add_library(unreal-debugger-views STATIC
     ${ECAT_DIR}/dialogs/debugger/nextviews.cpp
     ${ECAT_DIR}/dialogs/debugger/pagedmemory.cpp
     ${ECAT_DIR}/dialogs/debugger/registersview.cpp
+    ${ECAT_DIR}/dialogs/debugger/sectiontimer.cpp
     ${ECAT_DIR}/dialogs/debugger/sideviews.cpp
     ${ECAT_DIR}/dialogs/debugger/ttdcontrols.cpp
     ${ECAT_DIR}/dialogs/debugger/twintimeline.cpp

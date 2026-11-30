@@ -17,6 +17,9 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QPointer>
 #include <QSettings>
 
@@ -30,6 +33,8 @@
 #include <set>
 
 #include "3rdparty/message-center/messagecenter.h"
+#include "base/featuremanager.h"
+#include "debugger/analyzers/sectiontimer/sectiontimeranalyzer.h"
 #include "debugger/boards/debugboards.h"
 #include "debugger/breakpoints/breakpointmanager.h"
 #include "debugger/debugmanager.h"
@@ -1105,6 +1110,14 @@ public:
         };
         for (const char * topic : {NC_EMULATOR_STATE_CHANGE, NC_EXECUTION_CPU_STEP, NC_EXECUTION_BREAKPOINT})
             m_observers.emplace_back(topic, mc.AddObserver(topic, ObserverCallbackFunc(on_event)));
+        // The section timer's word: a counter the view compares while it is in sight (no wake of the window)
+        auto on_section_timer = [this, id](int, Message * message) {
+            if (message != nullptr && message->obj != nullptr)
+                if (auto * p = dynamic_cast<SectionTimerPayload *>(message->obj))
+                    if (!(p->emulatorId == id)) return;
+            m_section_timer_serial.fetch_add(1);
+        };
+        m_observers.emplace_back(NC_SECTION_TIMER, mc.AddObserver(NC_SECTION_TIMER, ObserverCallbackFunc(on_section_timer)));
     }
 
     ~UnrealMachine() override
@@ -1296,6 +1309,7 @@ private:
     std::mutex m_listener_mutex;
     std::function<void()> m_listener;
     std::atomic<unsigned int> m_serial{0};
+    std::atomic<uint64_t> m_section_timer_serial{0};
     std::atomic<uint64_t> m_run_to_seq{0};
     bool m_arming_run_to = false;
 
@@ -2065,6 +2079,86 @@ private:
         EmulatorContext * ctx = lease.get();
         if (ctx == nullptr) return {false, std::string(), "The machine is gone"};
         return send_answer(GSConversationRead(ctx, id));
+    }
+
+    // The section timer in process: the core's analyzer on this thread under a lease of the context (its own lock
+    // only: a read never parks the machine); a change dispatched as the WebAPI's POST section-timer does it
+    GsJson read_section_timer(uint64_t offset, unsigned int limit) override
+    {
+        const ::Emulator::ContextLease lease = m_emu->LeaseContext();
+        SectionTimerAnalyzer * timer = SectionTimerAnalyzer::Find(lease.get());
+        if (timer == nullptr) return {false, std::string(), "This machine has no section timer"};
+        const size_t take = std::min<size_t>(limit, SectionTimerAnalyzer::kMaxReadLimit);
+        return {true, SectionTimerAnalyzer::ToJson(timer->GetResult((size_t)offset, take)), std::string()};
+    }
+    void section_timer_async(const std::string &request, const std::function<void(const GsJson &)> &done) override
+    {
+        done(section_timer_call(request));
+    }
+    bool section_timer_events() const override { return true; }
+    uint64_t section_timer_serial() const override { return m_section_timer_serial.load(); }
+    GsJson section_timer_call(const std::string &request)
+    {
+        const QJsonObject body = QJsonDocument::fromJson(QByteArray::fromStdString(request)).object();
+        const std::string action = body.value("action").toString("start").toStdString();
+        const ::Emulator::ContextLease lease = m_emu->LeaseContext();
+        EmulatorContext * ctx = lease.get();
+        SectionTimerAnalyzer * timer = SectionTimerAnalyzer::Find(ctx);
+        FeatureManager * features = m_emu->GetFeatureManager();
+        if (timer == nullptr || features == nullptr) return {false, std::string(), "This machine has no section timer"};
+        auto strings = [&body](const char * key) {
+            std::vector<std::string> out;
+            for (const QJsonValue &v : body.value(key).toArray()) out.push_back(v.toString().toStdString());
+            return out;
+        };
+        std::string error;
+        bool ok = true;
+        if (action == "feature") {
+            const bool on = body.value("enabled").toBool();
+            ok = features->setFeature(Features::kSectionTimer, on);
+            if (!ok) error = features->refusalReason(Features::kSectionTimer, on);
+        } else if (action != "stop" && action != "clear" && !features->isEnabled(Features::kSectionTimer)) {
+            ok = false;
+            error = "the feature 'sectiontimer' is off: switch it on first";
+        } else if (action == "add") {
+            const std::string kind = body.value("kind").toString("address").toStdString();
+            if (kind != "address" && kind != "opcode") {
+                ok = false;
+                error = "kind is address or opcode: " + kind;
+            } else {
+                ok = timer->AddPair(kind == "opcode" ? SectionTimerAnalyzer::Kind::Opcode : SectionTimerAnalyzer::Kind::Address,
+                                    body.value("pair").toString().toStdString(), error);
+            }
+        } else if (action == "update") {
+            ok = timer->UpdatePair(body.value("name").toString().toStdString(), body.value("pair").toString().toStdString(), error);
+        } else if (action == "remove") {
+            ok = timer->RemovePair(body.value("name").toString().toStdString(), error);
+        } else if (action == "opcodes") {
+            if (!body.value("enabled").isBool()) {
+                ok = false;
+                error = "opcodes needs enabled: true | false";
+            } else {
+                ok = timer->SetOpcodeMarkers(body.value("enabled").toBool(), error);
+            }
+        } else if (action == "start") {
+            SectionTimerAnalyzer::Spec spec;
+            spec.sections = strings("sections");
+            spec.opcodePairs = strings("opcode_pairs");
+            spec.stack = body.value("stack").toBool(false);
+            spec.capacity = (size_t)body.value("capacity").toDouble((double)SectionTimerAnalyzer::kDefaultCapacity);
+            if (body.value("opcodes").isBool())
+                spec.opcodes = body.value("opcodes").toBool() ? SectionTimerAnalyzer::Opcodes::On : SectionTimerAnalyzer::Opcodes::Off;
+            ok = timer->Start(spec, error);
+        } else if (action == "stop") {
+            timer->Stop();
+        } else if (action == "clear") {
+            timer->Clear();
+        } else {
+            ok = false;
+            error = "action is start, stop, clear, add, update, remove, opcodes or feature: " + action;
+        }
+        if (!ok) return {false, std::string(), error};
+        return {true, SectionTimerAnalyzer::ToJson(timer->GetResult(0, 0)), std::string()};
     }
 
     // The twin timeline in process: the core's read (twintimeline.h) on this thread under a lease of the context; a

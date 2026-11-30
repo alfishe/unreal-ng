@@ -14,6 +14,11 @@ machines here
 | Extended ports (CP/M + ROM14), RTC, IDE | none | yes |
 | Frame (default `[PROFI] SyncProm=`) | 69888 T, INT 12580 T before paper | 69888 T, INT 14368 T before paper |
 
+**`PROFI-KARABAS`** (aliases `KARABAS-PRO`, `KARABAS`, a machine variant): the Karabas-Pro FPGA clone's Profi
+mode - Pentagon frame (71680 T) in Spectrum mode, hi-res at 3 MHz (192 T per line) instead of the v5's 5 MHz, no
+wait states, `ExtPorts=sys`, the clone's ROMain 2.A1 menu ROM. Use it for software written on a Karabas-Pro: its border effects break
+on `PROFI` (`docs/hardware/profi-1024.md`, "Karabas-Pro"). Create it with `{"model":"PROFI-KARABAS"}`.
+
 **`PROFI-PLUS`** (alias `PROFIPLUS`, a machine variant, Machine menu in unreal-qt): a `PROFI` with Djoni's V0.03
 port decoder PROM (`[PROFI] ExtPorts=v003`: the extended ports also from the SYS ROM, and the RTC / long ports in TR-DOS) running Vadim's ROM BIOS Plus
 0.41h1 (`rom/profi/bios-plus-041h1.rom`). It boots PQ-DOS from a floppy or an IDE disk (`ide0.master`) and runs DOS

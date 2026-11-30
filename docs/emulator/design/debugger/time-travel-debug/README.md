@@ -177,7 +177,8 @@ Tests:
   `ttdtimeline*`, `ttdagentbookmarks`, `ttdclipexport`, `ttdcardpositions`); per-device serializers (platform
   subfolders and `ttd*serializer_test.cpp`); contracts and robustness (`ttdautomationcontract`,
   `ttdstatecompleteness`, `ttdmodelstatecontract`, `ttddivergencecorpus`, `ttdlifecyclestress`,
-  `ttdserializationrobustness`).
+  `ttdserializationrobustness`); the replay check over the benchmark matrix's recordings, live and through a file, and
+  across hosts (`ttdreplaychecksweep`, [replay check §6.1](../../../../inprogress/2026-11-05-ttd-replay-check/README.md#61-the-sweep-over-the-benchmark-matrix-2026-11-29)).
 - Helpers: `core/tests/_helpers/ttd*` (synthetic sessions, divergence harness, slot cards, card bench).
 - Elsewhere: `core/tests/automation/` (`cli-ttd-cards_test.cpp`, `webapi/openapi-ttd-*_test.cpp`,
   `mcp-tools-test.cpp`, `dezog/`), `core/tests/gdb/gdbtarget_ttd_test.cpp`, per-machine and per-device

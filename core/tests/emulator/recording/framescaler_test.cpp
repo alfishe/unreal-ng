@@ -165,6 +165,37 @@ TEST(FrameScaler_Test, ScaleInto_WritesPictureAndBarsOverGarbageWithTheCallersSt
     }
 }
 
+TEST(FrameScaler_Test, ScaleInto_BarsDrawnLeavesTheBarsAndDrawsTheSamePicture)
+{
+    // 3x2 into 16x9 at a non-whole factor (bars left and right): a buffer that already holds the bars gets the
+    // picture only - the same bytes inside, the bars' place untouched
+    const uint32_t srcW = 3;
+    const uint32_t srcH = 2;
+    std::vector<uint32_t> src(srcW * srcH);
+    for (uint32_t i = 0; i < src.size(); i++)
+        src[i] = 0x00102030u + i * 0x01020304u;
+    const uint32_t dstW = 16;
+    const uint32_t dstH = 9;
+    const size_t stride = dstW * 4;
+    const auto* bytes = reinterpret_cast<const uint8_t*>(src.data());
+
+    std::vector<uint8_t> full(stride * dstH, 0x5A);
+    ASSERT_TRUE(FrameScaler::ScaleInto(bytes, srcW, srcH, full.data(), stride, dstW, dstH, true));
+    std::vector<uint8_t> kept(stride * dstH, 0x5A);
+    ASSERT_TRUE(FrameScaler::ScaleInto(bytes, srcW, srcH, kept.data(), stride, dstW, dstH, true, true));
+
+    const FrameScaler::Layout layout = FrameScaler::ComputeLayout(srcW, srcH, dstW, dstH);
+    ASSERT_GT(layout.offsetX, 0u);
+    for (uint32_t y = 0; y < dstH; y++)
+        for (uint32_t x = 0; x < dstW; x++)
+        {
+            const bool inside = x >= layout.offsetX && x < layout.offsetX + layout.width && y >= layout.offsetY &&
+                                y < layout.offsetY + layout.height;
+            const uint32_t expected = inside ? PixelAt(full.data(), dstW, x, y) : 0x5A5A5A5Au;
+            ASSERT_EQ(PixelAt(kept.data(), dstW, x, y), expected) << "x=" << x << " y=" << y;
+        }
+}
+
 TEST(FrameScaler_Test, ScaleInto_SwapsRedAndBlueOncePerSourcePixelAndKeepsAlpha)
 {
     // R,G,B,A bytes 11 22 33 44 -> B,G,R,A bytes 33 22 11 44; the bars stay 00 00 00 FF

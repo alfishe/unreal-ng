@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -113,6 +114,53 @@ TEST_F(Vdac4EspAppHost_Test, StopFreesTheApp)
     answered = false;
     ASSERT_TRUE(Start("doom", "vdac4/DOOM.ELF"));
     EXPECT_EQ(result, 0) << log;
+}
+
+namespace
+{
+
+/// The hex value after `key` in the log ("TPTASK: poll 3fca1234"), 0 if the line is not there
+uint32_t LoggedId(const std::string& log, const std::string& key)
+{
+    const size_t at = log.find(key);
+    unsigned value = 0;
+    if (at == std::string::npos || std::sscanf(log.c_str() + at + key.size(), "%x", &value) != 1)
+        return 0;
+    return value;
+}
+
+}  // namespace
+
+// Every task has its own non-zero THREADPTR, as FreeRTOS gives on the board: HMM2 keys its pthread emulation by it and
+// its main refuses to start on 0. TPTASK.ELF (testdata/vdac4/tptask) logs it in main and start (the loop task), in
+// poll (zifi-net) and in a task of its own.
+TEST_F(Vdac4EspAppHost_Test, EveryTaskHasItsOwnThreadPointer)
+{
+    ASSERT_TRUE(Start("tptask", "vdac4/TPTASK.ELF")) << host->LastError() << "\n" << log;
+    ASSERT_EQ(result, 0) << host->LastError() << "\n" << log;
+    for (int ms = 0; ms < 20 && (LoggedId(log, "TPTASK: task ") == 0 || LoggedId(log, "TPTASK: poll ") == 0); ms++)
+        host->Advance(host->NowUs() + 1000);
+
+    const uint32_t loop = LoggedId(log, "TPTASK: main ");
+    const uint32_t task = LoggedId(log, "TPTASK: task ");
+    const uint32_t net = LoggedId(log, "TPTASK: poll ");
+    EXPECT_NE(loop, 0u) << log;
+    const size_t mainLine = log.find("TPTASK: main ");
+    ASSERT_NE(mainLine, std::string::npos) << log;
+    EXPECT_EQ(LoggedId(log.substr(mainLine), " start "), loop) << log;  // main and start both run on the loop task
+    EXPECT_NE(task, 0u) << log;
+    EXPECT_NE(net, 0u) << log;
+    EXPECT_NE(task, loop) << log;
+    EXPECT_NE(net, loop) << log;
+    EXPECT_NE(net, task) << log;
+
+    // Stop resets the host tasks: they keep their THREADPTR, so the app starts again
+    host->StopApp();
+    log.clear();
+    answered = false;
+    ASSERT_TRUE(Start("tptask", "vdac4/TPTASK.ELF")) << log;
+    EXPECT_EQ(result, 0) << log;
+    EXPECT_EQ(LoggedId(log, "TPTASK: main "), loop) << log;
 }
 
 // TTD (ttd-design.md): the host's state round trip and the input journal

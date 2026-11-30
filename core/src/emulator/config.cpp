@@ -429,6 +429,15 @@ bool Config::ParseConfig(IniFile& inimanager)
 	}
 	config.profi_cpm = static_cast<uint8_t>(inimanager.GetLongValue("PROFI", "CpmSwitch", 0) ? 1 : 0);
 	{
+		// A clone instead of a Kondor board: karabas = the Karabas-Pro (3 MHz hi-res, no waits; ProfiKarabas)
+		const char* clone = inimanager.GetValue("PROFI", "Clone", "none");
+		config.profi_karabas = 0;
+		if (clone && StringHelper::CompareCaseInsensitive(clone, "karabas", 7) == 0 && clone[7] == '\0')
+			config.profi_karabas = 1;
+		else if (clone && !(StringHelper::CompareCaseInsensitive(clone, "none", 4) == 0 && clone[4] == '\0'))
+			MLOGWARNING("Config: unknown [PROFI] Clone=%s, none (a Kondor board) used", clone);
+	}
+	{
 		const char* decode = inimanager.GetValue("PROFI", "DffdDecode", "emulators");
 		config.profi_dffd_decode = 0;
 		if (decode && StringHelper::CompareCaseInsensitive(decode, "v50", 3) == 0 && decode[3] == '\0')

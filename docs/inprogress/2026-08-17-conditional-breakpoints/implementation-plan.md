@@ -89,7 +89,7 @@ Target was 10× improvement; achieved **12–18×** on miss paths.
 - ✅ 0.2 Per-kind flags (`hasExec`, `hasRead`, `hasWrite`, `hasPortIn`, `hasPortOut`)
 - ✅ 0.3 64KB address filter with `RebuildFilters()` called on every mutation
 - ✅ 0.4 Port flags (kind flags only; no 64K filter needed for ports)
-- ✅ 0.5 Microbenchmark (`core/tests/benchmarks/breakpoint_hotpath_bench.cpp`)
+- ✅ 0.5 Microbenchmark (`core/tests/benchmarks/breakpoint_hotpath_bench.cpp`; removed 2026-11-30 as a wall-clock test, the cost is measured by `core/benchmarks/debugger/breakpoint_frame_benchmark.cpp`)
 - ✅ 0.5 Filter validation test (`HotStateFilterValidation`)
 - ⏳ 0.1 BANK_CACHE bug fix — deferred (not blocking, will fix in Phase 1a)
 - ⏳ 0.5 Macro benchmark — optional, microbenchmarks sufficient for now

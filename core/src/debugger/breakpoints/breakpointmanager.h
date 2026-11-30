@@ -279,7 +279,9 @@ constexpr int BRK_PORT_OUT = 1;
 
 struct BreakpointHotState
 {
-    uint8_t hasExec = 0;     // 1 if any active execute breakpoint exists
+    // Bit 0: an active execute breakpoint exists; bit 1 (kExecOpcodeTaps): opcode taps are armed (SetOpcodeTaps)
+    uint8_t hasExec = 0;
+    static constexpr uint8_t kExecOpcodeTaps = 2;
     uint8_t hasRead = 0;     // 1 if any active read breakpoint exists
     uint8_t hasWrite = 0;    // 1 if any active write breakpoint exists
     uint8_t hasPortIn = 0;   // 1 if any active port-in breakpoint exists
@@ -460,6 +462,12 @@ protected:
     bool _tapsOnlyWalk = false;        // the resolve under way is HandlePCTaps': taps only, no breakpoint counted
     bool _tapStop = false;             // StopAtThisTap: the sink being told asked for a stop
     bool _replayEvaluate = false;      // BeginReplayEvaluate: a replay's resolve walks the breakpoints, no taps
+    // Opcode taps (SetOpcodeTaps): the opcodes at an instruction start that tell _opcodeTapSink, the cookie its hits
+    // carry, the breakpoint a stop it asks for reports
+    std::array<bool, 256> _opcodeTaps{};
+    uint8_t _opcodeTapSink = BRK_NO_TAP;
+    uint32_t _opcodeTapCookie = 0;
+    uint16_t _opcodeTapStopId = 0xFFFF;
     std::map<uint16_t, std::pair<uint32_t, uint32_t>> _replayEvaluateCounts;   // id -> hitCount, matchCount before
     uint16_t _replayEvaluateLast = 0xFFFF;   // the last triggered id before it
 
@@ -748,8 +756,17 @@ public:
     /// A tap sink: the id its taps carry in BreakpointDescriptor::tapSink, BRK_NO_TAP when all 254 are taken
     /// (BRK_COUNT_TAP is no sink's). Holds the CPU as a change does; the sink must stay alive until UnregisterTapSink
     uint8_t RegisterTapSink(IBreakpointTapSink* sink);
-    /// Removes the sink and every tap that reports to it
+    /// Removes the sink and every tap that reports to it (its opcode taps too)
     void UnregisterTapSink(uint8_t sinkId);
+    /// Opcode taps (the section timer's opcode markers): at every instruction start of the main CPU the opcode at PC
+    /// (read without side effects from the current mapping) is looked up in `opcodes`; a set entry tells the sink
+    /// (BRK_TAP_EXEC, `value` the opcode, `cookie` as given). A halted CPU, a TTD replay and a tool's access tell
+    /// nothing, as for every tap; a prefixed instruction's later bytes are no instruction start. A stop the sink asks
+    /// for (StopAtThisTap) reports `stopId`, one of the sink's own taps. One sink at a time: false when another holds
+    /// them, or for another CPU's manager. Arms the exec demand (Z80::execTapHold): the cost is only paid while armed
+    bool SetOpcodeTaps(uint8_t sinkId, const std::array<bool, 256>& opcodes, uint32_t cookie, uint16_t stopId);
+    void ClearOpcodeTaps(uint8_t sinkId);
+    bool OpcodeTapsArmed() const { return _opcodeTapSink != BRK_NO_TAP; }
     /// Called by a sink inside OnTap: the hit stops the machine as the tap's breakpoint would (an execution tap's
     /// at its instruction start, a memory or port tap's after the access). A walk that only tells the taps (a run
     /// that skips breakpoints) and a TTD replay's never stop
@@ -784,18 +801,30 @@ public:
 public:
     uint16_t HandlePCChange(uint16_t pc)
     {
-        if (!_hotState.hasExec || !_hotState.MemoryBit(BRK_KIND_EXEC, pc))
+        if (!_hotState.hasExec)
             return BRK_INVALID;
-        return ResolveMemory(BRK_KIND_EXEC, pc);
+        uint16_t opcodeStop = BRK_INVALID;
+        if (_hotState.hasExec & BreakpointHotState::kExecOpcodeTaps) [[unlikely]]
+            opcodeStop = ResolveOpcode(pc);
+        if (!_hotState.MemoryBit(BRK_KIND_EXEC, pc))
+            return opcodeStop;
+        const uint16_t id = ResolveMemory(BRK_KIND_EXEC, pc);
+        return opcodeStop != BRK_INVALID ? opcodeStop : id;
     }
     /// An instruction start in a run that skips breakpoints (RunNFrames and the other direct runs by default): the
     /// taps still hear it (haptic probes, analyzers, script callbacks never stop), no breakpoint is counted or stops
     void HandlePCTaps(uint16_t pc)
     {
-        if (!_hotState.hasExec || !_hotState.MemoryBit(BRK_KIND_EXEC, pc))
+        if (!_hotState.hasExec)
+            return;
+        const bool address = _hotState.MemoryBit(BRK_KIND_EXEC, pc);
+        if (!address && !(_hotState.hasExec & BreakpointHotState::kExecOpcodeTaps))
             return;
         _tapsOnlyWalk = true;
-        (void)ResolveMemory(BRK_KIND_EXEC, pc);
+        if (_hotState.hasExec & BreakpointHotState::kExecOpcodeTaps) [[unlikely]]
+            (void)ResolveOpcode(pc);
+        if (address)
+            (void)ResolveMemory(BRK_KIND_EXEC, pc);
         _tapsOnlyWalk = false;
     }
     /// A halted CPU's repeated idle fetch (Z80::RunHaltedIdle): no breakpoint or tap is told of an instruction start
@@ -949,6 +978,9 @@ protected:
     /// replay with its own sink set answers false and walks that sink's taps only (_replayWalk)
     bool Silenced();
     uint16_t ResolveMemory(int kind, uint16_t address, int value = -1);
+    /// The opcode taps at an instruction start (HandlePCChange / HandlePCTaps): the stop the sink asked for, or
+    /// BRK_INVALID
+    uint16_t ResolveOpcode(uint16_t pc);
     uint16_t ResolvePage(int kind, MemoryBankModeEnum mode, uint8_t page, uint16_t offset, int value);
     uint16_t ResolvePort(int direction, uint16_t port, int value = -1);
     uint16_t ResolveNextReg(int direction, uint8_t reg, uint8_t value, uint8_t door);

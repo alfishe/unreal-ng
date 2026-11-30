@@ -12,6 +12,7 @@
 #include "common/inifile.h"
 #include "common/modulelogger.h"
 #include "common/filehelper.h"
+#include "debugger/analyzers/sectiontimer/sectiontimeranalyzer.h"
 #include "debugger/ttd/timetravelcontroller.h"
 #include "emulator/cpu/core.h"
 #include "emulator/emulator.h"
@@ -431,6 +432,34 @@ bool FeatureManager::isEnabled(const std::string& idOrAlias) const
     return feature->enabled && !isMaskedByTtd(feature->id);
 }
 
+FeatureManager::FeatureDetail FeatureManager::detail(const std::string& idOrAlias) const
+{
+    FeatureDetail out;
+    std::string id;
+    {
+        std::lock_guard<std::recursive_mutex> lock(_mutex);
+        const FeatureInfo* feature = findFeature(idOrAlias);
+        if (feature == nullptr)
+            return out;
+        id = feature->id;
+    }
+    if (id == Features::kSectionTimer)
+    {
+        const SectionTimerAnalyzer* timer = SectionTimerAnalyzer::Find(_context);
+        if (timer == nullptr)
+            return out;
+        SectionTimerAnalyzer::OpcodeMarkers markers;
+        const std::vector<SectionTimerAnalyzer::Section> pairs = timer->ListPairs(&markers);
+        const bool active = timer->IsActive();
+        out.text = markers.text;
+        if (isEnabled(Features::kSectionTimer))
+            out.text += std::string("; the timer is ") + (active ? "running" : "stopped") + " with " +
+                        std::to_string(pairs.size()) + " marker pair(s)";
+        out.json = SectionTimerAnalyzer::PairsJson(pairs, markers, active);
+    }
+    return out;
+}
+
 std::string FeatureManager::refusalReason(const std::string& idOrAlias, bool enabled) const
 {
     std::string id;
@@ -770,6 +799,14 @@ void FeatureManager::setDefaults()
                      {Features::kStateOff, Features::kStateOn},
                      Features::kCategoryPerformance});
 
+    registerFeature({Features::kSectionTimer,
+                     Features::kSectionTimerAlias,
+                     Features::kSectionTimerDesc,
+                     false,  // OFF by default: zero cost when not used (owner 2026-11-30); never loaded from the file
+                     "",
+                     {Features::kStateOff, Features::kStateOn},
+                     Features::kCategoryAnalysis});
+
     registerFeature({Features::kGSLightweight,
                      Features::kGSLightweightAlias,
                      Features::kGSLightweightDesc,
@@ -809,6 +846,8 @@ void FeatureManager::loadFromFile(const std::string& path)
                 continue;  // Only override registered features
             if (section == Features::kOverscan)
                 continue;  // the machine's frame, not a preference: it starts with the machine's mode
+            if (section == Features::kSectionTimer)
+                continue;  // a measurement, not a preference: every session starts with it off
             FeatureInfo& f = it->second;
 
             const char* state = ini.GetValue(section.c_str(), "state", nullptr);
@@ -946,6 +985,14 @@ void FeatureManager::onFeatureChanged(const std::string& changedFeatureId)
     if (changedFeatureId == Features::kTurboMode || changedFeatureId == Features::kTimeTravel)
     {
         syncTurboModeWithTtdState();
+    }
+
+    // The section timer follows its feature: on starts it with the default markers, off stops it and frees its
+    // memory (out of the CPU hold above: the timer arms its taps with its own)
+    if (changedFeatureId == Features::kSectionTimer)
+    {
+        if (SectionTimerAnalyzer* timer = SectionTimerAnalyzer::Find(_context))
+            timer->OnFeatureChanged(isEnabled(Features::kSectionTimer));
     }
 
     // The feature `overscan` is the switch of the Pentagon's overscan frame (the WebAPI route, View > Overscan, the

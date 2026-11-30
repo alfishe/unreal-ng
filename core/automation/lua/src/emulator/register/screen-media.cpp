@@ -284,14 +284,21 @@ void LuaEmulator::RegisterScreenAndMedia(sol::state& lua)
         return fm ? fm->isEnabled(name) : false;
     });
 
-    // ok, reason: the reason says why a known feature was refused (TTD holds it)
+    // ok, text: on a refusal the reason (TTD holds it); on success the feature's effect on this machine
+    // (FeatureManager::detail, e.g. the section timer's opcode markers), empty for most features
     lua.set_function("feature_set", [this](const std::string& name, bool enabled) -> std::tuple<bool, std::string> {
         Emulator* emulator = effectiveEmulator();
         if (!emulator) return {false, "no emulator"};
         FeatureManager* fm = emulator->GetFeatureManager();
         if (!fm) return {false, "FeatureManager not available"};
-        if (fm->setFeature(name, enabled)) return {true, ""};
+        if (fm->setFeature(name, enabled)) return {true, fm->detail(name).text};
         return {false, fm->hasFeature(name) ? fm->refusalReason(name, enabled) : "unknown feature: " + name};
+    });
+    // The feature's effect on this machine as one line (empty for most features)
+    lua.set_function("feature_detail", [this](const std::string& name) -> std::string {
+        Emulator* emulator = effectiveEmulator();
+        FeatureManager* fm = emulator ? emulator->GetFeatureManager() : nullptr;
+        return fm ? fm->detail(name).text : std::string();
     });
 
     // Disk inspection functions

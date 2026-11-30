@@ -2,6 +2,9 @@
 //
 // Speaks newline-delimited JSON-RPC 2.0 on stdin/stdout and forwards each
 // line as one HTTP POST to the Unreal-NG MCP endpoint (Streamable HTTP).
+// Each line runs on its own thread, so a long call (run_frames, a TTD job)
+// never holds a quick one back; answers carry their ids and may come out of
+// request order, as JSON-RPC allows.
 // The bridge never interprets the protocol: it is a pure byte pipe plus
 // connection handling, so any MCP client can adopt it as its command.
 // See bridge/README.md for usage and the .mcp.json snippet.
@@ -9,12 +12,15 @@
 #include "mini-http.h"
 
 #include <algorithm>
+#include <condition_variable>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace
@@ -197,6 +203,49 @@ int main(int argc, char** argv)
         return 2;
     }
 
+    // Lines in flight: each on its own thread (a long call must not hold the quick ones back); stdout takes whole
+    // lines under one mutex so answers never interleave. kMaxInFlight bounds the threads (the server takes at most
+    // 16 loopback connections of its own anyway); stdin is not read further while that many are open
+    constexpr int kMaxInFlight = 32;
+    std::mutex outputMutex;
+    std::mutex flightMutex;
+    std::condition_variable flightChanged;
+    int inFlight = 0;
+
+    auto writeLine = [&outputMutex](const std::string& text) {
+        std::lock_guard<std::mutex> lock(outputMutex);
+        std::cout << text << std::endl; // std::endl: line + flush
+    };
+
+    auto forward = [&](const std::string& line) {
+        const bridge::HttpResult result = bridge::Post(host, port, path, line);
+        if (!result.ok)
+        {
+            // A notification gets no answer, not even an error (JSON-RPC 2.0, section 4.1)
+            const std::string id = RequestId(line);
+            if (!id.empty())
+                writeLine(BridgeError(id, url, result.error, result.connected));
+        }
+        else if (result.contentType.find("text/event-stream") != std::string::npos)
+        {
+            // SSE answer (progressToken request): each event's data payload becomes exactly one stdout line -
+            // notifications/progress arrive before the final JSON-RPC response, in server order
+            std::lock_guard<std::mutex> lock(outputMutex);
+            for (const std::string& payload : ExtractSseDataLines(result.body))
+                std::cout << payload << std::endl;
+        }
+        else if (!result.body.empty())
+        {
+            // Notifications (and any empty body, e.g. 202) stay silent so the client-side line protocol never sees
+            // a non-JSON-RPC response
+            writeLine(result.body);
+        }
+
+        std::lock_guard<std::mutex> lock(flightMutex);
+        --inFlight;
+        flightChanged.notify_all();
+    };
+
     std::string line;
     while (std::getline(std::cin, line))
     {
@@ -205,36 +254,19 @@ int main(int argc, char** argv)
             continue;
         }
 
-        const bridge::HttpResult result = bridge::Post(host, port, path, line);
-        if (!result.ok)
         {
-            // A notification gets no answer, not even an error (JSON-RPC 2.0, section 4.1)
-            const std::string id = RequestId(line);
-            if (!id.empty())
-                std::cout << BridgeError(id, url, result.error, result.connected) << std::endl; // std::endl: line + flush
-            continue;
+            std::unique_lock<std::mutex> lock(flightMutex);
+            flightChanged.wait(lock, [&] { return inFlight < kMaxInFlight; });
+            ++inFlight;
         }
-
-        // SSE answer (progressToken request): each event's data payload becomes
-        // exactly one stdout line — notifications/progress arrive before the
-        // final JSON-RPC response, in server order
-        if (result.contentType.find("text/event-stream") != std::string::npos)
-        {
-            for (const std::string& payload : ExtractSseDataLines(result.body))
-            {
-                std::cout << payload << std::endl; // std::endl: line + flush
-            }
-            continue;
-        }
-
-        // Notifications (and any empty body, e.g. 202) stay silent so the
-        // client-side line protocol never sees a non-JSON-RPC response
-        if (!result.body.empty())
-        {
-            std::cout << result.body << std::endl;
-        }
+        std::thread(forward, line).detach();
     }
 
-    // stdin closed (client exited) → clean exit
+    // stdin closed (client exited): the calls already sent still answer, then exit
+    {
+        std::unique_lock<std::mutex> lock(flightMutex);
+        flightChanged.wait(lock, [&] { return inFlight == 0; });
+    }
+
     return 0;
 }

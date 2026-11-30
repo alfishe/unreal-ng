@@ -1534,7 +1534,7 @@ changes as `run_control`; a card CPU that comes or goes as `targets_changed`
 | Analysis layers: start (optionally recording), stop, status, the L1 build and cancel, explain an address (L0 byte facts or the L1 routine fact sheet), query the L2 structure, export the L2 draft (ctl, skool, fields, geometry, layout, symbols, map), the gallery of the L2 graphics (one as a PNG); L3 review: the findings register, the review queue and its decisions, experiments on muted clones, directed coverage; the CPU access trace of a window | `analysis start [facts\|counters] [z80\|physical] [record]`, `analysis stop\|status\|cancel`, `analysis build [frames] [from_frame=] [from_tinframe=] [to_frame=] [path=] [wait=]`, `analysis explain <addr> [page] [routine\|byte]`, `analysis query [kind] [range] [limit=]`, `analysis export <format> [path] [ranges=] [width=]`, `analysis gallery [kind] [addr [path]] [scale=]`, `analysis findings [list\|add]`, `analysis review [next\|list\|show\|resolve] [id]`, `analysis experiment <spec>`, `analysis cover [budget]`, `analysis trace <path>` | `analysis(action, opts)` | `analysis(action, **opts)` | `analysis` {action: start, stop, status, build, cancel, explain, query, export, gallery, findings, review, experiment, cover, trace} | `POST /analysis/start`, `POST /analysis/stop`, `GET /analysis/status`, `POST /analysis/build`, `POST /analysis/cancel`, `GET /analysis/explain?address=&page=&what=`, `GET /analysis/query?kind=&range=&limit=`, `POST /analysis/export`, `POST /analysis/gallery`, `GET\|POST /analysis/findings`, `GET\|POST /analysis/review`, `POST /analysis/experiment`, `POST /analysis/cover`, `POST /analysis/trace` | topics `analysis.progress`, `analysis.ready` |
 | Memory markup ([layers](../../../inprogress/2026-11-05-software-metadata-profile/README.md)): what a range holds by layer (spans, instruction starts, comments), the layers and the runtime feed, the user layer's marks and comments, clear a layer, save to the software profile | `markup [show] [range]`, `markup layers`, `markup mark <range> <kind> [title] [cpu]`, `markup unmark <range>`, `markup comment <addr> [text]`, `markup clear [layer]`, `markup save [profile] [analysis=] [keep]` | `markup(action, opts)` | `markup(action, **opts)` | `debug_code` {action: markup, markup_layers, mark, unmark, markup_comment, markup_clear, save_profile} | `GET /markup?range=&from=&to=&layer=&limit=`, `PUT /markup`, `DELETE /markup?range=`, `GET /markup/layers`, `DELETE /markup/layers?layer=`, `PUT /markup/comment`, `POST /markup/save-profile` | topic `debug.markup` |
 | CPU time profile: start (cells, call stack, beam, per-frame series, stream), stop, reset, marks, status, the report per routine (self / inclusive, callers, attribution notes), the per-frame series, exports (kit L1 subset, json, entries, sym, ann) | `cpuprofile start [nostack] [beam] [noframes] [reset] [stream=] [ring_kib=]`, `cpuprofile stop\|reset\|status`, `cpuprofile mark <name> [drop]`, `cpuprofile report [top] [since=] [sort=]`, `cpuprofile frames [last] [top=]`, `cpuprofile export <format> [path] [since=]` | `cpuprofile(op, opts)` | `cpuprofile(op, **opts)` | `analyze_performance` `cpuprofile` {op, ...} | `POST /cpuprofile/{start,stop,reset,mark,export}`, `GET\|POST /cpuprofile/{status,report,frames}` | topic `debug.cpuprofile` |
-| Section timer: the T-states of code sections between entry and exit markers at full speed, net of the interrupts inside, a pause at the exit of a slow pass ([§5.5c](#55c-section-timer)) | `sectiontimer start\|stop\|clear\|status\|result` | `section_timer_start{...}`, `section_timer_stop/clear/result/text/json` | `emu.section_timer_start(...)`, `emu.section_timer_stop/clear/result` | `analyze_performance` `section_timer` {op, sections, break_if, ...} | `POST /section-timer {action, ...}`, `GET /section-timer` | - |
+| Section timer (feature `sectiontimer`): the T-states of code sections between entry and exit markers (address pairs, and opcode markers `LD B,B`..`LD C,C` / `LD D,D`..`LD E,E` in the code) at full speed, net of the interrupts inside, a pause at the exit of a slow pass, live edits of the pairs ([§5.5c](#55c-section-timer)) | `feature sectiontimer on\|off`, `sectiontimer start\|stop\|clear\|status\|result\|markers\|add\|add-op\|update\|remove\|opcodes` | `feature_set("sectiontimer", true)`, `section_timer_start{...}`, `section_timer_stop/clear/result/text/json`, `section_timer_markers/add/update/remove/opcodes` | `emu.feature_set("sectiontimer", True)`, `emu.feature_detail(...)`, `emu.section_timer_start(...)`, `emu.section_timer_stop/clear/result`, `emu.section_timer_markers/add/update/remove/opcodes` | `emulator_manage` `feature`; `analyze_performance` `section_timer` {op, sections, opcodes, stack, kind, pair, name, ...} | `PUT /feature/sectiontimer`, `POST /section-timer {action, ...}`, `GET /section-timer`, `GET /section-timer/markers` | - |
 | Set a register | `registers <name> <value>` | `set_register` | `set_register` | `control_execution` `set_register` | `PUT /registers/{name}` | `dbg.register_set` |
 | The sound card CPU's registers, memory, disassembly, windows ([§8](../debugger/breakpoints-and-traces.md#8-the-sound-card-cpu)) | `--cpu gs\|ms` on `registers`, `memory`, `memory info`, `disasm` | `cpu` last on `get_registers`, `get_register`, `set_register`, `mem_read`, `mem_write`, `disasm`; `memory_map("gs")` | `cpu=` on the same; `memory_map("gs")` | `inspect_state` `cpu`, `control_execution` `set_register` `cpu`, `memory_access` space `gs` / `ms` | `?cpu=gs` on `/registers`, `/registers/{name}`, `/memory/{addr}`, `/memory/read/{address}`, `/disasm`, `/memory/map`, `/memory/info`; body `cpu` on `/memory/write` | - |
 | The sound card CPU's step in / over / out, run to the cursor ([§8](../debugger/breakpoints-and-traces.md#8-the-sound-card-cpu)) | `--cpu gs\|ms` on `step`, `steps`, `stepover`, `stepout`, `skip_until` | `cpu` last on `step`, `steps`, `stepover`, `step_out`, `skip_until` | `cpu=` on the same | `control_execution` `step` / `step_n` / `step_over` / `step_out` / `run_until_pc` `cpu` | `?cpu=gs` on `/step`, `/steps`, `/stepover`, `/stepout`, `/skip_until` | - |
@@ -2024,15 +2024,34 @@ exit markers per section, exec taps on them (the machine never stops for a marke
 length + T in the frame, so a pass may cross frames, contention and waits included); net is the gross minus the
 interrupts that ran inside it (from the acknowledge to the end of the return). One core class
 (`SectionTimerAnalyzer`, `core/src/debugger/analyzers/sectiontimer/sectiontimeranalyzer.h`) serves every plane;
-the module doc is [Section timing](../debugger/breakpoints-and-traces.md#10-section-timing).
+the module doc is [Section timing](../debugger/breakpoints-and-traces.md#10-section-timing), the agent recipe
+[`.recipe/analysis/section-timer-markers.md`](../../../../.recipe/analysis/section-timer-markers.md).
+
+**The feature.** The timer lives behind the feature `sectiontimer` (alias `st`, off by default): `feature sectiontimer
+on` starts it with the default markers and says which opcode markers are on (or why none), `off` stops it and frees
+all its memory. While it is off every command below but `stop`, `clear`, `status`, `result` and `markers` is refused
+naming the feature (REST 409).
+
+**Opcode markers.** The code marks a section itself with an `LD r,r` of one register (a no-op): by default `op1` =
+`LD B,B` (#40) start / `LD C,C` (#49) end and `op2` = `LD D,D` (#52) / `LD E,E` (#5B). They are on unless the spec
+says `no-opcodes` (REST / MCP / Lua / Python `opcodes: false`); `opcodes PAIR[,PAIR]` names other pairs from #40 #49
+#52 #5B #64 #6D #7F (or the registers b c d e h l a), each opcode once, `[name=]START:END`. Sprinter (its PLD
+accelerator takes these opcodes as commands) and ZX Spectrum Next never get them: asking is refused with the reason;
+address pairs still work there. Address pairs and opcode markers time side by side.
 
 | Command | Arguments | Description |
 | :--- | :--- | :--- |
-| `sectiontimer start` | `[SECTION ...] [break-if [net:]NAME<op>T] [extra A,B] [recursive] [frame-t T] [capacity N]` | Arm the markers; a timer already running is replaced and the results start afresh. `SECTION` = `NAME` (the labels `NAME` and `NAME.End`) or `name=ENTRY:EXIT[,EXIT]` (labels or numbers `#8000`, `$8000`, `0x8000`, `32768`); none = every label `X` that has an `X.End`. `break-if` (repeatable) pauses at the exit of a pass that meets it (op `>` `<` `>=` `<=` `==` `!=`, `net:` compares the net time). `extra` = taps with no action; `recursive` nests an entry of an open section instead of dropping the open pass; `frame-t` = T-states a frame for the clock (default the machine's); `capacity` = passes kept one by one (default 100000; the statistics count them all). A spec that does not resolve leaves a running timer as it was. |
+| `sectiontimer start` | `[SECTION ...] [break-if [net:]NAME<op>T] [extra A,B] [recursive] [frame-t T] [capacity N] [stack] [no-opcodes \| opcodes PAIR[,PAIR]]` | Arm the markers; a timer already running is replaced and the results start afresh. The answer's last line says which opcode markers are on. `stack` keeps the top 8 stack words at each pass's start. `SECTION` = `NAME` (the labels `NAME` and `NAME.End`) or `name=ENTRY:EXIT[,EXIT]` (labels or numbers `#8000`, `$8000`, `0x8000`, `32768`); none = every label `X` that has an `X.End`. `break-if` (repeatable) pauses at the exit of a pass that meets it (op `>` `<` `>=` `<=` `==` `!=`, `net:` compares the net time). `extra` = taps with no action; `recursive` nests an entry of an open section instead of dropping the open pass; `frame-t` = T-states a frame for the clock (default the machine's); `capacity` = passes kept one by one (default 100000; the statistics count them all). A spec that does not resolve leaves a running timer as it was. |
 | `sectiontimer stop` | | Disarm the markers; the results stay. |
 | `sectiontimer clear` | | Drop the results; a running timer goes on measuring. |
 | `sectiontimer status` | | A line per section: entry..exit, count, min, avg, max, net max, interrupted passes; the unpaired markers (exits with no entry, passes left without their exit, open now) and the pass a break condition stopped at. Any time, running or paused. |
-| `sectiontimer result` | `[offset] [limit]` | The same as JSON with the kept passes `[name, frame, t, elapsed, net, interrupts]` from `offset` (at most `limit`, default 1000). |
+| `sectiontimer result` | `[offset] [limit]` | The same as JSON with the kept passes `[name, frame, t, elapsed, net, interrupts, sp(, [8 stack words])]`, oldest first, from `offset` (at most `limit`, default 1000, at most 10000 a call); `passes_total`, `passes_kept` (the ring of the last `capacity`), `passes_overwritten`, `first`, `opcode_markers`. |
+| `sectiontimer markers` | | The marker pairs now, address and opcode, with their names, and the opcode markers' line. |
+| `sectiontimer add` | `name=ENTRY:EXIT[,EXIT]` | Add an address pair, also while the timer runs. |
+| `sectiontimer add-op` | `[name=]START:END` | Add an opcode pair (named `opN` without a name). |
+| `sectiontimer update` | `NAME PAIR` | Replace the pair `NAME` (same kind); its results are dropped, the others stay. |
+| `sectiontimer remove` | `NAME` | Remove the pair with its results. |
+| `sectiontimer opcodes` | `on\|off` | Switch the opcode markers off (their pairs are kept) or on again (those pairs, else the default ones). |
 
 The state machine: an entry pushes a pass; an entry of a section that is still open means the open pass left
 without its exit (a jump out): it and the passes above it are dropped (`recursive` nests instead); an exit closes the
@@ -2041,22 +2060,38 @@ section was entered. A break condition stops the machine before the exit's instr
 slow pass; going on from there does not count the exit again. Like a breakpoint, it stops the machine's own run,
 `steps` and `run_until` / `run_until_pc` with `breakpoints: true`; `run_frames` skips breakpoints, so it measures
 and runs on (and `stopped` stays as it was: only a stop that took place is recorded). Every change is a WebSocket
-event on `debug.events`: `section_timer_started`, `section_timer_stopped`, `section_timer_cleared`, and
-`section_timer_break` {condition, section, frame, t, elapsed, net, interrupts} at a stop, before its `paused`.
+event on `debug.events`: `section_timer_started`, `section_timer_stopped`, `section_timer_cleared`,
+`section_timer_markers` (a live edit), and `section_timer_break` {condition, section, frame, t, elapsed, net,
+interrupts} at a stop, before its `paused`.
 
-REST / WebSocket `call`: `POST /api/v1/emulator/{id}/section-timer` `{action: start|stop|clear, sections?, break_if?,
-extra?, recursive?, frame_t?, capacity?}` (400 with the reason when the spec does not resolve; answers the results
-without the passes and `text`), `GET .../section-timer?offset=&limit=&text=` (`active`, `frame_t`, `sections[]`
-{name, entry, exits, count, min, max, avg, net_min, net_max, net_avg, interrupted, last, max_frame, max_t},
-`passes[]`, `passes_total`, `passes_kept`, `hits`, `orphan`, `dropped`, `open`, `stopped` {condition, section,
-frame, t, elapsed, net, interrupts} or null). MCP: `analyze_performance` action `section_timer` {op: start / stop /
-clear / status, sections, break_if, extra, recursive, frame_t, capacity, offset, limit}; status answers the table,
-offset / limit add the passes. Lua `section_timer_start{sections = {...}, break_if = {...}, ...}` (the results, or
-nil and the reason), `section_timer_stop()`, `section_timer_clear()`, `section_timer_result([offset [, limit]])`,
-`section_timer_text()`, `section_timer_json([offset [, limit]])`. Python `emu.section_timer_start(sections=[...],
-break_if=[...], extra=[...], recursive=False, frame_t=0, capacity=100000)` (ValueError with the reason),
-`emu.section_timer_stop()`, `emu.section_timer_clear()`, `emu.section_timer_result(offset=0, limit=1000,
-text=False)`.
+REST / WebSocket `call`: `PUT /api/v1/emulator/{id}/feature/sectiontimer {enabled}` (the answer adds `detail`, the
+opcode markers' line also in `message`, and `active`, `pairs[]`, `opcode_markers` {enabled, allowed, reason, pairs,
+text}); `POST /api/v1/emulator/{id}/section-timer` `{action: start|stop|clear, sections?, break_if?, extra?,
+recursive?, frame_t?, capacity?, stack?, opcodes?, opcode_pairs?}` or a live edit `{action: add, kind:
+address|opcode, pair}`, `{action: update, name, pair}`, `{action: remove, name}`, `{action: opcodes, enabled}` (409
+while the feature is off, 400 with the reason when the spec or the edit does not resolve; answers the results
+without the passes and `text`: on start the opcode markers' line first, on an edit the pairs), `GET
+.../section-timer?offset=&limit=&text=` (`feature`, `active`, `frame_t`, `capacity`, `stack`, `sections[]` {name,
+kind, text, entry + exits or start_opcode + end_opcode, count, min, max, avg, net_min, net_max, net_avg,
+interrupted, last, max_frame, max_t}, `passes[]` oldest first, `first`, `limit` (at most 10000), `passes_total`,
+`passes_kept`, `passes_overwritten`, `hits`, `orphan`, `dropped`, `open`, `stopped` {condition, section, frame, t,
+elapsed, net, interrupts, sp} or null, `opcode_markers`), `GET .../section-timer/markers` (`feature`, `active`,
+`pairs[]`, `opcode_markers`, `text`). MCP: `emulator_manage` action `feature` {name: sectiontimer, enabled} (the
+text adds the opcode markers' line); `analyze_performance` action `section_timer` {op: start / stop / clear / status
+/ markers / add / update / remove / opcodes, sections, break_if, extra, recursive, frame_t, capacity, stack, opcodes,
+opcode_pairs, kind, pair, name, offset, limit}; status answers the table, offset / limit add the passes; op opcodes
+takes `opcodes: true|false`. Lua `feature_set("sectiontimer", true)` (true and the opcode markers' line),
+`feature_detail(name)`, `section_timer_start{sections = {...}, break_if = {...}, stack = true, opcodes = false,
+opcode_pairs = {...}, ...}` (the results, or nil and the reason), `section_timer_stop()`, `section_timer_clear()`,
+`section_timer_result([offset [, limit]])`, `section_timer_text()`, `section_timer_json([offset [, limit]])`,
+`section_timer_markers()`, `section_timer_add("address"|"opcode", PAIR)`, `section_timer_update(NAME, PAIR)`,
+`section_timer_remove(NAME)`, `section_timer_opcodes(on)` (true, or nil and the reason). Python
+`emu.feature_set("sectiontimer", True)`, `emu.feature_detail("sectiontimer")`,
+`emu.section_timer_start(sections=[...], break_if=[...], extra=[...], recursive=False, frame_t=0, capacity=100000,
+stack=False, opcodes=None, opcode_pairs=[])` (ValueError with the reason), `emu.section_timer_stop()`,
+`emu.section_timer_clear()`, `emu.section_timer_result(offset=0, limit=1000, text=False)`,
+`emu.section_timer_markers()`, `emu.section_timer_add(kind, pair)`, `emu.section_timer_update(name, pair)`,
+`emu.section_timer_remove(name)`, `emu.section_timer_opcodes(enabled)` (ValueError with the reason).
 
 #### 5.6 AY Register Log
 

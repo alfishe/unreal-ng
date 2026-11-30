@@ -14,6 +14,7 @@
 #include <debugger/analyzers/coverage/coverageanalyzer.h>
 #include <debugger/analyzers/coverage/coverageexport.h>
 #include <debugger/analyzers/osaware/osaware_event.h>
+#include <base/featuremanager.h>
 #include <debugger/analyzers/sectiontimer/sectiontimeranalyzer.h>
 #include <debugger/analyzers/trdos/trdosanalyzer.h>
 #include <emulator/sound/soundmanager.h>
@@ -2349,6 +2350,30 @@ std::vector<std::string> SectionTimerStrings(const Json::Value& json, const char
     return out;
 }
 
+Json::Value ParseJsonText(const std::string& json)
+{
+    Json::Value ret;
+    Json::CharReaderBuilder builder;
+    std::string errors;
+    std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
+    reader->parse(json.data(), json.data() + json.size(), &ret, &errors);
+    return ret;
+}
+
+/// The marker pairs now: {active, pairs[], opcode_markers{}, text}
+Json::Value SectionTimerPairsJson(SectionTimerAnalyzer* timer)
+{
+    SectionTimerAnalyzer::OpcodeMarkers markers;
+    const std::vector<SectionTimerAnalyzer::Section> pairs = timer->ListPairs(&markers);
+    Json::Value ret = ParseJsonText(SectionTimerAnalyzer::PairsJson(pairs, markers, timer->IsActive()));
+    std::string text = std::to_string(pairs.size()) + " marker pair(s):";
+    for (const auto& pair : pairs)
+        text += "\n- " + SectionTimerAnalyzer::PairText(pair) +
+                (pair.kind == SectionTimerAnalyzer::Kind::Opcode ? " (opcode)" : " (address)");
+    ret["text"] = text + "\n" + markers.text;
+    return ret;
+}
+
 Json::Value SectionTimerJson(SectionTimerAnalyzer* timer, size_t offset, size_t limit, bool text)
 {
     const SectionTimerAnalyzer::Result result = timer->GetResult(offset, limit);
@@ -2365,7 +2390,10 @@ Json::Value SectionTimerJson(SectionTimerAnalyzer* timer, size_t offset, size_t 
 }  // namespace
 
 /// @brief POST /api/v1/emulator/{id}/section-timer - {"action": "start|stop|clear", "sections": [...], "extra": [...],
-/// "break_if": [...], "recursive": false, "frame_t": 0, "capacity": 100000}
+/// "break_if": [...], "recursive": false, "frame_t": 0, "capacity": 100000, "stack": false, "opcodes": true|false,
+/// "opcode_pairs": [...]}; the marker edits {"action": "add", "kind": "address|opcode", "pair": TEXT}, {"action":
+/// "update", "name", "pair"}, {"action": "remove", "name"}, {"action": "opcodes", "enabled": true|false}. Refused
+/// (409) while the feature 'sectiontimer' is off, except stop and clear
 void EmulatorAPI::sectionTimer(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
                                const std::string& id) const
 {
@@ -2386,7 +2414,45 @@ void EmulatorAPI::sectionTimer(const HttpRequestPtr& req, std::function<void(con
     auto json = req->getJsonObject();
     const Json::Value body = json ? *json : Json::Value(Json::objectValue);
     const std::string action = body.get("action", "start").asString();
-    if (action == "start")
+    FeatureManager* features = emulator->GetFeatureManager();
+    if (action != "stop" && action != "clear" && features && !features->isEnabled(Features::kSectionTimer))
+    {
+        callback(SectionTimerError(HttpStatusCode::k409Conflict, "Conflict",
+                                   "the feature 'sectiontimer' is off: switch it on first (PUT /feature/sectiontimer "
+                                   "{\"enabled\": true}; it starts the timer with the default markers)"));
+        return;
+    }
+    std::string editError;
+    bool edit = false;
+    if (action == "add" || action == "update" || action == "remove" || action == "opcodes")
+    {
+        edit = true;
+        bool ok = false;
+        if (action == "add")
+        {
+            const std::string kind = body.get("kind", "address").asString();
+            if (kind != "address" && kind != "opcode")
+                editError = "kind is address or opcode: " + kind;
+            else
+                ok = timer->AddPair(kind == "opcode" ? SectionTimerAnalyzer::Kind::Opcode
+                                                     : SectionTimerAnalyzer::Kind::Address,
+                                    body.get("pair", "").asString(), editError);
+        }
+        else if (action == "update")
+            ok = timer->UpdatePair(body.get("name", "").asString(), body.get("pair", "").asString(), editError);
+        else if (action == "remove")
+            ok = timer->RemovePair(body.get("name", "").asString(), editError);
+        else if (!body.isMember("enabled") || !body["enabled"].isBool())
+            editError = "opcodes needs enabled: true | false";
+        else
+            ok = timer->SetOpcodeMarkers(body["enabled"].asBool(), editError);
+        if (!ok)
+        {
+            callback(SectionTimerError(HttpStatusCode::k400BadRequest, "Bad Request", editError));
+            return;
+        }
+    }
+    else if (action == "start")
     {
         SectionTimerAnalyzer::Spec spec;
         spec.sections = SectionTimerStrings(body, "sections");
@@ -2396,6 +2462,10 @@ void EmulatorAPI::sectionTimer(const HttpRequestPtr& req, std::function<void(con
         spec.frameT = body.get("frame_t", 0).asUInt();
         spec.capacity = static_cast<size_t>(
             body.get("capacity", static_cast<Json::UInt64>(SectionTimerAnalyzer::kDefaultCapacity)).asUInt64());
+        spec.stack = body.get("stack", false).asBool();
+        if (body.isMember("opcodes") && body["opcodes"].isBool())
+            spec.opcodes = body["opcodes"].asBool() ? SectionTimerAnalyzer::Opcodes::On : SectionTimerAnalyzer::Opcodes::Off;
+        spec.opcodePairs = SectionTimerStrings(body, "opcode_pairs");
         std::string error;
         if (!timer->Start(spec, error))
         {
@@ -2410,13 +2480,17 @@ void EmulatorAPI::sectionTimer(const HttpRequestPtr& req, std::function<void(con
     else
     {
         callback(SectionTimerError(HttpStatusCode::k400BadRequest, "Bad Request",
-                                   "action is start, stop or clear: " + action));
+                                   "action is start, stop, clear, add, update, remove or opcodes: " + action));
         return;
     }
 
     Json::Value ret = SectionTimerJson(timer, 0, 0, true);
     ret["emulator_id"] = id;
     ret["action"] = action;
+    if (edit)
+        ret["text"] = SectionTimerPairsJson(timer)["text"].asString() + "\n" + ret["text"].asString();
+    else if (action == "start")
+        ret["text"] = ret["opcode_markers"]["text"].asString() + "\n" + ret["text"].asString();
     auto resp = HttpResponse::newHttpJsonResponse(ret);
     addCorsHeaders(resp);
     callback(resp);
@@ -2453,7 +2527,39 @@ void EmulatorAPI::getSectionTimer(const HttpRequestPtr& req, std::function<void(
         }
     };
     const std::string text = req->getParameter("text");
-    Json::Value ret = SectionTimerJson(timer, number("offset", 0), number("limit", 1000), text == "true" || text == "1");
+    // A read is paged: at most kMaxReadLimit passes a call
+    const size_t limit = std::min(number("limit", SectionTimerAnalyzer::kDefaultReadLimit), SectionTimerAnalyzer::kMaxReadLimit);
+    Json::Value ret = SectionTimerJson(timer, number("offset", 0), limit, text == "true" || text == "1");
+    ret["emulator_id"] = id;
+    ret["limit"] = static_cast<Json::UInt64>(limit);
+    auto resp = HttpResponse::newHttpJsonResponse(ret);
+    addCorsHeaders(resp);
+    callback(resp);
+}
+
+/// @brief GET /api/v1/emulator/{id}/section-timer/markers - the marker pairs (address and opcode) and the opcode
+/// markers' state, with a text form
+void EmulatorAPI::getSectionTimerMarkers(const HttpRequestPtr& req,
+                                         std::function<void(const HttpResponsePtr&)>&& callback,
+                                         const std::string& id) const
+{
+    (void)req;
+    auto emulator = EmulatorManager::GetInstance()->GetEmulator(id);
+    if (!emulator)
+    {
+        callback(SectionTimerError(HttpStatusCode::k404NotFound, "Not Found", "Emulator with specified ID not found"));
+        return;
+    }
+    SectionTimerAnalyzer* timer = SectionTimerAnalyzer::Find(emulator->GetContext());
+    if (!timer)
+    {
+        callback(SectionTimerError(HttpStatusCode::k500InternalServerError, "Internal Error",
+                                   "Section timer not available"));
+        return;
+    }
+    Json::Value ret = SectionTimerPairsJson(timer);
+    FeatureManager* features = emulator->GetFeatureManager();
+    ret["feature"] = features != nullptr && features->isEnabled(Features::kSectionTimer);
     ret["emulator_id"] = id;
     auto resp = HttpResponse::newHttpJsonResponse(ret);
     addCorsHeaders(resp);

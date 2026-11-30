@@ -5,6 +5,7 @@
 #include "emulator/io/ide/idecontroller.h"
 #include "emulator/io/joystick/joystick.h"
 #include "emulator/io/serial/serialpeer.h"
+#include "emulator/machinevariants.h"
 #include "emulator/ports/models/portdecoder_profi.h"
 #include "emulator/ports/models/profifixture.h"
 #include "emulator/video/profi/profigeometry.h"
@@ -1140,6 +1141,47 @@ TEST_F(ProfiPortDecoder_Test, TtdUnitsCoverTheHiresClock)
     State().ttd_clock_units = _context->pPortDecoder->TtdClockUnits();
     WritePort(0xDFFD, 0x80);
     EXPECT_EQ(State().TtdUnitsPerTState(), 14u) << "a 5 MHz T is 7/10 base T: 20 x 7 / 10";
+}
+
+/// The Karabas-Pro clone (PROFI-KARABAS): the Pentagon raster in Spectrum mode, hi-res at 3 MHz on its own 312-line
+/// counters (profi_video.vhd), no wait states in either mode, with or without turbo
+class ProfiKarabasPortDecoder_Test : public ProfiPortDecoder_Test
+{
+protected:
+    void SetUp() override
+    {
+        const MachineVariant* variant = MachineVariants::Find("PROFI-KARABAS");
+        ASSERT_NE(variant, nullptr);
+        _configure = variant->apply;
+        ProfiPortDecoder_Test::SetUp();
+    }
+};
+
+TEST_F(ProfiKarabasPortDecoder_Test, SpectrumModeIsThePentagonFrame)
+{
+    EXPECT_EQ(_context->config.frame, 71680u);
+    EXPECT_EQ(_context->config.intstart, ProfiIntStart(ProfiSyncPromFrame(ProfiSyncProm::Karabas, MM_PROFI)));
+    EXPECT_EQ(State().current_z80_frequency, 3'500'000u);
+    EXPECT_FALSE(Decoder()->AreWaitsInstalled()) << "no video WAIT with the Pentagon screen mode";
+}
+
+TEST_F(ProfiKarabasPortDecoder_Test, HiresRunsTheCpuAtThreeMegahertzWithoutWaits)
+{
+    WritePort(0xDFFD, 0x80);
+    EXPECT_EQ(State().current_z80_frequency, 3'000'000u);
+    EXPECT_EQ(_context->config.frame, 69888u);
+    EXPECT_EQ(_context->GetFrameTStates(), 59904u) << "192 T lines x 312";
+    EXPECT_EQ(_context->config.intstart, ProfiHiresIntStart(ProfiSyncPromFrameHires(ProfiSyncProm::Karabas, MM_PROFI)));
+    EXPECT_FALSE(Decoder()->AreWaitsInstalled());
+    EXPECT_EQ(Decoder()->TtdClockUnits(), 12) << "1, 2, 6/7, 12/7";
+
+    EXPECT_TRUE(Decoder()->SetFrontPanelSwitch(FrontPanelSwitch::Turbo, true));
+    EXPECT_EQ(State().current_z80_frequency, 6'000'000u);
+    EXPECT_FALSE(Decoder()->AreWaitsInstalled()) << "the I/O WAIT starts at turbo x4";
+
+    WritePort(0xDFFD, 0x00);
+    EXPECT_EQ(State().current_z80_frequency, 7'000'000u);
+    EXPECT_EQ(_context->config.frame, 71680u);
 }
 
 /// The AY clock (CLCAY) comes from the video divider: 1.5 MHz in hi-res, 1.75 MHz in Spectrum mode (design-hires.md

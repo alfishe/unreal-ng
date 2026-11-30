@@ -86,6 +86,7 @@ struct Configuration
     PeripheralSet peripherals;
     std::vector<SetupAction> setup;
     bool turbo = false;       ///< runs with a hardware turbo (PR-5 / V1b question)
+    std::string nextSdCard;   ///< ZX Next: [NEXT] SdCard instead of the model's card (a folder or an image); empty = keep
 };
 
 /// Scripted input at a measured frame (relative to the first measured frame)
@@ -318,6 +319,36 @@ Result RunCase(Engine& engine, const Case& c, const Options& options);
 bool IsByteMetric(const std::string& name);
 
 /// endregion </Runner>
+
+/// region <Replay check>
+
+/// The replay check (docs/inprogress/2026-11-05-ttd-replay-check/README.md) over one case: the workload recorded by
+/// the controller with every stream on, then each recorded frame replayed from its checkpoint and compared with the
+/// next checkpoint, the state the live machine had there. Twice: in the machine that recorded, and after the session
+/// went through a file into a fresh machine of the same configuration
+struct ReplayCheckOutcome
+{
+    bool ok = false;           ///< recorded, saved and loaded, and the check ran in both machines
+    std::string error;
+    uint64_t checkpoints = 0;
+    uint64_t checked = 0;      ///< frames replayed and compared, both machines
+    uint64_t diverged = 0;     ///< frames whose replay differs from the recording, both machines
+    std::string report;        ///< the check's text for each machine with a divergence
+};
+
+/// Options used: framesOverride, resolveTestData, scratchDir (the session file, removed afterwards), keepSessionDir
+/// (the session file kept there as replay-check-<case>.ttd, for ReplayCheckFile on another host)
+ReplayCheckOutcome ReplayCheckCase(const Case& c, const Options& options);
+
+/// The same check on a session file ReplayCheckCase kept, maybe on another host or compiler: loaded into a fresh
+/// machine of the case's configuration (its disk in the drive, as a user loading a session has it), every frame
+/// replayed here against the checkpoints recorded there. Options used: resolveTestData
+ReplayCheckOutcome ReplayCheckFile(const Case& c, const std::string& file, const Options& options);
+
+/// The name ReplayCheckCase keeps a case's session under in Options::keepSessionDir
+std::string ReplayCheckFileName(const Case& c);
+
+/// endregion </Replay check>
 
 }  // namespace bench
 }  // namespace ttd

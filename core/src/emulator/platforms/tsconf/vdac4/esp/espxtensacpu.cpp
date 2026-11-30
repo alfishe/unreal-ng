@@ -125,6 +125,7 @@ public:
 
     uint32_t CallResult() override { return _cpu.EndCall(); }
     void ResetState() override { _cpu.Reset(); }
+    void SetThreadPointer(uint32_t value) override { _cpu.State().threadPtr = value; }
 
     void SaveState(std::vector<uint8_t>& out) const override
     {

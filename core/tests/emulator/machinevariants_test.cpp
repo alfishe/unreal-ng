@@ -60,6 +60,29 @@ TEST(MachineVariants_Test, TsConfVdac2IsCreatedByName)
 #endif
 }
 
+/// PROFI-KARABAS: the Karabas-Pro clone's Profi mode (docs/hardware/profi-1024.md "Karabas-Pro"), created and reported
+/// by name, distinct from PROFI-PLUS although both run ROM BIOS Plus
+TEST(MachineVariants_Test, ProfiKarabasIsCreatedByName)
+{
+    const MachineVariant* variant = MachineVariants::Find("karabas-pro");
+    ASSERT_NE(variant, nullptr);
+    EXPECT_STREQ(variant->name, "PROFI-KARABAS");
+
+    EmulatorManager* manager = EmulatorManager::GetInstance();
+    std::string error;
+    auto emulator =
+        manager->CreateEmulatorWithModel("variant-profi-karabas", "PROFI-KARABAS", LoggerLevel::LogError, &error);
+    ASSERT_NE(emulator, nullptr) << error;
+    EmulatorContext* context = emulator->GetContext();
+    EXPECT_EQ(context->config.mem_model, MM_PROFI);
+    EXPECT_EQ(context->config.profi_karabas, 1);
+    EXPECT_EQ(context->config.profi_ext_ports, 1);
+    EXPECT_EQ(context->config.frame, 71680u);
+    const MachineIdentity identity = EmulatorManager::GetMachineIdentity(*emulator);
+    EXPECT_EQ(identity.Variant, "PROFI-KARABAS");
+    manager->RemoveEmulator(emulator->GetUUID());
+}
+
 /// docs/inprogress/2026-10-04-profi-plus: PROFI-PLUS is a v5 with the V0.03 decoder (ExtPorts=v003) running ROM BIOS
 /// Plus 0.41h1, created and reported by name
 TEST(MachineVariants_Test, ProfiPlusIsCreatedByName)

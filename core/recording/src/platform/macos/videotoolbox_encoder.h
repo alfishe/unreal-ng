@@ -134,6 +134,7 @@ private:
     /// The last video frame's presentation time: AVAssetWriter fails the whole
     /// file on a timestamp that does not grow, so such a frame is dropped
     double _lastVideoTimestamp = -1.0;
+    uint64_t _lentLayoutKey = 0;           // The layout key the lent pixel buffer's IOSurface carried (FrameTarget)
 };
 
 #endif // __APPLE__

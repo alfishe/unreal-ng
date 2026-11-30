@@ -2817,6 +2817,12 @@ void TimeTravelController::RestoreCheckpointForReplay(const TTDCheckpoint& cp)
     }
     else
         SyncPortJournalHook();
+    // In a replay the media take their sector reads from the journal just started: EnterReplayMode bound the media
+    // manager before any playback ran, so a replay read the live images (a session loaded with another card, or the
+    // same folder card with other file dates, replayed different sectors; a ZX Next boot from its folder card).
+    // Outside a replay the binding stays as the session state set it
+    if (_inReplayMode)
+        SyncMediaReadJournal();
 }
 
 void TimeTravelController::DropPortJournal(const char* reason)
@@ -4076,6 +4082,13 @@ void TimeTravelController::ComposeDisplay(bool frameTarget, uint64_t targetFrame
 
     const uint64_t frame = _context->emulatorState.frame_counter;
     const uint32_t tInFrame = TInFrameNow();
+
+    // A picture that is state (latched at frame ends) is the restored one, inside the frame and for the frame that
+    // ended here alike: nothing to replay. The frame's own end, or another frame, still needs the run
+    ITTDDisplayParticipant* const pictureOwner = _context->pTtdDisplayParticipant;
+    if (pictureOwner && pictureOwner->TTDPictureIsState() &&
+        (!frameTarget || (targetFrame == kEndedFrame && frame > 0) || (frame > 0 && targetFrame == frame - 1)))
+        return;
 
     // Last checkpoint at or before `f`; nullptr when `f` precedes the session.
     auto checkpointAtOrBefore = [this](uint64_t f) -> const TTDCheckpoint* {

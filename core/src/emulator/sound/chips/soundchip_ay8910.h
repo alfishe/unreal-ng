@@ -352,8 +352,6 @@ protected:
             Envelope_StayHigh = 3   // Volume stays high
         };
 
-        using EnvelopeHandler = void (*)(EnvelopeGenerator*);  // Define a type alias for the member function pointer type
-
         /// endregion </Types>
 
         /// region <Constants>
@@ -363,7 +361,9 @@ protected:
         static const uint8_t ENVELOPE_COUNTER_BITS = 5;
         static const uint8_t ENVELOPE_COUNTER_MAX = 1 << ENVELOPE_COUNTER_BITS;
 
-        static EnvelopeHandler _handlers[ENVELOPE_SHAPE_COUNT][ENVELOPE_SEGMENTS];
+        /// What each segment of each shape does. An enum, not a table of handler pointers told apart by address: the
+        /// MSVC linker's /OPT:ICF folded the two empty hold handlers into one, so a hold-high segment started at 0
+        static const EnvelopeSegmentTypeEnum _segmentTypes[ENVELOPE_SHAPE_COUNT][ENVELOPE_SEGMENTS];
         /// endregion </Constants>
 
         /// region <Fields>
@@ -402,15 +402,9 @@ protected:
         /// region <Helper methods>
     protected:
         void resetSegment();
+        /// One envelope step: a slide moves the output by one and turns to the other segment when it leaves 0..31
+        void step();
         /// endregion </Helper methods>
-
-        /// region <Envelope handlers>
-    protected:
-        static void slideUp(EnvelopeGenerator* obj);
-        static void slideDown(EnvelopeGenerator* obj);
-        static void holdTop(EnvelopeGenerator* obj);
-        static void holdBottom(EnvelopeGenerator* obj);
-        /// endregion </Envelope handlers>
     };
 
     /// endregion </Nested classes>
