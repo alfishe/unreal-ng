@@ -29,7 +29,7 @@ const std::vector<FamilyDef>& FamilyDefs()
         {"pentagon", "Pentagon", {"PENTAGON", "P2666"}},
         {"atm", "ATM Turbo", {"ATM450", "ATM710"}},
         {"zx-evo", "ZX-Evo", {"ATM3", "TSL", "TSL-VDAC2", "TSL-VDAC4"}},
-        {"profi", "Profi", {"PROFI3", "PROFI", "PROFI-PLUS"}},
+        {"profi", "Profi", {"PROFI3", "PROFI", "PROFI-PLUS", "PROFI-KARABAS"}},
         {"scorpion", "Scorpion", {"SCORPION", "PROFSCORP", "GMX"}},
         {"next", "ZX Spectrum Next", {"NEXT", "NEXT-KS1", "NEXT-KS3", "NEXT-DDMA"}},
         {"zx-poly", "ZX-Poly", {"ZXPOLY-48K", "ZXPOLY-128K", "ZXPOLY-PENTAGON"}},

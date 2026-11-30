@@ -29,6 +29,10 @@ struct FrameTarget
     uint32_t height = 0;
     bool swapRedBlue = false; ///< Packed32: the encoder wants B,G,R,A byte order (the emulator frame is R,G,B,A)
     void* handle = nullptr;   ///< The encoder's own bookkeeping; the producer hands it back untouched
+    /// The layout (source and output size, format) of the last frame written into this very buffer, 0 = unknown: an
+    /// encoder that reuses its buffers (a pixel buffer pool) keeps it with the buffer, so the producer draws the
+    /// black bars only into a buffer that does not have them yet. The producer sets it to the layout it wrote
+    uint64_t layoutKey = 0;
 };
 
 /// Outcome of EncoderBase::AcquireFrameTarget

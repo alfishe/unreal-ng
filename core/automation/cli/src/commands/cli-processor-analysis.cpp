@@ -1323,8 +1323,34 @@ void CLIProcessor::HandleSectionTimer(const ClientSession& session, const std::v
 {
     static const char* usage =
         "Usage: sectiontimer start [SECTION ...] [extra A,B] [break-if [net:]NAME<op>T] [recursive] [frame-t T] "
-        "[capacity N] | stop | clear | status | result [offset] [limit]\n"
-        "  SECTION = NAME (labels NAME and NAME.End) or name=ENTRY:EXIT[,EXIT]; none = every label X with an X.End";
+        "[capacity N] [stack] [no-opcodes | opcodes PAIR[,PAIR]] | stop | clear | status | result [offset] [limit]\n"
+        "       sectiontimer markers | add name=ENTRY:EXIT[,EXIT] | add-op [name=]START:END | update NAME PAIR | "
+        "remove NAME | opcodes on|off\n"
+        "  SECTION = NAME (labels NAME and NAME.End) or name=ENTRY:EXIT[,EXIT]; none = every label X with an X.End\n"
+        "  Opcode markers (default op1 = LD B,B / LD C,C, op2 = LD D,D / LD E,E; not on Sprinter or Next): PAIR = "
+        "[name=]START:END of #40 #49 #52 #5B #64 #6D #7F or b c d e h l a\n"
+        "  Needs the feature: 'feature sectiontimer on' (off frees all memory). result reads at most 10000 passes";
+    auto multiline = [](std::string text) {
+        while (!text.empty() && text.back() == '\n')
+            text.pop_back();
+        size_t at = 0;
+        while ((at = text.find('\n', at)) != std::string::npos)
+        {
+            text.replace(at, 1, NEWLINE);
+            at += std::string(NEWLINE).size();
+        }
+        return text;
+    };
+    auto pairsText = [](SectionTimerAnalyzer* t) {
+        SectionTimerAnalyzer::OpcodeMarkers markers;
+        const std::vector<SectionTimerAnalyzer::Section> pairs = t->ListPairs(&markers);
+        std::string text = std::to_string(pairs.size()) + " marker pair(s)" + (t->IsActive() ? "" : ", timer stopped") +
+                           ":\n";
+        for (const auto& pair : pairs)
+            text += "  " + SectionTimerAnalyzer::PairText(pair) +
+                    (pair.kind == SectionTimerAnalyzer::Kind::Opcode ? " (opcode)\n" : " (address)\n");
+        return text + markers.text;
+    };
     auto emulator = GetSelectedEmulator(session);
     if (!emulator)
     {
@@ -1348,17 +1374,22 @@ void CLIProcessor::HandleSectionTimer(const ClientSession& session, const std::v
             const bool hasValue = i + 1 < args.size();
             if (a == "recursive")
                 spec.recursive = true;
-            else if ((a == "extra" || a == "break-if" || a == "frame-t" || a == "capacity") && !hasValue)
+            else if (a == "stack")
+                spec.stack = true;
+            else if (a == "no-opcodes" || a == "--no-opcodes")
+                spec.opcodes = SectionTimerAnalyzer::Opcodes::Off;
+            else if ((a == "extra" || a == "break-if" || a == "frame-t" || a == "capacity" || a == "opcodes") &&
+                     !hasValue)
             {
                 session.SendResponse(usage);
                 return;
             }
-            else if (a == "extra")
+            else if (a == "extra" || a == "opcodes")
             {
                 std::stringstream list(args[++i]);
                 std::string one;
                 while (std::getline(list, one, ','))
-                    spec.extra.push_back(one);
+                    (a == "extra" ? spec.extra : spec.opcodePairs).push_back(one);
             }
             else if (a == "break-if")
                 spec.breakIf.push_back(args[++i]);
@@ -1389,7 +1420,37 @@ void CLIProcessor::HandleSectionTimer(const ClientSession& session, const std::v
         for (const auto& section : r.sections)
             names += (names.empty() ? "" : ", ") + section.name;
         session.SendResponse("Section timer on: " + std::to_string(r.sections.size()) + " sections (" + names + ")" +
-                             (spec.breakIf.empty() ? "" : ", pauses on a break condition") + ".");
+                             (spec.breakIf.empty() ? "" : ", pauses on a break condition") + "." + NEWLINE +
+                             r.opcodeMarkers.text);
+        return;
+    }
+    if (subcommand == "markers")
+    {
+        session.SendResponse(multiline(pairsText(timer)));
+        return;
+    }
+    if (subcommand == "add" || subcommand == "add-op" || subcommand == "update" || subcommand == "remove" ||
+        subcommand == "opcodes")
+    {
+        const size_t need = subcommand == "update" ? 3 : 2;
+        if (args.size() != need || (subcommand == "opcodes" && args[1] != "on" && args[1] != "off"))
+        {
+            session.SendResponse(usage);
+            return;
+        }
+        std::string error;
+        bool ok = false;
+        if (subcommand == "add" || subcommand == "add-op")
+            ok = timer->AddPair(subcommand == "add" ? SectionTimerAnalyzer::Kind::Address
+                                                    : SectionTimerAnalyzer::Kind::Opcode,
+                                args[1], error);
+        else if (subcommand == "update")
+            ok = timer->UpdatePair(args[1], args[2], error);
+        else if (subcommand == "remove")
+            ok = timer->RemovePair(args[1], error);
+        else
+            ok = timer->SetOpcodeMarkers(args[1] == "on", error);
+        session.SendResponse(ok ? multiline(pairsText(timer)) : "Error: " + error);
         return;
     }
     if (subcommand == "stop")
@@ -1406,28 +1467,20 @@ void CLIProcessor::HandleSectionTimer(const ClientSession& session, const std::v
     }
     if (subcommand == "status")
     {
-        std::string text = SectionTimerAnalyzer::ToText(timer->GetResult(0, 0));
-        while (!text.empty() && text.back() == '\n')
-            text.pop_back();
-        size_t at = 0;
-        while ((at = text.find('\n', at)) != std::string::npos)
-        {
-            text.replace(at, 1, NEWLINE);
-            at += std::string(NEWLINE).size();
-        }
-        session.SendResponse(text);
+        session.SendResponse(multiline(SectionTimerAnalyzer::ToText(timer->GetResult(0, 0))));
         return;
     }
     if (subcommand == "result")
     {
         uint32_t offset = 0;
-        uint32_t limit = 1000;
+        uint32_t limit = static_cast<uint32_t>(SectionTimerAnalyzer::kDefaultReadLimit);
         if ((args.size() > 1 && !MemoryRead::ParseNumber(args[1], offset)) ||
             (args.size() > 2 && !MemoryRead::ParseNumber(args[2], limit)))
         {
             session.SendResponse(usage);
             return;
         }
+        limit = std::min(limit, static_cast<uint32_t>(SectionTimerAnalyzer::kMaxReadLimit));
         session.SendResponse(SectionTimerAnalyzer::ToJson(timer->GetResult(offset, limit)));
         return;
     }

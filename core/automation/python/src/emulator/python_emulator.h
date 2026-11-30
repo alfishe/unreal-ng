@@ -3009,7 +3009,13 @@ namespace PythonBindings
                 if (fm->hasFeature(name))
                     throw std::runtime_error(fm->refusalReason(name, enabled));  // TTD holds it: why
                 return false;  // unknown feature
-            }, "Set feature state (RuntimeError when TTD holds the feature; False for an unknown one)")
+            }, "Set feature state (RuntimeError when TTD holds the feature; False for an unknown one); "
+               "feature_detail tells the effect on this machine")
+            .def("feature_detail", [](Emulator& self, const std::string& name) -> std::string {
+                FeatureManager* fm = self.GetFeatureManager();
+                return fm ? fm->detail(name).text : std::string();
+            }, "The feature's effect on this machine as one line, e.g. which opcode markers the section timer took "
+               "(empty for most features)")
             .def("feature_list", [](Emulator& self) -> py::dict {
                 py::dict features;
                 FeatureManager* fm = self.GetFeatureManager();
@@ -8380,7 +8386,7 @@ namespace PythonBindings
                     ProfiResolveSyncProm(static_cast<ProfiSyncProm>(config.profi_sync_prom), config.mem_model));
                 d["profi_keyboard"] = ProfiKeyboardName(ProfiKeyboardInForce(context));
                 // The hi-res clocks (design-hires.md): the CPU clock there (no turbo), the v5's ZQ3 and SB7
-                d["profi_hires_cpu_hz"] = ProfiHiresCpuHz(config.mem_model == MM_PROFI, config.profi_zq3_mhz);
+                d["profi_hires_cpu_hz"] = ProfiHiresCpuHz(config);
                 d["profi_zq3_mhz"] = static_cast<int>(ProfiClampZq3(config.profi_zq3_mhz));
                 d["profi_ay_clock"] = (config.mem_model == MM_PROFI && config.profi_ay_clock_new) ? "new" : "old";
             }
@@ -9212,10 +9218,12 @@ namespace PythonBindings
         }, "Capture stats (peak/RMS per channel) with optional WAV export",
            py::arg("path") = py::none())
 
-        // Section timing (SectionTimerAnalyzer): the machine runs at full speed, interrupts accounted
+        // Section timing (SectionTimerAnalyzer): the machine runs at full speed, interrupts accounted; behind the
+        // feature 'sectiontimer' (feature_set('sectiontimer', True))
         .def("section_timer_start", [](Emulator& self, const std::vector<std::string>& sections,
                                        const std::vector<std::string>& breakIf, const std::vector<std::string>& extra,
-                                       bool recursive, uint32_t frameT, size_t capacity) -> py::object {
+                                       bool recursive, uint32_t frameT, size_t capacity, bool stack,
+                                       py::object opcodes, const std::vector<std::string>& opcodePairs) -> py::object {
             SectionTimerAnalyzer* timer = SectionTimerAnalyzer::Find(self.GetContext());
             if (!timer)
                 throw std::runtime_error("section timer not available");
@@ -9226,15 +9234,70 @@ namespace PythonBindings
             spec.recursive = recursive;
             spec.frameT = frameT;
             spec.capacity = capacity;
+            spec.stack = stack;
+            if (!opcodes.is_none())
+                spec.opcodes = opcodes.cast<bool>() ? SectionTimerAnalyzer::Opcodes::On : SectionTimerAnalyzer::Opcodes::Off;
+            spec.opcodePairs = opcodePairs;
             std::string error;
             if (!timer->Start(spec, error))
                 throw py::value_error(error);
             return py::module_::import("json").attr("loads")(SectionTimerAnalyzer::ToJson(timer->GetResult(0, 0)));
         }, "Start the section timer: sections = NAME (labels NAME, NAME.End) or 'name=ENTRY:EXIT[,EXIT]' (none: every "
-           "X with an X.End); break_if = '[net:]NAME<op>T' pauses at that pass's exit. Returns the results without passes",
+           "X with an X.End); break_if = '[net:]NAME<op>T' pauses at that pass's exit; stack = keep the top 8 stack "
+           "words a pass; opcodes = False: no opcode markers (default op1 = LD B,B / LD C,C, op2 = LD D,D / LD E,E, "
+           "not on Sprinter or Next); opcode_pairs = '[name=]START:END'. Returns the results without passes "
+           "(opcode_markers.text says which opcode markers are on). ValueError when the feature is off",
            py::arg("sections") = std::vector<std::string>{}, py::arg("break_if") = std::vector<std::string>{},
            py::arg("extra") = std::vector<std::string>{}, py::arg("recursive") = false, py::arg("frame_t") = 0u,
-           py::arg("capacity") = SectionTimerAnalyzer::kDefaultCapacity)
+           py::arg("capacity") = SectionTimerAnalyzer::kDefaultCapacity, py::arg("stack") = false,
+           py::arg("opcodes") = py::none(), py::arg("opcode_pairs") = std::vector<std::string>{})
+        .def("section_timer_markers", [](Emulator& self) -> py::object {
+            SectionTimerAnalyzer* timer = SectionTimerAnalyzer::Find(self.GetContext());
+            if (!timer)
+                throw std::runtime_error("section timer not available");
+            SectionTimerAnalyzer::OpcodeMarkers markers;
+            const std::vector<SectionTimerAnalyzer::Section> pairs = timer->ListPairs(&markers);
+            return py::module_::import("json").attr("loads")(
+                SectionTimerAnalyzer::PairsJson(pairs, markers, timer->IsActive()));
+        }, "The section timer's marker pairs (address and opcode, with names) and its opcode markers' state: "
+           "{active, pairs, opcode_markers}")
+        .def("section_timer_add", [](Emulator& self, const std::string& kind, const std::string& pair) {
+            SectionTimerAnalyzer* timer = SectionTimerAnalyzer::Find(self.GetContext());
+            if (!timer)
+                throw std::runtime_error("section timer not available");
+            if (kind != "address" && kind != "opcode")
+                throw py::value_error("kind is address or opcode: " + kind);
+            std::string error;
+            if (!timer->AddPair(kind == "opcode" ? SectionTimerAnalyzer::Kind::Opcode : SectionTimerAnalyzer::Kind::Address,
+                                pair, error))
+                throw py::value_error(error);
+        }, "Add a marker pair, also while the timer runs: kind 'address' with 'name=ENTRY:EXIT[,EXIT]' or 'opcode' "
+           "with '[name=]START:END'. ValueError with the reason",
+           py::arg("kind"), py::arg("pair"))
+        .def("section_timer_update", [](Emulator& self, const std::string& name, const std::string& pair) {
+            SectionTimerAnalyzer* timer = SectionTimerAnalyzer::Find(self.GetContext());
+            if (!timer)
+                throw std::runtime_error("section timer not available");
+            std::string error;
+            if (!timer->UpdatePair(name, pair, error))
+                throw py::value_error(error);
+        }, "Replace the pair NAME (its results are dropped, the others stay)", py::arg("name"), py::arg("pair"))
+        .def("section_timer_remove", [](Emulator& self, const std::string& name) {
+            SectionTimerAnalyzer* timer = SectionTimerAnalyzer::Find(self.GetContext());
+            if (!timer)
+                throw std::runtime_error("section timer not available");
+            std::string error;
+            if (!timer->RemovePair(name, error))
+                throw py::value_error(error);
+        }, "Remove the pair NAME with its results", py::arg("name"))
+        .def("section_timer_opcodes", [](Emulator& self, bool enabled) {
+            SectionTimerAnalyzer* timer = SectionTimerAnalyzer::Find(self.GetContext());
+            if (!timer)
+                throw std::runtime_error("section timer not available");
+            std::string error;
+            if (!timer->SetOpcodeMarkers(enabled, error))
+                throw py::value_error(error);
+        }, "Switch the opcode markers on or off (ValueError on Sprinter / Next)", py::arg("enabled"))
         .def("section_timer_stop", [](Emulator& self) -> bool {
             SectionTimerAnalyzer* timer = SectionTimerAnalyzer::Find(self.GetContext());
             return timer && timer->Stop();
@@ -9247,13 +9310,15 @@ namespace PythonBindings
             SectionTimerAnalyzer* timer = SectionTimerAnalyzer::Find(self.GetContext());
             if (!timer)
                 throw std::runtime_error("section timer not available");
-            const SectionTimerAnalyzer::Result r = timer->GetResult(offset, limit);
+            const SectionTimerAnalyzer::Result r =
+                timer->GetResult(offset, std::min(limit, SectionTimerAnalyzer::kMaxReadLimit));
             if (text)
                 return py::str(SectionTimerAnalyzer::ToText(r));
             return py::module_::import("json").attr("loads")(SectionTimerAnalyzer::ToJson(r));
         }, "The section timer's results (running or paused): sections with count / min / max / avg / net, passes "
-           "[name, frame, t, elapsed, net, interrupts] from offset, the counters, stopped; text=True: a table",
-           py::arg("offset") = 0, py::arg("limit") = 1000, py::arg("text") = false)
+           "[name, frame, t, elapsed, net, interrupts, sp(, stack)] from offset, oldest first, at most 10000 a call, "
+           "the counters (passes_total, passes_kept, passes_overwritten), stopped, opcode_markers; text=True: a table",
+           py::arg("offset") = 0, py::arg("limit") = SectionTimerAnalyzer::kDefaultReadLimit, py::arg("text") = false)
 
         .def("video_record", [](Emulator& self, const std::string& action, py::object optsValue) -> py::dict {
             // capture::RecordingControl: the presets, modes and option rules every plane shares

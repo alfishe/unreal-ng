@@ -1,7 +1,7 @@
 # Contention, ULA snow and the test programs: what is left
 
 **Date:** 2026-10-01 · **Plan:** PLAN #61 (its six follow-ups are done) · **Started from:**
-[m1-contention TODO](../2026-09-28-m1-contention/TODO.md), [ula-snow TODO](../2026-09-29-ula-snow/DONE.md),
+[m1-contention DONE](../2026-09-28-m1-contention/DONE.md), [ula-snow TODO](../2026-09-29-ula-snow/DONE.md),
 [machine-waits TODO](../2026-09-29-machine-waits/DONE.md), [coemu follow-ups TODO](../2026-09-29-coemu-followups/DONE.md),
 [fusetest core defects TODO](../2026-09-30-fusetest-core-defects/DONE.md)
 

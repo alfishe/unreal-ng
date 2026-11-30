@@ -70,6 +70,8 @@ protected:
     MEM_MODEL _model = MM_PROFI;
     uint32_t _ramSizeKB = RAM_1024;
     uint16_t _romQuadrants = 1;
+    /// Board configuration applied before the timing defaults (a machine variant's apply), none when null
+    void (*_configure)(CONFIG& config) = nullptr;
 
     void SetUp() override
     {
@@ -174,6 +176,8 @@ private:
         config.mem_model = _model;
         config.ramsize = _ramSizeKB;
         config.trdos_present = true;  // Beta128 is part of the Profi configuration ([BETA128] Beta128=1)
+        if (_configure)
+            _configure(config);
 
         // Raster geometry. Emulator::Init() normally does this before it
         // constructs Core; a fixture that builds Core directly has to do it

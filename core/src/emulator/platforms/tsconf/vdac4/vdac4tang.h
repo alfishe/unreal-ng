@@ -99,6 +99,8 @@ public:
     void Reset() override;
     void OnFrameEnd() override;
     void SetShowing(bool showing) override;
+    /// The Quake II core's picture is latched at frame ends (PresentQ2) and restored with the state (LoadQ2)
+    bool TTDPictureIsState() const override { return _q2 != nullptr; }
     /// The ESP job that hosts the FT812 is done with the chip
     void WaitChipIdle() override { WaitEsp(); }
     size_t TakeIntEdges(uint32_t rasterInFrame, uint32_t* out, size_t max) override;

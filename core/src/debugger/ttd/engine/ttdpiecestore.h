@@ -22,6 +22,7 @@
 /// be shared by several sessions (D22).
 /// Design: docs/inprogress/2026-09-25-ttd-v2-migration/phase-1-memory-regions-tdd.md §4.3.
 
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -155,8 +156,16 @@ public:
     size_t VersionTableBytes() const;
     size_t ArenaBytes() const { return _arena.HeapBytes(); }
 
-    const Work& GetWork() const { return _work; }
-    void ResetWork() { _work = Work{}; }
+    const Work& GetWork() const
+    {
+        _work.linksDecoded = _linksDecoded.load(std::memory_order_relaxed);
+        return _work;
+    }
+    void ResetWork()
+    {
+        _work = Work{};
+        _linksDecoded.store(0, std::memory_order_relaxed);
+    }
 
     void Clear();
 
@@ -190,6 +199,8 @@ private:
     uint64_t _reuseGeneration = 0;   ///< ReuseGeneration
     TTDArena _arena;
     mutable Work _work;
+    /// Work::linksDecoded: Decode and DecodeFrom may run on several threads at once (a restore's pieces)
+    mutable std::atomic<uint64_t> _linksDecoded{0};
 };
 
 }  // namespace ttd

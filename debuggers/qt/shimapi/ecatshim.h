@@ -776,6 +776,34 @@ public:
     // The owner name of this client's lease ("ecat-<pid>"): the leases list of a read names it
     virtual std::string timeline_client() const { return std::string(); }
 
+    // The section timer (marker profiling, not in ecat; breakpoints-and-traces §10, the feature `sectiontimer`). A read
+    // is the timer's result as every plane gives it (SectionTimerAnalyzer::ToJson): feature, active, capacity, stack,
+    // sections [{name, kind, text, entry, exits | start_opcode, end_opcode, count, min, max, avg, net_min, net_max,
+    // net_avg, interrupted, last, max_frame, max_t}], passes [[name, frame, t, gross, net, interrupts, sp(, [8 stack
+    // words])]] from `offset` (0: the oldest kept), at most `limit` (0: none, the statistics only), first, passes_total,
+    // passes_kept, passes_overwritten, hits, orphan, dropped, open, stopped, opcode_markers {enabled, allowed, reason,
+    // pairs, text}. In process GetResult on the caller's thread (the analyzer's lock only, the machine never parked);
+    // over the WebAPI GET section-timer?offset=&limit= (busy: not answered yet, asked again later)
+    virtual GsJson read_section_timer(uint64_t offset, unsigned int limit)
+    {
+        (void)offset;
+        (void)limit;
+        return {false, std::string(), "This machine has no section timer"};
+    }
+    // A change, its answer to done on the views' thread (later from a remote machine): `request` the REST body of
+    // POST section-timer ({"action": "start|stop|clear|add|update|remove|opcodes", ...}: kind, pair, name, enabled,
+    // sections, opcode_pairs, opcodes, stack, capacity), or {"action": "feature", "enabled": true|false} for PUT
+    // feature/sectiontimer. Not ok: `message` the core's refusal (a bad pair, the feature off, no opcode markers here)
+    virtual void section_timer_async(const std::string &request, const std::function<void(const GsJson &)> &done)
+    {
+        (void)request;
+        done({false, std::string(), "This machine has no section timer"});
+    }
+    // One more at each NC_SECTION_TIMER of this machine (started, stopped, cleared, markers, a break); 0 and
+    // section_timer_events false where the events do not come (over the WebAPI: the view reads while in sight)
+    virtual bool section_timer_events() const { return false; }
+    virtual uint64_t section_timer_serial() const { return 0; }
+
     virtual bool ttd_supported() const { return false; }
     virtual TtdAnswer ttd_call(const std::string &verb, const std::map<std::string, std::string> &options)
     {

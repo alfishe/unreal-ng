@@ -2,6 +2,7 @@
 #include "debugger/debuggercardrun.h"
 #include "debugger/debuggercpu.h"
 #include "debugger/devicetabs.h"
+#include "debugger/sectiontimerpane.h"
 #include "debugger/debuggertimetravel.h"
 #include "emulator/remotecontrolguard.h"
 
@@ -156,6 +157,15 @@ DebuggerWindow::DebuggerWindow(std::shared_ptr<Emulator> emulator, QWidget* pare
             [this](BoardPane* pane, const QString& board, const QString& action, const QString& arg) {
                 runBoardAction(pane, board, action, arg);
             });
+    // The Section timer tab, after Devices: marker profiling (the feature sectiontimer), every machine
+    _sectionTimer = new SectionTimerPane(_sideTabs);
+    {
+        const int index = _sideTabs->addTab(_sectionTimer, "Section timer");
+        _sideTabs->setTabToolTip(index, "Marker profiling: the T-states of code between markers (opcode markers in your "
+                                        "own code, address pairs on any code), every pass and its statistics, net of "
+                                        "interrupts (the feature sectiontimer; section-timer on every plane)");
+    }
+    connectSectionTimer();
     historyLayout->addWidget(_sideTabs);
     // Ctrl+Shift+S (gui-card-debugger.md A5.3): the GS send tab in front when a card shows it
     auto* sendShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+S")), this);
@@ -2179,6 +2189,7 @@ void DebuggerWindow::updateSidePane()
         _pcHistoryPane->setRecording(history);
     if (shown && (qobject_cast<ReportPane*>(_sideTabs->currentWidget()) || qobject_cast<BoardPane*>(_sideTabs->currentWidget()) ||
                   qobject_cast<DeviceTabs*>(_sideTabs->currentWidget()) ||
+                  qobject_cast<SectionTimerPane*>(_sideTabs->currentWidget()) ||
                   qobject_cast<GsLwPane*>(_sideTabs->currentWidget()) || qobject_cast<GsMonitorPane*>(_sideTabs->currentWidget()) ||
                   qobject_cast<GsSendPane*>(_sideTabs->currentWidget()) ||
                   qobject_cast<GsAnalysisPane*>(_sideTabs->currentWidget()) ||
@@ -2200,7 +2211,8 @@ void DebuggerWindow::refreshNextPanes(bool live)
     GsAnalysisPane* analysisPane = qobject_cast<GsAnalysisPane*>(_sideTabs->currentWidget());
     GsCpuAnalysisPane* cpuPane = qobject_cast<GsCpuAnalysisPane*>(_sideTabs->currentWidget());
     DeviceTabs* devices = qobject_cast<DeviceTabs*>(_sideTabs->currentWidget());
-    if ((!pane && !board && !inspector && !monitor && !sendPane && !analysisPane && !cpuPane && !devices) ||
+    SectionTimerPane* sectionTimer = qobject_cast<SectionTimerPane*>(_sideTabs->currentWidget());
+    if ((!pane && !board && !inspector && !monitor && !sendPane && !analysisPane && !cpuPane && !devices && !sectionTimer) ||
         !_sideTabs->isTabVisible(_sideTabs->currentIndex()))
         return;
     if (!live && _emulator->IsDirectStepping())
@@ -2222,6 +2234,8 @@ void DebuggerWindow::refreshNextPanes(bool live)
         cpuPane->refresh(_emulator->GetContext(), live);  // lifetime-ok: the lease holds it for this refresh
     else if (devices)
         devices->refresh(_emulator->GetContext(), live);  // lifetime-ok: the lease holds it for this refresh (the board in front only)
+    else if (sectionTimer)
+        sectionTimer->refresh(_emulator->GetContext(), live);  // lifetime-ok: the lease holds it for this refresh (one page of passes at most)
     else
         inspector->refresh(_emulator->GetContext(), live);  // lifetime-ok: the lease holds it for this refresh
 }
@@ -2249,6 +2263,31 @@ void DebuggerWindow::runBoardAction(BoardPane* pane, const QString& board, const
         pane->runAction(_emulator->GetContext(), board, action, arg);  // lifetime-ok: the lease holds it for this request
     }
     refreshNextPanes(!_emulator->IsPaused());
+}
+
+void DebuggerWindow::connectSectionTimer()
+{
+    connect(_sectionTimer, &SectionTimerPane::actionRequested, this, [this](const QString& action) {
+        if (!_emulator || RemoteControlGuard::Refuse(this))  // an automation session holds the machine
+            return;
+        {
+            Emulator::ContextLease lease = _emulator->LeaseContext();
+            if (!lease)
+                return;
+            _sectionTimer->runAction(lease.get(), action);
+        }
+        refreshNextPanes(!_emulator->IsPaused());
+    });
+    // The core said the timer changed (start, stop, clear, markers, a break), or the passes want an older page: read
+    // again when the tab is in front (a paused machine has no live refresh)
+    connect(_sectionTimer, &SectionTimerPane::refreshRequested, this, [this]() {
+        if (_sideTabs->currentWidget() == _sectionTimer)
+            refreshNextPanes(_emulator && !_emulator->IsPaused());
+    });
+    connect(_sectionTimer, &SectionTimerPane::addressPicked, this, [this](uint16_t address) {
+        selectCpu(DebugCpuId::Main);
+        ui->disassemblerWidget->goToAddress(address);
+    });
 }
 
 void DebuggerWindow::connectGsMonitor(GsMonitorPane* monitor)

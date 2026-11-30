@@ -50,6 +50,7 @@ constexpr const char* const kTTDRestart = "ttdrestart";
 constexpr const char* const kEsxDos = "esxdos";
 constexpr const char* const kEspJit = "esp_jit";
 constexpr const char* const kLowLatency = "lowlatency";
+constexpr const char* const kSectionTimer = "sectiontimer";
 
 // Feature Aliases
 constexpr const char* const kDebugModeAlias = "dbg";
@@ -81,6 +82,7 @@ constexpr const char* const kTTDRestartAlias = "ttdre";
 constexpr const char* const kEsxDosAlias = "esx";
 constexpr const char* const kEspJitAlias = "jit";
 constexpr const char* const kLowLatencyAlias = "ll";
+constexpr const char* const kSectionTimerAlias = "st";
 
 // Feature Descriptions
 constexpr const char* const kDebugModeDesc = "Master debug mode, enables/disables all debug features for performance";
@@ -166,6 +168,13 @@ constexpr const char* const kTTDRestartDesc =
     "session starts at the next frame boundary, off (default) leaves the machine without a recording until one is started. "
     "The black box always starts a new one.";
 
+constexpr const char* const kSectionTimerDesc =
+    "Section timer (marker profiling): the T-states of code sections between markers at full speed, net of the "
+    "interrupts inside. On starts it with the default markers: the opcode pairs LD B,B / LD C,C (op1) and LD D,D / "
+    "LD E,E (op2) the code under test places itself (not on the Sprinter, whose accelerator takes LD r,r as commands, "
+    "nor on the Next), plus the labels X / X.End; address pairs are added on top. Off stops it and frees its memory. "
+    "Zero cost when off; not saved (each session starts with it off).";
+
 // Categories
 constexpr const char* const kCategoryDebug = "debug";
 constexpr const char* const kCategoryAnalysis = "analysis";
@@ -220,6 +229,15 @@ public:
     /// TTD holds features while it records or replays: see isTtdRecordingActive /
     /// isTtdTimelineBound, and TimeTravelController::RecordingGuard for the capture flags.
     std::string refusalReason(const std::string& idOrAlias, bool enabled) const;
+    /// @brief What a feature does on this machine now, for the answer to a switch (every plane adds it): `text` one
+    /// line (empty: nothing to add), `json` a JSON object of the feature's own fields (empty: none). The section timer
+    /// says which opcode markers are on, or why not
+    struct FeatureDetail
+    {
+        std::string text;
+        std::string json;
+    };
+    FeatureDetail detail(const std::string& idOrAlias) const;
     std::vector<FeatureInfo> listFeatures() const;
     void setDefaults();
     void loadFromFile(const std::string& path);

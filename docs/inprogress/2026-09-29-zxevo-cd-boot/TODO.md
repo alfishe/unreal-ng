@@ -1,7 +1,8 @@
 # ZX-Evo CD boot — TODO
 
 **Status:** research note written 2026-09-29 ([README.md](README.md)); the ERS CD boot works in
-unreal-ng (two tests); the items below are open questions and follow-ups, none blocking.
+unreal-ng (two tests); the drive gaps found here are closed (2026-10-02). Left: the hybrid ISO walk, the
+test-disc decision and three research items, none blocking, nobody on them.
 
 ## Verify in the emulator (the ERS state we only read from source)
 
@@ -15,7 +16,7 @@ unreal-ng (two tests); the items below are open questions and follow-ups, none b
   running frames. Test `ZXEvoErs_Test.CdBootWithAHardDiskOnTheSlaveKeepsAsking`. No device at all on the
   slave is not tried: the ZX-Evo config always fits a unit.
 - [ ] **Hybrid ISO** (non-empty sectors 0-15): what the directory walk does after the root
-  directory (`:340-355`). Low priority; real discs for the Spectrum are not hybrid.
+  directory (`:340-355`). Low priority; real discs for the Spectrum are not hybrid. Nobody on it.
 - [x] The ERS sees the disc ejected and inserted again: `ZXEvoErs_Test.CdBootSeesTheDiscEjectedAndInsertedAgain` (`087b9ec7`)
 
 ## Try real software
@@ -37,19 +38,16 @@ unreal-ng (two tests); the items below are open questions and follow-ups, none b
 
 ## Emulator gaps found (outside the ERS CD boot)
 
-- [ ] **Audio CD** (NedoOS `cdplay.com`, `NedoOS/src/kapps/cdplay/main.c`): needs audio tracks
-  (CUE/BIN or similar) and READ SUB-CHANNEL `#42`, PLAY AUDIO MSF `#47`, PAUSE/RESUME `#4B`,
-  STOP PLAY `#4E`, plus CD audio mixed into the sound output. A separate feature; decide if wanted.
-- [ ] **READ CD `#BE`**: needed by xBIOS's CD boot on ATM Turbo 2+ (inferred from
-  `zxevo.pentevo/changelog.md:203`). Only if an xBIOS ROM and a CD drive are ever configured for
-  `ATM710`. Cheap to add for 2048-byte user-data reads (the lvd Unreal fork accepts only that form).
-- [ ] READ TOC reports one track always; multi-track / multi-session images are out of scope until
-  a user needs them.
+- [x] **Audio CD** (NedoOS `cdplay.com`, `NedoOS/src/kapps/cdplay/main.c`): audio tracks (CUE/BIN, CHD,
+  a folder), READ SUB-CHANNEL `#42`, PLAY AUDIO MSF `#47`, PAUSE/RESUME `#4B`, STOP PLAY `#4E`, CD audio in
+  the sound output (`f8e846aa9`, `70bc30039`, `d269fb40d`, 2026-10-02; `.recipe/media/cd-audio.md`).
+- [x] **READ CD `#BE`** and READ CD MSF, any sector type (`f8e846aa9`, 2026-10-02).
+- [x] READ TOC with every track; multisession (Enhanced CD) images (`70bc30039`, 2026-10-02).
 
 ## Research left open
 
-- [ ] xBIOS v1.36 description (nedoos.ru page, TLS error when fetched): confirm its CD boot rules
+- [ ] xBIOS v1.36 description (nedoos.ru page, TLS error when fetched; needs a browser): confirm its CD boot rules
   and whether they match the ERS.
-- [ ] Wild Commander: sources not local; confirm it has no CD support.
+- [ ] Wild Commander: sources not local (waits for them); confirm it has no CD support.
 - [ ] speccy.info (SpeccyWiki) pages on CD / ATAPI: needs a browser (it blocks automated fetching).
 - [x] Found `VPLAYER.ZX` (NedoVIDEO Player), the *ZX-video CD No. 1* ISO and the iS-DOS CD-Pack on atmturbo.nedopc.com (2026-09-29, README §3)

@@ -1,6 +1,6 @@
 # Status: TODO
 
-LSY256 (Orel BK-08, 256K). Design only, written 2026-10-07 from a single source; nothing implemented. Plan: [design.md](design.md) section 10.
+LSY256 (Orel BK-08, 256K). Design written 2026-10-07 from a single source; in the core only the BK-08 matrix keys (`cca31182b`, 2026-10-21); no port decoder, the model is not creatable. Plan: [design.md](design.md) section 10.
 
 ## Done
 - [x] Reference search: eleven emulators, one has the model ([research-reference-consensus.md](research-reference-consensus.md))

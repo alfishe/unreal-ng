@@ -38,6 +38,11 @@ public:
 
     /// After TTDPrepareComposedPicture: every line of that picture was drawn by the replay since its checkpoint
     virtual bool TTDComposedPictureComplete() const = 0;
+
+    /// The picture shown at the restored position is part of the state: one latched at frame ends (the VDAC4 Tang's
+    /// Quake II core), the same through the frame up to its end. The picture of the position, or of the frame that
+    /// ended there, needs no replay then
+    virtual bool TTDPictureIsState() const { return false; }
 };
 
 }  // namespace ttd

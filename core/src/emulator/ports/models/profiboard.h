@@ -56,6 +56,8 @@ enum class ProfiSyncProm : uint8_t
     Samx6,      ///< "samx6": 15E9B638, Kondor's SAMX6 for v3/4 boards - 69888 T, 12592 T
     Fb0579b6,   ///< "fb0579b6": FB0579B6, the v3.2 Kramis board xpeccy-plus measured - 71680 T, INT 48 T before paper
     V503,       ///< "v503": D2D4A7C8, read off a Kondor 5.04 board, with the DD53 reload fix - 69888 T, 14368 T
+    Karabas,    ///< "karabas": no PROM - the Karabas-Pro FPGA clone's counters (pentagon_video / profi_video RTL):
+                ///< Pentagon 71680 T, INT 17988 T before paper; hi-res 69888 T, INT 12354 T before paper
 };
 
 /// The frame a sync PROM gives, in 3.5 MHz T-states
@@ -86,6 +88,7 @@ constexpr ProfiFrame ProfiSyncPromFrame(ProfiSyncProm prom, MEM_MODEL model)
         case ProfiSyncProm::Samx6:    return {69888, 224, 12592, 32};
         case ProfiSyncProm::Fb0579b6: return {71680, 224, 48, 32};
         case ProfiSyncProm::V503:     return {69888, 224, 14368, 28};
+        case ProfiSyncProm::Karabas:  return {71680, 224, 17988, 32};   // the Pentagon's (PENTAGON model)
         case ProfiSyncProm::Vr0a1d:
         case ProfiSyncProm::Default:
         default:                      return {69888, 224, 12580, 28};
@@ -114,6 +117,10 @@ constexpr ProfiFrame ProfiSyncPromFrameHires(ProfiSyncProm prom, MEM_MODEL model
         case ProfiSyncProm::Samx6:    return {69888, 224, 16147, 56};   // 312 lines; 3460 / 12 ticks
         case ProfiSyncProm::Fb0579b6: return {71680, 224, 3593, 47};    // 320 lines; 770 / 10 ticks
         case ProfiSyncProm::V503:     return {69888, 224, 12553, 47};   // 312 lines; 2690 / 10 ticks
+        // Karabas-Pro profi_video.vhd: 768 dots x 312 lines at 12 MHz, the first paper dot at row 0 dot 8 (one
+        // character of fetch delay), INT low from row 256 dot 658 (v_cnt = 257, h_cnt > 656) to the row's end:
+        // 42358 dots = 12354 base T before paper, 110 dots = 32 T (ProfiKarabas)
+        case ProfiSyncProm::Karabas:  return {69888, 224, 12354, 32};
         case ProfiSyncProm::Vr0a1d:
         case ProfiSyncProm::Default:
         default:                      return {71680, 224, 17939, 56};   // 320 lines; 3844 / 12 ticks
@@ -133,10 +140,11 @@ constexpr uint32_t ProfiHiresIntStart(const ProfiFrame& f)
 /// The CPU clock in hi-res as a fraction of 3.5 MHz, numerator over 7 (EmulatorState::hw_turbo_ratio / hw_clock_den):
 /// v3 12 MHz / 4 = 3 MHz = 6/7 (turbo 12/7); v5 ZQ3 / 4 (ZQ3 the third crystal, [PROFI] ZQ3MHz, 16-24, even) =
 /// ZQ3/2 sevenths, turbo ZQ3 sevenths: 20 MHz gives 5 MHz = 10/7 (research-profi-hires-timing.md, Emulator rules)
+/// The Karabas-Pro clone runs hi-res from a 24 MHz bus instead (CPU = bus / 8 = 3 MHz, turbo bus / 4), like the v3
 constexpr uint8_t kProfiHiresClockDen = 7;
-constexpr uint8_t ProfiHiresClockNum(bool v5, uint8_t zq3MHz, bool turbo)
+constexpr uint8_t ProfiHiresClockNum(bool v5, uint8_t zq3MHz, bool turbo, bool karabas = false)
 {
-    const uint8_t num = v5 ? static_cast<uint8_t>(zq3MHz / 2) : 6;
+    const uint8_t num = (v5 && !karabas) ? static_cast<uint8_t>(zq3MHz / 2) : 6;
     return turbo ? static_cast<uint8_t>(num * 2) : num;
 }
 
@@ -152,10 +160,10 @@ constexpr uint32_t ProfiAyClockHz(bool v5, bool ayClockNew, bool hires)
 
 /// TTD time units per base T for a board: the least common multiple of the numerators it can select (1, 2 in
 /// Spectrum mode; the hi-res pair) - EmulatorState::ttd_clock_units
-constexpr uint8_t ProfiTtdClockUnits(bool v5, uint8_t zq3MHz)
+constexpr uint8_t ProfiTtdClockUnits(bool v5, uint8_t zq3MHz, bool karabas = false)
 {
     // n and 2n with n even (6, 8, 10, 12) or odd (9, 11): 2n covers 1, 2, n and 2n
-    return static_cast<uint8_t>(ProfiHiresClockNum(v5, zq3MHz, true));
+    return static_cast<uint8_t>(ProfiHiresClockNum(v5, zq3MHz, true, karabas));
 }
 
 /// Hi-res video timing in ns from the frame start (design-hires.md phase H3, research-profi-hires-timing.md 3-4). The
@@ -221,10 +229,24 @@ std::function<void(CONFIG&)> ProfiKeyboardOverride(ProfiKeyboard keyboard);
 /// keep [PROFI] AyClock, 0 = old (1.5 MHz in hi-res), 1 = new (1.75 MHz always). Empty when nothing changes
 std::function<void(CONFIG&)> ProfiClockOverride(uint8_t zq3MHz, int ayClockNew);
 
-/// The CPU clock in hi-res for a board (Hz, no turbo): v3 3 MHz, v5 ZQ3 / 4
-constexpr uint32_t ProfiHiresCpuHz(bool v5, uint8_t zq3MHz)
+/// The CPU clock in hi-res for a board (Hz, no turbo): v3 3 MHz, v5 ZQ3 / 4, the Karabas-Pro clone 3 MHz
+constexpr uint32_t ProfiHiresCpuHz(bool v5, uint8_t zq3MHz, bool karabas = false)
 {
-    return static_cast<uint32_t>(ProfiHiresClockNum(v5, ProfiClampZq3(zq3MHz), false)) * 500000u;
+    return static_cast<uint32_t>(ProfiHiresClockNum(v5, ProfiClampZq3(zq3MHz), false, karabas)) * 500000u;
+}
+
+/// The Karabas-Pro FPGA clone ([PROFI] Clone=karabas, the PROFI-KARABAS variant): a v5 port map and palette, the
+/// Pentagon raster in Spectrum mode, 3 MHz in hi-res and no wait states (karabas_pro.vhd: clk_cpu_en has no video
+/// WAIT with the Pentagon screen mode or in DS80, and the I/O WAIT only from turbo x4 on)
+inline bool ProfiKarabas(const CONFIG& config)
+{
+    return config.mem_model == MM_PROFI && config.profi_karabas != 0;
+}
+
+/// The hi-res CPU clock of the machine `config` describes (Hz, no turbo)
+inline uint32_t ProfiHiresCpuHz(const CONFIG& config)
+{
+    return ProfiHiresCpuHz(config.mem_model == MM_PROFI, config.profi_zq3_mhz, ProfiKarabas(config));
 }
 
 class EmulatorContext;

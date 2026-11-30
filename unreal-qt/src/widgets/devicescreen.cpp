@@ -22,6 +22,10 @@
 #include "ui_devicescreen.h"
 /// The picture without CRT effects (CRTRenderer's plain nearest scale)
 static const CRTProfileParams kPlainParams = CRTProfileParams::None();
+// Painted frames kept for a recording that does not take them (a stuck writer): the oldest go
+static constexpr size_t kMaxRecordPictures = 8;
+// Frames a recording still holds when the next paint comes: a few, the writer's queue in flight
+static constexpr size_t kMaxComposerSpares = 4;
 
 static inline bool isFloatsEqual(float x, float y, float epsilon = 0.01f)
 {
@@ -450,6 +454,20 @@ bool DeviceScreen::composePicture(Composer& composer, const QImage& picture, QSi
     constexpr bool kBgra = Q_BYTE_ORDER == Q_LITTLE_ENDIAN;
     constexpr QImage::Format kFormat = kBgra ? QImage::Format_RGB32 : QImage::Format_RGBX8888;
     QImage& frame = composer.frame;
+    if (!frame.isNull() && !frame.isDetached())
+    {
+        // A recording holds the last frame: draw into one it let go (writing into a shared image would copy it
+        // first), the held one waits among the spares
+        auto free = std::find_if(composer.spares.begin(), composer.spares.end(), [&](const QImage& spare) {
+            return spare.isDetached() && spare.size() == frame.size();
+        });
+        QImage next = free != composer.spares.end() ? std::move(*free) : QImage();
+        if (free != composer.spares.end())
+            composer.spares.erase(free);
+        if (composer.spares.size() < kMaxComposerSpares)
+            composer.spares.push_back(std::move(frame));
+        frame = std::move(next);
+    }
     if (frame.width() != layout.outWidth || frame.height() != layout.outHeight || frame.format() != kFormat)
         frame = QImage(layout.outWidth, layout.outHeight, kFormat);
     if (model)
@@ -498,6 +516,33 @@ void DeviceScreen::paintEvent(QPaintEvent* event)
     painter.setRenderHint(QPainter::LosslessImageRendering);
 #endif
     painter.drawImage(destRect.topLeft(), _windowComposer.frame);
+    if (_recordCapture && paintedSerial != 0 && paintedSerial != _capturedSerial)
+    {
+        // A new frame (a repaint of the same one is none): the recording takes this very image
+        _capturedSerial = paintedSerial;
+        if (_recordPictures.size() >= kMaxRecordPictures)
+            _recordPictures.erase(_recordPictures.begin());
+        RecordingPicture picture;
+        picture.image = _windowComposer.frame;
+        picture.number = _preparedFrame;
+        _recordPictures.push_back(std::move(picture));
+    }
+}
+
+void DeviceScreen::setRecordingCapture(bool enabled)
+{
+    _recordCapture = enabled;
+    _capturedSerial = 0;
+    _recordPictures.clear();
+    if (!enabled)
+        _windowComposer.spares.clear();
+}
+
+void DeviceScreen::takeRecordingPictures(std::vector<RecordingPicture>& out)
+{
+    for (RecordingPicture& picture : _recordPictures)
+        out.push_back(std::move(picture));
+    _recordPictures.clear();
 }
 
 QImage DeviceScreen::renderPicture(int pictureHeight)

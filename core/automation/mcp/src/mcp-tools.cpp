@@ -254,7 +254,7 @@ void RegisterEmulatorManage(ToolRegistry& registry)
     schema["properties"]["model"]["description"] =
         "Hardware model short name for 'create' / 'preset' / 'switch_model' / 'transfer_state' (new destination) — e.g. 48K, 128k, PLUS2, PLUS2A, "
         "PLUS3, PENTAGON, P2666, SCORPION, PROFSCORP, GMX, ATM450, ATM710, ATM3, TSL, PROFI, PROFI3, NEXT, SPRINTER; machine "
-        "variants TSL-VDAC2 and PROFI-PLUS (a base model with a fixed board) (see list_models; creatability is "
+        "variants TSL-VDAC2, PROFI-PLUS and PROFI-KARABAS (a base model with a fixed board) (see list_models; creatability is "
         "build-dependent — check the 'creatable' flags: KAY, QUORUM, LSY256 and PHOENIX are listed but not creatable). ZX-Poly "
         "configurations ZXPOLY-48K, ZXPOLY-128K, ZXPOLY-PENTAGON create the four-instance machine by name "
         "(same as 'zxpoly': true with the base model)";
@@ -778,8 +778,13 @@ void RegisterEmulatorManage(ToolRegistry& registry)
                                 [id, name, enabled, done](int status, Json::Value body) {
                                     if (status == 200)
                                     {
-                                        done(ToolResult::Ok("Feature " + name + (enabled ? ": on" : ": off") + " [target " + id + "]",
-                                                            std::move(body)));
+                                        // The feature's effect on this machine (e.g. which opcode markers
+                                        // the section timer took), in the text an agent reads
+                                        std::string text = "Feature " + name + (enabled ? ": on" : ": off") +
+                                                           " [target " + id + "]";
+                                        if (body["detail"].isString() && !body["detail"].asString().empty())
+                                            text += "\n" + body["detail"].asString();
+                                        done(ToolResult::Ok(text, std::move(body)));
                                         return;
                                     }
                                     if (status == 404 && body["available_features"].isArray())

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """unreal-mcp-bridge: a call the emulator cannot answer ends at once under the request's own id - nothing listens
 (data.bridge unreachable: not started, exited, crashed) or the connection breaks mid-answer (connection_lost: the
-process went away during the call); a notification gets no answer; a live server is piped through"""
+process went away during the call); a notification gets no answer; a live server is piped through, and a long call
+does not hold a quick one back (each line runs on its own thread, answers come in completion order)"""
 
 import json
 import os
@@ -9,6 +10,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 
 from mcplib import expect, main
 
@@ -46,10 +48,11 @@ def test_nothing_listens(s):
         json.dumps({'jsonrpc': '2.0', 'params': {'id': 99, 'text': '"id": 5'}, 'id': "req-\"8\"", 'method': 'ping'}),
     ])
     expect(len(answers) == 2, 'one answer per request, none for the notification', answers)
-    expect(answers[0]['id'] == 7, 'the error carries the request id', answers[0])
-    expect(answers[0]['error']['data']['bridge'] == 'unreachable', 'unreachable', answers[0])
-    expect('not running, or it has exited or crashed' in answers[0]['error']['message'], 'says why', answers[0])
-    expect(answers[1]['id'] == 'req-"8"', 'a string id, nested "id" keys ignored', answers[1])
+    by_id = {a['id']: a for a in answers}  # the lines run concurrently: answers come in completion order
+    expect(7 in by_id, 'the error carries the request id', answers)
+    expect(by_id[7]['error']['data']['bridge'] == 'unreachable', 'unreachable', by_id[7])
+    expect('not running, or it has exited or crashed' in by_id[7]['error']['message'], 'says why', by_id[7])
+    expect('req-"8"' in by_id, 'a string id, nested "id" keys ignored', answers)
 
 
 def test_connection_breaks_mid_answer(s):
@@ -77,6 +80,25 @@ def test_connection_breaks_mid_answer(s):
 def test_live_server_is_piped(s):
     answers = through_bridge(s.url, [json.dumps({'jsonrpc': '2.0', 'id': 11, 'method': 'ping'})])
     expect(answers == [{'id': 11, 'jsonrpc': '2.0', 'result': {}}], 'ping through the bridge', answers)
+
+
+def test_long_call_does_not_hold_a_quick_one(s):
+    """run_frames and a ping sent right after it: the ping answers while run_frames still runs"""
+    bridge = subprocess.Popen([bridge_binary(), '--url', s.url], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True, bufsize=1)
+    order = []
+    reader = threading.Thread(target=lambda: order.extend(json.loads(line)['id'] for line in bridge.stdout), daemon=True)
+    reader.start()
+    started = time.time()
+    bridge.stdin.write(json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {
+        'name': 'control_execution', 'arguments': {'action': 'run_frames', 'frames': 5000, 'target': 'auto'}}}) + '\n')
+    bridge.stdin.write(json.dumps({'jsonrpc': '2.0', 'id': 2, 'method': 'ping'}) + '\n')
+    bridge.stdin.flush()
+    bridge.stdin.close()  # EOF: the bridge still answers both, then exits
+    bridge.wait(120)
+    reader.join(5)
+    expect(order == [2, 1], 'the ping answers first, run_frames when it is done', (order, time.time() - started))
+    expect(bridge.returncode == 0, 'the bridge exits 0 after the last answer', bridge.returncode)
 
 
 if __name__ == '__main__':

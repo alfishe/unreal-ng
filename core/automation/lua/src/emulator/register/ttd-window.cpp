@@ -591,7 +591,7 @@ void LuaEmulator::RegisterTimeTravelAndWindow(sol::state& lua)
                 ProfiResolveSyncProm(static_cast<ProfiSyncProm>(config.profi_sync_prom), config.mem_model));
             result["profi_keyboard"] = ProfiKeyboardName(ProfiKeyboardInForce(context));
             // The hi-res clocks (design-hires.md): the CPU clock there (no turbo), the v5's ZQ3 and SB7
-            result["profi_hires_cpu_hz"] = ProfiHiresCpuHz(config.mem_model == MM_PROFI, config.profi_zq3_mhz);
+            result["profi_hires_cpu_hz"] = ProfiHiresCpuHz(config);
             result["profi_zq3_mhz"] = static_cast<int>(ProfiClampZq3(config.profi_zq3_mhz));
             result["profi_ay_clock"] = (config.mem_model == MM_PROFI && config.profi_ay_clock_new) ? "new" : "old";
         }

@@ -227,7 +227,7 @@ void DrawPicture(const uint32_t* src, uint32_t srcW, uint32_t srcH, const Layout
 }  // namespace
 
 bool ScaleInto(const uint8_t* src, uint32_t srcW, uint32_t srcH, uint8_t* dst, size_t dstStride, uint32_t dstW,
-               uint32_t dstH, bool swapRedBlue)
+               uint32_t dstH, bool swapRedBlue, bool barsDrawn)
 {
     const Layout layout = ComputeLayout(srcW, srcH, dstW, dstH);
     if (!src || !dst || layout.width == 0 || dstStride < static_cast<size_t>(dstW) * 4)
@@ -237,18 +237,21 @@ bool ScaleInto(const uint8_t* src, uint32_t srcW, uint32_t srcH, uint8_t* dst, s
     const uint32_t* srcWords = reinterpret_cast<const uint32_t*>(src);
 
     // Bars: the bands above and below whole, the strips left and right of the picture row by row
-    for (uint32_t y = 0; y < dstH; y++)
+    if (!barsDrawn)
     {
-        if (y < layout.offsetY || y >= layout.offsetY + layout.height)
+        for (uint32_t y = 0; y < dstH; y++)
         {
-            std::fill_n(rowAt(y), dstW, kOpaqueBlack);
-        }
-        else
-        {
-            uint32_t* row = rowAt(y);
-            std::fill_n(row, layout.offsetX, kOpaqueBlack);
-            const uint32_t right = layout.offsetX + layout.width;
-            std::fill_n(row + right, dstW - right, kOpaqueBlack);
+            if (y < layout.offsetY || y >= layout.offsetY + layout.height)
+            {
+                std::fill_n(rowAt(y), dstW, kOpaqueBlack);
+            }
+            else
+            {
+                uint32_t* row = rowAt(y);
+                std::fill_n(row, layout.offsetX, kOpaqueBlack);
+                const uint32_t right = layout.offsetX + layout.width;
+                std::fill_n(row + right, dstW - right, kOpaqueBlack);
+            }
         }
     }
 
@@ -745,9 +748,12 @@ bool ScaleIntoNv12Fit(const uint8_t* src, uint32_t srcW, uint32_t srcH, const La
         const uint8_t* row = src + static_cast<size_t>(sy) * srcW * 4;
         LumaRow(row, srcW, lumaRow.data());
         std::memset(out, 16, picX0);
-        uint8_t* d = out + picX0;
+        // Plain pointers: a byte store may alias the vectors' own pointers, reloaded on every pixel otherwise
+        uint8_t* FRAMESCALER_RESTRICT d = out + picX0;
+        const uint8_t* FRAMESCALER_RESTRICT luma = lumaRow.data();
+        const uint32_t* FRAMESCALER_RESTRICT cols = columnMap.data();
         for (uint32_t x = 0; x < layout.width; x++)
-            d[x] = lumaRow[columnMap[x]];
+            d[x] = luma[cols[x]];
         std::memset(out + picX1, 16, dstW - picX1);
     }
 

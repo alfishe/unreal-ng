@@ -1,7 +1,9 @@
 # TODO — Analysis tools beyond TRDOS analyzer (2026-01-14)
 
-**Status:** partially done — the analyzer framework and the TRDOS analyzer shipped;
-the remaining analyzers are design-only.
+**Status (2026-11-29):** partially done — the analyzer framework and the TRDOS analyzer shipped;
+the CPU time profile (`5b02bc85b`, 2026-11-06) books interrupt entries to their routines and has per-routine beam
+bins (1/64 of the frame), a first coarse piece of item 3. The four analyzers below are still design-only; nobody on
+them.
 
 ## Progress
 - Analyzer architecture landed (analyzer manager + WebAPI/CLI analysis surface).
@@ -18,7 +20,8 @@ the remaining analyzers are design-only.
    design (984 lines): library/SMC/self-modifying classification. No code.
 3. **Beam-to-execution correlation** — two designs
    ([beam-to-execution-correlation.md](beam-to-execution-correlation.md),
-   ...-alt.md); no code. Pairs naturally with the ULA beam widget that exists.
+   ...-alt.md); no correlation engine. Pairs naturally with the ULA beam widget that exists. The CPU profile's
+   `beam` bins (`5b02bc85b`) give per-routine time by frame position only.
 4. **Block segmentation** — [block-segmentation.md](block-segmentation.md);
    overlaps `../2026-02-23-realtime-monitoring/` (also TODO).
 

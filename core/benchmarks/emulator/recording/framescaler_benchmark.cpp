@@ -108,3 +108,19 @@ BENCHMARK(BM_FrameScaler_ScaleInto_4K)
     ->Args({352, 288, 0})
     ->Unit(benchmark::kMillisecond);
 }  // namespace
+
+/// Scale into a 1080p B,G,R,A frame (VideoToolbox's 32BGRA pixel buffer of the content recording on macOS):
+/// args = source width, height
+void BM_FrameScaler_ScaleInto_1080p(benchmark::State& state)
+{
+    const uint32_t sw = static_cast<uint32_t>(state.range(0)), sh = static_cast<uint32_t>(state.range(1));
+    const uint32_t w = 1920, h = 1080;
+    const std::vector<uint8_t> src = MakePicture(sw, sh);
+    std::vector<uint8_t> dst(static_cast<size_t>(w) * h * 4);
+    for (auto _ : state)
+    {
+        FrameScaler::ScaleInto(src.data(), sw, sh, dst.data(), static_cast<size_t>(w) * 4, w, h, true);
+        benchmark::DoNotOptimize(dst.data());
+    }
+}
+BENCHMARK(BM_FrameScaler_ScaleInto_1080p)->Args({352, 288})->Args({448, 320})->Args({256, 192})->Unit(benchmark::kMicrosecond);

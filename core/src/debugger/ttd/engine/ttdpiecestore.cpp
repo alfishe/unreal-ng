@@ -341,7 +341,7 @@ bool TTDPieceStore::Decode(TTDPieceId id, uint8_t* out) const
                 return false;
             codec::XorBuffers(out, diff, out, kPiece);
         }
-        _work.linksDecoded++;
+        _linksDecoded.fetch_add(1, std::memory_order_relaxed);
     }
     return codec::Crc32C(out, kPiece) == _versions[id].crc32c;
 }
@@ -407,7 +407,7 @@ bool TTDPieceStore::DecodeFrom(TTDPieceId id, TTDPieceId have, uint8_t* inout, b
             damaged = true;
             return false;
         }
-        _work.linksDecoded++;
+        _linksDecoded.fetch_add(1, std::memory_order_relaxed);
     }
     if (codec::Crc32C(inout, kPiece) != _versions[id].crc32c)
     {

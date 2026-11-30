@@ -1,7 +1,8 @@
 # TODO — Tape Manager (2026-09-01)
 
 **Status:** mostly complete — P1/P1b/P2/P4/P5/P6 landed; only CSW support and
-P7 polish remain (verified against code 2026-09-16).
+P7 polish remain (verified against code 2026-11-29: no `loader_csw` / `loader_pzx`, no `.csw` fixture; the tape
+block model already has `PulseStream` blocks for them; nobody on it).
 
 ## Progress
 - **P1 + P1b** — unified tape block model, loader contract/registry with
