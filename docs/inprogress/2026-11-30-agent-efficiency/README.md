@@ -1,0 +1,246 @@
+# Agent efficiency: post-mortem of the A/B against a minimal plugin and zx-vibes
+
+Status: proposal, 2026-11-30. Measurements: [POC 057](../../../tools/poc/057-agent-tool-surface-ab/README.md)
+(runs, transcripts and summaries in the POC's worktree scratch `scratch/agent-ab/`).
+
+## 1. What was measured
+
+One model (Claude Opus via `claude -p`), one task, three tool surfaces:
+
+- `full`: unreal-ng's MCP server (42 tools) + `.recipe/`.
+- `minimal`: the same emulator behind 13 plugin primitives (`minimal_plugin.py`: load, run / pause / step, registers,
+  memory read / write, breakpoints, screenshot, key).
+- `zxvibes`: zx-vibes 0.8.0, a third-party 48K emulator built for agents (7 MCP tools + CLI + knowledge pack).
+
+Act 1: `game.asm` given; add a paddle and find (in the emulator, not by reading the source), fix and prove an
+intermittent defect (a bounce log overflow that overwrites `ball_dx` / `ball_dy` about 14 s in). Act 2: the same
+defect, only a `game.z80` snapshot. Three runs a contender and act; every run solved its task, every fix correct.
+
+Means of three runs:
+
+| | Act 1 calls | Act 1 cost | Act 1 time | Act 2 calls | Act 2 model requests | Act 2 cost | Act 2 time |
+|:--|--:|--:|--:|--:|--:|--:|--:|
+| full | 83 | $2.34 | 240 s | **21** | **14** | $0.91 | **56 s** |
+| minimal | 89 | **$1.09** | **187 s** | 34 | 23 | **$0.46** | 71 s |
+| zxvibes | 77 | $1.43 | 269 s | 40 | 24 | $0.64 | 100 s |
+
+Scores (owner's rule: a cause read from the source scores 0 for the cause; an independent judge over the
+transcripts, `scores.json`): Act 1 every run 5 / 5 on every surface; Act 2 full 15 / 15, zxvibes 15 / 15, minimal
+14 / 15 (one report gave the patch one byte off). The pilot round, before the task said "in the emulator", scored
+3 / 5 on every surface: all three read the cause from the source first. Quality does not separate the surfaces on
+this task; cost, steps and time do.
+
+unreal-ng wins on steps and time when it debugs (Act 2: 20-21 calls in every run, the others 24-48), and loses on
+money everywhere. On a task where a few write breakpoints are enough, its reserve (time travel, cause chains, analysis)
+does not show; what shows is its weight.
+
+## 2. Where the money went
+
+| Per run | full | minimal | zxvibes |
+|:--|--:|--:|--:|
+| Tool schemas loaded through tool search (Act 1 / Act 2) | 148 KB / 127 KB | 3 KB | 4 KB |
+| Cache writes, tokens (Act 1 / Act 2) | 133k / 77k | 49k / 24k | 70k / 40k |
+| Cache reads, tokens (Act 1 / Act 2) | 4.0M / 1.0M | 1.6M / 0.68M | 2.2M / 0.88M |
+| Mean tool answer, chars (Act 1 / Act 2) | 1009 / 1232 | 504 / 501 | 1120 / 1322 |
+| Recipe text read (Act 1) | 0-10 KB (see point 2) | - | 1 KB |
+| Model requests (Act 1 / Act 2) | 38 / 14 | 38 / 23 | 43 / 24 |
+
+1. **Schemas.** Claude Code defers MCP schemas and loads a tool's schema on first use; it then stays in the prompt
+   for the rest of the session. The core tools are heavy: `time_travel` 40 KB, `inspect_state` 31 KB,
+   `emulator_manage` 21 KB, `control_execution` 19 KB, `capture_media` 17 KB. A run loads 7-12 of them: 127-148 KB,
+   35-40k tokens. They are paid once as a cache write (the dearest input price) and again, as a cache read, on every
+   later request: about 40k x 38 requests = 1.5M of the 4.0M cache-read tokens of an Act 1 run (the minimal plugin's
+   whole run reads 1.6M). With the recipe text (point 2) and the longer answers (point 3) it explains the cost gap.
+2. **Agent entry.** The run's `CLAUDE.md` pointed at `.recipe/README.md` (41 KB). In Acts 1 and 2 the agents did
+   not open it (a recount of the transcripts: 0-10 KB read a run, mostly `game.asm`; an earlier "33 KB" figure here
+   was wrong). In tasks that need emulator know-how (typing BASIC, a disk catalog) they read all 41 KB, which then
+   sits in every later request (R2 below).
+3. **Answers.** Our answers are twice the minimal plugin's: `run_frames` repeats the full register set,
+   `time_travel` answers carry long `limits` / `moment` blocks, errors list every argument of the tool (200 names for
+   `time_travel`).
+4. **Verification is most of the run, on every surface.** Act 1 calls after the fix was in: full 37 / 65 / 82,
+   minimal 66 / 55 / 67, zxvibes 51 / 32 / 59, of 61-102 calls a run. No surface gives the agent a one-call
+   "prove it": each builds its own (autoplay builds, key schedules computed in Lua, TTD branches, long soaks with
+   memory reads). With unreal-ng the proof is also the dearest per call (heavier context, longer answers).
+5. **Small frictions.** `manage_symbols load_listing` read 0 code lines from a sjasmplus `.lst` (the run fell back to
+   grep); an unknown argument (`text` on `cause_chain`) cost a retry; key input while paused needed press / run /
+   release round trips.
+
+What won: `time_travel find_event` + `cause_chain` (Act 1 full-r1: from recording to the faulting store in 6 calls,
+no stepping over legitimate writes), `bp_condition` (Act 2: one conditional write breakpoint instead of 8-16
+`continue`s past legitimate bounces).
+
+## 3. Recommendations
+
+Ordered by expected gain. Targets are for this benchmark (re-run POC 057 after each item) so a change is proven by
+numbers, not by argument.
+
+### R1. Schema diet (largest gain)
+
+Goal: the tools an agent loads for a debugging session weigh at most 20 KB together (now 127-148 KB), no single tool
+over 6 KB.
+
+- Descriptions say what a tool is for and list its actions in one line each; per-action detail (argument meanings,
+  ranges, examples) moves behind an action `help` (`{"action":"help","topic":"find_event"}`) and MCP resources. A
+  parameter description is one short sentence; no history, no cross-references, no notes about other planes.
+- Arguments shared by every tool (`target`, `response_format`, `max_chars`) get one line each and stay out of enum
+  prose.
+- Split the giants by use, not by subsystem, so a session loads only what it uses: `time_travel` -> `ttd` (start /
+  stop / seek / step back / find / cause_chain / memory_at / memory_series) and `ttd_manage` (bookmarks, branches,
+  dump / load, limits, journals); `inspect_state` -> core aspects (registers, memory, disasm, stack, screen text) and
+  `inspect_device` (the long tail: GS, Next, Sprinter, VDAC, FM, MIDI...); `emulator_manage` -> lifecycle vs boards /
+  slots / GS actions; `capture_media` -> screenshot vs recording.
+- A test in `core-tests` (`*Mcp*`): the schema size per tool and for the core set stays under budget, so the diet
+  holds.
+
+Expected: cache writes about -55k tokens a run, cache reads about -35k a request; Act 2 cost from $0.91 to about $0.40.
+
+Tried and rejected: listing only `search_api` + `invoke_api` and leaving everything else to discovery (contender
+`lean`, Act 2, three runs, all solved):
+
+| Act 2, means | calls | model requests | cache writes | cost | time |
+|:--|--:|--:|--:|--:|--:|
+| full (42 tools) | 21 | 14 | 77k | $0.91 | 56 s |
+| lean (search + invoke) | 39 | 34 | 43k | $0.80 | 113 s |
+| minimal | 34 | 23 | 24k | $0.46 | 71 s |
+
+The schema weight halves, but the agent pays it back in discovery (5-8 `search_api` a run) and raw REST answers:
+twice the steps and the time for 12 % less money. The smart verbs save steps; what costs is their weight, not their
+number. Keep them listed, make them light.
+
+**Done (uncommitted, 2026-11-30): `core/automation/mcp/src/mcp-compact.cpp`.** `tools/list` is built compact from
+the full schemas: the description cut to its first sentences, argument descriptions replaced by the actions that
+take them, types / enums / defaults kept; every tool takes `help` (`true` or an action / argument name), answered by
+the dispatcher without running the tool. Every argument stays listed except on `time_travel`, which lists those of its
+debugging actions only (a first try hid the arguments few actions take on every tool: agents lost `frames`,
+`address`, `pc` of `control_execution`, never asked `help`, and Act 2 took 31 calls instead of 21). Tests:
+`ToolsList_CompactSchemasStayInBudget` (each tool at most 7 KB, the core seven at most 32 KB),
+`ToolsCall_HelpAnswersAnActionWithoutRunning`, `ToolsCall_HelpUnknownTopicNamesTheNearest`,
+`ToolsCall_UnlistedArgumentIsAccepted`. `UNREAL_MCP_SCHEMAS=full` lists the full schemas.
+
+| Listing | before | after |
+|:--|--:|--:|
+| `time_travel` | 40.8 KB | 6.7 KB |
+| the core seven (time_travel, inspect_state, control_execution, emulator_manage, memory_access, load_software, debug_code) | 145 KB | 33 KB |
+| all 42 tools | 268 KB | 104 KB |
+
+Re-run, `full` only, three runs an act (means; the other contenders as in section 1):
+
+| | Act 1 calls | Act 1 cost | Act 1 time | Act 2 calls | Act 2 requests | Act 2 cost | Act 2 time |
+|:--|--:|--:|--:|--:|--:|--:|--:|
+| full before R1 | 83 | $2.34 | 240 s | 21 | 14 | $0.91 | 56 s |
+| **full after R1** | **75** | **$1.61** | **178 s** | 26 | 20 | **$0.61** | 90 s (median 67 s) |
+| minimal | 89 | $1.09 | 187 s | 34 | 23 | $0.46 | 71 s |
+| zxvibes | 77 | $1.43 | 269 s | 40 | 24 | $0.64 | 100 s |
+
+Every run solved its task. Cost -31 % (Act 1) and -33 % (Act 2): unreal-ng is now cheaper than zx-vibes on Act 2 and
+the fastest on Act 1, still 1.5 x the minimal plugin. Agents called `help` in 2 of 6 runs. What remains of the gap is
+R2 (the agent entry) and R3 (answers twice as long).
+
+**Defect found by the re-run, fixed:** `time_travel cause_chain` with `depth: "5"` (a string) wedged the whole MCP
+server: the handler read `asUInt64()` of the string in an answer callback, jsoncpp threw on the WebAPI client's
+event loop, outside the dispatcher's `try`, and every later call of every client timed out (one run lost 36 minutes).
+The dispatcher now hands each handler a `GuardedCaller` that runs its answer callbacks inside a `try` and ends the call
+with an error (test `McpDispatcher_Guard_Test.ExceptionInAnAnswerCallbackIsAToolError`); `cause_chain` passes number
+strings through to the WebAPI, which parses them.
+
+### R2. A short agent entry instead of the recipe library
+
+- The MCP `initialize` answer carries `instructions` (about 1.5 KB): the ten verbs that solve most tasks, the
+  bug-hunt loop in five lines (record -> find_event / find_last -> cause_chain -> fix -> one proof), the rule "prove
+  with the minimum: one run past the failure point, one look at the result".
+- `.recipe/README.md` gets an agent index of at most 3 KB (task -> one recipe file); the long conventions move to
+  `_common/`. Recipes are read one at a time.
+
+Expected (before measuring): -30 KB read a run and the context that follows it.
+
+**Done (uncommitted, 2026-11-30).**
+
+- `.recipe/README.md` is the agent entry, 5.5 KB (was 41 KB): the dozen calls most tasks need, the debugging loop,
+  one recipe per task, the rules agents forget. The full catalog and the long task table moved to
+  `.recipe/INDEX.md` (rows with swapped columns fixed), the conventions to `.recipe/_common/conventions.md`.
+- The MCP `initialize` instructions (`kServerInstructions`, 1.7 KB) carry the same start: paused preset, autostart,
+  `run_frames` vs `resume`, `inspect_state` defaults, BASIC by `basic/inject`, the debugging loop, `help`.
+- Defect found on the way, fixed: `BasicEncoder::detectState` assumed the Pentagon's ROM pages (TR-DOS page 1, 48K
+  BASIC page 3). A 48K (BASIC in page 0) was taken for the 128K menu, so `basic/inject` on a 48K always failed
+  ("Failed to navigate from menu to BASIC"); a 128K in 48 BASIC (page 1) was taken for TR-DOS. The pages now come
+  from the model's ROM roles (`base_sos_rom`, `base_dos_rom`), and an inject into a machine that has not booted (a
+  preset paused at frame 0) runs it until the ROM has set up BASIC. Tests `BasicEncoder_RomRoles_Test.*`.
+- `help` answers an aspect from the text that names it (`screen: ...`) before a bare word (`board.screen` once gave
+  `help='screen'` a General Sound paragraph); test `ToolsCall_HelpPrefersTheNamedMention`.
+
+**Measured.** The bug-hunt acts do not exercise the entry, so four scenarios were added to POC 057
+(`scratch/agent-ab/run.py --task basic|tape|disk|ay`, each with a check of the report): type a BASIC program and read
+its output; list a tape's blocks and load the game; a TR-DOS disk's catalog and boot; an AY test's menu and the
+chip's registers. R1 = the R1 binary and the old recipes, R2 = both changed; full contender, three runs each, means:
+
+| Task | R1 cost | R2 cost | R1 / R2 requests | R1 / R2 time | R1 / R2 cache read | solved R1 / R2 |
+|:--|--:|--:|--:|--:|--:|--:|
+| BASIC | $0.59 | **$0.37** (-37 %) | 18 / 17 | 30 / 26 s | 901k / 595k | 3/3 / 3/3 |
+| Tape | $0.55 | **$0.44** (-20 %) | 18 / 9 | 52 / 36 s | 708k / 327k | 3/3 / 3/3 |
+| Disk | $0.61 | **$0.43** (-30 %) | 16 / 13 | 41 / 37 s | 805k / 464k | 3/3 / 3/3 |
+| AY | $0.35 | $0.34 (=) | 9 / 9 | 23 / 22 s | 303k / 296k | 3/3 / 3/3 |
+| Act 2 (bug, binary) | $0.61 | **$0.51** (-16 %) | 20 / 13 | 90 / 49 s | 859k / 518k | 3/3 / 3/3 |
+| Act 1 (paddle + bug, source) | $1.61 | **$1.25** (-22 %) | 42 / 30 | 178 / 144 s | 2.8M / 1.8M | 3/3 / 3/3 |
+
+No task got worse; five of six got cheaper and faster. The entry is read once (5 KB) instead of 41-55 KB; a
+task that needs more opens its one recipe (tape: `run/tape-fastload.md`, AY: `peripherals/turbosound.md`). Seen in
+the runs, left for R3: `run_frames` refuses `frames: "150"` (a string), and Act 1 still spends most calls on
+verification.
+
+### R3. Terse answers by default
+
+- Every answer's `content[]` text states the result in one or two lines (`stopped at bp #2 write $816B by
+  PC=$80A8 (log_bounce+14), frame 694`), not the full state; the full state stays in `structuredContent` and in
+  `response_format: json`. `run_frames` / `step` / `continue`-style answers name PC, the stop reason and what
+  changed, not every register.
+- Errors are short: what was wrong, the nearest valid name, the valid arguments of that action only.
+- Unknown harmless arguments that other tools accept (`text`, `format`) are ignored with a one-line note instead of
+  refused.
+- Target: mean answer at most 500 chars (now 1000-1200).
+
+### R4. One-call verbs for the loops agents repeat
+
+The transcripts show the same multi-call loops in every run; each becomes a verb with an explicit request (no
+implicit recording):
+
+- **Who breaks this value**: `ttd hunt {addr, expect: [1, 255] | "in 1..3", frames: 3000}`: records (explicitly, as
+  its own action), finds the first write that leaves the expected set, answers the writer's PC, the instruction, its
+  label, the frame, the registers and the cause chain in one answer. Act 1's debug phase becomes 1-2 calls.
+- **Run with input**: `run_frames {frames, keys: "60:P*30,120:O*20"}`, a key schedule in emulated frames (as
+  zx-vibes), instead of press / run / release round trips.
+- **Prove it**: `check {frames, keys, expect: ["byte $816B in {1,255}", "byte $8150 <= 7"], every_frame: true,
+  screenshot: "end"}`: runs, checks the conditions every frame, answers pass or the first frame that failed. Replaces
+  the 40-60 verification calls of Act 1 with one or two; this is what zx-vibes's `zxs verify` gives its agents.
+- **Build and load**: `load_software` takes an `.asm` (sjasmplus dialect through unreal-asm) and loads its symbols, so
+  labels work in breakpoints and answers at once (zx-vibes's `zx_build`).
+
+### R5. Fix the frictions found
+
+- `manage_symbols load_listing` must read sjasmplus listings of included files: on a 285-line `game.lst` of a
+  wrapper that `INCLUDE`s the program it read 4 lines and 0 code lines (it stops at `# file opened:` and the `1+`
+  line-number marker of included lines), so the agent fell back to grep.
+- Breakpoint answers name the label of the PC when symbols are loaded (`log_bounce+14`).
+- Key actions on a paused machine say so in one line ("queued; runs with the next frames").
+
+### R6. Make the benchmark a standing gate, and add the tasks where the reserve shows
+
+- Keep POC 057's harness (`run.py`, `minimal_plugin.py`) as a benchmark in `tools/verification/agent-ab/`; re-run it
+  after R1-R5 and before releases. Targets: Act 2 at most $0.40 and 20 calls; Act 1 at most $1.00 and 50 calls; every
+  run solved.
+- The 400-byte task is too small to show time travel, analysis or device debugging: a few breakpoints find its
+  defect. Add acts where they decide the outcome and a primitives-only plugin cannot keep up:
+  - a real 40 KB game, no source: "lives sometimes go down without a hit" (a write from one of many sites, once in
+    thousands of frames);
+  - a defect that destroys its own evidence (a stack overflow that overwrites a return address, then crashes far
+    away): only a backwards look finds it;
+  - 128K paging (the write lands in the wrong bank), AY / beeper sound ("a note is wrong"), a disk loader;
+  - a timing defect (a race with the interrupt, contention): only an emulator with exact timing shows it.
+- Every act scored by the owner's rule: a cause read from the source scores 0 for the cause.
+
+## 4. Order of work
+
+1. R1 schema diet with the size test, then re-run POC 057 (expect the money gap closed).
+2. R2 + R3 (entry and terse answers), re-run.
+3. R4 verbs `hunt`, `check`, `run_frames keys`, `.asm` loading; R5 frictions; re-run.
+4. R6 harder acts; then film the video on the final numbers.

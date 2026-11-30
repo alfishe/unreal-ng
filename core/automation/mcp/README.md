@@ -114,7 +114,10 @@ clients that pass only the text to the model. Every tool also takes `max_chars`
 (500 or more): the whole answer fits in that many characters, its first lines
 and last ones kept, a line saying what was left out and how to get it, JSON
 losing the tail of its biggest arrays with a `truncated` note
-([answer budgets](../../../docs/inprogress/2026-11-04-answer-budgets/README.md)). A screenshot with
+([answer budgets](../../../docs/inprogress/2026-11-04-answer-budgets/README.md)). Every tool also takes `help` (`true` or an
+action / argument name): its documentation, answered by the dispatcher instead of running the tool. `tools/list` is
+compact (`src/mcp-compact.cpp`: short descriptions; `time_travel` lists only the arguments of its debugging actions);
+`UNREAL_MCP_SCHEMAS=full` lists the full schemas. A screenshot with
 `include_image` carries its pixels as an MCP `image` content block.
 Tool-level failures are `isError: true` results with remediation hints —
 never JSON-RPC errors. An unknown `action` answers with the nearest valid one and

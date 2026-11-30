@@ -109,7 +109,21 @@ between them: `... 230 of 260 lines (17,412 chars) left out for max_chars=2000; 
 arrays and gets `"truncated": {"max_chars", "chars", "omitted": {"<path>": <items>}}`. `content[]` fits as a whole (with
 `response_format: "json"` the text gets a third and the JSON the rest); `structuredContent`, which a client reads
 instead of the text, fits the budget on its own. A bad value is a tool error before the tool runs; without
-it nothing changes ([answer budgets](../../inprogress/2026-11-04-answer-budgets/README.md)). `capture_media screenshot` with
+it nothing changes ([answer budgets](../../inprogress/2026-11-04-answer-budgets/README.md)). Every tool also takes `help`: `true` (the tool's
+overview: its actions and arguments) or the name of an action, aspect or argument (its full text and, for an action,
+the arguments it takes); the answer comes from the server and the tool does not run. `action: "help"` with `topic`
+works the same.
+
+**Compact listing (schema diet).** `tools/list` carries a compact view of each schema: the description cut to its
+first sentences, argument descriptions replaced by the actions they belong to, types / enums / defaults kept. Every
+argument stays listed (agents never ask `help` for an argument they cannot see), except on `time_travel`, which lists
+the arguments of its debugging actions (seek, steps, find_last, find_event, cause_chain, backtrace, memory reads...)
+and leaves those of bookmarks, branches, coverage, journals, card CPUs and files to `help` (the call still takes
+them). An agent pays for every listed byte on every request: a tool stays under 7 KB, the debugging core
+(`time_travel`, `inspect_state`, `control_execution`, `emulator_manage`, `memory_access`, `load_software`,
+`debug_code`) under 32 KB, against about 145 KB before
+([agent efficiency, R1](../../inprogress/2026-11-30-agent-efficiency/README.md)). `UNREAL_MCP_SCHEMAS=full` lists the
+full schemas. Unknown arguments are answered with the nearest names, not the whole list. `capture_media screenshot` with
 `include_image: true` puts the pixels in an MCP `image` content block, so the
 model sees the picture (the JSON echo does not repeat the base64). The
 listings are in the text either way: `debug_code disassemble` writes the listing itself, one line per instruction

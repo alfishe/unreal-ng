@@ -93,7 +93,7 @@ public:
 
     const ToolDefinition* Find(const std::string& name) const;
 
-    /// Payload for the tools/list MCP method
+    /// Payload for the tools/list MCP method: the compact view (mcp-compact.h) unless UNREAL_MCP_SCHEMAS=full
     Json::Value ToolListJson() const;
 
     /// Sorted tool names (for tests)

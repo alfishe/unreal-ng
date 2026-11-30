@@ -16,6 +16,8 @@
 
 #include "mcp-tools.h"
 
+#include "mcp-compact.h"
+
 #include "mcp-analysis.h"
 #include "mcp-media.h"
 #include "mcp-bus.h"
@@ -74,6 +76,11 @@ void ToolRegistry::Register(const std::string& name, const std::string& descript
     budget["description"] = "Fit the whole answer in this many characters (500 or more): the first lines and the last "
                             "ones stay, a line says what was left out and how to get it; JSON loses the tail of its "
                             "biggest arrays and says so in \"truncated\". Default: no limit";
+    Json::Value& help = definition.inputSchema["properties"][compact::kHelpArg];
+    help["type"].append("boolean");
+    help["type"].append("string");
+    help["description"] = "true (an overview of the tool) or the name of an action or an argument: its documentation, "
+                          "answered instead of running the tool";
     definition.handler = std::move(handler);
     _tools[name] = std::move(definition);
 }
@@ -89,6 +96,11 @@ Json::Value ToolRegistry::ToolListJson() const
     Json::Value tools(Json::arrayValue);
     for (const auto& [name, definition] : _tools)
     {
+        if (compact::Enabled())
+        {
+            tools.append(compact::Tool(definition));
+            continue;
+        }
         Json::Value tool;
         tool["name"] = name;
         tool["description"] = definition.description;
@@ -9164,9 +9176,10 @@ void RegisterTimeTravel(ToolRegistry& registry)
                     for (const char* field : {"addr", "phys_page", "reg"})
                         if (args.isMember(field))
                             query += std::string("&") + field + "=" + UrlEncodeSegment(text(args[field]));
+                    // A number or its digits ("5": agents send both); the WebAPI refuses anything else with a reason
                     for (const char* field : {"frame", "tinframe", "depth", "max_links", "max_frames"})
                         if (args.isMember(field))
-                            query += std::string("&") + field + "=" + std::to_string(args[field].asUInt64());
+                            query += std::string("&") + field + "=" + UrlEncodeSegment(text(args[field]));
                     if (args.isMember("flags"))
                         query += std::string("&flags=") + (args["flags"].asBool() ? "true" : "false");
                     caller.Call("GET", Endpoint(id, query), nullptr, [done](int status, Json::Value body) {

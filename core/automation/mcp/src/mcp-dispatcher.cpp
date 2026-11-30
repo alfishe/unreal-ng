@@ -2,6 +2,8 @@
 
 #include "mcp-dispatcher.h"
 
+#include "mcp-compact.h"
+
 #include "mcp-protocol.h"
 #include "mcp-resources.h"
 #include "mcp-sse.h"
@@ -9,8 +11,12 @@
 #include "../../common/answerbudget.h"  // max_chars (header only)
 
 #include <algorithm>
+#include <atomic>
+#include <functional>
+#include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace mcp
 {
@@ -21,20 +27,69 @@ namespace
 {
 
 /// Short agent-facing briefing returned by initialize
+/// The agent entry (agent efficiency R2): what a session needs before its first call, kept short - the client sends
+/// it with every request. The recipes (.recipe/README.md) carry the rest, one file per task
 const char* const kServerInstructions =
-    "Unreal-NG ZX Spectrum emulator control surface. Core tools: emulator_manage, load_software, "
-    "control_execution, inspect_state, type_input, mouse_input, joystick_input. Time-travel debugging: time_travel (start recording, "
-    "run, stop, then find_last / reverse_continue / seek / step backward; inspect_state aspect 'ttd' shows the "
-    "session). While recording, speed is held at 1x and fast disk is off; turbo and fast tape stay (load a tape in "
-    "turbo while recording); loading media into a stopped session wipes its history. RZX input recordings: rzx_playback (play / stop / status). Assembler sources (decode, encode, convert, the files "
-    "of a disk): asm_source. Router tools: search_api / invoke_api expose the "
-    "full WebAPI (see openapi.json). Resolve the machine with target:\"auto\" unless several "
-    "instances run. Resources: unreal://keyboard-layout, unreal://basic-reference, unreal://z80-isa, "
-    "unreal://trdos-commands, unreal://memory-map, unreal://emulator-state. "
-    "Automation sessions: control_execution take_control opens one (the user sees it in the GUI, whose controls lock); "
-    "release_control ends it. Driving one emulator from a host script too: take_control here (it takes over a "
-    "script's implicit session) and send its session id from the script (X-Unreal-Session). If a call answers "
-    "revoked_by_user, the user took control back: stop, do not retry, and ask the user before taking control again.";
+    "Unreal-NG ZX Spectrum emulator. Any tool answers its documentation instead of running: help=true, or "
+    "help='<action>' for one action and its arguments. target:'auto' picks the only machine.\n"
+    "Start: emulator_manage preset (model 48k / 128k / pentagon ...; the machine is PAUSED at frame 0), then "
+    "load_software (snapshots, tapes, disks; autostart:true types LOAD \"\" for a tape - emulator_manage feature "
+    "fasttape on before it loads the tape fast - and boots drive A for a disk). "
+    "control_execution run_frames runs N frames (50 = 1 s) and pauses; real-time input (type_input) needs "
+    "control_execution resume first. inspect_state with no aspects = registers, disassembly and the screen as text "
+    "(OCR); aspects add memory, audio_ay, fdc, ttd and more. type_input type with tokenized:true enters one BASIC line "
+    "(ENTER not pressed: tap ENTER); a whole program: invoke_api POST /api/v1/emulator/{id}/basic/inject "
+    "{program} (works on a paused machine), then resume and POST /basic/run {command:'RUN', wait_report:true}. search_api + invoke_api reach every WebAPI route "
+    "(tape blocks GET /tape, a disk's catalog GET /disk/A/catalog).\n"
+    "Debugging: time_travel start, run past the failure, stop; then find_event / find_last (who wrote an address), "
+    "cause_chain (why a byte or register holds its value), backtrace, memory_at, seek. Patch with memory_access, "
+    "prove with one run past the failure point and one look at the result.\n"
+    "Resources: unreal://keyboard-layout, unreal://basic-reference, unreal://z80-isa, unreal://trdos-commands, "
+    "unreal://memory-map. Sessions: control_execution take_control / release_control; if a call answers "
+    "revoked_by_user, the user took control back: stop, do not retry, ask the user.";
+
+/// The caller a tool handler gets for one call: forwards to the real one and runs every answer callback inside a
+/// try, so an exception thrown while the handler reads an answer (or an argument it reads only then) ends the call
+/// with an error instead of the client's event loop. Kept alive by the callbacks it wraps
+class GuardedCaller : public IApiCaller, public std::enable_shared_from_this<GuardedCaller>
+{
+public:
+    GuardedCaller(IApiCaller& inner, std::function<void(const std::string&)> fail) : _inner(inner), _fail(std::move(fail)) {}
+
+    void Call(const std::string& method, const std::string& path, const Json::Value* body, ApiCallback callback) override
+    {
+        _inner.Call(method, path, body, Guard(std::move(callback)));
+    }
+
+    void CallRaw(const std::string& method, const std::string& path, const std::vector<uint8_t>& body,
+                 const std::map<std::string, std::string>& headers, ApiCallback callback) override
+    {
+        _inner.CallRaw(method, path, body, headers, Guard(std::move(callback)));
+    }
+
+    void SetSession(const std::string& sessionId) override { _inner.SetSession(sessionId); }
+    std::string Session() const override { return _inner.Session(); }
+    bool TakeRevoked() override { return _inner.TakeRevoked(); }
+    std::string TakeImplicitAdvice() override { return _inner.TakeImplicitAdvice(); }
+
+private:
+    ApiCallback Guard(ApiCallback callback)
+    {
+        return [self = shared_from_this(), callback = std::move(callback)](int status, Json::Value body) {
+            try
+            {
+                callback(status, std::move(body));
+            }
+            catch (const std::exception& e)
+            {
+                self->_fail(e.what());
+            }
+        };
+    }
+
+    IApiCaller& _inner;
+    std::function<void(const std::string&)> _fail;
+};
 
 /// Largest structuredContent echoed into content[] as text; a larger one is cut with a note (the full body stays in
 /// structuredContent)
@@ -248,6 +303,33 @@ void McpDispatcher::Dispatch(const Json::Value& request, IApiCaller& caller, Res
                 return;
             }
         }
+        // help: the tool's documentation (the compact listing leaves it out), answered instead of running the tool.
+        // action "help" (with help or topic naming the subject) is taken the same way: agents try it first
+        // (read through a const view: operator[] on the copy would add the members it looks for)
+        if (argumentsCopy->isObject() && argumentsCopy->isMember(compact::kHelpArg) &&
+            (*argumentsCopy)[compact::kHelpArg].isBool() && !(*argumentsCopy)[compact::kHelpArg].asBool())
+            argumentsCopy->removeMember(compact::kHelpArg);
+        const Json::Value& view = *argumentsCopy;
+        const bool helpAsAction = view.isObject() && view.isMember("action") && view["action"].isString() &&
+                                  view["action"].asString() == compact::kHelpArg;
+        if (view.isObject() && (view.isMember(compact::kHelpArg) || helpAsAction))
+        {
+            const Json::Value& asked = view[compact::kHelpArg];
+            std::string topic = asked.isString() ? asked.asString() : std::string();
+            if (topic.empty() && helpAsAction && view.isMember("topic") && view["topic"].isString())
+                topic = view["topic"].asString();
+            if (topic.empty() && !helpAsAction && view.isMember("action") && view["action"].isString())
+                topic = view["action"].asString();
+            if (topic == "true")
+                topic.clear();
+            Json::Value payload;
+            Json::Value text;
+            text["type"] = "text";
+            text["text"] = compact::Help(*tool, topic);
+            payload["content"].append(text);
+            done(MakeRpcResult(id, std::move(payload)));
+            return;
+        }
         // An argument the schema does not name is a typo ("addr" for "address"): ignored, it would leave the tool's
         // default in place and answer something that looks right (a read from 0). Names starting with '_' are internal;
         // 'target' is taken by every tool (agents send target "auto" everywhere, a tool without a machine ignores it)
@@ -258,13 +340,11 @@ void McpDispatcher::Dispatch(const Json::Value& request, IApiCaller& caller, Res
             {
                 if (key.empty() || key[0] == '_' || key == "target" || properties.isMember(key))
                     continue;
-                std::string known;
-                for (const std::string& property : properties.getMemberNames())
-                    known += (known.empty() ? "" : ", ") + property;
                 Json::Value payload;
                 Json::Value text;
                 text["type"] = "text";
-                text["text"] = name + ": unknown argument '" + key + "' (arguments: " + known + ")";
+                text["text"] = name + ": unknown argument '" + key + "' (nearest: " +
+                               compact::NearestNames(key, properties) + "; help=true lists them all)";
                 payload["content"].append(text);
                 payload["isError"] = true;
                 done(MakeRpcResult(id, std::move(payload)));
@@ -279,9 +359,9 @@ void McpDispatcher::Dispatch(const Json::Value& request, IApiCaller& caller, Res
             if (!_clientName.empty())
                 (*argumentsCopy)["_mcp_client"] = _clientName;
         }
-        try
-        {
-            tool->handler(*argumentsCopy, caller, [argumentsCopy, id, done, &caller, replyJson, budget](ToolResult result) {
+        // The answer of the call, once: a handler's own done, or the guard's error when a handler threw in one of its
+        // asynchronous callbacks (whichever comes first)
+        auto finish = std::make_shared<ToolCallback>([argumentsCopy, id, done, &caller, replyJson, budget](ToolResult result) {
                 // The user took control back at the GUI during this call (execution arbiter design §6a): whatever the
                 // tool made of the 409, the agent gets the one answer - stop, do not retry, ask the user
                 if (caller.TakeRevoked())
@@ -339,19 +419,29 @@ void McpDispatcher::Dispatch(const Json::Value& request, IApiCaller& caller, Res
                     payload["isError"] = true;
                 }
                 done(MakeRpcResult(id, std::move(payload)));
-            }, progress);
+            });
+        auto answered = std::make_shared<std::atomic<bool>>(false);
+        // A handler's WebAPI callbacks run later on the client's event loop, outside the try below: an exception
+        // there (a jsoncpp type error on an argument such as depth "5") used to end that loop and wedge the server
+        auto guarded = std::make_shared<GuardedCaller>(caller, [finish, answered](const std::string& what) {
+            if (!answered->exchange(true))
+                (*finish)(ToolResult::Error(std::string("Tool failed while processing its arguments or an answer: ") +
+                                            what));
+        });
+        // The reply holds the guard: a handler may use its caller until it answers (timers, polling)
+        ToolCallback reply = [finish, answered, guarded](ToolResult result) {
+            if (!answered->exchange(true))
+                (*finish)(std::move(result));
+        };
+        try
+        {
+            tool->handler(*argumentsCopy, *guarded, reply, progress);
         }
         catch (const std::exception& e)
         {
             // e.g. jsoncpp type errors from malformed argument values — report as
             // a tool execution error instead of killing the event-loop thread
-            Json::Value payload;
-            Json::Value text;
-            text["type"] = "text";
-            text["text"] = std::string("Tool crashed while processing arguments: ") + e.what();
-            payload["content"].append(text);
-            payload["isError"] = true;
-            done(MakeRpcResult(id, std::move(payload)));
+            reply(ToolResult::Error(std::string("Tool crashed while processing arguments: ") + e.what()));
         }
         return;
     }
