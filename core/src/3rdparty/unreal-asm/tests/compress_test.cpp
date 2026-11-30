@@ -7,6 +7,8 @@
 
 #include "unrealasm/compress.h"
 
+#include "testdata.h"
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -29,7 +31,7 @@ std::string FixtureDir()
     {
         return dir;
     }
-    return std::string(UNREAL_ASM_TESTDATA_DIR) + "/compress";
+    return std::string(unrealasm::testing::TestDataDir()) + "/compress";
 }
 
 bool LongTests()

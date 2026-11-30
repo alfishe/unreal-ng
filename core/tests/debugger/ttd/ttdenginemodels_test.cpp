@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <initializer_list>
 #include <iterator>
 #include <map>
@@ -25,6 +26,7 @@
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/gsslot.h"
 #include "_helpers/soundcardscope.h"
+#include "_helpers/testpathhelper.h"
 #include "_helpers/testtier.h"
 #include "base/featuremanager.h"
 #include "debugger/ttd/timetravelcontroller.h"
@@ -772,6 +774,70 @@ TEST_F(TTDEngineModels_Fixture, Vdac4EspKeyframeIntervalFollowsPersonality)
     EXPECT_EQ(run(1), back + 1) << "slot 0: a keyframe at its interval";
     EXPECT_TRUE(esp->LastCaptureKeyed());
     _ttd->StopRecording();
+}
+
+/// The ESP memories are stored at the ESP's keyframes only (the engine's versions between them are the keyframe's):
+/// the replay check compares them in the device's full state, which the restore of the next checkpoint re-ran to it,
+/// so frames between keyframes whose ESP memory moved match (they were reported diverged against the stale versions)
+TEST_F(TTDEngineModels_Fixture, Vdac4EspMemoryBetweenKeyframesReplaysExactly)
+{
+    ASSERT_NO_FATAL_FAILURE(Start("TSL-VDAC4"));
+    auto* ports = dynamic_cast<PortDecoder_TSConf*>(_emulator->GetContext()->pPortDecoder);
+    ASSERT_NE(ports, nullptr);
+    Vdac4Board* board = ports->GetVdac4Board();
+    ASSERT_NE(board, nullptr);
+    _emulator->RunNFrames(3, /*skipBreakpoints=*/true);
+    board->Runtime().WaitIdle();
+    vdac4::EspAppHost& host = board->Runtime().Host();
+    std::ifstream file(TestPathHelper::GetTestDataPath("vdac4/HSD.ELF"), std::ios::binary);
+    std::vector<uint8_t> elf{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    ASSERT_FALSE(elf.empty());
+
+    vdac4::EspMemory& memory = host.Memory();
+    auto espMemory = [&] {
+        return Fnv1a(memory.PsramBytes().data(), memory.PsramBytes().size()) ^
+               Fnv1a(memory.SramBytes().data(), memory.SramBytes().size()) * 31;
+    };
+    // Fewer frames than a keyframe interval: one keyframe (the recording's first), the rest replayed from it
+    constexpr int kFrames = 10;
+    static_assert(kFrames < int(ttd::TTDVdac4EspCpu::kKeyframeFrames));
+    ASSERT_TRUE(_ttd->StartRecording());
+    _emulator->RunNFrames(1, /*skipBreakpoints=*/true);
+    board->Runtime().WaitIdle();
+    const uint64_t first = espMemory();
+    uint64_t afterStart = 0;
+    for (int f = 1; f < kFrames; ++f)
+    {
+        // An APP_START of HMM2's small app (journaled, under the journal's keyframe limit): its load writes the
+        // ESP memory between keyframes, and the replay loads it again
+        if (f == 3)
+            host.StartApp("hsd", elf, [](int, const std::string&, const std::string&) {});
+        _emulator->RunNFrames(1, /*skipBreakpoints=*/true);
+        board->Runtime().WaitIdle();
+        if (f == 3)
+            afterStart = _ttd->CurrentPosition().frame;
+    }
+    const uint64_t last = espMemory();
+    _ttd->StopRecording();
+    ASSERT_NE(first, last) << "the app's load writes the ESP memory between keyframes";
+    for (const ttd::TTDRegionDesc& r : Engine().Regions())
+        if (r.name.rfind("vdac4.esp.", 0) == 0)
+            EXPECT_TRUE(r.storedAtKeyframes) << r.name;
+
+    // The frames after the start: the test's APP_START comes from outside the machine, so a re-run of its own frame
+    // has none (a Z80's would); after it, every ESP restore replays the journal with it
+    ttd::TTDReplayCheckQuery q;
+    q.hasFrom = true;
+    q.fromFrame = afterStart;
+    q.limit = 8;
+    const ttd::TTDReplayCheckResult r = _ttd->QueryReplayCheck(q);
+    EXPECT_GE(r.checked, uint64_t(kFrames - 6));
+    std::string items;
+    for (const ttd::TTDReplayCheckFrame& f : r.frames)
+        for (const ttd::TTDReplayCheckItem& i : f.items)
+            items += "f" + std::to_string(f.frame) + " " + i.section + " " + i.name + ": " + std::to_string(i.differing) +
+                     " of " + std::to_string(i.size) + " at +" + std::to_string(i.firstOffset) + "\n";
+    EXPECT_EQ(r.diverged, 0u) << items;
 }
 
 #endif  // ENABLE_VDAC2

@@ -49,6 +49,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Sanitize.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Lto.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Linker.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Ccache.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Autogen.cmake)
 
 # Validate toolchain/dependency compatibility (MSVC+vcpkg OR MinGW+pacman)
 validate_toolchain_dependencies()

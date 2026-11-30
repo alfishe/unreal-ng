@@ -5,7 +5,8 @@ the ESP's USB drive) and the VDAC2 programs: the Tang FT812
 core (eve-emu VDAC4 profile), the ESP32-S3 (`unreal-xtensa` with a block JIT, the firmware ABI as HLE, the app as
 jobs on a worker thread), the board state on every automation plane and time travel
 ([ttd-design.md](ttd-design.md)). Design and phase status:
-[design.md](design.md) §11. Speed: [eve-async-drawing.md](eve-async-drawing.md) §6.
+[design.md](design.md) §11. Speed: [eve-async-drawing.md](eve-async-drawing.md) §6. Xtensa JIT (how it works,
+measuring, done and left): [xtensa-jit-guide.md](xtensa-jit-guide.md).
 
 ## Open
 
@@ -45,6 +46,13 @@ jobs on a worker thread), the board state on every automation plane and time tra
 
 ## Done
 
+- [x] Quake II core draw cost (2026-11-29, [quake2.md](quake2.md) §8.4): the core's command queue runs by the ESP's
+  time and a cost per command fitted to the core 0.04 RTL (Verilator testbench, 995 demo frames, held-out error
+  1.45 % mean per frame), the frame swap at the 1/60 s boundary; FIFO_FREE, FRAMES and MARK as the board gives them.
+  The demo plays at 32-37 fps (78.5 before), the queue often full as on the board, seeks exact; `queued`,
+  `busy_ms`, `swap_wait_ms`, `overflows` on every plane, `UNREAL_VDAC4_Q2_TIMING=0` for the untimed model. The
+  replay check no longer compares regions stored at keyframes only (ESP memories, the core's SDRAM) with stale
+  versions: their bytes are compared in the device's full state.
 - [x] Quake II data files on the ESP's USB drive (2026-11-29, `921f738a9`, [quake2.md](quake2.md) §8.3): firmware
   string `vdac4-0.1.175-unreal-ng-hle`, media slot `usb.esp` (a FAT image or a host folder), `Vdac4UsbDrive` with the
   firmware's search (`/SYSTEM/CACHE/<APP>`, then the folders under `/SYSTEM/CACHE`), a drive copy before the Evo
@@ -59,7 +67,7 @@ jobs on a worker thread), the board state on every automation plane and time tra
   program, `link_read_checked`), MOD_QUERY flags 2 (cores into the BL616 cache) and 4 (data files), realloc in
   place, `core_load` / `core_back`, the bomzh-3D core (vendored C model, `3rdparty/bomzh`) as the Tang personality
   `q2` with its own 424x240 picture, PSRAM reserve `UNREAL_VDAC4_PSRAM_RESERVE_KB`, state fields on every plane.
-  The demo runs (base2) at the game's own 30-35 fps figure.
+  The demo runs (base2); untimed it ran at about 78 fps (the draw cost entry above).
 
 - [x] FT812 drawing for Metal Slug (2026-11-26): LinePlan bands and history, index signatures, LineRepeat, palette
   hits; single-thread replay of a Metal Slug capture 1.73 -> 0.67 s in `EveAdvance`, the same picture hashes for

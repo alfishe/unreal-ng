@@ -65,6 +65,10 @@ inline void registerBindings(sol::state& lua, std::function<Emulator*()> getEmul
         q2["mark"] = s.q2Mark;
         q2["width"] = s.q2Width;
         q2["height"] = s.q2Height;
+        q2["queued"] = s.q2Queued;
+        q2["busy_ms"] = s.q2BusyMs;
+        q2["swap_wait_ms"] = s.q2SwapWaitMs;
+        q2["overflows"] = s.q2Overflows;
         tang["q2"] = q2;
         t["tang"] = tang;
 

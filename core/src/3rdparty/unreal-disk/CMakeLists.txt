@@ -86,7 +86,10 @@ function(unrealdisk_add_tests)
     target_link_libraries(unreal-disk-tests PRIVATE unreal-disk gtest)
     target_include_directories(unreal-disk-tests PRIVATE ${UNREAL_DISK_DIR}/src ${UNREAL_DISK_DIR}/tests)
     get_filename_component(UNREAL_DISK_REPO_TESTDATA ${UNREAL_DISK_DIR}/../../../../testdata ABSOLUTE)
-    target_compile_definitions(unreal-disk-tests PRIVATE UNREAL_DISK_TESTDATA_DIR="${UNREAL_DISK_REPO_TESTDATA}")
+    # Only testpaths.cpp sees the absolute path: on the whole target it made every test object differ per checkout,
+    # and a new worktree or clone compiled all of them again instead of taking them from the shared compiler cache
+    set_source_files_properties(${UNREAL_DISK_DIR}/tests/testpaths.cpp PROPERTIES COMPILE_DEFINITIONS
+        "UNREAL_DISK_TESTDATA_DIR=\"${UNREAL_DISK_REPO_TESTDATA}\"")
     target_compile_options(unreal-disk-tests PRIVATE ${UNREAL_DISK_WARNINGS_LIST})
     if (MINGW)
         # Runs without the MinGW runtime DLLs on the path, as core-tests does

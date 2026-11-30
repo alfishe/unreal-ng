@@ -192,8 +192,18 @@ void Vdac4Tang::EnterTs()
 Vdac4BomzhCore* Vdac4Tang::Q2Model()
 {
     if (!_q2Model)
+    {
         _q2Model = std::make_unique<Vdac4BomzhCore>();
+        _q2Model->SetClock(_q2Clock);
+    }
     return _q2Model.get();
+}
+
+void Vdac4Tang::SetQ2Clock(std::function<uint64_t()> nowNs)
+{
+    _q2Clock = std::move(nowNs);
+    if (_q2Model)
+        _q2Model->SetClock(_q2Clock);
 }
 
 void Vdac4Tang::EnterQ2(bool fresh)
@@ -249,7 +259,12 @@ void Vdac4Tang::LeaveQ2()
 
 void Vdac4Tang::PresentQ2()
 {
-    if (!_q2 || _q2->Frames() == _q2Frames)
+    if (!_q2)
+        return;
+    // The core runs its queue up to the frame's end: a FRAME it reached by then is the picture (a TTD capture
+    // follows and stores the core at this time)
+    _q2->Advance();
+    if (_q2->Frames() == _q2Frames)
         return;
     _q2Frames = _q2->Frames();
     Screen* screen = Context() ? Context()->pScreen : nullptr;
@@ -688,6 +703,9 @@ bool Vdac4Tang::LoadQ2(Vdac4EspStateReader& in, Q2Part part, bool* coreMatches)
         const uint64_t hash = in.U64();
         if (!in.Ok())
             return false;
+        // The recording stored the core run up to the frame's end (PresentQ2); the replay stopped at its last write
+        if (_q2 != nullptr)
+            model->Advance();
         if (coreMatches)
             *coreMatches = _q2 != nullptr && model->StateHash() == hash;
     }

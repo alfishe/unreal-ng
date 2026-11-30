@@ -48,6 +48,10 @@ inline void registerVdac4Bindings(EmulatorClass& emulatorClass)
             q2["mark"] = s.q2Mark;
             q2["width"] = s.q2Width;
             q2["height"] = s.q2Height;
+            q2["queued"] = s.q2Queued;
+            q2["busy_ms"] = s.q2BusyMs;
+            q2["swap_wait_ms"] = s.q2SwapWaitMs;
+            q2["overflows"] = s.q2Overflows;
             tang["q2"] = q2;
             py::dict esp;
             esp["phase"] = s.espPhase;
@@ -175,8 +179,8 @@ inline void registerVdac4Bindings(EmulatorClass& emulatorClass)
             return d;
         },
         "The TS-Conf VDAC4 board's state, the keys of WebAPI GET /vdac4/state: tang {personality, armed, esp_host, "
-        "ram_g_3mb, ft_cfg, q2 {frames, latched, commands, words, bad_words, bad_command, mark, width, height}}, esp "
-        "{phase, ms, boots, boot_nonce, last_step, last_error, resources, clock_restarts, clock_offset_us, psram_free, "
+        "ram_g_3mb, ft_cfg, q2 {frames, latched, commands, words, bad_words, bad_command, mark, width, height, "
+        "queued, busy_ms, swap_wait_ms, overflows}}, esp {phase, ms, boots, boot_nonce, last_step, last_error, resources, clock_restarts, clock_offset_us, psram_free, "
         "cores [{name, size, usercode}]}, data {files [{app, name, size, index}], open, reading, requests, repeats, "
         "failures, bytes, longest_ms}, app {running, module, name, version, command_first, command_last, error, sections [{elf_address, size, loaded_at}]}, link "
         "{pending_from_z80, pending_to_z80, send_blocked, bad_checksums, resyncs, dropped_frames}, packets {count, "
