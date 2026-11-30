@@ -18,6 +18,7 @@ namespace
         {"samx6", ProfiSyncProm::Samx6},
         {"fb0579b6", ProfiSyncProm::Fb0579b6},
         {"v503", ProfiSyncProm::V503},
+        {"karabas", ProfiSyncProm::Karabas},
     };
 }
 

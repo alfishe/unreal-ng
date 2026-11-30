@@ -236,7 +236,10 @@ Two board families, one decoder (design: docs/inprogress/2026-10-01-profi-v3-v5)
 | Frame (default sync PROM) | 69888 T, INT 12580 T before paper | 69888 T, INT 14368 T before paper |
 
 `[PROFI] SyncProm=` picks the board's sync PROM: `0a1d` (69888 T, 12580 T), `samx6` (69888 T, 12592 T),
-`fb0579b6` (71680 T, INT 48 T before paper), `v503` (69888 T, 14368 T); empty = the board's own.
+`fb0579b6` (71680 T, INT 48 T before paper), `v503` (69888 T, 14368 T), `karabas` (the Karabas-Pro clone: Pentagon
+71680 T in Spectrum mode); empty = the board's own. The variant `PROFI-KARABAS` (alias `KARABAS-PRO`) is the
+Karabas-Pro FPGA clone: Pentagon timing, hi-res at 3 MHz instead of the v5's 5 MHz, no wait states - for software
+written on it (border effects timed to 192 T per hi-res line).
 
 ## ROM pages (16K each, both boards)
 | Page | Content |

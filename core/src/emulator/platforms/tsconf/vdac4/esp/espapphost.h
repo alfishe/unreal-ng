@@ -465,6 +465,7 @@ private:
     // Scheduler
     Task* NewTask(const std::string& name, uint8_t priority, bool host, uint32_t stackSize, bool psramStack);
     Task* FindTask(uint32_t id);
+    void ResetTaskCpu(Task& task);
     Task* PickReady(const Task* except);
     void RunCore(uint64_t budget, Task*& running, const Task* other);
     void WakeDue();

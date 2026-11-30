@@ -337,10 +337,20 @@ EspAppHost::Task* EspAppHost::NewTask(const std::string& name, uint8_t priority,
     task->stackSize = stackSize;
     task->state = host ? TaskState::HostIdle : TaskState::Ready;
     task->readySerial = ++_readySerial;
-    _cpu->ResetState();
-    _cpu->SaveState(task->cpu);
+    ResetTaskCpu(*task);
     _tasks.push_back(std::move(task));
     return _tasks.back().get();
+}
+
+/// A fresh CPU state for the task, with its own THREADPTR. On the board FreeRTOS points THREADPTR at the TLS area it
+/// puts at the top of each task's stack, so every task has a distinct non-zero value; apps read it as the task's
+/// identity (HMM2's pthread keys and audio lock owner, `rur.threadptr`) and refuse to start on 0. The end of the
+/// task's stack block gives the same: non-zero, distinct among live tasks, kept in the task's saved state.
+void EspAppHost::ResetTaskCpu(Task& task)
+{
+    _cpu->ResetState();
+    _cpu->SetThreadPointer(task.stack + task.stackSize);
+    _cpu->SaveState(task.cpu);
 }
 
 EspAppHost::Task* EspAppHost::FindTask(uint32_t id)
@@ -697,8 +707,7 @@ void EspAppHost::Fault(Task& task, const IEspCpu::Result& result)
         task.callRunning = false;
         task.hasPending = false;
         task.state = TaskState::HostIdle;
-        _cpu->ResetState();
-        _cpu->SaveState(task.cpu);
+        ResetTaskCpu(task);
         CallDone(call.kind, static_cast<uint32_t>(kZmError));
     }
     else
@@ -2201,8 +2210,7 @@ void EspAppHost::ForceCleanup()
         host->callRunning = false;
         host->hasPending = false;
         host->state = TaskState::HostIdle;
-        _cpu->ResetState();
-        _cpu->SaveState(host->cpu);
+        ResetTaskCpu(*host);
     }
     _inCommand = false;
     if (_app.ftOpened && _ports.linkRead)

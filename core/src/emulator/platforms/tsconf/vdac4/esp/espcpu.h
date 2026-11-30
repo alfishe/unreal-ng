@@ -80,6 +80,8 @@ public:
     virtual uint32_t CallResult() = 0;
     /// A fresh state: windows reset, PS for user code, nothing live
     virtual void ResetState() = 0;
+    /// THREADPTR (user register 231): the task identity the board's FreeRTOS gives every task
+    virtual void SetThreadPointer(uint32_t value) = 0;
 
     /// Whole CPU state (registers, windows, loop, FPU, CCOUNT), plain bytes
     virtual void SaveState(std::vector<uint8_t>& out) const = 0;

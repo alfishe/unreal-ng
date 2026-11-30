@@ -444,7 +444,8 @@ board's bit for bit.
 **Implemented so far (`espapphost.cpp`).** A simplification of the above: in each 1 ms slice the two
 highest-priority ready tasks run (no pinning); host tasks are `loop` (priority 1: main, start, command) and `net`
 (priority 2: poll every 2 ms while `loop` is idle). Stop kills the app tasks without calling `app->stop()` and
-releases in the firmware's order. Per-task THREADPTR and pinning come with HMM2.
+releases in the firmware's order. Each task gets its own non-zero THREADPTR at creation (the end of its stack
+block, kept in its saved CPU state; `EspAppHost::ResetTaskCpu`); pinning comes with HMM2.
 
 ### 8.5 Wiring in the machine (implemented)
 

@@ -308,7 +308,8 @@ void PortDecoder_Profi::SyncTurbo()
     uint8_t den = 1;
     if (hires)
     {
-        ratio = ProfiHiresClockNum(_board.palette, ProfiClampZq3(_context->config.profi_zq3_mhz), turbo);
+        ratio = ProfiHiresClockNum(_board.palette, ProfiClampZq3(_context->config.profi_zq3_mhz), turbo,
+                                   ProfiKarabas(_context->config));
         den = kProfiHiresClockDen;
     }
     const uint8_t currentDen = _state->hw_clock_den > 1 ? _state->hw_clock_den : 1;
@@ -341,7 +342,8 @@ void PortDecoder_Profi::SyncFrame(bool hires)
 
 uint8_t PortDecoder_Profi::TtdClockUnits() const
 {
-    return ProfiTtdClockUnits(_board.palette, ProfiClampZq3(_context->config.profi_zq3_mhz));
+    return ProfiTtdClockUnits(_board.palette, ProfiClampZq3(_context->config.profi_zq3_mhz),
+                              ProfiKarabas(_context->config));
 }
 
 void PortDecoder_Profi::OnMachineStep([[maybe_unused]] uint32_t t)
@@ -360,7 +362,10 @@ void PortDecoder_Profi::SyncWaits()
     const bool pressed = _state->profi.turboSwitch != 0;
     // In hi-res the v5 arbiter waits whatever SB8 says (design-hires.md H3)
     const bool hires = (_state->pDFFD & 0x80) != 0;
-    const bool wanted = _board.palette ? (!config.profi_wait_pentagon || pressed || hires) : pressed;
+    // The Karabas-Pro clone has none of them (ProfiKarabas)
+    const bool wanted = ProfiKarabas(config) ? false
+                        : _board.palette     ? (!config.profi_wait_pentagon || pressed || hires)
+                                             : pressed;
     if (wanted == _waitsInstalled)
         return;
 
@@ -1176,6 +1181,7 @@ void PortDecoder_Profi::AddTTDBoardSettings(ttd::TTDConfigFingerprint& fp) const
     fp.Add("profi.turbo", c.profi_turbo);
     fp.Add("profi.cpm", c.profi_cpm);
     fp.Add("profi.dffd_decode", c.profi_dffd_decode);
+    fp.Add("profi.karabas", c.profi_karabas);
     fp.Add("profi.ext_ports", c.profi_ext_ports);   // cpm / sys / v003: a recording made under another decode is refused
 }
 ProfiKeyboard ProfiKeyboardInForce(const EmulatorContext* context)
