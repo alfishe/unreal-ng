@@ -3,9 +3,13 @@
 #include "ttdvdac4.h"
 
 #include <algorithm>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <mutex>
+#include <thread>
 
 #include "emulator/platforms/tsconf/vdac4/esp/espapphost.h"
 #include "emulator/platforms/tsconf/vdac4/esp/espxtensaruntime.h"
@@ -399,6 +403,124 @@ TTDDeviceDescriptor TTDVdac4Esp::TTDDescribe() const
 /// endregion </Vdac4Esp>
 
 /// region <Vdac4EspCpu>
+
+/// The Quake II core of a replay on its own thread (ttd-design.md §13). The ESP's replay reads nothing of the core
+/// (its LINK reads come from the journal), so the core's work only has to follow the ESP's writes in order, each at
+/// the ESP's time it had: Write queues them, the thread runs them (Vdac4BomzhCore::LinkWriteAt), Mark queues a
+/// window capture of the core at that point. Drain waits until the thread ran all; only then may anyone else touch
+/// the core or the window's core part
+class TTDVdac4EspCpu::Q2Feeder
+{
+public:
+    Q2Feeder() : _thread([this]() { Run(); }) {}
+    ~Q2Feeder()
+    {
+        {
+            std::lock_guard<std::mutex> lock(_lock);
+            _stop = true;
+        }
+        _wake.notify_one();
+        _thread.join();
+    }
+    Q2Feeder(const Q2Feeder&) = delete;
+    Q2Feeder& operator=(const Q2Feeder&) = delete;
+
+    /// Writes go to `core`, captures into `window` until Drain
+    void Begin(Vdac4BomzhCore* core, ScrubWindow* window)
+    {
+        _core = core;
+        _window = window;
+    }
+    void Write(uint32_t address, uint32_t value)
+    {
+        _filling.push_back({_core->ClockNs(), address, value});
+        if (_filling.size() >= kBatch)
+            Hand();
+    }
+    void Mark()
+    {
+        _filling.push_back({0, kMarkAddress, 0});
+        Hand();
+    }
+    void Drain()
+    {
+        Hand();
+        std::unique_lock<std::mutex> lock(_lock);
+        _done.wait(lock, [this]() { return _queue.empty() && !_busy; });
+    }
+
+private:
+    struct Item
+    {
+        uint64_t ns;
+        uint32_t address;
+        uint32_t value;
+    };
+    /// No LINK address (the core's end at 0x80000): a capture
+    static constexpr uint32_t kMarkAddress = UINT32_MAX;
+    static constexpr size_t kBatch = 2048;
+
+    void Hand()
+    {
+        if (_filling.empty())
+            return;
+        {
+            std::lock_guard<std::mutex> lock(_lock);
+            _queue.push_back(std::move(_filling));
+            if (!_spare.empty())
+            {
+                _filling = std::move(_spare.back());
+                _spare.pop_back();
+            }
+            else
+                _filling = {};
+        }
+        _filling.clear();
+        _filling.reserve(kBatch);
+        _wake.notify_one();
+    }
+
+    void Run()
+    {
+        std::unique_lock<std::mutex> lock(_lock);
+        for (;;)
+        {
+            _wake.wait(lock, [this]() { return _stop || !_queue.empty(); });
+            if (_queue.empty())
+                return;  // _stop
+            std::vector<Item> batch = std::move(_queue.front());
+            _queue.pop_front();
+            _busy = true;
+            lock.unlock();
+            for (const Item& item : batch)
+            {
+                if (item.address == kMarkAddress)
+                    WindowAppendQ2(*_window, _core);
+                else
+                    _core->LinkWriteAt(item.address, item.value, item.ns);
+            }
+            batch.clear();
+            lock.lock();
+            _spare.push_back(std::move(batch));
+            _busy = false;
+            if (_queue.empty())
+                _done.notify_all();
+        }
+    }
+
+    Vdac4BomzhCore* _core = nullptr;
+    ScrubWindow* _window = nullptr;
+    std::vector<Item> _filling;  ///< the producer's (the replay's thread)
+    std::mutex _lock;
+    std::condition_variable _wake, _done;
+    std::deque<std::vector<Item>> _queue;
+    std::vector<std::vector<Item>> _spare;
+    bool _busy = false;
+    bool _stop = false;
+    std::thread _thread;  ///< last: starts once the rest is made
+};
+
+TTDVdac4EspCpu::~TTDVdac4EspCpu() = default;
 
 TTDVdac4EspCpu::TTDVdac4EspCpu(Vdac4Board& board) : _board(board)
 {
@@ -808,23 +930,50 @@ bool TTDVdac4EspCpu::TTDLoadStateWithoutRegions(const uint8_t* state, size_t siz
             _stats.lastDivergence = _loadDivergence = "the Quake II core of the keyframe does not run";
         }
     }
+    // Its work goes to the feeder's thread (Q2Feeder): the core follows the ESP's writes while the ESP runs on
+    if (q2 != nullptr && !_feeder)
+        _feeder = std::make_unique<Q2Feeder>();
     struct FeedQ2
     {
         vdac4::EspAppHost& host;
-        explicit FeedQ2(vdac4::EspAppHost& h, Vdac4Tang* tang) : host(h)
+        Q2Feeder* feeder;
+        FeedQ2(vdac4::EspAppHost& h, Q2Feeder* f, Vdac4BomzhCore* core, ScrubWindow& window) : host(h), feeder(f)
         {
-            if (tang == nullptr)
+            if (core == nullptr)
+            {
+                feeder = nullptr;
                 return;
-            host.SetReplayLinkSink(
-                [tang](uint32_t address, uint32_t value) { tang->Q2ReplayLinkWrite(address, value); },
-                [tang](uint32_t ftAddress, const uint8_t* words, size_t count) {
-                    tang->Q2ReplayLinkFtWrite(ftAddress, words, count);
-                });
+            }
+            feeder->Begin(core, &window);
+            host.SetReplayLinkSink([f](uint32_t address, uint32_t value) { f->Write(address, value); },
+                                   [f](uint32_t ftAddress, const uint8_t* words, size_t count) {
+                                       // Vdac4Tang::Q2ReplayLinkFtWrite's writes
+                                       f->Write(Vdac4Tang::LinkFtAddr, ftAddress);
+                                       for (size_t i = 0; i < count; ++i)
+                                       {
+                                           const uint8_t* p = words + 4 * i;
+                                           f->Write(Vdac4Tang::LinkFtData,
+                                                    static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+                                                        (static_cast<uint32_t>(p[2]) << 16) |
+                                                        (static_cast<uint32_t>(p[3]) << 24));
+                                       }
+                                   });
         }
-        ~FeedQ2() { host.SetReplayLinkSink({}, {}); }
+        /// The core has run every write so far (its state, its SDRAM and the window's core part are whole)
+        void Drain()
+        {
+            if (feeder != nullptr)
+                feeder->Drain();
+        }
+        ~FeedQ2()
+        {
+            Drain();
+            if (feeder != nullptr)
+                host.SetReplayLinkSink({}, {});
+        }
         FeedQ2(const FeedQ2&) = delete;
         FeedQ2& operator=(const FeedQ2&) = delete;
-    } feed(host, q2 ? &tang : nullptr);
+    } feed(host, _feeder.get(), q2, _window);
 
     size_t from = 0;
     std::string error;
@@ -855,8 +1004,13 @@ bool TTDVdac4EspCpu::TTDLoadStateWithoutRegions(const uint8_t* state, size_t siz
             bool back = host.LoadState(e.state.data(), e.state.size());
             if (back && q2 != nullptr)
             {
-                Vdac4EspStateReader r(e.q2State.data(), e.q2State.size());
-                back = q2->Load(r);
+                back = j < _window.core.states.size();
+                if (back)
+                {
+                    const std::vector<uint8_t>& q2State = _window.core.states[j];
+                    Vdac4EspStateReader r(q2State.data(), q2State.size());
+                    back = q2->Load(r);
+                }
             }
             if (!back)
             {
@@ -896,6 +1050,15 @@ bool TTDVdac4EspCpu::TTDLoadStateWithoutRegions(const uint8_t* state, size_t siz
         }
         // On to the journal's end, capture by capture: each one the window does not hold yet goes into it
         const bool growing = from == _window.entries.back().length && _window.at + 1 == _window.entries.size();
+        // The ESP memory is the shadow's now: from here the write watch tells the pages a capture compares (on for
+        // the replay when no recording keeps it on)
+        const bool watchOn = growing && !_memWatch && host.WatchWrites(true);
+        _windowWatch = growing && (_memWatch || watchOn);
+        if (_windowWatch)
+        {
+            _writes.clear();
+            _windowWatch = !host.TakeWrites(_writes);
+        }
         for (uint32_t bound : blob.bounds)
         {
             if (bound <= from || bound >= journal.size())
@@ -916,6 +1079,11 @@ bool TTDVdac4EspCpu::TTDLoadStateWithoutRegions(const uint8_t* state, size_t siz
             host.JournalBegin();  // stopped inside: the journal starts here (the next capture keys anyway)
         if (replayed && growing && !atPoint)
             WindowAppend(static_cast<uint32_t>(journal.size()), q2);
+        feed.Drain();
+        _window.bytes += std::exchange(_window.core.bytes, 0);
+        _windowWatch = false;
+        if (watchOn)
+            (void)host.WatchWrites(false);
         if (replayed && growing && journal.size() > _window.journal.size())
             _window.journal = journal;
         if (!replayed)
@@ -976,6 +1144,7 @@ bool TTDVdac4EspCpu::TTDLoadStateWithoutRegions(const uint8_t* state, size_t siz
         if (prev > from && prev < journal.size())
         {
             replayed = host.JournalReplay(journal.data(), journal.size(), from, prev, error);
+            feed.Drain();
             if (replayed)
                 KeepReplayPoint(keyHash, journal.data(), prev, q2 != nullptr);
             from = prev;
@@ -985,6 +1154,7 @@ bool TTDVdac4EspCpu::TTDLoadStateWithoutRegions(const uint8_t* state, size_t siz
             replayed = host.JournalReplay(journal.data(), journal.size(), from, journal.size(), error);
         else
             host.JournalBegin();  // stopped inside: the journal starts here (the next capture keys anyway)
+        feed.Drain();
     }
     _stats.replayedBytes += journal.size() - std::min(journal.size(), from);
     // The memory too (§6.3): the replay's writes the watch holds are of no use, the whole memory is hashed once
@@ -1099,15 +1269,45 @@ void TTDVdac4EspCpu::WindowAppend(uint32_t length, Vdac4BomzhCore* q2)
     vdac4::EspAppHost& host = _board.Runtime().Host();
     if (!w.entries.empty())
     {
-        // The pages that changed since the capture before: the shadow holds that capture's memory
+        // The pages that changed since the capture before: the shadow holds that capture's memory. With the write
+        // watch only the pages written since are compared (the others are the shadow's)
+        bool watched = false;
+        if (_windowWatch)
+        {
+            _writes.clear();
+            watched = !host.TakeWrites(_writes);
+            _windowWatch = watched;
+        }
+        size_t offsets[3] = {0, 0, 0};
+        if (watched)
+        {
+            for (size_t r = 1; r < 3; ++r)
+                offsets[r] = offsets[r - 1] + (RegionSize(r - 1) + kTTDPieceSize - 1) / kTTDPieceSize;
+            _pieceDirty.assign(offsets[2] + (RegionSize(2) + kTTDPieceSize - 1) / kTTDPieceSize, 0);
+            for (const auto& [ptr, length] : _writes)
+                for (size_t r = 0; r < 3; ++r)
+                {
+                    const uint8_t* base = RegionBytes(r);
+                    const size_t size = RegionSize(r);
+                    if (ptr < base || ptr >= base + size)
+                        continue;
+                    const size_t from = static_cast<size_t>(ptr - base);
+                    const size_t to = std::min(size, from + length);
+                    for (size_t p = from / kTTDPieceSize; p * kTTDPieceSize < to; ++p)
+                        _pieceDirty[offsets[r] + p] = 1;
+                    break;
+                }
+        }
         WindowStep step;
-        for (size_t r = 0; r < 4; ++r)
+        for (size_t r = 0; r < 3; ++r)
         {
             size_t size = 0;
             const uint8_t* live = WindowRegion(r, q2, size);
             uint8_t* shadow = w.shadow[r].data();
             for (size_t at = 0; at < size; at += kTTDPieceSize)
             {
+                if (watched && !_pieceDirty[offsets[r] + at / kTTDPieceSize])
+                    continue;
                 const size_t n = std::min<size_t>(kTTDPieceSize, size - at);
                 if (std::memcmp(live + at, shadow + at, n) == 0)
                     continue;
@@ -1115,8 +1315,7 @@ void TTDVdac4EspCpu::WindowAppend(uint32_t length, Vdac4BomzhCore* q2)
                 step.before.insert(step.before.end(), shadow + at, shadow + at + n);
                 step.after.insert(step.after.end(), live + at, live + at + n);
                 std::memcpy(shadow + at, live + at, n);
-                if (r < 3)
-                    WindowRehash(r, at / kTTDPieceSize);
+                WindowRehash(r, at / kTTDPieceSize);
             }
         }
         w.bytes += step.before.size() + step.after.size() + step.pages.size() * sizeof(uint32_t);
@@ -1126,15 +1325,45 @@ void TTDVdac4EspCpu::WindowAppend(uint32_t length, Vdac4BomzhCore* q2)
     e.length = length;
     host.SaveState(e.state);
     e.reads = host.JournalReadMap();
-    if (q2 != nullptr)
-    {
-        Vdac4EspStateWriter writer(e.q2State);
-        q2->Save(writer);
-    }
-    w.bytes += e.state.size() + e.q2State.size() + e.reads.size() * 16;
+    w.bytes += e.state.size() + e.reads.size() * 16;
     w.at = w.entries.size() - 1;
+    // The core's part where the core is: on the feeder's thread once it ran the writes so far
+    if (q2 != nullptr && _feeder)
+        _feeder->Mark();
+    else
+        WindowAppendQ2(w, q2);
     if (w.bytes > kWindowBytesLimit)
         w.full = true;
+}
+
+void TTDVdac4EspCpu::WindowAppendQ2(ScrubWindow& w, Vdac4BomzhCore* q2)
+{
+    WindowQ2& c = w.core;
+    std::vector<uint8_t>& state = c.states.emplace_back();
+    if (q2 == nullptr)
+        return;
+    if (c.states.size() > 1 && q2->Memory() != nullptr && w.shadow[3].size() == Vdac4BomzhCore::kMemoryBytes)
+    {
+        WindowStep step;
+        const uint8_t* live = q2->Memory();
+        uint8_t* shadow = w.shadow[3].data();
+        for (size_t at = 0; at < Vdac4BomzhCore::kMemoryBytes; at += kTTDPieceSize)
+        {
+            if (std::memcmp(live + at, shadow + at, kTTDPieceSize) == 0)
+                continue;
+            step.pages.push_back(static_cast<uint32_t>(3u << 24 | at / kTTDPieceSize));
+            step.before.insert(step.before.end(), shadow + at, shadow + at + kTTDPieceSize);
+            step.after.insert(step.after.end(), live + at, live + at + kTTDPieceSize);
+            std::memcpy(shadow + at, live + at, kTTDPieceSize);
+        }
+        c.bytes += step.before.size() + step.after.size() + step.pages.size() * sizeof(uint32_t);
+        c.steps.push_back(std::move(step));
+    }
+    else if (c.states.size() > 1)
+        c.steps.emplace_back();
+    Vdac4EspStateWriter writer(state);
+    q2->Save(writer);
+    c.bytes += state.size();
 }
 
 void TTDVdac4EspCpu::WindowMoveTo(size_t to, Vdac4BomzhCore* q2)
@@ -1156,10 +1385,22 @@ void TTDVdac4EspCpu::WindowMoveTo(size_t to, Vdac4BomzhCore* q2)
                 WindowRehash(r, page & 0xFFFFFF);
         }
     };
+    // The core's steps beside the ESP's, one per capture after the first (none while the core does not run)
+    const bool core = w.core.steps.size() == w.steps.size();
     while (w.at > to)
-        apply(w.steps[--w.at], true);
+    {
+        --w.at;
+        apply(w.steps[w.at], true);
+        if (core)
+            apply(w.core.steps[w.at], true);
+    }
     while (w.at < to)
-        apply(w.steps[w.at++], false);
+    {
+        apply(w.steps[w.at], false);
+        if (core)
+            apply(w.core.steps[w.at], false);
+        ++w.at;
+    }
     WindowSyncLive(q2);
 }
 

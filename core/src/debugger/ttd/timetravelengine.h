@@ -44,6 +44,8 @@
 #include "debugger/ttd/engine/ttdtime.h"
 #include "debugger/ttd/engine/ttdwriteindex.h"
 
+class ThreadPool;
+
 namespace ttd
 {
 
@@ -875,6 +877,11 @@ private:
         std::vector<std::unique_ptr<uint8_t[]>> chunks;   ///< the slots' bytes, kChunkPieces each
     };
     DecodedMemory _decodedMemory;
+    /// RestoreToMemory decodes the pieces into memory on this many threads (the caller one of them) once there are
+    /// kParallelRestorePieces of them; the pool is made on first use
+    static constexpr int kRestoreThreads = 4;
+    static constexpr int kParallelRestorePieces = 64;
+    std::unique_ptr<ThreadPool> _decodePool;
     TTDSegmentWindowScratch _windowScratch;   ///< ReadBackSegmentWindow's buffers
     /// Every region has a full table at @p cp, in memory or evicted with its segment
     bool HoldsFullTables(const TTDEngineCheckpoint& cp) const;
