@@ -7,9 +7,12 @@
 
 namespace unrealdisk::testing
 {
+/// The repository's testdata/ (testpaths.cpp)
+const char* TestDataDir();
+
 inline std::string TestDataPath(const std::string& relative)
 {
-    return std::string(UNREAL_DISK_TESTDATA_DIR) + "/" + relative;
+    return std::string(TestDataDir()) + "/" + relative;
 }
 
 /// A fresh folder under the system temp directory for one test

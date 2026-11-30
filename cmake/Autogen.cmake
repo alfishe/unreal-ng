@@ -25,6 +25,49 @@ include_guard(GLOBAL)
 # input includes needs AUTOGEN_TARGET_DEPENDS on that dependency.
 set(CMAKE_AUTOGEN_ORIGIN_DEPENDS OFF)
 
+# moc without the emulator's include folders (core/, its build folder's core/ and generated/). A Qt target that links
+# core gets its ~35 include folders, and moc followed our headers' includes into the whole emulator: ~400 headers
+# per moc of unreal-qt. moc needs none of them (macros it expands come from Qt and from -D), and with them the mocs
+# hardly run in parallel: unreal-qt's autogen took 80 s with one moc at a time, 19 s with 8, 22.5 s with 32 (the
+# default) and 6.8 s without these folders, with all 120 moc files byte for byte the same (Windows build host,
+# MinGW, 2026-11-29). In a build it was the critical path: 42 s under load, its compiles waiting for it.
+# A moc input that needs a macro from an emulator header shows as a changed moc file: name the folder in the
+# target's AUTOMOC_INCLUDE_DIRECTORIES. Needs CMake 4.1 (AUTOMOC_INCLUDE_DIRECTORIES); older ones keep all folders.
+# -DUNREAL_MOC_CORE_INCLUDES=ON keeps them too.
+option(UNREAL_MOC_CORE_INCLUDES "Pass the emulator's include folders (core/) to moc" OFF)
+if (NOT UNREAL_MOC_CORE_INCLUDES AND CMAKE_VERSION VERSION_GREATER_EQUAL 4.1)
+    get_filename_component(_unreal_root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+    set(_unreal_moc_skip)
+    foreach (_dir "${_unreal_root}/core" "${CMAKE_BINARY_DIR}/core" "${CMAKE_BINARY_DIR}/generated")
+        string(REGEX REPLACE "([][+.*?()^$|\\\\])" "\\\\\\1" _dir "${_dir}")
+        list(APPEND _unreal_moc_skip "^${_dir}(/|$)")
+    endforeach ()
+    list(JOIN _unreal_moc_skip "|" UNREAL_MOC_SKIP_INCLUDES)
+    set(UNREAL_MOC_SKIP_INCLUDES "${UNREAL_MOC_SKIP_INCLUDES}" CACHE INTERNAL "Include folders moc does not get")
+
+    # Every AUTOMOC target of the build, once all exist (end of the top folder): the filter names the target, a
+    # $<TARGET_PROPERTY:prop> without one is refused in autogen's context. A target that sets the property keeps it
+    function(_unreal_moc_without_core dir)
+        get_property(_targets DIRECTORY "${dir}" PROPERTY BUILDSYSTEM_TARGETS)
+        foreach (_t IN LISTS _targets)
+            get_property(_automoc TARGET ${_t} PROPERTY AUTOMOC)
+            get_property(_set TARGET ${_t} PROPERTY AUTOMOC_INCLUDE_DIRECTORIES SET)
+            if (_automoc AND NOT _set)
+                set_property(TARGET ${_t} PROPERTY AUTOMOC_INCLUDE_DIRECTORIES
+                    "$<FILTER:$<TARGET_PROPERTY:${_t},INCLUDE_DIRECTORIES>,EXCLUDE,${UNREAL_MOC_SKIP_INCLUDES}>")
+            endif ()
+        endforeach ()
+        get_property(_subdirs DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
+        foreach (_sub IN LISTS _subdirs)
+            _unreal_moc_without_core("${_sub}")
+        endforeach ()
+    endfunction()
+    function(_unreal_moc_without_core_of_root)
+        _unreal_moc_without_core("${CMAKE_SOURCE_DIR}")
+    endfunction()
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _unreal_moc_without_core_of_root)
+endif ()
+
 option(UNREAL_MOC_SYSTEM_INCLUDES "Pass the compiler's own include folders to moc (MinGW)" OFF)
 
 if (NOT MINGW OR UNREAL_MOC_SYSTEM_INCLUDES)

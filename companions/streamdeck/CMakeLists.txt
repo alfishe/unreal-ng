@@ -96,8 +96,10 @@ add_executable(streamdeck-tests EXCLUDE_FROM_ALL ${SD_TEST_SOURCES})
 target_compile_options(streamdeck-tests PRIVATE ${SD_WARNINGS})
 target_link_libraries(streamdeck-tests PRIVATE sdb)
 # the source tree's data/ (the shipped catalogue, $data paths; not a copy in bin/) and the generator's fixture
-target_compile_definitions(streamdeck-tests PRIVATE "SDB_TEST_SOURCE_DATA=\"${SD_SOURCE_DATA}\""
-    "SDB_TEST_TOOLS_DIR=\"${SD_DIR}/tools\"")
+# (absolute paths: only on the two sources that read them, so the other test objects stay the same in every checkout
+# and come from the shared compiler cache in a new worktree or clone)
+set_source_files_properties(${SD_DIR}/tests/daemondecks_test.cpp ${SD_DIR}/tests/scenariov2_test.cpp PROPERTIES
+    COMPILE_DEFINITIONS "SDB_TEST_SOURCE_DATA=\"${SD_SOURCE_DATA}\";SDB_TEST_TOOLS_DIR=\"${SD_DIR}/tools\"")
 
 # ---------------------------------------------------------------- Stream Deck Studio (Qt; skipped without Qt)
 add_subdirectory(studio)

@@ -181,7 +181,7 @@ any debug info (a hit there is far slower than on Linux), and so does the link o
 
 ## Qt autogen
 
-`cmake/Autogen.cmake` (root and standalone `unreal-qt` configure) sets two things for every AUTOMOC target:
+`cmake/Autogen.cmake` (root and standalone `unreal-qt` configure) sets three things for every AUTOMOC target:
 
 - **Autogen does not wait for its target's dependencies** (`CMAKE_AUTOGEN_ORIGIN_DEPENDS OFF`). By default `unreal-qt`'s
   moc waited for `core`, the catalogue tools and the copy of the runtime data, and its compiles waited for moc. A header
@@ -191,10 +191,24 @@ any debug info (a hit there is far slower than on Linux), and so does the link o
   182 `unreal-qt` headers stayed byte for byte the same. Imported targets of the root folder lose those folders from
   their include folders (MSYS2's OpenSSL names `mingw64/include`), so the compile lines stay as before.
   `-DUNREAL_MOC_SYSTEM_INCLUDES=ON` keeps CMake's default.
+- **moc without the emulator's include folders** (`core/`, the build folder's `core/` and `generated/`), through
+  `AUTOMOC_INCLUDE_DIRECTORIES` (CMake 4.1; older ones keep all folders). A Qt target linking `core` passed moc ~35
+  more folders, and moc followed our headers' includes into ~400 emulator headers per header; with them the mocs
+  hardly ran in parallel (`unreal-qt`: 80 s one at a time, 22.5 s with 32). Without them: 6.8 s, and every moc file of
+  every Qt target stayed byte for byte the same (macOS 256, MinGW 254, MSVC 256 files). A moc input that needs a
+  macro from an emulator header shows as a changed moc file: name the folder in that target's
+  `AUTOMOC_INCLUDE_DIRECTORIES` (a target that sets the property keeps it). `-DUNREAL_MOC_CORE_INCLUDES=ON` keeps them.
 
 Measured 2026-11-29 on the Windows build host, MinGW, `all` + `core-tests`, a new build folder from the master cache:
 179 s before, 164 s with moc alone, 115 s with both (`unreal-qt`'s autogen 86 s before, 39 s after). MSVC, the same
-build: 91 / 113 s before, 105 / 85 s after (the host was shared: the same within noise).
+build: 91 / 113 s before, 105 / 85 s after (the host was shared: the same within noise). Without the emulator's
+folders, the same MinGW build in a new clone: 112 / 93 s before, 89 / 83 s after (`unreal-qt`'s autogen 54 / 44 s
+under load, then 19 / 18 s). The autogen targets alone: MinGW 33 -> 14 s, MSVC 34 -> 16 s, macOS 52 -> 12 s.
+
+The test programs' data folders (unreal-asm, unreal-disk, Stream Deck tests) reach only one source each
+(`tests/testpaths.cpp`, or the two Stream Deck tests that read them): an absolute path in a target-wide `-D` made
+every object of the target differ per checkout, and a new worktree or clone compiled ~100 of them again instead of
+taking them from the master cache (97 misses before, 14 after, MinGW). Keep checkout paths off target-wide flags.
 
 ## Landing on master
 

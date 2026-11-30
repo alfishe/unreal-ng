@@ -2,6 +2,7 @@
 
 // Reading the library's own test data (testdata/, decision D-14)
 
+#include <cstdint>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -9,9 +10,13 @@
 
 namespace unrealasm::testing
 {
+/// The library's testdata/ and the repository's testdata/ when embedded in unreal-ng (testpaths.cpp)
+const char* TestDataDir();
+const char* RepoTestDataDir();
+
 inline std::string TestDataPath(const std::string& relative)
 {
-    return std::string(UNREAL_ASM_TESTDATA_DIR) + "/" + relative;
+    return std::string(TestDataDir()) + "/" + relative;
 }
 
 inline std::vector<uint8_t> ReadTestData(const std::string& relative)

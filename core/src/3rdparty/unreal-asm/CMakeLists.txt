@@ -314,13 +314,16 @@ function(unrealasm_add_tests)
         ${UNREAL_ASM_DIR}/tests/sync_test.cpp
         ${UNREAL_ASM_DIR}/tests/diskfiles_test.cpp
         ${UNREAL_ASM_DIR}/tests/compress_test.cpp
+        ${UNREAL_ASM_DIR}/tests/testpaths.cpp
     )
     target_link_libraries(unreal-asm-tests PRIVATE unreal-asm unreal-asm-tools-common gtest)
     target_include_directories(unreal-asm-tests PRIVATE ${UNREAL_ASM_DIR}/src ${UNREAL_ASM_DIR}/tests)
     # The repository's disk images (testdata/loaders/...) when embedded in unreal-ng; the tests needing them skip outside
     get_filename_component(UNREAL_ASM_REPO_TESTDATA ${UNREAL_ASM_DIR}/../../../../testdata ABSOLUTE)
-    target_compile_definitions(unreal-asm-tests PRIVATE UNREAL_ASM_TESTDATA_DIR="${UNREAL_ASM_DIR}/testdata"
-                               UNREAL_ASM_REPO_TESTDATA_DIR="${UNREAL_ASM_REPO_TESTDATA}")
+    # Only testpaths.cpp sees the absolute paths: on the whole target they made every test object differ per checkout,
+    # and a new worktree or clone compiled all of them again instead of taking them from the shared compiler cache
+    set_source_files_properties(${UNREAL_ASM_DIR}/tests/testpaths.cpp PROPERTIES COMPILE_DEFINITIONS
+        "UNREAL_ASM_TESTDATA_DIR=\"${UNREAL_ASM_DIR}/testdata\";UNREAL_ASM_REPO_TESTDATA_DIR=\"${UNREAL_ASM_REPO_TESTDATA}\"")
     target_compile_options(unreal-asm-tests PRIVATE ${UNREAL_ASM_WARNINGS_LIST})
     if (MINGW)
         # Runs without the MinGW runtime DLLs on the path, as core-tests does

@@ -12,6 +12,8 @@
 #include "unrealdisk/floppyformats.h"
 #include "unrealdisk/loaders/loader_trd.h"
 
+#include "testdata.h"
+
 using namespace unrealasm;
 using namespace unrealasm::containers;
 using namespace unrealasm::tools;
@@ -53,7 +55,7 @@ TEST(DiskFiles_Test, TrdosPutAndReadBack)
 
 TEST(DiskFiles_Test, Plus3FilesKeepTheirExtension)
 {
-    const std::filesystem::path blank = std::filesystem::path(UNREAL_ASM_REPO_TESTDATA_DIR) / "loaders/dsk/plus3-blank.dsk";
+    const std::filesystem::path blank = std::filesystem::path(unrealasm::testing::RepoTestDataDir()) / "loaders/dsk/plus3-blank.dsk";
     if (!std::filesystem::exists(blank))
         GTEST_SKIP() << "outside the unreal-ng repository";
     std::ifstream in(blank, std::ios::binary);
