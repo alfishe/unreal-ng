@@ -52,9 +52,15 @@ struct ToolResult
 /// region <ToolRegistry>
 
 /// Argument every tool takes (added to each schema by Register, read and removed by the dispatcher): who the reply is
-/// for. "text" (default): content[] holds the human-readable text only. "json": content[] also carries the
-/// structuredContent serialized as JSON, for clients that hand the model only content[]
+/// for. "text" (default): content[] holds the human-readable text only, and no structuredContent goes out. "json":
+/// content[] also carries the structured result serialized as JSON, and structuredContent goes out too
 inline constexpr const char* kResponseFormatArg = "response_format";
+
+/// The tools/call params._meta flag of a program client: `"unreal/structured": true` gets structuredContent with the
+/// text. Without it (agents) the answer is the text alone: Claude Code, Claude Desktop and ChatGPT hand the model the
+/// structuredContent JSON instead of content[] when both come, so the text written for the model was never read
+/// (agent efficiency R3: run_frames 600 characters of JSON for a one-line text, find_last 7 KB)
+inline constexpr const char* kStructuredMeta = "unreal/structured";
 
 using ToolCallback = std::function<void(ToolResult result)>;
 

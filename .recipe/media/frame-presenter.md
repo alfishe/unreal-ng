@@ -69,7 +69,7 @@ capture_media {"action":"window_display_set","display":{"smooth_motion":"off","p
 
 The text has a `present:` line (presenter, VRR or grid, presented / dropped / late, lead, error p50 / p99, the beat,
 screen to sound, the clock, the display rate state, smooth motion in effect and its counters). Read `gpu_ms` from
-`structuredContent.present.gpu_ms` when the text does not show it.
+`present.gpu_ms` of the JSON (`response_format:"json"`) when the text does not show it.
 
 The setup without the counters: `inspect_state {"aspect":"monitor"}` (the process's `video` entry).
 

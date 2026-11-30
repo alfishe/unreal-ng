@@ -21,7 +21,7 @@ reports, batch-verification of a disk/tape library, model-comparison
 # one boot-and-digest cycle (the verification primitive):
 load_software      {"path":"scratch/demo.trd","autostart":true}
 control_execution  {"action":"run_frames","frames":300}      # fixed frame budget — deterministic
-inspect_state      {"aspects":["screen_digest"]}             # → structuredContent.screen_digest.combined
+inspect_state      {"aspects":["screen_digest"]}             # → response_format json: screen_digest.combined
 # repeat the cycle and compare the two digests; compare against the stored golden
 
 # triage on failure:

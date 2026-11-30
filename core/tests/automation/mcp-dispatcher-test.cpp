@@ -297,6 +297,7 @@ TEST_F(McpDispatcher_Test, ToolsCall_RoutesThroughToolHandlerWithDualContent)
     Json::Value arguments;
     arguments["action"] = "list";
     params["arguments"] = arguments;
+    params["_meta"]["unreal/structured"] = true;   // a program client
 
     Json::Value response = DispatchSync(*_dispatcher, *_caller, Rpc("tools/call", params));
 
@@ -333,8 +334,9 @@ TEST_F(McpDispatcher_Test, ToolsCall_ObserverSeesToolAndAction)
     EXPECT_EQ(seen[1], std::make_pair(std::string("search_api"), std::string()));
 }
 
-// By default content[] holds the human-readable text only; response_format "json" adds the structuredContent
-// serialized as JSON text (MCP 2025-06-18) for clients that hand the model only content[] (claude.ai connectors)
+// By default the answer is the text alone: no structuredContent (Claude Code and other agent clients hand the model
+// its JSON instead of the text). A program asks for it in params._meta; response_format "json" gives it too, with the
+// JSON echoed as a second text block (MCP 2025-06-18)
 TEST_F(McpDispatcher_Test, ToolsCall_DefaultReplyIsTextOnly)
 {
     Json::Value params;
@@ -343,7 +345,17 @@ TEST_F(McpDispatcher_Test, ToolsCall_DefaultReplyIsTextOnly)
     Json::Value response = DispatchSync(*_dispatcher, *_caller, Rpc("tools/call", params));
 
     ASSERT_EQ(response["result"]["content"].size(), 1u) << response.toStyledString();
-    EXPECT_TRUE(response["result"].isMember("structuredContent")) << "programs still get the structured result";
+    EXPECT_FALSE(response["result"]["content"][0]["text"].asString().empty());
+    EXPECT_FALSE(response["result"].isMember("structuredContent")) << "an agent reads the text, not the JSON";
+
+    params["_meta"]["unreal/structured"] = true;
+    response = DispatchSync(*_dispatcher, *_caller, Rpc("tools/call", params));
+    ASSERT_EQ(response["result"]["content"].size(), 1u) << "the program gets the text, not an echo";
+    EXPECT_TRUE(response["result"]["structuredContent"].isObject()) << response.toStyledString();
+
+    params["_meta"]["unreal/structured"] = "yes";   // not a bool: not asked
+    response = DispatchSync(*_dispatcher, *_caller, Rpc("tools/call", params));
+    EXPECT_FALSE(response["result"].isMember("structuredContent"));
 }
 
 TEST_F(McpDispatcher_Test, ToolsCall_ResponseFormatJsonEchoesStructuredContentAsText)
@@ -552,8 +564,9 @@ TEST_F(McpDispatcher_Test, ToolsCall_MaxCharsFitsTheWholeAnswer)
     EXPECT_EQ(structured["truncated"]["omitted"]["emulators"].asUInt(), 300u - structured["emulators"].size());
     EXPECT_EQ(structured["truncated"]["max_chars"].asUInt(), 1000u) << "the note names the budget asked for";
 
-    // Text only: content[] gets the whole budget, and structuredContent (read instead of it) the whole budget too
+    // Text only: content[] gets the whole budget, and structuredContent (a program's, asked for) the whole budget too
     params["arguments"].removeMember("response_format");
+    params["_meta"]["unreal/structured"] = true;
     const Json::Value textOnly = DispatchSync(*_dispatcher, *_caller, Rpc("tools/call", params));
     ASSERT_EQ(textOnly["result"]["content"].size(), 1u);
     EXPECT_LE(textOnly["result"]["content"][0]["text"].asString().size(), 1000u);
@@ -653,6 +666,7 @@ TEST_F(McpDispatcher_Test, DebugCodeDisassemble_ListingInTheText)
     params["arguments"]["action"] = "disassemble";
     params["arguments"]["address"] = "0x7396";
     params["arguments"]["count"] = 3;
+    params["_meta"]["unreal/structured"] = true;
     Json::Value response = DispatchSync(*_dispatcher, *_caller, Rpc("tools/call", params));
 
     ASSERT_FALSE(response["result"].isMember("isError")) << response.toStyledString();

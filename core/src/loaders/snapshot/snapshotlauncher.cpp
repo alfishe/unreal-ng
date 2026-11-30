@@ -7,6 +7,8 @@
 #include <thread>
 #include <cctype>
 #include <cstdlib>
+#include <filesystem>
+#include <system_error>
 
 #include "common/logger.h"
 #include "emulator/emulator.h"
@@ -202,6 +204,19 @@ SnapshotLoadResult SnapshotLauncher::Load(const SnapshotLoadRequest& request)
         return out;
     }
     out.emulator = emulator;
+
+    // A file that is not there says so (an agent gives a path relative to its own folder, not the emulator's)
+    {
+        std::error_code ec;
+        if (!request.path.empty() && !std::filesystem::exists(std::filesystem::path(request.path), ec))
+        {
+            out.message = "no such file '" + request.path + "'";
+            if (std::filesystem::path(request.path).is_relative())
+                out.message += " (a relative path is taken from the emulator's folder, " +
+                               std::filesystem::current_path(ec).string() + "; give an absolute path)";
+            return out;
+        }
+    }
 
     // A ZX-Poly module takes a .zxp only and is never replaced by another model (the group would lose a module)
     if (snapshot::IsZXPolyModule(*emulator->GetContext()))

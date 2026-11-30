@@ -284,6 +284,11 @@ void McpDispatcher::Dispatch(const Json::Value& request, IApiCaller& caller, Res
             }
             replyJson = format.asString() == "json";
         }
+        // structuredContent: a program asks for it (params._meta "unreal/structured"), or response_format "json"
+        const bool wantStructured =
+            replyJson || (params.isMember("_meta") && params["_meta"].isObject() &&
+                          params["_meta"].get(kStructuredMeta, false).isBool() &&
+                          params["_meta"].get(kStructuredMeta, false).asBool());
         // max_chars (answer budgets): the whole answer fitted after the tool ran; a bad one refused before it runs
         size_t budget = 0;
         if (argumentsCopy->isObject() && argumentsCopy->isMember(answer_budget::kArg))
@@ -361,7 +366,7 @@ void McpDispatcher::Dispatch(const Json::Value& request, IApiCaller& caller, Res
         }
         // The answer of the call, once: a handler's own done, or the guard's error when a handler threw in one of its
         // asynchronous callbacks (whichever comes first)
-        auto finish = std::make_shared<ToolCallback>([argumentsCopy, id, done, &caller, replyJson, budget](ToolResult result) {
+        auto finish = std::make_shared<ToolCallback>([argumentsCopy, id, done, &caller, replyJson, wantStructured, budget](ToolResult result) {
                 // The user took control back at the GUI during this call (execution arbiter design §6a): whatever the
                 // tool made of the 409, the agent gets the one answer - stop, do not retry, ask the user
                 if (caller.TakeRevoked())
@@ -372,6 +377,9 @@ void McpDispatcher::Dispatch(const Json::Value& request, IApiCaller& caller, Res
                 // The gate opened a session for this call: advise the agent to take control explicitly (once)
                 if (const std::string advice = caller.TakeImplicitAdvice(); !advice.empty())
                     result.text += "\n\n" + advice;
+                // An agent gets the text alone (see kStructuredMeta)
+                if (!wantStructured)
+                    result.structured = Json::Value();
                 // The budget fits what the model reads: content[] (the text alone; with the JSON echo the text a third
                 // and the JSON the rest) and, apart, structuredContent (the clients that read it read it instead)
                 std::string echoText;

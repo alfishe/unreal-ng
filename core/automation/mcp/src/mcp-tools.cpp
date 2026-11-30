@@ -4555,6 +4555,27 @@ void RegisterInspectState(ToolRegistry& registry)
                                 std::string text = value["text"].asString();
                                 while (!text.empty() && text.back() == '\n')
                                     text.pop_back();
+                                // Trailing blanks of each row carry nothing (a ZX screen is 24 rows of 32 cells: ~800
+                                // characters, mostly spaces); the rows stay, so row numbers do
+                                {
+                                    std::string trimmed;
+                                    trimmed.reserve(text.size());
+                                    size_t start = 0;
+                                    while (start <= text.size())
+                                    {
+                                        size_t end = text.find('\n', start);
+                                        if (end == std::string::npos)
+                                            end = text.size();
+                                        size_t last = end;
+                                        while (last > start && text[last - 1] == ' ')
+                                            --last;
+                                        trimmed.append(text, start, last - start);
+                                        if (end < text.size())
+                                            trimmed += '\n';
+                                        start = end + 1;
+                                    }
+                                    text = std::move(trimmed);
+                                }
                                 // The menu bar (highlighted_rows): "> " before its row, "  " before the others
                                 const Json::Value& highlighted = value["highlighted_rows"];
                                 if (highlighted.isArray() && !highlighted.empty())
@@ -4588,7 +4609,7 @@ void RegisterInspectState(ToolRegistry& registry)
                                     text.resize(kOcrTextCap);
                                 out << "\n[screen_ocr]\n" << text;
                                 if (truncated)
-                                    out << "\n(truncated, full text: structuredContent.screen_ocr.text)";
+                                    out << "\n(truncated; response_format \"json\" gives the full text, screen_ocr.text)";
                                 if (value["screen_page"].isUInt() && value["screen_page"].asUInt() == 7)
                                     out << "\n(the shadow screen: page 7)";
                                 const Json::Value& inverse = value["inverse"];
@@ -5641,6 +5662,22 @@ void RegisterInspectState(ToolRegistry& registry)
                                             out << " " << ch[c]["name"].asString() << "=" << ch[c]["volume"].asUInt()
                                                 << (ch[c]["tone_enabled"].asBool() ? "T" : "") << (ch[c]["noise_enabled"].asBool() ? "N" : "")
                                                 << (ch[c]["envelope_enabled"].asBool() ? "E" : "") << "@" << int(ch[c]["frequency_hz"].asDouble()) << "Hz";
+                                        // The register file R0..R15 (keys are " R0 - Channel A - fine tune" ..., in order)
+                                        const Json::Value& regs = chips[i]["registers"];
+                                        if (regs.isObject() && !regs.empty())
+                                        {
+                                            out << "\n    R0-R15 hex:";
+                                            std::vector<std::string> names = regs.getMemberNames();
+                                            std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) {
+                                                return std::stoi(a.substr(a.find('R') + 1)) < std::stoi(b.substr(b.find('R') + 1));
+                                            });
+                                            for (const std::string& n : names)
+                                            {
+                                                char cell[4];
+                                                std::snprintf(cell, sizeof(cell), "%02X", regs[n].asUInt() & 0xFFu);
+                                                out << " " << cell;
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -6232,7 +6269,12 @@ void RegisterTypeInput(ToolRegistry& registry)
                 body["text"] = args["text"].asString();
                 if (args.isMember("delay_frames")) body["delay_frames"] = args["delay_frames"].asUInt();
                 if (args.isMember("tokenized")) body["tokenized"] = args["tokenized"].asBool();
-                ResolveAndForward(args, "POST", "/keyboard/type", &body, caller, "Text queued for typing", done);
+                // tokenized: the route answers once the line is in the editor (it waits for keys queued before it)
+                const bool tokenized = args.isMember("tokenized") && args["tokenized"].asBool();
+                ResolveAndForward(args, "POST", "/keyboard/type", &body, caller,
+                                  tokenized ? "Typed into the BASIC editor; ENTER not pressed (tap ENTER enters the line)"
+                                            : "Text queued for typing (typed over the next frames while the machine runs)",
+                                  done);
                 return;
             }
             if (action == "tap" || action == "press" || action == "release")
@@ -6825,7 +6867,7 @@ std::string CapTextLines(const std::string& text, size_t limit)
     }
     if (more > 0)
     {
-        out += "\n... " + std::to_string(more) + " more line(s) in the structured result";
+        out += "\n... " + std::to_string(more) + " more line(s) (response_format \"json\" lists them all)";
     }
     return out;
 }
@@ -6864,7 +6906,7 @@ std::string FormatTtdBranches(const Json::Value& b, const std::string& id)
     if (total > std::min<uint64_t>(list.size(), kShown))
     {
         out << "\n  ... " << (total - std::min<uint64_t>(list.size(), kShown)) << " more"
-            << (list.size() > kShown ? " in the structured result" : "")
+            << (list.size() > kShown ? " (response_format \"json\" lists them all)" : "")
             << " (narrow with tag / created_by / name_prefix / pinned, or page with offset / limit)";
     }
     if (b["lineage"].isArray() && b["lineage"].size() > 0)
@@ -6949,7 +6991,7 @@ std::string FormatMemorySeries(const Json::Value& b)
         }
     }
     if (rows.size() > shown)
-        out << "\n  ... " << (rows.size() - shown) << " more row(s) in the structured result";
+        out << "\n  ... " << (rows.size() - shown) << " more row(s) (response_format \"json\" lists them all)";
     if (b["restored_frames"].asUInt64() > 0)
         out << "\n" << b["restored_frames"].asUInt64() << " frame(s) read by restoring their checkpoint (their paging is "
             << "not stored)";
@@ -7644,7 +7686,8 @@ void RegisterTimeTravel(ToolRegistry& registry)
     schema["properties"]["addr"]["type"] = "string";
     schema["properties"]["addr"]["description"] =
         "find_last: single Z80 address (integer, '0x5800', '#5800' or '$5800'); with space vram / cache an offset in "
-        "that memory. cause_chain: the memory byte to explain. card_run_to_cursor: the cursor's address on the card";
+        "that memory. cause_chain: the memory byte to explain. memory_at / memory_series: a Z80 address (space cpu, "
+        "with length) instead of space + offset / memory_ranges. card_run_to_cursor: the cursor's address on the card";
     schema["properties"]["space"]["type"] = "string";
     schema["properties"]["space"]["enum"] = Json::Value(Json::arrayValue);
     for (const char* space : {"ram", "vram", "cache", "cpu"})
@@ -7662,7 +7705,7 @@ void RegisterTimeTravel(ToolRegistry& registry)
         "memory_at: byte offset in the space (number, '0x..', '#..'), default 0; space cpu: the Z80 address. "
         "branch_list: rows to skip";
     schema["properties"]["length"]["type"] = "integer";
-    schema["properties"]["length"]["description"] = "memory_at: bytes, default 256, at most 65536";
+    schema["properties"]["length"]["description"] = "memory_at: bytes, default 256, at most 65536; memory_series with addr: bytes, default 1";
     schema["properties"]["memory_ranges"]["type"] = Json::Value(Json::arrayValue);
     schema["properties"]["memory_ranges"]["type"].append("string");
     schema["properties"]["memory_ranges"]["type"].append("array");
@@ -8127,13 +8170,26 @@ void RegisterTimeTravel(ToolRegistry& registry)
             }
             else if (action == "memory_series")
             {
-                if (!(args["memory_ranges"].isString() || args["memory_ranges"].isArray()) || args["memory_ranges"].empty())
+                // addr (+ length, default 1) as find_last and memory_access take it: one CPU range. Agents send it so
+                Json::Value ranges = args["memory_ranges"];
+                const Json::Value cpuAddr = args.isMember("addr") ? NumericOrHex(args["addr"]) : Json::Value();
+                if (!args.isMember("memory_ranges") && (cpuAddr.isUInt() || cpuAddr.isUInt64()) && cpuAddr.asUInt64() <= 0xFFFF)
+                {
+                    const Json::Value length = args.isMember("length") ? NumericOrHex(args["length"]) : Json::Value(1u);
+                    if (!(length.isUInt() || length.isUInt64()) || length.asUInt64() == 0 || length.asUInt64() > 65536)
+                    {
+                        done(ToolResult::Error("Action 'memory_series': 'length' must be 1..65536"));
+                        return;
+                    }
+                    ranges = Hex16(cpuAddr.asUInt()) + ":" + std::to_string(length.asUInt64());
+                }
+                if (!(ranges.isString() || ranges.isArray()) || ranges.empty())
                 {
                     done(ToolResult::Error("Action 'memory_series' requires 'memory_ranges', e.g. '0x5B00:32, "
                                            "ram7:0x1800:768' (from_frame / to_frame / step or frames optional)"));
                     return;
                 }
-                (*body)["ranges"] = args["memory_ranges"];
+                (*body)["ranges"] = ranges;
                 (*body)["format"] = args.isMember("data_format") ? args["data_format"] : Json::Value("hex");
                 for (const char* field : {"from_frame", "to_frame", "step", "frames", "changes_only", "limit", "max_bytes"})
                     if (args.isMember(field))
@@ -8157,18 +8213,36 @@ void RegisterTimeTravel(ToolRegistry& registry)
             else if (action == "memory_at" || action == "memory_diff")
             {
                 const bool at = action == "memory_at";
+                // addr without space (as find_last and memory_access take it): the CPU's address space
+                Json::Value space = args["space"];
+                Json::Value offset = args["offset"];
+                if (at && !args.isMember("space") && args.isMember("addr"))
+                {
+                    const Json::Value cpuAddr = NumericOrHex(args["addr"]);
+                    if (!(cpuAddr.isUInt() || cpuAddr.isUInt64()) || cpuAddr.asUInt64() > 0xFFFF)
+                    {
+                        done(ToolResult::Error("Action 'memory_at': 'addr' must be a CPU address 0..65535 (or give 'space' and "
+                                               "'offset')"));
+                        return;
+                    }
+                    space = "cpu";
+                    offset = cpuAddr;
+                }
                 // space cpu without frame: the machine now
-                const bool cpuNow = at && args["space"].isString() && args["space"].asString() == "cpu";
-                if (!args["space"].isString() ||
+                const bool cpuNow = at && space.isString() && space.asString() == "cpu";
+                if (!space.isString() ||
                     (at ? !args.isMember("frame") && !cpuNow : !(args.isMember("from_frame") && args.isMember("to_frame"))))
                 {
-                    done(ToolResult::Error(at ? "Action 'memory_at' requires 'space' and 'frame' (offset, length optional; "
-                                                "space cpu without frame reads the machine now)"
+                    done(ToolResult::Error(at ? "Action 'memory_at' requires 'addr' (a CPU address) or 'space' + 'offset', "
+                                                "and 'frame' (length optional; without frame a CPU address reads the "
+                                                "machine now)"
                                               : "Action 'memory_diff' requires 'space', 'from_frame' and 'to_frame'"));
                     return;
                 }
-                (*body)["space"] = args["space"];
-                for (const char* field : {"frame", "tinframe", "offset", "length", "from_frame", "to_frame", "limit"})
+                (*body)["space"] = space;
+                if (!offset.isNull())
+                    (*body)["offset"] = offset;
+                for (const char* field : {"frame", "tinframe", "length", "from_frame", "to_frame", "limit"})
                     if (args.isMember(field))
                         (*body)[field] = args[field];
                 if (!at && args.isMember("tinframe"))
@@ -8426,7 +8500,7 @@ void RegisterTimeTravel(ToolRegistry& registry)
                         }
                         if (markers.size() > 32)
                         {
-                            out << "\n... " << (markers.size() - 32) << " more (see structuredContent)";
+                            out << "\n... " << (markers.size() - 32) << " more (response_format \"json\" lists them all)";
                         }
                         out << "\n(replay barriers: seek and reverse search stop at them)";
                         return out.str();
@@ -8550,7 +8624,7 @@ void RegisterTimeTravel(ToolRegistry& registry)
                                     << " page " << (h["phys_page"].isString() ? h["phys_page"].asString() : std::to_string(h["phys_page"].asUInt()));
                             }
                             if (hits.size() > shown)
-                                out << "\n  ... " << (hits.size() - shown) << " more in the structured result";
+                                out << "\n  ... " << (hits.size() - shown) << " more (response_format \"json\" lists them all)";
                             if (b.isMember("pcs_without_hit") && b["pcs_without_hit"].size() > 0)
                             {
                                 // first_per_pc: one hit per PC above; these did not run in the window
@@ -8715,7 +8789,7 @@ void RegisterTimeTravel(ToolRegistry& registry)
                                     out << " page " << h["phys_page"].asUInt();
                             }
                             if (hits.size() > shown)
-                                out << "\n  ... " << (hits.size() - shown) << " more in the structured result";
+                                out << "\n  ... " << (hits.size() - shown) << " more (response_format \"json\" lists them all)";
                             if (b["truncated"].asBool())
                                 out << "\n[TRUNCATED] older accesses remain: go on with before=" << b["next_before"].asUInt64();
                             if (b["blocked"].asBool())
@@ -8794,7 +8868,7 @@ void RegisterTimeTravel(ToolRegistry& registry)
                                 out << " | no context: " << h["context_error"].asString();
                         }
                         if (hits.size() > shown)
-                            out << "\n  ... " << (hits.size() - shown) << " more in the structured result";
+                            out << "\n  ... " << (hits.size() - shown) << " more (response_format \"json\" lists them all)";
                         if (hits.size() > 0)
                             out << "\nSeek to a hit's frame/tinframe to inspect the machine there.";
                         return out.str();

@@ -6,11 +6,14 @@ say what to test, with what, and when.
 
 ## 1. What an agent reads
 
-- A tool answers with `content[]` (text) and `structuredContent` (JSON). Some clients (claude.ai connectors) hand the
-  model **only `content[]`**. A value that is only in `structuredContent` is invisible there.
+- A tool answers with `content[]` (text). `structuredContent` (JSON) goes out only when the call asks for it
+  (`params._meta: {"unreal/structured": true}`, as `mcplib` does, or `response_format: "json"`): Claude Code, Claude
+  Desktop and ChatGPT hand the model that JSON **instead of** the text when both come, claude.ai connectors only the
+  text. An agent reads **only the text**; a value that is only in `structuredContent` is invisible to it.
 - So the default text (`response_format: "text"`) carries the data, not a headline: the bytes of a read, the listing,
   one line per breakpoint / label / trace event, `key=value` fields of a small result (`FlatFields`, `AppendFields`).
-  `response_format: "json"` adds the whole `structuredContent` as JSON text (cut at 64 KB) for the rest.
+  `response_format: "json"` sends `structuredContent` and adds it as JSON text (cut at 64 KB) for the rest. A note
+  pointing at the rest says `response_format "json"`, never `structuredContent` (an agent does not get it).
 - `max_chars` on any call fits the whole answer (text and JSON) in that many characters and names what it left out;
   a test that checks a long answer can also check it with a budget (the first line stays, the note is there).
 - A large result gets filters and a line limit with a note on how to narrow it (`manage_symbols list`: `name`, `from`,

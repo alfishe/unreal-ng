@@ -84,7 +84,7 @@ void RegisterManageSymbolsImpl(ToolRegistry& registry)
     schema["properties"]["to"]["description"] = "list / export: only CPU addresses up to this one";
     schema["properties"]["limit"]["type"] = "integer";
     schema["properties"]["limit"]["default"] = 100;
-    schema["properties"]["limit"]["description"] = "list: labels written in the text (1..2000; structuredContent has every match)";
+    schema["properties"]["limit"]["description"] = "list: labels written in the text (1..2000; response_format json gives every match)";
     schema["properties"]["kinds"]["type"] = "string";
     schema["properties"]["kinds"]["description"] = "export: only these kinds, a comma list (code, data, const, entry ... or a file's own type word)";
     schema["properties"]["pages"]["type"] = "string";

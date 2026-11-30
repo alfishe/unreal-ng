@@ -77,7 +77,11 @@ class Session:
 
     def rpc(self, method, params=None, timeout=120):
         self.next_id += 1
-        payload = {'jsonrpc': '2.0', 'id': self.next_id, 'method': method, 'params': params or {}}
+        params = dict(params or {})
+        if method == 'tools/call':
+            # A program client: structuredContent comes only on request (agents get the text alone)
+            params['_meta'] = dict(params.get('_meta') or {}, **{'unreal/structured': True})
+        payload = {'jsonrpc': '2.0', 'id': self.next_id, 'method': method, 'params': params}
         request = urllib.request.Request(self.url, data=json.dumps(payload).encode(),
                                          headers={'Content-Type': 'application/json',
                                                   'Accept': 'application/json, text/event-stream'})

@@ -1345,15 +1345,32 @@ uint16_t DebugKeyboardManager::FramesUntilKeysReleasedLongEnough(const KeyboardS
         return 0;
 
     uint64_t wait = 0;
+    std::vector<ZXKeysEnum> own;
     for (ZXKeysEnum key : event.keys)
     {
-        const auto it = _lastReleaseFrame.find(_keyboard->GetMatrixKey(key));
+        own.push_back(_keyboard->GetMatrixKey(key));
+        const auto it = _lastReleaseFrame.find(own.back());
         if (it == _lastReleaseFrame.end())
             continue;
 
         const uint64_t readyAt = it->second + REPRESS_RELEASED_FRAMES;
         if (readyAt > _frameIndex)
             wait = std::max(wait, readyAt - _frameIndex);
+    }
+
+    // The ROM keeps the last two keys (KSTATE) for as long after their release and takes a new key only into a free
+    // slot: with two other keys released that recently (typed text just before a tap ENTER) the new key waits until
+    // the older of them is gone, or a short tap is never entered
+    std::vector<uint64_t> recent;
+    for (const auto& [key, frame] : _lastReleaseFrame)
+    {
+        if (std::find(own.begin(), own.end(), key) == own.end() && frame + REPRESS_RELEASED_FRAMES > _frameIndex)
+            recent.push_back(frame);
+    }
+    if (recent.size() >= 2)
+    {
+        std::sort(recent.begin(), recent.end(), std::greater<uint64_t>());
+        wait = std::max(wait, recent[1] + REPRESS_RELEASED_FRAMES - _frameIndex);
     }
     return static_cast<uint16_t>(wait);
 }
