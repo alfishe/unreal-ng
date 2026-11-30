@@ -57,9 +57,11 @@ MODES = {
     'sw-prores': dict(SW, codec='prores'),
 }
 if PLAT == 'mac':
-    MODES.update({'native-h265': {'engine': 'native', 'codec': 'h265'},
+    # The native writer takes H.26x only with hardware (without it the request goes to ffmpeg's x265); ProRes always
+    MODES.update({'native-h265': {'engine': 'native', 'codec': 'h265', 'hardware': True},
                   'native-prores': {'engine': 'native', 'codec': 'prores'},
-                  'native-h265-x2fit': {'engine': 'native', 'codec': 'h265', 'scale': 2, 'picture_height': 720}})
+                  'native-h265-x2fit': {'engine': 'native', 'codec': 'h265', 'hardware': True, 'scale': 2,
+                                        'picture_height': 720}})
 CONTENT = {'content-h265': {'format': 'h265'}, 'content-h264': {'format': 'h264'}}
 
 if PLAT == 'mac':

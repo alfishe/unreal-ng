@@ -179,10 +179,10 @@ bool FFmpegPipeEncoder::Start(const std::string& filename, const EncoderConfig& 
         _segmented = config.fixedOutput;
         if (_segmented)
             MAX_QUEUE_FRAMES = kMaxSegmentQueueFrames;  // source pictures, not 33 MB frames
-        // Up to 1080p the frame goes as NV12 built here (3 MB, a pipe's few ms on the writer thread): ffmpeg's
-        // conversion, scaling, 4:2:0 and bars of each frame (65-145 % of a core on Linux at 1080p) are gone
+        // The frame goes as NV12 built here (3 MB at 1080p, 12 MB at 4K; the writer thread's scaling and pipe write):
+        // ffmpeg's conversion, scaling, 4:2:0 and bars of each frame (65-145 % of a core on Linux at 1080p, 220-245 %
+        // at 4K) are gone. At 4K app + ffmpeg 276 -> 198 % (NVENC), 601 -> 541 % (libx264) on a Linux Xeon
         _nv12 = _segmented && _width % 2 == 0 && _height % 2 == 0 &&
-                static_cast<uint64_t>(_width) * _height <= 1920ull * 1088ull &&
                 std::getenv("UNREAL_RECORDING_FFMPEG_SCALE") == nullptr;
     }
 

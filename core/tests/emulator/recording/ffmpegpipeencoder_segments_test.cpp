@@ -53,8 +53,8 @@ std::string RunFFmpeg(const std::vector<std::string>& args)
     return out;
 }
 
-/// UNREAL_RECORDING_FFMPEG_SCALE set for a scope: ffmpeg builds the frame from the source picture (above 1080p it
-/// always does; up to it the frame is NV12 built by the encoder)
+/// UNREAL_RECORDING_FFMPEG_SCALE set for a scope: ffmpeg builds the frame from the source picture (unset, the frame is
+/// NV12 built by the encoder)
 class ScopedFFmpegScale
 {
 public:
