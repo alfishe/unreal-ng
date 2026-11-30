@@ -6,9 +6,31 @@
 #include <emulator/emulator.h>
 #include <emulator/emulatormanager.h>
 #include <json/json.h>
+#include <memory>
 #include <thread>
 
 #include "../emulator_api.h"
+
+namespace
+{
+/// The feature's effect on this machine (FeatureManager::detail): `detail` the line, its own fields beside it
+void AddFeatureDetail(Json::Value& ret, const FeatureManager& features, const std::string& name)
+{
+    const FeatureManager::FeatureDetail detail = features.detail(name);
+    if (!detail.text.empty())
+        ret["detail"] = detail.text;
+    if (detail.json.empty())
+        return;
+    Json::Value fields;
+    Json::CharReaderBuilder builder;
+    std::string errors;
+    std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
+    if (reader->parse(detail.json.data(), detail.json.data() + detail.json.size(), &fields, &errors) &&
+        fields.isObject())
+        for (const std::string& key : fields.getMemberNames())
+            ret[key] = fields[key];
+}
+}  // namespace
 
 using namespace drogon;
 using namespace api::v1;
@@ -145,6 +167,7 @@ void EmulatorAPI::getFeature(const HttpRequestPtr& req, std::function<void(const
             {
                 ret["alias"] = f.alias;
             }
+            AddFeatureDetail(ret, *featureManager, f.id);
 
             found = true;
             break;
@@ -265,6 +288,9 @@ void EmulatorAPI::setFeature(const HttpRequestPtr& req, std::function<void(const
     ret["feature_id"] = name;
     ret["enabled"] = enabled;
     ret["message"] = std::string("Feature '") + name + "' " + (enabled ? "enabled" : "disabled");
+    AddFeatureDetail(ret, *featureManager, name);
+    if (ret.isMember("detail"))
+        ret["message"] = ret["message"].asString() + ": " + ret["detail"].asString();
 
     auto resp = HttpResponse::newHttpJsonResponse(ret);
     addCorsHeaders(resp);

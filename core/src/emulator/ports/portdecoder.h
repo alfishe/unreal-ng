@@ -693,6 +693,9 @@ public:
     bool HasKempstonJoystick() const { return _slotKempstonJoystick || BoardHasKempstonJoystick(); }
     /// The model's own decode (#1F; Scorpion #FF1F). Machines without the arm stay false
     virtual bool BoardHasKempstonJoystick() const { return false; }
+    /// Why this board takes no section-timer opcode markers (an LD r,r of one register, a no-op on the Z80): the
+    /// board gives those opcodes a meaning or is excluded. Null: the markers are free here
+    virtual const char* OpcodeMarkersRefusal() const { return nullptr; }
     /// The register a device of this machine has selected now, by the input role of its select claims (the device
     /// access watch's seed when it starts): AyIo = the AY data read's register (ITurboSoundDevice::getBusReadRegister),
     /// the Next adds NextReg; -1 when not known or not a register (the TSFM status byte)

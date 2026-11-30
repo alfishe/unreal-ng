@@ -130,7 +130,7 @@ private:
     bool _retryQueued = false;
     std::shared_ptr<Sink> _sink;
     uint64_t _tapId = 0;
-    bool _capture = false;  ///< the GPU window captures each new frame it presents (a frame later than a grab)
+    bool _capture = false;  ///< the screen keeps each new frame it shows (GPU presents, software paints)
     int _captureMisses = 0;  ///< refreshes in a row without a captured picture
     QString _videoPath;     ///< where ffmpeg writes the picture (the file itself without sound)
     QString _soundPath;     ///< the raw sound beside it (s16le stereo), muxed in at stop

@@ -14,6 +14,7 @@
 #include "emulator/video/screen.h"  // For DisplayViewport
 #include "framehistory.h"
 #include "framesource.h"
+#include "recordingpicture.h"
 #include "crtprofiles.h"
 
 class CRTBeamModel;
@@ -110,6 +111,12 @@ public:
     QImage renderPicture(int pictureHeight);
     /// The emulated frame number of the picture drawn last (renderPicture, paint; 0: not known)
     uint64_t preparedFrameNumber() const { return _preparedFrame; }
+
+    /// The window recording's capture: each new frame a paint draws is kept (the painted image itself, shared, no
+    /// copy and no second composition) until takeRecordingPictures; off drops what is kept
+    void setRecordingCapture(bool enabled);
+    /// The painted frames not taken yet, oldest first, appended to `out`
+    void takeRecordingPictures(std::vector<RecordingPicture>& out);
 
     void clearDisplayViewport()
     {
@@ -242,10 +249,14 @@ private:
         std::unique_ptr<CRTRenderer> renderer;
         std::unique_ptr<CRTBeamModel> model;  ///< the shader models (crt-lottes, ...)
         QImage frame;
+        std::vector<QImage> spares;  ///< frames a recording held: drawn into again once it lets them go
     };
     bool composePicture(Composer& composer, const QImage& picture, QSize pixels);
     Composer _windowComposer;
     Composer _pictureComposer;
+    bool _recordCapture = false;
+    uint64_t _capturedSerial = 0;                 ///< the last frame kept for the recording (a repaint keeps none)
+    std::vector<RecordingPicture> _recordPictures;  ///< painted frames the recorder has not taken yet
     bool _crtEnabled = false;
     CRTProfileParams _crtParams;
 

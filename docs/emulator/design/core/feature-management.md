@@ -55,6 +55,21 @@ Hot paths use cached booleans
 | **Memory Tracking** | `memorytracking` | `mem` | OFF | Track memory access stats (~4% CPU when ON) |
 | **Call Trace** | `calltrace` | `ct` | OFF | Collect CALL/RET trace for debugging |
 | **Opcode Profiler** | `opcodeprofiler` | `op` | OFF | Track Z80 opcode execution stats and trace (~12-18% CPU when ON) |
+| **Section Timer** | `sectiontimer` | `st` | OFF | On-demand marker profiling: the section timer and its memory exist only while ON (see below) |
+
+#### Section timer: on demand
+
+`sectiontimer` gates the section timer ([Section timing](../debugger/breakpoints-and-traces.md#10-section-timing)).
+OFF: a start or a marker edit is refused on every plane naming the feature, nothing is armed (`execTapHold` as
+without it), the timer holds no memory. Switching it ON starts the timer with the default markers, the opcode
+markers `op1` = `LD B,B` / `LD C,C` and `op2` = `LD D,D` / `LD E,E` where the machine allows them (not Sprinter, not
+Next); switching it OFF stops the timer and frees its sections, passes and statistics. It is not saved in
+`features.ini` (a session's tool, not a setting). The answer to switching it says what happened on this machine:
+`FeatureManager::detail` gives the line ("opcode markers on: op1 = LD B,B (#40) start / LD C,C (#49) end; ..." or
+"opcode markers off: Sprinter: ...") and the fields (`active`, `pairs`, `opcode_markers`), which the CLI prints, REST
+adds to the GET / PUT answer (`detail`, and in `message`), MCP appends to its text, Lua `feature_set` returns as its
+second value and Python reads with `feature_detail`. Recipe:
+[`.recipe/analysis/section-timer-markers.md`](../../../../.recipe/analysis/section-timer-markers.md).
 
 #### Debug mode has one writer
 

@@ -3603,6 +3603,13 @@ void BreakpointManager::RebuildFilters()
         _context->beamWatch = _hotState.hasBeam != 0;
     }
 
+    // The opcode taps (SetOpcodeTaps) need the instruction start's check at every address
+    if (_opcodeTapSink != BRK_NO_TAP && !_target)
+    {
+        _hotState.hasExec |= BreakpointHotState::kExecOpcodeTaps;
+        demand.exec = true;
+    }
+
     ApplyTapDemand(demand);
 
     // Every mutation of the set ends here: tell the surfaces
@@ -3671,10 +3678,69 @@ void BreakpointManager::UnregisterTapSink(uint8_t sinkId)
         Batch batch(*this);
         for (const uint16_t id : taps)
             RemoveBreakpointByID(id);
+        ClearOpcodeTaps(sinkId);
     }
     _tapSinks[sinkId] = nullptr;
     if (_replaySink == sinkId)
         _replaySink = BRK_NO_TAP;
+}
+
+bool BreakpointManager::SetOpcodeTaps(uint8_t sinkId, const std::array<bool, 256>& opcodes, uint32_t cookie,
+                                      uint16_t stopId)
+{
+    if (_target || sinkId == BRK_NO_TAP || sinkId == BRK_COUNT_TAP)
+        return false;
+    ChangeScope scope(*this);
+    if (_opcodeTapSink != BRK_NO_TAP && _opcodeTapSink != sinkId)
+        return false;
+    const bool any = std::any_of(opcodes.begin(), opcodes.end(), [](bool on) { return on; });
+    _opcodeTaps = opcodes;
+    _opcodeTapSink = any ? sinkId : BRK_NO_TAP;
+    _opcodeTapCookie = cookie;
+    _opcodeTapStopId = stopId;
+    RebuildFilters();
+    return true;
+}
+
+void BreakpointManager::ClearOpcodeTaps(uint8_t sinkId)
+{
+    if (_opcodeTapSink == BRK_NO_TAP || _opcodeTapSink != sinkId)
+        return;
+    ChangeScope scope(*this);
+    _opcodeTaps.fill(false);
+    _opcodeTapSink = BRK_NO_TAP;
+    RebuildFilters();
+}
+
+uint16_t BreakpointManager::ResolveOpcode(uint16_t pc)
+{
+    // As every tap: silent in a TTD replay (a replay query hears only its memory and port taps) and a tool's access
+    if (Silenced() || _replayWalk || _replayEvaluate)
+        return BRK_INVALID;
+    if (_context == nullptr || _context->pCore == nullptr || _context->pMemory == nullptr)
+        return BRK_INVALID;
+    // A halted CPU repeats no instruction start; stepping on from the stop at this instruction does not tell it again
+    if (_context->pCore->GetZ80()->halted)
+        return BRK_INVALID;
+    if (!_tapsOnlyWalk && _execPassArmed && pc == _execPassAddress)
+        return BRK_INVALID;
+    const uint8_t opcode = _context->pMemory->DirectReadFromZ80Memory(pc);
+    if (!_opcodeTaps[opcode])
+        return BRK_INVALID;
+    IBreakpointTapSink* sink = _tapSinks[_opcodeTapSink];
+    if (sink == nullptr)
+        return BRK_INVALID;
+    BreakpointTapHit hit;
+    hit.cookie = _opcodeTapCookie;
+    hit.breakpointID = _opcodeTapStopId;
+    hit.address = pc;
+    hit.value = opcode;
+    hit.kind = BRK_TAP_EXEC;
+    sink->OnTap(hit);
+    if (!_tapStop) [[likely]]
+        return BRK_INVALID;
+    _tapStop = false;
+    return _tapsOnlyWalk ? BRK_INVALID : _opcodeTapStopId;
 }
 
 BreakpointManager::Batch::Batch(BreakpointManager& manager) : _manager(manager), _scope(std::make_unique<ChangeScope>(manager))
