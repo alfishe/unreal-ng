@@ -1,7 +1,7 @@
 # Flux Bridge — KryoFlux / Greaseweazle direct integration
 
 > **Date:** 2026-09-16
-> **Status:** design draft for review (no implementation)
+> **Status:** design draft for review; B0 (HFE / SCP in load / save) done `d4bbe230f` 2026-09-28, B1-B4 not implemented
 > **Scope:** the largest remaining item of the universal track model — using real
 > floppy drives through USB flux adapters, plus offline import of adapter dumps.
 > **Prior art:** WinUAE (FloppyBridge by RobSmithDev; the earlier KryoFlux/DTC era).

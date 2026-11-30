@@ -1,7 +1,9 @@
+Finished 2026-11-05 (last piece: the Qt Condition field, `2320bcd26`).
+
 # TODO — Conditional breakpoints (2026-08-17)
 
 **Status:** done — the condition engine landed on every plane and in the debugger protocols (87beafff2,
-2026-10-26); the Qt breakpoint editor got its Condition field and the refusals their wording (2026-11-04). User
+2026-10-26); the Qt breakpoint editor got its Condition field and the refusals their wording (`2320bcd26`, 2026-11-05). User
 guide: [conditional-breakpoints.md](../../features/conditional-breakpoints.md). The lines below are history.
 
 ## Progress
@@ -25,7 +27,9 @@ guide: [conditional-breakpoints.md](../../features/conditional-breakpoints.md). 
   `MapZ80AddressToPhysicalPage` cache-page prerequisite is fixed (master 7eca03436). Left: F1 conditions
   (expression evaluator), F6 error state, F8 delta-T, F9 persistence, F10-F13.
 
-## Remaining (value order)
+## Remaining (value order) - all done, history below
+Items 1 and 2 done by `87beafff2` (2026-10-26; DZRP translates DeZog's conditions); item 3 done 2026-10-04 in the
+breakpoint-enhancements folder (its IRQ breakpoints stay open there).
 1. **Phase 1 slices 1a–1h** — expression-conditioned breakpoints: core engine
    (`bpcondition.{h,cpp}`), WebAPI + MCP + CLI + Lua/Python surfaces, debugger
    UI, tests per plan. Gated on the expression evaluator

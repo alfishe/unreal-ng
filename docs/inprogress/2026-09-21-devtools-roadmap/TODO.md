@@ -1,7 +1,7 @@
 # TODO: unreal-ng Developer Toolchain Implementation
 
 ## Status
-Work in progress — Architecture proposal and prioritized implementation roadmap completed.
+Design only (checked 2026-11-29): architecture and roadmap written; no `unreal-devd`, `libunreal-debuginfo`, DAP, LSP or VS Code extension code. Pieces built by other work are checked off below. PLAN #51; nobody on it.
 
 ## Design References
 - [unreal-ng-developer-toolchain-design.md](unreal-ng-developer-toolchain-design.md)
@@ -11,7 +11,7 @@ Work in progress — Architecture proposal and prioritized implementation roadma
 
 - [ ] **Phase 0 — Core Automation API & Deterministic Mutation Foundations**
   - [ ] R1: Owner-scoped declarative object sets (`devd:proj`, `mcp:sess`)
-  - [ ] R2: Event stream (WebSocket/SSE lifecycle & debug notifications)
+  - [x] R2: Event stream (WebSocket/SSE lifecycle & debug notifications) - WebSocket side on master: debugger events `edc7b0237` 2026-10-03, the topic hub (PLAN #23, 2026-10-27); SSE not built
   - [ ] R3: Lifecycle semantics & object persistence rules
   - [ ] R4: Safe-point journaled mutations (`TTDExternalEvent`)
   - [ ] R8: Version negotiation & API schema handshake

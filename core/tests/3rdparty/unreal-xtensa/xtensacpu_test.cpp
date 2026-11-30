@@ -233,6 +233,69 @@ TEST_F(XtensaCpu_Test, LoopsSingleStepped)
     EXPECT_EQ(Words(kBuf, static_cast<uint32_t>(expected.size())), expected);
 }
 
+/// GCC's busy delays on the cycle counter (as in Quake II VDAC4): `rsr.ccount a8; sub a8, a8, a10; bltu a8, a9, self`
+/// and `rsr.ccount a8; sub a8, a8, a11; bgeu a10, a8, self`. One Run skips the passes that branch back at once; it
+/// must end exactly as Run(1) steps, which never skip: same pc, registers and cycle count, near the counter's wrap too
+TEST_F(XtensaCpu_Test, CcountWaitEndsAsSingleStepped)
+{
+    constexpr uint32_t kWait = kIram + 0xF000;
+    static const uint8_t kBelow[] = {0x80, 0xEA, 0x03, 0xA0, 0x88, 0xC0, 0x97, 0x38, 0xF6};  // the zero after: ILL
+    static const uint8_t kAtMost[] = {0x80, 0xEA, 0x03, 0xB0, 0x88, 0xC0, 0x87, 0xBA, 0xF6};
+    struct Case
+    {
+        const uint8_t* code;
+        uint64_t ccount;
+        uint32_t start, delay; // a10 / a11: the start mark, a9 / a10: the delay
+        uint64_t step;         // budget per Run of the fast side
+    };
+    const Case cases[] = {
+        {kBelow, 1000, 990, 36000, 1u << 30},
+        {kBelow, 0xFFFFFF00u, 0xFFFFFF00u, 5000, 1u << 30},  // the counter wraps inside the wait
+        {kBelow, 7, 7, 1, 1u << 30},                         // no pass branches back
+        {kBelow, 500, 500, 36000, 1000},                     // the budget ends inside the wait
+        {kAtMost, 1000, 1000, 0x8C9F, 1u << 30},
+        {kAtMost, 0xFFFFFFF0u, 0xFFFFFFF0u, 77, 999},
+    };
+    for (const Case& c : cases)
+    {
+        struct End
+        {
+            uint32_t pc, a8, a9, a10, a11;
+            uint64_t ccount, executed;
+        } ends[2];
+        for (int stepped = 0; stepped < 2; ++stepped)
+        {
+            Cpu& one = cpu;
+            one.Reset();
+            ASSERT_TRUE(one.WriteBlock(kWait, c.code, 9));
+            one.InvalidateCode();
+            one.State().ccount = c.ccount;
+            one.Ar(8) = 0;
+            one.Ar(9) = c.delay;
+            one.Ar(10) = c.code == kBelow ? c.start : c.delay;
+            one.Ar(11) = c.start;
+            one.SetPc(kWait);
+            RunResult r;
+            uint64_t executed = 0;
+            do
+            {
+                r = one.Run(stepped ? 1 : c.step);
+                executed += r.executed;
+            } while (r.reason == StopReason::Budget);
+            EXPECT_EQ(r.reason, StopReason::IllegalInstruction);
+            ends[stepped] = {r.pc, one.Ar(8), one.Ar(9), one.Ar(10), one.Ar(11), one.State().ccount, executed};
+        }
+        EXPECT_EQ(ends[0].pc, kWait + 9);
+        EXPECT_EQ(ends[0].pc, ends[1].pc);
+        EXPECT_EQ(ends[0].a8, ends[1].a8) << std::hex << c.ccount;
+        EXPECT_EQ(ends[0].a9, ends[1].a9);
+        EXPECT_EQ(ends[0].a10, ends[1].a10);
+        EXPECT_EQ(ends[0].a11, ends[1].a11);
+        EXPECT_EQ(ends[0].ccount, ends[1].ccount) << std::hex << c.ccount;
+        EXPECT_EQ(ends[0].executed, ends[1].executed);
+    }
+}
+
 TEST_F(XtensaCpu_Test, Fpu)
 {
     const std::vector<uint32_t> expected = {

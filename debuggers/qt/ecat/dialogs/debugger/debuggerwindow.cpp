@@ -8,6 +8,7 @@
 #include "gsmonitor.h"
 #include "gssend.h"
 #include "gsprofiling.h"
+#include "sectiontimer.h"
 
 #include <QAbstractItemView>
 #include <QAction>
@@ -170,6 +171,16 @@ DebuggerWindow::DebuggerWindow(QWidget *parent, Emulator * e):
                                   "sound card's boards"));
     connect(m_device_tabs, &DeviceTabs::current_changed, this, [this]() {
         if (m_side_tabs->currentWidget() == m_device_tabs) refresh_side();
+    });
+    //Marker profiling (the section timer) after Devices: every machine has it
+    m_section_timer = new SectionTimerView(e, m_side_tabs);
+    m_side_tabs->addTab(m_section_timer, tr("Section timer"));
+    m_side_tabs->setTabToolTip(m_side_tabs->indexOf(m_section_timer),
+                               tr("Marker profiling: T-states per pass between marker pairs (addresses, or LD r,r opcodes "
+                                  "where the machine allows them), net of interrupts; the feature 'sectiontimer'"));
+    connect(m_section_timer, &SectionTimerView::address_picked, this, [this](unsigned int address) {
+        AddressRouter * router = AddressRouter::of(this);
+        if (CPU * c = main_cpu(); c != nullptr && router != nullptr) router->show_code(c, address);
     });
     //A Next's own tabs: shown while the machine has their reports
     m_next_tabs = CreateNextTabs(e, m_side_tabs);
@@ -1094,6 +1105,7 @@ void DebuggerWindow::refresh_side()
     }
     update_next_tabs();
     if (NextReportView * v = next_view_in_sight()) v->refresh();
+    if (side == m_section_timer) m_section_timer->refresh();
     if (m_gs_monitor != nullptr && side == m_gs_monitor) m_gs_monitor->refresh();
     if (m_gs_send != nullptr && side == m_gs_send) m_gs_send->refresh();
     for (GsCardTab * t : m_gs_analysis)

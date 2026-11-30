@@ -517,7 +517,14 @@ the partial and device-restored pieces done there), then decodes them on a pool 
 them) once there are 64 or more: every piece has its own bytes, its own slot and its own `_inMemory` entry, so the
 bytes and the work are those of the serial loop. A piece whose chain move failed and whose copy has no slot yet is
 done after, on the caller's thread (only it grows the slot tables). `TTDPieceStore`'s count of links decoded is
-atomic. All machines take this path.
+atomic.
+
+Only heavy configurations get the threads (owner, 2026-11-30): the session's memory regions hold 16 MB or more
+(`kParallelRestoreBytes`; the VDAC4 with the ESP and the core's SDRAM, about 22 MB; a Pentagon, a TS-Conf or a Next
+decodes on the caller's thread). The pool starts at the first restore that needs it and ends with the session
+(`TimeTravelEngine::EndSession`: TTD switched off or reset, a machine change, a session of another configuration);
+without TTD there is none. The Quake II core's thread (13.1) belongs to the session's VDAC4 serializer and ends with it
+(`ReleaseModelPeripherals`). Test: `TimeTravelEngine_Test.RestoreThreadsOnlyForAHeavyConfigurationAndEndWithItsSession`.
 
 ### 13.4 Results (.20, headless; A/B runs interleaved, two of each)
 
@@ -532,7 +539,7 @@ atomic. All machines take this path.
 |---|---|---|
 | Quake II, 600 steps back: median / mean / max | 4.8 / 9.5 / 242 ms | 3.5 / 5.8 / 131 ms |
 | Quake II, 150 steps forward: median / max | 9.8 / 44 ms | 6.8 / 21.5 ms |
-| Pentagon, 300 random jumps: median / max | 1.7 / 2.1-2.3 ms | 1.4 / 1.8-1.9 ms |
+| Pentagon, 300 random jumps: median / max (before the pool was limited to heavy configurations) | 1.7 / 2.1-2.3 ms | 1.4 / 1.8-1.9 ms |
 
 Every jump and step exact. The rest of a jump is mostly the Xtensa CPU's replay (about 60 % of the seek thread):
 a shorter span (K, §9.5) is the only way under it, at the history's cost. A profiler attaching to the process

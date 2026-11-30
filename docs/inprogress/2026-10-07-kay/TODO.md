@@ -1,7 +1,7 @@
 # Status: TODO
 
 Nemo's KAY (`MM_KAY`, Kay-1024) as a creatable machine. Research and design written 2026-10-07; nothing is
-implemented. Plan: [design.md](design.md) section 8.
+implemented (checked 2026-11-29: no Kay port decoder, `MM_KAY` not creatable). Plan: [design.md](design.md) section 8.
 
 ## Phases
 
@@ -12,7 +12,7 @@ implemented. Plan: [design.md](design.md) section 8.
 - [ ] Phase 4: turbo, parity, recipe, TTD
 - [ ] Phase 5: snapshots, `PagingFamily::Kay`, TTD fixture
 - [ ] Phase 6: variants (Kay-256, NemoBus cards, 2006 NB, 2010 SL4), each its own design
-- [ ] When phase 1 is accepted: add the folder to `docs/inprogress/PLAN.md` (not done here)
+- [x] Folder listed in `docs/inprogress/PLAN.md` (row #102, as a design item)
 
 ## Open questions
 

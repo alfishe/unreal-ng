@@ -74,7 +74,7 @@ ASAN_OPTIONS=halt_on_error=1:detect_leaks=0 ./unreal-asm-tests        # the asse
   leaks are §9.
 - `halt_on_error=1`: stop at the first error; the report is complete and nothing runs on damaged memory.
 - Expected failures under the sanitizers, not bugs: `MediaMemory_Test.ResidentGrowthPerMode` (measures resident
-  memory, which ASan's shadow and quarantine inflate) and the `BreakpointHotpathBench.*` timing budgets. Everything
+  memory, which ASan's shadow and quarantine inflate). Everything
   else passes on a clean tree (2026-10-10: ~8600 tests, 0 ASan errors).
 - UBSan prints `runtime error:` lines and lets the test continue: collect them with
   `grep -h "runtime error" ... | sort | uniq -c`. `UBSAN_OPTIONS=print_stacktrace=1` adds the stack;
@@ -227,8 +227,7 @@ misses its time budget under TSan (expected).
 A full run on 16 shards (as in §3, `TSAN_OPTIONS` instead of `ASAN_OPTIONS`) needs `UNREAL_TEST_TIME_SCALE=5`: the
 Dezog and ZEsarUX tests wait at most 5 s for their free runs, and under TSan with 16 shards at once they miss it
 (they pass alone and with the scale). Since `c9e59f6ca` (2026-10-23, was 25 warnings) such a run reports none; under
-TSan only time and memory budgets fail (`BreakpointHotpathBench.*` ns per call, `MediaMemory_Test.ResidentGrowthPerMode`
-with the shadow memory), as expected. New `SUMMARY:` sites are yours.
+TSan only memory budgets fail (`MediaMemory_Test.ResidentGrowthPerMode` with the shadow memory), as expected. New `SUMMARY:` sites are yours.
 
 On Linux, `docker/linux/build.sh --tsan [--test]` builds with gcc 14 in the CI image (`scratch/linux-amd64-<type>-san-thread`).
 gcc's TSan keeps a fixed shadow layout that a kernel with high `mmap_rnd_bits` (Ubuntu 24.04 on 6.6+) breaks

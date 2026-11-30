@@ -60,6 +60,11 @@ flowchart TD
 - `Exec` interprets with computed goto; it follows the next block through `lookup_` (label `chain`) without
   returning to `Run`.
 - A block that runs over the live zero-overhead loop end is cut there (`partial_`).
+- A three-instruction block that waits on the cycle counter (`rsr.ccount r; sub r, r, s; bltu r, t, self`, or
+  `bgeu t, r, self`) is marked at `Build` (`Block::spin`). `Exec` computes how many passes branch back (CCOUNT grows
+  by 3 a pass) and skips all but the last at once, within the budget; `r` and the count come out as after the
+  passes (`XtensaCpu_Test.CcountWaitEndsAsSingleStepped`). Quake II waits for its core this way: before the skip
+  these two loops were 99 % of the interpreted instructions and 70 % of all.
 - Measured on DOOM before the JIT ([measurement 1](../../../tools/poc/053-xtensa-jit/measurement-1-profile.md) §1-2):
   2.01 ns per guest instruction (about 8 host cycles), 5.5 instructions per block entry, top 100 blocks
   87.4 % of the instructions.
@@ -109,7 +114,12 @@ Signature (`xtensa-jit.inc`):
   full translation is an out-of-line slow path.
 
 `Exec` enters a region only where it holds as a whole: `jitGroup <= safeGroups_` (no window check needed),
-no live loop end inside `[jitLo, jitHi]` other than the region's own, and `budget >= block count`.
+no live loop end that one of its blocks runs over (`(start, end]`) other than the region's own, and
+`budget >= block count`. The range `[jitLo, jitHi]` is the quick test; an end inside it goes to `LoopEndOutside`, which
+checks the blocks (`jitSpans`) and keeps the last end found outside them: a loop left by a branch keeps its count, so
+every later entry sees the same live end. A region compiled with no loop live (the loop's one-pass run, a head past
+the `LOOP`) that such a loop keeps out 64 times is dropped and compiled again, once, with the live loop
+(`loopRecompiles`).
 
 ### 1.6 Windowed calls: ENTRY, RETW, CALLn
 
@@ -193,7 +203,7 @@ counters and per-trap host times; it also disables chaining.
 
 ```text
 xtensa-jit: native N % of TOTAL; regions C (rejected R) blocks B; entries: native E, no region X, window W,
-loop L, budget G; ENTRY / RETW run by Exec EN / RT
+loop L, budget G; ENTRY / RETW run by Exec EN / RT; CCOUNT waits skipped S; loop ends outside O, recompiled RC
 ```
 
 | Field | Counter | Meaning |
@@ -204,7 +214,10 @@ loop L, budget G; ENTRY / RETW run by Exec EN / RT
 | native | `calls` | region calls *from `Exec`* (a chained entry is not counted) |
 | no region | `noRegion` | block entries without a region (cold, not yet hot, rejected) |
 | window | `declineGroup` | region not entered: a window check needed (also an `ENTRY` head off its fast path) |
-| loop | `declineLoop` | a live loop end of another loop inside the region |
+| loop | `declineLoop` | a live loop end of another loop that one of the region's blocks runs over |
+| CCOUNT waits skipped | `spinSkipped_` | instructions of CCOUNT waits `Exec` skipped (§1.3) |
+| loop ends outside | `loopOutside` | entries with a live loop end in the range but in none of the blocks |
+| recompiled | `loopRecompiles` | regions compiled again with the live loop that kept them out |
 | budget | `declineBudget` | budget smaller than the head block |
 | ENTRY / RETW | `entryRuns` / `retwRuns` | `ENTRY` and one-`RETW` blocks run on `Exec`'s fast path (counted as executed, not native) |
 
@@ -315,6 +328,11 @@ differences.
 | 79344bf50 (282cdbe98) | 11-28 | region ends at a block heading its own region | code 33 -> 18 MB; MS -0.84 % (12 rounds, loaded) / -0.26 % (16, quiet); Quake II -1.9 % (6 rounds) | MS, Quake II |
 | 722af984f (b63e6bd0f) | 11-29 | arm64 native chaining, native `RETW` and `CALLn` `ENTRY` | vs master 282cdbe98: MS -0.85 % (24 rounds), Quake II 4.947 -> 4.745 ms (-4.0 %, 20 rounds); `CHAIN=0` -0.50 / -0.96 % | `run_frames`, Quake II warm 15000 |
 | 3ef854048 (0e308ca84) | 11-29 | arm64 stack-page fast path | MS 3.424 -> 3.391 (-0.87 %, 16 rounds), Quake II 4.826 -> 4.803 (-0.44 %, 12 rounds) | paired, same digests |
+| (uncommitted) | 11-30 | `Exec` skips the passes of a CCOUNT wait (`rsr.ccount r; sub r, r, s; bltu r, t, self` or `bgeu t, r, self`, GCC's busy delay) that branch back; both backends, the interpreter too | Quake II with the timed queue 12.22 -> 5.62 ms per frame (-54 %, 8 rounds, all rounds); 73.4 G of 104.3 G ESP instructions skipped; DOOM 4.65 / 4.65 (no such wait). Same core counters and ESP memory (DRAM + 8 MB PSRAM) as master after 6000 frames | `run_frames`, Quake II warm 15000 `UNREAL_VDAC4_Q2_TIMING=1`, concurrent A/B vs master c352a95d5, host load 33-80 |
+| (uncommitted) | 11-30 | The bomzh-3D model draws a line piece by `segment_fast` (fields and counters in locals, gradients stepped, the perspective end reused) and `bz_zenc` by `countl_zero` (`3rdparty/bomzh/VENDORED.md` change 4); the shown picture through a 256-color table, straight to RGBA (`bz_shown_rgba`) | Quake II command stream replay (300 frames) 566 -> 358 ms (with `segment_fast` instances for the four most drawn modes), same SDRAM, state and counters; random-polygon test against `segment`; Q2 timed with the CCOUNT skip 10.87 -> 4.22 ms vs master (6 rounds); 6000-frame state as master |
+| (uncommitted) | 11-30 | A live loop's end keeps a region out only when one of its blocks runs over it (not anywhere in its address range), a region compiled without the loop that keeps it out is compiled again once with it | DOOM native 92.6 -> 99.6 %, loop refusals 88 M -> 44 K, 1.99 vs 2.05 ms (-3 %, all 6 rounds); DOOM and Quake II ESP memory as master after 6000 frames |
+| (uncommitted) | 11-30 | All three steps above, every TSL-VDAC4 game, master and this build at once (M3 Ultra, 6000 / 4000 / 9000 warm-up frames, 4 blocks of 300) | ESP memory, screen, app log and Quake II counters the same in all six runs. ms per frame: Quake II timed 10.1 -> 3.8, untimed 7.5 -> 6.2, DOOM 1.98 -> 1.91, R-Type 2.08 -> 2.08, Metal Slug 3.08 -> 3.09, HMM2 start (no HMM2.DAT) 1.23 -> 1.25 |
+| (not taken) | 11-30 | bomzh-3D after the mode instances: the world (0x419: perspective, z test > with z write, lightmap in every point) is 63 % of the replay, about 20 cycles a point (z read 13 %, texture cache 12 %, lightmap 9 %, the rest spread); 30 % of its points fail the z test, the texture cache hits 99.2 % | Tried, same hash, none kept: counters derived after the loop, lightmap cell bytes kept while the cell stays (both within ±3 % noise), z and color through direct pointers (0), the same-line texture cache skip (+3 %), no branch on the z test (+20 %: the failing 30 % then do all the work), texture cache with no branch (0). The rasterizer is at the exact model's cost |
 
 Related, outside the JIT, on the same ESP worker ([measurement 1](../../../tools/poc/053-xtensa-jit/measurement-1-profile.md) §4-6):
 the ROM trap kind resolved once (`RomTrapAt`, -4.6 % of the DOOM frame), one SPI transaction per FT word, and the
@@ -347,15 +365,18 @@ Tried and dropped (measurement 2):
 
 ### 5.2 Candidates
 
+Statuses as of 2026-11-30. Items 1-4, 6, 8-10 have not changed since 2026-11-29 (no commit, branch or worktree with
+work on them).
+
 | # | Candidate | Basis | Status |
 |---|---|---|---|
 | 1 | x86-64 chaining, native `RETW` / `CALLn` `ENTRY` (`ChainEntry` TODO) | arm64: Quake II -4.0 %, MS -0.85 % | **untested on x86-64**; matters for the Steam Deck (x86-64) |
 | 2 | x86-64 stack-page fast path and paired moves | arm64 stack path: MS -0.87 %, Quake II -0.44 %; pairs measured only together with the shared tail | **untested on x86-64** |
 | 3 | x86-64 register pressure: 9 pool registers, the rest in frame slots | code | **untested**: count regions using more than 9 guest registers first |
 | 4 | Smaller code footprint (frontend share above) | counters | partly tried (§4 dropped list); a new idea needs the counters again |
-| 5 | Instructions still not compiled (§1.4 list) | code | **untested**: find which ones end hot regions (entry counter by first instruction, §2.2) before compiling any |
+| 5 | Instructions still not compiled (§1.4 list) | entry counter by block start (temporary build, 2026-11-30) | Quake II (timed queue): two CCOUNT waits (`RSR`) were 99 % of the interpreted instructions; handled by the skip (§1.3, §4), not by compiling `RSR`. DOOM: no hot block outside regions. Other games not counted |
 | 6 | `ENTRY` / `RETW` inside a region (window change mid-region, spill / fill) | research-esp-waits §6: on DOOM at most 0.13 ms of ESP work, under 2 % of the frame | judged not worth it on 2026-11-22; chaining now covers the boundary |
-| 7 | Refusals by window / loop / budget | `declineGroup` 0.2 M entries in the first region run (measurement 2) | re-measure on MS and Quake II |
+| 7 | Refusals by window / loop / budget | 2026-11-30, `UNREAL_XTENSA_JIT_STATS`: before, DOOM native 26-155 M vs loop 44-193 M; the top refusals were a function entered after a `break` left its loop live (the end in the range, in no block) and a loop body compiled on a one-pass run. After the precise check and the recompile: DOOM loop 44 K of 108 M native entries; window 0.9 M; Quake II (timed) window 3.8 M | **Loop: done (uncommitted, §4)**, DOOM -3 %: its frame is not ESP-bound any more. Window refusals left, small |
 | 8 | Soft-float ROM routines (`__divsf3`) as helpers without a `Run` exit | measurement 1 §3 lever 3: about 1 M `Run` exits per 6 s on DOOM | **untested**; the name lookup part is done (`RomTrapAt`) |
 | 9 | Symbols for profilers (a perf map / jitdump of regions) | §2.3 | tooling, no speed effect |
 | 10 | Arena reuse after `InvalidateCode()` | code | **untested**; matters only for frequent app / module reloads |

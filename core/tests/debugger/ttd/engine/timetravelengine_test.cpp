@@ -419,6 +419,68 @@ TEST(TimeTravelEngine_Test, RestoringAPartialPieceStaysInsideTheRegion)
         ASSERT_EQ(memory[i], 0xEE) << "byte " << i << " past the region was written";
 }
 
+/// The restore's decode threads: only for a heavy configuration, started by its first restore that has enough pieces,
+/// gone with the session (TTD off or reset) and with a session of another configuration. The bytes are the same either
+/// way
+TEST(TimeTravelEngine_Test, RestoreThreadsOnlyForAHeavyConfigurationAndEndWithItsSession)
+{
+    constexpr uint32_t kChanged = 2 * TimeTravelEngine::kParallelRestorePieces;   // pieces each frame writes
+    TimeTravelEngine engine;
+    std::string err;
+    // A session of one region of `bytes`, two frames; then the memory scrambled and frame 1 restored (all pieces due)
+    auto session = [&](std::vector<uint8_t>& memory) {
+        TTDRegionDesc r;
+        r.name = "ram";
+        r.memory = memory.data();
+        r.bytes = static_cast<uint32_t>(memory.size());
+        r.pieces = r.bytes / kTTDPieceSize;
+        ASSERT_TRUE(engine.BeginSession({r}, err)) << err;
+        for (int f = 1; f <= 2; ++f)
+        {
+            TTDFrameInput in;
+            in.position = {0, static_cast<uint64_t>(f), 0};
+            for (uint32_t p = 0; p < kChanged; ++p)
+            {
+                uint8_t* piece = memory.data() + size_t(p) * kTTDPieceSize;
+                for (uint32_t i = 0; i < kTTDPieceSize; ++i)
+                    piece[i] = static_cast<uint8_t>(p * 7 + i / 64 + f);
+                in.changed.push_back({0, p, piece});
+            }
+            ASSERT_TRUE(engine.CaptureFrame(in, err)) << err;
+        }
+        std::fill(memory.begin(), memory.end(), 0x5A);
+        engine.ForgetMemory();
+        ASSERT_TRUE(engine.RestoreToMemory(0).Ok());
+        for (uint32_t p = 0; p < kChanged; ++p)
+            for (uint32_t i = 0; i < kTTDPieceSize; i += 509)
+                ASSERT_EQ(memory[size_t(p) * kTTDPieceSize + i], static_cast<uint8_t>(p * 7 + i / 64 + 1))
+                    << "piece " << p << " byte " << i;
+    };
+    std::vector<uint8_t> light(1u << 20);
+    std::vector<uint8_t> heavy(TimeTravelEngine::kParallelRestoreBytes);
+
+    session(light);
+    EXPECT_FALSE(engine.HeavyConfiguration());
+    EXPECT_FALSE(engine.RestoreThreadsRunning()) << "a light configuration decodes on the caller's thread";
+
+    session(heavy);
+    EXPECT_TRUE(engine.HeavyConfiguration());
+    EXPECT_TRUE(engine.RestoreThreadsRunning());
+    engine.EndSession();
+    EXPECT_FALSE(engine.RestoreThreadsRunning()) << "TTD off: the threads end with the session";
+
+    session(heavy);
+    ASSERT_TRUE(engine.RestoreThreadsRunning());
+    TTDRegionDesc r;
+    r.name = "ram";
+    r.memory = light.data();
+    r.bytes = static_cast<uint32_t>(light.size());
+    r.pieces = r.bytes / kTTDPieceSize;
+    ASSERT_TRUE(engine.BeginSession({r}, err)) << err;
+    EXPECT_FALSE(engine.RestoreThreadsRunning()) << "another configuration: the heavy one's threads are gone";
+    EXPECT_FALSE(engine.HeavyConfiguration());
+}
+
 /// Phase 2: time fields. A device declares the bytes that count time; the
 /// engine stores each as its residual from a line through an anchor. Every
 /// value comes back exactly at every checkpoint, whatever the field does; a

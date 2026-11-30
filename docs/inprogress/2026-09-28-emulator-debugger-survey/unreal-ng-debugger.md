@@ -285,7 +285,7 @@ A new uncommitted section, "Open design questions (added 2026-09-28)" (`features
   3. Test the address bit.
   4. Only then do the map lookup.
 - Measured miss path: 16.5→1.4 ns, 17→1.2 ns and 25→1.4 ns (12-18×). The hit path stays ≈ 7 ns (`docs/inprogress/2026-08-17-conditional-breakpoints/implementation-plan.md` §2).
-- The benchmark gates at ≤ 5 ns for a miss and ≤ 200 ns for a hit (`core/tests/benchmarks/breakpoint_hotpath_bench.cpp:14-32`).
+- The hot-path cost is measured by the Google Benchmark suite `core/benchmarks/debugger/breakpoint_frame_benchmark.cpp` (the former wall-clock gate in `core/tests/benchmarks/breakpoint_hotpath_bench.cpp` was removed 2026-11-30: tests check behavior, not speed).
 - One level up, the checks run only in debug mode. `Z80::RunInstructionStartHooks` tests `cpu.isDebugMode && !skipBreakpoints` (`z80.cpp:262`). Memory checks run only when `debugMode && kBreakpoints` (`memory.cpp:102`). The fast memory interface is swapped in when debug mode is off (`core/src/base/featuremanager.cpp:644-653`).
 
 **On a hit** (`z80.cpp:276-316`):

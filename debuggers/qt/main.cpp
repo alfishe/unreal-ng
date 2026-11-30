@@ -89,6 +89,7 @@
 #include "dialogs/debugger/debugstyle.h"
 #include "dialogs/debugger/disasmview.h"
 #include "dialogs/debugger/gsanalysis.h"
+#include "dialogs/debugger/sectiontimer.h"
 #include "dialogs/debugger/gsmonitor.h"
 #include "dialogs/debugger/gsprofiling.h"
 #include "dialogs/debugger/gssend.h"
@@ -2162,6 +2163,152 @@ void device_tabs_check(ecatshim::Emulator * m, QWidget * window, const std::func
     side->setCurrentIndex(prior);
 }
 
+// The section timer's tab (marker profiling, breakpoints-and-traces §10) after Devices: the feature on (the core's
+// word on the opcode markers), a pair added, a bad one refused with the core's words, the pair changed; a host
+// program times its loop: the newest page of passes, the page before at one read; Stack words at Start; the opcode
+// markers off and on; the pair deleted, the feature off again. Nothing widens the side tabs or the window; the
+// host's bytes and registers put back
+void section_timer_check(ecatshim::Emulator * m, QWidget * window, ecatshim::CPU * cpu, const std::function<void(bool, const char *)> &check)
+{
+    auto * dw = dynamic_cast<DebuggerWindow *>(window);
+    QTabWidget * side = tabs_with(window, "Devices");
+    SectionTimerView * v = dw != nullptr ? dw->section_timer() : nullptr;
+    DeviceTabs * devices = window->findChild<DeviceTabs *>();
+    check(v != nullptr && side != nullptr && devices != nullptr && side->indexOf(v) >= 0 &&
+              side->indexOf(v) == side->indexOf(devices) + 1 && side->tabText(side->indexOf(v)) == "Section timer",
+          "section timer: a side tab after Devices");
+    if (v == nullptr || side == nullptr) return;
+    QWidget * was = side->currentWidget();
+    side->setCurrentWidget(v);
+    v->refresh();
+    if (v->feature_box()->isChecked()) {
+        v->feature_box()->click();  // from off
+        wait_for([v]() { v->refresh(); return v->in_flight() == 0 && !v->feature_box()->isChecked(); }, 3000);
+    }
+    const int side_width = side->minimumSizeHint().width(), window_width = window->minimumSizeHint().width();
+    auto row_of = [v](const QString &name) {
+        for (int r = 0; r < v->sections()->rowCount(); r++)
+            if (SectionTimerView::cell(v->sections(), r, "Section") == name) return r;
+        return -1;
+    };
+    check(!v->feature_box()->isChecked() && v->status_text().startsWith("Marker profiling is off") &&
+              !v->button("add")->isEnabled() && v->passes()->rowCount() == 0,
+          "section timer: off, it says what on does");
+
+    v->feature_box()->click();
+    wait_for([v]() { v->refresh(); return v->in_flight() == 0 && v->feature_box()->isChecked(); }, 3000);
+    const QString opcodes = v->opcode_text();
+    check(v->feature_box()->isChecked() && v->status_text().startsWith("Running") && v->error_text().isEmpty() &&
+              !opcodes.isEmpty() && v->button("add")->isEnabled(),
+          "section timer: Profiling on: running, the opcode markers' word");
+    printf("  (opcode markers: %s)\n", opcodes.toUtf8().constData());
+
+    // Add, a bad pair refused (nothing changes), Edit
+    v->begin_add();
+    v->kind_box()->setCurrentIndex(0);
+    v->pair_edit()->setText("stcheck=#8001:#8005");
+    v->button("apply")->click();
+    wait_for([&]() { v->refresh(); return v->in_flight() == 0 && row_of("stcheck") >= 0; }, 3000);
+    check(row_of("stcheck") >= 0 && !v->editor()->isVisibleTo(v) && v->error_text().isEmpty(),
+          "section timer: Add puts the pair in the core");
+    const int pairs = v->sections()->rowCount();
+    v->begin_add();
+    v->pair_edit()->setText("stbad=no_such_label_here:#8005");
+    v->button("apply")->click();
+    wait_for([v]() { return v->in_flight() == 0 && !v->error_text().isEmpty(); }, 3000);
+    v->refresh();
+    check(!v->error_text().isEmpty() && v->editor()->isVisibleTo(v) && v->sections()->rowCount() == pairs && row_of("stbad") < 0,
+          "section timer: a bad pair: the core's refusal, nothing added");
+    printf("  (refusal: %s)\n", v->error_text().toUtf8().constData());
+    v->cancel_edit();
+    check(v->begin_edit(row_of("stcheck")) && !v->kind_box()->isEnabled(), "section timer: Edit opens the pair");
+    v->pair_edit()->setText("stcheck=#8001:#8005,#8007");
+    v->button("apply")->click();
+    auto edited = [&]() {
+        const int r = row_of("stcheck");
+        return r >= 0 && SectionTimerView::cell(v->sections(), r, "Pair").contains("8007");
+    };
+    wait_for([&]() { v->refresh(); return v->in_flight() == 0 && edited(); }, 3000);
+    check(edited() && !v->editor()->isVisibleTo(v), "section timer: Edit changes the pair in the core");
+
+    // The host's loop at #8000 (DI : L: LD B,10 : DJNZ $ : JR L), a few frames: thousands of passes
+    std::vector<std::pair<unsigned int, unsigned int>> host_bytes;
+    for (unsigned int i = 0; i < 8; i++) host_bytes.emplace_back(0x8000 + i, cpu->peek_mem(0x8000 + i));
+    const std::vector<std::string> names = {"PC", "AF", "BC", "DE", "HL", "IFF1", "IFF2"};
+    std::map<std::string, unsigned int> host_regs;
+    for (const std::string &n : names) host_regs[n] = reg(cpu, n);
+    const uint8_t loop[] = {0xF3, 0x06, 0x0A, 0x10, 0xFE, 0x18, 0xFA};
+    for (size_t i = 0; i < sizeof(loop); i++) cpu->poke_mem(0x8000 + (unsigned int)i, loop[i]);
+    cpu->set_context_value("PC", 0x8000);
+    const uint64_t from = machine_frames(m);
+    m->debug_run(true);
+    wait_for([m, from]() { return machine_frames(m) >= from + 3; }, 5000);
+    m->debug_pause();
+    wait_for([m]() { return m->debug_paused() && !m->debug_stepping(); }, 2000);
+    wait_for([v]() {
+        v->refresh();
+        return v->passes()->rowCount() == (int)SectionTimerView::kPageRows && v->following() && v->first_pass() > 0;
+    }, 3000);
+    const int count_row = row_of("stcheck");
+    const uint64_t count = count_row >= 0 ? SectionTimerView::cell(v->sections(), count_row, "Count").toULongLong() : 0;
+    check(count > 2 * SectionTimerView::kPageRows && v->passes()->rowCount() == (int)SectionTimerView::kPageRows &&
+              v->following() && SectionTimerView::cell(v->passes(), v->passes()->rowCount() - 1, "Section") == "stcheck",
+          "section timer: the loop's passes, the newest page");
+    printf("  (%llu passes; %s)\n", (unsigned long long)count, v->passes_caption().toUtf8().constData());
+    const uint64_t first = v->first_pass();
+    v->request_older();
+    wait_for([v, first]() { v->refresh(); return v->first_pass() < first; }, 3000);
+    check(v->first_pass() + SectionTimerView::kPageRows == first && v->last_page_read() == SectionTimerView::kPageRows &&
+              v->passes()->rowCount() == 2 * (int)SectionTimerView::kPageRows && !v->following(),
+          "section timer: the page before at the top, one page a read");
+    const unsigned int reads = v->reads();
+    v->refresh();
+    check(v->reads() == reads + 1 && v->last_page_read() == 0 && v->first_pass() + SectionTimerView::kPageRows == first,
+          "section timer: held rows: a read takes no page");
+    v->follow_newest();
+    v->refresh();
+
+    // Stack words at Start
+    if (!v->stack_box()->isChecked()) v->stack_box()->click();
+    v->button("start")->click();
+    wait_for([v]() { v->refresh(); return v->in_flight() == 0 && v->status_text().contains("stack words"); }, 3000);
+    check(v->status_text().contains("stack words") && row_of("stcheck") >= 0, "section timer: Start with Stack words");
+    v->stack_box()->click();
+    v->button("start")->click();
+    wait_for([v]() { v->refresh(); return v->in_flight() == 0 && !v->status_text().contains("stack words"); }, 3000);
+
+    // The opcode markers off and on where the machine allows them
+    if (v->opcodes_box()->isEnabled()) {
+        const bool on = v->opcodes_box()->isChecked();
+        v->opcodes_box()->click();
+        wait_for([v, on]() { v->refresh(); return v->in_flight() == 0 && v->opcodes_box()->isChecked() != on; }, 3000);
+        const bool flipped = v->opcodes_box()->isChecked() != on;
+        v->opcodes_box()->click();
+        wait_for([v, on]() { v->refresh(); return v->in_flight() == 0 && v->opcodes_box()->isChecked() == on; }, 3000);
+        check(flipped && v->opcodes_box()->isChecked() == on, "section timer: the opcode markers off and on");
+    }
+
+    check(side->minimumSizeHint().width() <= side_width && window->minimumSizeHint().width() <= window_width,
+          "section timer: nothing widens the side tabs or the window");
+    printf("  (side min width %d -> %d, window %d -> %d)\n", side_width, side->minimumSizeHint().width(), window_width,
+           window->minimumSizeHint().width());
+
+    // Delete, then off: nothing left
+    v->sections()->selectRow(row_of("stcheck"));
+    v->button("remove")->click();
+    wait_for([&]() { v->refresh(); return v->in_flight() == 0 && row_of("stcheck") < 0; }, 3000);
+    check(row_of("stcheck") < 0, "section timer: Delete takes the pair out of the core");
+    v->feature_box()->click();
+    wait_for([v]() { v->refresh(); return v->in_flight() == 0 && !v->feature_box()->isChecked(); }, 3000);
+    check(!v->feature_box()->isChecked() && v->passes()->rowCount() == 0 && v->sections()->rowCount() == 0,
+          "section timer: Profiling off frees it all");
+
+    for (const auto &b : host_bytes) cpu->poke_mem(b.first, b.second);
+    for (const std::string &n : names)
+        if (host_regs[n] != ~0u) cpu->set_context_value(n, host_regs[n]);
+    side->setCurrentWidget(was);
+}
+
 int self_check(ecatshim::Emulator * m, QWidget * window)
 {
     int failed = 0;
@@ -2553,6 +2700,7 @@ int self_check(ecatshim::Emulator * m, QWidget * window)
     }
 
     device_tabs_check(m, window, check);
+    section_timer_check(m, window, cpu, check);
     gs_monitor_check(m, window, cpu, check);
     gs_log_menu_check(m, window, cpu, check);
     gs_send_check(m, window, check);

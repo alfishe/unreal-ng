@@ -1,5 +1,7 @@
 # Status: DESIGN REVIEW ROUND 2 APPLIED
 
+**Status (2026-11-29):** GS, NeoGS and the card-CPU debugger on master. Left: the LW->LLE replay freeze (nobody on it).
+
 ## Overview
 
 Sound card implementations for ZX Spectrum emulation:
@@ -184,14 +186,14 @@ Plan: [`neogs-tdd.md`](neogs-tdd.md) §9; as built, findings and open items:
 - [x] Switching to and from NGS with module replay; `gs_lightweight` ignores NGS
 - [x] CLI/WebAPI/MCP/Lua/Python + `command-interface.md` + OpenAPI; `?ram=1` via `peekCardMemory`
 - [x] GS-slot session guard (the `TTDCanRecord` veto was removed in phase 6: NeoGS records)
-- [ ] `neogs` debugger target (waits for the GS debugger)
+- [x] `neogs` debugger target: the card CPU as a debug target `6cb2fccba` 2026-10-27, NeoGS boards in both debuggers `ba529d25a` 2026-11-22
 
 **Phase 5 - ZX-DMA and fpgaD** - designed ([`neogs-zxdma-design.md`](neogs-zxdma-design.md)), not started
 - [x] 5a host bus overlay slot + one memory-interface selector (no user yet), golden host test, selection tests, benchmarks A/B (neogs-zxdma-design.md §10 "5a as built")
 - [x] 5b `NeoGSZxDma` model: Watch/Divert, waits, arbitration, late-start counter (neogs-zxdma-design.md §10 "5b as built")
 - [x] 5c TTD layout 3, automation, port trace side, docs (neogs-zxdma-design.md §10 "5c as built"; the `ZxDmaWatch` settings came with 5b)
-- [ ] 5d GS debugger items (tight mode via the overlay, DMA panel, events, trace) - **deferred until the GS debugger exists** (decided 2026-09-28)
-- [ ] 5e `Fpga=D` - **Decision (2026-09-28): skip.** Kept for reference: only the old 2 MB fpgaD boards (2008-2013) and their v1.08 flash images need it (neogs-tdd.md §3.12); the shipped image and every tested program run on the current FPGA. The config value stays parsed; today it only switches ZX-DMA off
+- [x] 5d GS debugger items: card hooks, events and trace `6cb2fccba` 2026-10-27, tight mode (`Z80::cardTight`, not the overlay) merged `9099c71b1` 2026-11-13, the `neogs_dma` board `bbe0ec4aa` 2026-11-18 (see [gs-debugger TODO](../2026-09-27-gs-debugger/TODO.md))
+- [ ] ~~5e `Fpga=D`~~ dropped - **Decision (2026-09-28): skip.** Kept for reference: only the old 2 MB fpgaD boards (2008-2013) and their v1.08 flash images need it (neogs-tdd.md §3.12); the shipped image and every tested program run on the current FPGA. The config value stays parsed; today it only switches ZX-DMA off
 
 **Phase 6 - NeoGS TTD, v1 full blobs** - done 2026-09-27
 - [x] SD card, decoder and DMA state in the blob (layout 2); state hash without the platform-dependent PCM
@@ -199,7 +201,7 @@ Plan: [`neogs-tdd.md`](neogs-tdd.md) §9; as built, findings and open items:
 - [x] SD writes are TTD replay barriers (`DiskWrite` markers)
 - [x] Card insert/eject refused while TTD records (configuration fixed for a recording; decided 2026-09-28); media requests from automation run on the machine thread (`neogsmedia.h`, `SubmitMachineTask`, `neogsmedia_test.cpp`)
 - [x] Snapshot-continuation tests (SD boot, MP3 DMA) and engine replay test (`ttdneogs_test.cpp`)
-- [ ] RAM and flash as v2 memory regions (with the TTD v2 migration of every device)
+- [x] RAM and flash as v2 memory regions (with the TTD v2 migration of every device): `0ed3d6645` 2026-10-02 (`GeneralSoundRam`, `NeoGSRam`, `NeoGSFlash` engine regions)
 
 **NeoGS configuration and GUI** - done 2026-09-28
 - [x] Shipped configs list every `[NGS]` key with its default; `MP3Support` defaults to `software`
@@ -208,7 +210,7 @@ Plan: [`neogs-tdd.md`](neogs-tdd.md) §9; as built, findings and open items:
 - [x] Audio Settings: "General Sound slot" section (card switch; NeoGS SD insert/eject) over `SoundManager::generalSoundSlot()`
 - [x] HUD: the GS nudge names the card ("GS", "NeoGS", "NeoGS MP3", "NeoGS+MP3"); "NeoGS DMA" and "NeoGS <->" show data movement without sound
 - [x] `[NGS] StereoMode` separated / gs (50% cross-feed) / mono - config, Audio Settings, CLI/WebAPI/MCP/Lua/Python
-- [ ] GS-slot stats for all three cards (neogs-automation-design.md)
+- [x] GS-slot stats for all three cards (neogs-automation-design.md): one block for every card on every plane, `bbe0ec4aa` 2026-11-18
 
 ### Documentation Updates (2026-09-19)
 
@@ -246,6 +248,8 @@ See [`materials/README.md`](materials/README.md) for complete index.
       1.37% -> 0.36% offline, live A/B pending re-listen
 - [ ] LW->LLE replay still freezes emulation for the replay duration
       (~17 s on a 381 KB module) - consider chunking across frames
+      (checked 2026-11-29: `gsReplayModuleUpload` still runs in one call;
+      nobody on it)
 
 ## TTD + GS personality switching (2026-09-22)
 
@@ -253,7 +257,10 @@ See [`materials/README.md`](materials/README.md) for complete index.
       across a personality switch during an active recording (reproduced as
       a real SIGSEGV) - fixed with `TimeTravelManager::UpdatePeripheral`,
       3 regression tests added (`ttdgeneralsoundswitch_test.cpp`)
-- [ ] TTD restore-report (`sizeMismatches`/`missingBlobs`/`unclaimedBlobs`)
+- [x] TTD restore-report: the engine reports what it could not restore
+      (`size_mismatch`, missing state, ...) `c291b8904` 2026-10-03, and the
+      position check is on every surface `7e3163872` 2026-10-09. Original item:
+      TTD restore-report (`sizeMismatches`/`missingBlobs`/`unclaimedBlobs`)
       not surfaced on any automation surface - seeking across a
       personality/module-size boundary silently leaves GS state stale; see
       `diagnostics-gaps-proposal.md` §7.2
