@@ -42,7 +42,7 @@ fulldecode 00FF/00C7 slot 1
 fulldecode 00FF/007E slot 1
 fulldecode 00FF/007F slot 1
 fulldecode 00FF/00EF slot 1
-ttd 0:74 1:64 2:34 3:21 7:20 8:89 10:216 12:138 15:39 17:57 18:56 19:38 21:18 22:1135 23:14 24:47 35:52 38:20 41:42 55:29 56:22 61:32 notRecorded 0
+ttd 0:76 1:64 2:34 3:21 7:20 8:89 10:216 12:138 15:39 17:57 18:56 19:38 21:18 22:1135 23:14 24:47 35:52 38:20 41:42 55:29 56:22 61:32 notRecorded 0
 == atm450
 model 7
 mixer [Beeper] [TS AY 1] [TS AY 2] [COVOX] [NeoGS] [NeoGS MP3] [MoonSound FM (OPL3)] [MoonSound PCM (wave)]
@@ -70,7 +70,7 @@ fulldecode 00FF/00C6 slot 1
 fulldecode 00FF/00C7 slot 1
 fulldecode 00FF/007E slot 1
 fulldecode 00FF/007F slot 1
-ttd 0:74 1:72 2:34 3:21 7:20 8:90 10:216 12:138 17:50 35:52 56:22 notRecorded 0
+ttd 0:76 1:72 2:34 3:21 7:20 8:90 10:216 12:138 17:50 35:52 56:22 notRecorded 0
 == atm710
 model 6
 mixer [Beeper] [TS AY 1] [TS AY 2] [COVOX] [NeoGS] [NeoGS MP3] [MoonSound FM (OPL3)] [MoonSound PCM (wave)]
@@ -98,7 +98,7 @@ fulldecode 00FF/00C6 slot 1
 fulldecode 00FF/00C7 slot 1
 fulldecode 00FF/007E slot 1
 fulldecode 00FF/007F slot 1
-ttd 0:74 1:72 2:34 3:21 7:20 8:85 10:216 12:138 17:50 26:83 35:52 36:16 56:22 notRecorded 0
+ttd 0:76 1:72 2:34 3:21 7:20 8:85 10:216 12:138 17:50 26:83 35:52 36:16 56:22 notRecorded 0
 == gmx
 model 11
 mixer [Beeper] [TSFM SSG 1] [TSFM SSG 2] [TSFM FM 1] [TSFM FM 2] [COVOX] [NeoGS] [NeoGS MP3] [MoonSound FM (OPL3)] [MoonSound PCM (wave)]
@@ -280,7 +280,7 @@ port FADF 023F/021F Kempston mouse buttons (+ wheel)
 port FBDF 023F/021F Kempston mouse X axis
 port FFDF 023F/021F Kempston mouse Y axis
 port FFFD C002/C000 AY / TurboSound register select (chip select)
-ttd 0:74 1:72 2:34 3:21 7:20 9:46 17:50 18:48 23:14 35:52 44:54 50:16 51:35 52:33 56:22 notRecorded 0
+ttd 0:76 1:72 2:34 3:21 7:20 9:46 17:50 18:48 23:14 35:52 44:54 50:16 51:35 52:33 56:22 notRecorded 0
 == profi3
 model 20
 mixer [Beeper] [AY] [COVOX]
@@ -301,7 +301,7 @@ port FADF 023F/021F Kempston mouse buttons (+ wheel)
 port FBDF 023F/021F Kempston mouse X axis
 port FFDF 023F/021F Kempston mouse Y axis
 port FFFD C002/C000 AY / TurboSound register select (chip select)
-ttd 0:74 1:72 2:34 3:21 7:20 9:46 23:14 35:52 50:16 56:22 notRecorded 0
+ttd 0:76 1:72 2:34 3:21 7:20 9:46 23:14 35:52 50:16 56:22 notRecorded 0
 == profscorp
 model 10
 mixer [Beeper] [TSFM SSG 1] [TSFM SSG 2] [TSFM FM 1] [TSFM FM 2] [COVOX] [NeoGS] [NeoGS MP3] [MoonSound FM (OPL3)] [MoonSound PCM (wave)]
@@ -509,7 +509,7 @@ port FADF 023F/021F Kempston mouse buttons (+ wheel)
 port FBDF 023F/021F Kempston mouse X axis
 port FFDF 023F/021F Kempston mouse Y axis
 port FFFD C002/C000 AY / TurboSound register select (chip select)
-ttd 0:74 1:64 2:34 7:20 12:142 17:70 18:52 20:39 23:14 25:142 28:42 29:93 30:32 31:39 32:42 33:16 35:52 45:var 56:22 notRecorded 0
+ttd 0:76 1:64 2:34 7:20 12:142 17:70 18:52 20:39 23:14 25:142 28:42 29:93 30:32 31:39 32:42 33:16 35:52 45:var 56:22 notRecorded 0
 == ts-conf
 model 4
 mixer [Beeper] [TSFM SSG 1] [TSFM SSG 2] [TSFM FM 1] [TSFM FM 2] [COVOX] [NeoGS] [NeoGS MP3] [MoonSound FM (OPL3)] [MoonSound PCM (wave)]
