@@ -155,8 +155,9 @@ public:
     /// renderer's own (the alpha is not set: the picture is opaque)
     bool grabWindowPicture(QImage& image, std::string& error, int pictureHeight);
     /// The GPU window's recording capture (DeviceScreenGLWindow::setRecordingCapture): each new frame it presents is
-    /// drawn for the recording and read back without waiting. False: no GPU window (the software screen draws its
-    /// pictures on request, grabWindowPicture)
+    /// drawn for the recording and read back without waiting. The software screen keeps the frames its paints draw
+    /// (DeviceScreen::setRecordingCapture) when no picture height is asked. False: the pictures are drawn on request
+    /// (grabWindowPicture)
     bool setRecordingCapture(bool enabled, int pictureHeight);
     /// The file's frame for the GPU window to compose its captures into (DeviceScreenGLWindow::setRecordingFrame)
     void setRecordingFrame(const RecordingFrameLayout& layout);

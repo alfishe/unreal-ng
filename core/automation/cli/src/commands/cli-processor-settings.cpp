@@ -566,6 +566,9 @@ void CLIProcessor::HandleFeature(const ClientSession& session, const std::vector
             if (featureManager->setFeature(featureName, true))
             {
                 out << "Feature '" << featureName << "' enabled." << NEWLINE;
+                const std::string detail = featureManager->detail(featureName).text;
+                if (!detail.empty())
+                    out << detail << NEWLINE;
                 session.SendResponse(out.str());
                 return;
             }
@@ -595,6 +598,9 @@ void CLIProcessor::HandleFeature(const ClientSession& session, const std::vector
             if (featureManager->setFeature(featureName, false))
             {
                 out << "Feature '" << featureName << "' disabled." << NEWLINE;
+                const std::string detail = featureManager->detail(featureName).text;
+                if (!detail.empty())
+                    out << detail << NEWLINE;
                 session.SendResponse(out.str());
                 return;
             }

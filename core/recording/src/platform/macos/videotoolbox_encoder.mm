@@ -4,6 +4,8 @@
 #include "emulator/video/screen.h"
 #include "common/framescaler.h"
 
+#include <IOSurface/IOSurfaceRef.h>
+
 // macOS framework imports (Objective-C++)
 #import <Foundation/Foundation.h>
 #import <AVFoundation/AVFoundation.h>
@@ -27,6 +29,44 @@
 static NSString* toNSString(const std::string& s)
 {
     return [NSString stringWithUTF8String:s.c_str()];
+}
+
+// The layout key of a lent frame (FrameTarget::layoutKey) lives on the pixel buffer's IOSurface: it stays with the
+// surface while the pool hands it round, and a surface the pool makes anew has none, so its bars are drawn
+static const CFStringRef kLayoutKeyName = CFSTR("unreal.layoutKey");
+
+static uint64_t ReadLayoutKey(CVPixelBufferRef pixelBuffer)
+{
+    IOSurfaceRef surface = CVPixelBufferGetIOSurface(pixelBuffer);
+    if (!surface)
+        return 0;
+    uint64_t key = 0;
+    CFTypeRef value = IOSurfaceCopyValue(surface, kLayoutKeyName);
+    if (value)
+    {
+        if (CFGetTypeID(value) == CFNumberGetTypeID())
+        {
+            int64_t number = 0;
+            if (CFNumberGetValue(static_cast<CFNumberRef>(value), kCFNumberSInt64Type, &number))
+                key = static_cast<uint64_t>(number);
+        }
+        CFRelease(value);
+    }
+    return key;
+}
+
+static void WriteLayoutKey(CVPixelBufferRef pixelBuffer, uint64_t key)
+{
+    IOSurfaceRef surface = CVPixelBufferGetIOSurface(pixelBuffer);
+    if (!surface)
+        return;
+    const int64_t number = static_cast<int64_t>(key);
+    CFNumberRef value = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &number);
+    if (value)
+    {
+        IOSurfaceSetValue(surface, kLayoutKeyName, value);
+        CFRelease(value);
+    }
 }
 
 // ============================================================================
@@ -593,6 +633,7 @@ FrameTargetResult VideoToolboxEncoder::AcquireFrameTarget(uint32_t width, uint32
         target.height = height;
         target.swapRedBlue = true;  // the pixel buffer is 32BGRA, the emulator frame RGBA
         target.handle = pixelBuffer;
+        target.layoutKey = _lentLayoutKey = ReadLayoutKey(pixelBuffer);
     }
     return FrameTargetResult::Ready;
 }
@@ -604,6 +645,8 @@ void VideoToolboxEncoder::SubmitFrameTarget(FrameTarget& target, double timestam
         return;
 
     CVPixelBufferUnlockBaseAddress(pixelBuffer, 0);
+    if (target.layoutKey != _lentLayoutKey)
+        WriteLayoutKey(pixelBuffer, target.layoutKey);
     appendFrame(pixelBuffer, timestampSec);
     CVPixelBufferRelease(pixelBuffer);
     target = FrameTarget();

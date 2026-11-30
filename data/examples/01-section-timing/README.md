@@ -168,9 +168,15 @@ give the same passes, every frame, T and net time, on the 48K and on the Pentago
 Straight from the CLI of the emulator:
 
 ```
-sectiontimer start Plasma Sparkles Frame break-if "Frame>69888"
+feature sectiontimer on
+sectiontimer start Plasma Sparkles Frame break-if "Frame>69888" no-opcodes
 sectiontimer status
+feature sectiontimer off
 ```
+
+The timer lives behind the feature `sectiontimer` (off by default; off again frees all its memory). Without
+`no-opcodes` it also times the code's own opcode markers (`LD B,B` .. `LD C,C`, `LD D,D` .. `LD E,E`): see
+`.recipe/analysis/section-timer-markers.md`.
 
 ## Limits
 

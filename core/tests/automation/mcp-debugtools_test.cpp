@@ -1192,3 +1192,94 @@ TEST_F(McpDebugTools_Test, InspectState_BoardsShowTheCatalogSummary)
     ASSERT_FALSE(result.isError) << result.text;
     EXPECT_NE(result.text.find("fdc - Disk controller (cpu main): WD1793 (Beta Disk)"), std::string::npos) << result.text;
 }
+
+/// analyze_performance section_timer: the start options and the live marker edits reach POST /section-timer, markers
+/// reads GET /section-timer/markers, the text of each answer is in content[]; emulator_manage feature says the
+/// opcode markers it took
+TEST_F(McpDebugTools_Test, SectionTimer_MarkersAndFeatureDetail)
+{
+    // The server refuses an argument its schema does not name: every option the ops take is in it
+    const mcp::ToolDefinition* tool = _registry->Find("analyze_performance");
+    ASSERT_NE(tool, nullptr);
+    for (const char* name : {"kind", "pair", "name", "opcodes", "opcode_pairs", "stack", "offset", "limit"})
+        EXPECT_TRUE(tool->inputSchema["properties"].isMember(name)) << name;
+
+    Json::Value started;
+    started["active"] = true;
+    started["text"] = "opcode markers on: op1 = LD B,B (#40) start / LD C,C (#49) end";
+    _caller->routes["POST /api/v1/emulator/emu-1/section-timer"] = {200, started};
+    Json::Value start;
+    start["action"] = "section_timer";
+    start["op"] = "start";
+    start["opcodes"] = false;
+    start["stack"] = true;
+    start["opcode_pairs"].append("op1=b:c");
+    start["sections"].append("addr=#8001:#8005");
+    start["name"] = "ignored";
+    mcp::ToolResult result = Run("analyze_performance", start);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_NE(result.text.find("opcode markers on"), std::string::npos) << result.text;
+    const FakeCaller::RecordedCall* post = _caller->Last("POST", "/api/v1/emulator/emu-1/section-timer");
+    ASSERT_NE(post, nullptr);
+    EXPECT_EQ(post->body["action"].asString(), "start");
+    EXPECT_FALSE(post->body["opcodes"].asBool());
+    EXPECT_TRUE(post->body["stack"].asBool());
+    EXPECT_EQ(post->body["opcode_pairs"][0].asString(), "op1=b:c");
+    EXPECT_FALSE(post->body.isMember("name")) << "start takes the start options only";
+
+    Json::Value add;
+    add["action"] = "section_timer";
+    add["op"] = "add";
+    add["kind"] = "address";
+    add["pair"] = "draw=#8100:#8200";
+    ASSERT_FALSE(Run("analyze_performance", add).isError);
+    post = _caller->Last("POST", "/api/v1/emulator/emu-1/section-timer");
+    ASSERT_NE(post, nullptr);
+    EXPECT_EQ(post->body["action"].asString(), "add");
+    EXPECT_EQ(post->body["kind"].asString(), "address");
+    EXPECT_EQ(post->body["pair"].asString(), "draw=#8100:#8200");
+
+    Json::Value remove;
+    remove["action"] = "section_timer";
+    remove["op"] = "remove";
+    remove["name"] = "draw";
+    ASSERT_FALSE(Run("analyze_performance", remove).isError);
+    post = _caller->Last("POST", "/api/v1/emulator/emu-1/section-timer");
+    ASSERT_NE(post, nullptr);
+    EXPECT_EQ(post->body["name"].asString(), "draw");
+
+    Json::Value opcodes;
+    opcodes["action"] = "section_timer";
+    opcodes["op"] = "opcodes";
+    EXPECT_TRUE(Run("analyze_performance", opcodes).isError) << "opcodes needs opcodes: true | false";
+    opcodes["opcodes"] = false;
+    ASSERT_FALSE(Run("analyze_performance", opcodes).isError);
+    post = _caller->Last("POST", "/api/v1/emulator/emu-1/section-timer");
+    ASSERT_NE(post, nullptr);
+    EXPECT_EQ(post->body["action"].asString(), "opcodes");
+    EXPECT_FALSE(post->body["enabled"].asBool());
+
+    Json::Value pairs;
+    pairs["text"] = "1 marker pair(s):\n- op1 #40..#49 (opcode)";
+    _caller->routes["GET /api/v1/emulator/emu-1/section-timer/markers"] = {200, pairs};
+    Json::Value markers;
+    markers["action"] = "section_timer";
+    markers["op"] = "markers";
+    result = Run("analyze_performance", markers);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_NE(result.text.find("op1 #40..#49"), std::string::npos) << result.text;
+
+    Json::Value enabled;
+    enabled["feature_id"] = "sectiontimer";
+    enabled["enabled"] = true;
+    enabled["detail"] = "opcode markers on: op1 = LD B,B (#40) start / LD C,C (#49) end";
+    _caller->routes["PUT /api/v1/emulator/emu-1/feature/sectiontimer"] = {200, enabled};
+    Json::Value feature;
+    feature["action"] = "feature";
+    feature["name"] = "sectiontimer";
+    feature["enabled"] = true;
+    result = Run("emulator_manage", feature);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_NE(result.text.find("Feature sectiontimer: on"), std::string::npos) << result.text;
+    EXPECT_NE(result.text.find("op1 = LD B,B (#40)"), std::string::npos) << result.text;
+}

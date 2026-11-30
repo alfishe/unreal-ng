@@ -312,10 +312,19 @@ bool DeviceScreenWrapper::grabWindowPicture(QImage& image, std::string& error, i
 
 bool DeviceScreenWrapper::setRecordingCapture(bool enabled, int pictureHeight)
 {
-    if (!_useGPU || !_gpuWindow)
-        return false;
-    _gpuWindow->setRecordingCapture(enabled, pictureHeight);
-    return true;
+    if (_useGPU && _gpuWindow)
+    {
+        _gpuWindow->setRecordingCapture(enabled, pictureHeight);
+        return true;
+    }
+    // The software screen keeps the frames its paints draw at the window's size; a picture of its own height is
+    // drawn on request (renderPicture)
+    if (_software && (pictureHeight <= 0 || !enabled))
+    {
+        _software->setRecordingCapture(enabled);
+        return enabled;
+    }
+    return false;
 }
 
 void DeviceScreenWrapper::setRecordingFrame(const RecordingFrameLayout& layout)
@@ -328,6 +337,8 @@ void DeviceScreenWrapper::takeRecordingPictures(std::vector<RecordingPicture>& o
 {
     if (_useGPU && _gpuWindow)
         _gpuWindow->takeRecordingPictures(out);
+    else if (_software)
+        _software->takeRecordingPictures(out);
 }
 
 bool DeviceScreenWrapper::grabRecordingPicture(RecordingPicture& picture, std::string& error, int pictureHeight)

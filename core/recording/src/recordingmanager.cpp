@@ -1094,13 +1094,21 @@ void RecordingManager::CaptureFrame(const FramebufferDescriptor& nativeFramebuff
         {
             // The encoder's own layout: packed (B,G,R,A or R,G,B,A) or NV12 (the NVENC input). The color conversion
             // of NV12 runs once per source pixel inside the scaler
+            // A packed buffer that already holds this layout's bars (the pool hands the same buffers round) gets
+            // the picture only
+            const uint64_t layoutKey = (static_cast<uint64_t>(toEncode->width) << 48) ^
+                                       (static_cast<uint64_t>(toEncode->height) << 32) ^
+                                       (static_cast<uint64_t>(_outputWidth) << 16) ^ _outputHeight ^
+                                       (target.swapRedBlue ? 1ull << 63 : 0);
             const bool scaled = target.format == FrameTargetFormat::Nv12
                 ? FrameScaler::ScaleIntoNv12(toEncode->memoryBuffer, toEncode->width, toEncode->height, target.data,
                                              target.stride, target.uv, target.uvStride, _outputWidth, _outputHeight)
                 : FrameScaler::ScaleInto(toEncode->memoryBuffer, toEncode->width, toEncode->height, target.data,
-                                         target.stride, _outputWidth, _outputHeight, target.swapRedBlue);
+                                         target.stride, _outputWidth, _outputHeight, target.swapRedBlue,
+                                         target.layoutKey == layoutKey);
             if (scaled)
             {
+                target.layoutKey = target.format == FrameTargetFormat::Packed32 ? layoutKey : 0;
                 lender->SubmitFrameTarget(target, timestamp);
                 deliveredToEncoder = true;
             }
