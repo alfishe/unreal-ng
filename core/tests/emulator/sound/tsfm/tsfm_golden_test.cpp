@@ -401,11 +401,14 @@ protected:
 
 // Each session renders 16 Pentagon frames through the full TSFM output stage (~10-20 ms in Release): a digest
 // over a script that exercises every path once cannot be shorter
+//
+// All digests moved on 2026-11-29: the SSG envelope starts as shape 0 after reset (R13 = 0), not shape 8; that start
+// state reaches both the render and the TTD blobs
 
 TEST_F(TsfmGolden_Test, HighQuality44100)
 {
     const uint64_t digest = RunSession(1, true, 44100);
-    EXPECT_EQ(digest, 0xab329741c19b0464ull) << Hex(digest);
+    EXPECT_EQ(digest, 0x0341352b51081791ull) << Hex(digest);
 }
 
 TEST_F(TsfmGolden_Test, LowQuality44100)
@@ -414,13 +417,13 @@ TEST_F(TsfmGolden_Test, LowQuality44100)
     // old split by the chips' current levels went up to hundreds of times full scale (TSFM ISSUES.md #25). Moved on
     // 2026-10-28 by the blobs alone (the audio is unchanged): their board byte marks the LQ render path (bit 4)
     const uint64_t digest = RunSession(2, false, 44100);
-    EXPECT_EQ(digest, 0x9de9567008b535e0ull) << Hex(digest);
+    EXPECT_EQ(digest, 0xf6fc8e7046c2dd1eull) << Hex(digest);
 }
 
 TEST_F(TsfmGolden_Test, HighQuality48000)
 {
     const uint64_t digest = RunSession(3, true, 48000);
-    EXPECT_EQ(digest, 0xa52b38e6c30c54a7ull) << Hex(digest);
+    EXPECT_EQ(digest, 0xe54767b5c553e993ull) << Hex(digest);
 }
 
 TEST_F(TsfmGolden_Test, TtdBlobAndRestore)
@@ -452,6 +455,6 @@ TEST_F(TsfmGolden_Test, TtdBlobAndRestore)
     b->TTDSaveState(again.data());
     db.Bytes(again.data(), again.size());
 
-    EXPECT_EQ(da.Get(), 0x5b0bcb56d816ec20ull) << Hex(da.Get());
+    EXPECT_EQ(da.Get(), 0x8c976d628f10bfdaull) << Hex(da.Get());
     EXPECT_EQ(db.Get(), 0x3dc87a7229a8adb8ull) << Hex(db.Get());
 }

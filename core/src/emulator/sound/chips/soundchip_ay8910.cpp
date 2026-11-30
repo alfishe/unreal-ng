@@ -166,10 +166,9 @@ void SoundChip_AY8910::EnvelopeGenerator::reset()
 {
     _period = 0x0000'0001;
 
-    // Default to shape 0x08 (continuous sawtooth \\\\) instead of 0x00 (one-shot decay \___)
-    // Many demos/games never write R13 and rely on envelope cycling for bass synthesis.
-    // Shape 0 would decay once and hold at 0 forever, producing silence.
-    _shape = 0x08;
+    // /RESET writes 0 to R13, which restarts the envelope as shape 0 (decay, then hold at 0),
+    // as in the GI decap model (lvd2/ay-3-8910_reverse_engineered)
+    _shape = 0x00;
 
     _counter = 0;
     _segment = 0;
@@ -392,14 +391,13 @@ void SoundChip_AY8910::reset()
     _noiseGenerator.reset();
     _envelopeGenerator.reset();
 
-    // The generator start state is deliberately NOT derived from the register file and stays
+    // The tone and noise start state is deliberately NOT derived from the register file and stays
     // bit-identical to the one before 2026-10-04 (pinned by GeneratorStartAfterResetIsUnchanged):
     //   - tone and noise gated off until the program writes R7 (e4c3bbbaf, b852df9f3), although
     //     R7 = 0 would enable them on the chip;
-    //   - noise LFSR seed 1 (sources disagree: AY8930 datasheet all ones, GI decap all zeros);
-    //   - envelope shape 8, continuous sawtooth (279eb3d4e, for software that never writes R13),
-    //     although R13 reads 0 and the decap restarts the envelope as shape 0.
-    // All three are open owner decisions: docs/inprogress/2026-10-04-ay-reset/TODO.md
+    //   - noise LFSR seed 1 (sources disagree: AY8930 datasheet all ones, GI decap all zeros).
+    // Both are open owner decisions: docs/inprogress/2026-10-04-ay-reset/TODO.md
+    // The envelope does follow it: R13 = 0 restarts it as shape 0, as the decap does after /RESET.
 
     // Apply stereo mode (sets panning coefficients)
     setStereoMode(_stereoMode);

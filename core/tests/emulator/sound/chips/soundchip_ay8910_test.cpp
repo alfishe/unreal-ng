@@ -165,11 +165,10 @@ TEST_F(SoundChip_AY8910_Test, GeneratorStartAfterResetIsUnchanged)
     const uint8_t expectedNoise[8] = {0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00};
     EXPECT_EQ(0, std::memcmp(blob.data() + 38, expectedNoise, 8)) << "noise start state (period 1, LFSR seed 1)";
 
-    // Envelope: shape 8 (continuous sawtooth, 279eb3d4e - kept for software that never writes R13,
-    // although the register file reads R13 = 0), period 1, counter 0, segment 0, output 31
-    const uint8_t expectedEnvelope[11] = {0x08, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F};
+    // Envelope: shape 0 (R13 = 0 restarts it as a one-shot decay), period 1, counter 0, segment 0, output 31
+    const uint8_t expectedEnvelope[11] = {0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F};
     EXPECT_EQ(0, std::memcmp(blob.data() + 46, expectedEnvelope, 11)) << "envelope start state";
-    EXPECT_EQ(chip.readRegister(AY_ENVELOPE_SHAPE), 0x00) << "R13 reads 0 while the generator runs shape 8";
+    EXPECT_EQ(chip.readRegister(AY_ENVELOPE_SHAPE), 0x00) << "R13 reads 0";
 
     static const char* const kNoise =
         "0000000000000000000000000000000001100000000000000000000000000110"
@@ -184,8 +183,8 @@ TEST_F(SoundChip_AY8910_Test, GeneratorStartAfterResetIsUnchanged)
         chip.TTDSaveState(blob.data());
         noise += blob[41] ? '1' : '0';  // noise out
         toneA += blob[23] ? '1' : '0';  // tone A out
-        // Envelope output: a falling sawtooth 31..0, one step per tick (8 periods of 32 steps)
-        EXPECT_EQ(static_cast<int8_t>(blob[56]), 31 - (n % 32)) << "envelope output at tick " << n;
+        // Envelope output: one decay 31..0, one step per tick, then held at 0
+        EXPECT_EQ(static_cast<int8_t>(blob[56]), n < 32 ? 31 - n : 0) << "envelope output at tick " << n;
     }
     EXPECT_EQ(noise, kNoise) << "noise LFSR output after reset";
     std::string expectedTone;

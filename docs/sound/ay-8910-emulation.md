@@ -238,12 +238,20 @@ Shape 0x00 (\___) - Decay, Hold at 0:
 
 ### Default Shape on Reset
 
-**Implementation note:** We default to shape 0x08 (continuous sawtooth) rather than 0x00 (one-shot decay). Many demos and games never write to R13 and rely on the envelope cycling continuously for bass synthesis. Shape 0x00 would decay once and produce silence thereafter.
+/RESET clears every register to 0, R13 included (GI AY-3-8910 data manual, Yamaha YM2149 datasheet). On the chip the
+reset acts as a write of 0 to every register, so the envelope restarts as shape 0x00: one decay, then hold at 0 (GI
+decap model, [lvd2/ay-3-8910_reverse_engineered](https://github.com/lvd2/ay-3-8910_reverse_engineered)). The
+generator follows the register file:
 
 ```cpp
 // In EnvelopeGenerator::reset()
-_shape = 0x08;  // Continuous sawtooth, not one-shot decay
+_shape = 0x00;  // /RESET writes R13 = 0
 ```
+
+Software that enables envelope volume without writing R13 is therefore silent, as on hardware. Envelope bass players
+set the shape themselves: Eyeache (Code Busters, 1996) writes R13 = 0x0C once in its init, before the tune starts.
+An earlier default of 0x08 made such a program sound right only when that write had been lost (a snapshot taken after
+the init without the AY registers), and gave a stuck tone in games that never set R13.
 
 ### Envelope State Machine
 
@@ -310,7 +318,7 @@ flowchart LR
         R7[R7: Mixer<br/>0x3A]
         R9[R9: Vol B<br/>0x10]
         R11[R11: Env Period<br/>0x8E]
-        R13[R13: Env Shape<br/>0x08 ⚠️]
+        R13[R13: Env Shape<br/>0x08]
         
         MIXER[Mixer Logic]
         ENV[Envelope Gen<br/>÷256 prescaler]

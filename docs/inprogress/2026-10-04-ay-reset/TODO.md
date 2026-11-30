@@ -146,8 +146,8 @@ PENTAGON cases run the same routine after their ROM has written R7 = `#FF`, so t
    sets only R8 after reset would hear a DC level here, but ultrasonic tone and noise on the chip.
 2. **Noise LFSR seed.** The emulator uses 1, as MAME and floooh do. The sources disagree: the AY8930 datasheet says
    all ones; the GI decap and jt49 say all zeros with a zero-detect.
-3. **Envelope after reset.** The emulator runs shape 8 (continuous sawtooth), kept deliberately for software that
-   never writes R13 (279eb3d4e). R13 reads 0, and the decap restarts the envelope as shape 0 (decay, then hold at 0).
+3. **Envelope after reset.** Resolved 2026-11-29: the generator starts as shape 0, as the decap restarts it after
+   /RESET (it ran shape 8 since 279eb3d4e). The case that motivated shape 8, Eyeache, writes R13 = 0C in its own init.
 4. **Board wiring of the I/O pins.** Resolved, see [Board wiring on port A](#board-wiring-on-port-a-item-4) below.
    With nothing plugged in, a real 128K / +2 / +2A / +3 reads `#FF` (input) or the latch (output). Fuse's `#BF` is an
    emulator convenience, not the hardware. The board wiring is now modeled, so devices on the sockets can drive it.
