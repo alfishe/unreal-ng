@@ -55,11 +55,12 @@ CPU idle and recording, ffmpeg's CPU, the emulated and presented frame rates, th
 status's slowest picture, encoder start and first picture, and the file's frames (ffprobe). Rounds are interleaved,
 every second one in reverse order. `THREADS=1` adds CPU per thread on Linux, `KEEP=1` keeps the files.
 
-The ffmpeg recordings are variable rate: a picture like the one before is not sent, so a still scene leaves fewer
-frames in the file than the status counts. Measure on a real display: Xvfb has no DRI3 (Vulkan presents through the
-CPU, GL falls back to the software screen, `gpu=False` in a cell's `run.txt`), and a Windows RDP session paces neither
-the sound nor the presents (rates of 7..67 fps): run on the console session. On a headless Linux GPU host a
-`gnome-shell --headless --wayland --no-x11 --virtual-monitor 1920x1080@60` with an own `Xwayland :N` gives DRI3.
+The ffmpeg recordings are variable rate: a picture like the one before is not sent, so a still scene leaves fewer frames
+in the file than the status counts. Measure on a real display: Xvfb has no DRI3 (Vulkan presents through the CPU, GL
+falls back to the software screen, `gpu=False` in a cell's `run.txt`). A Windows RDP session is fine (its Remote Audio
+device keeps 44100 Hz, the machine its 48.83 fps); a busy host is not: other jobs on the GPU stretched a picture pass to
+seconds and the cells' rates with it, so repeat a bad cell before reading anything into it. On a headless Linux GPU host
+a `gnome-shell --headless --wayland --no-x11 --virtual-monitor 1920x1080@60` with an own `Xwayland :N` gives DRI3.
 
 ## `ab.py`: two builds
 

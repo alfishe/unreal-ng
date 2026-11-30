@@ -187,19 +187,25 @@ def measure(app, E, label, report):
         return r.get('frame', {}).get('frame_number') or 0
 
     th0 = app.threads()
-    f0, p0, c0, t0 = frame('live'), frame('presented'), app.cpu(), time.time()
+    # Each reading with its own time: the CPU's takes ~0.5 s on Windows (PowerShell for the children), and frames
+    # counted over a span longer than the one they are divided by came out 6 % fast
+    f0, p0, tf0 = frame('live'), frame('presented'), time.time()
+    c0, tc0 = app.cpu(), time.time()
+    t0 = time.time()
     lat = []
     while time.time() - t0 < SECS:
         s = time.time()
         app.call('GET', f'{E}/video/window')
         lat.append((time.time() - s) * 1000)
         time.sleep(0.02)
+    f1, p1, tf1 = frame('live'), frame('presented'), time.time()
+    c1, tc1 = app.cpu(), time.time()
     dt = time.time() - t0
-    f1, p1, c1 = frame('live'), frame('presented'), app.cpu()
     th1 = app.threads()
     lat.sort()
-    res = {'emu': (f1 - f0) / dt, 'shown': (p1 - p0) / dt, 'cpu': (c1[0] - c0[0]) / dt * 100,
-           'ffmpeg': (c1[1] - c0[1]) / dt * 100}
+    df, dc = tf1 - tf0, tc1 - tc0
+    res = {'emu': (f1 - f0) / df, 'shown': (p1 - p0) / df, 'cpu': (c1[0] - c0[0]) / dc * 100,
+           'ffmpeg': (c1[1] - c0[1]) / dc * 100}
     report(f"  {label:9s} emu {res['emu']:5.1f} fps, presented {res['shown']:5.1f} fps, GUI answer p50 "
            f"{statistics.median(lat):5.1f} p95 {lat[int(len(lat) * 0.95)]:6.1f} max {lat[-1]:6.1f} ms, "
            f"CPU {res['cpu']:4.0f} % (+ffmpeg {res['ffmpeg']:4.0f} %)")
