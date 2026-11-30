@@ -561,7 +561,11 @@ thread spends about 3.4 ms per frame on the scaling there. On macOS the native e
 `FrameTarget`), and `FrameScaler::ScaleInto` writes the finished frame - picture and bars - straight into it, with the
 caller's row stride; the 33 MB 4K frame is built once and never copied. The macOS native encoder lends a locked
 `CVPixelBuffer` of the AVAssetWriter pool (B,G,R,A: the R/B swap is done once per SOURCE pixel before the pixels are
-repeated, 100 thousand pixels instead of 8.3 million); the ffmpeg pipe encoder lends a queue slot from a buffer pool
+repeated, 100 thousand pixels instead of 8.3 million). The pool hands the same few buffers round, so each keeps
+`FrameTarget::layoutKey` - the source size, output size and format of the frame last written into it - as a value on
+its IOSurface; a buffer that already has this layout's bars gets the picture only (at 1080p the bars of a ZX frame are
+a third of the bytes; content recording on an M3 Ultra: process CPU 44.6 % -> 38.4 %, mean of four interleaved runs),
+and a buffer the pool makes anew has no key and is drawn whole; the ffmpeg pipe encoder lends a queue slot from a buffer pool
 (the pool also ends the per-frame 33 MB allocation). The NVENC encoder (Windows) lends its locked NV12 input buffer
 (`FrameTargetFormat::Nv12`): `FrameScaler::ScaleIntoNv12` converts the colors once per SOURCE pixel (BT.709 limited
 range, chroma averaged under each 2x2 output block, byte-identical to converting the whole scaled frame) and repeats
