@@ -423,4 +423,90 @@ TEST(XtensaJit_Test, WindowedCallsMatchTheInterpreter)
     EXPECT_GT(returns, 1000u);
 }
 
+// A loop left by a branch keeps its count (LCOUNT != 0, LEND live). Variant 0: a function compiled before the loop ran
+// spans the loop's end in its address range but none of its blocks runs over it: called from after the break, its
+// region is entered (loop end outside). Variant 1: a loop body's region compiled on a one-pass loop (no loop live)
+// runs over the end: kept out while the loop is live, then compiled again with the loop. Both against the interpreter.
+TEST(XtensaJit_Test, LoopLeftByBranchMatchesTheInterpreter)
+{
+    for (int variant = 0; variant < 2; ++variant)
+    {
+        std::vector<uint8_t> code(kCodeSize, 0);
+        Emitter e{code, 0};
+        auto j = [&e](uint32_t target) { e.Put((((target - (e.at + 4)) & 0x3FFFFu) << 6) | 6, 3, Op::J); };
+        auto call0 = [&e](uint32_t target) {
+            e.Put(((((target - ((e.at & ~3u) + 4)) / 4) & 0x3FFFFu) << 6) | 5, 3, Op::Call0);
+        };
+        auto addi = [&e](uint32_t r) { e.Put(Rri8(0xC, r, r, 1), 3, Op::Addi); };
+        auto movi = [&e](uint32_t r, uint32_t v) { e.Put(Rri8(0xA, 0, r, v), 3, Op::Movi); };
+        auto loop = [&e](uint32_t count, uint32_t end) {
+            e.Put(((end - (e.at + 4)) << 16) | (8u << 12) | (count << 8) | (7u << 4) | 6, 3, Op::Loop);
+        };
+        auto ret = [&e]() { e.Put(0x000080, 3, Op::Ret); };
+        if (variant == 0)
+        {
+            call0(12);                       // 0
+            j(24);                           // 3
+            e.at = 12;
+            addi(7);                         // 12 function: addi a7
+            j(60);                           // 15
+            e.at = 24;
+            movi(4, 0);                      // 24
+            movi(3, 50);                     // 27
+            loop(3, 42);                     // 30
+            addi(4);                         // 33
+            e.Put((8u << 16) | (2u << 12) | (4u << 8) | (2u << 4) | 6, 3, Op::Beqi); // 36 beqi a4, 2, 48
+            addi(5);                         // 39
+            addi(6);                         // 42 the loop end
+            j(48);                           // 45
+            call0(12);                       // 48 after the break
+            j(48);                           // 51
+            e.at = 60;
+            addi(8);                         // 60
+            ret();                           // 63
+        }
+        else
+        {
+            movi(3, 1);                      // 0
+            call0(12);                       // 3
+            movi(3, 50);                     // 6
+            j(3);                            // 9
+            e.Put(0x03EA90, 3, Op::Rsr);     // 12 rsr.ccount a9: nothing native, Exec runs the head
+            movi(4, 0);                      // 15
+            loop(3, 27);                     // 18
+            addi(4);                         // 21
+            addi(5);                         // 24
+            ret();                           // 27 the loop end
+        }
+
+        const std::vector<uint8_t> data(kDataSize, 0);
+        Machine a(code, data, false);
+        Machine b(code, data, true);
+        xtensa::CpuState st = a.cpu.State();
+        st.pc = kCode;
+        a.cpu.SetState(st);
+        b.cpu.SetState(st);
+        for (int run = 0; run < 300; ++run)
+        {
+            const uint64_t budget = 1 + static_cast<uint64_t>(run % 13) * 9;
+            const xtensa::RunResult ra = a.cpu.Run(budget);
+            const xtensa::RunResult rb = b.cpu.Run(budget);
+            ASSERT_EQ(static_cast<int>(ra.reason), static_cast<int>(rb.reason)) << variant << " run " << run;
+            ASSERT_EQ(ra.pc, rb.pc) << variant << " run " << run;
+            ASSERT_EQ(ra.executed, rb.executed) << variant << " run " << run;
+            ASSERT_EQ(0, std::memcmp(&a.cpu.State(), &b.cpu.State(), sizeof(xtensa::CpuState)))
+                << variant << " run " << run;
+        }
+        const Cpu::JitStats& js = b.cpu.GetJitStats();
+        if (variant == 0)
+        {
+            EXPECT_NE(a.cpu.State().lcount, 0u) << "the loop stays live: left by the branch";
+            EXPECT_GT(js.loopOutside, 100u);
+        }
+        else
+            EXPECT_EQ(js.loopRecompiles, 1u);
+        EXPECT_GT(js.insns, 1000u);
+    }
+}
+
 #endif // UNREAL_XTENSA_JIT

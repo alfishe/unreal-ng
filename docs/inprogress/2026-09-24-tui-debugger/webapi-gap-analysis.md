@@ -102,7 +102,7 @@ All paths are relative to `/api/v1/emulator/{id}`. Route table: `core/automation
 | Load / save TR-DOS sectors | `GET /disk/.../sector/...` | Read OK, write Missing | No sector write endpoint. |
 | Toggle exec breakpoint (F2/Space) | `POST /breakpoints {"type":"exec","address":N}`, `DELETE /breakpoints/{id}` (h:361, 363) | OK | `debug_api.cpp:901-1016`. Types: exec, read, write, port_in, port_out. |
 | Breakpoint manager: ranges, R/W, enable/disable | `POST /breakpoints` per address; `PUT /breakpoints/{id}/enable|disable` (h:364-365) | Partial | No **ranges**: a `4000-57FF` write watch means 6144 requests and 6144 breakpoints. No **page** field over HTTP, although the core supports page-specific breakpoints (`AddExecutionBreakpointInPage`, `core/src/debugger/breakpoints/breakpointmanager.h:230-246`). |
-| Conditional breakpoints (TDD-01 §10.2; fork adds RD, WR, MDT, PG0-PG3, TDD-02 §10) | none | Missing | No condition engine in the core: only `breakpointmanager.{h,cpp}` exist in `core/src/debugger/breakpoints/`. `docs/inprogress/2026-08-17-conditional-breakpoints/TODO.md:3-5` says "Phase 1 not implemented". This is a core feature gap, not only a WebAPI one. |
+| Conditional breakpoints (TDD-01 §10.2; fork adds RD, WR, MDT, PG0-PG3, TDD-02 §10) | none | Missing | No condition engine in the core: only `breakpointmanager.{h,cpp}` exist in `core/src/debugger/breakpoints/`. `docs/inprogress/2026-08-17-conditional-breakpoints/DONE.md:3-5` says "Phase 1 not implemented". This is a core feature gap, not only a WebAPI one. |
 | Labels: show, jump-to-label, load `user.l` | `GET /labels` (h:531, includes `bank`/`bankType`, `debug_api.cpp:2758-2772`), `POST /labels`, `POST /symbols/load` (h:540, a file on the server side), `GET /labels/resolve` (h:536) | OK | |
 | Labels import (XAS / ALASM scan) | none | Missing | The POC shows the disabled menu items (`rest-backend.cpp:722-739`). |
 | Ripper (R/W/X coverage over 64K) | `POST /profiler/memory/start`, `GET /profiler/memory/counters?mode=z80` (h:400, 407); or `/coverage/*` (h:178-182) | OK | `profiler_api.cpp:881-890`. The POC still fakes "every byte unreferenced" (`rest-backend.cpp:743-755`), which is outdated. |
@@ -238,7 +238,7 @@ with debug mode on plus polling.
 | 6 | **E2**: PC-history ring with page, gated on "debugger attached" | M (hot path: needs an A/B benchmark per `docs/guidelines/performance-guidelines.md`) | The only TS-Conf panel with no data source at all |
 | 7 | **D4 (page, range)**, D5, D6, D8, D9 | S each | Polish: bank-aware breakpoints, AY highlight, FE/EFF7, find mask |
 | 8 | **E4, E5, E6, E7** | S-M each | Disk / NVRAM / CRAM editing, label import |
-| 9 | **Conditional breakpoints** (+ RD/WR/MDT/PG0-3) | L (the core condition engine does not exist; `2026-08-17-conditional-breakpoints/TODO.md:3-5`) | Largest item; independent of the TUI |
+| 9 | **Conditional breakpoints** (+ RD/WR/MDT/PG0-3) | L (the core condition engine does not exist; `2026-08-17-conditional-breakpoints/DONE.md:3-5`) | Largest item; independent of the TUI |
 
 Sizes: S = under a day, M = a few days, L = a week or more. These are rough estimates.
 

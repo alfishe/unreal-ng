@@ -275,6 +275,8 @@ public:
         uint64_t total = 0;          ///< all instructions run
         uint64_t declineGroup = 0;   ///< region not entered: window check needed
         uint64_t declineLoop = 0;    ///< region not entered: live loop end inside
+        uint64_t loopOutside = 0;    ///< region entered: a live loop's end in its range but in none of its blocks
+        uint64_t loopRecompiles = 0; ///< regions compiled again with the live loop that kept them out
         uint64_t declineBudget = 0;
         uint64_t noRegion = 0;       ///< block entries without a region (cold or rejected)
         uint64_t entryRuns = 0;      ///< ENTRYs Exec ran in front of their region
@@ -328,6 +330,7 @@ private:
 
     CpuState state_;
     uint32_t safeGroups_ = 3;
+    uint64_t spinSkipped_ = 0; ///< instructions of CCOUNT waits Exec skipped (statistics)
     uint64_t handlerCycles_ = 0;
     bool codeModified_ = false;
 
@@ -372,6 +375,7 @@ private:
         void operator()(JitArena* a) const;
     };
     void JitCompile(Block& head);
+    bool LoopEndOutside(Block& head, uint32_t lend);
     bool Discover(uint32_t headPc, const RegionLoop& loop, std::vector<RegionBlock>& blocks, RegionLoop& found);
     void JitInitFromEnv();
     bool jitOn_ = false;

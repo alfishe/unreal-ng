@@ -487,16 +487,8 @@ bool Vdac4BomzhCore::ShownPicture(std::vector<uint8_t>& rgba, uint16_t& width, u
     if (w <= 0 || h <= 0 || w > kMaxWidth || h > kMaxHeight)
         return false;
     const size_t pixels = static_cast<size_t>(w) * static_cast<size_t>(h);
-    std::vector<uint8_t> rgb(pixels * 3);
-    bz_shown_rgb(_model, rgb.data());
     rgba.resize(pixels * 4);
-    for (size_t i = 0; i < pixels; ++i)
-    {
-        rgba[i * 4] = rgb[i * 3];
-        rgba[i * 4 + 1] = rgb[i * 3 + 1];
-        rgba[i * 4 + 2] = rgb[i * 3 + 2];
-        rgba[i * 4 + 3] = 0xFF;
-    }
+    bz_shown_rgba(_model, rgba.data());
     width = static_cast<uint16_t>(w);
     height = static_cast<uint16_t>(h);
     return true;

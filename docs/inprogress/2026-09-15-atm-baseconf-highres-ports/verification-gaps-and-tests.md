@@ -78,6 +78,10 @@ by this port:
 
 Ordered by likely impact:
 
+Status 2026-11-29 (PLAN #53): item 2 done 2026-10-01 (`0deee8523`, ATM3 E8a); items 4, 5 and 6 are kept by decision
+as documented divergences ([port-differences.md](port-differences.md)); items 1 and 3 are open (= S7-3 and S7-2 of
+[atm710-atm2-spec-compliance.md](atm710-atm2-spec-compliance.md), phase E11 of the [TODO](TODO.md)), nobody on them.
+
 1. **ATM710 #FF readback** (`atm2InFF`, `atm2.c:242`): hardware returns the
    live attribute byte under the beam (0xFF outside the screen area). Not
    implemented - reads fall through to the bus default. A few demos poll it;

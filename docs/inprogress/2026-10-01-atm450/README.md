@@ -1,6 +1,6 @@
 # ATM Turbo 2 v4.50 ("ATM450") — support program
 
-**Created:** 2026-10-01 · **Status:** not started (design + research complete) · see [TODO.md](TODO.md)
+**Created:** 2026-10-01 · **Status:** on master (`3dcaef418` 2026-10-01); open items in TODO.md · see [TODO.md](TODO.md)
 
 ## What this is
 

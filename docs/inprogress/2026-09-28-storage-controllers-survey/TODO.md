@@ -1,8 +1,9 @@
 # TODO: storage controllers survey
 
-**Status:** survey written 2026-09-28 (research only, no code). Not yet reviewed by the owner and
-tracked as [PLAN.md](../PLAN.md) row #63. The IDE part it measures against was on branch `ide-atapi`
-(uncommitted as of 2026-09-28); it is on master since 2026-09-29 (`f5fc5f05`).
+**Status (2026-11-29):** survey written 2026-09-28, tracked as [PLAN.md](../PLAN.md) row #63. On master: the
+DivMMC / DivIDE paging and automap (`d0ab914d7`, 2026-10-08) and the `divmmc` slot card (`f87ed2990`, 2026-11-21);
+the IDE core it builds on (`f5fc5f05`, 2026-09-29). Not reviewed by the owner yet; esxDOS itself never run (no ROM
+in the tree); +3e 8-bit IDE / ZXCF / ZXATASP exist only as slot reference data.
 
 ## Done
 
@@ -21,7 +22,7 @@ tracked as [PLAN.md](../PLAN.md) row #63. The IDE part it measures against was o
       or fold them into existing rows (#13a, #41, #59).
 - [ ] Verify the items marked **unverified** in the family files (classic DivMMC `#EB` read
       behavior, +3e interface details marked so, Pentagon 1024 IDE scheme).
-- [ ] Provision test firmware into `testdata/` with notices: esxDOS 0.8.5 / 0.8.9 ROMs, +3e ROMs.
+- [ ] Provision test firmware into `testdata/` with notices: esxDOS 0.8.5 / 0.8.9 ROMs, +3e ROMs. Not done: blocks the esxDOS boot check on the generic DivMMC (UnoDOS 3 is the boot check today).
 - [ ] SMUC: see the sibling survey `2026-09-28-scorpion-smuc/` (not covered here).
 
 - [x] 2026-10-08: DivMMC / DivIDE paging and automap built as `DivMmcPaging` (core/src/emulator/io/divmmc, bus overlay + M1 observer, no change to `Memory`); UnoDOS 3.141 boots and lists a folder through `RST 8` on the 48K machine. A read of `#EB` starting an exchange works with UnoDOS. Esxdos itself not run (no ROM here). Left: TTD blob, slot card, reset hook

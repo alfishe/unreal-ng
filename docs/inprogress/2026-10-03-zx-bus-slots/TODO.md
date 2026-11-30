@@ -1,11 +1,6 @@
 # TODO - ZX-bus slots (machine -> buses -> slots -> cards)
 
-**Status:** design drafted 2026-10-03; owner decisions Q1-Q8 recorded; SL-0 research done; SL-1 (reference data + pure plan engine) committed on branch `zx-bus-slots`; SL-2 (port claim table, serving the existing full-decode observers) committed; branch merged with master (TTD v2 engine) 2026-10-04; SL-3 (rule migration) built 2026-10-04; merged with master `e378c483a` and SL-4 (cards on slots, `[SLOTS]`, shipped configs converted) committed 2026-10-04; the first slot-built card (ZX-MultiSound, MS-4) committed 2026-10-04 (`cdac570ec`..`dcaf21a18`); SL-5 (TTD) committed on branch `slots-ttd` (`29250c546`) and merged into `zx-bus-slots` 2026-10-04; owner decision Q8 (conflicting configs refuse the machine), slot-built cards under TTD (MultiSound MS-5) and the quiet-machine A/B rerun built 2026-10-05; SL-6 (slot changes applied
-by a restart, the model switch carrying the slot set, the General Sound personality on the plan) built 2026-10-05; SL-7
-(the surfaces, Qt, recipe, user doc) built 2026-10-05; everything up to SL-7 on master since 2026-10-05. The TTD
-follow-ups that waited for the engine (TTD Phase 5), the firmware carry, SL-8 (the Sprinter's ISA slots in the report,
-the ZX-bus adapter as a bus host) and the step-over race fix built 2026-10-06 on branch `slots-remainder`
-([tdd.md](tdd.md) §17). PLAN row #82.
+**Status:** SL-0 to SL-8 on master (SL-7 2026-10-05, SL-8 and the TTD follow-ups merged `2712858de` 2026-10-07). Slot-built cards (`ICard`) since then: ZX-MultiSound, Fuller Box, AMX mouse, Kempston, +D / DISCiPLE, DivMMC (`f87ed2990` 2026-11-21). Left: ISA phase I5 proper, the legacy cards (GS, MoonSound, Covox / SounDrive, network cards) onto `ICard` and one claim table, the owner reviews below. PLAN row #82.
 Prerequisite of the [ZX-MultiSound](../2026-10-03-zx-multisound/TODO.md).
 
 ## Documents
@@ -31,7 +26,7 @@ master (one conflict, `portin_benchmark.cpp`, both sides kept; [tdd.md](tdd.md) 
 - [x] SL-0 research (2026-10-03): [research.md](research.md), [research-machines.md](research-machines.md),
   [research-cards.md](research-cards.md); matrix rewritten; owner decision Q7 (MultiSound on ZX-Evo: empty socket);
   reference data design [reference-data.md](reference-data.md)
-- [x] SL-1 core types and the pure plan (2026-10-03, working tree of `zx-bus-slots`, not committed): vocabulary
+- [x] SL-1 core types and the pure plan (2026-10-03, on master since 2026-10-05): vocabulary
   (`slotvocabulary.{h,cpp}`), aggregates (`slottypes.h`), the reference data collection (`refdata/`: 63 sources, 12
   cards of the first catalog, one `MachineDef` per creatable model - 15 -, 3 adapters, 1 exception), the plan engine
   (`slotplanner.{h,cpp}`, rules D1-D12), the matrix generator (`slotmatrix.{h,cpp}`); compatibility-matrix.md §1-§4
@@ -100,7 +95,7 @@ master (one conflict, `portin_benchmark.cpp`, both sides kept; [tdd.md](tdd.md) 
   - [x] owner decision Q8 (2026-10-05): configured entries in conflict refuse the machine with every pair and its rule
     ([tdd.md](tdd.md) §11); the unconfigured-socket rule stays (Q7), an explicit `ay-socket = ay` under a card that
     needs the chip out is such a conflict; no shipped config fits the MultiSound
-  - [ ] the three role tables still stand: legacy observers and slot-built cards share `_fullDecodeClaims`, a port
+  - [ ] the three role tables still stand (checked 2026-11-29, `PortDecoder`): legacy observers and slot-built cards share `_fullDecodeClaims`, a port
     both cover resolves by whichever claims it first (none today); the single table waits for the legacy cards' moves
   - [x] a TTD session recorded with a slot-built card captures it (MS-5, 2026-10-05, [tdd.md](tdd.md) §13): the
     card's devices registered by slot, a card without its devices refuses recording, the guard knows the card

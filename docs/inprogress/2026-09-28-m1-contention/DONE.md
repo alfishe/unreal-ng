@@ -1,3 +1,5 @@
+Finished 2026-09-30 (what stays open is in the [contention backlog](../2026-10-01-contention-backlog/backlog.md)).
+
 # TODO — Contended opcode fetches without a cost for machines that have no contention
 
 **Status (2026-09-30):** phases 1a-1d, 2 and 3 on master; the Scorpion's Even M1 in the core, the ctprobe

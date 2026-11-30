@@ -1,6 +1,8 @@
 # TODO — ZX Spectrum +3 floppy controller (uPD765A)
 
-**Status:** phases 1-4 done (2026-09-28); the protected-title sweep waits for images. PLAN.md row #57.
+**Status (2026-11-29):** phases 1-4 done (2026-09-28). Left: the protected-title sweep; the owner's ZX collection
+now holds +3 game `.dsk` images (collected from 2026-10-27), so it no longer waits for images, only for someone to
+pick the protected titles and run them. PLAN.md row #57.
 Design: [technical-design.md](technical-design.md).
 
 ## Done
@@ -42,5 +44,7 @@ Design: [technical-design.md](technical-design.md).
 1. **Protected-title sweep:** run the protections the reference emulators name (Speedlock +3,
    Alkatraz, Hexagon, Paul Owens, Three Inch Loader) from real EDSK images. Neither the repository nor
    the reference trees hold any; needs images. No per-title patches: they must load from the image.
+   Update 2026-11-29: the owner's collection index lists about 120 +3 `.dsk` files (games among them); not yet
+   searched for these protections, nobody on it.
 2. **WRITE DATA to an N >= 4 sector** writes only the model's field (`128 << (N & 3)`); protections
    read such sectors, none is known to write one.

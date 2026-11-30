@@ -14,7 +14,7 @@ version 9 it includes a Z80 simulator with memory and I/O contention and the MEM
 Python with a C extension. Its contention model is compact and readable, and it passes all 72 tests of
 Butler's 48K timing suite. This project already used it once as a reference: a frame-exact I/O trace against
 SkoolKit found three unreal-ng defects that made Butler test 35 fail
-([m1-contention TODO](../2026-09-28-m1-contention/TODO.md)). The RZX replay work uses its `rzxplay.py` as an
+([m1-contention DONE](../2026-09-28-m1-contention/DONE.md)). The RZX replay work uses its `rzxplay.py` as an
 independent check ([rzx-replay requirements](../2026-09-29-rzx-replay/requirements.md) RZ-T3).
 
 What SkoolKit is not: a full emulator. It simulates the 48K, the 128K and (for tracing only) the +2. It has no

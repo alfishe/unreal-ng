@@ -1,6 +1,6 @@
 # DONE: ULA snow
 
-**Plan:** follow-up 2 of PLAN #61 ([m1-contention TODO](../2026-09-28-m1-contention/TODO.md)) ·
+**Plan:** follow-up 2 of PLAN #61 ([m1-contention DONE](../2026-09-28-m1-contention/DONE.md)) ·
 [research.md](research.md) · [requirements.md](requirements.md) · [tdd.md](tdd.md)
 
 | Step | Status |

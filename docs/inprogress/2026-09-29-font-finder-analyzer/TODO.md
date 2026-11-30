@@ -4,7 +4,7 @@ Requirements and TDD drafted 2026-09-29, revision 2 each (2026-09-29:
 four detection methods — static pattern, signature catalog, live runtime
 correlation, TTD-based offline correlation — plus a shared, font-agnostic
 `AccessPatternTracer` primitive meant to be reused later by a sprite/tile
-finder). No code yet.
+finder). No code yet (checked 2026-11-29: no `FontFinder` or `AccessPatternTracer` in the tree; nobody on it).
 
 `AccessPatternTracer` (the shared correlation primitive behind Methods C/D)
 has its own design doc:

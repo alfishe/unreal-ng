@@ -232,6 +232,41 @@ folder). The same renderer as the NeoGS card tabs, no per-device code; unreal-qt
 every board drawn, reading every board in turn widens neither the side tabs nor the window (minimum size hints), only
 the board in front is read.
 
+## Section timer
+
+The side tab **Section timer**, right after Devices on every machine, is the marker profiler of
+[breakpoints-and-traces §10](../../docs/emulator/design/debugger/breakpoints-and-traces.md#10-section-timing)
+(`SectionTimerView`, `ecat/dialogs/debugger/sectiontimer.*`). Top to bottom:
+
+| Row | What |
+|-----|------|
+| Profiling, Start, Stop, Clear | the feature `sectiontimer` on / off (on starts the timer with the default markers, off frees all of it); **Start** again with the pairs listed and Stack words (the results start afresh; break conditions set elsewhere are dropped), **Stop**, **Clear** |
+| State | `Running · 2 pair(s) · 1520 passes · 3040 marker hits`, the ring's size once it turned, unpaired passes, a stop on a slow pass |
+| Opcode markers, Stack words | the opcode markers on / off where the machine allows them, the core's explanation in the line under it and in the tooltip (a Sprinter's and a Next's `LD r,r` are their own: the box is off); Stack words is taken at the next Start |
+| Add, Edit, Delete | an inline editor (Address / Opcode, `name=ENTRY:EXIT[,EXIT]` or `name=START:END`, Apply, Cancel); a refused pair keeps the editor open with the core's words under it in red |
+| Sections | a row a pair: Section, Pair, Count, Min, Avg, Max, Net avg, Net max, Int, Last, Max at (frame and T); double click or the menu: the main CPU's code at the entry or an exit |
+| Passes | `#`, Section, Frame, T, Gross, Net, Int, SP, Stack: the ring's newest 256 rows while it follows; scrolled to the top, the 256 before (at most 2048 held), **Newest** follows again |
+
+- **Reads.** `Emulator::read_section_timer(offset, limit)`, the timer's result as every plane gives it
+  (`SectionTimerAnalyzer::ToJson`): in process `GetResult` on the views' thread under the analyzer's lock only (the
+  machine is never parked), over the WebAPI a cached `GET section-timer?offset=&limit=` (busy until its first answer,
+  the same page asked again until it comes). A refresh reads the head (`limit=0`: the statistics, no pass) and at
+  most one page: none when the rows held are the newest already or the view is held.
+- **When.** Only while the tab is in front: at the window's stops, and every max(200 ms, the live card period: 250 ms
+  in process, 1 s remote) while the machine runs; paused, in process only after an `NC_SECTION_TIMER` of this machine
+  (`Emulator::section_timer_serial`), over the WebAPI (no event channel here) a cached read each tick.
+- **Changes.** `Emulator::section_timer_async` with the REST body of `POST section-timer` (`add`, `update`, `remove`,
+  `opcodes`, `start`, `stop`, `clear`; the feature as `PUT feature/sectiontimer`): in process the same dispatch as the
+  WebAPI's handler, over the WebAPI a command on its own lane (no session; the answer later on the views' thread).
+  Refused while the window is offline.
+- **Never wider.** The state, the opcode explanation and the passes' caption are one elided line each (the whole
+  text in the tooltip), a refusal wraps, both tables scroll.
+
+`--self-check` "section timer": the tab after Devices, off says what on does, on says which opcode markers (or why
+none), Add / a bad pair refused with the core's words / Edit, a host loop at `#8000` timed for three frames (the newest
+page of 256, the page before at one read, a held read takes no page), Start with Stack words, the opcode markers off
+and on, nothing widens the side tabs or the window, Delete, off frees it all; the host's bytes and registers put back.
+
 ## Breakpoints
 
 The Breakpoints tab lists every processor's breakpoints, a row each with its CPU (`main`, `gs`, `ms`): the

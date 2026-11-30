@@ -2,9 +2,9 @@
 
 **Status:** mostly complete — model, WD1793 integration and all twelve file-format
 loaders are implemented **including the flux pipeline (FluxPll, MFM/FM codecs) and
-the HFE/SCP loaders** (`a637bfa7`, 2026-09-05; verified 2026-09-16). The remaining
-work is (a) wiring HFE/SCP into the load/save dispatch and (b) the flux bridge —
-the **biggest pending item** in this work item.
+the HFE/SCP loaders** (`a637bfa7`, 2026-09-05), reachable from load / save since
+`d4bbe230f` (2026-09-28). The remaining work is the flux bridge (KryoFlux import,
+live Greaseweazle) and the copy-protection corpus that follows it.
 
 ## Progress
 - Universal per-track model with variable-length raw stream, clock-mark and
@@ -24,15 +24,17 @@ the **biggest pending item** in this work item.
    [flux-bridge.md](flux-bridge.md). L1: KryoFlux stream import (loader);
    L2: live Greaseweazle device bridge (`IFluxAdapter` → `BridgeDrive`), modes,
    TTD materialize-then-emulate policy, write path with safety interlocks.
+   No code yet: B1 (KryoFlux import) has nobody on it; B2+ waits for an adapter on
+   the desk.
    Prior art: WinUAE FloppyBridge (RobSmithDev) — analysis in the design doc.
    → PLAN T2 item #12.
-2. **Wire HFE/SCP into `Emulator::LoadDisk`/`SaveDisk`** — the loaders shipped in
-   `a637bfa7` but the extension dispatch in `emulator.cpp` has no `hfe`/`scp`
-   branches, so GUI/automation cannot reach them (Phase B0 of the design, small,
-   independent win).
+2. [x] **Wire HFE/SCP into load / save** (Phase B0): the media manager's
+   `FloppyFormats` probes and loads HFE / SCP, so GUI and automation reach them
+   (`d4bbe230f`, 2026-09-28; SCP data offset and save refusals fixed `125228ca9`,
+   2026-11-15).
 3. Copy-protection regression corpus — protected-disk fixtures + golden traces
    through the flux pipeline (open question 7 of diskimage modernization); grows
-   naturally once real-adapter captures exist (bridge B2+).
+   naturally once real-adapter captures exist (bridge B2+); waits for B2+.
 
 ## Pointers
 - Cumulative plan: [`../PLAN.md`](../PLAN.md) — item #12 (T2); HFE/SCP wiring rides

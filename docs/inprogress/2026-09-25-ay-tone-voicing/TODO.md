@@ -1,6 +1,6 @@
 # TODO — AY tone voicing
 
-**Status:** implemented 2026-09-27 (phases 1, 2, 4); phase 3 and the listening checks remain. What landed and how it was verified: TDD §14. Permanent doc: [docs/emulator/design/audio/ay-tone-voicing.md](../../emulator/design/audio/ay-tone-voicing.md).
+**Status:** implemented 2026-09-27 (phases 1, 2, 4); phase 3 and the listening checks remain (checked 2026-11-29: no change since `7bbc2eaaa`, 2026-10-05; the listening passes and R1 wait for the owner). What landed and how it was verified: TDD §14. Permanent doc: [docs/emulator/design/audio/ay-tone-voicing.md](../../emulator/design/audio/ay-tone-voicing.md).
 
 Adds a switchable voicing stage for AY/SSG output (`flat` = hardware, `classic` = the `4c49fb6`
 bass balance), because the 5 Hz coupling high-pass from `45812176` made the bass much heavier.

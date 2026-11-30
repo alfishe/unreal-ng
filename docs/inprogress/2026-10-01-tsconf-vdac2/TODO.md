@@ -1,10 +1,10 @@
 # TODO — VDAC2 (FT812) for TS-Conf
 
-Status 2026-10-03: implemented and on master. The `eve-emu` library (own repository, vendored
+Status (refreshed 2026-11-29): implemented and on master. The `eve-emu` library (own repository, vendored
 at `core/src/3rdparty/eve-emu`), the machine variant `TSL-VDAC2`, the FT812 interrupt and
 picture, TTD, the line budget metrics with the FT812 Debug window, the bus capture, every
-automation surface. Open: what needs a card or TTD v2, two review questions, the drawing
-optimization (paused). PLAN #87 (remainder), related to #41 and #40.
+automation surface; the FT812 memory as TTD v2 regions; drawing on the renderer thread and on
+line threads. Open: what needs a card, two review questions, the GPU backend (paused). PLAN #87 (remainder), related to #41 and #40.
 
 History (2026-10-01): research done, design written, nothing implemented.
 
@@ -29,8 +29,8 @@ History (2026-10-01): research done, design written, nothing implemented.
 - [x] Line budget metrics L2: Vdac2Control metrics API (+ the frame in flight, eve-emu `125876d` `EveFrameLinesPassed`), `[VDAC2] LineBudgetMargin`, measure-always, the five automation surfaces, OpenAPI, recipe
 - [x] Line budget metrics L3: Debug -> FT812 Debug window (TSL-VDAC2 only, bars in the main screen's scale, the metrics kept with the presented picture)
 - [x] The FT812 draws on the eve-emu renderer thread (`[VDAC2] FtDrawThread`, default 1; env `UNREAL_VDAC2_FT_DRAW_THREAD`), the renderer woken in batches: Heroes II -8 %, R-Type -16 %, Zuma -12 %, pictures bit-exact ([eve-async-drawing.md §6.4](../2026-11-15-tsconf-vdac4/eve-async-drawing.md#64-vdac2-on-the-renderer-thread-2026-11-23), 2026-11-23)
-- [ ] Line budget metrics L4: calibration on a card (line overhead, fill rates, the look of an overflow)
-- [ ] When TTD v2 memory regions exist: `Vdac2Memory` as changed pages only
+- [ ] Line budget metrics L4: calibration on a card (line overhead, fill rates, the look of an overflow); waits for a card
+- [x] `Vdac2Memory` as TTD v2 regions, only the pages the chip marked dirty (`bd8d419a7`, 2026-10-02)
 - [x] I1 parts that need no library, on master 2026-10-01: VDAC2 LUT `b115af790`, IDE off
   `13263c804`, ROM extraction tool `e6d50bc9d`, SPI hub `d3fecc61a`
 - [x] Library L0-L3b: `eve-emu` (own repository, local), vendored into unreal-ng
@@ -63,12 +63,13 @@ History (2026-10-01): research done, design written, nothing implemented.
 - [x] TS-Labs SDK programs profiled (walkthrough round 10): ROM layouts on the fast path, ONE / ONE and DST_ALPHA / ONE blends and COLOR_RGB modulation in SIMD; test9 0.83x -> 3.75x, test6 1.59x -> 2.94x
 - [x] ROM image and golden-case profiles (eve-tests-profile); PALETTED8 on the fast path, filled rectangles / edge strips as spans (walkthrough round 11)
 - [ ] Drawing optimization paused until captures of other usage patterns exist; candidates in optimization-walkthrough.md "Next round"
-- [ ] Build the rest of the recommendation of acceleration-experiments.md into eve-emu: line threads, deferred
-  graphics memory writes, skip unchanged frames; then the GPU backend per batch
+- [x] Line threads: `[VDAC2] FtDrawThreads` / `EveSetDrawThreads` (`9becbf12a`, 2026-11-26); drawing deferred to the
+  renderer thread with a copy of its inputs (`ae278443a`, 2026-11-23); unchanged lines kept (walkthrough rounds 7-8)
+- [ ] The GPU backend per batch (acceleration-experiments.md §1.4): paused with the drawing optimization, nobody on it
 - [x] Integration I3 (bus capture and line budget metrics on the five automation surfaces,
   OpenAPI, recipe `.recipe/machines/tsconf-vdac2.md`, ROM extraction tool) and I4 (TTD blobs,
   restore tests `ttdvdac2_test.cpp`)
-- [ ] The spec's items to verify (ft812-behavior-spec.md §12, V1-V19) on BT8XX or a card;
+- [ ] The spec's items to verify (ft812-behavior-spec.md §12, V1-V19) on BT8XX or a card (waits for one);
   `eve-emu`'s tunables mark the open ones `TO VERIFY`
 - [ ] Review questions C1 (recording across an msel switch) and C2 (the native picture under
-  the FT812 for the debugger), integration design §15
+  the FT812 for the debugger), integration design §15; proposals written, wait for the owner's review
