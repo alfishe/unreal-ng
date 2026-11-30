@@ -1059,8 +1059,10 @@ TEST_F(MultiSoundCard_Test, YmRowsMatchTheirGoldenDigests)
     EXPECT_GT(rig.Swing(MultiSoundRow::Fm2, 0), 1000.0);
     EXPECT_EQ(digest(MultiSoundRow::Fm1), 0x4F2C590448438521ull) << std::hex << digest(MultiSoundRow::Fm1);
     EXPECT_EQ(digest(MultiSoundRow::Fm2), 0xDC6D19F578F8E44Dull) << std::hex << digest(MultiSoundRow::Fm2);
-    EXPECT_EQ(digest(MultiSoundRow::Ssg1), 0x5DFF1165C310DBDCull) << std::hex << digest(MultiSoundRow::Ssg1);
-    EXPECT_EQ(digest(MultiSoundRow::Ssg2), 0x75E8C22DFC9A5A21ull) << std::hex << digest(MultiSoundRow::Ssg2);
+    // SSG rows moved on 2026-11-29: the envelope starts as shape 0 after reset (held at 0), so B is silent between the
+    // R9 and R13 writes of frame 3 instead of playing the free-running shape 8
+    EXPECT_EQ(digest(MultiSoundRow::Ssg1), 0xEC5ECB4959940E5Eull) << std::hex << digest(MultiSoundRow::Ssg1);
+    EXPECT_EQ(digest(MultiSoundRow::Ssg2), 0x46F83A2D74D19943ull) << std::hex << digest(MultiSoundRow::Ssg2);
 }
 
 /// endregion </Golden digests>
