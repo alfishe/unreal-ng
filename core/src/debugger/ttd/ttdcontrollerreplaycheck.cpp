@@ -315,7 +315,9 @@ TTDReplayCheckResult TimeTravelController::QueryReplayCheck(const TTDReplayCheck
             for (uint32_t r = 0; engineN >= 0 && engineNext >= 0 && r < regions.size(); ++r)
             {
                 const TTDRegionDesc& desc = regions[r];
-                if (!desc.memory || _engine->IsDeviceStateRegion(r))
+                // A region stored at keyframes only has the keyframe's versions at N + 1: its bytes are compared in
+                // its device's full state below, which the restore of N + 1 re-ran to that checkpoint
+                if (!desc.memory || _engine->IsDeviceStateRegion(r) || desc.storedAtKeyframes)
                     continue;
                 const bool ram = desc.name == "ram";
                 const uint32_t piecesPerGroup = ram ? 4 : std::max<uint32_t>(desc.pieces, 1);

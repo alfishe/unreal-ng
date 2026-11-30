@@ -73,6 +73,10 @@ struct TTDRegionDesc
     uint32_t blockPieces = 0;               ///< reference-table block size in pieces; 0 = by region size
     TTDPieceRestoreFn restorePiece;         ///< optional: restore through the device
     TTDRegionRestoredFn onRestored;         ///< optional: after-restore call
+    /// Stored at its device's keyframes only (the VDAC4 ESP memories, the Quake II core's SDRAM): between them the
+    /// engine's versions are the keyframe's, the device's restore re-runs the memory to the checkpoint and its full
+    /// state carries it. The replay check compares such a region in that state, not against the stored versions
+    bool storedAtKeyframes = false;
 
     static constexpr uint16_t kNoOwner = 0xFFFF;
 };

@@ -511,6 +511,7 @@ void TTDVdac4EspCpu::TTDRegions(std::vector<TTDDeviceRegion>& out)
         r.desc.memory = _trackers[i].Memory();
         r.desc.bytes = static_cast<uint32_t>(_trackers[i].Bytes());
         r.desc.pieces = _trackers[i].Pieces();
+        r.desc.storedAtKeyframes = true;
         r.tracker = &_trackers[i];
         out.push_back(r);
     }
@@ -1071,6 +1072,7 @@ void TTDVdac4Q2::TTDRegions(std::vector<TTDDeviceRegion>& out)
     r.desc.memory = _tracker.Memory();
     r.desc.bytes = static_cast<uint32_t>(_tracker.Bytes());
     r.desc.pieces = _tracker.Pieces();
+    r.desc.storedAtKeyframes = true;
     r.tracker = &_tracker;
     out.push_back(r);
 }
