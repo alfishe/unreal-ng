@@ -33,7 +33,8 @@ const char* const kServerInstructions =
     "Unreal-NG ZX Spectrum emulator. Any tool answers its documentation instead of running: help=true, or "
     "help='<action>' for one action and its arguments. target:'auto' picks the only machine.\n"
     "Start: emulator_manage preset (model 48k / 128k / pentagon ...; the machine is PAUSED at frame 0), then "
-    "load_software (snapshots, tapes, disks; autostart:true types LOAD \"\" for a tape - emulator_manage feature "
+    "load_software with an ABSOLUTE path (a relative one is taken from the emulator's folder, not yours) (snapshots, "
+    "tapes, disks; autostart:true types LOAD \"\" for a tape - emulator_manage feature "
     "fasttape on before it loads the tape fast - and boots drive A for a disk). "
     "control_execution run_frames runs N frames (50 = 1 s) and pauses; real-time input (type_input) needs "
     "control_execution resume first. inspect_state with no aspects = registers, disassembly and the screen as text "
@@ -43,7 +44,10 @@ const char* const kServerInstructions =
     "(tape blocks GET /tape, a disk's catalog GET /disk/A/catalog).\n"
     "Debugging: time_travel start, run past the failure, stop; then find_event / find_last (who wrote an address), "
     "cause_chain (why a byte or register holds its value), backtrace, memory_at, seek. Patch with memory_access, "
-    "prove with one run past the failure point and one look at the result.\n"
+    "prove with one run past the failure point and one look at the result: control_execution run_until with a "
+    "frame-end condition (condition:'M(#816B) != 1', max_frames) stops where it first holds or says it never did. "
+    "Game input for a run: type_input schedule keys:['10:p*20','40:o*30'] (key after F frames, held H), then one "
+    "run plays it.\n"
     "Resources: unreal://keyboard-layout, unreal://basic-reference, unreal://z80-isa, unreal://trdos-commands, "
     "unreal://memory-map. Sessions: control_execution take_control / release_control; if a call answers "
     "revoked_by_user, the user took control back: stop, do not retry, ask the user.";
@@ -338,9 +342,22 @@ void McpDispatcher::Dispatch(const Json::Value& request, IApiCaller& caller, Res
         // An argument the schema does not name is a typo ("addr" for "address"): ignored, it would leave the tool's
         // default in place and answer something that looks right (a read from 0). Names starting with '_' are internal;
         // 'target' is taken by every tool (agents send target "auto" everywhere, a tool without a machine ignores it)
+        // Presentation flags agents carry over from other tools ("text": true, "format": "text") ask for what every
+        // answer already is, text: dropped with a note instead of a refusal and a retry
         const Json::Value& properties = tool->inputSchema["properties"];
+        auto ignoredNote = std::make_shared<std::string>();
         if (argumentsCopy->isObject() && properties.isObject())
         {
+            for (const char* flag : {"text", "format", "verbose", "pretty"})
+            {
+                if (!argumentsCopy->isMember(flag) || properties.isMember(flag) || (*argumentsCopy)[flag].isObject() ||
+                    (*argumentsCopy)[flag].isArray())
+                    continue;
+                argumentsCopy->removeMember(flag);
+                *ignoredNote += std::string(ignoredNote->empty() ? "(ignored '" : ", '") + flag + "'";
+            }
+            if (!ignoredNote->empty())
+                *ignoredNote += ": answers are text already; response_format \"json\" gives JSON)";
             for (const std::string& key : argumentsCopy->getMemberNames())
             {
                 if (key.empty() || key[0] == '_' || key == "target" || properties.isMember(key))
@@ -366,7 +383,8 @@ void McpDispatcher::Dispatch(const Json::Value& request, IApiCaller& caller, Res
         }
         // The answer of the call, once: a handler's own done, or the guard's error when a handler threw in one of its
         // asynchronous callbacks (whichever comes first)
-        auto finish = std::make_shared<ToolCallback>([argumentsCopy, id, done, &caller, replyJson, wantStructured, budget](ToolResult result) {
+        auto finish = std::make_shared<ToolCallback>([argumentsCopy, id, done, &caller, replyJson, wantStructured, budget,
+                                                      ignoredNote](ToolResult result) {
                 // The user took control back at the GUI during this call (execution arbiter design §6a): whatever the
                 // tool made of the 409, the agent gets the one answer - stop, do not retry, ask the user
                 if (caller.TakeRevoked())
@@ -377,6 +395,8 @@ void McpDispatcher::Dispatch(const Json::Value& request, IApiCaller& caller, Res
                 // The gate opened a session for this call: advise the agent to take control explicitly (once)
                 if (const std::string advice = caller.TakeImplicitAdvice(); !advice.empty())
                     result.text += "\n\n" + advice;
+                if (!ignoredNote->empty())
+                    result.text += "\n" + *ignoredNote;
                 // An agent gets the text alone (see kStructuredMeta)
                 if (!wantStructured)
                     result.structured = Json::Value();

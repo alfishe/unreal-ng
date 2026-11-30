@@ -6167,7 +6167,7 @@ namespace
 /// The type_input actions: the schema enum and the unknown-action answer read this one list
 const std::vector<std::string>& TypeInputActions()
 {
-    static const std::vector<std::string> actions = {"type", "tap", "press", "release", "set", "combo", "macro", "release_all", "status", "list_keys", "route"};
+    static const std::vector<std::string> actions = {"type", "tap", "press", "release", "set", "combo", "schedule", "macro", "release_all", "status", "list_keys", "route"};
     return actions;
 }
 
@@ -6181,6 +6181,8 @@ void RegisterTypeInput(ToolRegistry& registry)
         "Input operation. 'type' sends text (auto-shift; a line end presses ENTER; a character no key types refuses the text); 'tap' presses a key for N frames (count: N taps in a row); 'combo' presses several keys at once; "
         "'set' makes exactly the keys of 'keys' held and releases every other injected key in one call ([] releases all; a "
         "game's control state per step without a press and a release per key; an unknown name changes nothing); "
+        "'schedule' queues timed keys the next run plays (keys [\"10:p*20\", \"40:o*30\"]: p pressed after 10 frames, held 20; "
+        "then one run_frames / run_until plays a whole input sequence instead of press, run, release); "
         "'route' sets where keys go (route = auto | matrix | ps2 | both: the ZX matrix, the PS/2 keyboard controller of a ZX-Evo / "
         "ATM Turbo 2+, both); 'status' shows it.";
     schema["properties"]["route"]["type"] = "string";
@@ -6198,7 +6200,8 @@ void RegisterTypeInput(ToolRegistry& registry)
     schema["properties"]["keys"]["type"] = "array";
     schema["properties"]["keys"]["items"]["type"] = "string";
     schema["properties"]["keys"]["description"] =
-        "Key names for 'combo' and 'set': a list, one name per item ([\"w\", \"o\"]); 'set': the complete held state, [] = none";
+        "Key names for 'combo' and 'set': a list, one name per item ([\"w\", \"o\"]); 'set': the complete held state, [] = none; "
+        "'schedule': items F:KEY[+KEY][*H] (pressed F frames on, held H, default 2), e.g. [\"10:p*20\", \"40:caps+1\"]";
     schema["properties"]["name"]["type"] = "string";
     schema["properties"]["name"]["description"] = "Macro name for 'macro'";
     schema["properties"]["frames"]["type"] = "integer";
@@ -6325,6 +6328,20 @@ void RegisterTypeInput(ToolRegistry& registry)
                                                                  DescribeErrorBody(response)));
                     });
                 });
+                return;
+            }
+            if (action == "schedule")
+            {
+                if (!args.isMember("keys") || !(args["keys"].isArray() || args["keys"].isString()))
+                {
+                    done(ToolResult::Error("schedule requires 'keys': items F:KEY[+KEY][*H], e.g. [\"10:p*20\", \"40:o*30\"] "
+                                           "(p pressed after 10 frames, held 20)"));
+                    return;
+                }
+                Json::Value body;
+                body["keys"] = args["keys"];
+                ResolveAndForward(args, "POST", "/keyboard/schedule", &body, caller,
+                                  "Key schedule queued: the next run_frames / run_until / resume plays it", done);
                 return;
             }
             if (action == "combo")

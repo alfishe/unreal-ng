@@ -405,6 +405,21 @@ TEST_F(McpDispatcher_Test, ToolsCall_UnknownArgumentIsAToolError)
     EXPECT_NE(text.find("address"), std::string::npos) << text;
 }
 
+// A presentation flag carried over from other tools ("text": "true" on cause_chain, agent efficiency R3) asks for what
+// every answer already is: dropped with a note, the call runs
+TEST_F(McpDispatcher_Test, ToolsCall_PresentationFlagIsIgnoredWithANote)
+{
+    Json::Value params;
+    params["name"] = "emulator_manage";
+    params["arguments"]["action"] = "list";
+    params["arguments"]["format"] = "text";
+    Json::Value response = DispatchSync(*_dispatcher, *_caller, Rpc("tools/call", params));
+
+    EXPECT_FALSE(response["result"].get("isError", false).asBool()) << response.toStyledString();
+    const std::string text = response["result"]["content"][0]["text"].asString();
+    EXPECT_NE(text.find("(ignored 'format': answers are text already"), std::string::npos) << text;
+}
+
 // Schema diet (POC 057): an agent pays for every listed byte on every request of its session. The compact listing
 // keeps each tool in its budget and the debugging core set small
 TEST_F(McpDispatcher_Test, ToolsList_CompactSchemasStayInBudget)

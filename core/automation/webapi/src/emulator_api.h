@@ -750,6 +750,7 @@ public:
     ADD_METHOD_TO(EmulatorAPI::keySet, "/api/v1/emulator/{id}/keyboard/set", drogon::Post);
     ADD_METHOD_TO(EmulatorAPI::keyCombo, "/api/v1/emulator/{id}/keyboard/combo", drogon::Post);
     ADD_METHOD_TO(EmulatorAPI::keyMacro, "/api/v1/emulator/{id}/keyboard/macro", drogon::Post);
+    ADD_METHOD_TO(EmulatorAPI::keySchedule, "/api/v1/emulator/{id}/keyboard/schedule", drogon::Post);
     ADD_METHOD_TO(EmulatorAPI::keyType, "/api/v1/emulator/{id}/keyboard/type", drogon::Post);
     ADD_METHOD_TO(EmulatorAPI::keyReleaseAll, "/api/v1/emulator/{id}/keyboard/release_all", drogon::Post);
     ADD_METHOD_TO(EmulatorAPI::keyAbort, "/api/v1/emulator/{id}/keyboard/abort", drogon::Post);
@@ -2495,6 +2496,10 @@ void findMemory(const drogon::HttpRequestPtr& req, std::function<void(const drog
                 const std::string& id) const;
     void keyCombo(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
                   const std::string& id) const;
+    /// @brief POST /api/v1/emulator/{id}/keyboard/schedule - body {"keys": "10:p*20, 40:o*30"} (or an array of items):
+    /// timed keys the frames that run next play (F:KEY[+KEY][*H]: pressed F frames on, held H); 400 names a bad item
+    void keySchedule(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+                     const std::string& id) const;
     void keyMacro(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
                   const std::string& id) const;
     void keyType(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,

@@ -2860,6 +2860,28 @@ TEST_F(McpTools_Test, TypeInput_Type_PostsKeyboardTypeWithText)
     EXPECT_EQ(_caller->Last("POST", "/api/v1/emulator/emu-1/keyboard/type")->body["text"].asString(), "LOAD \"\"");
 }
 
+// R4: a key schedule goes to the route as given (a list or one text); without keys it says what to write
+TEST_F(McpTools_Test, TypeInput_ScheduleForwardsKeys)
+{
+    _caller->routes["POST /api/v1/emulator/emu-1/keyboard/schedule"] = {200, Json::Value(Json::objectValue)};
+
+    Json::Value args;
+    args["action"] = "schedule";
+    args["keys"].append("10:p*20");
+    args["keys"].append("40:o*30");
+    mcp::ToolResult result = RunTool(*_registry, "type_input", args, *_caller);
+    EXPECT_FALSE(result.isError) << result.text;
+    const auto* call = _caller->Last("POST", "/api/v1/emulator/emu-1/keyboard/schedule");
+    ASSERT_NE(call, nullptr);
+    EXPECT_EQ(call->body["keys"], args["keys"]);
+    EXPECT_NE(result.text.find("the next run_frames / run_until / resume plays it"), std::string::npos) << result.text;
+
+    args.removeMember("keys");
+    result = RunTool(*_registry, "type_input", args, *_caller);
+    EXPECT_TRUE(result.isError);
+    EXPECT_NE(result.text.find("10:p*20"), std::string::npos) << result.text;
+}
+
 // MCP-04: tap and combo forward count / gap_frames
 TEST_F(McpTools_Test, TypeInput_Tap_ForwardsCountAndGap)
 {

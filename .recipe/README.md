@@ -11,7 +11,7 @@ arguments it takes. `target:"auto"` picks the only machine.
 
 ```text
 emulator_manage   {"action":"preset","model":"48k","replace":true}   # a clean machine, PAUSED at frame 0
-load_software     {"path":"game.z80"}                                  # .sna .z80 .szx .tap .tzx .trd .scl ...
+load_software     {"path":"/abs/path/game.z80"}                        # absolute: .sna .z80 .szx .tap .tzx .trd .scl ...
 load_software     {"path":"game.tap","autostart":true}                 # tape: types LOAD "" and plays
 emulator_manage   {"action":"feature","name":"fasttape","enabled":true}   # before it: ROM-loader blocks load fast
 load_software     {"path":"disk.trd","autostart":true}                 # disk: boots drive A
@@ -21,6 +21,7 @@ inspect_state     {}                                                   # registe
 inspect_state     {"aspects":["audio_ay"]}                             # also fdc, video, memory_map, ttd, ...
 type_input        {"action":"type","text":"PRINT 2+2","tokenized":true}   # one BASIC line, ENTER not pressed
 type_input        {"action":"tap","key":"ENTER"}
+type_input        {"action":"schedule","keys":["10:p*20","40:o*30"]}   # game input: the next run plays it
 capture_media     {"action":"screenshot","include_image":true}         # when the OCR text is not enough
 invoke_api        {"method":"GET","path":"/api/v1/emulator/{id}/tape"}   # anything else: search_api finds the route
 ```
@@ -35,7 +36,9 @@ Whole BASIC programs go in as a listing, not keystrokes: `invoke_api` POST `/api
 2. Find the moment: `find_event` (a condition over memory / registers) or `find_last` (who last wrote an address).
 3. Ask why: `cause_chain` (`addr` or `reg`), `backtrace`, `memory_at`; `seek` there to look around.
 4. Patch with `memory_access`, then prove it with the minimum: one run past the failure point, one look at the
-   result. Do not re-verify what a call already answered.
+   result. `control_execution {"action":"run_until","condition":"M(#816B) != 1 && M(#816B) != 255","max_frames":3000}`
+   checks a condition at every frame end: it stops at the first frame where it holds, or says it never did. With
+   input: `type_input schedule` first, then the one run. Do not re-verify what a call already answered.
 
 ## One recipe per task
 

@@ -2854,7 +2854,7 @@ bool Emulator::LoadTape(const std::string& path, std::string* error)
     {
         MessageCenter::DefaultMessageCenter().Post(NC_FILE_LOADED,
                                                    new FileLoadedPayload(_context->emulatorId, "tape", resolvedPath, false));
-        return fail("file not found: '" + path + "'");
+        return fail("file not found: '" + path + "'" + FileHelper::RelativePathHint(path));
     }
 
     // A new tape is a media change (the coordinator's rules, in MediaManager::Insert): refused while a recording the
@@ -3077,7 +3077,7 @@ bool Emulator::LoadDisk(const std::string& path, uint8_t drive, std::string* err
     {
         MessageCenter::DefaultMessageCenter().Post(NC_FILE_LOADED,
                                                    new FileLoadedPayload(_context->emulatorId, "disk", resolvedPath, false));
-        return fail("file not found: '" + path + "'");
+        return fail("file not found: '" + path + "'" + FileHelper::RelativePathHint(path));
     }
 
     // A disk swap teleports FDC + media state: refused while a recording the user started runs, before the file is

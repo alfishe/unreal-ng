@@ -199,6 +199,44 @@ verification.
   refused.
 - Target: mean answer at most 500 chars (now 1000-1200).
 
+**Finding that changed the plan.** The R2 transcripts showed what the model actually reads: Claude Code (2.1.332),
+like Claude Desktop and ChatGPT, hands the model `structuredContent` instead of the `content[]` text when an answer
+carries both. Every answer the text budgets of R1 shaped reached the agent as the larger JSON. The owner chose
+"text by default" (2026-11-30).
+
+**Done (committed on `agent-ab`, 5350beba5).**
+
+- `tools/call` answers carry the text only. `structuredContent` comes with `_meta: {"unreal/structured": true}` in
+  the request or with `response_format: "json"` (the server is stateless: the opt-in is per request). Our programs
+  ask for it (`mcplib.py`, `guicontrol.py`, `disasmcheck.py`, `scripts/mcp-smoke-test.sh`); hints in answers and 18
+  recipes point at `response_format "json"` instead of "the structured result".
+- Texts filled in where agents went to the JSON: the AY registers R0-R15 in hex on one line, OCR rows without
+  trailing blanks; `memory_at` / `memory_series` take `addr` (+ `length`), as `find_last` does (6 refusals in R2).
+- Loading a file that is not there names it and, for a relative path, the folder it is taken from (agents give paths
+  relative to their own folder; the answer was "failed to load (the log has the loader's reason)").
+- Two keyboard defects found by the BASIC scenario, fixed with tests (`CommandTyper_Test.QueuedTapIsPressedBeforeTheNextLine`,
+  `TapRightAfterTypingIsTaken`): a tokenized `type` right after a queued `tap ENTER` failed `keyboard_busy` (it now
+  waits up to 250 frames for the queue); and the ENTER itself was lost - the ROM keeps the last two keys in KSTATE for
+  5 interrupts after their release and takes a new key only into a free slot, so a 2-frame ENTER pressed right after
+  typed text never entered the line, and the next `type` cleared it. The key queue now waits for a free slot. Before
+  the fix a five-line program typed as `type` + `tap ENTER` lost lines every time; after it, 3 of 3 runs whole.
+
+**Measured.** R2 = the committed R2 binary, R3 = the final R3 binary, same recipes; three runs each, means:
+
+| Task | R2 cost | R3 cost | R2 / R3 calls | R2 / R3 time | R2 / R3 cache read | solved R2 / R3 |
+|:--|--:|--:|--:|--:|--:|--:|
+| BASIC | $0.37 | $0.36 | 21 / 21 | 26 / 27 s | 595k / 652k | 3/3 / 3/3 |
+| Tape | $0.44 | $0.48 | 13 / 19 | 36 / 49 s | 327k / 608k | 3/3 / 3/3 |
+| Disk | $0.43 | **$0.37** (-14 %) | 17 / 15 | 37 / 34 s | 464k / 431k | 3/3 / 3/3 |
+| AY | $0.34 | **$0.30** (-12 %) | 13 / 12 | 22 / 22 s | 296k / 275k | 3/3 / 3/3 |
+| Act 2 (bug, binary) | $0.51 | **$0.46** (-10 %) | 21 / 23 | 49 / 47 s | 518k / 482k | 3/3 / 3/3 |
+| Act 1 (paddle + bug, source) | $1.25 | **$1.13** (-10 %) | 64 / 64 | 144 / 132 s | 1.8M / 1.6M | 3/3 / 3/3 |
+
+Tape is within the noise (R2 $0.43-0.44, R3 $0.42-0.55; an earlier R3 batch on the binary before the keyboard fix
+had $0.40): the dear run went looking for the loader's entry point, which the task does not ask for. It also lost a
+call to a relative tape path that answered a bare "file not found": fixed in R4 below. Fresh input (cache writes) fell
+on every task; cache reads follow the number of requests.
+
 ### R4. One-call verbs for the loops agents repeat
 
 The transcripts show the same multi-call loops in every run; each becomes a verb with an explicit request (no
@@ -214,6 +252,40 @@ implicit recording):
   the 40-60 verification calls of Act 1 with one or two; this is what zx-vibes's `zxs verify` gives its agents.
 - **Build and load**: `load_software` takes an `.asm` (sjasmplus dialect through unreal-asm) and loads its symbols, so
   labels work in breakpoints and answers at once (zx-vibes's `zx_build`).
+
+**Done (uncommitted, 2026-11-30): the input schedule, the proof, the frictions of R3.**
+
+- `check` needed no new verb: `control_execution run_until` already checks a frame-end condition every frame and
+  answers the first frame where it holds or "not met in N frames". Agents did not know it as the proof: the agent
+  entry (`.recipe/README.md`, the MCP `instructions`) now names it as step 4 of the debugging loop.
+- **Key schedule** on every plane: CLI `key schedule 10:p*20 40:o*30`, WebAPI `POST /keyboard/schedule`
+  `{"keys": "10:p*20, 40:o*30"}`, MCP `type_input schedule`, Lua / Python `key_schedule`. Each item presses the
+  key(s) F frames from the start and holds them H frames; the next `run_frames` / `run_until` / `resume` plays it
+  (`DebugKeyboardManager::QueueSchedule`, a sequence of the existing press / release / wait events). A bad item is
+  named and nothing is queued. Tests `DebugKeyboardManagerSchedule_Test.*` (every key down on exactly its frames),
+  `TypeInput_ScheduleForwardsKeys`.
+- A relative path that is not there names the folder it is taken from for tapes and disks too
+  (`FileHelper::RelativePathHint`), and the entry says "absolute path": every Act 2 run of R3 lost a call to it.
+- Presentation flags other tools take (`text`, `format`, `verbose`, `pretty`) are dropped with a one-line note instead
+  of refused (`cause_chain` with `text: "true"` twice in R3).
+- `hunt` and `.asm` loading are left out: Act 1's agents already find the writer in 2-3 calls (`find_last`,
+  `cause_chain`); the cost left is reading the source and the verification runs.
+
+**Measured** (R3 = the committed R3 binary, R4 = this; three runs each, means; R2 for reference):
+
+| Task | R2 | R3 | R4 | R3 / R4 calls | R3 / R4 requests | solved R4 |
+|:--|--:|--:|--:|--:|--:|--:|
+| BASIC | $0.37 | $0.36 | **$0.31** | 21 / 20 | 19 / 12 | 3/3 |
+| Tape | $0.44 | $0.48 | **$0.39** | 19 / 14 | 15 / 11 | 3/3 |
+| Disk | $0.43 | $0.37 | **$0.32** | 15 / 12 | 12 / 10 | 3/3 |
+| AY | $0.34 | $0.30 | $0.30 | 12 / 11 | 8 / 7 | 3/3 |
+| Act 2 (bug, binary) | $0.51 | $0.46 | $0.44 | 23 / 17 | 13 / 13 | 3/3 |
+| Act 1 (paddle + bug, source) | $1.25 | $1.13 | $1.15 | 64 / 59 | 29 / 30 | 3/3 |
+
+Against R2 every task is cheaper (-10 % to -26 %). Against R3 three scenarios are cheaper and the rest within the
+noise (Act 1: R3 $1.05-1.20, R4 $0.94-1.35). All three Act 1 runs used `schedule` and `run_until` for the proof: no
+press / run / release loop is left. What Act 1 still spends: TTD `start` / `stop` pairs around each run (2-4 a run) and
+`memory_series` reads (4-6).
 
 ### R5. Fix the frictions found
 

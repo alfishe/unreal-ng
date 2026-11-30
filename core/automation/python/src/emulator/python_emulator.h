@@ -6890,6 +6890,12 @@ namespace PythonBindings
                 ctx->pDebugManager->GetKeyboardManager()->TapCombo(keyNames, holdFrames);
                 return true;
             }, "Tap multiple keys simultaneously", py::arg("keys"), py::arg("frames") = 2)
+            .def("key_schedule", [](Emulator& self, const std::string& schedule) -> std::string {
+                auto* ctx = self.GetContext();
+                if (!ctx || !ctx->pDebugManager->GetKeyboardManager()) return "no keyboard manager";
+                return ctx->pDebugManager->GetKeyboardManager()->QueueSchedule({schedule});
+            }, "Queue timed keys the frames that run next play: '10:p*20, 40:o*30' (p pressed after 10 frames, held "
+               "20). '' when queued, else what is wrong (nothing queued)", py::arg("schedule"))
             .def("key_macro", [](Emulator& self, const std::string& macroName) -> bool {
                 auto* ctx = self.GetContext();
                 if (!ctx || !ctx->pDebugManager->GetKeyboardManager()) return false;

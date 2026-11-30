@@ -490,6 +490,139 @@ void DebugKeyboardManager::TapComboRepeated(const std::vector<std::string>& keyN
     }
 }
 
+std::string DebugKeyboardManager::QueueSchedule(const std::vector<std::string>& items)
+{
+    using Action = KeyboardSequenceEvent::Action;
+
+    // Split every item at commas and blanks: "10:p*20, 40:o" and {"10:p*20", "40:o"} are the same schedule
+    std::vector<std::string> entries;
+    for (const std::string& item : items)
+    {
+        std::string current;
+        for (const char c : item + ",")
+        {
+            if (c == ',' || c == ' ' || c == '\t' || c == ';')
+            {
+                if (!current.empty())
+                    entries.push_back(current);
+                current.clear();
+            }
+            else
+                current += c;
+        }
+    }
+    if (entries.empty())
+        return "an empty schedule: give items like \"10:p*20\" (press p after 10 frames, hold it 20)";
+    if (entries.size() > MAX_SCHEDULE_ITEMS)
+        return "at most " + std::to_string(MAX_SCHEDULE_ITEMS) + " items, not " + std::to_string(entries.size());
+
+    const auto number = [](const std::string& text, uint32_t& value) {
+        if (text.empty() || text.size() > 9 || text.find_first_not_of("0123456789") != std::string::npos)
+            return false;
+        value = static_cast<uint32_t>(std::stoul(text));
+        return true;
+    };
+
+    // Each key's press and release on the schedule's frame axis
+    struct Change
+    {
+        uint32_t frame;
+        bool press;
+        ZXKeysEnum key;
+    };
+    std::vector<Change> changes;
+    std::map<ZXKeysEnum, std::vector<std::pair<uint32_t, uint32_t>>> held;  // per key: [press, release) windows
+    for (const std::string& entry : entries)
+    {
+        const size_t colon = entry.find(':');
+        const size_t star = entry.find('*');
+        const std::string usage = "'" + entry + "': write F:KEY[+KEY][*H], e.g. 10:p*20 (after 10 frames, held 20)";
+        if (colon == std::string::npos || (star != std::string::npos && star < colon))
+            return usage;
+        uint32_t start = 0;
+        uint32_t hold = DEFAULT_HOLD_FRAMES;
+        if (!number(entry.substr(0, colon), start))
+            return usage;
+        const std::string keyText = entry.substr(colon + 1, star == std::string::npos ? std::string::npos : star - colon - 1);
+        if (star != std::string::npos && (!number(entry.substr(star + 1), hold) || hold == 0))
+            return "'" + entry + "': the hold after * is a frame count, 1 or more";
+        if (static_cast<uint64_t>(start) + hold > MAX_SCHEDULE_FRAMES)
+            return "'" + entry + "': the schedule reaches at most frame " + std::to_string(MAX_SCHEDULE_FRAMES);
+
+        std::vector<ZXKeysEnum> keys;
+        size_t from = 0;
+        while (from <= keyText.size())
+        {
+            const size_t plus = keyText.find('+', from);
+            const std::string name = keyText.substr(from, plus == std::string::npos ? std::string::npos : plus - from);
+            const ZXKeysEnum key = ResolveKeyName(name);
+            if (key == ZXKEY_NONE)
+                return "'" + entry + "': no ZX key named '" + name + "' (keyboard keys lists them)";
+            keys.push_back(key);
+            if (plus == std::string::npos)
+                break;
+            from = plus + 1;
+        }
+        for (ZXKeysEnum key : keys)
+        {
+            for (const auto& [pressAt, releaseAt] : held[key])
+            {
+                if (start < releaseAt && pressAt < start + hold)
+                    return "'" + entry + "': that key is already held then (frames " + std::to_string(pressAt) + ".." +
+                           std::to_string(releaseAt) + ")";
+            }
+            held[key].emplace_back(start, start + hold);
+            changes.push_back({start, true, key});
+            changes.push_back({start + hold, false, key});
+        }
+    }
+
+    // In frame order, releases of a frame before its presses; each group of one frame is one event that waits the
+    // frames up to the next group (a sequence event with 0 frames would never be followed)
+    std::stable_sort(changes.begin(), changes.end(), [](const Change& a, const Change& b) {
+        return a.frame != b.frame ? a.frame < b.frame : (!a.press && b.press);
+    });
+    KeyboardSequence sequence;
+    sequence.name = "schedule";
+    const auto wait = [&sequence](uint32_t frames) {
+        while (frames > 0)
+        {
+            const uint16_t chunk = static_cast<uint16_t>(std::min<uint32_t>(frames, UINT16_MAX));
+            sequence.events.emplace_back(Action::WAIT, std::vector<ZXKeysEnum>{}, chunk);
+            frames -= chunk;
+        }
+    };
+    wait(changes.front().frame);
+    for (size_t i = 0; i < changes.size();)
+    {
+        const uint32_t frame = changes[i].frame;
+        std::vector<ZXKeysEnum> released;
+        std::vector<ZXKeysEnum> pressed;
+        for (; i < changes.size() && changes[i].frame == frame; i++)
+            (changes[i].press ? pressed : released).push_back(changes[i].key);
+        const uint32_t next = i < changes.size() ? changes[i].frame : frame + 1;
+        // The group's events: a release and a press in the same frame are one frame apart (the press after it)
+        const uint32_t gap = next - frame;
+        if (!released.empty())
+        {
+            const uint32_t after = pressed.empty() ? gap : 1;
+            sequence.events.emplace_back(Action::COMBO_RELEASE, released,
+                                         static_cast<uint16_t>(std::min<uint32_t>(after, UINT16_MAX)));
+            if (pressed.empty())
+                wait(after > UINT16_MAX ? after - UINT16_MAX : 0);
+        }
+        if (!pressed.empty())
+        {
+            const uint32_t after = released.empty() ? gap : (gap > 1 ? gap - 1 : 1);
+            sequence.events.emplace_back(Action::COMBO_PRESS, pressed,
+                                         static_cast<uint16_t>(std::min<uint32_t>(after, UINT16_MAX)));
+            wait(after > UINT16_MAX ? after - UINT16_MAX : 0);
+        }
+    }
+    QueueSequence(sequence);
+    return {};
+}
+
 void DebugKeyboardManager::TapCombo(const std::vector<ZXKeysEnum>& keys, uint16_t holdFrames)
 {
     if (keys.empty())

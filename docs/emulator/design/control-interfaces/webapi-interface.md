@@ -1682,6 +1682,7 @@ POST /api/v1/emulator/{id}/keyboard/press       Press and hold key
 POST /api/v1/emulator/{id}/keyboard/release     Release held key
 POST /api/v1/emulator/{id}/keyboard/set         The complete held-key state: {"keys": ["w","o"]} ([] releases all)
 POST /api/v1/emulator/{id}/keyboard/combo       Tap modifier+key combo (e.g., SS+P for quote)
+POST /api/v1/emulator/{id}/keyboard/schedule    Timed keys the next run plays: {"keys": "10:p*20, 40:o*30"}
 POST /api/v1/emulator/{id}/keyboard/macro       Execute predefined macro
 POST /api/v1/emulator/{id}/keyboard/type        Type text sequence
 POST /api/v1/emulator/{id}/keyboard/release_all Release all pressed keys

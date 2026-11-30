@@ -8,6 +8,8 @@
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
+
+#include "common/filehelper.h"
 #include <system_error>
 
 #include "common/logger.h"
@@ -210,10 +212,7 @@ SnapshotLoadResult SnapshotLauncher::Load(const SnapshotLoadRequest& request)
         std::error_code ec;
         if (!request.path.empty() && !std::filesystem::exists(std::filesystem::path(request.path), ec))
         {
-            out.message = "no such file '" + request.path + "'";
-            if (std::filesystem::path(request.path).is_relative())
-                out.message += " (a relative path is taken from the emulator's folder, " +
-                               std::filesystem::current_path(ec).string() + "; give an absolute path)";
+            out.message = "no such file '" + request.path + "'" + FileHelper::RelativePathHint(request.path);
             return out;
         }
     }
