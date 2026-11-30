@@ -5702,6 +5702,8 @@ TTDReply TTDControlBackend::ReplayCheck(const TTDRequest& request)
                 in["bytes"] = i.size;
                 in["differing"] = i.differing;
                 in["first_offset"] = i.firstOffset;
+                if (!i.fields.empty())
+                    in["fields"] = i.fields;
             }
             items.push(in);
         }

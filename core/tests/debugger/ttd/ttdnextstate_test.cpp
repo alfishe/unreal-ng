@@ -23,6 +23,7 @@
 #include "emulator/memory/memory.h"
 #include "emulator/memory/next/nextmemory.h"
 #include "emulator/ports/models/portdecoder_next.h"
+#include "emulator/video/ulacontention.h"
 
 namespace
 {
@@ -115,6 +116,50 @@ TEST(TTDNextState_Test, TheSoundAndTheSystemAreaTravelToo)
     area.TTDLoadState(image.data());
     EXPECT_EQ(twin[NextMemory::kSramTwinBytes - 1], twinOriginal) << "the load put the SRAM twin back";
     EXPECT_NE(area.TTDHashState(), twinHash) << "the divergence hash sees the twin";
+}
+
+TEST(TTDNextState_Test, TheFrameFamilyAndTheContentionFollowARestore)
+{
+    // The frame family (NR #03: 48K, 128K, +3, Pentagon) and the speed are in the image; the frame's geometry, the ULA's contention
+    // and its pattern derive from them. A restore that left them as at the seek replayed a 128K frame on the +3's gate array pattern,
+    // a screen write 1 T longer than recorded (a sweep found it on the NEXT ROM menu)
+    Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator("NEXT", LoggerLevel::LogError);
+    ASSERT_NE(emulator, nullptr);
+    struct Cleanup
+    {
+        Emulator* e;
+        ~Cleanup() { EmulatorTestHelper::CleanupEmulator(e); }
+    } cleanup{emulator};
+    EmulatorContext* context = emulator->GetContext();
+    auto* decoder = dynamic_cast<PortDecoder_Next*>(context->pPortDecoder);
+    ASSERT_NE(decoder, nullptr);
+    UlaContention* ula = context->pUlaContention;
+    ASSERT_NE(ula, nullptr);
+
+    decoder->Board().Write(NextBoard::kRegCpuSpeed, 0);  // 3.5 MHz: contended
+    const uint8_t family = context->emulatorState.ula_timing_class;
+    ASSERT_NE(family, 3) << "the boot's family is not the +3's";
+    ASSERT_TRUE(ula->IsContentionEnabled());
+    ASSERT_FALSE(ula->IsGateArray());
+    const uint32_t frame = context->config.frame;
+    ttd::TTDNextState device(*decoder);
+    std::vector<uint8_t> image(device.TTDStateSize());
+    device.TTDSaveState(image.data());
+
+    // later: the +3's family at 28 MHz (no contention)
+    decoder->Board().Write(NextBoard::kRegCpuSpeed, 3);
+    context->emulatorState.ula_timing_class = 3;
+    context->config.frame = frame + 1;
+    ula->SetGateArray(true);
+    ASSERT_FALSE(ula->IsContentionEnabled());
+
+    device.TTDLoadState(image.data());
+    device.TTDAfterRestore(ttd::TTDRestoreContext{});
+    EXPECT_EQ(context->emulatorState.ula_timing_class, family) << "the image carries the frame family";
+    EXPECT_EQ(context->config.frame, frame) << "and the frame's geometry follows it";
+    EXPECT_TRUE(ula->IsContentionEnabled()) << "the restored 3.5 MHz is contended again";
+    EXPECT_FALSE(ula->IsGateArray()) << "on the restored family's pattern";
+    EXPECT_EQ(context->emulatorState.hw_contention_disabled, 0);
 }
 
 TEST(TTDNextState_Test, SeeksRestoreTheNextRegisterFileAndTheMemoryMap)

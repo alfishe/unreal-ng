@@ -22,6 +22,8 @@ public:
     size_t TTDStateSize() const override { return _size; }
     void TTDSaveState(uint8_t* dst) const override;
     void TTDLoadState(const uint8_t* src) override;
+    /// The contention setup and the CPU's frame length follow the restored frame family and speed
+    void TTDAfterRestore(const TTDRestoreContext& context) override;
     std::string TTDDeviceName() const override { return "NextState"; }
     PeripheralId TTDPeripheralId() const override { return PeripheralId::NextState; }
     /// FNV-1a over the image

@@ -117,6 +117,41 @@ uint32_t CountDiffering(const uint8_t* a, size_t na, const uint8_t* b, size_t nb
 
 }  // namespace
 
+/// The named fields of a device state that differ (TTDDescribeFields), the first few, comma separated
+static std::string DifferingFields(const TTDSerializable* device, const std::vector<uint8_t>& a,
+                                   const std::vector<uint8_t>& b)
+{
+    if (!device)
+        return {};
+    TTDStateFieldList layout;
+    device->TTDDescribeFields(layout);
+    constexpr int kShown = 6;
+    std::string names;
+    int shown = 0;
+    int more = 0;
+    for (const TTDStateField& f : layout)
+    {
+        const size_t end = size_t(f.offset) + f.size;
+        bool differs = false;
+        for (size_t i = f.offset; i < end && !differs; ++i)
+            differs = (i < a.size()) != (i < b.size()) || (i < a.size() && i < b.size() && a[i] != b[i]);
+        if (!differs)
+            continue;
+        if (shown == kShown)
+        {
+            ++more;
+            continue;
+        }
+        if (!names.empty())
+            names += ", ";
+        names += f.name;
+        ++shown;
+    }
+    if (more)
+        names += ", +" + std::to_string(more);
+    return names;
+}
+
 std::string TTDReplayCheckText(const TTDReplayCheckResult& r)
 {
     if (!r.error.empty())
@@ -142,9 +177,13 @@ std::string TTDReplayCheckText(const TTDReplayCheckResult& r)
                               i.name.c_str(), static_cast<unsigned long long>(i.recorded),
                               static_cast<unsigned long long>(i.replayed));
             else
-                std::snprintf(buf, sizeof(buf), "  %s %s: %u of %u bytes differ, first at +#%X\n", i.section.c_str(),
+                std::snprintf(buf, sizeof(buf), "  %s %s: %u of %u bytes differ, first at +#%X", i.section.c_str(),
                               i.name.c_str(), i.differing, i.size, i.firstOffset);
             text += buf;
+            if (!i.hasValues && !i.fields.empty())
+                text += " (" + i.fields + ")";
+            if (!i.hasValues)
+                text += "\n";
         }
         if (f.moreItems)
             text += "  ... " + std::to_string(f.moreItems) + " more\n";
@@ -402,6 +441,7 @@ TTDReplayCheckResult TimeTravelController::QueryReplayCheck(const TTDReplayCheck
                 const std::string& instance = entries[d].key.instance;
                 item.name = instance.empty() ? entries[d].device->TTDDeviceName() : instance;
                 item.size = static_cast<uint32_t>(std::max(a.size(), b.size()));
+                item.fields = DifferingFields(entries[d].device, a, b);
                 add(std::move(item));
             }
             if (diverged.items.empty() && diverged.moreItems == 0)

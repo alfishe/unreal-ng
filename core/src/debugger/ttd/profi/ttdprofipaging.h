@@ -29,7 +29,7 @@ struct ProfiPagingState
 {
     uint16_t profiPalette[16];     ///< hi-res palette, 9-bit GGGRRRBBB per entry (see ProfiState::palette)
     uint8_t pDFFD;                 ///< #DFFD latch
-    uint8_t switches;              ///< front-panel switches: bit 0 TURBO, bit 1 CP/M (v5); was padding
+    uint8_t switches;              ///< front-panel switches: bit 0 TURBO, bit 1 CP/M (v5); bit 2 Covox reachable at the last OUT (ProfiState::covoxReachable)
 };
 
 static_assert(sizeof(ProfiPagingState) == 34, "ProfiPagingState layout changed");

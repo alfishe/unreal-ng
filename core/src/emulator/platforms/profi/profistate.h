@@ -15,6 +15,8 @@ struct ProfiState
                                 // pressed and (v3) the VG93's HLD is low (PortDecoder_Profi::SyncTurbo)
     uint8_t cpmSwitch = 0;      // v5 front-panel CP/M switch: 1 = pressed. Holds #DFFD at #00 (the
                                 // latches' clear input) and every #DFFD write is lost while pressed
+    uint8_t covoxReachable = 0; // Covox had a live port set at the last OUT (#3F/#5F, or #C7/#A7 in CP/M-extended mode): the way
+                                // into a plain TR-DOS session (no Covox ports) silences the DAC once (PortDecoder_Profi::DecodePortOut)
     uint16_t palette[0x10] = {};    // Hi-res palette: 9-bit GGGRRRBBB (bits 8:6 G, 5:3 R, 2:0 B;
                                     // B0 is the extra blue LSB latched from #FE.D7 on the previous OUT),
                                     // index = {bright,G,R,B}

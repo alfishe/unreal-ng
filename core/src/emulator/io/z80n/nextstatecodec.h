@@ -26,6 +26,9 @@ struct NextStateCodec
     /// @p imageSize: this machine's image length when the caller knows it (the image's is fixed for the machine's
     /// life), 0 to have it measured by a save
     static bool Load(PortDecoder_Next& decoder, const uint8_t* data, size_t size, size_t imageSize = 0);
+    /// After a whole machine restore: what the decoder derives from the image for other parts of the machine, the contention setup
+    /// (the ULA's contention and pattern, the memory's rule, hw_contention_disabled) and the CPU's frame length
+    static void AfterRestore(PortDecoder_Next& decoder);
 
     struct Impl;  ///< the per-class field lists (nextstatecodec.cpp); a nested class of the befriended struct sees the private fields
 };

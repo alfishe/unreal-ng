@@ -18,7 +18,8 @@ ProfiPagingState TTDProfiPaging::Snapshot() const
     const EmulatorState& state = _context->emulatorState;
 
     blob.pDFFD = state.pDFFD;
-    blob.switches = static_cast<uint8_t>((state.profi.turboSwitch ? 0x01 : 0) | (state.profi.cpmSwitch ? 0x02 : 0));
+    blob.switches = static_cast<uint8_t>((state.profi.turboSwitch ? 0x01 : 0) | (state.profi.cpmSwitch ? 0x02 : 0) |
+                                         (state.profi.covoxReachable ? 0x04 : 0));
     std::memcpy(blob.profiPalette, state.profi.palette, sizeof(blob.profiPalette));
 
     return blob;
@@ -45,6 +46,7 @@ void TTDProfiPaging::TTDLoadState(const uint8_t* src)
     state.pDFFD = blob.pDFFD;
     state.profi.turboSwitch = blob.switches & 0x01;
     state.profi.cpmSwitch = (blob.switches >> 1) & 0x01;
+    state.profi.covoxReachable = (blob.switches >> 2) & 0x01;
     std::memcpy(state.profi.palette, blob.profiPalette, sizeof(blob.profiPalette));
 
     // The caller re-runs the paging decode (Memory::UpdateZ80Banks) after every

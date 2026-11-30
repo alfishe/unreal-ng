@@ -59,6 +59,7 @@ TEST_F(TTDProfiPaging_Test, SaveLoadRoundTrip)
 
     State().pDFFD = 0xA5;
     State().profi.turboSwitch = 1;
+    State().profi.covoxReachable = 1;
     for (uint8_t i = 0; i < 16; i++)
         State().profi.palette[i] = static_cast<uint8_t>(0x10 + i);
 
@@ -67,11 +68,15 @@ TEST_F(TTDProfiPaging_Test, SaveLoadRoundTrip)
 
     State().pDFFD = 0;
     State().profi.turboSwitch = 0;
+    State().profi.covoxReachable = 0;
     std::memset(State().profi.palette, 0, sizeof(State().profi.palette));
 
     serializer.TTDLoadState(blob.data());
 
     EXPECT_EQ(State().profi.turboSwitch, 1) << "the TURBO switch";
+    // The decoder silences the Covox on the way into a TR-DOS session when it was reachable at the last OUT: left as at the seek, a
+    // replay skipped (or added) the silencing writes and the DAC's idle countdown went its own way
+    EXPECT_EQ(State().profi.covoxReachable, 1) << "the Covox reachability at the last OUT";
     EXPECT_EQ(State().pDFFD, 0xA5);
     for (uint8_t i = 0; i < 16; i++)
         EXPECT_EQ(State().profi.palette[i], 0x10 + i) << "palette entry " << static_cast<int>(i);
@@ -91,6 +96,11 @@ TEST_F(TTDProfiPaging_Test, HashSensitiveToEveryField)
     State().profi.turboSwitch ^= 0x01;
     EXPECT_NE(serializer.TTDHashState(), baseline) << "TURBO switch";
     State().profi.turboSwitch ^= 0x01;
+    EXPECT_EQ(serializer.TTDHashState(), baseline);
+
+    State().profi.covoxReachable ^= 0x01;
+    EXPECT_NE(serializer.TTDHashState(), baseline) << "Covox reachability";
+    State().profi.covoxReachable ^= 0x01;
     EXPECT_EQ(serializer.TTDHashState(), baseline);
 
     for (uint8_t i = 0; i < 16; i++)

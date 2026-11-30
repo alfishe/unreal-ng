@@ -577,3 +577,42 @@ TEST(TTD_AyClock_Replay_Test, V3HiresFrameSwitchesReplayExactly)
 }
 
 /// endregion </AY clock switch replay>
+
+/// A hardware turbo takes effect at the frame start after the socket's own frame start (ATM 7.10 #FF77, Scorpion): the CPU-to-audio
+/// scale changes under the timeline the socket has just rebased. A checkpoint taken there must bring the render cursor back where
+/// the CPU is: kept relative to the last T-state seen (scaled the old way) it came back 1 T off, and the next frame's replay
+/// diverged (a sweep found it on the ATM 7.10 BIOS menu)
+TEST(TTD_TurboSound_TurboSwitch_Test, ACheckpointAfterATurboSwitchKeepsTheCursor)
+{
+    Emulator* emulator = EmulatorTestHelper::CreateEmulatorWithTurboSoundKind("ATM710", TurboSoundKind::AY);
+    ASSERT_NE(emulator, nullptr);
+    EmulatorContext* context = emulator->GetContext();
+    emulator->GetFeatureManager()->setFeature(Features::kSoundGeneration, true);
+    context->pSoundManager->UpdateFeatureCache();
+    auto* device = dynamic_cast<SoundChip_TurboSound*>(context->pSoundManager->getTurboSound());
+    ASSERT_NE(device, nullptr);
+    emulator->RunNFrames(3);
+    Z80* z80 = context->pCore->GetZ80();
+    EmulatorState& state = context->emulatorState;
+
+    // The frame starts 2 T in at 3.5 MHz, then the queued 7 MHz takes effect: the CPU's 2 T are 1 T of audio time now
+    z80->t = 2;
+    state.hw_turbo_ratio = 2;
+    state.hw_turbo_ratio_applied = 1;
+    device->handleFrameStart();
+    state.hw_turbo_ratio_applied = 2;
+    std::vector<uint8_t> checkpoint(device->TTDStateSize());
+    device->TTDSaveState(checkpoint.data());
+
+    // Live on, and the same from the checkpoint: the next save is the same
+    device->handleStep();
+    std::vector<uint8_t> live(device->TTDStateSize());
+    device->TTDSaveState(live.data());
+    device->TTDLoadState(checkpoint.data());
+    device->handleStep();
+    std::vector<uint8_t> replayed(device->TTDStateSize());
+    device->TTDSaveState(replayed.data());
+    EXPECT_EQ(live, replayed) << "the render cursor came back off the CPU's position";
+
+    EmulatorTestHelper::CleanupEmulator(emulator);
+}

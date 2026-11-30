@@ -828,10 +828,14 @@ void SoundChip_TurboSound::TTDSaveState(uint8_t* dst) const
         cur += _chip1->TTDStateSize();
     }
 
-    // Timeline tail, relative to the last T-state seen (the frame end at a
-    // checkpoint): the cursor decides on which tick every SSG write lands,
-    // and a write pending at the checkpoint has not reached the generators
-    const int64_t base = _lastSeenT;
+    // Timeline tail, relative to the CPU's position now (the base the load
+    // rebuilds it around): the cursor decides on which tick every SSG write
+    // lands, and a write pending at the checkpoint has not reached the
+    // generators. Not the last T-state seen: a hardware turbo the frame start
+    // applies after this device's own frame start (ATM 7.10 #FF77) changes
+    // the CPU-to-audio scale under it, and a cursor kept relative to the
+    // stale value came back 1 T off
+    const int64_t base = nowT();
     const uint32_t clockCode = _psgClock == PSG_CLOCK_RATE ? 0u : _psgClock / kPsgClockStepHz;
     const uint64_t cursor = PackCursor(_renderT - base, _renderSub, clockCode);
     std::memcpy(cur, &cursor, 8);

@@ -7,6 +7,8 @@
 #include <cstring>
 #include <type_traits>
 
+#include "emulator/cpu/core.h"
+#include "emulator/cpu/z80.h"
 #include "emulator/io/z80n/nextboard.h"
 #include "emulator/io/z80n/nextctc.h"
 #include "emulator/io/z80n/nextcopper.h"
@@ -27,7 +29,7 @@
 
 namespace
 {
-constexpr uint8_t kImageVersion = 19;  // 19: + the interrupt status record (int_status) and its fold time; 18: + the zxnDDMA state (24-bit DMA addresses, physical / 2D / transparent / fill / Layer 2 X,Y); 17: + the audio render clock; 16: + the esxDOS mode (handles, working directory, caps); 15: + the board issue, the DNA / XADC; 14: + the NR #08 contention switch waiting for hc(8); 13: + the sprite flags' pending events and last read, the membrane scan; 12: + the membrane's extended keys; 11: + the key joystick map and its address; 10: + the AY address and hold flag; 9: the CTC's run start and pending pulses, the UARTs' break state; 7: ULA+ select; 6: the UARTs
+constexpr uint8_t kImageVersion = 20;  // 20: + the frame family (ula_timing_class, ula_sixty_hz); 19: + the interrupt status record (int_status) and its fold time; 18: + the zxnDDMA state (24-bit DMA addresses, physical / 2D / transparent / fill / Layer 2 X,Y); 17: + the audio render clock; 16: + the esxDOS mode (handles, working directory, caps); 15: + the board issue, the DNA / XADC; 14: + the NR #08 contention switch waiting for hc(8); 13: + the sprite flags' pending events and last read, the membrane scan; 12: + the membrane's extended keys; 11: + the key joystick map and its address; 10: + the AY address and hold flag; 9: the CTC's run start and pending pulses, the UARTs' break state; 7: ULA+ select; 6: the UARTs
 
 /// Plain values and arrays, in declaration order, little-endian as the host stores them (an image is read by the build that wrote it)
 class Writer
@@ -854,6 +856,8 @@ static void SaveDecoder(Writer& w, const PortDecoder_Next& p)
     w.Put(p._nr08PendingFrame);
     w.Put(p._ratio);
     w.Put(p._pendingTiming);
+    w.Put(p._context->emulatorState.ula_timing_class);  // the frame family NR #03 chose (48K, 128K, +3, Pentagon)
+    w.Put(p._context->emulatorState.ula_sixty_hz);
     w.Put(p._spiSelected);
     w.Put(p._spiRx);
     w.Put(p._spiPending);
@@ -871,6 +875,8 @@ static void LoadDecoder(Reader& r, PortDecoder_Next& p)
     r.Get(p._nr08PendingFrame);
     r.Get(p._ratio);
     r.Get(p._pendingTiming);
+    r.Get(p._context->emulatorState.ula_timing_class);
+    r.Get(p._context->emulatorState.ula_sixty_hz);
     r.Get(p._spiSelected);
     r.Get(p._spiRx);
     r.Get(p._spiPending);
@@ -944,12 +950,30 @@ bool NextStateCodec::Load(PortDecoder_Next& p, const uint8_t* data, size_t size,
     Impl::LoadSd(r, p._sd[1]);
     Impl::LoadUart(r, p._uart);
     Impl::LoadEsxDos(r, *p._esxDos);
+    // The frame's geometry is the family's (ApplyTiming), the interrupt source holds the timing it was given
+    CONFIG& config = p._context->config;
+    const NextTiming& timing = p._interrupts->_timing;
+    config.frame = timing.frame;
+    config.t_line = timing.line;
+    config.intstart = timing.intStart;
+    config.intlen = timing.intLength;
     p.UpdateUartRoute(false);  // the joystick connector's UART follows NR #0B, which the image holds
     p.SyncPiLine();            // and UART 1's pins NR #A0
-    p.ApplySystemClock();      // CLK_28 is NR #11's
+    p.ApplySystemClock();      // CLK_28 is NR #11's (and the frame's real time, from config.frame)
     p.ArmDmaBusTurn(p._dma.Active() && p._dma.Mode() == 2);  // a burst block between machine cycles from the first instruction on
     if (p._screenNext)
         p._screenNext->RestartSpriteFrame();  // the next frame start is not the end of a frame the engine ran
     memory.Remap();  // the slot table, the windows and the contention flags follow the image
     return r.Done();
+}
+
+void NextStateCodec::AfterRestore(PortDecoder_Next& p)
+{
+    // The contention follows the frame family, the speed and NR #08 bit 6, all in the image: left as at the moment of the seek, a
+    // replay into a frame of another family ran its screen writes on the other pattern (the +3's gate array for the 128K's ULA)
+    p.UpdateContention();
+    // The CPU's frame length and INT window come from config.frame, which the image's family set after the CPU was restored
+    if (Core* core = p._context->pCore)
+        if (Z80* z80 = core->GetZ80())
+            z80->RecomputeFrameTiming();
 }

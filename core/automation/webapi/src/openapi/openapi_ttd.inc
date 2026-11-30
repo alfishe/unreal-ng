@@ -1651,7 +1651,7 @@
             "back where it stood; a live recording pauses for browsing. Reply: from_frame, to_frame, checked, "
             "matched, diverged, skipped {barrier, cut, no_next_checkpoint}, stopped_after_frame, frames[] {frame, "
             "items[] {section (cpu, chipset, ram, device, region), name, recorded, replayed | bytes, differing, "
-            "first_offset}, more_items}, ms, text (text=true).";
+            "first_offset, fields (a device: the named fields that differ)}, more_items}, ms, text (text=true).";
         op["parameters"][0]["name"] = "id";
         op["parameters"][0]["in"] = "path";
         op["parameters"][0]["required"] = true;

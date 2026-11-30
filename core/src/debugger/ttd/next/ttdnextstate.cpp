@@ -28,6 +28,12 @@ void TTDNextState::TTDLoadState(const uint8_t* src)
         NextStateCodec::Load(_decoder, src, _size, _size);
 }
 
+void TTDNextState::TTDAfterRestore(const TTDRestoreContext& context)
+{
+    (void)context;
+    NextStateCodec::AfterRestore(_decoder);
+}
+
 uint64_t TTDNextState::TTDHashState() const
 {
     uint64_t h = 0xcbf29ce484222325ULL;  // FNV-1a offset basis

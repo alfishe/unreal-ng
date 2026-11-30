@@ -217,8 +217,8 @@ void PortDecoder_Profi::reset()
 
     _screen->SetBorderColor(COLOR_WHITE);
     _screen->SetActiveScreen(SCREEN_NORMAL);
-    _covoxWasReachable = false;  // DOS latch is on right after reset (see below): a plain TR-DOS
-                                  // session, not NORMAL mode and not CP/M-extended mode either
+    _state->profi.covoxReachable = 0;  // DOS latch is on right after reset (see below): a plain TR-DOS
+                                        // session, not NORMAL mode and not CP/M-extended mode either
 
     // Profi boots into the SYS (service / menu) ROM: DOS latch on, ROM14 = 0.
     // SetROMMode raises CF_TRDOS and rebuilds the banks through UpdateZ80Banks(),
@@ -779,7 +779,7 @@ void PortDecoder_Profi::DecodePortOut(uint16_t port, uint8_t value, uint16_t pc)
     // hold their last written level forever - inaudible on real hardware (AC-coupled
     // output stage) but a permanent stuck tone through a digital audio pipeline.
     const bool covoxReachableNow = !(_state->flags & CF_DOSPORTS) || IsExtMode() || IsLongBesideShort();
-    if (!covoxReachableNow && _covoxWasReachable)
+    if (!covoxReachableNow && _state->profi.covoxReachable)
     {
         if (_context->pSoundManager && _context->pSoundManager->hasCovox())
         {
@@ -787,11 +787,11 @@ void PortDecoder_Profi::DecodePortOut(uint16_t port, uint8_t value, uint16_t pc)
             covox->portDeviceOutMethod(Covox::PORT_LEFT_A, 0x80);
             covox->portDeviceOutMethod(Covox::PORT_RIGHT_A, 0x80);
         }
-        _covoxWasReachable = false;
+        _state->profi.covoxReachable = 0;
     }
     else if (covoxReachableNow)
     {
-        _covoxWasReachable = true;
+        _state->profi.covoxReachable = 1;
     }
 
     // Universal handler for breakpoints, tracking, analyzers

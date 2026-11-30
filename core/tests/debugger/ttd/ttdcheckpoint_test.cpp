@@ -435,6 +435,15 @@ TEST(TTDChipsetStateTest, Restore_DerivesTheClockInHz)
     restored.current_z80_frequency_multiplier = 2;
     RestoreChipsetState(captured, &restored);
     EXPECT_EQ(restored.current_z80_frequency, 14'000'000u);
+
+    // A clock that is a fraction of the base: the Profi's hi-res 5 MHz is 3.5 MHz x 10 / 7 (the PROFI-XT keyboard
+    // controller's waits are counted at it; 35 MHz made every wait 7 times longer after a restore)
+    src.current_z80_frequency_multiplier = 10;
+    src.hw_turbo_ratio = src.hw_turbo_ratio_applied = 10;
+    src.hw_clock_den = src.hw_clock_den_applied = 7;
+    RestoreChipsetState(CaptureChipsetState(src, 0), &restored);
+    EXPECT_EQ(restored.current_z80_frequency, 5'000'000u);
+    EXPECT_EQ(restored.ClockDen(), 7u);
 }
 
 TEST(TTDChipsetStateTest, CaptureRestore_PaletteArrays)

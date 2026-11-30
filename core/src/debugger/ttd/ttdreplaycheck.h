@@ -37,6 +37,8 @@ struct TTDReplayCheckItem
     uint32_t size = 0;       ///< bytes compared
     uint32_t differing = 0;  ///< bytes that differ (a size difference counts its bytes)
     uint32_t firstOffset = 0;
+    /// For a device: the named fields that differ (TTDDescribeFields), at most a few, comma separated
+    std::string fields;
     /// For a register or a latch (size <= 8): its value as recorded and as replayed
     bool hasValues = false;
     uint64_t recorded = 0;

@@ -200,9 +200,4 @@ protected:
     bool _switchFromConfig = false;  // [PROFI] Turbo read once, at power-on (the switch is not touched by a reset)
     bool _nvramLoaded = false;  // [PROFI] NvramFile read once, on the first reset
 
-    /// Tracks whether Covox currently has a live port set - either #3F/#5F (NORMAL,
-    /// !dosPorts) or #C7/#A7 (CP/M-extended mode, IsExtMode()) - so the transition into a
-    /// plain TR-DOS/Beta128 FDC session (dosPorts && !IsExtMode(), where Covox has no
-    /// ports at all) can silence the DAC exactly once (see DecodePortOut).
-    bool _covoxWasReachable = true;
 };
