@@ -15,7 +15,11 @@
   boards of §6 / [debug-plugins](debug-plugins.md) §6 are a **Devices** side tab with a tab per board in both
   debuggers ([gs-debugger TODO P5.7](../2026-09-27-gs-debugger/TODO.md),
   [eCat README](../../../debuggers/qt/README.md#device-tabs)); the card zone of
-  [gui-card-debugger](gui-card-debugger.md) A5.2 is the card side tabs (TODO P5.1-P5.6).
+  [gui-card-debugger](gui-card-debugger.md) A5.2 is the card side tabs (TODO P5.1-P5.6). Marker profiling
+  ([breakpoints-and-traces §10](../../emulator/design/debugger/breakpoints-and-traces.md#10-section-timing)) is a
+  **Section timer** side tab after Devices in both debuggers: the feature switch, the opcode markers with the core's
+  word on why not, the pairs edited inline, the statistics, the passes paged over the ring
+  ([eCat README](../../../debuggers/qt/README.md#section-timer); unreal-qt's `SectionTimerPane`).
 - **The content reference:** the Unreal Speccy monitor
   ([TDD-DBG-01](../2026-09-24-tui-debugger/TDD-DBG-01_unreal-speccy-debugger-tui.md),
   [TDD-DBG-02](../2026-09-24-tui-debugger/TDD-DBG-02_unreal-tsconf-debugger-tui.md)).
