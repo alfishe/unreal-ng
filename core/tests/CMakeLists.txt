@@ -329,45 +329,65 @@ if (NOT TARGET ${PROJECT_NAME})
     # Uses GTest sharding; shard count auto-detects from the logical CPU
     # count (~3x on 4 cores, ~7x on 16P+4E Apple Silicon)
     # Usage: cmake --build build --target test-parallel
-    # The front end's Qt tests (unreal-qt/tests/qt, offscreen platform) run first when the
-    # unreal-qt build defines them (it sets UNREAL_QT_FRONTEND_TESTS): milliseconds, no sharding
-    set(QT_FRONTEND_TEST_COMMAND)
-    set(QT_FRONTEND_TEST_TARGET)
+    # The other test programs run beside the core-tests shards (run-tests-parallel --with / --with-sharded): run one
+    # after the other before the shards they took 9 of 22.6 s on macOS, 30 of 56 s on Linux, 25-28 of ~50 s on
+    # Windows (2026-11-29). The front end's Qt tests (unreal-qt/tests/qt, offscreen platform; when the unreal-qt build
+    # defines them, it sets UNREAL_QT_FRONTEND_TESTS) in GoogleTest shards: one process took 18-24 s on Linux and
+    # Windows
+    set(SIDE_TEST_TARGETS)
+    set(SIDE_ONE)
+    set(SIDE_SHARDED)
     if(UNREAL_QT_FRONTEND_TESTS)
-        set(QT_FRONTEND_TEST_COMMAND COMMAND $<TARGET_FILE:unreal-qt-tests>)
-        set(QT_FRONTEND_TEST_TARGET unreal-qt-tests)
+        list(APPEND SIDE_SHARDED $<TARGET_FILE:unreal-qt-tests>)
+        list(APPEND SIDE_TEST_TARGETS unreal-qt-tests)
     endif()
-    # The unreal-asm library's own tests (core/src/3rdparty/unreal-asm) run first as well: milliseconds, no sharding.
-    # The library defines the target once gtest exists (created above in this file)
+    # The unreal-asm library's own tests (core/src/3rdparty/unreal-asm). The library defines the target once gtest
+    # exists (created above in this file)
     if(COMMAND unrealasm_add_tests)
         unrealasm_add_tests()
     endif()
     if(TARGET unreal-asm-tests)
-        list(APPEND QT_FRONTEND_TEST_COMMAND COMMAND $<TARGET_FILE:unreal-asm-tests>)
-        list(APPEND QT_FRONTEND_TEST_TARGET unreal-asm-tests)
+        list(APPEND SIDE_ONE $<TARGET_FILE:unreal-asm-tests>)
+        list(APPEND SIDE_TEST_TARGETS unreal-asm-tests)
     endif()
     # The same for unreal-disk (core/src/3rdparty/unreal-disk): the disk model, format drivers, TR-DOS file system
     if(COMMAND unrealdisk_add_tests)
         unrealdisk_add_tests()
     endif()
     if(TARGET unreal-disk-tests)
-        list(APPEND QT_FRONTEND_TEST_COMMAND COMMAND $<TARGET_FILE:unreal-disk-tests>)
-        list(APPEND QT_FRONTEND_TEST_TARGET unreal-disk-tests)
+        list(APPEND SIDE_ONE $<TARGET_FILE:unreal-disk-tests>)
+        list(APPEND SIDE_TEST_TARGETS unreal-disk-tests)
     endif()
     if(UNIX)
+        set(SIDE_ARGS)
+        foreach(bin IN LISTS SIDE_ONE)
+            list(APPEND SIDE_ARGS --with ${bin})
+        endforeach()
+        foreach(bin IN LISTS SIDE_SHARDED)
+            list(APPEND SIDE_ARGS --with-sharded ${bin})
+        endforeach()
         add_custom_target(test-parallel
-            ${QT_FRONTEND_TEST_COMMAND}
-            COMMAND ${ROOT_DIR}/scripts/run-tests-parallel.sh $<TARGET_FILE:${PROJECT_NAME}>
-            DEPENDS ${PROJECT_NAME} ${QT_FRONTEND_TEST_TARGET}
+            COMMAND ${ROOT_DIR}/scripts/run-tests-parallel.sh ${SIDE_ARGS} $<TARGET_FILE:${PROJECT_NAME}>
+            DEPENDS ${PROJECT_NAME} ${SIDE_TEST_TARGETS}
             WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
             COMMENT "Running tests with auto-detected GTest sharding"
             VERBATIM
         )
     elseif(WIN32)
+        # powershell -File passes one string per parameter: the programs comma-separated
+        set(SIDE_ARGS)
+        if(SIDE_ONE)
+            list(JOIN SIDE_ONE "," SIDE_ONE_ARG)
+            list(APPEND SIDE_ARGS "-With:${SIDE_ONE_ARG}")
+        endif()
+        if(SIDE_SHARDED)
+            list(JOIN SIDE_SHARDED "," SIDE_SHARDED_ARG)
+            list(APPEND SIDE_ARGS "-WithSharded:${SIDE_SHARDED_ARG}")
+        endif()
         add_custom_target(test-parallel
-            ${QT_FRONTEND_TEST_COMMAND}
             COMMAND powershell -ExecutionPolicy Bypass -File ${ROOT_DIR}/scripts/run-tests-parallel.ps1 -Binary $<TARGET_FILE:${PROJECT_NAME}>
-            DEPENDS ${PROJECT_NAME} ${QT_FRONTEND_TEST_TARGET}
+                ${SIDE_ARGS}
+            DEPENDS ${PROJECT_NAME} ${SIDE_TEST_TARGETS}
             WORKING_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
             COMMENT "Running tests with auto-detected GTest sharding"
             VERBATIM

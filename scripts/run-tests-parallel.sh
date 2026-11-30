@@ -17,6 +17,12 @@
 #   ./scripts/run-tests-parallel.sh ./build/bin/core-tests  # Explicit path
 #   ./scripts/run-tests-parallel.sh ./build/bin/core-tests 16   # Explicit shard count
 #   TEST_SHARDS=16 ./scripts/run-tests-parallel.sh     # Shard count via env
+#   ./scripts/run-tests-parallel.sh --with ./asm-tests --with-sharded ./qt-tests ./build/bin/core-tests
+#
+# Other test programs run at the same time as the shards (--with BIN: one process; --with-sharded BIN: in
+# UNREAL_SIDE_SHARDS GoogleTest shards, default 8). They ran one after the other before the shards: unreal-qt-tests,
+# unreal-asm-tests and unreal-disk-tests took 9 s of a 22.6 s run on macOS, 30 of 56 s on Linux, 25-28 of ~50 s on
+# Windows (2026-11-29), more than the core-tests shards themselves on Linux and Windows.
 #
 # Shards default to auto-detection from the logical CPU count
 # (DetectShardCount below): every logical core counts as one worker - no
@@ -34,6 +40,17 @@
 #
 
 set -e  # Exit on any error
+
+# Other test programs, run beside the shards
+SIDE_ONE=()
+SIDE_SHARDED=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --with) SIDE_ONE+=("$2"); shift 2 ;;
+        --with-sharded) SIDE_SHARDED+=("$2"); shift 2 ;;
+        *) break ;;
+    esac
+done
 
 # Configuration
 BINARY="${1:-./build/bin/core-tests}"  # Test binary path (default: standard location)
@@ -123,26 +140,40 @@ else
     unset UNREAL_TEST_TIMES
 fi
 
-# Launch all shards in parallel
-# Each shard runs a different subset of tests based on GTEST_SHARD_INDEX
-pids=""
+# Launch the other test programs first (their slowest share is longer than a core-tests shard), then all shards.
+# Names and pids in two lists: a "name:pid" entry would break on a path with a colon
+names=()
+pids=()
+SIDE_SHARDS="${UNREAL_SIDE_SHARDS:-8}"
+if ! [ "$SIDE_SHARDS" -ge 1 ] 2>/dev/null; then SIDE_SHARDS=1; fi
+for bin in ${SIDE_ONE[@]+"${SIDE_ONE[@]}"}; do
+    # Only core-tests deals its shards by the recorded times: the others must not write shard files there
+    env -u UNREAL_TEST_TIMES "$bin" &
+    names+=("$(basename "$bin")"); pids+=($!)
+done
+for bin in ${SIDE_SHARDED[@]+"${SIDE_SHARDED[@]}"}; do
+    for i in $(seq 0 $((SIDE_SHARDS-1))); do
+        env -u UNREAL_TEST_TIMES GTEST_TOTAL_SHARDS=$SIDE_SHARDS GTEST_SHARD_INDEX=$i "$bin" &
+        names+=("$(basename "$bin") shard $i/$((SIDE_SHARDS-1))"); pids+=($!)
+    done
+done
+
 for i in $(seq 0 $((SHARDS-1))); do
     echo "Starting shard $i/$((SHARDS-1))..."
     GTEST_TOTAL_SHARDS=$SHARDS GTEST_SHARD_INDEX=$i "$BINARY" &
-    pids="$pids $i:$!"
+    names+=("shard $i"); pids+=($!)
 done
 
-# Wait for every shard and track failures (a bare `wait` would return 0 even
+# Wait for every process and track failures (a bare `wait` would return 0 even
 # when children failed, silently masking red test runs)
 failedShards=""
-for entry in $pids; do
-    i=${entry%%:*}
-    pid=${entry##*:}
-    if ! wait "$pid"; then
-        failedShards="$failedShards $i"
-        echo "Shard $i FAILED"
+for k in "${!pids[@]}"; do
+    if ! wait "${pids[$k]}"; then
+        failedShards="$failedShards, ${names[$k]}"
+        echo "${names[$k]} FAILED"
     fi
 done
+failedShards="${failedShards#, }"
 
 # A shard that crashed wrote no times: keep the previous ones
 if [ "$TIMES" != "off" ] && [ -d "$TIMES/next" ] \
@@ -152,7 +183,7 @@ fi
 
 echo "=========================================="
 if [ -n "$failedShards" ]; then
-    echo "FAILED shards:$failedShards"
+    echo "FAILED: $failedShards"
     echo "=========================================="
     exit 1
 fi
