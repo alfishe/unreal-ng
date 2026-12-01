@@ -48,7 +48,7 @@ call below, the errors, and the GPU vs software comparison.
 capture_media {"action":"window_display"}
 ```
 
-The text names the state and the offered words (an agent sees enough without `structuredContent`):
+The text names the state and the offered words (an agent sees enough without the JSON of `response_format:"json"`):
 
 ```text
 window gpu on (available), crt off (profile none), blending off (2 frames, equal)

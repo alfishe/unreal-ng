@@ -131,7 +131,7 @@ MCP:
 curl -s -X POST http://localhost:8092/mcp -H 'Content-Type: application/json' -d '{
   "jsonrpc":"2.0","id":1,"method":"tools/call",
   "params":{"name":"invoke_api","arguments":{
-    "method":"GET","path":"/api/v1/emulator/{id}/disk/A/catalog"}}}' | jq '.result.structuredContent.files'
+    "method":"GET","path":"/api/v1/emulator/{id}/disk/A/catalog"},"_meta":{"unreal/structured":true}}}' | jq '.result.structuredContent.files'
 ```
 
 ### Patch a sector (debugger)

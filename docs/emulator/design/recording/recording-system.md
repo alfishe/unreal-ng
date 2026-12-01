@@ -561,6 +561,18 @@ two thirds of it the kernel's FIFO write (pipe mutex, page allocation); a 1 MB p
 slower, and a cheaper ffmpeg chain with the same bytes (area on the chroma planes alone) was slower too. On macOS the
 native encoder records instead; on Windows NVENC records in process.
 
+**NVENC in process on Linux.** When the NV12 path resolves `h264_nvenc` / `hevc_nvenc` (hardware asked, ffmpeg
+sees NVENC), the segment is not ffmpeg's: the writer thread scales each picture straight into the locked input buffer
+of an `NvencSession` (`platform/nvenc/`: the driver's `libnvidia-encode.so.1` and `libcuda.so.1` loaded at run time,
+a CUDA context, the Windows encoder's configuration and buffer ring), and the bitstream goes into `segment-0.mp4`
+through `Mp4Muxer` (`common/`, B-frames by `ctts`). No ffmpeg runs while recording; the join adds the sound and
+writes the requested container as before. A session that does not open leaves the segment to ffmpeg (the
+diagnostics say why); `UNREAL_RECORDING_FFMPEG_NVENC` forces ffmpeg (A/B). Measured on the Linux Xeon (.74, GTX 980
+Ti, Xvfb, 7th Reality, 3 interleaved rounds, H.264): the writer thread at 4K 80-94 -> 29-39 % of a core, ffmpeg
+82-95 -> 0 %; at 1080p writer 23-25 -> 13 %, ffmpeg 19-22 -> 0 %; no lost frames, the same picture, tags and sound.
+Windows' `NvencEncoder` drives the same `NvencSession` (D3D11 device) with its own `Mp4Muxer` and Media Foundation
+AAC.
+
 **Zero-copy.** An encoder that owns writable memory lends it (`EncoderBase::AcquireFrameTarget` / `SubmitFrameTarget`,
 `FrameTarget`), and `FrameScaler::ScaleInto` writes the finished frame - picture and bars - straight into it, with the
 caller's row stride; the 33 MB 4K frame is built once and never copied. The macOS native encoder lends a locked

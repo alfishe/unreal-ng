@@ -79,3 +79,61 @@ TEST(DebugKeyboardManagerPcKey_Test, AllKeyNamesAdvertisesPcOnlyNames)
         << "a PC-only key (no ZX equivalent) must be discoverable, not just silently accepted";
     EXPECT_NE(std::find(names.begin(), names.end(), "rshift"), names.end());
 }
+
+namespace
+{
+/// The key is down in the machine's own matrix (what the Z80 reads at port #FE)
+bool MatrixDown(EmulatorContext* context, ZXKeysEnum key)
+{
+    uint8_t row = 0;
+    uint8_t bit = 0;
+    return Keyboard::MatrixPosition(key, row, bit) && (context->pKeyboard->MatrixRow(row) & (1u << bit)) == 0;
+}
+}  // namespace
+
+/// A key schedule (agent efficiency R4): each key down from its frame for its hold, keys of one frame together,
+/// the frames counted by the frames that run (a direct run_frames here)
+TEST(DebugKeyboardManagerSchedule_Test, KeysGoDownAndUpOnTheirFrames)
+{
+    Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator("48K", LoggerLevel::LogError);
+    ASSERT_NE(emulator, nullptr);
+    EmulatorContext* context = emulator->GetContext();
+    DebugKeyboardManager* keys = emulator->GetDebugManager()->GetKeyboardManager();
+    ASSERT_NE(keys, nullptr);
+
+    ASSERT_EQ(keys->QueueSchedule({"3:p*4, 5:o*2", "12:caps+1"}), "");
+    std::string p, o, caps, one;
+    for (int frame = 1; frame <= 16; frame++)
+    {
+        emulator->RunNFrames(1);
+        p += MatrixDown(context, ZXKEY_P) ? 'P' : '.';
+        o += MatrixDown(context, ZXKEY_O) ? 'O' : '.';
+        caps += MatrixDown(context, ZXKEY_CAPS_SHIFT) ? 'C' : '.';
+        one += MatrixDown(context, ZXKEY_1) ? '1' : '.';
+    }
+    // After frame N has run the key pressed "at N" is down; it stays down for its hold
+    EXPECT_EQ(p, "..PPPP..........");
+    EXPECT_EQ(o, "....OO..........");
+    EXPECT_EQ(caps, "...........CC...");
+    EXPECT_EQ(one, "...........11...");
+    EXPECT_FALSE(keys->IsSequenceRunning());
+
+    EmulatorTestHelper::CleanupEmulator(emulator);
+}
+
+TEST(DebugKeyboardManagerSchedule_Test, ABadItemQueuesNothingAndSaysWhy)
+{
+    Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator("48K", LoggerLevel::LogError);
+    ASSERT_NE(emulator, nullptr);
+    DebugKeyboardManager* keys = emulator->GetDebugManager()->GetKeyboardManager();
+    ASSERT_NE(keys, nullptr);
+
+    EXPECT_NE(keys->QueueSchedule({"10:p*20", "p*5"}).find("write F:KEY"), std::string::npos);
+    EXPECT_NE(keys->QueueSchedule({"10:nokey"}).find("no ZX key named 'nokey'"), std::string::npos);
+    EXPECT_NE(keys->QueueSchedule({"10:p*0"}).find("1 or more"), std::string::npos);
+    EXPECT_NE(keys->QueueSchedule({"10:p*20", "15:p"}).find("already held"), std::string::npos);
+    EXPECT_NE(keys->QueueSchedule({" , "}).find("empty schedule"), std::string::npos);
+    EXPECT_FALSE(keys->IsSequenceRunning()) << "a refused schedule queues nothing";
+
+    EmulatorTestHelper::CleanupEmulator(emulator);
+}

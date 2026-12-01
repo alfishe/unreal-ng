@@ -29,7 +29,7 @@ Everything the emulator does in this recipe:
 ```text
 load_software       {"path":"scratch/protected.udi"}              # insert your authored image (Path B/C output)
 invoke_api         {"method":"GET","path":"/api/v1/emulator/{id}/disk/A/track/40/1/raw"}
-                    #   → track_size + clock_bitmap_base64 in structuredContent
+                    #   → track_size + clock_bitmap_base64 with response_format json
 invoke_api         {"method":"GET","path":"/api/v1/emulator/{id}/disk/A/sector/40/0/1/raw"}
 control_execution  {"action":"run_frames","frames":600}          # Path C: let the formatter write tracks
 invoke_api         {"method":"POST","path":"/api/v1/emulator/{id}/basic/run","body":{"command":"RANDOMIZE USR 60000"}}

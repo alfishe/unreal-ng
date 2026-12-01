@@ -3,9 +3,9 @@
 // with the fast-forward off, and are compared at every checkpoint through every driver that allows it: RunNFrames,
 // RunTStates chunks that end inside idle stretches, and MainLoop's frame (the GUI's run).
 //
-// Boot-bound: every case boots two machines (turbo) and runs about 200 frames on each. The TS-Conf cases (a heavier
-// frame, per-step fetches at 14 MHz) drive 10 frames (about 20 with the chunks and MainLoop's frames) in the default run,
-// 100 in the long tier (UNREAL_LONG_TESTS=1).
+// Boot-bound: every case boots two machines (turbo) and drives 20 frames on each in the default run (about 40 with the
+// chunks and MainLoop's frames: thousands of idle fetches, every driver), 100 in the long tier (UNREAL_LONG_TESTS=1).
+// The TS-Conf cases (a heavier frame, per-step fetches at 14 MHz) drive 10 in the default run.
 
 #include "stdafx.h"
 #include "pch.h"
@@ -234,8 +234,8 @@ protected:
     }
 
     /// Both machines through the same program; `expectInOneGo`: the fast-forward must have run (else it must not)
-    void Compare(const char* model, const char* snapshot, uint16_t loopAt, bool expectInOneGo, int frames = 100,
-                 uint64_t perFrame = 1000, bool anyInOneGo = false)
+    void Compare(const char* model, const char* snapshot, uint16_t loopAt, bool expectInOneGo,
+                 int frames = TestTier::Pick(20, 100), uint64_t perFrame = 1000, bool anyInOneGo = false)
     {
         Start(_perStep, model, false, snapshot, loopAt);
         if (HasFatalFailure())
@@ -362,6 +362,7 @@ TEST_F(HaltedIdle_Test, DemoPentagonShippedCards)
 TEST_F(HaltedIdle_Test, Demo128KShippedCards)
 {
     SoundCardScope shippedSound;
+    // 100 frames in both tiers: 20 frames ran no idle fetch in one go (the demo does not sit in a HALT that early)
     Compare("128K", "loaders/sna/across-the-edge-second.sna", 0, true, 100, 300);
 }
 TEST_F(HaltedIdle_Test, DemoScorpionShippedCards)
@@ -412,7 +413,7 @@ TEST_F(HaltedIdle_Test, HaltLoopPentagonTtdRecording)
     };
     const ttd::TTDCoverageScanResult a = scan(perStep);
     const ttd::TTDCoverageScanResult b = scan(inOneGo);
-    EXPECT_GT(a.matchingFrames, 100u);
+    EXPECT_GT(a.matchingFrames, TestTier::Pick(20u, 100u));
     EXPECT_EQ(b.frames, a.frames);
 }
 
@@ -576,7 +577,7 @@ TEST_F(HaltedIdle_Test, HaltLoopPentagonExecTapElsewhere)
 {
     _setup = [this](Run& run) { ExecTap(run, &run == &_perStep ? _perStepTaps : _inOneGoTaps, 0x8002); };
     Compare("PENTAGON", nullptr, 0x8000, true);
-    EXPECT_GT(_perStepTaps.hits.size(), 100u) << "the tap after the HALT is told once a frame";
+    EXPECT_GT(_perStepTaps.hits.size(), TestTier::Pick(20u, 100u)) << "the tap after the HALT is told once a frame";
     EXPECT_EQ(_inOneGoTaps.hits, _perStepTaps.hits) << "the same instruction starts at the same T-states";
 }
 

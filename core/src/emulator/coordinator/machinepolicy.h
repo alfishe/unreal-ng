@@ -22,6 +22,9 @@ struct PolicyDecision
     bool atFrameBoundary = false;
     /// The operation takes the machine off a recorded input path: a playback (RZX) ends first, before the park (M6)
     bool endsPlayback = false;
+    /// The operation changes what an RZX recording could replay (a reset, a snapshot load, a change of the machine
+    /// itself): a recording ends first, its file written up to the last boundary before the operation
+    bool endsRecording = false;
 };
 
 /// The cell for @p op in @p mode. Pure: no state, no side effects

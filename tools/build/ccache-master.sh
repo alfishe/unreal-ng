@@ -40,12 +40,17 @@ TARGET=$(git -C "$MAIN" rev-parse github/master)
 if [ ! -d "$W" ]; then
     git -C "$MAIN" worktree add -q --detach "$W" "$TARGET"
 fi
-if [ "$(cat "$STAMP" 2>/dev/null)" = "$TARGET" ] && [ -f "$W/cmake-build-agent-release/build.ninja" ]; then
+# The stamp names the CMake version too: after a CMake update the cache of the same SHA missed in every new worktree
+# (161 of 2565 compiles on the Linux host, 3.28 -> 4.5.1) until master moved
+BUILT="$TARGET $(cmake --version | head -1)"
+if [ "$(cat "$STAMP" 2>/dev/null)" = "$BUILT" ] && [ -f "$W/cmake-build-agent-release/build.ninja" ]; then
     echo "master cache current at ${TARGET:0:9}"
     exit 0
 fi
 git -C "$W" checkout -q --force --detach "$TARGET"
-git -C "$W" submodule update -q --init --recursive --force
+# protocol.file.allow: a host may point submodule URLs at local clones (git config submodule.<name>.url), which git
+# refuses to clone by default since 2.38.1
+git -C "$W" -c protocol.file.allow=always submodule update -q --init --recursive --force
 mkdir -p "$W/scratch"
 B=$W/cmake-build-agent-release
 if [ ! -f "$B/CMakeCache.txt" ]; then
@@ -54,5 +59,5 @@ if [ ! -f "$B/CMakeCache.txt" ]; then
 fi
 START=$(date +%s)
 BUILD_DIR=$B UNREAL_NO_LINT=1 "$W/tools/build/build.sh" all core-tests
-echo "$TARGET" > "$STAMP"
+echo "$BUILT" > "$STAMP"
 echo "master cache at ${TARGET:0:9}, built in $(( $(date +%s) - START )) s"

@@ -523,11 +523,23 @@ class TTDSprinterSpaces_Test : public TTDSprinterMachine_Test, public ::testing:
 protected:
     /// The program above, recorded for 6 frames (the journal on with the parameter); `atBoundary` looks at every
     /// recorded boundary
-    /// The program, loaded at #8000 on a booted machine, the CPU about to run it (nothing recorded)
+    /// The program, loaded at #8000 on a booted machine, the CPU about to run it (nothing recorded). It needs the BIOS
+    /// only as far as its port decoder (the port table in page #40, DcpInit's first IN; under 50 frames of the fast
+    /// start): the default run stops 10 frames after that (the BIOS frames under debug mode are the test's cost), the
+    /// long tier runs 150 frames of the BIOS as before
     void LoadTheProgram()
     {
         PowerOn(true);
-        Skip(150);
+        if (TestTier::Long())
+            Skip(150);
+        else
+        {
+            _emulator->EnableTurboMode();
+            EmulatorTestHelper::RunUntil(_emulator.get(), [&] { return _decoder->DcpOpenedFrame() >= 0; }, 50, 1);
+            _emulator->DisableTurboMode();
+            ASSERT_GE(_decoder->DcpOpenedFrame(), 0) << "the BIOS never opened the port decoder";
+            Skip(10);
+        }
         RunToBoundary();
         const uint8_t code[] = {
             0xF3,                    // DI

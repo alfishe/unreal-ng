@@ -229,6 +229,10 @@ What this fixes:
 - **Repeated keys.** The ROM ignores a repeat of the same key until it has been released for
   5 interrupts. The next press waits for `idle` and for that release time
   (`REPRESS_RELEASED_FRAMES`, already in `DebugKeyboardManager`).
+- **A tap right after typed text.** The ROM keeps the last two keys (KSTATE) for 5 interrupts
+  after their release and takes a new key only into a free slot. A queued tap (an agent's
+  `tap ENTER` after `type`) waits in `DebugKeyboardManager` until the older of two recently
+  released keys is gone; a 2-frame ENTER pressed earlier was lost and the next line cleared it.
 - **Wrong mode.** `charInserted` carries the inserted byte. On a 48K, pressing L in K mode
   inserts LET (`#F1`) instead of the expected `L` or `LOAD` token; typing stops right there
   with `wrong_char: expected #EF (LOAD), got #F1 (LET)`.
@@ -295,7 +299,7 @@ followed by `LD-BYTES` entry (`#0556`), which proves the command reached the tap
 | Runtime error | `errorRaised`, `report` | `error` + report code and text |
 | TR-DOS rejects the line | `error` before `found` | `trdos_rejected` + ERR_NR (26: no disk) |
 | TTD replay owns input | `TimeTravelController::OwnsInput` | `input_locked` |
-| Other keys still queued | `DebugKeyboardManager::IsSequenceRunning` | `keyboard_busy` |
+| Other keys still queued (a tap ENTER after the previous line) | `DebugKeyboardManager::IsSequenceRunning` | waits for them, then types; `keyboard_busy` after 250 frames |
 | Text already on the edit line | 48K: E_LINE / K_CUR; 128K: cursor row of the edit buffer | cleared with verified cursor-right / DELETE; a multi-row 128K line: `line_not_empty` |
 | A report on screen (128K, +3) | `reportShown` instead of `idle` | nothing cleared: the buffer still shows the old line, but the key that clears the report redraws an empty one and is then taken as the first key |
 | 128K main menu shown | `$EC0D` bit 1 | left for 128 BASIC first: cursor to item 1 (`$EC0C`), ENTER, each key verified |

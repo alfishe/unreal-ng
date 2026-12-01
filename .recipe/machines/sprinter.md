@@ -505,7 +505,7 @@ inspect_state {"aspects":["sprinter_ports"]}         # the table for the current
 #       0x20 r xxxx xxxx 010x x000  IdeData
 #       ...
 invoke_api {"method":"GET","path":"/api/v1/emulator/{id}/state/sprinter/ports/lookup","query_params":{"port":"21BC","rw":"w"}}
-#   → structuredContent.body: {"port":"0x21BC","map":0,"dos":false,"pn5":false,"from_machine":true,
+#   → response_format json: body: {"port":"0x21BC","map":0,"dos":false,"pn5":false,"from_machine":true,
 #      "results":[{"direction":"w","answered_by":"PLD","index":"0x043C","index_in_map":"0x043C",
 #                  "address_bits":"0x003C","code":"0x2B","name":"IdePrimary"}]}
 invoke_api {"method":"GET","path":"/api/v1/emulator/{id}/state/sprinter/ports","query_params":{"map":"0","dos":"1","rw":"w"}}
@@ -524,7 +524,7 @@ filters on it - recipe [analysis/port-trace.md](../analysis/port-trace.md#intern
 
 ```text
 analyze_performance {"action":"porttrace","frames":10,"limit":8}
-#   → structuredContent.events.events[]:
+#   → response_format json: events.events[]:
 #     {"direction":"IN","raw_port":"0xFF19","value":"0x04","pc":"0x051E","code":"0x0119","code_name":"Z84 SIO A control"}
 #     {"direction":"IN","raw_port":"0xFF89","value":"0xC0","pc":"0x360B","code":"0x00C4","code_name":"PortY"}
 #     {"direction":"IN","raw_port":"0xFFDF","value":"0x55","pc":"0x34E7","code":"0x0058","code_name":"KempstonMouse"}

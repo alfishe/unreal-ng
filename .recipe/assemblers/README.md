@@ -66,7 +66,7 @@ invoke_api        {"method":"POST","path":"/api/v1/emulator/{id}/basic/run","bod
 capture_media     {"action":"screenshot","filename":"scratch/asm-started.png"}
 ```
 
-`basic/run` types the line through the ROM editor and presses ENTER (`structuredContent.body.basic_mode` is `trdos`).
+`basic/run` types the line through the ROM editor and presses ENTER (`body.basic_mode` of the JSON with `response_format:"json"` is `trdos`).
 Give the loader its time (5-15 s) before the next key. SCL images are accepted as they are; `tools/verification/unreal-asm/lib/zxdisk.py
 scl2trd` makes a TRD when a TRD is needed (adding files with `zxdisk.py add`).
 
@@ -122,7 +122,7 @@ Four ways, from the most to the least convenient:
 
 ## Code out of the machine
 
-- The CPU's view: `inspect_state {"aspects":["memory"],"address":24576,"length":64}` (`structuredContent.memory.hexdump`).
+- The CPU's view: `inspect_state {"aspects":["memory"],"address":24576,"length":64}` (the hex dump in the text).
 - A RAM page as it is (an assembler that keeps the user's memory elsewhere while it runs, ZAsm):
   `invoke_api {"method":"GET","path":"/api/v1/emulator/{id}/memory/page/ram/1?offset=0&length=16384"}` (`body.data`;
   without `offset` / `length` the reply holds only the first 128 bytes).
@@ -142,7 +142,7 @@ symconv source work.trd --main MAIN --to unreal-map -o scratch/main.map         
 
 ```text
 manage_symbols {"action":"load_labels","path":"/abs/scratch/prog.map"}
-manage_symbols {"action":"resolve","name":"START"}          # structuredContent.label.address
+manage_symbols {"action":"resolve","name":"START"}          # response_format json: label.address
 ```
 
 The labels keep the source's names and lines (`--to native` shows them). Values come from the sjasmplus conversion

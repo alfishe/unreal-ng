@@ -1,7 +1,7 @@
 # RZX replay integration: design
 
 - **Date:** 2026-09-29
-- **Status:** R0-R3 (playback) implemented 2026-09-29; what differs from the plan below is in [As built](#18-as-built-r0-r2). R4 (recording) is free for implementation (nobody is on it); R5 (TTD interop) is a possible later, low-priority phase. Requirements: [requirements.md](requirements.md).
+- **Status:** R0-R3 (playback) implemented 2026-09-29; what differs from the plan below is in [As built](#18-as-built-r0-r2). R4 (recording) implemented 2026-11-30 except rollback points (§12, as built); R5 (TTD interop) is a possible later, low-priority phase. Requirements: [requirements.md](requirements.md).
 - **Code base:** master at `15e711a6` (with the TTD port journals). Line
   numbers below were checked on that commit.
 - **Related:** [ttd-port-read-journal.md](../../emulator/design/debugger/time-travel-debug/ttd-port-read-journal.md)
@@ -302,6 +302,22 @@ stateDiagram-v2
 The recorder shares the gate bit and the `IN` hook with the player (one of the
 two is active at a time).
 
+**As built (2026-11-30).**
+
+| Topic | As built |
+|---|---|
+| Codec | `RzxWriter::Write(File)` in `loaders/rzx/`: the reader's model back to bytes - header 0.12 unsigned, creator block, snapshot blocks (embedded, zlib), input blocks (zlib; a repeated frame is the counter 65535 with no values). `RzxReader::Parse(Write(f))` gives `f` back (tests) |
+| `IN` hook | one pointer for both, `EmulatorContext::rzxIn` (`IRzxInTap`): the player answers with the recorded value, the recorder stores the device's answer. The `IN` path's cost is the same null test as before, whichever runs |
+| Gate | its own bit `kStepWorkRzxRecord` (1 << 9), so the player's step code is unchanged; not in the idle-step allow lists, so halted idle stretches step one by one while recording, as while playing |
+| Frame close | (a) the CPU accepts a maskable interrupt: the frame ends before that step, the acknowledge adds no fetch (the player forces the interrupt at that count); (b) at a boundary inside the INT pulse with IFF1 clear, not after a `DD` / `FD` prefix: the frame ends without one, once per pulse (`pulseHandled`, cleared outside the pulse; set at the start when the recording starts inside the pulse); an `EI` later in the same pulse lets the CPU take it: one more, short frame. The player then sees IFF1 clear at (b) and set (outside the EI shadow) at (a) |
+| Start | the machine held (`CpuHold`), its SZX image (`LoaderSZX::Capture`) as the snapshot block, the input block's T-states `LoaderSZX::IntCountFromFramePosition` |
+| Repeats | a frame with the same `IN` values as the frame before is stored as a repeat on close |
+| End | `StopRecording` closes the frame in progress (when it has fetches) and writes; the coordinator calls `EndRecording` before a reset, an autostart, a snapshot load, a model / ROM change, a GS card switch, a state transfer (policy `endsRecording`); the session's destructor writes too. An NMI (`Abort`), a frame over 65535 fetches or 65534 `IN`s, or an `IN` list past the reader's block bound end it on the emulation thread at the last boundary, written (`onEnded`) |
+| Locks | fast tape / turbo tape / fast disk masked (`FeatureManager::isRzxBound`: `rzxIn` set), the disk autostart disarmed; live input is not gated (it is what gets recorded); playback and recording exclude each other; refused while TTD records or replays |
+| Cost off | the IN site and the step code are the same machine code as before (arm64 disassembly of `Z80::in`, `Z80Step`, `inFromBus` against b0fd39413: only the taken branch differs, a virtual call instead of a direct one). `rzxIn` sits where `rzxPlayer` was and the two cold pointers went to the end of `EmulatorContext`, so no hot field moved. A/B on .20 (M3 Ultra, 10 interleaved rounds, min): `BM_Prof_{48K,128K,Pentagon}_{ShipNormal,ShipTurbo,MaxTurbo}` -3.8 … +0.8 %, `BM_PortIn` 48K / 128K -1.1 … +1.6 %, Pentagon +3.6 … +4.8 % with the same code: function addresses shifted (the untouched `PortDecoder_Pentagon128::DecodePortIn` from 112 to 64 in its 128-byte line), layout, not work |
+| Not covered | RZ-F18 (snapshot blocks while recording); tool edits while recording are not in the file; the NMOS `LD A,I` parity quirk is not marked (the player's option stays off) |
+| Verified | record → strict play reaches the stopped state bit for bit (registers, R, RAM, `#7FFD`) on 48K programs built for the close rules and on the 128K / Pentagon ROMs with keys (`rzxrecorder_test.cpp`); MCP live `test_media.py` records the running machine and plays the file back with no desync |
+
 ## 13. Surfaces
 
 | Surface | Change |
@@ -352,7 +368,7 @@ within noise. On: measured and documented; target ≤ 5% on `BM_Frame_PureCPU`.
 | R1 | `RzxPlayer` hooks (`IN`, step gate, interrupt mask), fetch counter, desync detection, locks; SNA / Z80 start snapshots via a temporary file; `Emulator::PlayRzx` / `StopRzx` / `RzxStatus`; benchmark gate | R0 |
 | R2 | surfaces (WebAPI + OpenAPI, CLI, MCP, Lua, Python, Qt), notifications, docs, recipe | R1 |
 | R3 | span-based snapshot loaders (SNA, Z80 from memory); SZX start snapshots; mid-stream snapshot blocks through the internal apply path - **done 2026-09-29** | #64 |
-| R4 | recording (phase 2) - **free for implementation** (nobody is on it; design §12, requirements RZ-F16 … F18, the hooks it rides are in place: the `IN` hook, the R-delta fetch count, the frame end) | R1, R3 |
+| R4 | recording (phase 2) - **done 2026-11-30** except RZ-F18 (§12, as built) | R1, R3 |
 | R5 | TTD interop (phase 3): player state as a TTD blob, TTD while playing, import, export - possibly later, low priority (RZX and TTD stay independent for now) | R1, TTD v2 as needed |
 
 ## 17. Decisions

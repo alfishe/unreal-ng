@@ -64,7 +64,7 @@ class IMachineOps;
 // TTD manager lives in the ttd namespace - forward-declare so the context
 // can hold a pointer without pulling the full TTD headers into every consumer.
 namespace ttd { class TimeTravelController; class ITimeTravelHooks; class ITTDWriteSink; class TTDCoverageIndex; class TTDAccessProbe; class TTDPortJournal; class ITTDDisplayParticipant; }
-namespace rzx { class RzxPlayer; }
+namespace rzx { class RzxPlayer; class RzxRecorder; class IRzxInTap; }
 
 #include "debugger/ttd/ttdprobe.h"  // inline member - needs full definition
 #include "debugger/history/devicehistory.h"  // inline member: the histories of the machine's devices
@@ -377,7 +377,8 @@ public:
         kStepWorkPcHistory = 1u << 6,        ///< a debugger records the PC history (PcHistory::Arm)
         kStepWorkScriptEdits = 1u << 7,      ///< a logic callback's writes wait for the boundary (ScriptCallbackManager)
         kStepWorkExecHistory = 1u << 8,      ///< the main CPU's execution history `cpu` is on (PcHistory, exechistory.h)
-        // Next free: 1u << 9
+        kStepWorkRzxRecord = 1u << 9,        ///< an RZX recording is being made (rzxRecorder: frame closes, fetch counting)
+        // Next free: 1u << 10
     };
     std::atomic<uint32_t> stepWork{0};
 
@@ -408,10 +409,11 @@ public:
     /// later still reads the one session time base
     uint64_t ttdSessionEmulatedMicros = 0;
 
-    /// The RZX player while a recording plays, else null (emulator/rzx/):
-    /// Z80::in hands every IN result to it for the recorded value. Set and
-    /// cleared with kStepWorkRzx, on the emulation thread or with the machine paused
-    rzx::RzxPlayer* rzxPlayer = nullptr;
+    /// The IN hook of whichever RZX module runs (rzxPlayer or rzxRecorder, at the end of
+    /// this class), else null: Z80::in hands it every IN result, one predictable null test
+    /// per IN when neither runs. It keeps the place the player's pointer had, so the hot
+    /// fields around it keep their offsets
+    rzx::IRzxInTap* rzxIn = nullptr;
 
     // Phase 4 - reverse-search access probe (parent TDD 9.2). Inline
     // instance: every hot-path call site (MemoryWriteDebug, MemoryReadDebug,
@@ -652,6 +654,19 @@ public:
     }
 
     /// endregion </Timing helpers>
+
+    /// region <RZX modules>
+public:
+    /// Read only under their step-work bits (cold): kept at the end of the class, so adding
+    /// them moved none of the fields the CPU reads per step
+    /// The RZX player while a recording plays, else null (emulator/rzx/): the steps end its
+    /// frames and count its fetches; it answers rzxIn. Set and cleared with kStepWorkRzx, on
+    /// the emulation thread or with the machine paused
+    rzx::RzxPlayer* rzxPlayer = nullptr;
+    /// The RZX recorder while one records, else null (emulator/rzx/rzxrecorder.h): the steps
+    /// close its frames and count its fetches; it is rzxIn. Set and cleared with kStepWorkRzxRecord
+    rzx::RzxRecorder* rzxRecorder = nullptr;
+    /// endregion </RZX modules>
 
     /// region <Constructors / destructors>
 public:

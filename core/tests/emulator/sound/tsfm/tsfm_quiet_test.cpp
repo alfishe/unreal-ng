@@ -2,6 +2,11 @@
 // same port traffic, one with the quiet ticks off, and the sound each sends to the host must be the same sample for
 // sample - through silence long enough for the quiet ticks to take over, and out of it again (SSG tone, noise and
 // envelope, an FM note), on both chips, in HQ (the quiet ticks' only mode) and LQ.
+//
+// The cost is the silences: in HQ each one runs until the output filters settle to exactly zero (hundreds of frames
+// on two machines). The long tier (UNREAL_LONG_TESTS=1) plays the three sounds one after another, each followed by its
+// own silence; the default run plays them all at once and waits through one silence, so every generator still goes
+// into the quiet ticks and comes out of them, and LQ waits 50 frames instead of 150 per silence.
 
 #include "stdafx.h"
 #include "pch.h"
@@ -9,9 +14,11 @@
 #include <gtest/gtest.h>
 
 #include <functional>
+#include <utility>
 #include <vector>
 
 #include "_helpers/emulatortesthelper.h"
+#include "_helpers/testtier.h"
 #include "base/featuremanager.h"
 #include "emulator/cpu/core.h"
 #include "emulator/cpu/z80.h"
@@ -117,7 +124,8 @@ void Lockstep(bool hq)
     // Silence until the quiet ticks run again (the output filters settle to exactly zero first: seconds)
     auto untilQuiet = [&]() {
         const uint64_t before = quiet.QuietTicks();
-        for (int i = 0; i < (hq ? 1500 : 150) && quiet.QuietTicks() == before && !::testing::Test::HasFailure(); i++)  // LQ: no quiet ticks to wait for
+        const int limit = hq ? 1500 : TestTier::Pick(50, 150);  // LQ: no quiet ticks to wait for
+        for (int i = 0; i < limit && quiet.QuietTicks() == before && !::testing::Test::HasFailure(); i++)
             frames(1);
         frames(5);
         if (hq)
@@ -133,8 +141,9 @@ void Lockstep(bool hq)
     }
     EXPECT_EQ(every.QuietTicks(), 0u);
 
-    // Chip 0, FM on: a tone on A, then silence
-    both([](Twin& t) {
+    // The three sounds: chip 0 (FM on) a tone on A; chip 1 noise on B and an envelope on C; an FM note on chip 0,
+    // channel 1 (algorithm 7, four carriers). Each "off" selects its chip itself
+    const auto toneOn = [](Twin& t) {
         t.Out(0xFFFD, 0xFA);
         t.Reg(0x00, 0x40);
         t.Reg(0x01, 0x01);
@@ -143,13 +152,12 @@ void Lockstep(bool hq)
         t.Reg(0x0B, 0x00);
         t.Reg(0x0C, 0x04);
         t.Reg(0x0D, 0x0A);  // a repeating triangle, nobody listens to it until the end
-    });
-    frames(15);
-    both([](Twin& t) { t.Reg(0x08, 0x00); });
-    untilQuiet();
-
-    // Out of it: noise on B and an envelope on C on chip 1, then silence again
-    both([](Twin& t) {
+    };
+    const auto toneOff = [](Twin& t) {
+        t.Out(0xFFFD, 0xFA);
+        t.Reg(0x08, 0x00);
+    };
+    const auto noiseOn = [](Twin& t) {
         t.Out(0xFFFD, 0xFB);
         t.Reg(0x06, 0x05);
         t.Reg(0x02, 0x80);
@@ -160,16 +168,13 @@ void Lockstep(bool hq)
         t.Reg(0x0B, 0x00);
         t.Reg(0x0C, 0x08);
         t.Reg(0x0D, 0x0E);
-    });
-    frames(15);
-    both([](Twin& t) {
+    };
+    const auto noiseOff = [](Twin& t) {
+        t.Out(0xFFFD, 0xFB);
         t.Reg(0x09, 0x00);
         t.Reg(0x0A, 0x00);
-    });
-    untilQuiet();
-
-    // An FM note on chip 0, channel 1 (algorithm 7, four carriers), released, then silence
-    both([](Twin& t) {
+    };
+    const auto fmOn = [](Twin& t) {
         t.Out(0xFFFD, 0xFA);
         t.Reg(0xB0, 0x07);
         for (uint8_t op : {0x00, 0x04, 0x08, 0x0C})
@@ -184,10 +189,41 @@ void Lockstep(bool hq)
         t.Reg(0xA4, 0x22);
         t.Reg(0xA0, 0x69);
         t.Reg(0x28, 0xF0);
-    });
-    frames(15);
-    both([](Twin& t) { t.Reg(0x28, 0x00); });
-    untilQuiet();
+    };
+    const auto fmOff = [](Twin& t) {
+        t.Out(0xFFFD, 0xFA);
+        t.Reg(0x28, 0x00);
+    };
+
+    if (TestTier::Long())
+    {
+        // One after another, each sound then silence until the quiet ticks take over again
+        using Traffic = void (*)(Twin&);
+        const std::pair<Traffic, Traffic> sounds[] = {{toneOn, toneOff}, {noiseOn, noiseOff}, {fmOn, fmOff}};
+        for (const auto& [on, off] : sounds)
+        {
+            both(on);
+            frames(15);
+            both(off);
+            untilQuiet();
+        }
+    }
+    else
+    {
+        // All three at once, then one silence
+        both([&](Twin& t) {
+            toneOn(t);
+            noiseOn(t);
+            fmOn(t);
+        });
+        frames(15);
+        both([&](Twin& t) {
+            toneOff(t);
+            noiseOff(t);
+            fmOff(t);
+        });
+        untilQuiet();
+    }
 
     // And a tone once more, after the FM's silence, with B on the envelope running since the start (no R13 write, which
     // would restart it): the phases the generators kept are heard
@@ -200,8 +236,8 @@ void Lockstep(bool hq)
 }
 }  // namespace
 
-// Machine-bound: two machines with the TurboSound FM run until the output filters settle three times (several
-// seconds of emulated silence each), far longer than 50 ms
+// Machine-bound: two machines with the TurboSound FM run until the output filters settle (seconds of emulated
+// silence each): once in the default run, three times in the long tier; far longer than 50 ms either way
 TEST(TsfmQuietTicks_Test, SoundThroughSilenceAndOutMatchesEveryTickRendered)
 {
     Lockstep(true);

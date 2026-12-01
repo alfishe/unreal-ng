@@ -25,6 +25,7 @@
 #include <mutex>
 #include <string>
 
+#include "emulator/rzx/rzxintap.h"
 #include "emulator/rzx/rzxkeyframes.h"
 #include "loaders/rzx/rzxformat.h"
 
@@ -115,7 +116,7 @@ namespace rzx
     const char* StateName(PlayerState state);
     const char* DesyncName(DesyncKind kind);
 
-    class RzxPlayer
+    class RzxPlayer final : public IRzxInTap
     {
     public:
         /// Fetches past a frame's count still accepted (zxsp: a frame closed
@@ -128,7 +129,7 @@ namespace rzx
         bool Start(std::string& error);
 
         /// Every IN the CPU executes: the recorded value
-        uint8_t OnIn(uint16_t port, uint8_t deviceValue, uint16_t pc);
+        uint8_t OnIn(uint16_t port, uint8_t deviceValue, uint16_t pc) override;
 
         /// R increments of the step just executed (acknowledge excluded)
         void AddFetches(uint32_t fetches)
