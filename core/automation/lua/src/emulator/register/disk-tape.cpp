@@ -543,11 +543,13 @@ void LuaEmulator::RegisterDiskAndTape(sol::state& lua)
         return ctx->pDebugManager->GetKeyboardManager()->TypeText(text, delayFrames.value_or(2)).empty();
     });
 
+    // key_release_all() -> true when a queued key sequence (a schedule, typed text) was dropped with the keys
     lua.set_function("key_release_all", [this]() {
         Emulator* emulator = effectiveEmulator();
         EmulatorContext* ctx = emulator ? emulator->GetContext() : nullptr;
         if (ctx && ctx->pDebugManager->GetKeyboardManager())
-            ctx->pDebugManager->GetKeyboardManager()->ReleaseAllKeys();
+            return ctx->pDebugManager->GetKeyboardManager()->ReleaseAllKeys();
+        return false;
     });
 
     // Tape operations

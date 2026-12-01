@@ -482,8 +482,9 @@ void CLIProcessor::HandleKeyClear(const ClientSession& session, EmulatorContext*
         return;
     }
 
-    kbdMgr->ReleaseAllKeys();
-    session.SendResponse(std::string("Keyboard state reset. All keys released.") + NEWLINE);
+    const bool dropped = kbdMgr->ReleaseAllKeys();
+    session.SendResponse(std::string("Keyboard state reset. All keys released.") +
+                         (dropped ? " The queued key schedule was dropped too." : "") + NEWLINE);
 }
 
 /// endregion </Keyboard Injection Commands>

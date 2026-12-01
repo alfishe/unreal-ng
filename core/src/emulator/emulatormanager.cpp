@@ -1122,7 +1122,7 @@ bool EmulatorManager::ResetEmulator(const std::string& emulatorId, bool hard)
     auto it = _emulators.find(emulatorId);
     if (it != _emulators.end())
     {
-        it->second->Reset(hard);
+        it->second->ResetFromHost(hard);
         LOGINFO("EmulatorManager::ResetEmulator - %s reset of emulator with ID '%s'", hard ? "Hard" : "Soft",
                 emulatorId.c_str());
         return true;

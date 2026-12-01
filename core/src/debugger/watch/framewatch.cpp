@@ -536,11 +536,12 @@ bool SpecFromOptions(const std::vector<std::pair<std::string, std::string>>& opt
 }
 
 bool RunOptions(const std::vector<std::pair<std::string, std::string>>& options, Spec& spec, unsigned& maxFrames,
-                bool& breakpoints, std::string& error)
+                bool& breakpoints, RunSetup& setup, std::string& error)
 {
     std::vector<std::pair<std::string, std::string>> rules;
     maxFrames = kDefaultRunFrames;
     breakpoints = false;
+    setup = RunSetup{};
     for (const auto& option : options)
     {
         const std::string& key = option.first;
@@ -557,6 +558,20 @@ bool RunOptions(const std::vector<std::pair<std::string, std::string>>& options,
             if (!ParseBool(option.second, breakpoints))
             {
                 error = "breakpoints: true or false, not '" + option.second + "'";
+                return false;
+            }
+        }
+        else if (key == "keys")
+        {
+            if (!setup.keys.empty())
+                setup.keys += ", ";
+            setup.keys += option.second;
+        }
+        else if (key == "record")
+        {
+            if (!ParseBool(option.second, setup.record))
+            {
+                error = "record: true or false, not '" + option.second + "'";
                 return false;
             }
         }

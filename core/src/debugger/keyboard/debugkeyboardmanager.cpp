@@ -232,9 +232,25 @@ void DebugKeyboardManager::TapKey(const std::string& keyName, uint16_t holdFrame
     TapKey(key, holdFrames);
 }
 
-void DebugKeyboardManager::ReleaseAllKeys()
+bool DebugKeyboardManager::ReleaseAllKeys()
 {
     std::lock_guard<std::recursive_mutex> lock(_sequenceMutex);
+
+    // A queued sequence (a key schedule, typed text) goes too: it would press its keys again in the next run
+    const bool dropped = !_eventQueue.empty() || _frameCountdown > 0 || !_pcSchedule.empty();
+    while (!_eventQueue.empty())
+        _eventQueue.pop();
+    _frameCountdown = 0;
+    _currentSequenceName.reset();
+    ReleaseAllKeysKeepingSequence();
+    return dropped;
+}
+
+void DebugKeyboardManager::ReleaseAllKeysKeepingSequence()
+{
+    std::lock_guard<std::recursive_mutex> lock(_sequenceMutex);
+    _sequenceHeldKeys.clear();  // the matrix reset below lets them go
+    _sequenceHeldPcKeys.clear();
 
     // Clear direct pressed keys (the reset below releases them on the PS/2 side too)
     _pcSchedule.clear();
@@ -311,8 +327,11 @@ DebugKeyboardManager::SetHeldKeysStatus DebugKeyboardManager::SetHeldKeys(const 
 
     // A pending sequence would press keys of its own after this call. Dropping it releases the keys of its
     // tap in progress: such a key counts as released below, also when it was held by a press as well
-    const std::set<ZXKeysEnum> tapReleasedKeys(_tapHeldKeys.begin(), _tapHeldKeys.end());
-    const std::set<PcKey> tapReleasedPcKeys(_tapHeldPcKeys.begin(), _tapHeldPcKeys.end());
+    std::set<ZXKeysEnum> tapReleasedKeys(_tapHeldKeys.begin(), _tapHeldKeys.end());
+    std::set<PcKey> tapReleasedPcKeys(_tapHeldPcKeys.begin(), _tapHeldPcKeys.end());
+    for (const auto& held : _sequenceHeldKeys)  // a schedule's held keys go up with it too
+        tapReleasedKeys.insert(held.first);
+    tapReleasedPcKeys.insert(_sequenceHeldPcKeys.begin(), _sequenceHeldPcKeys.end());
     AbortSequence();
 
     const auto isWanted = [&wantedKeys](ZXKeysEnum key) {
@@ -723,9 +742,19 @@ bool DebugKeyboardManager::IsSequenceRunning() const
     return !_eventQueue.empty() || _inTapHoldPhase || _frameCountdown > 0 || !_pcSchedule.empty();
 }
 
-void DebugKeyboardManager::AbortSequence()
+bool DebugKeyboardManager::AbortSequence()
 {
     std::lock_guard<std::recursive_mutex> lock(_sequenceMutex);
+    const bool pending = !_eventQueue.empty() || _inTapHoldPhase || _frameCountdown > 0 || !_pcSchedule.empty() ||
+                         !_sequenceHeldKeys.empty();
+
+    // The keys a sequence pressed and had not released yet (a schedule cut mid-hold) go up, in reverse
+    for (auto it = _sequenceHeldKeys.rbegin(); it != _sequenceHeldKeys.rend(); ++it)
+        ApplyKey(it->first, /*pressed=*/false, it->second);
+    _sequenceHeldKeys.clear();
+    for (auto it = _sequenceHeldPcKeys.rbegin(); it != _sequenceHeldPcKeys.rend(); ++it)
+        ApplyPcKey(*it, /*pressed=*/false);
+    _sequenceHeldPcKeys.clear();
 
     // Clear queue
     while (!_eventQueue.empty())
@@ -747,6 +776,7 @@ void DebugKeyboardManager::AbortSequence()
     _frameCountdown = 0;
     _inTapHoldPhase = false;
     _currentSequenceName.reset();
+    return pending;
 }
 
 std::string DebugKeyboardManager::GetCurrentSequenceName() const
@@ -1523,6 +1553,23 @@ void DebugKeyboardManager::ExecuteEvent(const KeyboardSequenceEvent& event)
         for (auto it = event.pcKeys.rbegin(); it != event.pcKeys.rend(); ++it)
             SchedulePcKey(*it, /*pressed=*/false);
     };
+    // What a PRESS holds until its RELEASE, so an abort lets it go (a TAP keeps its own list)
+    auto holdBySequence = [this, derive, &event](ZXKeysEnum key) {
+        const auto same = [key](const std::pair<ZXKeysEnum, bool>& held) { return held.first == key; };
+        if (std::find_if(_sequenceHeldKeys.begin(), _sequenceHeldKeys.end(), same) == _sequenceHeldKeys.end())
+            _sequenceHeldKeys.emplace_back(key, derive);
+        for (PcKey pc : event.pcKeys)
+            if (std::find(_sequenceHeldPcKeys.begin(), _sequenceHeldPcKeys.end(), pc) == _sequenceHeldPcKeys.end())
+                _sequenceHeldPcKeys.push_back(pc);
+    };
+    auto letGoBySequence = [this, &event](ZXKeysEnum key) {
+        _sequenceHeldKeys.erase(std::remove_if(_sequenceHeldKeys.begin(), _sequenceHeldKeys.end(),
+                                               [key](const std::pair<ZXKeysEnum, bool>& held) { return held.first == key; }),
+                                _sequenceHeldKeys.end());
+        for (PcKey pc : event.pcKeys)
+            _sequenceHeldPcKeys.erase(std::remove(_sequenceHeldPcKeys.begin(), _sequenceHeldPcKeys.end(), pc),
+                                      _sequenceHeldPcKeys.end());
+    };
     
     switch (event.action)
     {
@@ -1530,6 +1577,7 @@ void DebugKeyboardManager::ExecuteEvent(const KeyboardSequenceEvent& event)
             for (ZXKeysEnum key : event.keys)
             {
                 ApplyKey(key, /*pressed=*/true, derive);
+                holdBySequence(key);
             }
             pressPcKeys();
             _frameCountdown = event.frames;
@@ -1540,6 +1588,7 @@ void DebugKeyboardManager::ExecuteEvent(const KeyboardSequenceEvent& event)
             for (ZXKeysEnum key : event.keys)
             {
                 ApplyKey(key, /*pressed=*/false, derive);
+                letGoBySequence(key);
             }
             _frameCountdown = event.frames;
             break;
@@ -1563,6 +1612,7 @@ void DebugKeyboardManager::ExecuteEvent(const KeyboardSequenceEvent& event)
             for (ZXKeysEnum key : event.keys)
             {
                 ApplyKey(key, /*pressed=*/true, derive);
+                holdBySequence(key);
             }
             pressPcKeys();
             _frameCountdown = event.frames;
@@ -1574,6 +1624,7 @@ void DebugKeyboardManager::ExecuteEvent(const KeyboardSequenceEvent& event)
             for (auto it = event.keys.rbegin(); it != event.keys.rend(); ++it)
             {
                 ApplyKey(*it, /*pressed=*/false, derive);
+                letGoBySequence(*it);
             }
             _frameCountdown = event.frames;
             break;
@@ -1583,7 +1634,7 @@ void DebugKeyboardManager::ExecuteEvent(const KeyboardSequenceEvent& event)
             break;
             
         case KeyboardSequenceEvent::Action::RELEASE_ALL:
-            ReleaseAllKeys();
+            ReleaseAllKeysKeepingSequence();
             _frameCountdown = event.frames;
             break;
     }

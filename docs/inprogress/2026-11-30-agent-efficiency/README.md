@@ -1,6 +1,6 @@
 # Agent efficiency: post-mortem of the A/B against a minimal plugin and zx-vibes
 
-Status: proposal, 2026-11-30. Measurements: [POC 057](../../../tools/poc/057-agent-tool-surface-ab/README.md)
+Status: R1-R6 done and the one-call proof (R7) done, 2026-11-30. Measurements: [POC 057](../../../tools/poc/057-agent-tool-surface-ab/README.md)
 (runs, transcripts and summaries in the POC's worktree scratch `scratch/agent-ab/`).
 
 ## 1. What was measured
@@ -389,8 +389,59 @@ recording (every decrement from the ram path). The primitives-only agents get th
 deterministic, but by write watches that stop every frame, reloads and stepping: three times the calls and time,
 half as dear again. Limit $0.75 / 29 calls.
 
-A further act where running again does not help (input- or timing-dependent) would need a recorded session to
-replay (RZX); unreal-ng plays RZX but cannot write one yet, so it is left for later.
+- Act 5 (`hiscore`, [`hiscore.asm`](../../../tools/verification/agent-ab/hiscore.asm)): a high-score table with
+  name entry and the tester's RZX recording (`bug.rzx`, written by unreal-ng's RZX recorder, `make_bug_rzx.py`);
+  "an entry of 21482 points, no round can score more than 5000". DELETE on an empty name underflows into the
+  per-frame time bonus; only the recorded input reaches it, so running again without the recording does not help.
+
+**Measured** (Act 5, means of three, and a headless retest of all five acts on one binary):
+
+| Act | full: calls / cost / time | minimal: calls / cost / time | solved |
+|:--|:--|:--|--:|
+| 1 (source) | 59 / $1.22 / 204 s | 86 / $1.10 / 216 s | 6/6 |
+| 2 (binary) | 17 / $0.49 / 56 s | 45 / $0.55 / 122 s | 6/6 |
+| 3 (crash) | 31 / $0.66 / 91 s | 49 / $0.59 / 128 s | 6/6 |
+| 4 (convoy) | 34 / $0.74 / 130 s | 63 / $0.79 / 222 s | 6/6 |
+| 5 (hiscore) | 25 / $0.54 / 95 s | 81 / $0.92 / 205 s | 6/6 |
+
+### R7. The proof in one call, a schedule that never outlives its program
+
+Act 1's spread in the retest ($0.84-1.68) came from the proof loop: TTD `start` / `stop` around every run (up to five
+pairs a run), and a key schedule queued for one program that played in the next run: `release_all` kept it, so one
+agent spent about ten calls (`status`, `release_all`, `search_api`, `keyboard/abort`) to find out why keys pressed
+themselves.
+
+**Done (uncommitted, 2026-11-30).**
+
+- `run_until` takes `keys` (a schedule played from the run's first frame; it replaces a queued one, the rest the run
+  did not reach is dropped: `keys played` or `cut` in the answer) and `record` (a TTD recording started first, left
+  on). After `load_software` the whole load, record, input, run, check cycle is two calls. Every plane: CLI
+  `run_until record=true keys=10:p*20,40:o*30 if=...`, WebAPI / WebSocket `POST /run_until` `{keys, record}`, MCP
+  `control_execution run_until`, Lua `run_until{keys=..., record=true}`, Python `emu.run_until(keys=..., record=True)`.
+- `release_all` drops a queued sequence and says so (CLI text, WebAPI `sequence_dropped`, MCP text, Lua / Python
+  `true`); a reset asked for by the host (`Emulator::ResetFromHost`: every plane and the GUI) and a snapshot load drop
+  it too. A machine's own reset keeps it: the ATM3's AVR resets the machine on the key combo a queued tap presses.
+- An aborted sequence lets its held keys go (a schedule cut mid-hold left them down); a macro's own `RELEASE_ALL`
+  no longer drops the rest of the macro.
+- The short agent entry (`.recipe/README.md`, R1/R2/R4) was lost in a merge to master: restored, with the debugging
+  loop on `run_until record keys`; the section-timer rows master added went to `INDEX.md`.
+- Tests: `DebugKeyboardManagerSchedule_Test.ReleaseAllResetAndLoadDropAQueuedSchedule`,
+  `FrameWatch_Test.RunUntilPlaysKeysAndRecordsInOneCall`, `McpTools_Test.ControlExecution_RunUntil_SendsKeysAndRecord`,
+  `McpTools_Test.TypeInput_ReleaseAllNamesADroppedSchedule`.
+
+**Measured** (acts 1-2, three runs each, before / after on the same harness):
+
+| Task | calls | cost | time | per run (after) | `time_travel start` (3 runs) |
+|:--|--:|--:|--:|:--|--:|
+| Act 1 full | 59 / **45** | $1.22 / **$1.08** | 204 / **164 s** | $1.14 $1.19 $0.93 | 11 / 0 |
+| Act 1 minimal | 86 / 85 | $1.10 / $1.01 | 216 / 189 s | $1.23 $0.94 $0.86 | - |
+| Act 2 full | 17 / 18 | $0.49 / $0.47 | 56 / 56 s | $0.49 $0.51 $0.42 | 3 / 0 |
+| Act 2 minimal | 45 / 39 | $0.55 / $0.47 | 122 / 95 s | $0.45 $0.57 $0.38 | - |
+
+Every run solved. Act 1 full: a quarter fewer calls, the spread down from $0.84 to $0.26, every run recorded and
+proved with `run_until record keys`; no agent touched the keyboard state. The minimal plugin moved by 8-15 % with no
+change of its own: that is the noise of three runs. Agents run a recording without a stop rule as `condition: "0"`
+(not met in N frames): it works, the answer says so.
 
 ## 4. Order of work
 

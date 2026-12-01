@@ -30,7 +30,7 @@ void LuaEmulator::RegisterMachines(sol::state& lua)
                 else if (arg.get_type() == sol::type::table)
                     hard = arg.as<sol::table>().get_or("hard", false);
             }
-            self.Reset(hard);
+            self.ResetFromHost(hard);
         },
         "request_nmi", &Emulator::RequestNMI,
         "request_mni", &Emulator::RequestMNI,

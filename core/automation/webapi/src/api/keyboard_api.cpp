@@ -733,11 +733,12 @@ void EmulatorAPI::keyReleaseAll(const HttpRequestPtr& req, std::function<void(co
         return;
     }
 
-    context->pDebugManager->GetKeyboardManager()->ReleaseAllKeys();
+    const bool dropped = context->pDebugManager->GetKeyboardManager()->ReleaseAllKeys();
 
     Json::Value ret;
     ret["success"] = true;
-    ret["message"] = "All keys released";
+    ret["sequence_dropped"] = dropped;
+    ret["message"] = dropped ? "All keys released; the queued key schedule was dropped too" : "All keys released";
 
     auto resp = HttpResponse::newHttpJsonResponse(ret);
     addCorsHeaders(resp);
