@@ -129,6 +129,8 @@ signals:
     void filesDropped(const QStringList& paths, const QString& refusal);  ///< DropPaths: the files, or why none
     void dragEntered(const QString& filePath, const QString& refusal);    ///< the first dragged file, or why none
     void dragLeft();
+    /// A present captured a new frame for the recording (setRecordingCapture): takeRecordingPictures has it
+    void recordingPictureReady();
 
 public slots:
     /// A new frame was latched: the refresh loop runs

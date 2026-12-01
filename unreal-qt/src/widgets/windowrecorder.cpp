@@ -1977,6 +1977,7 @@ bool WindowRecorder::begin(DeviceScreenWrapper* screen, const std::shared_ptr<Em
     writer->thread = std::thread([writer] { writer->run(); });
     _frames = 0;
     _captureMisses = 0;
+    _tookPicture = false;
     _unpictured.clear();
     _covered = 0;
     _keyboardDelay.clear();
@@ -2003,9 +2004,9 @@ bool WindowRecorder::begin(DeviceScreenWrapper* screen, const std::shared_ptr<Em
             sink->pending.push_back(std::move(sound));
         });
     connect(_screen, &DeviceScreenWrapper::refreshed, this, &WindowRecorder::onRefreshed);
-    // The software screen keeps its frames as it paints, after the refresh: the paint brings its picture in (queued:
-    // not inside the paint)
-    connect(_screen, &DeviceScreenWrapper::recordingPictureReady, this, &WindowRecorder::onRefreshed,
+    // The screen keeps its frames after the refresh (the software screen as it paints, the GPU window after its
+    // present): a waiting miss takes the picture then (queued: not inside the paint or the present)
+    connect(_screen, &DeviceScreenWrapper::recordingPictureReady, this, &WindowRecorder::onPictureReady,
             Qt::QueuedConnection);
 #ifdef __APPLE__
     // The Mac's own encoder takes frames the GPU window composes in its buffers (no copy through the CPU); the CPU
@@ -2042,7 +2043,7 @@ void WindowRecorder::closeWriter()
     if (_screen)
     {
         disconnect(_screen, &DeviceScreenWrapper::refreshed, this, &WindowRecorder::onRefreshed);
-        disconnect(_screen, &DeviceScreenWrapper::recordingPictureReady, this, &WindowRecorder::onRefreshed);
+        disconnect(_screen, &DeviceScreenWrapper::recordingPictureReady, this, &WindowRecorder::onPictureReady);
         if (_capture)
             _screen->setRecordingCapture(false, 0);
     }
@@ -2079,8 +2080,15 @@ void WindowRecorder::removeTap()
     _tapId = 0;
 }
 
+void WindowRecorder::onPictureReady()
+{
+    if (!_tookPicture)
+        onRefreshed();
+}
+
 void WindowRecorder::onRefreshed()
 {
+    _tookPicture = false;
     if (!_writer || _writer->closing || !_sink)
         return;
     if (_writer->failed)  // ffmpeg or the files failed: finish what there is, the error comes with the status
@@ -2151,7 +2159,8 @@ void WindowRecorder::onRefreshed()
         ++_pictureCalls;
     else if (_capture && _captureMisses == 1)
     {
-        // No picture of this frame yet: the paint brings it (recordingPictureReady), else the next refresh draws one.
+        // No picture of this frame yet: the paint or the present brings it (recordingPictureReady), else the next
+        // refresh draws one.
         // A paused machine stepped (record/frames) has no next refresh until this frame is in the file, and a screen
         // that does not paint (offscreen, hidden) none at all: if nothing came meanwhile, the picture is drawn then
         const uint64_t calls = _pictureCalls;
@@ -2160,6 +2169,7 @@ void WindowRecorder::onRefreshed()
                 onRefreshed();
         });
     }
+    const uint64_t framesBefore = _frames;
     for (size_t k = 0; k < pictures.size() && !_unpictured.empty(); ++k)
     {
         // The picture's frame among those waiting. Not known (the software screen): the frame the window shows,
@@ -2226,6 +2236,9 @@ void WindowRecorder::onRefreshed()
         _frames += at + 1;
         _covered += at + 1;
     }
+    // A picture in the file now: the next one the screen keeps waits for the next refresh. Only stale ones (kept while
+    // the encoder started, frames in the file already): the screen's next picture is taken as it comes
+    _tookPicture = _frames > framesBefore;
     // Before the first picture: only the newest frames wait (the file starts with a picture)
     if (_frames == 0 && _unpictured.size() > kMaxUnpictured)
     {
