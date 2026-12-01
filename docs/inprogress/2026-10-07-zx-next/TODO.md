@@ -8,6 +8,8 @@ remains of the rest is here.
 
 Planned, in this order:
 
+- [x] zxnDDMA: the core version follows the variant (2026-11-30, owner's choice): `NEXT-DDMA` reports core 3.03.03 (NR #01 = #33, NR #0E = #03),
+  the plain `NEXT` stays 3.02.03. `NextDdmaVariant_Test.TheCoreVersionFollowsTheVariant`
 - [x] zxnDDMA: the SRAM read wait at 28 MHz follows the core (2026-11-12, measured on a board by the owner): core 3.02.03 (the plain `NEXT`)
   waits a clock on every CPU and DMA read of the SRAM (a DMA read with cycle length 2 takes 2 + 1), core 3.03 (`NEXT-DDMA`) on none (the
   Z80 at 28 MHz without the +1, a DMA read in its cycle length). `PortDecoder_Next::UpdateContention`, pinned by
