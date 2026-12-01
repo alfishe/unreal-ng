@@ -25,10 +25,12 @@ struct ITsConfLineSource
     virtual size_t TakeLineEdges(uint32_t raster, uint32_t* out, size_t max) = 0;
 
     /// Where the controller can see, with no call, that TakeLineEdges(raster) would give nothing and change
-    /// nothing: no edge pending (*edgeCount == 0) and the chip's next event after the raster (*frameBase + raster <
+    /// nothing: the source holds its edges (*hold: then the chip's fields are not read, another thread may own the
+    /// chip), or no edge pending (*edgeCount == 0) and the chip's next event after the raster (*frameBase + raster <
     /// *nextEvent). The fields stay valid while the source is set; all null: always call
     struct EdgeWatch
     {
+        const bool* hold = nullptr;
         const uint64_t* frameBase = nullptr;
         const uint64_t* nextEvent = nullptr;
         const size_t* edgeCount = nullptr;
