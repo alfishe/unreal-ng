@@ -4,6 +4,8 @@
 #include "debugger/devicetabs.h"
 #include "debugger/sectiontimerpane.h"
 #include "debugger/debuggertimetravel.h"
+#include "debugger/ttd/ttdcontrol.h"
+#include "debugger/ttd/ttdsession.h"
 #include "emulator/remotecontrolguard.h"
 
 #include <QShortcut>
@@ -2288,6 +2290,44 @@ void DebuggerWindow::connectSectionTimer()
         selectCpu(DebugCpuId::Main);
         ui->disassemblerWidget->goToAddress(address);
     });
+    // A pass: the machine at the moment it started when the time-travel recording holds it, else its code
+    connect(_sectionTimer, &SectionTimerPane::passPicked, this, [this](uint64_t frame, uint32_t tinframe, uint16_t pc) {
+        if (!_emulator)
+            return;
+        selectCpu(DebugCpuId::Main);
+        QString said;
+        bool reached = false;
+        if (!RemoteControlGuard::Refuse(this))  // an automation session holds the machine: the code only
+        {
+            Emulator::ContextLease lease = _emulator->LeaseContext();
+            EmulatorContext* context = lease ? lease.get() : nullptr;
+            if (!context || !ttd::HasTimeTravelSession(context))
+                said = tr("No time-travel recording: the code at %1").arg(QString::asprintf("#%04X", pc));
+            else
+            {
+                const ttd::TTDReply reply = ttd::TTDControl(context).Execute(
+                    {"seek", {{"frame", std::to_string(frame)}, {"tinframe", std::to_string(tinframe)}}});
+                const StateNode* hit = reply.body.find("reached");
+                const StateNode* message = reply.body.find("message");
+                if (!reply.Ok())
+                    said = QString::fromStdString(reply.message);
+                else if (hit && hit->kind == StateNode::Kind::Bool && !hit->b)
+                    said = message && !message->s.empty() ? QString::fromStdString(message->s)
+                                                          : tr("The recording does not reach that moment");
+                else
+                    reached = true;
+            }
+        }
+        if (reached)
+        {
+            said = tr("At the pass: frame %1, T %2").arg(frame).arg(tinframe);
+            updateState();
+        }
+        ui->disassemblerWidget->goToAddress(pc);
+        _sectionTimer->showNote(said);
+    });
+    connect(_sectionTimer, &SectionTimerPane::codeNotesChanged, this,
+            [this]() { ui->disassemblerWidget->setSectionNotes(_sectionTimer->codeNotes()); });
 }
 
 void DebuggerWindow::connectGsMonitor(GsMonitorPane* monitor)

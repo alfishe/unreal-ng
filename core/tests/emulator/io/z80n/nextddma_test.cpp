@@ -356,3 +356,19 @@ TEST(NextDdmaBoard_Test, PhysicalWritesToBanks5And7MissTheUlaScreenOnEveryBoard)
         EmulatorTestHelper::CleanupEmulator(emulator);
     }
 }
+
+TEST(NextDdmaVariant_Test, TheCoreVersionFollowsTheVariant)
+{
+    for (const bool ddma : {false, true})
+    {
+        const MachineVariant* variant = ddma ? MachineVariants::Find("NEXT-DDMA") : nullptr;
+        Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator("NEXT", LoggerLevel::LogError, RamPowerOn::Zero,
+                                                                        variant ? variant->apply : nullptr);
+        ASSERT_NE(emulator, nullptr);
+        auto* ports = dynamic_cast<PortDecoder_Next*>(emulator->GetContext()->pPortDecoder);
+        ASSERT_NE(ports, nullptr);
+        EXPECT_EQ(ports->Board().Read(0x01), ddma ? 0x33 : 0x32);
+        EXPECT_EQ(ports->Board().Read(0x0E), 0x03);
+        EmulatorTestHelper::CleanupEmulator(emulator);
+    }
+}

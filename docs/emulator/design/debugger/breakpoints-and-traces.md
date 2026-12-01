@@ -691,8 +691,10 @@ demo is `data/examples/01-section-timing` (`profile_sections.py --native`); the 
   [eCat README](../../../../debuggers/qt/README.md#section-timer)): the feature switch with Start / Stop / Clear and
   the state; the opcode markers' box and the core's explanation (off on a Sprinter or a Next); Stack words for the next
   Start; Add / Edit / Delete of pairs in an inline editor, a refusal in the core's words under it; the statistics a row
-  a section (double click: the code at the entry); the passes, the ring's newest 256, the page before when scrolled to
-  the top. A refresh reads the statistics and at most one page, only while the tab is in front (the stops, and at
+  a section (double click: the code where its passes start; the menu: the longest pass in time); the passes, the
+  ring's newest 256, the page before when scrolled to the top, each with its start marker's address (double click:
+  with a time-travel recording a `seek` to `frame` + `tinframe`, the moment the pass started, else the code at its
+  start marker). Each section's start addresses get `; name: start, avg N T` in the main CPU's listing. A refresh reads the statistics and at most one page, only while the tab is in front (the stops, and at
   most five times a second while the machine runs), and again on `NC_SECTION_TIMER`; the reads never park the
   machine. eCat over the WebAPI uses `GET` / `POST section-timer` and `PUT feature/sectiontimer` without a session and
   never waits on the views' thread.

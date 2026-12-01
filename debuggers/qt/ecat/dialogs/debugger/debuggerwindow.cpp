@@ -22,6 +22,8 @@
 #include <QIcon>
 #include <QImage>
 #include <QInputDialog>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QKeyEvent>
 #include <QPixmap>
 #include <QLabel>
@@ -181,6 +183,46 @@ DebuggerWindow::DebuggerWindow(QWidget *parent, Emulator * e):
     connect(m_section_timer, &SectionTimerView::address_picked, this, [this](unsigned int address) {
         AddressRouter * router = AddressRouter::of(this);
         if (CPU * c = main_cpu(); c != nullptr && router != nullptr) router->show_code(c, address);
+    });
+    //A pass: the machine at the moment it started when the time-travel recording holds it, else its code; the seek's
+    //answer at once in process, later from a remote machine
+    connect(m_section_timer, &SectionTimerView::pass_picked, this, [this, e](uint64_t frame, uint32_t tinframe, unsigned int pc) {
+        auto show_code = [this, pc]() {
+            AddressRouter * router = AddressRouter::of(this);
+            if (CPU * c = main_cpu(); c != nullptr && router != nullptr) router->show_code(c, pc);
+        };
+        const QString at = QString("#%1").arg(pc & 0xFFFF, 4, 16, QChar('0')).toUpper();
+        if (!e->ttd_supported()) {
+            show_code();
+            m_section_timer->show_note(tr("No time-travel recording: the code at %1").arg(at));
+            return;
+        }
+        m_section_timer->show_note(tr("Seeking frame %1...").arg(frame));
+        QPointer<DebuggerWindow> self(this);
+        e->ttd_call_async("seek", {{"frame", std::to_string(frame)}, {"tinframe", std::to_string(tinframe)}},
+                          [self, frame, tinframe, show_code](const Emulator::TtdAnswer &a) {
+                              if (self.isNull()) return;
+                              const QJsonObject o = QJsonDocument::fromJson(QByteArray::fromStdString(a.json)).object();
+                              QString line;
+                              bool reached = false;
+                              if (!a.ok)
+                                  line = o.value("message").toString(tr("The emulator did not answer."));
+                              else if (o.contains("reached") && !o.value("reached").toBool())
+                                  line = o.value("message").toString(tr("The recording does not reach that moment"));
+                              else {
+                                  line = tr("At the pass: frame %1, T %2").arg(frame).arg(tinframe);
+                                  reached = true;
+                              }
+                              if (reached && self->m_ttd != nullptr) {
+                                  self->m_ttd->poll(true);
+                                  emit self->m_ttd->moved();
+                              }
+                              show_code();
+                              self->m_section_timer->show_note(line);
+                          });
+    });
+    connect(m_section_timer, &SectionTimerView::code_notes_changed, this, [this]() {
+        if (!m_panes.empty()) m_panes.front().code->set_notes(m_section_timer->code_notes());
     });
     //A Next's own tabs: shown while the machine has their reports
     m_next_tabs = CreateNextTabs(e, m_side_tabs);

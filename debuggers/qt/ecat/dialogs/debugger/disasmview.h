@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <QAbstractScrollArea>
+#include <QMap>
 
 #include "emulator/emulator.h"
 #include "emulator/disasm_buffer.h"
@@ -65,6 +66,10 @@ public:
     void set_runtime_bytes(unsigned int from, unsigned int to, const QString &note);
     bool runtime_bytes(unsigned int address) const { return m_runtime_from <= m_runtime_to && address >= m_runtime_from && address <= m_runtime_to; }
     QString runtime_note() const { return m_runtime_note; }
+    //Not in ecat: notes after the instruction of some rows (the section timer: a section's name and average where its
+    //passes start); empty: none
+    void set_notes(const QMap<unsigned int, QString> &notes);
+    const QMap<unsigned int, QString> &notes() const { return m_notes; }
 
     unsigned int space() const { return m_space; }
     int base() const { return m_base; }
@@ -134,6 +139,7 @@ private:
     unsigned int m_runtime_from = 1;
     unsigned int m_runtime_to = 0;
     QString m_runtime_note;
+    QMap<unsigned int, QString> m_notes;
 
     int rows() const;
     int bytes_chars() const;

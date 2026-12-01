@@ -7,7 +7,9 @@
 //   Pairs      Add / Edit / Delete, an inline editor (kind, name=ENTRY:EXIT or name=START:END), the core's refusal
 //              under it
 //   Sections   a row a pair: count, min, avg, max, net avg / max, interrupted, last, where the longest started
-//   Passes     the ring's newest page (256 rows), the page before at the top of the scroll (one page a read)
+//   Passes     the ring's newest page (256 rows), the page before at the top of the scroll (one page a read); a
+//              double click seeks the time-travel recording to the moment the pass started (pass_picked), else the
+//              code at its start marker; the start addresses with each section's average are notes for the listing
 // Every read is the timer's result as JSON (Emulator::read_section_timer: in process on this thread under the
 // analyzer's lock only, over the WebAPI a cached GET; never a pause, never a session); every change goes through
 // Emulator::section_timer_async (over the WebAPI a command on its own lane, its answer later). While in sight: at the
@@ -22,6 +24,7 @@
 #include <vector>
 
 #include <QJsonObject>
+#include <QMap>
 #include <QWidget>
 
 #include "emulator/emulator.h"
@@ -74,7 +77,15 @@ public:
     //The cell of `column` (its title) in `row`
     static QString cell(const QTableWidget * table, int row, const QString &column);
 
+    //The notes for the listing: a section's name and average on the rows its passes start at
+    const QMap<unsigned int, QString> &code_notes() const { return m_code_notes; }
+    //A line under the editor (a seek's outcome, a refusal); empty hides it
+    void show_note(const QString &text) { show_error(text); }
+
 signals:
+    //The moment a pass started: TTD position (frame, tinframe in TTD time), its start marker at `pc`
+    void pass_picked(uint64_t frame, uint32_t tinframe, unsigned int pc);
+    void code_notes_changed();
     //A section's entry or exit: the window shows the main CPU's code there
     void address_picked(unsigned int address);
 
@@ -89,6 +100,12 @@ private:
         bool opcode = false;
         int entry = -1;
         std::vector<unsigned int> exits;
+        std::vector<unsigned int> starts;  // where its passes started (an address pair: its entry)
+        uint64_t count = 0;
+        uint64_t avg = 0;
+        uint64_t max_frame = 0;            // the longest pass: frame, TTD time, start marker
+        uint32_t max_tinframe = 0;
+        unsigned int max_pc = 0;
     };
     struct PassRow {
         QString section;
@@ -99,6 +116,8 @@ private:
         uint64_t net = 0;
         uint32_t interrupts = 0;
         uint16_t sp = 0;
+        unsigned int pc = 0;      // the start marker's address
+        uint32_t tinframe = 0;    // t in TTD time (the seek's tinframe)
         QString stack;
     };
     //A page asked for and not answered yet (over the WebAPI): asked again, the same, until it comes
@@ -122,6 +141,8 @@ private:
     void on_scrolled(int value);
     void pick(int row, bool pass);
     void section_menu(const QPoint &at);
+    void pass_menu(const QPoint &at);
+    void update_code_notes();
 
     Emulator * e;
     QCheckBox * m_feature;
@@ -142,6 +163,7 @@ private:
 
     QJsonObject m_head;
     std::vector<SectionRow> m_section_rows;
+    QMap<unsigned int, QString> m_code_notes;
     std::deque<PassRow> m_rows;
     uint64_t m_first_abs = 0;
     uint64_t m_last_total = 0;

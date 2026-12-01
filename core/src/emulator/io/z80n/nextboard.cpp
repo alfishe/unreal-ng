@@ -154,9 +154,9 @@ uint8_t NextBoard::Read(uint8_t reg) const
         case kRegMachineId:
             return kMachineIdNext;
         case kRegCoreVersion:
-            return kCoreVersion;
+            return _ddmaCore ? kCoreVersionDdma : kCoreVersion;
         case kRegCoreVersionSub:
-            return kCoreVersionSub;
+            return _ddmaCore ? kCoreVersionDdmaSub : kCoreVersionSub;
         case kRegBoardIssue:
             return static_cast<uint8_t>(_issue);  // "0000" & g_board_issue (5920)
         case 0xF0:

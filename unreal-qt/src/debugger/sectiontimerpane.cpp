@@ -259,8 +259,8 @@ SectionTimerPane::SectionTimerPane(QWidget* parent) : QWidget(parent)
     _sections->setObjectName("sectionTimerSections");
     _sections->setSelectionMode(QAbstractItemView::SingleSelection);
     _sections->setContextMenuPolicy(Qt::CustomContextMenu);
-    _sections->setToolTip(tr("T-states per pass from the start marker to the end marker. Double click: the code at the "
-                             "entry"));
+    _sections->setToolTip(tr("T-states per pass from the start marker to the end marker. Double click: the code where "
+                             "its passes start; right click: the longest pass in time (TTD)"));
     connect(_sections, &QTableWidget::cellDoubleClicked, this, [this](int row, int) { pickRow(row, false); });
     connect(_sections, &QTableWidget::customContextMenuRequested, this, &SectionTimerPane::showSectionMenu);
     split->addWidget(_sections);
@@ -284,10 +284,11 @@ SectionTimerPane::SectionTimerPane(QWidget* parent) : QWidget(parent)
     });
     passesTop->addWidget(_newest);
     passesLayout->addLayout(passesTop);
-    _passes = makeTable({tr("#"), tr("Section"), tr("Frame"), tr("At T"), tr("T"), tr("T no INT"), tr("INT"), tr("SP"),
-                         tr("Stack top")});
+    _passes = makeTable({tr("#"), tr("Section"), tr("Frame"), tr("At T"), tr("At PC"), tr("T"), tr("T no INT"), tr("INT"),
+                         tr("SP"), tr("Stack top")});
     SetHeaderTips(_passes, {tr("Pass number since the start"), tr("The pair timed"),
                             tr("Frame the pass started in"), tr("T-state in that frame where the pass started"),
+                            tr("Address of the start marker the pass began at"),
                             tr("T-states from the start marker to the end marker"),
                             tr("The same without the interrupt handlers that ran inside"),
                             tr("Interrupts that ran inside the pass"), tr("SP at the start marker"),
@@ -295,8 +296,11 @@ SectionTimerPane::SectionTimerPane(QWidget* parent) : QWidget(parent)
                                "tooltip")});
     _passes->setObjectName("sectionTimerPasses");
     _passes->setToolTip(tr("The passes kept (a ring of the last ones), oldest at the top: scroll to the top for the "
-                           "page before. Double click: the code at the section's entry"));
+                           "page before. Double click: the machine at the moment the pass started (TTD recording), "
+                           "else the code at its start marker"));
+    _passes->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(_passes, &QTableWidget::cellDoubleClicked, this, [this](int row, int) { pickRow(row, true); });
+    connect(_passes, &QTableWidget::customContextMenuRequested, this, &SectionTimerPane::showPassMenu);
     connect(_passes->verticalScrollBar(), &QScrollBar::valueChanged, this, &SectionTimerPane::onPassesScrolled);
     passesLayout->addWidget(_passes, 1);
     split->addWidget(passesHolder);
@@ -398,6 +402,7 @@ void SectionTimerPane::reset()
     cancelEdit();
     showError(QString());
     showPasses();
+    updateCodeNotes();
 }
 
 void SectionTimerPane::requestOlder()
@@ -537,8 +542,22 @@ void SectionTimerPane::refresh(EmulatorContext* context, bool live)
         row.opcode = s.kind == SectionTimerAnalyzer::Kind::Opcode;
         row.entry = row.opcode ? -1 : s.entry;
         row.exits = s.exits;
+        const size_t index = _sectionRows.size();
+        if (index < head.stats.size())
+        {
+            const SectionTimerAnalyzer::Stats& st = head.stats[index];
+            row.starts.assign(st.starts.begin(), st.starts.begin() + st.startCount);
+            row.count = st.count;
+            row.avg = st.count ? st.sum / st.count : 0;
+            row.maxFrame = st.maxFrame;
+            row.maxTinframe = st.maxTinframe;
+            row.maxPc = st.maxPc;
+        }
+        if (row.starts.empty() && row.entry >= 0)
+            row.starts.push_back(static_cast<uint16_t>(row.entry));
         _sectionRows.push_back(std::move(row));
     }
+    updateCodeNotes();
     _sections->setRowCount(static_cast<int>(_sectionRows.size()));
     for (size_t i = 0; i < _sectionRows.size(); i++)
     {
@@ -603,6 +622,8 @@ void SectionTimerPane::refresh(EmulatorContext* context, bool live)
             row.net = p.net;
             row.interrupts = p.interrupts;
             row.sp = p.sp;
+            row.pc = p.pc;
+            row.tinframe = p.tinframe;
             if (i < page.stacks.size())
             {
                 row.hasStack = true;
@@ -660,7 +681,7 @@ void SectionTimerPane::refresh(EmulatorContext* context, bool live)
 void SectionTimerPane::showPasses()
 {
     _filling = true;
-    _passes->setColumnHidden(8, !_hasStack);
+    _passes->setColumnHidden(9, !_hasStack);
     _passes->setRowCount(static_cast<int>(_rows.size()));
     for (size_t i = 0; i < _rows.size(); i++)
     {
@@ -670,10 +691,11 @@ void SectionTimerPane::showPasses()
         Put(_passes, r, 1, p.section, p.entry >= 0 ? tr("entry %1").arg(Hex(static_cast<uint32_t>(p.entry))) : tr("opcode pair"));
         Put(_passes, r, 2, QString::number(p.frame));
         Put(_passes, r, 3, QString::number(p.t));
-        Put(_passes, r, 4, QString::number(p.gross));
-        Put(_passes, r, 5, QString::number(p.net));
-        Put(_passes, r, 6, QString::number(p.interrupts));
-        Put(_passes, r, 7, Hex(p.sp));
+        Put(_passes, r, 4, Hex(p.pc));
+        Put(_passes, r, 5, QString::number(p.gross));
+        Put(_passes, r, 6, QString::number(p.net));
+        Put(_passes, r, 7, QString::number(p.interrupts));
+        Put(_passes, r, 8, Hex(p.sp));
         QString top, stack;
         if (p.hasStack)
         {
@@ -683,7 +705,7 @@ void SectionTimerPane::showPasses()
             top = words.value(0);
             stack = tr("stack at the start marker: %1").arg(words.join(QLatin1Char(' ')));
         }
-        Put(_passes, r, 8, top, stack);
+        Put(_passes, r, 9, top, stack);
     }
     FitColumns(_passes);
     if (_following && !_rows.empty())
@@ -831,13 +853,52 @@ bool SectionTimerPane::runAction(EmulatorContext* context, const QString& action
 
 void SectionTimerPane::pickRow(int row, bool pass)
 {
-    int entry = -1;
     if (pass && row >= 0 && static_cast<size_t>(row) < _rows.size())
-        entry = _rows[static_cast<size_t>(row)].entry;
+    {
+        const PassRow& p = _rows[static_cast<size_t>(row)];
+        emit passPicked(p.frame, p.tinframe, p.pc);
+    }
     else if (!pass && row >= 0 && static_cast<size_t>(row) < _sectionRows.size())
-        entry = _sectionRows[static_cast<size_t>(row)].entry;
-    if (entry >= 0)
-        emit addressPicked(static_cast<uint16_t>(entry));
+    {
+        const SectionRow& s = _sectionRows[static_cast<size_t>(row)];
+        if (!s.starts.empty())
+            emit addressPicked(s.starts.front());
+    }
+}
+
+void SectionTimerPane::showPassMenu(const QPoint& at)
+{
+    const int row = _passes->rowAt(at.y());
+    if (row < 0 || static_cast<size_t>(row) >= _rows.size())
+        return;
+    _passes->selectRow(row);
+    const PassRow p = _rows[static_cast<size_t>(row)];
+    QMenu menu(this);
+    menu.addAction(tr("Go to this moment (TTD): frame %1, T %2").arg(p.frame).arg(p.t), this,
+                   [this, p]() { emit passPicked(p.frame, p.tinframe, p.pc); });
+    menu.addAction(tr("Go to the start marker %1").arg(Hex(p.pc)), this, [this, p]() { emit addressPicked(p.pc); });
+    menu.exec(_passes->viewport()->mapToGlobal(at));
+}
+
+void SectionTimerPane::updateCodeNotes()
+{
+    QMap<uint16_t, QString> notes;
+    if (_featureOn)
+        for (const SectionRow& s : _sectionRows)
+        {
+            if (s.count == 0)
+                continue;
+            const QString note = tr("%1: start, avg %2 T").arg(s.name).arg(s.avg);
+            for (const uint16_t at : s.starts)
+            {
+                QString& text = notes[at];
+                text = text.isEmpty() ? note : text + QStringLiteral(", ") + note;
+            }
+        }
+    if (notes == _codeNotes)
+        return;
+    _codeNotes = std::move(notes);
+    emit codeNotesChanged();
 }
 
 void SectionTimerPane::showSectionMenu(const QPoint& at)
@@ -848,6 +909,17 @@ void SectionTimerPane::showSectionMenu(const QPoint& at)
     _sections->selectRow(row);
     const SectionRow& s = _sectionRows[static_cast<size_t>(row)];
     QMenu menu(this);
+    if (s.count)
+    {
+        const SectionRow longest = s;
+        menu.addAction(tr("Go to the longest pass (TTD): frame %1").arg(s.maxFrame), this, [this, longest]() {
+            emit passPicked(longest.maxFrame, longest.maxTinframe, longest.maxPc);
+        });
+        if (s.entry < 0)
+            for (const uint16_t start : s.starts)
+                menu.addAction(tr("Go to start %1").arg(Hex(start)), this, [this, start]() { emit addressPicked(start); });
+        menu.addSeparator();
+    }
     if (s.entry >= 0)
     {
         const uint16_t entry = static_cast<uint16_t>(s.entry);

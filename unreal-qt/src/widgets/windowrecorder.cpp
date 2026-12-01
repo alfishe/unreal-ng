@@ -2080,6 +2080,18 @@ void WindowRecorder::removeTap()
     _tapId = 0;
 }
 
+void WindowRecorder::waitForPicture()
+{
+    // No picture of this frame yet: the paint or the present brings it (recordingPictureReady), else the next refresh
+    // draws one. A paused machine stepped (record/frames) has no next refresh until this frame is in the file, and a
+    // screen that does not paint (offscreen, hidden) none at all: if nothing came meanwhile, the picture is drawn then
+    const uint64_t calls = _pictureCalls;
+    QTimer::singleShot(kCaptureWaitMs, this, [this, calls] {
+        if (_pictureCalls == calls && _captureMisses == 1)
+            onRefreshed();
+    });
+}
+
 void WindowRecorder::onPictureReady()
 {
     if (!_tookPicture)
@@ -2158,17 +2170,7 @@ void WindowRecorder::onRefreshed()
     if (!pictures.empty())
         ++_pictureCalls;
     else if (_capture && _captureMisses == 1)
-    {
-        // No picture of this frame yet: the paint or the present brings it (recordingPictureReady), else the next
-        // refresh draws one.
-        // A paused machine stepped (record/frames) has no next refresh until this frame is in the file, and a screen
-        // that does not paint (offscreen, hidden) none at all: if nothing came meanwhile, the picture is drawn then
-        const uint64_t calls = _pictureCalls;
-        QTimer::singleShot(kCaptureWaitMs, this, [this, calls] {
-            if (_pictureCalls == calls && _captureMisses == 1)
-                onRefreshed();
-        });
-    }
+        waitForPicture();
     const uint64_t framesBefore = _frames;
     for (size_t k = 0; k < pictures.size() && !_unpictured.empty(); ++k)
     {
@@ -2239,6 +2241,13 @@ void WindowRecorder::onRefreshed()
     // A picture in the file now: the next one the screen keeps waits for the next refresh. Only stale ones (kept while
     // the encoder started, frames in the file already): the screen's next picture is taken as it comes
     _tookPicture = _frames > framesBefore;
+    if (!_tookPicture && !pictures.empty() && _capture && !_unpictured.empty())
+    {
+        // Only stale pictures (kept while the encoder started, their frames in the file already): a miss all the same,
+        // or a paused machine stepped on a window that does not present waited out the 10 s for its first frame
+        _captureMisses = 1;
+        waitForPicture();
+    }
     // Before the first picture: only the newest frames wait (the file starts with a picture)
     if (_frames == 0 && _unpictured.size() > kMaxUnpictured)
     {

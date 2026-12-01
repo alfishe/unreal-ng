@@ -806,6 +806,15 @@ void DisassemblerWidget::setRunTimeRange(uint16_t first, uint16_t last, const QS
         layoutLines();
 }
 
+void DisassemblerWidget::setSectionNotes(const QMap<uint16_t, QString>& notes)
+{
+    if (notes == m_sectionNotes)
+        return;
+    m_sectionNotes = notes;
+    if (!m_isShuttingDown && hasRows())
+        layoutLines();
+}
+
 const std::vector<DisassemblyLine>& DisassemblerWidget::shownLines() const
 {
     return m_view->lines();
@@ -1188,6 +1197,15 @@ void DisassemblerWidget::layoutLines()
                     line.tip += QStringLiteral("\n; ") + note;
                 }
             }
+
+            // The section timer's note where passes start (main CPU)
+            if (m_cpu == DebugCpuId::Main && !m_sectionNotes.isEmpty())
+                if (const auto note = m_sectionNotes.constFind(row.address); note != m_sectionNotes.constEnd())
+                {
+                    line.comment = line.comment.isEmpty() ? QStringLiteral("; ") + *note
+                                                          : line.comment + QStringLiteral("  ; ") + *note;
+                    line.tip += QStringLiteral("\n; section timer: ") + *note;
+                }
 
             line.breakpoint = hasBreakpointAtAddress(row.address);
             // Marked addresses (Ctrl+1..5): the lowest mark's digit between the breakpoint column and the address

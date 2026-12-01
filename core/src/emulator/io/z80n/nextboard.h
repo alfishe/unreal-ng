@@ -110,6 +110,8 @@ public:
     static constexpr uint8_t kRegBoardIssue = 0x0F;
     static constexpr uint8_t kCoreVersion = 0x32;     ///< 3.02 ...
     static constexpr uint8_t kCoreVersionSub = 0x03;  ///< ... .03: the FPGA sources the register map follows
+    static constexpr uint8_t kCoreVersionDdma = 0x33;     ///< the zxnDDMA core: 3.03 ...
+    static constexpr uint8_t kCoreVersionDdmaSub = 0x03;  ///< ... .03: the distribution 26.11a (NEXT-DDMA)
 
     explicit NextBoard(NextMemory* memory) : _memory(memory)
     {
@@ -123,6 +125,8 @@ public:
     /// The board this core runs on (fixed for a machine: another board is another FPGA image)
     void SetIssue(NextBoardIssue issue) { _issue = issue; }
     NextBoardIssue Issue() const { return _issue; }
+    /// The core with the zxnDDMA blitter reports 3.03.03 in NR #01 / #0E (.nexload and boot.nex refuse an older core)
+    void SetDdmaCore(bool on) { _ddmaCore = on; }
     /// The Artix-7 boards: the MMCM's seven video timings, the DNA and XADC, the core id rule
     bool Artix() const { return _issue != NextBoardIssue::Issue2; }
     /// Called before a NextREG write of the CPU (not of the copper): the screen draws the lines the beam has passed with the old state
@@ -260,6 +264,7 @@ private:
     NextKeyJoystick _keyJoystick;
     mutable NextXilinx _xilinx;  ///< mutable: a program's read of NR #F0 shifts the DNA
     NextBoardIssue _issue = NextBoardIssue::Issue4;
+    bool _ddmaCore = false;
     NextRegJournal _journal;
     std::function<void(uint32_t&, uint32_t&, uint16_t&)> _journalClock;
     NextRegSource _source = NextRegSource::Internal;

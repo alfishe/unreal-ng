@@ -395,6 +395,24 @@ TEST_F(SectionTimerMarkers_Test, PairsNestAndAddressPairsGoAlongside)
     EXPECT_EQ(StatsOf(r, "addr").max, 12u);
     EXPECT_EQ(r.dropped, 0u);
     EXPECT_EQ(r.orphans, 0u);
+
+    // Each pass knows its start marker's address and its TTD time (the base clock: the same as t); each section the
+    // places it started at, the debuggers' way to the code of an opcode pair
+    for (const auto& [name, at] : {std::pair<const char*, uint16_t>{"op1", 0x8001}, {"op2", 0x8002}, {"addr", 0x8002}})
+    {
+        const auto& x = StatsOf(r, name);
+        ASSERT_EQ(x.startCount, 1u) << name;
+        EXPECT_EQ(x.starts[0], at) << name;
+        EXPECT_EQ(x.maxPc, at) << name;
+    }
+    ASSERT_FALSE(r.passes.empty());
+    for (const SectionTimerAnalyzer::Pass& p : r.passes)
+    {
+        EXPECT_EQ(p.pc, r.sections[p.section].name == "op1" ? 0x8001 : 0x8002) << r.sections[p.section].name;
+        EXPECT_EQ(p.tinframe, p.t);
+    }
+    const std::string json = SectionTimerAnalyzer::ToJson(r);
+    EXPECT_NE(json.find("\"starts\":[32769]"), std::string::npos) << json.substr(0, 400);
 }
 
 // opcodes: false leaves LD r,r alone; a list of pairs replaces the default one; bad pairs are refused
@@ -509,12 +527,13 @@ TEST_F(SectionTimerMarkers_Test, RingKeepsTheLastPassesAndTheStackWords)
     EXPECT_EQ(r.passes.size(), 2u);
     EXPECT_EQ(r.first, r.overwritten + 3);
     const std::string json = SectionTimerAnalyzer::ToJson(r);
-    EXPECT_NE(json.find(",48896,[41376,"), std::string::npos) << "sp then the words: " << json;
+    EXPECT_NE(json.find(",48896,32769,"), std::string::npos) << "sp, then pc: " << json;
+    EXPECT_NE(json.find(",[41376,"), std::string::npos) << "then the words: " << json;
     EXPECT_NE(json.find("\"passes_overwritten\""), std::string::npos);
     // The text lists the page too: an agent may read only the text
     const std::string text = SectionTimerAnalyzer::ToText(r);
     EXPECT_NE(text.find("passes " + std::to_string(r.first) + ".."), std::string::npos) << text;
-    EXPECT_NE(text.find(" #BF00 #A1A0 "), std::string::npos) << "sp then the words: " << text;
+    EXPECT_NE(text.find(" #BF00 #8001 #A1A0 "), std::string::npos) << "sp, pc, then the words: " << text;
 }
 
 // Off: Start and the edits are refused naming the feature, no tap is armed and the timer holds no memory

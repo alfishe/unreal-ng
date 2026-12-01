@@ -235,7 +235,14 @@ bars are 0, 0, 0; against libx264 the NVENC frames score PSNR Y 43.9 / U 51.5 / 
   refresh): Vulkan stepped 56 ms per frame on the 50 ms fallback. It now signals the capture too; the recorder takes a
   signaled picture at once only when its last refresh put none in the file (running: the next refresh takes it, the
   GPU read done, not waited for). .74 stepped: Vulkan 56 -> ~40 ms per frame (the rest is the presenter's own
-  refresh grid), software / GL ~10 ms; running A/B (3 interleaved rounds) unchanged.
+  refresh grid), software / GL ~10 ms; running A/B (3 interleaved rounds) unchanged. Traced further (2026-11-30):
+  the ~40 ms were the timer and Xvfb. A new frame waited for the native presenter's planned wake even when that wake
+  only polled (no frame known after the one shown; ~11 ms): such a wake now goes at the latch (a frame not yet due is
+  left for its own time by it). The other ~25 ms are Xvfb only: `vkQueuePresentKHR` copies through the CPU (no DRI3)
+  for 20-28 ms under the device's queue mutex, and the capture's submit waits for it. Vulkan stepped 43-50 -> 31-37 ms
+  (12 interleaved pairs), running A/B unchanged. A step whose refresh took only stale pictures (kept while the encoder
+  started) armed no wait: on a window that did not present it waited out the 10 s (seen once on .74); it counts as a
+  miss now.
 - ~~ProRes off Apple: prores_ks took 3-6 cores~~ done 2026-11-30. Its rate control searches the quantizer of every
   slice; a fixed one (`-qscale:v 4`, owner's choice) costs an eighth. 1332x1090 4444 10-bit, 369 frames of a ZX demo:
   148 -> 19 s of CPU, 119 -> 86 MB, PSNR 55.4 -> 63.6 dB; noise (the worst case): 258 -> 31 s, 221 -> 430 MB,

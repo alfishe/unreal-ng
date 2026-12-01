@@ -1,0 +1,82 @@
+# Metal Slug for TS-Conf + VDAC4 (Metal-Slug-VDAC4 port, `_MSLUG.SPG`). The SPG on the Z80 side only loads MSLUG.ELF into the
+# VDAC4's ESP32-S3, and the game runs there: the Neo Geo 68k code is translated to C++ (cpp/ms_rt.cpp), its 64 KB work RAM is
+# the array s_wram_bss[0x10000] in the ELF's .bss, bytes in natural (big-endian) order. All probes are `cpu: esp` and take ELF
+# image addresses: ELF = 0xBE48C + (68k address - 0x100000). The base was found by holding keys and finding the BIOS byte
+# P1CURRENT (68k 0x10FD96, ELF 0xCE222) in the image: Q/A/O/P/Z/X/C read 1/2/4/8/16/32/64. MSLUG.ELF sha256
+# 439fe8b95a139c0edd6e2459df66374c690043cf8ea23f804ecd2cdb62fe3a53 (another ELF moves the base). Only byte-wide probes.
+# Controls: the game reads the Kempston joystick and the PS/2 keyboard (src/controls.cpp): arrows or Q/A/O/P move, Z (also
+# Space, Enter) fires and confirms in the menus, X jumps, C (also M) throws a grenade, Esc goes back to the main menu.
+# Home (AES) mode, no coin: main menu START, then a how-to-play tutorial (Z skips it), then the mission.
+# Gate: 68k 0x1001E1 (ELF 0xBE66D) is 0 only while a mission is being played; it is 255 in the attract demo (which shoots and
+# throws grenades), the menus and the tutorial, and turns 0 about 200 frames after the game starts, after the start-up writes
+# that would look like a death and a grenade throw. Seen 0 through deaths, the Slug, the mission 1 -> 2 change, game over and
+# a continue. The game's own "playing" test (BIOS 0x10FDAF == 2 and 0x10FDB6 == 1) is true in the tutorial too, so not used.
+# Events, found by per-frame dumps of the work RAM while playing (keys sent through the WebAPI) and checked on screenshots:
+# - died: 0x100377 lives (HUD 1UP + 1), lower = a life lost (3 deaths of 3 in the last run, 1UP 2 -> 1 -> 0, game over).
+# - shot: 0x1004CC, the player's fire state, written 6 once per trigger press with every weapon (pistol: 14 of 14 shots). It
+#   is not written in the Slug.
+# - ammo: 0x10038F, the HUD ARMS low byte, lower = one bullet of a heavy weapon (HMG: 107 fires, HUD 120 -> 013); the pistol
+#   leaves it at 0. Higher = a weapon crate (0 -> 200 H, 0 -> 30 F): `arms`.
+# - grenade: 0x1004C0 bombs, lower = a throw (5 of 5); higher = a bomb crate (10 -> 20): `bombs`.
+# - cannon: 0x100610 the Slug's cannon shells, lower = a shell fired (5 of 5, 2 of 2, 5 of 5 on screen).
+# - pow: 0x100376 prisoners freed this life (the stars bottom left), higher = a POW rescued (4 fires, 3 seen on screen as new stars).
+# Known false events (all at a respawn or a mission start, where the player block is wiped to 255 and refilled): `bombs` 2
+# frames before each `died` and `grenade` in the frame of the respawn (under the life-lost effect); a mission start gives one
+# `grenade`, one `bombs` and one `ammo` (heavy weapon dropped). Boarding the Slug fires `cannon` once (255 -> 10).
+# Left out: kills and explosions (no counter: the score bytes 0x106E97..9A also change on every boss hit and at the mission
+# tallies), Slug damage and Slug destroyed (0x100593 / 0x100581 change but also on the Slug's own moves and at a mission end),
+# the Slug vulcan (no counter), a shotgun weapon id (not met). The ARMS low byte wraps above 255 bullets (not met).
+# Checked 2026-11-30 as a session trial on the built game (no pad: keys through the WebAPI).
+# Strength (owner 2026-11-30: juicy, not extreme): a shot a notch over `shot`, a grenade a heavy thump, the Slug's
+# cannon an explosion, a POW a bright double-strength pickup.
+schema: 1
+kind: play
+id: builtin/game/metal-slug-vdac4
+label: Metal Slug (VDAC4)
+match:
+  machines: [TSL]
+  file_sha256: ["4e7bfe1788eef98ff44d2e544ca2c8b6efded0ffbe00805850a78a6cf11f4484"]
+layers:
+  play:
+    "dpad.*":     { none: true }
+    dpad.up:      { key: UP, label: Aim up / menu up }
+    dpad.down:    { key: DOWN, label: Crouch / aim down }
+    dpad.left:    { key: LEFT, label: Left }
+    dpad.right:   { key: RIGHT, label: Right }
+    lstick:       { none: true }
+    lstick.up:    { key: UP, label: Aim up }
+    lstick.down:  { key: DOWN, label: Crouch }
+    lstick.left:  { key: LEFT, label: Left }
+    lstick.right: { key: RIGHT, label: Right }
+    rstick.x:     { none: true }
+    rstick.y:     { none: true }
+    west:         { key: Z, label: Fire (A) }
+    south:        { key: X, label: Jump (B) }
+    east:         { key: C, label: Grenade (C) }
+    north:        { key: C, label: Grenade (C) }
+    rt.click:     { key: Z, label: Fire }
+    lt.click:     { key: C, label: Grenade }
+    rb:           { key: Z, label: Fire }
+    lb:           { key: X, label: Jump }
+    menu:         { key: ENTER, label: Start / select }
+    view:         { key: pc.escape, label: Main menu (leaves the game) }
+events:
+  play:    { probe: value, cpu: esp, address: "0xbe66d" }
+  shot:    { probe: write, cpu: esp, address: "0xbe958", when: "==", value: 6 }
+  ammo:    { probe: write, cpu: esp, address: "0xbe81b", when: decreased }
+  arms:    { probe: write, cpu: esp, address: "0xbe81b", when: increased }
+  grenade: { probe: write, cpu: esp, address: "0xbe94c", when: decreased }
+  bombs:   { probe: write, cpu: esp, address: "0xbe94c", when: increased }
+  cannon:  { probe: write, cpu: esp, address: "0xbea9c", when: decreased }
+  pow:     { probe: write, cpu: esp, address: "0xbe802", when: increased }
+  died:    { probe: write, cpu: esp, address: "0xbe803", when: decreased }
+haptics:
+  rules:
+    - { on: shot, play: shot, target: trigger.right|handle.high, scale: 1.15, if: { source: play, equals: 0 } }
+    - { on: ammo, play: shot, target: trigger.right|handle.high, scale: 0.7, if: { source: play, equals: 0 } }
+    - { on: grenade, play: thump, scale: 1.25, if: { source: play, equals: 0 } }
+    - { on: cannon, play: explosion, scale: 0.9, if: { source: play, equals: 0 } }
+    - { on: arms, play: pickup, if: { source: play, equals: 0 } }
+    - { on: bombs, play: pickup, if: { source: play, equals: 0 } }
+    - { on: pow, play: pickup, scale: 1.5, if: { source: play, equals: 0 } }
+    - { on: died, play: life-lost, if: { source: play, equals: 0 } }

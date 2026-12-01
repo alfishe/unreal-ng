@@ -186,15 +186,18 @@ section-timer on, 1194 passes, 2389 marker hits, frame 71680 T
 opcode markers on: frame = LD B,B (#40) start / LD C,C (#49) end
 section          entry..exit      count      min      avg      max  net max    int
 frame            #40..#49 op       1194       44       44       44       44      0
-passes 194..195 of 1194 (section frame t gross net int sp stack):
-frame 104 11691 44 44 0 #5BF5 #0048 #5C3B #3683 #5B66 #265C #FF00 #0000 #FF00
-frame 104 11751 44 44 0 #5BF5 #0048 #5C3B #3683 #5B66 #265C #FF00 #0000 #FF00
+passes 194..195 of 1194 (section frame t gross net int sp pc stack):
+frame 104 11691 44 44 0 #5BF5 #8001 #0048 #5C3B #3683 #5B66 #265C #FF00 #0000 #FF00
+frame 104 11751 44 44 0 #5BF5 #8001 #0048 #5C3B #3683 #5B66 #265C #FF00 #0000 #FF00
 kept the last 1000 of 1194 passes (a ring of 1000, 194 overwritten); the statistics count them all
 ```
 
-- The text lists the page one pass a line (`section frame t gross net int sp [stack words]`). In
-  `structuredContent` a pass row is `[name, frame, t, gross, net, interrupts, sp]`, plus the 8 stack words at the start when the timer
-  was started with `stack: true`. With `stack` the first word is the return address of the routine (when it was
+- The text lists the page one pass a line (`section frame t gross net int sp pc [stack words]`). In
+  `structuredContent` a pass row is `[name, frame, t, gross, net, interrupts, sp, pc, tinframe]`, plus the 8 stack words at the
+  start when the timer was started with `stack: true`. `pc` is the start marker's address (an opcode pair may sit in
+  several places; a section's `starts` lists the first 8). `tinframe` is `t` in TTD time: with a time-travel
+  recording, `ttd seek` to `frame` + `tinframe` puts the machine at the start of that pass (the debuggers do it on a
+  double click). With `stack` the first word is the return address of the routine (when it was
   called).
 - `passes_total` counts every pass. `passes_kept` is the ring (the last `capacity`).
 - `passes_overwritten` = total - kept. `first` is the number of `passes[0]` since the start.
@@ -299,7 +302,7 @@ opcode markers on: op1 = LD B,B (#40) start / LD C,C (#49) end; op2 = LD D,D (#5
 - nops=#8003:#800C (address)
 opcode markers on: op1 = LD B,B (#40) start / LD C,C (#49) end; op2 = LD D,D (#52) start / LD E,E (#5B) end
 # GET /section-timer?offset=0&limit=2 -> 200
-{"passes": [["nops", 105, 19, 36, 36, 0, 23541], ["op1", 105, 11, 44, 44, 0, 23541]], "first": 0, "passes_total": 2388, "passes_kept": 2388, "passes_overwritten": 0, "limit": 2}
+{"passes": [["nops", 105, 19, 36, 36, 0, 23541, 32770, 19], ["op1", 105, 11, 44, 44, 0, 23541, 32769, 11]], "first": 0, "passes_total": 2388, "passes_kept": 2388, "passes_overwritten": 0, "limit": 2}
 # POST /section-timer -> 200 (remove)
 2 marker pair(s):
 - op1=#40:#49 (opcode)
@@ -311,15 +314,15 @@ opcode markers off: turned off (opcode markers off)
 # POST /section-timer -> 200 (start)
 opcode markers on: frame = LD B,B (#40) start / LD C,C (#49) end
 # GET /section-timer?offset=0&limit=2&text=true -> 200
-{"passes": [["frame", 106, 65671, 44, 44, 0, 23541, [72, 23611, 13955, 23398, 9820, 65280, 0, 65280]], ["frame", 106, 65731, 44, 44, 0, 23541, [72, 23611, 13955, 23398, 9820, 65280, 0, 65280]]], "first": 1094, "passes_total": 1194, "passes_kept": 100, "passes_overwritten": 1094, "limit": 2}
+{"passes": [["frame", 106, 65671, 44, 44, 0, 23541, 32769, 65671, [72, 23611, 13955, 23398, 9820, 65280, 0, 65280]], ["frame", 106, 65731, 44, 44, 0, 23541, 32769, 65731, [72, 23611, 13955, 23398, 9820, 65280, 0, 65280]]], "first": 1094, "passes_total": 1194, "passes_kept": 100, "passes_overwritten": 1094, "limit": 2}
 section-timer on, 1194 passes, 2390 marker hits, frame 71680 T
 opcode markers on: frame = LD B,B (#40) start / LD C,C (#49) end
 section          entry..exit      count      min      avg      max  net max    int
 frame            #40..#49 op       1194       44       44       44       44      0
 unpaired: 0 exits with no entry, 0 passes left without their exit, 1 open now
-passes 1094..1095 of 1194 (section frame t gross net int sp stack):
-frame 106 65671 44 44 0 #5BF5 #0048 #5C3B #3683 #5B66 #265C #FF00 #0000 #FF00
-frame 106 65731 44 44 0 #5BF5 #0048 #5C3B #3683 #5B66 #265C #FF00 #0000 #FF00
+passes 1094..1095 of 1194 (section frame t gross net int sp pc stack):
+frame 106 65671 44 44 0 #5BF5 #8001 #0048 #5C3B #3683 #5B66 #265C #FF00 #0000 #FF00
+frame 106 65731 44 44 0 #5BF5 #8001 #0048 #5C3B #3683 #5B66 #265C #FF00 #0000 #FF00
 kept the last 100 of 1194 passes (a ring of 100, 1094 overwritten); the statistics count them all
 # PUT /feature/sectiontimer -> 200
 detail: opcode markers off: the feature 'sectiontimer' is off
@@ -336,7 +339,7 @@ while True:
     offset += len(page["passes"])
     if len(page["passes"]) < 10000:
         break
-for name, frame, t, gross, net, interrupts, sp, *stack in rows:
+for name, frame, t, gross, net, interrupts, sp, pc, tinframe, *stack in rows:
     ...
 ```
 

@@ -36,6 +36,14 @@ measuring, done and left): [xtensa-jit-guide.md](xtensa-jit-guide.md).
   the load, so pause right after `emulator/start` and load at a fixed frame (2026-11-30: free-running frames before the
   load moved the ESP polls by 1 ms and Metal Slug's ESP memory differed in 2 of 12 runs).
 
+- [ ] R-Type VDAC4 haptics (owner 2026-11-30: left without for now): the game state is on the ESP heap, so `cpu: esp`
+  probes cannot reach it ([haptics.md](../2026-10-17-controller-manager/haptics.md) §5). Found by play for RTYPE.ELF
+  sha256 4eb9fe3d...: ELF `0x174574` holds the M72 memory base (`0x3c37bdc0` in every run), `0x174570` the
+  `RtMachine*` (`sounds[64]` +72, `sound_count` +136). M72 addresses on that base: the player handler word `0x40020`
+  (byte `0x40021 == 0x22`: exploding, 7 of 7 deaths), lives `0x42f32` (drops at the respawn), BCD score `0x42f34..36`
+  (`0x42f35` rose on 13 of 13 kills). Sound commands: 48 shot, 50 beam charge, 49 / 51 beam release, 80 enemy
+  explodes, 53 player dies. A frame-end read of `sounds[]` misses about 15 % of the 59.08 Hz steps. Mode byte
+  (title 0, demo 1, game 2): ELF `0x1748d9` (static). Needs a probe through a pointer of the image.
 - [ ] Quake II USB drive: a unit test of the `EspAppHost` drive-read timing (`DriveStart` / `Drive`, the queue
   behind `driveBusyUs`) and of a TTD seek replaying `TokDriveRead`; today the live A/B and the round trip of the
   state cover them ([quake2.md](quake2.md) §8.3).
