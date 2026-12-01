@@ -13,6 +13,7 @@
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/soundcardscope.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "_helpers/tsfmplayerharness.h"
 #include "base/featuremanager.h"
 #include "debugger/ttd/timetravelcontroller.h"
@@ -1102,7 +1103,7 @@ TEST_F(TsfmCore_Test, IndependentOfOutputStage)
 class TsfmPlayer_Test : public ::testing::Test
 {
 protected:
-    /// One run-mode session over the real player: kFrames frames, per-frame
+    /// One run-mode session over the real player: Frames() frames, per-frame
     /// core hash and drained word count, plus a post-session output-stage
     /// liveness probe (RunNFrames crosses the frame boundary at exit, so
     /// per-frame render counters are already reset when it returns)
@@ -1124,11 +1125,13 @@ protected:
         SoundOffUnderTtd  // Sound off while TTD records: the full core must keep running
     };
 
-    // The P4 gate text pins the cross-mode comparison at 300 frames
-    static constexpr int kFrames = 150;
+    // The P4 gate text pins the cross-mode comparison at 300 frames. A session is the per-frame cost of the
+    // player plus the TSFM output stage: the default run compares 50 frames (init in frame 0, then the tune on
+    // every frame, enough to diverge the skipped FM operators); the long tier (UNREAL_LONG_TESTS=1) 150
+    static int Frames() { return TestTier::Pick(50, 150); }
 
     /// Boots the real TFM player on a fresh TurboSound=FM Pentagon and runs
-    /// kFrames frames. Three emulator boots with real player code inside —
+    /// Frames() frames. Three emulator boots with real player code inside —
     /// the sanctioned ROM-boot exception to the 50 ms per-test budget.
     SessionOutcome RunPlayerSession(RunMode mode)
     {
@@ -1152,7 +1155,7 @@ protected:
         EXPECT_EQ(device->TTDPeripheralId(), ttd::PeripheralId::TSFM);
 
         SessionOutcome outcome;
-        for (int frame = 0; frame < kFrames; frame++)
+        for (int frame = 0; frame < Frames(); frame++)
         {
             harness.RunFrames(1);
 
@@ -1242,14 +1245,14 @@ TEST_F(TsfmPlayer_Test, CpuObservableCoreSameInTurboAndSoundOff)
     const SessionOutcome turbo = RunPlayerSession(RunMode::Turbo);
     const SessionOutcome soundOff = RunPlayerSession(RunMode::SoundOff);
 
-    ASSERT_EQ(normal.observableHashes.size(), size_t(kFrames)) << "normal session truncated";
-    ASSERT_EQ(turbo.observableHashes.size(), size_t(kFrames)) << "turbo session truncated";
-    ASSERT_EQ(soundOff.observableHashes.size(), size_t(kFrames)) << "sound-off session truncated";
+    ASSERT_EQ(normal.observableHashes.size(), size_t(Frames())) << "normal session truncated";
+    ASSERT_EQ(turbo.observableHashes.size(), size_t(Frames())) << "turbo session truncated";
+    ASSERT_EQ(soundOff.observableHashes.size(), size_t(Frames())) << "sound-off session truncated";
     EXPECT_GT(normal.probeRenderedSamples, 400u) << "normal session renders no audio (output stage dead?)";
     EXPECT_EQ(turbo.probeRenderedSamples, 0u) << "turbo session rendered audio";
     EXPECT_EQ(soundOff.probeRenderedSamples, 0u) << "sound-off session rendered audio";
 
-    for (int frame = 0; frame < kFrames; frame++)
+    for (int frame = 0; frame < Frames(); frame++)
     {
         ASSERT_EQ(turbo.observableHashes[frame], normal.observableHashes[frame])
             << "turbo CPU-observable core diverged at frame " << frame;
@@ -1290,11 +1293,11 @@ TEST_F(TsfmPlayer_Test, FullCoreHashSameInSoundOffUnderTtd)
     const SessionOutcome normal = RunPlayerSession(RunMode::Normal);
     const SessionOutcome soundOffTtd = RunPlayerSession(RunMode::SoundOffUnderTtd);
 
-    ASSERT_EQ(soundOffTtd.coreHashes.size(), size_t(kFrames)) << "sound-off TTD session truncated";
+    ASSERT_EQ(soundOffTtd.coreHashes.size(), size_t(Frames())) << "sound-off TTD session truncated";
     EXPECT_FALSE(soundOffTtd.coreSynthesisSkipped) << "the core must not be frozen while TTD records";
     EXPECT_EQ(soundOffTtd.probeRenderedSamples, 0u) << "sound-off session rendered audio";
 
-    for (int frame = 0; frame < kFrames; frame++)
+    for (int frame = 0; frame < Frames(); frame++)
         ASSERT_EQ(soundOffTtd.coreHashes[frame], normal.coreHashes[frame])
             << "full core hash diverged under TTD at frame " << frame;
 }

@@ -14,8 +14,9 @@
 ///     replayed from its new start, ends exactly where the live run ended;
 ///   - the byte limit holds.
 ///
-/// Runtime justification: a 150-frame boot plus a 120-frame recording, twice
-/// for the replay test (~1 s).
+/// Runtime justification: a boot plus a recording past the frame limit. The
+/// long tier boots 150 frames and records 120 (~1.4 s); the default run boots
+/// 50 and records 60 (the 30-frame limit still evicts about half the session).
 
 #include <gtest/gtest.h>
 
@@ -28,6 +29,7 @@
 #include <string>
 
 #include "_helpers/emulatortesthelper.h"
+#include "_helpers/testtier.h"
 #include "base/featuremanager.h"
 #include "debugger/debugmanager.h"
 #include "debugger/keyboard/debugkeyboardmanager.h"
@@ -45,9 +47,19 @@ namespace
 {
 constexpr uint16_t kPollerAddress = 0x8000;
 constexpr uint16_t kPollerLog = 0x9000;
-constexpr int kBootFrames = 150;
-constexpr unsigned kRecordedFrames = 120;
 constexpr uint64_t kFrameLimit = 30;
+
+/// Frames run before the poller takes over (the ROM's start; the poller needs none of it)
+unsigned BootFrames()
+{
+    return TestTier::Pick(50u, 150u);
+}
+
+/// Frames recorded: twice the frame limit in the default run, four times in the long tier
+unsigned RecordedFrames()
+{
+    return TestTier::Pick(60u, 120u);
+}
 
 struct Point
 {
@@ -165,19 +177,20 @@ protected:
         z80->pc = kPollerAddress;
     }
 
-    /// Record kRecordedFrames frames with keys pressed and released inside
+    /// Record RecordedFrames() frames with keys pressed and released inside
     /// frames throughout; the live state after every frame goes to _live
     void Record(uint64_t frameLimit, uint64_t byteLimit)
     {
         Emulator* e = _rec.emulator;
         DebugKeyboardManager* keys = _rec.context->pDebugManager->GetKeyboardManager();
-        e->RunNFrames(kBootFrames);
+        e->RunNFrames(BootFrames());
         InstallKeyPoller(_rec.context);
         _rec.ttd->SetHistoryLimit(frameLimit, byteLimit);
         ASSERT_TRUE(_rec.ttd->StartRecording());
 
         const ZXKeysEnum cycle[] = {ZXKEY_A, ZXKEY_Q, ZXKEY_W, ZXKEY_SPACE};
-        for (unsigned i = 0; i < kRecordedFrames; ++i)
+        const unsigned recorded = RecordedFrames();
+        for (unsigned i = 0; i < recorded; ++i)
         {
             const ZXKeysEnum key = cycle[i % 4];
             e->RunNCPUCycles(1000 + (i * 977) % 50000);
@@ -202,7 +215,7 @@ TEST_F(TimeTravelController_HistoryLimit_Test, FrameLimitKeepsTheNewestCheckpoin
     const uint64_t segment = std::max<uint64_t>(1, kFrameLimit / 8);
     const ttd::TTDSessionInfo info = _rec.ttd->GetSessionInfo();
     EXPECT_LE(info.checkpointCount, kFrameLimit + segment);
-    EXPECT_GE(info.evictedCheckpoints, kRecordedFrames - kFrameLimit - segment);
+    EXPECT_GE(info.evictedCheckpoints, RecordedFrames() - kFrameLimit - segment);
     EXPECT_GT(info.sessionStartFrame, _live.begin()->first) << "the start moved";
     const auto& journal = _rec.ttd->GetInputJournal();
     ASSERT_GT(journal.Size(), 0u);
@@ -284,7 +297,7 @@ TEST_F(TimeTravelController_HistoryLimit_Test, ByteLimitDropsWholeSegments)
     const uint64_t segment = std::max<uint64_t>(1, kFrameLimit / 8);
     EXPECT_LE(info.checkpointCount, 2 * segment) << "the newest segment and the frames recorded into the next";
     EXPECT_GE(info.checkpointCount, 2u);
-    EXPECT_GT(info.evictedCheckpoints, kRecordedFrames - kFrameLimit);
+    EXPECT_GT(info.evictedCheckpoints, RecordedFrames() - kFrameLimit);
 
     for (auto s = _live.upper_bound(info.sessionStartFrame); s != _live.end(); ++s)
     {
