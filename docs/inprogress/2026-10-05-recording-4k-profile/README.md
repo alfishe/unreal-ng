@@ -236,6 +236,6 @@ bars are 0, 0, 0; against libx264 the NVENC frames score PSNR Y 43.9 / U 51.5 / 
   2026-11-30. The writer thread's NV12 frame (1080p's path) now goes at every profile. Linux Xeon (.74), 7th Reality,
   NVENC H.264, 3 interleaved rounds of 15 s: app + ffmpeg 4K 266-276 -> 198-216 %, 1440p ~150 -> ~126 %; libx264 4K
   601 -> 541 %; no lost frames. Left: the 4K writer thread at ~80 % of a core, two thirds of it the kernel's FIFO
-  write; a bigger pipe made it worse. An in-process NVENC on Linux (CUDA, the Windows encoder's way) would drop the pipe
-  and ffmpeg's ~90 % read and upload.
+  write; a bigger pipe made it worse. Followed by the in-process NVENC on Linux
+  ([2026-11-30-linux-nvenc](../2026-11-30-linux-nvenc/README.md)): writer 29-39 %, no ffmpeg while recording.
 - Qt toolbar widget offers h264 only (the dialog also h265).

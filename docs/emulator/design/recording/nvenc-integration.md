@@ -18,12 +18,15 @@ NvencEncoder (encoder_base.h interface)
 
 ## Key Files
 
-- `core/src/emulator/recording/platform/windows/nvenc_encoder.cpp` - Main encoder
-- `core/src/emulator/recording/platform/windows/nvenc_encoder.h` - Public interface
-- `core/src/emulator/recording/platform/windows/nvenc_probe.cpp` - Capability detection
-- `core/src/emulator/recording/platform/windows/mp4_muxer.cpp` - Native MP4 muxer
-- `core/src/emulator/recording/platform/windows/mp4_muxer.h` - Muxer interface
-- `core/src/emulator/recording/platform/windows/nvEncodeAPI.h` - Official FFmpeg nv-codec-headers v12.2
+- `core/recording/src/platform/windows/nvenc_encoder.cpp` - Windows encoder (session + Mp4Muxer + MF AAC)
+- `core/recording/src/platform/windows/nvenc_encoder.h` - Public interface
+- `core/recording/src/platform/nvenc/nvenc_session.cpp` - The encode session, shared with Linux (D3D11 / CUDA device,
+  configuration, buffer ring); Linux uses it from `FFmpegPipeEncoder` (see recording-system.md, NVENC in process)
+- `core/recording/src/platform/nvenc/nvenc_library.h` - Run-time loading of the driver libraries
+- `core/recording/src/platform/nvenc/nvenc_probe.cpp` - Capability detection (Windows, Linux)
+- `core/recording/src/common/mp4_muxer.cpp` - Native MP4 muxer
+- `core/recording/src/common/mp4_muxer.h` - Muxer interface
+- `core/recording/src/platform/nvenc/nvEncodeAPI.h` - Official FFmpeg nv-codec-headers v12.2
 
 ## Issues Encountered & Solutions
 
