@@ -40,5 +40,10 @@ The image is multi-arch and runs natively by default, so there is no emulation c
 - **Names `windows.h` takes**: `far`, `near`, `min`, `max`, `small`, `interface` and the like are macros on MSVC;
   a variable or field with such a name breaks the Windows build only (`farCycle`, `nearFrame`, not `far`, `near`).
 - **Standard Library**: Stick to the C++ standard library. Avoid POSIX-only or Windows-only APIs.
+- **Sockets and child processes**: every raw socket (listening and accepted) gets `setSocketNoInherit`
+  (`platform-sockets.h`: close-on-exec, or not inheritable on Windows), and a process the emulator starts gets only
+  the descriptors meant for it (`Subprocess` closes the rest in the child, `Child` spawns with
+  `POSIX_SPAWN_CLOEXEC_DEFAULT` where it exists). An inherited listening socket outlives the emulator in a child left
+  behind: an ffmpeg once kept the CLI, GDB, DeZog and ZRCP ports taken, and their connections timed out.
 
 By maintaining strict compatibility across these diverse environments, we ensure Unreal-NG remains universally accessible and robust.

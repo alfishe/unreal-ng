@@ -296,6 +296,22 @@ inline void setListenSocketReuseAddr(SOCKET sock)
 #endif
 }
 
+// Keep the socket out of every process the emulator starts (ffmpeg for a recording, a companion daemon). Inherited,
+// a listening socket outlives the emulator in the child: the port stays taken and its connections are never accepted.
+// Call it on every listening and accepted socket
+inline void setSocketNoInherit(SOCKET sock)
+{
+    if (sock == INVALID_SOCKET)
+        return;
+#ifdef _WIN32
+    SetHandleInformation(reinterpret_cast<HANDLE>(sock), HANDLE_FLAG_INHERIT, 0);
+#else
+    const int flags = fcntl(sock, F_GETFD, 0);
+    if (flags != -1)
+        fcntl(sock, F_SETFD, flags | FD_CLOEXEC);
+#endif
+}
+
 // Wait for socket to become readable (cross-platform, no FD_SETSIZE limit)
 // Returns: 1 if readable, 0 if timeout, -1 on error
 inline int waitForSocketRead(SOCKET sock, int timeoutMs)

@@ -227,6 +227,7 @@ void AutomationCLI::run()
         std::cerr << "Failed to create socket: " << strerror(getLastSocketError()) << std::endl;
         return;
     }
+    setSocketNoInherit(_serverSocket);
 
     try
     {
@@ -293,6 +294,7 @@ void AutomationCLI::run()
 
                 if (clientSocket != INVALID_SOCKET)
                 {
+                    setSocketNoInherit(clientSocket);
                     // The client's thread owns its socket: it registers it in _activeClientSockets and is the only
                     // one that closes it. A second close here raced it: the number, reused by the next connection,
                     // got closed under that new client by the old one's thread (the new client saw EOF at once)
