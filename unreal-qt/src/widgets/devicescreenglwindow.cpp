@@ -54,6 +54,7 @@
 #include "emulator/keyboardmanager.h"
 #include "3rdparty/message-center/messagecenter.h"
 #include "crtprofiles.h"
+#include "picturefit.h"
 
 // The vertex shader of every CRT program: the viewport-filling quad from its corners (0, 0) top left .. (1, 1), the
 // texture coordinate custom shaders read
@@ -1809,6 +1810,14 @@ void DeviceScreenGLWindow::setPictureView(PictureView::Mode mode)
     update();
 }
 
+void DeviceScreenGLWindow::setIntegerScale(bool on)
+{
+    if (on == _integerScale)
+        return;
+    _integerScale = on;
+    update();
+}
+
 void DeviceScreenGLWindow::applyPictureViewRatio()
 {
     // The shape of the cut: the window draws the picture in it, fitted by height with the aspect kept
@@ -1819,7 +1828,7 @@ void DeviceScreenGLWindow::applyPictureViewRatio()
     }
     const PictureView::Cut cut = PictureView::CutOf(_frameGeometry, static_cast<uint16_t>(_devicePixelsRect.width()),
                                                     static_cast<uint16_t>(_devicePixelsRect.height()), _pictureView);
-    ratio = cut.aspect > 0.0 ? static_cast<float>(cut.aspect) : _baseRatio;
+    ratio = cut.aspect > 0.0 ? cut.aspect : _baseRatio;
 }
 
 void DeviceScreenGLWindow::clearDisplayViewport()
@@ -3474,29 +3483,26 @@ QRectF DeviceScreenGLWindow::displaySourceRect() const
                   _devicePixelsRect.height() - _displayViewport.cropTop - _displayViewport.cropBottom);
 }
 
+QRect DeviceScreenGLWindow::windowPictureRect() const
+{
+    // The same fit paintGL draws, in the window's device pixels: the ratio kept, pillarboxed or letterboxed, a whole
+    // multiple of the source when the window was sized for one (picturefit.h)
+    const qreal dpr = devicePixelRatio();
+    const QSize surface = PictureFit::DevicePixels(size(), dpr);
+    const QSize picture = PictureFit::Fit(surface, ratio, displaySourceRect().size().toSize(), dpr, _integerScale);
+    return PictureFit::Place(surface, picture);
+}
+
 QSize DeviceScreenGLWindow::drawnPictureSize() const
 {
-    // The same fit paintGL draws: the native ratio, pillarboxed or letterboxed
-    const double windowW = width();
-    const double windowH = height();
-    if (windowW <= 0 || windowH <= 0)
-        return QSize();
-    if (windowW / windowH > ratio)
-        return QSize(static_cast<int>(windowH * ratio), static_cast<int>(windowH));
-    return QSize(static_cast<int>(windowW), static_cast<int>(windowW / ratio));
+    return PictureFit::Logical(windowPictureRect().size(), devicePixelRatio());
 }
 
 QRect DeviceScreenGLWindow::pictureDeviceRect() const
 {
     if (!_renderPicture.isEmpty())
         return QRect(QPoint(0, 0), _renderPicture);
-    const QSize drawn = drawnPictureSize();
-    if (drawn.isEmpty())
-        return QRect();
-    const qreal dpr = devicePixelRatio();
-    const int x = (width() - drawn.width()) / 2;
-    const int y = (height() - drawn.height()) / 2;
-    return QRect(qRound(x * dpr), qRound(y * dpr), qRound(drawn.width() * dpr), qRound(drawn.height() * dpr));
+    return windowPictureRect();
 }
 
 bool DeviceScreenGLWindow::event(QEvent* event)

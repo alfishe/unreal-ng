@@ -112,6 +112,7 @@
         s["properties"]["views"]["items"]["type"] = "string";
         s["properties"]["views"]["description"] = "The views the window offers: full, screen, content";
         field("scale", "integer", "The whole zoom the window is fitted to, 1..4; 0 when resized by hand, maximized or full screen");
+        field("integer_scale", "boolean", "View > Integer Scaling: the picture at whole multiples of device pixels in any window size");
         field("toolbar", "boolean", "View > Toolbar");
         field("status_bar", "boolean", "View > Status Bar");
         field("hud", "boolean", "The HUD overlay shown");
