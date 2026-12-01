@@ -4,6 +4,9 @@
 
 #include <gtest/gtest.h>
 
+#include <utility>
+#include <vector>
+
 #include <QSet>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -216,6 +219,9 @@ TEST(RecordingPlan_Test, EveryOptionSurvivesTheSharedStoreBothUisUse)
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
     const QString file = dir.filePath("recording.ini");
+    // Every case in its own group of one file, written once and read back by a second store: a write and a read per
+    // case took 20 s on Windows (each QSettings sync locks and rewrites the file)
+    std::vector<std::pair<RecordingSettings, bool>> cases;  // the settings, the UI of the engine (1: the debugger's)
     for (const Environment& env : Environments())
     {
         if (env.nativeCodecs.size() != 3)
@@ -234,30 +240,44 @@ TEST(RecordingPlan_Test, EveryOptionSurvivesTheSharedStoreBothUisUse)
                 in.includeAudio = container.size() % 2;
                 in.audioCodec = "AAC";
                 in.windowSource = container.size() % 2;
-                {
-                    QSettings store(file, QSettings::IniFormat);
-                    in.save(store);
-                }
-                QSettings store(file, QSettings::IniFormat);
-                RecordingSettings out;
-                out.load(store);
-                EXPECT_EQ(out.backend, in.backend);
-                EXPECT_EQ(out.container, in.container);
-                EXPECT_EQ(out.videoCodec, in.videoCodec);
-                EXPECT_EQ(out.quality, in.quality);
-                EXPECT_EQ(out.captureRegion, in.captureRegion);
-                EXPECT_EQ(out.scaleFactor, in.scaleFactor);
-                EXPECT_EQ(out.profile, in.profile);
-                EXPECT_EQ(out.includeAudio, in.includeAudio);
-                EXPECT_EQ(out.audioCodec, in.audioCodec);
-                EXPECT_EQ(out.windowSource, in.windowSource);
-                // and means the same to both UIs
-                const Plan a = MakePlan(in, env.engine == 1);
-                const Plan b = MakePlan(out, env.engine == 1);
-                EXPECT_EQ(a.videoCodec, b.videoCodec);
-                EXPECT_EQ(a.audioCodec, b.audioCodec);
-                EXPECT_EQ(a.windowSource, b.windowSource);
-                EXPECT_EQ(a.qualityPreset, b.qualityPreset);
+                cases.emplace_back(in, env.engine == 1);
             }
+    }
+    ASSERT_FALSE(cases.empty());
+    {
+        QSettings store(file, QSettings::IniFormat);
+        for (size_t i = 0; i < cases.size(); i++)
+        {
+            store.beginGroup(QString::number(i));
+            cases[i].first.save(store);
+            store.endGroup();
+        }
+    }
+    QSettings store(file, QSettings::IniFormat);
+    for (size_t i = 0; i < cases.size(); i++)
+    {
+        const RecordingSettings& in = cases[i].first;
+        RecordingSettings out;
+        store.beginGroup(QString::number(i));
+        out.load(store);
+        store.endGroup();
+        SCOPED_TRACE(in.container.toStdString() + " " + in.videoCodec.toStdString());
+        EXPECT_EQ(out.backend, in.backend);
+        EXPECT_EQ(out.container, in.container);
+        EXPECT_EQ(out.videoCodec, in.videoCodec);
+        EXPECT_EQ(out.quality, in.quality);
+        EXPECT_EQ(out.captureRegion, in.captureRegion);
+        EXPECT_EQ(out.scaleFactor, in.scaleFactor);
+        EXPECT_EQ(out.profile, in.profile);
+        EXPECT_EQ(out.includeAudio, in.includeAudio);
+        EXPECT_EQ(out.audioCodec, in.audioCodec);
+        EXPECT_EQ(out.windowSource, in.windowSource);
+        // and means the same to both UIs
+        const Plan a = MakePlan(in, cases[i].second);
+        const Plan b = MakePlan(out, cases[i].second);
+        EXPECT_EQ(a.videoCodec, b.videoCodec);
+        EXPECT_EQ(a.audioCodec, b.audioCodec);
+        EXPECT_EQ(a.windowSource, b.windowSource);
+        EXPECT_EQ(a.qualityPreset, b.qualityPreset);
     }
 }

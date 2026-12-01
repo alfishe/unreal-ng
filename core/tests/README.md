@@ -1169,8 +1169,12 @@ failed process, or "no report" for a crash; the processes' own output reaches a 
 |------|--------------------------|-------------------|
 | Mac Studio M3 Ultra, 32 shards | 22.4-22.6 s | 12.9-13.2 s |
 | Linux build host, 88 shards | 53.7-56.4 s | 20.6-21.3 s |
-| Windows, 64 threads, MinGW | 47.4-56.1 s | 42.4-43.8 s |
-| Windows, 64 threads, MSVC | 54.6-57.1 s | 42.2-42.4 s |
+| Windows, 64 threads, MinGW | 47.4-56.1 s | 42.4-43.8 s; 23.5-25.4 s from 2026-11-30 |
+| Windows, 64 threads, MSVC | 54.6-57.1 s | 42.2-42.4 s; 23.3-26.8 s from 2026-11-30 |
+
+The Windows runs ended with one unreal-qt-tests shard: `RecordingPlan_Test.EveryOptionSurvivesTheSharedStoreBothUisUse`
+wrote and read an INI file per case, 21-26 s there (each QSettings sync locks and rewrites the file); one file for all
+cases takes 10 ms. Since 2026-11-30 the Qt shards end within 3-7 s and the core-tests shards set the wall.
 
 On the Windows host MinGW and MSVC core-tests are equally fast (suites run alone, 2026-11-30: SnapshotGolden 3.8 s
 both, Ym2203PairBoards 7.0 vs 9.7 s, TurboSound events 10.1 vs 11.5 s). A run there that is about 2.4 s longer than
