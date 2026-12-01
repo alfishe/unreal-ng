@@ -581,7 +581,7 @@ if(APPLE)
         COMMAND codesign --force --deep --options runtime --entitlements "${ROOT_DIR}/install/macos/entitlements.plist" --sign - "${UNREAL_QT_STAGING_DIR}/UnrealNG.app"
         
         # 6. Create DMG from staging
-        COMMAND hdiutil create -volname "UnrealNG" -srcfolder "${UNREAL_QT_STAGING_DIR}" -ov -format UDZO "${CMAKE_BINARY_DIR}/packages/UnrealNG.dmg"
+        COMMAND ${CMAKE_COMMAND} "-DVOLNAME=UnrealNG" "-DSRCFOLDER=${UNREAL_QT_STAGING_DIR}" "-DDMG=${CMAKE_BINARY_DIR}/packages/UnrealNG.dmg" -P "${CMAKE_CURRENT_LIST_DIR}/../cmake/HdiutilCreate.cmake"
         
         DEPENDS ${PROJECT_NAME}
         COMMENT "Creating individual macOS DMG package for UnrealNG (signed with entitlements)"
