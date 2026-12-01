@@ -358,6 +358,17 @@ size_t PortDecoder_TSConf::Vdac2LineSource::TakeLineEdges(uint32_t raster, uint3
     return _owner._vdac2 ? _owner._vdac2->TakeIntEdges(raster, out, max) : 0;
 }
 
+ITsConfLineSource::EdgeWatch PortDecoder_TSConf::Vdac2LineSource::Watch() const
+{
+    // The card is made before the source is set and dropped after it is cleared (RefreshVdac2Card): the fields live
+    // as long as the controller looks at them. Vdac4Tang's TakeIntEdges gives nothing more than the card's (it only
+    // holds INT_N inactive), so the card's quiet state is its quiet state too
+    EdgeWatch w;
+    if (_owner._vdac2)
+        _owner._vdac2->IntEdgeWatch(w.frameBase, w.nextEvent, w.edgeCount);
+    return w;
+}
+
 /// Warm reset (hardware-spec §10). Not reset: BORDER, T_MAP_PAGE, T0/T1_G_PAGE,
 /// SG_PAGE, the T0/T1 offsets, CRAM, SFILE, the cache contents (only
 /// CACHE_CONFIG goes to 0; the entries live until the power is cut, [V]
