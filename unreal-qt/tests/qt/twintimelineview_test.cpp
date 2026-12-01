@@ -10,6 +10,8 @@
 // UNREAL_TIMELINE_PNG_DIR=<dir>: the strip is saved there as PNGs (paused, after a step, a card stop, running; light
 // and dark) for the C03 mockup review.
 
+#include <chrono>
+
 #include <QAction>
 #include <QApplication>
 #include <QCoreApplication>
@@ -301,9 +303,10 @@ TEST_F(TwinTimelineView_Test, ACardStopSplitsMainsInstructionInBusCycles)
         const uint64_t stops = target->StopCount();
         if (stop)
             _emulator->Resume();
-        ASSERT_TRUE(TestWait::For([&] {
-            return target->StopCount() > stops && _emulator->IsPaused() && _emulator->IsParkedInsideCardRun();
-        }));
+        // 10 s, not the default 2: beside 70 test processes on a loaded Windows host the stop came later than 2 s
+        ASSERT_TRUE(TestWait::For(
+            [&] { return target->StopCount() > stops && _emulator->IsPaused() && _emulator->IsParkedInsideCardRun(); },
+            std::chrono::seconds(10)));
         view.refresh();
         if (!view.segments().empty())
             break;

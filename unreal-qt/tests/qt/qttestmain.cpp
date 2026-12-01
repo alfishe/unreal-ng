@@ -17,6 +17,12 @@ int main(int argc, char** argv)
     // for the checks that depend on them (InkCentre_Test). Default: offscreen
     const QByteArray platform = qgetenv("UNREAL_QT_TEST_PLATFORM");
     qputenv("QT_QPA_PLATFORM", platform.isEmpty() ? QByteArray("offscreen") : platform);
+#ifdef _WIN32
+    // The offscreen platform on Windows finds no fonts of its own (it looks in Qt's lib/fonts): every glyph is then a
+    // 12 px box, a short check box label is 190 px wide and the width checks fail. The system's fonts give real metrics
+    if (platform.isEmpty() && qEnvironmentVariableIsEmpty("QT_QPA_FONTDIR"))
+        qputenv("QT_QPA_FONTDIR", qgetenv("WINDIR") + "\\Fonts");
+#endif
     QApplication app(argc, argv);
     // Settings of their own, in a folder that goes away, never the user's: an INI file on every platform. Without an
     // organization name QSettings() writes nothing on Windows (the registry), so a choice kept per model was lost there
