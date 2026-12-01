@@ -48,8 +48,12 @@ public:
     bool BeginFrame(uint8_t*& data, uint32_t& pitch);
     /// Unlocks the buffer BeginFrame locked without encoding it
     void AbortFrame();
-    /// Unlocks and encodes the buffer BeginFrame locked; finished outputs go to the sink
+    /// Unlocks and encodes the buffer BeginFrame locked; finished outputs go to the sink. The frame's presentation time
+    /// is its index * 1000 (consecutive frames)
     bool FinishFrame();
+    /// FinishFrame at presentation time @p pts (1/1000 of a frame, growing): a stream that leaves out pictures that did
+    /// not change (the window recorder) keeps its gaps
+    bool FinishFrame(int64_t pts);
 
 private:
     struct Impl;

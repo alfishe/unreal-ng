@@ -55,6 +55,10 @@ public:
     /// @return String containing stderr output since last read
     std::string readStderr();
 
+    /// @brief Read available stdout output (non-blocking)
+    /// @return String containing stdout output since last read
+    std::string readStdout();
+
     /// @brief Read all stderr until EOF (blocking)
     /// @return All remaining stderr output
     std::string readAllStderr();

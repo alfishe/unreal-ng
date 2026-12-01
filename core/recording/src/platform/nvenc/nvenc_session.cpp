@@ -96,7 +96,7 @@ struct NvencSession::Impl
     bool writeOutput();
     bool beginFrame(uint8_t*& bufferData, uint32_t& bufferPitch);
     void abortFrame();
-    bool finishFrame();
+    bool finishFrame(int64_t pts);  // pts < 0: frameIdx * 1000
     void flush();
     void cleanup();
 
@@ -323,9 +323,20 @@ bool NvencSession::Impl::initializeEncoder(const EncoderConfig& config)
         rcParams.constQP.qpIntra = std::max(qp - 2, 1);
     }
 
+    // What this GPU's encoder takes for the codec: Maxwell's HEVC has no B-frames (nvEncInitializeEncoder refused
+    // frameIntervalP 3 on a GTX 980 Ti while H.264 took it); a query that fails counts as "no"
+    auto capability = [&](NV_ENC_CAPS which) {
+        auto caps = nvencStruct<NV_ENC_CAPS_PARAM>(NV_ENC_CAPS_PARAM_VER);
+        caps.capsToQuery = which;
+        int value = 0;
+        return nvenc.nvEncGetEncodeCaps(encoder, codecGuid, &caps, &value) == NV_ENC_SUCCESS ? value : 0;
+    };
+    const int maxBFrames = capability(NV_ENC_CAPS_NUM_MAX_BFRAMES);
+    const bool lookahead = capability(NV_ENC_CAPS_SUPPORT_LOOKAHEAD) != 0;
+
     // Lookahead improves scene-cut detection and B-frame placement.
     // Enable for mid-to-high quality; disable for speed at low quality.
-    if (q >= 5)
+    if (q >= 5 && lookahead)
     {
         rcParams.enableLookahead = 1;
         rcParams.lookaheadDepth = static_cast<uint16_t>(std::min(fps, 8u));
@@ -337,7 +348,7 @@ bool NvencSession::Impl::initializeEncoder(const EncoderConfig& config)
     encCfg.gopLength = fps * 2;
     // frameIntervalP: 1=IP-only, 2=IBP, 3=IBBP.
     // B-frames improve compression but add latency (acceptable for recording).
-    encCfg.frameIntervalP = (q >= 4) ? 3 : 1;
+    encCfg.frameIntervalP = (q >= 4) ? static_cast<int32_t>(1 + std::clamp(maxBFrames, 0, 2)) : 1;
 
     // The frames the encoder holds before their output exists and one more; the ring also takes the B-frames that
     // come back NEED_MORE_INPUT before the next SUCCESS
@@ -488,7 +499,7 @@ void NvencSession::Impl::abortFrame()
     nvenc.nvEncUnlockInputBuffer(encoder, inputBuffers[encodeIdx]);
 }
 
-bool NvencSession::Impl::finishFrame()
+bool NvencSession::Impl::finishFrame(int64_t pts)
 {
     nvenc.nvEncUnlockInputBuffer(encoder, inputBuffers[encodeIdx]);
 
@@ -502,7 +513,7 @@ bool NvencSession::Impl::finishFrame()
     picParams.bufferFmt = NV_ENC_BUFFER_FORMAT_NV12;
     picParams.pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
     picParams.frameIdx = frameIdx;
-    picParams.inputTimeStamp = frameIdx * 1000;  // PTS in timescale units
+    picParams.inputTimeStamp = static_cast<uint64_t>(pts >= 0 ? pts : static_cast<int64_t>(frameIdx) * 1000);
     frameIdx++;
 
     NVENCSTATUS status = nvenc.nvEncEncodePicture(encoder, &picParams);
@@ -655,8 +666,13 @@ void NvencSession::AbortFrame()
 
 bool NvencSession::FinishFrame()
 {
+    return FinishFrame(-1);
+}
+
+bool NvencSession::FinishFrame(int64_t pts)
+{
     if (!_impl->encoder)
         return false;
     Impl::Scope scope(*_impl);
-    return _impl->finishFrame();
+    return _impl->finishFrame(pts);
 }
