@@ -104,6 +104,8 @@ private:
     /// The screen kept a new picture after the refresh (software paint, GPU present): taken at once unless the last
     /// onRefreshed put one in the file (running: the next refresh takes it, a GPU read is then done, not waited for)
     void onPictureReady();
+    /// A miss: the screen's picture of the frame is waited for kCaptureWaitMs, then drawn here (onRefreshed)
+    void waitForPicture();
     void fill(WindowRecordingStatus& out);
     void removeTap();
     /// Take the finished background writer's result, if it is done
