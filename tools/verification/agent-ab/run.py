@@ -95,6 +95,8 @@ def prepare(contender, run_dir, mcp_url, task, recipes):
     if task in tasks.BINARY_TASKS:
         source, name, prompt = tasks.BINARY_TASKS[task]
         make_z80(run_dir, source, name)
+        for extra in tasks.TASK_FILES.get(task, []):
+            shutil.copy(os.path.join(HERE, extra), os.path.join(run_dir, extra))
         return mcp, prompt, ['Read', 'Glob', 'Grep', *allowed]
     shutil.copy(os.path.join(HERE, 'game.asm'), os.path.join(run_dir, 'game.asm'))
     with open(os.path.join(run_dir, 'build.sh'), 'w') as f:

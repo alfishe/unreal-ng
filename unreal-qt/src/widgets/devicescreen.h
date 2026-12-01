@@ -32,6 +32,10 @@ class DeviceScreen : public QWidget
 {
     Q_OBJECT
 
+signals:
+    /// A paint kept a new frame for the recording (setRecordingCapture): takeRecordingPictures has it
+    void recordingPictureReady();
+
 public:
     explicit DeviceScreen(QWidget* parent = nullptr);
     ~DeviceScreen() override;

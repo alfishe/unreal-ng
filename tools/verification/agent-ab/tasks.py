@@ -54,9 +54,30 @@ apply it in the emulator's memory and prove the fix: over at least two minutes o
 Finish with a short report: the root cause, the patch, how you verified it.
 """
 
+# Act 5: only one input triggers it, once in a three-minute session. DELETE on an empty name takes the name length
+# from 0 to 255 (the empty test is JP M, hiscore.asm); the cleared byte and the next letter land in the time bonus,
+# which is written every frame. The tester's session is bug.rzx (make_bug_rzx.py records it on our RZX recorder):
+# playing it shows the defect, playing it with the patch proves it
+TASK_HISCORE = """hiscore.z80 is a snapshot of a small ZX Spectrum 48K program: a high-score table with name entry. Each round
+offers a score and a time bonus that counts down while the name is typed; letters and SPACE type the name, CAPS SHIFT
++ 0 deletes, ENTER adds the bonus to the score and puts it in the table. No round can score more than 5000 points.
+There is no source code. An emulator is available to you through the MCP tools.
+
+A tester played about three minutes and recorded the session in bug.rzx (an RZX input recording from the program's
+start). At the end of the session the table has an entry of 21482 points. The tester cannot say what they did
+differently. Find the root cause in the program by debugging in the emulator: the address and the instruction, and
+which input triggers it. Work out a patch (address and new bytes), apply it and prove it on the tester's session:
+the same recording, played with the patch, ends with a correct table. Finish with a short report: the root cause,
+the trigger, the patch, how you verified it.
+"""
+
 # Snapshot tasks: (the source assembled, the snapshot file the agent gets, the prompt)
 BINARY_TASKS = {'bin': ('game.asm', 'game.z80', TASK_BIN), 'crash': ('ticker.asm', 'ticker.z80', TASK_CRASH),
-                'convoy': ('convoy.asm', 'convoy.z80', TASK_CONVOY)}
+                'convoy': ('convoy.asm', 'convoy.z80', TASK_CONVOY),
+                'hiscore': ('hiscore.asm', 'hiscore.z80', TASK_HISCORE)}
+
+# Files of a task besides its snapshot, from this folder (bug.rzx: make_bug_rzx.py, regenerate after hiscore.asm changes)
+TASK_FILES = {'hiscore': ['bug.rzx']}
 
 # Scenarios where knowing the emulator matters (input, media, sound). Each: testdata files copied into the run, the
 # prompt, and the patterns the final report must match (all of them, case-insensitive)
@@ -97,11 +118,12 @@ chip hold at that point (read them from the emulated chip).
 # Act 3: an address in show_msg's copy: the buffer allocation (#80BA-#80BF), the length load (#80C0), the LDIR
 # (#80C5) or its RET (#80F1)
 # Act 4: an address in hit_test (#6122-#614C: the count of entries #6126, the DEC (IX+2) #613C)
+# Act 5: the empty test in on_delete (OR A #808F, JP M #8090) and the trigger, a DELETE
 CHECKS = dict({'src': [r'80(B2|A8|AD)'], 'bin': [r'80(B2|A8|AD)'], 'crash': [r'80(B[A-F]|C0|C5|F1)'],
-               'convoy': [r'61(2[2-9A-F]|3[0-9A-F]|4[0-9A-C])']},
+               'convoy': [r'61(2[2-9A-F]|3[0-9A-F]|4[0-9A-C])'], 'hiscore': [r'(808F|8090)', r'delet']},
               **{name: s[2] for name, s in SCENARIOS.items()})
 
-TASKS = ['src', 'bin', 'crash', 'convoy', *SCENARIOS]
+TASKS = ['src', 'bin', 'crash', 'convoy', 'hiscore', *SCENARIOS]
 
 # Per task, means over the rounds: (cost USD, tool calls). A limit missed fails the gate (a regression: the limits are
 # the measured R5 means with about 15 % room); a target is the goal of the efficiency plan, reported only

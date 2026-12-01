@@ -544,3 +544,26 @@ without TTD there is none. The Quake II core's thread (13.1) belongs to the sess
 Every jump and step exact. The rest of a jump is mostly the Xtensa CPU's replay (about 60 % of the seek thread):
 a shorter span (K, §9.5) is the only way under it, at the history's cost. A profiler attaching to the process
 (`sample`) stalls one seek for 6-7 s: an artifact of the measure, not of the seek.
+
+## 14. FT812 seeks: tried and rejected (2026-11-30)
+
+Metal Slug and DOOM steps cost 8-14 ms, most of it the compose of the FT812 picture (`ComposeDisplay`, §12). Four
+ideas were built and measured; none is in the code. Do not repeat them without a new argument.
+
+Profile of a Metal Slug step (14 ms on an idle host, `sample` on the seek thread): replay of the two machine frames
+(Z80, SPI exchanges with the card, FT812 line drawing) about 53 %; `SeekToInternal` 17 %; device-state decode of the
+checkpoint 14 %; `SaveLiveState` 11 %; `RestoreLiveState` 3 %. FT812 line drawing alone is about 14 % of the step.
+The replay cannot be shortened: two whole FT812 frames are needed for an exact picture (`TTDLeadInFrames`).
+
+| Idea | Result | Why it is not worth it |
+|---|---|---|
+| Picture cache: composed pixels, plane B and the card's presented metrics per (frame, T-state, target kind), 64 MB, cleared on every history change | Short back-and-forth (10 frames back, 10 forward, x20): step median 7.8 -> 2.2 ms, exact. Long one-way scrub: no gain | About 17 pictures of 3.7 MB fit, the LRU is thrashed by a scrub; +210 lines, two virtual methods on `ITTDDisplayParticipant`, seven clear sites, and a missed one serves a stale picture |
+| Do not draw the first completed FT812 frame of a replay (`EveHostCard::Drawing`: the frame in flight at the checkpoint is thrown away anyway) | 0-0.5 ms over 4 interleaved A/B rounds, noise; exact 300/300 | The drawing runs on the renderer thread beside the emulation: nothing saved on the wall clock |
+| Decode the changed pieces of one device's state on the restore pool (`ReadDeviceState`, heavy configurations) | No change over 4 interleaved rounds (osc10 median 23.3 vs 23.5 ms); exact 300/300 | The held pieces already skip unchanged ones; what is left is small |
+| Faster `SaveLiveState` (not built) | Ceiling about 1.7 ms of 14 | The ESP and Q2 snapshots are variable-length sparse streams of mostly non-zero memory (copy-bound): a flat snapshot plus dirty pages is the cache's stale-state risk again |
+
+Measuring notes: a shared host inflates the steps (22 ms at load average 40-60 against 14 ms idle): interleave A and
+B and repeat. The data of the Metal Slug runs is the NAS package `MetalSlug-VDAC4-a036155-2026-11-30.zip`.
+
+Open and not started: the Quake II rasterizer in the bomzh core (the steps of 3-6 ms and the jumps of 41-48 ms wait
+on it), several scrub windows, a prefetch along the scrub direction. Each needs its own measurement first.

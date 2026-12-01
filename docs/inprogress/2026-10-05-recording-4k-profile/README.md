@@ -227,6 +227,15 @@ bars are 0, 0, 0; against libx264 the NVENC frames score PSNR Y 43.9 / U 51.5 / 
   spare the writer let go. A picture of its own height (`picture_height`) is still drawn on request. macOS, M3 Ultra,
   native ProRes at the window's 1332x1090, `sample` of the process: the recorder's GUI-thread part
   (`WindowRecorder::onRefreshed`) 74 of 523 samples (1.4 ms per frame) -> none; a still frame byte-identical.
+  The paint comes after the refresh, so a paused machine stepped by `record/frames` (one refresh per frame, the next
+  frame only once this one is in the file) waited for good and an offscreen screen never paints: the MCP check
+  `test_window_recording_records_every_frame` failed ("recorded nothing within 10 s"). Fixed 2026-11-30: the paint
+  that keeps a frame wakes the recorder (`recordingPictureReady`), and a miss with nothing painted 50 ms later draws
+  the picture itself. The GPU window had the same gap (its capture comes after the present, which comes after the
+  refresh): Vulkan stepped 56 ms per frame on the 50 ms fallback. It now signals the capture too; the recorder takes a
+  signaled picture at once only when its last refresh put none in the file (running: the next refresh takes it, the
+  GPU read done, not waited for). .74 stepped: Vulkan 56 -> ~40 ms per frame (the rest is the presenter's own
+  refresh grid), software / GL ~10 ms; running A/B (3 interleaved rounds) unchanged.
 - ~~ProRes off Apple: prores_ks took 3-6 cores~~ done 2026-11-30. Its rate control searches the quantizer of every
   slice; a fixed one (`-qscale:v 4`, owner's choice) costs an eighth. 1332x1090 4444 10-bit, 369 frames of a ZX demo:
   148 -> 19 s of CPU, 119 -> 86 MB, PSNR 55.4 -> 63.6 dB; noise (the worst case): 258 -> 31 s, 221 -> 430 MB,

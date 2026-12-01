@@ -535,6 +535,7 @@ void DeviceScreen::paintEvent(QPaintEvent* event)
         picture.image = _windowComposer.frame;
         picture.number = _preparedFrame;
         _recordPictures.push_back(std::move(picture));
+        emit recordingPictureReady();
     }
 }
 
