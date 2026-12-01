@@ -54,6 +54,26 @@ private:
 
 namespace
 {
+//Widens the columns to the rows in sight, never narrower than the header, never past a cap, never back:
+//a width the user dragged stays. The last column also takes what is left, never less than its fit
+void fit_columns(QTableWidget * table)
+{
+    const int cap = table->fontMetrics().horizontalAdvance(QStringLiteral("frame 000000 T 000000")) + 12;
+    int last = table->columnCount() - 1;
+    while (last > 0 && table->isColumnHidden(last)) last--;
+    //A column that was last (the stack hidden) carries the stretched width: it starts from its fit again
+    const int was_last = table->property("fit_last").isValid() ? table->property("fit_last").toInt() : last;
+    table->setProperty("fit_last", last);
+    for (int c = 0; c <= last; c++)
+    {
+        if (table->isColumnHidden(c)) continue;
+        //The stretched last column keeps its fit as the floor, not the stretched width
+        const int had = c == last || c == was_last ? 0 : table->columnWidth(c);
+        table->resizeColumnToContents(c); //the header and the rows in sight
+        table->setColumnWidth(c, std::max(had, std::min(cap, table->columnWidth(c))));
+    }
+}
+
 QString hex4(unsigned int v)
 {
     char b[8];
@@ -284,8 +304,7 @@ QTableWidget * SectionTimerView::make_table(const char * name, const QStringList
     t->setHorizontalHeaderLabels(columns);
     t->horizontalHeader()->setStretchLastSection(true);
     t->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-    const int w = t->fontMetrics().horizontalAdvance("0000000") + 8;
-    for (int i = 0; i + 1 < columns.size(); i++) t->setColumnWidth(i, i == 0 ? w + w / 2 : w);
+    for (int i = 0; i < columns.size(); i++) t->setColumnWidth(i, t->horizontalHeader()->sectionSizeHint(i));
     if (QAbstractButton * corner = t->findChild<QAbstractButton *>()) corner->setProperty("dbg_mono", true);
     return t;
 }
@@ -496,6 +515,7 @@ void SectionTimerView::show_head(const QJsonObject &head)
             tr("where the longest pass started"));
         m_section_rows.push_back(std::move(row));
     }
+    fit_columns(m_sections);
 }
 
 void SectionTimerView::take_page(const QJsonObject &page, const PageAsk &ask)
@@ -565,8 +585,9 @@ void SectionTimerView::show_passes()
         put(m_passes, r, 5, QString::number(p.net));
         put(m_passes, r, 6, QString::number(p.interrupts));
         put(m_passes, r, 7, hex4(p.sp));
-        put(m_passes, r, 8, p.stack);
+        put(m_passes, r, 8, p.stack, p.stack);
     }
+    fit_columns(m_passes);
     if (m_following && !m_rows.empty()) m_passes->scrollToBottom();
     m_filling = false;
     if (!m_feature_on)
