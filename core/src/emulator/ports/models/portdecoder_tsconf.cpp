@@ -362,10 +362,11 @@ ITsConfLineSource::EdgeWatch PortDecoder_TSConf::Vdac2LineSource::Watch() const
 {
     // The card is made before the source is set and dropped after it is cleared (RefreshVdac2Card): the fields live
     // as long as the controller looks at them. Vdac4Tang's TakeIntEdges gives nothing more than the card's (it only
-    // holds INT_N inactive), so the card's quiet state is its quiet state too
+    // holds INT_N inactive), so the card's quiet state is its quiet state too; while an ESP job may use the chip it
+    // gives nothing at all and the chip is not read (hold)
     EdgeWatch w;
     if (_owner._vdac2)
-        _owner._vdac2->IntEdgeWatch(w.frameBase, w.nextEvent, w.edgeCount);
+        _owner._vdac2->IntEdgeWatch(w.hold, w.frameBase, w.nextEvent, w.edgeCount);
     return w;
 }
 

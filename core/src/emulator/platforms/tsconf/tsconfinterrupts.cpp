@@ -83,7 +83,8 @@ void TsConfInterrupts::CatchUpLineWithSource(uint32_t from, uint32_t raster, boo
     uint32_t edges[kMaxLineEdges];
     // Most instructions: no edge pending and the chip's next event still ahead, TakeLineEdges would give nothing
     const ITsConfLineSource::EdgeWatch& w = _lineWatch;
-    const bool quiet = w.edgeCount && *w.edgeCount == 0 && *w.frameBase + raster < *w.nextEvent;
+    const bool quiet = (w.hold && *w.hold) ||
+                       (w.edgeCount && *w.edgeCount == 0 && *w.frameBase + raster < *w.nextEvent);
     for (; !quiet;)
     {
         const size_t count = _lineSource->TakeLineEdges(raster, edges, kMaxLineEdges);
