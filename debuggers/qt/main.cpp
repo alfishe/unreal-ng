@@ -2226,7 +2226,7 @@ void section_timer_check(ecatshim::Emulator * m, QWidget * window, ecatshim::CPU
     v->button("apply")->click();
     auto edited = [&]() {
         const int r = row_of("stcheck");
-        return r >= 0 && SectionTimerView::cell(v->sections(), r, "Pair").contains("8007");
+        return r >= 0 && SectionTimerView::cell(v->sections(), r, "Markers").contains("8007");
     };
     wait_for([&]() { v->refresh(); return v->in_flight() == 0 && edited(); }, 3000);
     check(edited() && !v->editor()->isVisibleTo(v), "section timer: Edit changes the pair in the core");
@@ -2250,7 +2250,7 @@ void section_timer_check(ecatshim::Emulator * m, QWidget * window, ecatshim::CPU
         return v->passes()->rowCount() == (int)SectionTimerView::kPageRows && v->following() && v->first_pass() > 0;
     }, 3000);
     const int count_row = row_of("stcheck");
-    const uint64_t count = count_row >= 0 ? SectionTimerView::cell(v->sections(), count_row, "Count").toULongLong() : 0;
+    const uint64_t count = count_row >= 0 ? SectionTimerView::cell(v->sections(), count_row, "Passes").toULongLong() : 0;
     check(count > 2 * SectionTimerView::kPageRows && v->passes()->rowCount() == (int)SectionTimerView::kPageRows &&
               v->following() && SectionTimerView::cell(v->passes(), v->passes()->rowCount() - 1, "Section") == "stcheck",
           "section timer: the loop's passes, the newest page");
