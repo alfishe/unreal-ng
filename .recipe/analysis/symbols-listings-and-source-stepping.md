@@ -10,9 +10,12 @@ Three layers, each usable alone:
   MCP `manage_symbols`). Annotates `/disasm` output.
 - **Assembler** — `/assemble` turns Z80 source text into bytes (optionally
   written into memory) and returns its own symbol table.
-- **Listing** — a loaded sjasmplus `.lst` file maps addresses to source
-  lines (`/listing/*`): "what source is at PC", "step to the next source
-  line", "run to line N".
+- **Listing** — a loaded sjasmplus `.lst` file (`sjasmplus --lst`, INCLUDEd
+  files too) maps addresses to source lines (`/listing/*`): "what source is
+  at PC", "step to the next source line", "run to line N". Its labels join
+  the label manager as the set `listing:<path>` (disassembly, breakpoints and
+  `resolve` name them; they go when the listing is cleared or replaced), and
+  the MCP answer lists them: no need to grep the `.lst`.
 
 > **How to use the sections:** [MCP](#mcp-preferred) is preferred —
 > `manage_symbols` covers load/list/resolve/listing, `debug_code` covers
@@ -31,7 +34,9 @@ manage_symbols {"action":"resolve","name":"MainLoop"}          # exactly one of 
 manage_symbols {"action":"resolve","address":"0x8000"}
 
 # listing (sjasmplus .lst)
-manage_symbols {"action":"load_listing","path":"scratch/game.lst"}
+manage_symbols {"action":"load_listing","path":"/abs/path/game.lst"}
+# -> Listing loaded: game.asm, 289 lines, code 0x8000-0x81D2 (449 bytes); 47 labels ...
+#    code: start 0x8000, main_loop 0x800B, ...   data: ball_x 0x81B1, ...   const: ATTR 0x5800, ...
 manage_symbols {"action":"source_at","address":"0x8010","context":3}
 manage_symbols {"action":"step_line"}
 manage_symbols {"action":"step_line","max_tstates":200000}
@@ -166,9 +171,14 @@ curl -s -X POST "$BASE/emulator/$EMU_ID/listing/run_to_line" -H 'Content-Type: a
 Response fields worth asserting:
 
 - `listing/load`: `status`, `path`, `lines`, `code_lines`, `total_bytes`,
-  `min_address`, `max_address`. 400 `Failed` if the file did not load.
+  `min_address`, `max_address`, `main_file` (the file line numbers refer to:
+  the one with the most code, not a wrapper that INCLUDEs it), `labels[]`
+  (`name`, `value`, `kind` code / data / const, `line`, `file`; an `equ` of an
+  expression is left out: the listing does not print its value). 400 `Failed`
+  with "file not found" (and the folder a relative path is taken from) or "no
+  listing rows".
 - `source_at` (`address` required; `context` default 5, clamped 0-50):
-  `found`, `address_hex`, `line` (`{line, has_code, address, address_end,
+  `found`, `address_hex`, `line` (`{line, file, has_code, address, address_end,
   size, source}`), `context[]` of the same shape, `context_from`,
   `context_to`, `source_path`. 404 with a `hint` giving the covered address
   range if the address is outside the listing.
@@ -209,10 +219,10 @@ confirmed).
 
 - **Listing not loaded -> 409.** `source_at`, `step_line` and `run_to_line`
   return 409 `Conflict` "No listing loaded" until `listing/load` succeeds.
-- **`clear` is not applied.** MCP `load_listing` forwards a `clear` flag, but
-  the `listing/load` handler reads only `path`; whether a second load
-  replaces or merges the first is not confirmed from the handler. Load one
-  listing per session, or verify `lines` after loading another.
+- **One listing at a time.** A second `load_listing` replaces the first (and
+  its labels); the `clear` flag changes nothing.
+- **Line numbers are per file.** `run_to_line` and `source_at` context use the
+  main file's numbers; a line of another INCLUDEd file is found by address.
 - **Address outside the listing -> 404** (`source_at`), with the covered
   range in `hint`. Only lines with code bytes have addresses.
 - **Step limits are t-states, not instructions.** A `step_line` that hits

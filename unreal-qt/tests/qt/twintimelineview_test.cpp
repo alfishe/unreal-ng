@@ -296,14 +296,15 @@ TEST_F(TwinTimelineView_Test, ACardStopSplitsMainsInstructionInBusCycles)
     // The first stop can come at the card's first instruction of a frame, before main's first one: the next stops
     // come inside main's instructions
     GSCardTarget* target = _context->pDebugManager->GetGSTarget();
-    for (int stop = 0; stop < 6; stop++)
+    // (such a stop parks outside main's run: waiting for "parked inside" there never ends, so it is passed over)
+    for (int stop = 0; stop < 10; stop++)
     {
         const uint64_t stops = target->StopCount();
         if (stop)
             _emulator->Resume();
-        ASSERT_TRUE(TestWait::For([&] {
-            return target->StopCount() > stops && _emulator->IsPaused() && _emulator->IsParkedInsideCardRun();
-        }));
+        ASSERT_TRUE(TestWait::For([&] { return target->StopCount() > stops && _emulator->IsPaused(); }));
+        if (!TestWait::For([&] { return _emulator->IsParkedInsideCardRun(); }, std::chrono::milliseconds(50)))
+            continue;
         view.refresh();
         if (!view.segments().empty())
             break;

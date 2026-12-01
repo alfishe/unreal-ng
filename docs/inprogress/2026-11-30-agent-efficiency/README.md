@@ -295,6 +295,36 @@ press / run / release loop is left. What Act 1 still spends: TTD `start` / `stop
 - Breakpoint answers name the label of the PC when symbols are loaded (`log_bounce+14`).
 - Key actions on a paused machine say so in one line ("queued; runs with the next frames").
 
+**Done (uncommitted, 2026-11-30).**
+
+- The listing parser reads what sjasmplus writes (`sjasmplus --lst`): line numbers with the INCLUDE level (`22+`),
+  addresses without a colon, a 13-column bytes field (`...` when cut), `# file opened:` / `# file closed:` rows. It
+  knew only a synthetic `8000: C3 05 80` form; a real listing loaded "successfully" with 4 lines and no code, so
+  `source_at` / `step_line` / `run_to_line` found nothing. Line numbers are per file; lookups by number take the main
+  file (the most code, not the wrapper that INCLUDEs it). Tests `ListingParser_Test.SjasmplusListing_*` on rows of a
+  real listing.
+- The listing's labels (`name:` or a word in the first column, locals as `parent.local`, `equ` of a plain number as a
+  constant, `db` / `ds` ... as data) join the label manager as the set `listing:<path>`: disassembly, breakpoints and
+  `resolve` name them; they go with the listing (`ListingParserLabels_Test`). `load_listing` lists them in its text:
+  "game.asm, 289 lines, code 0x8000-0x81D2 (449 bytes); 47 labels / code: start 0x8000, ... / data: ball_x 0x81B1, ...".
+- `source_at`, `step_line`, `run_to_line` answered a bare "Source line" since R3 made answers text only: they now show
+  the line(s) as `game.asm:102 0x8094  jr nz,move_y_ok`. A missing listing file is named with the relative-path hint.
+- The PC label and the paused-key note are left out: the R4 transcripts show no call lost to them (the stops are at
+  `main_loop`, and `schedule` + `run_until` replaced key presses on a paused machine).
+- Found on the way, outside the series: `TwinTimelineView_Test.ACardStopSplitsMainsInstructionInBusCycles` failed on a
+  loaded host - a stop at the card's first instruction of a frame never parks inside main's run, and the test waited
+  for that; it now passes such a stop over (200 of 200 runs in 8 parallel copies).
+
+**Measured** (R4 vs R5, three runs each, means):
+
+| Task | R2 | R4 | R5 | R4 / R5 calls | R4 / R5 requests | R4 / R5 time | solved R5 |
+|:--|--:|--:|--:|--:|--:|--:|--:|
+| Act 2 (bug, binary) | $0.51 | $0.44 | **$0.41** | 17 / 16 | 13 / 12 | 48 / 41 s | 3/3 |
+| Act 1 (paddle + bug, source) | $1.25 | $1.15 | **$0.92** (-20 %) | 59 / 47 | 30 / 24 | 144 / 118 s | 3/3 |
+
+Act 1 is under the R6 target of $1.00 in every run ($0.87, $0.96, $0.94). The greps left are of the listing rebuilt
+after an edit (the addresses moved); the agents read the new `.lst` instead of loading it again.
+
 ### R6. Make the benchmark a standing gate, and add the tasks where the reserve shows
 
 - Keep POC 057's harness (`run.py`, `minimal_plugin.py`) as a benchmark in `tools/verification/agent-ab/`; re-run it

@@ -2882,6 +2882,68 @@ TEST_F(McpTools_Test, TypeInput_ScheduleForwardsKeys)
     EXPECT_NE(result.text.find("10:p*20"), std::string::npos) << result.text;
 }
 
+/// load_listing names the program's labels in its text: agents grepped the .lst for them (agent efficiency R5)
+TEST_F(McpTools_Test, LoadListing_TextNamesTheLabels)
+{
+    Json::Value answer;
+    answer["status"] = "success";
+    answer["lines"] = 285;
+    answer["code_lines"] = 150;
+    answer["total_bytes"] = 467;
+    answer["min_address"] = 0x8000;
+    answer["max_address"] = 0x81D2;
+    answer["main_file"] = "game.asm";
+    const auto label = [&](const char* name, unsigned value, const char* kind) {
+        Json::Value item;
+        item["name"] = name;
+        item["value"] = value;
+        item["kind"] = kind;
+        answer["labels"].append(item);
+    };
+    label("start", 0x8000, "code");
+    label("paddle_x", 0x81D1, "data");
+    label("ATTR", 0x5800, "const");
+    _caller->routes["POST /api/v1/emulator/emu-1/listing/load"] = {200, answer};
+
+    Json::Value args;
+    args["action"] = "load_listing";
+    args["path"] = "/abs/game.lst";
+    mcp::ToolResult result = RunTool(*_registry, "manage_symbols", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    for (const char* part : {"game.asm", "code 0x8000-0x81D2", "3 labels", "code: start 0x8000", "data: paddle_x 0x81D1",
+                             "const: ATTR 0x5800"})
+        EXPECT_NE(result.text.find(part), std::string::npos) << part << " in: " << result.text;
+}
+
+/// source_at shows the line and its context in the text (the answers are text only since R3)
+TEST_F(McpTools_Test, SourceAt_TextShowsTheLines)
+{
+    const auto line = [](int number, unsigned address, const char* source) {
+        Json::Value item;
+        item["line"] = number;
+        item["file"] = "game.asm";
+        item["has_code"] = true;
+        item["address"] = address;
+        item["source"] = source;
+        return item;
+    };
+    Json::Value answer;
+    answer["address"] = 0x8095;
+    answer["line"] = line(103, 0x8095, "cp b");
+    answer["context"].append(line(102, 0x8092, "ld a,(paddle_x)"));
+    answer["context"].append(line(103, 0x8095, "cp b"));
+    _caller->routes["GET /api/v1/emulator/emu-1/listing/source_at?address=0x8095"] = {200, answer};
+
+    Json::Value args;
+    args["action"] = "source_at";
+    args["address"] = "0x8095";
+    mcp::ToolResult result = RunTool(*_registry, "manage_symbols", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    for (const char* part : {"of 0x8095: game.asm:103 0x8095  cp b", "\n  game.asm:102 0x8092  ld a,(paddle_x)",
+                             "\n> game.asm:103"})
+        EXPECT_NE(result.text.find(part), std::string::npos) << part << " in: " << result.text;
+}
+
 // MCP-04: tap and combo forward count / gap_frames
 TEST_F(McpTools_Test, TypeInput_Tap_ForwardsCountAndGap)
 {
