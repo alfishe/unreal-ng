@@ -121,7 +121,7 @@ the master's frame (704x576 for a Pentagon), the four modules' paper 512x384 at 
 ```text
 capture_media {"action":"screenshot","area":"full","format":"png",
               "filename":"scratch/screen.png"}
-#   -> structuredContent: {status, format:"png", area:"full", width, height, size,
+#   -> response_format json: {status, format:"png", area:"full", width, height, size,
 #        crop:{x,y,width,height}, screen_window:{x,y,width,height},
 #        frame:{width,height,mode,source,frame_number}, saved:true, file:"scratch/screen.png"}
 #     no "data" member: the bytes went straight to disk, not through the transcript

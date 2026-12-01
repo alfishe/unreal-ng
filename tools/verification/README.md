@@ -75,6 +75,14 @@ of its own. Rules: [docs/guidelines/mcp-testing-guidelines.md](../../docs/guidel
 
 ---
 
+### Agent benchmark (`agent-ab/`)
+
+[`agent-ab/gate.py`](agent-ab/README.md): Claude solves six tasks (two debugging acts on a 48K program, BASIC
+typing, tape, disk, AY) against fresh instances; the mean cost and calls against limits, beside an earlier run. Costs
+model use (about $9 a full gate): after changes to MCP answers or `.recipe/`, and before releases.
+
+---
+
 ### TTD surface contract
 
 [`ttd-surface-contract/`](ttd-surface-contract/README.md): the time-travel calls give the same answers on WebAPI, CLI, Lua and Python (run against a live application).

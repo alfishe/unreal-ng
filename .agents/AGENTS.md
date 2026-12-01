@@ -5,6 +5,7 @@
 > - **All builds**: `tools/build/build.sh` or `tools/build/build.sh <target>`
 > - **All tests**: `tools/build/test.sh` or `tools/build/test.sh --gtest_filter='*Foo*'`
 > - **Check slot status**: `tools/build/slot.sh --status`
+> - **Exit 69 "this machine does not build"**: build on a build host. `UNREAL_BUILD_HERE=1` only on the owner's ask
 >
 > The wrappers handle everything: job limits, queuing, priority, CMake re-configure.
 > Run as a **background command** (builds can queue and take minutes).

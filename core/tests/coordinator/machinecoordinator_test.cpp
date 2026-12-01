@@ -472,16 +472,17 @@ TEST_F(MachineCoordinator_Test, AModeTransitionIsBroadcastOnceInRegistrationOrde
 }
 
 // M6: a reset ends an input playback (RZX) first - before the park, never inside it; a nested reset does not again,
-// and an operation that keeps the playback never calls it
+// and an operation that keeps the playback never calls it. An RZX recording ends the same way, after the playback
 TEST_F(MachineCoordinator_Test, APlaybackEndsBeforeTheParkOfTheOutermostOperationOnly)
 {
     FakePlayback playback(&calls);
     coordinator.SetPlayback(&playback);
     EXPECT_TRUE(coordinator.Run(Op(OpKind::Reset, "reset")).Ok());
     Calls got = calls.Take();
-    ASSERT_GE(got.size(), 2u);
+    ASSERT_GE(got.size(), 3u);
     EXPECT_EQ(got[0], "playback:end:reset");
-    EXPECT_EQ(got[1], "park:reset");
+    EXPECT_EQ(got[1], "record:end:reset");
+    EXPECT_EQ(got[2], "park:reset");
 
     // A snapshot load whose owner runs a reset inside: the playback ends once, for the outer one
     MachineOp outer = Op(OpKind::SnapshotLoad, "snapshot-load");
@@ -495,10 +496,13 @@ TEST_F(MachineCoordinator_Test, APlaybackEndsBeforeTheParkOfTheOutermostOperatio
     got = calls.Take();
     EXPECT_EQ(std::count(got.begin(), got.end(), "playback:end:snapshot-load"), 1);
     EXPECT_EQ(std::count(got.begin(), got.end(), "playback:end:reset"), 0);
+    EXPECT_EQ(std::count(got.begin(), got.end(), "record:end:snapshot-load"), 1);
+    EXPECT_EQ(std::count(got.begin(), got.end(), "record:end:reset"), 0);
 
     EXPECT_TRUE(coordinator.Run(Op(OpKind::MediaInsert, "media")).Ok());
     got = calls.Take();
-    EXPECT_EQ(std::count_if(got.begin(), got.end(), [](const std::string& c) { return c.rfind("playback:", 0) == 0; }),
+    EXPECT_EQ(std::count_if(got.begin(), got.end(),
+                            [](const std::string& c) { return c.rfind("playback:", 0) == 0 || c.rfind("record:", 0) == 0; }),
               0);
     coordinator.SetPlayback(nullptr);
 }

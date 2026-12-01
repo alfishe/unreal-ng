@@ -1,9 +1,11 @@
-/// @brief WebAPI RZX playback endpoints (docs/inprogress/2026-09-29-rzx-replay,
-/// design §13): play a recording (path or upload), stop, status.
+/// @brief WebAPI RZX endpoints (docs/inprogress/2026-09-29-rzx-replay,
+/// design §12-§13): play a recording (path or upload), record one, stop, seek, status.
 ///
 /// Example: POST /api/v1/emulator/e1/rzx/play {"path": "/games/eric.rzx"} on a
 /// 48K plays at once; with a 128K recording the model switches first and the
 /// answer names the new emulator ("emulator_id", "model_switched": true).
+/// POST .../rzx/record {"path": "/runs/a.rzx"} records from the state now;
+/// POST .../rzx/stop writes it ("recording": {"frames": ..., "bytes": ...}).
 
 #include <drogon/HttpResponse.h>
 #include <emulator/emulator.h>
@@ -43,12 +45,31 @@ namespace
         Reply(callback, body, code);
     }
 
-    /// The playback status as JSON (shared by play, stop and status)
+    /// The recording (in progress, or the last one) as JSON; null when this machine never recorded
+    Json::Value RecordingJson(const rzx::SessionStatus& status)
+    {
+        if (status.recordPath.empty())
+            return Json::Value();
+        Json::Value json;
+        json["active"] = status.recording;
+        json["path"] = status.recordPath;
+        json["frames"] = Json::UInt64(status.recorder.frames);
+        json["interrupts"] = Json::UInt64(status.recorder.interrupts);
+        json["repeated"] = Json::UInt64(status.recorder.repeated);
+        json["in_values"] = Json::UInt64(status.recorder.inValues);
+        if (!status.recorder.stopReason.empty())
+            json["reason"] = status.recorder.stopReason;
+        return json;
+    }
+
+    /// The playback status as JSON (shared by play, stop and status); "recording" when this machine recorded
     Json::Value StatusJson(const rzx::SessionStatus& status)
     {
         Json::Value json;
         json["loaded"] = status.loaded;
         json["active"] = status.active;
+        if (!status.recordPath.empty())
+            json["recording"] = RecordingJson(status);
         if (!status.loaded)
             return json;
 
@@ -219,7 +240,33 @@ void EmulatorAPI::playRzx(const HttpRequestPtr& req, std::function<void(const Ht
     Reply(callback, ret, HttpStatusCode::k200OK);
 }
 
-/// @brief POST /api/v1/emulator/:id/rzx/stop
+/// @brief POST /api/v1/emulator/:id/rzx/record {"path": "..."}
+void EmulatorAPI::recordRzx(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                            const std::string& id) const
+{
+    auto emulator = EmulatorManager::GetInstance()->GetEmulator(id);
+    if (!emulator)
+        return ReplyError(callback, HttpStatusCode::k404NotFound, "Not Found", "Emulator not found");
+    if (emulator->IsDestroying())
+        return ReplyError(callback, HttpStatusCode::k503ServiceUnavailable, "Service Unavailable",
+                          "Emulator is shutting down");
+    auto json = req->getJsonObject();
+    if (!json || !(*json)["path"].isString() || (*json)["path"].asString().empty())
+        return ReplyError(callback, HttpStatusCode::k400BadRequest, "Bad Request",
+                          "'path' (the .rzx file to write, on the emulator's host) is required");
+
+    const rzx::RecordResult result = emulator->StartRzxRecording((*json)["path"].asString());
+    if (!result.ok)
+        return ReplyError(callback, HttpStatusCode::k409Conflict, "Conflict", result.message);
+    Json::Value ret;
+    ret["status"] = "success";
+    ret["path"] = result.path;
+    ret["message"] = "Recording RZX to " + result.path + "; rzx/stop writes it";
+    ret["rzx"] = StatusJson(emulator->GetRzxStatus());
+    Reply(callback, ret, HttpStatusCode::k200OK);
+}
+
+/// @brief POST /api/v1/emulator/:id/rzx/stop: the recording (written) or the playback
 void EmulatorAPI::stopRzx(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
                           const std::string& id) const
 {
@@ -228,11 +275,28 @@ void EmulatorAPI::stopRzx(const HttpRequestPtr& req, std::function<void(const Ht
     if (!emulator)
         return ReplyError(callback, HttpStatusCode::k404NotFound, "Not Found", "Emulator not found");
 
+    if (emulator->IsRzxRecording())
+    {
+        const rzx::RecordResult result = emulator->StopRzxRecording();
+        if (!result.ok)
+            return ReplyError(callback, HttpStatusCode::k500InternalServerError, "Internal Error", result.message);
+        Json::Value ret;
+        ret["status"] = "success";
+        ret["stopped"] = true;
+        ret["written"] = true;
+        ret["path"] = result.path;
+        ret["frames"] = Json::UInt64(result.frames);
+        ret["bytes"] = Json::UInt64(result.bytes);
+        ret["message"] = "RZX recording: " + result.message;
+        ret["rzx"] = StatusJson(emulator->GetRzxStatus());
+        return Reply(callback, ret, HttpStatusCode::k200OK);
+    }
+
     const bool stopped = emulator->StopRzx();
     Json::Value ret;
     ret["status"] = "success";
     ret["stopped"] = stopped;
-    ret["message"] = stopped ? "RZX playback stopped; the machine runs live" : "No RZX playback was running";
+    ret["message"] = stopped ? "RZX playback stopped; the machine runs live" : "No RZX playback or recording was running";
     ret["rzx"] = StatusJson(emulator->GetRzxStatus());
     Reply(callback, ret, HttpStatusCode::k200OK);
 }
@@ -268,9 +332,14 @@ void EmulatorAPI::getRzxStatus(const HttpRequestPtr& req, std::function<void(con
     if (!emulator)
         return ReplyError(callback, HttpStatusCode::k404NotFound, "Not Found", "Emulator not found");
 
-    Json::Value ret = StatusJson(emulator->GetRzxStatus());
+    const rzx::SessionStatus rzxStatus = emulator->GetRzxStatus();
+    Json::Value ret = StatusJson(rzxStatus);
     ret["status"] = "success";
-    ret["summary"] = rzx::RzxLauncher::StatusLine(emulator->GetRzxStatus());
+    // The recording first while one runs: the playback line then only says none played
+    const std::string record = rzx::RzxLauncher::RecordLine(rzxStatus);
+    ret["summary"] = rzxStatus.recording || (!rzxStatus.loaded && !record.empty())
+                         ? record
+                         : rzx::RzxLauncher::StatusLine(rzxStatus);
     Reply(callback, ret, HttpStatusCode::k200OK);
 }
 

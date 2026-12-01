@@ -24,6 +24,11 @@ The command runs at lowered priority (nice 10; UNREAL_NICE=0 disables) in pools 
 Slots dir: $UNREAL_SLOTS_DIR, else ${XDG_CACHE_HOME:-~/.cache}/unreal-ng/slots - one per
 user, so it is shared by every checkout and worktree on the machine.
 
+A machine that must not build or run tests (a desktop whose owner builds on build hosts)
+holds the file <slots dir>/no-builds-here; its text says why. Every pool refuses there
+(exit 69) before the command starts; UNREAL_BUILD_HERE=1 lets one command through (only when
+the owner asks for a build on that machine). --status shows the file.
+
 Exit status: the command's, 128+N if it died from signal N, 75 on -t timeout, 64 usage,
 70 environment problem. POSIX only (macOS, Linux); on Windows the command is run directly,
 without a limit.
@@ -52,6 +57,15 @@ def slots_dir():
         cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
         d = os.path.join(cache, "unreal-ng", "slots")
     return d
+
+
+def no_builds_reason():
+    """The text of <slots dir>/no-builds-here, or None when this machine builds."""
+    path = os.path.join(slots_dir(), "no-builds-here")
+    if not os.path.exists(path):
+        return None
+    with open(path, "r", errors="replace") as f:
+        return f.read().strip() or "(no reason given)"
 
 
 def pool_size(pool):
@@ -126,6 +140,9 @@ def describe(fd, cmd):
 
 def status():
     root = slots_dir()
+    reason = no_builds_reason()
+    if reason is not None:
+        print("no builds on this machine (%s): %s" % (os.path.join(root, "no-builds-here"), reason))
     if not os.path.isdir(root):
         print("no slots yet (%s)" % root)
         return 0
@@ -292,6 +309,11 @@ def main():
     timeout, quiet, want_status, pool, cmd = parse(sys.argv[1:])
     if want_status:
         return status()
+    reason = no_builds_reason()
+    if reason is not None and os.environ.get("UNREAL_BUILD_HERE") != "1":
+        die(69, "this machine does not build or run tests (%s): %s\n"
+                "slot.py: build on a build host; UNREAL_BUILD_HERE=1 only when the owner asks for a build here"
+                % (os.path.join(slots_dir(), "no-builds-here"), reason))
     if os.name != "posix":
         sys.stderr.write("slot.py: no slot limiter on this platform, running the command directly\n")
         return subprocess.call(cmd)

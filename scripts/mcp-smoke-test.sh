@@ -73,14 +73,14 @@ echo "$PING" | jq -e '.result == {}' >/dev/null || { echo "FAIL: ping: $PING"; e
 
 echo "== 7. tools/call emulator_manage list (loopback WebAPI round-trip)"
 LIST=$(curl -s -X POST "$MCP_URL" -H 'Content-Type: application/json' \
-    -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"emulator_manage","arguments":{"action":"list"}}}')
+    -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"emulator_manage","arguments":{"action":"list"},"_meta":{"unreal/structured":true}}}')
 echo "$LIST" | jq -c '{isError: .result.isError, emulators: (.result.structuredContent.emulators | length)}' >/dev/null
 echo "$LIST" | jq -e 'has("result")' >/dev/null || { echo "FAIL: emulator_manage list: $LIST"; exit 1; }
 echo "$LIST" | jq -c '.result.content[0].text' | sed 's/^/    /'
 
 echo "== 7b. tools/call emulator_manage server (build fingerprint + models_creatable, parity with WebAPI /status)"
 SERVER=$(curl -s -X POST "$MCP_URL" -H 'Content-Type: application/json' \
-    -d '{"jsonrpc":"2.0","id":40,"method":"tools/call","params":{"name":"emulator_manage","arguments":{"action":"server"}}}')
+    -d '{"jsonrpc":"2.0","id":40,"method":"tools/call","params":{"name":"emulator_manage","arguments":{"action":"server"},"_meta":{"unreal/structured":true}}}')
 echo "$SERVER" | jq -e '.result.isError != true
     and (.result.structuredContent.server.git_branch | type == "string")
     and (.result.structuredContent.models_creatable | type == "array")

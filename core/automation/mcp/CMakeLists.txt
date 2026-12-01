@@ -11,6 +11,8 @@ message(">> <${PROJECT_NAME}>")
 # The MCP protocol layer (dispatcher, tools, router, resources): drogon-free, jsoncpp only. Its own library, so the
 # server and core-tests link the same objects instead of the tests compiling all of it a second time
 add_library(automation_mcp_core STATIC
+    src/mcp-compact.h
+    src/mcp-compact.cpp
     src/mcp-dispatcher.h
     src/mcp-dispatcher.cpp
     src/mcp-protocol.h

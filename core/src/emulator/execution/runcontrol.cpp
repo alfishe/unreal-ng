@@ -966,6 +966,8 @@ StateNode ListingLineNode(const ListingLine& line)
 {
     StateNode node = StateNode::Object();
     node["line"] = line.lineNumber;
+    if (!line.file.empty())
+        node["file"] = line.file;
     node["has_code"] = line.hasCode;
     if (line.hasCode)
     {

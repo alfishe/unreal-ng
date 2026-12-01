@@ -48,7 +48,9 @@ try {
     }
     git -C $Clone fetch -q origin master
     $target = git -C $Clone rev-parse FETCH_HEAD
-    if ((Test-Path $stamp) -and (Get-Content $stamp) -eq $target) {
+    # The stamp names the CMake version too: after a CMake update the cache of the same SHA misses (ccache-master.sh)
+    $built = "$target $(& cmake --version 2>$null | Select-Object -First 1)"
+    if ((Test-Path $stamp) -and (Get-Content $stamp) -eq $built) {
         "master cache current at $($target.Substring(0, 9))"
         exit 0
     }
@@ -85,7 +87,7 @@ try {
     }
     # The builds pass max_size on each compile; the cache's own config says the same for ccache -s (-Status)
     & $Ccache -d $cache -M 40G | Out-Null
-    Set-Content -Path $stamp -Value $target
+    Set-Content -Path $stamp -Value $built
     "master cache at $($target.Substring(0, 9)), built in $([int]((Get-Date) - $start).TotalSeconds) s"
 }
 finally {

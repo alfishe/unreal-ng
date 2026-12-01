@@ -75,8 +75,7 @@ capture_media {"action":"audio_result","wav":true}
 ```
 
 `audio_capture` takes `seconds` 0.01-30 (default 1), runs about 50 frames
-per emulated second plus two of margin, and returns the analysis in
-`structuredContent` (the arming reply is attached as `armed`). If the machine
+per emulated second plus two of margin, and returns the analysis in its text and, with `response_format:"json"`, as JSON (the arming reply is attached as `armed`). If the machine
 is not running it says so and leaves the capture armed — run frames and poll
 `audio_status`. The `wav` flag adds `wav_path`. `source` here means the audio
 device; on `screenshot` the same argument means something else.

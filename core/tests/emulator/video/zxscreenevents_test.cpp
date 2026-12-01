@@ -14,6 +14,7 @@
 
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "base/featuremanager.h"
 #include "emulator/cpu/core.h"
 #include "emulator/cpu/z80.h"
@@ -235,13 +236,18 @@ std::function<void(Emulator&)> AfterBoot(int frames, std::function<void(Emulator
 
 // Machine-bound: two machines run whole frames with the picture drawn along the beam (~1 ms each), so these tests are longer than
 // 50 ms; the frame counts are the smallest that reach what they test (the boot's first screens; a demo's border and multicolor
-// parts). Each was also run for several hundred frames by hand when the rule was introduced (2026-10-16)
+// parts). Each was also run for several hundred frames by hand when the rule was introduced (2026-10-16).
+// The default run takes a sample (TestTier): the 128K and Profi boots, two demos, fewer racing frames, mode switches
+// and latch phases, each turbo scenario at one multiplier; the long tier runs every case at the full frame counts
 
 TEST(ZxScreenEvents_Test, BootsMatchThePerInstructionDraw)
 {
+    // The 128K in the default run: contended memory, the #7FFD paging and its menu; the others boot in the long tier
+    CompareFrames({"128K", "", 80});
+    if (!TestTier::Long())
+        return;
     CompareFrames({"PENTAGON", "", 60});
     CompareFrames({"48K", "", 60});
-    CompareFrames({"128K", "", 80});
     CompareFrames({"PLUS3", "", 80});
     CompareFrames({"SCORPION", "", 60});
 }
@@ -250,7 +256,9 @@ TEST(ZxScreenEvents_Test, BootsMatchThePerInstructionDraw)
 TEST(ZxScreenEvents_Test, BoardsWithModesOfTheirOwnBootTheSame)
 {
     CompareFrames({"PROFI", "", 60, 1, {}, std::nullopt});
-    CompareFrames({"ATM710", "", 60, 1, {}, std::nullopt});
+    // The ATM's own modes run in the default run in AModeSwitchInTheMiddleOfAFrameMatchesThePerInstructionDraw
+    if (TestTier::Long())
+        CompareFrames({"ATM710", "", 60, 1, {}, std::nullopt});
 }
 
 // The ATM switches between its ZX mode and its 16-colour mode at #FF77 in the middle of frames: the rest of a frame that left the
@@ -270,29 +278,36 @@ TEST(ZxScreenEvents_Test, AModeSwitchInTheMiddleOfAFrameMatchesThePerInstruction
         const uint8_t others = state.pFF77 & ~0x07;  // the firmware's menu is in the text mode (6)
         return Switch{static_cast<uint16_t>(state.atm.aFF77), static_cast<uint8_t>(others | 0x03), others};  // ZX (3), 16 colours (0)
     };
-    CompareFrames({"ATM710", "", 16, 1, AfterBoot(60, ModeFlipper(atmModes)), std::nullopt});
+    // The boot to the firmware's menu is fixed; the switch moves ~1500 T a frame: 8 places in the default run, 16 in
+    // the long tier
+    CompareFrames({"ATM710", "", TestTier::Pick(8, 16), 1, AfterBoot(60, ModeFlipper(atmModes)), std::nullopt});
 }
 
 TEST(ZxScreenEvents_Test, BorderAndMulticolorDemosMatchThePerInstructionDraw)
 {
-    CompareFrames({"PENTAGON", "loaders/sna/across-the-edge-second.sna", 40});
+    // A Pentagon multicolor demo and a 128K (contended) one in the default run (across-the-edge runs in the turbo test)
     CompareFrames({"PENTAGON", "loaders/sna/eyeache1.sna", 40});
+    CompareFrames({"128K", "loaders/szx/other/zx-m8xxx-128k-shock.szx", 40});
+    if (!TestTier::Long())
+        return;
+    CompareFrames({"PENTAGON", "loaders/sna/across-the-edge-second.sna", 40});
     CompareFrames({"PENTAGON", "loaders/sna/scroller_by_demarche.sna", 40});
     CompareFrames({"PENTAGON", "loaders/szx/other/spectaculator-pentagon-crazylove.szx", 40});
-    CompareFrames({"128K", "loaders/szx/other/zx-m8xxx-128k-shock.szx", 40});
 }
 
 TEST(ZxScreenEvents_Test, BeamRacingWritesBorderAndScreenSwitchesMatchThePerInstructionDraw)
 {
-    CompareFrames({"PENTAGON", "", 12, 1, AfterBoot(10, BeamRacer(false, false))});
-    CompareFrames({"128K", "", 12, 1, AfterBoot(10, BeamRacer(false, false))});
-    CompareFrames({"48K", "", 12, 1, AfterBoot(10, BeamRacer(false, false))});
+    // The run lengths come from R: every frame races at other places (6 frames in the default run, 12 in the long tier)
+    const int frames = TestTier::Pick(6, 12);
+    CompareFrames({"PENTAGON", "", frames, 1, AfterBoot(10, BeamRacer(false, false))});
+    CompareFrames({"128K", "", frames, 1, AfterBoot(10, BeamRacer(false, false))});
+    CompareFrames({"48K", "", frames, 1, AfterBoot(10, BeamRacer(false, false))});
 }
 
 TEST(ZxScreenEvents_Test, TheReadClockedPagingLatchMatchesThePerInstructionDraw)
 {
     // The switch selects screen 5, then the read latches what the bus shows (#FF outside the paper: screen 7 and the lock, so mostly
-    // once): started at eight places over the frame
+    // once): started at eight places over the frame (three in the default run)
     auto screen5First = [](Emulator& emulator) {
         // Screen 7 a pattern of its own everywhere: what the screen switch changes shows wherever the beam is
         uint8_t* page7 = emulator.GetContext()->pMemory->RAMPageAddress(7);
@@ -300,7 +315,8 @@ TEST(ZxScreenEvents_Test, TheReadClockedPagingLatchMatchesThePerInstructionDraw)
             page7[i] = static_cast<uint8_t>(i < 6144 ? 0x55 : 0x16);
         return Switch{0x7FFD, 0x1F, 0x17};
     };
-    for (uint16_t delay = 1; delay < 2700; delay += 337)
+    const uint16_t step = TestTier::Pick<uint16_t>(3 * 337, 337);
+    for (uint16_t delay = 1; delay < 2700; delay += step)
         CompareFrames({"128K", "", 2, 1, AfterBoot(10, BeamRacer(true, false, screen5First, delay))});
 }
 
@@ -313,10 +329,17 @@ TEST(ZxScreenEvents_Test, UlaSnowMatchesThePerInstructionDraw)
 // Pentagon can land on the step's own end
 TEST(ZxScreenEvents_Test, TurboClocksMatchThePerInstructionDraw)
 {
+    // The default run takes each scenario at one multiplier (x2 for the Pentagon racer, x4 for the others), the long
+    // tier both
+    const bool all = TestTier::Long();
     for (uint8_t multiplier : {2, 4})
     {
-        CompareFrames({"PENTAGON", "", 8, multiplier, AfterBoot(10, BeamRacer(false, false))});
-        CompareFrames({"128K", "", 8, multiplier, AfterBoot(10, BeamRacer(true, false))});
-        CompareFrames({"PENTAGON", "loaders/sna/across-the-edge-second.sna", 20, multiplier});
+        if (all || multiplier == 2)
+            CompareFrames({"PENTAGON", "", 8, multiplier, AfterBoot(10, BeamRacer(false, false))});
+        if (all || multiplier == 4)
+        {
+            CompareFrames({"128K", "", 8, multiplier, AfterBoot(10, BeamRacer(true, false))});
+            CompareFrames({"PENTAGON", "loaders/sna/across-the-edge-second.sna", 20, multiplier});
+        }
     }
 }

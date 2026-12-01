@@ -117,7 +117,7 @@ TEST_F(HostActionsMachine_Test, TheAreaActionsAreInTheCatalogueWithParamsScopesA
 {
     ActionRegistry& registry = ActionRegistry::Instance();
     for (const char* id : {"mach.switch", "mach.previous", "media.insert", "media.swap", "media.export",
-                           "media.discard", "media.rescan", "media.open_recent", "rzx.play", "rzx.stop", "rzx.seek",
+                           "media.discard", "media.rescan", "media.open_recent", "rzx.play", "rzx.record", "rzx.stop", "rzx.seek",
                            "input.joystick_type", "input.mouse_button", "input.mouse_release", "cap.record_toggle",
                            "cap.record_start", "cap.record_stop", "cap.record_pause", "cap.clip_last", "cap.audio_capture", "ttd.export_clip"})
     {
@@ -372,6 +372,23 @@ TEST_F(HostActionsMachine_Test, RzxPlayRefusesAMissingFileAndSeekNeedsAPlayback)
     EXPECT_FALSE(stopped.body.find("stopped")->b);
     const ReadoutSet readout = ReadReadouts(_id, {"media.rzx"});
     EXPECT_FALSE(Field(readout.values, {"media.rzx", "loaded"})->b);
+}
+
+/// rzx.record starts a recording the readout shows; rzx.stop writes it
+TEST_F(HostActionsMachine_Test, RzxRecordShowsInTheReadoutAndStopWritesTheFile)
+{
+    EXPECT_EQ(Run("rzx.record", Press()).error, "Bad Request");
+    const std::string path = Scratch("rzx-record") + "/run.rzx";
+    const ActionResult started = Run("rzx.record", Press({{"path", path}}));
+    ASSERT_TRUE(started.ok) << started.message;
+    EXPECT_TRUE(Field(ReadReadouts(_id, {"media.rzx"}).values, {"media.rzx", "recording"})->b);
+    EXPECT_EQ(Run("rzx.record", Press({{"path", path}})).error, "Conflict") << "one recording at a time";
+
+    const ActionResult stopped = Run("rzx.stop", Press());
+    ASSERT_TRUE(stopped.ok) << stopped.message;
+    EXPECT_TRUE(stopped.body.find("written")->b);
+    EXPECT_FALSE(Field(ReadReadouts(_id, {"media.rzx"}).values, {"media.rzx", "recording"})->b);
+    EXPECT_GT(FileHelper::GetFileSize(path), 0u);
 }
 
 TEST_F(HostActionsMachine_Test, AJoystickKindGoesOnAConnectorAndTheReadoutShowsIt)

@@ -253,9 +253,10 @@ public:
     /// engine's recording at its live head, which records the tape trap as an edit. Pacing-only acceleration (turbo
     /// mode, speed) is locked by isTtdRecordingActive() alone (the engine keeps turbo).
     bool isTtdTimelineBound() const;
-    /// @brief True while an RZX recording plays: fasttape, turbotape and fastdisk
-    /// read as off (they change the CPU path the recording follows)
-    bool isRzxPlaying() const;
+    /// @brief True while an RZX recording plays or is being made: fasttape, turbotape
+    /// and fastdisk read as off (they change the CPU path the recording follows or
+    /// stores; a replay without them would leave it)
+    bool isRzxBound() const;
 
     /// @brief The machine's mode changed (the coordinator's broadcast, architecture §5). A replay runs on the
     /// instrumented memory path whatever the 'debugmode' feature says: the manager holds debug mode on while the
@@ -294,7 +295,7 @@ public:
 
 private:
     /// True when TTD or an RZX playback forces this feature off (see isTtdTimelineBound /
-    /// isTtdRecordingActive / isRzxPlaying)
+    /// isTtdRecordingActive / isRzxBound)
     bool isMaskedByTtd(const std::string& id) const;
     /// The TTD backend keeps turbo mode and the fast loaders in a recording (ITimeTravelHooks::RecordsShortcuts)
     bool ttdRecordsShortcuts() const;

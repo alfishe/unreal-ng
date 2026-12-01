@@ -86,6 +86,7 @@ if __name__ == '__main__':
     sys.exit(main(globals()))
 ```
 
-Check what the model reads, `r.text`, first: a value only in `structuredContent` is invisible to clients that pass only
-`content[]` to the model. Check `r.structured` for exact values. Make a test independent of the machine's past (write the
+Check what the model reads, `r.text`, first: an agent gets the text alone (`structuredContent` goes out only on request;
+`mcplib` asks for it with `params._meta "unreal/structured"`, so `r.structured` is there for the test). Check
+`r.structured` for exact values. Make a test independent of the machine's past (write the
 code it runs, set PC), as `test_breakpoint_listed_and_hit` does.
