@@ -712,6 +712,34 @@ uint8_t HapticRule::TargetFor(uint8_t actuators) const
     return fallbacks.empty() ? target : fallbacks.back();
 }
 
+std::vector<HapticWatch> HapticSource::Watches() const
+{
+    if (!IsProbe())
+        return {};
+    std::vector<HapticWatch> out{{address, page, esp, espAddress}};
+    if (word)
+        out.push_back({static_cast<uint16_t>(address + 1), page, esp, espAddress + 1});
+    return out;
+}
+
+bool SameWatch(const HapticWatch& a, const HapticWatch& b)
+{
+    return a.esp == b.esp && (a.esp ? a.espAddress == b.espAddress : a.address == b.address && a.page == b.page);
+}
+
+int FindWatches(const std::vector<HapticWatch>& watches, const std::vector<HapticWatch>& wanted)
+{
+    for (size_t start = 0; start + wanted.size() <= watches.size(); start++)
+    {
+        bool same = true;
+        for (size_t index = 0; index < wanted.size() && same; index++)
+            same = SameWatch(watches[start + index], wanted[index]);
+        if (same)
+            return static_cast<int>(start);
+    }
+    return -1;
+}
+
 const HapticSource* HapticProfile::Find(const std::string& name) const
 {
     for (const HapticSource& source : sources)
@@ -749,6 +777,20 @@ bool ParseHapticProfile(const JsonValue& section, HapticProfile& out, std::strin
             if (!ParseSource(name, spec, source, error))
                 return false;
             profile.sources.push_back(std::move(source));
+        }
+        // Sources that read the same bytes share them (FindWatches), so the limit counts distinct bytes
+        std::vector<HapticWatch> watches;
+        for (const HapticSource& source : profile.sources)
+        {
+            const std::vector<HapticWatch> wanted = source.Watches();
+            if (!wanted.empty() && FindWatches(watches, wanted) < 0)
+                watches.insert(watches.end(), wanted.begin(), wanted.end());
+        }
+        if (watches.size() > HapticFrame::kMaxWatches)
+        {
+            error = "haptics.sources: the frame-end probes read " + std::to_string(watches.size()) +
+                    " different bytes, at most " + std::to_string(HapticFrame::kMaxWatches);
+            return false;
         }
     }
     if (const JsonValue* rules = section.Find("rules"))

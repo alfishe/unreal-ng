@@ -112,12 +112,19 @@ struct HapticSource
         return kind == HapticSourceKind::Envelope || kind == HapticSourceKind::Lowband ||
                kind == HapticSourceKind::Onset;
     }
+    /// The frame-end bytes this source reads (IsProbe: one, two with `word`; else none)
+    std::vector<HapticWatch> Watches() const;
     /// The breakpoint probe this source arms (IsBreakpointProbe)
     HapticProbe Probe() const;
     /// Where `if:` is checked, as the access operands it may use (BreakpointConditionTrigger: BRK_COND_EXEC for an
     /// exec probe, ..., 0 at the frame end)
     uint8_t ConditionTrigger() const;
 };
+
+/// Two frame-end reads of the same byte
+bool SameWatch(const HapticWatch& a, const HapticWatch& b);
+/// Where @p wanted (one byte, or a word's two) already sits in @p watches, in order; -1: nowhere
+int FindWatches(const std::vector<HapticWatch>& watches, const std::vector<HapticWatch>& wanted);
 
 /// Where an effect plays: the abstract targets of §6.1, ORed
 enum HapticTarget : uint8_t

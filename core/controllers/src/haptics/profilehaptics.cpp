@@ -65,14 +65,17 @@ ProfileHaptics::ProfileHaptics(HapticProfile profile, std::string name, HapticMi
     {
         const HapticSource& source = _profile.sources[index];
         State& state = _states[index];
-        const size_t bytes = source.word ? 2 : 1;
-        if (source.IsProbe() && _watches.size() + bytes <= HapticFrame::kMaxWatches)
+        const std::vector<HapticWatch> wanted = source.Watches();
+        if (!wanted.empty())
         {
-            state.watch = static_cast<int>(_watches.size());
-            _watches.push_back({source.address, source.page, source.esp, source.espAddress});
-            if (source.word)
-                _watches.push_back({static_cast<uint16_t>(source.address + 1), source.page, source.esp,
-                                    source.espAddress + 1});
+            // Sources on the same bytes share them (several `==` tests of one byte); the parser refuses more than
+            // kMaxWatches distinct bytes
+            state.watch = FindWatches(_watches, wanted);
+            if (state.watch < 0 && _watches.size() + wanted.size() <= HapticFrame::kMaxWatches)
+            {
+                state.watch = static_cast<int>(_watches.size());
+                _watches.insert(_watches.end(), wanted.begin(), wanted.end());
+            }
         }
         if (source.IsBreakpointProbe() && _probes.size() < HapticFrame::kMaxProbes)
         {
