@@ -32,7 +32,7 @@
             "blending_weights, blending_decay, smooth motion (smooth_motion, effects_device: the shown instance's "
             "[VIDEO] settings), present_policy, display_rate and lip_sync_offset_ms (the shown instance's [VIDEO] "
             "PresentPolicy, DisplayRate, LipSyncOffsetMs), present (the frame presenter's on-screen timing and smooth motion's counters), the "
-            "emulator the window shows, fullscreen, view and the views offered, scale, toolbar, status_bar, "
+            "emulator the window shows, fullscreen, view and the views offered, scale, integer_scale, toolbar, status_bar, "
             "the HUD (hud, hud_theme, hud_themes, hud_notices), the on-screen keyboard (osd_keyboard, "
             "osd_keyboard_picture, osd_keyboard_pictures, osd_keyboard_style, osd_keyboard_styles) and the ZX Next layers window (next_layers, "
             "next_layers_mode, next_layers_shown). The settings are the window's, whichever instance it shows, and "
@@ -87,6 +87,9 @@
                   "the paper, or the whole frame in a mode without a border) or content (what the layers draw: the working "
                   "picture cut by the clip windows of the ZX Next's layers). Fitted by height, aspect kept");
             field("scale", "integer", "Fit the window to the picture at 1..4x (leaves full screen)");
+            field("integer_scale", "boolean",
+                  "View > Integer Scaling: a window, maximized or full screen of any size shows the picture at the "
+                  "largest whole multiple of device pixels that fits, black around it (default); off: it fills the window");
             field("toolbar", "boolean", "View > Toolbar");
             field("status_bar", "boolean", "View > Status Bar");
             field("hud", "boolean", "The HUD overlay");

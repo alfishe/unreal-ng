@@ -1735,7 +1735,7 @@ emu.window_display()                 -- GUI window display settings: { backend (
                                      --   { ok = false, error, kind = "no-window" }
 emu.window_display_set({crt_profile = "basic", blending = true})  -- any of gpu, renderer ("vulkan": one of
                                      --   renderers; re-creates the GPU screen), crt, blending, fullscreen,
-                                     --   toolbar, status_bar, hud, osd_keyboard, next_layers (boolean),
+                                     --   integer_scale, toolbar, status_bar, hud, osd_keyboard, next_layers (boolean),
                                      --   crt_profile (one of crt_profiles: none, basic, ...,
                                      --   shader:<name> (a preset or a custom shader) with the GPU; other
                                      --   than none switches CRT on), blending_frames, blending_weights,

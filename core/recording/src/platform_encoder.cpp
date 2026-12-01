@@ -5,7 +5,7 @@
 #ifdef __APPLE__
 #include "platform/macos/videotoolbox_encoder.h"
 #elif defined(_WIN32)
-#include "platform/windows/nvenc_probe.h"
+#include "platform/nvenc/nvenc_probe.h"
 #include "platform/windows/nvenc_encoder.h"
 #endif
 

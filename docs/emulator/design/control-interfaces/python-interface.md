@@ -2212,14 +2212,14 @@ emu.window_display()                 # GUI window display settings: {'backend' (
                                      #   (-200..200), 'present' {'presenter', 'vrr', 'vrr_support': {'state', 'reason'}, 'sync': {'mode', 'reason'}, 'clock', 'timing': {'delay_clamped', 'max_delay_ms', 'clamped_frames', 'early', 'carried', 'cuts', 'carry_ms'}, 'late', 'beat': {'frames', 'off'}, 'lead_ms', 'error_ms', 'sound_offset_ms': {'p50', 'p99'}, 'gpu_wait_ms', 'gpu_ms': {'smooth', 'smooth_cpu', 'picture': {'p50', 'max', 'longest', 'measured'}}, 'smooth': {'mode',
                                      #   'renders', 'interpolated', ...}, 'display': {'state', 'reason', 'hz', ...}} (the frame presenter's timing), 'emulator' (the instance the
                                      #   window shows), 'fullscreen', 'view' ('full' / 'screen' / 'content'), 'views', 'scale' (1..4, 0 = resized by hand), 'toolbar',
-                                     #   'status_bar', 'hud', 'hud_theme', 'hud_themes', 'hud_notices' {id: shown},
+                                     #   'integer_scale', 'status_bar', 'hud', 'hud_theme', 'hud_themes', 'hud_notices' {id: shown},
                                      #   'osd_keyboard', 'osd_keyboard_picture', 'osd_keyboard_pictures',
                                      #   'osd_keyboard_style', 'osd_keyboard_styles',
                                      #   'next_layers', 'next_layers_mode', 'next_layers_shown'}; headless
                                      #   {'ok': False, 'error', 'kind': 'no-window'}
 emu.window_display_set(crt_profile='basic', blending=True)  # any of gpu=, renderer= ('vulkan': one of
                                      #   renderers; re-creates the GPU screen), crt=, blending=, fullscreen=,
-                                     #   toolbar=, status_bar=, hud=, osd_keyboard=, next_layers= (bool),
+                                     #   integer_scale=, toolbar=, status_bar=, hud=, osd_keyboard=, next_layers= (bool),
                                      #   crt_profile= (one of crt_profiles: none, basic, ...,
                                      #   shader:<name> (a preset or a custom shader) with the GPU; other
                                      #   than none switches CRT on), blending_frames=, blending_weights=,

@@ -1,13 +1,14 @@
 #include "nvenc_probe.h"
 
-#ifdef _WIN32
-#include <windows.h>
+#if defined(_WIN32) || defined(__linux__)
+#include "nvenc_library.h"
 #include "nvEncodeAPI.h"
+#define UNREAL_NVENC_PROBE 1
 #endif
 
 #include <sstream>
 
-#ifdef _WIN32
+#ifdef UNREAL_NVENC_PROBE
 // Function pointer type
 typedef NVENCSTATUS (NVENCAPI *PFN_NvEncodeAPIGetMaxSupportedVersion)(uint32_t*);
 #endif
@@ -18,23 +19,17 @@ typedef NVENCSTATUS (NVENCAPI *PFN_NvEncodeAPIGetMaxSupportedVersion)(uint32_t*)
 
 bool NvencProbe::isAvailable()
 {
-#ifdef _WIN32
-    // Try to load the NVENC DLL - it's in System32 if NVIDIA drivers are installed
-    HMODULE hNvenc = LoadLibraryA("nvEncodeAPI64.dll");
-    if (!hNvenc)
-    {
-        // Try 32-bit version (for 32-bit builds)
-        hNvenc = LoadLibraryA("nvEncodeAPI.dll");
-    }
-
-    if (!hNvenc)
+#ifdef UNREAL_NVENC_PROBE
+    // The driver's NVENC library (System32 on Windows, the driver's libnvidia-encode.so.1 on Linux)
+    nvenclib::Handle library = nvenclib::OpenEncodeApi();
+    if (!library)
         return false;
 
     // Check if the version query function exists
-    FARPROC pfn = GetProcAddress(hNvenc, "NvEncodeAPIGetMaxSupportedVersion");
-    bool available = (pfn != nullptr);
+    const bool available =
+        nvenclib::Symbol<PFN_NvEncodeAPIGetMaxSupportedVersion>(library, "NvEncodeAPIGetMaxSupportedVersion") != nullptr;
 
-    FreeLibrary(hNvenc);
+    nvenclib::Close(library);
     return available;
 #else
     return false;
@@ -50,25 +45,13 @@ NvencProbe::NvencInfo NvencProbe::queryCapabilities()
 {
     NvencInfo info;
 
-#ifdef _WIN32
-    HMODULE hNvenc = LoadLibraryA("nvEncodeAPI64.dll");
-    if (!hNvenc)
-        hNvenc = LoadLibraryA("nvEncodeAPI.dll");
-
-    if (!hNvenc)
+#ifdef UNREAL_NVENC_PROBE
+    nvenclib::Handle library = nvenclib::OpenEncodeApi();
+    if (!library)
         return info;
 
-    // GetProcAddress returns FARPROC; cast to actual function pointer type.
-    // GCC warns about this standard Windows pattern, MSVC does not.
-#if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wcast-function-type"
-#endif
-    auto pfnGetMaxVersion = reinterpret_cast<PFN_NvEncodeAPIGetMaxSupportedVersion>(
-        GetProcAddress(hNvenc, "NvEncodeAPIGetMaxSupportedVersion"));
-#if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic pop
-#endif
+    auto pfnGetMaxVersion =
+        nvenclib::Symbol<PFN_NvEncodeAPIGetMaxSupportedVersion>(library, "NvEncodeAPIGetMaxSupportedVersion");
 
     if (pfnGetMaxVersion)
     {
@@ -100,7 +83,7 @@ NvencProbe::NvencInfo NvencProbe::queryCapabilities()
         }
     }
 
-    FreeLibrary(hNvenc);
+    nvenclib::Close(library);
 #endif
 
     return info;
@@ -110,7 +93,7 @@ std::string NvencProbe::getCapabilityReport()
 {
     std::stringstream report;
 
-#ifdef _WIN32
+#ifdef UNREAL_NVENC_PROBE
     NvencInfo info = getInfo();
 
     if (!info.available)
@@ -132,7 +115,7 @@ std::string NvencProbe::getCapabilityReport()
     if (!info.gpuName.empty())
         report << "  GPU: " << info.gpuName << "\n";
 #else
-    report << "NVENC: NOT AVAILABLE (Windows only)\n";
+    report << "NVENC: NOT AVAILABLE (Windows and Linux only)\n";
 #endif
 
     return report.str();

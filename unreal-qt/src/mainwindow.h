@@ -323,6 +323,7 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
     void moveEvent(QMoveEvent* event) override;
     void changeEvent(QEvent* event) override;
+    bool event(QEvent* event) override;
     bool nativeEvent(const QByteArray& eventType, void* message, qintptr* result) override;
 
     void dragEnterEvent(QDragEnterEvent* event) override;
@@ -620,6 +621,7 @@ private:
     /// instances keep their [VIDEO] settings
     std::optional<bool> _videoSync;
     std::string _videoSyncApplied;  ///< the instance it went to last
+    bool _integerScale = true;           ///< View > Scale > Integer Scaling (View/IntegerScale); carried to every new screen
     bool _gpuWanted = true;              ///< View > GPU Acceleration as asked (View/Gpu); the screen runs it when it can
     QTimer* _gpuRecheckTimer = nullptr;  ///< the GPU asked again a moment after a change (the driver follows late)
     int _gpuRechecksLeft = 0;            ///< more asks while the GPU wanted is not there yet
@@ -634,6 +636,10 @@ private:
     bool _initialFitDone = false;  // Window sized to the screen once, on first show
     bool _userResizedWindow = false;  // The user dragged the window size: video mode changes no longer resize it
     bool _refitPending = false;  // A refitWindowToPicture() is queued (video mode changes arrive in bursts)
+    quint64 _windowFitSerial = 0;  // bumped by every window fit: a geometry restore scheduled before it skips
+    int _pendingScale = 0;     // View > Scale asked while full screen / maximized: fitted once the normal geometry is back
+    static constexpr int kPendingScaleFallbackMs = 1200;  // a platform with no restore timer (macOS' animation)
+    void applyPendingScale();
     double _zoomFactor = 2.0;  // Window zoom over the picture's native size, kept across video modes
     int _startScale = 2;       // the zoom of the first fit (View/Scale)
     QTimer* _publishTimer = nullptr;  // coalesces publishWindowDisplay after a burst of changes

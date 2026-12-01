@@ -16,7 +16,7 @@
 #include "common/encoderconfig.h"
 #include "emulator/video/screen.h"
 #include "platform/windows/nvenc_encoder.h"
-#include "platform/windows/nvenc_probe.h"
+#include "platform/nvenc/nvenc_probe.h"
 
 /// NvencEncoder (the Windows native recorder) keeps every frame it is given.
 ///
