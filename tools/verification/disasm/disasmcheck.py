@@ -429,7 +429,8 @@ def check_wire(api, report):
 
 def mcp_call(url, name, arguments):
     status, body = request('POST', url, {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
-                                         'params': {'name': name, 'arguments': arguments}})
+                                         'params': {'name': name, 'arguments': arguments,
+                                                    '_meta': {'unreal/structured': True}}})
     return status, body
 
 

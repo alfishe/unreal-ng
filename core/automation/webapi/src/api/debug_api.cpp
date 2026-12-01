@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -30,6 +31,7 @@
 #include <emulator/memory/memory.h>
 #include <emulator/memory/memoryaccesstracker.h>
 #include <emulator/memory/memorymap.h>
+#include <common/filehelper.h>
 #include <debugger/debugmanager.h>
 #include <debugger/memory/memoryread.h>
 #include <debugger/pchistory/pchistory.h>
@@ -4717,6 +4719,8 @@ static Json::Value listingLineToJson(const ListingLine& line)
 {
     Json::Value json;
     json["line"] = line.lineNumber;
+    if (!line.file.empty())
+        json["file"] = line.file;
     json["has_code"] = line.hasCode;
     if (line.hasCode)
     {
@@ -4790,6 +4794,21 @@ void EmulatorAPI::loadListing(const HttpRequestPtr& req, std::function<void(cons
         ret["total_bytes"] = static_cast<Json::UInt64>(parser->GetTotalBytes());
         ret["min_address"] = parser->GetMinAddress();
         ret["max_address"] = parser->GetMaxAddress();
+        ret["main_file"] = parser->GetMainFile();
+        // The labels it defines (also in the label manager as the set "listing:<path>")
+        Json::Value labels(Json::arrayValue);
+        for (const ListingLabel& label : parser->GetLabels())
+        {
+            Json::Value item;
+            item["name"] = label.name;
+            item["value"] = label.value;
+            item["kind"] = label.kind == ListingLabel::Kind::Code ? "code" : label.kind == ListingLabel::Kind::Data ? "data" : "const";
+            item["line"] = label.lineNumber;
+            if (!label.file.empty())
+                item["file"] = label.file;
+            labels.append(item);
+        }
+        ret["labels"] = labels;
         auto resp = HttpResponse::newHttpJsonResponse(ret);
         addCorsHeaders(resp);
         callback(resp);
@@ -4798,7 +4817,10 @@ void EmulatorAPI::loadListing(const HttpRequestPtr& req, std::function<void(cons
     {
         Json::Value error;
         error["error"] = "Failed";
-        error["message"] = "Failed to load listing from: " + path;
+        std::error_code ec;
+        error["message"] = std::filesystem::exists(path, ec)
+                               ? "no listing rows in '" + path + "' (an assembler listing: sjasmplus --lst, or rows of line, address, bytes)"
+                               : "file not found: '" + path + "'" + FileHelper::RelativePathHint(path);
         auto resp = HttpResponse::newHttpJsonResponse(error);
         resp->setStatusCode(HttpStatusCode::k400BadRequest);
         addCorsHeaders(resp);
@@ -4928,7 +4950,7 @@ void EmulatorAPI::listingSourceAt(const HttpRequestPtr& req, std::function<void(
     Json::Value contextLines(Json::arrayValue);
     for (const auto& l : parser->GetLines())
     {
-        if (l.lineNumber >= from && l.lineNumber <= to)
+        if (l.file == line->file && l.lineNumber >= from && l.lineNumber <= to)
             contextLines.append(listingLineToJson(l));
     }
 

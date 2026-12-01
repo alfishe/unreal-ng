@@ -47,7 +47,7 @@ time_travel {"action":"start"}
 control_execution {"action":"run_frames","frames":120}
 time_travel {"action":"stop"}
 time_travel {"action":"seek","frame":80}
-#   → structuredContent: {"arrived_at":{"frame":80,"tinframe":0},"halt_reason":"target","reached":true,"state":"detached"}
+#   → response_format json: {"arrived_at":{"frame":80,"tinframe":0},"halt_reason":"target","reached":true,"state":"detached"}
 inspect_state {"aspects":["sprinter","ttd"]}                  # PLD state at that frame, TTD position
 time_travel {"action":"dump","path":"/abs/path/scratch/sprinter.ttd"}
 ```

@@ -59,6 +59,10 @@ StateNode Rzx(Emulator& emulator)
     StateNode node = StateNode::Object();
     node["loaded"] = status.loaded;
     node["active"] = status.active;
+    // An RZX being recorded: a key shows it, with the frames so far
+    node["recording"] = status.recording;
+    if (status.recording)
+        node["record_frames"] = static_cast<uint64_t>(status.recorder.frames);
     if (!status.loaded)
         return node;
     const size_t slash = status.path.find_last_of("/\\");

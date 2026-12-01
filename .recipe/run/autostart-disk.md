@@ -21,8 +21,7 @@ inspect_state      {"aspects":["screen_ocr"]}                    # menu? title s
 inspect_state      {"aspects":["screen_digest"]}                 # deterministic confirmation
 ```
 
-The response carries the same `autostarted` / `autostart_message` fields in
-`structuredContent`; drive-A-only and quick-reset semantics below apply
+The response carries the same `autostarted` / `autostart_message` fields in the JSON (`response_format:"json"`); drive-A-only and quick-reset semantics below apply
 identically.
 
 ## WebAPI

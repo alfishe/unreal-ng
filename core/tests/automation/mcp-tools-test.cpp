@@ -1966,7 +1966,7 @@ TEST_F(McpTools_Test, InspectState_ScreenOcr_TextHasAllLines)
     body["text"] = std::string(5000, 'A');
     _caller->routes["GET /api/v1/emulator/emu-1/capture/ocr"] = {200, body};
     result = RunTool(*_registry, "inspect_state", args, *_caller);
-    EXPECT_NE(result.text.find("(truncated, full text: structuredContent.screen_ocr.text)"), std::string::npos);
+    EXPECT_NE(result.text.find("(truncated; response_format \"json\" gives the full text, screen_ocr.text)"), std::string::npos);
 }
 
 // OCR-02 / OCR-03 / OCR-04: the menu bar row gets "> " (the others "  "), inverse rows and the shadow screen are named
@@ -2613,6 +2613,12 @@ TEST_F(McpTools_Test, InspectState_AudioAyAspect_FetchesEveryChip)
     a["frequency_hz"] = 1003.4;
     chip["channels"] = Json::Value(Json::arrayValue);
     chip["channels"].append(a);
+    // The core's register names: octal numbers, a leading blank on R0..R7 (R16 / R17 are registers 14 / 15)
+    const char* names[] = {" R0 - Channel A - fine tune", " R1 - Channel A - coarse tune", " R2", " R3", " R4", " R5",
+                           " R6 - Noise period", " R7 - Mixer Control Enable", "R10 - Channel A - Amplitude", "R11", "R12",
+                           "R13", "R14", "R15 - Envelope shape", "R16 - I/O Port A data store", "R17"};
+    for (unsigned i = 0; i < 16; i++)
+        chip["registers"][names[i]] = i == 0 ? 0xFD : i == 7 ? 0x38 : i == 8 ? 15 : i == 15 ? 0xFF : 0;
     _caller->routes["GET /api/v1/emulator/emu-1/state/audio/ay"] = {200, overview};
     _caller->routes["GET /api/v1/emulator/emu-1/state/audio/ay/0"] = {200, chip};
     _caller->routes["GET /api/v1/emulator/emu-1/state/audio/ay/1"] = {200, chip};
@@ -2627,6 +2633,26 @@ TEST_F(McpTools_Test, InspectState_AudioAyAspect_FetchesEveryChip)
     EXPECT_TRUE(_caller->Saw("GET", "/api/v1/emulator/emu-1/state/audio/ay/1"));
     EXPECT_EQ(result.structured["audio_ay"]["chip_details"].size(), 2u);
     EXPECT_NE(result.text.find("chip 0: A=15T@1003Hz"), std::string::npos) << result.text;
+    // The register file in the text, in register order (an agent reads only the text)
+    EXPECT_NE(result.text.find("R0-R15 hex: FD 00 00 00 00 00 00 38 0F 00 00 00 00 00 00 FF"), std::string::npos)
+        << result.text;
+}
+
+// The screen text drops the trailing blanks of each row and keeps every row (row numbers stay)
+TEST_F(McpTools_Test, InspectState_ScreenOcr_TrimsTrailingBlanks)
+{
+    Json::Value body;
+    body["text"] = "A" + std::string(31, ' ') + "\n" + std::string(32, ' ') + "\n" + "  B" + std::string(29, ' ') + "\n";
+    body["rows"] = 3;
+    _caller->routes["GET /api/v1/emulator/emu-1/capture/ocr"] = {200, body};
+
+    Json::Value args;
+    args["aspects"].append("screen_ocr");
+    mcp::ToolResult result = RunTool(*_registry, "inspect_state", args, *_caller);
+
+    ASSERT_FALSE(result.isError);
+    EXPECT_NE(result.text.find("[screen_ocr]\nA\n\n  B"), std::string::npos) << result.text;
+    EXPECT_EQ(result.text.find("B "), std::string::npos) << result.text;
 }
 
 TEST_F(McpTools_Test, InspectState_EmitsOneProgressNotificationPerAspect)
@@ -2832,6 +2858,90 @@ TEST_F(McpTools_Test, TypeInput_Type_PostsKeyboardTypeWithText)
 
     EXPECT_TRUE(_caller->Saw("POST", "/api/v1/emulator/emu-1/keyboard/type"));
     EXPECT_EQ(_caller->Last("POST", "/api/v1/emulator/emu-1/keyboard/type")->body["text"].asString(), "LOAD \"\"");
+}
+
+// R4: a key schedule goes to the route as given (a list or one text); without keys it says what to write
+TEST_F(McpTools_Test, TypeInput_ScheduleForwardsKeys)
+{
+    _caller->routes["POST /api/v1/emulator/emu-1/keyboard/schedule"] = {200, Json::Value(Json::objectValue)};
+
+    Json::Value args;
+    args["action"] = "schedule";
+    args["keys"].append("10:p*20");
+    args["keys"].append("40:o*30");
+    mcp::ToolResult result = RunTool(*_registry, "type_input", args, *_caller);
+    EXPECT_FALSE(result.isError) << result.text;
+    const auto* call = _caller->Last("POST", "/api/v1/emulator/emu-1/keyboard/schedule");
+    ASSERT_NE(call, nullptr);
+    EXPECT_EQ(call->body["keys"], args["keys"]);
+    EXPECT_NE(result.text.find("the next run_frames / run_until / resume plays it"), std::string::npos) << result.text;
+
+    args.removeMember("keys");
+    result = RunTool(*_registry, "type_input", args, *_caller);
+    EXPECT_TRUE(result.isError);
+    EXPECT_NE(result.text.find("10:p*20"), std::string::npos) << result.text;
+}
+
+/// load_listing names the program's labels in its text: agents grepped the .lst for them (agent efficiency R5)
+TEST_F(McpTools_Test, LoadListing_TextNamesTheLabels)
+{
+    Json::Value answer;
+    answer["status"] = "success";
+    answer["lines"] = 285;
+    answer["code_lines"] = 150;
+    answer["total_bytes"] = 467;
+    answer["min_address"] = 0x8000;
+    answer["max_address"] = 0x81D2;
+    answer["main_file"] = "game.asm";
+    const auto label = [&](const char* name, unsigned value, const char* kind) {
+        Json::Value item;
+        item["name"] = name;
+        item["value"] = value;
+        item["kind"] = kind;
+        answer["labels"].append(item);
+    };
+    label("start", 0x8000, "code");
+    label("paddle_x", 0x81D1, "data");
+    label("ATTR", 0x5800, "const");
+    _caller->routes["POST /api/v1/emulator/emu-1/listing/load"] = {200, answer};
+
+    Json::Value args;
+    args["action"] = "load_listing";
+    args["path"] = "/abs/game.lst";
+    mcp::ToolResult result = RunTool(*_registry, "manage_symbols", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    for (const char* part : {"game.asm", "code 0x8000-0x81D2", "3 labels", "code: start 0x8000", "data: paddle_x 0x81D1",
+                             "const: ATTR 0x5800"})
+        EXPECT_NE(result.text.find(part), std::string::npos) << part << " in: " << result.text;
+}
+
+/// source_at shows the line and its context in the text (the answers are text only since R3)
+TEST_F(McpTools_Test, SourceAt_TextShowsTheLines)
+{
+    const auto line = [](int number, unsigned address, const char* source) {
+        Json::Value item;
+        item["line"] = number;
+        item["file"] = "game.asm";
+        item["has_code"] = true;
+        item["address"] = address;
+        item["source"] = source;
+        return item;
+    };
+    Json::Value answer;
+    answer["address"] = 0x8095;
+    answer["line"] = line(103, 0x8095, "cp b");
+    answer["context"].append(line(102, 0x8092, "ld a,(paddle_x)"));
+    answer["context"].append(line(103, 0x8095, "cp b"));
+    _caller->routes["GET /api/v1/emulator/emu-1/listing/source_at?address=0x8095"] = {200, answer};
+
+    Json::Value args;
+    args["action"] = "source_at";
+    args["address"] = "0x8095";
+    mcp::ToolResult result = RunTool(*_registry, "manage_symbols", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    for (const char* part : {"of 0x8095: game.asm:103 0x8095  cp b", "\n  game.asm:102 0x8092  ld a,(paddle_x)",
+                             "\n> game.asm:103"})
+        EXPECT_NE(result.text.find(part), std::string::npos) << part << " in: " << result.text;
 }
 
 // MCP-04: tap and combo forward count / gap_frames
@@ -4473,7 +4583,7 @@ TEST_F(McpTools_Test, TimeTravel_BranchList_SummarisesPastTwentyRows)
     ASSERT_FALSE(result.isError) << result.text;
     EXPECT_NE(result.text.find("'resume 19' (id 19)"), std::string::npos) << result.text;
     EXPECT_EQ(result.text.find("'resume 20' (id 20)"), std::string::npos) << result.text;
-    EXPECT_NE(result.text.find("... 10 more in the structured result"), std::string::npos) << result.text;
+    EXPECT_NE(result.text.find("... 10 more (response_format \"json\" lists them all)"), std::string::npos) << result.text;
     EXPECT_EQ(result.structured["branches"].size(), 30u);
 }
 
@@ -4605,7 +4715,7 @@ TEST_F(McpTools_Test, TimeTravel_BranchCreate_PostsTheProbeAsMcpAndCapsTheText)
 
     ASSERT_FALSE(result.isError) << result.text;
     EXPECT_NE(result.text.find("Created branch 'probe'"), std::string::npos) << result.text;
-    EXPECT_NE(result.text.find("12 more line(s) in the structured result"), std::string::npos) << result.text;
+    EXPECT_NE(result.text.find("12 more line(s) (response_format \"json\" lists them all)"), std::string::npos) << result.text;
     EXPECT_NE(result.text.find("(on emu-1, state detached)"), std::string::npos) << result.text;
     const FakeApiCaller::RecordedCall* call = _caller->Last("POST", "/api/v1/emulator/emu-1/ttd/branches");
     ASSERT_NE(call, nullptr);
@@ -6157,6 +6267,37 @@ TEST_F(McpTools_Test, RzxPlayback_StopAndBadInput)
     EXPECT_TRUE(_caller->calls.empty()) << "rejected before any HTTP traffic";
 }
 
+TEST_F(McpTools_Test, RzxPlayback_RecordPostsThePathAndStopSaysWhatWasWritten)
+{
+    Json::Value started;
+    started["status"] = "success";
+    started["message"] = "Recording RZX to /runs/a.rzx; rzx/stop writes it";
+    _caller->routes["POST /api/v1/emulator/emu-1/rzx/record"] = {200, started};
+    Json::Value written;
+    written["status"] = "success";
+    written["message"] = "RZX recording: 120 frames written to /runs/a.rzx (stopped)";
+    _caller->routes["POST /api/v1/emulator/emu-1/rzx/stop"] = {200, written};
+
+    Json::Value noPath;
+    noPath["action"] = "record";
+    EXPECT_TRUE(RunTool(*_registry, "rzx_playback", noPath, *_caller).isError);
+    EXPECT_TRUE(_caller->calls.empty()) << "rejected before any HTTP traffic";
+
+    Json::Value record;
+    record["action"] = "record";
+    record["path"] = "/runs/a.rzx";
+    mcp::ToolResult result = RunTool(*_registry, "rzx_playback", record, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_NE(result.text.find("Recording RZX to /runs/a.rzx"), std::string::npos) << result.text;
+    EXPECT_TRUE(_caller->Saw("POST", "/api/v1/emulator/emu-1/rzx/record"));
+
+    Json::Value stop;
+    stop["action"] = "stop";
+    result = RunTool(*_registry, "rzx_playback", stop, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_NE(result.text.find("120 frames written"), std::string::npos) << "the text carries the news: " << result.text;
+}
+
 TEST_F(McpTools_Test, RzxPlayback_Seek_PostsFrame)
 {
     Json::Value args;
@@ -6362,6 +6503,50 @@ TEST_F(McpTools_Test, TimeTravel_MemoryAtMemoryDiffAndCoverageSpace)
     ASSERT_FALSE(result.isError) << result.text;
     EXPECT_FALSE(_caller->Last("POST", "/api/v1/emulator/emu-1/ttd/memory-at")->body.isMember("frame"));
     EXPECT_NE(result.text.find("as at frame 40 t=1234 (the machine now): A15A"), std::string::npos) << result.text;
+}
+
+/// memory_at / memory_series take a Z80 address as find_last does ('addr', with 'length'): the CPU's space. Agents
+/// send it so (agent efficiency R3: 6 refused calls in 12 runs)
+TEST_F(McpTools_Test, TimeTravel_MemoryAtAndSeriesTakeAddr)
+{
+    _caller->routes["POST /api/v1/emulator/emu-1/ttd/memory-at"] = {200, Json::Value(Json::objectValue)};
+    _caller->routes["POST /api/v1/emulator/emu-1/ttd/memory-series"] = {200, Json::Value(Json::objectValue)};
+    Json::Value args;
+    args["action"] = "memory_at";
+    args["addr"] = "0x8150";
+    args["frame"] = 694;
+    args["length"] = 32;
+    mcp::ToolResult result = RunTool(*_registry, "time_travel", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    const FakeApiCaller::RecordedCall* call = _caller->Last("POST", "/api/v1/emulator/emu-1/ttd/memory-at");
+    ASSERT_NE(call, nullptr);
+    EXPECT_EQ(call->body["space"].asString(), "cpu");
+    EXPECT_EQ(call->body["offset"].asUInt(), 0x8150u);
+    EXPECT_EQ(call->body["length"].asUInt(), 32u);
+    EXPECT_EQ(call->body["frame"].asUInt(), 694u);
+
+    args = Json::Value();
+    args["action"] = "memory_series";
+    args["addr"] = "0x814D";
+    args["length"] = 2;
+    args["changes_only"] = true;
+    result = RunTool(*_registry, "time_travel", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    call = _caller->Last("POST", "/api/v1/emulator/emu-1/ttd/memory-series");
+    ASSERT_NE(call, nullptr);
+    EXPECT_EQ(call->body["ranges"].asString(), "0x814D:2");
+    args.removeMember("length");
+    ASSERT_FALSE(RunTool(*_registry, "time_travel", args, *_caller).isError);
+    EXPECT_EQ(_caller->Last("POST", "/api/v1/emulator/emu-1/ttd/memory-series")->body["ranges"].asString(), "0x814D:1");
+
+    // A bad address is refused before any call
+    const size_t calls = _caller->calls.size();
+    args["addr"] = "0x10000";
+    EXPECT_TRUE(RunTool(*_registry, "time_travel", args, *_caller).isError);
+    args["action"] = "memory_at";
+    args["frame"] = 1;
+    EXPECT_TRUE(RunTool(*_registry, "time_travel", args, *_caller).isError);
+    EXPECT_EQ(_caller->calls.size(), calls);
 }
 
 /// time_travel memory_series / screen_at (PLAN #122 S1, V2) and memory_at's moment (E4): the options reach POST

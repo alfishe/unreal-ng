@@ -33,6 +33,7 @@
 #include "emulator/platform.h"
 #include "emulator/ports/portdecoder.h"
 #include "emulator/rzx/rzxplayer.h"
+#include "emulator/rzx/rzxrecorder.h"
 #include "emulator/spectrumconstants.h"
 #include "emulator/video/screen.h"
 #include "emulator/memory/hostbusoverlay.h"
@@ -1257,6 +1258,15 @@ Z80::StepResult Z80::StepInstructionWithWork(uint32_t work, bool skipBreakpoints
         rzxR0 = r_low;
         rLoadAdjust = 0;
     }
+    // RZX recording (design §12): a frame without an interrupt ends at this boundary when the pulse is on and
+    // IFF1 clear; the step's fetches are counted after it
+    rzx::RzxRecorder* rzxRecorder = (work & EmulatorContext::kStepWorkRzxRecord) ? _context->rzxRecorder : nullptr;
+    if (rzxRecorder) [[unlikely]]
+    {
+        RzxRecordBoundary(*rzxRecorder);
+        rzxR0 = r_low;
+        rLoadAdjust = 0;
+    }
 
     if (rzxBoundary != RzxBoundary::None)
     {
@@ -1338,7 +1348,44 @@ Z80::StepResult Z80::StepInstructionWithWork(uint32_t work, bool skipBreakpoints
             rzxPlayer->NotifyEnded();
     }
 
+    if (rzxRecorder) [[unlikely]]
+    {
+        // The same fetch count as the player's: the R delta, the acknowledge excluded. An accepted maskable
+        // interrupt ends the frame before this step (the player forces it at that boundary): the acknowledge step
+        // belongs to the next frame
+        uint8_t fetches = static_cast<uint8_t>((r_low - rzxR0 + rLoadAdjust) & 0x7F);
+        if (result.intAccepted || result.nmiAccepted)
+            fetches = static_cast<uint8_t>(fetches - 1);
+        // RZX has no NMI: a playback would run on without it. The file ends at the last frame boundary
+        if (result.nmiAccepted)
+            rzxRecorder->Abort("an NMI (RZX holds maskable interrupts only)");
+        if (result.intAccepted)
+        {
+            rzxRecorder->CloseFrame(true);
+            rzxRecorder->pulseHandled = true;
+        }
+        rzxRecorder->AddFetches(fetches);
+        if (rzxRecorder->EndPending())
+            rzxRecorder->NotifyEnded();
+    }
+
     return result;
+}
+
+/// RZX recording at the boundary before a step: inside the frame INT pulse with IFF1 clear the interrupt cannot be
+/// taken, so the frame ends here without one - where the player, at this frame's fetch count, sees IFF1 clear and
+/// ends it the same way. Once per pulse; not after a DD / FD prefix (the player waits for the real boundary)
+void Z80::RzxRecordBoundary(rzx::RzxRecorder& recorder)
+{
+    if (!InIntPulse(t))
+    {
+        recorder.pulseHandled = false;
+        return;
+    }
+    if (recorder.pulseHandled || iff1 || boundary == Z80_BOUNDARY_PREFIX_DD || boundary == Z80_BOUNDARY_PREFIX_FD)
+        return;
+    recorder.CloseFrame(false);
+    recorder.pulseHandled = true;
 }
 
 /// The RZX frame end at this boundary, when the frame's fetch count is
@@ -1699,8 +1746,8 @@ uint8_t Z80::in(uint16_t port)
         const uint32_t tInFrame = st.TtdTInFrame(t);
         const uint16_t pc = m1_pc;
         uint8_t value = inFromBus(port);
-        if (rzx::RzxPlayer* player = _context->rzxPlayer) [[unlikely]]
-            value = player->OnIn(port, value, pc);
+        if (rzx::IRzxInTap* tap = _context->rzxIn) [[unlikely]]
+            value = tap->OnIn(port, value, pc);
         value = journal->OnRead(port, value, frame, tInFrame, pc);
         if (busTraceHook)
             TraceIn(port, value);
@@ -1708,10 +1755,11 @@ uint8_t Z80::in(uint16_t port)
     }
     // RZX playback: the CPU gets the recorded value (emulator/rzx/, design
     // §4); the devices still see the read. Below the TTD journal, so a TTD
-    // recording during playback stores the RZX-fed values
+    // recording during playback stores the RZX-fed values. RZX recording
+    // stores the value on the same hook (§12)
     uint8_t value = inFromBus(port);
-    if (rzx::RzxPlayer* player = _context->rzxPlayer) [[unlikely]]
-        value = player->OnIn(port, value, m1_pc);
+    if (rzx::IRzxInTap* tap = _context->rzxIn) [[unlikely]]
+        value = tap->OnIn(port, value, m1_pc);
     if (busTraceHook)
         TraceIn(port, value);
     return value;

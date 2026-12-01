@@ -151,7 +151,8 @@ static MediaResult OpenFloppy(const OpenRequest& request, std::unique_ptr<Medium
     else
     {
         if (!FileHelper::FileExists(source.path))
-            return MediaResult::Fail(MediaError::UnreadableSource, "file not found: '" + source.path + "'");
+            return MediaResult::Fail(MediaError::UnreadableSource, "file not found: '" + source.path + "'" +
+                                                                                FileHelper::RelativePathHint(source.path));
         result = FloppyFormats::Load(request.context, source.path, disk, format);
         resolved.type = source.type == MediaSourceType::Upload ? MediaSourceType::Upload : MediaSourceType::File;
         // The disk stands for its file, unless the file is not a disk (Hobeta)

@@ -441,9 +441,23 @@ void LuaEmulator::RegisterInputAndBreakpoints(sol::state& lua)
         return {ok, error};
     });
 
+    // rzx_record(path) -> ok, message: record from the machine's state now; rzx_stop() writes it
+    lua.set_function("rzx_record", [this](const std::string& path) -> std::tuple<bool, std::string> {
+        Emulator* emulator = effectiveEmulator();
+        if (!emulator)
+            return {false, "no emulator"};
+        const rzx::RecordResult result = emulator->StartRzxRecording(path);
+        return {result.ok, result.ok ? result.path : result.message};
+    });
+
+    // rzx_stop() -> true when a recording was written or a playback stopped
     lua.set_function("rzx_stop", [this]() -> bool {
         Emulator* emulator = effectiveEmulator();
-        return emulator && emulator->StopRzx();
+        if (!emulator)
+            return false;
+        if (emulator->IsRzxRecording())
+            return emulator->StopRzxRecording().ok;
+        return emulator->StopRzx();
     });
 
     lua.set_function("rzx_status", [this]() -> sol::table {
@@ -459,6 +473,14 @@ void LuaEmulator::RegisterInputAndBreakpoints(sol::state& lua)
         t["loaded"] = status.loaded;
         t["active"] = status.active;
         t["summary"] = rzx::RzxLauncher::StatusLine(status);
+        // The recording (in progress, or the last one)
+        t["recording"] = status.recording;
+        if (!status.recordPath.empty())
+        {
+            t["record_path"] = status.recordPath;
+            t["record_frames"] = status.recorder.frames;
+            t["record_summary"] = rzx::RzxLauncher::RecordLine(status);
+        }
         if (!status.loaded)
             return t;
         const rzx::PlayerStatus& player = status.player;

@@ -333,7 +333,7 @@ TEST_F(McpRouter_Test, InvokeApi_TheAnswerIsInTheText)
     args["path"] = "/api/v1/emulator/{id}/memory/big";
     result = RunTool(_registry, "invoke_api", args, *_caller);
     EXPECT_LT(result.text.size(), 4300u);
-    EXPECT_NE(result.text.find("more characters: the whole body is in structuredContent"), std::string::npos);
+    EXPECT_NE(result.text.find("more characters: response_format \"json\" gives the whole body"), std::string::npos);
     EXPECT_EQ(result.structured["body"]["bytes"].size(), 2000u);
 }
 

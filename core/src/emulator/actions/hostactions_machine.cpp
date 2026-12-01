@@ -414,6 +414,13 @@ StateNode RzxStatusValue(const rzx::SessionStatus& status)
     StateNode node = StateNode::Object();
     node["loaded"] = status.loaded;
     node["active"] = status.active;
+    // The recording: whether one runs, and its frames (the last one's after it stopped)
+    node["recording"] = status.recording;
+    if (!status.recordPath.empty())
+    {
+        node["record_path"] = status.recordPath;
+        node["record_frames"] = static_cast<uint64_t>(status.recorder.frames);
+    }
     if (!status.loaded)
         return node;
     const rzx::PlayerStatus& player = status.player;
@@ -465,6 +472,20 @@ ActionResult RzxPlay(const ActionCall& call)
         body["rzx"] = RzxStatusValue(launched.emulator->GetRzxStatus());
     return ActionResult::Success(std::move(body), launched.modelSwitched ? "Model switched; RZX playing"
                                                                          : std::string("RZX playing"));
+}
+
+ActionResult RzxRecord(const ActionCall& call)
+{
+    const std::string path = TextParam(call.value, "path").value_or("");
+    if (path.empty())
+        return BadRequest("path: the .rzx file to write");
+    const rzx::RecordResult result = call.emulator->StartRzxRecording(path);
+    if (!result.ok)
+        return Conflict(result.message);
+    StateNode body = StateNode::Object();
+    body["path"] = result.path;
+    body["rzx"] = RzxStatusValue(call.emulator->GetRzxStatus());
+    return ActionResult::Success(std::move(body), "Recording RZX to " + result.path);
 }
 
 ActionResult RzxSeek(const ActionCall& call)
@@ -796,15 +817,31 @@ std::vector<RegistrationHandle> RegisterMachineAreaActions(ActionRegistry& regis
         add("rzx.play", "Play an RZX", media, ValueKind::Press, "path, tolerant? (false), switch_model? (true)",
             "Play an RZX input recording (the model switches to the recording's).", RzxPlay, std::move(rules));
     }
+    add("rzx.record", "Record an RZX", media, ValueKind::Press, "path (the .rzx file to write)",
+        "Record an RZX input recording from now; rzx.stop, a reset or a snapshot load writes it.", RzxRecord,
+        RouteRules("POST", "/rzx/record"));
     add("rzx.stop", "Stop the RZX", media, ValueKind::Press, "",
-        "Stop playing the RZX recording; the machine runs on live.",
+        "Stop the RZX recording (writes the file) or the playback; the machine runs on live.",
         [](const ActionCall& call) {
+            if (call.emulator->IsRzxRecording())
+            {
+                const rzx::RecordResult written = call.emulator->StopRzxRecording();
+                StateNode body = StateNode::Object();
+                body["stopped"] = true;
+                body["written"] = written.ok;
+                body["path"] = written.path;
+                body["frames"] = static_cast<uint64_t>(written.frames);
+                body["rzx"] = RzxStatusValue(call.emulator->GetRzxStatus());
+                if (!written.ok)
+                    return ActionResult::Failure("Internal Error", written.message, std::move(body));
+                return ActionResult::Success(std::move(body), "RZX recording: " + written.message);
+            }
             const bool stopped = call.emulator->StopRzx();
             StateNode body = StateNode::Object();
             body["stopped"] = stopped;
             body["rzx"] = RzxStatusValue(call.emulator->GetRzxStatus());
             return ActionResult::Success(std::move(body), stopped ? "RZX playback stopped; the machine runs live"
-                                                                  : "No RZX playback was running");
+                                                                  : "No RZX playback or recording was running");
         },
         RouteRules("POST", "/rzx/stop"));
     {

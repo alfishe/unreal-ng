@@ -518,6 +518,7 @@ void CommandTyper::OnFrame()
     {
         _requested = false;
         _step = Step::Start;
+        _busyFrames = 0;
     }
 
     if (_abortRequested)
@@ -553,9 +554,12 @@ void CommandTyper::Step_()
             Fail(Failure::InputLocked, "an RZX playback owns the keyboard");
             return;
         }
+        // Keys queued before this command (an agent's tap ENTER after the previous line) are pressed first: the
+        // command waits for them, as long as a few seconds of machine time, instead of failing at once
         if (keys->IsSequenceRunning())
         {
-            Fail(Failure::KeyboardBusy, "other keyboard input is still being typed");
+            if (++_busyFrames > kBusyWaitFrames)
+                Fail(Failure::KeyboardBusy, "other keyboard input is still being typed");
             return;
         }
 

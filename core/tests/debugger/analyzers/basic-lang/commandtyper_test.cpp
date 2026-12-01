@@ -151,6 +151,60 @@ TEST_P(CommandTyper_Test, NumberedLineIsStored)
     EXPECT_EQ(r.outcome, Outcome::Stored) << Describe(r);
 }
 
+namespace
+{
+/// Line numbers of the BASIC program, PROG to VARS (number big-endian, length little-endian)
+std::vector<int> ProgramLines(const std::function<uint8_t(uint16_t)>& peek)
+{
+    const auto word = [&](uint16_t a) { return static_cast<uint16_t>(peek(a) | (peek(static_cast<uint16_t>(a + 1)) << 8)); };
+    std::vector<int> lines;
+    uint16_t at = word(0x5C53);
+    const uint16_t vars = word(0x5C4B);
+    while (at + 4 <= vars && lines.size() < 100)
+    {
+        lines.push_back((peek(at) << 8) | peek(static_cast<uint16_t>(at + 1)));
+        at = static_cast<uint16_t>(at + 4 + word(static_cast<uint16_t>(at + 2)));
+    }
+    return lines;
+}
+}  // namespace
+
+/// A line typed without ENTER, ENTER tapped through the keyboard queue, the next line typed at once (what an agent
+/// does: type, tap ENTER, type): the next line waits for the queued tap instead of failing keyboard_busy
+TEST_P(CommandTyper_Test, QueuedTapIsPressedBeforeTheNextLine)
+{
+    Ready();
+    ASSERT_FALSE(HasFatalFailure());
+
+    const auto peek = [this](uint16_t address) { return SysVar(address); };
+
+    ASSERT_EQ(Run("10 PRINT 1", Options(false)).outcome, Outcome::Typed);
+    ASSERT_TRUE(ProgramLines(peek).empty()) << "no program yet";
+    _keys->TapKey("enter");
+    ASSERT_TRUE(_keys->IsSequenceRunning()) << "the tap is still queued";
+    const CommandTyper::Result r = Run("20 PRINT 2");
+    EXPECT_EQ(r.outcome, Outcome::Stored) << Describe(r);
+
+    // The tapped ENTER was taken by the ROM: line 10 was not lost and cleared over by the next line
+    RunFrames(5);  // the editor finishes moving the line in after the point that tells it was stored
+    EXPECT_EQ(ProgramLines(peek), (std::vector<int>{10, 20}));
+}
+
+/// ENTER tapped right after a typed line: the ROM keeps the last two keys for five interrupts after their release
+/// and takes a new key only into a free slot; a tap held for two frames while both slots were busy was lost
+TEST_P(CommandTyper_Test, TapRightAfterTypingIsTaken)
+{
+    Ready();
+    ASSERT_FALSE(HasFatalFailure());
+
+    const auto peek = [this](uint16_t address) { return SysVar(address); };
+    ASSERT_EQ(Run("10 LET s=0", Options(false)).outcome, Outcome::Typed);
+    _keys->TapKey("enter");
+    ASSERT_TRUE(FinishTyping());
+    RunUntil([&] { return !ProgramLines(peek).empty(); }, 25);
+    EXPECT_EQ(ProgramLines(peek), (std::vector<int>{10}));
+}
+
 TEST_P(CommandTyper_Test, SyntaxErrorIsReportedAndNothingRuns)
 {
     Ready();

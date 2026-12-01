@@ -165,6 +165,10 @@ private:
     EmulatorContext* _context = nullptr;
     mutable std::mutex _mutex;
 
+    /// Frames Start waits for keys queued before the command (taps, typed text) to finish: 5 s of machine time
+    static constexpr uint32_t kBusyWaitFrames = 250;
+    uint32_t _busyFrames = 0;   ///< frames waited so far (emulator thread)
+
     // Request (under _mutex)
     bool _requested = false;
     bool _abortRequested = false;

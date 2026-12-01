@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <optional>
 #include <string>
 
@@ -196,4 +197,24 @@ TEST_F(SnapshotLauncher48_Test, A48kZ80LoadsWithoutASwitch)
     EXPECT_TRUE(result.ok) << result.message;
     EXPECT_FALSE(result.modelSwitched);
     EXPECT_TRUE(result.requiredModel.empty());
+}
+
+/// A file that is not there is named as missing, with the folder a relative path is taken from: agents give a path
+/// relative to their own folder (agent efficiency R3) and got "failed to load (the log has the loader's reason)"
+TEST_F(SnapshotLauncher_Test, AMissingFileSaysSoAndNamesTheFolder)
+{
+    _request.path = "no-such-dir-launcher-test/aytest.sna";
+    SnapshotLoadResult result = SnapshotLauncher::Load(_request);
+    EXPECT_FALSE(result.ok);
+    EXPECT_FALSE(result.modelSwitched);
+    EXPECT_NE(result.message.find("no such file 'no-such-dir-launcher-test/aytest.sna'"), std::string::npos)
+        << result.message;
+    EXPECT_NE(result.message.find("give an absolute path"), std::string::npos) << result.message;
+
+    // Absolute on every host ("/x" has no drive on Windows, so it is relative there)
+    _request.path = (std::filesystem::current_path() / "no-such-dir-launcher-test" / "aytest.sna").string();
+    result = SnapshotLauncher::Load(_request);
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(result.message.find("no such file"), std::string::npos) << result.message;
+    EXPECT_EQ(result.message.find("relative"), std::string::npos) << "an absolute path needs no hint: " << result.message;
 }

@@ -18,7 +18,7 @@ envelope in [transports.md](transports.md); every tool takes `target`,
 ```text
 emulator_manage {"action":"list_models"}                 # creatable flags before choosing
 emulator_manage {"action":"server"}                      # build fingerprint (branch/commit)
-emulator_manage {"action":"create","model":"PENTAGON"}   # → structuredContent.emulators[0].id
+emulator_manage {"action":"create","model":"PENTAGON"}   # the text names the new id
 emulator_manage {"action":"preset","model":"48K","cards":["edge.1=kempston"]}   # or: the whole lab machine in one call (below)
 control_execution {"action":"run_frames","frames":100}   # pause + synchronous advance
 control_execution {"action":"step"}                      # single instruction
@@ -153,7 +153,7 @@ EMU_ID=$(curl -s -X POST "http://localhost:8090/api/v1/emulator/start" \
 echo "EMU_ID=$EMU_ID"
 ```
 
-MCP equivalent (returns `structuredContent.emulators[0].id` on create, and
+MCP equivalent (names the new id in its text on create, and
 `target: "auto"` reuses the single existing instance):
 
 ```bash
@@ -269,7 +269,7 @@ curl -s "$BASE/emulator/$EMU_ID/capture/screen" | jq '{format, width, height, si
 
 MCP: `inspect_state` with `aspects: ["screen_ocr"]` /
 `["screen_digest"]` / `["screen_image"]`. Read the digest from
-`structuredContent.screen_digest.combined` (the text summary line shows the same combined value).
+the text summary line (`screen_digest.combined` of the JSON with `response_format:"json"`).
 To compare digests across instances, create them with `ram_power_on:"zero"`
 (see [machines.md](machines.md)) — the default random power-on noise in screen
 pages 5 and 7 makes digests differ run to run.

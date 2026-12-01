@@ -56,6 +56,24 @@
         "scan may need more";
     paths["/api/v1/emulator/{id}/keyboard/combo"]["post"]["responses"]["400"]["description"] = "Unknown key, or count / gap_frames out of range";
 
+    // POST /api/v1/emulator/{id}/keyboard/schedule
+    addKeyboardIdParam("/api/v1/emulator/{id}/keyboard/schedule", "post");
+    {
+        Json::Value& op = paths["/api/v1/emulator/{id}/keyboard/schedule"]["post"];
+        op["summary"] = "Queue timed keys for the frames that run next";
+        op["description"] =
+            "Items F:KEY[+KEY...][*H]: the key(s) pressed F frames from the start of the schedule and held H frames "
+            "(default 2), e.g. \"10:p*20, 40:o*30, 80:caps+1\". The frames that run next play it: run_frames, "
+            "run_until, resume. Keys queued before go first; a press may wait a few frames for the ROM's key rules "
+            "(a repeated key 5 frames released, two KSTATE slots). A bad item queues nothing.";
+        Json::Value& keys = op["requestBody"]["content"]["application/json"]["schema"]["properties"]["keys"];
+        keys["oneOf"][0]["type"] = "string";
+        keys["oneOf"][1]["type"] = "array";
+        keys["oneOf"][1]["items"]["type"] = "string";
+        op["responses"]["200"]["description"] = "Queued";
+        op["responses"]["400"]["description"] = "A bad item (named), nothing queued";
+    }
+
     // POST /api/v1/emulator/{id}/keyboard/type
     addKeyboardIdParam("/api/v1/emulator/{id}/keyboard/type", "post");
     paths["/api/v1/emulator/{id}/keyboard/type"]["post"]["summary"] = "Type text sequence";

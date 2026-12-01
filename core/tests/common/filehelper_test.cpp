@@ -1462,3 +1462,13 @@ TEST_F(FileHelper_Test, UserDataFolders)
     EXPECT_TRUE(FileHelper::DeleteFolder(root)) << "already gone: nothing to do";
     EXPECT_FALSE(FileHelper::CreateFolders(""));
 }
+
+// A file a load did not find: the answer names the folder a relative path is taken from (agents give paths relative
+// to their own folder); an absolute path needs no hint
+TEST(FileHelper_RelativePathHint, NamesTheFolderForARelativePathOnly)
+{
+    EXPECT_NE(FileHelper::RelativePathHint("game.tap").find("give an absolute path"), std::string::npos);
+    EXPECT_NE(FileHelper::RelativePathHint("game.tap").find(std::filesystem::current_path().string()), std::string::npos);
+    EXPECT_EQ(FileHelper::RelativePathHint((std::filesystem::current_path() / "game.tap").string()), "");
+    EXPECT_EQ(FileHelper::RelativePathHint(""), "");
+}

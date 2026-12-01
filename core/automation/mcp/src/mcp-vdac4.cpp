@@ -143,7 +143,7 @@ void RegisterVdac4EspMemory(ToolRegistry& registry)
         "vdac4_esp_memory",
         "Read the TS-Conf VDAC4 board's ESP32-S3 memory (the TSL-VDAC4 model): bytes at a D-bus / I-bus / SRAM "
         "address, or with app=true at an address of the running app's ELF image (DOOM, R-Type VDAC4; the sections "
-        "`vdac4_state` lists). A hex dump in the text, {address, size, app, hex} in structuredContent. Read-only, no "
+        "`vdac4_state` lists). A hex dump in the text, {address, size, app, hex} with response_format json. Read-only, no "
         "pause (GET /vdac4/esp/memory). Finds the game state a haptic profile's `cpu: esp` probes watch.",
         std::move(schema),
         [](const Json::Value& args, IApiCaller& caller, ToolCallback done, const ProgressFn&) {
@@ -205,7 +205,7 @@ void RegisterVdac4State(ToolRegistry& registry)
     schema["properties"]["log"]["minimum"] = 0;
     schema["properties"]["log"]["maximum"] = 256;
     schema["properties"]["log"]["description"] =
-        "Recent ESP log lines in structuredContent (default 50, at most 256; the text shows the last 10 of them)";
+        "Recent ESP log lines with response_format json (default 50, at most 256; the text shows the last 10 of them)";
 
     registry.Register(
         "vdac4_state",
