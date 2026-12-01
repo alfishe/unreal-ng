@@ -562,10 +562,11 @@ inline pybind11::dict PythonRunUntil(Emulator& self, const pybind11::kwargs& kwa
     framewatch::Spec spec;
     unsigned maxFrames = 0;
     bool breakpoints = false;
+    framewatch::RunSetup setup;
     std::string error;
     if (!shared)
         error = "no emulator";
-    else if (!framewatch::RunOptions(WatchKwargsPy(kwargs), spec, maxFrames, breakpoints, error) && error.empty())
+    else if (!framewatch::RunOptions(WatchKwargsPy(kwargs), spec, maxFrames, breakpoints, setup, error) && error.empty())
         error = "bad options";
     if (!error.empty())
     {
@@ -578,7 +579,7 @@ inline pybind11::dict PythonRunUntil(Emulator& self, const pybind11::kwargs& kwa
     execution::RunReply reply;
     {
         py::gil_scoped_release release;
-        reply = execution::RunControl(shared).RunUntil(requester, spec, maxFrames, breakpoints);
+        reply = execution::RunControl(shared).RunUntil(requester, spec, maxFrames, breakpoints, setup);
     }
     if (reply.status == execution::RunReply::Status::Revoked)
         throw std::runtime_error(reply.message);
@@ -2334,7 +2335,7 @@ namespace PythonBindings
                py::arg("client") = "python")
             .def("release_control", [](Emulator& self) { execution::script::ReleaseControl(self, execution::Origin::Python); },
                  "End the automation session")
-            .def("reset", [](Emulator& self, bool hard) { self.Reset(hard); }, py::arg("hard") = false,
+            .def("reset", [](Emulator& self, bool hard) { self.ResetFromHost(hard); }, py::arg("hard") = false,
                  "Reset emulator: soft (the reset button) by default; hard=True is a power cycle (the ZX Next runs its "
                  "boot ROM and firmware again)")
             .def("request_nmi", &Emulator::RequestNMI, "Pulse the Z80 NMI line (vector #0066)")
@@ -6954,12 +6955,12 @@ namespace PythonBindings
                 ctx->pDebugManager->GetKeyboardManager()->TypeTRDOSCommand(keyword, argument);
                 return true;
             }, "Type TR-DOS command with argument", py::arg("keyword"), py::arg("argument") = "")
-            .def("key_release_all", [](Emulator& self) {
+            .def("key_release_all", [](Emulator& self) -> bool {
                 auto* ctx = self.GetContext();
-                if (ctx && ctx->pDebugManager->GetKeyboardManager()) {
-                    ctx->pDebugManager->GetKeyboardManager()->ReleaseAllKeys();
-                }
-            }, "Release all currently pressed keys")
+                if (ctx && ctx->pDebugManager->GetKeyboardManager())
+                    return ctx->pDebugManager->GetKeyboardManager()->ReleaseAllKeys();
+                return false;
+            }, "Release all currently pressed keys and drop a queued key sequence: True when one was dropped")
             .def("key_is_running", [](Emulator& self) -> bool {
                 auto* ctx = self.GetContext();
                 if (!ctx || !ctx->pDebugManager->GetKeyboardManager()) return false;

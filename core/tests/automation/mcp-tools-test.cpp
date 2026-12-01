@@ -2860,6 +2860,47 @@ TEST_F(McpTools_Test, TypeInput_Type_PostsKeyboardTypeWithText)
     EXPECT_EQ(_caller->Last("POST", "/api/v1/emulator/emu-1/keyboard/type")->body["text"].asString(), "LOAD \"\"");
 }
 
+// One call proves a fix: run_until sends keys and record with the rules
+TEST_F(McpTools_Test, ControlExecution_RunUntil_SendsKeysAndRecord)
+{
+    Json::Value reply;
+    reply["met"] = true;
+    reply["text"] = "TTD recording started; keys played; met at frame 60 after 50 frames (if), PC #8000, 3 ms; paused";
+    _caller->routes["POST /api/v1/emulator/emu-1/run_until"] = {200, reply};
+
+    Json::Value args;
+    args["action"] = "run_until";
+    args["condition"] = "M(#816B) = 0";
+    args["keys"] = "10:p*20, 40:o*30";
+    args["record"] = true;
+    mcp::ToolResult result = RunTool(*_registry, "control_execution", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    const auto* call = _caller->Last("POST", "/api/v1/emulator/emu-1/run_until");
+    ASSERT_NE(call, nullptr);
+    EXPECT_EQ(call->body["keys"].asString(), "10:p*20, 40:o*30");
+    EXPECT_TRUE(call->body["record"].asBool());
+    EXPECT_EQ(result.text, reply["text"].asString());
+}
+
+// release_all names a queued schedule it dropped (it would press its keys in the next run)
+TEST_F(McpTools_Test, TypeInput_ReleaseAllNamesADroppedSchedule)
+{
+    Json::Value reply;
+    reply["success"] = true;
+    reply["sequence_dropped"] = true;
+    _caller->routes["POST /api/v1/emulator/emu-1/keyboard/release_all"] = {200, reply};
+    Json::Value args;
+    args["action"] = "release_all";
+    mcp::ToolResult result = RunTool(*_registry, "type_input", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_NE(result.text.find("the queued key schedule was dropped too"), std::string::npos) << result.text;
+
+    reply["sequence_dropped"] = false;
+    _caller->routes["POST /api/v1/emulator/emu-1/keyboard/release_all"] = {200, reply};
+    result = RunTool(*_registry, "type_input", args, *_caller);
+    EXPECT_EQ(result.text.find("dropped"), std::string::npos) << result.text;
+}
+
 // R4: a key schedule goes to the route as given (a list or one text); without keys it says what to write
 TEST_F(McpTools_Test, TypeInput_ScheduleForwardsKeys)
 {

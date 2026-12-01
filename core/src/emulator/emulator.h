@@ -633,6 +633,11 @@ public:
 
     // Emulator control cycle
     void Reset(bool hardReset = false);
+    /// The reset a user or an automation plane asks for: Reset after dropping a queued key sequence (it was meant for
+    /// the program the reset leaves). The machine's own resets (a board's reset key combo) call Reset
+    void ResetFromHost(bool hardReset = false);
+    /// A host reset or a load leaves the program a queued key sequence was meant for: it is dropped (logged)
+    void DropQueuedKeys(const char* why);
 
     /// Pulse the Z80 NMI line - accepted at the next instruction boundary
     /// (11T, PC pushed, vector #0066, IFF2<-IFF1). Safe to call while running.

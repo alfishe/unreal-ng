@@ -32,6 +32,7 @@
 #include "debugger/callbacks/scriptcallbacks.h"
 #include "debugger/debugmanager.h"
 #include "debugger/disassembler/z80disasm.h"
+#include "debugger/keyboard/debugkeyboardmanager.h"
 #include "debugger/labels/labelmanager.h"
 #include "debugger/targets/gscardtarget.h"
 #include <atomic>
@@ -2585,10 +2586,31 @@ bool Emulator::LoadSnapshotNow(SnapshotRequest& request, coordinator::OpStage& s
     // registers): start the frame again from the loaded state, so devices
     // and the video raster take their frame bases from it
     if (request.loaded)
+    {
         RestartFrame();
+        // A queued key sequence was meant for the program the snapshot replaced
+        DropQueuedKeys("snapshot load");
+    }
     else
         stage.error = request.error.empty() ? "the snapshot was not loaded" : request.error;
     return request.loaded;
+}
+
+void Emulator::ResetFromHost(bool hardReset)
+{
+    // A queued key sequence (a schedule, typed text) was meant for the program the reset leaves. Only a reset the
+    // host asks for: a machine resets itself from keys of a sequence too (the ATM3's AVR on its reset combo), and
+    // that sequence goes on
+    DropQueuedKeys("reset");
+    Reset(hardReset);
+}
+
+void Emulator::DropQueuedKeys(const char* why)
+{
+    DebugKeyboardManager* keyboard =
+        _context && _context->pDebugManager ? _context->pDebugManager->GetKeyboardManager() : nullptr;
+    if (keyboard != nullptr && keyboard->AbortSequence())
+        MLOGINFO("%s: the queued key sequence was dropped", why);
 }
 
 rzx::RzxSession& Emulator::RzxSessionLocked()

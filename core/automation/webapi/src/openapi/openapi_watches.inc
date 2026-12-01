@@ -47,6 +47,13 @@
         runProps["max_frames"]["description"] = "1..200000, default 3000";
         runProps["breakpoints"]["type"] = "boolean";
         runProps["breakpoints"]["description"] = "A breakpoint on the way ends the run (default false: skipped)";
+        runProps["keys"]["type"] = "string";
+        runProps["keys"]["description"] =
+            "A key schedule played from the run's first frame, items F:KEY[+KEY][*H] (as POST keyboard/schedule; a "
+            "list of items too). It replaces a queued schedule; the rest the run did not reach is dropped at its end";
+        runProps["record"]["type"] = "boolean";
+        runProps["record"]["description"] =
+            "Start a TTD recording before the run (left on; already recording: it goes on)";
         run["responses"]["200"]["description"] =
             "{met, outcome (met, budget, breakpoint), frames, frame, pc, ttd_frame?, ms, hit?: {frame, reasons, "
             "text_line?, stable_for?, event_fires?}, text, status, message, sp, state, stop}";

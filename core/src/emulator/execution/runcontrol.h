@@ -24,7 +24,7 @@
 
 class Emulator;
 class GSCardTarget;
-namespace framewatch { struct Spec; }
+namespace framewatch { struct Spec; struct RunSetup; }
 class EmulatorContext;
 enum EmulatorStateEnum : uint8_t;
 
@@ -157,8 +157,12 @@ public:
     /// The body says whether it got there: `hit`
     RunReply RunUntilPc(const Requester& requester, uint16_t pc, uint64_t maxTStates, bool breakpoints);
     /// Whole frames until a frame watch's spec holds at a frame end, at most `maxFrames` (0: the default)
-    /// (debugger/watch/framewatch.h): the body is framewatch::RunResultNode with `text`; a bad spec is BadRequest
+    /// (debugger/watch/framewatch.h): the body is framewatch::RunResultNode with `text`; a bad spec is BadRequest.
+    /// `setup` first: its key schedule replaces a queued one, its `record` starts a TTD recording (left on). A
+    /// schedule the run did not reach the end of is dropped when the run ends (it would press keys in a later run)
     RunReply RunUntil(const Requester& requester, const framewatch::Spec& spec, unsigned maxFrames, bool breakpoints);
+    RunReply RunUntil(const Requester& requester, const framewatch::Spec& spec, unsigned maxFrames, bool breakpoints,
+                      const framewatch::RunSetup& setup);
     /// Source level (the loaded listing, POST /listing/step_line): until PC is on another listing line; at most
     /// `maxTStates` (0: 100 frames). Conflict "No listing loaded" without one
     RunReply StepLine(const Requester& requester, uint64_t maxTStates);

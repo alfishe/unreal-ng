@@ -959,6 +959,7 @@ void DeviceScreenGLWindow::scheduleNative()
         return;
     const int64_t now = SteadyNowNs();
     int64_t wakeNs = 0;
+    _presentPolling = false;
     const int idleLimit = this->idleLimit();
     if (_presenter)
         _presenter->WantRefreshes(!_presentHidden && _idleRefreshes <= idleLimit);
@@ -996,6 +997,7 @@ void DeviceScreenGLWindow::scheduleNative()
         if (_idleRefreshes > idleLimit && !_presentSlot.Holding())
             return;
         wakeNs = now + refreshPeriodNs();
+        _presentPolling = !_presentSlot.Holding();
     }
     // A frame held (PresentSlot): its wake, a lead before the next free refresh or just after the next one for the
     // presenter's pool, if no frame comes sooner
@@ -1730,9 +1732,14 @@ void DeviceScreenGLWindow::refresh()
             }
         }
         // The timer runs while frames come; started again after an idle stop. Low-latency video: a new frame is
-        // drawn and presented now, not at the wake planned for the next refresh
-        if (!_presentTimer->isActive() || _shownInfo.atOnce)
+        // drawn and presented now, not at the wake planned for the next refresh. A wake that only polls (no frame
+        // known after the one on screen) goes now too: the frame may be due already (a paused machine stepped, its
+        // frames settled), and one that is not is left for its own time by that wake
+        if (!_presentTimer->isActive() || _shownInfo.atOnce || _presentPolling)
+        {
+            _presentPolling = false;
             _presentTimer->start(0);
+        }
         return;
     }
     requestUpdate();  // one update request however many come before it

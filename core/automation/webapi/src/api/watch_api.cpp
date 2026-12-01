@@ -76,6 +76,21 @@ bool OptionsFromBody(const HttpRequestPtr& req, std::vector<std::pair<std::strin
             options.emplace_back(key, std::to_string(value.asUInt64()));
         else if (value.isString())
             options.emplace_back(key, value.asString());
+        else if (value.isArray() && key == "keys")
+        {
+            // A key schedule as a list of items ("10:p*20", "40:o*30"), as POST /keyboard/schedule takes it
+            std::string items;
+            for (const Json::Value& item : value)
+            {
+                if (!item.isString())
+                {
+                    error = "'keys': strings like \"10:p*20\"";
+                    return false;
+                }
+                items += (items.empty() ? "" : ", ") + item.asString();
+            }
+            options.emplace_back(key, items);
+        }
         else
         {
             error = "'" + key + "': a string, a non-negative number or a boolean";
@@ -94,7 +109,8 @@ void ReplyOutcome(std::function<void(const HttpResponsePtr&)>& callback, const f
 }  // namespace
 
 /// @brief POST /api/v1/emulator/{id}/run_until - body {if?, text?, screen? (changed | stable), stable_frames?, event?,
-/// match? (any | all), max_frames? (1..200000, default 3000), breakpoints?}: whole frames until the rules hold at a
+/// match? (any | all), max_frames? (1..200000, default 3000), breakpoints?, keys? (a key schedule played from the
+/// first frame, a string or a list), record? (start a TTD recording first)}: whole frames until the rules hold at a
 /// frame end; answers {met, outcome (met | budget | breakpoint | aborted), frames, frame, pc, ttd_frame?, ms, hit?:
 /// {frame, reasons, text_line?, stable_for?, event_fires?}, text, state, stop}. A long call (LongCallPool)
 void EmulatorAPI::runUntil(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
@@ -110,13 +126,15 @@ void EmulatorAPI::runUntil(const HttpRequestPtr& req, std::function<void(const H
         framewatch::Spec spec;
         unsigned maxFrames = 0;
         bool breakpoints = false;
-        if (!OptionsFromBody(req, options, error) || !framewatch::RunOptions(options, spec, maxFrames, breakpoints, error))
+        framewatch::RunSetup setup;
+        if (!OptionsFromBody(req, options, error) ||
+            !framewatch::RunOptions(options, spec, maxFrames, breakpoints, setup, error))
         {
             BadRequest(*answer, error);
             return;
         }
         const execution::RunReply reply = execution::RunControl(emulator).RunUntil(
-            webapi_session::RequesterOf(req, emulator->GetContext()), spec, maxFrames, breakpoints);
+            webapi_session::RequesterOf(req, emulator->GetContext()), spec, maxFrames, breakpoints, setup);
         Json::Value body = reply.status == execution::RunReply::Status::Revoked ? webapi_session::RevokedBody()
                                                                                 : StateNodeToJson(reply.body);
         if (!reply.Ok() && reply.status != execution::RunReply::Status::Revoked)

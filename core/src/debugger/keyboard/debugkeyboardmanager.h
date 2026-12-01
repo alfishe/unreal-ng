@@ -113,6 +113,14 @@ private:
     std::vector<ZXKeysEnum> _tapHeldKeys;
     std::vector<PcKey> _tapHeldPcKeys;  ///< explicit PC keys of the tap in progress
 
+    /// Keys a sequence's PRESS / COMBO_PRESS holds until its RELEASE / COMBO_RELEASE (a key schedule's): an aborted
+    /// sequence lets them go. The flag: the PC keys derived from the ZX key (no explicit PC keys)
+    std::vector<std::pair<ZXKeysEnum, bool>> _sequenceHeldKeys;
+    std::vector<PcKey> _sequenceHeldPcKeys;
+
+    /// ReleaseAllKeys without dropping the queued sequence (a sequence's own RELEASE_ALL event)
+    void ReleaseAllKeysKeepingSequence();
+
     /// PC key changes go out one per frame, as fingers do: a PS/2 controller
     /// keeps one scan code at a time (the ATM Turbo 2+ firmware's INT0 handler
     /// stores into one register), so a modifier and its key sent in the same
@@ -199,8 +207,10 @@ public:
     static constexpr size_t MAX_SCHEDULE_ITEMS = 256;
     static constexpr uint32_t MAX_SCHEDULE_FRAMES = 200000;
     
-    /// Release all currently pressed keys
-    void ReleaseAllKeys();
+    /// Release all currently pressed keys and drop a queued sequence (a key schedule, typed text, taps): it would
+    /// press keys of its own in the next run
+    /// @return true when a queued sequence was dropped
+    bool ReleaseAllKeys();
 
     /// Sets the complete held-key state in one call: the keys given are held, every other injected key is
     /// released (the keys of PressKey / PressCombo and of a tap in progress; a pending sequence - taps, typed
@@ -266,8 +276,9 @@ public:
     /// @return true if sequence in progress
     bool IsSequenceRunning() const;
     
-    /// Abort current sequence execution
-    void AbortSequence();
+    /// Abort current sequence execution (the machine's reset and a snapshot load do it too)
+    /// @return true when a sequence was queued or running
+    bool AbortSequence();
     
     /// Get name of currently running sequence (if any)
     /// @return Sequence name or empty string

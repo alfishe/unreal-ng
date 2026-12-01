@@ -636,10 +636,11 @@ protected:
         framewatch::Spec spec;
         unsigned maxFrames = 0;
         bool breakpoints = false;
+        framewatch::RunSetup setup;
         std::string error;
         if (!shared)
             error = "no emulator";
-        else if (!framewatch::RunOptions(WatchOptions(opts), spec, maxFrames, breakpoints, error))
+        else if (!framewatch::RunOptions(WatchOptions(opts), spec, maxFrames, breakpoints, setup, error))
             error = error.empty() ? "bad options" : error;
         if (!error.empty())
         {
@@ -649,7 +650,7 @@ protected:
         }
         execution::script::Check(*emulator, execution::Origin::Lua);
         const execution::RunReply reply = execution::RunControl(shared).RunUntil(
-            execution::script::RequesterOf(*emulator, execution::Origin::Lua), spec, maxFrames, breakpoints);
+            execution::script::RequesterOf(*emulator, execution::Origin::Lua), spec, maxFrames, breakpoints, setup);
         if (reply.status == execution::RunReply::Status::Revoked)
             throw std::runtime_error(reply.message);
         if (!reply.Ok())
