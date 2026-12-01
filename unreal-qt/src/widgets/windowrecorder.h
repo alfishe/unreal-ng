@@ -132,6 +132,9 @@ private:
     uint64_t _tapId = 0;
     bool _capture = false;  ///< the screen keeps each new frame it shows (GPU presents, software paints)
     int _captureMisses = 0;  ///< refreshes in a row without a captured picture
+    uint64_t _pictureCalls = 0;  ///< onRefreshed calls that found a picture (a waiting miss is over when it moves)
+    /// A miss waits this long for the screen's paint, then the picture is drawn here (a screen that does not paint)
+    static constexpr int kCaptureWaitMs = 50;
     QString _videoPath;     ///< where ffmpeg writes the picture (the file itself without sound)
     QString _soundPath;     ///< the raw sound beside it (s16le stereo), muxed in at stop
     /// A picture whose frame is at most this many before the oldest waiting is of a frame in the file already

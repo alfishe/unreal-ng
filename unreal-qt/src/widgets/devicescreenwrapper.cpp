@@ -90,6 +90,7 @@ DeviceScreenWrapper::DeviceScreenWrapper(QWidget* parent, bool useGPU)
     {
         _software = new DeviceScreen(parent);
         _widget = _software;
+        connect(_software, &DeviceScreen::recordingPictureReady, this, &DeviceScreenWrapper::recordingPictureReady);
         qInfo() << "DeviceScreenWrapper: Using software rendering";
     }
 

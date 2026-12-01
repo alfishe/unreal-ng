@@ -8,6 +8,7 @@
 #include <QProcess>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTimer>
 
 #include <algorithm>
 #include <atomic>
@@ -1865,6 +1866,10 @@ bool WindowRecorder::begin(DeviceScreenWrapper* screen, const std::shared_ptr<Em
             sink->pending.push_back(std::move(sound));
         });
     connect(_screen, &DeviceScreenWrapper::refreshed, this, &WindowRecorder::onRefreshed);
+    // The software screen keeps its frames as it paints, after the refresh: the paint brings its picture in (queued:
+    // not inside the paint)
+    connect(_screen, &DeviceScreenWrapper::recordingPictureReady, this, &WindowRecorder::onRefreshed,
+            Qt::QueuedConnection);
 #ifdef __APPLE__
     // The Mac's own encoder takes frames the GPU window composes in its buffers (no copy through the CPU); the CPU
     // way stays for the software screen and Vulkan
@@ -1900,6 +1905,7 @@ void WindowRecorder::closeWriter()
     if (_screen)
     {
         disconnect(_screen, &DeviceScreenWrapper::refreshed, this, &WindowRecorder::onRefreshed);
+        disconnect(_screen, &DeviceScreenWrapper::recordingPictureReady, this, &WindowRecorder::onRefreshed);
         if (_capture)
             _screen->setRecordingCapture(false, 0);
     }
@@ -2003,6 +2009,19 @@ void WindowRecorder::onRefreshed()
         if (!_screen || !_screen->grabRecordingPicture(picture, error, _request.pictureHeight))
             return;
         pictures.push_back(std::move(picture));
+    }
+    if (!pictures.empty())
+        ++_pictureCalls;
+    else if (_capture && _captureMisses == 1)
+    {
+        // No picture of this frame yet: the paint brings it (recordingPictureReady), else the next refresh draws one.
+        // A paused machine stepped (record/frames) has no next refresh until this frame is in the file, and a screen
+        // that does not paint (offscreen, hidden) none at all: if nothing came meanwhile, the picture is drawn then
+        const uint64_t calls = _pictureCalls;
+        QTimer::singleShot(kCaptureWaitMs, this, [this, calls] {
+            if (_pictureCalls == calls && _captureMisses == 1)
+                onRefreshed();
+        });
     }
     for (size_t k = 0; k < pictures.size() && !_unpictured.empty(); ++k)
     {
