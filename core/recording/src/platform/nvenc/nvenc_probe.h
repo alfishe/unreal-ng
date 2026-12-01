@@ -5,7 +5,7 @@
 
 /// @brief NVENC hardware encoder detection
 /// Checks if NVIDIA NVENC is available on this system by probing
-/// for the nvEncodeAPI DLL and querying encoder capabilities.
+/// for the driver's NVENC library (nvEncodeAPI64.dll, libnvidia-encode.so.1) and its API version.
 class NvencProbe
 {
 public:

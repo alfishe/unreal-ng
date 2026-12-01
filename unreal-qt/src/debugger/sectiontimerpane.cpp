@@ -77,6 +77,28 @@ void Put(QTableWidget* table, int row, int column, const QString& text, const QS
         item->setToolTip(tooltip);
 }
 
+/// Widens the columns to the rows in sight, never narrower than the header, never past a cap, never back:
+/// a width the user dragged stays. The last column also takes what is left, never less than its fit
+void FitColumns(QTableWidget* table)
+{
+    const int cap = table->fontMetrics().horizontalAdvance(QStringLiteral("frame 000000 T 000000")) + 12;
+    int last = table->columnCount() - 1;
+    while (last > 0 && table->isColumnHidden(last))
+        last--;
+    // A column that was last (the stack hidden) carries the stretched width: it starts from its fit again
+    const int wasLast = table->property("fitLast").isValid() ? table->property("fitLast").toInt() : last;
+    table->setProperty("fitLast", last);
+    for (int c = 0; c <= last; c++)
+    {
+        if (table->isColumnHidden(c))
+            continue;
+        // The stretched last column keeps its fit as the floor, not the stretched width
+        const int had = c == last || c == wasLast ? 0 : table->columnWidth(c);
+        table->resizeColumnToContents(c);  // the header and the rows in sight
+        table->setColumnWidth(c, std::max(had, std::min(cap, table->columnWidth(c))));
+    }
+}
+
 /// The feature's refusal or the timer's: the sentence the planes give
 const char* const kFeatureOffHint =
     "Marker profiling is off. On times every pass between markers at full speed, net of the interrupts inside it: "
@@ -287,8 +309,8 @@ QTableWidget* SectionTimerPane::makeTable(const QStringList& columns)
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setWordWrap(false);
     table->setTextElideMode(Qt::ElideRight);
-    for (int i = 0; i + 1 < static_cast<int>(columns.size()); i++)
-        table->setColumnWidth(i, i == 0 ? 72 : 64);
+    for (int i = 0; i < static_cast<int>(columns.size()); i++)
+        table->setColumnWidth(i, table->horizontalHeader()->sectionSizeHint(i));
     return table;
 }
 
@@ -488,6 +510,7 @@ void SectionTimerPane::refresh(EmulatorContext* context, bool live)
         Put(_sections, r, 10, st.count ? tr("frame %1 T %2").arg(st.maxFrame).arg(st.maxT) : QString(),
             tr("where the longest pass started"));
     }
+    FitColumns(_sections);
 
     // The passes: at most one page a refresh
     if (!head.feature || head.passesTotal < _lastTotal)
@@ -595,8 +618,9 @@ void SectionTimerPane::showPasses()
                 words << Hex(w);
             stack = words.join(QLatin1Char(' '));
         }
-        Put(_passes, r, 8, stack);
+        Put(_passes, r, 8, stack, stack);
     }
+    FitColumns(_passes);
     if (_following && !_rows.empty())
         _passes->scrollToBottom();
     _filling = false;
