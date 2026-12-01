@@ -1115,6 +1115,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         static_cast<ObserverCallbackMethod>(&MainWindow::handleEmulatorSelectionChanged);
     messageCenter.AddObserver(NC_EMULATOR_SELECTION_CHANGED, observerInstance, selectionCallback);
 
+    // An instance announced before it runs is not adopted then (tryAdoptRemainingEmulator() takes running ones only):
+    // its start is the second chance, or the window stays empty for its whole life
+    ObserverCallbackMethod startedCallback =
+        static_cast<ObserverCallbackMethod>(&MainWindow::handleAnyEmulatorStarted);
+    messageCenter.AddObserver(NC_EMULATOR_STATE_CHANGE, observerInstance, startedCallback);
+
     ObserverCallbackMethod runControlCallback =
         static_cast<ObserverCallbackMethod>(&MainWindow::handleRunControlChanged);
     messageCenter.AddObserver(NC_RUN_CONTROL_CHANGED, observerInstance, runControlCallback);
@@ -5892,6 +5898,24 @@ void MainWindow::handleEmulatorInstanceCreated(int id, Message* message)
         }
     }
 }
+void MainWindow::handleAnyEmulatorStarted(int id, Message* message)
+{
+    Q_UNUSED(id);
+
+    // Every instance's state changes come here (MessageCenter worker thread); only a start matters, and only while
+    // the window shows no instance: decided on the UI thread, which owns _emulator
+    auto* payload = message ? dynamic_cast<SimpleNumberPayload*>(message->obj) : nullptr;
+    if (!payload || static_cast<EmulatorStateEnum>(payload->_payloadNumber) != StateRun)
+        return;
+    QMetaObject::invokeMethod(
+        this,
+        [this]() {
+            if (!_emulator && !_switchingModel)
+                tryAdoptRemainingEmulator();
+        },
+        Qt::QueuedConnection);
+}
+
 void MainWindow::handleEmulatorSelectionChanged(int id, Message* message)
 {
     Q_UNUSED(id);
@@ -6154,6 +6178,10 @@ void MainWindow::unsubscribeFromMessageBus()
     ObserverCallbackMethod selectionCallback =
         static_cast<ObserverCallbackMethod>(&MainWindow::handleEmulatorSelectionChanged);
     messageCenter.RemoveObserver(NC_EMULATOR_SELECTION_CHANGED, observerInstance, selectionCallback);
+
+    ObserverCallbackMethod startedCallback =
+        static_cast<ObserverCallbackMethod>(&MainWindow::handleAnyEmulatorStarted);
+    messageCenter.RemoveObserver(NC_EMULATOR_STATE_CHANGE, observerInstance, startedCallback);
 
     ObserverCallbackMethod runControlCallback =
         static_cast<ObserverCallbackMethod>(&MainWindow::handleRunControlChanged);
