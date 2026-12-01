@@ -4146,7 +4146,7 @@ void MainWindow::doReset(bool hard)
     if (_emulator)
     {
         // Reset handles pause/resume internally to avoid race conditions; hard adds the power cycle
-        _emulator->Reset(hard);
+        _emulator->ResetFromHost(hard);
         _lastFrameCount = 0;
         if (_statusBarManager)
             _statusBarManager->resetFpsMeasurement();  // Frame counter restarts from 0

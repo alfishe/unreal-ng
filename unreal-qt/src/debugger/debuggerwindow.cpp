@@ -2545,7 +2545,7 @@ void DebuggerWindow::resetEmulator()
 
     if (_emulator)
     {
-        _emulator->Reset();
+        _emulator->ResetFromHost();
     }
 
     // Update debugger state after the reset

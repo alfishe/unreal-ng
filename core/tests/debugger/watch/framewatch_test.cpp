@@ -9,12 +9,16 @@
 
 #include "base/featuremanager.h"
 #include "debugger/debugmanager.h"
+#include "debugger/keyboard/debugkeyboardmanager.h"
+#include "debugger/ttd/timetravelcontroller.h"
 #include "debugger/watch/framewatch.h"
 #include "emulator/cpu/core.h"
 #include "emulator/cpu/z80.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/emulatormanager.h"
+#include "emulator/execution/runcontrol.h"
+#include "emulator/io/keyboard/keyboard.h"
 #include "emulator/memory/memory.h"
 
 /// Frame watches (docs/inprogress/2026-11-03-run-until-watches, plan.md W1-W7): run_until on a counter program (one
@@ -74,7 +78,8 @@ protected:
         bool breakpoints = false;
         std::string error;
         framewatch::RunResult result;
-        if (!framewatch::RunOptions(options, spec, maxFrames, breakpoints, error))
+        framewatch::RunSetup setup;
+        if (!framewatch::RunOptions(options, spec, maxFrames, breakpoints, setup, error))
         {
             result.stop = "error";
             result.error = error;
@@ -247,4 +252,62 @@ TEST_F(FrameWatch_Test, ArmedWatchPausesTheRunningMachine)
     const uint16_t frames = static_cast<uint16_t>(Peek(0x5C78) | (Peek(0x5C79) << 8));
     EXPECT_EQ(frames, 60u) << "paused at that frame end, not frames later";
     EXPECT_FALSE(_context->pDebugManager->GetFrameWatches()->Armed()) << "a once watch goes with its hit";
+}
+
+/// One call proves a fix (agent efficiency): run_until with keys plays a schedule from its first frame and record
+/// starts a TTD recording first; a schedule the run did not reach the end of is dropped with it, not left for the
+/// next run
+TEST_F(FrameWatch_Test, RunUntilPlaysKeysAndRecordsInOneCall)
+{
+    ASSERT_NO_FATAL_FAILURE(Counter(0xA000));
+    DebugKeyboardManager* keys = _context->pDebugManager->GetKeyboardManager();
+    ASSERT_NE(keys, nullptr);
+    const execution::Requester requester{execution::Origin::WebApi, {}};
+    const auto run = [&](std::vector<std::pair<std::string, std::string>> options) {
+        framewatch::Spec spec;
+        unsigned maxFrames = 0;
+        bool breakpoints = false;
+        framewatch::RunSetup setup;
+        std::string error;
+        EXPECT_TRUE(framewatch::RunOptions(options, spec, maxFrames, breakpoints, setup, error)) << error;
+        return execution::RunControl(_emulator).RunUntil(requester, spec, maxFrames, breakpoints, setup);
+    };
+    const auto pDown = [&]() {
+        uint8_t row = 0;
+        uint8_t bit = 0;
+        return Keyboard::MatrixPosition(ZXKEY_P, row, bit) && (_context->pKeyboard->MatrixRow(row) & (1u << bit)) == 0;
+    };
+
+    // The whole schedule inside the run, with a recording
+    execution::RunReply reply = run({{"keys", "2:p*3"}, {"record", "true"}, {"if", "M(#A000) >= 10"}});
+    ASSERT_TRUE(reply.Ok()) << reply.message;
+    ASSERT_NE(reply.body.find("keys"), nullptr);
+    EXPECT_EQ(reply.body.find("keys")->s, "played");
+    EXPECT_NE(reply.message.find("TTD recording started"), std::string::npos) << reply.message;
+    ASSERT_NE(_context->pTimeTravelController, nullptr);
+    EXPECT_TRUE(_context->pTimeTravelController->IsRecording()) << "the recording stays on for the questions";
+    EXPECT_FALSE(keys->IsSequenceRunning());
+
+    // The rule holds mid-schedule: the rest goes with the run (and replaces nothing left queued)
+    ASSERT_EQ(keys->QueueSchedule({"1:o"}), "");
+    reply = run({{"keys", "3:p*20, 30:p*5"}, {"if", "M(#A000) >= 15"}});
+    ASSERT_TRUE(reply.Ok()) << reply.message;
+    EXPECT_EQ(reply.body.find("keys")->s, "cut");
+    EXPECT_NE(reply.message.find("replaced a queued schedule"), std::string::npos) << reply.message;
+    EXPECT_FALSE(keys->IsSequenceRunning()) << "nothing left for the next run";
+    EXPECT_FALSE(pDown()) << "the held key went with the schedule";
+    bool pressedLater = false;
+    for (int frame = 0; frame < 40 && !pressedLater; frame++)
+    {
+        _emulator->RunNFrames(1);
+        pressedLater = pDown();
+    }
+    EXPECT_FALSE(pressedLater);
+
+    // A bad schedule refuses before anything runs
+    const uint8_t before = Peek(0xA000);
+    reply = run({{"keys", "2:nokey"}, {"if", "M(#A000) >= 250"}});
+    EXPECT_EQ(reply.status, execution::RunReply::Status::BadRequest);
+    EXPECT_NE(reply.message.find("no ZX key named 'nokey'"), std::string::npos) << reply.message;
+    EXPECT_EQ(Peek(0xA000), before);
 }

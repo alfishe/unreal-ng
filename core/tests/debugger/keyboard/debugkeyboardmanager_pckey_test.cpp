@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "_helpers/emulatortesthelper.h"
+#include "_helpers/testpathhelper.h"
 #include "debugger/debugmanager.h"
 #include "debugger/keyboard/debugkeyboardmanager.h"
 #include "emulator/emulator.h"
@@ -117,6 +118,44 @@ TEST(DebugKeyboardManagerSchedule_Test, KeysGoDownAndUpOnTheirFrames)
     EXPECT_EQ(caps, "...........CC...");
     EXPECT_EQ(one, "...........11...");
     EXPECT_FALSE(keys->IsSequenceRunning());
+
+    EmulatorTestHelper::CleanupEmulator(emulator);
+}
+
+/// A queued schedule goes with release_all, a host reset and a snapshot load: left queued it pressed its keys in a later
+/// run (an agent's next run_frames played a schedule it had queued for the program before)
+TEST(DebugKeyboardManagerSchedule_Test, ReleaseAllResetAndLoadDropAQueuedSchedule)
+{
+    Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator("48K", LoggerLevel::LogError);
+    ASSERT_NE(emulator, nullptr);
+    EmulatorContext* context = emulator->GetContext();
+    DebugKeyboardManager* keys = emulator->GetDebugManager()->GetKeyboardManager();
+    ASSERT_NE(keys, nullptr);
+    const auto pressedInNextFrames = [&]() {
+        for (int frame = 0; frame < 8; frame++)
+        {
+            emulator->RunNFrames(1);
+            if (MatrixDown(context, ZXKEY_P))
+                return true;
+        }
+        return false;
+    };
+
+    ASSERT_EQ(keys->QueueSchedule({"2:p*3"}), "");
+    EXPECT_TRUE(keys->ReleaseAllKeys()) << "release_all says it dropped a schedule";
+    EXPECT_FALSE(keys->IsSequenceRunning());
+    EXPECT_FALSE(pressedInNextFrames());
+    EXPECT_FALSE(keys->ReleaseAllKeys()) << "nothing queued: nothing dropped";
+
+    ASSERT_EQ(keys->QueueSchedule({"2:p*3"}), "");
+    emulator->ResetFromHost();
+    EXPECT_FALSE(keys->IsSequenceRunning()) << "a reset leaves the program the schedule was for";
+    EXPECT_FALSE(pressedInNextFrames());
+
+    ASSERT_EQ(keys->QueueSchedule({"2:p*3"}), "");
+    ASSERT_TRUE(emulator->LoadSnapshot(TestPathHelper::GetTestDataPath("loaders/sna/z80flags.sna")));
+    EXPECT_FALSE(keys->IsSequenceRunning()) << "so does a snapshot load";
+    EXPECT_FALSE(pressedInNextFrames());
 
     EmulatorTestHelper::CleanupEmulator(emulator);
 }

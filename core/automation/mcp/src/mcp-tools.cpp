@@ -1905,6 +1905,15 @@ void RegisterControlExecution(ToolRegistry& registry)
     schema["properties"]["match"]["description"] = "For run_until / watch_add: any rule (default) or all at the same frame end";
     schema["properties"]["max_frames"]["type"] = "integer";
     schema["properties"]["max_frames"]["description"] = "For run_until: the frame budget, 1..200000 (default 3000)";
+    schema["properties"]["keys"]["type"] = "string";
+    schema["properties"]["keys"]["description"] =
+        "For run_until: a key schedule played from the run's first frame, items F:KEY[+KEY][*H] (pressed F frames in, "
+        "held H frames), e.g. \"10:p*20, 40:o*30\" (as type_input schedule). It replaces a queued schedule; the rest "
+        "the run did not reach is dropped when it ends";
+    schema["properties"]["record"]["type"] = "boolean";
+    schema["properties"]["record"]["description"] =
+        "For run_until: start a TTD recording before the run (left on, for find_last / cause_chain on the run; "
+        "already recording: it goes on). With keys and a condition, one call proves a fix after load_software";
     schema["properties"]["then"]["type"] = "string";
     schema["properties"]["then"]["enum"] = Json::Value(Json::arrayValue);
     schema["properties"]["then"]["enum"].append("pause");
@@ -2009,7 +2018,8 @@ void RegisterControlExecution(ToolRegistry& registry)
         "without breakpoints or device waits, as a TTD tool edit; it works paused or running. "
         "wait blocks until something a debugger shows changes (a stop, a run start, a tool edit, a watch hit) or "
         "timeout_ms passes. run_until runs whole frames until a rule holds at a frame end (condition, text on screen, "
-        "screen changed / stable, a game event; max_frames) and answers where in one call. watch_add arms the same "
+        "screen changed / stable, a game event; max_frames) and answers where in one call; keys plays a key schedule "
+        "and record starts a TTD recording in the same call. watch_add arms the same "
         "rules on the running machine (then pause / notify, once, label), watch_list / watch_remove (watch_id) manage "
         "them; a hit is pushed as watch_hit on the WebSocket debug.events and wakes wait. "
         "Stepping actions automatically include the new register snapshot. "
@@ -2390,7 +2400,7 @@ void RegisterControlExecution(ToolRegistry& registry)
                             body[key] = args[key];
                     // Named arrays: an initializer_list in each arm of ?: had its backing array end before the loop
                     // ran (gcc 13 -O3 without LTO sent neither max_frames nor label)
-                    static const std::vector<const char*> kRunKeys{"max_frames", "breakpoints"};
+                    static const std::vector<const char*> kRunKeys{"max_frames", "breakpoints", "keys", "record"};
                     static const std::vector<const char*> kWatchKeys{"label", "then", "once"};
                     for (const char* key : run ? kRunKeys : kWatchKeys)
                         if (args.isMember(key))
@@ -6263,7 +6273,14 @@ void RegisterTypeInput(ToolRegistry& registry)
             }
             if (action == "release_all")
             {
-                ResolveAndForward(args, "POST", "/keyboard/release_all", nullptr, caller, "Released all keys", done);
+                // The route says whether a queued schedule went with the keys (it would press them again)
+                ResolveAndForward(args, "POST", "/keyboard/release_all", nullptr, caller, "Released all keys",
+                                  [done](ToolResult result) {
+                                      if (!result.isError && result.structured.isObject() &&
+                                          result.structured.get("sequence_dropped", false).asBool())
+                                          result.text += "; the queued key schedule was dropped too";
+                                      done(std::move(result));
+                                  });
                 return;
             }
             if (action == "type")

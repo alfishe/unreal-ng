@@ -8,8 +8,10 @@
 #include "common/uuid.h"
 #include "debugger/debugerror.h"
 #include "debugger/debugmanager.h"
+#include "debugger/keyboard/debugkeyboardmanager.h"
 #include "debugger/listing/listingparser.h"
 #include "debugger/targets/gscardtarget.h"
+#include "debugger/ttd/ttdcontrol.h"
 #include "debugger/watch/framewatch.h"
 #include "emulator/cpu/core.h"
 #include "emulator/cpu/z80.h"
@@ -1030,27 +1032,81 @@ RunReply RunControl::RunUntilPc(const Requester& requester, uint16_t pc, uint64_
 RunReply RunControl::RunUntil(const Requester& requester, const framewatch::Spec& spec, unsigned maxFrames,
                               bool breakpoints)
 {
+    return RunUntil(requester, spec, maxFrames, breakpoints, framewatch::RunSetup{});
+}
+
+RunReply RunControl::RunUntil(const Requester& requester, const framewatch::Spec& spec, unsigned maxFrames,
+                              bool breakpoints, const framewatch::RunSetup& setup)
+{
     if (!_emulator)
         return Missing();
-    if (HeldByOther(_emulator->GetContext(), requester))
+    EmulatorContext* context = _emulator->GetContext();
+    if (HeldByOther(context, requester))
         return HeldReply("step");
-    const framewatch::RunResult result = framewatch::RunUntil(_emulator->GetContext(), spec, maxFrames, breakpoints);
-    if (result.stop == "error")
-    {
+    const auto refuse = [this](RunReply::Status status, const std::string& error, const std::string& message) {
         RunReply refusal;
-        refusal.status = RunReply::Status::BadRequest;
-        refusal.error = "Bad Request";
-        refusal.message = result.error;
+        refusal.status = status;
+        refusal.error = error;
+        refusal.message = message;
         refusal.body["emulator_id"] = _emulator->GetId();
         return refusal;
+    };
+
+    // The key schedule first (a bad item refuses before a recording starts), replacing a queued one
+    DebugKeyboardManager* keyboard =
+        context != nullptr && context->pDebugManager != nullptr ? context->pDebugManager->GetKeyboardManager() : nullptr;
+    const bool withKeys = !setup.keys.empty();
+    bool replaced = false;
+    if (withKeys)
+    {
+        if (keyboard == nullptr)
+            return refuse(RunReply::Status::BadRequest, "Bad Request", "keys: this machine has no debug keyboard");
+        replaced = keyboard->IsSequenceRunning();
+        keyboard->AbortSequence();
+        const std::string keysError = keyboard->QueueSchedule({setup.keys});
+        if (!keysError.empty())
+            return refuse(RunReply::Status::BadRequest, "Bad Request", "keys: " + keysError);
     }
-    const std::string text = framewatch::RunResultText(result);
+    std::string recording;
+    if (setup.record)
+    {
+        const ttd::TTDReply started = ttd::TTDControl(context).Execute({"start", {}});
+        if (!started.Ok())
+        {
+            if (withKeys)
+                keyboard->AbortSequence();
+            return refuse(RunReply::Status::Failed, "Conflict", "record: " + started.message);
+        }
+        const StateNode* already = started.body.find("already_active");
+        recording = already != nullptr && already->b ? "TTD was recording" : "TTD recording started";
+    }
+
+    const framewatch::RunResult result = framewatch::RunUntil(context, spec, maxFrames, breakpoints);
+    // The schedule's rest would press keys in the next run: it goes with this one
+    const bool cut = withKeys && keyboard->IsSequenceRunning();
+    if (cut)
+        keyboard->AbortSequence();
+    if (result.stop == "error")
+        return refuse(RunReply::Status::BadRequest, "Bad Request", result.error);
+
+    std::string text;
+    if (!recording.empty())
+        text += recording + "; ";
+    if (withKeys)
+        text += std::string(cut ? "keys played until the run ended, the rest dropped"
+                                : "keys played") +
+                (replaced ? " (they replaced a queued schedule)" : "") + "; ";
+    text += framewatch::RunResultText(result);
     RunReply reply = Finish(text);
     if (!reply.Ok())
         return reply;
     const StateNode node = framewatch::RunResultNode(result);
     for (const auto& [key, value] : node.members)
         reply.body[key] = value;
+    if (withKeys)
+        reply.body["keys"] = cut ? "cut" : "played";
+    if (setup.record)
+        reply.body["recording"] = true;
     reply.body["text"] = text;
     AddStop(reply);
     return reply;
