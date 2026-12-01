@@ -242,10 +242,11 @@ The side tab **Section timer**, right after Devices on every machine, is the mar
 |-----|------|
 | Profiling, Start, Stop, Clear | the feature `sectiontimer` on / off (on starts the timer with the default markers, off frees all of it); **Start** again with the pairs listed and Stack words (the results start afresh; break conditions set elsewhere are dropped), **Stop**, **Clear** |
 | State | `Running · 2 pair(s) · 1520 passes · 3040 marker hits`, the ring's size once it turned, unpaired passes, a stop on a slow pass |
-| Opcode markers, Stack words | the opcode markers on / off where the machine allows them, the core's explanation in the line under it and in the tooltip (a Sprinter's and a Next's `LD r,r` are their own: the box is off); Stack words is taken at the next Start |
+| Opcode markers, Stack words | the opcode markers on / off where the machine allows them; the line under it shows the pairs in short (`op1 LD B,B → LD C,C · op2 LD D,D → LD E,E`), the core's explanation in its tooltip (and in the line when they are off) (a Sprinter's and a Next's `LD r,r` are their own: the box is off); Stack words is taken at the next Start |
 | Add, Edit, Delete | an inline editor (Address / Opcode, `name=ENTRY:EXIT[,EXIT]` or `name=START:END`, Apply, Cancel); a refused pair keeps the editor open with the core's words under it in red |
-| Sections | a row a pair: Section, Pair, Count, Min, Avg, Max, Net avg, Net max, Int, Last, Max at (frame and T); double click or the menu: the main CPU's code at the entry or an exit |
-| Passes | `#`, Section, Frame, T, Gross, Net, Int, SP, Stack: the ring's newest 256 rows while it follows; scrolled to the top, the 256 before (at most 2048 held), **Newest** follows again |
+| Legend | `T = T-states from the start marker to the end marker · no INT = without the interrupt handlers that ran in between`; every column header has a tooltip |
+| Sections | a row a pair: Section, Markers (`LD B,B → LD C,C` or `#8083 → #80D0`), Passes, Min T, Avg T, Max T, Avg no INT (min / max in its tooltip), With INT, Last T, Longest at (frame and T); double click or the menu: the main CPU's code at the entry or an exit |
+| Passes | `#`, Section, Frame, At T (in the frame), T, T no INT, INT, SP, Stack top (the 8 words in its tooltip): the ring's newest 256 rows while it follows; scrolled to the top, the 256 before (at most 2048 held), **Newest** follows again |
 
 - **Reads.** `Emulator::read_section_timer(offset, limit)`, the timer's result as every plane gives it
   (`SectionTimerAnalyzer::ToJson`): in process `GetResult` on the views' thread under the analyzer's lock only (the

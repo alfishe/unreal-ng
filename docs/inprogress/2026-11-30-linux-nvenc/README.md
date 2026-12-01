@@ -100,8 +100,9 @@ recording goes the ffmpeg way, logged.
 
 ### 4. Window recorder
 
-Out of scope here. On Linux it hands ffmpeg NV12 read back from the GPU; the same stage could take it later
-(measure first: 1080p window recording, ffmpeg ~20-25 %).
+Done as a follow-up (2026-11-30): the window recorder's NV12 frames go into `NvencSession` on Linux and Windows,
+variable-rate timestamps through `Mp4Muxer`, ffmpeg muxes at stop. See `recording-system.md`, "Window recording
+through NVENC".
 
 ## Phases
 
@@ -130,7 +131,11 @@ Out of scope here. On Linux it hands ffmpeg NV12 read back from the GPU; the sam
 
   No lost frames; files: same picture, BT.709 / sRGB tags, AAC track, durations, clean decode; H.264 High profile.
 - macOS (.20): core-tests build with zero warnings (stubs, no NVENC).
-- Left out: the window recorder (section 4).
+- Window recorder (section 4, follow-up): .74 1080p H.264, 3 interleaved rounds: ffmpeg 11-17 % -> 0 %, writer
+  p50 3.4-4.4 -> 1.2-1.6 ms per frame, first frame +0.3 s (CUDA context); H.265 MKV / MP4 (hvc1), no-sound MP4 checked
+  with ffprobe. .40 (MSVC, zero warnings): 14 tests; live ffmpeg 3-6 % -> 0 %. Found on the way: `FFmpegProbe`
+  deadlocked on the Windows pipe (`ffmpeg -encoders` > 4 KB), so the Windows window recorder never saw a hardware
+  encoder; fixed (`FFmpegProbe_Test.EncoderList_ReadsTheWholeList`). Maxwell HEVC refused B-frames: caps query.
 
 ## Decisions (owner)
 

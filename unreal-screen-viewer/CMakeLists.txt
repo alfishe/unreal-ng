@@ -162,7 +162,7 @@ if(APPLE)
         COMMAND codesign --force --deep --options runtime --entitlements "${ROOT_DIR}/install/macos/entitlements.plist" --sign - "${SCREEN_VIEWER_STAGING_DIR}/Screen Viewer.app"
         
         # 5. Create DMG from staging
-        COMMAND hdiutil create -volname "UnrealNG-ScreenViewer" -srcfolder "${SCREEN_VIEWER_STAGING_DIR}" -ov -format UDZO "${CMAKE_BINARY_DIR}/packages/UnrealNG-ScreenViewer.dmg"
+        COMMAND ${CMAKE_COMMAND} "-DVOLNAME=UnrealNG-ScreenViewer" "-DSRCFOLDER=${SCREEN_VIEWER_STAGING_DIR}" "-DDMG=${CMAKE_BINARY_DIR}/packages/UnrealNG-ScreenViewer.dmg" -P "${CMAKE_CURRENT_LIST_DIR}/../cmake/HdiutilCreate.cmake"
         
         DEPENDS ${PROJECT_NAME}
         COMMENT "Creating individual macOS DMG package for Screen Viewer (signed with entitlements)"
