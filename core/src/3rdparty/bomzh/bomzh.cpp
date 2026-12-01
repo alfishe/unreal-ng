@@ -33,6 +33,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <bit>                               /* unreal-ng: std::countl_zero (bz_zenc) */
 
 struct bz_s
 {
@@ -131,8 +132,7 @@ uint16_t bz_zenc (int32_t zi)
 	if (zi <= 0)
 		return 0;
 	v = (uint32_t)zi;
-	for (e = 30; !(v >> e); e--)
-		;
+	e = 31 - std::countl_zero (v);           /* unreal-ng: the leading one at once, as the loop found it */
 	if (e < 11)
 		return (uint16_t)v;                     /* «денормалы»: значение как есть        */
 	return (uint16_t)(((e - 10) << 11) | ((v >> (e - 11)) & 0x7FF));
@@ -351,6 +351,213 @@ static void segment (bz_t *bz, poly_t *p, int y, int x0, int n, int first)
 	bz->st.seg_cwrite += cw;
 }
 
+/* unreal-ng: segment without the bench hooks, the same result to the bit. The fields it reads stay in locals
+ * and the counters are summed locally: every SDRAM byte store goes through uint8_t* and would otherwise make the
+ * compiler reload all of them after it. */
+template <int M, int LIN>   /* the mode and texture layout as constants, or -1: read at run time */
+static void segment_fast (bz_t *bz, poly_t *p, int y, int x0, int n, int first, int32_t carry[2])
+{
+	static const int32_t R[17] = { 0, 65536, 32768, 21845, 16384, 13107, 10922, 9362, 8192,
+	                               7281, 6553, 5957, 5461, 5041, 4681, 4369, 4096 };
+	const int mode = M >= 0 ? M : p->mode;
+	const int light = mode & BZ_M_LIGHT, trans = mode & BZ_M_TRANS;
+	const int sky = (mode & BZ_M_SKY) != 0;
+	const int ztest = sky || (mode & BZ_M_ZTEST);
+	const int zgt = !sky && (mode & BZ_M_ZGT);
+	const int zwrite = !sky && (mode & BZ_M_ZWRITE);
+	const int persp_mode = (mode & BZ_M_PERSP) != 0, warp = (mode & BZ_M_WARP) != 0, key = (mode & BZ_M_KEY) != 0;
+	uint8_t *const mem = bz->mem;
+	const uint32_t mask = bz->mask;
+	const uint32_t row = (uint32_t)y * (uint32_t)bz->S;
+	const uint32_t zbase = bz->zaddr + 2 * row, fbase = bz->fb[bz->draw] + row;
+	const uint8_t *const colormap = bz->colormap;
+	const int32_t *const turb = bz->turb;
+	const int phase = bz->phase;
+	const uint32_t amap = bz->amap;
+	const int t_lin = LIN >= 0 ? LIN : bz->t_lin, t_wl = bz->t_wl, t_hl = bz->t_hl, t_lw = bz->t_lw, t_lh = bz->t_lh;
+	const uint32_t t_addr = bz->t_addr, t_ls = (uint32_t)bz->t_ls;
+	const uint32_t l_addr = bz->l_addr, l_smin = (uint32_t)bz->l_smin, l_tmin = (uint32_t)bz->l_tmin;
+	const int l_stride = bz->l_stride, l_rows = bz->l_rows, l_shift = bz->l_shift;
+	int       lm_iu = p->lm_iu, lm_iv = p->lm_iv;
+	uint64_t  raster = 0, zfail = 0, keyed = 0, written = 0, treads = 0, tmiss = 0, lmf = 0;
+	int32_t   s0 = 0, t0 = 0, ds = 0, dt = 0;
+	int       k, zr = 0, zw = 0, cr = 0, cw = 0;
+	const uint32_t g0a = (uint32_t)p->g[0][1], g1a = (uint32_t)p->g[1][1], g2a = (uint32_t)p->g[2][1],
+	               g3a = (uint32_t)p->g[3][1];
+	uint32_t  zi_u = (uint32_t)grad (p->g[0], x0, y), s_u = 0, t_u = 0, l_u = (uint32_t)grad (p->g[3], x0, y);
+
+	bz->st.seg++;
+	if (persp_mode)
+	{
+		int32_t s1, t1;
+		if (first)
+		{
+			s0 = persp (grad (p->g[1], x0, y), grad (p->g[0], x0, y));
+			t0 = persp (grad (p->g[2], x0, y), grad (p->g[0], x0, y));
+		}
+		else
+		{   /* the previous piece's end: the same values */
+			s0 = carry[0];
+			t0 = carry[1];
+		}
+		s1 = persp (grad (p->g[1], x0 + n, y), grad (p->g[0], x0 + n, y));
+		t1 = persp (grad (p->g[2], x0 + n, y), grad (p->g[0], x0 + n, y));
+		carry[0] = s1;
+		carry[1] = t1;
+		bz->st.divides += first ? 2 : 1;
+		ds = (int32_t)asr64 (((int64_t)s1 - s0) * R[n], 16);
+		dt = (int32_t)asr64 (((int64_t)t1 - t0) * R[n], 16);
+		s_u = (uint32_t)s0;
+		t_u = (uint32_t)t0;
+	}
+	else
+	{
+		s_u = (uint32_t)grad (p->g[1], x0, y);
+		t_u = (uint32_t)grad (p->g[2], x0, y);
+	}
+	const uint32_t s_step = persp_mode ? (uint32_t)ds : g1a, t_step = persp_mode ? (uint32_t)dt : g2a;
+
+	for (k = 0; k < n; k++, zi_u += g0a, s_u += s_step, t_u += t_step, l_u += g3a)
+	{
+		const uint32_t x = (uint32_t)(x0 + k);
+		const int32_t zi = (int32_t)zi_u;
+		const uint16_t z16 = sky ? 0 : bz_zenc (zi);
+		const uint32_t za = zbase + 2 * x;
+		int32_t s, t, ws, wt;
+		uint32_t a;
+		uint8_t tx, c;
+
+		raster++;
+		if (ztest)
+		{
+			const uint16_t zb = (uint16_t)(mem[za & mask] | (mem[(za + 1) & mask] << 8));
+			zr = 1;
+			if (zgt ? !(z16 > zb) : !(z16 >= zb))
+			{
+				zfail++;
+				continue;
+			}
+		}
+		s = (int32_t)s_u;
+		t = (int32_t)t_u;
+		ws = s;
+		wt = t;
+		if (warp)
+		{
+			ws = (int32_t)((uint32_t)s + (uint32_t)turb[(asr32 (t, 16) + phase) & 127]);
+			wt = (int32_t)((uint32_t)t + (uint32_t)turb[(asr32 (s, 16) + phase) & 127]);
+		}
+		/* texel */
+		if (t_lin)
+		{
+			int tx_ = asr32 (ws, 16), ty_ = asr32 (wt, 16);
+			if (tx_ < 0) tx_ = 0;
+			if (tx_ > t_lw - 1) tx_ = t_lw - 1;
+			if (ty_ < 0) ty_ = 0;
+			if (ty_ > t_lh - 1) ty_ = t_lh - 1;
+			a = t_addr + (uint32_t)ty_ * t_ls + (uint32_t)tx_;
+		}
+		else
+		{
+			uint32_t ux = (uint32_t)asr32 (ws, 16) & ((1u << t_wl) - 1);
+			uint32_t uy = (uint32_t)asr32 (wt, 16) & ((1u << t_hl) - 1);
+			if (t_wl >= 3 && t_hl >= 3)
+				a = t_addr + ((((uy >> 3) << (t_wl - 3)) + (ux >> 3)) << 6) + ((uy & 7) << 3) + (ux & 7);
+			else
+				a = t_addr + (uy << t_wl) + ux;
+		}
+		{   /* tex_touch */
+			uint32_t line = (a & mask) >> 6;
+			int      set = line & 63, way;
+			uint32_t tag = line >> 6;
+
+			treads++;
+			if (bz->tc_ok[set][0] && bz->tc_tag[set][0] == tag)
+				bz->tc_old[set] = 1;
+			else if (bz->tc_ok[set][1] && bz->tc_tag[set][1] == tag)
+				bz->tc_old[set] = 0;
+			else
+			{
+				way = bz->tc_old[set];
+				bz->tc_tag[set][way] = tag;
+				bz->tc_ok[set][way] = 1;
+				bz->tc_old[set] = (uint8_t)(way ^ 1);
+				tmiss++;
+			}
+		}
+		tx = mem[a & mask];
+		if (key && tx == 255)
+		{
+			keyed++;
+			continue;
+		}
+		if (light == BZ_L_LMAP)
+		{   /* lm_row */
+			int32_t u = asr32 ((int32_t)((uint32_t)s - l_smin), l_shift);
+			int32_t v = asr32 ((int32_t)((uint32_t)t - l_tmin), l_shift);
+			int     iu = asr32 (u, 16), iv = asr32 (v, 16), fu = (u >> 12) & 15, fv = (v >> 12) & 15;
+			int     iu1, iv1;
+			uint32_t r0, r1, val;
+
+			if (iu < 0) { iu = 0; fu = 0; }
+			if (iv < 0) { iv = 0; fv = 0; }
+			if (iu > l_stride - 1) iu = l_stride - 1;
+			if (iv > l_rows - 1) iv = l_rows - 1;
+			iu1 = iu + 1 > l_stride - 1 ? l_stride - 1 : iu + 1;
+			iv1 = iv + 1 > l_rows - 1 ? l_rows - 1 : iv + 1;
+			if (iu != lm_iu || iv != lm_iv)
+			{
+				lmf++;
+				lm_iu = iu;
+				lm_iv = iv;
+			}
+			r0 = l_addr + (uint32_t)iv * (uint32_t)l_stride;
+			r1 = l_addr + (uint32_t)iv1 * (uint32_t)l_stride;
+			val = (mem[(r0 + iu) & mask] * (16 - fu) + mem[(r0 + iu1) & mask] * fu) * (16 - fv) +
+			      (mem[(r1 + iu) & mask] * (16 - fu) + mem[(r1 + iu1) & mask] * fu) * fv;
+			c = colormap[((int)(val >> 10) << 8) + tx];
+		}
+		else if (light == BZ_L_VERT)
+		{
+			int r = asr32 ((int32_t)l_u, 24);
+			if (r < 0) r = 0;
+			if (r > 63) r = 63;
+			c = colormap[(r << 8) + tx];
+		}
+		else
+			c = tx;
+		if (trans)
+		{
+			const uint8_t dst = mem[(fbase + x) & mask];
+			c = trans == BZ_T_33 ? mem[(amap + c + ((uint32_t)dst << 8)) & mask]
+			                     : mem[(amap + ((uint32_t)c << 8) + dst) & mask];
+			cr = 1;
+		}
+		mem[(fbase + x) & mask] = c;
+		cw = 1;
+		written++;
+		if (zwrite)
+		{
+			mem[za & mask] = (uint8_t)z16;
+			mem[(za + 1) & mask] = (uint8_t)(z16 >> 8);
+			zw = 1;
+		}
+	}
+	p->lm_iu = lm_iu;
+	p->lm_iv = lm_iv;
+	bz->st.px_raster += raster;
+	bz->st.px_zfail += zfail;
+	bz->st.px_key += keyed;
+	bz->st.px_written += written;
+	bz->st.tex_reads += treads;
+	bz->st.tex_miss += tmiss;
+	bz->st.lm_fetch += lmf;
+	bz->st.seg_zread += zr;
+	bz->st.seg_zwrite += zw;
+	bz->st.seg_cread += cr;
+	bz->st.seg_cwrite += cw;
+}
+
 /* Край ребра p→q (p.y ≤ yc < q.y) в строке с центром yc: первая точка, чей центр не левее ребра. */
 static BZ_INLINE int64_t edge_x (int px, int py, int qx, int qy, int yc)
 {
@@ -416,10 +623,23 @@ static void poly (bz_t *bz, const uint32_t *xy, int n, poly_t *p)
 		if (xl < bz->sx0) xl = bz->sx0;
 		if (xr > bz->sx1) xr = bz->sx1;
 		p->lm_iu = p->lm_iv = -1;
+		int32_t carry[2] = { 0, 0 };
+		/* unreal-ng: Quake II's common modes as their own instances (world, sky, models, water) */
+		void (*fast) (bz_t *, poly_t *, int, int, int, int, int32_t *) = segment_fast<-1, -1>;
+		{
+			const int key = p->mode | (bz->t_lin ? 0x10000 : 0);
+			if (key == 0x419) fast = segment_fast<0x419, 0>;
+			else if (key == 0x025) fast = segment_fast<0x025, 0>;
+			else if (key == (0x01A | 0x10000)) fast = segment_fast<0x01A, 1>;
+			else if (key == 0x14D) fast = segment_fast<0x14D, 0>;
+		}
 		for (x = (int)xl; x < (int)xr; )
 		{
 			int n16 = ((x | 15) + 1 < (int)xr ? (x | 15) + 1 : (int)xr) - x;
-			segment (bz, p, y, x, n16, x == (int)xl);
+			if (bz->hook_pixel)
+				segment (bz, p, y, x, n16, x == (int)xl);
+			else
+				fast (bz, p, y, x, n16, x == (int)xl, carry);
 			x += n16;
 		}
 	}
@@ -853,21 +1073,48 @@ uint32_t bz_mem_size (const bz_t *bz) { return bz->mask + 1; }
 uint32_t bz_draw_fb (const bz_t *bz) { return bz->fb[bz->draw] & bz->mask; }
 void bz_stats_reset (bz_t *bz) { memset (&bz->st, 0, sizeof(bz->st)); }
 
-void bz_shown_rgb (const bz_t *bz, uint8_t *rgb)
+/* unreal-ng: the shown frame through a table of the 256 blended colors (the same arithmetic per color), a row at a
+ * time; `px` bytes per point: 3 (RGB) or 4 (RGBA, alpha 255) */
+static void shown (const bz_t *bz, uint8_t *out, int px)
 {
-	/* unreal-ng: through rd8 (the address wraps in SDRAM), not past the end of mem for a frame at its top */
+	/* through rd8 (the address wraps in SDRAM), not past the end of mem for a frame at its top */
 	const uint32_t src = bz->fb[bz->draw ^ 1];
 	const int a = bz->blend[3];
-	int i, c;
+	uint8_t lut[256][4];
+	int i, c, x, y;
 
-	for (i = 0; i < bz->W * bz->H; i++)
+	for (i = 0; i < 256; i++)
+	{
 		for (c = 0; c < 3; c++)
 		{
-			int v = bz->pal[rd8 (bz, src + (uint32_t)((i / bz->W) * bz->S + i % bz->W)) * 3 + c];
+			int v = bz->pal[i * 3 + c];
 			v += (int)asr32 ((bz->blend[c] - v) * a, 8);
-			rgb[i * 3 + c] = (uint8_t)v;
+			lut[i][c] = (uint8_t)v;
 		}
+		lut[i][3] = 0xFF;
+	}
+	for (y = 0; y < bz->H; y++)
+	{
+		const uint32_t row = src + (uint32_t)(y * bz->S);
+		uint8_t *o = out + (size_t)y * (size_t)bz->W * (size_t)px;
+		if ((row & bz->mask) + (uint32_t)bz->W <= bz->mask + 1)
+		{
+			const uint8_t *m = bz->mem + (row & bz->mask);
+			if (px == 4)
+				for (x = 0; x < bz->W; x++, o += 4)
+					memcpy (o, lut[m[x]], 4);
+			else
+				for (x = 0; x < bz->W; x++, o += 3)
+					memcpy (o, lut[m[x]], 3);
+		}
+		else
+			for (x = 0; x < bz->W; x++, o += px)
+				memcpy (o, lut[rd8 (bz, row + (uint32_t)x)], (size_t)px);
+	}
 }
+
+void bz_shown_rgb (const bz_t *bz, uint8_t *rgb) { shown (bz, rgb, 3); }
+void bz_shown_rgba (const bz_t *bz, uint8_t *rgba) { shown (bz, rgba, 4); }
 
 /* ---------------------------------------------------------------- unreal-ng: state (VENDORED.md) */
 

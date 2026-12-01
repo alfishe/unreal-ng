@@ -1,5 +1,7 @@
 # Status: TODO
 
+Checked 2026-11-29: phases 1-7 on master since 2026-10-04; no commits on the open items below since then.
+
 Profi v3 and v5 as two machines (`PROFI3` new, `PROFI` = v5). Phases 1-7 implemented and **on master** (the branches
 `profi-v3-v5`, `profi-v3-v5-design`, `profi-xt-kbd` and `profi-ay-clock` are merged; the first three deleted). Plan: [design.md](design.md) section 8.
 
@@ -45,7 +47,7 @@ Profi v3 and v5 as two machines (`PROFI3` new, `PROFI` = v5). Phases 1-7 impleme
   the border as expected ([test-programs.md](test-programs.md))
 - [ ] Shock Megademo on v5: a seam in the left border and slanted top stripes against the 48K; likely the INT
   position (14368 T, 32 T later than the 48K). Needs a photograph of a real v5
-- [ ] Qarx and Academy: running, effects not yet judged against Gromov's descriptions
+- [ ] Qarx and Academy: running, effects not yet judged against Gromov's descriptions (nobody on it)
 - [x] Phase 7 (branch): the v5 open items, from the 5.06 netlist and the 5.0 album
   ([research-profi-v5-open-items.md](research-profi-v5-open-items.md)): the palette rule stays (DS80, A7=0, A0=0; the
   manual's "CP/M + BLOCK" sentence contradicts its own schematic); the CP/M switch holds #DFFD at #00
@@ -60,9 +62,9 @@ Profi v3 and v5 as two machines (`PROFI3` new, `PROFI` = v5). Phases 1-7 impleme
   (`data/rom/profixt/`), the table engine (`profixtkeymap`), `pckey::XtSet1Bytes`, `#FE` bit 5 = KD5 on v5, Auto route
   = the controller alone, the automation reverse map, TTD id 44, all automation surfaces + Qt, the 8035 simulator in
   `tools/machines/profi/xtkbd/`. Tests: `mcs48_test.cpp`, `profixtkbc_test.cpp` (BIOS 2.0 reads F1 as 75h)
-- [ ] Keyboard: a clean re-dump of the PROFI-XT v1.27 EPROM (confirms the 5 reconstructed bytes 02Eh-032h)
+- [ ] Keyboard: a clean re-dump of the PROFI-XT v1.27 EPROM (confirms the 5 reconstructed bytes 02Eh-032h); waits for access to a real EPROM
 - [ ] Keyboard: the v3.2 on-board XT pads (`#FE` bit 7 + the XT clock on /INT) - not built until software for it turns up
-- [ ] Keyboard: the native v5 mechanical keyboard's EXT / MODE / GRAF keys (two-contact combinations, sheet 9)
+- [ ] Keyboard: the native v5 mechanical keyboard's EXT / MODE / GRAF keys (two-contact combinations, sheet 9); nobody on it
 - [x] H1 (branch `profi-hires-xt`): the fractional clock ratio (`hw_clock_den`) through every CPU / base T conversion;
   no machine changes ([design-hires.md](design-hires.md))
 - [x] H2a: hi-res CPU clock (v3 3 MHz, v5 ZQ3 / 4, `[PROFI] ZQ3MHz`), frame and INT from the sync PROM's upper half,
@@ -72,7 +74,7 @@ Profi v3 and v5 as two machines (`PROFI3` new, `PROFI` = v5). Phases 1-7 impleme
   in the AY state ([design-hires.md](design-hires.md) 3.1)
 - [x] The shipped Profi configs fit `TurboSound=Single` (the boards' one AY) instead of TSFM, so the hi-res AY clock
   is what users hear
-- [ ] TSFM, if chosen, keeps 1.75 MHz in hi-res; the DSD native tap assumes 218.75 kHz
+- [ ] TSFM, if chosen, keeps 1.75 MHz in hi-res; the DSD native tap assumes 218.75 kHz (nobody on it; the shipped configs fit `TurboSound=Single`)
 - [x] TTD across a v3 hi-res switch replays exactly: the "divergence" was the test's stop condition on z80.t, which
   a v3 entering hi-res rescales down (6/7); positions compare in TTD units (`V3HiresFrameSwitchesReplayExactly`)
 - [x] H3: hi-res waits (v5: 0-1 T around each video request at ZQ3/4, 1-3 T in turbo, ROM one-shot; #7FFD bit 5
@@ -104,5 +106,5 @@ Profi v3 and v5 as two machines (`PROFI3` new, `PROFI` = v5). Phases 1-7 impleme
   With it, BIOS Plus 0.32 finds the FDC, both drives, the RTC and the AY, and PQ-DOS 2.1 boots to `A:\>`
   ([software-zoo.md](software-zoo.md) sections 5, 6)
 - [x] The extended-map 8255 (`#87..#E7`) and the COM port (`#8F..#EF`): emulated 2026-10-04 (`Ppi8255`, `Pit8253`, `Usart8251`, [2026-10-04-profi-plus](../2026-10-04-profi-plus/TODO.md)); the board test reports Ok
-- [ ] PQ-DOS on `PROFI3` (its ROM-BIOS emulator): loops after programming the 8255 (`#52B0..#52C1`)
+- [ ] PQ-DOS on `PROFI3` (its ROM-BIOS emulator): loops after programming the 8255 (`#52B0..#52C1`); nobody on it
 - [x] What the Profi+ decodes in the SYS ROM state: Djoni's V0.03 PROM opens the extended map there, the stock 5.06 CPLD does not ([2026-10-04-profi-plus](../2026-10-04-profi-plus/design.md) section 2.1); `PROFI-PLUS` uses `ExtPorts=v003`, the default stays `cpm`

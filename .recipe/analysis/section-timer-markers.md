@@ -226,6 +226,14 @@ analyze_performance {"action":"section_timer","op":"start","opcodes":true}
 
 Use address pairs there (`op: add`, `kind: address`).
 
+### In the debuggers
+
+A human sees the same timer in the **Section timer** side tab of both Qt debuggers (unreal-qt's embedded debugger
+and eCat, after Devices): the feature switch, the opcode markers and why not, the pairs, the statistics and the
+passes. What an agent changes over MCP or the WebAPI shows there at the next refresh, and what is changed there shows
+in the agent's next read. It is for people: agents keep using the tools above
+([breakpoints-and-traces §10](../../docs/emulator/design/debugger/breakpoints-and-traces.md#10-section-timing)).
+
 ## WebAPI
 
 `$BASE` is `http://localhost:8090/api/v1` and `$EMU_ID` is the instance id

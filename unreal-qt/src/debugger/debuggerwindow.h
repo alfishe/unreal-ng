@@ -255,6 +255,7 @@ public:
     const std::vector<class ReportPane*>& nextPanes() const { return _nextPanes; }
     const std::vector<CardPanes::Pane>& cardPanes() const { return _cardPanes; }
     class DeviceTabs* deviceTabs() const { return _deviceTabs; }
+    class SectionTimerPane* sectionTimer() const { return _sectionTimer; }
     /// endregion
 
 protected:
@@ -342,6 +343,11 @@ private:
     // model, cards: _deviceKey) and when the tab comes to the front
     class DeviceTabs* _deviceTabs = nullptr;
     QString _deviceKey;
+    // The Section timer tab (marker profiling, the feature sectiontimer): read while in front, like the side tabs
+    class SectionTimerPane* _sectionTimer = nullptr;
+    /// Its buttons: the verb under a lease (refused while an automation session holds the machine), then refreshed;
+    /// a section's or a pass's entry to the main CPU's disassembly
+    void connectSectionTimer();
     /// List the machine's boards into the Devices tab (under a lease); the tab shown while there are any.
     /// `anotherMachine`: the panes' last stop values are dropped
     void listDeviceBoards(bool anotherMachine);

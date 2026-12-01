@@ -1,9 +1,11 @@
 # TODO — Realtime monitoring / segmentation (2026-02-23)
 
-**Status:** not started (design + accuracy analysis only). No segmentation
-engine, classifier or widget code exists on master (verified 2026-09-16: no
-`GenericTagClassifier` / `InterruptClassifier` / segmentation classes in
-`core/` or `unreal-qt/`).
+**Status:** the design here is not built (no `SEGMENTATION_MAP` SHM section, no
+`GenericTagClassifier`, no widget; verified 2026-11-29). Its target app,
+`unreal-log-viewer`, is no longer in the tree. Code / data classification landed by
+another route: the layered memory markup (`core/src/debugger/markup/`), whose
+runtime layer comes from the L0 access facts and whose analysis layer comes from the
+L2 runs (`b5806b33b`, `dc688c5c0`, on every plane `d15b88305`, all 2026-11-05).
 
 ## Progress
 - [segmentation_analysis.md](segmentation_analysis.md) — idle-loop ground
@@ -13,11 +15,13 @@ engine, classifier or widget code exists on master (verified 2026-09-16: no
   design (222 lines).
 
 ## Remaining (value order)
-1. **Segmentation engine** — model-aware `GenericTagClassifier` fix +
-   classification pipeline (execute/write/read coverage → CODE/DATA/UNKNOWN
-   blocks), per the analysis.
-2. **Live segmentation widget** — realtime CODE/DATA overlay in the debugger
-  built on the engine; design ready.
+1. [x] **Segmentation engine**: superseded by the memory markup's runtime and
+   analysis layers (code / data / instruction starts from the access facts and the
+   L2 claims; `b5806b33b`, `dc688c5c0`, 2026-11-05). The SHM classifier of the
+   analysis is not planned.
+2. **Live segmentation widget**: a realtime CODE/DATA view over the memory
+  markup. The design targets the removed `unreal-log-viewer` and needs a new host;
+  nobody on it.
 3. Feeds from memory tracker / TTD — long-run segmentation over recorded
    sessions (natural follow-on, not designed yet).
 

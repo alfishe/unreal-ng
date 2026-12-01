@@ -2,9 +2,9 @@
 
 > TTD index: [docs/emulator/design/debugger/time-travel-debug/README.md](../../emulator/design/debugger/time-travel-debug/README.md)
 
-**Status (2026-11-27):** 23 of 28 items done and on master: F1-F3, F5, F6, F8 (verified, no change), F9, S1, S2, S4,
-V1-V5, V7, E1-E6, E8. Left: F4 (waits for RZX interop, PLAN #27 R5), S3 (waits for the owner's choice of the runner:
-Lua + C or WASM), E7. PLAN row **#122** (T2). The "uncommitted on <branch>" notes below are from the day each
+**Status (2026-11-29):** 25 of 28 items done and on master: F1-F3, F5, F6, F7 and F8 (verified, no change), F9, S1,
+S2, S4, V1-V7, E1-E6, E8. Left: F4 (waits for RZX import / export, PLAN #27 R5), S3 (waits for the owner's choice of
+the runner: Lua + C or WASM), E7 (small, nobody on it: the `rzx_playback` description does not name `seek`). PLAN row **#122** (T2). The "uncommitted on <branch>" notes below are from the day each
 item was built; all of them have landed since (commits in the
 [TTD index](../../emulator/design/debugger/time-travel-debug/README.md#plan-and-history-folders-docsinprogress)).
 
@@ -280,7 +280,7 @@ item was built; all of them have landed since (commits in the
   `DebugKeyboardManager_test.SplitKeyChord_PlusJoinsKeysHeldTogether`, `.SplitKeyChord_TheKeyPlusStaysAKey`,
   `.DescribeUnknownKey_SaysHowKeysAreWritten`,
   `HostActions_Test.AKeyTapsHoldsAndReleasesAndAnUnknownNameIsABadRequest`.
-- [ ] E7: RZX seek discoverability (S).
+- [ ] E7: RZX seek discoverability (S). Open: the recipe shows `seek`, the MCP `rzx_playback` description and the F4 error text do not.
 - [x] E8: capability check before a session (S). 2026-11-24: `mcplib.launch(..., needs=)` compares the binary's
   `tools/list` with the tools the caller uses and refuses at launch ("has no MCP tool analysis: build current
   master"); `re_session` passes its set. A capabilities route stays with PLAN #9.

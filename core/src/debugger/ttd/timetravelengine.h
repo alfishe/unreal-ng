@@ -338,6 +338,18 @@ public:
     TTDRestoreResult RestoreDevices(size_t index, const TTDRestoreContext& context);
     bool IsSessionOpen() const { return _open; }
 
+    /// RestoreToMemory decodes the pieces into memory on kRestoreThreads threads (the caller one of them) when the
+    /// session's configuration is heavy (its memory regions hold kParallelRestoreBytes or more: the VDAC4 with its
+    /// ESP and the Quake II core's SDRAM) and kParallelRestorePieces or more pieces are due. The threads start at the
+    /// first such restore and end with the session (EndSession: TTD switched off or reset, another machine, a
+    /// session of another configuration); a light configuration, or no session, has none
+    static constexpr int kRestoreThreads = 4;
+    static constexpr int kParallelRestorePieces = 64;
+    static constexpr uint64_t kParallelRestoreBytes = 16u << 20;
+    bool RestoreThreadsRunning() const { return _decodePool != nullptr; }
+    /// The session's memory regions hold kParallelRestoreBytes or more
+    bool HeavyConfiguration() const;
+
     const std::vector<TTDRegionDesc>& Regions() const { return _regions; }
     const TTDFrameTable& Frames() const { return _line->frames; }
 
@@ -877,10 +889,7 @@ private:
         std::vector<std::unique_ptr<uint8_t[]>> chunks;   ///< the slots' bytes, kChunkPieces each
     };
     DecodedMemory _decodedMemory;
-    /// RestoreToMemory decodes the pieces into memory on this many threads (the caller one of them) once there are
-    /// kParallelRestorePieces of them; the pool is made on first use
-    static constexpr int kRestoreThreads = 4;
-    static constexpr int kParallelRestorePieces = 64;
+    /// RestoreToMemory's decode pool (RestoreThreadsRunning)
     std::unique_ptr<ThreadPool> _decodePool;
     TTDSegmentWindowScratch _windowScratch;   ///< ReadBackSegmentWindow's buffers
     /// Every region has a full table at @p cp, in memory or evicted with its segment

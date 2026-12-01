@@ -1,5 +1,8 @@
 # TODO: Estex DSS aware debugging
 
+Status 2026-11-29: research done; `DssAnalyzer` (R0, part of R1) on master since 2026-10-23; requirements, the
+WebAPI prototype, R1 lifecycle hooks, R2-R3 and the `TYPE` case not started (nobody on them).
+
 Index: [README.md](README.md).
 
 ## Remaining
@@ -33,8 +36,8 @@ Index: [README.md](README.md).
 
 ## Prototype order (research → requirements → WebAPI prototype → core, per plan row #99)
 
-- [~] R0: syscall traps 0x0010/0x0008 with a `dss.yaml`-driven decoder - events into the event stream and the
-      CLI log only. **Started 2026-10-23 on branch `wt-dss`** (worktree `scratch/wt-dss`): the `DssAnalyzer`
+- [x] R0: syscall traps 0x0010/0x0008 with a `dss.yaml`-driven decoder - events into the event stream and the
+      CLI log only. **On master since 2026-10-23 (`38cf195a8`; OS event kinds `f781e888e`, 2026-10-25)**: the `DssAnalyzer`
       (id `dss`) in `core/src/debugger/analyzers/dss/` - kernel detection by the window-0 shape plus the
       1.71.66 profile from its own `system.exp` (RETFAR 0x1CAC / RST_10 0x0068 / LEAVE 0x1E7E / TASK 0x1E72 /
       MemoryTable 0x38EB / FM_BUF 0x318E), traps on RST #10 / RST #08 / the 0x0000 RETFAR vector / LEAVE,
@@ -43,7 +46,7 @@ Index: [README.md](README.md).
       remains the Phase 6 target format. One `IOSAnalyzer` branch serves WebAPI/CLI/Python/Lua
       (`analyzer dss events|state`).
 - [~] R1: memory/files ledger + findings A/B/C at the lifecycle points (LEAVE vector 0x0000, EXEC #40, GSWITCH)
-      **on `wt-dss`**: MEMTAB diff polling after every memory-touching call, QUIT/LEAVE audit ("task exits
+      **on master (`38cf195a8`, 2026-10-23)**: MEMTAB diff polling after every memory-touching call, QUIT/LEAVE audit ("task exits
       owning blocks" - the kernel frees them, warning; "task exits leaving file handles open" - class C,
       nothing frees them, the shape of the `TYPE` case). EXEC #40 / GSWITCH lifecycle hooks and the acceptance
       `TYPE`-after-FlexNavigator run are still open (mutation tests below cover the audit math meanwhile).

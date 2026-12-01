@@ -166,9 +166,9 @@ private:
     void signalFFmpeg(bool kill);  ///< terminate (or kill) the running ffmpeg, either mode
 
     bool _segmented = false;
-    /// The fixed frame built here as NV12 (up to 1080p): the writer thread scales each source picture into it
-    /// (FrameScaler::ScaleIntoNv12) and ffmpeg only encodes; one segment, whatever the picture's size. Larger frames
-    /// stay ffmpeg's to build from the source picture (a 4K NV12 frame is 12 MB through the pipe)
+    /// The fixed frame built here as NV12 (any even size; UNREAL_RECORDING_FFMPEG_SCALE turns it off): the writer
+    /// thread scales each source picture into it (FrameScaler::ScaleIntoNv12) and ffmpeg only encodes; one segment,
+    /// whatever the picture's size. Off, ffmpeg builds the frame from the source picture (Segments below)
     bool _nv12 = false;
     std::vector<uint8_t> _nv12Frame;  ///< the writer thread's NV12 frame (Y, then the U,V pairs)
     EncoderConfig _config;

@@ -40,6 +40,7 @@ class GsUnknownView;
 class GsObjectsView;
 class GsWritersView;
 class GsProfilerView;
+class SectionTimerView;
 class GsEventsView;
 class GsCoverageView;
 class GsHeatmapView;
@@ -126,6 +127,7 @@ public:
     GsObjectsView * gs_objects() const { return m_gs_objects; }
     GsWritersView * gs_writers() const { return m_gs_writers; }
     GsProfilerView * gs_profiler() const { return m_gs_profiler; }
+    SectionTimerView * section_timer() const { return m_section_timer; }
     GsEventsView * gs_events() const { return m_gs_events; }
     GsCoverageView * gs_coverage() const { return m_gs_coverage; }
     GsHeatmapView * gs_heatmap() const { return m_gs_heatmap; }
@@ -175,6 +177,7 @@ private:
     DevicesView * m_devices;
     //The Devices side tab: the reports' tree (m_devices, "All") and a tab per device board
     DeviceTabs * m_device_tabs;
+    SectionTimerView * m_section_timer;
     std::vector<NextTab> m_next_tabs;
     //a General Sound card's (or the MultiSound's GS), a NeoGS's and the LW player's own too (gs-debugger P5.1, P5.5)
     std::vector<NextTab> m_card_tabs;

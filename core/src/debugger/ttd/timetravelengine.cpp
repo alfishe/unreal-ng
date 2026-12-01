@@ -396,6 +396,8 @@ bool TimeTravelEngine::PositionOf(TTDMachineTime t, TTDPosition& out) const
 
 void TimeTravelEngine::EndSession()
 {
+    // The restore threads go with the session: none without TTD, none for the next configuration until it needs them
+    _decodePool.reset();
     _readOnly = false;
     _line->segments = {};
     _line->streamCopies = {};
@@ -2322,7 +2324,7 @@ TTDRestoreResult TimeTravelEngine::RestoreToMemory(size_t index, const TTDWritte
         job.outcome = PieceJob::Decoded;
     };
     const int count = static_cast<int>(jobs.size());
-    if (count >= kParallelRestorePieces)
+    if (count >= kParallelRestorePieces && HeavyConfiguration())
     {
         if (!_decodePool)
             _decodePool = std::make_unique<ThreadPool>(kRestoreThreads - 1, "ttd-restore");
@@ -2351,6 +2353,15 @@ TTDRestoreResult TimeTravelEngine::RestoreToMemory(size_t index, const TTDWritte
     if (stats)
         *stats = local;
     return result;
+}
+
+bool TimeTravelEngine::HeavyConfiguration() const
+{
+    uint64_t bytes = 0;
+    for (const TTDRegionDesc& desc : _regions)
+        if (desc.memory || desc.restorePiece)
+            bytes += desc.bytes;
+    return bytes >= kParallelRestoreBytes;
 }
 
 void TimeTravelEngine::ForgetMemory()

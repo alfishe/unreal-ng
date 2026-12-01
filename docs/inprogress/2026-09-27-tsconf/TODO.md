@@ -1,10 +1,9 @@
 # TODO — ZX-Evo TSConf machine support
 
-**Status marker:** in progress - phases 0-7 done (2026-09-30): `TSL` is
-creatable, in the Qt Machine menu, boots TS-BIOS, TR-DOS and Wild Commander
-from SD, runs SPG programs (opened on any machine: it switches to TS-Conf),
-TTD-complete; open: BOOT-4 / IDE-5, DBG-3 + docks (model-first debugger);
-next: speed optimizations TS-O1..O3 and phase 8 (timing realism).
+**Status marker (2026-11-29):** machine complete, phases 0-8 on master (2026-09-30): `TSL` is creatable, in the Qt
+Machine menu, boots TS-BIOS, TR-DOS and Wild Commander from SD, runs SPG programs, TTD-complete. Left: DBG-3 and the
+TS docks (TSU visualizer with layer masks) - not built; the model-first debugger they waited for was superseded
+(owner 2026-11-21: extend the existing debuggers), nobody on it.
 Starts after the shared infrastructure and the move of the existing machines onto
 it (PLAN rationale 6); the interrupt source, write intercept and step hook of
 phase 0 are built (PLAN #60(a) + INF-5, [implementation-plan.md](implementation-plan.md) phase 0).
@@ -125,8 +124,9 @@ Scope confirmed with the user on 2026-09-27, and how the design honors it:
 - [x] Speed pass 2 (2026-09-30, branch `tsconf-speed`): 1.31x → 1.16x Pentagon
   (frame render 189 → 43.5 µs); 1.1x not met - the rest is per-step render
   calls, backlog: lazy drawing with a watch on the displayed pages
-- [ ] Open: DBG-3 and TS docks with
-  the model-first debugger
+- [ ] Open: DBG-3 and TS docks (TSU visualizer with layer masks, test DBG-3), now as panes of the existing debuggers
+  (embedded and eCat; owner 2026-11-21) instead of the model-first debugger; checked 2026-11-29: no TS-Conf pane, the
+  generic device tabs (2026-11-29) are not TS docks; nobody on it
 - [x] Speed TS-O1..O3 (2026-09-30, branch `tsconf-perf`): span renderer +
   palette cache, pixel-identical to the old renderer (test TSO2); frame render
   6.9x faster, whole frame 1.89x → 1.26x Pentagon (1.1x target not met; the

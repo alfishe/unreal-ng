@@ -686,6 +686,16 @@ demo is `data/examples/01-section-timing` (`profile_sections.py --native`); the 
   POC 050 (`tools/poc/050-section-timing-taps`) the timer was within noise of no taps at all on the demo and on a
   marker hit 558 times a frame, 4.7x faster than the same timer in a Lua hook there; its passes matched the stepping
   reference exactly on the 48K and the Pentagon.
+- **In the debuggers.** Both Qt debuggers have a **Section timer** side tab after Devices (unreal-qt's
+  `SectionTimerPane` in `unreal-qt/src/debugger/`, eCat's `SectionTimerView`,
+  [eCat README](../../../../debuggers/qt/README.md#section-timer)): the feature switch with Start / Stop / Clear and
+  the state; the opcode markers' box and the core's explanation (off on a Sprinter or a Next); Stack words for the next
+  Start; Add / Edit / Delete of pairs in an inline editor, a refusal in the core's words under it; the statistics a row
+  a section (double click: the code at the entry); the passes, the ring's newest 256, the page before when scrolled to
+  the top. A refresh reads the statistics and at most one page, only while the tab is in front (the stops, and at
+  most five times a second while the machine runs), and again on `NC_SECTION_TIMER`; the reads never park the
+  machine. eCat over the WebAPI uses `GET` / `POST section-timer` and `PUT feature/sectiontimer` without a session and
+  never waits on the views' thread.
 - **Limits.** The address markers are CPU addresses (a paged-out copy of the code at the same address counts too);
   an opcode marker counts wherever the code runs (also an `LD B,B` the program uses for its own ends); the main Z80
   only.

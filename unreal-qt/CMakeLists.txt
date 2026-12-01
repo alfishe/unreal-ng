@@ -977,6 +977,10 @@ if (TESTS)
         # The card CPU analysis tabs: profiler, events, coverage, heat map (gs-debugger TODO P5.6, A5.2a)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/debugger/gscpuanalysispane.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/debugger/gscpuanalysispane.h"
+        # The Section timer tab: marker profiling (the feature sectiontimer), its pairs, statistics and passes
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/qt/sectiontimerpane_test.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/debugger/sectiontimerpane.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/debugger/sectiontimerpane.h"
         # The NeoGS SD card pane's "Open media panel" (gs-debugger N8): the media panel focused on the card's slot
         "${CMAKE_CURRENT_SOURCE_DIR}/src/media/mediapanelwindow.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/media/mediapanelwindow.h"

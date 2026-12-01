@@ -1,10 +1,11 @@
 # TODO — Peters Plus Sprinter Sp2000 machine support
 
-**Status marker:** design drafted and **review round 1 done** (2026-09-28). **S0 done**
-(2026-10-01, branch `sprinter-s0`; the MAME captures on branch `sprinter-mame`); **S1 done**
-(2026-10-01, branch `sprinter-s1`); CPU library (2026-10-01, branch `sprinter-cpu`); **S2 done** (2026-10-01, branch `sprinter-s2`); **S3a done** (2026-10-01, branch `sprinter-s3a`); **S3b done** (2026-10-02, branch `sprinter-s3b`); **S6 done** (2026-10-02, branch `sprinter-s6`, [s6-sound-outcome.md](s6-sound-outcome.md)); S4, S5 and S7-TTD have their own outcome files. PLAN.md row **#59** (T4): the owner started
-the program on 2026-10-01 (TSConf exists; the trigger is no longer "after #41"); the shared pieces
-this design introduced are PLAN row **#60** (shared infrastructure, done).
+**Status marker (refreshed 2026-11-29):** phases S0-S7 and S8 Z1-Z5 are on master: S1 `23e32ba85`
+(2026-10-01), S4 input `29325a257`, S5 `0800d2a17`, S6 `8035d5884`, S7 TTD `3d95cbe4e` (all 2026-10-02), ISA I1
+`b9b99ead8` (2026-10-03) and I2 `c0cce1294` (2026-10-04), the network cards (2026-10-03/04), the ZX-mode snapshot
+commit `a03f7f675` (2026-10-05), the TMK accelerator module `ac2429593` (2026-10-18), the Wild Sound ISA card
+`740ecffd6` (2026-10-27); outcome files per phase. What is left is below: board checks, the owner-doubtful ZX-mode
+items, the P2-P4 peripherals, the deferred BIOS flash. PLAN.md row **#59**; ISA Plug and Play is row #90.
 
 ## Goal
 
@@ -307,11 +308,13 @@ Overview of everything open, owner-approved 2026-10-03: [open-items-2026-10-03.m
     2026-09-27). Then the community logic firmware of 2026 (`k30.acx` / `k50.acx` of 2026-09-24): accelerator
     control codes `#80` / `#81`, 1 KB buffer, rectangle mode, X / Y clipping ("tmkonf", written by Andrei Holub in
     MAME, carried by Tolik-Trek's fork), the `ACEX.SCALE` port (removed from the BIOS start-up 2026-08-26). Build
-    tmkonf only when a released bitstream and a program use it - S research, M build (survey Q2).
+    tmkonf only when a released bitstream and a program use it - S research, M build (survey Q2). **tmkonf built**:
+    the TMK accelerator configuration (tmk79's K30 build) as PLD module 2 (`ac2429593`, 2026-10-18,
+    [tmk-accelerator.md](tmk-accelerator.md)); the runtime reload research (LDConf streams, `ALL MODE` restore) is open.
   - P2: correct the ISA research §7.1 row "Wild Sound XM player": the card is the ISA Wild Sound (Robus, STM32F405,
     AYX-32 compatible) - S, with the next ISA design edit.
-  - P3 research, P4 build: ISA Wild Sound card (protocol from its author first; one known program, `prosiak.exe`) - L
-    (survey Q3).
+  - [x] ISA Wild Sound card: bus protocol, upload storage, XM player and AY pair (`740ecffd6`, 2026-10-27; Prosiak
+    disassembly `e33a44943`).
   - P4 (lowered from P3 by survey §10: no developer activity): Centronics printer port with a print-to-file
     printer: PIO A data and RDY strobe, PIO B bits 6 / 7, the SIO A / B status lines (BUSY, ACK, SELECT, PAPER END); one connector slot shared with the LPT Sega pad (PLAN #82); DSS
     `#5F PRINT` end to end, journaled for TTD, all five automation surfaces - S-M (survey Q1).
@@ -427,8 +430,8 @@ Overview of everything open, owner-approved 2026-10-03: [open-items-2026-10-03.m
   renderer shows up again.
 - Hook 3, second half: a configuration module's own INT source (with the first module that needs
   it; Game does not: its INT is Standard's, the program waits with EI / HALT on the mode table's INT).
-- S7: the `SprinterPld` TTD serializer (id 25, declared in S1 so TTD refuses to record until
-  then), fast RAM in TTD (cache pages are not journaled), the video RAM region.
+- [x] S7: the `SprinterPld` TTD serializer, fast RAM and the video RAM in TTD (`3d95cbe4e`, 2026-10-02,
+  [s7-ttd-outcome.md](s7-ttd-outcome.md)).
 - ~~After v1: DooM and Video PLD configuration modules~~ - not planned (2026-10-03): Sprinter 97
   (FLEX) bitstreams only, their functions are in the Sp2000's Standard
   ([pld-configurations.md](pld-configurations.md) §6). Game: done 2026-10-03, [game-configuration.md](game-configuration.md); its open points there §7:

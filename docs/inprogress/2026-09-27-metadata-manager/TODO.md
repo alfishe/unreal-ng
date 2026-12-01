@@ -14,5 +14,5 @@
 4. P8/P9: identification, trigger-based packs, authoring tool, Across the Edge pack.
 
 ## Related
-- [Conditional breakpoints](../2026-08-17-conditional-breakpoints/TODO.md), [expression evaluator](../2026-08-26-expression-evaluator/TODO.md), [roadmap 02 triggers](../2026-09-21-roadmap/02-capability-registry-and-triggers.md)
+- [Conditional breakpoints](../2026-08-17-conditional-breakpoints/DONE.md), [expression evaluator](../2026-08-26-expression-evaluator/TODO.md), [roadmap 02 triggers](../2026-09-21-roadmap/02-capability-registry-and-triggers.md)
 - Rollout: [../2026-09-27-zxdlss-gigascreen/rollout.md](../2026-09-27-zxdlss-gigascreen/rollout.md)

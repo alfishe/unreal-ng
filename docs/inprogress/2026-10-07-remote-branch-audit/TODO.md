@@ -48,6 +48,20 @@ unreachable on 2026-10-07, so re-fetch before acting.
 | `uns-snapshots` | `e12204a51` | 2026-09-18 | +28 | - [ ] same tip as GitHub |
 | `visualizations` | `233ffdaa7` | 2026-09-21 | +36 | - [ ] same tip as GitHub |
 
+## Recheck 2026-11-29 (`git ls-remote`, against master `adc9c3287`)
+
+Nothing was decided or deleted by the owner; the checks above stay open. Changes since 2026-10-07:
+
+- origin `ttd-engine` is gone. origin is reachable; its other heads have the tips listed above.
+- GitHub `nvenc-zero-copy` moved to `105c6314a` and is merged now (origin's `cb9f266a0` is merged too).
+- New on GitHub, merged (deletable after the check): `examples-interrupt-exact` (`1589e5c26`), `perf/frame-profile-benchmarks`
+  (`754f05c0d`), `tui-sdl-packages` (`938a6745f`), `zx-next` (`34e83ef95`).
+- New on GitHub, not merged: `pgo-ci` (`5a776f301`, 2026-11-21, +9).
+- Unchanged and not merged: `automation-batch-mode` (+17; origin +19), `claude/funny-brahmagupta-1gh91b` (+1),
+  `crt-effects` (+6), `disasm-table` (+59), `frame-diagnostics` (+5), `ios-client` (+16), `master-z80lib` (+6; origin
+  +2), `new-gui` (+33), `recording-quicksync` (+6), `uns-snapshots` (+28), `visualizations` (+36). Still merged:
+  `claude/great-dijkstra-3wy88q`, `claude/happy-ritchie-370vaz`, `media-multisource`.
+
 ## How to recheck
 
 ```bash
