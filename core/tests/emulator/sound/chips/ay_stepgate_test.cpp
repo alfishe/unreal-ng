@@ -9,6 +9,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdio>
+#include <cstring>
+#include <string>
 #include <vector>
 
 #include "_helpers/emulatortesthelper.h"
@@ -138,8 +141,21 @@ public:
 
     bool Ready() const { return _emulator && _tsfm; }
     void Frame() { reinterpret_cast<MainLoop_CUT*>(_context->pMainLoop)->RunFrame(); }
+    /// The CPU runs `tStates` more (frames end inside as they come); on the timeline, so the last instruction's
+    /// overshoot comes off the next run and many short runs end where one long run does
+    void RunT(uint64_t tStates) { _emulator->RunTStates(tStates, true, /*onTimeline=*/true); }
+    uint64_t T() const { return _context->pCore->GetZ80()->t; }
+    uint32_t FrameT() const { return _context->config.frame; }
+    /// An entry other than handleStep, at the place the CPU stopped at: what a TTD capture does to the device
+    void Entry() { (void)State(); }
     const std::vector<int16_t>& Sound() const { return _sound; }
     uint64_t QuietTicks() const { return _tsfm->quietTicks(); }
+    ttd::TTDStateFieldList Fields() const
+    {
+        ttd::TTDStateFieldList out;
+        _tsfm->TTDDescribeFields(out);
+        return out;
+    }
     std::vector<uint8_t> State() const
     {
         std::vector<uint8_t> blob(_tsfm->TTDStateSize());
@@ -182,6 +198,70 @@ void Lockstep(TurboSoundKind kind, bool hq, uint8_t speed, bool sparse, int fram
 }
 }  // namespace
 
+/// TTD records by capturing the machine's state (the device's TTDSaveState among it) at places the CPU did not choose:
+/// an entry other than handleStep, which books the steps the gate held. The sound must not notice: the same program, once
+/// run frame after frame and once in pieces of random length with such an entry between them, sends the host the same
+/// samples
+void Disturbed(TurboSoundKind kind, bool hq, bool sparse, bool beeps, int frames)
+{
+    Twin quiet(kind, true, hq, 1, sparse, beeps);
+    Twin disturbed(kind, true, hq, 1, sparse, beeps);
+    ASSERT_TRUE(quiet.Ready());
+    ASSERT_TRUE(disturbed.Ready());
+    uint32_t rng = 12345;
+    auto next = [&rng](uint32_t limit) {
+        rng = rng * 1664525u + 1013904223u;
+        return 1 + (rng >> 8) % limit;
+    };
+    for (int frame = 0; frame < frames; frame++)
+    {
+        const uint32_t frameT = quiet.FrameT();
+        quiet.RunT(frameT);
+        // the pieces: from a few T-states (inside one instruction's reach) to a third of a frame
+        uint32_t left = frameT;
+        while (left)
+        {
+            const uint32_t piece = std::min<uint32_t>(left, next(frame % 3 == 0 ? 40 : frameT / 3));
+            disturbed.RunT(piece);
+            disturbed.Entry();
+            left -= piece;
+        }
+        ASSERT_EQ(quiet.T(), disturbed.T()) << "frame " << frame << ": the two machines stopped at different places";
+        ASSERT_EQ(quiet.Sound().size(), disturbed.Sound().size()) << "frame " << frame;
+        if (quiet.Sound() != disturbed.Sound())
+        {
+            size_t first = 0;
+            while (quiet.Sound()[first] == disturbed.Sound()[first])
+                first++;
+            FAIL() << (hq ? "HQ" : "LQ") << (sparse ? " sparse" : " dense") << (beeps ? " beeps" : "") << ": frame " << frame
+                   << " differs first at sample " << first << " of " << quiet.Sound().size();
+        }
+    }
+    const std::vector<uint8_t> a = quiet.State();
+    const std::vector<uint8_t> b = disturbed.State();
+    if (a != b)
+    {
+        std::string diff;
+        for (const ttd::TTDStateField& f : quiet.Fields())
+            if (std::memcmp(a.data() + f.offset, b.data() + f.offset, f.size) != 0)
+            {
+                diff += " " + f.name + "(";
+                for (uint32_t k = 0; k < f.size && k < 8; k++)
+                {
+                    char hex[8];
+                    std::snprintf(hex, sizeof(hex), "%02x/%02x ", a[f.offset + k], b[f.offset + k]);
+                    diff += hex;
+                }
+                diff += ")";
+            }
+        ADD_FAILURE() << "the device state at the end differs:" << diff;
+    }
+    if (beeps)
+    {
+        EXPECT_GT(disturbed.QuietTicks(), 0u) << "the device never slept: no entry landed in a silence";
+    }
+}
+
 // Machine-bound: two machines run whole frames of sound (~1 ms each), longer than 50 ms
 TEST(AyStepGate_Test, DenseWritesMatchEveryStepTakenTheFullWay)
 {
@@ -209,4 +289,17 @@ TEST(AyStepGate_Test, AFasterHostClockMatchesEveryStepTakenTheFullWay)
 TEST(AyStepGate_Test, BeepsAfterSilencesMatchEveryStepTakenTheFullWay)
 {
     Lockstep(TurboSoundKind::AY, true, 1, false, TestTier::Pick(200, 600), true);
+}
+
+// Long tier only: a TTD capture between instructions books the steps the gate held, and that must not change the
+// sound (dense and sparse writes, the single AY, and a capture inside a silence the device sleeps through). No defect is
+// known; the case guards the step gate against a regression the lockstep tests above cannot see
+TEST(AyStepGate_Test, EntriesBetweenInstructionsDoNotChangeTheSound)
+{
+    if (!TestTier::Long())
+        GTEST_SKIP() << "long tier (UNREAL_LONG_TESTS=1)";
+    Disturbed(TurboSoundKind::AY, true, false, false, 30);
+    Disturbed(TurboSoundKind::AY, true, true, false, 30);
+    Disturbed(TurboSoundKind::Single, false, true, false, 20);
+    Disturbed(TurboSoundKind::AY, true, false, true, 400);
 }
