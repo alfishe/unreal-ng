@@ -363,6 +363,10 @@ Tried and dropped (measurement 2):
   (§6 of research-esp-waits). The fold and chaining have since covered most of them on MS. No `JIT_STATS` breakdown
   was recorded after 722af984f: take one first.
 
+- **Steam Deck (2026-11-30, [TODO.md](TODO.md)).** Every game fits the 20 ms frame: Quake II (timed) at most
+  11.5 ms, Metal Slug 11.0 ms; only the untimed Quake II model reaches 18.5 ms. The x86-64 items below would add
+  headroom, not make a game playable.
+
 ### 5.2 Candidates
 
 Statuses as of 2026-11-30. Items 1-4, 6, 8-10 have not changed since 2026-11-29 (no commit, branch or worktree with
