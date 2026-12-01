@@ -183,6 +183,13 @@ void DisasmView::set_runtime_bytes(unsigned int from, unsigned int to, const QSt
     repaint_changed();
 }
 
+void DisasmView::set_notes(const QMap<unsigned int, QString> &notes)
+{
+    if (notes == m_notes) return;
+    m_notes = notes;
+    viewport()->update();  //not in the rows' keys: every row again
+}
+
 bool DisasmView::viewportEvent(QEvent *event)
 {
     if (event->type() == QEvent::ToolTip && !m_runtime_note.isEmpty()) {
@@ -695,6 +702,15 @@ void DisasmView::paintEvent(QPaintEvent *event)
         else if (l.d.flow == FLOW_RET) tc = c.ret;
         p.setPen(sel ? c.selection_text : tc);
         p.drawText(x_text(), y + base_y, QString::fromStdString(l.d.text));
+        //A note after the instruction (the section timer's), dim
+        if (!m_notes.isEmpty()) {
+            const auto note = m_notes.constFind(l.address);
+            if (note != m_notes.constEnd()) {
+                const QString text = QString::fromStdString(l.d.text);
+                p.setPen(sel ? c.selection_text : c.dim);
+                p.drawText(x_text() + dbg::text_width(fm, text) + 2 * m_cw, y + base_y, QStringLiteral("; ") + *note);
+            }
+        }
 
         //A window of the paged space starts here: a line over the row and its
         //page at the right

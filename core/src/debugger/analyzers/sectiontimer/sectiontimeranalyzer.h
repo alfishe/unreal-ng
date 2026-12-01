@@ -42,6 +42,8 @@ public:
     static constexpr size_t kMaxReadLimit = 10000;
     /// The stack words a pass keeps with `stack` (from SP up, at the start marker)
     static constexpr size_t kStackWords = 8;
+    /// The distinct addresses a section's passes started at, kept per section (an opcode pair may sit in many places)
+    static constexpr size_t kMaxStarts = 8;
     using StackWords = std::array<uint16_t, kStackWords>;
 
     enum class Kind : uint8_t
@@ -121,7 +123,9 @@ public:
     {
         uint16_t section = 0;
         uint16_t sp = 0;  ///< SP at the start marker
+        uint16_t pc = 0;  ///< the start marker's address
         uint32_t t = 0;
+        uint32_t tinframe = 0;  ///< t in TTD time (the model's top clock: TtdTInFrame), a TTD seek's tinframe
         uint32_t interrupts = 0;
         uint64_t frame = 0;
         uint64_t elapsed = 0;
@@ -140,6 +144,10 @@ public:
         uint64_t last = 0;
         uint64_t maxFrame = 0;     ///< where the longest pass started
         uint32_t maxT = 0;
+        uint32_t maxTinframe = 0;  ///< maxT in TTD time
+        uint16_t maxPc = 0;
+        uint8_t startCount = 0;    ///< the first kMaxStarts distinct start addresses
+        std::array<uint16_t, kMaxStarts> starts{};
     };
     /// The pass a break condition stopped the machine at (only a stop that took place)
     struct BreakStop
@@ -274,7 +282,9 @@ private:
     {
         uint16_t section = 0;
         uint16_t sp = 0;
+        uint16_t pc = 0;
         uint32_t t = 0;
+        uint32_t tinframe = 0;
         uint32_t interrupts = 0;
         uint64_t serial = 0;
         uint64_t start = 0;
@@ -307,7 +317,7 @@ private:
     /// too and the later ones move down. Under the lock
     void DropSection(size_t s, bool remove);
     uint64_t Now() const;
-    void Entry(uint16_t section);
+    void Entry(uint16_t section, uint16_t pc);
     void Exit(uint16_t section);
     void Accept(uint32_t acknowledgeT);
     void Return();
@@ -354,5 +364,5 @@ private:
     uint16_t _combinedPc = 0;
     uint64_t _combinedAt = 0;
     /// The actions at one instruction start in nesting order: the exits innermost open pass first, then the entries
-    void ApplyInOrder(std::vector<int32_t>& actions);
+    void ApplyInOrder(std::vector<int32_t>& actions, uint16_t pc);
 };

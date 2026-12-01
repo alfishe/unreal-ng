@@ -2051,7 +2051,7 @@ address pairs still work there. Address pairs and opcode markers time side by si
 | `sectiontimer stop` | | Disarm the markers; the results stay. |
 | `sectiontimer clear` | | Drop the results; a running timer goes on measuring. |
 | `sectiontimer status` | | A line per section: entry..exit, count, min, avg, max, net max, interrupted passes; the unpaired markers (exits with no entry, passes left without their exit, open now) and the pass a break condition stopped at. Any time, running or paused. |
-| `sectiontimer result` | `[offset] [limit]` | The same as JSON with the kept passes `[name, frame, t, elapsed, net, interrupts, sp(, [8 stack words])]`, oldest first, from `offset` (at most `limit`, default 1000, at most 10000 a call); `passes_total`, `passes_kept` (the ring of the last `capacity`), `passes_overwritten`, `first`, `opcode_markers`. |
+| `sectiontimer result` | `[offset] [limit]` | The same as JSON with the kept passes `[name, frame, t, elapsed, net, interrupts, sp, pc, tinframe(, [8 stack words])]` (`pc` the start marker's address, `tinframe` t in TTD time: `ttd seek <frame> <tinframe>` lands at the pass's start), oldest first, from `offset` (at most `limit`, default 1000, at most 10000 a call); `passes_total`, `passes_kept` (the ring of the last `capacity`), `passes_overwritten`, `first`, `opcode_markers`. |
 | `sectiontimer markers` | | The marker pairs now, address and opcode, with their names, and the opcode markers' line. |
 | `sectiontimer add` | `name=ENTRY:EXIT[,EXIT]` | Add an address pair, also while the timer runs. |
 | `sectiontimer add-op` | `[name=]START:END` | Add an opcode pair (named `opN` without a name). |
@@ -2079,9 +2079,10 @@ while the feature is off, 400 with the reason when the spec or the edit does not
 without the passes and `text`: on start the opcode markers' line first, on an edit the pairs), `GET
 .../section-timer?offset=&limit=&text=` (`feature`, `active`, `frame_t`, `capacity`, `stack`, `sections[]` {name,
 kind, text, entry + exits or start_opcode + end_opcode, count, min, max, avg, net_min, net_max, net_avg,
-interrupted, last, max_frame, max_t}, `passes[]` oldest first, `first`, `limit` (at most 10000), `passes_total`,
+interrupted, last, max_frame, max_t, max_tinframe, max_pc, starts (the first 8 distinct addresses its passes started
+at)}, `passes[]` oldest first, `first`, `limit` (at most 10000), `passes_total`,
 `passes_kept`, `passes_overwritten`, `hits`, `orphan`, `dropped`, `open`, `stopped` {condition, section, frame, t,
-elapsed, net, interrupts, sp} or null, `opcode_markers`), `GET .../section-timer/markers` (`feature`, `active`,
+elapsed, net, interrupts, sp, pc, tinframe} or null, `opcode_markers`), `GET .../section-timer/markers` (`feature`, `active`,
 `pairs[]`, `opcode_markers`, `text`). MCP: `emulator_manage` action `feature` {name: sectiontimer, enabled} (the
 text adds the opcode markers' line); `analyze_performance` action `section_timer` {op: start / stop / clear / status
 / markers / add / update / remove / opcodes, sections, break_if, extra, recursive, frame_t, capacity, stack, opcodes,

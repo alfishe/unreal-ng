@@ -1020,9 +1020,9 @@ void SectionTimerAnalyzer::OnTap(const BreakpointTapHit& hit)
     BreakStop stopped;
     {
         std::lock_guard<std::mutex> lock(_lock);
-        auto apply = [this](int32_t action) {
+        auto apply = [this, &hit](int32_t action) {
             if (action > 0)
-                Entry(static_cast<uint16_t>(action - 1));
+                Entry(static_cast<uint16_t>(action - 1), hit.address);
             else if (action < 0)
                 Exit(static_cast<uint16_t>(-action - 1));
         };
@@ -1054,7 +1054,7 @@ void SectionTimerAnalyzer::OnTap(const BreakpointTapHit& hit)
                 // ends here is not dropped as left open by the other kind's exit
                 std::vector<int32_t> actions = marker->actions;
                 actions.push_back(action);
-                ApplyInOrder(actions);
+                ApplyInOrder(actions, hit.address);
                 _combinedValid = true;
                 _combinedPc = hit.address;
                 _combinedAt = Now();
@@ -1078,7 +1078,7 @@ void SectionTimerAnalyzer::OnTap(const BreakpointTapHit& hit)
     Publish("break", &stopped);
 }
 
-void SectionTimerAnalyzer::ApplyInOrder(std::vector<int32_t>& actions)
+void SectionTimerAnalyzer::ApplyInOrder(std::vector<int32_t>& actions, uint16_t pc)
 {
     // The innermost open pass of the section, -1 when none is open (an orphan exit: last)
     auto depth = [this](int32_t action) -> int64_t {
@@ -1096,13 +1096,13 @@ void SectionTimerAnalyzer::ApplyInOrder(std::vector<int32_t>& actions)
     for (const int32_t action : actions)
     {
         if (action > 0)
-            Entry(static_cast<uint16_t>(action - 1));
+            Entry(static_cast<uint16_t>(action - 1), pc);
         else if (action < 0)
             Exit(static_cast<uint16_t>(-action - 1));
     }
 }
 
-void SectionTimerAnalyzer::Entry(uint16_t section)
+void SectionTimerAnalyzer::Entry(uint16_t section, uint16_t pc)
 {
     // Entered again while open: the open pass left without its exit (recursive code nests instead)
     if (!_config.recursive)
@@ -1124,6 +1124,8 @@ void SectionTimerAnalyzer::Entry(uint16_t section)
     o.start = Now();
     o.frame = _context->emulatorState.frame_counter;
     o.t = z80->t;
+    o.tinframe = _context->emulatorState.TtdTInFrame(z80->t);
+    o.pc = pc;
     o.sp = z80->sp;
     if (_config.stack && _context->pMemory)
     {
@@ -1172,7 +1174,9 @@ void SectionTimerAnalyzer::Exit(uint16_t section)
         Pass pass;
         pass.section = section;
         pass.sp = o.sp;
+        pass.pc = o.pc;
         pass.t = o.t;
+        pass.tinframe = o.tinframe;
         pass.interrupts = o.interrupts;
         pass.frame = o.frame;
         pass.elapsed = elapsed;
@@ -1185,8 +1189,19 @@ void SectionTimerAnalyzer::Exit(uint16_t section)
             x.netMin = x.netMax = net;
             x.maxFrame = o.frame;
             x.maxT = o.t;
+            x.maxTinframe = o.tinframe;
+            x.maxPc = o.pc;
         }
         x.count++;
+        // Where the passes start: the last one first (one place is the rule), then the few kept
+        if (x.startCount == 0 || x.starts[x.startCount - 1] != o.pc) [[unlikely]]
+        {
+            bool known = false;
+            for (uint8_t k = 0; k < x.startCount && !known; k++)
+                known = x.starts[k] == o.pc;
+            if (!known && x.startCount < kMaxStarts)
+                x.starts[x.startCount++] = o.pc;
+        }
         x.sum += elapsed;
         x.netSum += net;
         x.last = elapsed;
@@ -1198,6 +1213,8 @@ void SectionTimerAnalyzer::Exit(uint16_t section)
             x.max = elapsed;
             x.maxFrame = o.frame;
             x.maxT = o.t;
+            x.maxTinframe = o.tinframe;
+            x.maxPc = o.pc;
         }
         if (o.interrupts)
             x.interrupted++;
@@ -1377,7 +1394,12 @@ std::string SectionTimerAnalyzer::ToJson(const Result& r)
                ",\"net_min\":" + std::to_string(x.netMin) + ",\"net_max\":" + std::to_string(x.netMax) +
                ",\"net_avg\":" + std::to_string(x.count ? x.netSum / x.count : 0) +
                ",\"interrupted\":" + std::to_string(x.interrupted) + ",\"last\":" + std::to_string(x.last) +
-               ",\"max_frame\":" + std::to_string(x.maxFrame) + ",\"max_t\":" + std::to_string(x.maxT) + "}";
+               ",\"max_frame\":" + std::to_string(x.maxFrame) + ",\"max_t\":" + std::to_string(x.maxT) +
+               ",\"max_tinframe\":" + std::to_string(x.maxTinframe) + ",\"max_pc\":" + std::to_string(x.maxPc) +
+               ",\"starts\":[";
+        for (uint8_t k = 0; k < x.startCount; k++)
+            out += (k ? "," : "") + std::to_string(x.starts[k]);
+        out += "]}";
     }
     out += "],\"passes\":[";
     for (size_t i = 0; i < r.passes.size(); i++)
@@ -1387,7 +1409,7 @@ std::string SectionTimerAnalyzer::ToJson(const Result& r)
             out += ',';
         out += "[" + name(p.section) + "," + std::to_string(p.frame) + "," + std::to_string(p.t) + "," +
                std::to_string(p.elapsed) + "," + std::to_string(p.net) + "," + std::to_string(p.interrupts) + "," +
-               std::to_string(p.sp);
+               std::to_string(p.sp) + "," + std::to_string(p.pc) + "," + std::to_string(p.tinframe);
         if (i < r.stacks.size())
         {
             out += ",[";
@@ -1408,7 +1430,8 @@ std::string SectionTimerAnalyzer::ToJson(const Result& r)
         out += "{\"condition\":" + JsonString(r.stop.condition) + ",\"section\":" + name(p.section) +
                ",\"frame\":" + std::to_string(p.frame) + ",\"t\":" + std::to_string(p.t) +
                ",\"elapsed\":" + std::to_string(p.elapsed) + ",\"net\":" + std::to_string(p.net) +
-               ",\"interrupts\":" + std::to_string(p.interrupts) + ",\"sp\":" + std::to_string(p.sp) + "}";
+               ",\"interrupts\":" + std::to_string(p.interrupts) + ",\"sp\":" + std::to_string(p.sp) +
+               ",\"pc\":" + std::to_string(p.pc) + ",\"tinframe\":" + std::to_string(p.tinframe) + "}";
     }
     else
         out += "null";
@@ -1448,14 +1471,14 @@ std::string SectionTimerAnalyzer::ToText(const Result& r)
     if (!r.passes.empty())
     {
         out += "passes " + std::to_string(r.first) + ".." + std::to_string(r.first + r.passes.size() - 1) + " of " +
-               std::to_string(r.passesTotal) + " (section frame t gross net int sp" + (r.stack ? " stack" : "") +
+               std::to_string(r.passesTotal) + " (section frame t gross net int sp pc" + (r.stack ? " stack" : "") +
                "):\n";
         for (size_t i = 0; i < r.passes.size(); i++)
         {
             const Pass& p = r.passes[i];
             out += (p.section < r.sections.size() ? r.sections[p.section].name : std::string("?")) + " " +
                    std::to_string(p.frame) + " " + std::to_string(p.t) + " " + std::to_string(p.elapsed) + " " +
-                   std::to_string(p.net) + " " + std::to_string(p.interrupts) + " " + Hex(p.sp);
+                   std::to_string(p.net) + " " + std::to_string(p.interrupts) + " " + Hex(p.sp) + " " + Hex(p.pc);
             if (r.stack && i < r.stacks.size())
                 for (const uint16_t word : r.stacks[i])
                     out += " " + Hex(word);
@@ -1471,7 +1494,7 @@ std::string SectionTimerAnalyzer::ToText(const Result& r)
         const Pass& p = r.stop.pass;
         out += "stopped on " + r.stop.condition + ": " +
                (p.section < r.sections.size() ? r.sections[p.section].name : std::string()) + " entered at frame " +
-               std::to_string(p.frame) + " T " + std::to_string(p.t) + ", " + std::to_string(p.elapsed) + " T (net " +
+               std::to_string(p.frame) + " T " + std::to_string(p.t) + " at " + Hex(p.pc) + ", " + std::to_string(p.elapsed) + " T (net " +
                std::to_string(p.net) + ", " + std::to_string(p.interrupts) + " interrupts)\n";
     }
     return out;

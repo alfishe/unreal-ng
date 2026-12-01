@@ -2255,6 +2255,11 @@ void section_timer_check(ecatshim::Emulator * m, QWidget * window, ecatshim::CPU
               v->following() && SectionTimerView::cell(v->passes(), v->passes()->rowCount() - 1, "Section") == "stcheck",
           "section timer: the loop's passes, the newest page");
     printf("  (%llu passes; %s)\n", (unsigned long long)count, v->passes_caption().toUtf8().constData());
+    // A pass knows its start marker (the double click's code when no recording holds the moment); the listing's note
+    // where the section starts
+    check(SectionTimerView::cell(v->passes(), v->passes()->rowCount() - 1, "At PC") == "#8001" &&
+              v->code_notes().value(0x8001).startsWith("stcheck: start, avg"),
+          "section timer: a pass's start marker, the listing's note at the entry");
     const uint64_t first = v->first_pass();
     v->request_older();
     wait_for([v, first]() { v->refresh(); return v->first_pass() < first; }, 3000);

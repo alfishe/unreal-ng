@@ -103,7 +103,9 @@ def test_feature_gates_the_timer_and_names_the_markers(s):
     op1 = [x for x in r.structured['sections'] if x['name'] == 'op1'][0]
     expect(op1['kind'] == 'opcode' and op1['min'] == 44 and op1['max'] == 44 and op1['count'] > 1000,
            'the code\'s own LD B,B .. LD C,C timed exactly', op1)
-    expect(len(r.structured['passes'][0]) == 7, 'a pass row ends with SP', r.structured['passes'])
+    row = r.structured['passes'][0]
+    expect(len(row) == 9 and row[7] == 0x8001 and row[8] == row[2],
+           'a pass row: SP, the start marker\'s address, TTD tinframe (= t on 48K)', r.structured['passes'])
     r = feature(s, False)
     r = timer(s, 'status')
     expect(not r.structured['active'] and r.structured['passes_total'] == 0 and r.structured['sections'] == [],

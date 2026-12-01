@@ -310,8 +310,9 @@ TEST_F(SectionTimerPane_Test, PassesArePagedNewestFirstOnePageARead)
     EXPECT_EQ(SectionTimerPane::Cell(passes, 0, "T"), "44");
     EXPECT_EQ(SectionTimerPane::Cell(passes, 0, "T no INT"), "44");
     EXPECT_EQ(SectionTimerPane::Cell(passes, 0, "Stack top").count('#'), 1);
-    ASSERT_NE(passes->item(0, 8), nullptr);
-    EXPECT_EQ(passes->item(0, 8)->toolTip().count('#'), 8);
+    EXPECT_EQ(SectionTimerPane::Cell(passes, 0, "At PC"), "#8001");
+    ASSERT_NE(passes->item(0, 9), nullptr);
+    EXPECT_EQ(passes->item(0, 9)->toolTip().count('#'), 8);
     const int op1 = RowOf(_pane->sections(), "op1");
     ASSERT_GE(op1, 0);
     EXPECT_EQ(SectionTimerPane::Cell(_pane->sections(), op1, "Passes"), QString::number(all.passesTotal));
@@ -349,6 +350,55 @@ TEST_F(SectionTimerPane_Test, PassesArePagedNewestFirstOnePageARead)
     ASSERT_TRUE(_pane->runAction(context, "clear"));
     _pane->refresh(context, false);
     EXPECT_EQ(passes->rowCount(), 0);
+}
+
+// A pass goes to its moment (frame, TTD time) and its start marker; an opcode pair's section to where its passes
+// start; the disassembly gets the section's average on that row
+TEST_F(SectionTimerPane_Test, PassesAndSectionsLeadToTheirMomentAndCode)
+{
+    EmulatorContext* context = Create("48K");
+    ASSERT_NE(context, nullptr);
+    BuildSideZone();
+    ASSERT_TRUE(_pane->runAction(context, "feature_on"));
+    int notesChanged = 0;
+    QObject::connect(_pane, &SectionTimerPane::codeNotesChanged, [&]() { notesChanged++; });
+    RunLoop(context, 1);
+    _pane->refresh(context, false);
+    QTableWidget* passes = _pane->passes();
+    ASSERT_GT(passes->rowCount(), 0);
+
+    struct Picked
+    {
+        uint64_t frame = ~0ull;
+        uint32_t tinframe = ~0u;
+        int pc = -1;
+    } picked;
+    QObject::connect(_pane, &SectionTimerPane::passPicked, [&](uint64_t frame, uint32_t tinframe, uint16_t pc) {
+        picked = {frame, tinframe, pc};
+    });
+    int address = -1;
+    QObject::connect(_pane, &SectionTimerPane::addressPicked, [&](uint16_t a) { address = a; });
+
+    const int last = passes->rowCount() - 1;
+    emit passes->cellDoubleClicked(last, 0);
+    EXPECT_EQ(picked.pc, 0x8001);
+    EXPECT_EQ(QString::number(picked.frame), SectionTimerPane::Cell(passes, last, "Frame"));
+    EXPECT_EQ(QString::number(picked.tinframe), SectionTimerPane::Cell(passes, last, "At T")) << "48K: TTD time is T";
+    EXPECT_EQ(address, -1) << "a pass asks for its moment, the owner falls back to the code";
+
+    const int op1 = RowOf(_pane->sections(), "op1");
+    ASSERT_GE(op1, 0);
+    emit _pane->sections()->cellDoubleClicked(op1, 0);
+    EXPECT_EQ(address, 0x8001) << "an opcode pair goes to where its passes start";
+
+    EXPECT_GE(notesChanged, 1);
+    ASSERT_TRUE(_pane->codeNotes().contains(0x8001));
+    EXPECT_EQ(_pane->codeNotes().value(0x8001), "op1: start, avg 44 T");
+
+    // The feature off: no notes left in the disassembly
+    ASSERT_TRUE(_pane->runAction(context, "feature_off"));
+    _pane->refresh(context, false);
+    EXPECT_TRUE(_pane->codeNotes().isEmpty());
 }
 
 TEST_F(SectionTimerPane_Test, TheCoresWordThatTheTimerChangedAsksForARead)

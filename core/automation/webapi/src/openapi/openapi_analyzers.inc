@@ -365,12 +365,13 @@
         op["description"] =
             "Read at any time, running or paused. feature, active, frame_t, capacity, stack, sections[] {name, "
             "kind, text, entry + exits | start_opcode + end_opcode, count, min, max, avg, net_min, net_max, net_avg, "
-            "interrupted, last, max_frame, max_t}, passes[] [name, frame, t, elapsed, net, interrupts, sp(, [8 stack "
-            "words])] of the kept ones, oldest first, from `offset` (at most `limit`, default 1000, at most 10000), "
+            "interrupted, last, max_frame, max_t, max_tinframe, max_pc, starts (the first 8 distinct start "
+            "addresses)}, passes[] [name, frame, t, elapsed, net, interrupts, sp, pc (the start marker's address), "
+            "tinframe (t in TTD time: a ttd seek's tinframe)(, [8 stack words])] of the kept ones, oldest first, from `offset` (at most `limit`, default 1000, at most 10000), "
             "first (the number of passes[0] since the start), passes_total (all, the statistics count them), "
             "passes_kept (the ring: the last `capacity`), passes_overwritten, hits (marker hits), orphan (exits with "
             "no entry), dropped (passes left without their exit), open, stopped (the pass a break condition paused "
-            "at: condition, section, frame, t, elapsed, net, interrupts, sp; or null), opcode_markers {enabled, "
+            "at: condition, section, frame, t, elapsed, net, interrupts, sp, pc, tinframe; or null), opcode_markers {enabled, "
             "allowed, reason, pairs, text}; `text=true` adds a table.";
         op["parameters"][0]["name"] = "id";
         op["parameters"][0]["in"] = "path";
