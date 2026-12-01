@@ -156,6 +156,12 @@ static void SetNonBlocking(OsSocket s)
     setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));  // a dead peer must not kill the emulator
 #endif
 #endif
+    // Out of the processes the emulator starts (ffmpeg for a recording): an inherited socket outlives the emulator
+#ifdef _WIN32
+    SetHandleInformation(reinterpret_cast<HANDLE>(s), HANDLE_FLAG_INHERIT, 0);
+#else
+    fcntl(s, F_SETFD, fcntl(s, F_GETFD, 0) | FD_CLOEXEC);
+#endif
 }
 
 bool Startup()

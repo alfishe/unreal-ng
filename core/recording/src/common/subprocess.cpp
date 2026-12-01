@@ -16,6 +16,15 @@
 
 #include <cstring>
 
+#ifndef _WIN32
+namespace
+{
+/// The child closes descriptors below this at most (the soft limit when lower): the walk stays short on hosts whose
+/// limit is huge, and the emulator never holds that many
+constexpr long kMaxClosedDescriptors = 65536;
+} // namespace
+#endif
+
 // ============================================================================
 // Destructor
 // ============================================================================
@@ -67,6 +76,14 @@ bool Subprocess::spawn(const std::string& command, const std::vector<std::string
         return false;
     }
 
+    // The descriptors the child must not keep: everything above stderr. Inherited, the emulator's listening sockets
+    // (CLI, GDB, DeZog, ZRCP) outlived it in an ffmpeg left behind, and their ports never accepted again; another
+    // recording's stdin pipe held open in this child would keep that ffmpeg from ever seeing its end. Counted here:
+    // after fork() the child calls only async-signal-safe functions
+    const long openMax = sysconf(_SC_OPEN_MAX);
+    const int closeAbove = static_cast<int>(openMax > 0 && openMax < kMaxClosedDescriptors ? openMax
+                                                                                            : kMaxClosedDescriptors);
+
     _pid = fork();
 
     if (_pid < 0)
@@ -102,6 +119,10 @@ bool Subprocess::spawn(const std::string& command, const std::vector<std::string
         close(stderrPipe[0]);
         close(stderrPipe[1]);
 
+        // Nothing of the emulator's but the three pipes reaches the program
+        for (int fd = STDERR_FILENO + 1; fd < closeAbove; ++fd)
+            close(fd);
+
         // Build argv array
         std::vector<char*> argv;
         argv.reserve(args.size() + 2);
@@ -135,6 +156,10 @@ bool Subprocess::spawn(const std::string& command, const std::vector<std::string
     _stdinFd = stdinPipe[1];
     _stdoutFd = stdoutPipe[0];
     _stderrFd = stderrPipe[0];
+
+    // Our ends stay out of the processes started after this one (another recording, a companion daemon)
+    for (const int fd : {_stdinFd, _stdoutFd, _stderrFd})
+        fcntl(fd, F_SETFD, fcntl(fd, F_GETFD, 0) | FD_CLOEXEC);
 
     // Set stderr to non-blocking for readStderr()
     int flags = fcntl(_stderrFd, F_GETFL, 0);

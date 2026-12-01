@@ -39,6 +39,7 @@
 #pragma comment(lib, "ws2_32.lib")
 #else
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -47,6 +48,19 @@
 
 namespace
 {
+/// Keep the socket out of the processes the emulator starts (ffmpeg for a recording): inherited, a listening socket
+/// outlives the emulator in the child and its port stays taken (platform-sockets.h, setSocketNoInherit)
+void SetNoInherit(int socket)
+{
+#ifdef _WIN32
+    SetHandleInformation(reinterpret_cast<HANDLE>(static_cast<uintptr_t>(socket)), HANDLE_FLAG_INHERIT, 0);
+#else
+    const int flags = fcntl(socket, F_GETFD, 0);
+    if (flags != -1)
+        fcntl(socket, F_SETFD, flags | FD_CLOEXEC);
+#endif
+}
+
 /// Where the GDB client is ("192.168.1.5:51234"): the GUI shows it while the session holds run control
 std::string PeerAddressOf(int socket)
 {
@@ -100,6 +114,7 @@ bool GDBServer::start(uint16_t port, const std::string& bindAddress)
         std::cerr << "GDBServer: Failed to create socket" << std::endl;
         return false;
     }
+    SetNoInherit(_serverSocket);
 
     int opt = 1;
 #ifdef _WIN32
@@ -244,6 +259,7 @@ void GDBServer::acceptLoop()
                 break;
             continue;
         }
+        SetNoInherit(clientSocket);
 
         std::cout << "GDBServer: Client connected from "
                   << inet_ntoa(clientAddr.sin_addr) << std::endl;

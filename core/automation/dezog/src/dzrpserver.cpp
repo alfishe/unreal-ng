@@ -31,6 +31,7 @@ bool Server::start()
         std::cerr << "[DZRP] Failed to create socket\n";
         return false;
     }
+    setSocketNoInherit(m_listenSocket);
 
     // Reject a bind onto a port another live server already holds (see
     // platform-sockets.h - Windows' SO_REUSEADDR would otherwise let two
@@ -136,6 +137,7 @@ void Server::acceptLoop()
                 break;
             continue;
         }
+        setSocketNoInherit(clientSock);
 
         char clientIp[INET_ADDRSTRLEN];
         inet_ntop(AF_INET, &clientAddr.sin_addr, clientIp, sizeof(clientIp));
