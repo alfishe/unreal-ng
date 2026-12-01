@@ -1,0 +1,33 @@
+# The job's compiler cache: ccache on PATH and the cache of the last master run restored into scratch/ccache, where
+# cmake/Ccache.cmake sends every compile (base_dir = the checkout, so the paths of this run match the saved ones).
+# Save it after the build with actions/cache/save under the same key, on master only: the repository has 10 GB of
+# caches, a branch's cache would only push master's out. Linux x86_64 (the static build runs in any container).
+name: ccache
+description: ccache 4.14.4 and the job's cache restored into scratch/ccache
+inputs:
+  key:
+    description: The job's cache name (one per job, the compilers and options differ); saved as ccache-<key>-<sha>
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install ccache
+      shell: bash
+      run: |
+        f=ccache-4.14.4-linux-x86_64-musl-static
+        curl -sSL -o "$RUNNER_TEMP/$f.tar.gz" "https://github.com/ccache/ccache/releases/download/v4.14.4/$f.tar.gz"
+        echo "0bc8e7d2f7f23a9c31d824955d51e6b61eb4ffbe32ae2615696769d87c3a07a2  $RUNNER_TEMP/$f.tar.gz" | sha256sum -c -
+        tar -xzf "$RUNNER_TEMP/$f.tar.gz" -C "$RUNNER_TEMP"
+        install -m 755 "$RUNNER_TEMP/$f/ccache" /usr/local/bin/ccache
+        ccache --version | head -1
+
+    - name: Restore the compiler cache
+      uses: actions/cache/restore@v6
+      with:
+        path: scratch/ccache
+        key: ccache-${{ inputs.key }}-${{ github.sha }}
+        restore-keys: ccache-${{ inputs.key }}-
+
+    - name: Zero the statistics
+      shell: bash
+      run: ccache -d scratch/ccache -z

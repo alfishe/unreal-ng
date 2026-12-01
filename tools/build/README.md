@@ -124,6 +124,11 @@ on by default; the build hosts run ccache 4.14.3). Two layers:
   each source instead (`unreal_precompile_headers()`), costing about 0.3-0.6 s per `core` source on a miss. MSVC
   writes debug info into the objects (`/Z7`): ccache cannot cache `/Zi`.
 - **Statistics**: `ccache -d <checkout>/scratch/ccache -s` (`Remote storage` = hits in the master cache).
+- **CI** (`.github/workflows/cmake-ci.yml`): the Linux jobs that compile the most (gcc 16 core-tests, gcc 14
+  core-tests, debuggers) run through `.github/actions/ccache`: ccache 4.14.4 (static build) and the cache of the last
+  master run restored into `scratch/ccache`, saved after the job under `ccache-<job>-<sha>` on master pushes only (the
+  repository has 10 GB of caches; a branch restores master's). Sizes 3G, 3G and 1G; the job log ends with the
+  statistics. Before: a master run built everything from scratch, 96 min (gcc 16: 74 min building core-tests).
 - **Windows: not Visual Studio's ninja.** Its bundled `ninja.exe` (1.12.1) spends about 12 ms of its single thread on
   each cache hit's `/showIncludes` output, and ccache waits on the pipe meanwhile: a build of `core` all from the cache
   took 12 s of ninja's CPU and 16-18 s, with MSYS2's ninja (1.13.2) or Qt's (1.12.1 too, built otherwise) 3 s and

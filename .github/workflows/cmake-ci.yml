@@ -145,6 +145,10 @@ jobs:
         with:
           submodules: recursive
 
+      - uses: ./.github/actions/ccache
+        with:
+          key: linux-gcc14
+
       - name: Build project
         run: |
           # 2. FIX GIT PERMISSIONS
@@ -162,6 +166,7 @@ jobs:
           cmake -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
             -DUNREAL_DEBUG_INFO=lines \
+            -DUNREAL_CCACHE_SIZE=3G \
             -DTESTS=ON
           cmake --build build --target core-tests --parallel
 
@@ -183,6 +188,17 @@ jobs:
   # Newest GCC (official gcc image). The packaging image stays on gcc 14 so the
   # Linux packages run on Ubuntu 24.04; this job catches what the next compilers
   # reject and runs the whole core test suite. Core only - no Qt needed.
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache -d scratch/ccache -s
+
+      - name: Save the compiler cache
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/cache/save@v6
+        with:
+          path: scratch/ccache
+          key: ccache-linux-gcc14-${{ github.sha }}
   build-gcc-latest:
     needs: throttle
     runs-on: ubuntu-latest
@@ -207,6 +223,10 @@ jobs:
         with:
           submodules: recursive
 
+      - uses: ./.github/actions/ccache
+        with:
+          key: gcc16
+
       - name: Build core-tests
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -214,6 +234,7 @@ jobs:
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
             -DUNREAL_DEBUG_INFO=lines \
+            -DUNREAL_CCACHE_SIZE=3G \
             -DBUILD_QT_APPS=OFF \
             -DTESTS=ON
           cmake --build build --target core-tests --parallel
@@ -254,6 +275,17 @@ jobs:
   # link the core; the studio takes the core's recording library only), so it shares nothing with build-linux's
   # unreal-qt build directory, and a red companion never stops the core gates. A few minutes per job, in parallel.
   # ========================================
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache -d scratch/ccache -s
+
+      - name: Save the compiler cache
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/cache/save@v6
+        with:
+          path: scratch/ccache
+          key: ccache-gcc16-${{ github.sha }}
   build-streamdeck-linux:
     needs: throttle
     runs-on: ubuntu-latest
@@ -512,12 +544,17 @@ jobs:
         with:
           submodules: recursive
 
+      - uses: ./.github/actions/ccache
+        with:
+          key: debuggers-linux
+
       - name: Configure
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           cmake -S . -B build-dbg -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
             -DUNREAL_DEBUG_INFO=lines \
+            -DUNREAL_CCACHE_SIZE=1G \
             -DBUILD_QT_APPS=OFF \
             -DTESTS=OFF \
             -DUNREAL_DEBUGGER_QT=ON
@@ -538,6 +575,17 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: ./unreal-debugger --self-check
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache -d scratch/ccache -s
+
+      - name: Save the compiler cache
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/cache/save@v6
+        with:
+          path: scratch/ccache
+          key: ccache-debuggers-linux-${{ github.sha }}
 
   build-debuggers-macos:
     needs: throttle
