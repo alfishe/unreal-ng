@@ -8,6 +8,11 @@
 // Expected steady state (measured 2026-09-28): the ERS unpacks its main menu to
 // #6000 and idles in a HALT loop at PC #6117 with window 0 on BASIC48 ROM page
 // 28, about 60 frames after reset.
+//
+// Of the three NedoOS boots (~300 frames each, about 2 s) the default run keeps
+// NedoOsBootsFromAHostFolder; the long tier (UNREAL_LONG_TESTS=1) runs all three.
+// The TR-DOS tests wait after each command until NEO-DOS reads keys again
+// (RunUntilTrDosReady); the long tier keeps the fixed waits.
 
 #include <base/featuremanager.h>
 #include <emulator/cpu/core.h>
@@ -148,6 +153,32 @@ protected:
 
     /// The screen as text (ROM font: NEO-DOS and BASIC, not the ERS menus)
     std::string Screen() { return ScreenOCR::ocrScreen(_emulator->GetId()); }
+
+    /// After a TR-DOS command: the fixed @p maxFrames in the long tier; in the default run until NEO-DOS is back in the
+    /// 48K ROM's key wait (page 28: WAIT-KEY #15D4 to CALL-SUB #1610, KEY-INPUT #10A8 to #111C) on two frames in a
+    /// row, at most @p maxFrames. The screen is no sign of it: a catalog is complete about 20 frames before NEO-DOS
+    /// reads keys again, and keys typed in between are lost (a SAVE typed then never runs; measured 2026-11-30)
+    void RunUntilTrDosReady(int maxFrames)
+    {
+        if (TestTier::Long())
+        {
+            _emulator->RunNFrames(static_cast<unsigned>(maxFrames), true);
+            return;
+        }
+        Memory* memory = _context->pMemory;
+        Z80* z80 = _context->pCore->GetZ80();
+        const auto inKeyWait = [&] {
+            const uint16_t pc = z80->pc;
+            return memory->IsBank0ROM() && memory->GetROMPage() == 28u &&
+                   ((pc >= 0x15D4 && pc < 0x1610) || (pc >= 0x10A8 && pc < 0x111D));
+        };
+        int ready = 0;
+        for (int frame = 0; frame < maxFrames && ready < 2; frame++)
+        {
+            _emulator->RunNFrames(1, true);
+            ready = inKeyWait() ? ready + 1 : 0;
+        }
+    }
 
     /// The ERS FPGA suitability probe (rst8service.a80 VERSION_): IN (#13BD)
     /// to save, OUT (#13BD),%1010, IN (#13BD) and compare. Returns the value
@@ -335,7 +366,7 @@ TEST_F(ZXEvoErs_Test, RamDiskSaveListLoadThroughVirtualTrdos)
     // LIST: the fresh RAM disk the ERS created
     Tap(ZXKEY_K);
     Tap(ZXKEY_ENTER);
-    _emulator->RunNFrames(60, true);
+    RunUntilTrDosReady(60);
     std::string text = Screen();
     EXPECT_NE(text.find("Title: RAMDISKO"), std::string::npos) << text;
     EXPECT_NE(text.find("Free Sector 2544"), std::string::npos) << text;
@@ -353,11 +384,11 @@ TEST_F(ZXEvoErs_Test, RamDiskSaveListLoadThroughVirtualTrdos)
     Chord(ZXKEY_SYM_SHIFT, ZXKEY_N);           // ,
     Digits("256");
     Tap(ZXKEY_ENTER);
-    _emulator->RunNFrames(150, true);
+    RunUntilTrDosReady(150);
 
     Tap(ZXKEY_K);
     Tap(ZXKEY_ENTER);
-    _emulator->RunNFrames(60, true);
+    RunUntilTrDosReady(60);
     text = Screen();
     EXPECT_NE(text.find("1 File(s)"), std::string::npos) << text;
     EXPECT_NE(text.find("Free Sector 2543"), std::string::npos) << text;
@@ -373,13 +404,18 @@ TEST_F(ZXEvoErs_Test, RamDiskSaveListLoadThroughVirtualTrdos)
     Tap(ZXKEY_I);                              // CODE
     Digits("40960");
     Tap(ZXKEY_ENTER);
-    _emulator->RunNFrames(150, true);
-
-    int mismatches = 0;
-    for (uint16_t i = 0; i < 256; i++)
-        if (_context->pMemory->DirectReadFromZ80Memory(static_cast<uint16_t>(0xA000 + i)) != static_cast<uint8_t>(i * 7 + 3))
-            mismatches++;
-    EXPECT_EQ(mismatches, 0) << "the file read back from the RAM disk must match what was saved";
+    auto countMismatches = [this] {
+        int mismatches = 0;
+        for (uint16_t i = 0; i < 256; i++)
+        {
+            const uint8_t expected = static_cast<uint8_t>(i * 7 + 3);
+            if (_context->pMemory->DirectReadFromZ80Memory(static_cast<uint16_t>(0xA000 + i)) != expected)
+                mismatches++;
+        }
+        return mismatches;
+    };
+    RunUntilTrDosReady(150);
+    EXPECT_EQ(countMismatches(), 0) << "the file read back from the RAM disk must match what was saved";
 }
 
 namespace
@@ -493,7 +529,7 @@ TEST_F(ZXEvoErs_Test, SdCardTrdMountedAsDriveBReadAndWrittenByTrdos)
     const uint64_t readsBeforeList = decoder->GetSdCard().blocksRead();
     Tap(ZXKEY_K);
     Tap(ZXKEY_ENTER);
-    _emulator->RunNFrames(60, true);
+    RunUntilTrDosReady(60);
     std::string text = Screen();
     EXPECT_NE(text.find("Disk Drive: B"), std::string::npos) << text;
     EXPECT_NE(text.find("2 File(s)"), std::string::npos) << text;
@@ -515,12 +551,12 @@ TEST_F(ZXEvoErs_Test, SdCardTrdMountedAsDriveBReadAndWrittenByTrdos)
     Chord(ZXKEY_SYM_SHIFT, ZXKEY_N);           // ,
     Digits("256");
     Tap(ZXKEY_ENTER);
-    _emulator->RunNFrames(150, true);
+    RunUntilTrDosReady(150);
     EXPECT_GT(decoder->GetSdCard().blocksWritten(), 0u);
 
     Tap(ZXKEY_K);
     Tap(ZXKEY_ENTER);
-    _emulator->RunNFrames(60, true);
+    RunUntilTrDosReady(60);
     text = Screen();
     EXPECT_NE(text.find("3 File(s)"), std::string::npos) << text;
     EXPECT_NE(text.find("Free Sector 2391"), std::string::npos) << text;
@@ -670,7 +706,7 @@ TEST_F(ZXEvoErs_Test, SdCardFolderTrdMountedReadWrittenAndExported)
     _emulator->RunNFrames(20, true);
     Tap(ZXKEY_K);
     Tap(ZXKEY_ENTER);
-    _emulator->RunNFrames(60, true);
+    RunUntilTrDosReady(60);
     std::string text = Screen();
     EXPECT_NE(text.find("2 File(s)"), std::string::npos) << text;
     EXPECT_NE(text.find("EYEACHE-<B>141"), std::string::npos) << text;
@@ -687,10 +723,10 @@ TEST_F(ZXEvoErs_Test, SdCardFolderTrdMountedReadWrittenAndExported)
     Chord(ZXKEY_SYM_SHIFT, ZXKEY_N);
     Digits("256");
     Tap(ZXKEY_ENTER);
-    _emulator->RunNFrames(150, true);
+    RunUntilTrDosReady(150);
     Tap(ZXKEY_K);
     Tap(ZXKEY_ENTER);
-    _emulator->RunNFrames(60, true);
+    RunUntilTrDosReady(60);
     text = Screen();
     EXPECT_NE(text.find("3 File(s)"), std::string::npos) << text;
 
@@ -768,7 +804,7 @@ TEST_F(ZXEvoErs_Test, ImageMntAutomountFromAHostFolder)
     _emulator->RunNFrames(20, true);
     Tap(ZXKEY_K);
     Tap(ZXKEY_ENTER);
-    _emulator->RunNFrames(60, true);
+    RunUntilTrDosReady(60);
     const std::string text = Screen();
     EXPECT_NE(text.find("Disk Drive: B"), std::string::npos) << text;
     EXPECT_NE(text.find("EYEACHE-<B>141"), std::string::npos) << text;
@@ -814,9 +850,12 @@ TEST_F(ZXEvoErs_Test, NedoOsBootsFromAHostFolder)
 
 /// Bus analyzer, real software (mutation-tests.md R-NEDOOS): the same NedoOS boot with the Z-Controller bus traced and
 /// checked. The kernel's SD driver initializes the card (CMD0, CMD8, ACMD41 until ready, CMD58) and reads its files with
-/// block reads; a driver that works on boards makes no finding. Boot-bound like the boot above (~300 frames)
+/// block reads; a driver that works on boards makes no finding. Boot-bound like the boot above (~300 frames, about
+/// 2 s): the long tier only, the default run keeps the boot above
 TEST_F(ZXEvoErs_Test, NedoOsSdDriverIsCleanOnTheBus)
 {
+    if (!TestTier::Long())
+        GTEST_SKIP() << "long tier: a second NedoOS boot (UNREAL_LONG_TESTS=1)";
     const std::filesystem::path card = TestPathHelper::FindProjectRoot() / "testdata/machines/zxevo/nedoos/sdcard";
     ASSERT_TRUE(std::filesystem::is_directory(card)) << Utf8(card);
     Create();
@@ -1287,7 +1326,7 @@ TEST_F(ZXEvoErs_Test, CdBootWithoutAutorunColdStarts48KBasic)
 /// ERS-CD-5: a hard disk on the slave. "D. CD boot" asks the unit for its
 /// IDENTIFY signature and, without the ATAPI #EB14, starts over (iniini loop,
 /// hdd_cd_boot.a80): the guest waits for a CD drive for ever, the emulator
-/// keeps running frames.
+/// keeps running frames (50 of them after the key in the default run, 200 in the long tier).
 /// Real-ROM boot: slower than 50 ms by nature
 TEST_F(ZXEvoErs_Test, CdBootWithAHardDiskOnTheSlaveKeepsAsking)
 {
@@ -1304,8 +1343,9 @@ TEST_F(ZXEvoErs_Test, CdBootWithAHardDiskOnTheSlaveKeepsAsking)
 
     Z80* z80 = _context->pCore->GetZ80();
     const uint64_t before = _emulator->GetContext()->emulatorState.frame_counter;
-    _emulator->RunNFrames(200, true);
-    EXPECT_GE(_emulator->GetContext()->emulatorState.frame_counter, before + 200) << "the emulator keeps running";
+    const unsigned frames = TestTier::Pick(50u, 200u);
+    _emulator->RunNFrames(frames, true);
+    EXPECT_GE(_emulator->GetContext()->emulatorState.frame_counter, before + frames) << "the emulator keeps running";
     EXPECT_NE(z80->pc, 0x6117) << "not back in the menu";
     EXPECT_NE(z80->pc, 0x6001) << "nothing booted";
 }
@@ -1367,9 +1407,12 @@ TEST_F(ZXEvoErs_Test, NedoOsShellRunsATypedCommand)
 /// ACC-C1 (media-multisource): NedoOS boots from a composite of two folders. The lower layer is the boot
 /// folder above; the upper one holds only bin/AUTOEXEC.BAT (another case: FAT names fold) echoing another
 /// marker. The shell runs the upper batch file and never sees the lower one: upper shadows lower
-/// Real-ROM boot plus a whole OS boot (~300 frames): slower than 50 ms by nature
+/// Real-ROM boot plus a whole OS boot (~300 frames, about 2 s): the long tier only, the default run keeps
+/// NedoOsBootsFromAHostFolder
 TEST_F(ZXEvoErs_Test, NedoOsBootsFromTwoComposedFolders)
 {
+    if (!TestTier::Long())
+        GTEST_SKIP() << "long tier: a second NedoOS boot (UNREAL_LONG_TESTS=1)";
     const std::filesystem::path card = TestPathHelper::FindProjectRoot() / "testdata/machines/zxevo/nedoos/sdcard";
     ASSERT_TRUE(std::filesystem::is_directory(card)) << Utf8(card);
     ScratchFolder folder("nedoos-compose");

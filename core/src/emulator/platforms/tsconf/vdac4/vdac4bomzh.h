@@ -97,6 +97,11 @@ public:
     /// Reads of FIFO_FREE, FREE_GRAY, FRAMES, MARK and STATUS run the queue up to now first
     uint32_t LinkRead(uint32_t address);
     void LinkWrite(uint32_t address, uint32_t value);
+    /// The clock's time now, in ns (UINT64_MAX without a clock)
+    uint64_t ClockNs() const { return _clock ? _clock() : UINT64_MAX; }
+    /// LinkWrite as it runs at `nowNs` (ClockNs taken then): a TTD replay hands the ESP's writes to another thread,
+    /// which runs them later in the same order. The clock is not called
+    void LinkWriteAt(uint32_t address, uint32_t value, uint64_t nowNs);
 
     /// M_SEL as the core samples it (the Evo's plugin shows the Tang's picture: the reset rule's arming)
     void SetMsel(bool msel, uint64_t nowMs);
@@ -195,6 +200,8 @@ private:
     bool _aliased = false;           ///< UpdateAliasing
     uint64_t _shownSerial = 0;
     std::function<uint64_t()> _clock;
+    bool _pinned = false;            ///< LinkWriteAt: NowCycles is _pinnedNs's
+    uint64_t _pinnedNs = 0;
     uint64_t _busyCycles = 0;
     uint64_t _swapCycles = 0;
     uint64_t _overflows = 0;

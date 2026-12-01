@@ -3,6 +3,8 @@
 #include "emulator/video/screen.h"
 #include "common/threadhelper.h"
 #include "common/framescaler.h"
+#include "common/mp4_muxer.h"
+#include "platform/nvenc/nvenc_session.h"
 
 #include <algorithm>
 #include <chrono>
@@ -135,6 +137,7 @@ bool FFmpegPipeEncoder::Start(const std::string& filename, const EncoderConfig& 
     _config = config;
     _segmented = false;
     _nv12 = false;
+    _inProcessNvenc = false;
     _segmentWidth = _segmentHeight = 0;
     _vaapiDevice.clear();
     _segmentFiles.clear();
@@ -179,11 +182,17 @@ bool FFmpegPipeEncoder::Start(const std::string& filename, const EncoderConfig& 
         _segmented = config.fixedOutput;
         if (_segmented)
             MAX_QUEUE_FRAMES = kMaxSegmentQueueFrames;  // source pictures, not 33 MB frames
-        // Up to 1080p the frame goes as NV12 built here (3 MB, a pipe's few ms on the writer thread): ffmpeg's
-        // conversion, scaling, 4:2:0 and bars of each frame (65-145 % of a core on Linux at 1080p) are gone
+        // The frame goes as NV12 built here (3 MB at 1080p, 12 MB at 4K; the writer thread's scaling and pipe write):
+        // ffmpeg's conversion, scaling, 4:2:0 and bars of each frame (65-145 % of a core on Linux at 1080p, 220-245 %
+        // at 4K) are gone. At 4K app + ffmpeg 276 -> 198 % (NVENC), 601 -> 541 % (libx264) on a Linux Xeon
         _nv12 = _segmented && _width % 2 == 0 && _height % 2 == 0 &&
-                static_cast<uint64_t>(_width) * _height <= 1920ull * 1088ull &&
                 std::getenv("UNREAL_RECORDING_FFMPEG_SCALE") == nullptr;
+#if defined(__linux__)
+        // NVENC asked for and seen by ffmpeg: the frame is encoded in process instead of 600 MB/s (4K) through the
+        // FIFO into ffmpeg (startNvencSegment)
+        _inProcessNvenc = _nv12 && _videoEncoderName.find("nvenc") != std::string::npos &&
+                          std::getenv("UNREAL_RECORDING_FFMPEG_NVENC") == nullptr;
+#endif
     }
 
     // Create temp directory for named pipes
@@ -675,6 +684,39 @@ void FFmpegPipeEncoder::videoWriterMain()
                 failWorker(_lastError);
                 return;
             }
+        }
+
+        if (_nvenc)
+        {
+            // The picture fitted into the frame straight in NVENC's input buffer (Y, then UV below it at one pitch)
+            uint8_t* buffer = nullptr;
+            uint32_t pitch = 0;
+            if (!_nvenc->BeginFrame(buffer, pitch))
+            {
+                failWorker("NVENC: no free input buffer (nvEncLockInputBuffer failed)");
+                return;
+            }
+            if (!FrameScaler::ScaleIntoNv12(frame.data.data(), frame.width, frame.height, buffer, pitch,
+                                            buffer + static_cast<size_t>(pitch) * _height, pitch, _width, _height))
+            {
+                _nvenc->AbortFrame();
+                failWorker("Failed to scale a " + std::to_string(frame.width) + "x" + std::to_string(frame.height) +
+                           " picture into the frame");
+                return;
+            }
+            if (!_nvenc->FinishFrame())
+            {
+                failWorker("NVENC: nvEncEncodePicture failed");
+                return;
+            }
+            _writerStartingSinceMs = 0;
+            _framesEncoded++;
+            {
+                std::lock_guard<std::mutex> lock(_queueMutex);
+                recycleFrameBuffer(std::move(frame.data));
+            }
+            _queueCond.notify_all();
+            continue;
         }
 
         const uint8_t* bytes = frame.data.data();
@@ -1413,6 +1455,17 @@ void FFmpegPipeEncoder::appendOutputArgs(std::vector<std::string>& args, const s
 
 void FFmpegPipeEncoder::cleanup()
 {
+    // A recording that never reached its join (a failed start): the session and the segment file go unfinished
+    if (_nvenc)
+    {
+        _nvenc->Close();
+        _nvenc.reset();
+    }
+    if (_nvencMuxer)
+    {
+        _nvencMuxer->close();
+        _nvencMuxer.reset();
+    }
     if (_pcmFile)
     {
         std::fclose(_pcmFile);
@@ -1689,6 +1742,17 @@ bool FFmpegPipeEncoder::startSegment(uint32_t width, uint32_t height)
         return false;
     }
 
+    if (_inProcessNvenc)
+    {
+        if (startNvencSegment())
+        {
+            _segmentWidth = width;
+            _segmentHeight = height;
+            return true;
+        }
+        _inProcessNvenc = false;  // ffmpeg encodes, as without NVENC in process
+    }
+
     // Starting from here: the probe below runs an ffmpeg of its own (seconds on a loaded machine), and a Stop that took
     // it for a stuck writer killed the segments still finishing (segment-0 missing, exit 1 on Windows)
     markWriterStarting();
@@ -1803,8 +1867,72 @@ void FFmpegPipeEncoder::retireSegment()
     });
 }
 
+bool FFmpegPipeEncoder::startNvencSegment()
+{
+    const std::string segmentFile = TempFile(_tempDir, "segment-" + std::to_string(_segmentFiles.size()) + ".mp4");
+    auto muxer = std::make_unique<Mp4Muxer>();
+    auto session = std::make_unique<NvencSession>();
+    Mp4Muxer* sink = muxer.get();
+    std::string error;
+    const bool opened = session->Open(_width, _height, _config,
+                                      [sink](const uint8_t* data, size_t size, bool keyframe, int64_t pts) {
+                                          sink->writeVideoFrame(data, size, keyframe, pts);
+                                      },
+                                      error);
+    if (!opened)
+    {
+        std::lock_guard<std::mutex> lock(_diagnosticsMutex);
+        _diagnostics += "NVENC in process: " + error + "; ffmpeg encodes\n";
+        return false;
+    }
+    const uint32_t fps = static_cast<uint32_t>(std::lround(_fps));
+    if (!muxer->open(segmentFile, session->IsHevc() ? Mp4Muxer::Codec::HEVC : Mp4Muxer::Codec::H264, _width, _height,
+                     fps))
+    {
+        std::lock_guard<std::mutex> lock(_diagnosticsMutex);
+        _diagnostics += "NVENC in process: cannot write " + segmentFile + "; ffmpeg encodes\n";
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(_processMutex);
+        _segmentFiles.push_back(segmentFile);
+    }
+    {
+        std::lock_guard<std::mutex> lock(_diagnosticsMutex);
+        _diagnostics += "NVENC in process: on\n";
+    }
+    _nvencMuxer = std::move(muxer);
+    _nvenc = std::move(session);
+    return true;
+}
+
+bool FFmpegPipeEncoder::finishNvencSegment()
+{
+    if (!_nvenc)
+        return true;
+    _nvenc->Flush();
+    const uint64_t lost = _nvenc->LostOutputs();
+    _nvenc->Close();
+    _nvenc.reset();
+    const bool closed = _nvencMuxer->close();
+    _nvencMuxer.reset();
+    if (lost > 0)
+    {
+        _lastError = std::to_string(lost) + " encoded frame(s) could not be read (nvEncLockBitstream failed)";
+        return false;
+    }
+    if (!closed)
+    {
+        _lastError = "Failed to finish the NVENC video segment";
+        return false;
+    }
+    return true;
+}
+
 bool FFmpegPipeEncoder::finishSegment(int timeoutMs)
 {
+    // The writer thread is gone: the session is this thread's now
+    const bool nvencDone = finishNvencSegment();
     retireSegment();
     // The last one has the whole timeout; the earlier ones had theirs since they were retired
     for (std::thread& thread : _retireThreads)
@@ -1813,7 +1941,7 @@ bool FFmpegPipeEncoder::finishSegment(int timeoutMs)
     _retireThreads.clear();
     (void)timeoutMs;
 
-    bool ok = true;
+    bool ok = nvencDone;
     std::lock_guard<std::mutex> lock(_processMutex);
     for (const std::unique_ptr<Segment>& segment : _retired)
     {

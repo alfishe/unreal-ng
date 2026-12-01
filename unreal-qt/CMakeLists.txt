@@ -977,6 +977,10 @@ if (TESTS)
         # The card CPU analysis tabs: profiler, events, coverage, heat map (gs-debugger TODO P5.6, A5.2a)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/debugger/gscpuanalysispane.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/debugger/gscpuanalysispane.h"
+        # The Section timer tab: marker profiling (the feature sectiontimer), its pairs, statistics and passes
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/qt/sectiontimerpane_test.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/debugger/sectiontimerpane.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/debugger/sectiontimerpane.h"
         # The NeoGS SD card pane's "Open media panel" (gs-debugger N8): the media panel focused on the card's slot
         "${CMAKE_CURRENT_SOURCE_DIR}/src/media/mediapanelwindow.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/media/mediapanelwindow.h"
@@ -1003,6 +1007,9 @@ if (TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/emulator/statetransferchoices.h"
         # The CRT model both screen backends share: the GPU picture is the software one bit for bit
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/qt/crtrenderer_test.cpp"
+        # The picture on a scaled desktop: a whole View > Scale in whole device pixels, no column lost (Windows 125 % / 150 %)
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/qt/picturefit_test.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/picturefit.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/crtrenderer.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/crtrenderer.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/crtprofiles.cpp"

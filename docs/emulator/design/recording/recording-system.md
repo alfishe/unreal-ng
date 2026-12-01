@@ -547,15 +547,31 @@ rectangle is rewritten per frame), a source row is gathered once and the output 
 videowall) without leaving the file's size. `native` costs nothing extra.
 
 **Fixed frame through ffmpeg.** The ffmpeg pipe encoder takes the SOURCE picture (`TakesSourcePicture`): the
-emulation thread only queues it, and the frame is built off that thread. Up to 1080p the encoder's writer thread
-fits the picture into an NV12 frame with `FrameScaler::ScaleIntoNv12` (the same bytes as the NVENC path) and ffmpeg
-only tags and encodes it (`-pix_fmt nv12`, `hwupload` for VA-API); one segment for the whole recording. Above 1080p
-(a 4K NV12 frame is 12 MB through the pipe) ffmpeg builds the frame from the source picture: conversion, nearest
-scaling or remap tables, 4:2:0 and bars, a new segment per picture size, the segments concatenated at the end.
-`UNREAL_RECORDING_FFMPEG_SCALE` forces the ffmpeg-built frame at every size (A/B runs). Measured at 1080p on a Linux
-Xeon E5-2696 v4 with 7th Reality, CPU of the app + ffmpeg in % of a core: NVENC H.265 190 -> 116 (GL screen) and
-223 -> 153 (Vulkan), ffmpeg itself 125-138 -> 21-25; software libx264 335 -> 235, libx265 878 -> 760. The writer
-thread spends about 3.4 ms per frame on the scaling there. On macOS the native encoder records instead.
+emulation thread only queues it, and the frame is built off that thread. The encoder's writer thread fits the
+picture into an NV12 frame with `FrameScaler::ScaleIntoNv12` (the same bytes as the NVENC path) and ffmpeg only tags
+and encodes it (`-pix_fmt nv12`, `hwupload` for VA-API); one segment for the whole recording, at every profile.
+`UNREAL_RECORDING_FFMPEG_SCALE` makes ffmpeg build the frame from the source picture instead (A/B runs): conversion,
+nearest scaling or remap tables, 4:2:0 and bars, a new segment per picture size, the segments concatenated at the end.
+Measured at 1080p on a Linux Xeon E5-2696 v4 with 7th Reality, CPU of the app + ffmpeg in % of a core: NVENC H.265
+190 -> 116 (GL screen) and 223 -> 153 (Vulkan), ffmpeg itself 125-138 -> 21-25; software libx264 335 -> 235, libx265
+878 -> 760. The writer thread spends about 3.4 ms per frame on the scaling there. At 4K (2026-11-30, NVENC H.264,
+3 interleaved rounds) ffmpeg's frame building was 212-245 % (82 % of it swscale, mostly the area 4:4:4 -> 4:2:0 step);
+NV12 from the writer: app + ffmpeg 276 -> 198 %, libx264 601 -> 541 %. The 4K writer thread is ~80 % of a core,
+two thirds of it the kernel's FIFO write (pipe mutex, page allocation); a 1 MB pipe (`F_SETPIPE_SZ`) made both sides
+slower, and a cheaper ffmpeg chain with the same bytes (area on the chroma planes alone) was slower too. On macOS the
+native encoder records instead; on Windows NVENC records in process.
+
+**NVENC in process on Linux.** When the NV12 path resolves `h264_nvenc` / `hevc_nvenc` (hardware asked, ffmpeg
+sees NVENC), the segment is not ffmpeg's: the writer thread scales each picture straight into the locked input buffer
+of an `NvencSession` (`platform/nvenc/`: the driver's `libnvidia-encode.so.1` and `libcuda.so.1` loaded at run time,
+a CUDA context, the Windows encoder's configuration and buffer ring), and the bitstream goes into `segment-0.mp4`
+through `Mp4Muxer` (`common/`, B-frames by `ctts`). No ffmpeg runs while recording; the join adds the sound and
+writes the requested container as before. A session that does not open leaves the segment to ffmpeg (the
+diagnostics say why); `UNREAL_RECORDING_FFMPEG_NVENC` forces ffmpeg (A/B). Measured on the Linux Xeon (.74, GTX 980
+Ti, Xvfb, 7th Reality, 3 interleaved rounds, H.264): the writer thread at 4K 80-94 -> 29-39 % of a core, ffmpeg
+82-95 -> 0 %; at 1080p writer 23-25 -> 13 %, ffmpeg 19-22 -> 0 %; no lost frames, the same picture, tags and sound.
+Windows' `NvencEncoder` drives the same `NvencSession` (D3D11 device) with its own `Mp4Muxer` and Media Foundation
+AAC.
 
 **Zero-copy.** An encoder that owns writable memory lends it (`EncoderBase::AcquireFrameTarget` / `SubmitFrameTarget`,
 `FrameTarget`), and `FrameScaler::ScaleInto` writes the finished frame - picture and bars - straight into it, with the

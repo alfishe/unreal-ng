@@ -11,9 +11,12 @@ Phase 4 (detach into core + automation surface) remains.
   [design.md](design.md)/[rendering.md](rendering.md).
 - TSFM/GS audio-activity notifications wired through the model (2026-09
   commits).
+- HUD on / off, theme and per-notice switches on every plane through the
+  window display settings (`video window hud=...`, `50401cd54`, 2026-10-21).
 
 ## Remaining
-1. **Phase 4: detachment** — the exact move-only recipe is §4 of
+1. **Phase 4: detachment** (waits for its trigger, a second HUD client; still
+  `unreal-qt/src/hud/core/` on 2026-11-29) — the exact move-only recipe is §4 of
   [README.md](README.md): move `hud/core/` → `core/src/presentation/hud/`,
   `EmulatorContext` ownership, `NC_HUD_CHANGED` wake-up, tests to
   `core/tests/presentation/`.

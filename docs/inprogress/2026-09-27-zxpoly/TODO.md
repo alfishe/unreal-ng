@@ -1,6 +1,8 @@
 # TODO
 
-**Status:** analysis complete; implementation not started (decision pending).
+**Status (2026-11-29):** the quad-instance ZX-Poly machine is on master (`f680b0583` 2026-09-28, pipelined slaves
+`a73bf1ef3` 2026-09-29, `.zxp` only `0e4df2295` 2026-10-07; as built: [prototype-results.md](prototype-results.md)).
+Left: Phase 3 adaptation tooling (nobody on it); TTD and video wall tiles for ZX-Poly deferred at low priority.
 
 ## What exists in this folder
 
@@ -89,30 +91,19 @@ in [testdata/machines/zxpoly/](../../../testdata/machines/zxpoly/README.md):
 
 ## What remains
 
-- Prototype = tests T4–T6 of quad-instance §10 (replication, IN-log lockstep
-  with input gated on slaves and replicated from the master, plane
-  divergence → colour), in a worktree, with no
-  shared-code changes. This is the go/no-go gate. Golden frames from the Java
-  emulator for T3/T11.
-- ZX-Poly config must set `intlen=36` (zxpoly's Pentagon profile);
-  unreal-ng's Pentagon default is 32.
-- Reference quirks, all decided in quad-instance §14. None of them affects
-  the snapshot or loader path.
-- Implementation per quad-instance §10–§11; then port-analysis Phase 3
-  (adaptation tooling) and the optional Spec256 work — the Phase 4 deep-dive now lives in
-  [2026-09-27-spec256](../2026-09-27-spec256/), incl. a standalone Track A
-  that does not depend on this program).
-- Dependencies (from PLAN.md):
-  - v1 TTD needs nothing from #40, since it uses four ordinary sessions;
-    only the later single group file rides #40;
-  - the composer should plug into the #42 video mapper interface.
-- Out of scope for v1: the Test ROM's per-CPU tests and MIMD software, which
-  need the coupled machine of quad-instance §13.
-- Deferred, low priority (possible later): time travel for ZX-Poly machines
-  (the group timeline exists in the core only; every member refuses the per-instance TTD commands with the reason) and
-  ZX-Poly tiles in the video wall; the risks are in
-  [prototype-results.md §9](prototype-results.md#9-not-done-yet).
+- [x] Prototype (tests T4-T6 of quad-instance §10) and the implementation per quad-instance §10-§11: on master
+  `f680b0583` 2026-09-28, `a73bf1ef3` 2026-09-29; `intlen=36` and the reference quirks as decided in quad-instance
+  §14 (see [prototype-results.md](prototype-results.md))
+- [x] Snapshots: a ZX-Poly takes a `.zxp` and nothing else (owner rule, `0e4df2295` 2026-10-07)
+- [x] Recording / screenshots of the composed frame (`ed8a0a078` 2026-10-12)
+- [ ] Port-analysis Phase 3 (adaptation tooling on top of WebAPI / MCP): no code, nobody on it
+- [ ] Deferred, low priority (possible later): time travel for ZX-Poly machines (the group timeline exists in the core
+  only; every member refuses the per-instance TTD commands with the reason) and ZX-Poly tiles in the video wall; the
+  risks are in [prototype-results.md §9](prototype-results.md#9-not-done-yet)
+- Spec256 (Phase 4) lives in [2026-09-27-spec256](../2026-09-27-spec256/) (PLAN #54)
+- Out of scope for v1: the Test ROM's per-CPU tests and MIMD software, which need the coupled machine of
+  quad-instance §13
 
 ## Trigger for next step
 
-Go-ahead for the T4–T6 prototype in a worktree (quad-instance §10).
+Someone takes up Phase 3 adaptation tooling, or the owner asks for ZX-Poly TTD / video wall tiles.

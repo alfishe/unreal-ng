@@ -153,6 +153,7 @@ WindowDisplaySettings MainWindow::windowDisplaySettings() const
     s.scale = fitted && zoom == _zoomFactor && zoom >= WindowDisplay::kMinScale && zoom <= WindowDisplay::kMaxScale
                   ? static_cast<int>(zoom)
                   : 0;
+    s.integerScale = _integerScale;
     s.toolbar = _toolBarManager ? _toolBarManager->isVisibleByUser() : true;
     s.statusBar = _statusBarManager ? _statusBarManager->isVisibleByUser() : true;
 
@@ -263,6 +264,12 @@ void MainWindow::applyWindowDisplay(const WindowDisplayChange& change)
     {
         _menuManager->setToolBarChecked(*change.toolbar);
         handleToolBarToggled(*change.toolbar);
+    }
+    if (change.integerScale)
+    {
+        _integerScale = *change.integerScale;
+        _menuManager->setIntegerScaleChecked(_integerScale);
+        _screenWrapper->setIntegerScale(_integerScale);
     }
     if (change.statusBar)
     {
@@ -628,6 +635,7 @@ void MainWindow::saveViewSettings() const
     if (s.scale > 0)
         settings.setValue("Scale", s.scale);  // a hand-sized window keeps the last whole scale
     settings.setValue("View", QString::fromStdString(s.view));
+    settings.setValue("IntegerScale", s.integerScale);
     settings.setValue("HudVisible", s.hud);
     settings.setValue("HudTheme", QString::fromStdString(s.hudTheme));
     // Not the overscan frame: it is the machine's, off on every new Pentagon (set it explicitly when wanted)
@@ -683,6 +691,8 @@ void MainWindow::restoreViewSettings()
         WindowDisplay::ApplyWord(change, "view", settings.value("View").toString().toStdString(), error);
     if (settings.contains("HudVisible"))
         change.hud = settings.value("HudVisible").toBool();
+    if (settings.contains("IntegerScale"))
+        change.integerScale = settings.value("IntegerScale").toBool();
     if (settings.contains("HudTheme"))
         change.hudTheme = settings.value("HudTheme").toString().toStdString();
     applyWindowDisplay(change);

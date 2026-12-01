@@ -1,6 +1,6 @@
 # ULA snow: requirements
 
-**Date:** 2026-09-29 · **Plan:** follow-up 2 of PLAN #61 ([m1-contention TODO](../2026-09-28-m1-contention/TODO.md)) ·
+**Date:** 2026-09-29 · **Plan:** follow-up 2 of PLAN #61 ([m1-contention DONE](../2026-09-28-m1-contention/DONE.md)) ·
 **Research:** [research.md](research.md) · **Design:** [tdd.md](tdd.md) · **Status:** [TODO.md](TODO.md)
 
 ## 1. Goals

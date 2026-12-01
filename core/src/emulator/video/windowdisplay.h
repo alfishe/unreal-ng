@@ -33,7 +33,7 @@ namespace WindowDisplay
 /// The settings a change can name, in the order every surface lists them
 inline constexpr const char* kKeys =
     "gpu, renderer, crt, crt_profile, blending, blending_frames, blending_weights, blending_decay, smooth_motion, effects_device, "
-    "present_policy, display_rate, lip_sync_offset_ms, fullscreen, view, scale, toolbar, "
+    "present_policy, display_rate, lip_sync_offset_ms, fullscreen, view, scale, integer_scale, toolbar, "
     "status_bar, hud, hud_theme, hud_notice.<id>, osd_keyboard, osd_keyboard_picture, osd_keyboard_style, next_layers, next_layers_mode, "
     "next_layer.<ula|layer2|tilemap|sprites>";
 
@@ -338,6 +338,8 @@ inline bool ApplyWord(WindowDisplayChange& change, const std::string& key, const
         change.scale = static_cast<int>(scale);
         return true;
     }
+    if (k == "integer_scale" || k == "integer")
+        return flag(change.integerScale);
     if (k == "toolbar")
         return flag(change.toolbar);
     if (k == "status_bar" || k == "statusbar")
@@ -627,6 +629,7 @@ inline StateNode Report(const WindowDisplaySettings& s)
         views.items.emplace_back(name);
     node["views"] = views;
     node["scale"] = s.scale;
+    node["integer_scale"] = s.integerScale;
     node["toolbar"] = s.toolbar;
     node["status_bar"] = s.statusBar;
     node["hud"] = s.hud;
@@ -706,6 +709,8 @@ inline std::string Summary(const WindowDisplaySettings& s)
                 " ms";
     line += ", view " + s.view;
     line += s.fullscreen ? ", full screen" : (s.scale > 0 ? ", scale " + std::to_string(s.scale) + "x" : ", scale free");
+    if (!s.integerScale)  // the default (whole multiples) goes unsaid
+        line += ", picture fills the window";
     line += std::string(", hud ") + (s.hud ? "on" : "off") + (s.hudTheme.empty() ? "" : " (" + s.hudTheme + ")");
     if (s.osdKeyboard)
         line += ", keyboard " + (s.osdKeyboardPicture.empty() ? std::string("(no picture)") : s.osdKeyboardPicture) +

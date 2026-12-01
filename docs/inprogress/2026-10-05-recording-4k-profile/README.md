@@ -220,4 +220,22 @@ bars are 0, 0, 0; against libx264 the NVENC frames score PSNR Y 43.9 / U 51.5 / 
   The buffer on Qt's Windows llvmpipe was 4.3 -> 5.0 ms (one more copy in memory), hence the software exclusion.
   Live wall recording through the wall's menu and dialog (2026-11-23, macOS, `--gpu`, 5 tiles): 403 frames in
   8 s at 800x600, the picture upright, colors right, AAC sound.
+- ~~Window recording on the software screen: the picture composed twice per frame~~ done 2026-11-30. The recorder
+  grabbed each frame by `QWidget::render` (a second CRT composition of the frame the paint had just drawn),
+  `toImage` and `copy`. The software screen now keeps the frame its paint draws while a recording captures
+  (`DeviceScreen::setRecordingCapture`, the GPU window's way), the image itself, shared: the next paint draws into a
+  spare the writer let go. A picture of its own height (`picture_height`) is still drawn on request. macOS, M3 Ultra,
+  native ProRes at the window's 1332x1090, `sample` of the process: the recorder's GUI-thread part
+  (`WindowRecorder::onRefreshed`) 74 of 523 samples (1.4 ms per frame) -> none; a still frame byte-identical.
+- ~~ProRes off Apple: prores_ks took 3-6 cores~~ done 2026-11-30. Its rate control searches the quantizer of every
+  slice; a fixed one (`-qscale:v 4`, owner's choice) costs an eighth. 1332x1090 4444 10-bit, 369 frames of a ZX demo:
+  148 -> 19 s of CPU, 119 -> 86 MB, PSNR 55.4 -> 63.6 dB; noise (the worst case): 258 -> 31 s, 221 -> 430 MB,
+  43.9 -> 53.7 dB. Live window recording on Linux (.74, GL, matrix `gl-sw-prores`, two interleaved rounds): ffmpeg
+  575-579 % -> 110-111 % of a core, the same frames in the file.
+- ~~Content recording at 1440p / 4K through ffmpeg: ffmpeg built the frame (212-245 % of a core at 4K, NVENC)~~ done
+  2026-11-30. The writer thread's NV12 frame (1080p's path) now goes at every profile. Linux Xeon (.74), 7th Reality,
+  NVENC H.264, 3 interleaved rounds of 15 s: app + ffmpeg 4K 266-276 -> 198-216 %, 1440p ~150 -> ~126 %; libx264 4K
+  601 -> 541 %; no lost frames. Left: the 4K writer thread at ~80 % of a core, two thirds of it the kernel's FIFO
+  write; a bigger pipe made it worse. Followed by the in-process NVENC on Linux
+  ([2026-11-30-linux-nvenc](../2026-11-30-linux-nvenc/README.md)): writer 29-39 %, no ffmpeg while recording.
 - Qt toolbar widget offers h264 only (the dialog also h265).

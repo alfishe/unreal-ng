@@ -1,6 +1,11 @@
 # TODO — ZX DLSS GigaScreen / Temporal Effects (2026-09-27)
 
-**Status:** requirements settled, designs drafted; no code yet.
+**Status (2026-11-29):** requirements and designs done. On master: plane B in the ZX renderer with `capture/planeb`
+and the server-side TTD clip export (`a1af7e743`, 2026-09-28); the core `TemporalEffects` with the fixed ZX DLSS
+de-flicker algorithms (mod-tpgw family) on a worker thread, A/V-synced, on every surface (`fa7f7a0e2`, 2026-09-30;
+thread pool `bc0930786`, SIMD `a4cb5f5c5` / `3c8d74e54`; Sprinter ZX mode `4bcde3680`, 2026-10-03). Not built: the
+`blend` mode in the core (frame blending stays in unreal-qt `FrameHistory`), `adaptive`, the GigaScreen analyzer,
+the mixer store, P0c / P0d and everything from P1 on; nobody on it.
 
 ## Documents
 - [requirements.md](requirements.md) — R-1..R-30
@@ -15,8 +20,8 @@
 
 ## Next (value order, per rollout.md)
 1. ~~Record the full Across the Edge TTD; first-pass effect map~~ (done 2026-09-28, prototype extractor in scratch). P0b: clip format + extractor in the tree; synthetic generator (periods 3–5 needed: the demo is period-2 material).
-2. P0a: plane B capture + raw frame copy + `capture/screen/raw`, `capture/planeb`.
-3. P0e: Temporal Effects Manager skeleton; `blend` mode ported with parity test; `adaptive` baseline.
+2. P0a: plane B capture + raw frame copy + `capture/screen/raw`, `capture/planeb` - plane B and `capture/planeb` done 2026-09-28 (`a1af7e743`); `capture/screen/raw` not built.
+3. P0e: Temporal Effects Manager skeleton; `blend` mode ported with parity test; `adaptive` baseline - the manager with the `dlss` mode done 2026-09-30 (`fa7f7a0e2`); `blend` port and `adaptive` not built.
 4. P1 → P2: Metadata Manager core, then GigaScreen analyzer in observe-only mode; whole-demo statistics.
 
 ## Related

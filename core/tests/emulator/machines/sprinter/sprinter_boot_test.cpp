@@ -402,7 +402,8 @@ protected:
 };
 
 // ACC-1a: BIOS 3.04 reaches the boot menu.
-// Boot-bound (BIOS POST, SETUP depacking, IDE detection): seconds of emulated time, the turbo mode on
+// The default run checks the POST up to the port table (under 50 frames); SETUP, the IDE detection and the boot menu
+// are boot-bound (seconds of emulated time, the turbo mode on) and run in the long tier
 TEST_F(SprinterBoot_Test, Bios304_ReachesTheBootMenu)
 {
     // POST: the port table, then the first IN opens the decoder at page 8 #0258
@@ -424,6 +425,8 @@ TEST_F(SprinterBoot_Test, Bios304_ReachesTheBootMenu)
             report += StringHelper::Format(" [%04X] %02X!=%02X", static_cast<unsigned>(i), table[i], expected[i]);
     }
     EXPECT_EQ(differences, 0u) << "page #40 right after DcpInit:" << report;
+    if (!TestTier::Long())
+        return;   // long tier: SETUP, the IDE detection and the boot menu
 
     // SETUP: the boot screen (BIOS id, memory, the CMOS clock; a blank CMOS loads the defaults)
     EmulatorTestHelper::RunUntil(_emulator.get(), [&] { return ScreenHas("Memory    : 4096K"); }, 300, 5);
@@ -1026,6 +1029,7 @@ TEST_F(SprinterBoot_Test, ComposeFlatImageBootsAlone)
 // Boot-bound (BIOS POST, SETUP, DSS from the hard disk), the turbo mode on
 TEST_F(SprinterBoot_Test, Bios304_FindsAnEmptyCdUnitOnTheSlave)
 {
+    SKIP_UNLESS_LONG();
     const std::string image = DssHddFile("dss-hdd-cd.img", "ver\r\n");
     if (image.empty())
         GTEST_SKIP() << "testdata/machines/sprinter/dss_1_62_92.img is missing";
@@ -1051,6 +1055,7 @@ TEST_F(SprinterBoot_Test, Bios304_FindsAnEmptyCdUnitOnTheSlave)
 // Boot-bound (BIOS POST, SETUP, DSS from the hard disk), the turbo mode on
 TEST_F(SprinterBoot_Test, Bios306_DssUsesBothChannels)
 {
+    SKIP_UNLESS_LONG();
     const std::string system = DssHddFile("dss-hdd-c.img", "ver\r\nmkdir d:\\ide1\r\n");
     const std::string data = DssHddFile("dss-hdd-d.img", "");
     if (system.empty() || data.empty())
@@ -1091,6 +1096,7 @@ TEST_F(SprinterBoot_Test, Bios306_DssUsesBothChannels)
 // Boot-bound (BIOS POST, SETUP, the IDE scan of four units), the turbo mode on
 TEST_F(SprinterBoot_Test, Bios306_BootsFromAnAtapiCd)
 {
+    SKIP_UNLESS_LONG();
     constexpr size_t kSector = 2048;
     std::vector<uint8_t> iso(32 * kSector, 0);
     uint8_t* pvd = &iso[16 * kSector];
@@ -1172,6 +1178,7 @@ TEST_F(SprinterBoot_Test, Bios306_BootsFromAnAtapiCd)
 // Boot-bound (BIOS POST, SETUP, the IDE scan, DSS 1.71 from the card), the turbo mode on
 TEST_F(SprinterBoot_Test, Bios306_Dss171BootsFromACompactFlashCard)
 {
+    SKIP_UNLESS_LONG();
     const std::string dss = TestPathHelper::GetTestDataPath("machines/sprinter/dss/1.71.66/");
     const std::vector<uint8_t> loader = ReadAll(dss + "DSSloader.bin");
     const std::vector<uint8_t> kernel = ReadAll(dss + "system.dos");
@@ -1376,8 +1383,8 @@ TEST_F(SprinterBoot_Test, RealHdd_Dss171BootsFromTheMamePackChd)
 // the port decoder, and the decoder's destructor detached itself from the freed SprinterMemory - a heap write after
 // free on every Sprinter teardown, which corrupts whatever the allocator hands out next. The decoder now detaches only
 // from the context's live memory. Under ASan this test fails on the old code; in a normal build it checks that a
-// machine created after removed ones still boots.
-// Boot-bound (BIOS POST to the boot screen on the last instance), the turbo mode on
+// machine created after removed ones still boots: the POST opens the port decoder (under 50 frames); the long tier
+// runs on to the boot screen (boot-bound), the turbo mode on
 TEST_F(SprinterBoot_Test, InstancesCanBeRemovedAndCreatedAgain)
 {
     for (int i = 0; i < 3; i++)
@@ -1390,6 +1397,11 @@ TEST_F(SprinterBoot_Test, InstancesCanBeRemovedAndCreatedAgain)
         extra.reset();
         _manager->RemoveEmulator(id);
     }
+    EmulatorTestHelper::RunUntil(_emulator.get(), [&] { return _decoder->DcpOpenedFrame() >= 0; }, 50, 1);
+    ASSERT_GE(_decoder->DcpOpenedFrame(), 0) << "the BIOS never opened the port decoder";
+    EXPECT_EQ(_decoder->DcpOpenedPc(), 0x0CD8) << "DcpInit's IN A,(#E2) after the table";
+    if (!TestTier::Long())
+        return;   // long tier: on to the boot screen
     EmulatorTestHelper::RunUntil(_emulator.get(), [&] { return ScreenHas("Memory    : 4096K"); }, 300, 5);
     EXPECT_TRUE(ScreenHas("Sprinter BIOS: ver 3.04")) << ScreenText();
 }

@@ -14,6 +14,7 @@
 #include "emulator/video/screen.h"  // For DisplayViewport
 #include "framehistory.h"
 #include "framesource.h"
+#include "recordingpicture.h"
 #include "crtprofiles.h"
 
 class CRTBeamModel;
@@ -100,6 +101,8 @@ public:
     /// re-fits itself to it. Full is the shape init gave
     void setPictureView(PictureView::Mode mode);
     PictureView::Mode pictureView() const { return _pictureView; }
+    /// View > Integer Scaling: any size shows the picture at the largest whole multiple of device pixels that fits
+    void setIntegerScale(bool on);
 
     /// Copy of the currently presented frame (viewport-cropped), for screenshots.
     /// Null image when no framebuffer is attached.
@@ -110,6 +113,12 @@ public:
     QImage renderPicture(int pictureHeight);
     /// The emulated frame number of the picture drawn last (renderPicture, paint; 0: not known)
     uint64_t preparedFrameNumber() const { return _preparedFrame; }
+
+    /// The window recording's capture: each new frame a paint draws is kept (the painted image itself, shared, no
+    /// copy and no second composition) until takeRecordingPictures; off drops what is kept
+    void setRecordingCapture(bool enabled);
+    /// The painted frames not taken yet, oldest first, appended to `out`
+    void takeRecordingPictures(std::vector<RecordingPicture>& out);
 
     void clearDisplayViewport()
     {
@@ -148,6 +157,9 @@ public:
 
     /// Framebuffer area currently drawn into the widget (viewport-cropped), in emulated pixels
     QRectF displaySourceRect() const;
+    /// The picture's device pixels: from the widget's top left, a whole multiple of the source when the window was
+    /// sized for one (PictureFit); the widget may be a pixel or two larger (fractional scaling)
+    QSize pictureDevicePixels() const;
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -208,14 +220,15 @@ private:
     QImage _smoothFrame;  // the picture drawn
     smoothmotion::SmoothMotion::Result _smoothShown;  // what _smoothFrame is made of
 
-    static constexpr float kNativeRatio = static_cast<float>(kNativeWidth) / static_cast<float>(kNativeHeight);
-    float ratio = kNativeRatio;  // the shape the picture is drawn in (init)
+    static constexpr double kNativeRatio = static_cast<double>(kNativeWidth) / static_cast<double>(kNativeHeight);
+    double ratio = kNativeRatio;  // the shape the picture is drawn in (init)
 
     std::shared_ptr<Emulator> _emulator = nullptr;  // Reference to emulator for UUID tagging
     bool _isShuttingDown = false;  // Flag to block refreshes during shutdown
 
-    float _baseRatio = kNativeRatio;  // the shape init gave: what view "full" draws in
+    double _baseRatio = kNativeRatio;  // the shape init gave: what view "full" draws in
     PictureView::Mode _pictureView = PictureView::Mode::Full;
+    bool _integerScale = true;        // View > Integer Scaling (PictureFit::Fit's wholeOnly)
     PictureGeometry _frameGeometry;   // the geometry latched with the frame last drawn (GUI thread)
     void applyPictureViewRatio();     // ratio from the cut; re-fits the widget when it changed
 
@@ -242,10 +255,14 @@ private:
         std::unique_ptr<CRTRenderer> renderer;
         std::unique_ptr<CRTBeamModel> model;  ///< the shader models (crt-lottes, ...)
         QImage frame;
+        std::vector<QImage> spares;  ///< frames a recording held: drawn into again once it lets them go
     };
     bool composePicture(Composer& composer, const QImage& picture, QSize pixels);
     Composer _windowComposer;
     Composer _pictureComposer;
+    bool _recordCapture = false;
+    uint64_t _capturedSerial = 0;                 ///< the last frame kept for the recording (a repaint keeps none)
+    std::vector<RecordingPicture> _recordPictures;  ///< painted frames the recorder has not taken yet
     bool _crtEnabled = false;
     CRTProfileParams _crtParams;
 

@@ -1746,7 +1746,10 @@ bool WindowRecorder::begin(DeviceScreenWrapper* screen, const std::shared_ptr<Em
 #ifdef __APPLE__
         args << "-c:v" << "prores_videotoolbox" << "-profile:v" << "4444";
 #else
-        args << "-c:v" << "prores_ks" << "-profile:v" << "4444" << "-pix_fmt" << "yuv444p10le";
+        // A fixed quantizer: prores_ks's own rate control searches the quantizer of every slice, 8x the CPU (a
+        // 1332x1090 ZX picture: 0.40 -> 0.05 s of a core per frame) for a larger file of lower quality (119 -> 86 MB,
+        // PSNR 55.4 -> 63.6 dB); only a picture of noise comes out larger (2x, at 53.7 dB instead of 43.9)
+        args << "-c:v" << "prores_ks" << "-profile:v" << "4444" << "-qscale:v" << "4" << "-pix_fmt" << "yuv444p10le";
 #endif
     else if (!hardware.name.isEmpty())
     {

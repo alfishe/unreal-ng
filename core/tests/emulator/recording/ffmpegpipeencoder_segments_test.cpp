@@ -16,6 +16,7 @@
 #include "emulator/video/screen.h"
 #include "encoders/ffmpeg_pipe_encoder.h"
 #include "ffmpeg_probe.h"
+#include "platform/nvenc/nvenc_probe.h"
 
 namespace
 {
@@ -53,8 +54,8 @@ std::string RunFFmpeg(const std::vector<std::string>& args)
     return out;
 }
 
-/// UNREAL_RECORDING_FFMPEG_SCALE set for a scope: ffmpeg builds the frame from the source picture (above 1080p it
-/// always does; up to it the frame is NV12 built by the encoder)
+/// UNREAL_RECORDING_FFMPEG_SCALE set for a scope: ffmpeg builds the frame from the source picture (unset, the frame is
+/// NV12 built by the encoder)
 class ScopedFFmpegScale
 {
 public:
@@ -206,6 +207,62 @@ TEST(FFmpegPipeEncoder_Test, FixedFrame_RecordsOnTheHardwareEncoder)
 
     std::error_code ec;
     std::filesystem::remove(file, ec);
+}
+
+/// Linux with an NVIDIA GPU: the fixed frame is encoded in process (NvencSession into the locked input buffer,
+/// Mp4Muxer for the segment, ffmpeg only for the join). At quality 8 NVENC reorders (B-frames, lookahead): every frame
+/// in the file, in the order given (each a gray one level brighter), with the sound
+TEST(FFmpegPipeEncoder_Test, FixedFrame_LinuxNvencEncodesInProcessInOrder)
+{
+#if !defined(__linux__)
+    GTEST_SKIP() << "the in-process NVENC stage is Linux's";
+#else
+    if (FFmpegProbe::findFFmpeg().empty() || !NvencProbe::isAvailable())
+        GTEST_SKIP() << "ffmpeg or an NVIDIA driver not available on this machine";
+
+    const std::string file = TestPathHelper::GetUniqueTestScratchPath("ffmpeg-nvenc-inprocess") + ".mp4";
+    EncoderConfig config;
+    config.videoWidth = kFrameWidth;
+    config.videoHeight = kFrameHeight;
+    config.videoCodec = "h264";
+    config.fixedOutput = true;
+    config.useHardwareAccel = true;
+    config.qualityPreset = 8;
+    config.videoBitrate = 8000;
+    config.audioSampleRate = 44100;
+    config.audioChannels = 2;
+
+    FFmpegPipeEncoder encoder;
+    encoder.setBlocking(true);
+    ASSERT_TRUE(encoder.Start(file, config)) << encoder.GetLastError();
+
+    constexpr int kFrames = 24;
+    for (int i = 0; i < kFrames; i++)
+    {
+        std::vector<uint8_t> gray(static_cast<size_t>(64) * 48 * 4, static_cast<uint8_t>(16 + i * 9));
+        SendPicture(encoder, gray, 64, 48);
+    }
+    encoder.Stop();
+    ASSERT_TRUE(encoder.GetLastError().empty()) << encoder.GetLastError() << "\n" << encoder.getDiagnostics();
+    if (encoder.getDiagnostics().find("NVENC in process: on") == std::string::npos)
+        GTEST_SKIP() << "ffmpeg resolved no NVENC encoder here: " << encoder.getDiagnostics();
+
+    const std::string luma = RunFFmpeg({"-v", "error", "-i", file, "-map", "0:v", "-fps_mode", "passthrough", "-f",
+                                        "rawvideo", "-pix_fmt", "yuv420p", "-"});
+    ASSERT_EQ(luma.size(), static_cast<size_t>(kFrames) * kFrameWidth * kFrameHeight * 3 / 2);
+    int previous = -1;
+    for (int frame = 0; frame < kFrames; frame++)
+    {
+        const int level = LumaAt(luma, static_cast<size_t>(frame), 320, 180);
+        EXPECT_GT(level, previous) << "frame " << frame << " out of order";
+        previous = level;
+    }
+    const std::string sound = RunFFmpeg({"-v", "error", "-i", file, "-map", "0:a", "-f", "s16le", "-"});
+    EXPECT_GT(sound.size(), 0u) << "no sound track";
+
+    std::error_code ec;
+    std::filesystem::remove(file, ec);
+#endif
 }
 
 /// The probe's two thin pictures speak for the whole picture: ffmpeg's nearest scaling of a random yuv444p picture

@@ -1,6 +1,7 @@
 # TODO — Spec256 research complete, implementation not started
 
-**Folder status:** research/investigation delivered 2026-09-27; no code.
+**Folder status (checked 2026-11-29):** research delivered 2026-09-27; no code (no `spec256` anywhere in `core/` or
+`unreal-qt/`). Nothing blocks Phase R + E1; nobody on it.
 
 ## Delivered
 
@@ -25,10 +26,14 @@ Everything else: no model, config, loader, renderer, TTD or automation code.
    Phase 4 ([2026-09-27-zxpoly](../2026-09-27-zxpoly/) §4, PLAN #43).
    The analysis recommends: Phase R + E1 can proceed independently; E2
    should ride the ZX-Poly scheduler if that program is approved.
+   Update 2026-11-29: the ZX-Poly machine landed as four stock instances
+   (`f680b0583` 2026-09-28), not as a lockstep core, so E2 needs its own look at
+   that scheduler.
 2. **TTD v2 Phase 1 first** (PLAN #40) if Phase I TTD capture is in scope —
-   512 KB shadow RAM needs memory regions.
-3. Fixture licensing (zxpoly test ZIPs are GPL-repo assets) before any are
-   committed under `testdata/`.
+   512 KB shadow RAM needs memory regions. Satisfied: engine memory regions
+   on master since TTD v2 Phase 1 (2026-10-02).
+3. ~~Fixture licensing~~ dropped: owner rule, no license questions; the
+   zxpoly test ZIPs may be committed under `testdata/`.
 
 ## Next concrete steps (when picked up)
 

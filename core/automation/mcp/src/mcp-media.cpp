@@ -562,13 +562,14 @@ void RegisterCaptureMediaImpl(ToolRegistry& registry)
         "display_rate (keep, match: while the emulator is active, the display runs the rate of the machine), "
         "lip_sync_offset_ms (-200..200, positive = the picture later), "
         "fullscreen (bool), view (full, screen, content: the part of the frame shown, fitted by height with the "
-        "aspect kept), scale (1..4), toolbar, status_bar, hud (bool), hud_theme (one of hud_themes), "
+        "aspect kept), scale (1..4), integer_scale (bool: any window size shows the picture at a whole multiple of "
+        "device pixels, black around it; off: it fills the window), toolbar, status_bar, hud (bool), hud_theme (one of hud_themes), "
         "hud_notices ({id: bool}, ids from window_display), osd_keyboard (bool), osd_keyboard_picture (one of "
         "osd_keyboard_pictures), osd_keyboard_style (photo, schematic, hybrid: the hybrid shows what a combination key "
         "presses), next_layers (bool), next_layers_mode (layers, composed, winner), next_layers_shown "
         "({ula|layer2|tilemap|sprites: bool}); the rest stay. Applied the way the View menu does; screenshot "
         "source=window shows the effect. Headless: no window (error)";
-    for (const char* flag : {"gpu", "crt", "blending", "fullscreen", "toolbar", "status_bar", "hud", "osd_keyboard",
+    for (const char* flag : {"gpu", "crt", "blending", "fullscreen", "integer_scale", "toolbar", "status_bar", "hud", "osd_keyboard",
                              "next_layers"})
         schema["properties"]["display"]["properties"][flag]["type"] = "boolean";
     for (const char* word : {"renderer", "crt_profile", "blending_weights", "smooth_motion", "effects_device", "present_policy", "display_rate", "view",

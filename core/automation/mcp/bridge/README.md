@@ -5,7 +5,8 @@ Unreal-NG MCP server without speaking Streamable HTTP themselves.
 
 ```
 MCP client (IDE)                unreal-mcp-bridge                       drogon (shared app)
-────────────── stdio: lines ──▶ pure pipe, one POST per line ──▶ POST http://…:8092/mcp
+────────────── stdio: lines ──▶ pure pipe, one POST per line   ──▶ POST http://…:8092/mcp
+                                (a thread each, concurrent)
 ◀── stdout: lines ◀──────────── response (JSON) or per-event lines ◀── application/json
                                                               ◀── text/event-stream (SSE)
 ```
@@ -15,6 +16,10 @@ MCP client (IDE)                unreal-mcp-bridge                       drogon (
 - Reads newline-delimited JSON-RPC 2.0 from stdin. **No JSON parsing** — the
   bridge is a byte pipe; malformed lines are forwarded verbatim and answered
   by the server's `-32700` parse error.
+- **Each line runs on its own thread**: a long call (`run_frames`, a TTD job) never holds a quick one back.
+  Answers carry their ids and come out in completion order, which JSON-RPC allows; at most 32 lines are in
+  flight (stdin is not read further until one answers). On stdin EOF the calls already sent still answer, then the
+  bridge exits.
 - One new TCP connection per request, no state kept. The request advertises
   `Accept: application/json, text/event-stream` and `keep-alive`; response
   completion is detected from the wire framing (terminal chunk for SSE

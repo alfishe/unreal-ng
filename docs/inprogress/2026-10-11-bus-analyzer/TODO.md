@@ -1,7 +1,8 @@
 # TODO — bus analyzer
 
-**Status:** B1-B5 (JSONL / VCD), B5m and B6a implemented and tested on branch `bus-analyzer` (worktree
-`scratch/wt-bus-analyzer`), not landed. PLAN.md row **#110**. Found on the way: the text assembler lowercases a symbol
+**Status (2026-11-29):** B1-B5 (JSONL / VCD), B5m and B6a on master (`a88a3cee6` 2026-10-12). Left: B6 (UART, Next
+I2C, FDC, FT8xx decoder, ISR heuristic: only the event kinds are reserved in `bustraceevent.h`) and B7 (journals over
+the shared trace, Qt `W.logic`); nobody on them. PLAN.md row **#110**. Found on the way: the text assembler lowercases a symbol
 inside a port operand `OUT (name),A` while labels are case-sensitive (the mutation tests put the ports in as numbers).
 
 ## Documents

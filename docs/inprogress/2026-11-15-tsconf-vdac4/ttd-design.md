@@ -475,3 +475,72 @@ replays one frame (about 3 ms of the 6.3). All 750 steps exact; `replay-check` o
 Tests: `TTDEngineModels_Fixture.Vdac4EspMemoryChangedBetweenSeeksComesBack` (ESP memory changed between seeks comes
 back from the window), `Vdac4Quake2CoreRestoresAtEveryCheckpoint` (the SDRAM is left to the window only where the
 span runs the core: a restore after `core_back` once kept the SDRAM of another span).
+
+## 13. Random jumps: the core on its own thread, watched pages, parallel decode (2026-11-30)
+
+A jump to a frame nobody predicted (the timeline clicked anywhere) builds the window of its span (§12.2): the
+keyframe restored, then the span's captures replayed. Measured on .20 with `q2jump.py`: 1500 frames of the demo
+recorded after 6000, 300 jumps to frames drawn by a fixed seed, `POST /ttd/seek` each. Master: median 71-88 ms, mean
+101-118 ms. A profile of the seek thread:
+
+| Part of a jump | Share |
+|---|---|
+| The ESP's replay from the keyframe (about 25 captures on average) | 70 % |
+| of it the Xtensa CPU | 38 % |
+| of it the Quake II core drawing (`poly`, the triangle rasterizer) | 28 % |
+| The window's compares and copies (17 MB per capture) | 13 % |
+| The engine's decode of the keyframe's memory (zstd) | 10 % |
+
+Preparing the next jump while idle needs to know where it goes: none of the three steps below guesses.
+
+### 13.1 The Quake II core on its own thread
+
+The ESP's replay reads nothing of the core: its LINK reads come from the journal, its writes go to the core
+(`SetReplayLinkSink`). So the core only has to follow the writes in order, each at the ESP's time it had
+(`Vdac4BomzhCore::LinkWriteAt`: the clock pinned to the time taken when the write was made, `ClockNs`). The replay
+hands the writes to `TTDVdac4EspCpu::Q2Feeder` in batches of 2048; its thread runs them while the ESP goes on. A
+window capture queues a mark: the thread takes the core's part of the capture there (its state and the SDRAM pages
+that changed, `WindowAppendQ2`, kept apart in `ScrubWindow::core` until drained), the ESP's part stays on the replay's
+thread. The load drains the feeder before anything else reads the core (a replay point, the end of the load).
+
+### 13.2 Watched pages
+
+The ESP's write watch (`EspAppHost::WatchWrites`, the one a recording hashes by, §6.3) runs during the window's replay
+too, switched on for it when no recording holds it: a capture compares only the pages written since the capture
+before (the others are the shadow's), not all 8.7 MB. A watch that answers "all" (a reset, too many host views)
+falls back to the whole compare.
+
+### 13.3 The engine's decode on four threads
+
+`TimeTravelEngine::RestoreToMemory` gathers the pieces it decodes into memory first (skips, slots of the decoded copy,
+the partial and device-restored pieces done there), then decodes them on a pool of four threads (the caller one of
+them) once there are 64 or more: every piece has its own bytes, its own slot and its own `_inMemory` entry, so the
+bytes and the work are those of the serial loop. A piece whose chain move failed and whose copy has no slot yet is
+done after, on the caller's thread (only it grows the slot tables). `TTDPieceStore`'s count of links decoded is
+atomic.
+
+Only heavy configurations get the threads (owner, 2026-11-30): the session's memory regions hold 16 MB or more
+(`kParallelRestoreBytes`; the VDAC4 with the ESP and the core's SDRAM, about 22 MB; a Pentagon, a TS-Conf or a Next
+decodes on the caller's thread). The pool starts at the first restore that needs it and ends with the session
+(`TimeTravelEngine::EndSession`: TTD switched off or reset, a machine change, a session of another configuration);
+without TTD there is none. The Quake II core's thread (13.1) belongs to the session's VDAC4 serializer and ends with it
+(`ReleaseModelPeripherals`). Test: `TimeTravelEngine_Test.RestoreThreadsOnlyForAHeavyConfigurationAndEndWithItsSession`.
+
+### 13.4 Results (.20, headless; A/B runs interleaved, two of each)
+
+| 300 random jumps | Median | Mean | p90 | Max |
+|---|---|---|---|---|
+| Master (50bff72e7) | 71-88 ms | 101-118 ms | 228-270 ms | 298-337 ms |
+| 13.1 | 51-53 ms | 65-69 ms | 133-143 ms | 187-194 ms |
+| 13.1 + 13.2 | 40 ms | 54-55 ms | 114-116 ms | 157-159 ms |
+| 13.1 + 13.2 + 13.3 | 34-36 ms | 46-49 ms | 106-112 ms | 144-149 ms |
+
+| Scrub and other machines | Master | Now |
+|---|---|---|
+| Quake II, 600 steps back: median / mean / max | 4.8 / 9.5 / 242 ms | 3.5 / 5.8 / 131 ms |
+| Quake II, 150 steps forward: median / max | 9.8 / 44 ms | 6.8 / 21.5 ms |
+| Pentagon, 300 random jumps: median / max (before the pool was limited to heavy configurations) | 1.7 / 2.1-2.3 ms | 1.4 / 1.8-1.9 ms |
+
+Every jump and step exact. The rest of a jump is mostly the Xtensa CPU's replay (about 60 % of the seek thread):
+a shorter span (K, §9.5) is the only way under it, at the history's cost. A profiler attaching to the process
+(`sample`) stalls one seek for 6-7 s: an artifact of the measure, not of the seek.

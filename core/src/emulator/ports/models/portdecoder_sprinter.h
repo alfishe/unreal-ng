@@ -125,6 +125,11 @@ public:
     FdcClockPolicy DefaultFdcClockPolicy() const override { return FdcClockPolicy::Latched; }
     /// Code #15 (port #FF in TR-DOS, #1F / #0F outside it) carries the Kempston bits
     bool BoardHasKempstonJoystick() const override { return true; }
+    /// The PLD's accelerator takes an LD r,r of one register as its commands
+    const char* OpcodeMarkersRefusal() const override
+    {
+        return "Sprinter: its PLD accelerator takes LD r,r of one register as commands";
+    }
 
     std::vector<ttd::TTDDeviceType> GetTTDModelStateTypes() const override;
     /// Port code #58 reads the board mouse (SprinterInput::ReadMouseView; this debug read: PeekMouseView)

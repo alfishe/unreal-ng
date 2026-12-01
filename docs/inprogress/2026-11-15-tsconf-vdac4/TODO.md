@@ -17,6 +17,9 @@ measuring, done and left): [xtensa-jit-guide.md](xtensa-jit-guide.md).
 - [ ] Metal Slug frame cost, in the owner's order (2026-11-26), every step with an A/B and no regression: the FT812
   (done, below), then the Xtensa JIT (regions chained across CALL / ENTRY / RETW: as many interpreter entries as
   native ones today), then the TS-Conf side (DramWait, the arbiter, DrawRange, the interrupt catch-up).
+  JIT step done on arm64: the shared exit tail (`34e7a8f41`, 2026-11-28) and region chaining (`722af984f`,
+  2026-11-29); left: the x86-64 backend's chaining and the other candidates of [xtensa-jit-guide.md](xtensa-jit-guide.md)
+  §5.2, then the TS-Conf side.
 
 - [ ] Quake II USB drive: a unit test of the `EspAppHost` drive-read timing (`DriveStart` / `Drive`, the queue
   behind `driveBusyUs`) and of a TTD seek replaying `TokDriveRead`; today the live A/B and the round trip of the

@@ -2,6 +2,7 @@
 #include "emulator/remotecontrolguard.h"
 #include "crtbeammodel.h"
 #include "crtrenderer.h"
+#include "picturefit.h"
 
 #include <QDebug>
 #include <QScreen>
@@ -22,6 +23,10 @@
 #include "ui_devicescreen.h"
 /// The picture without CRT effects (CRTRenderer's plain nearest scale)
 static const CRTProfileParams kPlainParams = CRTProfileParams::None();
+// Painted frames kept for a recording that does not take them (a stuck writer): the oldest go
+static constexpr size_t kMaxRecordPictures = 8;
+// Frames a recording still holds when the next paint comes: a few, the writer's queue in flight
+static constexpr size_t kMaxComposerSpares = 4;
 
 static inline bool isFloatsEqual(float x, float y, float epsilon = 0.01f)
 {
@@ -450,6 +455,20 @@ bool DeviceScreen::composePicture(Composer& composer, const QImage& picture, QSi
     constexpr bool kBgra = Q_BYTE_ORDER == Q_LITTLE_ENDIAN;
     constexpr QImage::Format kFormat = kBgra ? QImage::Format_RGB32 : QImage::Format_RGBX8888;
     QImage& frame = composer.frame;
+    if (!frame.isNull() && !frame.isDetached())
+    {
+        // A recording holds the last frame: draw into one it let go (writing into a shared image would copy it
+        // first), the held one waits among the spares
+        auto free = std::find_if(composer.spares.begin(), composer.spares.end(), [&](const QImage& spare) {
+            return spare.isDetached() && spare.size() == frame.size();
+        });
+        QImage next = free != composer.spares.end() ? std::move(*free) : QImage();
+        if (free != composer.spares.end())
+            composer.spares.erase(free);
+        if (composer.spares.size() < kMaxComposerSpares)
+            composer.spares.push_back(std::move(frame));
+        frame = std::move(next);
+    }
     if (frame.width() != layout.outWidth || frame.height() != layout.outHeight || frame.format() != kFormat)
         frame = QImage(layout.outWidth, layout.outHeight, kFormat);
     if (model)
@@ -487,10 +506,13 @@ void DeviceScreen::paintEvent(QPaintEvent* event)
     paintedTargetNs = _preparedTargetNs;
     if (!drawImage)
         return;
-    // Drawn 1:1 at device pixels
+    // Drawn 1:1 at device pixels, a whole multiple of the source when the widget was fitted for one: the widget's
+    // logical size covers the picture's device pixels and may hold a pixel or two more (fractional scaling), left black
     const qreal dpr = devicePixelRatioF();
-    const QSize pixels(static_cast<int>(std::lround(destRect.width() * dpr)),
-                       static_cast<int>(std::lround(destRect.height() * dpr)));
+    const QSize widgetPixels = PictureFit::DevicePixels(destRect.size(), dpr);
+    QSize pixels = pictureDevicePixels();
+    if (pixels.isEmpty())
+        pixels = widgetPixels;
     if (!composePicture(_windowComposer, *drawImage, pixels))
         return;
     _windowComposer.frame.setDevicePixelRatio(dpr);
@@ -498,6 +520,38 @@ void DeviceScreen::paintEvent(QPaintEvent* event)
     painter.setRenderHint(QPainter::LosslessImageRendering);
 #endif
     painter.drawImage(destRect.topLeft(), _windowComposer.frame);
+    const QSizeF drawn = QSizeF(pixels) / dpr;
+    if (drawn.width() < destRect.width())
+        painter.fillRect(QRectF(drawn.width(), 0.0, destRect.width() - drawn.width(), destRect.height()), Qt::black);
+    if (drawn.height() < destRect.height())
+        painter.fillRect(QRectF(0.0, drawn.height(), drawn.width(), destRect.height() - drawn.height()), Qt::black);
+    if (_recordCapture && paintedSerial != 0 && paintedSerial != _capturedSerial)
+    {
+        // A new frame (a repaint of the same one is none): the recording takes this very image
+        _capturedSerial = paintedSerial;
+        if (_recordPictures.size() >= kMaxRecordPictures)
+            _recordPictures.erase(_recordPictures.begin());
+        RecordingPicture picture;
+        picture.image = _windowComposer.frame;
+        picture.number = _preparedFrame;
+        _recordPictures.push_back(std::move(picture));
+    }
+}
+
+void DeviceScreen::setRecordingCapture(bool enabled)
+{
+    _recordCapture = enabled;
+    _capturedSerial = 0;
+    _recordPictures.clear();
+    if (!enabled)
+        _windowComposer.spares.clear();
+}
+
+void DeviceScreen::takeRecordingPictures(std::vector<RecordingPicture>& out)
+{
+    for (RecordingPicture& picture : _recordPictures)
+        out.push_back(std::move(picture));
+    _recordPictures.clear();
 }
 
 QImage DeviceScreen::renderPicture(int pictureHeight)
@@ -591,15 +645,24 @@ void DeviceScreen::setPictureView(PictureView::Mode mode)
     update();
 }
 
+void DeviceScreen::setIntegerScale(bool on)
+{
+    if (on == _integerScale)
+        return;
+    _integerScale = on;
+    fitToParent();
+    update();
+}
+
 void DeviceScreen::applyPictureViewRatio()
 {
-    float wanted = _baseRatio;
+    double wanted = _baseRatio;
     if (_pictureView != PictureView::Mode::Full && !devicePixelsRect.isEmpty())
     {
         const PictureView::Cut cut = PictureView::CutOf(_frameGeometry, static_cast<uint16_t>(devicePixelsRect.width()),
                                                         static_cast<uint16_t>(devicePixelsRect.height()), _pictureView);
         if (cut.aspect > 0.0)
-            wanted = static_cast<float>(cut.aspect);
+            wanted = cut.aspect;
     }
     if (wanted != ratio)
     {
@@ -663,6 +726,12 @@ void DeviceScreen::setEmulator(std::shared_ptr<Emulator> emulator)
 
 bool DeviceScreen::event(QEvent* event)
 {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    // The display's scale changed (Windows' Scale setting, a monitor of another DPI): the device pixels the picture
+    // takes changed with it
+    if (event->type() == QEvent::DevicePixelRatioChange && parentWidget())
+        fitToParent();
+#endif
     // The machine owns Ctrl combinations (Symbol Shift) and, with a PC keyboard, Alt combinations and the bare
     // F-keys while the view has focus: accepting the ShortcutOverride keeps the shortcut from firing, the key
     // press comes here.
@@ -780,30 +849,10 @@ void DeviceScreen::focusOutEvent(QFocusEvent* event)
 
 void DeviceScreen::conformToAspectRatio()
 {
-    // Compute the largest ratio-conforming rect inside the current size
-    float width = static_cast<float>(size().width());
-    float height = static_cast<float>(size().height());
-
-    // Guard against zero/invalid dimensions during early initialization
-    if (width < 1 || height < 1 || ratio <= 0)
-        return;
-
-    int newWidth;
-    int newHeight;
-
-    if (height * ratio < width)
-    {
-        newWidth = static_cast<int>(height * ratio);
-        newHeight = static_cast<int>(height);
-    }
-    else
-    {
-        newWidth = static_cast<int>(width);
-        newHeight = static_cast<int>(width / ratio);
-    }
-
-    if (newWidth > 0 && newHeight > 0)
-        resize(newWidth, newHeight);
+    // The largest ratio-conforming rect inside the current size (rounded, as PictureFit::Fit)
+    const QSize fitted = PictureFit::Fit(size(), ratio, QSize(), 1.0);
+    if (!fitted.isEmpty())
+        resize(fitted);
 }
 
 void DeviceScreen::fitToParent()
@@ -824,30 +873,30 @@ void DeviceScreen::fitToParent()
     if (pw < 1 || ph < 1 || ratio <= 0)
         return;
 
-    // The fit DeviceScreenGLWindow::drawnPictureSize() draws: both backends show the picture at the same size
-    const double windowW = pw;
-    const double windowH = ph;
-    int newWidth;
-    int newHeight;
-    if (windowW / windowH > ratio)
-    {
-        newHeight = ph;
-        newWidth = static_cast<int>(windowH * ratio);
-    }
-    else
-    {
-        newWidth = pw;
-        newHeight = static_cast<int>(windowW / ratio);
-    }
-
-    if (newWidth < 1 || newHeight < 1)
+    // The fit DeviceScreenGLWindow::pictureDeviceRect() draws, in device pixels: both backends show the picture at the
+    // same size, a whole multiple of the source when the window was sized for one. The widget's logical size covers
+    // those pixels (paintEvent draws exactly them)
+    const qreal dpr = devicePixelRatioF();
+    const QSize picture =
+        PictureFit::Fit(PictureFit::DevicePixels(parent->size(), dpr), ratio, displaySourceRect().size().toSize(), dpr,
+                        _integerScale);
+    if (picture.isEmpty())
         return;
+    const int newWidth = std::min(PictureFit::LogicalCover(picture.width(), dpr), pw);
+    const int newHeight = std::min(PictureFit::LogicalCover(picture.height(), dpr), ph);
 
     setGeometry(
         (pw - newWidth) / 2,
         (ph - newHeight) / 2,
         newWidth,
         newHeight);
+}
+
+QSize DeviceScreen::pictureDevicePixels() const
+{
+    const qreal dpr = devicePixelRatioF();
+    return PictureFit::Fit(PictureFit::DevicePixels(size(), dpr), ratio, displaySourceRect().size().toSize(), dpr,
+                           _integerScale);
 }
 
 void DeviceScreen::resizeEvent(QResizeEvent* event)

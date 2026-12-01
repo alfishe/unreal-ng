@@ -1,7 +1,8 @@
 # Multi-source media — TODO
 
-**Status:** design written 2026-10-05; built C0-C11 and merged into master (2026-10-07); review round 1 done
-2026-10-09 ([phases/](phases/README.md), [benchmarks/](benchmarks/README.md)).
+**Status (2026-11-29):** built C0-C11 and on master since 2026-10-07; review round 1 done 2026-10-09, its open points
+built by 2026-10-13 (`0ab49e7d5`) ([phases/](phases/README.md), [benchmarks/](benchmarks/README.md)). Left: the owner's
+check on macOS / Windows, the DSS 1.71 MKDIR bug (nobody on it), ACC-C5's NedoOS half (blocked upstream).
 PLAN.md row **#95**.
 
 ## Owner decisions (2026-10-05)
@@ -67,9 +68,9 @@ PLAN.md row **#95**.
   [benchmarks/README.md](benchmarks/README.md)): every NFR met after the C11 fixes (host-file memory, the merge's keys,
   an allocation per boot-sector read)
 - [x] User docs (`docs/features/media.md`) and recipe [`.recipe/media/compose-media.md`](../../../.recipe/media/compose-media.md)
-- [ ] Owner's check on macOS / Windows before master: the Qt flatten dialog (partitioned write-back too), `HostTrash`
+- [ ] Owner's check on macOS / Windows (the code is on master since 2026-10-07): the Qt flatten dialog (partitioned write-back too), `HostTrash`
   (Recycle Bin, `~/.Trash`), the C10e journal's positional I/O
-- [ ] Follow-up after C0-C9: library extraction and unification, phases X0-X13 ([library-extraction/](library-extraction/README.md)), PLAN.md row **#96**
+- [ ] Follow-up after C0-C9: library extraction and unification, phases X0-X13 ([library-extraction/](library-extraction/README.md)), PLAN.md row **#96**: not started (the plan is "for review"); only the floppy layer became a std-only library on the way, `core/src/3rdparty/unreal-disk` (`497c0315f`, 2026-10-10, for unreal-asm)
 - [ ] **P2, blocked upstream** ACC-C5, the NedoOS half (owner request 2026-10-05): NedoOS lists the contents of a composite CD on the
   ZX-Evo's ATAPI drive. Needs NedoOS's CD / ISO 9660 driver in the test fixtures (`testdata/machines/zxevo/nedoos/`);
   the ERS boot of `AUTORUN.ZX` already covers the drive path ([phases/c5-iso.md](phases/c5-iso.md) §9)

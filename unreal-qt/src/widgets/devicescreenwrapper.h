@@ -110,6 +110,10 @@ public:
     void setPictureView(PictureView::Mode mode);
     PictureView::Mode pictureView() const { return _pictureView; }
 
+    /// @brief View > Integer Scaling: any window size shows the picture at a whole multiple of device pixels
+    void setIntegerScale(bool on);
+    bool integerScale() const { return _integerScale; }
+
     /// @brief Check if a viewport is currently set
     bool hasViewport() const { return _hasViewport; }
 
@@ -155,8 +159,9 @@ public:
     /// renderer's own (the alpha is not set: the picture is opaque)
     bool grabWindowPicture(QImage& image, std::string& error, int pictureHeight);
     /// The GPU window's recording capture (DeviceScreenGLWindow::setRecordingCapture): each new frame it presents is
-    /// drawn for the recording and read back without waiting. False: no GPU window (the software screen draws its
-    /// pictures on request, grabWindowPicture)
+    /// drawn for the recording and read back without waiting. The software screen keeps the frames its paints draw
+    /// (DeviceScreen::setRecordingCapture) when no picture height is asked. False: the pictures are drawn on request
+    /// (grabWindowPicture)
     bool setRecordingCapture(bool enabled, int pictureHeight);
     /// The file's frame for the GPU window to compose its captures into (DeviceScreenGLWindow::setRecordingFrame)
     void setRecordingFrame(const RecordingFrameLayout& layout);
@@ -247,5 +252,6 @@ private:
     DisplayViewport _displayViewport;
     bool _hasViewport = false;
     PictureView::Mode _pictureView = PictureView::Mode::Full;
+    bool _integerScale = true;
     float _pictureAspect = 0.0f;
 };

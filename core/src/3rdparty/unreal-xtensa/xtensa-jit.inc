@@ -394,6 +394,13 @@ void Cpu::JitCompile(Block& head)
     head.jitLo = lo;
     head.jitHi = hi;
     head.jitGroup = group;
+    head.jitSpans.clear();
+    for (const RegionBlock& rb : blocks)
+    {
+        head.jitSpans.push_back(rb.start);
+        head.jitSpans.push_back(rb.end);
+    }
+    head.jitOutsideEnd = 0;
     head.jitLoopEnd = loop.has ? loop.end : 0;
     head.jitHasLoop = loop.has;
     head.jitEntry = entryHead;
@@ -401,6 +408,23 @@ void Cpu::JitCompile(Block& head)
     head.jitEntryChain = chain.lookup && entryHead ? at + c.ChainEntry() : nullptr;
     head.entryS = head.insns[0].b;
     head.entryImm = static_cast<uint32_t>(head.insns[0].imm);
+}
+
+/// A live loop's end `lend` (inside the region's address range) that none of its blocks runs over: the region never
+/// reaches it in sequence, so it runs as the interpreter would. The last such end is kept: a loop left by a branch
+/// stays live for every entry after it.
+bool Cpu::LoopEndOutside(Block& head, uint32_t lend)
+{
+    if (lend != head.jitOutsideEnd || lend == 0)
+    {
+        const std::vector<uint32_t>& s = head.jitSpans;
+        for (size_t i = 0; i + 1 < s.size(); i += 2)
+            if (lend - s[i] - 1 < s[i + 1] - s[i]) // in (start, end]: sequential code there loops back
+                return false;
+        head.jitOutsideEnd = lend;
+    }
+    ++jitStats_.loopOutside;
+    return true;
 }
 
 bool Cpu::Discover(uint32_t headPc, const RegionLoop& loop, std::vector<RegionBlock>& blocks, RegionLoop& found)

@@ -45,7 +45,9 @@ if [ "$(cat "$STAMP" 2>/dev/null)" = "$TARGET" ] && [ -f "$W/cmake-build-agent-r
     exit 0
 fi
 git -C "$W" checkout -q --force --detach "$TARGET"
-git -C "$W" submodule update -q --init --recursive --force
+# protocol.file.allow: a host may point submodule URLs at local clones (git config submodule.<name>.url), which git
+# refuses to clone by default since 2.38.1
+git -C "$W" -c protocol.file.allow=always submodule update -q --init --recursive --force
 mkdir -p "$W/scratch"
 B=$W/cmake-build-agent-release
 if [ ! -f "$B/CMakeCache.txt" ]; then

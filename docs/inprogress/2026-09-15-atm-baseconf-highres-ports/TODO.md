@@ -1,6 +1,6 @@
 # TODO — ZX-Evo BaseConf (`ATM3`) completion
 
-**Status:** analysis and designs done (2026-09-27); phases E0, E1, E2a, E3, E4, E5 done (2026-09-28); E6 / E7 done on master (`f5fc5f05`); E2b (PS/2 keyboard) done 2026-09-30. PLAN.md rows **#55**
+**Status (2026-11-29):** E0-E7, E2b, E8a and the flash writes of E8b on master (last `9369a5810`, 2026-10-06); left: ULA+, A-7 rasters, E9, E10 surfaces, E11 and the small gaps of PLAN #53. PLAN.md rows **#55**
 (this program) and **#53** (small ATM gaps; font RAM moved into #55 phase E8).
 
 The 2026-09-15 hi-res video / `#FF` palette / `EFF7` / `7FFD` lock work is **done** (landed with the
@@ -31,12 +31,13 @@ atm merge `59e37f38`); it was previously the only content of this folder, marked
 - [x] E6 NemoIDE · E7 ATAPI CD - done 2026-09-28 with the IDE + ATAPI scope, on master (`f5fc5f05`) ([plan](../2026-09-28-ide-atapi/implementation-plan.md)): the ZX-Evo latch table, ERS "B. HDD boot" and "D. CD boot" on the real ROM; the shipped `atm3` config has the CD drive on the IDE slave (`CD1=1`, `087b9ec7`)
 - [x] E8a (2026-10-01): `#xBF7` write protect, font RAM (`#BF`.2, `#0EBD`), 4:4:4 palette (`#BF`.5, `#0DBD`), the DOS-entry clock stall (new gap C-10) — [tdd-e8-wrprot-font-pal444-dosstall.md](tdd-e8-wrprot-font-pal444-dosstall.md)
 - [x] Kempston joystick, core part (2026-10-01): `Joystick` device, `DebugJoystickManager`, `#1F` / `#FF1F` decoders, keypad keys in the core, TTD blob 23 + `Joystick` input kind — [tdd-kempston-joystick.md](tdd-kempston-joystick.md) §10. New files: `core/src/emulator/io/joystick/joystick.{h,cpp}`, `core/src/debugger/joystick/debugjoystickmanager.{h,cpp}`; tests `joystick_test.cpp`, `debugjoystickmanager_test.cpp` and rows in the ATM3 / Scorpion / TS-Conf decoder tests. Automation surfaces landed the same day (CLI `joystick`, WebAPI `/joystick/*` + OpenAPI, MCP `joystick_input`, Lua `joystick_*`, Python `joystick_*`, Qt status-bar LED, recipe `.recipe/input/joystick.md`, JOY-13 tests; TDD §10). **Left**: open items in TDD §10 (paused-machine queueing note, Qt LED not seen on screen, Python module not built here)
-- [ ] E8b flash writes (C-5), ULA+ (C-8)
+- [x] E8b flash writes (C-5) - done 2026-10-06 (`9369a5810`): `EvoFlash` over the 29F040 model, saved per machine, TTD blob, `romflash` on every surface
+- [ ] E8b ULA+ (C-8): `#BF3B` / `#FF3B` are decoded on ATM3 but read `#FF` and write nowhere; nobody on it
 - [ ] A-7 raster selection (Pentagon 71 680 T / 60 Hz / 48K / 128K): needs its own design, analysis in the E8 TDD §7; the xpeccy-plus "320-line raster" is only the Pentagon one
-- [ ] E11 ATM710 spec-compliance fixes S7-1..S7-4 (2026-10-01 review vs `atm2_arch.pdf`): Covox/LPT `#FB` dispatch (the ATM3 E0 fix back-ported), ZX-mode `#FF` palette + 16-color border (**= verification-gaps item 3**), `IN #FF` attribute port (**= item 1**; both PLAN #53), `#EFF7` falling into the window-3 decode — [atm710-atm2-spec-compliance.md](atm710-atm2-spec-compliance.md)
+- [ ] E11 ATM710 spec-compliance fixes S7-1..S7-4 (none landed as of 2026-11-29; nobody on it) (2026-10-01 review vs `atm2_arch.pdf`): Covox/LPT `#FB` dispatch (the ATM3 E0 fix back-ported), ZX-mode `#FF` palette + 16-color border (**= verification-gaps item 3**), `IN #FF` attribute port (**= item 1**; both PLAN #53), `#EFF7` falling into the window-3 decode — [atm710-atm2-spec-compliance.md](atm710-atm2-spec-compliance.md)
 - [ ] E9 (optional) AVR rasters, RS-232
-- [ ] E10 automation, TTD, recipes, MCP resource
-- [ ] Older small gaps still open from 2026-09-15: [verification-gaps-and-tests.md](verification-gaps-and-tests.md) items 1, 3-6 (PLAN #53)
+- [ ] E10 automation, TTD, recipes, MCP resource. Done on the way: TTD blobs `EvoPs2`, `EvoFlash`, the recipe `.recipe/machines/atm/atm3-zxevo-baseconf.md`. Left: the `evo` state report (AVR, `#xxBD` registers) on every surface and the MCP resource `unreal://machine/zx-evo` (PLAN #14); nobody on it
+- [ ] Older small gaps still open from 2026-09-15: [verification-gaps-and-tests.md](verification-gaps-and-tests.md) items 1 and 3 (PLAN #53; = E11 S7-3 / S7-2); items 4-6 kept by decision as documented divergences
 
 ## Decisions still open
 

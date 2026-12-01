@@ -50,6 +50,7 @@ Part of the Sprinter program ([2026-09-28-sprinter](../2026-09-28-sprinter/READM
   the initiation key, serial isolation through READ_DATA, CSN assignment, the resource registers) once for every card,
   then the cards that have it: the 3C509B (ships "ISA contention only", EEPROM word 13h), the RTL8019AS (NE2000);
   who uses it on the Sprinter (a DSS driver, a BIOS, a utility) is part of the research - M
+  - Not started (checked 2026-11-29: no PnP port in the ISA code). Its gate, SN6, was built 2026-10-04; nobody on it
 - [x] Network cards (NE2000 Ethernet first, owner decision 2026-10-02; SprinterESP, 3C509B, modem, SprinterSerial) -
   SN0-SN5 built 2026-10-03; SN6 (the host-LAN bridge) open in the network TODO:
   [2026-10-02-sprinter-network](../2026-10-02-sprinter-network/TODO.md), phases SN0-SN6; SN1 needs I1, SN4 needs I4.

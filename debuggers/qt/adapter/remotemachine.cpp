@@ -1997,6 +1997,43 @@ public:
         return send_answer(status, out);
     }
 
+    // The section timer over the WebAPI: GET section-timer (a cached read: half a second old at most, busy until the
+    // first answer), the changes as commands on lane 0 (POST section-timer, PUT feature/sectiontimer); no session, no
+    // event channel: the view reads while it is in sight
+    GsJson read_section_timer(uint64_t offset, unsigned int limit) override
+    {
+        if (!m_online.load()) return {false, std::string(), "The emulator is not connected"};
+        QByteArray out;
+        const int status = m_http.get(m_base + QString("/section-timer?offset=%1&limit=%2").arg(offset).arg(limit), out, 500);
+        if (status == kPending) {
+            GsJson wait{false, std::string(), "Waiting for the emulator"};
+            wait.busy = true;
+            return wait;
+        }
+        if (status == 0) return {false, std::string(), "No answer from the emulator"};
+        if (status != 200)
+            return {false, std::string(),
+                    QJsonDocument::fromJson(out).object().value("message").toString(QString("HTTP %1").arg(status)).toStdString()};
+        return {true, out.toStdString(), std::string()};
+    }
+    void section_timer_async(const std::string &request, const std::function<void(const GsJson &)> &done) override
+    {
+        if (!m_online.load()) return done({false, std::string(), "The emulator is not connected"});
+        const QJsonObject body = QJsonDocument::fromJson(QByteArray::fromStdString(request)).object();
+        const bool feature = body.value("action").toString() == "feature";
+        const char * method = feature ? "PUT" : "POST";
+        const QString path = m_base + (feature ? QString("/feature/sectiontimer") : QString("/section-timer"));
+        const QByteArray payload = feature ? QJsonDocument(QJsonObject{{"enabled", body.value("enabled").toBool()}}).toJson(QJsonDocument::Compact)
+                                           : QByteArray::fromStdString(request);
+        QByteArray out;
+        m_http.send(method, path, payload, out, 5000, [done](int status, const QByteArray &answer) {
+            if (status == 0) return done({false, std::string(), "No answer from the emulator"});
+            const QJsonObject r = QJsonDocument::fromJson(answer).object();
+            if (status != 200) return done({false, std::string(), r.value("message").toString(QString("HTTP %1").arg(status)).toStdString()});
+            done({true, answer.toStdString(), std::string()});
+        });
+    }
+
     // The twin timeline over the WebAPI: GET debug/timeline (no session: a read never blocks another client), the
     // lease a timed one that runs out when this process stops renewing it (it ends with a crash too); POST
     // debug/timeline/arm renews or releases it. A 404 (no card CPU there) as {available: false, message}

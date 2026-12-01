@@ -480,8 +480,10 @@ def main():
         emu.enable_breakpoints()
 
         if args.native:
-            # The emulator's section timer: the markers are taps, the CPU tells the interrupts (no landing address)
-            spec = {"action": "start", "recursive": args.recursive, "capacity": 10000000,
+            # The emulator's section timer: the markers are taps, the CPU tells the interrupts (no landing address).
+            # It lives behind the feature 'sectiontimer' (off frees its memory); the demo has no opcode markers
+            emu.put("/feature/sectiontimer", {"enabled": True})
+            spec = {"action": "start", "recursive": args.recursive, "capacity": 10000000, "opcodes": False,
                     "sections": ["{}={}:{}".format(s.name, s.entry, ",".join(str(e) for e in s.exits))
                                  for s in sections],
                     "break_if": ["{}>{}".format(name, value) for name, value in thresholds.items()]}
@@ -547,10 +549,15 @@ def main():
                     target = min(frame + 10, end_frame)
                     reply = emu.post("/run_until", {"if": "FRAME >= {}".format(target), "breakpoints": True,
                                                     "max_frames": target - frame + 1})
-                    result = emu.get("/section-timer?offset={}&limit=1000000".format(kept))
-                    for name, f, pass_t, elapsed, net, inside in result["passes"]:
-                        by_name[name].add(f, pass_t, elapsed, net, inside, None, {})
-                    kept += len(result["passes"])
+                    # The new passes, a page (at most 10000) at a time, oldest first
+                    while True:
+                        result = emu.get("/section-timer?offset={}&limit=10000".format(kept))
+                        for row in result["passes"]:
+                            name, f, pass_t, elapsed, net, inside = row[:6]   # then sp (and the stack words)
+                            by_name[name].add(f, pass_t, elapsed, net, inside, None, {})
+                        kept += len(result["passes"])
+                        if len(result["passes"]) < 10000:
+                            break
                     hits, orphan_exits, dropped = result["hits"], result["orphan"], result["dropped"] + result["open"]
                     frame, t, frame_t = emu.time()
                     panel.draw(dashboard(title, frame - start_frame, args.frames, hits, started, sections, frame_t,
@@ -753,6 +760,7 @@ def main():
                     emu.remove_breakpoint(b)
                 if timer_on:
                     emu.post("/section-timer", {"action": "stop"})
+                    emu.put("/feature/sectiontimer", {"enabled": False})   # frees the timer's memory
                 if created and not args.keep and not paused_for_user:
                     emu.remove()
                 elif not paused_for_user and not created and not revoked:

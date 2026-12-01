@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
 
 namespace xtensa
 {
@@ -28,12 +29,21 @@ struct Cpu::CodePage
     bool watched = false;   ///< WatchWrites: the next store into this page records it
 };
 
+/// Block::spin: how the CCOUNT wait's branch keeps looping (Build, Exec)
+enum SpinKind : uint8_t
+{
+    SpinNone = 0,
+    SpinBelow,  ///< bltu r, t: while r < t
+    SpinAtMost, ///< bgeu t, r: while r <= t
+};
+
 struct Cpu::Block
 {
     uint32_t start = 0;
     uint32_t end = 0;      ///< address after the last instruction
     uint32_t count = 0;    ///< instructions, not counting the BlockEnd pseudo-op at insns[count]
     uint8_t maxGroup = 0;
+    uint8_t spin = 0;      ///< a CCOUNT wait (SpinKind), Exec skips its iterations
     std::vector<Insn> insns;
 #if UNREAL_XTENSA_JIT
     void* jit = nullptr;   ///< compiled region headed by this block (POC 053)
@@ -50,6 +60,11 @@ struct Cpu::Block
     bool retw = false;     ///< the block is one RETW / RETW.N: chain runs its fast path (no fill) itself
     uint8_t entryS = 0;    ///< jitEntry: the ENTRY's as and frame size (copied out of insns: one cache line less)
     uint32_t entryImm = 0;
+    // after the fields Exec reads on every entry
+    std::vector<uint32_t> jitSpans; ///< the region's blocks: start, end pairs (LoopEndOutside)
+    uint32_t jitOutsideEnd = 0;     ///< the last loop end LoopEndOutside found in none of them (0: none)
+    uint16_t loopDeclines = 0;      ///< entries a live loop kept out of a region without its own loop
+    bool jitLoopRetried = false;    ///< compiled again with the live loop (once)
 #endif
 #ifdef UNREAL_XTENSA_PROFILE
     uint64_t profileEntries = 0;
@@ -1124,6 +1139,23 @@ Cpu::Block* Cpu::Build(uint32_t pc)
     b->insns.push_back(endMark);
     b->end = a;
     b->maxGroup = static_cast<uint8_t>(maxGroup);
+    // A wait on the cycle counter, `rsr.ccount r; sub r, r, s; bltu r, t, self` (or `bgeu t, r, self`): GCC's
+    // busy delay. Each pass reads CCOUNT 3 later, so Exec knows how many passes branch back and skips them
+    if (b->count == 3)
+    {
+        const Insn& rd = b->insns[0];
+        const Insn& sub = b->insns[1];
+        const Insn& br = b->insns[2];
+        const uint8_t r = rd.a;
+        if (rd.op == Op::Rsr && rd.c == SrCcount && sub.op == Op::Sub && sub.a == r && sub.b == r && sub.c != r &&
+            static_cast<uint32_t>(br.imm) == pc)
+        {
+            if (br.op == Op::Bltu && br.b == r && br.c != r)
+                b->spin = SpinBelow;
+            else if (br.op == Op::Bgeu && br.c == r && br.b != r)
+                b->spin = SpinAtMost;
+        }
+    }
 #if UNREAL_XTENSA_JIT
     b->retw = b->count == 1 && (b->insns[0].op == Op::Retw || b->insns[0].op == Op::RetwN);
 #endif
@@ -1194,7 +1226,7 @@ RunResult Cpu::Run(uint64_t maxInstructions)
             std::fprintf(stderr,
                          "xtensa-jit: native %.1f %% of %llu; regions %llu (rejected %llu) blocks %llu; entries: "
                          "native %llu, no region %llu, window %llu, loop %llu, budget %llu; ENTRY / RETW run by Exec "
-                         "%llu / %llu\n",
+                         "%llu / %llu; CCOUNT waits skipped %llu; loop ends outside %llu, recompiled %llu\n",
                          100.0 * static_cast<double>(jitStats_.insns) / static_cast<double>(jitStats_.total),
                          static_cast<unsigned long long>(jitStats_.total),
                          static_cast<unsigned long long>(jitStats_.compiles),
@@ -1206,7 +1238,10 @@ RunResult Cpu::Run(uint64_t maxInstructions)
                          static_cast<unsigned long long>(jitStats_.declineLoop),
                          static_cast<unsigned long long>(jitStats_.declineBudget),
                          static_cast<unsigned long long>(jitStats_.entryRuns),
-                         static_cast<unsigned long long>(jitStats_.retwRuns));
+                         static_cast<unsigned long long>(jitStats_.retwRuns),
+                         static_cast<unsigned long long>(spinSkipped_),
+                         static_cast<unsigned long long>(jitStats_.loopOutside),
+                         static_cast<unsigned long long>(jitStats_.loopRecompiles));
     }
 #endif
     res.pc = state_.pc;
@@ -1333,6 +1368,28 @@ enterBlock:
     ++b->profileEntries;
 #endif
     wb4 = st.windowBase * 4;
+    // A CCOUNT wait (Build): every pass but the last that branches back, and the last that fits the budget, is
+    // skipped at once; the interpreter runs the rest. The registers and the count come out as after the passes
+    if (b->spin != SpinNone && b->maxGroup <= safeGroups_ && (st.lcount == 0 || st.lend - b->start - 1 >= b->end - b->start - 1))
+    {
+        const Insn* in = b->insns.data();
+        const uint32_t s = AR(in[1].c);
+        const uint32_t t = b->spin == SpinBelow ? AR(in[2].c) : AR(in[2].b);
+        const uint32_t d0 = static_cast<uint32_t>(st.ccount + executed + handlerCycles_) - s; // r of the first pass
+        const uint64_t limit = b->spin == SpinBelow ? uint64_t{t} : uint64_t{t} + 1;          // loops while r < limit
+        const uint64_t room = maxInstructions - executed - handlerCycles_;
+        if (d0 < limit && room >= 6)
+        {
+            const uint64_t back = (limit - d0 + 2) / 3; // passes that branch back (r grows by 3 a pass)
+            const uint64_t skip = std::min(back - 1, room / 3 - 1);
+            if (skip != 0)
+            {
+                AR(in[0].a) = d0 + static_cast<uint32_t>(3 * (skip - 1));
+                executed += 3 * skip;
+                spinSkipped_ += 3 * skip;
+            }
+        }
+    }
 #if UNREAL_XTENSA_JIT
     // POC 053: the compiled region headed by this block, where it holds as a whole (xtensa-jit-a64.inc)
     if (jitOn_)
@@ -1351,8 +1408,9 @@ enterBlock:
         {
             using JitFn = uint64_t (*)(uint32_t*, uint32_t, CpuState*, const void*, uint32_t);
             // the region holds as a whole: no live loop end inside it but its own (ENTRY does not touch the loop)
+            // (a loop left by a branch keeps its count: then the end is often in the range and in none of the blocks)
             const bool loopOk = st.lcount == 0 || st.lend < b->jitLo || st.lend > b->jitHi ||
-                                (b->jitHasLoop && st.lend == b->jitLoopEnd);
+                                (b->jitHasLoop && st.lend == b->jitLoopEnd) || LoopEndOutside(*b, st.lend);
             if (b->jitEntry)
             {
                 // The region starts after this ENTRY. Run the ENTRY here as its handler does when no frame has to
@@ -1391,7 +1449,23 @@ enterBlock:
             else if (b->jitGroup > safeGroups_)
                 ++jitStats_.declineGroup;
             else if (!loopOk)
+            {
                 ++jitStats_.declineLoop;
+                // a region compiled with no loop live (an entry on the loop's last pass, after a LOOP it does not
+                // reach) that the loop keeps out: compiled again once, at its next hot entries, with the live loop
+                if (!b->jitHasLoop && !b->jitLoopRetried && ++b->loopDeclines >= 64 &&
+                    st.lbeg - b->jitLo <= b->jitHi - b->jitLo)
+                {
+                    b->jitLoopRetried = true;
+                    b->jit = nullptr;
+                    b->jitChain = nullptr;
+                    b->jitEntryChain = nullptr;
+                    b->jitEntry = false;
+                    b->jitTried = false;
+                    b->hot = 0;
+                    ++jitStats_.loopRecompiles;
+                }
+            }
             else
             {
                 const uint64_t rem = maxInstructions - executed - handlerCycles_;

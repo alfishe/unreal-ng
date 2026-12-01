@@ -373,6 +373,7 @@ private:
         explicit Vdac2LineSource(PortDecoder_TSConf& owner) : _owner(owner) {}
         bool DrivesLine(uint32_t line) const override;
         size_t TakeLineEdges(uint32_t raster, uint32_t* out, size_t max) override;
+        EdgeWatch Watch() const override;
 
     private:
         PortDecoder_TSConf& _owner;

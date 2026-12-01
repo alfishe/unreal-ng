@@ -880,7 +880,10 @@ void CLIProcessor::HandleHelp(const ClientSession& session, const std::vector<st
     oss << "  markup [show] [range] | layers | mark <range> <kind> [title] | unmark <range> | comment <addr> [text] | clear [layer] | save [profile] [keep] - Memory markup" << NEWLINE;
     oss << "  aylog start [cap]|stop|clear|status|dump [N]  - AY register-write log" << NEWLINE;
     oss << "  audiocapture start <s>|stop|clear|status|result|save <wav> - Audio" << NEWLINE;
-    oss << "  sectiontimer start [SECTION..] [break-if NAME>T]|stop|clear|status|result - Section timing" << NEWLINE;
+    oss << "  sectiontimer start [SECTION..] [break-if NAME>T] [stack] [no-opcodes]|stop|clear|status|result - "
+           "Section timing (needs 'feature sectiontimer on')"
+        << NEWLINE;
+    oss << "  sectiontimer markers|add|add-op|update|remove|opcodes on|off - Edit the marker pairs live" << NEWLINE;
     oss << "  videorecord start|stop|pause|resume|toggle|status|presets [opts] - Video (--preset gameplay, --mode audio, --audio aac, --profile 4k)" << NEWLINE;
     oss << "  recent [kind] | recent clear [kind]                     - Files opened lately (open: action run media.open_recent index=N)" << NEWLINE;
     oss << NEWLINE;

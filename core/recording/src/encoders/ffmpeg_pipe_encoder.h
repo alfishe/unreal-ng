@@ -16,6 +16,9 @@
 #include "common/subprocess.h"
 #include "common/named_pipe.h"
 
+class Mp4Muxer;
+class NvencSession;
+
 /// @brief FFmpeg Pipe Encoder — Universal fallback encoder using external ffmpeg binary
 ///
 /// Feeds raw video (BGRA) and audio (PCM s16le) data to an external ffmpeg process
@@ -166,9 +169,9 @@ private:
     void signalFFmpeg(bool kill);  ///< terminate (or kill) the running ffmpeg, either mode
 
     bool _segmented = false;
-    /// The fixed frame built here as NV12 (up to 1080p): the writer thread scales each source picture into it
-    /// (FrameScaler::ScaleIntoNv12) and ffmpeg only encodes; one segment, whatever the picture's size. Larger frames
-    /// stay ffmpeg's to build from the source picture (a 4K NV12 frame is 12 MB through the pipe)
+    /// The fixed frame built here as NV12 (any even size; UNREAL_RECORDING_FFMPEG_SCALE turns it off): the writer
+    /// thread scales each source picture into it (FrameScaler::ScaleIntoNv12) and ffmpeg only encodes; one segment,
+    /// whatever the picture's size. Off, ffmpeg builds the frame from the source picture (Segments below)
     bool _nv12 = false;
     std::vector<uint8_t> _nv12Frame;  ///< the writer thread's NV12 frame (Y, then the U,V pairs)
     EncoderConfig _config;
@@ -185,6 +188,16 @@ private:
     std::mutex _diagnosticsMutex;
     std::string _pcmPath;
     std::FILE* _pcmFile = nullptr;
+    /// Linux, NV12 path, NVENC (h264_nvenc / hevc_nvenc resolved): the segment is encoded in process. The writer thread
+    /// scales each picture into the session's locked input buffer and the bitstream goes into segment-0.mp4 (Mp4Muxer);
+    /// no ffmpeg runs until the join (muxSegments). A session that does not open leaves the segment to ffmpeg.
+    /// UNREAL_RECORDING_FFMPEG_NVENC turns it off (A/B)
+    bool _inProcessNvenc = false;
+    std::unique_ptr<NvencSession> _nvenc;
+    std::unique_ptr<Mp4Muxer> _nvencMuxer;
+    bool startNvencSegment();
+    /// The rest of the encoder's frames into the segment, the segment closed, the session gone. False on a lost frame
+    bool finishNvencSegment();
     /// endregion </Segments>
 
     /// Resolve the video encoder name based on config, platform, and target container

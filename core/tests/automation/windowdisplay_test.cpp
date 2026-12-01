@@ -220,7 +220,7 @@ TEST(WindowDisplay_Test, ReportAndSummary)
     for (const auto& member : report.members)
         keys += member.first + " ";
     EXPECT_EQ(keys, "backend gpu_available gpu renderer renderers renderer_active crt crt_profile crt_profiles blending blending_frames blending_weights "
-                    "blending_decay smooth_motion effects_device present_policy display_rate lip_sync_offset_ms present emulator fullscreen view views scale toolbar status_bar hud hud_theme hud_themes hud_notices "
+                    "blending_decay smooth_motion effects_device present_policy display_rate lip_sync_offset_ms present emulator fullscreen view views scale integer_scale toolbar status_bar hud hud_theme hud_themes hud_notices "
                     "osd_keyboard osd_keyboard_picture osd_keyboard_pictures osd_keyboard_style osd_keyboard_styles next_layers "
                     "next_layers_mode "
                     "next_layers_shown ");
@@ -237,6 +237,11 @@ TEST(WindowDisplay_Test, ReportAndSummary)
     EXPECT_EQ(WindowDisplay::Summary(fake.settings),
               "gpu off (unavailable), crt basic, blending off (4 frames, exponential 0.3), smooth motion interpolate "
               "(gpu), present auto, view full, scale 2x, hud on (retro_zx)");
+    fake.settings.integerScale = false;
+    EXPECT_EQ(WindowDisplay::Summary(fake.settings),
+              "gpu off (unavailable), crt basic, blending off (4 frames, exponential 0.3), smooth motion interpolate "
+              "(gpu), present auto, view full, scale 2x, picture fills the window, hud on (retro_zx)");
+    fake.settings.integerScale = true;
 
     // The presenter's timing and smooth motion's counters
     fake.settings.present.presenter = "metal";
@@ -329,6 +334,7 @@ TEST(WindowDisplay_Test, TheWindowsOtherWordsMakeAChange)
     EXPECT_TRUE(WindowDisplay::ApplyWord(change, "blending_decay", "0.3", error)) << error;
     EXPECT_TRUE(WindowDisplay::ApplyWord(change, "fullscreen", "on", error));
     EXPECT_TRUE(WindowDisplay::ApplyWord(change, "scale", "3", error));
+    EXPECT_TRUE(WindowDisplay::ApplyWord(change, "integer_scale", "off", error));
     EXPECT_TRUE(WindowDisplay::ApplyWord(change, "toolbar", "off", error));
     EXPECT_TRUE(WindowDisplay::ApplyWord(change, "status_bar", "false", error));
     EXPECT_TRUE(WindowDisplay::ApplyWord(change, "hud", "yes", error));
@@ -343,6 +349,7 @@ TEST(WindowDisplay_Test, TheWindowsOtherWordsMakeAChange)
     EXPECT_DOUBLE_EQ(*change.blendingDecay, 0.3);
     EXPECT_EQ(change.fullscreen, true);
     EXPECT_EQ(change.scale, 3);
+    EXPECT_EQ(change.integerScale, false);
     EXPECT_EQ(change.toolbar, false);
     EXPECT_EQ(change.statusBar, false);
     EXPECT_EQ(change.hud, true);
@@ -360,6 +367,7 @@ TEST(WindowDisplay_Test, TheWindowsOtherWordsMakeAChange)
     EXPECT_FALSE(WindowDisplay::ApplyWord(change, "blending_decay", "0,3", error)) << "a locale's comma is no number";
     EXPECT_FALSE(WindowDisplay::ApplyWord(change, "scale", "5", error));
     EXPECT_FALSE(WindowDisplay::ApplyWord(change, "scale", "2.5", error));
+    EXPECT_FALSE(WindowDisplay::ApplyWord(change, "integer_scale", "maybe", error));
     EXPECT_FALSE(WindowDisplay::ApplyWord(change, "next_layers_mode", "stacked", error));
     EXPECT_FALSE(WindowDisplay::ApplyWord(change, "next_layer.copper", "on", error));
     EXPECT_FALSE(WindowDisplay::ApplyWord(change, "hud_notice.ram-page", "maybe", error));

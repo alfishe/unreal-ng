@@ -1,11 +1,14 @@
 #include "sectiontimeranalyzer.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <cstdio>
+#include <optional>
 #include <string>
 
 #include "3rdparty/message-center/messagecenter.h"
+#include "base/featuremanager.h"
 #include "debugger/analyzers/analyzermanager.h"
 #include "debugger/debugmanager.h"
 #include "debugger/labels/labelmanager.h"
@@ -14,18 +17,29 @@
 #include "emulator/cpu/z80.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
+#include "emulator/memory/memory.h"
 #include "emulator/notifications.h"
 #include "emulator/platform.h"
+#include "emulator/ports/portdecoder.h"
 #include "emulator/sound/chips/gs/gsdebughooks.h"
 
 namespace
 {
+constexpr const char* kFeatureOff =
+    "the feature 'sectiontimer' is off: switch it on first (it starts the timer with the default markers)";
+
 std::string Trim(const std::string& text)
 {
     const size_t first = text.find_first_not_of(" \t");
     if (first == std::string::npos)
         return {};
     return text.substr(first, text.find_last_not_of(" \t") - first + 1);
+}
+
+std::string Lower(std::string text)
+{
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return text;
 }
 
 std::string JsonString(const std::string& text)
@@ -56,6 +70,20 @@ std::string Hex(uint16_t address)
     std::snprintf(text, sizeof(text), "#%04X", address);
     return text;
 }
+
+std::string Hex8(uint8_t value)
+{
+    char text[8];
+    std::snprintf(text, sizeof(text), "#%02X", value);
+    return text;
+}
+
+/// The CPU held for an edit of a running timer: no tap fires between the new markers and their taps
+void HoldCpu(EmulatorContext* context, std::optional<Emulator::CpuHold>& hold)
+{
+    if (context && context->pEmulator)
+        hold.emplace(*context->pEmulator, "section timer markers");
+}
 }  // namespace
 
 SectionTimerAnalyzer::SectionTimerAnalyzer(EmulatorContext* context) : _context(context) {}
@@ -69,8 +97,50 @@ SectionTimerAnalyzer* SectionTimerAnalyzer::Find(EmulatorContext* context)
     return manager ? manager->getAnalyzer<SectionTimerAnalyzer>(kId) : nullptr;
 }
 
+const std::vector<SectionTimerAnalyzer::OpcodePair>& SectionTimerAnalyzer::DefaultOpcodePairs()
+{
+    static const std::vector<OpcodePair> pairs = {{"op1", 0x40, 0x49}, {"op2", 0x52, 0x5B}};
+    return pairs;
+}
+
+bool SectionTimerAnalyzer::IsMarkerOpcode(uint8_t opcode)
+{
+    // LD r,r: 01 rrr rrr with both registers the same; (HL) (6) is HALT
+    const uint8_t r = opcode & 7;
+    return (opcode & 0xC0) == 0x40 && ((opcode >> 3) & 7) == r && r != 6;
+}
+
+std::string SectionTimerAnalyzer::OpcodeName(uint8_t opcode)
+{
+    static const char* registers = "BCDEHL?A";
+    const char r = registers[opcode & 7];
+    return std::string("LD ") + r + "," + r + " (" + Hex8(opcode) + ")";
+}
+
+std::string SectionTimerAnalyzer::OpcodeMarkersRefusal() const
+{
+    // The board says (PortDecoder::OpcodeMarkersRefusal): the Sprinter's accelerator, the Next
+    const char* refusal = _context && _context->pPortDecoder ? _context->pPortDecoder->OpcodeMarkersRefusal() : nullptr;
+    return refusal ? refusal : std::string();
+}
+
+bool SectionTimerAnalyzer::FeatureOn() const
+{
+    return _context && _context->pFeatureManager && _context->pFeatureManager->isEnabled(Features::kSectionTimer);
+}
+
 bool SectionTimerAnalyzer::Start(const Spec& spec, std::string& error)
 {
+    return Start(spec, error, false);
+}
+
+bool SectionTimerAnalyzer::Start(const Spec& spec, std::string& error, bool allowEmpty)
+{
+    if (!FeatureOn())
+    {
+        error = kFeatureOff;
+        return false;
+    }
     AnalyzerManager* manager =
         _context && _context->pDebugManager ? _context->pDebugManager->GetAnalyzerManager() : nullptr;
     if (!manager)
@@ -81,7 +151,27 @@ bool SectionTimerAnalyzer::Start(const Spec& spec, std::string& error)
     Config config;
     if (!Resolve(spec, config, error))
         return false;
+    if (config.sections.empty() && !allowEmpty)
+    {
+        error = "no section: give NAME or name=ENTRY:EXIT, load labels with X and X.End pairs, or use the opcode "
+                "markers (" + (OpcodeMarkersRefusal().empty() ? std::string("opcodes on") : OpcodeMarkersRefusal()) + ")";
+        return false;
+    }
+    // The pairs opcode markers switched on later bring (the spec's, else the default ones)
+    std::vector<OpcodePair> pairs;
+    for (size_t i = 0; i < spec.opcodePairs.size(); i++)
+    {
+        OpcodePair pair;
+        std::string ignored;
+        if (ParseOpcodePair(spec.opcodePairs[i], i, pair, ignored))
+            pairs.push_back(pair);
+    }
     manager->deactivate(kId);
+    {
+        std::lock_guard<std::mutex> lock(_lock);
+        _opcodePairs = pairs;
+        _opcodesOff = spec.opcodes == Opcodes::Off ? "turned off by the spec (opcodes: false)" : "";
+    }
     configure(config);
     if (!manager->activate(kId) || _sink == BRK_NO_TAP)
     {
@@ -106,6 +196,48 @@ void SectionTimerAnalyzer::Clear()
         Reset();
     }
     Publish("cleared");
+}
+
+void SectionTimerAnalyzer::OnFeatureChanged(bool on)
+{
+    if (!on)
+    {
+        Release();
+        return;
+    }
+    if (IsActive())
+        return;
+    std::string error;
+    Start(Spec{}, error, /*allowEmpty=*/true);
+}
+
+void SectionTimerAnalyzer::Release()
+{
+    Stop();
+    std::lock_guard<std::mutex> lock(_lock);
+    _config = Config{};
+    std::vector<Marker>().swap(_markers);
+    _opcodeActions.fill(0);
+    _hasOpcodeMarkers = false;
+    std::vector<OpcodePair>().swap(_opcodePairs);
+    _opcodesOff.clear();
+    Reset();
+    std::vector<Stats>().swap(_stats);
+    std::vector<bool>().swap(_entered);
+    std::vector<Open>().swap(_open);
+    std::vector<Pending>().swap(_pending);
+}
+
+size_t SectionTimerAnalyzer::AllocatedBytes() const
+{
+    std::lock_guard<std::mutex> lock(_lock);
+    size_t bytes = _passes.capacity() * sizeof(Pass) + _stacks.capacity() * sizeof(StackWords) +
+                   _stats.capacity() * sizeof(Stats) + _open.capacity() * sizeof(Open) +
+                   _pending.capacity() * sizeof(Pending) + _markers.capacity() * sizeof(Marker) +
+                   _config.sections.capacity() * sizeof(Section) + _entered.capacity() / 8;
+    for (const Marker& m : _markers)
+        bytes += m.actions.capacity() * sizeof(int32_t);
+    return bytes;
 }
 
 void SectionTimerAnalyzer::Publish(const char* event, const BreakStop* stop) const
@@ -159,60 +291,153 @@ bool SectionTimerAnalyzer::ResolveAddress(const std::string& text, uint16_t& add
     return true;
 }
 
+bool SectionTimerAnalyzer::ParseAddressSection(const std::string& raw, Section& section, std::string& error) const
+{
+    const std::string text = Trim(raw);
+    section = Section{};
+    const size_t equals = text.find('=');
+    if (equals == std::string::npos)
+    {
+        // NAME: the labels NAME and NAME.End
+        section.name = text;
+        uint16_t exit = 0;
+        if (!ResolveAddress(text, section.entry, error) || !ResolveAddress(text + ".End", exit, error))
+            return false;
+        section.exits.push_back(exit);
+        return true;
+    }
+    section.name = Trim(text.substr(0, equals));
+    const std::string range = text.substr(equals + 1);
+    const size_t colon = range.find(':');
+    if (section.name.empty() || colon == std::string::npos)
+    {
+        error = "a section is NAME or name=ENTRY:EXIT[,EXIT]: " + text;
+        return false;
+    }
+    if (!ResolveAddress(range.substr(0, colon), section.entry, error))
+        return false;
+    const std::string exits = range.substr(colon + 1);
+    size_t start = 0;
+    while (start <= exits.size())
+    {
+        const size_t comma = exits.find(',', start);
+        const std::string one = exits.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        uint16_t exit = 0;
+        if (!ResolveAddress(one, exit, error))
+            return false;
+        section.exits.push_back(exit);
+        if (comma == std::string::npos)
+            break;
+        start = comma + 1;
+    }
+    return true;
+}
+
+bool SectionTimerAnalyzer::ParseOpcodePair(const std::string& raw, size_t index, OpcodePair& pair, std::string& error)
+{
+    std::string text = Trim(raw);
+    pair = OpcodePair{};
+    pair.name = "op" + std::to_string(index + 1);
+    const size_t equals = text.find('=');
+    if (equals != std::string::npos)
+    {
+        pair.name = Trim(text.substr(0, equals));
+        text = text.substr(equals + 1);
+    }
+    const size_t colon = text.find(':');
+    if (pair.name.empty() || colon == std::string::npos)
+    {
+        error = "an opcode pair is [name=]START:END (an LD r,r of one register: #40 #49 #52 #5B #64 #6D #7F, or the "
+                "register b c d e h l a): " + Trim(raw);
+        return false;
+    }
+    auto opcode = [&](const std::string& token, uint8_t& out) {
+        const std::string t = Lower(Trim(token));
+        static const std::string registers = "bcdehl?a";
+        uint32_t value = 0;
+        if (t.size() == 1 && t[0] != '?' && registers.find(t[0]) != std::string::npos)
+        {
+            const uint32_t r = static_cast<uint32_t>(registers.find(t[0]));
+            value = 0x40 | (r << 3) | r;
+        }
+        else if (!MemoryRead::ParseNumber(t, value) || value > 0xFF)
+            value = 0x100;
+        if (value > 0xFF || !IsMarkerOpcode(static_cast<uint8_t>(value)))
+        {
+            error = "not an LD r,r of one register (#40 #49 #52 #5B #64 #6D #7F, or b c d e h l a): " + Trim(token);
+            return false;
+        }
+        out = static_cast<uint8_t>(value);
+        return true;
+    };
+    if (!opcode(text.substr(0, colon), pair.start) || !opcode(text.substr(colon + 1), pair.end))
+        return false;
+    if (pair.start == pair.end)
+    {
+        error = "an opcode pair needs two different opcodes: " + Trim(raw);
+        return false;
+    }
+    return true;
+}
+
+bool SectionTimerAnalyzer::Admissible(const std::vector<Section>& sections, const Section& section, size_t replacing,
+                                      std::string& error) const
+{
+    if (section.name.empty())
+    {
+        error = "a pair needs a name";
+        return false;
+    }
+    if (section.kind == Kind::Opcode)
+    {
+        const std::string refusal = OpcodeMarkersRefusal();
+        if (!refusal.empty())
+        {
+            error = "opcode markers are not available on this machine: " + refusal;
+            return false;
+        }
+    }
+    for (size_t i = 0; i < sections.size(); i++)
+    {
+        if (i == replacing)
+            continue;
+        const Section& other = sections[i];
+        if (other.name == section.name)
+        {
+            error = "two sections named " + section.name;
+            return false;
+        }
+        if (section.kind == Kind::Opcode && other.kind == Kind::Opcode)
+        {
+            for (const uint8_t op : {section.startOpcode, section.endOpcode})
+                if (op == other.startOpcode || op == other.endOpcode)
+                {
+                    error = OpcodeName(op) + " is a marker of " + other.name + " already (each opcode once)";
+                    return false;
+                }
+        }
+    }
+    if (replacing == SIZE_MAX && sections.size() >= 0x7FFF)
+    {
+        error = "too many sections";
+        return false;
+    }
+    return true;
+}
+
 bool SectionTimerAnalyzer::Resolve(const Spec& spec, Config& config, std::string& error) const
 {
     config = Config{};
     config.recursive = spec.recursive;
     config.frameT = spec.frameT;
     config.capacity = std::min(spec.capacity, kMaxCapacity);
+    config.stack = spec.stack;
 
     for (const std::string& raw : spec.sections)
     {
-        const std::string text = Trim(raw);
         Section section;
-        const size_t equals = text.find('=');
-        if (equals == std::string::npos)
-        {
-            // NAME: the labels NAME and NAME.End
-            section.name = text;
-            uint16_t exit = 0;
-            if (!ResolveAddress(text, section.entry, error) || !ResolveAddress(text + ".End", exit, error))
-                return false;
-            section.exits.push_back(exit);
-        }
-        else
-        {
-            section.name = Trim(text.substr(0, equals));
-            const std::string range = text.substr(equals + 1);
-            const size_t colon = range.find(':');
-            if (section.name.empty() || colon == std::string::npos)
-            {
-                error = "a section is NAME or name=ENTRY:EXIT[,EXIT]: " + text;
-                return false;
-            }
-            if (!ResolveAddress(range.substr(0, colon), section.entry, error))
-                return false;
-            std::string exits = range.substr(colon + 1);
-            size_t start = 0;
-            while (start <= exits.size())
-            {
-                const size_t comma = exits.find(',', start);
-                const std::string one = exits.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
-                uint16_t exit = 0;
-                if (!ResolveAddress(one, exit, error))
-                    return false;
-                section.exits.push_back(exit);
-                if (comma == std::string::npos)
-                    break;
-                start = comma + 1;
-            }
-        }
-        for (const Section& other : config.sections)
-            if (other.name == section.name)
-            {
-                error = "two sections named " + section.name;
-                return false;
-            }
+        if (!ParseAddressSection(raw, section, error) || !Admissible(config.sections, section, SIZE_MAX, error))
+            return false;
         config.sections.push_back(std::move(section));
     }
 
@@ -228,19 +453,39 @@ bool SectionTimerAnalyzer::Resolve(const Spec& spec, Config& config, std::string
         for (const auto& label : all)
         {
             const std::shared_ptr<Label> end = labels->GetLabelByName(label->name + ".End");
-            if (end)
-                config.sections.push_back(Section{label->name, label->address, {end->address}});
+            if (end && config.sections.size() < 0x7FFF)
+                config.sections.push_back(Section{label->name, Kind::Address, label->address, {end->address}, 0, 0});
         }
     }
-    if (config.sections.empty())
+
+    // The opcode markers: on by default where the machine allows them; asked for (On, or pairs given) where it does
+    // not is refused
+    const std::string refusal = OpcodeMarkersRefusal();
+    const bool asked = spec.opcodes == Opcodes::On || (spec.opcodes == Opcodes::Default && !spec.opcodePairs.empty());
+    if (asked && !refusal.empty())
     {
-        error = "no section: give NAME or name=ENTRY:EXIT, or load labels with X and X.End pairs";
+        error = "opcode markers are not available on this machine: " + refusal;
         return false;
     }
-    if (config.sections.size() > 0x7FFF)
+    if (spec.opcodes != Opcodes::Off && refusal.empty())
     {
-        error = "too many sections";
-        return false;
+        std::vector<OpcodePair> pairs;
+        for (size_t i = 0; i < spec.opcodePairs.size(); i++)
+        {
+            OpcodePair pair;
+            if (!ParseOpcodePair(spec.opcodePairs[i], i, pair, error))
+                return false;
+            pairs.push_back(pair);
+        }
+        if (spec.opcodePairs.empty())
+            pairs = DefaultOpcodePairs();
+        for (const OpcodePair& pair : pairs)
+        {
+            const Section section{pair.name, Kind::Opcode, 0, {}, pair.start, pair.end};
+            if (!Admissible(config.sections, section, SIZE_MAX, error))
+                return false;
+            config.sections.push_back(section);
+        }
     }
 
     for (const std::string& raw : spec.extra)
@@ -308,7 +553,15 @@ void SectionTimerAnalyzer::configure(const Config& config)
 {
     std::lock_guard<std::mutex> lock(_lock);
     _config = config;
+    BuildMarkers();
+    Reset();
+}
+
+void SectionTimerAnalyzer::BuildMarkers()
+{
     _markers.clear();
+    _opcodeActions.fill(0);
+    _hasOpcodeMarkers = false;
     auto marker = [this](uint16_t address) -> Marker& {
         for (Marker& m : _markers)
             if (m.address == address)
@@ -316,21 +569,33 @@ void SectionTimerAnalyzer::configure(const Config& config)
         _markers.push_back(Marker{address, {}});
         return _markers.back();
     };
-    for (size_t s = 0; s < config.sections.size(); s++)
-        for (const uint16_t exit : config.sections[s].exits)
+    const std::vector<Section>& sections = _config.sections;
+    for (size_t s = 0; s < sections.size(); s++)
+    {
+        if (sections[s].kind == Kind::Opcode)
+        {
+            _opcodeActions[sections[s].startOpcode] = static_cast<int32_t>(s + 1);
+            _opcodeActions[sections[s].endOpcode] = -static_cast<int32_t>(s + 1);
+            _hasOpcodeMarkers = true;
+            continue;
+        }
+        for (const uint16_t exit : sections[s].exits)
             marker(exit).actions.push_back(-static_cast<int32_t>(s + 1));
-    for (size_t s = 0; s < config.sections.size(); s++)
-        marker(config.sections[s].entry).actions.push_back(static_cast<int32_t>(s + 1));
-    for (uint16_t address : config.extra)
+    }
+    for (size_t s = 0; s < sections.size(); s++)
+        if (sections[s].kind == Kind::Address)
+            marker(sections[s].entry).actions.push_back(static_cast<int32_t>(s + 1));
+    for (uint16_t address : _config.extra)
         marker(address);
-    Reset();
 }
 
 void SectionTimerAnalyzer::Reset()
 {
     _open.clear();
     _pending.clear();
-    _passes.clear();
+    std::vector<Pass>().swap(_passes);
+    std::vector<StackWords>().swap(_stacks);
+    _ringStart = 0;
     _stats.assign(_config.sections.size(), Stats{});
     _entered.assign(_config.sections.size(), false);
     _serial = 0;
@@ -340,6 +605,7 @@ void SectionTimerAnalyzer::Reset()
     _dropped = 0;
     _stop = BreakStop{};
     _stopPending = false;
+    _combinedValid = false;
 }
 
 void SectionTimerAnalyzer::onActivate(AnalyzerManager* manager)
@@ -354,13 +620,22 @@ void SectionTimerAnalyzer::onActivate(AnalyzerManager* manager)
         Reset();
         _active = true;
     }
-    _sink = _breakpoints->RegisterTapSink(this);
+    ArmTaps();
     if (_sink == BRK_NO_TAP)
     {
         std::lock_guard<std::mutex> lock(_lock);
         _active = false;
         return;
     }
+    Publish("started");
+}
+
+void SectionTimerAnalyzer::ArmTaps()
+{
+    _sink = _breakpoints->RegisterTapSink(this);
+    if (_sink == BRK_NO_TAP)
+        return;
+    BreakpointManager::Batch batch(*_breakpoints);
     std::string error;
     for (size_t i = 0; i < _markers.size(); i++)
     {
@@ -386,16 +661,33 @@ void SectionTimerAnalyzer::onActivate(AnalyzerManager* manager)
         spec.hidden = true;
         spec.shared = false;
         spec.owner = kId;
-        _breakpoints->AddBreakpoint(spec, error);
+        const uint16_t id = _breakpoints->AddBreakpoint(spec, error);
+        if (cookie == kCookieAccept)
+            _stopTap = id;
     }
-    Publish("started");
+    if (_hasOpcodeMarkers)
+    {
+        std::array<bool, 256> opcodes{};
+        for (size_t op = 0; op < opcodes.size(); op++)
+            opcodes[op] = _opcodeActions[op] != 0;
+        _breakpoints->SetOpcodeTaps(_sink, opcodes, kCookieOpcode, _stopTap);
+    }
+}
+
+void SectionTimerAnalyzer::Rearm()
+{
+    if (_breakpoints == nullptr || _sink == BRK_NO_TAP)
+        return;  // not running: the next start arms the markers
+    _breakpoints->UnregisterTapSink(_sink);
+    _sink = BRK_NO_TAP;
+    ArmTaps();
 }
 
 void SectionTimerAnalyzer::onDeactivate()
 {
     if (_breakpoints != nullptr && _sink != BRK_NO_TAP)
     {
-        // The sink's taps go with it
+        // The sink's taps go with it (the opcode taps too)
         _breakpoints->UnregisterTapSink(_sink);
         _sink = BRK_NO_TAP;
     }
@@ -411,6 +703,312 @@ void SectionTimerAnalyzer::onDeactivate()
         Publish("stopped");
 }
 
+std::vector<SectionTimerAnalyzer::Section> SectionTimerAnalyzer::ListPairs(OpcodeMarkers* opcodes) const
+{
+    const bool feature = FeatureOn();
+    std::lock_guard<std::mutex> lock(_lock);
+    if (opcodes)
+    {
+        *opcodes = OpcodeMarkersLocked();
+        if (!feature)
+        {
+            opcodes->enabled = false;
+            opcodes->reason = "the feature 'sectiontimer' is off";
+            opcodes->text = "opcode markers off: " + opcodes->reason;
+        }
+    }
+    return _config.sections;
+}
+
+SectionTimerAnalyzer::OpcodeMarkers SectionTimerAnalyzer::GetOpcodeMarkers() const
+{
+    OpcodeMarkers markers;
+    ListPairs(&markers);
+    return markers;
+}
+
+SectionTimerAnalyzer::OpcodeMarkers SectionTimerAnalyzer::OpcodeMarkersLocked() const
+{
+    OpcodeMarkers m;
+    const std::string refusal = OpcodeMarkersRefusal();
+    m.allowed = refusal.empty();
+    for (const Section& s : _config.sections)
+        if (s.kind == Kind::Opcode)
+            m.pairs.push_back(OpcodePair{s.name, s.startOpcode, s.endOpcode});
+    m.enabled = !m.pairs.empty();
+    if (!m.enabled && m.allowed)
+        m.pairs = _opcodePairs.empty() ? DefaultOpcodePairs() : _opcodePairs;
+    if (!m.allowed)
+        m.reason = refusal;
+    else if (!m.enabled)
+        m.reason = _opcodesOff.empty() ? "turned off" : _opcodesOff;
+    if (m.enabled)
+    {
+        m.text = "opcode markers on:";
+        for (size_t i = 0; i < m.pairs.size(); i++)
+            m.text += std::string(i ? ";" : "") + " " + m.pairs[i].name + " = " + OpcodeName(m.pairs[i].start) +
+                      " start / " + OpcodeName(m.pairs[i].end) + " end";
+        if (!_active)
+            m.text += " (the timer is stopped)";
+    }
+    else
+        m.text = "opcode markers off: " + m.reason;
+    return m;
+}
+
+bool SectionTimerAnalyzer::AddPair(Kind kind, const std::string& text, std::string& error)
+{
+    if (!FeatureOn())
+    {
+        error = kFeatureOff;
+        return false;
+    }
+    Section section;
+    if (kind == Kind::Address)
+    {
+        if (!ParseAddressSection(text, section, error))
+            return false;
+    }
+    else
+    {
+        size_t index = 0;
+        {
+            std::lock_guard<std::mutex> lock(_lock);
+            for (const Section& s : _config.sections)
+                index += s.kind == Kind::Opcode ? 1 : 0;
+        }
+        OpcodePair pair;
+        if (!ParseOpcodePair(text, index, pair, error))
+            return false;
+        section = Section{pair.name, Kind::Opcode, 0, {}, pair.start, pair.end};
+    }
+    std::optional<Emulator::CpuHold> hold;
+    HoldCpu(_context, hold);
+    {
+        std::lock_guard<std::mutex> lock(_lock);
+        if (!Admissible(_config.sections, section, SIZE_MAX, error))
+            return false;
+        _config.sections.push_back(section);
+        _stats.push_back(Stats{});
+        _entered.push_back(false);
+        if (kind == Kind::Opcode)
+            _opcodesOff.clear();
+        BuildMarkers();
+    }
+    Rearm();
+    hold.reset();
+    Publish("markers");
+    return true;
+}
+
+bool SectionTimerAnalyzer::UpdatePair(const std::string& name, const std::string& text, std::string& error)
+{
+    if (!FeatureOn())
+    {
+        error = kFeatureOff;
+        return false;
+    }
+    size_t s = SIZE_MAX;
+    Section old;
+    {
+        std::lock_guard<std::mutex> lock(_lock);
+        for (size_t i = 0; i < _config.sections.size(); i++)
+            if (_config.sections[i].name == Trim(name))
+                s = i;
+        if (s != SIZE_MAX)
+            old = _config.sections[s];
+    }
+    if (s == SIZE_MAX)
+    {
+        error = "no pair named " + Trim(name);
+        return false;
+    }
+    Section section;
+    if (old.kind == Kind::Address)
+    {
+        if (!ParseAddressSection(text, section, error))
+            return false;
+    }
+    else
+    {
+        OpcodePair pair;
+        if (!ParseOpcodePair(text, 0, pair, error))
+            return false;
+        // No name given: it keeps its own
+        if (text.find('=') == std::string::npos)
+            pair.name = old.name;
+        section = Section{pair.name, Kind::Opcode, 0, {}, pair.start, pair.end};
+    }
+    std::optional<Emulator::CpuHold> hold;
+    HoldCpu(_context, hold);
+    {
+        std::lock_guard<std::mutex> lock(_lock);
+        if (s >= _config.sections.size() || _config.sections[s].name != old.name)
+        {
+            error = "the pairs changed meanwhile: " + old.name;
+            return false;
+        }
+        if (!Admissible(_config.sections, section, s, error))
+            return false;
+        _config.sections[s] = section;
+        DropSection(s, false);
+        BuildMarkers();
+    }
+    Rearm();
+    hold.reset();
+    Publish("markers");
+    return true;
+}
+
+bool SectionTimerAnalyzer::RemovePair(const std::string& name, std::string& error)
+{
+    if (!FeatureOn())
+    {
+        error = kFeatureOff;
+        return false;
+    }
+    std::optional<Emulator::CpuHold> hold;
+    HoldCpu(_context, hold);
+    {
+        std::lock_guard<std::mutex> lock(_lock);
+        size_t s = SIZE_MAX;
+        for (size_t i = 0; i < _config.sections.size(); i++)
+            if (_config.sections[i].name == Trim(name))
+                s = i;
+        if (s == SIZE_MAX)
+        {
+            error = "no pair named " + Trim(name);
+            return false;
+        }
+        DropSection(s, true);
+        BuildMarkers();
+    }
+    Rearm();
+    hold.reset();
+    Publish("markers");
+    return true;
+}
+
+bool SectionTimerAnalyzer::SetOpcodeMarkers(bool on, std::string& error)
+{
+    if (!FeatureOn())
+    {
+        error = kFeatureOff;
+        return false;
+    }
+    if (on && !OpcodeMarkersRefusal().empty())
+    {
+        error = "opcode markers are not available on this machine: " + OpcodeMarkersRefusal();
+        return false;
+    }
+    std::optional<Emulator::CpuHold> hold;
+    HoldCpu(_context, hold);
+    {
+        std::lock_guard<std::mutex> lock(_lock);
+        const bool any = std::any_of(_config.sections.begin(), _config.sections.end(),
+                                     [](const Section& s) { return s.kind == Kind::Opcode; });
+        if (on)
+        {
+            if (any)
+                return true;  // on already
+            std::vector<Section> sections = _config.sections;
+            for (const OpcodePair& pair : _opcodePairs.empty() ? DefaultOpcodePairs() : _opcodePairs)
+            {
+                const Section section{pair.name, Kind::Opcode, 0, {}, pair.start, pair.end};
+                if (!Admissible(sections, section, SIZE_MAX, error))
+                    return false;
+                sections.push_back(section);
+            }
+            _config.sections = std::move(sections);
+            _stats.resize(_config.sections.size());
+            _entered.resize(_config.sections.size(), false);
+            _opcodesOff.clear();
+        }
+        else
+        {
+            if (!any)
+                return true;  // off already
+            _opcodePairs.clear();
+            for (const Section& s : _config.sections)
+                if (s.kind == Kind::Opcode)
+                    _opcodePairs.push_back(OpcodePair{s.name, s.startOpcode, s.endOpcode});
+            for (size_t s = _config.sections.size(); s-- > 0;)
+                if (_config.sections[s].kind == Kind::Opcode)
+                    DropSection(s, true);
+            _opcodesOff = "turned off (opcode markers off)";
+        }
+        BuildMarkers();
+    }
+    Rearm();
+    hold.reset();
+    Publish("markers");
+    return true;
+}
+
+void SectionTimerAnalyzer::DropSection(size_t s, bool remove)
+{
+    // The ring: the other sections' passes in order, the oldest first
+    std::vector<Pass> passes;
+    std::vector<StackWords> stacks;
+    passes.reserve(_passes.size());
+    for (size_t i = 0; i < _passes.size(); i++)
+    {
+        const size_t at = KeptIndex(i);
+        Pass p = _passes[at];
+        if (p.section == s)
+            continue;
+        if (remove && p.section > s)
+            p.section--;
+        passes.push_back(p);
+        if (at < _stacks.size())
+            stacks.push_back(_stacks[at]);
+    }
+    _passes.swap(passes);
+    _stacks.swap(stacks);
+    _ringStart = 0;
+
+    std::vector<Open> open;
+    for (Open o : _open)
+    {
+        if (o.section == s)
+            continue;
+        if (remove && o.section > s)
+            o.section--;
+        open.push_back(o);
+    }
+    _open.swap(open);
+
+    if (s < _stats.size())
+        _passesTotal -= std::min(_passesTotal, _stats[s].count);
+    if (_stop.hit && _stop.pass.section == s)
+        _stop = BreakStop{};
+    if (!remove)
+    {
+        if (s < _stats.size())
+            _stats[s] = Stats{};
+        if (s < _entered.size())
+            _entered[s] = false;
+        return;
+    }
+    if (s < _stats.size())
+        _stats.erase(_stats.begin() + static_cast<std::ptrdiff_t>(s));
+    if (s < _entered.size())
+        _entered.erase(_entered.begin() + static_cast<std::ptrdiff_t>(s));
+    std::vector<BreakIf> conditions;
+    for (BreakIf c : _config.breakIf)
+    {
+        if (c.section == s)
+            continue;
+        if (c.section > s)
+            c.section--;
+        conditions.push_back(std::move(c));
+    }
+    _config.breakIf.swap(conditions);
+    if (_stop.hit && _stop.pass.section > s)
+        _stop.pass.section--;
+    _config.sections.erase(_config.sections.begin() + static_cast<std::ptrdiff_t>(s));
+}
+
 uint64_t SectionTimerAnalyzer::Now() const
 {
     const Z80* z80 = _context->pCore->GetZ80();
@@ -422,6 +1020,12 @@ void SectionTimerAnalyzer::OnTap(const BreakpointTapHit& hit)
     BreakStop stopped;
     {
         std::lock_guard<std::mutex> lock(_lock);
+        auto apply = [this](int32_t action) {
+            if (action > 0)
+                Entry(static_cast<uint16_t>(action - 1));
+            else if (action < 0)
+                Exit(static_cast<uint16_t>(-action - 1));
+        };
         if (hit.cookie == kCookieAccept)
         {
             Accept(hit.arg > 0 ? static_cast<uint32_t>(hit.arg) : 0);
@@ -432,15 +1036,39 @@ void SectionTimerAnalyzer::OnTap(const BreakpointTapHit& hit)
             Return();
             return;
         }
-        if (hit.cookie >= _markers.size())
-            return;
-        _hits++;
-        for (const int32_t action : _markers[hit.cookie].actions)
+        if (hit.cookie == kCookieOpcode)
         {
-            if (action > 0)
-                Entry(static_cast<uint16_t>(action - 1));
+            if (hit.value < 0 || hit.value > 0xFF || _opcodeActions[static_cast<size_t>(hit.value)] == 0)
+                return;
+            _hits++;
+            const int32_t action = _opcodeActions[static_cast<size_t>(hit.value)];
+            const Marker* marker = nullptr;
+            for (const Marker& m : _markers)
+                if (m.address == hit.address && !m.actions.empty())
+                    marker = &m;
+            if (marker == nullptr) [[likely]]
+                apply(action);
             else
-                Exit(static_cast<uint16_t>(-action - 1));
+            {
+                // An address marker on the same instruction: both kinds at once, so that a pass of one kind that
+                // ends here is not dropped as left open by the other kind's exit
+                std::vector<int32_t> actions = marker->actions;
+                actions.push_back(action);
+                ApplyInOrder(actions);
+                _combinedValid = true;
+                _combinedPc = hit.address;
+                _combinedAt = Now();
+            }
+        }
+        else
+        {
+            if (hit.cookie >= _markers.size())
+                return;
+            if (_combinedValid && _markers[hit.cookie].address == _combinedPc && _combinedAt == Now())
+                return;  // applied with the opcode marker of this instruction
+            _hits++;
+            for (const int32_t action : _markers[hit.cookie].actions)
+                apply(action);
         }
         if (!_stopPending) [[likely]]
             return;
@@ -448,6 +1076,30 @@ void SectionTimerAnalyzer::OnTap(const BreakpointTapHit& hit)
         stopped = _stop;
     }
     Publish("break", &stopped);
+}
+
+void SectionTimerAnalyzer::ApplyInOrder(std::vector<int32_t>& actions)
+{
+    // The innermost open pass of the section, -1 when none is open (an orphan exit: last)
+    auto depth = [this](int32_t action) -> int64_t {
+        const uint16_t section = static_cast<uint16_t>(-action - 1);
+        for (size_t i = _open.size(); i-- > 0;)
+            if (_open[i].section == section)
+                return static_cast<int64_t>(i);
+        return -1;
+    };
+    std::stable_sort(actions.begin(), actions.end(), [&](int32_t a, int32_t b) {
+        if ((a < 0) != (b < 0))
+            return a < 0;  // exits before entries
+        return a < 0 && depth(a) > depth(b);
+    });
+    for (const int32_t action : actions)
+    {
+        if (action > 0)
+            Entry(static_cast<uint16_t>(action - 1));
+        else if (action < 0)
+            Exit(static_cast<uint16_t>(-action - 1));
+    }
 }
 
 void SectionTimerAnalyzer::Entry(uint16_t section)
@@ -472,8 +1124,38 @@ void SectionTimerAnalyzer::Entry(uint16_t section)
     o.start = Now();
     o.frame = _context->emulatorState.frame_counter;
     o.t = z80->t;
+    o.sp = z80->sp;
+    if (_config.stack && _context->pMemory)
+    {
+        Memory* memory = _context->pMemory;
+        for (size_t k = 0; k < kStackWords; k++)
+        {
+            const uint16_t at = static_cast<uint16_t>(o.sp + 2 * k);
+            o.stack[k] = static_cast<uint16_t>(memory->DirectReadFromZ80Memory(at) |
+                                               memory->DirectReadFromZ80Memory(static_cast<uint16_t>(at + 1)) << 8);
+        }
+    }
     _open.push_back(o);
     _entered[section] = true;
+}
+
+void SectionTimerAnalyzer::Record(const Pass& pass, const StackWords& stack)
+{
+    _passesTotal++;
+    if (_config.capacity == 0)
+        return;
+    if (_passes.size() < _config.capacity)
+    {
+        _passes.push_back(pass);
+        if (_config.stack)
+            _stacks.push_back(stack);
+        return;
+    }
+    // Full: the oldest goes
+    _passes[_ringStart] = pass;
+    if (_config.stack && _ringStart < _stacks.size())
+        _stacks[_ringStart] = stack;
+    _ringStart = (_ringStart + 1) % _passes.size();
 }
 
 void SectionTimerAnalyzer::Exit(uint16_t section)
@@ -487,10 +1169,15 @@ void SectionTimerAnalyzer::Exit(uint16_t section)
         _open.resize(i);
         const uint64_t elapsed = Now() - o.start;
         const uint64_t net = elapsed - std::min(o.interruptT, elapsed);
-        const Pass pass{section, o.frame, o.t, elapsed, net, o.interrupts};
-        _passesTotal++;
-        if (_passes.size() < _config.capacity)
-            _passes.push_back(pass);
+        Pass pass;
+        pass.section = section;
+        pass.sp = o.sp;
+        pass.t = o.t;
+        pass.interrupts = o.interrupts;
+        pass.frame = o.frame;
+        pass.elapsed = elapsed;
+        pass.net = net;
+        Record(pass, o.stack);
         Stats& x = _stats[section];
         if (x.count == 0)
         {
@@ -573,26 +1260,101 @@ void SectionTimerAnalyzer::Return()
 
 SectionTimerAnalyzer::Result SectionTimerAnalyzer::GetResult(size_t offset, size_t limit) const
 {
-    std::lock_guard<std::mutex> lock(_lock);
     Result r;
+    r.feature = FeatureOn();
+    std::lock_guard<std::mutex> lock(_lock);
     r.active = _active;
     r.frameT = _frameT;
+    r.capacity = _config.capacity;
+    r.stack = _config.stack;
     r.sections = _config.sections;
     r.stats = _stats;
-    if (offset < _passes.size())
+    const size_t kept = _passes.size();
+    if (offset < kept)
     {
-        const size_t count = std::min(limit, _passes.size() - offset);
-        r.passes.assign(_passes.begin() + static_cast<std::ptrdiff_t>(offset),
-                        _passes.begin() + static_cast<std::ptrdiff_t>(offset + count));
+        const size_t count = std::min(limit, kept - offset);
+        r.passes.reserve(count);
+        for (size_t i = offset; i < offset + count; i++)
+        {
+            const size_t at = KeptIndex(i);
+            r.passes.push_back(_passes[at]);
+            if (_config.stack && at < _stacks.size())
+                r.stacks.push_back(_stacks[at]);
+        }
     }
     r.passesTotal = _passesTotal;
-    r.passesKept = _passes.size();
+    r.passesKept = kept;
+    r.overwritten = _passesTotal - std::min<uint64_t>(_passesTotal, kept);
+    r.first = r.overwritten + offset;
     r.hits = _hits;
     r.orphans = _orphans;
     r.dropped = _dropped;
     r.open = _open.size();
     r.stop = _stop;
+    r.opcodeMarkers = OpcodeMarkersLocked();
+    if (!r.feature)
+    {
+        r.opcodeMarkers.enabled = false;
+        r.opcodeMarkers.reason = "the feature 'sectiontimer' is off";
+        r.opcodeMarkers.text = "opcode markers off: " + r.opcodeMarkers.reason;
+    }
     return r;
+}
+
+std::string SectionTimerAnalyzer::PairText(const Section& section)
+{
+    if (section.kind == Kind::Opcode)
+        return section.name + "=" + Hex8(section.startOpcode) + ":" + Hex8(section.endOpcode);
+    std::string text = section.name + "=" + Hex(section.entry) + ":";
+    for (size_t e = 0; e < section.exits.size(); e++)
+        text += (e ? "," : "") + Hex(section.exits[e]);
+    return text;
+}
+
+namespace
+{
+std::string SectionFieldsJson(const SectionTimerAnalyzer::Section& section)
+{
+    using Kind = SectionTimerAnalyzer::Kind;
+    std::string out = "\"name\":" + JsonString(section.name) + ",\"kind\":\"" +
+                      (section.kind == Kind::Opcode ? "opcode" : "address") + "\"";
+    if (section.kind == Kind::Opcode)
+    {
+        out += ",\"start_opcode\":" + std::to_string(section.startOpcode) +
+               ",\"end_opcode\":" + std::to_string(section.endOpcode) +
+               ",\"start\":" + JsonString(SectionTimerAnalyzer::OpcodeName(section.startOpcode)) +
+               ",\"end\":" + JsonString(SectionTimerAnalyzer::OpcodeName(section.endOpcode));
+    }
+    else
+    {
+        out += ",\"entry\":" + std::to_string(section.entry) + ",\"exits\":[";
+        for (size_t e = 0; e < section.exits.size(); e++)
+            out += (e ? "," : "") + std::to_string(section.exits[e]);
+        out += "]";
+    }
+    return out + ",\"text\":" + JsonString(SectionTimerAnalyzer::PairText(section));
+}
+}  // namespace
+
+std::string SectionTimerAnalyzer::OpcodeMarkersJson(const OpcodeMarkers& m)
+{
+    std::string out = "{\"enabled\":" + std::string(m.enabled ? "true" : "false") +
+                      ",\"allowed\":" + (m.allowed ? "true" : "false") + ",\"reason\":" + JsonString(m.reason) +
+                      ",\"pairs\":[";
+    for (size_t i = 0; i < m.pairs.size(); i++)
+        out += std::string(i ? "," : "") + "{\"name\":" + JsonString(m.pairs[i].name) +
+               ",\"start\":" + std::to_string(m.pairs[i].start) + ",\"end\":" + std::to_string(m.pairs[i].end) +
+               ",\"start_name\":" + JsonString(OpcodeName(m.pairs[i].start)) +
+               ",\"end_name\":" + JsonString(OpcodeName(m.pairs[i].end)) + "}";
+    return out + "],\"text\":" + JsonString(m.text) + "}";
+}
+
+std::string SectionTimerAnalyzer::PairsJson(const std::vector<Section>& pairs, const OpcodeMarkers& markers, bool active)
+{
+    std::string out = "{\"active\":" + std::string(active ? "true" : "false") + ",\"pairs\":[";
+    for (size_t i = 0; i < pairs.size(); i++)
+        out += std::string(i ? "," : "") + "{" + SectionFieldsJson(pairs[i]) + "}";
+    return out + "],\"opcode_markers\":" + OpcodeMarkersJson(markers) + "}";
 }
 
 std::string SectionTimerAnalyzer::ToJson(const Result& r)
@@ -600,18 +1362,17 @@ std::string SectionTimerAnalyzer::ToJson(const Result& r)
     auto name = [&](uint16_t section) {
         return section < r.sections.size() ? JsonString(r.sections[section].name) : std::string("\"\"");
     };
-    std::string out = "{\"active\":" + std::string(r.active ? "true" : "false") +
-                      ",\"frame_t\":" + std::to_string(r.frameT) + ",\"sections\":[";
+    std::string out = "{\"feature\":" + std::string(r.feature ? "true" : "false") +
+                      ",\"active\":" + (r.active ? "true" : "false") + ",\"frame_t\":" + std::to_string(r.frameT) +
+                      ",\"capacity\":" + std::to_string(r.capacity) + ",\"stack\":" + (r.stack ? "true" : "false") +
+                      ",\"sections\":[";
     for (size_t s = 0; s < r.sections.size(); s++)
     {
-        const Section& section = r.sections[s];
         const Stats x = s < r.stats.size() ? r.stats[s] : Stats{};
         if (s)
             out += ',';
-        out += "{\"name\":" + JsonString(section.name) + ",\"entry\":" + std::to_string(section.entry) + ",\"exits\":[";
-        for (size_t e = 0; e < section.exits.size(); e++)
-            out += (e ? "," : "") + std::to_string(section.exits[e]);
-        out += "],\"count\":" + std::to_string(x.count) + ",\"min\":" + std::to_string(x.min) +
+        out += "{" + SectionFieldsJson(r.sections[s]);
+        out += ",\"count\":" + std::to_string(x.count) + ",\"min\":" + std::to_string(x.min) +
                ",\"max\":" + std::to_string(x.max) + ",\"avg\":" + std::to_string(x.count ? x.sum / x.count : 0) +
                ",\"net_min\":" + std::to_string(x.netMin) + ",\"net_max\":" + std::to_string(x.netMax) +
                ",\"net_avg\":" + std::to_string(x.count ? x.netSum / x.count : 0) +
@@ -625,29 +1386,41 @@ std::string SectionTimerAnalyzer::ToJson(const Result& r)
         if (i)
             out += ',';
         out += "[" + name(p.section) + "," + std::to_string(p.frame) + "," + std::to_string(p.t) + "," +
-               std::to_string(p.elapsed) + "," + std::to_string(p.net) + "," + std::to_string(p.interrupts) + "]";
+               std::to_string(p.elapsed) + "," + std::to_string(p.net) + "," + std::to_string(p.interrupts) + "," +
+               std::to_string(p.sp);
+        if (i < r.stacks.size())
+        {
+            out += ",[";
+            for (size_t k = 0; k < kStackWords; k++)
+                out += (k ? "," : "") + std::to_string(r.stacks[i][k]);
+            out += "]";
+        }
+        out += "]";
     }
-    out += "],\"passes_total\":" + std::to_string(r.passesTotal) + ",\"passes_kept\":" + std::to_string(r.passesKept) +
-           ",\"hits\":" + std::to_string(r.hits) + ",\"orphan\":" + std::to_string(r.orphans) +
-           ",\"dropped\":" + std::to_string(r.dropped) + ",\"open\":" + std::to_string(r.open) + ",\"stopped\":";
+    out += "],\"first\":" + std::to_string(r.first) + ",\"passes_total\":" + std::to_string(r.passesTotal) +
+           ",\"passes_kept\":" + std::to_string(r.passesKept) +
+           ",\"passes_overwritten\":" + std::to_string(r.overwritten) + ",\"hits\":" + std::to_string(r.hits) +
+           ",\"orphan\":" + std::to_string(r.orphans) + ",\"dropped\":" + std::to_string(r.dropped) +
+           ",\"open\":" + std::to_string(r.open) + ",\"stopped\":";
     if (r.stop.hit)
     {
         const Pass& p = r.stop.pass;
         out += "{\"condition\":" + JsonString(r.stop.condition) + ",\"section\":" + name(p.section) +
                ",\"frame\":" + std::to_string(p.frame) + ",\"t\":" + std::to_string(p.t) +
                ",\"elapsed\":" + std::to_string(p.elapsed) + ",\"net\":" + std::to_string(p.net) +
-               ",\"interrupts\":" + std::to_string(p.interrupts) + "}";
+               ",\"interrupts\":" + std::to_string(p.interrupts) + ",\"sp\":" + std::to_string(p.sp) + "}";
     }
     else
         out += "null";
-    return out + "}";
+    return out + ",\"opcode_markers\":" + OpcodeMarkersJson(r.opcodeMarkers) + "}";
 }
 
 std::string SectionTimerAnalyzer::ToText(const Result& r)
 {
-    std::string out = std::string("section-timer ") + (r.active ? "on" : "off") + ", " +
-                      std::to_string(r.passesTotal) + " passes, " + std::to_string(r.hits) + " marker hits, frame " +
-                      std::to_string(r.frameT) + " T\n";
+    std::string out = std::string("section-timer ") + (r.active ? "on" : "off") +
+                      (r.feature ? "" : " (feature 'sectiontimer' off)") + ", " + std::to_string(r.passesTotal) +
+                      " passes, " + std::to_string(r.hits) + " marker hits, frame " + std::to_string(r.frameT) +
+                      " T\n" + r.opcodeMarkers.text + "\n";
     char line[256];
     std::snprintf(line, sizeof(line), "%-16s %-13s %8s %8s %8s %8s %8s %6s\n", "section", "entry..exit", "count", "min",
                   "avg", "max", "net max", "int");
@@ -657,8 +1430,10 @@ std::string SectionTimerAnalyzer::ToText(const Result& r)
         const Section& section = r.sections[s];
         const Stats x = s < r.stats.size() ? r.stats[s] : Stats{};
         const std::string range =
-            Hex(section.entry) + ".." + (section.exits.empty() ? std::string("?") : Hex(section.exits[0])) +
-            (section.exits.size() > 1 ? "+" : "");
+            section.kind == Kind::Opcode
+                ? Hex8(section.startOpcode) + ".." + Hex8(section.endOpcode) + " op"
+                : Hex(section.entry) + ".." + (section.exits.empty() ? std::string("?") : Hex(section.exits[0])) +
+                      (section.exits.size() > 1 ? "+" : "");
         std::snprintf(line, sizeof(line), "%-16s %-13s %8llu %8llu %8llu %8llu %8llu %6llu\n", section.name.c_str(),
                       range.c_str(), static_cast<unsigned long long>(x.count), static_cast<unsigned long long>(x.min),
                       static_cast<unsigned long long>(x.count ? x.sum / x.count : 0),
@@ -669,9 +1444,28 @@ std::string SectionTimerAnalyzer::ToText(const Result& r)
     if (r.orphans || r.dropped || r.open)
         out += "unpaired: " + std::to_string(r.orphans) + " exits with no entry, " + std::to_string(r.dropped) +
                " passes left without their exit, " + std::to_string(r.open) + " open now\n";
+    // The page of passes asked for (an agent may read only this text, not the JSON)
+    if (!r.passes.empty())
+    {
+        out += "passes " + std::to_string(r.first) + ".." + std::to_string(r.first + r.passes.size() - 1) + " of " +
+               std::to_string(r.passesTotal) + " (section frame t gross net int sp" + (r.stack ? " stack" : "") +
+               "):\n";
+        for (size_t i = 0; i < r.passes.size(); i++)
+        {
+            const Pass& p = r.passes[i];
+            out += (p.section < r.sections.size() ? r.sections[p.section].name : std::string("?")) + " " +
+                   std::to_string(p.frame) + " " + std::to_string(p.t) + " " + std::to_string(p.elapsed) + " " +
+                   std::to_string(p.net) + " " + std::to_string(p.interrupts) + " " + Hex(p.sp);
+            if (r.stack && i < r.stacks.size())
+                for (const uint16_t word : r.stacks[i])
+                    out += " " + Hex(word);
+            out += "\n";
+        }
+    }
     if (r.passesKept < r.passesTotal)
-        out += "kept " + std::to_string(r.passesKept) + " of " + std::to_string(r.passesTotal) +
-               " passes one by one (capacity); the statistics count them all\n";
+        out += "kept the last " + std::to_string(r.passesKept) + " of " + std::to_string(r.passesTotal) +
+               " passes (a ring of " + std::to_string(r.capacity) + ", " + std::to_string(r.overwritten) +
+               " overwritten); the statistics count them all\n";
     if (r.stop.hit)
     {
         const Pass& p = r.stop.pass;

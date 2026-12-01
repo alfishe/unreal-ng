@@ -104,6 +104,14 @@ public:
     /// The ESP job that hosts the FT812 is done with the chip
     void WaitChipIdle() override { WaitEsp(); }
     size_t TakeIntEdges(uint32_t rasterInFrame, uint32_t* out, size_t max) override;
+    /// The card's watch, held while an ESP job may use the chip (TakeIntEdges gives nothing then and does not
+    /// touch the chip; _espJob is set and cleared on the owner's thread)
+    void IntEdgeWatch(const bool*& hold, const uint64_t*& frameBase, const uint64_t*& nextEvent,
+                      const size_t*& edgeCount) const override
+    {
+        EveHostCard::IntEdgeWatch(hold, frameBase, nextEvent, edgeCount);
+        hold = &_espJob;
+    }
     void select(bool selected) override;
     uint8_t exchange(uint8_t mosi) override;
     /// endregion

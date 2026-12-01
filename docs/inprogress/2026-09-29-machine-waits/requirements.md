@@ -1,6 +1,6 @@
 # Machine waits not modeled yet: requirements
 
-**Date:** 2026-09-29 · **Plan:** follow-up 4 of PLAN #61 ([m1-contention TODO](../2026-09-28-m1-contention/TODO.md)) ·
+**Date:** 2026-09-29 · **Plan:** follow-up 4 of PLAN #61 ([m1-contention DONE](../2026-09-28-m1-contention/DONE.md)) ·
 **Status:** [TODO.md](TODO.md)
 
 ## 1. What is missing

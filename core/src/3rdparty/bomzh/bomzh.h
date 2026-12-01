@@ -117,6 +117,8 @@ uint32_t bz_exec (bz_t *bz, const uint32_t *words, uint32_t count);
 const uint8_t *bz_shown (const bz_t *bz);
 /* Тот же кадр в RGB (3 байта на точку): палитра и вспышка FRAME, как на выводе HDMI. */
 void bz_shown_rgb (const bz_t *bz, uint8_t *rgb);
+/* unreal-ng: the same picture as RGBA, alpha 255 (W·H·4 bytes) */
+void bz_shown_rgba (const bz_t *bz, uint8_t *rgba);
 int  bz_width (const bz_t *bz);
 int  bz_height (const bz_t *bz);
 int  bz_stride (const bz_t *bz);  /* шаг строки кадра: W вверх до 16 */

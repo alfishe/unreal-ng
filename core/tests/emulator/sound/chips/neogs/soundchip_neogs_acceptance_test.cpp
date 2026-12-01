@@ -610,11 +610,21 @@ std::string nplName(const ::testing::TestParamInfo<std::tuple<int, int>>& info)
 
 /// Both versions find the two MP3 files and play the first one in real time
 /// on every card layout: FAT16 with and without a partition table, FAT32,
-/// SDSC (byte addresses) and SDHC (block addresses)
+/// SDSC (byte addresses) and SDHC (block addresses).
+/// The player's start (TR-DOS, the SCL load, the card firmware, the file
+/// search: about a second each) is the cost and cannot shrink, so the default
+/// run keeps one layout per version, the two that differ the most: v0.60 on
+/// FAT32 with a partition table as SDHC, v0.44 on FAT16 without one as SDSC;
+/// the long tier (UNREAL_LONG_TESTS=1) runs all ten, and with 2 s of measured
+/// playback instead of 1 s
 TEST_P(NeoPlayerLight_Test, FindsTheFilesAndPlaysOnEveryCardLayout)
 {
     const NplPlayer& player = kNplPlayers[std::get<0>(GetParam())];
     const NplCard& card = kNplCards[std::get<1>(GetParam())];
+    const bool defaultRunLayout = (std::get<0>(GetParam()) == 0 && std::string(card.name) == "Fat32MbrAsSdhc") ||
+                                  (std::get<0>(GetParam()) == 1 && std::string(card.name) == "Fat16NoMbr");
+    if (!defaultRunLayout && !TestTier::Long())
+        GTEST_SKIP() << "long tier: the other card layouts of this player (UNREAL_LONG_TESTS=1)";
     ASSERT_TRUE(start(player, card)) << printable(_ctx ? screen() : std::string());
     EXPECT_EQ(_card->sdCard()->isSdhc(), card.type == NeoGSConfig::SDType::SDHC);
     const std::string list = screen();
@@ -623,13 +633,14 @@ TEST_P(NeoPlayerLight_Test, FindsTheFilesAndPlaysOnEveryCardLayout)
     key(ZXKEY_2);
     _trdos->runFrames(50);
     const uint64_t framesAt = mp3()->framesDecoded();
-    _trdos->runFrames(100); // 2 s of steady playback (Pentagon: 50.0 frames a second)
+    const unsigned measured = TestTier::Pick(50u, 100u); // 1 s / 2 s of steady playback (Pentagon: 50 frames a second)
+    _trdos->runFrames(measured);
     const std::string playing = screen();
     SCOPED_TRACE(printable(playing));
     EXPECT_EQ(mp3()->streamRate(), 44100u);
     EXPECT_EQ(mp3()->streamChannels(), 2);
     // 44.1 kHz Layer III: 38.28 frames a second
-    const double seconds = 100.0 * _ctx->config.frame_duration_us / 1e6;
+    const double seconds = measured * _ctx->config.frame_duration_us / 1e6;
     EXPECT_NEAR(static_cast<double>(mp3()->framesDecoded() - framesAt), 38.28 * seconds, 3.0) << "real-time pace";
     EXPECT_NE(playing.find("44100 Hz"), std::string::npos);
     EXPECT_NE(playing.find("128 kbps"), std::string::npos);
@@ -640,8 +651,9 @@ TEST_P(NeoPlayerLight_Test, FindsTheFilesAndPlaysOnEveryCardLayout)
 /// data), play again (continues), next file (the 22.05 kHz mono VBR file with
 /// an ID3v2 tag), stop (no data), previous file (back to the first).
 /// The default run: play, pause, play again and next file, with shorter waits
-/// after each key (about 220 frames after the player's start); the long tier
-/// adds stop and previous file, two seconds after each play (about 620 frames)
+/// after each key (about 220 frames after the player's start), on v0.60 only
+/// (v0.44 plays in the default run of the layout test); the long tier adds
+/// v0.44, stop and previous file, two seconds after each play (about 620 frames)
 class NeoPlayerLightKeys_Test : public NeoPlayerLight_Test
 {
 };
@@ -649,6 +661,8 @@ class NeoPlayerLightKeys_Test : public NeoPlayerLight_Test
 TEST_P(NeoPlayerLightKeys_Test, TransportKeysWork)
 {
     const NplPlayer& player = kNplPlayers[std::get<0>(GetParam())];
+    if (std::get<0>(GetParam()) != 0 && !TestTier::Long())
+        GTEST_SKIP() << "long tier: the keys of v0.44 (UNREAL_LONG_TESTS=1)";
     ASSERT_TRUE(start(player, kNplCards[0]));
 
     // A play: 2 s of it in the long tier, 1 s in the default run (still about 38 decoded frames)

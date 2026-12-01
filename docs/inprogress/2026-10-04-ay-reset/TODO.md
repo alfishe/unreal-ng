@@ -1,7 +1,8 @@
 # AY-3-8910 / YM2149 reset state
 
-Status: the register file fix is done in the working tree of branch `ay-reset` (not committed). Three open owner
-decisions about the generator start state remain (see the end of this note).
+Status (2026-11-29): on master - the datasheet register reset (`80aee3741`, 2026-10-04), the 128K board wiring on
+port A (`b576dee37`, 2026-10-04) and the envelope start as shape 0 (`ef8b99886`, 2026-11-29). Two owner decisions
+remain: the generator gates vs R7 = 0 and the noise LFSR seed (open items 1-2 at the end of this note).
 
 ## The defect
 
@@ -138,7 +139,7 @@ ROM-style routine at `#387F` (`OUT #FFFD,7` / `IN H,(C)` / `OUT #FFFD,14` / `IN 
 while port A is still an input. It now gets `#FF` from the pins instead of 0 and stores a different value. The
 PENTAGON cases run the same routine after their ROM has written R7 = `#FF`, so their RAM did not move.
 
-## Open items (owner decisions; nothing applied)
+## Open items (owner decisions; items 1-2 wait for the owner, 3-4 resolved, 5 out of scope)
 
 1. **Generator gates vs R7 = 0.** On the chip, R7 = 0 after reset mixes tone and noise into all three channels. The
    emulator's generators keep both gates off until a program writes R7 (e4c3bbbaf). The register file and the
@@ -156,7 +157,7 @@ PENTAGON cases run the same routine after their ROM has written R7 = `#FF`, so t
 
 ## Board wiring on port A (item 4)
 
-Status: resolved in the working tree of branch `ay-reset` (not committed).
+Status: resolved, on master (`b576dee37`, 2026-10-04).
 
 ### Hardware
 

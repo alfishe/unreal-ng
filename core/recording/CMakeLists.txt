@@ -99,7 +99,8 @@ if(APPLE)
 endif()
 
 if(UNIX AND NOT APPLE)
-    target_link_libraries(${PROJECT_NAME} PRIVATE -static-libstdc++)
+    # dlopen of the NVIDIA driver libraries (NVENC session, platform/nvenc): libdl before glibc 2.34
+    target_link_libraries(${PROJECT_NAME} PRIVATE -static-libstdc++ ${CMAKE_DL_LIBS})
 endif()
 
 if(WIN32 AND MINGW)
