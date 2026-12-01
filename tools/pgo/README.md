@@ -10,7 +10,7 @@ It also moves code the run never reached out of their way.
 | [`corpus.py`](corpus.py) | the scenario table (family, training or held-out set, model, file from `testdata/`, how it loads, its share of the training in frames) and the WebAPI driver both scripts share |
 | [`train.py`](train.py) | the training run: drives the instrumented `unreal-qt` headless through the training set, lets it exit cleanly, merges Clang's raw profile |
 | [`ab.py`](ab.py) | the proof: two packages of one commit (plain LTO, PGO) timed on the held-out set, interleaved rounds, with the A/A spread |
-| [`.github/workflows/release.yml`](../../.github/workflows/release.yml) | every build job: configure `GENERATE`, build `unreal-qt`, `train.py`, reconfigure `USE`, build everything, package |
+| [`.github/workflows/release.yml`](../../.github/workflows/release.yml) | every build job of a published package (a `v*` tag, a manual run): configure `GENERATE`, build `unreal-qt`, `train.py`, reconfigure `USE`, build everything, package. The pull-request packaging check builds without PGO (`PGO_TRAINING`), as without LTO; no quality gate runs the training |
 
 ## Platforms
 

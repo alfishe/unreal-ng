@@ -46,8 +46,8 @@ builds with it when run with `UNREAL_LTO=1`. A build directory configured before
 entry: the next configure drops it and builds without LTO. gcc's cross-unit warnings (`-Wodr`, a class or an enum that
 differs between two files) only appear with LTO, so they show in the release builds.
 
-**The release packages are profile-guided** ([`cmake/Pgo.cmake`](../../cmake/Pgo.cmake), `UNREAL_PGO`): the release
-workflow builds an instrumented `unreal-qt`, runs its training ([`tools/pgo/`](../pgo/README.md)) and rebuilds with
+**The release packages are profile-guided** ([`cmake/Pgo.cmake`](../../cmake/Pgo.cmake), `UNREAL_PGO`): for a published
+package (a `v*` tag, a manual run; not its pull-request check, no quality gate) the release workflow builds an instrumented `unreal-qt`, runs its training ([`tools/pgo/`](../pgo/README.md)) and rebuilds with
 the profile, about 20 % less frame time. Local and agent builds stay without it; to reproduce a package's code, follow
 [`tools/pgo/README.md`](../pgo/README.md).
 

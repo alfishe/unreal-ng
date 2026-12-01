@@ -35,7 +35,8 @@
 # lib/SDL, static; -DUNREAL_TUI_SDL_REQUIRED=ON fails a configure without it, the checks read the video drivers from
 # --help), beside unreal-qt (macOS: UnrealNG.app/Contents/MacOS).
 #
-# Profile-guided optimization (cmake/Pgo.cmake, tools/pgo/README.md): every build job configures with
+# Profile-guided optimization (cmake/Pgo.cmake, tools/pgo/README.md), for the published packages only (tags, manual
+# runs; PGO_TRAINING, like UNREAL_LTO off for the pull-request packaging check): every build job configures with
 # -DUNREAL_PGO=GENERATE, builds the instrumented unreal-qt, runs tools/pgo/train.py with it (headless: every model
 # boots, then the training corpus of tools/pgo/corpus.py: real software from testdata by family, weighted by time)
 # and rebuilds everything with -DUNREAL_PGO=USE in the same build directory. The jobs take about twice as long.
@@ -108,6 +109,9 @@ env:
   # Link-time optimisation for the published packages (tags, manual snapshots); the pull-request packaging check
   # builds without it (cmake/Lto.cmake, owner 2026-11-26: LTO for releases and benchmarks only). Not on MinGW
   UNREAL_LTO: ${{ github.event_name == 'pull_request' && 'OFF' || 'ON' }}
+  # Profile-guided build (instrumented unreal-qt, training run, rebuild) for the published packages only: the training
+  # takes up to about 20 minutes per job, and MSVC applies the profile at the LTCG link, which the check builds without
+  PGO_TRAINING: ${{ github.event_name == 'pull_request' && 'OFF' || 'ON' }}
   # Enable symbol packaging for rolling snapshots only
   PACKAGE_SYMBOLS: ${{ github.event_name == 'workflow_dispatch' && 'ON' || 'OFF' }}
 
@@ -174,19 +178,21 @@ jobs:
             -DUNREAL_STREAMDECK=ON \
             -DUNREAL_TUI_SDL_REQUIRED=ON \
             -DUNREAL_PACKAGE_BASENAME=UnrealNG-Suite-Linux-x86_64 \
-            -DUNREAL_PGO=GENERATE
+            -DUNREAL_PGO=${{ env.PGO_TRAINING == 'ON' && 'GENERATE' || '' }}
 
       # Profile-guided build (cmake/Pgo.cmake, tools/pgo/README.md): an instrumented unreal-qt, its training run,
       # then everything rebuilt with the profile in the same build directory
       - name: Build instrumented unreal-qt (PGO)
+        if: env.PGO_TRAINING == 'ON'
         run: cmake --build build --parallel --target unreal-qt
 
       - name: PGO training run
+        if: env.PGO_TRAINING == 'ON'
         run: python3 tools/pgo/train.py build/bin/unreal-qt --profile-dir build/pgo
 
       - name: Build
         run: |
-          cmake -S . -B build -DUNREAL_PGO=USE
+          if [ "$PGO_TRAINING" = ON ]; then cmake -S . -B build -DUNREAL_PGO=USE; fi
           cmake --build build --parallel
 
       - name: Package DEB
@@ -400,24 +406,24 @@ jobs:
             -DBUILD_C-ARES=OFF \
             -DPACKAGE_SYMBOLS=${{ env.PACKAGE_SYMBOLS }} \
             -DQT_INSTALL_PATH="${{ env.QT_ROOT_DIR }}" \
-            -DUNREAL_PGO=${{ matrix.pgo }}
+            -DUNREAL_PGO=${{ env.PGO_TRAINING == 'ON' && matrix.pgo || '' }}
 
       # Profile-guided build (cmake/Pgo.cmake, tools/pgo/README.md): an instrumented unreal-qt, its training run,
       # then everything rebuilt with the profile in the same build directory
       - name: Build instrumented unreal-qt (PGO)
-        if: matrix.pgo != ''
+        if: matrix.pgo != '' && env.PGO_TRAINING == 'ON'
         shell: bash
         run: cmake --build build --parallel --target unreal-qt
 
       - name: PGO training run
-        if: matrix.pgo != ''
+        if: matrix.pgo != '' && env.PGO_TRAINING == 'ON'
         shell: bash
         run: python tools/pgo/train.py build/bin/unreal-qt.exe --profile-dir build/pgo
 
       - name: Build
         shell: bash
         run: |
-          if [ -n "${{ matrix.pgo }}" ]; then cmake -S . -B build -DUNREAL_PGO=USE; fi
+          if [ -n "${{ matrix.pgo }}" ] && [ "$PGO_TRAINING" = ON ]; then cmake -S . -B build -DUNREAL_PGO=USE; fi
           cmake --build build --parallel
 
       - name: Package Symbols
@@ -544,22 +550,24 @@ jobs:
             -DBUILD_C-ARES=OFF \
             -DPACKAGE_SYMBOLS=${{ env.PACKAGE_SYMBOLS }} \
             -DQT_INSTALL_PATH="$QT_PATH" \
-            -DUNREAL_PGO=GENERATE
+            -DUNREAL_PGO=${{ env.PGO_TRAINING == 'ON' && 'GENERATE' || '' }}
 
       # Profile-guided build (cmake/Pgo.cmake, tools/pgo/README.md): an instrumented unreal-qt, its training run,
       # then everything rebuilt with the profile in the same build directory
       - name: Build instrumented unreal-qt (PGO)
+        if: env.PGO_TRAINING == 'ON'
         shell: msys2 {0}
         run: cmake --build build --parallel --target unreal-qt
 
       - name: PGO training run
+        if: env.PGO_TRAINING == 'ON'
         shell: msys2 {0}
         run: python3 tools/pgo/train.py build/bin/unreal-qt.exe --profile-dir build/pgo
 
       - name: Build
         shell: msys2 {0}
         run: |
-          cmake -S . -B build -DUNREAL_PGO=USE
+          if [ "$PGO_TRAINING" = ON ]; then cmake -S . -B build -DUNREAL_PGO=USE; fi
           cmake --build build --parallel
 
       - name: Package Symbols
@@ -703,19 +711,21 @@ jobs:
             -DBUILD_C-ARES=OFF \
             -DPACKAGE_SYMBOLS=${{ env.PACKAGE_SYMBOLS }} \
             -DQT_INSTALL_PATH="${{ env.QT_ROOT_DIR }}" \
-            -DUNREAL_PGO=GENERATE
+            -DUNREAL_PGO=${{ env.PGO_TRAINING == 'ON' && 'GENERATE' || '' }}
 
       # Profile-guided build (cmake/Pgo.cmake, tools/pgo/README.md): an instrumented unreal-qt, its training run,
       # then everything rebuilt with the profile in the same build directory
       - name: Build instrumented unreal-qt (PGO)
+        if: env.PGO_TRAINING == 'ON'
         run: cmake --build build --parallel --target unreal-qt
 
       - name: PGO training run
+        if: env.PGO_TRAINING == 'ON'
         run: python3 tools/pgo/train.py build/bin/unreal-qt.app/Contents/MacOS/unreal-qt --profile-dir build/pgo
 
       - name: Build
         run: |
-          cmake -S . -B build -DUNREAL_PGO=USE
+          if [ "$PGO_TRAINING" = ON ]; then cmake -S . -B build -DUNREAL_PGO=USE; fi
           cmake --build build --parallel
 
       - name: Package Symbols
