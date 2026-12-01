@@ -765,7 +765,7 @@ PUT  /api/v1/emulator/{id}/video/window/crt_params        {values: {name: number
 POST /api/v1/emulator/{id}/video/window/crt_params/reset  every parameter back to its initial value
 GET  /api/v1/emulator/{id}/video/viewport                 the overscan frame and its crop: {overscan, overscan_available, viewport (full | symmetric | standard | screen_only | custom), viewports[], framebuffer, display, video_mode}; the machine's, answers headless too
 PUT  /api/v1/emulator/{id}/video/viewport                 {"viewport": "standard" | "next" | "prev" | ...} (POST too); a crop other than full needs overscan on (409 unavailable); answers the report + changed; changes the picture, not the machine: no control session
-POST /api/v1/emulator/{id}/video/window/record         GUI window recording (the picture as drawn, CRT and all, + the on-screen keyboard) through ffmpeg: {"path", "keyboard": "default"|<picture id>, "codec": "prores"|"h264", "audio": true (the machine's sound, frame for frame), "fps" (left out = the machine's rate; only with audio false), "scale": 1..4, "hardware", "engine": "native"|"ffmpeg", "fit", "picture_height": 0..4320 (the CRT drawn at that height), "width", "height", "layout": "below"|"side", "transfer": "auto"|"picture"|"nv12"|"yuv444" (what ffmpeg gets: the window's picture, scaled by ffmpeg, or the frame at the file's size as NV12 / planar YUV444; auto, the default: nv12 where the file is 4:2:0 anyway, yuv444 for a 4:4:4 encoder up to 1080p)}; answers {recording, path, keyboard, frames, width, height, fps, audio, sample_rate, audio_samples, transfer}; 409 no-window / unavailable, 400 bad-parameter
+POST /api/v1/emulator/{id}/video/window/record         GUI window recording (the picture as drawn, CRT and all, + the on-screen keyboard) through ffmpeg: {"path", "keyboard": "default"|<picture id>, "codec": "prores"|"h264", "audio": true (the machine's sound, frame for frame), "fps" (left out = the machine's rate; only with audio false), "scale": 1..4, "hardware", "engine": "native"|"ffmpeg", "fit", "picture_height": 0..4320 (the CRT drawn at that height), "width", "height", "layout": "below"|"side", "transfer": "auto"|"picture"|"nv12"|"yuv444" (what ffmpeg gets: the window's picture, scaled by ffmpeg, or the frame at the file's size as NV12 / planar YUV444; auto, the default: nv12 where the file is 4:2:0 anyway, yuv444 for a 4:4:4 encoder up to 1080p)}; answers {recording, path, keyboard, frames, width, height, fps, audio, sample_rate, audio_samples, transfer (as asked, or "nvenc": the NV12 frames go to NVENC in process on Linux / Windows, ffmpeg only muxes at the end)}; 409 no-window / unavailable, 400 bad-parameter
 GET  /api/v1/emulator/{id}/video/window/record         its status, the same fields
 POST /api/v1/emulator/{id}/video/window/record/frames  {"frames": N}: a paused machine runs N frames, each one recorded before the next (every frame whatever the load); adds "ran"; 409 not-paused / unavailable / run-control-held
 POST /api/v1/emulator/{id}/video/window/record/stop    closes the file (waits for ffmpeg, muxes the sound in). Recipe: .recipe/media/window-recording.md
@@ -1682,6 +1682,7 @@ POST /api/v1/emulator/{id}/keyboard/press       Press and hold key
 POST /api/v1/emulator/{id}/keyboard/release     Release held key
 POST /api/v1/emulator/{id}/keyboard/set         The complete held-key state: {"keys": ["w","o"]} ([] releases all)
 POST /api/v1/emulator/{id}/keyboard/combo       Tap modifier+key combo (e.g., SS+P for quote)
+POST /api/v1/emulator/{id}/keyboard/schedule    Timed keys the next run plays: {"keys": "10:p*20, 40:o*30"}
 POST /api/v1/emulator/{id}/keyboard/macro       Execute predefined macro
 POST /api/v1/emulator/{id}/keyboard/type        Type text sequence
 POST /api/v1/emulator/{id}/keyboard/release_all Release all pressed keys
@@ -2297,16 +2298,19 @@ so their reports are the same; the route is also a WebSocket `call`
 
 ### RZX Playback
 
-Play RZX input recordings: the start snapshot loads, then every `IN` returns the recorded value and the interrupts follow the recorded fetch counts until the end, a desync (strict mode) or `rzx/stop`. The machine then runs live. Terms and conventions: [command-interface.md §12](./command-interface.md#12-rzx-playback).
+Play RZX input recordings: the start snapshot loads, then every `IN` returns the recorded value and the interrupts follow the recorded fetch counts until the end, a desync (strict mode) or `rzx/stop`. The machine then runs live. `rzx/record` records one from the machine's state now. Terms and conventions: [command-interface.md §12](./command-interface.md#12-rzx-playback-and-recording).
 
 ```
 POST /api/v1/emulator/{id}/rzx/play    ✅ Implemented
+POST /api/v1/emulator/{id}/rzx/record  ✅ Implemented   {"path": "/runs/bug.rzx"}
 POST /api/v1/emulator/{id}/rzx/stop    ✅ Implemented
 POST /api/v1/emulator/{id}/rzx/seek    ✅ Implemented   {"frame": 5000}
 GET  /api/v1/emulator/{id}/rzx/status  ✅ Implemented
 ```
 
-**`rzx/seek`** moves to the boundary after `frame` frames: back through the nearest keyframe, forward by playing on (see [command-interface.md §12](./command-interface.md#12-rzx-playback)); the answer carries `rzx` and `summary`, a refusal is 409 with the reason. The status reports `keyframes`, `keyframe_bytes` and `keyframe_interval`.
+**`rzx/record`** records from the machine's state now: `path` (on the emulator's host, its folder must exist) gets an SZX start snapshot and every `IN` value and interrupt interval (see [command-interface.md §12](./command-interface.md#12-rzx-playback-and-recording)). 409 with the reason when refused (already recording, a playback, TTD recording or replaying, a machine RZX does not cover, no such folder). **`rzx/stop`** then writes it: `{"stopped": true, "written": true, "path": "...", "frames": 1520, "bytes": 18431, "message": "RZX recording: 1520 frames written to ... (stopped)"}`; a reset, a snapshot load, a model change or the emulator's end write it too. `rzx/status` carries `"recording": {active, path, frames, interrupts, repeated, in_values, reason}` once the machine recorded, and its `summary` is the recording's line while one runs.
+
+**`rzx/seek`** moves to the boundary after `frame` frames: back through the nearest keyframe, forward by playing on (see [command-interface.md §12](./command-interface.md#12-rzx-playback-and-recording)); the answer carries `rzx` and `summary`, a refusal is 409 with the reason. The status reports `keyframes`, `keyframe_bytes` and `keyframe_interval`.
 
 **`rzx/play`** takes a JSON body, a multipart upload (`file`) or the raw file with `X-Filename` (then the options go as query parameters, e.g. `?desync_mode=tolerant`):
 

@@ -318,7 +318,9 @@ struct WindowRecordingStatus
     double encoderReadyMs = 0;    ///< the encoder (the Mac's writer, or ffmpeg) was up
     double firstFrameMs = 0;      ///< the first picture was in the encoder
     double slowestFrameMs = 0;    ///< the longest one picture took in the writer (compose + hand over)
-    std::string transfer;       ///< "picture", "nv12", "yuv444" (what ffmpeg gets) or "native" (the Mac's writer)
+    /// "picture", "nv12", "yuv444" (what ffmpeg gets), "native" (the Mac's writer) or "nvenc" (NV12 into NVENC in
+    /// process, Linux / Windows: ffmpeg only muxes at the end)
+    std::string transfer;
     bool finalizing = false;    ///< stopped, the file is being finished in the background (recording is false)
     std::string error;          ///< why the last recording failed to finish ("" = it did not fail)
 };

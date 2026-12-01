@@ -63,6 +63,19 @@ output. Do not poll in a tight loop, and do not start a second copy to "check".
 If the call is cancelled or times out, nothing is left behind: the build is terminated
 and the slot is released within a few seconds (see below).
 
+### Machines that do not build
+
+A desktop whose owner builds only on build hosts holds the file
+`${XDG_CACHE_HOME:-~/.cache}/unreal-ng/slots/no-builds-here` (or `$UNREAL_SLOTS_DIR/no-builds-here`); its text
+says why. Every pool refuses there with exit status 69 before the command starts. That covers `build.sh`,
+`test.sh`, `ccache-master.sh` and any `slot.sh` call. `slot.sh --status` shows the file. Build on a build host
+instead. `UNREAL_BUILD_HERE=1` lets one command through, only when the owner asks for a build on that machine.
+
+```bash
+echo "builds run on the build hosts" > ~/.cache/unreal-ng/slots/no-builds-here   # this machine: no builds
+rm ~/.cache/unreal-ng/slots/no-builds-here                                         # builds allowed again
+```
+
 ## Any other command
 
 ```bash
@@ -94,8 +107,9 @@ on by default; the build hosts run ccache 4.14.3). Two layers:
   hits, the misses are the files whose definitions carry the checkout's absolute path.
 - **Keep the master cache current: `tools/build/ccache-master.sh` after a landing**, on each host. It fetches
   github/master into the worktree `scratch/wt-ccache-master` (the script's, never a task's: do not edit, reset or
-  remove it) and builds it; when master has not moved since its last build it returns at once. One run at a time (pool
-  `ccache-master`). `--status` prints where it is.
+  remove it) and builds it; when master has not moved since its last build with the same CMake version it returns at
+  once (after a CMake update the cache of the same SHA missed 161 of 2565 compiles in a new worktree). One run at a time
+  (pool `ccache-master`). `--status` prints where it is.
 - **A clone (the Windows host)** has no main checkout to find the master cache in: pass its directory,
   `-DUNREAL_CCACHE_MASTER_DIR=C:/Projects/GitHub/unreal-ng-ccache-master/scratch/ccache`. That clone belongs to
   `tools/build/ccache-master.ps1` (`powershell -ExecutionPolicy Bypass -File tools\build\ccache-master.ps1` from any
@@ -110,6 +124,11 @@ on by default; the build hosts run ccache 4.14.3). Two layers:
   each source instead (`unreal_precompile_headers()`), costing about 0.3-0.6 s per `core` source on a miss. MSVC
   writes debug info into the objects (`/Z7`): ccache cannot cache `/Zi`.
 - **Statistics**: `ccache -d <checkout>/scratch/ccache -s` (`Remote storage` = hits in the master cache).
+- **CI** (`.github/workflows/cmake-ci.yml`): the Linux jobs that compile the most (gcc 16 core-tests, gcc 14
+  core-tests, debuggers) run through `.github/actions/ccache`: ccache 4.14.4 (static build) and the cache of the last
+  master run restored into `scratch/ccache`, saved after the job under `ccache-<job>-<sha>` on master pushes only (the
+  repository has 10 GB of caches; a branch restores master's). Sizes 3G, 3G and 1G; the job log ends with the
+  statistics. Before: a master run built everything from scratch, 96 min (gcc 16: 74 min building core-tests).
 - **Windows: not Visual Studio's ninja.** Its bundled `ninja.exe` (1.12.1) spends about 12 ms of its single thread on
   each cache hit's `/showIncludes` output, and ccache waits on the pipe meanwhile: a build of `core` all from the cache
   took 12 s of ninja's CPU and 16-18 s, with MSYS2's ninja (1.13.2) or Qt's (1.12.1 too, built otherwise) 3 s and
@@ -192,7 +211,8 @@ any debug info (a hit there is far slower than on Linux), and so does the link o
   their include folders (MSYS2's OpenSSL names `mingw64/include`), so the compile lines stay as before.
   `-DUNREAL_MOC_SYSTEM_INCLUDES=ON` keeps CMake's default.
 - **moc without the emulator's include folders** (`core/`, the build folder's `core/` and `generated/`), through
-  `AUTOMOC_INCLUDE_DIRECTORIES` (CMake 4.1; older ones keep all folders). A Qt target linking `core` passed moc ~35
+  `AUTOMOC_INCLUDE_DIRECTORIES` (CMake 4.1; older ones keep all folders, so the build hosts run CMake 4.1 or newer:
+  on the Linux host 3.28 -> 4.5.1 took a new worktree's build from 86 to 53 s, the autogen steps from 135 to 16 s). A Qt target linking `core` passed moc ~35
   more folders, and moc followed our headers' includes into ~400 emulator headers per header; with them the mocs
   hardly ran in parallel (`unreal-qt`: 80 s one at a time, 22.5 s with 32). Without them: 6.8 s, and every moc file of
   every Qt target stayed byte for byte the same (macOS 256, MinGW 254, MSVC 256 files). A moc input that needs a

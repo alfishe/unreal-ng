@@ -453,6 +453,69 @@ void EmulatorAPI::keyCombo(const HttpRequestPtr& req, std::function<void(const H
     callback(resp);
 }
 
+/// @brief POST /api/v1/emulator/{id}/keyboard/schedule
+/// @brief Timed keys the frames that run next play: {"keys": "10:p*20, 40:o*30"} or ["10:p*20", "40:o*30"]
+void EmulatorAPI::keySchedule(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                              const std::string& id) const
+{
+    auto reply = [&callback](HttpStatusCode code, const Json::Value& body) {
+        auto resp = HttpResponse::newHttpJsonResponse(body);
+        resp->setStatusCode(code);
+        addCorsHeaders(resp);
+        callback(resp);
+    };
+    auto fail = [&reply](HttpStatusCode code, const std::string& kind, const std::string& message) {
+        Json::Value error;
+        error["error"] = kind;
+        error["message"] = message;
+        reply(code, error);
+    };
+
+    auto emulator = EmulatorManager::GetInstance()->GetEmulator(id);
+    if (!emulator)
+    {
+        fail(HttpStatusCode::k404NotFound, "Not Found", "Emulator with specified ID not found");
+        return;
+    }
+    EmulatorContext* context = emulator->GetContext();
+    DebugKeyboardManager* keys =
+        context && context->pDebugManager ? context->pDebugManager->GetKeyboardManager() : nullptr;
+    if (!keys)
+    {
+        fail(HttpStatusCode::k500InternalServerError, "Internal Error", "Keyboard manager not available");
+        return;
+    }
+
+    auto json = req->getJsonObject();
+    std::vector<std::string> items;
+    if (json && json->isMember("keys") && (*json)["keys"].isString())
+        items.push_back((*json)["keys"].asString());
+    else if (json && json->isMember("keys") && (*json)["keys"].isArray())
+    {
+        for (const Json::Value& item : (*json)["keys"])
+            items.push_back(item.asString());
+    }
+    else
+    {
+        fail(HttpStatusCode::k400BadRequest, "Bad Request",
+             "'keys' is required: \"10:p*20, 40:o*30\" (p pressed after 10 frames, held 20) or an array of such items");
+        return;
+    }
+
+    const std::string error = keys->QueueSchedule(items);
+    if (!error.empty())
+    {
+        fail(HttpStatusCode::k400BadRequest, "Bad Request", error + "; nothing was queued");
+        return;
+    }
+
+    Json::Value ret;
+    ret["success"] = true;
+    ret["keys"] = (*json)["keys"];
+    ret["message"] = "Key schedule queued: the frames that run next play it (run_frames, run_until, resume)";
+    reply(HttpStatusCode::k200OK, ret);
+}
+
 /// @brief POST /api/v1/emulator/{id}/keyboard/macro
 /// @brief Execute a predefined macro
 void EmulatorAPI::keyMacro(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,

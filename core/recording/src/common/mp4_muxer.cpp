@@ -1,6 +1,8 @@
 #include "mp4_muxer.h"
 #include <cstring>
 #include <algorithm>
+#include <cmath>
+#include <utility>
 
 Mp4Muxer::Mp4Muxer() = default;
 Mp4Muxer::~Mp4Muxer() { close(); }
@@ -34,7 +36,7 @@ void Mp4Muxer::writeBox(const char* type, const std::vector<uint8_t>& data) {
         _file.write(reinterpret_cast<const char*>(data.data()), data.size());
 }
 
-bool Mp4Muxer::open(const std::string& filename, Codec codec, uint32_t width, uint32_t height, uint32_t fps)
+bool Mp4Muxer::open(const std::string& filename, Codec codec, uint32_t width, uint32_t height, double fps)
 {
     _file.open(filename, std::ios::binary);
     if (!_file.is_open()) return false;
@@ -42,16 +44,13 @@ bool Mp4Muxer::open(const std::string& filename, Codec codec, uint32_t width, ui
     _codec = codec;
     _width = width;
     _height = height;
-    _fps = fps;
-    _timescale = fps * 1000;
+    _timescale = static_cast<uint32_t>(std::max<long long>(1, std::llround(fps * 1000.0)));
     _videoFrames.clear();
     _audioFrames.clear();
     _gotParams = false;
     _sps.clear();
     _pps.clear();
     _vps.clear();
-    _nextVideoDts = 0;
-    _hasCtts = false;
     _hasAudio = false;
 
     writeFtyp();
@@ -212,20 +211,11 @@ bool Mp4Muxer::writeVideoFrame(const uint8_t* data, size_t size, bool keyframe, 
     uint64_t offset = _file.tellp();
     _file.write(reinterpret_cast<const char*>(avccData.data()), avccData.size());
 
-    int64_t dts = _nextVideoDts;
-    _nextVideoDts += 1000;
-
-    int32_t cttsOffset = static_cast<int32_t>(pts - dts);
-    if (cttsOffset != 0)
-        _hasCtts = true;
-
     FrameInfo info;
     info.offset = offset;
     info.size = static_cast<uint32_t>(avccData.size());
     info.keyframe = keyframe;
     info.pts = pts;
-    info.dts = dts;
-    info.cttsOffset = cttsOffset;
     _videoFrames.push_back(info);
 
     _mdatSize += avccData.size();
@@ -273,9 +263,42 @@ bool Mp4Muxer::close()
     return true;
 }
 
+Mp4Muxer::VideoTiming Mp4Muxer::videoTiming() const
+{
+    // The decode times: the presentation times in order, from 0 (a stream of consecutive frames: 0, 1000, 2000, ...
+    // as before; a frame held back for B-frames gets a negative offset, ctts version 1)
+    VideoTiming timing;
+    const size_t count = _videoFrames.size();
+    if (count == 0)
+        return timing;
+    std::vector<int64_t> sorted(count);
+    for (size_t i = 0; i < count; i++)
+        sorted[i] = _videoFrames[i].pts;
+    std::sort(sorted.begin(), sorted.end());
+    const int64_t start = sorted.front();
+    timing.dts.resize(count);
+    timing.durations.resize(count);
+    timing.ctts.resize(count);
+    for (size_t i = 0; i < count; i++)
+        timing.dts[i] = sorted[i] - start;
+    for (size_t i = 0; i < count; i++)
+    {
+        // Two frames of one time (never sent so) still get a tick each: decode times must grow
+        const int64_t next = i + 1 < count ? timing.dts[i + 1] : timing.dts[i] + 1000;
+        timing.durations[i] = static_cast<uint32_t>(std::max<int64_t>(1, next - timing.dts[i]));
+        if (i + 1 < count && next <= timing.dts[i])
+            timing.dts[i + 1] = timing.dts[i] + 1;
+        timing.ctts[i] = static_cast<int32_t>(_videoFrames[i].pts - start - timing.dts[i]);
+        timing.hasCtts = timing.hasCtts || timing.ctts[i] != 0;
+    }
+    timing.duration = timing.dts.back() + timing.durations.back();
+    return timing;
+}
+
 void Mp4Muxer::writeMoov()
 {
-    uint32_t videoDuration = static_cast<uint32_t>(_videoFrames.size()) * 1000;
+    const VideoTiming timing = videoTiming();
+    uint32_t videoDuration = static_cast<uint32_t>(timing.duration);
     uint32_t movieDuration = videoDuration;
 
     if (_hasAudio && !_audioFrames.empty())
@@ -314,7 +337,7 @@ void Mp4Muxer::writeMoov()
         writeBytes(moov, mvhd.data(), mvhd.size());
     }
 
-    writeVideoTrak(moov, 1, videoDuration);
+    writeVideoTrak(moov, 1, videoDuration, timing);
 
     if (_hasAudio && !_audioFrames.empty())
     {
@@ -331,7 +354,8 @@ void Mp4Muxer::writeMoov()
     _file.write(reinterpret_cast<char*>(moov.data()), moov.size());
 }
 
-void Mp4Muxer::writeVideoTrak(std::vector<uint8_t>& moov, uint32_t trackId, uint32_t duration)
+void Mp4Muxer::writeVideoTrak(std::vector<uint8_t>& moov, uint32_t trackId, uint32_t duration,
+                              const VideoTiming& timing)
 {
     std::vector<uint8_t> trak;
 
@@ -535,9 +559,21 @@ void Mp4Muxer::writeVideoTrak(std::vector<uint8_t>& moov, uint32_t trackId, uint
                     std::vector<uint8_t> stts;
                     writeU8(stts, 0);
                     writeU8(stts, 0); writeU8(stts, 0); writeU8(stts, 0);
-                    writeU32(stts, 1);
-                    writeU32(stts, static_cast<uint32_t>(_videoFrames.size()));
-                    writeU32(stts, 1000);
+                    // Runs of one duration (one entry for a stream of consecutive frames)
+                    std::vector<std::pair<uint32_t, uint32_t>> runs;
+                    for (uint32_t duration : timing.durations)
+                    {
+                        if (!runs.empty() && runs.back().second == duration)
+                            runs.back().first++;
+                        else
+                            runs.emplace_back(1, duration);
+                    }
+                    writeU32(stts, static_cast<uint32_t>(runs.size()));
+                    for (const auto& run : runs)
+                    {
+                        writeU32(stts, run.first);
+                        writeU32(stts, run.second);
+                    }
 
                     writeU32(stbl, static_cast<uint32_t>(8 + stts.size()));
                     writeStr(stbl, "stts");
@@ -567,16 +603,16 @@ void Mp4Muxer::writeVideoTrak(std::vector<uint8_t>& moov, uint32_t trackId, uint
                 }
 
                 // ctts
-                if (_hasCtts)
+                if (timing.hasCtts)
                 {
                     std::vector<uint8_t> ctts;
                     writeU8(ctts, 1);
                     writeU8(ctts, 0); writeU8(ctts, 0); writeU8(ctts, 0);
                     writeU32(ctts, static_cast<uint32_t>(_videoFrames.size()));
-                    for (const auto& f : _videoFrames)
+                    for (int32_t offset : timing.ctts)
                     {
                         writeU32(ctts, 1);
-                        writeU32(ctts, static_cast<uint32_t>(f.cttsOffset));
+                        writeU32(ctts, static_cast<uint32_t>(offset));
                     }
 
                     writeU32(stbl, static_cast<uint32_t>(8 + ctts.size()));

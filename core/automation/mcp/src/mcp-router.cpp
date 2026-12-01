@@ -426,7 +426,7 @@ void InvokeEndpoint(const std::string& method, const std::string& rawPath, const
                 {
                     const size_t rest = message.size() - kInvokeTextLimit;
                     message.resize(kInvokeTextLimit);
-                    message += "... (" + std::to_string(rest) + " more characters: the whole body is in structuredContent)";
+                    message += "... (" + std::to_string(rest) + " more characters: response_format \"json\" gives the whole body)";
                 }
             }
             if (!message.empty())

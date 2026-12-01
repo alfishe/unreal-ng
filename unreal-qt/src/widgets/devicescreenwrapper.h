@@ -43,6 +43,8 @@ signals:
     /// After every refresh(): windows that must show the same moment as the
     /// screen (FT812 Debug) refresh with it
     void refreshed();
+    /// The software screen's paint kept a new frame for the window recording (setRecordingCapture)
+    void recordingPictureReady();
 
 public:
 

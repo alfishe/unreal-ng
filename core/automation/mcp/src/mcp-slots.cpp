@@ -181,7 +181,7 @@ namespace
             if (data.size() <= 16384 * 4 / 3 + 4)
                 out << "\nbase64: " << data;
             else
-                out << "\n(too long for the text: the bytes are in structuredContent.data, or give 'out' to write a host file)";
+                out << "\n(too long for the text: response_format \"json\" gives the bytes as data, or give 'out' to write a host file)";
             return out.str();
         }
         if (action == "write" || action == "delete" || action == "rename" || action == "mkdir" || action == "attrib" || action == "label")

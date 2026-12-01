@@ -289,7 +289,7 @@ if(APPLE)
         COMMAND codesign --force --deep --options runtime --entitlements "${ROOT_DIR}/install/macos/entitlements.plist" --sign - "${VIDEOWALL_STAGING_DIR}/Video Wall.app"
         
         # 5. Create DMG from staging
-        COMMAND hdiutil create -volname "UnrealNG-VideoWall" -srcfolder "${VIDEOWALL_STAGING_DIR}" -ov -format UDZO "${CMAKE_BINARY_DIR}/packages/UnrealNG-VideoWall.dmg"
+        COMMAND ${CMAKE_COMMAND} "-DVOLNAME=UnrealNG-VideoWall" "-DSRCFOLDER=${VIDEOWALL_STAGING_DIR}" "-DDMG=${CMAKE_BINARY_DIR}/packages/UnrealNG-VideoWall.dmg" -P "${CMAKE_CURRENT_LIST_DIR}/../cmake/HdiutilCreate.cmake"
         
         DEPENDS ${PROJECT_NAME}
         COMMENT "Creating individual macOS DMG package for Video Wall (signed with entitlements)"

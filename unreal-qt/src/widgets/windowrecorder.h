@@ -101,6 +101,9 @@ private:
     /// with no frame number (the software screen) goes
     size_t presentDelay() const;
     void onRefreshed();
+    /// The screen kept a new picture after the refresh (software paint, GPU present): taken at once unless the last
+    /// onRefreshed put one in the file (running: the next refresh takes it, a GPU read is then done, not waited for)
+    void onPictureReady();
     void fill(WindowRecordingStatus& out);
     void removeTap();
     /// Take the finished background writer's result, if it is done
@@ -132,6 +135,10 @@ private:
     uint64_t _tapId = 0;
     bool _capture = false;  ///< the screen keeps each new frame it shows (GPU presents, software paints)
     int _captureMisses = 0;  ///< refreshes in a row without a captured picture
+    bool _tookPicture = false;  ///< the last onRefreshed put a picture in the file (onPictureReady leaves the next to the refresh)
+    uint64_t _pictureCalls = 0;  ///< onRefreshed calls that found a picture (a waiting miss is over when it moves)
+    /// A miss waits this long for the screen's paint, then the picture is drawn here (a screen that does not paint)
+    static constexpr int kCaptureWaitMs = 50;
     QString _videoPath;     ///< where ffmpeg writes the picture (the file itself without sound)
     QString _soundPath;     ///< the raw sound beside it (s16le stereo), muxed in at stop
     /// A picture whose frame is at most this many before the oldest waiting is of a frame in the file already

@@ -57,6 +57,7 @@ type_input {"action":"release","key":"caps"}
 type_input {"action":"press","key":"w+o"}                       # a chord: both keys held
 type_input {"action":"set","keys":["q","p"]}                    # the whole held state; [] releases all
 type_input {"action":"combo","keys":["caps","symbol"],"frames":2}
+type_input {"action":"schedule","keys":["10:p*20","40:o*30"]}   # timed keys: the next run plays them
 type_input {"action":"macro","name":"cat"}
 type_input {"action":"release_all"}
 type_input {"action":"list_keys"}
@@ -71,6 +72,13 @@ type_input {"action":"route","route":"ps2"}
   names the outcome or the failure. The MCP tool forwards `text`, `delay_frames` and
   `tokenized` only: the WebAPI's `trace` option is not reachable through `type_input`
   (use `invoke_api` for that).
+- `schedule` queues a whole input sequence in emulated frames: each item `F:KEY[+KEY][*H]`
+  presses the key(s) F frames from the start and holds them H frames (default 2). The next
+  `run_frames` / `run_until` / resume plays it, so a game's input (move right 20 frames, fire,
+  move left) is one `schedule` and one run instead of a press, a run and a release per key.
+  Pair it with `run_until` and a frame-end condition to prove a fix in one run
+  (`{"action":"run_until","condition":"M(#816B) != 1 && M(#816B) != 255","max_frames":3000}`:
+  stops at the first frame where it holds, else says it never did).
 - `tap` needs `key`, `combo` needs a non-empty `keys` array, `macro` needs `name`, `route`
   needs `route`; a missing field is an `isError` result (`tap requires 'key'`, ...).
 - Keys held together: a list in `keys` (`["w","o"]`), or one text with `+` between the names

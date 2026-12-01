@@ -1,9 +1,10 @@
-/// @brief CLI RZX playback commands: rzx play / stop / status
-/// (docs/inprogress/2026-09-29-rzx-replay, design §13).
+/// @brief CLI RZX commands: rzx play / record / stop / seek / status
+/// (docs/inprogress/2026-09-29-rzx-replay, design §12-§13).
 ///
 /// Example: `rzx play games/eric.rzx --tolerant` plays on the selected machine
 /// (switching the model first when the recording needs another one); `rzx
-/// status` prints the frame, progress and desyncs.
+/// status` prints the frame, progress and desyncs. `rzx record run.rzx` records
+/// from the machine's state now until `rzx stop` (or a reset / snapshot load).
 
 #include "cli-processor.h"
 
@@ -29,11 +30,31 @@ void CLIProcessor::HandleRzx(const ClientSession& session, const std::vector<std
         return;
 
     const std::string& subcommand = args[0];
+    if (subcommand == "record")
+    {
+        if (args.size() < 2)
+        {
+            session.SendResponse(std::string("Error: Missing file path") + NEWLINE + "Usage: rzx record <file.rzx>" +
+                                 NEWLINE);
+            return;
+        }
+        const rzx::RecordResult result = emulator->StartRzxRecording(args[1]);
+        session.SendResponse((result.ok ? "Recording RZX to " + result.path + "; 'rzx stop' writes it"
+                                        : "Error: " + result.message) +
+                             NEWLINE);
+        return;
+    }
+    if (subcommand == "stop" && emulator->IsRzxRecording())
+    {
+        const rzx::RecordResult result = emulator->StopRzxRecording();
+        session.SendResponse((result.ok ? "RZX recording: " + result.message : "Error: " + result.message) + NEWLINE);
+        return;
+    }
     if (subcommand == "stop")
     {
         const bool stopped = emulator->StopRzx();
         session.SendResponse(std::string(stopped ? "RZX playback stopped; the machine runs live"
-                                                 : "No RZX playback was running") +
+                                                 : "No RZX playback or recording was running") +
                              NEWLINE);
         return;
     }
@@ -138,8 +159,8 @@ void CLIProcessor::HandleRzx(const ClientSession& session, const std::vector<std
 void CLIProcessor::ShowRzxHelp(const ClientSession& session)
 {
     std::stringstream ss;
-    ss << "RZX Playback Commands" << NEWLINE;
-    ss << "=====================" << NEWLINE;
+    ss << "RZX Commands" << NEWLINE;
+    ss << "============" << NEWLINE;
     ss << NEWLINE;
     ss << "  rzx play <file> [options]  Play an RZX input recording from its start snapshot" << NEWLINE;
     ss << "      --tolerant               count desyncs and go on (default: stop at the first)" << NEWLINE;
@@ -148,8 +169,11 @@ void CLIProcessor::ShowRzxHelp(const ClientSession& session)
     ss << "      --ignore-later-snapshots skip snapshot blocks after the first" << NEWLINE;
     ss << "      --no-switch              refuse instead of switching to the recording's model" << NEWLINE;
     ss << "  rzx seek <frame>           Move to the boundary after <frame> frames (0 = start; back via keyframes)" << NEWLINE;
-    ss << "  rzx stop                   Stop playing; the machine runs live" << NEWLINE;
-    ss << "  rzx status                 Frame, progress, desyncs, drift, options" << NEWLINE;
+    ss << "  rzx record <file>          Record from the machine's state now (SZX start, every IN and interrupt)" << NEWLINE;
+    ss << "                             until 'rzx stop', a reset or a snapshot load; each writes <file>" << NEWLINE;
+    ss << "  rzx stop                   Stop the recording (writes the file) or the playback; the machine runs live"
+       << NEWLINE;
+    ss << "  rzx status                 Frame, progress, desyncs, drift, options; the recording's frames" << NEWLINE;
     ss << NEWLINE;
     ss << "'snapshot load <file.rzx>' plays on the selected machine without switching the model." << NEWLINE;
     session.SendResponse(ss.str());

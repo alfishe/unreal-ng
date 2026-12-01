@@ -16,7 +16,7 @@
 /// 20, 14 -> 3.5 MHz) replayed three frames past its end (AFrameThatSlowsTheClockReplaysToItsEnd).
 ///
 /// Runtime: each case boots a model for a few frames (ATM3: 20-25 frames, 0.2-0.6 s); the sweep over every creatable
-/// model records 3 frames twice each, a sample of five in the default run (every model and 100 frames in the long
+/// model records 3 frames twice each, a sample of three in the default run (every model and 100 frames in the long
 /// tier).
 
 #include <gtest/gtest.h>
@@ -288,9 +288,9 @@ TEST(TTDDeterminism_Test, EveryModelIsTheSameTwice)
     RunOptions o;
     o.frames = TestTier::Pick(3, 100);
     size_t checked = 0;
-    // A sample in the default run (the clones with their own clocks, chips and boot ROMs; the ATM3 has its own cases
-    // above), every model in the long tier
-    const std::vector<std::string> sample = {"TSL", "SPRINTER", "GMX", "PROFI", "NEXT"};
+    // A sample in the default run (the clones with chips and boot ROMs of their own: TS-Conf, the Sprinter's
+    // accelerator, the Next; the ATM3 and its clock have their own cases above), every model in the long tier
+    const std::vector<std::string> sample = {"TSL", "SPRINTER", "NEXT"};
     for (const TMemModel& model : Config::GetAvailableModels())
     {
         if (!Config::IsModelCreatable(model))

@@ -18,7 +18,7 @@ class OpcodeProfiler;
 // Disable compiler alignment for packed structures
 #pragma pack(push, 1)
 
-namespace rzx { class RzxPlayer; }
+namespace rzx { class RzxPlayer; class RzxRecorder; }
 
 // CPU-LIBRARY-MIGRATION(register-file): attached as the engine's register file (pc .. nmi_in_progress, the
 // Z80CpuRegisterFile layout of unreal-z80 / Z84CpuRegisterFile of z84c15); the layout becomes a compile-time
@@ -977,6 +977,8 @@ private:
         Replaced    ///< a snapshot block replaced the machine as this step
     };
     RzxBoundary RzxFrameEnd(rzx::RzxPlayer& player);
+    /// StepInstructionWithWork while an RZX recording is made: a frame closed at this boundary without an interrupt
+    void RzxRecordBoundary(rzx::RzxRecorder& recorder);
 public:
     bool IntClearedByAcknowledge() const;  // machine's INT pulse ends at the acknowledge
     bool ProcessInterrupts(bool int_occured,  // Take care about incoming interrupts

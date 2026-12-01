@@ -1,14 +1,16 @@
-# Recipe: Play an RZX Recording
+# Recipe: Play or Record an RZX Recording
 
 Goal: play an RZX input recording (a game completion from the RZX Archive, a
 recorded session from Fuse / Spectaculator / SPIN), follow its progress, and
-tell a clean playback from a desync.
+tell a clean playback from a desync; or record one, so a run (a rare bug that
+depends on the keys pressed and their timing) replays exactly
+([Record an RZX](#record-an-rzx)).
 
 An RZX file is a start snapshot plus every `IN` value the CPU read and the
 number of opcode fetches between interrupts. Playing it re-runs the program
 along exactly the recorded path: the keyboard, joystick, tape and disk are not
 consulted, the recording answers every port read. At the end the machine runs
-live from where the recording stopped. Reference: [command-interface.md §12](../../docs/emulator/design/control-interfaces/command-interface.md#12-rzx-playback).
+live from where the recording stopped. Reference: [command-interface.md §12](../../docs/emulator/design/control-interfaces/command-interface.md#12-rzx-playback-and-recording).
 
 > **How to use the sections:** [MCP](#mcp-preferred) is preferred. Use
 > [WebAPI](#webapi) inside host-side Python/bash pipelines or when MCP is
@@ -113,6 +115,41 @@ curl -s "$BASE/emulator/$EMU_ID/rzx/status" | jq -c '{state, frame, desyncs}'   
 `ttd/seek` takes video frames (TTD's), `rzx/status` counts RZX frames (one
 per recorded interrupt); here they run nearly in step. A TTD seek to before
 an `rzx/stop` plays the recording again from there; a seek after it stays live.
+
+## Record an RZX
+
+`record` takes the machine's state now as the start snapshot (SZX) and stores
+every `IN` value and interrupt interval until `stop` (or a reset, a snapshot
+load, a model change), which writes the file. Drive the machine as usual
+meanwhile - keys, joystick, typed text: that is what gets recorded.
+
+```text
+load_software {"path":"/abs/game.tap"}                            # get to the point worth recording
+rzx_playback  {"action":"record","path":"/abs/scratch/runs/bug.rzx"}   # "Recording RZX to /abs/scratch/runs/bug.rzx; ..."
+keyboard / joystick / control_execution ...                       # play until the bug shows
+rzx_playback  {"action":"stop"}                                   # "RZX recording: 1520 frames written to ... (stopped)"
+rzx_playback  {"action":"play","path":"/abs/scratch/runs/bug.rzx","switch_model":false}
+```
+
+```bash
+curl -s -X POST "$BASE/emulator/$EMU_ID/rzx/record" -H 'Content-Type: application/json' \
+     -d '{"path": "/abs/scratch/runs/bug.rzx"}' | jq .message
+curl -s "$BASE/emulator/$EMU_ID/rzx/status" | jq -c .recording   # {"active":true,"frames":312,...}
+curl -s -X POST "$BASE/emulator/$EMU_ID/rzx/stop" | jq -c '{written, frames, bytes}'
+```
+
+- The path is on the emulator's host and its folder must exist.
+- Refused while an RZX plays, while TTD records or replays, and on machines
+  RZX does not cover (the same list as for playing).
+- Fast tape / turbo tape / fast disk read as off while recording; load the
+  tape before `record`, or let it load at normal speed inside the recording.
+- An NMI (the Multiface-style button) or a CPU clock far above 3.5 MHz ends the
+  recording at the last frame boundary; the file keeps what was recorded.
+- Memory or register edits from tools while recording are not in the file: a
+  playback would leave the recorded path there.
+- The playback reaches the state where the recording stopped at the boundary
+  before its last frame end; with interrupts on, it takes one more interrupt
+  there before running live.
 
 ## Pitfalls
 

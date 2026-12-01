@@ -28,12 +28,14 @@ class SectionTimerElidedLabel : public QLabel
 {
 public:
     explicit SectionTimerElidedLabel(QWidget* parent) : QLabel(parent) {}
-    void setFullText(const QString& text)
+    void setFullText(const QString& text, const QString& tooltip = QString())
     {
+        const QString& tip = tooltip.isEmpty() ? text : tooltip;
+        if (toolTip() != tip)
+            setToolTip(tip);
         if (text == _full)
             return;
         _full = text;
-        setToolTip(text);
         update();
     }
     const QString& fullText() const { return _full; }
@@ -75,6 +77,46 @@ void Put(QTableWidget* table, int row, int column, const QString& text, const QS
         item->setText(text);
     if (item->toolTip() != tooltip)
         item->setToolTip(tooltip);
+}
+
+/// "LD B,B" of an opcode marker (the core's name carries the code too)
+QString MarkerName(uint8_t opcode)
+{
+    static const char* registers = "BCDEHL?A";
+    const QChar reg = QLatin1Char(registers[opcode & 7]);
+    return QStringLiteral("LD %1,%1").arg(reg);
+}
+
+const QChar kArrow(0x2192);
+
+/// What each column means, on its header
+void SetHeaderTips(QTableWidget* table, const QStringList& tips)
+{
+    for (int c = 0; c < table->columnCount() && c < tips.size(); c++)
+        if (QTableWidgetItem* item = table->horizontalHeaderItem(c))
+            item->setToolTip(tips[c]);
+}
+
+/// Widens the columns to the rows in sight, never narrower than the header, never past a cap, never back:
+/// a width the user dragged stays. The last column also takes what is left, never less than its fit
+void FitColumns(QTableWidget* table)
+{
+    const int cap = table->fontMetrics().horizontalAdvance(QStringLiteral("frame 000000 T 000000")) + 12;
+    int last = table->columnCount() - 1;
+    while (last > 0 && table->isColumnHidden(last))
+        last--;
+    // A column that was last (the stack hidden) carries the stretched width: it starts from its fit again
+    const int wasLast = table->property("fitLast").isValid() ? table->property("fitLast").toInt() : last;
+    table->setProperty("fitLast", last);
+    for (int c = 0; c <= last; c++)
+    {
+        if (table->isColumnHidden(c))
+            continue;
+        // The stretched last column keeps its fit as the floor, not the stretched width
+        const int had = c == last || c == wasLast ? 0 : table->columnWidth(c);
+        table->resizeColumnToContents(c);  // the header and the rows in sight
+        table->setColumnWidth(c, std::max(had, std::min(cap, table->columnWidth(c))));
+    }
 }
 
 /// The feature's refusal or the timer's: the sentence the planes give
@@ -197,13 +239,28 @@ SectionTimerPane::SectionTimerPane(QWidget* parent) : QWidget(parent)
 
     auto* split = new QSplitter(Qt::Vertical, this);
     split->setChildrenCollapsible(false);
-    _sections = makeTable({tr("Section"), tr("Pair"), tr("Count"), tr("Min"), tr("Avg"), tr("Max"), tr("Net avg"),
-                           tr("Net max"), tr("Int"), tr("Last"), tr("Max at")});
+    auto* legend = new SectionTimerElidedLabel(this);
+    legend->setObjectName("sectionTimerLegend");
+    legend->setFullText(tr("T = T-states from the start marker to the end marker · no INT = without the interrupt "
+                           "handlers that ran in between"));
+    layout->addWidget(legend);
+    _sections = makeTable({tr("Section"), tr("Markers"), tr("Passes"), tr("Min T"), tr("Avg T"), tr("Max T"),
+                           tr("Avg no INT"), tr("With INT"), tr("Last T"), tr("Longest at")});
+    SetHeaderTips(_sections, {tr("The pair's name (the planes address it by this name)"),
+                              tr("Start marker %1 end marker: an LD r,r opcode or an address").arg(kArrow),
+                              tr("Passes timed: the start marker, then the end marker"),
+                              tr("Shortest pass, T-states from start to end"),
+                              tr("Average pass, T-states from start to end"),
+                              tr("Longest pass, T-states from start to end"),
+                              tr("Average pass without the interrupt handlers that ran inside it"),
+                              tr("Passes an interrupt ran inside"),
+                              tr("The newest pass, T-states"),
+                              tr("Frame and T-state in the frame where the longest pass started")});
     _sections->setObjectName("sectionTimerSections");
     _sections->setSelectionMode(QAbstractItemView::SingleSelection);
     _sections->setContextMenuPolicy(Qt::CustomContextMenu);
-    _sections->setToolTip(tr("T-states per pass: gross from the start marker to the end marker, net without the "
-                             "interrupts inside. Double click: the code at the entry"));
+    _sections->setToolTip(tr("T-states per pass from the start marker to the end marker. Double click: the code at the "
+                             "entry"));
     connect(_sections, &QTableWidget::cellDoubleClicked, this, [this](int row, int) { pickRow(row, false); });
     connect(_sections, &QTableWidget::customContextMenuRequested, this, &SectionTimerPane::showSectionMenu);
     split->addWidget(_sections);
@@ -227,8 +284,15 @@ SectionTimerPane::SectionTimerPane(QWidget* parent) : QWidget(parent)
     });
     passesTop->addWidget(_newest);
     passesLayout->addLayout(passesTop);
-    _passes = makeTable({tr("#"), tr("Section"), tr("Frame"), tr("T"), tr("Gross"), tr("Net"), tr("Int"), tr("SP"),
-                         tr("Stack")});
+    _passes = makeTable({tr("#"), tr("Section"), tr("Frame"), tr("At T"), tr("T"), tr("T no INT"), tr("INT"), tr("SP"),
+                         tr("Stack top")});
+    SetHeaderTips(_passes, {tr("Pass number since the start"), tr("The pair timed"),
+                            tr("Frame the pass started in"), tr("T-state in that frame where the pass started"),
+                            tr("T-states from the start marker to the end marker"),
+                            tr("The same without the interrupt handlers that ran inside"),
+                            tr("Interrupts that ran inside the pass"), tr("SP at the start marker"),
+                            tr("The word at SP (the return address when the code was called); all 8 words in the "
+                               "tooltip")});
     _passes->setObjectName("sectionTimerPasses");
     _passes->setToolTip(tr("The passes kept (a ring of the last ones), oldest at the top: scroll to the top for the "
                            "page before. Double click: the code at the section's entry"));
@@ -287,8 +351,8 @@ QTableWidget* SectionTimerPane::makeTable(const QStringList& columns)
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setWordWrap(false);
     table->setTextElideMode(Qt::ElideRight);
-    for (int i = 0; i + 1 < static_cast<int>(columns.size()); i++)
-        table->setColumnWidth(i, i == 0 ? 72 : 64);
+    for (int i = 0; i < static_cast<int>(columns.size()); i++)
+        table->setColumnWidth(i, table->horizontalHeader()->sectionSizeHint(i));
     return table;
 }
 
@@ -417,7 +481,18 @@ void SectionTimerPane::refresh(EmulatorContext* context, bool live)
                              ? tr("LD r,r of one register as markers in your own code (no-ops): off drops their pairs "
                                   "and results, on brings the same pairs back")
                              : tr("Not on this machine: %1").arg(reason));
-    _opcodeLine->setFullText(QString::fromStdString(head.opcodeMarkers.text));
+    // On: the pairs in short ("op1 LD B,B → LD C,C"), the core's sentence in the tooltip; off: the sentence and why
+    const QString markersText = QString::fromStdString(head.opcodeMarkers.text);
+    if (head.opcodeMarkers.enabled && !head.opcodeMarkers.pairs.empty())
+    {
+        QStringList pairs;
+        for (const SectionTimerAnalyzer::OpcodePair& op : head.opcodeMarkers.pairs)
+            pairs << QStringLiteral("%1 %2 %3 %4")
+                         .arg(QString::fromStdString(op.name), MarkerName(op.start), kArrow, MarkerName(op.end));
+        _opcodeLine->setFullText(tr("opcode markers on: %1").arg(pairs.join(QStringLiteral(" · "))), markersText);
+    }
+    else
+        _opcodeLine->setFullText(markersText);
     for (const auto& [name, b] : _buttons)
     {
         bool on = head.feature;
@@ -476,18 +551,30 @@ void SectionTimerPane::refresh(EmulatorContext* context, bool live)
                                 QString::fromStdString(SectionTimerAnalyzer::OpcodeName(head.sections[i].endOpcode)))
                      : tr("address pair %1").arg(s.text);
         Put(_sections, r, 0, s.name, kind);
-        Put(_sections, r, 1, s.text + (s.opcode ? tr(" op") : QString()), kind);
+        QString markers;
+        if (s.opcode)
+            markers = QStringLiteral("%1 %2 %3")
+                          .arg(MarkerName(head.sections[i].startOpcode), kArrow, MarkerName(head.sections[i].endOpcode));
+        else
+        {
+            QStringList exits;
+            for (uint16_t x : s.exits)
+                exits << Hex(x);
+            markers = QStringLiteral("%1 %2 %3").arg(Hex(static_cast<uint32_t>(s.entry)), kArrow, exits.join(QStringLiteral(", ")));
+        }
+        Put(_sections, r, 1, markers, kind);
         Put(_sections, r, 2, QString::number(st.count));
         Put(_sections, r, 3, QString::number(st.min));
         Put(_sections, r, 4, QString::number(st.count ? st.sum / st.count : 0));
         Put(_sections, r, 5, QString::number(st.max));
-        Put(_sections, r, 6, QString::number(st.count ? st.netSum / st.count : 0));
-        Put(_sections, r, 7, QString::number(st.netMax), tr("net min %1").arg(st.netMin));
-        Put(_sections, r, 8, QString::number(st.interrupted), tr("passes an interrupt ran inside"));
-        Put(_sections, r, 9, QString::number(st.last));
-        Put(_sections, r, 10, st.count ? tr("frame %1 T %2").arg(st.maxFrame).arg(st.maxT) : QString(),
+        Put(_sections, r, 6, QString::number(st.count ? st.netSum / st.count : 0),
+            tr("without the interrupts inside: min %1, max %2").arg(st.netMin).arg(st.netMax));
+        Put(_sections, r, 7, QString::number(st.interrupted), tr("passes an interrupt ran inside"));
+        Put(_sections, r, 8, QString::number(st.last));
+        Put(_sections, r, 9, st.count ? tr("frame %1 T %2").arg(st.maxFrame).arg(st.maxT) : QString(),
             tr("where the longest pass started"));
     }
+    FitColumns(_sections);
 
     // The passes: at most one page a refresh
     if (!head.feature || head.passesTotal < _lastTotal)
@@ -587,16 +674,18 @@ void SectionTimerPane::showPasses()
         Put(_passes, r, 5, QString::number(p.net));
         Put(_passes, r, 6, QString::number(p.interrupts));
         Put(_passes, r, 7, Hex(p.sp));
-        QString stack;
+        QString top, stack;
         if (p.hasStack)
         {
             QStringList words;
             for (uint16_t w : p.stack)
                 words << Hex(w);
-            stack = words.join(QLatin1Char(' '));
+            top = words.value(0);
+            stack = tr("stack at the start marker: %1").arg(words.join(QLatin1Char(' ')));
         }
-        Put(_passes, r, 8, stack);
+        Put(_passes, r, 8, top, stack);
     }
+    FitColumns(_passes);
     if (_following && !_rows.empty())
         _passes->scrollToBottom();
     _filling = false;

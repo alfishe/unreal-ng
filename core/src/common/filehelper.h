@@ -84,6 +84,10 @@ public:
     /// letter case is applied. UNC paths are never rewritten into drive paths or stripped of their "\\" prefix.
     static std::string AbsolutePath(const std::string& path, bool resolveSymlinks = true);
 
+    /// For a "file not found" answer: " (a relative path is taken from the emulator's folder, <cwd>; give an absolute
+    /// path)" when `path` is relative, else "". Agents give paths relative to their own folder, not the emulator's
+    static std::string RelativePathHint(const std::string& path);
+
     /// Join two path fragments with exactly one native separator between them (separators normalized).
     static std::string PathCombine(const std::string& path1, const std::string& path2);
     static std::string PathCombine(const std::string& path1, const char* path2);

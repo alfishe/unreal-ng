@@ -556,6 +556,15 @@ bool FileHelper::IsAbsolutePath(const std::string& path)
 #endif
 }
 
+std::string FileHelper::RelativePathHint(const std::string& path)
+{
+    std::error_code ec;
+    if (path.empty() || !std::filesystem::path(path).is_relative() || path[0] == '~')
+        return {};
+    return " (a relative path is taken from the emulator's folder, " + std::filesystem::current_path(ec).string() +
+           "; give an absolute path)";
+}
+
 std::string FileHelper::AbsolutePath(const std::string& path, bool resolveSymlinks)
 {
     if (path.empty())

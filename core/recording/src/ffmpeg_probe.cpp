@@ -2,6 +2,7 @@
 #include "common/subprocess.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <map>
 #include <mutex>
@@ -210,16 +211,31 @@ std::string FFmpegProbe::runCommand(const std::string& command, const std::vecto
     // Close stdin immediately (we're just reading output)
     proc.closeStdin();
 
-    // Wait for completion
-    if (proc.waitForFinished(timeoutMs) < 0)
+    // The output is read while ffmpeg runs: a pipe holds a few KB (about 4 KB on Windows), and `-encoders` writes tens
+    // of KB, so waiting for the exit first left ffmpeg blocked on its write until the timeout (an empty encoder list:
+    // no hardware encoder found on Windows). After the exit what is left in the pipes is read without waiting for EOF
+    // (another child that inherited the pipe would hold it open)
+    std::string out;
+    std::string err;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    while (true)
     {
-        proc.terminate();
-        return {};
+        out += proc.readStdout();
+        err += proc.readStderr();
+        if (proc.waitForFinished(20) >= 0)
+            break;
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            proc.terminate();
+            return {};
+        }
     }
+    out += proc.readStdout();
+    err += proc.readStderr();
 
     // ffmpeg splits its output: the banner/version goes to stderr, while
     // list queries (-encoders, -formats, ...) go to stdout. Return both.
-    return proc.readAllStdout() + proc.readAllStderr();
+    return out + err;
 }
 
 // ============================================================================

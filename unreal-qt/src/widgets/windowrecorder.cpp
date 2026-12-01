@@ -8,6 +8,7 @@
 #include <QProcess>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTimer>
 
 #include <algorithm>
 #include <atomic>
@@ -35,8 +36,10 @@
 #include "common/threadpool.h"
 #include "common/named_pipe.h"
 #include "ffmpeg_probe.h"
-#ifdef __APPLE__
 #include "common/encoderconfig.h"
+#include "common/mp4_muxer.h"
+#include "platform/nvenc/nvenc_session.h"
+#ifdef __APPLE__
 #include "platform/macos/videotoolbox_encoder.h"
 #include "platform/macos/recordingsurfaces.h"
 #endif
@@ -276,9 +279,10 @@ QImage ToImage(const WindowViewGrab& grab)
 /// What the writer needs to finish the file
 struct MuxJob
 {
-    QString ffmpeg, path, videoPath, soundPath;
+    QString ffmpeg, path, videoPath, soundPath;  ///< no soundPath: the video alone into the requested container
     uint32_t sampleRate = 0;
     uint64_t frames = 0;
+    bool hvc1 = false;  ///< H.265 from NVENC in process (hev1, parameter sets in the stream): tagged hvc1 in MP4 / MOV
 };
 
 /// The video file and the sound into the requested file (the video copied, the sound encoded for the container)
@@ -292,12 +296,20 @@ bool Mux(const MuxJob& job, std::string& error)
         return QFile::rename(job.videoPath, path);
     }
     const QString suffix = QFileInfo(path).suffix().toLower();
-    QStringList args{"-v", "error", "-y", "-i", job.videoPath, "-f", "s16le", "-ar", QString::number(job.sampleRate),
-                     "-ac", QString::number(AUDIO_CHANNELS), "-i", job.soundPath, "-map", "0:v:0", "-map", "1:a:0",
-                     "-c:v", "copy"};
-    if (suffix == "mp4" || suffix == "m4v")  // MP4 takes no raw PCM
+    const bool sound = !job.soundPath.isEmpty();
+    QStringList args{"-v", "error", "-y", "-i", job.videoPath};
+    if (sound)
+        args << "-f" << "s16le" << "-ar" << QString::number(job.sampleRate) << "-ac" << QString::number(AUDIO_CHANNELS)
+             << "-i" << job.soundPath;
+    args << "-map" << "0:v:0";
+    if (sound)
+        args << "-map" << "1:a:0";
+    args << "-c:v" << "copy";
+    if (job.hvc1 && (suffix == "mp4" || suffix == "m4v" || suffix == "mov"))
+        args << "-tag:v" << "hvc1";
+    if (sound && (suffix == "mp4" || suffix == "m4v"))  // MP4 takes no raw PCM
         args << "-c:a" << "aac" << "-b:a" << "320k";
-    else
+    else if (sound)
         args << "-c:a" << "pcm_s16le";
     args << path;
     QProcess muxer;
@@ -308,12 +320,15 @@ bool Mux(const MuxJob& job, std::string& error)
     }
     if (muxer.exitStatus() != QProcess::NormalExit || muxer.exitCode() != 0)
     {
-        error = "ffmpeg could not add the sound (the picture is in " + job.videoPath.toStdString() +
-                ", the sound in " + job.soundPath.toStdString() + ")";
+        error = sound ? "ffmpeg could not add the sound (the picture is in " + job.videoPath.toStdString() +
+                            ", the sound in " + job.soundPath.toStdString() + ")"
+                      : "ffmpeg could not write the picture into " + path.toStdString() + " (it is in " +
+                            job.videoPath.toStdString() + ")";
         return false;
     }
     QFile::remove(job.videoPath);
-    QFile::remove(job.soundPath);
+    if (sound)
+        QFile::remove(job.soundPath);
     return true;
 }
 }  // namespace
@@ -347,6 +362,13 @@ struct WindowRecorder::Writer
     bool native = false;   ///< the macOS hardware encoder writes the file itself (no ffmpeg, no muxing)
     bool nv12 = false;     ///< transfer nv12: the composed frame goes to ffmpeg as NV12 (else B,G,R,A)
     bool yuv444 = false;   ///< transfer yuv444: the composed frame goes to ffmpeg as planar Y, U, V (yuv444p)
+    /// Linux / Windows, transfer nv12 on h264_nvenc / hevc_nvenc: NVENC in process first (NvencSession, the NV12 frame
+    /// copied into its input buffer, the stream into an MP4 beside the target by Mp4Muxer, the sound into a raw file),
+    /// ffmpeg only muxes at the end. A session that does not open leaves the recording to ffmpeg as before
+    bool nvencWanted = false;
+    bool nvencH265 = false;
+    QString nvencVideoPath, nvencSoundPath;
+    std::atomic<bool> nvencOn{false};  ///< the frames go to NVENC in process (status: transfer "nvenc")
     double fps = 50;
     int nativeQuality = 8;
     std::string nativeCodec = "h264";
@@ -1011,6 +1033,58 @@ struct WindowRecorder::Writer
     }
 #endif
 
+    /// NVENC in process for this recording (nvencWanted): the session on the frame's size and the MP4 beside the target.
+    /// False (the reason on stderr): ffmpeg encodes. Constant QP 18 and the codec as ffmpeg's h264_nvenc / hevc_nvenc
+    /// would get them (qualityPreset 6 = QP 18 in NvencSession)
+    bool openNvenc(NvencSession& session, Mp4Muxer& muxer)
+    {
+        EncoderConfig config;
+        config.videoCodec = nvencH265 ? "h265" : "h264";
+        config.frameRate = static_cast<int>(std::lround(fps));
+        config.qualityPreset = 6;
+        config.videoBitrate = 0;
+        std::string error;
+        Mp4Muxer* sink = &muxer;
+        if (!session.Open(static_cast<uint32_t>(size.width()), static_cast<uint32_t>(size.height()), config,
+                          [sink](const uint8_t* data, size_t bytes, bool keyframe, int64_t pts) {
+                              sink->writeVideoFrame(data, bytes, keyframe, pts);
+                          },
+                          error))
+        {
+            std::fprintf(stderr, "window-recorder: NVENC in process: %s; ffmpeg encodes\n", error.c_str());
+            return false;
+        }
+        if (!muxer.open(nvencVideoPath.toStdString(), nvencH265 ? Mp4Muxer::Codec::HEVC : Mp4Muxer::Codec::H264,
+                        static_cast<uint32_t>(size.width()), static_cast<uint32_t>(size.height()), fps))
+        {
+            std::fprintf(stderr, "window-recorder: NVENC in process: cannot write %s; ffmpeg encodes\n",
+                         nvencVideoPath.toStdString().c_str());
+            session.Close();
+            return false;
+        }
+        return true;
+    }
+
+    /// One NV12 frame (Y rows, then the U,V rows, each the frame's width) into the session at frame @p frameIndex
+    bool encodeNvenc(NvencSession& session, QByteArrayView bytes, uint64_t frameIndex)
+    {
+        const size_t width = static_cast<size_t>(size.width());
+        const size_t rows = static_cast<size_t>(size.height()) * 3 / 2;
+        if (static_cast<size_t>(bytes.size()) != width * rows)
+            return false;
+        uint8_t* buffer = nullptr;
+        uint32_t pitch = 0;
+        if (!session.BeginFrame(buffer, pitch))
+            return false;
+        const auto* source = reinterpret_cast<const uint8_t*>(bytes.data());
+        if (pitch == width)
+            std::memcpy(buffer, source, width * rows);
+        else
+            for (size_t row = 0; row < rows; ++row)
+                std::memcpy(buffer + row * pitch, source + row * width, width);
+        return session.FinishFrame(static_cast<int64_t>(frameIndex) * 1000);
+    }
+
     void run()
     {
         writerStartUs = sinceCreatedUs();
@@ -1022,9 +1096,27 @@ struct WindowRecorder::Writer
             return;
         }
 #endif
+        NvencSession nvenc;
+        Mp4Muxer nvencMuxer;
+        const bool inProcess = nvencWanted && openNvenc(nvenc, nvencMuxer);
+        if (inProcess)
+        {
+            // No ffmpeg until the end: the sound goes to a file, the pipe made for ffmpeg goes away
+            if (soundPipe)
+            {
+                soundPipe->close();
+                NamedPipe::remove(soundPipe->getPath());
+                soundPipe.reset();
+            }
+            mux.videoPath = nvencVideoPath;
+            mux.soundPath = audio ? nvencSoundPath : QString();
+            mux.hvc1 = nvencH265;
+            nvencOn = true;
+        }
         QProcess process;
         process.setProcessChannelMode(QProcess::ForwardedErrorChannel);
-        process.start(ffmpeg, args);
+        if (!inProcess)
+            process.start(ffmpeg, args);
         QFile sound;
         std::string failure;
         std::deque<QByteArray> backlog;  // sound waiting for ffmpeg to open the pipe (it does so after the first frames)
@@ -1059,7 +1151,7 @@ struct WindowRecorder::Writer
             return "ffmpeg stopped taking the sound" +
                    (soundPipe && !soundPipe->getLastError().empty() ? ": " + soundPipe->getLastError() : std::string());
         };
-        if (!process.waitForStarted(5000))
+        if (!inProcess && !process.waitForStarted(5000))
             failure = "ffmpeg did not start: " + process.errorString().toStdString();
         else if (soundPipe)
             soundPipe->setReaderProcess(static_cast<uint64_t>(process.processId()));  // only this ffmpeg may open it
@@ -1076,7 +1168,7 @@ struct WindowRecorder::Writer
         };
         if (!failure.empty())
             failed = true;
-        else
+        else if (!inProcess)
             process.write(MatroskaStreamHeader(size.width(), size.height(), nv12 ? "NV12" : yuv444 ? "444P" : "BGRA"));
         ready = true;  // a failed start is told by `failed`
         encoderReadyUs = std::max<int64_t>(1, sinceCreatedUs());  // after `ready`: > 0 tells a recorded step it may run
@@ -1122,6 +1214,19 @@ struct WindowRecorder::Writer
         // in the pipe. A slow ffmpeg keeps taking bytes; one that took nothing for 15 s is stuck (the sound it waits
         // for is fed here, so that is not a lack of it): the recording fails instead of hanging
         auto sendFrameAt = [&](const QImage* frame, QByteArrayView bytes, uint64_t frameIndex, uint64_t timeUs) {
+            if (inProcess)
+            {
+                // The NV12 frame (rows of the frame's width) into NVENC's input buffer (rows of its pitch), at its
+                // frame's time: the pictures left out stay gaps in the MP4
+                if (!encodeNvenc(nvenc, bytes, frameIndex))
+                    fail("NVENC: the frame could not be encoded (nvEncLockInputBuffer / nvEncEncodePicture failed)");
+                lastSent = frame;
+                lastSentBytes = bytes;
+                lastSentFrame = frameIndex;
+                lastSentUs = timeUs;
+                picturesSent++;
+                return;
+            }
             process.write(MatroskaFrameHeader(timeUs, bytes.size()));
             process.write(bytes.data(), bytes.size());
             int stalledMs = 0;
@@ -1264,7 +1369,26 @@ struct WindowRecorder::Writer
 
         sound.close();
         std::string result = failure;
-        if (failure.empty())
+        if (inProcess)
+        {
+            // The frames still in the encoder into the MP4, then the MP4 and the sound into the requested file: also
+            // after a failure (the frames encoded so far are the recording)
+            nvenc.Flush();
+            const uint64_t lost = nvenc.LostOutputs();
+            nvenc.Close();
+            const bool closed = nvencMuxer.close();
+            std::string muxError;
+            if (!closed)
+                muxError = "Failed to finish " + nvencVideoPath.toStdString();
+            else if (!Mux(mux, muxError))
+            {
+            }
+            if (result.empty() && lost > 0)
+                result = std::to_string(lost) + " encoded frame(s) could not be read (nvEncLockBitstream failed)";
+            if (result.empty())
+                result = muxError;
+        }
+        else if (failure.empty())
         {
             process.closeWriteChannel();  // the end of the picture first: ffmpeg interleaves the sound with it
             if (soundPipe)
@@ -1825,6 +1949,20 @@ bool WindowRecorder::begin(DeviceScreenWrapper* screen, const std::shared_ptr<Em
     writer->native = native;
     writer->nv12 = nv12;
     writer->yuv444 = yuv444;
+#if defined(__linux__) || defined(_WIN32)
+    // NVENC in process where ffmpeg would take NV12 into h264_nvenc / hevc_nvenc (its trial found the GPU encoder);
+    // UNREAL_RECORDING_FFMPEG_NVENC (any value) keeps ffmpeg's encode. The picture and the sound beside the target
+    if (nv12 && hardware.name.contains("nvenc") && !hardware.full &&
+        std::getenv("UNREAL_RECORDING_FFMPEG_NVENC") == nullptr && pipeSize.width() % 2 == 0 &&
+        pipeSize.height() % 2 == 0)
+    {
+        const QFileInfo target(path);
+        writer->nvencWanted = true;
+        writer->nvencH265 = h265;
+        writer->nvencVideoPath = target.dir().filePath("." + target.completeBaseName() + ".nvenc.mp4");
+        writer->nvencSoundPath = target.dir().filePath("." + target.completeBaseName() + ".nvenc.s16le");
+    }
+#endif
     const char* timing = std::getenv("UNREAL_WINDOW_RECORDER_TIMING");
     writer->timing = timing && *timing && std::strcmp(timing, "0") != 0;
     writer->fps = _fps;
@@ -1839,6 +1977,7 @@ bool WindowRecorder::begin(DeviceScreenWrapper* screen, const std::shared_ptr<Em
     writer->thread = std::thread([writer] { writer->run(); });
     _frames = 0;
     _captureMisses = 0;
+    _tookPicture = false;
     _unpictured.clear();
     _covered = 0;
     _keyboardDelay.clear();
@@ -1865,6 +2004,10 @@ bool WindowRecorder::begin(DeviceScreenWrapper* screen, const std::shared_ptr<Em
             sink->pending.push_back(std::move(sound));
         });
     connect(_screen, &DeviceScreenWrapper::refreshed, this, &WindowRecorder::onRefreshed);
+    // The screen keeps its frames after the refresh (the software screen as it paints, the GPU window after its
+    // present): a waiting miss takes the picture then (queued: not inside the paint or the present)
+    connect(_screen, &DeviceScreenWrapper::recordingPictureReady, this, &WindowRecorder::onPictureReady,
+            Qt::QueuedConnection);
 #ifdef __APPLE__
     // The Mac's own encoder takes frames the GPU window composes in its buffers (no copy through the CPU); the CPU
     // way stays for the software screen and Vulkan
@@ -1900,6 +2043,7 @@ void WindowRecorder::closeWriter()
     if (_screen)
     {
         disconnect(_screen, &DeviceScreenWrapper::refreshed, this, &WindowRecorder::onRefreshed);
+        disconnect(_screen, &DeviceScreenWrapper::recordingPictureReady, this, &WindowRecorder::onPictureReady);
         if (_capture)
             _screen->setRecordingCapture(false, 0);
     }
@@ -1936,8 +2080,15 @@ void WindowRecorder::removeTap()
     _tapId = 0;
 }
 
+void WindowRecorder::onPictureReady()
+{
+    if (!_tookPicture)
+        onRefreshed();
+}
+
 void WindowRecorder::onRefreshed()
 {
+    _tookPicture = false;
     if (!_writer || _writer->closing || !_sink)
         return;
     if (_writer->failed)  // ffmpeg or the files failed: finish what there is, the error comes with the status
@@ -2004,6 +2155,21 @@ void WindowRecorder::onRefreshed()
             return;
         pictures.push_back(std::move(picture));
     }
+    if (!pictures.empty())
+        ++_pictureCalls;
+    else if (_capture && _captureMisses == 1)
+    {
+        // No picture of this frame yet: the paint or the present brings it (recordingPictureReady), else the next
+        // refresh draws one.
+        // A paused machine stepped (record/frames) has no next refresh until this frame is in the file, and a screen
+        // that does not paint (offscreen, hidden) none at all: if nothing came meanwhile, the picture is drawn then
+        const uint64_t calls = _pictureCalls;
+        QTimer::singleShot(kCaptureWaitMs, this, [this, calls] {
+            if (_pictureCalls == calls && _captureMisses == 1)
+                onRefreshed();
+        });
+    }
+    const uint64_t framesBefore = _frames;
     for (size_t k = 0; k < pictures.size() && !_unpictured.empty(); ++k)
     {
         // The picture's frame among those waiting. Not known (the software screen): the frame the window shows,
@@ -2070,6 +2236,9 @@ void WindowRecorder::onRefreshed()
         _frames += at + 1;
         _covered += at + 1;
     }
+    // A picture in the file now: the next one the screen keeps waits for the next refresh. Only stale ones (kept while
+    // the encoder started, frames in the file already): the screen's next picture is taken as it comes
+    _tookPicture = _frames > framesBefore;
     // Before the first picture: only the newest frames wait (the file starts with a picture)
     if (_frames == 0 && _unpictured.size() > kMaxUnpictured)
     {
@@ -2107,7 +2276,7 @@ void WindowRecorder::fill(WindowRecordingStatus& out)
     out.height = static_cast<uint16_t>(std::max(0, _size.height()));
     out.fps = _fps;
     out.audio = _audio;
-    out.transfer = _transfer;
+    out.transfer = _writer && _writer->nvencOn ? "nvenc" : _transfer;
     out.framesPending = _writer ? (_frames > _writer->framesDone ? _frames - _writer->framesDone : 0) : 0;
     out.sampleRate = _sampleRate;
     out.audioSamples = _audioSamples;

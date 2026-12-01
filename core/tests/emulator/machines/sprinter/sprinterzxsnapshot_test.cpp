@@ -3,7 +3,9 @@
 // where the Sprinter would put it into its own system pages (the DSS prompt, a 48K mode, a missing page).
 //
 // The Spectrum mode is BIOS 3.06's own (ESC at the boot prompt: the 128 menu), reached the way sprinterzxtiming_test.cpp
-// reaches it - no hard disk needed. Boot-bound (BIOS POST, the prompt, the menu): ~1 s host time with the turbo mode.
+// reaches it - no hard disk needed. Boot-bound (BIOS POST, the prompt, the menu): ~1.5-2 s host time in the turbo mode,
+// which can not shrink: the default run makes the checks on one boot to the prompt and one to the ZX menu (the tests
+// at the end of the file), the long tier gives each check its own boot.
 
 #include "stdafx.h"
 #include "pch.h"
@@ -147,6 +149,18 @@ protected:
         ASSERT_TRUE(SpectrumHas("TR-DOS")) << ScreenOCR::ocrScreen(_emulator->GetId());
         EmulatorTestHelper::RunFramesFast(_emulator.get(), 30);
     }
+
+    // The checks, each on the state its test reached (the prompt or the ZX menu). The long tier gives each its own
+    // boot; the default run makes them one after another on one boot per state (the boot is the cost)
+    void ExpectALoadRefusedAtThePrompt();
+    void ExpectTheLegacyCommitOnRequest();
+    void ExpectASnaInTheCellTable();
+    void ExpectASaveRefusedAtThePrompt();
+    void ExpectASaveThatRestoresElsewhereAndBack();
+    void ExpectA512kModeSavedAsSzx();
+    void ExpectA128kStateMovedIn();
+    void ExpectNoTransferTargetAtThePrompt();
+    void ExpectNoTransferSourceAtThePrompt();
 };
 
 // T-ZX-12: at the BIOS prompt the Sprinter is not in a Spectrum mode (there is no Spectrum memory to load into). The
@@ -154,7 +168,15 @@ protected:
 // written the physical pages 0-7)
 TEST_F(SprinterZxSnapshot_Test, RefusedAtThePromptAndTheSystemPagesAreUntouched)
 {
+    if (!TestTier::Long())
+        GTEST_SKIP() << "long tier: the default run checks this in OneBootAtThePrompt_EveryRefusal";
     ToThePrompt();
+    if (!HasFatalFailure())
+        ExpectALoadRefusedAtThePrompt();
+}
+
+void SprinterZxSnapshot_Test::ExpectALoadRefusedAtThePrompt()
+{
     const uint64_t before = RamHashExcept(*_context->pMemory, {});
 
     EXPECT_FALSE(_emulator->LoadSnapshot(TestPathHelper::GetTestDataPath(kAction)));
@@ -185,7 +207,15 @@ TEST_F(SprinterZxSnapshot_Test, RefusedAtThePromptAndTheSystemPagesAreUntouched)
 // The escape hatch: the caller can still ask for the legacy commit (an owner who knows what they do)
 TEST_F(SprinterZxSnapshot_Test, TheCallerCanStillAskForTheLegacyCommit)
 {
+    if (!TestTier::Long())
+        GTEST_SKIP() << "long tier: the default run checks this in OneBootAtThePrompt_EveryRefusal";
     ToThePrompt();
+    if (!HasFatalFailure())
+        ExpectTheLegacyCommitOnRequest();
+}
+
+void SprinterZxSnapshot_Test::ExpectTheLegacyCommitOnRequest()
+{
     snapshot::Options legacy;
     legacy.commit = "legacy";
     EXPECT_TRUE(_emulator->LoadSnapshot(TestPathHelper::GetTestDataPath(kAction), {}, legacy));
@@ -196,7 +226,15 @@ TEST_F(SprinterZxSnapshot_Test, TheCallerCanStillAskForTheLegacyCommit)
 // system pages stay as they were, and the Spectrum screen shadow follows bank 5
 TEST_F(SprinterZxSnapshot_Test, ASnaGoesIntoTheCellTable)
 {
+    if (!TestTier::Long())
+        GTEST_SKIP() << "long tier: the default run checks this in OneBootInTheZxMode_LoadsSavesAndTransfers";
     ToTheZxMenu();
+    if (!HasFatalFailure())
+        ExpectASnaInTheCellTable();
+}
+
+void SprinterZxSnapshot_Test::ExpectASnaInTheCellTable()
+{
     Memory& memory = *_context->pMemory;
     const SprinterPldState& pld = _decoder->GetPldState();
     const std::set<uint8_t> spectrum = SpectrumPages(pld);
@@ -337,7 +375,15 @@ TEST(SprinterZxSnapshotName_Test, TheCommitNameIsKnownAndRefusesOtherMachines)
 // At the BIOS prompt there is no Spectrum memory: every format is refused with the way out, nothing is written
 TEST_F(SprinterZxSnapshot_Test, SaveIsRefusedWhereThereIsNoZxMode)
 {
+    if (!TestTier::Long())
+        GTEST_SKIP() << "long tier: the default run checks this in OneBootAtThePrompt_EveryRefusal";
     ToThePrompt();
+    if (!HasFatalFailure())
+        ExpectASaveRefusedAtThePrompt();
+}
+
+void SprinterZxSnapshot_Test::ExpectASaveRefusedAtThePrompt()
+{
     const snapshot::SaveFormats formats = _emulator->SnapshotSaveFormats();
     EXPECT_FALSE(formats.viewAvailable);
     for (const snapshot::FormatStatus& status : formats.formats)
@@ -359,7 +405,15 @@ TEST_F(SprinterZxSnapshot_Test, SaveIsRefusedWhereThereIsNoZxMode)
 // has the same bank sections, #7FFD and PC; the other formats restore on a plain 128K machine, and back on the Sprinter
 TEST_F(SprinterZxSnapshot_Test, ASavedSnapshotRestoresOnAnotherMachineAndBack)
 {
+    if (!TestTier::Long())
+        GTEST_SKIP() << "long tier: the default run checks this in OneBootInTheZxMode_LoadsSavesAndTransfers";
     ToTheZxMenu();
+    if (!HasFatalFailure())
+        ExpectASaveThatRestoresElsewhereAndBack();
+}
+
+void SprinterZxSnapshot_Test::ExpectASaveThatRestoresElsewhereAndBack()
+{
     Memory& memory = *_context->pMemory;
     const SprinterPldState& pld = _decoder->GetPldState();
     ASSERT_TRUE(_emulator->LoadSnapshot(TestPathHelper::GetTestDataPath(kAction)));
@@ -447,7 +501,15 @@ TEST(SprinterZxCaptureIdentity_Test, TheLauncherModeNamesTheMachine)
 // .szx holds 32 banks; the file restores on a Pentagon 512 and keeps every bank
 TEST_F(SprinterZxSnapshot_Test, A512kModeIsAPentagon512SavedAsSzx)
 {
+    if (!TestTier::Long())
+        GTEST_SKIP() << "long tier: the default run checks this in OneBootInTheZxMode_LoadsSavesAndTransfers";
     ToTheZxMenu();
+    if (!HasFatalFailure())
+        ExpectA512kModeSavedAsSzx();
+}
+
+void SprinterZxSnapshot_Test::ExpectA512kModeSavedAsSzx()
+{
     Memory& memory = *_context->pMemory;
     SprinterPldState& pld = _decoder->GetPldState();
     pld.cnf = static_cast<uint8_t>(pld.cnf | 0x80);   // the 512 KB paging
@@ -516,7 +578,15 @@ void FillBank(uint8_t* bytes, uint8_t seed)
 
 TEST_F(SprinterZxSnapshot_Test, A128kStateMovesIntoASprinterZxMode)
 {
+    if (!TestTier::Long())
+        GTEST_SKIP() << "long tier: the default run checks this in OneBootInTheZxMode_LoadsSavesAndTransfers";
     ToTheZxMenu();
+    if (!HasFatalFailure())
+        ExpectA128kStateMovedIn();
+}
+
+void SprinterZxSnapshot_Test::ExpectA128kStateMovedIn()
+{
     const SprinterPldState& pld = _decoder->GetPldState();
     ASSERT_FALSE((pld.cnf & 0x20) != 0) << "the BIOS 128 mode has #7FFD paging";
 
@@ -544,7 +614,15 @@ TEST_F(SprinterZxSnapshot_Test, A128kStateMovesIntoASprinterZxMode)
 
 TEST_F(SprinterZxSnapshot_Test, ASprinterThatRunsNoZxModeIsNoTarget)
 {
+    if (!TestTier::Long())
+        GTEST_SKIP() << "long tier: the default run checks this in OneBootAtThePrompt_EveryRefusal";
     ToThePrompt();
+    if (!HasFatalFailure())
+        ExpectNoTransferTargetAtThePrompt();
+}
+
+void SprinterZxSnapshot_Test::ExpectNoTransferTargetAtThePrompt()
+{
     auto source = EmulatorManager::GetInstance()->CreateEmulatorWithModel("transfer-128k", "128k", LoggerLevel::LogError);
     ASSERT_NE(source, nullptr);
     const uint64_t before = RamHashExcept(*_context->pMemory, {});
@@ -580,11 +658,48 @@ TEST_F(SprinterZxSnapshot_Test, ASprinterZxModeMovesOutToA128k)
 // A Sprinter in the DSS / BIOS runs its own software: its state moves nowhere but into another Sprinter
 TEST_F(SprinterZxSnapshot_Test, ASprinterAtThePromptMovesNowhere)
 {
+    if (!TestTier::Long())
+        GTEST_SKIP() << "long tier: the default run checks this in OneBootAtThePrompt_EveryRefusal";
     ToThePrompt();
+    if (!HasFatalFailure())
+        ExpectNoTransferSourceAtThePrompt();
+}
+
+void SprinterZxSnapshot_Test::ExpectNoTransferSourceAtThePrompt()
+{
     auto target = EmulatorManager::GetInstance()->CreateEmulatorWithModel("transfer-target", "128k", LoggerLevel::LogError);
     ASSERT_NE(target, nullptr);
     const auto report = MachineStateTransfer::Check(*_context, *target->GetContext());
     EXPECT_FALSE(report.ok);
     EXPECT_NE(report.reason.find("not in a Spectrum (ZX) mode"), std::string::npos) << report.reason;
     EmulatorManager::GetInstance()->RemoveEmulator(target->GetId());
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The default run: the boot to the prompt or to the ZX menu is the cost (~1.5-2 s each, it can not shrink), so the
+// checks above share one boot per state, in an order where none undoes what a later one needs (the writing checks
+// last). The long tier runs each check on its own boot (the tests above) and skips these
+// ---------------------------------------------------------------------------------------------------------------------
+
+TEST_F(SprinterZxSnapshot_Test, OneBootAtThePrompt_EveryRefusal)
+{
+    if (TestTier::Long())
+        GTEST_SKIP() << "the long tier runs each check on its own boot";
+    ASSERT_NO_FATAL_FAILURE(ToThePrompt());
+    ASSERT_NO_FATAL_FAILURE(ExpectALoadRefusedAtThePrompt());
+    ASSERT_NO_FATAL_FAILURE(ExpectASaveRefusedAtThePrompt());
+    ASSERT_NO_FATAL_FAILURE(ExpectNoTransferTargetAtThePrompt());
+    ASSERT_NO_FATAL_FAILURE(ExpectNoTransferSourceAtThePrompt());
+    ASSERT_NO_FATAL_FAILURE(ExpectTheLegacyCommitOnRequest());   // writes the RAM: last
+}
+
+TEST_F(SprinterZxSnapshot_Test, OneBootInTheZxMode_LoadsSavesAndTransfers)
+{
+    if (TestTier::Long())
+        GTEST_SKIP() << "the long tier runs each check on its own boot";
+    ASSERT_NO_FATAL_FAILURE(ToTheZxMenu());
+    ASSERT_NO_FATAL_FAILURE(ExpectA128kStateMovedIn());               // needs the BIOS mode as booted (#7FFD paging)
+    ASSERT_NO_FATAL_FAILURE(ExpectASaveThatRestoresElsewhereAndBack());   // loads action.sna itself
+    ASSERT_NO_FATAL_FAILURE(ExpectASnaInTheCellTable());              // loads action.sna, then runs it 20 frames
+    ASSERT_NO_FATAL_FAILURE(ExpectA512kModeSavedAsSzx());             // switches the mode to 512 KB paging: last
 }

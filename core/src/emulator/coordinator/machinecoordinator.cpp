@@ -302,6 +302,8 @@ OpResult MachineCoordinator::Run(MachineOp op)
     // own lock may be held by a thread waiting for the machine). A nested operation leaves it to the outermost one
     if (refusal.empty() && d.endsPlayback && playback && RunDepth::Outermost())
         playback->EndPlayback(op);
+    if (refusal.empty() && d.endsRecording && playback && RunDepth::Outermost())
+        playback->EndRecording(op);
     if (needsPark())
         lease.Take(thread, OpKindName(op.kind));
     std::unique_lock<std::recursive_mutex> lock(_opMutex);

@@ -174,6 +174,7 @@ PolicyDecision Decide(const MachineOp& op, MachineMode mode)
     d.hold = row.hold || cell.park || (d.effect != SessionEffect::None && mode != MachineMode::Live);
     d.machineResetAfter = row.machineResetAfter;
     d.endsPlayback = row.endsPlayback;
+    d.endsRecording = row.endsPlayback || cell.effect == SessionEffect::MachineChanged || op.kind == OpKind::ModelSwitch;
     return d;
 }
 }  // namespace coordinator

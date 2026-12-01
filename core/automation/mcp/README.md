@@ -79,7 +79,7 @@ WebAPI's thread calls `run()`), and `stopMCP()` runs **after** `stopWebAPI()`.
 | `joystick_input` | Kempston joystick: press / release (names `up+fire` or an array), set (exact `state` byte or a `buttons` list), tap (hold N frames), status (byte, `IN #1F` value, wired / fitted, host keys, pending tap); forwards to `/joystick/*` |
 | `mouse_input` | The machine's own mouse (Kempston, Sprinter serial, ZX-Evo PS/2; 409 when none is fitted): move (relative dx/dy, +dy = up), glide (up to ±4096, stepped per frame, later input queues), press/release, click (hold N frames, optional dx/dy pre-move; beyond ±127 it glides), buttons (exact pressed set), wheel, release_all, status (optional `device`); counters override stays on `invoke_api` |
 | `time_travel` | time-travel debugging: status/start/stop/invalidate/position/markers, seek, step_back_frame/step_forward_frame, step_back_instruction/step_forward_instruction, reverse_step, reverse_step_over, reverse_continue, find_last, resume, dump/load/file_info (`.ttd`), bookmarks, branches (branch_list/switch/update/delete), coverage_probe/scan/summary. Walkthrough: [docs/features/mcp/README.md](../../../docs/features/mcp/README.md#time-travel-debugging) |
-| `rzx_playback` | RZX input recordings: play (path, desync_mode, conventions, switch_model), stop, status, seek (frame) |
+| `rzx_playback` | RZX input recordings: play (path, desync_mode, conventions, switch_model), record (path: from now), stop (writes a recording / ends a playback), status, seek (frame) |
 | `search_api` | keyword search over the OpenAPI spec (scored), optional `auto_invoke` |
 | `invoke_api` | direct WebAPI call with `{id}` target substitution |
 
@@ -100,21 +100,29 @@ WebAPI's thread calls `run()`), and `stopMCP()` runs **after** `stopWebAPI()`.
 | `gui_<interface>`, `gui_list`, `gui_state` | the GUI control plane's methods (`mcp-gui.cpp`), made from the catalogue the program registered with `GuiPlane` (`core/automation/common/guimethods.h`) when the MCP starts: one tool per interface with commands, `action` the command, `target` the node, the union of the parameters; `gui_list` every GUI program on the machine, `gui_state` (`target`) a node's state. A refusal is an error, the plane's result in `structuredContent`. No tool without a plane (headless). POST `/api/v1/gui/<method>`, GET `/api/v1/gui`, `/api/v1/gui/state` |
 
 Every tool accepts `target` (emulator id or `auto`; `auto` creates a 128K
-machine when none exists, refuses when several exist) and answers with dual
-content: `content[]` text summary + `structuredContent` machine data. An error
+machine when none exists, refuses when several exist) and answers with text in
+`content[]`. The machine data, `structuredContent`, goes out only when asked:
+`params._meta: {"unreal/structured": true}` (program clients: the verification
+scripts, guicontrol) or `response_format: "json"`. Agent clients (Claude Code,
+Claude Desktop, ChatGPT) hand the model the structuredContent JSON instead of
+the text when both come, so by default they get the text alone
+([agent efficiency, R3](../../../docs/inprogress/2026-11-30-agent-efficiency/README.md)). An error
 forwarded from the WebAPI ends its text with `(code: <code>)` (the one code of
 every surface, debugger model protocol §4.5: `cpu_unavailable`,
-`invalid_argument`, `not_supported`, ...) and has the error body with `code` as
-`structuredContent`. `inspect_state` aspect `debug_targets` lists the CPUs a
+`invalid_argument`, `not_supported`, ...) and, when asked for, the error body with
+`code` as `structuredContent`. `inspect_state` aspect `debug_targets` lists the CPUs a
 debugger can name now; `cpu` also goes on the aspects `snapshot`, `stack`,
 `memory_banks` (`pchist` refuses a card CPU). Every
 tool also takes `response_format`: `text` (default, human-readable) or `json`,
-which adds the structuredContent to `content[]` as JSON text (cut at 64 KB) for
-clients that pass only the text to the model. Every tool also takes `max_chars`
+which sends the structuredContent and adds it to `content[]` as JSON text (cut
+at 64 KB) for clients that pass only the text to the model. Every tool also takes `max_chars`
 (500 or more): the whole answer fits in that many characters, its first lines
 and last ones kept, a line saying what was left out and how to get it, JSON
 losing the tail of its biggest arrays with a `truncated` note
-([answer budgets](../../../docs/inprogress/2026-11-04-answer-budgets/README.md)). A screenshot with
+([answer budgets](../../../docs/inprogress/2026-11-04-answer-budgets/README.md)). Every tool also takes `help` (`true` or an
+action / argument name): its documentation, answered by the dispatcher instead of running the tool. `tools/list` is
+compact (`src/mcp-compact.cpp`: short descriptions; `time_travel` lists only the arguments of its debugging actions);
+`UNREAL_MCP_SCHEMAS=full` lists the full schemas. A screenshot with
 `include_image` carries its pixels as an MCP `image` content block.
 Tool-level failures are `isError: true` results with remediation hints —
 never JSON-RPC errors. An unknown `action` answers with the nearest valid one and

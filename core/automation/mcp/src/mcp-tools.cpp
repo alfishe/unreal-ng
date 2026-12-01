@@ -16,6 +16,8 @@
 
 #include "mcp-tools.h"
 
+#include "mcp-compact.h"
+
 #include "mcp-analysis.h"
 #include "mcp-media.h"
 #include "mcp-bus.h"
@@ -74,6 +76,11 @@ void ToolRegistry::Register(const std::string& name, const std::string& descript
     budget["description"] = "Fit the whole answer in this many characters (500 or more): the first lines and the last "
                             "ones stay, a line says what was left out and how to get it; JSON loses the tail of its "
                             "biggest arrays and says so in \"truncated\". Default: no limit";
+    Json::Value& help = definition.inputSchema["properties"][compact::kHelpArg];
+    help["type"].append("boolean");
+    help["type"].append("string");
+    help["description"] = "true (an overview of the tool) or the name of an action or an argument: its documentation, "
+                          "answered instead of running the tool";
     definition.handler = std::move(handler);
     _tools[name] = std::move(definition);
 }
@@ -89,6 +96,11 @@ Json::Value ToolRegistry::ToolListJson() const
     Json::Value tools(Json::arrayValue);
     for (const auto& [name, definition] : _tools)
     {
+        if (compact::Enabled())
+        {
+            tools.append(compact::Tool(definition));
+            continue;
+        }
         Json::Value tool;
         tool["name"] = name;
         tool["description"] = definition.description;
@@ -4548,6 +4560,27 @@ void RegisterInspectState(ToolRegistry& registry)
                                 std::string text = value["text"].asString();
                                 while (!text.empty() && text.back() == '\n')
                                     text.pop_back();
+                                // Trailing blanks of each row carry nothing (a ZX screen is 24 rows of 32 cells: ~800
+                                // characters, mostly spaces); the rows stay, so row numbers do
+                                {
+                                    std::string trimmed;
+                                    trimmed.reserve(text.size());
+                                    size_t start = 0;
+                                    while (start <= text.size())
+                                    {
+                                        size_t end = text.find('\n', start);
+                                        if (end == std::string::npos)
+                                            end = text.size();
+                                        size_t last = end;
+                                        while (last > start && text[last - 1] == ' ')
+                                            --last;
+                                        trimmed.append(text, start, last - start);
+                                        if (end < text.size())
+                                            trimmed += '\n';
+                                        start = end + 1;
+                                    }
+                                    text = std::move(trimmed);
+                                }
                                 // The menu bar (highlighted_rows): "> " before its row, "  " before the others
                                 const Json::Value& highlighted = value["highlighted_rows"];
                                 if (highlighted.isArray() && !highlighted.empty())
@@ -4581,7 +4614,7 @@ void RegisterInspectState(ToolRegistry& registry)
                                     text.resize(kOcrTextCap);
                                 out << "\n[screen_ocr]\n" << text;
                                 if (truncated)
-                                    out << "\n(truncated, full text: structuredContent.screen_ocr.text)";
+                                    out << "\n(truncated; response_format \"json\" gives the full text, screen_ocr.text)";
                                 if (value["screen_page"].isUInt() && value["screen_page"].asUInt() == 7)
                                     out << "\n(the shadow screen: page 7)";
                                 const Json::Value& inverse = value["inverse"];
@@ -5634,6 +5667,22 @@ void RegisterInspectState(ToolRegistry& registry)
                                             out << " " << ch[c]["name"].asString() << "=" << ch[c]["volume"].asUInt()
                                                 << (ch[c]["tone_enabled"].asBool() ? "T" : "") << (ch[c]["noise_enabled"].asBool() ? "N" : "")
                                                 << (ch[c]["envelope_enabled"].asBool() ? "E" : "") << "@" << int(ch[c]["frequency_hz"].asDouble()) << "Hz";
+                                        // The register file R0..R15 (keys are " R0 - Channel A - fine tune" ..., in order)
+                                        const Json::Value& regs = chips[i]["registers"];
+                                        if (regs.isObject() && !regs.empty())
+                                        {
+                                            out << "\n    R0-R15 hex:";
+                                            std::vector<std::string> names = regs.getMemberNames();
+                                            std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) {
+                                                return std::stoi(a.substr(a.find('R') + 1)) < std::stoi(b.substr(b.find('R') + 1));
+                                            });
+                                            for (const std::string& n : names)
+                                            {
+                                                char cell[4];
+                                                std::snprintf(cell, sizeof(cell), "%02X", regs[n].asUInt() & 0xFFu);
+                                                out << " " << cell;
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -6123,7 +6172,7 @@ namespace
 /// The type_input actions: the schema enum and the unknown-action answer read this one list
 const std::vector<std::string>& TypeInputActions()
 {
-    static const std::vector<std::string> actions = {"type", "tap", "press", "release", "set", "combo", "macro", "release_all", "status", "list_keys", "route"};
+    static const std::vector<std::string> actions = {"type", "tap", "press", "release", "set", "combo", "schedule", "macro", "release_all", "status", "list_keys", "route"};
     return actions;
 }
 
@@ -6137,6 +6186,8 @@ void RegisterTypeInput(ToolRegistry& registry)
         "Input operation. 'type' sends text (auto-shift; a line end presses ENTER; a character no key types refuses the text); 'tap' presses a key for N frames (count: N taps in a row); 'combo' presses several keys at once; "
         "'set' makes exactly the keys of 'keys' held and releases every other injected key in one call ([] releases all; a "
         "game's control state per step without a press and a release per key; an unknown name changes nothing); "
+        "'schedule' queues timed keys the next run plays (keys [\"10:p*20\", \"40:o*30\"]: p pressed after 10 frames, held 20; "
+        "then one run_frames / run_until plays a whole input sequence instead of press, run, release); "
         "'route' sets where keys go (route = auto | matrix | ps2 | both: the ZX matrix, the PS/2 keyboard controller of a ZX-Evo / "
         "ATM Turbo 2+, both); 'status' shows it.";
     schema["properties"]["route"]["type"] = "string";
@@ -6154,7 +6205,8 @@ void RegisterTypeInput(ToolRegistry& registry)
     schema["properties"]["keys"]["type"] = "array";
     schema["properties"]["keys"]["items"]["type"] = "string";
     schema["properties"]["keys"]["description"] =
-        "Key names for 'combo' and 'set': a list, one name per item ([\"w\", \"o\"]); 'set': the complete held state, [] = none";
+        "Key names for 'combo' and 'set': a list, one name per item ([\"w\", \"o\"]); 'set': the complete held state, [] = none; "
+        "'schedule': items F:KEY[+KEY][*H] (pressed F frames on, held H, default 2), e.g. [\"10:p*20\", \"40:caps+1\"]";
     schema["properties"]["name"]["type"] = "string";
     schema["properties"]["name"]["description"] = "Macro name for 'macro'";
     schema["properties"]["frames"]["type"] = "integer";
@@ -6225,7 +6277,12 @@ void RegisterTypeInput(ToolRegistry& registry)
                 body["text"] = args["text"].asString();
                 if (args.isMember("delay_frames")) body["delay_frames"] = args["delay_frames"].asUInt();
                 if (args.isMember("tokenized")) body["tokenized"] = args["tokenized"].asBool();
-                ResolveAndForward(args, "POST", "/keyboard/type", &body, caller, "Text queued for typing", done);
+                // tokenized: the route answers once the line is in the editor (it waits for keys queued before it)
+                const bool tokenized = args.isMember("tokenized") && args["tokenized"].asBool();
+                ResolveAndForward(args, "POST", "/keyboard/type", &body, caller,
+                                  tokenized ? "Typed into the BASIC editor; ENTER not pressed (tap ENTER enters the line)"
+                                            : "Text queued for typing (typed over the next frames while the machine runs)",
+                                  done);
                 return;
             }
             if (action == "tap" || action == "press" || action == "release")
@@ -6276,6 +6333,20 @@ void RegisterTypeInput(ToolRegistry& registry)
                                                                  DescribeErrorBody(response)));
                     });
                 });
+                return;
+            }
+            if (action == "schedule")
+            {
+                if (!args.isMember("keys") || !(args["keys"].isArray() || args["keys"].isString()))
+                {
+                    done(ToolResult::Error("schedule requires 'keys': items F:KEY[+KEY][*H], e.g. [\"10:p*20\", \"40:o*30\"] "
+                                           "(p pressed after 10 frames, held 20)"));
+                    return;
+                }
+                Json::Value body;
+                body["keys"] = args["keys"];
+                ResolveAndForward(args, "POST", "/keyboard/schedule", &body, caller,
+                                  "Key schedule queued: the next run_frames / run_until / resume plays it", done);
                 return;
             }
             if (action == "combo")
@@ -6818,7 +6889,7 @@ std::string CapTextLines(const std::string& text, size_t limit)
     }
     if (more > 0)
     {
-        out += "\n... " + std::to_string(more) + " more line(s) in the structured result";
+        out += "\n... " + std::to_string(more) + " more line(s) (response_format \"json\" lists them all)";
     }
     return out;
 }
@@ -6857,7 +6928,7 @@ std::string FormatTtdBranches(const Json::Value& b, const std::string& id)
     if (total > std::min<uint64_t>(list.size(), kShown))
     {
         out << "\n  ... " << (total - std::min<uint64_t>(list.size(), kShown)) << " more"
-            << (list.size() > kShown ? " in the structured result" : "")
+            << (list.size() > kShown ? " (response_format \"json\" lists them all)" : "")
             << " (narrow with tag / created_by / name_prefix / pinned, or page with offset / limit)";
     }
     if (b["lineage"].isArray() && b["lineage"].size() > 0)
@@ -6942,7 +7013,7 @@ std::string FormatMemorySeries(const Json::Value& b)
         }
     }
     if (rows.size() > shown)
-        out << "\n  ... " << (rows.size() - shown) << " more row(s) in the structured result";
+        out << "\n  ... " << (rows.size() - shown) << " more row(s) (response_format \"json\" lists them all)";
     if (b["restored_frames"].asUInt64() > 0)
         out << "\n" << b["restored_frames"].asUInt64() << " frame(s) read by restoring their checkpoint (their paging is "
             << "not stored)";
@@ -7637,7 +7708,8 @@ void RegisterTimeTravel(ToolRegistry& registry)
     schema["properties"]["addr"]["type"] = "string";
     schema["properties"]["addr"]["description"] =
         "find_last: single Z80 address (integer, '0x5800', '#5800' or '$5800'); with space vram / cache an offset in "
-        "that memory. cause_chain: the memory byte to explain. card_run_to_cursor: the cursor's address on the card";
+        "that memory. cause_chain: the memory byte to explain. memory_at / memory_series: a Z80 address (space cpu, "
+        "with length) instead of space + offset / memory_ranges. card_run_to_cursor: the cursor's address on the card";
     schema["properties"]["space"]["type"] = "string";
     schema["properties"]["space"]["enum"] = Json::Value(Json::arrayValue);
     for (const char* space : {"ram", "vram", "cache", "cpu"})
@@ -7655,7 +7727,7 @@ void RegisterTimeTravel(ToolRegistry& registry)
         "memory_at: byte offset in the space (number, '0x..', '#..'), default 0; space cpu: the Z80 address. "
         "branch_list: rows to skip";
     schema["properties"]["length"]["type"] = "integer";
-    schema["properties"]["length"]["description"] = "memory_at: bytes, default 256, at most 65536";
+    schema["properties"]["length"]["description"] = "memory_at: bytes, default 256, at most 65536; memory_series with addr: bytes, default 1";
     schema["properties"]["memory_ranges"]["type"] = Json::Value(Json::arrayValue);
     schema["properties"]["memory_ranges"]["type"].append("string");
     schema["properties"]["memory_ranges"]["type"].append("array");
@@ -8120,13 +8192,26 @@ void RegisterTimeTravel(ToolRegistry& registry)
             }
             else if (action == "memory_series")
             {
-                if (!(args["memory_ranges"].isString() || args["memory_ranges"].isArray()) || args["memory_ranges"].empty())
+                // addr (+ length, default 1) as find_last and memory_access take it: one CPU range. Agents send it so
+                Json::Value ranges = args["memory_ranges"];
+                const Json::Value cpuAddr = args.isMember("addr") ? NumericOrHex(args["addr"]) : Json::Value();
+                if (!args.isMember("memory_ranges") && (cpuAddr.isUInt() || cpuAddr.isUInt64()) && cpuAddr.asUInt64() <= 0xFFFF)
+                {
+                    const Json::Value length = args.isMember("length") ? NumericOrHex(args["length"]) : Json::Value(1u);
+                    if (!(length.isUInt() || length.isUInt64()) || length.asUInt64() == 0 || length.asUInt64() > 65536)
+                    {
+                        done(ToolResult::Error("Action 'memory_series': 'length' must be 1..65536"));
+                        return;
+                    }
+                    ranges = Hex16(cpuAddr.asUInt()) + ":" + std::to_string(length.asUInt64());
+                }
+                if (!(ranges.isString() || ranges.isArray()) || ranges.empty())
                 {
                     done(ToolResult::Error("Action 'memory_series' requires 'memory_ranges', e.g. '0x5B00:32, "
                                            "ram7:0x1800:768' (from_frame / to_frame / step or frames optional)"));
                     return;
                 }
-                (*body)["ranges"] = args["memory_ranges"];
+                (*body)["ranges"] = ranges;
                 (*body)["format"] = args.isMember("data_format") ? args["data_format"] : Json::Value("hex");
                 for (const char* field : {"from_frame", "to_frame", "step", "frames", "changes_only", "limit", "max_bytes"})
                     if (args.isMember(field))
@@ -8150,18 +8235,36 @@ void RegisterTimeTravel(ToolRegistry& registry)
             else if (action == "memory_at" || action == "memory_diff")
             {
                 const bool at = action == "memory_at";
+                // addr without space (as find_last and memory_access take it): the CPU's address space
+                Json::Value space = args["space"];
+                Json::Value offset = args["offset"];
+                if (at && !args.isMember("space") && args.isMember("addr"))
+                {
+                    const Json::Value cpuAddr = NumericOrHex(args["addr"]);
+                    if (!(cpuAddr.isUInt() || cpuAddr.isUInt64()) || cpuAddr.asUInt64() > 0xFFFF)
+                    {
+                        done(ToolResult::Error("Action 'memory_at': 'addr' must be a CPU address 0..65535 (or give 'space' and "
+                                               "'offset')"));
+                        return;
+                    }
+                    space = "cpu";
+                    offset = cpuAddr;
+                }
                 // space cpu without frame: the machine now
-                const bool cpuNow = at && args["space"].isString() && args["space"].asString() == "cpu";
-                if (!args["space"].isString() ||
+                const bool cpuNow = at && space.isString() && space.asString() == "cpu";
+                if (!space.isString() ||
                     (at ? !args.isMember("frame") && !cpuNow : !(args.isMember("from_frame") && args.isMember("to_frame"))))
                 {
-                    done(ToolResult::Error(at ? "Action 'memory_at' requires 'space' and 'frame' (offset, length optional; "
-                                                "space cpu without frame reads the machine now)"
+                    done(ToolResult::Error(at ? "Action 'memory_at' requires 'addr' (a CPU address) or 'space' + 'offset', "
+                                                "and 'frame' (length optional; without frame a CPU address reads the "
+                                                "machine now)"
                                               : "Action 'memory_diff' requires 'space', 'from_frame' and 'to_frame'"));
                     return;
                 }
-                (*body)["space"] = args["space"];
-                for (const char* field : {"frame", "tinframe", "offset", "length", "from_frame", "to_frame", "limit"})
+                (*body)["space"] = space;
+                if (!offset.isNull())
+                    (*body)["offset"] = offset;
+                for (const char* field : {"frame", "tinframe", "length", "from_frame", "to_frame", "limit"})
                     if (args.isMember(field))
                         (*body)[field] = args[field];
                 if (!at && args.isMember("tinframe"))
@@ -8419,7 +8522,7 @@ void RegisterTimeTravel(ToolRegistry& registry)
                         }
                         if (markers.size() > 32)
                         {
-                            out << "\n... " << (markers.size() - 32) << " more (see structuredContent)";
+                            out << "\n... " << (markers.size() - 32) << " more (response_format \"json\" lists them all)";
                         }
                         out << "\n(replay barriers: seek and reverse search stop at them)";
                         return out.str();
@@ -8543,7 +8646,7 @@ void RegisterTimeTravel(ToolRegistry& registry)
                                     << " page " << (h["phys_page"].isString() ? h["phys_page"].asString() : std::to_string(h["phys_page"].asUInt()));
                             }
                             if (hits.size() > shown)
-                                out << "\n  ... " << (hits.size() - shown) << " more in the structured result";
+                                out << "\n  ... " << (hits.size() - shown) << " more (response_format \"json\" lists them all)";
                             if (b.isMember("pcs_without_hit") && b["pcs_without_hit"].size() > 0)
                             {
                                 // first_per_pc: one hit per PC above; these did not run in the window
@@ -8708,7 +8811,7 @@ void RegisterTimeTravel(ToolRegistry& registry)
                                     out << " page " << h["phys_page"].asUInt();
                             }
                             if (hits.size() > shown)
-                                out << "\n  ... " << (hits.size() - shown) << " more in the structured result";
+                                out << "\n  ... " << (hits.size() - shown) << " more (response_format \"json\" lists them all)";
                             if (b["truncated"].asBool())
                                 out << "\n[TRUNCATED] older accesses remain: go on with before=" << b["next_before"].asUInt64();
                             if (b["blocked"].asBool())
@@ -8787,7 +8890,7 @@ void RegisterTimeTravel(ToolRegistry& registry)
                                 out << " | no context: " << h["context_error"].asString();
                         }
                         if (hits.size() > shown)
-                            out << "\n  ... " << (hits.size() - shown) << " more in the structured result";
+                            out << "\n  ... " << (hits.size() - shown) << " more (response_format \"json\" lists them all)";
                         if (hits.size() > 0)
                             out << "\nSeek to a hit's frame/tinframe to inspect the machine there.";
                         return out.str();
@@ -9169,9 +9272,10 @@ void RegisterTimeTravel(ToolRegistry& registry)
                     for (const char* field : {"addr", "phys_page", "reg"})
                         if (args.isMember(field))
                             query += std::string("&") + field + "=" + UrlEncodeSegment(text(args[field]));
+                    // A number or its digits ("5": agents send both); the WebAPI refuses anything else with a reason
                     for (const char* field : {"frame", "tinframe", "depth", "max_links", "max_frames"})
                         if (args.isMember(field))
-                            query += std::string("&") + field + "=" + std::to_string(args[field].asUInt64());
+                            query += std::string("&") + field + "=" + UrlEncodeSegment(text(args[field]));
                     if (args.isMember("flags"))
                         query += std::string("&flags=") + (args["flags"].asBool() ? "true" : "false");
                     caller.Call("GET", Endpoint(id, query), nullptr, [done](int status, Json::Value body) {
@@ -9780,8 +9884,31 @@ void RegisterMemoryAccess(ToolRegistry& registry)
 /// The rzx_playback actions: the schema enum and the unknown-action answer read this one list
 const std::vector<std::string>& RzxPlaybackActions()
 {
-    static const std::vector<std::string> actions = {"play", "stop", "status", "seek"};
+    static const std::vector<std::string> actions = {"play", "record", "stop", "status", "seek"};
     return actions;
+}
+
+/// An RZX verb whose answer's message is the news (the frames written, the file): the text carries it, since an
+/// agent may see only content[]
+void ForwardRzxWithMessage(const Json::Value& args, const std::string& suffix, std::shared_ptr<Json::Value> body,
+                           IApiCaller& caller, const std::string& failure, ToolCallback done)
+{
+    TargetResolver::ResolveFromArgs(args, caller, [&caller, suffix, body, failure, done](bool ok, const std::string& idOrError) {
+        if (!ok)
+        {
+            done(ToolResult::Error(idOrError));
+            return;
+        }
+        caller.Call("POST", Endpoint(idOrError, suffix), body.get(), [failure, done](int status, Json::Value answer) {
+            if (status < 200 || status >= 300)
+            {
+                done(ToolResult::Error(failure + " (HTTP " + std::to_string(status) + "): " + DescribeErrorBody(answer)));
+                return;
+            }
+            const std::string text = answer["message"].asString();
+            done(ToolResult::Ok(text, std::move(answer)));
+        });
+    });
 }
 
 void RegisterRzxPlayback(ToolRegistry& registry)
@@ -9791,12 +9918,15 @@ void RegisterRzxPlayback(ToolRegistry& registry)
     schema["properties"]["action"]["type"] = "string";
     SetSchemaEnum(schema["properties"]["action"], RzxPlaybackActions());
     schema["properties"]["action"]["description"] =
-        "play a recording, stop playing, report the playback, or seek to a frame";
+        "play a recording, record one from now, stop (the recording: written; the playback), report, or seek to a "
+        "frame";
     schema["properties"]["frame"]["type"] = "integer";
     schema["properties"]["frame"]["description"] =
         "seek: the frame boundary to move to (0 = start); back is fast (keyframes), forward plays on";
     schema["properties"]["path"]["type"] = "string";
-    schema["properties"]["path"]["description"] = "play: the .rzx file (uploaded when it exists on the MCP host)";
+    schema["properties"]["path"]["description"] =
+        "play: the .rzx file (uploaded when it exists on the MCP host); record: the .rzx file to write, on the "
+        "emulator's host (its folder must exist)";
     schema["properties"]["target"]["type"] = "string";
     schema["properties"]["target"]["default"] = "auto";
     schema["properties"]["desync_mode"]["type"] = "string";
@@ -9822,13 +9952,27 @@ void RegisterRzxPlayback(ToolRegistry& registry)
         "Play RZX input recordings (RZX Archive game completions and the like): the start snapshot loads, then every "
         "IN and interrupt follows the recording to its end, and the machine runs live from there. Check progress and "
         "desyncs with 'status'. A recording made on another model switches the model first: the answer's emulator_id "
-        "is the new target. load_software with an .rzx path does the same as 'play'.",
+        "is the new target. load_software with an .rzx path does the same as 'play'. 'record' makes one from the "
+        "machine's state now (every IN and interrupt, so a run with a rare input-dependent bug replays exactly); "
+        "'stop', a reset or a snapshot load writes it.",
         std::move(schema),
         [](const Json::Value& args, IApiCaller& caller, ToolCallback done, const ProgressFn&) {
             const std::string action = args["action"].asString();
             if (action == "stop")
             {
-                ResolveAndForward(args, "POST", "/rzx/stop", nullptr, caller, "RZX playback stopped", done);
+                ForwardRzxWithMessage(args, "/rzx/stop", nullptr, caller, "RZX stop failed", done);
+                return;
+            }
+            if (action == "record")
+            {
+                if (args["path"].asString().empty())
+                {
+                    done(ToolResult::Error("Action 'record' requires 'path' (the .rzx file to write)"));
+                    return;
+                }
+                auto body = std::make_shared<Json::Value>(Json::objectValue);
+                (*body)["path"] = args["path"].asString();
+                ForwardRzxWithMessage(args, "/rzx/record", body, caller, "RZX record refused", done);
                 return;
             }
             if (action == "status")
@@ -10043,7 +10187,7 @@ std::unique_ptr<ToolRegistry> BuildFullRegistry(IApiCaller::Ptr caller)
     // search, .ttd files, TD-4 bookmarks, TD-7 coverage index)
     RegisterTimeTravel(*registry);
 
-    // rzx_playback: RZX input recordings (play / stop / status)
+    // rzx_playback: RZX input recordings (play / record / stop / status / seek)
     RegisterRzxPlayback(*registry);
 
     // memory_access: every memory by name - the Z80 view and the device memory regions

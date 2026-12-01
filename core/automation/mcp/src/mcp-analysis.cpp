@@ -602,7 +602,7 @@ std::string DescribeMemoryCounters(const Json::Value& body)
             out << "\n" << hex(start + i) << " r=" << counters["reads"][i].asUInt() << " w=" << counters["writes"][i].asUInt()
                 << " x=" << counters["executes"][i].asUInt();
         if (shown < n)
-            out << "\n... " << (n - shown) << " more in structuredContent";
+            out << "\n... " << (n - shown) << " more (response_format \"json\" lists them all)";
         return out.str();
     }
     const Json::Value& cells = body["cells"];
@@ -1078,14 +1078,14 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
                                   [id, done](Json::Value acc) {
                             std::ostringstream out;
                             out << "Performance report for " << id << ":";
-                            out << "\n[opcode_counters] " << (acc.isMember("opcode_counters") ? "see structuredContent" : "unavailable");
-                            out << "\n[memory_status] " << (acc.isMember("memory_status") ? "see structuredContent" : "unavailable");
+                            out << "\n[opcode_counters] " << (acc.isMember("opcode_counters") ? "in the JSON (response_format \"json\")" : "unavailable");
+                            out << "\n[memory_status] " << (acc.isMember("memory_status") ? "in the JSON (response_format \"json\")" : "unavailable");
                             out << "\n[calltrace] "
                                 << (acc.isMember("calltrace") && acc["calltrace"].isObject() &&
                                             acc["calltrace"]["entries"].isArray()
                                         ? std::to_string(acc["calltrace"]["entries"].size()) + " entries"
                                         : std::string("unavailable"));
-                            out << "\n[status] " << (acc.isMember("status") ? "see structuredContent" : "unavailable");
+                            out << "\n[status] " << (acc.isMember("status") ? "in the JSON (response_format \"json\")" : "unavailable");
                             done(ToolResult::Ok(out.str(), std::move(acc)));
                         });
                     });

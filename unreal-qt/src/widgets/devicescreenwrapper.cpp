@@ -74,6 +74,8 @@ DeviceScreenWrapper::DeviceScreenWrapper(QWidget* parent, bool useGPU)
             connect(_gpuWindow, &DeviceScreenGLWindow::filesDropped, this, &DeviceScreenWrapper::filesDropped);
             connect(_gpuWindow, &DeviceScreenGLWindow::dragEntered, this, &DeviceScreenWrapper::dragEntered);
             connect(_gpuWindow, &DeviceScreenGLWindow::dragLeft, this, &DeviceScreenWrapper::dragLeft);
+            connect(_gpuWindow, &DeviceScreenGLWindow::recordingPictureReady, this,
+                    &DeviceScreenWrapper::recordingPictureReady);
 
             qInfo() << "DeviceScreenWrapper: Using GPU-accelerated rendering (QOpenGLWindow)";
         }
@@ -90,6 +92,7 @@ DeviceScreenWrapper::DeviceScreenWrapper(QWidget* parent, bool useGPU)
     {
         _software = new DeviceScreen(parent);
         _widget = _software;
+        connect(_software, &DeviceScreen::recordingPictureReady, this, &DeviceScreenWrapper::recordingPictureReady);
         qInfo() << "DeviceScreenWrapper: Using software rendering";
     }
 

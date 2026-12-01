@@ -227,6 +227,32 @@ std::string Subprocess::readStderr()
     return result;
 }
 
+std::string Subprocess::readStdout()
+{
+    if (!_spawned || _stdoutFd < 0)
+        return {};
+
+    // Non-blocking for this read (readAllStdout sets it back to blocking)
+    const int flags = fcntl(_stdoutFd, F_GETFL, 0);
+    fcntl(_stdoutFd, F_SETFL, flags | O_NONBLOCK);
+
+    std::string result;
+    char buffer[4096];
+    while (true)
+    {
+        const ssize_t bytesRead = read(_stdoutFd, buffer, sizeof(buffer));
+        if (bytesRead > 0)
+        {
+            result.append(buffer, static_cast<size_t>(bytesRead));
+            continue;
+        }
+        if (bytesRead < 0 && errno == EINTR)
+            continue;
+        break;  // EOF, or EAGAIN: nothing more right now
+    }
+    return result;
+}
+
 static std::string readAllFromFd(int fd)
 {
     if (fd < 0)
@@ -563,6 +589,28 @@ void Subprocess::closeStdin()
         CloseHandle(_hStdinWrite);
         _hStdinWrite = nullptr;
     }
+}
+
+std::string Subprocess::readStdout()
+{
+    if (!_spawned || !_hStdoutRead)
+        return {};
+
+    std::string result;
+    char buffer[4096];
+    DWORD bytesRead = 0;
+    DWORD bytesAvailable = 0;
+
+    while (PeekNamedPipe(_hStdoutRead, nullptr, 0, nullptr, &bytesAvailable, nullptr) && bytesAvailable > 0)
+    {
+        DWORD toRead = std::min(bytesAvailable, static_cast<DWORD>(sizeof(buffer)));
+        if (ReadFile(_hStdoutRead, buffer, toRead, &bytesRead, nullptr) && bytesRead > 0)
+            result.append(buffer, bytesRead);
+        else
+            break;
+    }
+
+    return result;
 }
 
 std::string Subprocess::readStderr()

@@ -78,6 +78,19 @@ void CLIProcessor::HandleKey(const ClientSession& session, const std::vector<std
     {
         HandleKeyCombo(session, context, args);
     }
+    else if (subcommand == "schedule")
+    {
+        // key schedule 10:p*20 40:o*30: timed keys the frames that run next play
+        DebugKeyboardManager* kbdMgr = context->pDebugManager->GetKeyboardManager();
+        if (!kbdMgr)
+        {
+            session.SendResponse(std::string("Error: Keyboard manager not available.") + NEWLINE);
+            return;
+        }
+        const std::string error = kbdMgr->QueueSchedule(std::vector<std::string>(args.begin() + 1, args.end()));
+        session.SendResponse(error.empty() ? std::string("Key schedule queued: the frames that run next play it") + NEWLINE
+                                           : "Error: " + error + "; nothing was queued" + NEWLINE);
+    }
     else if (subcommand == "macro")
     {
         HandleKeyMacro(session, context, args);
@@ -142,6 +155,7 @@ void CLIProcessor::ShowKeyHelp(const ClientSession& session)
     ss << "  set <keys>|none       - Hold exactly these keys (w+o, or w o), release every other injected key; none = release all" << NEWLINE;
     ss << "  tap <key> [frames]    - Tap a key or a chord (press, hold, release)" << NEWLINE;
     ss << "  combo <key1> <key2>.. - Tap multiple keys simultaneously" << NEWLINE;
+    ss << "  schedule <F:KEY*H>... - Timed keys the frames that run next play: pressed F frames on, held H (default 2)" << NEWLINE;
     ss << "  macro <name>          - Execute predefined macro sequence" << NEWLINE;
     ss << "  type <text>           - Type text with auto modifier handling" << NEWLINE;
     ss << "  list                  - List all recognized key names" << NEWLINE;
@@ -161,6 +175,7 @@ void CLIProcessor::ShowKeyHelp(const ClientSession& session)
     ss << "  key combo caps 5       - The same, the keys as separate words" << NEWLINE;
     ss << "  key combo symbol p     - Tap SYMBOL+P (quote character)" << NEWLINE;
     ss << "  key set q+p            - Hold Q and P, release whatever else was held (key set none: release all)" << NEWLINE;
+    ss << "  key schedule 10:p*20 40:o*30 - P down after 10 frames for 20, then O after 40 for 30 (run frames next)" << NEWLINE;
     ss << "  key macro e_mode       - Enter Extended mode (E cursor)" << NEWLINE;
     ss << "  key macro format       - Type FORMAT keyword (E-mode + 0)" << NEWLINE;
     ss << "  key type HELLO         - Type 'HELLO' with auto CAPS handling" << NEWLINE;

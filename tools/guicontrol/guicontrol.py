@@ -293,7 +293,8 @@ class WebGui:
     def _tool(self, name: str, arguments: dict) -> dict:
         self._id += 1
         payload = {"jsonrpc": "2.0", "id": self._id, "method": "tools/call",
-                   "params": {"name": name, "arguments": arguments}}
+                   "params": {"name": name, "arguments": arguments,
+                              "_meta": {"unreal/structured": True}}}
         request = urllib.request.Request(self.mcp_url, data=json.dumps(payload).encode(),
                                          headers={"Content-Type": "application/json",
                                                   "Accept": "application/json, text/event-stream"})

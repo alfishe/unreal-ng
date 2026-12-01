@@ -85,9 +85,11 @@ curl -s -X POST $MCP -H 'Content-Type: application/json' -d '{
   "params":{"name":"load_software","arguments":{"path":"/abs/game.trd","autostart":true}}}' | jq .
 ```
 
-Every tool answers **dual content**: `content[]` (human/LLM summary) plus
-`structuredContent` (machine data — the same JSON the WebAPI handler
-returns). Tool-level failures are `isError: true` results with remediation
+Every tool answers with text in `content[]`, written for the model. The machine data (the JSON the WebAPI
+handler returns) comes as `structuredContent` only when the call asks for it: `response_format:"json"` (it is
+also echoed as a second text block) or, for a program client, `"_meta":{"unreal/structured":true}` in the
+`tools/call` params. Agent clients (Claude Code, Claude Desktop) show the model that JSON instead of the text,
+so an agent never asks for it by default. Tool-level failures are `isError: true` results with remediation
 hints, not JSON-RPC errors.
 
 **Keep answers short with `max_chars`.** Any tool takes `"max_chars": 2000`
@@ -132,7 +134,7 @@ WebAPI over MCP:
 # 1. Find the endpoint by keywords (scored OpenAPI search)
 curl -s -X POST $MCP -H 'Content-Type: application/json' -d '{
   "jsonrpc":"2.0","id":2,"method":"tools/call",
-  "params":{"name":"search_api","arguments":{"query":"disk catalog"}}}' | jq '.result.structuredContent'
+  "params":{"name":"search_api","arguments":{"query":"disk catalog"},"_meta":{"unreal/structured":true}}}' | jq '.result.structuredContent'
 
 # 2. Call it — {id} is substituted with the resolved target
 curl -s -X POST $MCP -H 'Content-Type: application/json' -d '{

@@ -101,7 +101,7 @@ media {"action":"insert","slot":"cd","path":"/abs/path/music","format":"audio-cd
 #     note: track 01: 01 intro.mp3 (mp3, 5:00)
 #     note: not taken: 16 track.flac: does not fit: needs 5:02 (with its pregap), 4:30 left on the 80-minute disc
 #     note: audio CD: lead-out at 75:30 of 80:00, built in 5.03 s
-media {"action":"info","slot":"cd"}       # structuredContent.info.medium.disc.tracks[]: number, start_msf, length_msf, title (the file)
+media {"action":"info","slot":"cd"}       # response_format json: info.medium.disc.tracks[]: number, start_msf, length_msf, title (the file)
 ```
 
 ```bash

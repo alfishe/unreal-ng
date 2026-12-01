@@ -561,6 +561,33 @@ two thirds of it the kernel's FIFO write (pipe mutex, page allocation); a 1 MB p
 slower, and a cheaper ffmpeg chain with the same bytes (area on the chroma planes alone) was slower too. On macOS the
 native encoder records instead; on Windows NVENC records in process.
 
+**NVENC in process on Linux.** When the NV12 path resolves `h264_nvenc` / `hevc_nvenc` (hardware asked, ffmpeg
+sees NVENC), the segment is not ffmpeg's: the writer thread scales each picture straight into the locked input buffer
+of an `NvencSession` (`platform/nvenc/`: the driver's `libnvidia-encode.so.1` and `libcuda.so.1` loaded at run time,
+a CUDA context, the Windows encoder's configuration and buffer ring), and the bitstream goes into `segment-0.mp4`
+through `Mp4Muxer` (`common/`, B-frames by `ctts`). No ffmpeg runs while recording; the join adds the sound and
+writes the requested container as before. A session that does not open leaves the segment to ffmpeg (the
+diagnostics say why); `UNREAL_RECORDING_FFMPEG_NVENC` forces ffmpeg (A/B). Measured on the Linux Xeon (.74, GTX 980
+Ti, Xvfb, 7th Reality, 3 interleaved rounds, H.264): the writer thread at 4K 80-94 -> 29-39 % of a core, ffmpeg
+82-95 -> 0 %; at 1080p writer 23-25 -> 13 %, ffmpeg 19-22 -> 0 %; no lost frames, the same picture, tags and sound.
+Windows' `NvencEncoder` drives the same `NvencSession` (D3D11 device) with its own `Mp4Muxer` and Media Foundation
+AAC.
+
+**Window recording through NVENC (Linux, Windows).** The window recorder (`unreal-qt` `WindowRecorder`) reads the
+transfer-nv12 frame back from the GPU; when ffmpeg would encode it with `h264_nvenc` / `hevc_nvenc` (NV12, not
+4:4:4), the writer thread copies it row by row into an `NvencSession` (constant QP 18, ffmpeg's `-rc constqp -qp 18`)
+instead of piping it to ffmpeg. The stream stays variable rate: each frame carries its presentation time
+(`FinishFrame(pts)`), `Mp4Muxer` writes the decode times as the sorted presentation times, every sample lasting to the
+next one (`stts` in runs, `ctts` for B-frames, timescale = frame rate x 1000). Sound goes to a raw file; at stop
+ffmpeg copies the video and adds the sound into the requested container (`hvc1` tag for H.265 in MP4/MOV). Status
+`transfer` reads `nvenc`. A session that does not open leaves the recording to ffmpeg (stderr says why);
+`UNREAL_RECORDING_FFMPEG_NVENC` forces ffmpeg. NVENC caps decide B-frames and lookahead (Maxwell HEVC has no
+B-frames: GTX 980 Ti). Measured at 1080p H.264 (.74, GTX 980 Ti, 3 interleaved rounds): ffmpeg 11-17 % -> 0 %,
+writer per frame p50 3.4-4.4 -> 1.2-1.6 ms; the first frame comes ~0.3 s later (CUDA context). Windows (.40, RTX):
+ffmpeg 3-6 % -> 0 %. `FFmpegProbe` used to read `ffmpeg -encoders` only after exit: on Windows the pipe (~4 KB)
+filled, ffmpeg blocked until the 5 s timeout and the list came back empty, so the Windows window recorder always fell
+back to libx264; the probe now drains both pipes while waiting.
+
 **Zero-copy.** An encoder that owns writable memory lends it (`EncoderBase::AcquireFrameTarget` / `SubmitFrameTarget`,
 `FrameTarget`), and `FrameScaler::ScaleInto` writes the finished frame - picture and bars - straight into it, with the
 caller's row stride; the 33 MB 4K frame is built once and never copied. The macOS native encoder lends a locked

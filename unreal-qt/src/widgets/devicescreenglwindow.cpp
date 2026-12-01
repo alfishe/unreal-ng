@@ -2607,6 +2607,11 @@ void DeviceScreenGLWindow::captureForRecording()
         _recordPending.push_back(std::move(capture));
         _recordSlot = (_recordSlot + 1) % gpu::Device::kReadSlots;
     }
+    else
+        return;
+    // The present comes after the refresh the recorder took its pictures at: a paused machine stepped
+    // (record/frames) has no next refresh until this frame is in the file
+    emit recordingPictureReady();
 }
 
 uint64_t DeviceScreenGLWindow::shownFrameNumber() const

@@ -180,7 +180,8 @@ TEST_F(SectionTimerPane_Test, AddEditDeleteRoundTripToTheCore)
     _pane->refresh(context, false);
     const int row = RowOf(_pane->sections(), "nops");
     ASSERT_GE(row, 0);
-    EXPECT_TRUE(SectionTimerPane::Cell(_pane->sections(), row, "Pair").startsWith("nops=#8002:#800C"));
+    EXPECT_EQ(SectionTimerPane::Cell(_pane->sections(), row, "Markers"),
+              QStringLiteral("#8002 ") + QChar(0x2192) + QStringLiteral(" #800C"));
 
     // Edit: the pair's text in the editor, its kind fixed
     ASSERT_TRUE(_pane->beginEdit(row));
@@ -306,13 +307,15 @@ TEST_F(SectionTimerPane_Test, PassesArePagedNewestFirstOnePageARead)
     EXPECT_TRUE(_pane->following());
     EXPECT_EQ(SectionTimerPane::Cell(passes, passes->rowCount() - 1, "#"), QString::number(all.passesTotal - 1));
     EXPECT_EQ(SectionTimerPane::Cell(passes, 0, "Section"), "op1");
-    EXPECT_EQ(SectionTimerPane::Cell(passes, 0, "Gross"), "44");
-    EXPECT_EQ(SectionTimerPane::Cell(passes, 0, "Net"), "44");
-    EXPECT_EQ(SectionTimerPane::Cell(passes, 0, "Stack").count('#'), 8);
+    EXPECT_EQ(SectionTimerPane::Cell(passes, 0, "T"), "44");
+    EXPECT_EQ(SectionTimerPane::Cell(passes, 0, "T no INT"), "44");
+    EXPECT_EQ(SectionTimerPane::Cell(passes, 0, "Stack top").count('#'), 1);
+    ASSERT_NE(passes->item(0, 8), nullptr);
+    EXPECT_EQ(passes->item(0, 8)->toolTip().count('#'), 8);
     const int op1 = RowOf(_pane->sections(), "op1");
     ASSERT_GE(op1, 0);
-    EXPECT_EQ(SectionTimerPane::Cell(_pane->sections(), op1, "Count"), QString::number(all.passesTotal));
-    EXPECT_EQ(SectionTimerPane::Cell(_pane->sections(), op1, "Max"), "44");
+    EXPECT_EQ(SectionTimerPane::Cell(_pane->sections(), op1, "Passes"), QString::number(all.passesTotal));
+    EXPECT_EQ(SectionTimerPane::Cell(_pane->sections(), op1, "Max T"), "44");
 
     // Nothing new: nothing read again
     _pane->refresh(context, false);

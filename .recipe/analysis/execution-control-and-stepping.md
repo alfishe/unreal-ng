@@ -118,7 +118,7 @@ Differences to know:
 - `step_n` sends `count`; `run_tstates` sends `tstates`; `bp_id` is a string; `bp_add`'s
   `type` defaults to `execution` (`execution`, `read`, `write`, `port_in`, `port_out`; the WebAPI also takes `exec`,
   `bp`, `r`, `w`, `in`, `out`).
-- Every execution-advancing action appends the registers: `structuredContent` carries the
+- Every execution-advancing action appends the registers: the JSON (`response_format:"json"`) carries the
   WebAPI reply plus `registers`. A step ended by a breakpoint says
   `Stopped at breakpoint #N (access) at $ADDR after K instruction(s)`; assert on `stop`.
 - `pause` failing with a non-2xx status is an error result; `resume` / `run` treat a 400 / 409 as

@@ -736,6 +736,12 @@ public:
     bool SeekRzx(uint64_t frame, std::string* error = nullptr);
     bool IsRzxPlaying() const;
     rzx::SessionStatus GetRzxStatus() const;
+    /// RZX recording (rzxsession.h): the machine's state now becomes the start
+    /// snapshot, every IN and interrupt interval is recorded until StopRzxRecording(),
+    /// a reset, a snapshot load or the emulator's end; each of them writes `path`
+    rzx::RecordResult StartRzxRecording(const std::string& path);
+    rzx::RecordResult StopRzxRecording();
+    bool IsRzxRecording() const;
     /// The RZX session when a recording was played on this machine (its player
     /// kept after the end), else null: time travel records its position
     rzx::RzxSession* LoadedRzxSession();
