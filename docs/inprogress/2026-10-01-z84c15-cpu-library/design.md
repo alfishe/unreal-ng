@@ -1,8 +1,8 @@
 # Design: the Z84C15 CPU library and the engine seam
 
 Status: design, 2026-10-01. Inputs: [research-cpu-z84c15.md](../2026-09-28-sprinter/research-cpu-z84c15.md)
-(the chip facts, cited below as "research §n"), the `master-z80lib` precedent (branch
-`github/master-z80lib`, docs `docs/inprogress/2026-09-24-z80-core-upgrade/` there: it ran every
+(the chip facts, cited below as "research §n"), the `master-z80lib` precedent (the branch was
+deleted on 2026-11-30; its docs are kept in [2026-09-24-z80-core-upgrade](../2026-09-24-z80-core-upgrade/DONE.md): it ran every
 machine on unreal-z80 through a seam inside `Z80::Z80Step`, zero copy through
 `Z80CpuAttachRegisterFile`), and today's `core/src/emulator/cpu/z80.{h,cpp}`.
 
