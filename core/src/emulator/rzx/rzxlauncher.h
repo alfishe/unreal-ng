@@ -54,5 +54,8 @@ namespace rzx
         static std::string StatusLine(const SessionStatus& status);
         /// Several lines for CLI / Lua / Python printouts
         static std::string StatusText(const SessionStatus& status);
+        /// The recording in one line: "recording to /x/run.rzx: 120 frames (118 interrupts, 40 repeats),
+        /// 2410 IN values"; the last one when none records; "" when this machine never recorded
+        static std::string RecordLine(const SessionStatus& status);
     };
 }  // namespace rzx

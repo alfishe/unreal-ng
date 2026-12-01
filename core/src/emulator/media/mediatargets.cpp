@@ -320,7 +320,7 @@ MediaPlan MediaTargets::Plan(EmulatorContext* context, const FileClass& file)
     if (file.kinds.empty())
     {
         plan.refusal = file.evidence == std::vector<std::string>{"file not found"}
-                           ? "file not found: '" + file.path + "'"
+                           ? "file not found: '" + file.path + "'" + FileHelper::RelativePathHint(file.path)
                            : "'" + name + "' is not a medium, snapshot or recording this emulator knows";
         return plan;
     }

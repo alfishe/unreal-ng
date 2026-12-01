@@ -1068,3 +1068,80 @@ TEST_F(BasicEncoder_Test, TokenizeImmediate_BlanksBetweenOtherCharactersStay)
     const std::vector<uint8_t> expected = {0xF5, 'a', ' ', '+', ' ', 'b'};
     EXPECT_EQ(BasicEncoder::tokenizeImmediate("PRINT a + b"), expected);
 }
+
+/// region <ROM roles per model>
+
+namespace
+{
+/// A machine of `model` with zeroed power-on RAM, started and paused at its first frames (a fresh preset)
+std::shared_ptr<Emulator> FreshMachine(const std::string& model)
+{
+    MessageCenter::DisposeDefaultMessageCenter();
+    auto emulator = EmulatorManager::GetInstance()->CreateEmulatorWithModel(
+        "basic-roles-" + model, model, LoggerLevel::LogError, nullptr, Config::RamPowerOnOverride(RamPowerOn::Zero));
+    if (emulator)
+    {
+        emulator->StartAsync();
+        emulator->Pause();
+    }
+    return emulator;
+}
+
+void Dispose(const std::shared_ptr<Emulator>& emulator)
+{
+    if (!emulator)
+        return;
+    if (emulator->IsRunning())
+        emulator->Stop();
+    EmulatorManager::GetInstance()->RemoveEmulator(emulator->GetUUID());
+    MessageCenter::DisposeDefaultMessageCenter();
+}
+} // namespace
+
+// A 48K has its BASIC ROM alone in ROM page 0: the detector took it for the 128K menu (Pentagon page numbers), so
+// basic/inject on a 48K always answered "Failed to navigate from menu to BASIC" (POC 057 R2). A program injected into
+// a machine paused before its ROM booted must survive the boot
+TEST(BasicEncoder_RomRoles_Test, Spectrum48_InjectOnFreshMachine_SurvivesBoot)
+{
+    auto emulator = FreshMachine("48K");
+    if (!emulator)
+        GTEST_SKIP() << "Failed to create emulator";
+
+    const BasicEncoder::InjectionResult result =
+        BasicEncoder::injectProgram(emulator.get(), "10 LET s=0\n20 PRINT \"SUM=\";s\n");
+    EXPECT_TRUE(result.success) << result.message;
+    EXPECT_EQ(BasicEncoder::detectState(emulator->GetMemory()), BasicEncoder::BasicState::Basic48K);
+
+    BasicExtractor extractor;
+    EXPECT_NE(extractor.extractFromMemory(emulator->GetMemory()).find("SUM="), std::string::npos);
+    Dispose(emulator);
+}
+
+// A 128K in 48 BASIC has its BASIC ROM in page 1, the page TR-DOS takes on a Pentagon: it was reported as TR-DOS
+TEST(BasicEncoder_RomRoles_Test, Spectrum128_In48Basic_IsNotTRDOS)
+{
+    auto emulator = FreshMachine("128K");
+    if (!emulator)
+        GTEST_SKIP() << "Failed to create emulator";
+
+    BasicEncoder::BasicState state = BasicEncoder::BasicState::Unknown;
+    for (int frames = 0; frames < 200 && state != BasicEncoder::BasicState::Menu128K; frames += 4)
+    {
+        emulator->RunNFrames(4);
+        state = BasicEncoder::detectState(emulator->GetMemory());
+    }
+    ASSERT_EQ(state, BasicEncoder::BasicState::Menu128K);
+
+    for (int frames = 0; frames < 200 && state != BasicEncoder::BasicState::Basic48K; frames += 4)
+    {
+        if (state == BasicEncoder::BasicState::Menu128K)
+            BasicEncoder::navigateToBasic48K(emulator.get());
+        emulator->RunNFrames(4);
+        state = BasicEncoder::detectState(emulator->GetMemory());
+        ASSERT_NE(state, BasicEncoder::BasicState::TRDOS_Active) << "after " << frames << " frames";
+    }
+    EXPECT_EQ(state, BasicEncoder::BasicState::Basic48K);
+    Dispose(emulator);
+}
+
+/// endregion </ROM roles per model>

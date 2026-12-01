@@ -52,15 +52,44 @@
         paths[play]["post"]["responses"]["409"]["description"] =
             "model_mismatch with switch_model false (required_model, required_ram_kb), or refused (TTD recording)";
 
+        const std::string record = "/api/v1/emulator/{id}/rzx/record";
+        paths[record]["post"]["summary"] = "Record an RZX input recording";
+        paths[record]["post"]["description"] =
+            "Record from the machine's state now: the start snapshot (SZX) and every IN value and interrupt "
+            "interval, written to path (on the emulator's host) by rzx/stop, a reset, a snapshot load, a model "
+            "change or the emulator's end. Fast tape, turbo tape and fast disk read as off meanwhile. Refused while "
+            "an RZX plays, TTD records or replays, or on a machine RZX does not cover (48K, 128K, +2, +2A, +3, "
+            "Pentagon, Scorpion). An NMI or a frame over 65535 fetches ends it (the file keeps what was recorded).";
+        paths[record]["post"]["tags"].append("RZX Playback");
+        paths[record]["post"]["parameters"][0]["name"] = "id";
+        paths[record]["post"]["parameters"][0]["in"] = "path";
+        paths[record]["post"]["parameters"][0]["required"] = true;
+        paths[record]["post"]["parameters"][0]["schema"]["type"] = "string";
+        paths[record]["post"]["requestBody"]["content"]["application/json"]["schema"]["properties"]["path"]["type"] =
+            "string";
+        paths[record]["post"]["requestBody"]["content"]["application/json"]["schema"]["properties"]["path"]
+             ["description"] = "The .rzx file to write (its folder must exist)";
+        paths[record]["post"]["requestBody"]["content"]["application/json"]["schema"]["required"].append("path");
+        paths[record]["post"]["responses"]["200"]["description"] = "Recording: path (absolute), rzx (status with recording)";
+        paths[record]["post"]["responses"]["400"]["description"] = "No path";
+        paths[record]["post"]["responses"]["404"]["description"] = "Emulator not found";
+        paths[record]["post"]["responses"]["409"]["description"] =
+            "Refused: already recording, a playback, TTD, an unsupported machine, no such folder (message)";
+
         const std::string stop = "/api/v1/emulator/{id}/rzx/stop";
-        paths[stop]["post"]["summary"] = "Stop RZX playback";
-        paths[stop]["post"]["description"] = "Stop playing; the machine continues live from the reached state";
+        paths[stop]["post"]["summary"] = "Stop the RZX recording or playback";
+        paths[stop]["post"]["description"] =
+            "A recording: stop and write it (written, path, frames, bytes). A playback: stop playing; the machine "
+            "continues live from the reached state";
         paths[stop]["post"]["tags"].append("RZX Playback");
         paths[stop]["post"]["parameters"][0]["name"] = "id";
         paths[stop]["post"]["parameters"][0]["in"] = "path";
         paths[stop]["post"]["parameters"][0]["required"] = true;
         paths[stop]["post"]["parameters"][0]["schema"]["type"] = "string";
-        paths[stop]["post"]["responses"]["200"]["description"] = "stopped: whether a playback was running; rzx: status";
+        paths[stop]["post"]["responses"]["200"]["description"] =
+            "stopped: whether a recording or playback was running; written / path / frames / bytes for a recording; "
+            "rzx: status";
+        paths[stop]["post"]["responses"]["500"]["description"] = "The recording could not be written (message)";
         paths[stop]["post"]["responses"]["404"]["description"] = "Emulator not found";
 
         const std::string seek = "/api/v1/emulator/{id}/rzx/seek";
@@ -89,7 +118,8 @@
             "loaded, active, path, creator, version, snapshot, state (playing / finished / desynced / stopped), "
             "frame, total_frames, progress, block, blocks, interrupts, desyncs, first_desync {kind, frame, block, "
             "expected, actual, pc, port}, drift / max_drift (T-states between the recorded interrupt and the "
-            "machine's own), snapshots_applied (snapshot blocks between input blocks), keyframes / keyframe_bytes / keyframe_interval (for seeking back), options, reason, summary";
+            "machine's own), snapshots_applied (snapshot blocks between input blocks), keyframes / keyframe_bytes / keyframe_interval (for seeking back), options, reason, summary; "
+            "recording {active, path, frames, interrupts, repeated, in_values, reason} when this machine recorded";
         paths[status]["get"]["tags"].append("RZX Playback");
         paths[status]["get"]["parameters"][0]["name"] = "id";
         paths[status]["get"]["parameters"][0]["in"] = "path";

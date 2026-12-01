@@ -1133,14 +1133,15 @@ local status = profilers_status_all()
 
 ### RZX Playback
 
-Play RZX input recordings: the start snapshot loads, then every `IN` returns the recorded value and the interrupts follow the recording until its end, a desync (strict mode) or `rzx_stop()`; the machine then runs live. Terms and conventions: [command-interface.md §12](./command-interface.md#12-rzx-playback).
+Play RZX input recordings: the start snapshot loads, then every `IN` returns the recorded value and the interrupts follow the recording until its end, a desync (strict mode) or `rzx_stop()`; the machine then runs live. Terms and conventions: [command-interface.md §12](./command-interface.md#12-rzx-playback-and-recording).
 
 | Function | Returns | Description |
 | :--- | :--- | :--- |
 | `rzx_play(path [, options])` | table `{ok, error, message, emulator_id, model_switched, model, required_model, summary}` | Play a recording. `options`: `desync_mode` (`"strict"` / `"tolerant"`), `ei_short_frame_blocks_int`, `ld_air_parity_quirk`, `ignore_later_snapshots`, `switch_model` (default `true`). The model switches only when the interpreter follows the selected machine; an interpreter bound to one machine gets `error = "model_mismatch"` and `required_model` instead (its machine is never replaced under it). |
 | `rzx_seek(frame)` | `ok, reason` | Move to the boundary after `frame` frames (back through keyframes, forward by playing on). |
-| `rzx_stop()` | boolean | Stop playing; `false` when nothing played. |
-| `rzx_status()` | table | `loaded`, `active`, `summary`, `path`, `creator`, `state` (`playing` / `finished` / `desynced` / `stopped`), `frame`, `total_frames`, `block`, `blocks`, `interrupts`, `desyncs`, `drift`, `max_drift`, `snapshots_applied`, `keyframes`, `keyframe_bytes`, `reason`, `first_desync` `{kind, frame, expected, actual, pc}`. |
+| `rzx_record(path)` | `ok, path_or_reason` | Record from the machine's state now into `path` (§12); `rzx_stop()`, a reset or a snapshot load writes it. |
+| `rzx_stop()` | boolean | Stop the recording (`true`: written) or the playback; `false` when nothing ran. |
+| `rzx_status()` | table | `loaded`, `active`, `summary`, `path`, `creator`, `state` (`playing` / `finished` / `desynced` / `stopped`), `frame`, `total_frames`, `block`, `blocks`, `interrupts`, `desyncs`, `drift`, `max_drift`, `snapshots_applied`, `keyframes`, `keyframe_bytes`, `reason`, `first_desync` `{kind, frame, expected, actual, pc}`; `recording`, and after a recording `record_path`, `record_frames`, `record_summary`. |
 
 `snapshot_load("game.rzx")` plays a recording on the machine as it is. `snapshot_load(path [, commit | {commit = name, switch_model = bool}])` returns `ok, reason, emulator_id`: a TS-Conf program (`.spg`) on another model switches the machine to TS-Conf first unless `switch_model = false` (`emulator_id` is then the new instance). An `.szx` of another model, or a `.z80` / `.sna` the machine cannot hold (a 128K file on a 48K), switches with `switch_model = true` (or `[SNAPSHOT] SwitchModel=1` in the configuration) and is refused with the machine it needs otherwise. A script bound to one machine never switches: such a file is refused with the reason.
 

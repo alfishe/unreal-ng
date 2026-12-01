@@ -19,6 +19,7 @@
 
 #include "_helpers/rzxtestbuilder.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "_helpers/testwaithelper.h"
 #include "base/featuremanager.h"
 #include "emulator/config.h"
@@ -605,8 +606,8 @@ TEST_F(RzxSession_Test, RecordingWithoutSnapshotIsRefused)
 /// region <Seek>
 
 /// Forward: the state after seeking to frame 300 equals SkoolKit's after 300
-/// frames; back from 400: the keyframe at 250 plus 50 frames give the same.
-/// About 25 M T-states (a real recording is the point)
+/// frames; back from 400 (310 in the default run): the keyframe at 250 plus 50
+/// frames give the same. About 25 M T-states (a real recording is the point)
 TEST_F(RzxSession_Test, SeekForwardAndBackMatchesStraightPlay)
 {
     Create("48K");
@@ -616,7 +617,7 @@ TEST_F(RzxSession_Test, SeekForwardAndBackMatchesStraightPlay)
     EXPECT_EQ(Player().FramesDone(), 300u);
     CompareWith(Fixture("oracle/ericfloaters-300.z80"), "48K");
 
-    ASSERT_TRUE(_emulator->SeekRzx(400, &error)) << error;
+    ASSERT_TRUE(_emulator->SeekRzx(TestTier::Pick<uint64_t>(310, 400), &error)) << error;
     ASSERT_TRUE(_emulator->SeekRzx(300, &error)) << error;
     EXPECT_EQ(Player().FramesDone(), 300u);
     CompareWith(Fixture("oracle/ericfloaters-300.z80"), "48K");
@@ -626,7 +627,8 @@ TEST_F(RzxSession_Test, SeekForwardAndBackMatchesStraightPlay)
     EXPECT_EQ(status.player.desyncs, 0u);
 }
 
-/// After the end the playback can be sought back into and plays on
+/// After the end the playback can be sought back into and plays on: to frame 50
+/// in the default run, to the end again and SkoolKit's state there in the long tier
 TEST_F(RzxSession_Test, SeekBackAfterTheEndResumesThePlayback)
 {
     Create("48K");
@@ -638,18 +640,27 @@ TEST_F(RzxSession_Test, SeekBackAfterTheEndResumesThePlayback)
     ASSERT_TRUE(_emulator->SeekRzx(0, &error)) << error;
     EXPECT_TRUE(_emulator->IsRzxPlaying());
     EXPECT_EQ(Player().FramesDone(), 0u);
+    if (!TestTier::Long())
+    {
+        ASSERT_TRUE(_emulator->SeekRzx(50, &error)) << error;
+        EXPECT_TRUE(_emulator->IsRzxPlaying()) << "the playback goes on";
+        EXPECT_EQ(Player().FramesDone(), 50u);
+        EXPECT_EQ(_emulator->GetRzxStatus().player.desyncs, 0u);
+        return;
+    }
     ASSERT_TRUE(_emulator->SeekRzx(300, &error)) << error;
     CompareWith(Fixture("oracle/ericfloaters-300.z80"), "48K");
 }
 
 /// The player owns the keyframes: a stop frees them, a new recording starts
-/// with its own frame 0 only
+/// with its own frame 0 only. Keyframes every 250 frames: frame 0 and 250 by
+/// frame 300 (the default run), 500 too by frame 600 (the long tier)
 TEST_F(RzxSession_Test, KeyframesAreFreedOnStopAndReplacedByANewPlayback)
 {
     Create("48K");
     ASSERT_TRUE(_emulator->PlayRzx(Fixture("archive/garfield.rzx")).Ok());
-    ASSERT_TRUE(_emulator->SeekRzx(600));
-    EXPECT_EQ(_emulator->GetRzxStatus().player.keyframes, 3u);
+    ASSERT_TRUE(_emulator->SeekRzx(TestTier::Pick<uint64_t>(300, 600)));
+    EXPECT_EQ(_emulator->GetRzxStatus().player.keyframes, TestTier::Pick<uint64_t>(2, 3));
     EXPECT_GT(_emulator->GetRzxStatus().player.keyframeBytes, 0u);
 
     ASSERT_TRUE(_emulator->PlayRzx(Fixture("archive/garfield.rzx")).Ok());
@@ -664,26 +675,28 @@ TEST_F(RzxSession_Test, KeyframesAreFreedOnStopAndReplacedByANewPlayback)
 
 /// A long seek runs on another thread while the status stays readable (the
 /// GUI polls it during a seek: it must never wait for the seek to finish).
-/// 1000 frames of play (about 0.5 s): long enough to be seen under way
+/// 300 frames of play in the default run (about 0.3 s), 1000 in the long tier:
+/// long enough to be seen under way
 TEST_F(RzxSession_Test, StatusStaysReadableDuringASeek)
 {
     Create("48K");
     ASSERT_TRUE(_emulator->PlayRzx(Fixture("archive/ericfloaters.rzx")).Ok());
+    const uint64_t target = TestTier::Pick<uint64_t>(300, 1000);
     std::atomic<bool> done{false};
-    std::thread seek([this, &done]() {
-        _emulator->SeekRzx(1000);
+    std::thread seek([this, &done, target]() {
+        _emulator->SeekRzx(target);
         done = true;
     });
     // Frames advance under the running seek, read without blocking
-    const bool progressed = TestWait::For([this, &done]() {
+    const bool progressed = TestWait::For([this, &done, target]() {
         const uint64_t frame = _emulator->GetRzxStatus().player.frame;
-        return done || (frame > 0 && frame < 1000);
+        return done || (frame > 0 && frame < target);
     });
     const bool sawProgress = !done;
     seek.join();
     EXPECT_TRUE(progressed);
     EXPECT_TRUE(sawProgress) << "the status read waited for the whole seek";
-    EXPECT_EQ(_emulator->GetRzxStatus().player.frame, 1000u);
+    EXPECT_EQ(_emulator->GetRzxStatus().player.frame, target);
 }
 
 /// endregion </Seek>
@@ -770,11 +783,21 @@ TEST_F(RzxSession_Test, SnapshotBlockForAnotherMachineStops)
 /// Eric's first 300 frames, then SkoolKit's state at frame 300 as a snapshot
 /// block with the next 300 frames: the machine after 600 frames equals
 /// SkoolKit's on the same file; a seek back across the block boundary replays
-/// through the snapshot. About 30 M T-states (a real recording)
+/// through the snapshot. About 30 M T-states (a real recording): the long tier.
+/// The default run seeks forward to 450 through the snapshot block (about 15 M)
 TEST_F(RzxSession_Test, TwoBlockRecordingMatchesSkoolKit)
 {
     Create("48K");
     ASSERT_TRUE(_emulator->PlayRzx(Fixture("cases/multiload-join.rzx")).Ok());
+    if (!TestTier::Long())
+    {
+        std::string error;
+        ASSERT_TRUE(_emulator->SeekRzx(450, &error)) << error;
+        EXPECT_EQ(_emulator->GetRzxStatus().player.frame, 450u);
+        EXPECT_EQ(_emulator->GetRzxStatus().player.desyncs, 0u);
+        CompareWith(Fixture("cases/multiload-join-450.z80"), "48K");   // frames 300-450 ran from the snapshot block
+        return;
+    }
     PlayToFrame(0);
     EXPECT_EQ(_emulator->GetRzxStatus().player.snapshotsApplied, 1u);
     CompareWith(Fixture("cases/multiload-join-600.z80"), "48K");
@@ -910,8 +933,9 @@ TEST_F(RzxSession_Test, PentagonRecordingPlaysWithoutDesync)
     Create("PENTAGON");
     const PlayResult result = _emulator->PlayRzx(Fixture("archive/darkwingduck.rzx"));
     ASSERT_TRUE(result.Ok()) << result.message;
+    // The whole recording with UNREAL_RZX_FULL=1, 300 frames in the long tier, 100 in the default run
     const char* full = std::getenv("UNREAL_RZX_FULL");
-    PlayToFrame(full && std::strcmp(full, "1") == 0 ? 0 : 300);
+    PlayToFrame(full && std::strcmp(full, "1") == 0 ? 0 : TestTier::Pick<uint64_t>(100, 300));
     EXPECT_EQ(_emulator->GetRzxStatus().player.desyncs, 0u);
 }
 

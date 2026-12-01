@@ -28,8 +28,9 @@
     paths["/api/v1/emulator/{id}/listing/load"]["post"]["summary"] = "Load sjasmplus .lst listing";
     paths["/api/v1/emulator/{id}/listing/load"]["post"]["tags"].append("Debug Commands");
     paths["/api/v1/emulator/{id}/listing/load"]["description"] =
-        "Parse a sjasmplus .lst file into address-to-source-line mappings for "
-        "source-level stepping. Optionally clears a previously loaded listing.";
+        "Parse a sjasmplus .lst file (INCLUDEd files too) into address-to-source-line mappings for "
+        "source-level stepping. It replaces a previously loaded listing. Its labels join the label manager as the "
+        "symbol set listing:<path> and come back in labels[].";
     paths["/api/v1/emulator/{id}/listing/load"]["post"]["parameters"][0]["name"] = "id";
     paths["/api/v1/emulator/{id}/listing/load"]["post"]["parameters"][0]["in"] = "path";
     paths["/api/v1/emulator/{id}/listing/load"]["post"]["parameters"][0]["required"] = true;
@@ -39,7 +40,8 @@
     paths["/api/v1/emulator/{id}/listing/load"]["post"]["requestBody"]["content"]["application/json"]["schema"]
         ["properties"]["clear"]["type"] = "boolean";
     paths["/api/v1/emulator/{id}/listing/load"]["post"]["responses"]["200"]["description"] =
-        "Listing loaded (line/address range statistics)";
+        "Listing loaded: line/address range statistics, main_file (the file line numbers refer to), "
+        "labels[] {name, value, kind code|data|const, line, file}";
 
     paths["/api/v1/emulator/{id}/listing/source_at"]["get"]["summary"] = "Source line covering an address";
     paths["/api/v1/emulator/{id}/listing/source_at"]["get"]["tags"].append("Debug Commands");

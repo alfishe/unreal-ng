@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -28,6 +29,7 @@
 #include "emulator/sound/soundmanager.h"
 #include "loaders/snapshot/machinestatetransfer.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "_helpers/trdostesthelper.h"
 
 using Status = MachineStateTransfer::ItemStatus;
@@ -716,14 +718,22 @@ namespace
 }
 
 /// Every creatable model clones into itself: every mappable page, the whole Z80 view (ROM included), the CPU,
-/// and both machines stay identical while they run. Slow (~0.5 s): two instances of every model
+/// and both machines stay identical while they run. Two instances of every model in the long tier (~2 s); the
+/// default run takes one model of each memory map family (~0.6 s)
 TEST_F(MachineStateTransfer_Test, everyModelClonesEveryPageAndContinuesIdentically)
 {
     const std::vector<std::string> models = CreatableModels();
     ASSERT_GE(models.size(), 8u) << "the creatable model list shrank";
+    // The 48K (banks 5, 2, 0 of three pages), the +3 (all-RAM modes), the Scorpion, the ATM3, TS-Conf, the Next and
+    // the Sprinter (pagers and RAM sizes of their own)
+    const std::vector<std::string> sample = {"48K", "PLUS3", "SCORPION", "ATM3", "TSL", "NEXT", "SPRINTER"};
 
+    size_t cloned = 0;
     for (const std::string& model : models)
     {
+        if (!TestTier::Long() && std::find(sample.begin(), sample.end(), model) == sample.end())
+            continue;
+        cloned++;
         SCOPED_TRACE(model);
         auto a = Create(model);
         auto b = Create(model);
@@ -751,13 +761,17 @@ TEST_F(MachineStateTransfer_Test, everyModelClonesEveryPageAndContinuesIdentical
         EmulatorManager::GetInstance()->RemoveEmulator(a->GetId());
         EmulatorManager::GetInstance()->RemoveEmulator(b->GetId());
     }
+    EXPECT_GE(cloned, TestTier::Long() ? models.size() : sample.size()) << "a sampled model is no longer creatable";
 }
 
 /// Every pair of creatable models: when the target accepts the state, the program sees exactly the RAM it saw on
-/// the source (#4000-#FFFF; ROM sets differ by model) and the same CPU. Refusals must say why. Slow (~0.5 s):
-/// one instance per model, every ordered pair transferred
+/// the source (#4000-#FFFF; ROM sets differ by model) and the same CPU. Refusals must say why. One instance per
+/// model; every ordered pair in the long tier (~2 s), in the default run every pair with a 48K, a 128K or a
+/// Pentagon on one side (every model still moves both ways, ~0.5 s)
 TEST_F(MachineStateTransfer_Test, everyModelPairKeepsTheProgramsView)
 {
+    const std::vector<std::string> hubs = {"48K", "128k", "PENTAGON"};
+    auto isHub = [&hubs](const std::string& model) { return std::find(hubs.begin(), hubs.end(), model) != hubs.end(); };
     const std::vector<std::string> models = CreatableModels();
     std::vector<std::shared_ptr<Emulator>> machines;
     for (const std::string& model : models)
@@ -772,7 +786,7 @@ TEST_F(MachineStateTransfer_Test, everyModelPairKeepsTheProgramsView)
     {
         for (size_t t = 0; t < machines.size(); t++)
         {
-            if (s == t)
+            if (s == t || (!TestTier::Long() && !isHub(models[s]) && !isHub(models[t])))
                 continue;
             SCOPED_TRACE(models[s] + " -> " + models[t]);
             EmulatorContext& source = Ctx(machines[s]);
@@ -800,7 +814,11 @@ TEST_F(MachineStateTransfer_Test, everyModelPairKeepsTheProgramsView)
 /// first (EnterSpectrum128Paging), then #7FFD is replayed through their own decoder
 TEST_F(MachineStateTransfer_Test, a128kStateMovesIntoTheAtmAndProfiBoards)
 {
-    for (const char* model : {"ATM710", "ATM3", "ATM450", "PROFI", "PROFI3", "P2666"})
+    // One board of each family in the default run (the ATM pager, the Profi, the Pentagon 2.666), all in the long tier
+    const std::vector<const char*> boards =
+        TestTier::Long() ? std::vector<const char*>{"ATM710", "ATM3", "ATM450", "PROFI", "PROFI3", "P2666"}
+                         : std::vector<const char*>{"ATM3", "PROFI", "P2666"};
+    for (const char* model : boards)
     {
         SCOPED_TRACE(model);
         auto a = Create("128k");

@@ -17,6 +17,7 @@
 #include "emulator/io/fdc/diskautostart.h"
 #include "emulator/notifications.h"
 #include "loaders/rzx/rzxreader.h"
+#include "loaders/rzx/rzxwriter.h"
 #include "loaders/snapshot/szx/loaderszx.h"
 #include "loaders/snapshot/szx/szxreader.h"
 #include "loaders/snapshot/szx/szxwriter.h"
@@ -78,6 +79,10 @@ namespace rzx
 
     RzxSession::~RzxSession()
     {
+        // The emulator goes (its loop no longer steps): a recording keeps what it has
+        if (IsRecording())
+            FinishRecording("the emulator closed");
+        UninstallRecorder();
         Uninstall();
     }
 
@@ -229,6 +234,13 @@ namespace rzx
             result.error = PlayError::UnsupportedMachine;
             result.message = reason;
             PostEvent("failed", reason);
+            return result;
+        }
+        if (IsRecording())
+        {
+            result.error = PlayError::Refused;
+            result.message = "an RZX recording is being made: stop it first";
+            PostEvent("failed", result.message);
             return result;
         }
 
@@ -565,7 +577,209 @@ namespace rzx
         }
         if (_player)
             status.player = _player->Status();
+        status.recording = _recorderInstalled;
+        status.recordPath = _recordPath;
+        status.recorder = _recorder ? _recorder->Status() : _lastRecorderStatus;
         return status;
+    }
+
+    RecordResult RzxSession::StartRecording(const std::string& path)
+    {
+        RecordResult result;
+        if (path.empty())
+        {
+            result.message = "no file name for the recording";
+            return result;
+        }
+        result.path = FileHelper::AbsolutePath(path);
+        if (IsRecording())
+        {
+            result.message = "already recording to " + _recordPath;
+            return result;
+        }
+        if (IsActive())
+        {
+            result.message = "an RZX recording plays: stop the playback first";
+            return result;
+        }
+        std::string reason;
+        if (!MachineSupported(_context, reason))
+        {
+            result.message = reason;
+            return result;
+        }
+        if (ttd::ITimeTravelHooks* ttd = _context->pTimeTravelHooks; ttd && (ttd->IsRecording() || ttd->IsReplayActive()))
+        {
+            result.message = "TTD is recording or replaying history: stop it first";
+            return result;
+        }
+        const std::filesystem::path folder = FileHelper::ToFsPath(result.path).parent_path();
+        std::error_code ec;
+        if (!folder.empty() && !std::filesystem::is_directory(folder, ec))
+        {
+            result.message = "folder not found: " + FileHelper::FromFsPath(folder);
+            return result;
+        }
+
+        // The machine stays still from the start snapshot to the hooks
+        // The CPU held (Emulator::CpuHold): the pause is left as it was, nothing is broadcast
+        std::optional<Emulator::CpuHold> hold;
+        hold.emplace(_emulator, "rzx record");
+
+        Snapshot snapshot;
+        snapshot.extension = "szx";
+        snapshot.compressed = true;
+        if (!CaptureState(snapshot.data))
+        {
+            result.message = "the machine state could not be captured as SZX";
+            return result;
+        }
+
+        // The input block starts where the snapshot does, counted from the INT; a start inside the INT pulse leaves
+        // that pulse alone (the snapshot holds whether its interrupt was taken)
+        Z80& cpu = *_context->pCore->GetZ80();
+        auto recorder = std::make_unique<RzxRecorder>(LoaderSZX::IntCountFromFramePosition(_context, cpu.t));
+        recorder->pulseHandled = cpu.InIntPulse(cpu.t);
+        recorder->onEnded = [this](RzxRecorder& ended) { OnRecorderEnded(ended); };
+        {
+            std::lock_guard<std::mutex> lock(_mutex);
+            _recorder = std::move(recorder);
+            _recordPath = result.path;
+            _recordSnapshot = std::move(snapshot);
+            _lastRecorderStatus = {};
+        }
+        InstallRecorder();
+
+        result.ok = true;
+        result.message = "recording to " + result.path;
+        PostRecordEvent("record-started", result.path);
+        hold.reset();
+        return result;
+    }
+
+    RecordResult RzxSession::StopRecording(const std::string& reason)
+    {
+        if (!IsRecording())
+        {
+            RecordResult result;
+            result.message = "no RZX recording is being made";
+            return result;
+        }
+        // The CPU held (Emulator::CpuHold): the pause is left as it was, nothing is broadcast
+        std::optional<Emulator::CpuHold> hold;
+        hold.emplace(_emulator, "rzx record stop");
+        RecordResult result = FinishRecording(reason);
+        hold.reset();
+        return result;
+    }
+
+    bool RzxSession::IsRecording() const
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        return _recorderInstalled;
+    }
+
+    RecordResult RzxSession::LastRecording() const
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        return _lastRecording;
+    }
+
+    RecordResult RzxSession::FinishRecording(const std::string& reason)
+    {
+        RzxRecorder* recorder = nullptr;
+        File file;
+        RecordResult result;
+        {
+            std::lock_guard<std::mutex> lock(_mutex);
+            recorder = _recorder.get();
+            result.path = _recordPath;
+            if (recorder)
+                file.snapshots.push_back(_recordSnapshot);
+        }
+        if (!recorder)
+        {
+            result.message = "no RZX recording is being made";
+            return result;
+        }
+        UninstallRecorder();
+        recorder->Stop();
+        const RecorderStatus status = recorder->Status();
+
+        file.major = 0;
+        file.minor = 12;
+        file.hasCreator = true;
+        file.creator = {"Unreal-NG", 1, 0};
+        file.inputs.push_back(recorder->TakeBlock());
+        file.order = {{BlockType::Snapshot, 0}, {BlockType::Input, 0}};
+
+        std::string error;
+        result.frames = status.frames;
+        const std::string why = status.stopReason.empty() ? reason : status.stopReason;
+        if (RzxWriter::WriteFile(file, result.path, error))
+        {
+            result.ok = true;
+            result.bytes = FileHelper::GetFileSize(result.path);
+            result.message = std::to_string(status.frames) + " frames written to " + result.path + " (" + why + ")";
+        }
+        else
+        {
+            result.message = "the recording was not written: " + error;
+        }
+        {
+            // The recorder stays (the emulation thread may be inside its step when it ended on its own): a new
+            // recording replaces it
+            std::lock_guard<std::mutex> lock(_mutex);
+            _lastRecorderStatus = status;
+            _lastRecording = result;
+        }
+        PostRecordEvent(result.ok ? "record-stopped" : "record-failed", result.message);
+        return result;
+    }
+
+    void RzxSession::InstallRecorder()
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        if (_recorderInstalled || !_recorder)
+            return;
+        // The shortcuts that change the CPU path stay out of the recording, as they do of a playback: the disk
+        // autostart rewrite is disarmed; fast tape / turbo tape / fast disk read as off while rzxRecorder is set
+        if (_context->pDiskAutostart)
+            _context->pDiskAutostart->Disarm();
+        _context->rzxRecorder = _recorder.get();
+        _context->rzxIn = _recorder.get();
+        _context->SetStepWork(EmulatorContext::kStepWorkRzxRecord, true);
+        _recorderInstalled = true;
+    }
+
+    void RzxSession::UninstallRecorder()
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        if (!_recorderInstalled)
+            return;
+        _context->SetStepWork(EmulatorContext::kStepWorkRzxRecord, false);
+        _context->rzxRecorder = nullptr;
+        _context->rzxIn = nullptr;
+        _recorderInstalled = false;
+    }
+
+    void RzxSession::OnRecorderEnded(RzxRecorder& recorder)
+    {
+        // Emulation thread, at the end of a step: the machine goes on live, the file keeps what was recorded
+        FinishRecording(recorder.Status().stopReason);
+    }
+
+    void RzxSession::PostRecordEvent(const std::string& event, const std::string& message)
+    {
+        uint64_t frames = 0;
+        std::string path;
+        {
+            std::lock_guard<std::mutex> lock(_mutex);
+            frames = _recorder ? _recorder->Status().frames : 0;
+            path = _recordPath;
+        }
+        MessageCenter::DefaultMessageCenter().Post(
+            NC_RZX_PLAYBACK, new RzxPlaybackPayload(_emulator.GetId(), event, message, frames, 0, path));
     }
 
     void RzxSession::Install()
@@ -588,6 +802,7 @@ namespace rzx
             _context->pDiskAutostart->Disarm();
 
         _context->rzxPlayer = _player.get();
+        _context->rzxIn = _player.get();
         _context->SetStepWork(EmulatorContext::kStepWorkRzx, true);
         _installed = true;
     }
@@ -600,6 +815,7 @@ namespace rzx
 
         _context->SetStepWork(EmulatorContext::kStepWorkRzx, false);
         _context->rzxPlayer = nullptr;
+        _context->rzxIn = nullptr;
         if (_context->pCore && _context->pCore->GetZ80())
             _context->pCore->GetZ80()->frameIntMasked = _savedFrameIntMasked;
         _installed = false;

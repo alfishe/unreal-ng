@@ -35,6 +35,16 @@ namespace mcp
 
 namespace
 {
+/// "game.asm:102 0x8092 ld a,(paddle_x)": a listing line as the text answers show it
+std::string ListingLineText(const Json::Value& line)
+{
+    std::string text = line["file"].isString() ? line["file"].asString() + ":" : "line ";
+    text += std::to_string(line["line"].asInt());
+    if (line["has_code"].asBool())
+        text += " " + Hex16(line["address"].asUInt());
+    return text + "  " + line["source"].asString();
+}
+
 
 /// The manage_symbols actions: the schema enum and the unknown-action answer read this one list
 const std::vector<std::string>& ManageSymbolsActions()
@@ -84,7 +94,7 @@ void RegisterManageSymbolsImpl(ToolRegistry& registry)
     schema["properties"]["to"]["description"] = "list / export: only CPU addresses up to this one";
     schema["properties"]["limit"]["type"] = "integer";
     schema["properties"]["limit"]["default"] = 100;
-    schema["properties"]["limit"]["description"] = "list: labels written in the text (1..2000; structuredContent has every match)";
+    schema["properties"]["limit"]["description"] = "list: labels written in the text (1..2000; response_format json gives every match)";
     schema["properties"]["kinds"]["type"] = "string";
     schema["properties"]["kinds"]["description"] = "export: only these kinds, a comma list (code, data, const, entry ... or a file's own type word)";
     schema["properties"]["pages"]["type"] = "string";
@@ -276,7 +286,47 @@ void RegisterManageSymbolsImpl(ToolRegistry& registry)
                 {
                     body["clear"] = args["clear"].asBool();
                 }
-                ResolveAndForward(args, "POST", "/listing/load", &body, caller, "Listing loaded", done);
+                // The text names the program's labels: agents grepped the .lst for them (agent efficiency R5)
+                ResolveAndForward(args, "POST", "/listing/load", &body, caller, "Listing loaded", [done](ToolResult result) {
+                    if (result.isError)
+                    {
+                        done(std::move(result));
+                        return;
+                    }
+                    const Json::Value& r = result.structured;
+                    const Json::Value& labels = r["labels"];
+                    std::ostringstream out;
+                    out << result.text << ": ";
+                    if (r["main_file"].isString() && !r["main_file"].asString().empty())
+                        out << r["main_file"].asString() << ", ";
+                    out << r["lines"].asUInt() << " lines";
+                    if (r["code_lines"].asUInt() > 0)
+                        out << ", code " << Hex16(r["min_address"].asUInt()) << "-" << Hex16(r["max_address"].asUInt()) << " ("
+                            << r["total_bytes"].asUInt() << " bytes)";
+                    out << "; " << labels.size() << " labels"
+                        << (labels.empty() ? "" : " (they also name addresses in disassembly, breakpoints and resolve)");
+                    constexpr Json::ArrayIndex kShown = 150;
+                    Json::ArrayIndex shown = 0;
+                    for (const char* kind : {"code", "data", "const"})
+                    {
+                        std::string row;
+                        for (const Json::Value& label : labels)
+                        {
+                            if (label["kind"].asString() != kind || shown == kShown)
+                                continue;
+                            row += (row.empty() ? "" : ", ") + label["name"].asString() + " " + Hex16(label["value"].asUInt());
+                            ++shown;
+                        }
+                        if (!row.empty())
+                            out << "\n" << kind << ": " << row;
+                    }
+                    if (labels.size() > shown)
+                        out << "\n... " << labels.size() - shown << " more: manage_symbols list name:<part>";
+                    if (r["code_lines"].asUInt() == 0)
+                        out << "\nNo line emits code: is it an assembler listing (sjasmplus --lst)?";
+                    result.text = out.str();
+                    done(std::move(result));
+                });
                 return;
             }
 
@@ -292,7 +342,18 @@ void RegisterManageSymbolsImpl(ToolRegistry& registry)
                 {
                     query += "&context=" + std::to_string(args["context"].asUInt());
                 }
-                ResolveAndForward(args, "GET", "/listing/source_at" + query, nullptr, caller, "Source line", done);
+                ResolveAndForward(args, "GET", "/listing/source_at" + query, nullptr, caller, "Source line", [done](ToolResult result) {
+                    if (!result.isError)
+                    {
+                        const Json::Value& r = result.structured;
+                        const int hit = r["line"]["line"].asInt();
+                        std::string text = result.text + " of " + Hex16(r["address"].asUInt()) + ": " + ListingLineText(r["line"]);
+                        for (const Json::Value& line : r["context"])
+                            text += std::string("\n") + (line["line"].asInt() == hit ? "> " : "  ") + ListingLineText(line);
+                        result.text = text;
+                    }
+                    done(std::move(result));
+                });
                 return;
             }
 
@@ -304,7 +365,16 @@ void RegisterManageSymbolsImpl(ToolRegistry& registry)
                     body["max_tstates"] = args["max_tstates"].asUInt64();
                 }
                 ResolveAndForward(args, "POST", "/listing/step_line", body.isNull() ? nullptr : &body, caller,
-                                  "Stepped to next source line", done);
+                                  "Stepped to next source line", [done](ToolResult result) {
+                                      const Json::Value& r = result.structured;
+                                      if (!result.isError && r["message"].isString())
+                                      {
+                                          result.text = r["message"].asString();
+                                          if (r.isMember("to_line"))
+                                              result.text += ": " + ListingLineText(r["to_line"]);
+                                      }
+                                      done(std::move(result));
+                                  });
                 return;
             }
 
@@ -321,7 +391,16 @@ void RegisterManageSymbolsImpl(ToolRegistry& registry)
                 {
                     body["max_tstates"] = args["max_tstates"].asUInt64();
                 }
-                ResolveAndForward(args, "POST", "/listing/run_to_line", &body, caller, "Ran to source line", done);
+                ResolveAndForward(args, "POST", "/listing/run_to_line", &body, caller, "Ran to source line", [done](ToolResult result) {
+                    const Json::Value& r = result.structured;
+                    if (!result.isError && r["message"].isString())
+                    {
+                        result.text = r["message"].asString();
+                        if (r.isMember("target_line"))
+                            result.text += ": " + ListingLineText(r["target_line"]);
+                    }
+                    done(std::move(result));
+                });
                 return;
             }
 

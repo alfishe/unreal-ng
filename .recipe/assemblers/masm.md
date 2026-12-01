@@ -61,7 +61,7 @@ Screenshots right after a `skip_until` show the last presented frame: run one fr
 
 Instance: `emulator_manage {"action":"create","model":"PENTAGON"}` (or an existing one; with several instances
 pass its id as `target`, `"auto"` refuses). `skip_until` has no MCP action: `invoke_api` calls it, and its answer is
-in `structuredContent.body` (`hit`, `pc`). Both blocks below were run line by line over MCP on 2026-10-10 (the key
+in its text and, with `response_format:"json"`, in `body` (`hit`, `pc`). Both blocks below were run line by line over MCP on 2026-10-10 (the key
 lines with the pattern above): the bytes, then the edited file on the disk.
 
 ```text

@@ -7,7 +7,11 @@
 /// TimeTravelManager, recording a twin machine, was the reference.)
 ///
 /// Boots a machine and replays tens of frames: slower than the 50 ms
-/// guideline, one acceptance check per scenario.
+/// guideline, one acceptance check per scenario. The fixture creates machine B
+/// only; the twin (machine A) is created by the few tests that use it (A()).
+/// The default run fits the GS and TurboSound slot cards (the GS for its port
+/// journals, the TSFM for its render cursor); the long tier fits every card of
+/// the shipped config, MoonSound included (TestTier).
 
 #include <gtest/gtest.h>
 
@@ -27,6 +31,7 @@
 #include "_helpers/gsslot.h"
 #include "_helpers/soundcardscope.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "common/filehelper.h"
 #include "base/featuremanager.h"
 #include "debugger/ttd/engine/ttdrecordingwriter.h"
@@ -113,8 +118,9 @@ constexpr uint16_t kLoopStorePc = 0x8008;
 class TimeTravelController_Test : public ::testing::Test
 {
 protected:
-    SoundCardScope _soundCards;
-    Emulator* _a = nullptr;   ///< a twin of _b (the same program and RAM), recording with its own controller
+    // The MoonSound (an OPL4 synthesized every frame, its state in every checkpoint and capture) in the long tier only
+    SoundCardScope _soundCards{TestTier::Long() ? TestSound::All : TestSound::GeneralSound | TestSound::TurboSound};
+    Emulator* _a = nullptr;   ///< a twin of _b (the same program and RAM), recording with its own controller; A()
     Emulator* _b = nullptr;   ///< records with _controller
     std::unique_ptr<ttd::TimeTravelController> _controller;
 
@@ -150,16 +156,8 @@ protected:
 
     void SetUp() override
     {
-        _a = StartMachine();
         _b = StartMachine();
-        ASSERT_NE(_a, nullptr);
         ASSERT_NE(_b, nullptr);
-        ASSERT_NE(_a->GetContext()->pTimeTravelController, nullptr);
-        // Power-on RAM is randomized per machine: start both from the same bytes
-        Memory* ma = _a->GetContext()->pMemory;
-        Memory* mb = _b->GetContext()->pMemory;
-        const size_t ramBytes = size_t(MAX_RAM_PAGES) * 0x4000;
-        std::memcpy(mb->RAMPageAddress(0), ma->RAMPageAddress(0), ramBytes);
         // Machine B's core calls the test's controller (its own stays idle)
         _controller = std::make_unique<ttd::TimeTravelController>(_b->GetContext());
         _b->GetContext()->pTimeTravelHooks = _controller.get();
@@ -178,6 +176,22 @@ protected:
         }
         if (_a)
             EmulatorTestHelper::CleanupEmulator(_a);
+    }
+
+    /// Machine A, created on the first call: a twin of machine B as the fixture started it (the same program; the
+    /// power-on RAM, randomized per machine, copied from B). Call it before machine B runs when A is to be its twin
+    Emulator* A()
+    {
+        if (_a)
+            return _a;
+        _a = StartMachine();
+        if (!_a || !_a->GetContext()->pTimeTravelController)
+            return nullptr;
+        const size_t ramBytes = size_t(MAX_RAM_PAGES) * 0x4000;
+        Memory* ma = _a->GetContext()->pMemory;
+        Memory* mb = _b->GetContext()->pMemory;
+        std::memcpy(ma->RAMPageAddress(0), mb->RAMPageAddress(0), ramBytes);
+        return _a;
     }
 
     ttd::TimeTravelController* Twin() const { return _a->GetContext()->pTimeTravelController; }
@@ -212,6 +226,8 @@ protected:
     /// same run with its own controller, the write journal on
     void Record(bool journal = false, bool twin = false)
     {
+        if (twin)
+            ASSERT_NE(A(), nullptr);
         _controller->SetEnableWriteJournal(journal);
         ASSERT_TRUE(_controller->StartRecording());
         if (twin)
@@ -1064,6 +1080,7 @@ TEST_F(TimeTravelController_Test, ASnapshotLoadEndsAPausedRecordingToo)
 /// new one starts at the next frame boundary only with the `ttdrestart` feature on (default off). The black box always starts one
 TEST_F(TimeTravelController_Test, EveryEndingOperationFollowsTheOneRule)
 {
+    ASSERT_NE(A(), nullptr);   // the source of the machine change
     const std::string path = TestPathHelper::GetUniqueTestScratchPath("d40-rule.z80");
     ASSERT_TRUE(_b->SaveSnapshot(path));
     FeatureManager* features = _b->GetFeatureManager();
@@ -1098,6 +1115,7 @@ TEST_F(TimeTravelController_Test, EveryEndingOperationFollowsTheOneRule)
 /// stays off, a black box starts a new session at the next frame boundary
 TEST_F(TimeTravelController_Test, AMachineChangeEndsTheSession)
 {
+    ASSERT_NE(A(), nullptr);   // the source of the transfers
     for (const ttd::TTDGuardedAction action : {ttd::TTDGuardedAction::LoadRom,
                                                ttd::TTDGuardedAction::SwitchGsCard, ttd::TTDGuardedAction::SwitchModel,
                                                ttd::TTDGuardedAction::ChangeSlots})
@@ -1476,7 +1494,7 @@ TEST_F(TimeTravelController_Test, RunningFromAMidFrameFirstCheckpointIsExact)
 /// a discard and a clean close of the instance delete it (a crash would leave it
 /// to the startup cleanup). A black box keeps every segment file: its window
 /// only bounds memory (the two tiers, P3)
-/// ~150 ms: the fixture boots two machines (~100 ms in every test here)
+/// The fixture creates one machine (the twin only where a test asks for it, A())
 TEST_F(TimeTravelController_Test, RecordingFoldersLiveAsLongAsTheirSession)
 {
     const std::string root = TestPathHelper::GetUniqueTestScratchPath("ttd-recordings");
@@ -1533,9 +1551,13 @@ TEST_F(TimeTravelController_Test, RecordingFoldersLiveAsLongAsTheirSession)
 TEST_F(TimeTravelController_Test, ResumingFromThePastKeepsTheRecordingFolder)
 {
     _controller->SetShadowRecordingRoot(TestPathHelper::GetUniqueTestScratchPath("ttd-recordings-resume"));
-    _controller->SetHistoryLimit(800, 0);   // segments of 100 frames: the cut lands in the second file
+    // Segments of an eighth of the window: 100 frames in the long tier (800, 260 frames recorded, the resume from
+    // frame 150 and 20 frames on), 10 in the default run (80, 26 frames, frame 15, 5 frames): the same three trunk
+    // files, the cut in the second one, the branch shorter than a segment
+    const uint32_t scale = TestTier::Pick(1u, 10u);
+    _controller->SetHistoryLimit(80 * scale, 0);
     ASSERT_TRUE(_controller->StartRecording());
-    _b->RunNFrames(260, /*skipBreakpoints=*/true);
+    _b->RunNFrames(26 * scale, /*skipBreakpoints=*/true);
     const std::string folder = _controller->ShadowRecordingFolder();
     ASSERT_FALSE(folder.empty());
     auto segmentFiles = [&folder]() {
@@ -1555,8 +1577,8 @@ TEST_F(TimeTravelController_Test, ResumingFromThePastKeepsTheRecordingFolder)
     const std::vector<uint8_t> firstBytes = readBytes(firstFile);
 
     const size_t trunkCheckpoints = _controller->GetCheckpointCount();
-    ASSERT_TRUE(_controller->ResumeRecordingFrom(_controller->GetCheckpoint(150)->time));
-    _b->RunNFrames(20, /*skipBreakpoints=*/true);
+    ASSERT_TRUE(_controller->ResumeRecordingFrom(_controller->GetCheckpoint(15 * scale)->time));
+    _b->RunNFrames(TestTier::Pick(5u, 20u), /*skipBreakpoints=*/true);
     _controller->StopRecording();
 
     // The resume forks a branch: the folder keeps the trunk it wrote, complete (the old future included); the
@@ -1564,7 +1586,7 @@ TEST_F(TimeTravelController_Test, ResumingFromThePastKeepsTheRecordingFolder)
     EXPECT_EQ(_controller->ShadowRecordingFolder(), folder) << "the session keeps its folder";
     EXPECT_EQ(_controller->Branches().Count(), 2u);
     std::vector<std::string> files = segmentFiles();
-    ASSERT_EQ(files.size(), 4u) << "the trunk's frames 0-260 in files of 100, the branch's file";
+    ASSERT_EQ(files.size(), 4u) << "the trunk's frames in three files, the branch's file";
     EXPECT_NE(files.back().find("segment-0003-b1.ttd"), std::string::npos) << files.back();
     files.pop_back();
     EXPECT_EQ(readBytes(firstFile), firstBytes) << "the file before the fork is not written again";

@@ -23,6 +23,7 @@
 #include <vector>
 #include <string>
 
+#include "mcp-compact.h"
 #include "mcp-dispatcher.h"
 #include "mcp-protocol.h"
 
@@ -296,6 +297,7 @@ TEST_F(McpDispatcher_Test, ToolsCall_RoutesThroughToolHandlerWithDualContent)
     Json::Value arguments;
     arguments["action"] = "list";
     params["arguments"] = arguments;
+    params["_meta"]["unreal/structured"] = true;   // a program client
 
     Json::Value response = DispatchSync(*_dispatcher, *_caller, Rpc("tools/call", params));
 
@@ -332,8 +334,9 @@ TEST_F(McpDispatcher_Test, ToolsCall_ObserverSeesToolAndAction)
     EXPECT_EQ(seen[1], std::make_pair(std::string("search_api"), std::string()));
 }
 
-// By default content[] holds the human-readable text only; response_format "json" adds the structuredContent
-// serialized as JSON text (MCP 2025-06-18) for clients that hand the model only content[] (claude.ai connectors)
+// By default the answer is the text alone: no structuredContent (Claude Code and other agent clients hand the model
+// its JSON instead of the text). A program asks for it in params._meta; response_format "json" gives it too, with the
+// JSON echoed as a second text block (MCP 2025-06-18)
 TEST_F(McpDispatcher_Test, ToolsCall_DefaultReplyIsTextOnly)
 {
     Json::Value params;
@@ -342,7 +345,17 @@ TEST_F(McpDispatcher_Test, ToolsCall_DefaultReplyIsTextOnly)
     Json::Value response = DispatchSync(*_dispatcher, *_caller, Rpc("tools/call", params));
 
     ASSERT_EQ(response["result"]["content"].size(), 1u) << response.toStyledString();
-    EXPECT_TRUE(response["result"].isMember("structuredContent")) << "programs still get the structured result";
+    EXPECT_FALSE(response["result"]["content"][0]["text"].asString().empty());
+    EXPECT_FALSE(response["result"].isMember("structuredContent")) << "an agent reads the text, not the JSON";
+
+    params["_meta"]["unreal/structured"] = true;
+    response = DispatchSync(*_dispatcher, *_caller, Rpc("tools/call", params));
+    ASSERT_EQ(response["result"]["content"].size(), 1u) << "the program gets the text, not an echo";
+    EXPECT_TRUE(response["result"]["structuredContent"].isObject()) << response.toStyledString();
+
+    params["_meta"]["unreal/structured"] = "yes";   // not a bool: not asked
+    response = DispatchSync(*_dispatcher, *_caller, Rpc("tools/call", params));
+    EXPECT_FALSE(response["result"].isMember("structuredContent"));
 }
 
 TEST_F(McpDispatcher_Test, ToolsCall_ResponseFormatJsonEchoesStructuredContentAsText)
@@ -390,6 +403,129 @@ TEST_F(McpDispatcher_Test, ToolsCall_UnknownArgumentIsAToolError)
     const std::string text = response["result"]["content"][0]["text"].asString();
     EXPECT_NE(text.find("unknown argument 'addr'"), std::string::npos) << text;
     EXPECT_NE(text.find("address"), std::string::npos) << text;
+}
+
+// A presentation flag carried over from other tools ("text": "true" on cause_chain, agent efficiency R3) asks for what
+// every answer already is: dropped with a note, the call runs
+TEST_F(McpDispatcher_Test, ToolsCall_PresentationFlagIsIgnoredWithANote)
+{
+    Json::Value params;
+    params["name"] = "emulator_manage";
+    params["arguments"]["action"] = "list";
+    params["arguments"]["format"] = "text";
+    Json::Value response = DispatchSync(*_dispatcher, *_caller, Rpc("tools/call", params));
+
+    EXPECT_FALSE(response["result"].get("isError", false).asBool()) << response.toStyledString();
+    const std::string text = response["result"]["content"][0]["text"].asString();
+    EXPECT_NE(text.find("(ignored 'format': answers are text already"), std::string::npos) << text;
+}
+
+// Schema diet (POC 057): an agent pays for every listed byte on every request of its session. The compact listing
+// keeps each tool in its budget and the debugging core set small
+TEST_F(McpDispatcher_Test, ToolsList_CompactSchemasStayInBudget)
+{
+    if (!mcp::compact::Enabled())
+        GTEST_SKIP() << "UNREAL_MCP_SCHEMAS=full";
+    Json::Value response = DispatchSync(*_dispatcher, *_caller, Rpc("tools/list"));
+    const Json::Value& tools = response["result"]["tools"];
+    ASSERT_GT(tools.size(), 0u);
+    Json::StreamWriterBuilder writer;
+    writer["indentation"] = "";
+    size_t core = 0;
+    for (const Json::Value& tool : tools)
+    {
+        const std::string name = tool["name"].asString();
+        const size_t size = Json::writeString(writer, tool).size();
+        EXPECT_LE(size, mcp::compact::kMaxToolBytes) << name;
+        for (const char* member : {"time_travel", "inspect_state", "control_execution", "emulator_manage",
+                                   "memory_access", "load_software", "debug_code"})
+        {
+            if (name == member)
+                core += size;
+        }
+    }
+    EXPECT_LE(core, mcp::compact::kMaxCoreBytes);
+}
+
+// help answers from the full schema without running the tool: one action's text and its arguments
+TEST_F(McpDispatcher_Test, ToolsCall_HelpAnswersAnActionWithoutRunning)
+{
+    Json::Value params;
+    params["name"] = "control_execution";
+    params["arguments"]["help"] = "bp_condition";
+    Json::Value response = DispatchSync(*_dispatcher, *_caller, Rpc("tools/call", params));
+
+    EXPECT_FALSE(response["result"].isMember("isError")) << response.toStyledString();
+    const std::string text = response["result"]["content"][0]["text"].asString();
+    EXPECT_NE(text.find("'bp_condition'"), std::string::npos) << text;
+    EXPECT_NE(text.find("- condition ("), std::string::npos) << text;
+    EXPECT_NE(text.find("- bp_id ("), std::string::npos) << text;
+    EXPECT_TRUE(_caller->calls.empty());
+
+    // The same through action "help" (agents try it first), and an argument by name
+    params["arguments"] = Json::Value(Json::objectValue);
+    params["arguments"]["action"] = "help";
+    params["arguments"]["topic"] = "condition";
+    response = DispatchSync(*_dispatcher, *_caller, Rpc("tools/call", params));
+    EXPECT_NE(response["result"]["content"][0]["text"].asString().find("argument 'condition'"), std::string::npos);
+    EXPECT_TRUE(_caller->calls.empty());
+}
+
+// An unknown help topic answers the nearest names, not a wall of every name
+TEST_F(McpDispatcher_Test, ToolsCall_HelpUnknownTopicNamesTheNearest)
+{
+    Json::Value params;
+    params["name"] = "time_travel";
+    params["arguments"]["help"] = "find_lst";
+    Json::Value response = DispatchSync(*_dispatcher, *_caller, Rpc("tools/call", params));
+    const std::string text = response["result"]["content"][0]["text"].asString();
+    EXPECT_NE(text.find("no action or argument 'find_lst'"), std::string::npos) << text;
+    EXPECT_NE(text.find("find_last"), std::string::npos) << text;
+    EXPECT_LT(text.size(), 300u) << text;
+}
+
+// An aspect named as one ("screen: ...") in the tool text wins over a bare word elsewhere: "board.screen" in the
+// aspects' description once answered help='screen' with a General Sound paragraph
+TEST_F(McpDispatcher_Test, ToolsCall_HelpPrefersTheNamedMention)
+{
+    Json::Value params;
+    params["name"] = "inspect_state";
+    params["arguments"]["help"] = "screen";
+    Json::Value response = DispatchSync(*_dispatcher, *_caller, Rpc("tools/call", params));
+    const std::string text = response["result"]["content"][0]["text"].asString();
+    EXPECT_NE(text.find("active screen"), std::string::npos) << text;
+    EXPECT_EQ(text.find("board.ay"), std::string::npos) << text;
+}
+
+// An argument the listing leaves out (few actions take it) is still taken by the call
+TEST_F(McpDispatcher_Test, ToolsCall_UnlistedArgumentIsAccepted)
+{
+    if (!mcp::compact::Enabled())
+        GTEST_SKIP() << "UNREAL_MCP_SCHEMAS=full";
+    Json::Value response = DispatchSync(*_dispatcher, *_caller, Rpc("tools/list"));
+    const Json::Value* listed = nullptr;
+    for (const Json::Value& tool : response["result"]["tools"])
+    {
+        if (tool["name"].asString() == "time_travel")
+            listed = &tool;
+    }
+    ASSERT_NE(listed, nullptr);
+    const Json::Value& full = _dispatcher->GetRegistry().Find("time_travel")->inputSchema["properties"];
+    std::string unlisted;
+    for (const std::string& name : full.getMemberNames())
+    {
+        if (!(*listed)["inputSchema"]["properties"].isMember(name))
+            unlisted = name;
+    }
+    ASSERT_FALSE(unlisted.empty()) << "time_travel fits its budget with every argument: pick another tool";
+
+    Json::Value params;
+    params["name"] = "time_travel";
+    params["arguments"]["action"] = "status";
+    params["arguments"][unlisted] = 1;
+    response = DispatchSync(*_dispatcher, *_caller, Rpc("tools/call", params));
+    EXPECT_EQ(response["result"]["content"][0]["text"].asString().find("unknown argument"), std::string::npos)
+        << unlisted << ": " << response.toStyledString();
 }
 
 TEST_F(McpDispatcher_Test, ToolsList_EveryToolTakesResponseFormat)
@@ -443,8 +579,9 @@ TEST_F(McpDispatcher_Test, ToolsCall_MaxCharsFitsTheWholeAnswer)
     EXPECT_EQ(structured["truncated"]["omitted"]["emulators"].asUInt(), 300u - structured["emulators"].size());
     EXPECT_EQ(structured["truncated"]["max_chars"].asUInt(), 1000u) << "the note names the budget asked for";
 
-    // Text only: content[] gets the whole budget, and structuredContent (read instead of it) the whole budget too
+    // Text only: content[] gets the whole budget, and structuredContent (a program's, asked for) the whole budget too
     params["arguments"].removeMember("response_format");
+    params["_meta"]["unreal/structured"] = true;
     const Json::Value textOnly = DispatchSync(*_dispatcher, *_caller, Rpc("tools/call", params));
     ASSERT_EQ(textOnly["result"]["content"].size(), 1u);
     EXPECT_LE(textOnly["result"]["content"][0]["text"].asString().size(), 1000u);
@@ -544,6 +681,7 @@ TEST_F(McpDispatcher_Test, DebugCodeDisassemble_ListingInTheText)
     params["arguments"]["action"] = "disassemble";
     params["arguments"]["address"] = "0x7396";
     params["arguments"]["count"] = 3;
+    params["_meta"]["unreal/structured"] = true;
     Json::Value response = DispatchSync(*_dispatcher, *_caller, Rpc("tools/call", params));
 
     ASSERT_FALSE(response["result"].isMember("isError")) << response.toStyledString();
@@ -757,6 +895,65 @@ std::unique_ptr<mcp::ToolRegistry> ProgressTestRegistry()
 }
 
 } // namespace
+
+/// Answers every call later, as the real client does on its event loop: a handler's callback runs after Dispatch returned
+class DeferredApiCaller : public mcp::IApiCaller
+{
+public:
+    std::vector<ApiCallback> pending;
+
+    void Call(const std::string&, const std::string&, const Json::Value*, ApiCallback callback) override
+    {
+        pending.push_back(std::move(callback));
+    }
+    void CallRaw(const std::string&, const std::string&, const std::vector<uint8_t>&,
+                 const std::map<std::string, std::string>&, ApiCallback callback) override
+    {
+        pending.push_back(std::move(callback));
+    }
+    void RunPending()
+    {
+        auto calls = std::move(pending);
+        pending.clear();
+        for (ApiCallback& callback : calls)
+            callback(200, Json::Value(Json::objectValue));
+    }
+};
+
+// A handler that throws in an answer callback (a jsoncpp type error on an argument it reads only then: cause_chain
+// depth "5" in POC 057) ends that call with an error; the client's event loop and the next call go on
+TEST(McpDispatcher_Guard_Test, ExceptionInAnAnswerCallbackIsAToolError)
+{
+    auto registry = std::make_unique<mcp::ToolRegistry>();
+    Json::Value schema;
+    schema["type"] = "object";
+    schema["properties"]["depth"]["type"] = "integer";
+    registry->Register("late_throw", "reads an argument after its WebAPI call answered", schema,
+                       [](const Json::Value& args, mcp::IApiCaller& caller, mcp::ToolCallback done, const mcp::ProgressFn&) {
+                           caller.Call("GET", "/api/v1/emulator", nullptr, [&args, done](int, Json::Value) {
+                               const uint64_t depth = args["depth"].asUInt64();  // "5": throws
+                               done(mcp::ToolResult::Ok("depth " + std::to_string(depth)));
+                           });
+                       });
+    mcp::McpDispatcher dispatcher(std::move(registry));
+    DeferredApiCaller caller;
+
+    Json::Value params;
+    params["name"] = "late_throw";
+    params["arguments"]["depth"] = "5";
+    Json::Value response;
+    dispatcher.Dispatch(Rpc("tools/call", params), caller, [&response](Json::Value value) { response = std::move(value); });
+    ASSERT_EQ(caller.pending.size(), 1u);
+    EXPECT_NO_THROW(caller.RunPending());
+    ASSERT_TRUE(response["result"]["isError"].asBool()) << response.toStyledString();
+    EXPECT_NE(response["result"]["content"][0]["text"].asString().find("Tool failed"), std::string::npos);
+
+    params["arguments"]["depth"] = 5;
+    response = Json::Value();
+    dispatcher.Dispatch(Rpc("tools/call", params), caller, [&response](Json::Value value) { response = std::move(value); });
+    caller.RunPending();
+    EXPECT_EQ(response["result"]["content"][0]["text"].asString(), "depth 5") << response.toStyledString();
+}
 
 TEST(McpDispatcher_Progress_Test, ProgressToken_PlumbsNotificationsToSink)
 {

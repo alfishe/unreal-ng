@@ -75,7 +75,7 @@ load_software {"path":"scratch/source.tap"}
 type_input {"action":"type","text":"G,,"}
 type_input {"action":"tap","key":"enter"}
 invoke_api {"method":"POST","path":"/api/v1/emulator/{id}/tape/play"}
-invoke_api {"method":"GET","path":"/api/v1/emulator/{id}/tape/info"}      # repeat until structuredContent.body.state is "ended"
+invoke_api {"method":"GET","path":"/api/v1/emulator/{id}/tape/info"}      # repeat until response_format json: body.state is "ended"
 ```
 
 Or type it: `I10,10` starts inserting at line 10 in steps of 10; each line is typed after the number GENS shows,
@@ -107,7 +107,7 @@ The screenshot shows `Pass 1 errors: 00`, `Pass 2 errors: 00`, `Table used: ...`
 nnnnn`. Read the bytes (the address and the number of bytes):
 
 ```text
-inspect_state {"aspects":["memory"],"address":49152,"length":64}       # structuredContent.memory.hexdump
+inspect_state {"aspects":["memory"],"address":49152,"length":64}       # response_format json: memory.hexdump
 ```
 
 Run the code from the editor with `R` (needs `ENT` in the source; a `RET` with the stack as it was returns to the
@@ -238,7 +238,7 @@ stays out of the text until Enter. The asm-synchronizer reads the text live (des
 |---|---|---|
 | A source line with `*ERROR* nn` under it, the assembly paused | an error in that line (Devpac 4.1 manual, appendix 1: 02 mnemonic not recognised, 04 a symbol defined twice, 10 an 8-bit value is larger, 19 nested conditions) | fix the source; a reset and a fresh start of GENS is the reliable way back |
 | `basic/run` answers 409 "the emulator is not running" | the machine is paused (seen once after a reset) | `emulator_manage {"action":"resume","target":"auto"}` |
-| `basic/run` answers 409 "other keyboard input is still being typed" | keys queued while the machine was paused are still waiting | `type_input {"action":"release_all"}`, let frames run, retry |
+| `basic/run` answers 409 "other keyboard input is still being typed" | keys queued while the machine was paused are still waiting (the typer waits 250 frames of a running machine for them) | `type_input {"action":"release_all"}`, let frames run, retry |
 | `*ERROR* 02` at `ld a,1` | mnemonics, registers and conditions are capitals only | write them in capitals |
 | `*ERROR* 10` at `#ff` | hex digits in capitals only | `#FF` |
 | `*ERROR* 10` at `LD A,1 comment` | a comment needs `;` | `LD A,1 ;comment` |

@@ -227,7 +227,7 @@ uint32_t CompanionScopeOf(const std::string& method, const std::string& subpath)
         return ScopeMedia;
     if (head == "media" && n == 3)
         return ScopeMedia;
-    if (head == "rzx" && n == 2 && OneOf(second, {"play", "stop", "seek"}))
+    if (head == "rzx" && n == 2 && OneOf(second, {"play", "record", "stop", "seek"}))
         return ScopeMedia;
     if (head == "cdaudio" && n == 2)
         return ScopeMedia;
@@ -271,7 +271,7 @@ uint32_t CompanionCliScopeOf(const std::string& command, const std::vector<std::
         return ScopeMachine;
     if (OneOf(command, {"media", "open"}))
         return ScopeMedia;
-    if (command == "rzx" && OneOf(verb, {"play", "stop", "seek"}))
+    if (command == "rzx" && OneOf(verb, {"play", "record", "stop", "seek"}))
         return ScopeMedia;
     if (command == "ttd" && OneOf(verb, {"back", "forward", "goto", "seek", "sb", "sf", "step-back", "step-forward",
                                          "resume"}))

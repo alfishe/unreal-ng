@@ -42,7 +42,7 @@ time_travel {"action":"resume"}                                # needs detached 
 # bookmarks
 time_travel {"action":"bookmark_add","label":"before-crash"}   # at the current position
 time_travel {"action":"bookmark_add","label":"menu","frame":5000,"note":"the menu loop","tags":["ui"],"watch":["#5C78:3"]}
-time_travel {"action":"bookmark_list"}                         # → structuredContent.bookmarks (note, tags, context)
+time_travel {"action":"bookmark_list"}                         # → response_format json: bookmarks (note, tags, context)
 time_travel {"action":"bookmark_note","label":"menu","add_tags":["loop"]}
 time_travel {"action":"bookmark_export","format":"markdown"}   # all of them written up (profile, json)
 time_travel {"action":"seek_bookmark","label":"before-crash"}

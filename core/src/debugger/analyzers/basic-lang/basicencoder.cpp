@@ -661,6 +661,29 @@ bool BasicEncoder::isStackSane(Memory* memory, uint16_t z80SP, int checkDepth)
     return (plausibleCount > 0) && (plausibleCount >= garbageCount);
 }
 
+/// The ROM pages of the TR-DOS and 48K BASIC (SOS) ROMs on this model, from its own layout (rom.cpp): Pentagon /
+/// Profi put TR-DOS in page 1 and SOS in page 3, a 48K has SOS alone in page 0, the 128K / +2 have SOS in page 1 and
+/// no TR-DOS, Scorpion has TR-DOS in page 3. A memory without the role pointers (bare test fixtures) keeps the
+/// Pentagon pages. `mapped`: bank 0 holds ROM (a page number means nothing when RAM is there)
+struct RomRolePages
+{
+    static constexpr uint16_t kNone = 0xFFFF;
+    uint16_t sos = 3;
+    uint16_t dos = 1;
+    bool mapped = true;
+};
+
+static RomRolePages RomRoles(Memory* memory)
+{
+    RomRolePages pages;
+    if (memory->base_sos_rom == nullptr)
+        return pages;
+    pages.sos = memory->GetROMPageFromAddress(memory->base_sos_rom);
+    pages.dos = memory->base_dos_rom ? memory->GetROMPageFromAddress(memory->base_dos_rom) : RomRolePages::kNone;
+    pages.mapped = memory->IsBank0ROM();
+    return pages;
+}
+
 /// @brief Check if TR-DOS is logically active (even during temporary SOS calls)
 ///
 /// Uses three-tier detection algorithm:
@@ -678,12 +701,8 @@ bool BasicEncoder::isTRDOSLogicallyActive(Memory* memory, uint16_t z80SP)
 
     // TIER 1: Check hardware ROM paging state
     // If DOS ROM is paged, TR-DOS is definitely active
-    uint16_t romPage = memory->GetROMPage();
-
-    // ROM page 2 = TR-DOS ROM (on Pentagon/Scorpion with Beta 128)
-    // Note: This depends on machine configuration
-    // TODO: Add proper Beta 128 paging state detection via port $FF mirror
-    if (romPage == 2)
+    const RomRolePages roles = RomRoles(memory);
+    if (roles.mapped && memory->GetROMPage() == roles.dos)
     {
         return true;  // DOS ROM is physically paged in
     }
@@ -710,8 +729,8 @@ bool BasicEncoder::isTRDOSLogicallyActive(Memory* memory, uint16_t z80SP)
 ///   - If SOS ROM paged but stack contains $3D00-$3DFF → TRDOS_SOS_Call
 ///
 /// TIER 2: BASIC ROM PAGE CHECK
-///   - Pages 1, 3 = 48K BASIC ROM → Basic48K
-///   - Pages 0, 2 = 128K Editor/Menu ROM → continue to step 3
+///   - The model's SOS ROM page (RomRoles) = 48K BASIC ROM → Basic48K
+///   - Any other ROM page = 128K Editor/Menu ROM → continue to step 3
 ///
 /// TIER 3: 128K EDITOR STATE CHECK ($EC0D in RAM bank 7)
 ///   - Bit 1 SET = Menu displayed → Menu128K
@@ -733,16 +752,11 @@ BasicEncoder::BasicState BasicEncoder::detectState(Memory* memory, uint16_t z80S
     // TIER 1: TR-DOS Detection (highest priority)
     // =========================================================================
 
-    uint16_t romPage = memory->GetROMPage();
+    const uint16_t romPage = memory->GetROMPage();
+    const RomRolePages roles = RomRoles(memory);
 
-    // Pentagon ROM layout:
-    //   Page 0: Service ROM
-    //   Page 1: TR-DOS ROM  <-- TR-DOS is here
-    //   Page 2: 128K Editor/Menu ROM
-    //   Page 3: 48K BASIC ROM (SOS)
-    //
-    // Check if TR-DOS ROM is physically paged (page 1 on Pentagon/Scorpion)
-    if (romPage == 1)
+    // Check if the TR-DOS ROM is physically paged
+    if (roles.mapped && romPage == roles.dos)
     {
         // TR-DOS ROM is active
         return BasicState::TRDOS_Active;
@@ -761,10 +775,10 @@ BasicEncoder::BasicState BasicEncoder::detectState(Memory* memory, uint16_t z80S
     }
 
     // =========================================================================
-    // TIER 2: 48K BASIC ROM Detection (page 3 = SOS ROM on Pentagon)
+    // TIER 2: 48K BASIC ROM Detection (the SOS ROM's page: 3 on Pentagon, 0 on a 48K, 1 on a 128K)
     // =========================================================================
 
-    if (romPage == 3)
+    if (roles.mapped && romPage == roles.sos)
     {
         // SOS ROM (48K BASIC) is active
         // BUT: TR-DOS frequently pages in SOS ROM for I/O (keyboard, printing)
@@ -1165,6 +1179,32 @@ BasicEncoder::InjectionResult BasicEncoder::injectCommand(Emulator* emulator, co
     }
 }
 
+/// True once the ROM has set up BASIC's system variables (PROG, VARS, E_LINE in order inside RAM): before that - a
+/// machine paused at frame 0, the ROM still clearing RAM - a program written into memory is wiped by the boot
+static bool RomBooted(Memory* memory)
+{
+    auto word = [memory](uint16_t address) {
+        return static_cast<uint16_t>(memory->DirectReadFromZ80Memory(address) |
+                                     (memory->DirectReadFromZ80Memory(address + 1) << 8));
+    };
+    const uint16_t prog = word(0x5C53);
+    const uint16_t vars = word(0x5C4B);
+    const uint16_t eLine = word(0x5C59);
+    return prog >= 0x5CB6 && vars >= prog && eLine > vars;
+}
+
+/// Run a machine that has not booted yet until its ROM has (at most ~6 s of machine time), restoring its run state
+static void WaitForRomBoot(Emulator* emulator, Memory* memory)
+{
+    if (RomBooted(memory))
+        return;
+    const bool wasRunning = emulator->IsRunning() && !emulator->IsPaused();
+    for (int attempt = 0; attempt < 75 && !RomBooted(memory); ++attempt)
+        emulator->RunNFrames(4);
+    if (wasRunning)
+        emulator->Resume();
+}
+
 /// Navigate from the 128K menu into the BASIC editor when needed.
 /// The menu transition is asynchronous (navigateToBasic128K): the ROM only
 /// processes the injected ENTER over the following frames, so poll a few
@@ -1231,6 +1271,9 @@ BasicEncoder::InjectionResult BasicEncoder::autoNavigateAndInject(Emulator* emul
         return {false, BasicState::Unknown, "Error: Memory not available"};
     }
 
+    // A machine that has not booted (a fresh preset paused at frame 0) runs until its ROM has
+    WaitForRomBoot(emulator, memory);
+
     // Detect current BASIC state
     BasicState state = detectState(memory);
 
@@ -1260,6 +1303,9 @@ BasicEncoder::InjectionResult BasicEncoder::injectProgram(Emulator* emulator, co
     {
         return {false, BasicState::Unknown, "Error: Memory not available"};
     }
+
+    // A machine that has not booted (a fresh preset paused at frame 0) runs until its ROM has
+    WaitForRomBoot(emulator, memory);
 
     // Detect current BASIC state and navigate away from the 128K menu if needed
     BasicState state = detectState(memory);

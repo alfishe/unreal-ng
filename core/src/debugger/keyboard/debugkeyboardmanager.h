@@ -186,6 +186,18 @@ public:
 
     /// Most taps one call queues (TapKeyRepeated / TapComboRepeated)
     static constexpr uint16_t MAX_TAP_COUNT = 100;
+
+    /// Queues a timed key schedule the frames that run next play (run_frames, run_until, resume): each item is
+    /// "F:KEY[+KEY...][*H]", the key(s) pressed F frames from the start of the schedule and held H frames (default
+    /// DEFAULT_HOLD_FRAMES), e.g. {"10:p*20", "40:o*30", "80:caps+1"}. An item may hold several items separated by
+    /// commas or blanks. A press may wait a few frames for the ROM's key rules (REPRESS_RELEASED_FRAMES, two KSTATE
+    /// slots); keys queued before start first.
+    /// @return "" when queued; otherwise what is wrong, and nothing was queued
+    std::string QueueSchedule(const std::vector<std::string>& items);
+
+    /// Most items a schedule takes, and the furthest frame it reaches
+    static constexpr size_t MAX_SCHEDULE_ITEMS = 256;
+    static constexpr uint32_t MAX_SCHEDULE_FRAMES = 200000;
     
     /// Release all currently pressed keys
     void ReleaseAllKeys();

@@ -29,10 +29,12 @@
 #include <gtest/gtest.h>
 #include <map>
 #include <memory>
+#include <sstream>
 #include <vector>
 
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
 #include "common/filehelper.h"
 #include "emulator/io/fdc/iwd1793observer.h"
 #include "loaders/disk/loader_trd.h"
@@ -166,17 +168,18 @@ protected:
     /// FDC command/completion tracer: what the CP/M disk monitor asks the
     /// WD1793 for and what status comes back. verbose=false keeps the command
     /// counter but silences the trace (the game streams hundreds of overlay
-    /// reads after entering EGA mode)
+    /// reads after entering EGA mode); log redirects it (a buffer printed on failure)
     struct FdcTraceObserver : IWD1793Observer
     {
         int commandCount = 0;
         bool verbose = true;
+        std::ostream* log = &std::cout;  // where the verbose trace goes
         void onFDCCommand(uint8_t command, const WD1793& fdc) override
         {
             commandCount++;
             if (!verbose)
                 return;
-            std::cout << "[FDC #" << commandCount - 1 << "] cmd=" << Hex(command)
+            *log << "[FDC #" << commandCount - 1 << "] cmd=" << Hex(command)
                       << " trackReg=" << Hex(fdc.getTrackRegister())
                       << " sectorReg=" << Hex(fdc.getSectorRegister()) << "\n";
         }
@@ -184,7 +187,7 @@ protected:
         {
             if (!verbose)
                 return;
-            std::cout << "[FDC done] status=" << Hex(status)
+            *log << "[FDC done] status=" << Hex(status)
                       << " trackReg=" << Hex(fdc.getTrackRegister())
                       << " sectorReg=" << Hex(fdc.getSectorRegister()) << "\n";
         }
@@ -197,7 +200,7 @@ protected:
             static int suppress = 0;
             if (isWrite)
             {
-                std::cout << "[FDC W " << Hex(port) << "] " << Hex(value)
+                *log << "[FDC W " << Hex(port) << "] " << Hex(value)
                           << " (t=" << Hex(fdc.getTrackRegister()) << " s=" << Hex(fdc.getSectorRegister()) << ")\n";
             }
             else
@@ -206,11 +209,11 @@ protected:
                 if (port == 0x3F)
                 {
                     if ((suppress++ & 15) == 0)
-                        std::cout << "[FDC R 3F] " << Hex(value) << " (poll)\n";
+                        *log << "[FDC R 3F] " << Hex(value) << " (poll)\n";
                 }
                 else
                 {
-                    std::cout << "[FDC R " << Hex(port) << "] " << Hex(value) << "\n";
+                    *log << "[FDC R " << Hex(port) << "] " << Hex(value) << "\n";
                 }
             }
         }
@@ -557,8 +560,21 @@ TEST_F(ATM710CpmBoot_Test, CpmDirListsPrinceCatalog)
     // extension byte renders as a garbage glyph - on-disk content, not a
     // read error. No "BIOS ERROR" / "BDOS ERR" may be on screen.
     // FDC trace attached from emulator creation: the CP/M monitor reads (and
-    // caches) the catalog during boot, before the prompt appears
+    // caches) the catalog during boot, before the prompt appears.
+    // The diagnostics (the verbose FDC trace, the boot and DIR-phase forensics) go to a buffer printed only when the
+    // test fails: on a pass they are thousands of console lines for nothing
+    std::ostringstream diag;
+    struct DumpOnFailure
+    {
+        std::ostringstream& text;
+        ~DumpOnFailure()
+        {
+            if (::testing::Test::HasFailure())
+                std::cout << text.str();
+        }
+    } dumpOnFailure{diag};
     FdcTraceObserver fdcTrace;
+    fdcTrace.log = &diag;
     // Port-level FDC handshake from emulator creation to the prompt: every
     // #1F/#3F/#5F/#7F/#FF read and write with the values seen by the guest -
     // the abort point (the monitor stops after ~4 status polls and never
@@ -652,11 +668,11 @@ TEST_F(ATM710CpmBoot_Test, CpmDirListsPrinceCatalog)
     ASSERT_NE(emulator, nullptr);
     EmulatorContext* context = emulator->GetContext();
 
-    std::cout << "[BOOT FDC I/O] " << fdcIo.size() << " recorded, " << totalIns << " total INs, lastPc=" << Hex(lastFdcPc)
+    diag << "[BOOT FDC I/O] " << fdcIo.size() << " recorded, " << totalIns << " total INs, lastPc=" << Hex(lastFdcPc)
               << ", readCmdCaller=" << Hex(readCmdCaller) << "\n";
     for (size_t i = 0; i < fdcIo.size() && i < 1100; i++)
     {
-        std::cout << "  [" << i << "] " << fdcIo[i] << "\n";
+        diag << "  [" << i << "] " << fdcIo[i] << "\n";
     }
     // Guest code context around the last FDC access - the monitor's decision
     // point after the successful track-0 read (what makes it stop probing)
@@ -664,29 +680,29 @@ TEST_F(ATM710CpmBoot_Test, CpmDirListsPrinceCatalog)
     {
         Memory* mem = context->pMemory;
         uint16_t base = lastFdcPc > 96 ? lastFdcPc - 96 : 0;
-        std::cout << "[MONITOR CODE @" << Hex(lastFdcPc) << "] ";
+        diag << "[MONITOR CODE @" << Hex(lastFdcPc) << "] ";
         for (uint32_t a = base; a < base + 192 && a < 0x10000; a++)
-            std::cout << Hex(mem->DirectReadFromZ80Memory(static_cast<uint16_t>(a)));
-        std::cout << "\n";
+            diag << Hex(mem->DirectReadFromZ80Memory(static_cast<uint16_t>(a)));
+        diag << "\n";
         // Wider window for offline disassembly: the whole FDC driver + callers
-        std::cout << "[ROM 1000-1900] ";
+        diag << "[ROM 1000-1900] ";
         for (uint32_t a = 0x1000; a < 0x1900; a++)
-            std::cout << Hex(mem->DirectReadFromZ80Memory(static_cast<uint16_t>(a)));
-        std::cout << "\n";
-        std::cout << "[ROM 1900-2100] ";
+            diag << Hex(mem->DirectReadFromZ80Memory(static_cast<uint16_t>(a)));
+        diag << "\n";
+        diag << "[ROM 1900-2100] ";
         for (uint32_t a = 0x1900; a < 0x2100; a++)
-            std::cout << Hex(mem->DirectReadFromZ80Memory(static_cast<uint16_t>(a)));
-        std::cout << "\n";
+            diag << Hex(mem->DirectReadFromZ80Memory(static_cast<uint16_t>(a)));
+        diag << "\n";
     }
     Z80* cpu = context->pCore->GetZ80();
     cpu->busTraceHook = nullptr;  // boot capture done
     cpu->m1TraceHook = nullptr;
     // Post-read decision flow: raw M1 address list (analyzed offline against
     // the ROM dump) - armed at the FORCE INTERRUPT that precedes the read
-    std::cout << "[M1 TRACE after READ] " << m1Trace.size() << " instrs\n";
+    diag << "[M1 TRACE after READ] " << m1Trace.size() << " instrs\n";
     for (uint16_t pc : m1Trace)
-        std::cout << Hex(pc) << " ";
-    std::cout << "\n";
+        diag << Hex(pc) << " ";
+    diag << "\n";
 
     // Image-side ground truth: the catalog sectors as loaded from prince.trd
     // (loader correctness check - the emulation path is what varies)
@@ -700,7 +716,7 @@ TEST_F(ATM710CpmBoot_Test, CpmDirListsPrinceCatalog)
             std::string hex;
             for (int i = 0; i < 32; i++)
                 hex += Hex(sector->data[i]);
-            std::cout << "[IMG t2 s" << (s + 1) << "] " << hex << "\n";
+            diag << "[IMG t2 s" << (s + 1) << "] " << hex << "\n";
         }
     }
 
@@ -714,28 +730,28 @@ TEST_F(ATM710CpmBoot_Test, CpmDirListsPrinceCatalog)
         {
             return (uint16_t)(mem->DirectReadFromZ80Memory(a) | (mem->DirectReadFromZ80Memory(a + 1) << 8));
         };
-        std::cout << "[SYS] word@0001=" << Hex(word(1), 4) << " word@0006=" << Hex(word(6), 4) << "\n";
-        std::cout << "[MON RAM F800-F840] ";
+        diag << "[SYS] word@0001=" << Hex(word(1), 4) << " word@0006=" << Hex(word(6), 4) << "\n";
+        diag << "[MON RAM F800-F840] ";
         for (uint32_t a = 0xF800; a < 0xF840; a++)
-            std::cout << Hex(mem->DirectReadFromZ80Memory(static_cast<uint16_t>(a)));
-        std::cout << "\n";
+            diag << Hex(mem->DirectReadFromZ80Memory(static_cast<uint16_t>(a)));
+        diag << "\n";
         // RAM-side RQDIO dispatcher (#F88F entry prologue seen in the traces)
         // and the low-RAM window/copy helpers behind RST 8 / RST 0x18
-        std::cout << "[MON RAM F880-F900] ";
+        diag << "[MON RAM F880-F900] ";
         for (uint32_t a = 0xF880; a < 0xF900; a++)
-            std::cout << Hex(mem->DirectReadFromZ80Memory(static_cast<uint16_t>(a)));
-        std::cout << "\n";
-        std::cout << "[LOWRAM 0040-0080] ";
+            diag << Hex(mem->DirectReadFromZ80Memory(static_cast<uint16_t>(a)));
+        diag << "\n";
+        diag << "[LOWRAM 0040-0080] ";
         for (uint32_t a = 0x0040; a < 0x0080; a++)
-            std::cout << Hex(mem->DirectReadFromZ80Memory(static_cast<uint16_t>(a)));
-        std::cout << "\n";
+            diag << Hex(mem->DirectReadFromZ80Memory(static_cast<uint16_t>(a)));
+        diag << "\n";
         // Monitor data area behind the interface: the channel-descriptor
         // table the RQDIO driver dispatches on lives here (first descriptor
         // found at #FA01) - dumped raw for offline decode of all 8 channels
-        std::cout << "[MON RAM F900-FC00] ";
+        diag << "[MON RAM F900-FC00] ";
         for (uint32_t a = 0xF900; a < 0xFC00; a++)
-            std::cout << Hex(mem->DirectReadFromZ80Memory(static_cast<uint16_t>(a)));
-        std::cout << "\n";
+            diag << Hex(mem->DirectReadFromZ80Memory(static_cast<uint16_t>(a)));
+        diag << "\n";
     }
 
     // Whole-RAM scans: (a) was the on-disk catalog EVER read into guest RAM
@@ -763,7 +779,7 @@ TEST_F(ATM710CpmBoot_Test, CpmDirListsPrinceCatalog)
             {
                 if (titleHits < 8 && matches(base + i, "TITLE1", 6))
                 {
-                    std::cout << "[RAM] TITLE1 @page " << page << " +" << Hex(i, 4) << "\n";
+                    diag << "[RAM] TITLE1 @page " << page << " +" << Hex(i, 4) << "\n";
                     titleHits++;
                 }
                 if (princeHits < 100 && matches(base + i, "PRINCE", 6))
@@ -779,10 +795,10 @@ TEST_F(ATM710CpmBoot_Test, CpmDirListsPrinceCatalog)
                         (dbytes == 128 || dbytes == 256 || dbytes == 512 || dbytes == 1024 ||
                          dbytes == 2048 || dbytes == 4096))
                     {
-                        std::cout << "[DESC @page " << page << " +" << Hex(i, 4) << "] ";
+                        diag << "[DESC @page " << page << " +" << Hex(i, 4) << "] ";
                         for (int k = 0; k < 30; k++)
-                            std::cout << Hex(base[i + k]);
-                        std::cout << " DTYP=" << (int)dtyp << " DUS=" << (int)base[i + 2]
+                            diag << Hex(base[i + k]);
+                        diag << " DTYP=" << (int)dtyp << " DUS=" << (int)base[i + 2]
                                   << " DCYLN=" << (base[i + 6] | (base[i + 7] << 8))
                                   << " DSECTT=" << (int)base[i + 8] << " DBYTES=" << dbytes
                                   << " DALTCYL=" << (int)base[i + 11]
@@ -803,10 +819,10 @@ TEST_F(ATM710CpmBoot_Test, CpmDirListsPrinceCatalog)
                         base[i + 3] == (uint8_t)((1u << bsh) - 1) && base[i + 4] <= 7 &&
                         drm >= 15 && drm <= 1023 && off <= 8)
                     {
-                        std::cout << "[DPB @page " << page << " +" << Hex(i, 4) << "] ";
+                        diag << "[DPB @page " << page << " +" << Hex(i, 4) << "] ";
                         for (int k = 0; k < 15; k++)
-                            std::cout << Hex(base[i + k]);
-                        std::cout << " SPT=" << spt << " BSH=" << (int)bsh << " DSM="
+                            diag << Hex(base[i + k]);
+                        diag << " SPT=" << spt << " BSH=" << (int)bsh << " DSM="
                                   << (base[i + 5] | (base[i + 6] << 8)) << " DRM=" << drm
                                   << " CKS=" << (base[i + 11] | (base[i + 12] << 8)) << " OFF=" << off << "\n";
                         dpbHits++;
@@ -814,7 +830,7 @@ TEST_F(ATM710CpmBoot_Test, CpmDirListsPrinceCatalog)
                 }
             }
         }
-        std::cout << "[RAM SCAN] TITLE1 hits=" << titleHits << " PRINCE hits=" << princeHits
+        diag << "[RAM SCAN] TITLE1 hits=" << titleHits << " PRINCE hits=" << princeHits
                   << " DESC hits=" << descHits << " DPB hits=" << dpbHits << "\n";
     }
 
@@ -920,53 +936,53 @@ TEST_F(ATM710CpmBoot_Test, CpmDirListsPrinceCatalog)
 
     std::string screen = DecodeTextRows(context, 0, 24);
     std::string stripped = StripSpaces(screen);
-    std::cout << "[DIR]\n" << screen;
+    diag << "[DIR]\n" << screen;
 
     // Guest-side port summary for the DIR phase: which ports the monitor
     // actually talked to (aggregated) plus the first raw events
     cpu->busTraceHook = nullptr;
     cpu->m1TraceHook = nullptr;
-    std::cout << "[DM entry counts]\n";
+    diag << "[DM entry counts]\n";
     for (auto& kv : dmCounts)
     {
-        std::cout << "  #" << (kv.first == 6 ? "BDOS" : Hex(kv.first, 4)) << " x" << kv.second << "\n";
+        diag << "  #" << (kv.first == 6 ? "BDOS" : Hex(kv.first, 4)) << " x" << kv.second << "\n";
     }
     for (size_t i = 0; i < dmCalls.size() && i < 120; i++)
     {
         const DmCall& call = dmCalls[i];
-        std::cout << "[DM " << call.phase << " #" << Hex(call.entry, 4) << "] A=" << Hex(call.a)
+        diag << "[DM " << call.phase << " #" << Hex(call.entry, 4) << "] A=" << Hex(call.a)
                   << " C=" << Hex(call.c) << " DE=" << Hex(call.de, 4) << " HL=" << Hex(call.hl, 4) << " req=";
         for (int k = 0; k < 10; k++)
-            std::cout << Hex(call.req[k]);
-        std::cout << "\n";
+            diag << Hex(call.req[k]);
+        diag << "\n";
     }
     // Raw instruction flow from the first DIR-phase RQDIO (offline disasm
     // against the ROM dumps): where the driver bails before the WD1793
-    std::cout << "[DM M1 from first RQDIO] " << dmM1.size() << " instrs\n";
+    diag << "[DM M1 from first RQDIO] " << dmM1.size() << " instrs\n";
     for (size_t i = 0; i < dmM1.size(); i++)
     {
-        std::cout << Hex(dmM1[i]) << ((i & 31) == 31 ? "\n" : " ");
+        diag << Hex(dmM1[i]) << ((i & 31) == 31 ? "\n" : " ");
     }
     if (dmM1.size() % 32)
-        std::cout << "\n";
-    std::cout << "[DIR FDC I/O] " << dirFdcIo.size() << " value transitions\n";
+        diag << "\n";
+    diag << "[DIR FDC I/O] " << dirFdcIo.size() << " value transitions\n";
     for (size_t i = 0; i < dirFdcIo.size(); i++)
     {
-        std::cout << "  [" << i << "] " << dirFdcIo[i] << "\n";
+        diag << "  [" << i << "] " << dirFdcIo[i] << "\n";
     }
-    std::cout << "[BUS out ports]\n";
+    diag << "[BUS out ports]\n";
     for (auto& kv : outByPort)
     {
-        std::cout << "  #" << Hex(kv.first, 4) << " x" << kv.second << "\n";
+        diag << "  #" << Hex(kv.first, 4) << " x" << kv.second << "\n";
     }
-    std::cout << "[BUS in ports]\n";
+    diag << "[BUS in ports]\n";
     for (auto& kv : inByPort)
     {
-        std::cout << "  #" << Hex(kv.first, 4) << " x" << kv.second << "\n";
+        diag << "  #" << Hex(kv.first, 4) << " x" << kv.second << "\n";
     }
     for (size_t i = 0; i < busEvents.size() && i < 60; i++)
     {
-        std::cout << "[BUS " << i << "] W #" << Hex(busEvents[i].port, 4) << " = " << Hex(busEvents[i].value) << "\n";
+        diag << "[BUS " << i << "] W #" << Hex(busEvents[i].port, 4) << " = " << Hex(busEvents[i].value) << "\n";
     }
 
     // Every user-0 catalog entry, name+ext concatenated (as DIR renders them)
@@ -1008,7 +1024,10 @@ TEST_F(ATM710CpmBoot_Test, Pr2GameRunsOn1024)
 TEST_F(ATM710CpmBoot_Test, Pr2GameRunsOn512)
 {
     // Same launch on the minimum RAM the game needs: the electronic disk
-    // shrinks but the floppy B: path is unchanged
+    // shrinks but the floppy B: path is unchanged. The boot and the game load
+    // are the cost (over a second): the default run launches on 1024 only
+    if (!TestTier::Long())
+        GTEST_SKIP() << "long tier: the 512K sibling of Pr2GameRunsOn1024 (UNREAL_LONG_TESTS=1)";
     VerifyPr2GameRuns(512);
 }
 

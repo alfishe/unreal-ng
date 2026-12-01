@@ -690,7 +690,7 @@ if (BUILD_QT_APPS)
 
         list(APPEND MACOS_PACKAGE_COMMANDS
             # Create combined DMG from the correctly signed staging directory
-            COMMAND hdiutil create -volname "UnrealNG Suite" -srcfolder "${SUITE_STAGING_DIR}" -ov -format UDZO "${CMAKE_BINARY_DIR}/packages/UnrealNG-Suite.dmg"
+            COMMAND ${CMAKE_COMMAND} "-DVOLNAME=UnrealNG Suite" "-DSRCFOLDER=${SUITE_STAGING_DIR}" "-DDMG=${CMAKE_BINARY_DIR}/packages/UnrealNG-Suite.dmg" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/HdiutilCreate.cmake"
         )
 
         add_custom_target(package_suite_macos
