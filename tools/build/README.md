@@ -63,6 +63,19 @@ output. Do not poll in a tight loop, and do not start a second copy to "check".
 If the call is cancelled or times out, nothing is left behind: the build is terminated
 and the slot is released within a few seconds (see below).
 
+### Machines that do not build
+
+A desktop whose owner builds only on build hosts holds the file
+`${XDG_CACHE_HOME:-~/.cache}/unreal-ng/slots/no-builds-here` (or `$UNREAL_SLOTS_DIR/no-builds-here`); its text
+says why. Every pool refuses there with exit status 69 before the command starts. That covers `build.sh`,
+`test.sh`, `ccache-master.sh` and any `slot.sh` call. `slot.sh --status` shows the file. Build on a build host
+instead. `UNREAL_BUILD_HERE=1` lets one command through, only when the owner asks for a build on that machine.
+
+```bash
+echo "builds run on the build hosts" > ~/.cache/unreal-ng/slots/no-builds-here   # this machine: no builds
+rm ~/.cache/unreal-ng/slots/no-builds-here                                         # builds allowed again
+```
+
 ## Any other command
 
 ```bash
