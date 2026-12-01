@@ -145,10 +145,11 @@ public:
     void setMouseCapture(class MouseCaptureController* capture) { _mouseCapture = capture; }
     /// Framebuffer area currently drawn (viewport-cropped), in emulated pixels
     QRectF displaySourceRect() const;
-    /// Size of the drawn picture inside the window (the quad paintGL letterboxes), logical pixels
+    /// Size of the drawn picture inside the window (the quad paintGL letterboxes), logical pixels (pictureDeviceRect's,
+    /// rounded: the device pixels are the exact ones)
     QSize drawnPictureSize() const;
-    /// Where paintGL draws the picture: centered, device pixels, rows top first. The CRT composition is made for
-    /// exactly this size
+    /// Where paintGL draws the picture: centered, device pixels, rows top first, a whole multiple of the source when
+    /// the window was sized for one (PictureFit). The CRT composition is made for exactly this size
     QRect pictureDeviceRect() const;
     void setDisplayViewport(const DisplayViewport& viewport);
     void clearDisplayViewport();
@@ -156,6 +157,8 @@ public:
     /// content. The picture's shape follows the cut; full is the shape the window was initialised with
     void setPictureView(PictureView::Mode mode);
     PictureView::Mode pictureView() const { return _pictureView; }
+    /// View > Integer Scaling: any size shows the picture at the largest whole multiple of device pixels that fits
+    void setIntegerScale(bool on);
     QImage grabFramebuffer();
     /// The window as it draws now (picture, letterbox, CRT shader, HUD), rendered afresh into an image in device
     /// pixels. QOpenGLWindow::grabFramebuffer only reads the back buffer, which after a swap may hold an older frame
@@ -512,13 +515,15 @@ private:
     int _temporalWeightMode = 0;
     float _temporalDecay = 0.5f;
 
-    static constexpr float kNativeRatio = static_cast<float>(kNativeWidth) / static_cast<float>(kNativeHeight);
-    float ratio = kNativeRatio;  // the shape the picture is drawn in (init)
-    float _baseRatio = kNativeRatio;  // the shape init gave: what view "full" draws in
+    static constexpr double kNativeRatio = static_cast<double>(kNativeWidth) / static_cast<double>(kNativeHeight);
+    double ratio = kNativeRatio;  // the shape the picture is drawn in (init)
+    double _baseRatio = kNativeRatio;  // the shape init gave: what view "full" draws in
 
     PictureView::Mode _pictureView = PictureView::Mode::Full;
+    bool _integerScale = true;       ///< View > Integer Scaling (PictureFit::Fit's wholeOnly)
     PictureGeometry _frameGeometry;  ///< the geometry latched with the frame last uploaded (GUI thread)
     void applyPictureViewRatio();
+    QRect windowPictureRect() const;  ///< the picture in the window's device pixels (pictureDeviceRect off a recording)
 
     std::shared_ptr<Emulator> _emulator = nullptr;
     class MouseCaptureController* _mouseCapture = nullptr;  // owned by DeviceScreenWrapper

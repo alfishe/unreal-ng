@@ -179,6 +179,9 @@ struct WindowDisplaySettings
     bool fullscreen = false;               ///< the window fills the display
     std::string view = "full";             ///< the part of the frame shown: "full", "screen", "content" (pictureview.h)
     int scale = 0;                         ///< the whole zoom the window was fitted to, 1..4; 0 = none (resized by hand)
+    bool integerScale = true;              ///< View > Integer Scaling: a window, maximized or full screen of any size
+                                           ///< shows the picture at the largest whole multiple of device pixels that
+                                           ///< fits, black around it; off: the picture fills the window
     bool toolbar = true;                   ///< View > Toolbar
     bool statusBar = true;                 ///< View > Status Bar
 
@@ -217,6 +220,7 @@ struct WindowDisplayChange
     std::optional<bool> fullscreen;
     std::optional<std::string> view;
     std::optional<int> scale;
+    std::optional<bool> integerScale;
     std::optional<bool> toolbar;
     std::optional<bool> statusBar;
     std::optional<bool> hud;
@@ -232,7 +236,7 @@ struct WindowDisplayChange
     bool Empty() const
     {
         return !gpu && !renderer && !crt && !crtProfile && !blending && !blendingFrames && !blendingWeights && !blendingDecay &&
-               !smoothMotion && !effectsDevice && !presentPolicy && !displayRate && !lipSyncOffsetMs && !fullscreen && !view && !scale && !toolbar && !statusBar && !hud && !hudTheme && hudNotices.empty() &&
+               !smoothMotion && !effectsDevice && !presentPolicy && !displayRate && !lipSyncOffsetMs && !fullscreen && !view && !scale && !integerScale && !toolbar && !statusBar && !hud && !hudTheme && hudNotices.empty() &&
                !osdKeyboard && !osdKeyboardPicture && !osdKeyboardStyle && !nextLayers && !nextLayersMode && nextLayersShown.empty();
     }
 };

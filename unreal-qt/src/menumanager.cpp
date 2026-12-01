@@ -397,6 +397,14 @@ void MenuManager::createViewMenu()
         connect(action, &QAction::triggered, this, [this, scale]() { emit scaleRequested(scale); });
         _scaleActions.push_back(action);
     }
+    _scaleMenu->addSeparator();
+    // Any other size (maximized, full screen, resized by hand): a whole multiple with black around it, or fill it
+    _integerScaleAction = _scaleMenu->addAction(tr("&Integer Scaling"));
+    _integerScaleAction->setStatusTip(
+        tr("Show the picture at the largest whole multiple that fits the window, black around it (every pixel alike)"));
+    _integerScaleAction->setCheckable(true);
+    _integerScaleAction->setChecked(true);
+    connect(_integerScaleAction, &QAction::triggered, this, &MenuManager::integerScaleToggled);
 
     _viewMenu->addSeparator();
 
@@ -466,6 +474,12 @@ void MenuManager::setToolBarChecked(bool checked)
     {
         _toolBarAction->setChecked(checked);
     }
+}
+
+void MenuManager::setIntegerScaleChecked(bool checked)
+{
+    if (_integerScaleAction)
+        _integerScaleAction->setChecked(checked);
 }
 
 void MenuManager::setStatusBarChecked(bool checked)
