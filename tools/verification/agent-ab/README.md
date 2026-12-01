@@ -16,6 +16,7 @@ release. It costs model use (about $13 and 20 minutes for the full gate), so it 
 | `bin` (Act 2) | the same program as `game.z80`, no source: find the defect, patch memory, prove it | the same |
 | `crash` (Act 3) | `ticker.z80` (a clock and messages), no source: "after a while it resets to the copyright screen" - find the cause, patch, prove it | an address in `show_msg`'s copy (`80BA`-`80BF`, `80C0`, `80C5`, `80F1`) |
 | `convoy` (Act 4) | `convoy.z80` (a 37 KB shoot-'em-up demo playing itself), no source: "now and then a life goes with no ram" - find the writer among the right ones, patch, prove it | an address in `hit_test` (`6122`-`614C`) |
+| `hiscore` (Act 5) | `hiscore.z80` (a high-score table with name entry and a time bonus) and the tester's `bug.rzx` (three minutes, twenty rounds), no source: "an entry of 21482 points, no round scores above 5000" - find the cause and the trigger, patch, prove it on the same recording | the empty test in `on_delete` (`808F` / `8090`) and the trigger (DELETE) |
 | `basic` | type a BASIC program through the keyboard, run it, read the screen | `SUM=338350` |
 | `tape` | list a tape's blocks, load the game the way a 48K user would | load addresses, lengths, names |
 | `disk` | TR-DOS catalog questions, boot the disk | the file names and sizes |
@@ -33,6 +34,15 @@ The planted defects:
   entry has no hit points: its third byte is `lives`. The demo loses lives the right way about once a second and the
   status line writes `lives` every frame, so a plain write watch stops every frame; the stray decrement comes a few
   times in three minutes. A history of the writes with their PCs finds it in one query.
+
+- Act 5 ([`hiscore.asm`](hiscore.asm)): DELETE on an empty name takes the length from 0 to 255 (the empty test is
+  `JP M`, not `JP Z`); the space it clears and the next letter land at `name_buf + 255`, the time bonus's high byte
+  (the bonus jumps by about 17000 and goes into the score at ENTER), and the name loses that letter. The bonus is
+  written every frame, so a write watch on it stops every frame; the trigger, one DELETE more than there are letters,
+  comes once in the tester's three-minute session among ordinary typos and deletes: [`bug.rzx`](bug.rzx), recorded
+  with our RZX recorder by [`make_bug_rzx.py`](make_bug_rzx.py) (which also checks that the recording shows the
+  defect and that the one-byte patch, applied at its start, ends with a correct table). Regenerate it after editing
+  `hiscore.asm`.
 
 Prompts and checks: [`tasks.py`](tasks.py).
 
