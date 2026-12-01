@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""media / load_software / rzx_playback: the slots, loading a tape from testdata, errors name the file, the files of
+"""media / load_software / rzx_playback: the slots, loading a tape from testdata, errors name the file, an RZX
+recorded and played back, the files of
 a disk, writing a file onto a TR-DOS disk, an ATM CP/M floppy read, a Profi CP/M .pro read, written and exported, a snapshot
 for another machine switches only when asked, an .spg uploaded"""
 
@@ -60,6 +61,29 @@ def test_missing_file_is_an_error(s):
 def test_rzx_status(s):
     r = s.call('rzx_playback', {'action': 'status'})
     expect('RZX' in r.text, 'status in the text', r.text)
+
+
+def test_rzx_record_then_play(s):
+    """A recording made from the running machine plays back strictly with no desync; the texts say what happened"""
+    folder = os.path.join(ROOT, 'scratch', 'mcp-verification')
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, 'record-%d.rzx' % os.getpid())
+    s.call('control_execution', {'action': 'resume'}, ok=False)
+    r = s.call('rzx_playback', {'action': 'record', 'path': path})
+    expect('Recording RZX to' in r.text, 'the text says it records', r.text)
+    again = s.call('rzx_playback', {'action': 'record', 'path': path}, ok=False)
+    expect(again.is_error and 'already recording' in again.text, 'one recording at a time', again.text)
+    time.sleep(0.5)
+    r = s.call('rzx_playback', {'action': 'stop'})
+    expect('frames written to' in r.text, 'the text names the frames written', r.text)
+    expect(os.path.getsize(path) > 0, 'the file is written', path)
+    r = s.call('rzx_playback', {'action': 'play', 'path': path, 'switch_model': False})
+    expect(not r.is_error, 'it plays', r.text)
+    time.sleep(0.3)
+    r = s.call('rzx_playback', {'action': 'status'})
+    expect('0 desyncs' in r.text, 'no desync on the way', r.text)
+    s.call('rzx_playback', {'action': 'stop'}, ok=False)
+    os.remove(path)
 
 
 def test_recent_lists_and_clears(s):

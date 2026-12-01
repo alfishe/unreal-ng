@@ -1034,6 +1034,14 @@ namespace python_rzx
         d["loaded"] = status.loaded;
         d["active"] = status.active;
         d["summary"] = rzx::RzxLauncher::StatusLine(status);
+        // The recording (in progress, or the last one)
+        d["recording"] = status.recording;
+        if (!status.recordPath.empty())
+        {
+            d["record_path"] = status.recordPath;
+            d["record_frames"] = status.recorder.frames;
+            d["record_summary"] = rzx::RzxLauncher::RecordLine(status);
+        }
         if (!status.loaded)
             return d;
         const rzx::PlayerStatus& player = status.player;
@@ -1972,10 +1980,27 @@ namespace PythonBindings
            py::arg("ei_short_frame_blocks_int") = false, py::arg("ld_air_parity_quirk") = false,
            py::arg("ignore_later_snapshots") = false, py::arg("switch_model") = true);
 
+        m.def("rzx_record", [](const std::string& path, const std::string& emulatorId) -> py::dict {
+            auto emulator = EmulatorManager::GetInstance()->GetEmulator(python_rzx::ResolveId(emulatorId));
+            if (!emulator)
+                throw std::invalid_argument("no emulator '" + emulatorId + "'");
+            const rzx::RecordResult result = emulator->StartRzxRecording(path);
+            py::dict d;
+            d["ok"] = result.ok;
+            d["message"] = result.message;
+            d["path"] = result.path;
+            return d;
+        }, "Record an RZX from the machine's state now; rzx_stop() (or a reset, a snapshot load) writes it",
+           py::arg("path"), py::arg("emulator_id") = "");
+
         m.def("rzx_stop", [](const std::string& emulatorId) -> bool {
             auto emulator = EmulatorManager::GetInstance()->GetEmulator(python_rzx::ResolveId(emulatorId));
-            return emulator && emulator->StopRzx();
-        }, "Stop RZX playback; the machine runs live", py::arg("emulator_id") = "");
+            if (!emulator)
+                return false;
+            if (emulator->IsRzxRecording())
+                return emulator->StopRzxRecording().ok;
+            return emulator->StopRzx();
+        }, "Stop the RZX recording (True: written) or playback; the machine runs live", py::arg("emulator_id") = "");
 
         m.def("rzx_seek", [](uint64_t frame, const std::string& emulatorId) -> bool {
             auto emulator = EmulatorManager::GetInstance()->GetEmulator(python_rzx::ResolveId(emulatorId));
@@ -3916,7 +3941,17 @@ namespace PythonBindings
             .def("snapshot_formats", [](Emulator& self) { return StateNodeToPy(self.SnapshotSaveFormats().ToStateNode()); },
                  "Which snapshot formats this machine can be saved in right now, with the reason for each it cannot")
             // RZX playback on this machine (unreal.rzx_play plays, switching the model when needed)
-            .def("rzx_stop", [](Emulator& self) { return self.StopRzx(); }, "Stop RZX playback")
+            .def("rzx_record", [](Emulator& self, const std::string& path) {
+                const rzx::RecordResult result = self.StartRzxRecording(path);
+                py::dict d;
+                d["ok"] = result.ok;
+                d["message"] = result.message;
+                d["path"] = result.path;
+                return d;
+            }, "Record an RZX from now: {ok, message, path}; rzx_stop() writes it", py::arg("path"))
+            .def("rzx_stop", [](Emulator& self) {
+                return self.IsRzxRecording() ? self.StopRzxRecording().ok : self.StopRzx();
+            }, "Stop the RZX recording (written) or playback")
             .def("rzx_status", [](Emulator& self) { return python_rzx::StatusDict(self.GetRzxStatus()); },
                  "RZX playback status")
             

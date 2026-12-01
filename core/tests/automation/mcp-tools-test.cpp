@@ -6267,6 +6267,37 @@ TEST_F(McpTools_Test, RzxPlayback_StopAndBadInput)
     EXPECT_TRUE(_caller->calls.empty()) << "rejected before any HTTP traffic";
 }
 
+TEST_F(McpTools_Test, RzxPlayback_RecordPostsThePathAndStopSaysWhatWasWritten)
+{
+    Json::Value started;
+    started["status"] = "success";
+    started["message"] = "Recording RZX to /runs/a.rzx; rzx/stop writes it";
+    _caller->routes["POST /api/v1/emulator/emu-1/rzx/record"] = {200, started};
+    Json::Value written;
+    written["status"] = "success";
+    written["message"] = "RZX recording: 120 frames written to /runs/a.rzx (stopped)";
+    _caller->routes["POST /api/v1/emulator/emu-1/rzx/stop"] = {200, written};
+
+    Json::Value noPath;
+    noPath["action"] = "record";
+    EXPECT_TRUE(RunTool(*_registry, "rzx_playback", noPath, *_caller).isError);
+    EXPECT_TRUE(_caller->calls.empty()) << "rejected before any HTTP traffic";
+
+    Json::Value record;
+    record["action"] = "record";
+    record["path"] = "/runs/a.rzx";
+    mcp::ToolResult result = RunTool(*_registry, "rzx_playback", record, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_NE(result.text.find("Recording RZX to /runs/a.rzx"), std::string::npos) << result.text;
+    EXPECT_TRUE(_caller->Saw("POST", "/api/v1/emulator/emu-1/rzx/record"));
+
+    Json::Value stop;
+    stop["action"] = "stop";
+    result = RunTool(*_registry, "rzx_playback", stop, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_NE(result.text.find("120 frames written"), std::string::npos) << "the text carries the news: " << result.text;
+}
+
 TEST_F(McpTools_Test, RzxPlayback_Seek_PostsFrame)
 {
     Json::Value args;

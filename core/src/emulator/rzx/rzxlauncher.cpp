@@ -94,13 +94,29 @@ namespace rzx
         return line;
     }
 
+    std::string RzxLauncher::RecordLine(const SessionStatus& status)
+    {
+        if (status.recordPath.empty())
+            return {};
+        const RecorderStatus& r = status.recorder;
+        std::string line = (status.recording ? "recording to " : "recorded to ") + status.recordPath + ": " +
+                           std::to_string(r.frames) + " frames (" + std::to_string(r.interrupts) + " interrupts, " +
+                           std::to_string(r.repeated) + " repeats), " + std::to_string(r.inValues) + " IN values";
+        if (!r.stopReason.empty())
+            line += "; stopped: " + r.stopReason;
+        return line;
+    }
+
     std::string RzxLauncher::StatusText(const SessionStatus& status)
     {
+        const std::string record = RecordLine(status);
         if (!status.loaded)
-            return "No RZX recording played on this machine\n";
+            return record.empty() ? "No RZX recording played or made on this machine\n" : "Record:    " + record + "\n";
 
         const PlayerStatus& player = status.player;
         std::string text;
+        if (!record.empty())
+            text += "Record:    " + record + "\n";
         text += "RZX:       " + status.path + "\n";
         text += "State:     " + StatusLine(status) + "\n";
         if (!status.creator.empty())

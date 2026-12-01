@@ -9879,8 +9879,31 @@ void RegisterMemoryAccess(ToolRegistry& registry)
 /// The rzx_playback actions: the schema enum and the unknown-action answer read this one list
 const std::vector<std::string>& RzxPlaybackActions()
 {
-    static const std::vector<std::string> actions = {"play", "stop", "status", "seek"};
+    static const std::vector<std::string> actions = {"play", "record", "stop", "status", "seek"};
     return actions;
+}
+
+/// An RZX verb whose answer's message is the news (the frames written, the file): the text carries it, since an
+/// agent may see only content[]
+void ForwardRzxWithMessage(const Json::Value& args, const std::string& suffix, std::shared_ptr<Json::Value> body,
+                           IApiCaller& caller, const std::string& failure, ToolCallback done)
+{
+    TargetResolver::ResolveFromArgs(args, caller, [&caller, suffix, body, failure, done](bool ok, const std::string& idOrError) {
+        if (!ok)
+        {
+            done(ToolResult::Error(idOrError));
+            return;
+        }
+        caller.Call("POST", Endpoint(idOrError, suffix), body.get(), [failure, done](int status, Json::Value answer) {
+            if (status < 200 || status >= 300)
+            {
+                done(ToolResult::Error(failure + " (HTTP " + std::to_string(status) + "): " + DescribeErrorBody(answer)));
+                return;
+            }
+            const std::string text = answer["message"].asString();
+            done(ToolResult::Ok(text, std::move(answer)));
+        });
+    });
 }
 
 void RegisterRzxPlayback(ToolRegistry& registry)
@@ -9890,12 +9913,15 @@ void RegisterRzxPlayback(ToolRegistry& registry)
     schema["properties"]["action"]["type"] = "string";
     SetSchemaEnum(schema["properties"]["action"], RzxPlaybackActions());
     schema["properties"]["action"]["description"] =
-        "play a recording, stop playing, report the playback, or seek to a frame";
+        "play a recording, record one from now, stop (the recording: written; the playback), report, or seek to a "
+        "frame";
     schema["properties"]["frame"]["type"] = "integer";
     schema["properties"]["frame"]["description"] =
         "seek: the frame boundary to move to (0 = start); back is fast (keyframes), forward plays on";
     schema["properties"]["path"]["type"] = "string";
-    schema["properties"]["path"]["description"] = "play: the .rzx file (uploaded when it exists on the MCP host)";
+    schema["properties"]["path"]["description"] =
+        "play: the .rzx file (uploaded when it exists on the MCP host); record: the .rzx file to write, on the "
+        "emulator's host (its folder must exist)";
     schema["properties"]["target"]["type"] = "string";
     schema["properties"]["target"]["default"] = "auto";
     schema["properties"]["desync_mode"]["type"] = "string";
@@ -9921,13 +9947,27 @@ void RegisterRzxPlayback(ToolRegistry& registry)
         "Play RZX input recordings (RZX Archive game completions and the like): the start snapshot loads, then every "
         "IN and interrupt follows the recording to its end, and the machine runs live from there. Check progress and "
         "desyncs with 'status'. A recording made on another model switches the model first: the answer's emulator_id "
-        "is the new target. load_software with an .rzx path does the same as 'play'.",
+        "is the new target. load_software with an .rzx path does the same as 'play'. 'record' makes one from the "
+        "machine's state now (every IN and interrupt, so a run with a rare input-dependent bug replays exactly); "
+        "'stop', a reset or a snapshot load writes it.",
         std::move(schema),
         [](const Json::Value& args, IApiCaller& caller, ToolCallback done, const ProgressFn&) {
             const std::string action = args["action"].asString();
             if (action == "stop")
             {
-                ResolveAndForward(args, "POST", "/rzx/stop", nullptr, caller, "RZX playback stopped", done);
+                ForwardRzxWithMessage(args, "/rzx/stop", nullptr, caller, "RZX stop failed", done);
+                return;
+            }
+            if (action == "record")
+            {
+                if (args["path"].asString().empty())
+                {
+                    done(ToolResult::Error("Action 'record' requires 'path' (the .rzx file to write)"));
+                    return;
+                }
+                auto body = std::make_shared<Json::Value>(Json::objectValue);
+                (*body)["path"] = args["path"].asString();
+                ForwardRzxWithMessage(args, "/rzx/record", body, caller, "RZX record refused", done);
                 return;
             }
             if (action == "status")
@@ -10142,7 +10182,7 @@ std::unique_ptr<ToolRegistry> BuildFullRegistry(IApiCaller::Ptr caller)
     // search, .ttd files, TD-4 bookmarks, TD-7 coverage index)
     RegisterTimeTravel(*registry);
 
-    // rzx_playback: RZX input recordings (play / stop / status)
+    // rzx_playback: RZX input recordings (play / record / stop / status / seek)
     RegisterRzxPlayback(*registry);
 
     // memory_access: every memory by name - the Z80 view and the device memory regions

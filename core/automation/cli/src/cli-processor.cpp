@@ -951,7 +951,8 @@ void CLIProcessor::HandleHelp(const ClientSession& session, const std::vector<st
     oss << "RZX Playback:" << NEWLINE;
     oss << "  rzx play <file> [--tolerant]   - Play an RZX recording (switches model if needed)" << NEWLINE;
     oss << "  rzx seek <frame>               - Move to a frame (back via keyframes)" << NEWLINE;
-    oss << "  rzx stop                       - Stop playing; the machine runs live" << NEWLINE;
+    oss << "  rzx record <file>              - Record RZX from now until 'rzx stop' (writes the file)" << NEWLINE;
+    oss << "  rzx stop                       - Stop the recording or the playback; the machine runs live" << NEWLINE;
     oss << "  rzx status                     - Frame, progress, desyncs" << NEWLINE;
     oss << NEWLINE;
     oss << "Capture Commands:" << NEWLINE;

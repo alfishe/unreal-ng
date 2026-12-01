@@ -112,6 +112,14 @@ public:
             _emulator.StopRzx();
     }
 
+    /// A reset, a snapshot load or a change of the machine leaves what an RZX recording can replay: it ends at the
+    /// last boundary before the operation, the file written
+    void EndRecording(const coordinator::MachineOp&) override
+    {
+        if (_emulator.IsRzxRecording())
+            _emulator.StopRzxRecording();
+    }
+
     bool OnMachineThread() const override { return _emulator._arbiter.IsLoopThread(); }
 
     bool Park(const char* tag) override
@@ -2655,6 +2663,43 @@ bool Emulator::IsRzxPlaying() const
 {
     // The player pointer is the playback's own switch: set while the hooks are in
     return _context && _context->rzxPlayer != nullptr;
+}
+
+rzx::RecordResult Emulator::StartRzxRecording(const std::string& path)
+{
+    if (_state == StateDestroying || _isReleased || !_context)
+    {
+        rzx::RecordResult result;
+        result.message = "the emulator is being destroyed";
+        return result;
+    }
+    std::lock_guard<std::mutex> lock(_rzxMutex);
+    MLOGINFO("RZX recording: '%s'", path.c_str());
+    rzx::RecordResult result = RzxSessionLocked().StartRecording(path);
+    if (!result.ok)
+        MLOGWARNING("RZX recording refused: %s", result.message.c_str());
+    return result;
+}
+
+rzx::RecordResult Emulator::StopRzxRecording()
+{
+    std::lock_guard<std::mutex> lock(_rzxMutex);
+    if (!_rzxSession)
+    {
+        rzx::RecordResult result;
+        result.message = "no RZX recording is being made";
+        return result;
+    }
+    rzx::RecordResult result = _rzxSession->StopRecording();
+    if (result.ok)
+        MLOGINFO("RZX recording: %s", result.message.c_str());
+    return result;
+}
+
+bool Emulator::IsRzxRecording() const
+{
+    // The recorder pointer is the recording's own switch: set while the hooks are in
+    return _context && _context->rzxRecorder != nullptr;
 }
 
 rzx::SessionStatus Emulator::GetRzxStatus() const

@@ -2298,16 +2298,19 @@ so their reports are the same; the route is also a WebSocket `call`
 
 ### RZX Playback
 
-Play RZX input recordings: the start snapshot loads, then every `IN` returns the recorded value and the interrupts follow the recorded fetch counts until the end, a desync (strict mode) or `rzx/stop`. The machine then runs live. Terms and conventions: [command-interface.md §12](./command-interface.md#12-rzx-playback).
+Play RZX input recordings: the start snapshot loads, then every `IN` returns the recorded value and the interrupts follow the recorded fetch counts until the end, a desync (strict mode) or `rzx/stop`. The machine then runs live. `rzx/record` records one from the machine's state now. Terms and conventions: [command-interface.md §12](./command-interface.md#12-rzx-playback-and-recording).
 
 ```
 POST /api/v1/emulator/{id}/rzx/play    ✅ Implemented
+POST /api/v1/emulator/{id}/rzx/record  ✅ Implemented   {"path": "/runs/bug.rzx"}
 POST /api/v1/emulator/{id}/rzx/stop    ✅ Implemented
 POST /api/v1/emulator/{id}/rzx/seek    ✅ Implemented   {"frame": 5000}
 GET  /api/v1/emulator/{id}/rzx/status  ✅ Implemented
 ```
 
-**`rzx/seek`** moves to the boundary after `frame` frames: back through the nearest keyframe, forward by playing on (see [command-interface.md §12](./command-interface.md#12-rzx-playback)); the answer carries `rzx` and `summary`, a refusal is 409 with the reason. The status reports `keyframes`, `keyframe_bytes` and `keyframe_interval`.
+**`rzx/record`** records from the machine's state now: `path` (on the emulator's host, its folder must exist) gets an SZX start snapshot and every `IN` value and interrupt interval (see [command-interface.md §12](./command-interface.md#12-rzx-playback-and-recording)). 409 with the reason when refused (already recording, a playback, TTD recording or replaying, a machine RZX does not cover, no such folder). **`rzx/stop`** then writes it: `{"stopped": true, "written": true, "path": "...", "frames": 1520, "bytes": 18431, "message": "RZX recording: 1520 frames written to ... (stopped)"}`; a reset, a snapshot load, a model change or the emulator's end write it too. `rzx/status` carries `"recording": {active, path, frames, interrupts, repeated, in_values, reason}` once the machine recorded, and its `summary` is the recording's line while one runs.
+
+**`rzx/seek`** moves to the boundary after `frame` frames: back through the nearest keyframe, forward by playing on (see [command-interface.md §12](./command-interface.md#12-rzx-playback-and-recording)); the answer carries `rzx` and `summary`, a refusal is 409 with the reason. The status reports `keyframes`, `keyframe_bytes` and `keyframe_interval`.
 
 **`rzx/play`** takes a JSON body, a multipart upload (`file`) or the raw file with `X-Filename` (then the options go as query parameters, e.g. `?desync_mode=tolerant`):
 

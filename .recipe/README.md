@@ -47,7 +47,7 @@ Whole BASIC programs go in as a listing, not keystrokes: `invoke_api` POST `/api
 | A machine: models, presets, several instances | [_common/setup.md](_common/setup.md), [_common/machines.md](_common/machines.md) |
 | Tape: blocks, `LOAD ""`, fast load, seeking | [run/tape-fastload.md](run/tape-fastload.md), [media/insert-tape.md](media/insert-tape.md) |
 | Disk: boot, catalog, sectors, `RUN "name"` | [run/autostart-disk.md](run/autostart-disk.md), [media/disk-sector-and-catalog-inspection.md](media/disk-sector-and-catalog-inspection.md), [run/manual-trdos-run.md](run/manual-trdos-run.md) |
-| Snapshots, RZX | [media/load-snapshot.md](media/load-snapshot.md), [media/play-rzx.md](media/play-rzx.md) |
+| Snapshots, RZX (play, record) | [media/load-snapshot.md](media/load-snapshot.md), [media/play-rzx.md](media/play-rzx.md) |
 | BASIC: type, inject, run, read back | [run/basic-inject-extract.md](run/basic-inject-extract.md) |
 | Keyboard, joystick, mouse | [input/keyboard.md](input/keyboard.md), [input/joystick.md](input/joystick.md), [input/mouse.md](input/mouse.md) |
 | Starting a game from its title screen | [analysis/game-start-input.md](analysis/game-start-input.md) |

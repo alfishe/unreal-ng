@@ -194,9 +194,10 @@ void FeatureManager::applyDebugMode()
         memory->UpdateFeatureCache();
 }
 
-bool FeatureManager::isRzxPlaying() const
+bool FeatureManager::isRzxBound() const
 {
-    return _context && _context->rzxPlayer != nullptr;
+    // The IN hook is set by the player and by the recorder alike
+    return _context && _context->rzxIn != nullptr;
 }
 
 bool FeatureManager::isTtdTimelineBound() const
@@ -457,9 +458,9 @@ std::string FeatureManager::refusalReason(const std::string& idOrAlias, bool ena
     }
 
     // The esxDOS mode changes what RST $08 does in both directions: a recorded run replays only with the same one
-    if (id == Features::kEsxDos && enabled != current && (isTtdTimelineBound() || isRzxPlaying()))
+    if (id == Features::kEsxDos && enabled != current && (isTtdTimelineBound() || isRzxBound()))
     {
-        return "Cannot change " + id + " while TTD is recording or replaying history, or an RZX recording plays: it "
+        return "Cannot change " + id + " while TTD is recording or replaying history, or an RZX recording plays or is made: it "
                "changes what the guest code does. Stop the recording, or leave the history, first.";
     }
 
@@ -468,10 +469,10 @@ std::string FeatureManager::refusalReason(const std::string& idOrAlias, bool ena
     if (!enabled)
         return {};
 
-    if ((id == Features::kFastDisk || id == Features::kFastTape || id == Features::kTurboTape) && isRzxPlaying())
+    if ((id == Features::kFastDisk || id == Features::kFastTape || id == Features::kTurboTape) && isRzxBound())
     {
-        return "Cannot enable " + id + " while an RZX recording plays: it changes what the guest code does, so the "
-               "playback would leave the recorded path. Stop the playback first.";
+        return "Cannot enable " + id + " while an RZX recording plays or is being made: it changes what the guest "
+               "code does, so a playback would leave the recorded path. Stop the playback or the recording first.";
     }
     if ((id == Features::kFastDisk || id == Features::kFastTape || id == Features::kTurboTape) && ttdLocksFastLoader(id))
     {
@@ -498,7 +499,7 @@ bool FeatureManager::isMaskedByTtd(const std::string& id) const
     // Shortcuts read as OFF for the whole timeline binding (recording, replay, Detached);
     // turbo mode only while recording
     if (id == Features::kFastDisk || id == Features::kFastTape || id == Features::kTurboTape)
-        return ttdLocksFastLoader(id) || isRzxPlaying();
+        return ttdLocksFastLoader(id) || isRzxBound();
     if (id == Features::kTurboMode)
         return ttdLocksTurboMode();
     return false;

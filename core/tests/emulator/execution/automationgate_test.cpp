@@ -84,6 +84,7 @@ TEST(AutomationGate_Test, CliCommandsByTheirChangingForms)
     EXPECT_FALSE(CliCommandChangesMachine("status", {}));
     EXPECT_FALSE(CliCommandChangesMachine("rzx", {"status"}));
     EXPECT_TRUE(CliCommandChangesMachine("rzx", {"seek", "5"}));
+    EXPECT_TRUE(CliCommandChangesMachine("rzx", {"record", "run.rzx"}));
     EXPECT_TRUE(CliCommandChangesMachine("snapshot", {"transfer", "--model", "PENTAGON"}));
     EXPECT_TRUE(CliCommandChangesMachine("snapshot", {"transfer", "emu-2"}));
     EXPECT_FALSE(CliCommandChangesMachine("snapshot", {"transfer", "emu-2", "--check"})) << "a check only reports";
@@ -123,6 +124,7 @@ TEST(AutomationGate_Test, CompanionScopesCoverTheUserActions)
     EXPECT_EQ(CompanionScopeOf("POST", "/snapshot/load"), uint32_t(ScopeMedia));
     EXPECT_EQ(CompanionScopeOf("POST", "/media/disk0/insert"), uint32_t(ScopeMedia));
     EXPECT_EQ(CompanionScopeOf("POST", "/rzx/play"), uint32_t(ScopeMedia));
+    EXPECT_EQ(CompanionScopeOf("POST", "/rzx/record"), uint32_t(ScopeMedia));
     EXPECT_EQ(CompanionScopeOf("POST", "/settings/fast_tape"), uint32_t(ScopeMedia));
     EXPECT_EQ(CompanionScopeOf("POST", "/feature/ftape"), uint32_t(ScopeMedia));
     EXPECT_EQ(CompanionScopeOf("POST", "/ttd/step-back"), uint32_t(ScopeRewind));
@@ -173,6 +175,7 @@ TEST(AutomationGate_Test, CompanionCliScopesFollowTheCommandForms)
     EXPECT_EQ(CompanionCliScopeOf("setting", {"trdos_traps", "1"}), uint32_t(ScopeMachine));
     EXPECT_EQ(CompanionCliScopeOf("key", {"tap", "SPACE"}), uint32_t(ScopeInput));
     EXPECT_EQ(CompanionCliScopeOf("tape", {"play"}), uint32_t(ScopeMedia));
+    EXPECT_EQ(CompanionCliScopeOf("rzx", {"record", "run.rzx"}), uint32_t(ScopeMedia));
     EXPECT_EQ(CompanionCliScopeOf("disk", {"insert", "A", "x.trd"}), uint32_t(ScopeMedia));
     EXPECT_EQ(CompanionCliScopeOf("disk", {"write", "A"}), uint32_t(ScopeDebug));
     EXPECT_EQ(CompanionCliScopeOf("snapshot", {"load", "x.sna"}), uint32_t(ScopeMedia));

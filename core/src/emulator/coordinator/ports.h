@@ -143,6 +143,8 @@ public:
     /// End the playback, if one runs, because of @p op. Called once per outermost operation, without the
     /// coordinator's lock and before the park
     virtual void EndPlayback(const MachineOp& op) = 0;
+    /// End an input recording (RZX), if one is made, because of @p op: the same call rules as EndPlayback
+    virtual void EndRecording(const MachineOp& op) = 0;
 };
 
 /// The coordinator as callers see it: the surfaces, and an owner whose operation runs another one (a disk's
