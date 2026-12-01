@@ -61,7 +61,8 @@ DeviceScreenWrapper::DeviceScreenWrapper(QWidget* parent, bool useGPU)
         {
             _gpuWindow = new DeviceScreenGLWindow();
             _widget = QWidget::createWindowContainer(_gpuWindow, parent);
-            _widget->setMinimumSize(352, 288);
+            // No minimum of its own: the window's content frame holds 1x, which on a scaled desktop is fewer logical
+            // pixels than 352x288 (MainWindow::updateScreenMinimumSize)
             _widget->setFocusPolicy(Qt::StrongFocus);
             _widget->installEventFilter(this);
 #ifdef Q_OS_MACOS
@@ -298,9 +299,8 @@ bool DeviceScreenWrapper::grabWindowPicture(QImage& image, std::string& error, i
     {
         const QPixmap pixmap = GrabSoftwareScreen(_software, false);
         image = pixmap.toImage();
-        const QWidget* parent = _software->parentWidget();
-        const QRect picture = parent ? _software->geometry() : QRect(QPoint(0, 0), _software->size());
-        image = image.copy(QRect(QPoint(0, 0), (QSizeF(picture.size()) * pixmap.devicePixelRatio()).toSize()));
+        // The picture's own device pixels: the widget may be a pixel or two larger (fractional scaling)
+        image = image.copy(QRect(QPoint(0, 0), _software->pictureDevicePixels()).intersected(image.rect()));
     }
     if (image.isNull())
     {
@@ -389,7 +389,7 @@ bool DeviceScreenWrapper::grabWindowView(WindowViewGrab& out, std::string& error
         const QWidget* parent = _software->parentWidget();
         viewport = parent ? QRect(QPoint(0, 0), parent->size()) : QRect(QPoint(0, 0), _software->size());
         picture = parent ? _software->geometry() : viewport;
-        image = image.copy(QRect(QPoint(0, 0), (QSizeF(picture.size()) * ratio).toSize()));
+        image = image.copy(QRect(QPoint(0, 0), _software->pictureDevicePixels()).intersected(image.rect()));
         out.backend = "software";
     }
     if (image.isNull() || picture.isEmpty())
@@ -480,6 +480,16 @@ void DeviceScreenWrapper::setPictureView(PictureView::Mode mode)
         _gpuWindow->setPictureView(mode);
     else if (_software)
         _software->setPictureView(mode);
+    emit pictureGeometryChanged();
+}
+
+void DeviceScreenWrapper::setIntegerScale(bool on)
+{
+    _integerScale = on;
+    if (_gpuWindow)
+        _gpuWindow->setIntegerScale(on);
+    if (_software)
+        _software->setIntegerScale(on);
     emit pictureGeometryChanged();
 }
 

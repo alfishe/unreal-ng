@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 #include "emulator/cpu/z80.h"
@@ -22,6 +23,19 @@ struct ITsConfLineSource
     /// Falling INT_N edges up to raster tact `raster` of the current frame,
     /// oldest first, forgotten once taken (TsConfInterrupts::kMaxLineEdges at a time)
     virtual size_t TakeLineEdges(uint32_t raster, uint32_t* out, size_t max) = 0;
+
+    /// Where the controller can see, with no call, that TakeLineEdges(raster) would give nothing and change
+    /// nothing: the source holds its edges (*hold: then the chip's fields are not read, another thread may own the
+    /// chip), or no edge pending (*edgeCount == 0) and the chip's next event after the raster (*frameBase + raster <
+    /// *nextEvent). The fields stay valid while the source is set; all null: always call
+    struct EdgeWatch
+    {
+        const bool* hold = nullptr;
+        const uint64_t* frameBase = nullptr;
+        const uint64_t* nextEvent = nullptr;
+        const size_t* edgeCount = nullptr;
+    };
+    virtual EdgeWatch Watch() const { return {}; }
 };
 
 /// TS-Conf interrupt controller (hardware-spec §5, technical-design §3.4).
@@ -79,7 +93,11 @@ public:
     /// After it (t at the new clock): the pulse runs on from `elapsed`
     void AfterClockSwitch(uint32_t t, uint32_t elapsed);
     /// The line INT's other source (the VDAC2 card), nullptr = line starts only
-    void SetLineSource(ITsConfLineSource* source) { _lineSource = source; }
+    void SetLineSource(ITsConfLineSource* source)
+    {
+        _lineSource = source;
+        _lineWatch = source ? source->Watch() : ITsConfLineSource::EdgeWatch{};
+    }
     static constexpr size_t kMaxLineEdges = 8;
 
     /// region <IInterruptSource>
@@ -127,4 +145,5 @@ private:
     EmulatorContext* _context;
     TsConfState& _ts;
     ITsConfLineSource* _lineSource = nullptr;
+    ITsConfLineSource::EdgeWatch _lineWatch;
 };

@@ -218,6 +218,11 @@ public:
     /// carried over from the frame before reads as 0). Advances the chip
     /// first when its next event is due. Taken edges are forgotten
     virtual size_t TakeIntEdges(uint32_t rasterInFrame, uint32_t* out, size_t max);
+    /// What TakeIntEdges looks at before it does anything: it gives nothing and changes nothing while `*hold`
+    /// (a card that holds INT_N while another thread may use the chip; null: never), or while `*edgeCount == 0`
+    /// and `*frameBase + rasterInFrame < *nextEvent` (null pointers: no FT812 in this build)
+    virtual void IntEdgeWatch(const bool*& hold, const uint64_t*& frameBase, const uint64_t*& nextEvent,
+                              const size_t*& edgeCount) const;
 
     /// region <SpiDevice>
     void select(bool selected) override;

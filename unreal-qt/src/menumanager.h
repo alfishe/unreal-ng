@@ -86,6 +86,7 @@ public:
     void setToolBarChecked(bool checked);
     void setStatusBarChecked(bool checked);
     void setHudOverlayChecked(bool checked);
+    void setIntegerScaleChecked(bool checked);  // View -> Scale -> Integer Scaling
     /// Reflect the persisted "Autostart disks" preference in the Machine menu
     void setAutostartDisksChecked(bool checked);
     void setGpuAccelerationChecked(bool checked);
@@ -224,6 +225,7 @@ signals:
     void ft812DebugToggled(bool visible);
     void fullScreenToggled();
     void scaleRequested(int scale);  // View -> Scale -> Nx
+    void integerScaleToggled(bool on);  // View -> Scale -> Integer Scaling
     void overscanModeToggled(bool enabled);
     void viewportChanged(int presetIndex);
     /// View > Picture: 0 full, 1 screen, 2 content (PictureView::Mode)
@@ -340,6 +342,7 @@ private:
     QAction* _fullScreenAction;
     QMenu* _scaleMenu = nullptr;
     std::vector<QAction*> _scaleActions;
+    QAction* _integerScaleAction = nullptr;
 
     // Overscan Menu Actions (Pentagon only)
     QAction* _overscanAction;

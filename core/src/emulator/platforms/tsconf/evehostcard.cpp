@@ -336,6 +336,15 @@ void EveHostCard::PlanNextEvent()
     _time.nextEvent = _time.position + tacts;
 }
 
+void EveHostCard::IntEdgeWatch(const bool*& hold, const uint64_t*& frameBase, const uint64_t*& nextEvent,
+                               const size_t*& edgeCount) const
+{
+    hold = nullptr;
+    frameBase = &_time.frameBase;
+    nextEvent = &_time.nextEvent;
+    edgeCount = &_edgeCount;
+}
+
 size_t EveHostCard::TakeIntEdges(uint32_t rasterInFrame, uint32_t* out, size_t max)
 {
     const uint64_t target = _time.frameBase + rasterInFrame;
@@ -1226,6 +1235,14 @@ void EveHostCard::Synchronize() {}
 void EveHostCard::CatchUpPicture(void*) {}
 void EveHostCard::SetShowing(bool) {}
 size_t EveHostCard::TakeIntEdges(uint32_t, uint32_t*, size_t) { return 0; }
+void EveHostCard::IntEdgeWatch(const bool*& hold, const uint64_t*& frameBase, const uint64_t*& nextEvent,
+                               const size_t*& edgeCount) const
+{
+    hold = nullptr;
+    frameBase = nullptr;
+    nextEvent = nullptr;
+    edgeCount = nullptr;
+}
 bool EveHostCard::StartCapture(const std::string&, std::string* error)
 {
     if (error)
