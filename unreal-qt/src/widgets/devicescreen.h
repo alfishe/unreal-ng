@@ -101,6 +101,8 @@ public:
     /// re-fits itself to it. Full is the shape init gave
     void setPictureView(PictureView::Mode mode);
     PictureView::Mode pictureView() const { return _pictureView; }
+    /// View > Integer Scaling: any size shows the picture at the largest whole multiple of device pixels that fits
+    void setIntegerScale(bool on);
 
     /// Copy of the currently presented frame (viewport-cropped), for screenshots.
     /// Null image when no framebuffer is attached.
@@ -155,6 +157,9 @@ public:
 
     /// Framebuffer area currently drawn into the widget (viewport-cropped), in emulated pixels
     QRectF displaySourceRect() const;
+    /// The picture's device pixels: from the widget's top left, a whole multiple of the source when the window was
+    /// sized for one (PictureFit); the widget may be a pixel or two larger (fractional scaling)
+    QSize pictureDevicePixels() const;
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -215,14 +220,15 @@ private:
     QImage _smoothFrame;  // the picture drawn
     smoothmotion::SmoothMotion::Result _smoothShown;  // what _smoothFrame is made of
 
-    static constexpr float kNativeRatio = static_cast<float>(kNativeWidth) / static_cast<float>(kNativeHeight);
-    float ratio = kNativeRatio;  // the shape the picture is drawn in (init)
+    static constexpr double kNativeRatio = static_cast<double>(kNativeWidth) / static_cast<double>(kNativeHeight);
+    double ratio = kNativeRatio;  // the shape the picture is drawn in (init)
 
     std::shared_ptr<Emulator> _emulator = nullptr;  // Reference to emulator for UUID tagging
     bool _isShuttingDown = false;  // Flag to block refreshes during shutdown
 
-    float _baseRatio = kNativeRatio;  // the shape init gave: what view "full" draws in
+    double _baseRatio = kNativeRatio;  // the shape init gave: what view "full" draws in
     PictureView::Mode _pictureView = PictureView::Mode::Full;
+    bool _integerScale = true;        // View > Integer Scaling (PictureFit::Fit's wholeOnly)
     PictureGeometry _frameGeometry;   // the geometry latched with the frame last drawn (GUI thread)
     void applyPictureViewRatio();     // ratio from the cut; re-fits the widget when it changed
 

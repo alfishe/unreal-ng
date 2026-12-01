@@ -110,6 +110,10 @@ public:
     void setPictureView(PictureView::Mode mode);
     PictureView::Mode pictureView() const { return _pictureView; }
 
+    /// @brief View > Integer Scaling: any window size shows the picture at a whole multiple of device pixels
+    void setIntegerScale(bool on);
+    bool integerScale() const { return _integerScale; }
+
     /// @brief Check if a viewport is currently set
     bool hasViewport() const { return _hasViewport; }
 
@@ -248,5 +252,6 @@ private:
     DisplayViewport _displayViewport;
     bool _hasViewport = false;
     PictureView::Mode _pictureView = PictureView::Mode::Full;
+    bool _integerScale = true;
     float _pictureAspect = 0.0f;
 };

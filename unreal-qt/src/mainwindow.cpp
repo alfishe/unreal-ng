@@ -35,6 +35,7 @@
 #include "base/featuremanager.h"
 #include "emulator/media/recentfiles.h"
 #include "widgets/ttdwidget.h"
+#include "widgets/picturefit.h"
 #include "widgets/windowrecorder.h"
 #include "widgets/windowviewprovider.h"
 #ifdef ENABLE_RECORDING
@@ -294,6 +295,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     QFrame* contentFrame = ui->contentFrame;
     restoreRendererSetting();
     _screenWrapper = new DeviceScreenWrapper(contentFrame);
+    _screenWrapper->setIntegerScale(_integerScale);
     registerWindowView();
     // Windows that show the same moment as the screen refresh with it
     connect(_screenWrapper, &DeviceScreenWrapper::refreshed, this, [this]() {
@@ -825,6 +827,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     connect(_menuManager, &MenuManager::hudSettingsRequested, this, &MainWindow::handleHudSettingsRequested);
     connect(_menuManager, &MenuManager::overscanModeToggled, this, &MainWindow::handleOverscanModeToggled);
     connect(_menuManager, &MenuManager::viewportChanged, this, &MainWindow::handleViewportChanged);
+    connect(_menuManager, &MenuManager::integerScaleToggled, this, [this](bool on) {
+        WindowDisplayChange change;
+        change.integerScale = on;
+        applyWindowDisplay(change);
+        schedulePublishWindowDisplay();
+    });
     connect(_menuManager, &MenuManager::pictureViewChanged, this, [this](int mode) {
         WindowDisplayChange change;
         change.view = PictureView::NameOf(static_cast<PictureView::Mode>(mode));
@@ -1325,7 +1333,11 @@ void MainWindow::showEvent(QShowEvent* event)
         // Turbo render cap follows the display we are on (and moves with the window)
         applyDisplayRefreshRate();
         if (QWindow* handle = windowHandle())
-            connect(handle, &QWindow::screenChanged, this, [this](QScreen*) { applyDisplayRefreshRate(); });
+            connect(handle, &QWindow::screenChanged, this, [this](QScreen*) {
+                applyDisplayRefreshRate();
+                updateScreenMinimumSize();  // another scale: the whole zoom takes other device pixels
+                refitWindowToPicture();
+            });
     }
 }
 
@@ -1378,7 +1390,8 @@ void MainWindow::updateScreenMinimumSize()
     if (!ui->contentFrame)
         return;
 
-    QSize minimum = pictureNativeSize();
+    // 1x in whole device pixels: at 125 % that is 352 device columns (282 logical), not 352 logical (440, 1.25 each)
+    QSize minimum = PictureFit::LogicalForZoom(pictureNativeSize(), 1, devicePixelRatioF());
     if (QScreen* scr = screen())
         minimum = minimum.boundedTo(scr->availableGeometry().size() - windowChrome());  // never beyond the display
     ui->contentFrame->setMinimumSize(minimum);
@@ -1405,23 +1418,40 @@ void MainWindow::fitWindowToScreen(int scale)
 {
     if (!_screenWrapper || !ui->contentFrame || isFullScreen() || isMaximized())
         return;
+    ++_windowFitSerial;  // a geometry restore scheduled before this fit is stale now
 
+    // The minimum is 1x in whole device pixels at this display's scale (the .ui's 352x288 is 1x at 100 % only)
+    updateScreenMinimumSize();
     const QSize native = pictureNativeSize();
-    const QSize chrome = windowChrome();
+    // A whole zoom is a whole number of device pixels per source pixel on a scaled desktop too (PictureFit)
+    const qreal dpr = devicePixelRatioF();
 
     // Keep the window on screen: the zoom drops to the largest whole one that fits
     int fitted = scale;
     if (QScreen* scr = screen())
     {
-        const QSize available = scr->availableGeometry().size() - chrome;
-        while (fitted > 1 && (native.width() * fitted > available.width() || native.height() * fitted > available.height()))
+        const QSize available = scr->availableGeometry().size() - windowChrome();
+        while (fitted > 1)
+        {
+            const QSize picture = PictureFit::LogicalForZoom(native, fitted, dpr);
+            if (picture.width() <= available.width() && picture.height() <= available.height())
+                break;
             --fitted;
+        }
     }
-
     _zoomFactor = fitted;
-    _fitTarget = native * fitted + chrome;
-    _fitClock.start();
-    resize(_fitTarget);
+
+    // The toolbar and the status bar may lay out a pixel taller at the new width (fractional scaling rounds each bar):
+    // a second pass with the chrome the first one produced, so the screen area is the picture's to the pixel
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        const QSize target = PictureFit::LogicalForZoom(native, fitted, dpr) + windowChrome();
+        if (pass > 0 && target == size())
+            break;
+        _fitTarget = target;
+        _fitClock.start();
+        resize(_fitTarget);
+    }
 }
 
 void MainWindow::registerWindowView()
@@ -1493,24 +1523,34 @@ void MainWindow::refitWindowToPicture()
         return;
 
     const QSize native = pictureNativeSize();
+    // The zoom in whole device pixels per source pixel (PictureFit): on a scaled desktop the logical size covers them
+    const qreal dpr = devicePixelRatioF();
+    const QSizeF zoomed(PictureFit::LogicalForZoom(native, static_cast<int>(std::lround(_zoomFactor)), dpr));
 
     // The window cannot go below the width its toolbar needs, and the toolbar wraps (changing the chrome's height)
     // at the width we pick: two passes, the second with the chrome the first one produced
     for (int pass = 0; pass < 2; ++pass)
     {
         const QSize chrome = windowChrome();
-        QSizeF picture(native.width() * _zoomFactor, native.height() * _zoomFactor);
+        QSizeF picture = zoomed;
 
-        // Larger than the display: shrink; smaller than the window's minimum: grow - the aspect ratio kept
+        // Larger than the display: shrink; smaller than the window's minimum (the toolbar's width): grow - the aspect
+        // ratio kept, to a whole number of device pixels per source pixel while one fits (PictureFit)
         if (QScreen* scr = screen())
         {
-            const QSizeF available = QSizeF(scr->availableGeometry().size() - chrome);
+            const QSize available = scr->availableGeometry().size() - chrome;
             if (picture.width() > available.width() || picture.height() > available.height())
-                picture.scale(available, Qt::KeepAspectRatio);
+            {
+                const int whole = PictureFit::WholeWithin(available, native, dpr);
+                if (whole >= 1)
+                    picture = QSizeF(PictureFit::LogicalForWhole(native, whole, dpr));
+                else
+                    picture.scale(QSizeF(available), Qt::KeepAspectRatio);
+            }
         }
-        const QSizeF smallest = QSizeF(minimumSize() - chrome).expandedTo(QSizeF(1, 1));
+        const QSize smallest = (minimumSize() - chrome).expandedTo(QSize(1, 1));
         if (picture.width() < smallest.width() || picture.height() < smallest.height())
-            picture.scale(smallest, Qt::KeepAspectRatioByExpanding);
+            picture = QSizeF(PictureFit::LogicalForWhole(native, PictureFit::WholeCovering(smallest, native, dpr), dpr));
 
         const QSize target = picture.toSize() + chrome;
         if (target == size())
@@ -1765,6 +1805,20 @@ void MainWindow::moveEvent(QMoveEvent* event)
     }
 }
 
+bool MainWindow::event(QEvent* event)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    // The display's scale changed under the window (Windows' Scale setting, a monitor of another DPI): a whole zoom
+    // takes other device pixels, refitted once Qt has the new ratio everywhere
+    if (event->type() == QEvent::DevicePixelRatioChange)
+        QTimer::singleShot(0, this, [this]() {
+            updateScreenMinimumSize();
+            refitWindowToPicture();
+        });
+#endif
+    return QMainWindow::event(event);
+}
+
 void MainWindow::changeEvent(QEvent* event)
 {
     if (event->type() == QEvent::WindowStateChange)
@@ -1928,13 +1982,18 @@ void MainWindow::handleWindowStateChangeWindows(Qt::WindowStates oldState, Qt::W
             // IMPORTANT: Use QPointer to guard against object destruction before timer fires
             QRect savedGeom = _normalGeometry;
             QPointer<MainWindow> guard(this);
-            QTimer::singleShot(50, this, [guard, savedGeom]() {
+            const quint64 fitSerial = _windowFitSerial;
+            QTimer::singleShot(50, this, [guard, savedGeom, fitSerial]() {
                 if (!guard)
                     return;  // Object was destroyed, bail out
+                // A window fit since (View > Scale: Windows may report leaving maximized twice) owns the geometry
+                if (guard->_windowFitSerial != fitSerial)
+                    return;
                 if (!(guard->windowState() & Qt::WindowMaximized) && !(guard->windowState() & Qt::WindowFullScreen))
                 {
                     qDebug() << "Applying normal geometry after un-maximize:" << savedGeom;
                     guard->setGeometry(savedGeom);
+                    guard->applyPendingScale();  // View > Scale left the maximized state: its fit after the restore
                 }
             });
         }
@@ -2395,11 +2454,15 @@ void MainWindow::handleFullScreenShortcutWindows()
             // Wait for window manager to process the state change, then restore geometry
             // IMPORTANT: Use QPointer to guard against object destruction before timer fires
             QPointer<MainWindow> guard(this);
-            QTimer::singleShot(100, this, [guard, savedGeom]() {
+            const quint64 fitSerial = _windowFitSerial;
+            QTimer::singleShot(100, this, [guard, savedGeom, fitSerial]() {
                 if (!guard)
                     return;  // Object was destroyed, bail out
+                if (guard->_windowFitSerial != fitSerial)  // a window fit since owns the geometry
+                    return;
                 qDebug() << "Applying saved geometry:" << savedGeom;
                 guard->setGeometry(savedGeom);
+                guard->applyPendingScale();  // View > Scale left full screen: its fit after the restore
             });
         }
 
@@ -2622,6 +2685,7 @@ void MainWindow::handleFullScreenShortcutLinux()
                         qDebug() << "Geometry drift detected! Re-applying...";
                         setGeometry(_normalGeometry);
                     }
+                    applyPendingScale();  // View > Scale left full screen: its fit after the restore
                 });
             });
         }
@@ -5370,6 +5434,7 @@ void MainWindow::rebuildScreen(bool enabled, bool force)
 
     // Create new wrappers with desired mode
     _screenWrapper = new DeviceScreenWrapper(contentFrame, enabled);
+    _screenWrapper->setIntegerScale(_integerScale);
     registerWindowView();
     connect(_screenWrapper, &DeviceScreenWrapper::refreshed, this, [this]() {
         if (_ft812DebugWindow && _ft812DebugWindow->isVisible())
@@ -5522,11 +5587,32 @@ void MainWindow::handleTemporalBlendingToggled(bool enabled)
 void MainWindow::handleScaleRequested(int scale)
 {
     _userResizedWindow = false;  // a whole scale asked for: the window follows the picture again
-    // Leave full screen / maximized first so the resize can take effect
-    if (isFullScreen())
-        handleFullScreenShortcut();
-    if (isMaximized())
-        showNormal();
+    // Leave full screen / maximized first. The platform puts the normal geometry back after that on its own time
+    // (Windows and Linux: a timer of 50-150 ms, macOS: its animation), which overwrote a fit made now - the scale had no
+    // effect. The fit waits for that restore (applyPendingScale), a fallback timer for a platform with none
+    if (isFullScreen() || isMaximized())
+    {
+        _pendingScale = scale;
+        if (isFullScreen())
+            handleFullScreenShortcut();
+        if (isMaximized())
+            showNormal();
+        QPointer<MainWindow> guard(this);
+        QTimer::singleShot(kPendingScaleFallbackMs, this, [guard]() {
+            if (guard)
+                guard->applyPendingScale();
+        });
+        return;
+    }
+    _pendingScale = 0;
+    fitWindowToScreen(scale);
+}
+
+void MainWindow::applyPendingScale()
+{
+    const int scale = std::exchange(_pendingScale, 0);
+    if (scale <= 0 || isFullScreen() || isMaximized())  // full screen / maximized again before the restore: dropped
+        return;
     fitWindowToScreen(scale);
 }
 

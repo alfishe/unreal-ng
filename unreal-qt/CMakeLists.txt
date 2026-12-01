@@ -1003,6 +1003,9 @@ if (TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/emulator/statetransferchoices.h"
         # The CRT model both screen backends share: the GPU picture is the software one bit for bit
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/qt/crtrenderer_test.cpp"
+        # The picture on a scaled desktop: a whole View > Scale in whole device pixels, no column lost (Windows 125 % / 150 %)
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/qt/picturefit_test.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/picturefit.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/crtrenderer.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/crtrenderer.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/crtprofiles.cpp"
