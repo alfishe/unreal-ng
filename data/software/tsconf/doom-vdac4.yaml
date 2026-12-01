@@ -17,6 +17,9 @@
 # - demoplayback at 0x6b770: of the words 1 in two dumps of the attract demo and 0 in two dumps of a game (minus the
 #   ones that flip with the menu over the demo), the one in g_game.c's globals beside players[]. The rules play in a
 #   game only, not in the demo behind the title.
+# - killcount at players[0] + 212 (0x6b880; d_player.h: after attackdown, usedown, cheats, refire): 2026-11-30, the
+#   attract demo took it from 15 to 61 and the source fired on 45 frames (a shotgun blast that kills two is one frame);
+#   the status bar's health matched the player_t at the screenshots.
 # The ammo bytes are the low bytes (a backpack's 256 -> 255 reads as an increase, one shot missed); the fist and the
 # chainsaw use no ammo, so they play nothing.
 schema: 1
@@ -61,13 +64,17 @@ events:
   rocket:    { probe: write, cpu: esp, address: "0x6b85c", when: decreased }
   hurt:      { probe: write, cpu: esp, address: "0x6b890", when: increased }
   pickup:    { probe: write, cpu: esp, address: "0x6b894", when: increased }
+  kill:      { probe: write, cpu: esp, address: "0x6b880", when: increased }
   died:      { probe: write, cpu: esp, address: "0x6b7b0", when: "==", value: 1 }
+# Strength (owner 2026-11-30: juicy, not extreme): the shotgun and the rocket kick harder than the defaults, a kill
+# lands a low thump on top of the shot that made it, a hit is a notch over `hit`.
 haptics:
   rules:
-    - { on: bullet, play: shot, target: trigger.right|handle.high, if: { source: demo, equals: 0 } }
-    - { on: shell, play: knock, target: trigger.right|handle.low, if: { source: demo, equals: 0 } }
+    - { on: bullet, play: shot, target: trigger.right|handle.high, scale: 1.1, if: { source: demo, equals: 0 } }
+    - { on: shell, play: knock, target: trigger.right|handle.low, scale: 1.5, if: { source: demo, equals: 0 } }
     - { on: cell, play: shot, target: trigger.right|handle.high, if: { source: demo, equals: 0 } }
-    - { on: rocket, play: thump, if: { source: demo, equals: 0 } }
-    - { on: hurt, play: hit, if: { source: demo, equals: 0 } }
+    - { on: rocket, play: thump, scale: 1.2, if: { source: demo, equals: 0 } }
+    - { on: kill, play: thump, target: handle.low, scale: 0.8, if: { source: demo, equals: 0 } }
+    - { on: hurt, play: hit, scale: 1.25, if: { source: demo, equals: 0 } }
     - { on: pickup, play: pickup, if: { source: demo, equals: 0 } }
     - { on: died, play: life-lost, if: { source: demo, equals: 0 } }

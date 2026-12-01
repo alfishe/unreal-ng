@@ -236,6 +236,57 @@ TEST(HapticProfile_Test, EspProbesWatchTheAppByItsImageAddress)
     }
 }
 
+// Sources on one byte share its watch (Quake II: seven `==` tests of the gun frame); more than kMaxWatches distinct bytes
+// is a parse error, not a source that silently never fires
+TEST(HapticProfile_Test, SourcesOnOneByteShareItsWatch)
+{
+    std::string text = R"({"sources": {
+        "fire5": {"probe": "write", "cpu": "esp", "address": "0x11c128", "when": "==", "value": 5},
+        "fire6": {"probe": "write", "cpu": "esp", "address": "0x11c128", "when": "==", "value": 6},
+        "ammo":  {"probe": "write", "cpu": "esp", "address": "0x11c14a", "when": "decreased"})";
+    for (int index = 0; index < 14; index++)
+        text += ",\"b" + std::to_string(index) + "\": {\"probe\": \"value\", \"cpu\": \"esp\", \"address\": " +
+                std::to_string(0x2000 + index) + "}";
+    const std::string rules = R"(}, "rules": [{"on": "fire5", "play": "shot"}, {"on": "fire6", "play": "thump"}]})";
+    JsonValue section;
+    std::string error;
+    ASSERT_TRUE(ParseJson(text + rules, section, error)) << error;
+    HapticProfile haptics;
+    ASSERT_TRUE(ParseHapticProfile(section, haptics, error)) << error << ": 17 sources, 16 distinct bytes";
+
+    HapticMixer mixer([](const HostDeviceId&, const RumbleLevels&) { return true; }, false, FixedMixerClock());
+    ProfileHaptics feed(haptics, "game/shared", mixer, [] { return std::vector<HostDeviceId>{"pad"}; });
+    const std::vector<HapticWatch> watches = feed.Watches();
+    ASSERT_EQ(watches.size(), 16u) << "fire5 and fire6 read one byte";
+    size_t gun = watches.size();
+    for (size_t index = 0; index < watches.size(); index++)
+        if (watches[index].espAddress == 0x11c128u)
+            gun = index;
+    ASSERT_LT(gun, watches.size());
+    HapticFrame frame;
+    frame.watchCount = 16;
+    feed.OnHapticFrame(frame);
+    frame.watched[gun] = 6;
+    feed.OnHapticFrame(frame);
+    float fire5 = -1, fire6 = -1;
+    for (const auto& [name, level] : feed.SourceLevels())
+    {
+        if (name == "fire5")
+            fire5 = level;
+        if (name == "fire6")
+            fire6 = level;
+    }
+    EXPECT_EQ(fire5, 0.0f) << "the shared byte is 6, not 5";
+    EXPECT_EQ(fire6, 1.0f) << "the second source on the byte still fires";
+
+    ASSERT_TRUE(ParseJson(text + R"(, "b14": {"probe": "value", "cpu": "esp", "address": 16384})" + rules, section,
+                          error))
+        << error;
+    HapticProfile refused;
+    EXPECT_FALSE(ParseHapticProfile(section, refused, error)) << "17 distinct bytes";
+    EXPECT_NE(error.find("17 different bytes, at most 16"), std::string::npos) << error;
+}
+
 TEST(HapticProfile_Test, EventsAreTheSourcesOfTheHaptics)
 {
     // A play profile's `events:` (breakpoint taps README.md §7) are haptics sources: the rules name them, beside the

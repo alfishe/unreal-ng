@@ -1,0 +1,110 @@
+# Quake II for ZX Evolution VDAC4 (the 2026-11-28 package, game repo ac46d61): GAMES/QUAKE2/_Q2.SPG with Q2.ELF
+# (sha256 ba1ddcee...), Q2HOT.ELF, Q2.BIN (the bomzh-3D core) and PAK0..PAK2 beside it, on the TSL-VDAC4 model. The
+# game runs on the ESP32-S3 and the Z80 launcher only feeds it the PS/2 keys, the Kempston mouse and joystick. Matched
+# by the launcher's hash; the older release (SPG 85c9bb44..., no input at all) has other addresses and is not matched.
+#
+# Controls (README.txt + id's default.cfg + in_esp.c IN_EvoBinds): W A S D move and strafe, the mouse looks (freelook),
+# Ctrl or the left mouse button fires, Space jumps / swims up, C crouches, Shift runs, the wheel changes weapon (up =
+# previous, down = next), 1..0 the weapons, G grenades, Enter uses the selected item / selects in menus, Tab the
+# inventory, End centres the view, F1 the mission computer, F6 / F9 quick save / load, Esc the menu. Checked through
+# the keyboard / mouse WebAPI (2026-11-30): SYM -> Ctrl fires, CAPS -> Shift runs, W, Space, C, G, End, mouse dx turns,
+# dy looks, wheel +1 = previous weapon, -1 = next.
+#
+# Events (haptics.md §5, `cpu: esp`), by the addresses of Q2.ELF ba1ddcee... (stripped; found from bss dumps of the
+# demo and of a game, layouts from port/client/client.h and port/game/q_shared.h; 2026-11-30):
+# - cl.frame.playerstate at 0x11c0cc: the first of the 17 player_state_t copies (cl.frame + cl.frames[16], stride 240)
+#   with fov 90.0 at +112 and the demo HUD's health / ammo in stats[1] / stats[3]. pm_type +0 (2 dead, 3 gibbed),
+#   gunframe +92 (0x11c128), stats +120: STAT_AMMO 0x11c14a, STAT_PICKUP_STRING 0x11c154, STAT_FLASHES 0x11c162
+#   (1 = health took damage this server frame, 2 = armor).
+# - cl.attractloop at 0x11dc40: 1 in both id demos, 0 in a game and after loads.
+# - cl_entities[1].current (the player's own entity) at 0xd6b2c: skinnum byte 1 (0xd6b69) is the weapon (ChangeWeapon:
+#   skinnum = playernum | weapmodel << 8; 1 blaster .. 11 BFG); the demos were recorded without it, so it reads 0 there
+#   and the weapon rules are silent in the demo. event +80 (0xd6b7c): EV_FALLSHORT 3, EV_FALL 4, EV_FALLFAR 5.
+# - Shots: each single-shot weapon's fire leaves gunframe at a value no other state of that weapon reaches (blaster /
+#   rocket 6, railgun 5, grenade launcher 7, super shotgun 8, shotgun 9, hand grenade 13 at the throw, BFG 18 when the
+#   cells go), gated by the weapon; a switch resets gunframe to 0 and plays nothing. The automatic weapons (machinegun,
+#   chaingun, hyperblaster) play on STAT_AMMO decreasing, gated by the weapon: one play per server frame.
+# - hurt is STAT_FLASHES becoming nonzero, not health decreasing: health also "decreased" on the reload after a death
+#   (-33 -> 100 in the low byte) and missed a hit that wraps (30 -> -10).
+# Proof by play (every source as this file's trial): each weapon 3-9 of 3-9 shots (BFG 7 of 8: a shot right after the
+# switch can fall between two server frames of one machine frame), 0 false plays in 12 switches; own rockets and
+# damaging falls 3/3 hurt; 5 of 5 pickups; deaths 4/4; 4 short and 4 hard landings; 0 plays in 1500 idle frames and
+# in 8000 frames of the two demos.
+# Left out: the armor hit (it fires with hurt; the flash covers armor-only hits), the health increase (the pickup string
+# covers it). A gib after death plays life-lost a second time (kept: a single big hit goes straight to 3). The 16
+# sources read 9 distinct bytes (sources on one byte share it). The write probes compare the low byte: ammo over 255
+# (bandolier / pack) misses the 256 -> 255 shot.
+#
+# Strength (owner 2026-11-30: juicy, not extreme): the shotguns, the launchers and the railgun kick over the defaults,
+# the BFG is the one explosion, a hit is a notch over `hit`.
+schema: 1
+kind: play
+id: builtin/game/quake2-vdac4
+label: Quake II (VDAC4)
+match:
+  machines: [TSL]
+  file_sha256: ["c29b7da566b19dc3bdf26cc8224dd5b8d13aab677938a771ec366ebf746b3dfb"]
+layers:
+  play:
+    "dpad.*":     { none: true }
+    dpad.up:      { key: UP, label: Forward / menu up }
+    dpad.down:    { key: DOWN, label: Back / menu down }
+    dpad.left:    { key: LEFT, label: Turn left }
+    dpad.right:   { key: RIGHT, label: Turn right }
+    lstick:       { none: true }
+    lstick.up:    { key: W, label: Forward }
+    lstick.down:  { key: S, label: Back }
+    lstick.left:  { key: A, label: Strafe left }
+    lstick.right: { key: D, label: Strafe right }
+    rstick.x:     { mouse: dx, label: Turn }
+    rstick.y:     { mouse: dy, label: Look up / down }
+    rt.click:     { key: SYM, label: Fire }
+    lt.click:     { key: CAPS, label: Run }
+    south:        { key: SPACE, label: Jump / swim up }
+    east:         { key: C, label: Crouch }
+    north:        { key: ENTER, label: Use item / select }
+    west:         { key: G, label: Hand grenades }
+    lb:           { mouse: wheel, scale: 1, label: Previous weapon }
+    rb:           { mouse: wheel, scale: -1, label: Next weapon }
+    lstick.click: { key: pc.end, label: Centre view }
+    rstick.click: { key: pc.tab, label: Inventory }
+    view:         { key: pc.f1, label: Mission computer }
+    paddle.p1:    { key: pc.f6, label: Quick save }
+    paddle.p2:    { key: pc.f9, label: Quick load }
+    menu:         { key: pc.escape, label: Menu }
+events:
+  demo:     { probe: value, cpu: esp, address: "0x11dc40" }
+  weapon:   { probe: value, cpu: esp, address: "0xd6b69" }
+  fire5:    { probe: write, cpu: esp, address: "0x11c128", when: "==", value: 5 }
+  fire6:    { probe: write, cpu: esp, address: "0x11c128", when: "==", value: 6 }
+  fire7:    { probe: write, cpu: esp, address: "0x11c128", when: "==", value: 7 }
+  fire8:    { probe: write, cpu: esp, address: "0x11c128", when: "==", value: 8 }
+  fire9:    { probe: write, cpu: esp, address: "0x11c128", when: "==", value: 9 }
+  fire13:   { probe: write, cpu: esp, address: "0x11c128", when: "==", value: 13 }
+  fire18:   { probe: write, cpu: esp, address: "0x11c128", when: "==", value: 18 }
+  ammo:     { probe: write, cpu: esp, address: "0x11c14a", when: decreased }
+  hurt:     { probe: write, cpu: esp, address: "0x11c162", when: "!=", value: 0 }
+  pickup:   { probe: write, cpu: esp, address: "0x11c154", when: "!=", value: 0 }
+  died:     { probe: write, cpu: esp, address: "0x11c0cc", when: "==", value: 2 }
+  gibbed:   { probe: write, cpu: esp, address: "0x11c0cc", when: "==", value: 3 }
+  landed:   { probe: write, cpu: esp, address: "0xd6b7c", when: "==", value: 3 }
+  fell:     { probe: write, cpu: esp, address: "0xd6b7c", when: ">", value: 3 }
+haptics:
+  rules:
+    - { on: fire6, play: shot, target: trigger.right|handle.high, if: { source: weapon, equals: 1 } }
+    - { on: fire9, play: knock, target: trigger.right|handle.low, scale: 1.5, if: { source: weapon, equals: 2 } }
+    - { on: fire8, play: knock, target: trigger.right|handle.low, scale: 2, if: { source: weapon, equals: 3 } }
+    - { on: ammo, play: shot, target: trigger.right|handle.high, scale: 1.1, if: { source: weapon, equals: 4 } }
+    - { on: ammo, play: shot, target: trigger.right|handle.high, scale: 1.2, if: { source: weapon, equals: 5 } }
+    - { on: fire13, play: knock, scale: 1.2, if: { source: weapon, equals: 6 } }
+    - { on: fire7, play: thump, scale: 1.1, if: { source: weapon, equals: 7 } }
+    - { on: fire6, play: thump, scale: 1.25, if: { source: weapon, equals: 8 } }
+    - { on: ammo, play: shot, target: trigger.right|handle.high, if: { source: weapon, equals: 9 } }
+    - { on: fire5, play: thump, scale: 1.4, if: { source: weapon, equals: 10 } }
+    - { on: fire18, play: explosion, if: { source: weapon, equals: 11 } }
+    - { on: hurt, play: hit, scale: 1.25, if: { source: demo, equals: 0 } }
+    - { on: pickup, play: pickup, if: { source: demo, equals: 0 } }
+    - { on: died, play: life-lost, if: { source: demo, equals: 0 } }
+    - { on: gibbed, play: life-lost, if: { source: demo, equals: 0 } }
+    - { on: landed, play: knock, target: handle.low, scale: 0.7, if: { source: demo, equals: 0 } }
+    - { on: fell, play: thump, scale: 1.1, if: { source: demo, equals: 0 } }

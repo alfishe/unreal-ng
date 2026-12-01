@@ -573,6 +573,12 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
             one["last"] = x.last;
             one["max_frame"] = x.maxFrame;
             one["max_t"] = x.maxT;
+            one["max_tinframe"] = x.maxTinframe;
+            one["max_pc"] = x.maxPc;
+            sol::table starts = view.create_table();
+            for (uint8_t k = 0; k < x.startCount; k++)
+                starts[k + 1] = x.starts[k];
+            one["starts"] = starts;
             sections[i + 1] = one;
         }
         t["sections"] = sections;
@@ -585,6 +591,8 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
             const auto& p = r.passes[i];
             sol::table row = view.create_table_with("name", name(p.section), "frame", p.frame, "t", p.t, "elapsed",
                                                     p.elapsed, "net", p.net, "interrupts", p.interrupts, "sp", p.sp);
+            row["pc"] = p.pc;
+            row["tinframe"] = p.tinframe;
             if (i < r.stacks.size())
             {
                 sol::table words = view.create_table();
@@ -608,7 +616,8 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
             const auto& p = r.stop.pass;
             t["stopped"] = view.create_table_with("condition", r.stop.condition, "section", name(p.section), "frame",
                                                   p.frame, "t", p.t, "elapsed", p.elapsed, "net", p.net,
-                                                  "interrupts", p.interrupts, "sp", p.sp);
+                                                  "interrupts", p.interrupts, "sp", p.sp, "pc", p.pc, "tinframe",
+                                                  p.tinframe);
         }
         return t;
     };

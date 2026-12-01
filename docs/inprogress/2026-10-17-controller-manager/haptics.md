@@ -266,6 +266,11 @@ Built (2026-10-23):
   - Finding the addresses: `vdac4_state` lists the app's sections (`app.sections`), `vdac4_esp_memory` (all planes,
     `app=1`) reads the image by its addresses. The DOOM profile's player fields were found that way
     (`data/software/tsconf/doom-vdac4.yaml`).
+  - Only the image's sections: a game that keeps its state on the ESP heap (R-Type VDAC4: the M72 work RAM and its
+    `RtMachine` come from `core->alloc`) has no address to probe. A probe through a pointer of the image is not built.
+- **The 16 watched bytes.** The frame end reads at most `HapticFrame::kMaxWatches` (16) bytes per profile. Sources on
+  the same bytes share them (Quake II tests one gun-frame byte for seven values), so the limit counts distinct bytes;
+  more is a parse error (2026-11-30: before, the sources past the limit never fired, silently).
 
 ## 6. Effects
 
@@ -699,6 +704,19 @@ have the speed as a `value` probe on the low motor (`engine`):
 | `builtin/game/test-drive-ii` | snapshot | speed `#F058`; exec `#88C7` (traffic collision) → `explosion`; cliff and police not mapped |
 | `builtin/game/pole-position` | snapshot | speed `#9802`; exec `#9A24` (crash) → `explosion` |
 | `builtin/game/cisco-heat` | snapshot | speed `#5BB3`; exec `#9BE6` (grass) → `rumble-strip`, `#9137` (crash sound set-up) → `explosion` |
+
+TS-Conf VDAC4 games (2026-11-16 / 11-30, `cpu: esp`: a byte of the ESP app's ELF image at the frame end), found by
+memory dumps of the app while playing through the WebAPI and checked with the session trial. Every rule is silent in
+the attract demo (a gate on the game's demo or mode byte). Strength: juicy, not extreme (owner 2026-11-30), so the
+heavy weapons take `scale` 1.1-2 over the library effects:
+
+| Profile | Release | Events |
+|:--|:--|:--|
+| `builtin/game/doom-vdac4` | DOOM-VDAC4 1.1 | players[0] fields: ammo per type → `shot` / `knock` / `thump`, damagecount → `hit`, bonuscount → `pickup`, killcount → `thump`, playerstate dead → `life-lost` |
+| `builtin/game/metal-slug-vdac4` | the Metal-Slug-VDAC4 port (68k work RAM `s_wram_bss` in .bss) | fire state → `shot`, heavy-weapon ammo → `shot`, bombs → `thump`, the Slug's shells → `explosion`, crates and POWs → `pickup`, lives → `life-lost` |
+| `builtin/game/quake2-vdac4` | the 2026-11-28 package (repo ac46d61) | the gun frame per weapon (single shots) and STAT_AMMO (automatic weapons) → `shot` / `knock` / `thump` / `explosion` (BFG), STAT_FLASHES → `hit`, the pickup string → `pickup`, pm_type → `life-lost`, fall events → `knock` / `thump` |
+
+R-Type VDAC4 has none: its state is on the heap (above); the addresses found are in the VDAC4 plan's TODO.
 
 - Matching by content signature: `match.signatures` (indexed as `sig:` keys) already parses next to `file_sha256`;
   once `swsignature` gives a release's content signature, a document lists it there and the hash lists can go.

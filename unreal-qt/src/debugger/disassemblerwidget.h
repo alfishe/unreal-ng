@@ -8,6 +8,7 @@
 #include <QStaticText>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMap>
 #include <QObject>
 #include <QWidget>
 #include <QInputDialog>
@@ -224,6 +225,9 @@ public:
     void setRunTimeRange(uint16_t first, uint16_t last, const QString& note);
     void clearRunTimeRange() { setRunTimeRange(1, 0, QString()); }
     bool hasRunTimeRange() const { return m_runTimeFirst <= m_runTimeLast; }
+    /// Notes on the main CPU's rows (the section timer: a section's name and average where its passes start), added
+    /// to the row's comment and tooltip; empty: none
+    void setSectionNotes(const QMap<uint16_t, QString>& notes);
     /// The rows shown (for the tests)
     const std::vector<DisassemblyLine>& shownLines() const;
 
@@ -324,6 +328,7 @@ private:
     uint16_t m_runTimeFirst = 1;
     uint16_t m_runTimeLast = 0;
     QString m_runTimeNote;
+    QMap<uint16_t, QString> m_sectionNotes;  ///< setSectionNotes
     /// A card CPU's registers as last read (getZ80Registers on a card's tab)
     Z80Registers m_cardRegisters{};
     /// What each CPU not in front left: its place, address history and marks

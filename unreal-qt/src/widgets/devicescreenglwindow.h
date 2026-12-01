@@ -397,6 +397,7 @@ private:
     int64_t _presentLeadNs = 0;                   ///< native way: UNREAL_PRESENT_LEAD_MS, 0 = presentLeadNs() picks
     int64_t _statusLogNs = 0;                     ///< native way: the last stats line in the log
     int64_t _presentPlannedNs = 0;                ///< native way: the wake the timer was set for (trace)
+    bool _presentPolling = false;  ///< native way: the timer's wake only polls (no frame known after the one shown)
     int64_t _linkRefreshNs = 0;                   ///< native way: the display link's refresh being drawn (0: none)
     int64_t _linkPeriodNs = 0;                    ///< ... and the refresh period it gave
     int64_t _lastPacedRefreshNs = 0;              ///< native way: the refresh the last link tick drew for

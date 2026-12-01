@@ -171,6 +171,7 @@ private slots:
     void handleEmulatorStateChanged(int id, Message* message);
     void handleEmulatorInstanceDestroyed(int id, Message* message);
     void handleEmulatorInstanceCreated(int id, Message* message);
+    void handleAnyEmulatorStarted(int id, Message* message);
     void handleEmulatorSelectionChanged(int id, Message* message);
     /// An automation session took, released or lost control of an emulator (any thread): the guard re-reads it
     void handleRunControlChanged(int id, Message* message);

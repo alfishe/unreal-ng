@@ -779,8 +779,8 @@ public:
     // The section timer (marker profiling, not in ecat; breakpoints-and-traces §10, the feature `sectiontimer`). A read
     // is the timer's result as every plane gives it (SectionTimerAnalyzer::ToJson): feature, active, capacity, stack,
     // sections [{name, kind, text, entry, exits | start_opcode, end_opcode, count, min, max, avg, net_min, net_max,
-    // net_avg, interrupted, last, max_frame, max_t}], passes [[name, frame, t, gross, net, interrupts, sp(, [8 stack
-    // words])]] from `offset` (0: the oldest kept), at most `limit` (0: none, the statistics only), first, passes_total,
+    // net_avg, interrupted, last, max_frame, max_t, max_tinframe, max_pc, starts}], passes [[name, frame, t, gross,
+    // net, interrupts, sp, pc, tinframe(, [8 stack words])]] from `offset` (0: the oldest kept), at most `limit` (0: none, the statistics only), first, passes_total,
     // passes_kept, passes_overwritten, hits, orphan, dropped, open, stopped, opcode_markers {enabled, allowed, reason,
     // pairs, text}. In process GetResult on the caller's thread (the analyzer's lock only, the machine never parked);
     // over the WebAPI GET section-timer?offset=&limit= (busy: not answered yet, asked again later)

@@ -14,13 +14,36 @@ measuring, done and left): [xtensa-jit-guide.md](xtensa-jit-guide.md).
 - [ ] DEMO3D (BL616 3D commands A0-AF): implemented in `eve-vdac4-3d.cpp`, no program to check it with.
 - [ ] TTD tuning, one item at a time with the seek check and an A/B: [ttd-design.md](ttd-design.md) §10.
 - [ ] x86 speed of Zuma: its rounds on .238 ran under foreign load (below); a quiet repeat.
-- [ ] Metal Slug frame cost, in the owner's order (2026-11-26), every step with an A/B and no regression: the FT812
-  (done, below), then the Xtensa JIT (regions chained across CALL / ENTRY / RETW: as many interpreter entries as
-  native ones today), then the TS-Conf side (DramWait, the arbiter, DrawRange, the interrupt catch-up).
-  JIT step done on arm64: the shared exit tail (`34e7a8f41`, 2026-11-28) and region chaining (`722af984f`,
-  2026-11-29); left: the x86-64 backend's chaining and the other candidates of [xtensa-jit-guide.md](xtensa-jit-guide.md)
-  §5.2, then the TS-Conf side.
+- [x] Frame cost, in the owner's order (2026-11-26), every step with an A/B and no regression: the FT812, the Xtensa
+  JIT (shared exit tail `34e7a8f41`, region chaining `722af984f`, CCOUNT skip and loop recompile `20c87d0aa`), the
+  bomzh rasterizer (`a07dd7789`), the TS-Conf interrupt catch-up (`20fc5610d`, hold fix `51ff49799`). Closed by the
+  owner 2026-11-30 after the Steam Deck run below: every game fits the 20 ms frame there. The x86-64 candidates of
+  [xtensa-jit-guide.md](xtensa-jit-guide.md) §5.2 stay open, not needed for real time.
+- [x] Steam Deck frame cost (2026-11-30, master `1001d806e`, steamrt4 bundle without LTO, own instance offscreen,
+  `run_frames` as fast as it can, two runs per game, ms per frame of four blocks; M3 Ultra for scale). ESP memory
+  and screen hashes equal on the Deck and the Mac in every game:
 
+  | Game | Steam Deck | M3 Ultra | Deck share of 20 ms |
+  |---|---|---|---|
+  | HMM2 | 3.6-3.7 | 1.3 | 18 % |
+  | DOOM | 5.9-6.1 | 2.0 | 30 % |
+  | R-Type | 6.3-7.8 | 3.4-5.8 | up to 39 % |
+  | Metal Slug | 8.2-11.0 | 2.9-4.1 | up to 55 % |
+  | Quake II (timed queue, default) | 10.2-11.5 | 3.8-4.3 | up to 57 % |
+  | Quake II (`UNREAL_VDAC4_Q2_TIMING=0`) | 16.9-18.5 | 6.3-7.3 | up to 92 % |
+
+  Runs are deterministic only when the SPG is loaded at the same machine time: the board's ESP clock goes on across
+  the load, so pause right after `emulator/start` and load at a fixed frame (2026-11-30: free-running frames before the
+  load moved the ESP polls by 1 ms and Metal Slug's ESP memory differed in 2 of 12 runs).
+
+- [ ] R-Type VDAC4 haptics (owner 2026-11-30: left without for now): the game state is on the ESP heap, so `cpu: esp`
+  probes cannot reach it ([haptics.md](../2026-10-17-controller-manager/haptics.md) §5). Found by play for RTYPE.ELF
+  sha256 4eb9fe3d...: ELF `0x174574` holds the M72 memory base (`0x3c37bdc0` in every run), `0x174570` the
+  `RtMachine*` (`sounds[64]` +72, `sound_count` +136). M72 addresses on that base: the player handler word `0x40020`
+  (byte `0x40021 == 0x22`: exploding, 7 of 7 deaths), lives `0x42f32` (drops at the respawn), BCD score `0x42f34..36`
+  (`0x42f35` rose on 13 of 13 kills). Sound commands: 48 shot, 50 beam charge, 49 / 51 beam release, 80 enemy
+  explodes, 53 player dies. A frame-end read of `sounds[]` misses about 15 % of the 59.08 Hz steps. Mode byte
+  (title 0, demo 1, game 2): ELF `0x1748d9` (static). Needs a probe through a pointer of the image.
 - [ ] Quake II USB drive: a unit test of the `EspAppHost` drive-read timing (`DriveStart` / `Drive`, the queue
   behind `driveBusyUs`) and of a TTD seek replaying `TokDriveRead`; today the live A/B and the round trip of the
   state cover them ([quake2.md](quake2.md) §8.3).

@@ -172,10 +172,18 @@ constexpr unsigned kMaxRunFrames = 200000;
 /// the machine paused). `breakpoints`: a breakpoint on the way ends it too
 RunResult RunUntil(EmulatorContext* context, const Spec& spec, unsigned maxFrames, bool breakpoints);
 
-/// run_until's options: the spec's plus max_frames (1..kMaxRunFrames, default kDefaultRunFrames) and breakpoints
-/// (true: a breakpoint on the way ends the run). The watch-only ones (label, then, once) are refused here
+/// What a run_until does before it runs, so one call proves a fix (load, record, input, run, check)
+struct RunSetup
+{
+    std::string keys;     ///< a key schedule (DebugKeyboardManager::QueueSchedule items); replaces a queued one
+    bool record = false;  ///< start a TTD recording first (kept on after the run; already on: it goes on)
+};
+
+/// run_until's options: the spec's plus max_frames (1..kMaxRunFrames, default kDefaultRunFrames), breakpoints
+/// (true: a breakpoint on the way ends the run), keys and record (RunSetup). The watch-only ones (label, then, once)
+/// are refused here
 bool RunOptions(const std::vector<std::pair<std::string, std::string>>& options, Spec& spec, unsigned& maxFrames,
-                bool& breakpoints, std::string& error);
+                bool& breakpoints, RunSetup& setup, std::string& error);
 
 /// The armed watches' verbs for every plane: the HTTP status (200, 201, 400, 404, 503), the body and the text
 struct Outcome

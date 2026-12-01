@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QMap>
 #include <QString>
 #include <QWidget>
 
@@ -30,7 +31,10 @@ class QWidget;
 ///   - the passes: the newest page of the ring (frame, T, gross, net, interrupts, SP, the stack words when recorded),
 ///     oldest at the top; scrolled to the top it loads the page before (one page per read), scrolled up it stops
 ///     following, Newest follows again.
-/// A double click on a section or a pass of an address pair: the disassembly at its entry (addressPicked).
+/// A double click on a pass: the machine at the moment it started when TTD recorded it (passPicked: the owner seeks,
+/// else shows the code at the pass's start marker); on a section: the code where its passes start (addressPicked).
+/// The right click menus offer both, and the longest pass. The start addresses with each section's average go to the
+/// disassembly as notes on those rows (codeNotesChanged).
 ///
 /// Layout rules (owner, 2026-11-28): the side zone never widens. Long texts elide with the full text in the tooltip,
 /// tables scroll inside, the buttons are tool buttons in short rows.
@@ -84,6 +88,10 @@ public:
     QString opcodeText() const;
     QString errorText() const;
     QString passesCaption() const;
+    /// The notes for the disassembly: a section's name and average on the rows its passes start at
+    const QMap<uint16_t, QString>& codeNotes() const { return _codeNotes; }
+    /// A line under the editor (a seek's outcome, a refusal); empty hides it
+    void showNote(const QString& text) { showError(text); }
     bool following() const { return _following; }
     /// The absolute number of the first pass row (counted from the timer's first pass)
     uint64_t firstPass() const { return _firstAbs; }
@@ -102,8 +110,12 @@ signals:
     void actionRequested(const QString& action);
     /// Read again (the core said the timer changed, or the passes table wants an older page)
     void refreshRequested();
-    /// Show the code at `address` (a section's or a pass's entry marker)
+    /// Show the code at `address` (a section's entry or exit, the start marker of a pass)
     void addressPicked(uint16_t address);
+    /// Go to the moment a pass started: TTD position (frame, tinframe in TTD time), its start marker at `pc`
+    void passPicked(uint64_t frame, uint32_t tinframe, uint16_t pc);
+    /// The disassembly notes changed (codeNotes)
+    void codeNotesChanged();
 
 private:
     struct PassRow
@@ -116,6 +128,8 @@ private:
         uint64_t net = 0;
         uint32_t interrupts = 0;
         uint16_t sp = 0;
+        uint16_t pc = 0;          ///< the start marker's address
+        uint32_t tinframe = 0;    ///< t in TTD time (the seek's tinframe)
         bool hasStack = false;
         std::array<uint16_t, 8> stack{};
     };
@@ -126,6 +140,12 @@ private:
         bool opcode = false;
         int entry = -1;
         std::vector<uint16_t> exits;
+        std::vector<uint16_t> starts;  ///< where its passes started (an address pair: its entry)
+        uint64_t count = 0;
+        uint64_t avg = 0;
+        uint64_t maxFrame = 0;         ///< the longest pass: frame, TTD time, start marker
+        uint32_t maxTinframe = 0;
+        uint16_t maxPc = 0;
     };
 
     QToolButton* addButton(class QBoxLayout* row, const QString& action, const QString& text, const QString& tooltip);
@@ -135,6 +155,8 @@ private:
     void onPassesScrolled(int value);
     void pickRow(int row, bool pass);
     void showSectionMenu(const QPoint& at);
+    void showPassMenu(const QPoint& at);
+    void updateCodeNotes();
 
     QCheckBox* _feature = nullptr;
     QCheckBox* _opcodes = nullptr;
@@ -154,6 +176,7 @@ private:
     std::string _emulatorId;          ///< the machine shown: another one starts afresh
     uint64_t _observer = 0;           ///< the NC_SECTION_TIMER observer
     std::vector<SectionRow> _sectionRows;
+    QMap<uint16_t, QString> _codeNotes;
     QString _editName;                ///< the pair being edited (empty: a new one)
     bool _stackTouched = false;       ///< the user set Stack words since the last read (else it follows the timer)
     bool _featureOn = false;

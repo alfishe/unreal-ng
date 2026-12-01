@@ -553,7 +553,7 @@ def main():
                     while True:
                         result = emu.get("/section-timer?offset={}&limit=10000".format(kept))
                         for row in result["passes"]:
-                            name, f, pass_t, elapsed, net, inside = row[:6]   # then sp (and the stack words)
+                            name, f, pass_t, elapsed, net, inside = row[:6]   # then sp, pc, tinframe (and the stack words)
                             by_name[name].add(f, pass_t, elapsed, net, inside, None, {})
                         kept += len(result["passes"])
                         if len(result["passes"]) < 10000:

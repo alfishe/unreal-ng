@@ -234,6 +234,7 @@ PortDecoder_Next::PortDecoder_Next(EmulatorContext* context) : PortDecoder_Spect
     _context->histories.Add(&_copperHistory);
     _context->histories.Add(&_dmaHistory);
     _context->histories.Add(&_uartHistory);
+    _board->SetDdmaCore(_context->config.next_zxnddma != 0);  // NR #01 / #0E: 3.03.03
     _dma.SetExtended(_context->config.next_zxnddma != 0);  // [NEXT] ZxnDdma / the variant NEXT-DDMA
     _dma.SetBlockListener([this](const NextDma& dma) {
         if (!_dmaHistory.On() || _context->ttdReplayActive) [[likely]]

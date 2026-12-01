@@ -49,7 +49,7 @@ read sequence, auto-restart, prescaler, per-byte history, `Stuck`, `DmaDelay`, p
 The state codec (`nextstatecodec.cpp`), the device histories (`nexthistory`) and the TTD device keys know the current DMA state.
 
 Gaps for the extension: no physical (22-bit) memory access path from the DMA; no 2D/stride/transparent/fill/Layer 2 engine;
-no core-version switch (we emulate 3.02.03; the guide says "every core > 3.02.16 has it", the floor is stated inconsistently:
+no core-version switch (we emulate 3.02.03; since 2026-11-30 `NEXT-DDMA` reports 3.03.03 in NR #01/#0E; the guide says "every core > 3.02.16 has it", the floor is stated inconsistently:
 3.02.16, 3.02.21 and 3.03.00 all appear); the status byte layout of `$BF` is documented only by our `StatusByte()` (RTL-derived).
 
 ## 3. Decisions to take

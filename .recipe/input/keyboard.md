@@ -44,7 +44,9 @@ call returns as soon as the sequence is queued, not when the guest has read the 
 - `press` / `release` / `release_all` are applied directly, not queued; a held key stays
   held until released, whatever frames pass. A guest that reads `#FE` sees it at once.
 - One sequence at a time per manager: new `tap` / `type` / `macro` calls append to the queue.
-  `abort` empties it. `status` tells whether one is running.
+  `abort` empties it, and so do `release_all` (its answer says "the queued key schedule was dropped too"), a reset
+  you ask for and a snapshot load: a schedule never presses keys for the next program. Aborted mid-hold, its held
+  keys go up. `status` tells whether one is running.
 
 ## MCP (preferred)
 
@@ -79,6 +81,10 @@ type_input {"action":"route","route":"ps2"}
   Pair it with `run_until` and a frame-end condition to prove a fix in one run
   (`{"action":"run_until","condition":"M(#816B) != 1 && M(#816B) != 255","max_frames":3000}`:
   stops at the first frame where it holds, else says it never did).
+- Shorter still: `run_until` takes the schedule itself and starts the recording in the same call,
+  `control_execution {"action":"run_until","keys":"10:p*20, 40:o*30","record":true,"condition":"M(#816B) = 0","max_frames":600}`.
+  The schedule replaces one queued before; what the run did not reach when the condition held is dropped (the answer
+  says `keys played` or `the rest dropped`). After `load_software` that is the whole check: two calls.
 - `tap` needs `key`, `combo` needs a non-empty `keys` array, `macro` needs `name`, `route`
   needs `route`; a missing field is an `isError` result (`tap requires 'key'`, ...).
 - Keys held together: a list in `keys` (`["w","o"]`), or one text with `+` between the names

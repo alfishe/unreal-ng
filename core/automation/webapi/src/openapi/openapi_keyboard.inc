@@ -100,8 +100,11 @@
     // POST /api/v1/emulator/{id}/keyboard/release_all
     addKeyboardIdParam("/api/v1/emulator/{id}/keyboard/release_all", "post");
     paths["/api/v1/emulator/{id}/keyboard/release_all"]["post"]["summary"] = "Release all keys";
+    paths["/api/v1/emulator/{id}/keyboard/release_all"]["post"]["description"] =
+        "Releases every key (the whole matrix) and drops a queued key sequence - a schedule, typed text, taps - that "
+        "would press keys again in the next run. A reset asked for by a client and a snapshot load drop a queued sequence too.";
     paths["/api/v1/emulator/{id}/keyboard/release_all"]["post"]["responses"]["200"]["description"] =
-        "All keys released";
+        "All keys released: {success, sequence_dropped (a queued sequence went too), message}";
 
     // GET /api/v1/emulator/{id}/keyboard/status
     addKeyboardIdParam("/api/v1/emulator/{id}/keyboard/status", "get");

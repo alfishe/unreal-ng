@@ -661,7 +661,7 @@ revoked answer, `pc`, `sp`, `state`), on every plane:
 | run to the first paper pixel | | `run_to_pixel` | `POST /run_to_pixel` | `run_to_pixel` | `run_to_pixel()` | `run.to_pixel` |
 | run until PC | `pc`, `max_tstates?` (0: 100 frames, at most 700000000), `breakpoints?` (false: skipped) | `skip_until <pc> [max]` | `POST /skip_until` `{pc, max_tstates?, breakpoints?}` | `run_until_pc` (`pc`, `max_tstates`, `breakpoints`) | `skip_until(pc, max)` | `run.until_pc` (`pc`, `max_tstates?`, `breakpoints?`) |
 | run to the cursor | `addr?` (else the Qt disassembly's cursor), `max_tstates?` (0: 500 frames); a breakpoint on the way stops it | `action run run.to_cursor addr=#8000` | `POST /skip_until` `{pc, breakpoints: true}` | `run_until_pc` with `breakpoints` true | `action("run.to_cursor", addr=...)` | `run.to_cursor`; Qt Debug menu "Run to Cursor" |
-| run until a frame-end rule holds | `if?` (a frame-end condition), `text?` (ROM-font OCR), `screen?` (`changed` / `stable`, `stable_frames?` 25), `event?` (a game event), `match?` (`any` / `all`), `max_frames?` (3000, at most 200000), `breakpoints?` (false) | `run_until [N] text="PRESS" if="M(#5C3A)==1"` | `POST /run_until` | `run_until` (`condition` for `if`) | `run_until(text=..., condition=...)` / `run_until{text=...}` | |
+| run until a frame-end rule holds | `if?` (a frame-end condition), `text?` (ROM-font OCR), `screen?` (`changed` / `stable`, `stable_frames?` 25), `event?` (a game event), `match?` (`any` / `all`), `max_frames?` (3000, at most 200000), `breakpoints?` (false), `keys?` (a key schedule played from the first frame), `record?` (start a TTD recording first) | `run_until [N] text="PRESS" if="M(#5C3A)==1"` | `POST /run_until` | `run_until` (`condition` for `if`) | `run_until(text=..., condition=...)` / `run_until{text=...}` | |
 | N instructions | `count` 1..10000000 (more is refused) | `run_ncycles <N>`, `steps <N>` | `POST /steps` | `step_n` (`count`) | `steps(n)` | `run.steps` (`count`) |
 | N frames (**Counted runs** above) | `count` 1..200000, `breakpoints?` | `run_frames <N> [breakpoints]` | `POST /run_frames` `{count, breakpoints?}` | `run_frames` (`frames`, `breakpoints`) | `run_frames(n, skip_breakpoints)` | `run.frames` (`count`) |
 | N t-states, on the run timeline | `count` 1..14000000000, `breakpoints?` | `run_tstates <N> [breakpoints]` | `POST /run_tstates` `{tstates, breakpoints?}` | `run_tstates` (`tstates`, `breakpoints`) | `run_tstates(n, skip_breakpoints)` | `run.tstates` (`count`) |
@@ -689,6 +689,12 @@ by default, `all`: every rule at the same frame end).
   `max_frames`. It answers `met`, `outcome` (`met` / `budget` / `breakpoint` / `aborted`), `frames`, `frame`, `pc`,
   `ttd_frame` (with a recording), `ms`, `hit` (`reasons`, `text_line`, `stable_for`, `event_fires`) and a one-line
   `text`. Breakpoints are skipped unless `breakpoints` is true. It replaces the `run_frames` chunks + a read loop.
+- One call proves a fix: `keys` (the `key schedule` items, `F:KEY[+KEY][*H]`) plays a schedule from the run's first
+  frame, replacing one queued before; the rest the run did not reach when the rule held is dropped (`keys`: `played`
+  or `cut` in the answer), so no key is pressed in a later run. `record: true` starts a TTD recording first and
+  leaves it on for `find_last` / `cause_chain` on the run (`recording: true`; already recording, it goes on). A bad
+  item refuses the call before anything runs. After `load_software`, `run_until record=true keys=10:p*20,40:o*30
+  if='M(#816B)=0'` is the whole load, record, input, run, check cycle.
 - A **watch** is the spec armed on the running machine (at most 16): `label?`, `then` (`pause`, the default, or
   `notify`), `once` (default true). A hit is published as `watch_hit` on the WebSocket `debug.events` and moves the
   debugger `seq` (`debug/wait` wakes); `then: pause` pauses at that frame end with the stop reason `watch` (the
@@ -2045,7 +2051,7 @@ address pairs still work there. Address pairs and opcode markers time side by si
 | `sectiontimer stop` | | Disarm the markers; the results stay. |
 | `sectiontimer clear` | | Drop the results; a running timer goes on measuring. |
 | `sectiontimer status` | | A line per section: entry..exit, count, min, avg, max, net max, interrupted passes; the unpaired markers (exits with no entry, passes left without their exit, open now) and the pass a break condition stopped at. Any time, running or paused. |
-| `sectiontimer result` | `[offset] [limit]` | The same as JSON with the kept passes `[name, frame, t, elapsed, net, interrupts, sp(, [8 stack words])]`, oldest first, from `offset` (at most `limit`, default 1000, at most 10000 a call); `passes_total`, `passes_kept` (the ring of the last `capacity`), `passes_overwritten`, `first`, `opcode_markers`. |
+| `sectiontimer result` | `[offset] [limit]` | The same as JSON with the kept passes `[name, frame, t, elapsed, net, interrupts, sp, pc, tinframe(, [8 stack words])]` (`pc` the start marker's address, `tinframe` t in TTD time: `ttd seek <frame> <tinframe>` lands at the pass's start), oldest first, from `offset` (at most `limit`, default 1000, at most 10000 a call); `passes_total`, `passes_kept` (the ring of the last `capacity`), `passes_overwritten`, `first`, `opcode_markers`. |
 | `sectiontimer markers` | | The marker pairs now, address and opcode, with their names, and the opcode markers' line. |
 | `sectiontimer add` | `name=ENTRY:EXIT[,EXIT]` | Add an address pair, also while the timer runs. |
 | `sectiontimer add-op` | `[name=]START:END` | Add an opcode pair (named `opN` without a name). |
@@ -2073,9 +2079,10 @@ while the feature is off, 400 with the reason when the spec or the edit does not
 without the passes and `text`: on start the opcode markers' line first, on an edit the pairs), `GET
 .../section-timer?offset=&limit=&text=` (`feature`, `active`, `frame_t`, `capacity`, `stack`, `sections[]` {name,
 kind, text, entry + exits or start_opcode + end_opcode, count, min, max, avg, net_min, net_max, net_avg,
-interrupted, last, max_frame, max_t}, `passes[]` oldest first, `first`, `limit` (at most 10000), `passes_total`,
+interrupted, last, max_frame, max_t, max_tinframe, max_pc, starts (the first 8 distinct addresses its passes started
+at)}, `passes[]` oldest first, `first`, `limit` (at most 10000), `passes_total`,
 `passes_kept`, `passes_overwritten`, `hits`, `orphan`, `dropped`, `open`, `stopped` {condition, section, frame, t,
-elapsed, net, interrupts, sp} or null, `opcode_markers`), `GET .../section-timer/markers` (`feature`, `active`,
+elapsed, net, interrupts, sp, pc, tinframe} or null, `opcode_markers`), `GET .../section-timer/markers` (`feature`, `active`,
 `pairs[]`, `opcode_markers`, `text`). MCP: `emulator_manage` action `feature` {name: sectiontimer, enabled} (the
 text adds the opcode markers' line); `analyze_performance` action `section_timer` {op: start / stop / clear / status
 / markers / add / update / remove / opcodes, sections, break_if, extra, recursive, frame_t, capacity, stack, opcodes,
@@ -5230,7 +5237,7 @@ Programmatic control of emulator input devices for automation and testing.
 | `key tap <key> [frames] [count] [gap_frames]` | `<key-name> [n] [n] [n]` | Press, hold for `frames` (default 2) and release a key or a chord (`caps+5`); `count` taps in a row, `gap_frames` after each release. | ✅ Implemented |
 | `type <text>` | `<string>` | Automatically type a string of text. Handles shift/symbol modifiers automatically. Rate-limited to realistic typing speed. | 🔮 Planned |
 | `key combo <key1> <key2> ...` | `<key-name> ...` | Tap several keys together, the keys as separate words (the same as `key tap key1+key2`). | ✅ Implemented |
-| `key schedule <F:KEY[*H]> ...` | `<F:KEY[+KEY][*H]> ...` | Timed keys the frames that run next play (`run_frames`, `run_until`, `resume`): each item presses the key(s) F frames from the start of the schedule and holds them H frames (default 2), e.g. `10:p*20 40:o*30 80:caps+1`. One run then plays a whole input sequence instead of a press, a run and a release per key. Keys queued before go first; a press may wait a few frames for the ROM's key rules (a repeated key 5 frames released, two KSTATE slots). Items are checked first: a bad one is named and nothing is queued. Planes: CLI `key schedule`, WebAPI `POST /keyboard/schedule` `{"keys": "10:p*20, 40:o*30"}` (or an array of items), MCP `type_input` `schedule` with `keys`, Lua `key_schedule("10:p*20 40:o*30")`, Python `emu.key_schedule("10:p*20 40:o*30")` (Lua / Python answer `""` when queued, else what is wrong). | ✅ Implemented |
+| `key schedule <F:KEY[*H]> ...` | `<F:KEY[+KEY][*H]> ...` | Timed keys the frames that run next play (`run_frames`, `run_until`, `resume`): each item presses the key(s) F frames from the start of the schedule and holds them H frames (default 2), e.g. `10:p*20 40:o*30 80:caps+1`. One run then plays a whole input sequence instead of a press, a run and a release per key. Keys queued before go first; a press may wait a few frames for the ROM's key rules (a repeated key 5 frames released, two KSTATE slots). Items are checked first: a bad one is named and nothing is queued. Planes: CLI `key schedule`, WebAPI `POST /keyboard/schedule` `{"keys": "10:p*20, 40:o*30"}` (or an array of items), MCP `type_input` `schedule` with `keys`, Lua `key_schedule("10:p*20 40:o*30")`, Python `emu.key_schedule("10:p*20 40:o*30")` (Lua / Python answer `""` when queued, else what is wrong). `key release_all`, a reset asked for on any plane or in the GUI (not a machine's own, such as the ATM3's reset key combo) and a snapshot load drop a queued schedule (the `release_all` answer says so: CLI text, WebAPI `sequence_dropped`, MCP text, Lua / Python `true`); `run_until` takes the items as `keys` and plays them in the same call. | ✅ Implemented |
 | `joystick <action>` | `up\|down\|left\|right\|fire` | Simulate joystick input (Kempston, Sinclair, Cursor). | 🔮 Planned |
 
 **Mouse:** implemented — see [§11 Mouse Input Injection](#11-mouse-input-injection). (The old

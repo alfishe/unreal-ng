@@ -42,6 +42,7 @@ matches; it names the recipe(s) for that action.
 | Waiting until something happens (PC, a write, a port, a prompt on screen) instead of `sleep`; who writes an address | [analysis/waiting-and-watching.md](analysis/waiting-and-watching.md) | profilers |
 | Running to a scanline / pixel / interrupt, frame and T-state stepping, step over / out | [analysis/execution-control-and-stepping.md](analysis/execution-control-and-stepping.md) | ttd-*, profilers |
 | Who calls a routine, hot opcodes, per-frame cost | [analysis/calltrace-and-opcode-profiler.md](analysis/calltrace-and-opcode-profiler.md) | port-trace |
+| How many T-states a routine takes, every pass, net of interrupts: opcode markers (`LD B,B` .. `LD C,C`) in your own code or address pairs, live edits, paged passes | [analysis/section-timer-markers.md](analysis/section-timer-markers.md) | calltrace-and-opcode-profiler (counts, not durations) |
 | Labels, symbols, sjasmplus listings, stepping by source line, assembling | [analysis/symbols-listings-and-source-stepping.md](analysis/symbols-listings-and-source-stepping.md) | everything else |
 | Symbol files in every format (import / export / detect), symbol sets and priorities | [analysis/symbols-import-export.md](analysis/symbols-import-export.md) | everything else |
 | Assembler sources: the files of a disk with their formats, decode, encode (onto the disk too), convert to sjasmplus / pasmo / z88dk | [analysis/asm-sources.md](analysis/asm-sources.md) | everything else |
@@ -60,6 +61,7 @@ matches; it names the recipe(s) for that action.
 | Starting a game from its title screen (which keys / joystick) | [analysis/game-start-input.md](analysis/game-start-input.md) | memory-counters, port-trace, input/joystick |
 | Building, installing or driving Unreal NG on a Steam Deck (the bundle, Game Mode, the Steam library, a Stream Deck on its USB-C, screenshots with gamescopectl) | [testing/steamdeck.md](testing/steamdeck.md) | everything else |
 | Finding where the emulator itself (the host process) spends its CPU time | [testing/host-profiling.md](testing/host-profiling.md) | analysis/* (they profile the guest) |
+| Starting the GitHub release build (rolling snapshot `continuous`), following it, a failed build job or a 403 at publishing | [testing/release-build.md](testing/release-build.md) | everything else |
 | A test that crashes or fails only in CI's gcc job (`build-gcc-latest`): which test, the job's conditions, the `gcc:16` container repro, gdb, checking the fix | [testing/ci-gcc-crash.md](testing/ci-gcc-crash.md) | everything else |
 | Which video mode a machine is in, putting it into another, finding where frame / window / tile / recording disagree | [testing/video-modes.md](testing/video-modes.md) | media/agent-screenshot-view.md (it only shows a frame) |
 | A Sprinter boot straight into a program (tests, benchmarks, a GUI session) | [media/sprinter-test-images.md](media/sprinter-test-images.md) | demo-runner, Flex Navigator walking |
@@ -135,6 +137,7 @@ call.
 | [analysis/ttd-write-journal.md](analysis/ttd-write-journal.md) | The write journal on demand: record it, switch it during a recording, build it later for any span by replay |
 | [analysis/ttd-reverse-debugging.md](analysis/ttd-reverse-debugging.md) | Reverse queries: `find-last`, `reverse-step`, `reverse-continue`, cause chain, backtrace, find event, explain frame, diff, memory at / series, screen at, coverage probe / scan / rare |
 | [analysis/ttd-gameplay-automation.md](analysis/ttd-gameplay-automation.md) | Drive a game deterministically, record it, find gameplay events (crash, jump, death) in code and memory; checks for gameplay tests, speedrun plan |
+| [analysis/section-timer-markers.md](analysis/section-timer-markers.md) | Section timer on demand: the feature `sectiontimer` (on / off frees the memory), which opcode markers are on (none on Sprinter / Next), opcode markers in your own code, address pairs added / changed / removed while it runs, the passes paged with SP and stack words |
 | [analysis/waiting-and-watching.md](analysis/waiting-and-watching.md) | Waits that do not depend on host timing (`run_frames`, `skip_until`, breakpoint + `debug/wait` loop, OCR / digest polling), who writes an address (write breakpoint, TTD `find-last`, operand search over all RAM) |
 | [analysis/conditional-breakpoints.md](analysis/conditional-breakpoints.md) | Conditional breakpoints: the condition language in examples, `match_count` / `hit_count`, refusals with the reason, the run-time failure mark, CLI `if` / `bpcond`, MCP, Lua, Python |
 | [analysis/breakpoints-and-events.md](analysis/breakpoints-and-events.md) | Breakpoints and what they stop, `/step` / `/steps` with the stop reason, the `/api/v1/websocket` debugger events (subscribe, `paused` / `resumed` / `step_done` / `breakpoints_changed`), CLI / MCP / Lua / Python |
@@ -219,6 +222,7 @@ call.
 |:--|:--|
 | [testing/webapi-verification.md](testing/webapi-verification.md) | Verifying a WebAPI change end to end |
 | [testing/host-profiling.md](testing/host-profiling.md) | Where the emulator spends its host CPU time (macOS xctrace): a repeatable load, record, reports per function / source line / callee / thread |
+| [testing/release-build.md](testing/release-build.md) | The release build: dispatch on `master`, waiting for it, reading a failed job's log, re-running a flaky package step, the publish 403 when `.github/workflows` changed during the run |
 | [testing/ci-gcc-crash.md](testing/ci-gcc-crash.md) | A crash only CI's gcc job sees: the crashed test from the interleaved shard log, the job's conditions, reproducing in `gcc:16` with gdb, checking the fix there |
 | [testing/video-modes.md](testing/video-modes.md) | Which video mode a machine is in, how to reach the others on every platform, and `tools/verification/video/check_video_modes.py`: where the frame, the window, a video wall tile or a recording disagree with what the machine says |
 

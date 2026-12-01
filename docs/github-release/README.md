@@ -32,15 +32,13 @@ flowchart LR
 
 ### Quick Test (No Tag Needed)
 
-You can test the full release pipeline on main HEAD at any time. It builds all platforms and creates a **hidden draft release** that you can inspect and delete. No tags are created.
+**Run workflow** on `master` (Actions → **Release Build**, or `gh workflow run release.yml --ref master`) builds all
+platforms and replaces the rolling pre-release `continuous` (`/releases/tag/continuous`). On any other branch it builds
+and verifies the packages without publishing. A run takes about 3-4 hours (macOS Intel is the longest job).
 
-1. Go to **Actions** → **Release Build**
-2. Click **Run workflow**
-3. Leave version as `dev` (or enter `test`)
-4. Click **Run workflow**
-5. Wait for build to complete (~15-25 min)
-6. Inspect the draft release on the **Releases** page
-7. Delete the draft when done
+While it runs, land no change to `.github/workflows/*`: the publish step would fail with a 403 after the previous
+snapshot is already deleted. Rules: [Release Guidelines](../guidelines/release-guidelines.md); steps and
+troubleshooting: [the release build recipe](../../.recipe/testing/release-build.md).
 
 See [Release Testing](./release-testing.md) for detailed options.
 

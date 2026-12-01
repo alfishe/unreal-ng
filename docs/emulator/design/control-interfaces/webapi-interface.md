@@ -481,7 +481,7 @@ POST /api/v1/emulator/{id}/stepover          Step over CALL instructions
 POST /api/v1/emulator/{id}/stepout            Step out of current subroutine (breakpoints skipped)
 POST /api/v1/emulator/{id}/skip_until         Fast-forward until PC reaches target (body: {"pc": "0x8000", "max_tstates": N, "breakpoints": false}; true: a breakpoint stops it first, run to a cursor; answers hit, target, max_tstates, stop; ?cpu=gs / ms: that card CPU runs to pc, a breakpoint ends it, answers the card step's reply plus hit)
 POST /api/v1/emulator/{id}/card_run_to       A card CPU to a moment (body: {"cpu": "gs"|"ms" (default gs), "until": "cycle"|"int"|"command"|"main_t", "value": N}; the machine paused; answers the card step's reply plus until, hit, target_cycle / target_t, card_cycle, main_t, frame, command)
-POST /api/v1/emulator/{id}/run_until         Whole frames until frame-end rules hold (body: {"if"?, "text"?, "screen"?: "changed"|"stable", "stable_frames"?, "event"?, "match"?: "any"|"all", "max_frames"?: 1..200000 (3000), "breakpoints"?: false}; answers met, outcome (met|budget|breakpoint|aborted), frames, frame, pc, ttd_frame?, ms, hit {frame, reasons, text_line?, stable_for?, event_fires?}, text; long-call pool)
+POST /api/v1/emulator/{id}/run_until         Whole frames until frame-end rules hold (body: {"if"?, "text"?, "screen"?: "changed"|"stable", "stable_frames"?, "event"?, "match"?: "any"|"all", "max_frames"?: 1..200000 (3000), "breakpoints"?: false, "keys"?: a key schedule played from the first frame (a string or a list; replaces a queued one, the rest the run did not reach is dropped), "record"?: true starts a TTD recording first}; answers keys? (played|cut), recording?, met, outcome (met|budget|breakpoint|aborted), frames, frame, pc, ttd_frame?, ms, hit {frame, reasons, text_line?, stable_for?, event_fires?}, text; long-call pool)
 GET  /api/v1/emulator/{id}/watches           Armed frame watches: {count, watches: [{id, label?, spec, then, once, armed_frame, hits, last_hit?, error?}], text}
 POST /api/v1/emulator/{id}/watches           Arm a frame watch (the run_until rules plus "label"?, "then"?: "pause"|"notify", "once"?: true): 201 {id, watch, text}; 400 a bad spec or 16 armed. A hit: watch_hit on debug.events, debug/wait wakes, then=pause pauses (stop reason "watch")
 DELETE /api/v1/emulator/{id}/watches/{watch} One watch by id, or "all": {removed: [ids], text}; 404 unknown
@@ -1685,7 +1685,7 @@ POST /api/v1/emulator/{id}/keyboard/combo       Tap modifier+key combo (e.g., SS
 POST /api/v1/emulator/{id}/keyboard/schedule    Timed keys the next run plays: {"keys": "10:p*20, 40:o*30"}
 POST /api/v1/emulator/{id}/keyboard/macro       Execute predefined macro
 POST /api/v1/emulator/{id}/keyboard/type        Type text sequence
-POST /api/v1/emulator/{id}/keyboard/release_all Release all pressed keys
+POST /api/v1/emulator/{id}/keyboard/release_all Release all pressed keys and drop a queued sequence: {success, sequence_dropped, message}
 POST /api/v1/emulator/{id}/keyboard/abort       Abort current sequence
 GET  /api/v1/emulator/{id}/keyboard/status      Get keyboard state
 GET  /api/v1/emulator/{id}/keyboard/keys        List recognized key names

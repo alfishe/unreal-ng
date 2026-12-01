@@ -527,7 +527,7 @@ void CLIProcessor::HandleReset(const ClientSession& session, const std::vector<s
         return;
     }
 
-    emulator->Reset(hard);
+    emulator->ResetFromHost(hard);
     session.SendResponse(hard ? "Emulator reset (hard)\n" : "Emulator reset (soft)\n");
 }
 

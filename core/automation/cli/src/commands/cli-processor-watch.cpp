@@ -45,7 +45,11 @@ const char* kRunUntilUsage =
     "  event=<name>       a game event of the profile fires\n"
     "  match=any|all      any rule (default) or all at the same frame end\n"
     "  max_frames=N       1..200000, default 3000; breakpoints=true: a breakpoint on the way ends it\n"
-    "Example: run_until text=\"1982 Sinclair\" max_frames=300";
+    "  keys=F:KEY*H,...   a key schedule played from the first frame (as key schedule); replaces a queued one, the\n"
+    "                     rest the run did not reach is dropped\n"
+    "  record=true        start a TTD recording first (left on)\n"
+    "Example: run_until text=\"1982 Sinclair\" max_frames=300\n"
+    "         run_until record=true keys=10:p*20,40:o*30 if='M(#816B)=0' max_frames=600";
 
 const char* kWatchUsage =
     "Usage: watch add key=value ...  arm a watch on the running machine (the run_until rules plus label=, then=pause|notify,\n"
@@ -72,7 +76,9 @@ void CLIProcessor::HandleRunUntil(const ClientSession& session, const std::vecto
     framewatch::Spec spec;
     unsigned maxFrames = 0;
     bool breakpoints = false;
-    if (!KeyValues(args, 0, options, error) || !framewatch::RunOptions(options, spec, maxFrames, breakpoints, error))
+    framewatch::RunSetup setup;
+    if (!KeyValues(args, 0, options, error) ||
+        !framewatch::RunOptions(options, spec, maxFrames, breakpoints, setup, error))
     {
         session.SendResponse("Error: " + error + NEWLINE);
         return;
@@ -84,7 +90,7 @@ void CLIProcessor::HandleRunUntil(const ClientSession& session, const std::vecto
         return;
     }
     const execution::RunReply reply =
-        execution::RunControl(shared).RunUntil(CliRequester(shared->GetContext()), spec, maxFrames, breakpoints);
+        execution::RunControl(shared).RunUntil(CliRequester(shared->GetContext()), spec, maxFrames, breakpoints, setup);
     if (!reply.Ok())
     {
         session.SendResponse("Error: " + reply.message + NEWLINE);
