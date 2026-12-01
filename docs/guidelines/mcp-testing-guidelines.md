@@ -24,13 +24,14 @@ say what to test, with what, and when.
 - A trap the agent cannot see goes into the tool description or is removed (`bp_add` switches the breakpoints feature
   on; `run_frames` skipping breakpoints is in the `control_execution` description).
 
-## 2. Three layers
+## 2. Four layers
 
 | Layer | Where | Runs | Answers |
 |-------|-------|------|---------|
 | Unit | `core/tests/automation/mcp-*-test.cpp` (`FakeApiCaller` routes, `RunTool`, `DispatchSync`) | `tools/build/test.sh --gtest_filter='*Mcp*'`, no emulator | the tool builds the right WebAPI calls, the text and `structuredContent` it makes from a known body, errors before any call |
 | Live | [`tools/verification/mcp/`](../../tools/verification/mcp/README.md), one script per block of tools | `run_all.py --launch <unreal-qt>`, ~5 s | the real server end to end: the data in the text, round trips (write / read, assemble / disassemble), breakpoints firing, images, the text-coverage floors |
 | Quality | [`tools/verification/disasm/`](../../tools/verification/disasm/README.md) (z88dk, sjasmplus) | against a live server | the disassembler's output against reference tools |
+| Agent | [`tools/verification/agent-ab/`](../../tools/verification/agent-ab/README.md) (Claude via `claude -p`) | `gate.py --qt <unreal-qt> --tag <name>`, ~15 min, ~$9 of model use | what an agent spends on six real tasks (cost, calls), against limits: a change that makes agents slower or fail |
 
 A unit test pins the format of one answer; the live scripts catch what only the real server shows (a feature that is
 off, a body shape the fake did not have, a crash). Use both for a change of behavior.
@@ -43,6 +44,7 @@ off, a body shape the fake did not have, a crash). Use both for a change of beha
 | The dispatcher, `ToolResult`, `mcp-tool-utils.h`, the protocol | all `*Mcp*` unit tests + the whole live set |
 | A WebAPI endpoint an MCP tool forwards to | the live script of that tool (the fake routes do not see the real body) |
 | The disassembler, `GET /disasm`, `debug_code disassemble` | + `tools/verification/disasm/disasmcheck.py` |
+| What agents meet first: tool descriptions, the server `instructions`, answer texts used on the task path, `.recipe/README.md` | + the agent gate (`agent-ab/gate.py`, three rounds), beside the last gate run |
 | A new tool or action | a unit test with the body it reads, a test in the block's live script, a `test_text_coverage.py` row when it returns data |
 | Before landing any of the above | `tools/build/build.sh` (zero warnings), `*Mcp*` unit tests, `run_all.py --launch …`, gcc:16 for changed C++ ([cross-platform](cross-platform-compatibility.md)) |
 

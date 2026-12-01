@@ -340,6 +340,36 @@ after an edit (the addresses moved); the agents read the new `.lst` instead of l
   - a timing defect (a race with the interrupt, contention): only an emulator with exact timing shows it.
 - Every act scored by the owner's rule: a cause read from the source scores 0 for the cause.
 
+**Done:**
+
+- The harness is the gate `tools/verification/agent-ab/` ([README](../../../tools/verification/agent-ab/README.md)):
+  `gate.py` runs every task three rounds (each run its own `unreal-qt`, isolated from the repository's rules),
+  compares the means with limits (a regression fails, exit code 1) and the plan's targets (reported), and prints a
+  baseline beside them; `show.py` lists one run call by call. The acts' snapshots are built from their source at run
+  time, so the tasks are one file each. The guidelines name it as the fourth layer of MCP testing (run after a change
+  to tools, answers or recipes, and before a release).
+- Act 3 (`crash`, [`ticker.asm`](../../../tools/verification/agent-ab/ticker.asm)): a message ticker, no source;
+  "after a while it resets to the copyright screen". An 18-character message overruns `show_msg`'s 16-byte stack
+  buffer, its RET jumps into the ROM, which resets the machine and clears the RAM 18 s in (48K, 128K and Pentagon
+  alike). The first design (the RET into the blank screen) only restarted the program silently, so the overwriting
+  bytes were picked from 13 candidates run on the three models.
+
+**Measured** (Act 3, means):
+
+| Contender | runs | solved | cost | calls | time | per run |
+|:--|--:|--:|--:|--:|--:|:--|
+| unreal-ng MCP + recipes | 3 | 3/3 | $0.70 | 39 | 120 s | $0.94 $0.54 $0.62 |
+| primitives-only plugin | 2 | 2/2 | $0.54 | 40 | 121 s | $0.52 $0.57 |
+
+With time travel the cause takes about ten calls (record, `run_until PC < #4000`, `find_last` of the last execute in
+RAM: the RET at #80F1, `seek`, look at the buffer); the dear run spent the rest on a patch written one byte off and
+its re-check. But Act 3 is no contrast: the primitives-only agent solves it as well and cheaper. The crash is
+deterministic and comes at the same frame every run, and the program is 600 bytes: the agent reads it whole, puts a
+breakpoint on the one RET after the copy and runs again. A look back wins only where running again does not help (a
+trigger that depends on input or timing) or reading the program is out of reach (tens of kilobytes). Act 3 stays in
+the gate as the check of the time-travel path (limit $0.85 / 46 calls); the contrast is the next act: a real 40 KB
+game with a rare, input-dependent defect.
+
 ## 4. Order of work
 
 1. R1 schema diet with the size test, then re-run POC 057 (expect the money gap closed).

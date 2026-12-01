@@ -1,5 +1,8 @@
 # 057 — agent-tool-surface-ab
 
+> The harness lives on as the standing agent benchmark: [`tools/verification/agent-ab/`](../../verification/agent-ab/README.md)
+> (`full` and `minimal` contenders, the six tasks, a gate with limits).
+
 ## Goals
 
 Does the emulator's tool surface change what an AI agent spends on a real task, with the model held fixed? One task,
