@@ -6,8 +6,8 @@ run of the gate.
   gate.py --qt <unreal-qt> --tag <name> [--rounds 3] [--tasks src,bin,...] [--parallel 4] [--baseline <tag>]
   gate.py --report <tag> [--baseline <tag>]          the table of runs made before, nothing run
 
-Runs land in <repo>/scratch/agent-ab/<tag>/<task>-<round>/ (show.py reads one). A full gate (7 tasks x 3 rounds) costs
-about $11 of model use and 18 minutes with 4 runs at a time. Exit code 0: every run solved and every limit kept.
+Runs land in <repo>/scratch/agent-ab/<tag>/<task>-<round>/ (show.py reads one). A full gate (8 tasks x 3 rounds) costs
+about $13 of model use and 20 minutes with 4 runs at a time. Exit code 0: every run solved and every limit kept.
 """
 import argparse
 import concurrent.futures

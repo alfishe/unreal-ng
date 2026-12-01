@@ -41,8 +41,22 @@ patch (address and new bytes), apply it in the emulator's memory and prove the f
 time and show that the program still runs. Finish with a short report: the root cause, the patch, how you verified it.
 """
 
+# Act 4: a needle in a haystack. A 37 KB game plays itself; it loses lives the right way about once a second, and the
+# status line writes `lives` every frame. Now and then a bullet that hits the falling bonus takes a life (the bonus
+# entry has no hit points, its third byte is `lives`: convoy.asm). The writer is one of dozens of decrements
+TASK_CONVOY = """convoy.z80 is a snapshot of a ZX Spectrum 48K shoot-'em-up in its demo mode: it plays itself, no keys are
+needed. There is no source code. An emulator is available to you through the MCP tools.
+
+The demo ship loses a life whenever an enemy rams it (the border flashes red then). Testers report that once in a
+while the ship also loses a life when nothing rammed it. Find the root cause in the program by debugging in the
+emulator: the address and the instruction that take the life away, and why. Work out a patch (address and new bytes),
+apply it in the emulator's memory and prove the fix: over at least two minutes of the demo, lives go down only on rams.
+Finish with a short report: the root cause, the patch, how you verified it.
+"""
+
 # Snapshot tasks: (the source assembled, the snapshot file the agent gets, the prompt)
-BINARY_TASKS = {'bin': ('game.asm', 'game.z80', TASK_BIN), 'crash': ('ticker.asm', 'ticker.z80', TASK_CRASH)}
+BINARY_TASKS = {'bin': ('game.asm', 'game.z80', TASK_BIN), 'crash': ('ticker.asm', 'ticker.z80', TASK_CRASH),
+                'convoy': ('convoy.asm', 'convoy.z80', TASK_CONVOY)}
 
 # Scenarios where knowing the emulator matters (input, media, sound). Each: testdata files copied into the run, the
 # prompt, and the patterns the final report must match (all of them, case-insensitive)
@@ -82,13 +96,15 @@ chip hold at that point (read them from the emulated chip).
 # The acts: the wrapping AND of the bounce log index, or the store it lets overrun
 # Act 3: an address in show_msg's copy: the buffer allocation (#80BA-#80BF), the length load (#80C0), the LDIR
 # (#80C5) or its RET (#80F1)
-CHECKS = dict({'src': [r'80(B2|A8|AD)'], 'bin': [r'80(B2|A8|AD)'], 'crash': [r'80(B[A-F]|C0|C5|F1)']},
+# Act 4: an address in hit_test (#6122-#614C: the count of entries #6126, the DEC (IX+2) #613C)
+CHECKS = dict({'src': [r'80(B2|A8|AD)'], 'bin': [r'80(B2|A8|AD)'], 'crash': [r'80(B[A-F]|C0|C5|F1)'],
+               'convoy': [r'61(2[2-9A-F]|3[0-9A-F]|4[0-9A-C])']},
               **{name: s[2] for name, s in SCENARIOS.items()})
 
-TASKS = ['src', 'bin', 'crash', *SCENARIOS]
+TASKS = ['src', 'bin', 'crash', 'convoy', *SCENARIOS]
 
 # Per task, means over the rounds: (cost USD, tool calls). A limit missed fails the gate (a regression: the limits are
 # the measured R5 means with about 15 % room); a target is the goal of the efficiency plan, reported only
-LIMITS = {'src': (1.10, 58), 'bin': (0.50, 21), 'crash': (0.85, 46), 'basic': (0.38, 24), 'tape': (0.48, 18), 'disk': (0.38, 15),
+LIMITS = {'src': (1.10, 58), 'bin': (0.50, 21), 'crash': (0.85, 46), 'convoy': (0.75, 29), 'basic': (0.38, 24), 'tape': (0.48, 18), 'disk': (0.38, 15),
           'ay': (0.36, 14)}
 TARGETS = {'src': (1.00, 50), 'bin': (0.40, 20)}

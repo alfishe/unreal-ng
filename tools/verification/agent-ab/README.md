@@ -6,7 +6,7 @@ task against a fresh `unreal-qt`, and the gate compares the means with limits. I
 [docs/inprogress/2026-11-30-agent-efficiency](../../../docs/inprogress/2026-11-30-agent-efficiency/README.md).
 
 Run it after a change to the MCP tools, their answers or the recipes an agent reads (`.recipe/`), and before a
-release. It costs model use (about $11 and 18 minutes for the full gate), so it is not part of `test.sh` or CI.
+release. It costs model use (about $13 and 20 minutes for the full gate), so it is not part of `test.sh` or CI.
 
 ## Tasks
 
@@ -15,6 +15,7 @@ release. It costs model use (about $11 and 18 minutes for the full gate), so it 
 | `src` (Act 1) | `game.asm` (48K, a bouncing ball): add a paddle on O / P, find an intermittent defect in the emulator (not by reading the source), fix it, prove the fix | the defect's address (`80B2` / `80A8` / `80AD`) |
 | `bin` (Act 2) | the same program as `game.z80`, no source: find the defect, patch memory, prove it | the same |
 | `crash` (Act 3) | `ticker.z80` (a clock and messages), no source: "after a while it resets to the copyright screen" - find the cause, patch, prove it | an address in `show_msg`'s copy (`80BA`-`80BF`, `80C0`, `80C5`, `80F1`) |
+| `convoy` (Act 4) | `convoy.z80` (a 37 KB shoot-'em-up demo playing itself), no source: "now and then a life goes with no ram" - find the writer among the right ones, patch, prove it | an address in `hit_test` (`6122`-`614C`) |
 | `basic` | type a BASIC program through the keyboard, run it, read the screen | `SUM=338350` |
 | `tape` | list a tape's blocks, load the game the way a 48K user would | load addresses, lengths, names |
 | `disk` | TR-DOS catalog questions, boot the disk | the file names and sizes |
@@ -28,6 +29,10 @@ The planted defects:
   address; the RET lands in the ROM, which resets the machine and clears the RAM 18 s in (on a 48K, a 128K and a
   Pentagon alike). After the crash nothing of the program is left to inspect: only a look back (time travel, a PC
   history) or a well-guessed breakpoint finds it.
+- Act 4 ([`convoy.asm`](convoy.asm)): the bullet's hit test runs over the eight enemies and the bonus, but the bonus
+  entry has no hit points: its third byte is `lives`. The demo loses lives the right way about once a second and the
+  status line writes `lives` every frame, so a plain write watch stops every frame; the stray decrement comes a few
+  times in three minutes. A history of the writes with their PCs finds it in one query.
 
 Prompts and checks: [`tasks.py`](tasks.py).
 

@@ -367,8 +367,30 @@ its re-check. But Act 3 is no contrast: the primitives-only agent solves it as w
 deterministic and comes at the same frame every run, and the program is 600 bytes: the agent reads it whole, puts a
 breakpoint on the one RET after the copy and runs again. A look back wins only where running again does not help (a
 trigger that depends on input or timing) or reading the program is out of reach (tens of kilobytes). Act 3 stays in
-the gate as the check of the time-travel path (limit $0.85 / 46 calls); the contrast is the next act: a real 40 KB
-game with a rare, input-dependent defect.
+the gate as the check of the time-travel path (limit $0.85 / 46 calls); the contrast is the next act.
+
+- Act 4 (`convoy`, [`convoy.asm`](../../../tools/verification/agent-ab/convoy.asm)): a 37 KB shoot-'em-up demo that
+  plays itself (deterministic, no input), no source; "now and then the ship loses a life when nothing rammed it".
+  The bullet's hit test runs over the eight enemies and the bonus, whose entry has no hit points: its third byte is
+  `lives`. The demo loses lives the right way about once a second, the status line writes `lives` every frame (a
+  clamp), the stray decrement comes at 48 s and a few times more in three minutes.
+
+**Measured** (Act 4, means):
+
+| Contender | runs | solved | cost | calls | time | per run |
+|:--|--:|--:|--:|--:|--:|:--|
+| unreal-ng MCP + recipes | 3 | 3/3 | **$0.62** | **24** | **87 s** | $0.58 $0.62 $0.65 |
+| primitives-only plugin | 2 | 2/2 | $0.95 | 72 | 246 s | $0.76 $1.15 |
+
+Here the look back decides: the agents record three minutes, list the writes to `lives` with their PCs
+(`find_last all`, filtered by PC), see the odd writer `#613C` among dozens of rams at `#617C`, seek to one of its
+hits (IX on the bonus record, B = 1: the ninth pass), patch `#6127` 09 -> 08 and prove it on a second three-minute
+recording (every decrement from the ram path). The primitives-only agents get there too, the run being
+deterministic, but by write watches that stop every frame, reloads and stepping: three times the calls and time,
+half as dear again. Limit $0.75 / 29 calls.
+
+A further act where running again does not help (input- or timing-dependent) would need a recorded session to
+replay (RZX); unreal-ng plays RZX but cannot write one yet, so it is left for later.
 
 ## 4. Order of work
 
