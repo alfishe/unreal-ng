@@ -1,7 +1,7 @@
 # Quake II for ZX Evolution VDAC4 on TSL-VDAC4
 
-Status 2026-11-29: on master (`e2e5c17a5`; the 2026-11-28 package `0e308ca84`, §8.2; the USB drive `921f738a9`,
-§8.3). The demo runs on `TSL-VDAC4`. This document
+Status 2026-12-02: on master (`e2e5c17a5`; the 2026-11-28 package `0e308ca84`, §8.2; the USB drive `921f738a9`,
+§8.3; core 0.05 and the 2026-12-02 package, §8.5). The demo runs on `TSL-VDAC4`. This document
 started as the research of what `TSL-VDAC4` lacked to run the game `Quake-II-for-ZX-Evolution-VDAC4` (release
 folder `QUAKE2`: `_Q2.SPG`, `Q2.ELF`, `Q2.BIN`, `PAK0.PAK`..`PAK2.PAK`); §1-§6 are that research.
 
@@ -560,3 +560,25 @@ frames 9 000 and 16 000, untimed from 16 000), and the seek checks find no diver
 
 A queue that was full at the last run is run to now before a write counts as an overflow: a TTD replay writes
 without reading FIFO_FREE first, so a seek counted overflows the live run never had (0 now).
+
+### 8.5 Core 0.05 and the 2026-12-02 package (game repo `b2a1ef5`)
+
+Game commits `aded0ca` and `b2a1ef5`: core 0.05, a new launcher with a FAT32 driver (`third_party/fat32`), the
+menu's background dimmed, no screen warp under water (the ESP version has none; it drew a cropped picture), the
+console command `setpos`. The author's note for the emulator (`gpu/model/UNREAL_NG.md`): "change one value,
+`kVersion = 0x5101'0005`".
+
+| Game side | Emulator |
+|-----------|----------|
+| Core 0.05 changes only the HDMI scan-out (`bz_scan.sv`: line 0 of the frame in the blanking, a source line read from SDRAM once and ahead, a request no longer cuts an unfinished line: the stripes at the top and on water are gone on the board). The C model has no scan-out and is unchanged | `Vdac4BomzhCore::kVersion` = `0x51010005`; the vendored `bomzh.h` takes the new `BZ_CORE_VERSION` line (the `static_assert` ties them), `bomzh.c` is byte for byte the one of `ac46d61` |
+| New `_Q2.SPG` (sha256 `668df445...`) and `Q2.ELF` (`761667dd...`) | the haptic profile `quake2-vdac4` matches both SPGs. The new ELF dropped the warp buffer (77 KB) at the top of `.bss`; every relocated pointer below `0x1e3898` is the same in both ELFs (compared over `.rela.dyn`), and all the profile's addresses lie below it |
+
+Checked on .20 (headless, muted, WebAPI, the package with the old release's PAKs on the Evo card): the launcher
+reads the PAKs through its FAT32 driver with no failures, demo 1 runs, `haptics_reason` names the profile by the new
+SPG's hash, the demo gate holds (`demo` 1); Esc -> Game -> easy starts base1 (`demo` 0, weapon 1), five blaster shots
+fire the blaster's gun-frame events five times each.
+
+Open: the draw cost (§8.4) was fitted to core 0.04's testbench, which had no scan-out on the SDRAM arbiter; 0.05's
+`tb_gpu` adds `bz_scan` there. A refit on the new testbench would show whether the scan-out's SDRAM reads change the
+cost per frame.
+

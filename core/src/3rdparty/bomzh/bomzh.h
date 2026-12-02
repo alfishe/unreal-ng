@@ -47,7 +47,7 @@ extern "C" {
  *   0x88 RD_ADDR, 0x8C RD_LEN, 0x90 MARK, 0x1000…0x1FFC окно чтения SDRAM (с 0.02); 0x40000…0x7FFFC — очередь.
  */
 #define BZ_CORE_ID       0x56444334u   /* «VDC4» */
-#define BZ_CORE_VERSION  0x51010004u   /* 'Q', протокол LINK 1, ядро 0.04 */
+#define BZ_CORE_VERSION  0x51010005u   /* 'Q', протокол LINK 1, ядро 0.05 (модель — как у 0.04: 0.05 меняет только вывод HDMI) */
 
 /* FREE_GRAY (LINK 0x1C, ядро 0.03+): {0x47 'G', 12'd0, FIFO_FREE в коде Грея} — как free_gray_q в bz_top.sv. */
 static BZ_INLINE uint32_t bz_free_gray (uint32_t fifo_free)

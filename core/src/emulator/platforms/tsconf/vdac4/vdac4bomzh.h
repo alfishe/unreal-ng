@@ -8,7 +8,7 @@
 /// Design: docs/inprogress/2026-11-15-tsconf-vdac4/quake2.md.
 ///
 /// LINK map (byte addresses of 32-bit words):
-///   0x00 ID "VDC4"   0x04 VERSION 0x51010004 (core 0.04)   0x08 STATUS {rd_busy, M_SEL now, armed, boot_req, mem_ready,
+///   0x00 ID "VDC4"   0x04 VERSION 0x51010005 (core 0.05)   0x08 STATUS {rd_busy, M_SEL now, armed, boot_req, mem_ready,
 ///   bad_cmd, fifo_ovf}   0x0C FIFO_FREE   0x10 FRAMES   0x14 EVO_PAGE   0x18 EVO_BYTES   0x1C FREE_GRAY
 ///   {0x47, gray(FIFO_FREE)}   0x3C SCRATCH   0x84 SIZE {0x535A, size}   0x88 RD_ADDR   0x8C RD_LEN (starts the copy
 ///   into the window)   0x90 MARK   0xEC SD_TRAIN   0xF0 BOOT   0x1000..0x1FFC the 4 KB read window
@@ -41,7 +41,7 @@ class Vdac4BomzhCore
 public:
     /// The core's VDAC4 mark (UserCode 0x564434 'Q') and its LINK VERSION word
     static constexpr uint32_t kUserCode = 0x5644'3451;
-    static constexpr uint32_t kVersion = 0x5101'0004;
+    static constexpr uint32_t kVersion = 0x5101'0005;
     /// The board's SDRAM (8 MB)
     static constexpr uint32_t kMemoryBytes = 8u << 20;
     /// The command queue in BSRAM

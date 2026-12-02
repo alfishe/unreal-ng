@@ -1,7 +1,10 @@
-# Quake II for ZX Evolution VDAC4 (the 2026-11-28 package, game repo ac46d61): GAMES/QUAKE2/_Q2.SPG with Q2.ELF
-# (sha256 ba1ddcee...), Q2HOT.ELF, Q2.BIN (the bomzh-3D core) and PAK0..PAK2 beside it, on the TSL-VDAC4 model. The
-# game runs on the ESP32-S3 and the Z80 launcher only feeds it the PS/2 keys, the Kempston mouse and joystick. Matched
-# by the launcher's hash; the older release (SPG 85c9bb44..., no input at all) has other addresses and is not matched.
+# Quake II for ZX Evolution VDAC4 (the packages of 2026-11-28, game repo ac46d61, and 2026-12-02, b2a1ef5, core
+# 0.05): GAMES/QUAKE2/_Q2.SPG with Q2.ELF, Q2HOT.ELF, Q2.BIN (the bomzh-3D core) and PAK0..PAK2 beside it, on the
+# TSL-VDAC4 model. The game runs on the ESP32-S3 and the Z80 launcher only feeds it the PS/2 keys, the Kempston mouse
+# and joystick. Matched by the launcher's hash: SPG c29b7da5... with Q2.ELF ba1ddcee... (2026-11-28) and SPG
+# 668df445... with Q2.ELF 761667dd... (2026-12-02). The 2026-12-02 ELF dropped the underwater screen warp buffer at the
+# top of .bss; the relocated pointers below 0x1e3898 are the same in both, so the addresses below hold for both. The
+# older release (SPG 85c9bb44..., no input at all) has other addresses and is not matched.
 #
 # Controls (README.txt + id's default.cfg + in_esp.c IN_EvoBinds): W A S D move and strafe, the mouse looks (freelook),
 # Ctrl or the left mouse button fires, Space jumps / swims up, C crouches, Shift runs, the wheel changes weapon (up =
@@ -43,7 +46,9 @@ id: builtin/game/quake2-vdac4
 label: Quake II (VDAC4)
 match:
   machines: [TSL]
-  file_sha256: ["c29b7da566b19dc3bdf26cc8224dd5b8d13aab677938a771ec366ebf746b3dfb"]
+  file_sha256:
+    - "c29b7da566b19dc3bdf26cc8224dd5b8d13aab677938a771ec366ebf746b3dfb"   # 2026-11-28
+    - "668df44539b8f0fe16d98b48e192bb19c3711f50c82de966b8b6ba9d929f3e1f"   # 2026-12-02, core 0.05
 layers:
   play:
     "dpad.*":     { none: true }
