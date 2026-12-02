@@ -39,8 +39,11 @@ public:
     /// @brief Spawn a child process with stdin as a pipe
     /// @param command Path to executable
     /// @param args Command-line arguments (excluding the command itself)
+    /// @param keepDescriptors Unix: descriptors the child keeps under their numbers (a NamedPipe's reader end, read
+    /// as "pipe:N"); everything else but the three pipes is closed in the child. Ignored on Windows
     /// @return true if process spawned successfully
-    bool spawn(const std::string& command, const std::vector<std::string>& args);
+    bool spawn(const std::string& command, const std::vector<std::string>& args,
+               const std::vector<int>& keepDescriptors = {});
 
     /// @brief Write data to child's stdin pipe
     /// @param data Pointer to data buffer

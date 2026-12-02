@@ -42,8 +42,11 @@ The image is multi-arch and runs natively by default, so there is no emulation c
 - **Standard Library**: Stick to the C++ standard library. Avoid POSIX-only or Windows-only APIs.
 - **Sockets and child processes**: every raw socket (listening and accepted) gets `setSocketNoInherit`
   (`platform-sockets.h`: close-on-exec, or not inheritable on Windows), and a process the emulator starts gets only
-  the descriptors meant for it (`Subprocess` closes the rest in the child, `Child` spawns with
-  `POSIX_SPAWN_CLOEXEC_DEFAULT` where it exists). An inherited listening socket outlives the emulator in a child left
-  behind: an ffmpeg once kept the CLI, GDB, DeZog and ZRCP ports taken, and their connections timed out.
+  the descriptors meant for it: `Subprocess` closes the rest in the child (Windows: a handle list), `Child` spawns with
+  `POSIX_SPAWN_CLOEXEC_DEFAULT` (macOS), `addclosefrom_np` (glibc 2.34+) or a handle list (Windows). An inherited
+  listening socket outlives the emulator in a child left behind: an ffmpeg once kept the CLI, GDB, DeZog and ZRCP
+  ports taken, and their connections timed out. A stream into a child is an anonymous pipe whose reader end the child
+  inherits (`NamedPipe` on Unix, read as `pipe:N`), never a FIFO opened by name: an ffmpeg blocked in a FIFO's
+  `open()` waited for good when the emulator died before its writer came.
 
 By maintaining strict compatibility across these diverse environments, we ensure Unreal-NG remains universally accessible and robust.

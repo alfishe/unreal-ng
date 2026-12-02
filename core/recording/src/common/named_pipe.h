@@ -5,9 +5,13 @@
 #include <string>
 #include <vector>
 
-/// @brief Cross-platform named pipe (FIFO) abstraction, the writer's end
+/// @brief Cross-platform pipe to a child process, the writer's end
 ///
-/// On Unix: a FIFO made with mkfifo() (0600, the user's alone); put it in a private directory.
+/// On Unix: an anonymous pipe. The reader's end goes to the child as an inherited descriptor (readerDescriptor: the
+/// spawner keeps it open in the child, ffmpeg reads readerPath() = "pipe:N"); the parent releases its copy once the
+/// child runs (releaseReader). Its life is the processes': the emulator gone (killed too), the reader sees the end;
+/// the reader gone, a write fails. A FIFO opened by name could leave an ffmpeg blocked in open() for good when the
+/// emulator died before its writer came (it kept its inherited descriptors and its directory with it).
 /// On Windows: the pipe \\.\pipe\<name> made with CreateNamedPipe(): one instance (a second pipe of the same name is
 /// refused, so nobody can take the name first), local clients only, open to this user alone; when the reader's
 /// process is known (setReaderProcess) a client of another process is refused.
@@ -35,18 +39,27 @@ public:
     /// bits. The Windows pipe's name, or a FIFO's file name (in a private directory)
     static std::string uniqueName(const std::string& tag);
 
-    /// @brief What the reader opens for `path` (ffmpeg's input): \\.\pipe\<path> on Windows, the path on Unix
-    static std::string readerPath(const std::string& path);
+    /// @brief What the reader opens (ffmpeg's input): \\.\pipe\<name> on Windows, "pipe:N" on Unix (N: the
+    /// inherited descriptor); empty before create()
+    std::string readerPath() const;
 
-    /// @brief Make the pipe, before the reader starts. Unix: the FIFO at `path` (an old file there is replaced);
+    /// @brief Make the pipe, before the reader starts. Unix: an anonymous pipe, `path` only names it in messages;
     /// Windows: the pipe named `path` (a name in use is refused)
     bool create(const std::string& path);
+
+    /// @brief Unix: the reader's end, close-on-exec; the spawner keeps it open in the child it starts
+    /// (Subprocess::spawn's keepDescriptors, a QProcess child modifier). -1: none (Windows, or released)
+    int readerDescriptor() const;
+
+    /// @brief Unix: close the parent's copy of the reader's end once the child holds it (from then on the child
+    /// gone is a failed write, not a wait). Released before any child took it, the first write fails
+    void releaseReader();
 
     /// @brief Only this process may open the pipe (Windows; the FIFO is guarded by its directory). Before the
     /// reader connects: a client of another process is refused and the pipe fails
     void setReaderProcess(uint64_t processId) { _readerProcess = processId; }
 
-    /// @brief Wait for the reader to open the pipe (blocking mode)
+    /// @brief Wait for the reader to open the pipe (blocking mode; Unix: open from create() on)
     /// @param timeoutMs Timeout in milliseconds
     /// @param abortFlag Aborts the wait when it becomes true
     /// @return true if the reader is there
@@ -56,7 +69,8 @@ public:
     /// @return true if all bytes were written; false: the reader is gone, or aborted
     bool write(const void* data, size_t size, const std::atomic<bool>* abortFlag = nullptr);
 
-    /// @brief Non-blocking: true once the reader has opened the pipe. False: not yet, or failed (failed() tells)
+    /// @brief Non-blocking: true once the reader has opened the pipe (Unix: from create() on). False: not yet, or
+    /// failed (failed() tells)
     bool tryOpenForWrite();
 
     /// @brief Non-blocking: hand over what the pipe takes now
@@ -71,7 +85,7 @@ public:
     /// is cancelled
     void close();
 
-    /// @brief Remove the FIFO from the filesystem (Unix; a Windows pipe goes with its handle)
+    /// @brief Remove what the pipe left in the filesystem (nothing on either: a no-op kept for the callers)
     static void remove(const std::string& path);
 
     /// @brief The writer's end is open (the reader has opened the pipe)
@@ -108,6 +122,7 @@ private:
     bool _connected = false;
     bool _writing = false;          ///< a write is in flight
 #else
-    int _fd = -1;
+    int _fd = -1;        ///< the writer's end (non-blocking, close-on-exec)
+    int _readerFd = -1;  ///< the reader's end until releaseReader (close-on-exec)
 #endif
 };
