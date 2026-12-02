@@ -46,6 +46,11 @@ builds with it when run with `UNREAL_LTO=1`. A build directory configured before
 entry: the next configure drops it and builds without LTO. gcc's cross-unit warnings (`-Wodr`, a class or an enum that
 differs between two files) only appear with LTO, so they show in the release builds.
 
+**The release packages are profile-guided** ([`cmake/Pgo.cmake`](../../cmake/Pgo.cmake), `UNREAL_PGO`): for a published
+package (a `v*` tag, a manual run; not its pull-request check, no quality gate) the release workflow builds an instrumented `unreal-qt`, runs its training ([`tools/pgo/`](../pgo/README.md)) and rebuilds with
+the profile, about 20 % less frame time. Local and agent builds stay without it; to reproduce a package's code, follow
+[`tools/pgo/README.md`](../pgo/README.md).
+
 `build.sh` also runs the **source checks of the CI `lint` job** first
 (`tools/verification/gui-instance-reads.sh`, a fraction of a second). A failure is printed as
 `== lint FAILED` above the build output and does not stop the build: the CI `lint` job fails on it alone, without
@@ -124,11 +129,13 @@ on by default; the build hosts run ccache 4.14.3). Two layers:
   each source instead (`unreal_precompile_headers()`), costing about 0.3-0.6 s per `core` source on a miss. MSVC
   writes debug info into the objects (`/Z7`): ccache cannot cache `/Zi`.
 - **Statistics**: `ccache -d <checkout>/scratch/ccache -s` (`Remote storage` = hits in the master cache).
-- **CI** (`.github/workflows/cmake-ci.yml`): the Linux jobs that compile the most (gcc 16 core-tests, gcc 14
-  core-tests, debuggers) run through `.github/actions/ccache`: ccache 4.14.4 (static build) and the cache of the last
-  master run restored into `scratch/ccache`, saved after the job under `ccache-<job>-<sha>` on master pushes only (the
-  repository has 10 GB of caches; a branch restores master's). Sizes 3G, 3G and 1G; the job log ends with the
-  statistics. Before: a master run built everything from scratch, 96 min (gcc 16: 74 min building core-tests).
+- **CI** (`.github/workflows/cmake-ci.yml`): the jobs that compile the most (Linux gcc 16 core-tests, gcc 14
+  core-tests; the debuggers on Linux, macOS, Windows MSVC and MinGW) run through `.github/actions/ccache`: ccache
+  4.14.4 (the release build for the runner's OS) and the cache of the last master run restored into `scratch/ccache`,
+  saved after the job under `ccache-<job>-<sha>` on master pushes only (the repository has 10 GB of caches; a branch
+  restores master's). Sizes 3G, 3G and 1G each for the debuggers; the job log ends with the statistics. An MSYS2 shell
+  does not see the PATH the action sets: the MinGW job passes `-DUNREAL_CCACHE_PROGRAM`. Linux, 2026-12-01: gcc 16
+  119 -> 15 min, gcc 14 49 -> 2 min, debuggers 21 -> 2 min (99 % hits) from a cache one commit old.
 - **Windows: not Visual Studio's ninja.** Its bundled `ninja.exe` (1.12.1) spends about 12 ms of its single thread on
   each cache hit's `/showIncludes` output, and ccache waits on the pipe meanwhile: a build of `core` all from the cache
   took 12 s of ninja's CPU and 16-18 s, with MSYS2's ninja (1.13.2) or Qt's (1.12.1 too, built otherwise) 3 s and

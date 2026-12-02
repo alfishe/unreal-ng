@@ -43,10 +43,12 @@
 #include <sys/shm.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#ifdef __APPLE__
-#include <mach/vm_map.h>
 #endif
-#endif
+
+// <mach/vm_page_size.h> (pulled in by any <mach/...> header) defines PAGE_SIZE as vm_page_size, the host's page: 16 KB
+// on Apple silicon, by chance the Spectrum page, and 4 KB on Intel Macs. Included after platform.h it replaces the
+// 16 KB page of every RAM / ROM address computed here, so no Mach header may come into this file
+static_assert(PAGE_SIZE == 0x4000, "PAGE_SIZE is not the 16 KB Spectrum page: a system header redefined it");
 
 namespace
 {

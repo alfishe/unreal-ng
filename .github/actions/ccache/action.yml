@@ -1,25 +1,54 @@
 # The job's compiler cache: ccache on PATH and the cache of the last master run restored into scratch/ccache, where
 # cmake/Ccache.cmake sends every compile (base_dir = the checkout, so the paths of this run match the saved ones).
 # Save it after the build with actions/cache/save under the same key, on master only: the repository has 10 GB of
-# caches, a branch's cache would only push master's out. Linux x86_64 (the static build runs in any container).
+# caches, a branch's cache would only push master's out.
+# Linux x86_64: the static build into /usr/local/bin (it runs in any container). macOS and Windows: the release
+# build into the runner's temp directory, on PATH for the next steps (bash, pwsh, cmd). An MSYS2 shell does not take
+# that PATH: pass -DUNREAL_CCACHE_PROGRAM="$(cygpath -m '<outputs.program>')" at configure.
 name: ccache
 description: ccache 4.14.4 and the job's cache restored into scratch/ccache
 inputs:
   key:
     description: The job's cache name (one per job, the compilers and options differ); saved as ccache-<key>-<sha>
     required: true
+outputs:
+  program:
+    description: Full path of the ccache executable
+    value: ${{ steps.install.outputs.program }}
 runs:
   using: composite
   steps:
     - name: Install ccache
+      id: install
       shell: bash
       run: |
-        f=ccache-4.14.4-linux-x86_64-musl-static
-        curl -sSL -o "$RUNNER_TEMP/$f.tar.gz" "https://github.com/ccache/ccache/releases/download/v4.14.4/$f.tar.gz"
-        echo "0bc8e7d2f7f23a9c31d824955d51e6b61eb4ffbe32ae2615696769d87c3a07a2  $RUNNER_TEMP/$f.tar.gz" | sha256sum -c -
-        tar -xzf "$RUNNER_TEMP/$f.tar.gz" -C "$RUNNER_TEMP"
-        install -m 755 "$RUNNER_TEMP/$f/ccache" /usr/local/bin/ccache
-        ccache --version | head -1
+        v=4.14.4
+        case "$RUNNER_OS" in
+          Linux)   f=ccache-$v-linux-x86_64-musl-static; ext=tar.gz
+                   sum=0bc8e7d2f7f23a9c31d824955d51e6b61eb4ffbe32ae2615696769d87c3a07a2 ;;
+          macOS)   f=ccache-$v-darwin; ext=tar.gz
+                   sum=de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72 ;;
+          Windows) f=ccache-$v-windows-x86_64; ext=zip
+                   sum=e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e ;;
+          *) echo "ccache: no build for $RUNNER_OS" >&2; exit 1 ;;
+        esac
+        cd "$RUNNER_TEMP"
+        curl -sSL -o "$f.$ext" "https://github.com/ccache/ccache/releases/download/v$v/$f.$ext"
+        if command -v sha256sum >/dev/null; then check="sha256sum -c -"; else check="shasum -a 256 -c -"; fi
+        echo "$sum  $f.$ext" | $check
+        if [ "$ext" != zip ]; then tar -xzf "$f.$ext"
+        elif command -v unzip >/dev/null; then unzip -q "$f.$ext"
+        else 7z x -y "$f.$ext" >/dev/null; fi
+        if [ "$RUNNER_OS" = Linux ]; then
+          install -m 755 "$f/ccache" /usr/local/bin/ccache
+          program=/usr/local/bin/ccache
+        else
+          echo "$RUNNER_TEMP/$f" >> "$GITHUB_PATH"
+          program="$RUNNER_TEMP/$f/ccache"
+          if [ "$RUNNER_OS" = Windows ]; then program="$(cygpath -w "$program.exe")"; fi
+        fi
+        "$program" --version | head -1
+        echo "program=$program" >> "$GITHUB_OUTPUT"
 
     - name: Restore the compiler cache
       uses: actions/cache/restore@v6
@@ -30,4 +59,6 @@ runs:
 
     - name: Zero the statistics
       shell: bash
-      run: ccache -d scratch/ccache -z
+      run: '"$CCACHE" -d scratch/ccache -z'
+      env:
+        CCACHE: ${{ steps.install.outputs.program }}

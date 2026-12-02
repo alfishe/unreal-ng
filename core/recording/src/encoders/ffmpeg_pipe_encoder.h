@@ -164,7 +164,7 @@ private:
     bool finishSegment(int timeoutMs);
     static int closeSegment(Segment& segment, int timeoutMs);
     std::vector<std::string> buildSegmentArgs(uint32_t width, uint32_t height, const std::string& segmentFile,
-                                              const Segment& segment);
+                                              const Segment& segment, const NamedPipe& pipe);
     bool muxSegments();
     void signalFFmpeg(bool kill);  ///< terminate (or kill) the running ffmpeg, either mode
 
@@ -206,10 +206,10 @@ private:
     /// Resolve the audio encoder name based on config and target container
     std::string resolveAudioEncoder(const EncoderConfig& config, const std::string& container);
 
-    /// Get the ffmpeg-compatible pipe path (adds \\.\pipe\ prefix on Windows)
-    std::string getFFmpegPipePath(const std::string& pipeName) const;
+    /// What ffmpeg reads for `pipe`: \\.\pipe\<name> on Windows, "pipe:N" (the inherited reader's end) on Unix
+    static std::string getFFmpegPipePath(const NamedPipe& pipe);
 
-    /// Create temp directory for named pipes
+    /// Create the recording's temp directory (segments, scaling tables, the sound file)
     bool createTempDir();
 
     /// Clean up temp directory and pipes

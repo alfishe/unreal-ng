@@ -600,6 +600,11 @@ jobs:
         with:
           submodules: recursive
 
+      - uses: ./.github/actions/ccache
+        id: ccache
+        with:
+          key: debuggers-macos
+
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
@@ -617,6 +622,7 @@ jobs:
           cmake -S . -B build-dbg -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
             -DUNREAL_DEBUG_INFO=lines \
+            -DUNREAL_CCACHE_SIZE=1G \
             -DCMAKE_PREFIX_PATH="${{ env.QT_ROOT_DIR }}" \
             -DBUILD_QT_APPS=OFF \
             -DTESTS=OFF \
@@ -641,6 +647,17 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: ./unreal-debugger --self-check
 
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache -d scratch/ccache -s
+
+      - name: Save the compiler cache
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/cache/save@v6
+        with:
+          path: scratch/ccache
+          key: ccache-debuggers-macos-${{ github.sha }}
+
   build-debuggers-windows-msvc:
     needs: throttle
     runs-on: windows-2022
@@ -653,6 +670,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
+
+      - uses: ./.github/actions/ccache
+        id: ccache
+        with:
+          key: debuggers-msvc
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
@@ -674,6 +696,7 @@ jobs:
           cmake -S . -B build-dbg -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
             -DUNREAL_DEBUG_INFO=lines \
+            -DUNREAL_CCACHE_SIZE=1G \
             -DCMAKE_PREFIX_PATH="${{ env.QT_ROOT_DIR }}" \
             -DBUILD_QT_APPS=OFF \
             -DTESTS=OFF \
@@ -703,6 +726,18 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: ./unreal-debugger.exe --self-check
 
+      - name: Compiler cache statistics
+        if: always()
+        shell: bash
+        run: ccache -d scratch/ccache -s
+
+      - name: Save the compiler cache
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/cache/save@v6
+        with:
+          path: scratch/ccache
+          key: ccache-debuggers-msvc-${{ github.sha }}
+
   build-debuggers-windows-mingw:
     needs: throttle
     runs-on: windows-latest
@@ -715,6 +750,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
+
+      - uses: ./.github/actions/ccache
+        id: ccache
+        with:
+          key: debuggers-mingw
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
@@ -742,6 +782,8 @@ jobs:
           cmake -S . -B build-dbg -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
             -DUNREAL_DEBUG_INFO=lines \
+            -DUNREAL_CCACHE_SIZE=1G \
+            -DUNREAL_CCACHE_PROGRAM="$(cygpath -m '${{ steps.ccache.outputs.program }}')" \
             -DCMAKE_PREFIX_PATH="$(cygpath -u "${{ env.QT_ROOT_DIR }}")" \
             -DBUILD_QT_APPS=OFF \
             -DTESTS=OFF \
@@ -773,3 +815,15 @@ jobs:
         run: |
           export PATH="/mingw64/bin:$(cygpath -u "${{ env.QT_ROOT_DIR }}")/bin:$PATH"
           ./unreal-debugger.exe --self-check
+
+      - name: Compiler cache statistics
+        if: always()
+        shell: bash
+        run: ccache -d scratch/ccache -s
+
+      - name: Save the compiler cache
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/cache/save@v6
+        with:
+          path: scratch/ccache
+          key: ccache-debuggers-mingw-${{ github.sha }}

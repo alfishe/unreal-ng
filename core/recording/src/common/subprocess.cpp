@@ -16,6 +16,15 @@
 
 #include <cstring>
 
+#ifndef _WIN32
+namespace
+{
+/// The child closes descriptors below this at most (the soft limit when lower): the walk stays short on hosts whose
+/// limit is huge, and the emulator never holds that many
+constexpr long kMaxClosedDescriptors = 65536;
+} // namespace
+#endif
+
 // ============================================================================
 // Destructor
 // ============================================================================
@@ -36,7 +45,8 @@ Subprocess::~Subprocess()
 
 #ifndef _WIN32
 
-bool Subprocess::spawn(const std::string& command, const std::vector<std::string>& args)
+bool Subprocess::spawn(const std::string& command, const std::vector<std::string>& args,
+                       const std::vector<int>& keepDescriptors)
 {
     // Create pipes for stdin, stdout, stderr
     int stdinPipe[2] = {-1, -1};
@@ -66,6 +76,14 @@ bool Subprocess::spawn(const std::string& command, const std::vector<std::string
         close(stdoutPipe[1]);
         return false;
     }
+
+    // The descriptors the child must not keep: everything above stderr. Inherited, the emulator's listening sockets
+    // (CLI, GDB, DeZog, ZRCP) outlived it in an ffmpeg left behind, and their ports never accepted again; another
+    // recording's stdin pipe held open in this child would keep that ffmpeg from ever seeing its end. Counted here:
+    // after fork() the child calls only async-signal-safe functions
+    const long openMax = sysconf(_SC_OPEN_MAX);
+    const int closeAbove = static_cast<int>(openMax > 0 && openMax < kMaxClosedDescriptors ? openMax
+                                                                                            : kMaxClosedDescriptors);
 
     _pid = fork();
 
@@ -102,6 +120,19 @@ bool Subprocess::spawn(const std::string& command, const std::vector<std::string
         close(stderrPipe[0]);
         close(stderrPipe[1]);
 
+        // Nothing of the emulator's but the three pipes and the descriptors asked for reaches the program (those
+        // lose close-on-exec here, in the child alone)
+        for (const int fd : keepDescriptors)
+            fcntl(fd, F_SETFD, 0);
+        for (int fd = STDERR_FILENO + 1; fd < closeAbove; ++fd)
+        {
+            bool keep = false;
+            for (const int kept : keepDescriptors)
+                keep = keep || kept == fd;
+            if (!keep)
+                close(fd);
+        }
+
         // Build argv array
         std::vector<char*> argv;
         argv.reserve(args.size() + 2);
@@ -135,6 +166,10 @@ bool Subprocess::spawn(const std::string& command, const std::vector<std::string
     _stdinFd = stdinPipe[1];
     _stdoutFd = stdoutPipe[0];
     _stderrFd = stderrPipe[0];
+
+    // Our ends stay out of the processes started after this one (another recording, a companion daemon)
+    for (const int fd : {_stdinFd, _stdoutFd, _stderrFd})
+        fcntl(fd, F_SETFD, fcntl(fd, F_GETFD, 0) | FD_CLOEXEC);
 
     // Set stderr to non-blocking for readStderr()
     int flags = fcntl(_stderrFd, F_GETFL, 0);
@@ -454,7 +489,8 @@ void Subprocess::cleanup()
 
 #else // _WIN32
 
-bool Subprocess::spawn(const std::string& command, const std::vector<std::string>& args)
+bool Subprocess::spawn(const std::string& command, const std::vector<std::string>& args,
+                       const std::vector<int>& /*keepDescriptors: Unix only*/)
 {
     SECURITY_ATTRIBUTES saAttr;
     saAttr.nLength = sizeof(SECURITY_ATTRIBUTES);
@@ -507,13 +543,27 @@ bool Subprocess::spawn(const std::string& command, const std::vector<std::string
             cmdLine += arg;
     }
 
-    STARTUPINFOA si;
+    STARTUPINFOEXA si;
     ZeroMemory(&si, sizeof(si));
-    si.cb = sizeof(si);
-    si.hStdError = hStderrWrite;
-    si.hStdOutput = hStdoutWrite;
-    si.hStdInput = hStdinRead;
-    si.dwFlags |= STARTF_USESTDHANDLES;
+    si.StartupInfo.cb = sizeof(si);
+    si.StartupInfo.hStdError = hStderrWrite;
+    si.StartupInfo.hStdOutput = hStdoutWrite;
+    si.StartupInfo.hStdInput = hStdinRead;
+    si.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
+
+    // The child inherits its three pipe ends and nothing else: not the emulator's other inheritable handles, nor the
+    // pipes of another Subprocess spawned on another thread meanwhile (held by this child, that one's ffmpeg would
+    // never see the end of its stdin)
+    HANDLE inherited[3] = {hStdinRead, hStdoutWrite, hStderrWrite};
+    SIZE_T attributeSize = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &attributeSize);
+    std::vector<uint8_t> attributeBuffer(attributeSize);
+    auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributeBuffer.data());
+    const bool listed = attributeSize > 0 && InitializeProcThreadAttributeList(attributes, 1, 0, &attributeSize) &&
+                        UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited,
+                                                  sizeof(inherited), nullptr, nullptr);
+    if (listed)
+        si.lpAttributeList = attributes;
 
     PROCESS_INFORMATION pi;
     ZeroMemory(&pi, sizeof(pi));
@@ -523,12 +573,14 @@ bool Subprocess::spawn(const std::string& command, const std::vector<std::string
         const_cast<LPSTR>(cmdLine.c_str()),
         nullptr,
         nullptr,
-        TRUE, // Inherit handles
-        0,
+        TRUE, // Inherit handles: the list above only
+        listed ? EXTENDED_STARTUPINFO_PRESENT : 0,
         nullptr,
         nullptr,
-        &si,
+        &si.StartupInfo,
         &pi);
+    if (listed)
+        DeleteProcThreadAttributeList(attributes);
 
     // Close child-side handles in parent
     CloseHandle(hStdinRead);

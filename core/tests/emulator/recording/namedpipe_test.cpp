@@ -1,6 +1,7 @@
-// NamedPipe: the writer's end of a FIFO / Windows named pipe (core/recording/src/common/named_pipe.h). Nothing waits
-// on a reader that is gone or never came, the bytes reach the reader whole (also after the writer closed), and pipes
-// of several recordings (several emulators) never meet
+// NamedPipe: the writer's end of an anonymous pipe (Unix; the reader's end is inherited by the child) / a Windows
+// named pipe (core/recording/src/common/named_pipe.h). Nothing waits on a reader that is gone or never came, the bytes
+// reach the reader whole (also after the writer closed), and pipes of several recordings (several emulators) never
+// meet
 
 #include <gtest/gtest.h>
 
@@ -11,7 +12,6 @@
 #include <thread>
 #include <vector>
 
-#include "_helpers/testpathhelper.h"
 #include "_helpers/testwaithelper.h"
 #include "common/named_pipe.h"
 
@@ -25,22 +25,22 @@
 
 namespace
 {
-/// The reader's end, as ffmpeg opens it (a plain file open of the reader path, blocking reads)
+/// The reader's end, as ffmpeg gets it (blocking reads)
 class Reader
 {
 public:
     ~Reader() { close(); }
 
-    /// Unix: blocks until the writer opens (as ffmpeg's open does); Windows: the pipe is there
-    bool open(const std::string& path)
+    /// Unix: the reader's end taken as a child inherits it, the pipe's own copy released (as the spawner does);
+    /// Windows: the named pipe opened by its path
+    bool open(NamedPipe& pipe)
     {
 #ifdef _WIN32
-        _handle = CreateFileA(NamedPipe::readerPath(path).c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        _handle = CreateFileA(pipe.readerPath().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         return _handle != INVALID_HANDLE_VALUE;
 #else
-        do
-            _fd = ::open(NamedPipe::readerPath(path).c_str(), O_RDONLY);
-        while (_fd < 0 && errno == EINTR);
+        _fd = ::dup(pipe.readerDescriptor());
+        pipe.releaseReader();
         return _fd >= 0;
 #endif
     }
@@ -103,15 +103,8 @@ std::vector<uint8_t> Pattern(size_t size, uint32_t seed)
 class NamedPipe_Test : public ::testing::Test
 {
 protected:
-    /// A name for a new pipe: a Windows pipe name, or a FIFO in the test process's scratch directory
-    static std::string Name(const std::string& tag)
-    {
-#ifdef _WIN32
-        return NamedPipe::uniqueName(tag);
-#else
-        return TestPathHelper::GetUniqueTestScratchPath("namedpipe-" + tag + ".fifo");
-#endif
-    }
+    /// A name for a new pipe (a Windows pipe's name; on Unix only a name in messages)
+    static std::string Name(const std::string& tag) { return NamedPipe::uniqueName(tag); }
 };
 }  // namespace
 
@@ -124,6 +117,7 @@ TEST_F(NamedPipe_Test, NamesAreUnique)
     EXPECT_EQ(NamedPipe::uniqueName("sound").rfind("unreal-ng-sound-", 0), 0u);
 }
 
+#ifdef _WIN32
 TEST_F(NamedPipe_Test, NoReaderNeverWaits)
 {
     NamedPipe pipe;
@@ -142,6 +136,22 @@ TEST_F(NamedPipe_Test, NoReaderNeverWaits)
     EXPECT_FALSE(aborted.openForWriteTimeout(60000, &abort)) << "the abort flag ends the wait";
     EXPECT_NE(aborted.getLastError().find("aborted"), std::string::npos) << aborted.getLastError();
 }
+#else
+/// The reader's end released with no child holding it (ffmpeg never started, or gone at once): the first write fails,
+/// nothing waits for a reader that will never come
+TEST_F(NamedPipe_Test, ReaderNeverTakenIsAFailureNotAWait)
+{
+    NamedPipe pipe;
+    ASSERT_TRUE(pipe.create(Name("nobody"))) << pipe.getLastError();
+    EXPECT_TRUE(pipe.tryOpenForWrite()) << "open from the start: the child holds the reader's end from its start";
+    EXPECT_EQ(pipe.readerPath(), "pipe:" + std::to_string(pipe.readerDescriptor()));
+    pipe.releaseReader();
+    EXPECT_EQ(pipe.readerDescriptor(), -1);
+    EXPECT_LT(pipe.tryWrite("x", 1), 0);
+    EXPECT_TRUE(pipe.failed());
+    EXPECT_NE(pipe.getLastError().find("reader has exited"), std::string::npos) << pipe.getLastError();
+}
+#endif
 
 TEST_F(NamedPipe_Test, ClosedPipeKeepsWhatTheReaderHasNotRead)
 {
@@ -151,7 +161,7 @@ TEST_F(NamedPipe_Test, ClosedPipeKeepsWhatTheReaderHasNotRead)
     Reader reader;
     std::atomic<bool> opened{false}, opening{true};
     std::thread thread([&] {
-        opened = reader.open(name);
+        opened = reader.open(pipe);
         opening = false;
     });
     ASSERT_TRUE(TestWait::For([&] { return pipe.tryOpenForWrite() || pipe.failed(); })) << "the reader came";
@@ -182,7 +192,7 @@ TEST_F(NamedPipe_Test, FullPipeNeverBlocksAndAbortEndsAWrite)
     const std::string name = Name("full");
     ASSERT_TRUE(pipe.create(name)) << pipe.getLastError();
     Reader reader;  // opens, never reads
-    std::thread thread([&] { reader.open(name); });
+    std::thread thread([&] { reader.open(pipe); });
     ASSERT_TRUE(TestWait::For([&] { return pipe.tryOpenForWrite() || pipe.failed(); }));
     thread.join();
     ASSERT_TRUE(pipe.isOpen()) << pipe.getLastError();
@@ -210,7 +220,7 @@ TEST_F(NamedPipe_Test, BlockingWriteEndsOnAbort)
     const std::string name = Name("abortwrite");
     ASSERT_TRUE(pipe.create(name)) << pipe.getLastError();
     Reader reader;  // opens, never reads
-    std::thread thread([&] { reader.open(name); });
+    std::thread thread([&] { reader.open(pipe); });
     ASSERT_TRUE(pipe.openForWriteTimeout(5000)) << pipe.getLastError();
     thread.join();
 
@@ -240,7 +250,7 @@ TEST_F(NamedPipe_Test, ReaderGoneIsAFailureNotAWait)
     const std::string name = Name("gone");
     ASSERT_TRUE(pipe.create(name)) << pipe.getLastError();
     Reader reader;
-    std::thread thread([&] { reader.open(name); });
+    std::thread thread([&] { reader.open(pipe); });
     ASSERT_TRUE(TestWait::For([&] { return pipe.tryOpenForWrite() || pipe.failed(); }));
     thread.join();
     reader.close();
@@ -279,7 +289,7 @@ TEST_F(NamedPipe_Test, ManyPipesAtOnce)
     std::vector<std::thread> threads;
     for (int i = 0; i < kPipes; i++)
         threads.emplace_back([&, i] {
-            if (readers[i].open(names[i]))
+            if (readers[i].open(pipes[i]))
                 received[i] = readers[i].readAll();
             readersDone++;
         });
@@ -344,7 +354,7 @@ TEST_F(NamedPipe_Test, OnlyTheReaderProcessMayOpen)
     ASSERT_TRUE(pipe.create(name)) << pipe.getLastError();
     pipe.setReaderProcess(GetCurrentProcessId() + 4);  // not us: our own open is the foreign one
     Reader reader;
-    ASSERT_TRUE(reader.open(name));
+    ASSERT_TRUE(reader.open(pipe));
     EXPECT_TRUE(TestWait::For([&] { return pipe.tryOpenForWrite() || pipe.failed(); }));
     EXPECT_FALSE(pipe.isOpen());
     EXPECT_TRUE(pipe.failed());

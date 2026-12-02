@@ -101,12 +101,32 @@ std::unique_ptr<Child> Child::Start(const Spec& spec, std::string& error)
     startup.hStdInput = nullptr;
     startup.hStdOutput = log;
     startup.hStdError = log;
+    // It inherits the log and the ready pipe and nothing else of the emulator's (its sockets, a recording's pipes):
+    // a daemon outlives the emulator, and whatever it holds stays held
+    STARTUPINFOEXW startupEx{};
+    startupEx.StartupInfo = startup;
+    startupEx.StartupInfo.cb = sizeof(startupEx);
+    HANDLE inherited[2] = {log, readyWrite};
+    const DWORD inheritedCount = readyWrite != nullptr ? 2 : 1;
+    SIZE_T attributeSize = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &attributeSize);
+    std::vector<uint8_t> attributeBuffer(attributeSize);
+    auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributeBuffer.data());
+    const bool listed = log != INVALID_HANDLE_VALUE && attributeSize > 0 &&
+                        InitializeProcThreadAttributeList(attributes, 1, 0, &attributeSize) &&
+                        UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited,
+                                                  inheritedCount * sizeof(HANDLE), nullptr, nullptr);
+    if (listed)
+        startupEx.lpAttributeList = attributes;
     PROCESS_INFORMATION info{};
     std::vector<wchar_t> mutableLine(line.begin(), line.end());
     mutableLine.push_back(L'\0');
-    const BOOL ok = CreateProcessW(nullptr, mutableLine.data(), nullptr, nullptr, TRUE,
-                                   CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, nullptr, nullptr, &startup, &info);
+    const DWORD creation = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | (listed ? EXTENDED_STARTUPINFO_PRESENT : 0);
+    const BOOL ok = CreateProcessW(nullptr, mutableLine.data(), nullptr, nullptr, TRUE, creation, nullptr, nullptr,
+                                   &startupEx.StartupInfo, &info);
     const DWORD why = GetLastError();
+    if (listed)
+        DeleteProcThreadAttributeList(attributes);
     if (log != INVALID_HANDLE_VALUE)
         CloseHandle(log);
     if (readyWrite != nullptr)
@@ -209,6 +229,13 @@ std::unique_ptr<Child> Child::Start(const Spec& spec, std::string& error)
     posix_spawn_file_actions_adddup2(&actions, 1, 2);
     if (ready[1] >= 0)
         posix_spawn_file_actions_adddup2(&actions, ready[1], kReadyFd);
+#if defined(__GLIBC__) && defined(__GLIBC_PREREQ)
+#if __GLIBC_PREREQ(2, 34)
+    // Linux has no POSIX_SPAWN_CLOEXEC_DEFAULT: close the rest after the dups (a daemon outlives the emulator, and an
+    // inherited socket or a recording's pipe would stay held by it)
+    posix_spawn_file_actions_addclosefrom_np(&actions, ready[1] >= 0 ? kReadyFd + 1 : 3);
+#endif
+#endif
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
     short flags = POSIX_SPAWN_SETPGROUP;  // its own group: a Ctrl-C at the emulator's terminal is not its

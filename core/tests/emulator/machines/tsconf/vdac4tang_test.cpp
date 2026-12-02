@@ -238,9 +238,9 @@ TEST_F(Vdac4Tang_Test, Quake2CoreLoadsAndTheEvoResetBringsSlotZero)
     uint32_t version = 0;
     EXPECT_EQ(Tang()->LoadCore(0x56443446, version), -1) << "no emulated core with that mark";
     ASSERT_EQ(Tang()->LoadCore(Vdac4BomzhCore::kUserCode, version), 0);
-    EXPECT_EQ(version, 0x51010004u);
+    EXPECT_EQ(version, 0x51010005u);
     EXPECT_EQ(Tang()->GetPersonality(), Vdac4Tang::Personality::Q2);
-    EXPECT_EQ(Tang()->LinkRead(Vdac4Tang::LinkVersion), 0x51010004u);
+    EXPECT_EQ(Tang()->LinkRead(Vdac4Tang::LinkVersion), 0x51010005u);
     ASSERT_NE(Tang()->Q2Core(), nullptr);
     // A frame through the queue
     Tang()->LinkWrite(0x40000, 0x0700'0000u);

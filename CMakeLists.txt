@@ -50,6 +50,8 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Lto.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Linker.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Ccache.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Autogen.cmake)
+# -DUNREAL_PGO=GENERATE | USE: the release workflow's profile-guided build (tools/pgo/README.md)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Pgo.cmake)
 
 # Validate toolchain/dependency compatibility (MSVC+vcpkg OR MinGW+pacman)
 validate_toolchain_dependencies()
