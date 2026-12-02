@@ -39,8 +39,10 @@
 # runs; PGO_TRAINING, like UNREAL_LTO off for the pull-request packaging check): every build job configures with
 # -DUNREAL_PGO=GENERATE, builds the instrumented unreal-qt, runs tools/pgo/train.py with it (headless: every model
 # boots, then the training corpus of tools/pgo/corpus.py: real software from testdata by family, weighted by time)
-# and rebuilds everything with -DUNREAL_PGO=USE in the same build directory. The jobs take about twice as long.
-# Windows arm64 builds without it (its instrumented build crashes in the training; see the job).
+# and rebuilds everything with -DUNREAL_PGO=USE in the same build directory. GCC and Clang build the instrumented
+# unreal-qt without LTO (cmake/Lto.cmake: the profile is taken per object, before the link-time stage); MSVC keeps it.
+# Windows arm64 builds without PGO (its instrumented build crashes in the training; see the job), and so does macOS
+# x86_64 (its slow runner was the longest path of the release; see the job).
 #
 # Dependencies: everything except Qt is vendored and linked statically. Qt comes
 # from the Qt SDK - on Linux baked into the project's build image
@@ -647,11 +649,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Intel without PGO: its slow runner made the instrumented build, the training and the profiled build the
+          # longest path of the release (76 + 3 + 97 minutes against 96 for one build, 2026-12-01)
           - runner: macos-15-intel  # Last Intel runner image
             arch: x86_64
+            pgo: 'OFF'
           - runner: macos-15        # Apple Silicon
             arch: arm64
+            pgo: 'ON'
     runs-on: ${{ matrix.runner }}
+    env:
+      PGO_TRAINING: ${{ github.event_name != 'pull_request' && matrix.pgo || 'OFF' }}
 
     steps:
       - name: Checkout

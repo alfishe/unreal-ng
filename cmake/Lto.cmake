@@ -21,7 +21,20 @@ if (DEFINED CACHE{ENABLE_LTO})
     unset(ENABLE_LTO CACHE)
 endif ()
 
-if (UNREAL_LTO AND NOT SANITIZE)
+# The instrumented build of a PGO release (UNREAL_PGO=GENERATE, cmake/Pgo.cmake) goes without LTO on GCC and Clang:
+# both instrument each object at compile time, before the link-time stage, so its profile fits the LTO build that uses
+# it, and the instrumented unreal-qt links in seconds instead of re-optimizing the whole core. MSVC keeps it: its
+# profile is taken and applied at the LTCG link. Position independent code stays as the LTO build has it (below): gcc
+# inlines differently with -fPIC (interposable functions), and a profile of different code is a coverage mismatch
+set(_unrealLtoForPgo ON)
+if (UNREAL_PGO STREQUAL "GENERATE" AND NOT MSVC)
+    set(_unrealLtoForPgo OFF)
+    if (UNREAL_LTO AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND UNIX AND NOT APPLE)
+        set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    endif ()
+endif ()
+
+if (UNREAL_LTO AND NOT SANITIZE AND _unrealLtoForPgo)
     # Third-party subdirectories with an old cmake_minimum_required still get it
     set(CMAKE_POLICY_DEFAULT_CMP0069 NEW)
     include(CheckIPOSupported)
@@ -54,6 +67,8 @@ if (UNREAL_LTO AND NOT SANITIZE)
     else ()
         message(STATUS "LTO: not supported by this toolchain (${UNREAL_LTO_MESSAGE})")
     endif ()
+elseif (UNREAL_LTO AND NOT _unrealLtoForPgo)
+    message(STATUS "LTO: off for the instrumented build (UNREAL_PGO=GENERATE); on again with UNREAL_PGO=USE")
 else ()
     message(STATUS "LTO: off")
 endif ()

@@ -1,7 +1,7 @@
 # Profile-guided optimization of Release builds (UNREAL_PGO). The release workflow builds three times in one build
-# directory: GENERATE (instrumented unreal-qt), the training run tools/pgo/train.py, then USE (the packages). The
-# compiler lays out the hot paths from the profile; the gain, measured on programs the training never ran, is in
-# tools/pgo/README.md.
+# directory: GENERATE (instrumented unreal-qt; without LTO on GCC and Clang, cmake/Lto.cmake), the training run
+# tools/pgo/train.py, then USE (the packages). The compiler lays out the hot paths from the profile; the gain, measured
+# on programs the training never ran, is in tools/pgo/README.md.
 #   GENERATE  instrument; the training run writes the profile into UNREAL_PGO_DIR
 #   USE       optimize with the profile in UNREAL_PGO_DIR
 #   (empty)   off: a normal build

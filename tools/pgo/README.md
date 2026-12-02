@@ -10,7 +10,7 @@ It also moves code the run never reached out of their way.
 | [`corpus.py`](corpus.py) | the scenario table (family, training or held-out set, model, file from `testdata/`, how it loads, its share of the training in frames) and the WebAPI driver both scripts share |
 | [`train.py`](train.py) | the training run: drives the instrumented `unreal-qt` headless through the training set, lets it exit cleanly, merges Clang's raw profile |
 | [`ab.py`](ab.py) | the proof: two packages of one commit (plain LTO, PGO) timed on the held-out set, interleaved rounds, with the A/A spread |
-| [`.github/workflows/release.yml`](../../.github/workflows/release.yml) | every build job of a published package (a `v*` tag, a manual run): configure `GENERATE`, build `unreal-qt`, `train.py`, reconfigure `USE`, build everything, package. The pull-request packaging check builds without PGO (`PGO_TRAINING`), as without LTO; no quality gate runs the training |
+| [`.github/workflows/release.yml`](../../.github/workflows/release.yml) | every build job of a published package (a `v*` tag, a manual run): configure `GENERATE`, build `unreal-qt`, `train.py`, reconfigure `USE`, build everything, package. The pull-request packaging check builds without PGO (`PGO_TRAINING`), as without LTO; no quality gate runs the training. macOS x86_64 and Windows arm64 build without it |
 
 ## Platforms
 
@@ -19,7 +19,8 @@ It also moves code the run never reached out of their way.
 | Linux x86_64 (AppImage, DEB, Steam Deck) | GCC 14 | yes |
 | Windows x86_64 | MSVC | yes |
 | Windows x86_64-MinGW | GCC (MSYS2) | yes |
-| macOS arm64, x86_64 | Apple Clang | yes |
+| macOS arm64 | Apple Clang | yes |
+| macOS x86_64 | Apple Clang | no: the release's longest path (see below) |
 | Windows arm64 | MSVC | no: the instrumented build crashes during the training (see below) |
 
 On Windows arm64, the instrumented `unreal-qt` crashed during the training with an access violation, with and
@@ -27,6 +28,27 @@ without `/GENPROFILE:EXACT`. Two emulation threads faulted at the same instructi
 `SoundChip_NeoGS::sleepQuietEventsBefore` (the timer reschedule, `soundchip_neogs.cpp:1003`), each in its own
 machine. The x64 build of the same code trains without a fault, and so do GCC and Clang. That most likely puts the
 fault in the MSVC arm64 instrumentation rather than the emulator, so this package is built with LTO only.
+
+macOS x86_64 goes without PGO for time: the Intel runner is the slowest, and its instrumented build, training and
+profiled build took 76 + 3 + 97 minutes. That made it the longest job of the release (185 minutes; the release took
+186, against 99 before PGO; run of 2026-12-01).
+
+### The instrumented build goes without LTO (GCC, Clang)
+
+GCC and Clang instrument each object at compile time, before the link-time stage. So the instrumented `unreal-qt` of
+a release builds without LTO (`cmake/Lto.cmake` turns it off while `UNREAL_PGO=GENERATE`), and the `USE` build turns
+it back on. The profile is the same: measured 2026-12-02 on one commit, LTO instrumented build (A) against non-LTO
+(B), each followed by its training run and the LTO `USE` build:
+
+| | Apple Clang (.20) | gcc 14 (.74) |
+|---|---|---|
+| Instrumented build of `unreal-qt` (half the cores, no ccache) | 333 -> 258 s | 359 -> 305 s |
+| Training run | 63 -> 65 s | 1058 -> 591 s |
+| Profile | every function of A's profile is in B's with the same CFG hash (75 988); B also has 7 922 functions the LTO link of A dropped | no coverage mismatch in the `USE` build (an error with GCC) |
+| `ab.py` of the two `USE` builds, 5 rounds, median | +1.1 % (inside the A spread) | -3.0 % (inside the A spread) |
+
+MSVC keeps LTO in the instrumented build: its profile is taken and applied at the LTCG link. `-fPIC` stays on for the
+GCC instrumented build on Linux, as in the LTO build: with it GCC inlines differently, and the profile would not fit.
 
 ## Measured gain
 
@@ -130,7 +152,7 @@ ends the script, and the application quits through its own shutdown.
 ## Running it locally
 
 ```bash
-cmake -S . -B scratch/build-pgo -G Ninja -DCMAKE_BUILD_TYPE=Release -DTESTS=OFF -DUNREAL_PGO=GENERATE
+cmake -S . -B scratch/build-pgo -G Ninja -DCMAKE_BUILD_TYPE=Release -DTESTS=OFF -DUNREAL_LTO=ON -DUNREAL_PGO=GENERATE
 cmake --build scratch/build-pgo --target unreal-qt
 python3 tools/pgo/train.py scratch/build-pgo/bin/unreal-qt.app/Contents/MacOS/unreal-qt \
     --profile-dir scratch/build-pgo/pgo          # Linux: bin/unreal-qt, Windows: bin/unreal-qt.exe
@@ -140,7 +162,7 @@ cmake --build scratch/build-pgo
 
 - Use one build directory for both builds: GCC names its `.gcda` files after the object paths. `train.py` first
   removes the profile files of an earlier run, so a rerun does not add to an old profile.
-- MSVC needs LTO (the default), because the profile applies at the LTCG link. Run the instrumented binary in a
+- MSVC needs LTO (`-DUNREAL_LTO=ON`), because the profile applies at the LTCG link. Run the instrumented binary in a
   developer shell, where `pgort140.dll` is on `PATH`.
 - MinGW: build the PGO directories with `-DUNREAL_CCACHE=OFF`. With ccache the `USE` build failed with
   `-Werror=coverage-mismatch` (objects from the cache did not match the profile).
