@@ -27,12 +27,20 @@ for `-j`, lowered priority (`nice 10`), build directory `cmake-build-agent-relea
 (override with `BUILD_DIR`, cores with `UNREAL_JOBS`; sanitizer builds: `tools/sanitize/configure.sh asan|tsan`, then
 `BUILD_DIR=$PWD/cmake-build-asan tools/build/build.sh core-tests` - [`docs/testing/sanitizers.md`](../../docs/testing/sanitizers.md)).
 
-`build.sh` also **re-runs the CMake configure step before every build**, and configures a
+`build.sh` also **re-runs the CMake configure step when the set of files changed**, and configures a
 missing build directory from scratch (`-G Ninja -DTESTS=ON`). Sources are globbed, so a file
 that arrived with a merge or rebase is invisible to ninja until CMake runs again - without
-this the link fails with undefined symbols for classes that "obviously exist". The
-configure output goes to `<build dir>/configure.log` and is shown only if it fails. Set
-`UNREAL_NO_CONFIGURE=1` to skip it. Why this matters and what the failure looks like without it:
+this the link fails with undefined symbols for classes that "obviously exist". It compares a fingerprint of
+`git ls-files -co --exclude-standard` (tracked and new files, names only, sorted), the commit each submodule has checked
+out, its CMake options, the CMake version and the checksum of `CMakeCache.txt` with `<build dir>/configure.stamp`
+(written by its last successful configure) and skips the configure when they match. A new, removed or renamed file
+(also case-only), a checkout or merge that brings or drops files, a submodule at another commit, other options or a
+configure from elsewhere (an IDE, a plain `cmake -D...`) configure again; a failed configure leaves no stamp; where git
+cannot list the files it configures every time. An edited `CMakeLists.txt` makes ninja re-run CMake by itself. The
+check costs 0.1-0.3 s, a configure 2-6 s on every build and test run before (2026-12-02). On Windows (MSYS2 or Git
+Bash) `build.sh` runs without the slot limiter. The
+configure output goes to `<build dir>/configure.log` and is shown only if it fails. `UNREAL_CONFIGURE=1` forces it,
+`UNREAL_NO_CONFIGURE=1` skips it. Why this matters and what the failure looks like without it:
 `AGENTS.md`, section "Why `build.sh` configures every time". Benchmarks (`-DBENCHMARKS=ON`) still need one manual
 configure, which later runs keep.
 

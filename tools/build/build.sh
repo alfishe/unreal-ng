@@ -5,10 +5,11 @@
 #   tools/build/build.sh [ninja targets...]          # default: everything (the pre-commit build)
 #   BUILD_DIR=other-dir tools/build/build.sh core-tests
 #
-# It re-runs the CMake configure step first (a few seconds): sources are globbed, so a file added by
-# a merge/rebase is invisible to ninja until CMake runs again, and the link fails on missing symbols.
+# It runs the CMake configure step first when needed: sources are globbed, so a file added by a merge/rebase is
+# invisible to ninja until CMake runs again, and the link fails on missing symbols.
 # A missing build directory is configured from scratch (with -DTESTS=ON, which test.sh needs).
-# UNREAL_NO_CONFIGURE=1 skips the step. Debug info: line tables only (UNREAL_DEBUG_INFO, default lines). The terminal
+# It runs only when the files, the options or CMake changed since the last one (UNREAL_CONFIGURE=1 forces it,
+# UNREAL_NO_CONFIGURE=1 skips it). Debug info: line tables only (UNREAL_DEBUG_INFO, default lines). The terminal
 # debuggers build without their SDL3 pixel window (UNREAL_TUI_SDL, default OFF).
 #
 # The source checks CI runs in its lint job (tools/verification/gui-instance-reads.sh) run first, in a fraction of a
@@ -34,8 +35,30 @@ if [ "${UNREAL_NO_CONFIGURE:-0}" != 1 ]; then
   # the 43 s of a new build directory's configure on Linux (2026-12-02). CI and the release packages build the window.
   # UNREAL_TUI_SDL=ON brings it back for work on the window
   ARGS="-DUNREAL_DEBUG_INFO=${UNREAL_DEBUG_INFO:-lines} -DUNREAL_TUI_SDL=${UNREAL_TUI_SDL:-OFF}"
+  # The configure fingerprint: the options, CMake, the names of all tracked and new (not ignored) files, sorted (ls-files
+  # lists new files after the tracked ones: a commit would move them), and the commit each submodule has checked out.
+  # Empty when git cannot list the files: then it configures every time
+  FINGERPRINT=
+  if FILES=$(git -C "$ROOT" ls-files -co --exclude-standard 2>/dev/null) && [ -n "$FILES" ]; then
+    FILES=$(printf '%s\n' "$FILES" | LC_ALL=C sort)
+    SUBMODULES=$(git -C "$ROOT" config -f .gitmodules --get-regexp '\.path$' 2>/dev/null | while read -r _ P; do
+      echo "$P $(git -C "$ROOT/$P" rev-parse HEAD 2>/dev/null)"; done)
+    FINGERPRINT=$(printf '%s\n' "$ARGS" "$(cmake --version 2>/dev/null | head -1)" "$SUBMODULES" "$FILES" | cksum)
+  fi
   [ -f "$BUILD_DIR/CMakeCache.txt" ] || ARGS="-G Ninja -DTESTS=ON $ARGS"
-  CONFIGURE='mkdir -p "$BUILD_DIR" && { cmake -S "$ROOT" -B "$BUILD_DIR" '$ARGS' > "$BUILD_DIR/configure.log" 2>&1 || { cat "$BUILD_DIR/configure.log"; false; }; }'
+  # Configure only when the fingerprint or the CMake cache changed since the last configure of this directory: the
+  # globs see a new or removed file only at configure time, while an edited CMakeLists.txt makes ninja re-run CMake
+  # itself; a configure from elsewhere (an IDE, other options) changes the cache. The checks cost ~0.2 s, a configure
+  # 4-5 s (Linux, 2026-12-02). UNREAL_CONFIGURE=1 forces one
+  STAMP="$BUILD_DIR/configure.stamp"
+  CACHESUM=$(cksum < "$BUILD_DIR/CMakeCache.txt" 2>/dev/null)
+  if [ "${UNREAL_CONFIGURE:-0}" != 1 ] && [ -n "$FINGERPRINT" ] && [ -f "$BUILD_DIR/build.ninja" ] \
+     && [ "$(cat "$STAMP" 2>/dev/null)" = "$FINGERPRINT $CACHESUM" ]; then
+    CONFIGURE=true
+  else
+    export STAMP FINGERPRINT
+    CONFIGURE='mkdir -p "$BUILD_DIR" && rm -f "$STAMP" && { cmake -S "$ROOT" -B "$BUILD_DIR" '$ARGS' > "$BUILD_DIR/configure.log" 2>&1 || { cat "$BUILD_DIR/configure.log"; false; }; } && { [ -z "$FINGERPRINT" ] || echo "$FINGERPRINT $(cksum < "$BUILD_DIR/CMakeCache.txt")" > "$STAMP"; }'
+  fi
 fi
 # Same checks as the CI lint job; only a problem is printed
 if [ "${UNREAL_NO_LINT:-0}" != 1 ] && [ -x "$ROOT/tools/verification/gui-instance-reads.sh" ]; then

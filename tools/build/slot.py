@@ -37,6 +37,7 @@ without a limit.
 import os
 import random
 import signal
+import shutil
 import subprocess
 import sys
 import time
@@ -316,7 +317,9 @@ def main():
                 % (os.path.join(slots_dir(), "no-builds-here"), reason))
     if os.name != "posix":
         sys.stderr.write("slot.py: no slot limiter on this platform, running the command directly\n")
-        return subprocess.call(cmd)
+        # The program by PATH: Windows itself looks in System32 first, where bash.exe is WSL's (without this
+        # environment), not the bash of the MSYS2 / Git Bash shell that called build.sh
+        return subprocess.call([shutil.which(cmd[0]) or cmd[0]] + cmd[1:])
     return run_with_slot(pool, cmd, timeout, quiet)
 
 
