@@ -101,6 +101,10 @@ def voiceforge(script, config, out_dir, extra=()):
     if result.returncode != 0:
         raise SystemExit(f'voiceforge failed:\n{result.stdout[-2000:]}\n{result.stderr[-3000:]}')
     name = os.path.splitext(os.path.basename(script))[0]
+    # The spend report of a paid backend (tokens, dollars): this run and the whole script
+    for line in result.stdout.splitlines():
+        if ': this run ' in line or ': whole script ' in line or ': rate $' in line:
+            print(f'{name}: {line}')
     return (json.load(open(os.path.join(out_dir, f'{name}.timeline.json'))),
             os.path.join(out_dir, f'{name}.flac'))
 

@@ -17,5 +17,6 @@ Notes:
   (the encoder runs about a second behind the capture).
 - VoiceForge lives outside this repo: set `VOICEFORGE_HOME` (its framework folder, the venv sits next to it) and, for
   the Gemini backend, `GOOGLE_CLOUD_PROJECT` with Vertex credentials. Rendered lines are cached, a re-cut
-  with the same lines costs nothing. `--no-voice` still measures the lines and keeps their timing, so the subtitled and
-  voiced cuts match.
+  with the same lines costs nothing. Each VoiceForge pass prints its spend (tokens and dollars, this run and the whole
+  script) when the VoiceForge version reports it. `--no-voice` still measures the lines and keeps their timing, so the
+  subtitled and voiced cuts match.
