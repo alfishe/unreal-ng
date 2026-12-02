@@ -40,7 +40,14 @@ cannot list the files it configures every time. An edited `CMakeLists.txt` makes
 check costs 0.1-0.3 s, a configure 2-6 s on every build and test run before (2026-12-02). On Windows (MSYS2 or Git
 Bash) `build.sh` runs without the slot limiter. The
 configure output goes to `<build dir>/configure.log` and is shown only if it fails. `UNREAL_CONFIGURE=1` forces it,
-`UNREAL_NO_CONFIGURE=1` skips it. Why this matters and what the failure looks like without it:
+`UNREAL_NO_CONFIGURE=1` skips it.
+
+Before that, `build.sh` initializes the **submodules** a new worktree lacks (`tools/build/submodules.sh`, quiet when
+nothing is missing): from the main checkout's copies (`git submodule update --reference <main>/.git/modules/<path>
+--dissociate`: the objects are copied, nothing points into the main checkout afterwards), from the submodule's URL where
+the main checkout has none or lacks the commit. `lib/SDL` only with `UNREAL_TUI_SDL=ON` (`submodules.sh --all` for all).
+A submodule already checked out is left as it is, also at another commit. A new worktree needs no
+`git submodule update` by hand: 1-2 s instead of a ~20 s network clone (2026-12-02). Why this matters and what the failure looks like without it:
 `AGENTS.md`, section "Why `build.sh` configures every time". Benchmarks (`-DBENCHMARKS=ON`) still need one manual
 configure, which later runs keep.
 

@@ -27,6 +27,10 @@ JOBS=${UNREAL_JOBS:-$(( CORES / 2 ))}
 [ "$JOBS" -ge 1 ] || JOBS=1
 
 # The project's own CMake prints a very long source list: keep it in a log, show it only on failure
+# A new worktree: the submodules it lacks come from the main checkout's copies (lib/SDL only with UNREAL_TUI_SDL=ON);
+# quiet when nothing is missing
+"$HERE/submodules.sh" || echo "build.sh: submodules.sh failed, building anyway" >&2
+
 CONFIGURE=true
 if [ "${UNREAL_NO_CONFIGURE:-0}" != 1 ]; then
   # Gate builds carry line tables only (backtraces keep functions, files and lines): faster compiles, a 4x smaller
