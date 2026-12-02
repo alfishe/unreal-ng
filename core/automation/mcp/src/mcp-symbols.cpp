@@ -4,7 +4,8 @@
 //   load_labels  → POST /symbols/load {path}
 //   list         → GET  /labels
 //   resolve      → GET  /labels/resolve?name= | address=
-//   load_listing → POST /listing/load {path, clear?}
+//   load_listing → POST /listing/load {path, clear?}   (.lst or .sld; the other file of the build beside it too)
+//   listing_status → GET /listing/status
 //   source_at    → GET  /listing/source_at?address=&context=
 //   step_line    → POST /listing/step_line {max_tstates?}
 //   run_to_line  → POST /listing/run_to_line {line, max_tstates?}
@@ -40,16 +41,41 @@ std::string ListingLineText(const Json::Value& line)
 {
     std::string text = line["file"].isString() ? line["file"].asString() + ":" : "line ";
     text += std::to_string(line["line"].asInt());
+    if (line["column"].isInt())
+        text += ":" + std::to_string(line["column"].asInt());
     if (line["has_code"].asBool())
         text += " " + Hex16(line["address"].asUInt());
-    return text + "  " + line["source"].asString();
+    if (line["page"].isInt())
+        text += " page " + std::to_string(line["page"].asInt());
+    text += "  " + line["source"].asString();
+    if (line["macro_file"].isString())
+        text += "  (macro " + line["macro_file"].asString() + ":" + std::to_string(line["macro_line"].asUInt()) + ")";
+    if (line["stale"].asBool())
+        text += "  [STALE: memory differs from the build; reassemble or reload]";
+    return text;
+}
+
+/// "bytes vs memory: 120 match, 2 differ (stale code), 0 unmapped" from a listing load / status body
+std::string ByteCheckText(const Json::Value& r)
+{
+    const Json::Value& check = r["check"];
+    if (!check.isObject())
+        return "";
+    std::string text = "bytes vs memory: " + std::to_string(check["matching"].asUInt()) + " match";
+    if (check["differing"].asUInt() > 0)
+        text += ", " + std::to_string(check["differing"].asUInt()) + " differ (stale: the code in memory is not this build)";
+    if (check["unmapped"].asUInt() > 0)
+        text += ", " + std::to_string(check["unmapped"].asUInt()) + " in pages the machine lacks";
+    if (check["unchecked"].asUInt() > 0)
+        text += ", " + std::to_string(check["unchecked"].asUInt()) + " unchecked (no bytes: an SLD without its listing)";
+    return text;
 }
 
 
 /// The manage_symbols actions: the schema enum and the unknown-action answer read this one list
 const std::vector<std::string>& ManageSymbolsActions()
 {
-    static const std::vector<std::string> actions = {"load_labels", "list", "resolve", "load_listing", "source_at", "step_line", "run_to_line", "formats",
+    static const std::vector<std::string> actions = {"load_labels", "list", "resolve", "load_listing", "listing_status", "source_at", "step_line", "run_to_line", "formats",
                                "detect", "sets", "set_enable", "drop", "import", "export", "scan", "import_live",
                                "import_source"};
     return actions;
@@ -63,8 +89,10 @@ void RegisterManageSymbolsImpl(ToolRegistry& registry)
     SetSchemaEnum(schema["properties"]["action"], ManageSymbolsActions());
     schema["properties"]["action"]["description"] =
         "Symbol/source operation. Labels come from symbol files in any format (formats lists them), or from an assembler "
-        "source assembled on the host (import_source); listings from "
-        "sjasmplus .lst files. import / export / sets / set_enable / drop work on the symbol sets: user (labels set by "
+        "source assembled on the host (import_source); source-level debug info from sjasmplus: load_listing a .lst or "
+        ".sld (the other file of the build beside it is read too: SLD gives pages, columns and macro origin, the listing "
+        "the bytes), then source_at / step_line / run_to_line by the page mapped at the address; lines whose bytes in "
+        "memory are not the build's are marked STALE, listing_status counts them. import / export / sets / set_enable / drop work on the symbol sets: user (labels set by "
         "hand, wins), one per loaded file (a later load wins), named sets.";
     schema["properties"]["target"]["type"] = "string";
     schema["properties"]["target"]["default"] = "auto";
@@ -149,7 +177,7 @@ void RegisterManageSymbolsImpl(ToolRegistry& registry)
             // cpu: a card CPU's labels and sets; the actions that read the main CPU's listing or RAM refuse it
             const std::string cpu = args.isMember("cpu") && args["cpu"].isString() ? args["cpu"].asString() : "";
             const bool cardCpu = !cpu.empty() && cpu != "main";
-            for (const char* mainOnly : {"load_listing", "source_at", "step_line", "run_to_line", "scan", "import_live"})
+            for (const char* mainOnly : {"load_listing", "listing_status", "source_at", "step_line", "run_to_line", "scan", "import_live"})
                 if (cardCpu && action == mainOnly)
                 {
                     done(ToolResult::Error(action + " is the main CPU's; cpu '" + cpu + "' takes the label and set actions"));
@@ -322,9 +350,41 @@ void RegisterManageSymbolsImpl(ToolRegistry& registry)
                     }
                     if (labels.size() > shown)
                         out << "\n... " << labels.size() - shown << " more: manage_symbols list name:<part>";
+                    if (r["files"].size() > 1)
+                        out << "\nfiles: " << r["files"][0].asString() << " + " << r["files"][1].asString()
+                            << " (SLD pages + listing bytes)";
+                    else if (r["sld"].asBool())
+                        out << "\nSLD alone: pages known, bytes not (put the --lst beside it to check memory)";
+                    if (const std::string check = ByteCheckText(r); !check.empty())
+                        out << "\n" << check;
                     if (r["code_lines"].asUInt() == 0)
-                        out << "\nNo line emits code: is it an assembler listing (sjasmplus --lst)?";
+                        out << "\nNo line emits code: is it an assembler listing (sjasmplus --lst or --sld)?";
                     result.text = out.str();
+                    done(std::move(result));
+                });
+                return;
+            }
+
+            if (action == "listing_status")
+            {
+                ResolveAndForward(args, "GET", "/listing/status", nullptr, caller, "Listing", [done](ToolResult result) {
+                    if (!result.isError)
+                    {
+                        const Json::Value& r = result.structured;
+                        if (!r["loaded"].asBool())
+                            result.text = "No listing loaded: manage_symbols load_listing path:<game.sld or game.lst>";
+                        else
+                        {
+                            std::string text = "Listing: ";
+                            for (const Json::Value& file : r["files"])
+                                text += file.asString() + " ";
+                            text += "- " + std::to_string(r["lines"].asUInt()) + " lines, code " + Hex16(r["min_address"].asUInt()) + "-" +
+                                    Hex16(r["max_address"].asUInt());
+                            if (const std::string check = ByteCheckText(r); !check.empty())
+                                text += "\n" + check;
+                            result.text = text;
+                        }
+                    }
                     done(std::move(result));
                 });
                 return;
@@ -349,7 +409,7 @@ void RegisterManageSymbolsImpl(ToolRegistry& registry)
                         const int hit = r["line"]["line"].asInt();
                         std::string text = result.text + " of " + Hex16(r["address"].asUInt()) + ": " + ListingLineText(r["line"]);
                         for (const Json::Value& line : r["context"])
-                            text += std::string("\n") + (line["line"].asInt() == hit ? "> " : "  ") + ListingLineText(line);
+                            text += std::string("\n") + (line.isMember("check") || (!r["line"].isMember("check") && line["line"].asInt() == hit) ? "> " : "  ") + ListingLineText(line);
                         result.text = text;
                     }
                     done(std::move(result));

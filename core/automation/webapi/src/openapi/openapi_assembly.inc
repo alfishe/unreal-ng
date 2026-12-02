@@ -25,11 +25,13 @@
     paths["/api/v1/emulator/{id}/assemble"]["post"]["responses"]["409"]["description"] =
         "The write was refused (code refused)";
 
-    paths["/api/v1/emulator/{id}/listing/load"]["post"]["summary"] = "Load sjasmplus .lst listing";
+    paths["/api/v1/emulator/{id}/listing/load"]["post"]["summary"] = "Load sjasmplus debug info (.lst or .sld)";
     paths["/api/v1/emulator/{id}/listing/load"]["post"]["tags"].append("Debug Commands");
     paths["/api/v1/emulator/{id}/listing/load"]["description"] =
-        "Parse a sjasmplus .lst file (INCLUDEd files too) into address-to-source-line mappings for "
-        "source-level stepping. It replaces a previously loaded listing. Its labels join the label manager as the "
+        "Read an sjasmplus listing (--lst) or SLD (--sld) into source-line mappings for source-level stepping; the "
+        "other file of the build beside it (game.sld + game.lst) is read too and merged: SLD gives pages, columns and "
+        "macro origin, the listing the bytes. With pages, lines are found by the page mapped at an address; with "
+        "bytes, memory is checked against the build (stale lines). It replaces a previously loaded listing. Its labels join the label manager as the "
         "symbol set listing:<path> and come back in labels[].";
     paths["/api/v1/emulator/{id}/listing/load"]["post"]["parameters"][0]["name"] = "id";
     paths["/api/v1/emulator/{id}/listing/load"]["post"]["parameters"][0]["in"] = "path";
@@ -40,13 +42,28 @@
     paths["/api/v1/emulator/{id}/listing/load"]["post"]["requestBody"]["content"]["application/json"]["schema"]
         ["properties"]["clear"]["type"] = "boolean";
     paths["/api/v1/emulator/{id}/listing/load"]["post"]["responses"]["200"]["description"] =
-        "Listing loaded: line/address range statistics, main_file (the file line numbers refer to), "
+        "Listing loaded: files[], sld, listing, device {page_size, page_count}, line/address range statistics, "
+        "main_file (the file line numbers refer to), check {matching, differing, unmapped, unchecked}, "
         "labels[] {name, value, kind code|data|const, line, file}";
+
+    paths["/api/v1/emulator/{id}/listing/status"]["get"]["summary"] = "Loaded debug info and its bytes vs memory";
+    paths["/api/v1/emulator/{id}/listing/status"]["get"]["tags"].append("Debug Commands");
+    paths["/api/v1/emulator/{id}/listing/status"]["get"]["description"] =
+        "What is loaded (files, device model, counts) and how many of the build's byte runs match memory "
+        "(check.differing > 0: the code in memory is not this build).";
+    paths["/api/v1/emulator/{id}/listing/status"]["get"]["parameters"][0]["name"] = "id";
+    paths["/api/v1/emulator/{id}/listing/status"]["get"]["parameters"][0]["in"] = "path";
+    paths["/api/v1/emulator/{id}/listing/status"]["get"]["parameters"][0]["required"] = true;
+    paths["/api/v1/emulator/{id}/listing/status"]["get"]["parameters"][0]["schema"]["type"] = "string";
+    paths["/api/v1/emulator/{id}/listing/status"]["get"]["responses"]["200"]["description"] =
+        "{loaded} and, when loaded, the fields of listing/load without labels";
 
     paths["/api/v1/emulator/{id}/listing/source_at"]["get"]["summary"] = "Source line covering an address";
     paths["/api/v1/emulator/{id}/listing/source_at"]["get"]["tags"].append("Debug Commands");
     paths["/api/v1/emulator/{id}/listing/source_at"]["get"]["description"] =
-        "Map a Z80 address to its source line with surrounding context lines from the loaded listing.";
+        "Map a Z80 address to the source line of the byte there (in the page mapped there, with an SLD) with "
+        "surrounding context lines. The line adds page, column, column_end, macro_file/macro_line (where a macro's "
+        "instruction is defined), check match|differs|unchecked and stale (memory is not the build's).";
     paths["/api/v1/emulator/{id}/listing/source_at"]["get"]["parameters"][0]["name"] = "id";
     paths["/api/v1/emulator/{id}/listing/source_at"]["get"]["parameters"][0]["in"] = "path";
     paths["/api/v1/emulator/{id}/listing/source_at"]["get"]["parameters"][0]["required"] = true;

@@ -49,6 +49,7 @@
 #include <debugger/disassembler/z80disasm.h>
 #include <debugger/labels/labelmanager.h>
 #include <debugger/listing/listingparser.h>
+#include <debugger/listing/sourcecontrol.h>
 #include <debugger/assembler/z80textassembler.h>
 #include <base/featuremanager.h>
 #include <common/dumphelper.h>
@@ -142,6 +143,15 @@ static void ReplyRun(const execution::RunReply& reply, std::function<void(const 
     if (!reply.Ok())
         body["code"] = reply.Code();
     auto resp = HttpResponse::newHttpJsonResponse(body);
+    resp->setStatusCode(static_cast<HttpStatusCode>(reply.HttpStatus()));
+    addCorsHeaders(resp);
+    callback(resp);
+}
+
+/// A SourceControl reply as the HTTP response (status, body or {error, message, hint})
+static void ReplySource(const SourceReply& reply, std::function<void(const HttpResponsePtr&)>& callback)
+{
+    auto resp = HttpResponse::newHttpJsonResponse(StateNodeToJson(reply.ToValue()));
     resp->setStatusCode(static_cast<HttpStatusCode>(reply.HttpStatus()));
     addCorsHeaders(resp);
     callback(resp);
@@ -4715,60 +4725,18 @@ void EmulatorAPI::resolveLabel(const HttpRequestPtr& req, std::function<void(con
 }
 
 /// Helper: serialize a ListingLine to JSON
-static Json::Value listingLineToJson(const ListingLine& line)
-{
-    Json::Value json;
-    json["line"] = line.lineNumber;
-    if (!line.file.empty())
-        json["file"] = line.file;
-    json["has_code"] = line.hasCode;
-    if (line.hasCode)
-    {
-        json["address"] = line.addressStart;
-        json["address_end"] = line.addressEnd;
-        json["size"] = static_cast<Json::UInt64>(line.bytes.size());
-    }
-    json["source"] = line.source;
-    return json;
-}
-
 // endregion Labels/Symbols
 
 // region Source Listing
 
 /// @brief POST /api/v1/emulator/{id}/listing/load
-/// @brief Load a sjasmplus .lst listing. Body: {path: "game.lst", clear?: true}
+/// @brief Load an sjasmplus listing (.lst) or SLD (--sld) and the other file of the build beside it (SourceControl).
+/// @brief Body: {path: "game.sld"}
 void EmulatorAPI::loadListing(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
                               const std::string& id) const
 {
     auto emulator = getEmulatorOrError(id, callback);
     if (!emulator) return;
-
-    auto* ctx = emulator->GetContext();
-    if (!ctx || !ctx->pDebugManager)
-    {
-        Json::Value error;
-        error["error"] = "Internal Error";
-        error["message"] = "Debug manager not available";
-        auto resp = HttpResponse::newHttpJsonResponse(error);
-        resp->setStatusCode(HttpStatusCode::k500InternalServerError);
-        addCorsHeaders(resp);
-        callback(resp);
-        return;
-    }
-
-    ListingParser* parser = ctx->pDebugManager->GetListingParser();
-    if (!parser)
-    {
-        Json::Value error;
-        error["error"] = "Internal Error";
-        error["message"] = "Listing parser not available";
-        auto resp = HttpResponse::newHttpJsonResponse(error);
-        resp->setStatusCode(HttpStatusCode::k500InternalServerError);
-        addCorsHeaders(resp);
-        callback(resp);
-        return;
-    }
 
     auto json = req->getJsonObject();
     if (!json || !json->isMember("path"))
@@ -4782,134 +4750,52 @@ void EmulatorAPI::loadListing(const HttpRequestPtr& req, std::function<void(cons
         callback(resp);
         return;
     }
+    ReplySource(SourceControl(emulator->GetContext()).Load((*json)["path"].asString()), callback);
+}
 
-    std::string path = (*json)["path"].asString();
-    if (parser->LoadListing(path))
-    {
-        Json::Value ret;
-        ret["status"] = "success";
-        ret["path"] = path;
-        ret["lines"] = static_cast<Json::UInt64>(parser->GetLineCount());
-        ret["code_lines"] = static_cast<Json::UInt64>(parser->GetCodeLineCount());
-        ret["total_bytes"] = static_cast<Json::UInt64>(parser->GetTotalBytes());
-        ret["min_address"] = parser->GetMinAddress();
-        ret["max_address"] = parser->GetMaxAddress();
-        ret["main_file"] = parser->GetMainFile();
-        // The labels it defines (also in the label manager as the set "listing:<path>")
-        Json::Value labels(Json::arrayValue);
-        for (const ListingLabel& label : parser->GetLabels())
-        {
-            Json::Value item;
-            item["name"] = label.name;
-            item["value"] = label.value;
-            item["kind"] = label.kind == ListingLabel::Kind::Code ? "code" : label.kind == ListingLabel::Kind::Data ? "data" : "const";
-            item["line"] = label.lineNumber;
-            if (!label.file.empty())
-                item["file"] = label.file;
-            labels.append(item);
-        }
-        ret["labels"] = labels;
-        auto resp = HttpResponse::newHttpJsonResponse(ret);
-        addCorsHeaders(resp);
-        callback(resp);
-    }
-    else
-    {
-        Json::Value error;
-        error["error"] = "Failed";
-        std::error_code ec;
-        error["message"] = std::filesystem::exists(path, ec)
-                               ? "no listing rows in '" + path + "' (an assembler listing: sjasmplus --lst, or rows of line, address, bytes)"
-                               : "file not found: '" + path + "'" + FileHelper::RelativePathHint(path);
-        auto resp = HttpResponse::newHttpJsonResponse(error);
-        resp->setStatusCode(HttpStatusCode::k400BadRequest);
-        addCorsHeaders(resp);
-        callback(resp);
-    }
+/// @brief GET /api/v1/emulator/{id}/listing/status
+/// @brief What is loaded (files, device model, counts) and the build's bytes against memory (SourceControl)
+void EmulatorAPI::listingStatus(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                                const std::string& id) const
+{
+    (void)req;
+    auto emulator = getEmulatorOrError(id, callback);
+    if (!emulator) return;
+    ReplySource(SourceControl(emulator->GetContext()).Status(), callback);
 }
 
 /// @brief GET /api/v1/emulator/{id}/listing/source_at?address=0x8000&context=5
-/// @brief Source line covering an address, with N lines of context above/below
+/// @brief The source line of the byte the CPU sees at an address (the page mapped there), N lines around it
 void EmulatorAPI::listingSourceAt(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
                                   const std::string& id) const
 {
     auto emulator = getEmulatorOrError(id, callback);
     if (!emulator) return;
 
-    auto* ctx = emulator->GetContext();
-    if (!ctx || !ctx->pDebugManager)
-    {
-        Json::Value error;
-        error["error"] = "Internal Error";
-        error["message"] = "Debug manager not available";
-        auto resp = HttpResponse::newHttpJsonResponse(error);
-        resp->setStatusCode(HttpStatusCode::k500InternalServerError);
-        addCorsHeaders(resp);
-        callback(resp);
-        return;
-    }
-
-    ListingParser* parser = ctx->pDebugManager->GetListingParser();
-    if (!parser)
-    {
-        Json::Value error;
-        error["error"] = "Internal Error";
-        error["message"] = "Listing parser not available";
-        auto resp = HttpResponse::newHttpJsonResponse(error);
-        resp->setStatusCode(HttpStatusCode::k500InternalServerError);
-        addCorsHeaders(resp);
-        callback(resp);
-        return;
-    }
-
-    if (!parser->IsLoaded())
-    {
-        Json::Value error;
-        error["error"] = "Conflict";
-        error["message"] = "No listing loaded";
-        error["hint"] = "POST /api/v1/emulator/{id}/listing/load first";
-        auto resp = HttpResponse::newHttpJsonResponse(error);
-        resp->setStatusCode(HttpStatusCode::k409Conflict);
-        addCorsHeaders(resp);
-        callback(resp);
-        return;
-    }
-
     // Parse address (supports 0x prefix, $ prefix, or decimal)
     std::string addressStr = req->getParameter("address");
-    if (addressStr.empty())
-    {
-        Json::Value error;
-        error["error"] = "Bad Request";
-        error["message"] = "Required: address query parameter";
-        auto resp = HttpResponse::newHttpJsonResponse(error);
-        resp->setStatusCode(HttpStatusCode::k400BadRequest);
-        addCorsHeaders(resp);
-        callback(resp);
-        return;
-    }
-
     uint16_t address = 0;
+    bool parsed = !addressStr.empty();
     try
     {
-        if (addressStr.substr(0, 2) == "0x" || addressStr.substr(0, 2) == "0X")
-        {
+        if (!parsed)
+            address = 0;
+        else if (addressStr.substr(0, 2) == "0x" || addressStr.substr(0, 2) == "0X")
             address = static_cast<uint16_t>(std::stoul(addressStr.substr(2), nullptr, 16));
-        }
         else if (addressStr[0] == '$')
-        {
             address = static_cast<uint16_t>(std::stoul(addressStr.substr(1), nullptr, 16));
-        }
         else
-        {
             address = static_cast<uint16_t>(std::stoul(addressStr));
-        }
     }
     catch (...)
     {
+        parsed = false;
+    }
+    if (!parsed)
+    {
         Json::Value error;
         error["error"] = "Bad Request";
-        error["message"] = "Invalid address format";
+        error["message"] = addressStr.empty() ? "Required: address query parameter" : "Invalid address format";
         auto resp = HttpResponse::newHttpJsonResponse(error);
         resp->setStatusCode(HttpStatusCode::k400BadRequest);
         addCorsHeaders(resp);
@@ -4917,58 +4803,13 @@ void EmulatorAPI::listingSourceAt(const HttpRequestPtr& req, std::function<void(
         return;
     }
 
-    const ListingLine* line = parser->FindLineByAddress(address);
-    if (!line)
-    {
-        char rangeHint[64];
-        snprintf(rangeHint, sizeof(rangeHint), "Covered code range: 0x%04X-0x%04X", parser->GetMinAddress(), parser->GetMaxAddress());
-
-        Json::Value error;
-        error["error"] = "Not Found";
-        error["message"] = "Address not covered by loaded listing";
-        error["hint"] = rangeHint;
-        auto resp = HttpResponse::newHttpJsonResponse(error);
-        resp->setStatusCode(HttpStatusCode::k404NotFound);
-        addCorsHeaders(resp);
-        callback(resp);
-        return;
-    }
-
-    // Context lines around the hit
     int context = 5;
     std::string contextParam = req->getParameter("context");
     if (!contextParam.empty())
     {
         try { context = std::stoi(contextParam); } catch (...) { context = 5; }
     }
-    if (context < 0) context = 0;
-    if (context > 50) context = 50;
-
-    int from = line->lineNumber - context;
-    int to = line->lineNumber + context;
-
-    Json::Value contextLines(Json::arrayValue);
-    for (const auto& l : parser->GetLines())
-    {
-        if (l.file == line->file && l.lineNumber >= from && l.lineNumber <= to)
-            contextLines.append(listingLineToJson(l));
-    }
-
-    Json::Value ret;
-    ret["address"] = address;
-    char hexStr[8];
-    snprintf(hexStr, sizeof(hexStr), "0x%04X", address);
-    ret["address_hex"] = hexStr;
-    ret["found"] = true;
-    ret["line"] = listingLineToJson(*line);
-    ret["context"] = contextLines;
-    ret["context_from"] = from;
-    ret["context_to"] = to;
-    ret["source_path"] = parser->GetSourcePath();
-
-    auto resp = HttpResponse::newHttpJsonResponse(ret);
-    addCorsHeaders(resp);
-    callback(resp);
+    ReplySource(SourceControl(emulator->GetContext()).SourceAt(address, context), callback);
 }
 
 /// @brief POST /api/v1/emulator/{id}/listing/step_line

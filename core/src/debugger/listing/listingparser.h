@@ -8,22 +8,29 @@
 #include <istream>
 
 #include "emulator/platform.h"
+#include <memory>
 
 // Forward declarations
 class ModuleLogger;
 class EmulatorContext;
+namespace unrealasm::debuginfo
+{
+struct DebugModule;
+struct LineSpan;
+}  // namespace unrealasm::debuginfo
 
-/// @brief Structure representing one logical source line from a listing file
+/// @brief Structure representing one logical source line of the loaded debug info
 struct ListingLine
 {
     // Member variables
     int lineNumber = 0;              // Source line number
-    uint16_t addressStart = 0;       // First emitted byte address (valid when hasCode)
+    uint16_t addressStart = 0;       // First emitted byte address (valid when hasCode; a label-only line: its address)
     uint16_t addressEnd = 0;         // Last emitted byte address (inclusive, rows merged)
-    std::vector<uint8_t> bytes;      // All emitted machine-code bytes (continuation rows merged)
-    std::string source;              // Source text (first non-empty row wins)
-    std::string file;                // Source file the line is of ("# file opened:" rows; "" when the listing names none)
+    std::vector<uint8_t> bytes;      // All emitted bytes (continuation rows merged; empty from an SLD without a listing)
+    std::string source;              // Source text (the listing's, else the source file's line)
+    std::string file;                // Source file the line is of ("" when the listing names none)
     bool hasCode = false;            // Line emits at least one byte
+    int32_t page = -1;               // Compile page of its code (SLD), -1 when unknown
 
     ListingLine() = default;
     ~ListingLine() = default;
@@ -41,22 +48,39 @@ struct ListingLabel
     int lineNumber = 0;
 };
 
-/// @brief sjasmplus .lst listing parser — source-level debugging support
-///
-/// Row grammar, two forms:
-///   sjasmplus:  lineNum[+...] ADDR BB BB BB BB[...] source-text
-///     - lineNum: decimal line of the current file; one '+' per INCLUDE level
-///     - ADDR:    4 hex digits, no colon; the bytes field after it is 13 columns wide (up to 4 bytes, "..." when cut),
-///                the source text starts in the column after it (a word in its first column is a label)
-///     - "# file opened: NAME" / "# file closed: NAME" rows give the file the lines are of
-///   basic:      [lineNum] [ADDR:] [BB BB ...] source-text
-///     - ADDR:    1-8 hex digits followed by ':' — start address of the row's bytes
-///     - BB:      exactly-2-hex-digit machine-code byte tokens
-/// Adjacent rows of one line (long DEFW/byte wraps) merge into one ListingLine. Line numbers are per file: lookups by
-/// number (FindLineByNumber, FindNext/PrevCodeLine) take the main file, the one with the most code bytes (the program
-/// a wrapper .asm INCLUDEs).
-/// Rows with an address above 0xFFFF are kept in the line list but not byte-mapped.
-/// Lines without emitted bytes are kept for source context but never address-mapped.
+/// @brief The source of a byte as the machine holds it now (ListingParser::SourceAt)
+struct ListingSource
+{
+    /// The bytes at the bound place against the build's: Unchecked without listing bytes or without a machine
+    enum class Check : uint8_t { Unchecked, Match, Differs };
+
+    const ListingLine* line = nullptr;                         // null: no line covers the byte
+    const unrealasm::debuginfo::LineSpan* span = nullptr;      // the instruction or data run
+    Check check = Check::Unchecked;
+    bool Stale() const { return check == Check::Differs; }
+};
+
+/// @brief Bytes of the loaded build against memory (ListingParser::CheckBytes): runs of emitted bytes
+struct ListingByteCheck
+{
+    size_t matching = 0;     // the build's bytes are in memory at their page
+    size_t differing = 0;    // other bytes there: another build, not loaded yet, overwritten
+    size_t unmapped = 0;     // a CPU-address run whose window shows ROM, or a page the machine does not have
+    size_t unchecked = 0;    // no bytes known (an SLD without its listing)
+};
+
+/// @brief Source-level debug info of one build: an sjasmplus listing (.lst), SLD (--sld) or both
+/// (docs/inprogress/2026-09-21-devtools-roadmap/phase1-debuginfo-plan.md §3.2). Reading is unreal-asm's
+/// (unrealasm/debuginfo/module.h); this binds it to the machine:
+/// - a line of an SLD is found by the page mapped at an address: code in page 3 shows its lines while page 3 is at
+///   #C000, never another page's code at the same address. Compile page = RAM page (16K pages); 8K pages (Next) as
+///   halves of the 16K ones
+/// - a listing without pages is a 64K view: when two lines cover an address (pages sharing a window), the one whose
+///   bytes are in memory wins
+/// - every line with known bytes is compared with memory: Differs (stale) when another build or other data is there
+/// LoadListing takes either file by its content and the other one beside it ("game.sld" with "game.lst"). Line
+/// numbers are per file: lookups by number (FindLineByNumber, FindNext/PrevCodeLine) take the main file, the one with
+/// the most code bytes (the program a wrapper .asm INCLUDEs).
 class ListingParser
 {
     /// region <ModuleLogger definitions for Module/Submodule>
@@ -71,12 +95,14 @@ protected:
     EmulatorContext* _context = nullptr;
 
     std::string _sourcePath;
+    std::vector<std::string> _loadedFiles;         // the debug files read (the one asked for first)
+    std::unique_ptr<unrealasm::debuginfo::DebugModule> _module;   // never null
     std::vector<ListingLine> _lines;
+    std::vector<int32_t> _lineOfSpan;              // module span -> index into _lines
     std::map<int, size_t> _indexByLineNumber;      // line number of the main file -> index into _lines
     std::string _mainFile;
     std::vector<ListingLabel> _labels;
-    std::string _publishedSet;                     // the label manager's set of _labels ("" = none)
-    std::vector<int32_t> _addressToLine;           // 65536 entries, -1 = not covered
+    std::string _publishedSet;                     // the label manager's set of the labels ("" = none)
     bool _loaded = false;
     uint16_t _minAddress = 0xFFFF;
     uint16_t _maxAddress = 0;
@@ -97,14 +123,28 @@ public:
     void Clear();
     bool IsLoaded() const { return _loaded; }
     const std::string& GetSourcePath() const { return _sourcePath; }
+    /// The debug files read: the one asked for, then its pair when one was beside it
+    const std::vector<std::string>& GetLoadedFiles() const { return _loadedFiles; }
+    /// The model read (unrealasm/debuginfo/module.h)
+    const unrealasm::debuginfo::DebugModule& GetModule() const { return *_module; }
+    bool HasSld() const;
+    bool HasListingFile() const;
 
     // Line lookup
+    /// The source of the byte the CPU sees at an address now, with the byte check
+    ListingSource SourceAt(uint16_t address) const;
+    /// SourceAt's line
     const ListingLine* FindLineByAddress(uint16_t address) const;
     const ListingLine* FindLineByNumber(int lineNumber) const;
+    /// The line of a module span (null when none)
+    const ListingLine* LineOfSpan(const unrealasm::debuginfo::LineSpan* span) const;
 
     // Navigation — first line with emitted code at/after (or at/before) a line number
     const ListingLine* FindNextCodeLine(int fromLineNumber) const;
     const ListingLine* FindPrevCodeLine(int fromLineNumber) const;
+
+    /// Every run of emitted bytes against memory now
+    ListingByteCheck CheckBytes() const;
 
     // Statistics
     size_t GetLineCount() const { return _lines.size(); }
@@ -115,30 +155,22 @@ public:
     const std::vector<ListingLine>& GetLines() const { return _lines; }
     /// The file line numbers refer to ("" when the listing names no file)
     const std::string& GetMainFile() const { return _mainFile; }
-    /// The labels the listing defines, in listing order; LoadListing also puts them in the label manager as the
+    /// The labels the debug info defines, in its order; LoadListing also puts them in the label manager as the
     /// symbol set "listing:<path>" (dropped with the listing)
     const std::vector<ListingLabel>& GetLabels() const { return _labels; }
     static constexpr const char* LABEL_SET_PREFIX = "listing:";
 
 protected:
-    // Parsing
-    bool ParseStream(std::istream& input);
-    void MapAddressRange(size_t lineIndex, uint32_t start, size_t count);
+    void BuildLines(const std::string& directory);
     void RecountStatistics();
     void IndexMainFile();
-    void FindLabel(const std::string& sourceField, bool columnZeroIsLabel, uint16_t address, const ListingLine& line,
-                   std::string& parent);
     void PublishLabels();
     void DropPublishedLabels();
     void ResetState();
-
-    // Token helpers
-    static size_t NextToken(const std::string& line, size_t pos, std::string& token);
-    static std::string TrimRight(const std::string& str);
-    static bool IsAllDigits(const std::string& str);
-    static bool IsHexDigit(char c);
-    static bool IsHexPair(const std::string& str);
-    static bool IsHexString(const std::string& str);
-    static uint32_t ParseHex32(const std::string& str);
+    /// The bytes of a span against memory: Match / Differs, Unchecked without bytes; unmapped when its page is not RAM
+    /// the machine has, or (no page) its window shows no RAM
+    ListingSource::Check CheckSpan(const unrealasm::debuginfo::LineSpan& span, bool& unmapped) const;
+    /// The RAM byte at a compile page and address; false when the machine has no such page
+    bool ReadCompileByte(int32_t page, uint32_t address, uint8_t& value) const;
     /// endregion </Methods>
 };

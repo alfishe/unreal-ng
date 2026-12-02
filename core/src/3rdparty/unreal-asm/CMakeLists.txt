@@ -145,6 +145,9 @@ add_library(unreal-asm STATIC
     src/symbols/fromsource/project.cpp
     src/symbols/live/live.cpp
     src/symbols/bundles/bundles.cpp
+    src/debuginfo/module.cpp
+    src/debuginfo/sld.cpp
+    src/debuginfo/listing.cpp
     src/sync/reader.cpp
     src/sync/session.cpp
     src/compress/compress.cpp
@@ -311,6 +314,7 @@ function(unrealasm_add_tests)
         ${UNREAL_ASM_DIR}/tests/symbols/skoolkitcodecs_test.cpp
         ${UNREAL_ASM_DIR}/tests/symbols/fromsource_test.cpp
         ${UNREAL_ASM_DIR}/tests/symbols/live_test.cpp
+        ${UNREAL_ASM_DIR}/tests/debuginfo/debuginfo_test.cpp
         ${UNREAL_ASM_DIR}/tests/sync_test.cpp
         ${UNREAL_ASM_DIR}/tests/diskfiles_test.cpp
         ${UNREAL_ASM_DIR}/tests/compress_test.cpp

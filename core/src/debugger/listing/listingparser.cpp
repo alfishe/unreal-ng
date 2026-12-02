@@ -5,16 +5,99 @@
 #include "debugger/labels/labelmanager.h"
 #include "debugger/labels/symbolfiles.h"
 #include "emulator/emulatorcontext.h"
+#include "emulator/memory/memory.h"
+#include "unrealasm/debuginfo/module.h"
 #include "unrealasm/symbols/symbol.h"
 
 #include <algorithm>
-#include <cctype>
+#include <filesystem>
 #include <fstream>
-#include <optional>
+#include <iterator>
+#include <unordered_map>
+
+namespace
+{
+using unrealasm::debuginfo::DebugModule;
+using unrealasm::debuginfo::LineSpan;
+using unrealasm::debuginfo::ReadResult;
+
+bool ReadBytes(const std::string& path, std::vector<uint8_t>& bytes)
+{
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open())
+        return false;
+    bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return true;
+}
+
+/// The other debug file of the same build beside a path: "game.sld" / "game.sld.txt" (sjasmplus' default name) and
+/// "game.lst"; "" when there is none
+std::string PairOf(const std::string& path, bool isSld)
+{
+    namespace fs = std::filesystem;
+    std::error_code error;
+    fs::path base(path);
+    std::vector<fs::path> candidates;
+    if (isSld)
+    {
+        if (base.extension() == ".txt")
+            base.replace_extension();   // game.sld.txt -> game.sld
+        candidates.push_back(fs::path(base).replace_extension(".lst"));
+    }
+    else
+    {
+        candidates.push_back(fs::path(base).replace_extension(".sld"));
+        candidates.push_back(fs::path(base).replace_extension(".sld.txt"));
+        candidates.push_back(fs::path(path + ".sld.txt"));   // sjasmplus names it after the source: game.asm.sld.txt
+    }
+    for (const fs::path& candidate : candidates)
+        if (candidate != fs::path(path) && fs::is_regular_file(candidate, error))
+            return candidate.string();
+    return {};
+}
+
+/// The lines of a source file the debug info names (relative to the debug file's folder), cached per file
+class SourceFiles
+{
+public:
+    explicit SourceFiles(std::string directory) : _directory(std::move(directory)) {}
+
+    std::string Line(const std::string& file, uint32_t line)
+    {
+        if (file.empty() || line == 0)
+            return {};
+        auto it = _files.find(file);
+        if (it == _files.end())
+        {
+            std::vector<std::string> lines;
+            namespace fs = std::filesystem;
+            const fs::path path = fs::path(file).is_absolute() || _directory.empty() ? fs::path(file) : fs::path(_directory) / file;
+            std::ifstream in(path, std::ios::binary);
+            std::string text;
+            while (std::getline(in, text))
+            {
+                if (!text.empty() && text.back() == '\r')
+                    text.pop_back();
+                lines.push_back(text);
+            }
+            it = _files.emplace(file, std::move(lines)).first;
+        }
+        if (line > it->second.size())
+            return {};
+        std::string text = it->second[line - 1];
+        const size_t first = text.find_first_not_of(" \t");
+        return first == std::string::npos ? std::string() : text.substr(first);
+    }
+
+private:
+    std::string _directory;
+    std::unordered_map<std::string, std::vector<std::string>> _files;
+};
+}  // namespace
 
 /// region <Constructors / Destructors>
 
-ListingParser::ListingParser(EmulatorContext* context)
+ListingParser::ListingParser(EmulatorContext* context) : _module(std::make_unique<DebugModule>())
 {
     _context = context;
 
@@ -36,37 +119,132 @@ ListingParser::~ListingParser()
 
 /// region <File operations>
 
+bool ListingParser::HasSld() const
+{
+    return _module->fromSld;
+}
+
+bool ListingParser::HasListingFile() const
+{
+    return _module->fromListing;
+}
+
 bool ListingParser::LoadListing(const std::string& path)
 {
     Clear();
 
-    std::ifstream file(path);
-    if (!file.is_open())
+    std::vector<uint8_t> bytes;
+    if (!ReadBytes(path, bytes))
     {
         if (_logger)
             _logger->Error(_MODULE, _SUBMODULE, "ListingParser::LoadListing - cannot open file: %s", path.c_str());
         return false;
     }
 
-    _sourcePath = path;
-
-    if (!ParseStream(file) || _lines.empty())
+    // Either file of a build, and the other one when it is beside it
+    const bool isSld = unrealasm::debuginfo::IsSld(bytes);
+    ReadResult result = isSld ? unrealasm::debuginfo::ReadSld(bytes) : unrealasm::debuginfo::ReadListing(bytes);
+    if (!result.ok)
     {
         if (_logger)
-            _logger->Error(_MODULE, _SUBMODULE, "ListingParser::LoadListing - no listing rows parsed from: %s", path.c_str());
+            _logger->Error(_MODULE, _SUBMODULE, "ListingParser::LoadListing - no debug info read from: %s", path.c_str());
+        return false;
+    }
+    _loadedFiles.push_back(path);
+    const std::string pair = PairOf(path, isSld);
+    std::vector<uint8_t> pairBytes;
+    if (!pair.empty() && ReadBytes(pair, pairBytes) && unrealasm::debuginfo::IsSld(pairBytes) != isSld)
+    {
+        ReadResult other = isSld ? unrealasm::debuginfo::ReadListing(pairBytes) : unrealasm::debuginfo::ReadSld(pairBytes);
+        if (other.ok)
+        {
+            result = isSld ? unrealasm::debuginfo::Merge(std::move(result), std::move(other))
+                           : unrealasm::debuginfo::Merge(std::move(other), std::move(result));
+            _loadedFiles.push_back(pair);
+        }
+    }
+    for (const unrealasm::Diagnostic& diagnostic : result.diagnostics)
+        if (_logger && diagnostic.severity != unrealasm::Severity::Info)
+            _logger->Warning(_MODULE, _SUBMODULE, "ListingParser::LoadListing - %s: %s", path.c_str(), diagnostic.message.c_str());
+
+    _sourcePath = path;
+    *_module = std::move(result.module);
+    BuildLines(std::filesystem::path(path).parent_path().string());
+    if (_lines.empty())
+    {
+        if (_logger)
+            _logger->Error(_MODULE, _SUBMODULE, "ListingParser::LoadListing - no source lines in: %s", path.c_str());
         Clear();
         return false;
     }
 
     RecountStatistics();
+    IndexMainFile();
     _loaded = true;
     PublishLabels();
 
     if (_logger)
-        _logger->Info(_MODULE, _SUBMODULE, "ListingParser::LoadListing - %zu lines (%zu code lines, %zu bytes, range 0x%04X-0x%04X) from: %s",
-                      _lines.size(), _codeLineCount, _totalBytes, _minAddress, _maxAddress, path.c_str());
+        _logger->Info(_MODULE, _SUBMODULE, "ListingParser::LoadListing - %zu lines (%zu code lines, %zu bytes, range 0x%04X-0x%04X) from: %s%s%s",
+                      _lines.size(), _codeLineCount, _totalBytes, _minAddress, _maxAddress, path.c_str(),
+                      _loadedFiles.size() > 1 ? " + " : "", _loadedFiles.size() > 1 ? _loadedFiles[1].c_str() : "");
 
     return true;
+}
+
+void ListingParser::BuildLines(const std::string& directory)
+{
+    const DebugModule& m = *_module;
+    SourceFiles sources(directory);
+    _lineOfSpan.assign(m.spans.size(), -1);
+
+    // The span into the line at `lineIndex` (pushed or about to be)
+    auto addSpan = [this, &m](ListingLine& line, size_t lineIndex, uint32_t index) {
+        const LineSpan& span = m.spans[index];
+        if (!line.hasCode)
+        {
+            line.addressStart = static_cast<uint16_t>(span.address);
+            line.page = span.page;
+            line.hasCode = true;
+        }
+        line.addressStart = std::min<uint16_t>(line.addressStart, static_cast<uint16_t>(span.address));
+        line.addressEnd = static_cast<uint16_t>(span.address + span.length - 1);
+        line.bytes.insert(line.bytes.end(), span.bytes.begin(), span.bytes.end());
+        _lineOfSpan[index] = static_cast<int32_t>(lineIndex);
+    };
+
+    // The listing's lines, with and without code
+    for (const unrealasm::debuginfo::SourceLine& sourceLine : m.lines)
+    {
+        ListingLine line;
+        line.lineNumber = static_cast<int>(sourceLine.line);
+        line.file = m.File(sourceLine.file);
+        line.source = sourceLine.text;
+        if (sourceLine.hasAddress)
+            line.addressStart = line.addressEnd = static_cast<uint16_t>(sourceLine.address);
+        for (const uint32_t span : sourceLine.spans)
+            addSpan(line, _lines.size(), span);
+        _lines.push_back(std::move(line));
+    }
+
+    // Instructions no listing line holds (an SLD alone): one line per run of the same source line, its text from the
+    // source file
+    for (uint32_t i = 0; i < m.spans.size(); ++i)
+    {
+        if (_lineOfSpan[i] >= 0)
+            continue;
+        const LineSpan& span = m.spans[i];
+        const bool sameAsLast = !_lines.empty() && i > 0 && _lineOfSpan[i - 1] == static_cast<int32_t>(_lines.size() - 1) &&
+                                m.spans[i - 1].source.file == span.source.file && m.spans[i - 1].source.line == span.source.line;
+        if (!sameAsLast)
+        {
+            ListingLine line;
+            line.lineNumber = static_cast<int>(span.source.line);
+            line.file = m.File(span.source.file);
+            line.source = sources.Line(line.file, span.source.line);
+            _lines.push_back(std::move(line));
+        }
+        addSpan(_lines.back(), _lines.size() - 1, i);
+    }
 }
 
 void ListingParser::Clear()
@@ -78,12 +256,14 @@ void ListingParser::Clear()
 void ListingParser::ResetState()
 {
     _sourcePath.clear();
+    _loadedFiles.clear();
+    *_module = DebugModule{};
     _mainFile.clear();
     _labels.clear();
     _publishedSet.clear();
     _lines.clear();
+    _lineOfSpan.clear();
     _indexByLineNumber.clear();
-    _addressToLine.clear();
     _loaded = false;
     _minAddress = 0xFFFF;
     _maxAddress = 0;
@@ -93,39 +273,33 @@ void ListingParser::ResetState()
 
 void ListingParser::PublishLabels()
 {
-    LabelManager* manager = _context && _context->pDebugManager ? _context->pDebugManager->GetLabelManager() : nullptr;
-    if (!manager || _labels.empty())
-        return;
-
     using namespace unrealasm::symbols;
-    std::vector<Symbol> records;
-    records.reserve(_labels.size());
-    for (const ListingLabel& label : _labels)
+    // GetLabels: CPU addresses (a page symbol at the window the source showed it in)
+    for (const Symbol& symbol : _module->symbols.symbols)
     {
-        Symbol symbol;
-        symbol.name = label.name;
-        symbol.location.offset = label.value;
-        switch (label.kind)
-        {
-            case ListingLabel::Kind::Code: symbol.kind = SymbolKind::Code; break;
-            case ListingLabel::Kind::Data: symbol.kind = SymbolKind::Data; break;
-            case ListingLabel::Kind::Const:
-                symbol.kind = SymbolKind::Const;
-                symbol.location.space.kind = SpaceKind::Constant;
-                break;
-        }
-        symbol.source.file = label.file;
-        symbol.source.line = static_cast<uint32_t>(label.lineNumber);
-        symbol.provenance.importer = "sjasmplus-lst";
-        records.push_back(std::move(symbol));
+        ListingLabel label;
+        label.name = symbol.name;
+        label.value = symbol.window >= 0 ? static_cast<uint16_t>((symbol.window << 14) | (symbol.location.offset & 0x3FFF))
+                                         : static_cast<uint16_t>(symbol.location.offset);
+        label.kind = symbol.kind == SymbolKind::Const ? ListingLabel::Kind::Const
+                     : symbol.kind == SymbolKind::Data ? ListingLabel::Kind::Data
+                                                       : ListingLabel::Kind::Code;
+        label.file = symbol.source.file;
+        label.lineNumber = static_cast<int>(symbol.source.line);
+        _labels.push_back(std::move(label));
     }
+
+    LabelManager* manager = _context && _context->pDebugManager ? _context->pDebugManager->GetLabelManager() : nullptr;
+    if (!manager || _module->symbols.symbols.empty())
+        return;
 
     _publishedSet = std::string(LABEL_SET_PREFIX) + _sourcePath;
     Origin origin;
     origin.kind = "file";
     origin.where = _sourcePath;
     manager->DropSymbolSet(_publishedSet);
-    manager->ImportRecords(std::move(records), SymbolImportRequest{}, _publishedSet, "listing " + _sourcePath, origin);
+    manager->ImportRecords(std::vector<Symbol>(_module->symbols.symbols), SymbolImportRequest{}, _publishedSet,
+                           "listing " + _sourcePath, origin);
 }
 
 void ListingParser::DropPublishedLabels()
@@ -140,16 +314,128 @@ void ListingParser::DropPublishedLabels()
 
 /// region <Line lookup>
 
+bool ListingParser::ReadCompileByte(int32_t page, uint32_t address, uint8_t& value) const
+{
+    Memory* memory = _context != nullptr ? _context->pMemory : nullptr;
+    const uint32_t pageSize = _module->model.pageSize;
+    if (memory == nullptr || page < 0 || pageSize == 0)
+        return false;
+    const uint64_t physical = static_cast<uint64_t>(page) * pageSize + (address & (pageSize - 1));
+    uint32_t ramPages = _context->config.ramsize >> 4;   // KB -> 16K pages
+    if (ramPages == 0 || ramPages > MAX_RAM_PAGES)
+        ramPages = MAX_RAM_PAGES;
+    if ((physical >> 14) >= ramPages)
+        return false;
+    value = memory->RAMPageAddress(static_cast<uint16_t>(physical >> 14))[physical & 0x3FFF];
+    return true;
+}
+
+ListingSource::Check ListingParser::CheckSpan(const LineSpan& span, bool& unmapped) const
+{
+    unmapped = false;
+    Memory* memory = _context != nullptr ? _context->pMemory : nullptr;
+    if (span.bytes.empty() || memory == nullptr)
+        return ListingSource::Check::Unchecked;
+    for (size_t i = 0; i < span.bytes.size(); ++i)
+    {
+        const uint32_t address = span.address + static_cast<uint32_t>(i);
+        uint8_t value = 0;
+        if (span.page >= 0 && _module->model.HasDevice())
+        {
+            if (!ReadCompileByte(span.page, address, value))
+            {
+                unmapped = true;
+                return ListingSource::Check::Unchecked;
+            }
+        }
+        else
+        {
+            // No page: the CPU view; a window with ROM in it holds no build
+            if (address > 0xFFFF || memory->IsWindowRom(static_cast<uint8_t>(address >> 14)))
+            {
+                unmapped = true;
+                return ListingSource::Check::Unchecked;
+            }
+            value = memory->DirectReadFromZ80Memory(static_cast<uint16_t>(address));
+        }
+        if (value != span.bytes[i])
+            return ListingSource::Check::Differs;
+    }
+    return ListingSource::Check::Match;
+}
+
+ListingSource ListingParser::SourceAt(uint16_t address) const
+{
+    ListingSource result;
+    if (!_loaded)
+        return result;
+    Memory* memory = _context != nullptr ? _context->pMemory : nullptr;
+    const DebugModule& m = *_module;
+    bool unmapped = false;
+
+    if (m.model.HasDevice() && memory != nullptr)
+    {
+        // The page the CPU sees at the address, in the build's page size
+        uint8_t flip = 0;
+        const ttd::PhysPage ram = memory->TtdKeyOf(address, flip);
+        if (ram == ttd::kPhysPageNone)
+            return result;   // ROM or the cache: no build's code
+        const uint64_t physical = static_cast<uint64_t>(ram) * 0x4000 + ((address & 0x3FFFu) ^ (static_cast<uint32_t>(flip) << 13));
+        const uint32_t pageSize = m.model.pageSize;
+        result.span = m.Find(static_cast<int32_t>(physical / pageSize), static_cast<uint32_t>(physical % pageSize));
+        if (result.span != nullptr)
+            result.check = CheckSpan(*result.span, unmapped);
+    }
+    else
+    {
+        // A CPU view (a listing alone, or no machine): of the lines covering the address, the one whose bytes are there
+        const std::vector<const LineSpan*> candidates = m.FindAll(address);
+        for (const LineSpan* candidate : candidates)
+        {
+            const ListingSource::Check check = CheckSpan(*candidate, unmapped);
+            if (result.span == nullptr || (check == ListingSource::Check::Match && result.check != ListingSource::Check::Match))
+            {
+                result.span = candidate;
+                result.check = check;
+            }
+        }
+    }
+    result.line = LineOfSpan(result.span);
+    return result;
+}
+
+const ListingLine* ListingParser::LineOfSpan(const LineSpan* span) const
+{
+    if (span == nullptr || _module->spans.empty() || span < _module->spans.data() || span >= _module->spans.data() + _module->spans.size())
+        return nullptr;
+    const int32_t index = _lineOfSpan[static_cast<size_t>(span - _module->spans.data())];
+    return index >= 0 ? &_lines[static_cast<size_t>(index)] : nullptr;
+}
+
 const ListingLine* ListingParser::FindLineByAddress(uint16_t address) const
 {
-    if (!_loaded || _addressToLine.empty())
-        return nullptr;
+    return SourceAt(address).line;
+}
 
-    int32_t index = _addressToLine[address];
-    if (index < 0 || static_cast<size_t>(index) >= _lines.size())
-        return nullptr;
-
-    return &_lines[static_cast<size_t>(index)];
+ListingByteCheck ListingParser::CheckBytes() const
+{
+    ListingByteCheck check;
+    for (const LineSpan& span : _module->spans)
+    {
+        bool unmapped = false;
+        switch (CheckSpan(span, unmapped))
+        {
+            case ListingSource::Check::Match: check.matching++; break;
+            case ListingSource::Check::Differs: check.differing++; break;
+            case ListingSource::Check::Unchecked:
+                if (unmapped)
+                    check.unmapped++;
+                else
+                    check.unchecked++;
+                break;
+        }
+    }
+    return check;
 }
 
 const ListingLine* ListingParser::FindLineByNumber(int lineNumber) const
@@ -187,222 +473,7 @@ const ListingLine* ListingParser::FindPrevCodeLine(int fromLineNumber) const
 
 /// endregion </Line lookup>
 
-/// region <Parsing>
-
-bool ListingParser::ParseStream(std::istream& input)
-{
-    // Byte-level address map: 64 KiB, -1 = not covered by any code line
-    _addressToLine.assign(65536, -1);
-
-    constexpr size_t kSjasmBytesWidth = 13;   // "XX XX XX XX  ": the source text starts after it
-    std::vector<std::string> files;           // "# file opened:" stack, innermost last
-    std::string parent;                       // the last global label (local labels belong to it)
-    size_t prevIndex = std::string::npos;     // the line the previous row went to (continuation rows merge into it)
-
-    std::string raw;
-    while (std::getline(input, raw))
-    {
-        if (!raw.empty() && raw.back() == '\r')
-            raw.pop_back();
-
-        // sjasmplus names the file of the rows that follow
-        static const std::string kOpened = "# file opened: ";
-        static const std::string kClosed = "# file closed: ";
-        if (raw.compare(0, kOpened.size(), kOpened) == 0)
-        {
-            files.push_back(TrimRight(raw.substr(kOpened.size())));
-            prevIndex = std::string::npos;
-            continue;
-        }
-        if (raw.compare(0, kClosed.size(), kClosed) == 0)
-        {
-            if (!files.empty())
-                files.pop_back();
-            prevIndex = std::string::npos;
-            continue;
-        }
-        const std::string file = files.empty() ? std::string() : files.back();
-
-        // Token 1: optional decimal source line number ("12", or "12+" / "12++" inside INCLUDEs)
-        std::string token;
-        size_t pos = 0;
-        size_t t1Start = NextToken(raw, pos, token);
-        if (token.empty())
-            continue;
-
-        int lineNumber = -1;
-        size_t addrTokenStart = t1Start;
-        std::string addrToken = token;
-
-        std::string number = token;
-        while (!number.empty() && number.back() == '+')
-            number.pop_back();
-        if (IsAllDigits(number) && number.size() <= 9)
-        {
-            lineNumber = std::stoi(number);
-            pos = t1Start + token.size();
-
-            // Token 2: the address ("XXXX:" basic, "XXXX" sjasmplus)
-            addrTokenStart = NextToken(raw, pos, addrToken);
-            pos = addrTokenStart + addrToken.size();
-        }
-        else
-        {
-            // No line number — row starts at the address token (if any)
-            pos = t1Start + token.size();
-        }
-
-        bool hasAddress = false;
-        bool sjasmRow = false;
-        uint32_t address = 0;
-        std::vector<uint8_t> rowBytes;
-        std::string source;
-        std::string sourceField;   // sjasmplus: the source column as printed (its first column tells a label)
-
-        if (lineNumber >= 0 && addrToken.size() == 4 && IsHexString(addrToken))
-        {
-            // sjasmplus: a fixed-width bytes field after the address, then the source text
-            sjasmRow = true;
-            hasAddress = true;
-            address = ParseHex32(addrToken);
-            const size_t fieldStart = addrTokenStart + addrToken.size() + 1;
-            const std::string field = fieldStart < raw.size() ? raw.substr(fieldStart, kSjasmBytesWidth) : std::string();
-            size_t fpos = 0;
-            while (true)
-            {
-                const size_t bStart = NextToken(field, fpos, token);
-                if (token.empty())
-                    break;
-                if (token.size() > 3 && token.compare(token.size() - 3, 3, "...") == 0)
-                    token.resize(token.size() - 3);   // the rest of a long DS / DB is not printed
-                if (!IsHexPair(token))
-                    break;
-                rowBytes.push_back(static_cast<uint8_t>(ParseHex32(token)));
-                fpos = bStart + 2;
-            }
-            sourceField = fieldStart + kSjasmBytesWidth < raw.size() ? TrimRight(raw.substr(fieldStart + kSjasmBytesWidth)) : "";
-            size_t first = 0;
-            while (first < sourceField.size() && std::isspace(static_cast<unsigned char>(sourceField[first])))
-                first++;
-            source = sourceField.substr(first);
-        }
-        else
-        {
-            // Optional address: 1-8 hex digits followed by ':'
-            if (!addrToken.empty() && addrToken.back() == ':')
-            {
-                std::string prefix = addrToken.substr(0, addrToken.size() - 1);
-                if (!prefix.empty() && prefix.size() <= 8 && IsHexString(prefix))
-                {
-                    address = ParseHex32(prefix);
-                    hasAddress = true;
-                }
-                else
-                {
-                    // Looked like an address but is not — rewind so it stays part of the source text
-                    pos = addrTokenStart;
-                }
-            }
-            else if (!addrToken.empty())
-            {
-                // Not an address token — rewind so it stays part of the source text
-                pos = addrTokenStart;
-            }
-
-            // Byte tokens: exactly 2 hex digits each
-            while (true)
-            {
-                size_t bStart = NextToken(raw, pos, token);
-                if (token.empty())
-                {
-                    pos = raw.size();
-                    break;
-                }
-                if (!IsHexPair(token))
-                {
-                    pos = bStart;
-                    break;
-                }
-                rowBytes.push_back(static_cast<uint8_t>(ParseHex32(token)));
-                pos = bStart + token.size();
-            }
-
-            source = TrimRight(raw.substr(pos < raw.size() ? pos : raw.size()));
-        }
-
-        // Resolve the target ListingLine for this row: the rows of one line follow each other
-        size_t lineIndex = _lines.size();
-        if (lineNumber >= 0)
-        {
-            if (prevIndex != std::string::npos && _lines[prevIndex].lineNumber == lineNumber && _lines[prevIndex].file == file)
-            {
-                lineIndex = prevIndex;       // Continuation row — merge
-            }
-            else
-            {
-                ListingLine line;
-                line.lineNumber = lineNumber;
-                line.file = file;
-                _lines.push_back(line);
-                lineIndex = _lines.size() - 1;
-            }
-        }
-        else if (hasAddress && !_lines.empty())
-        {
-            lineIndex = _lines.size() - 1;   // Anonymous continuation row — append to previous line
-        }
-        else
-        {
-            continue;                        // Nothing useful to record
-        }
-        const bool firstRow = lineIndex == _lines.size() - 1 && lineIndex != prevIndex;
-        prevIndex = lineIndex;
-
-        ListingLine& line = _lines[lineIndex];
-
-        if (line.source.empty() && !source.empty())
-            line.source = source;
-
-        if (hasAddress && firstRow && !source.empty())
-            FindLabel(sjasmRow ? sourceField : source, sjasmRow, static_cast<uint16_t>(address & 0xFFFF), line, parent);
-
-        if (hasAddress)
-        {
-            if (!rowBytes.empty())
-            {
-                if (!line.hasCode)
-                {
-                    line.addressStart = static_cast<uint16_t>(address & 0xFFFF);
-                    line.hasCode = true;
-                }
-                else if ((address & 0xFFFF) < line.addressStart)
-                {
-                    line.addressStart = static_cast<uint16_t>(address & 0xFFFF);
-                }
-
-                line.bytes.insert(line.bytes.end(), rowBytes.begin(), rowBytes.end());
-
-                uint32_t last = address + static_cast<uint32_t>(rowBytes.size()) - 1;
-                line.addressEnd = static_cast<uint16_t>(last & 0xFFFF);
-
-                MapAddressRange(lineIndex, address, rowBytes.size());
-
-                uint16_t start16 = static_cast<uint16_t>(address & 0xFFFF);
-                if (start16 < _minAddress) _minAddress = start16;
-                if ((last & 0xFFFF) > _maxAddress && last <= 0xFFFF) _maxAddress = static_cast<uint16_t>(last);
-            }
-            else if (!line.hasCode)
-            {
-                // Address without bytes (label-only row) — anchor only, no byte mapping
-                line.addressStart = static_cast<uint16_t>(address & 0xFFFF);
-                line.addressEnd = static_cast<uint16_t>(address & 0xFFFF);
-            }
-        }
-    }
-
-    IndexMainFile();
-    return true;
-}
+/// region <Statistics>
 
 void ListingParser::IndexMainFile()
 {
@@ -425,238 +496,26 @@ void ListingParser::IndexMainFile()
             _indexByLineNumber.emplace(_lines[i].lineNumber, i);
 }
 
-namespace
-{
-bool IsLabelStart(char c)
-{
-    return std::isalpha(static_cast<unsigned char>(c)) || c == '_' || c == '.' || c == '@';
-}
-
-bool IsLabelChar(char c)
-{
-    return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '.' || c == '@' || c == '?' || c == '!' || c == '#';
-}
-
-std::string Lower(std::string text)
-{
-    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return text;
-}
-
-/// A plain number as assemblers write it ($5800, #5800, 0x5800, 5800h, %101, 23); nullopt for an expression
-std::optional<uint32_t> PlainNumber(std::string text)
-{
-    const size_t comment = text.find(';');
-    if (comment != std::string::npos)
-        text.resize(comment);
-    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())))
-        text.pop_back();
-    size_t first = 0;
-    while (first < text.size() && std::isspace(static_cast<unsigned char>(text[first])))
-        first++;
-    text = text.substr(first);
-    if (text.empty())
-        return std::nullopt;
-    int base = 10;
-    std::string digits = text;
-    if (text[0] == '$' || text[0] == '#')
-    {
-        base = 16;
-        digits = text.substr(1);
-    }
-    else if (text.size() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X'))
-    {
-        base = 16;
-        digits = text.substr(2);
-    }
-    else if (text[0] == '%')
-    {
-        base = 2;
-        digits = text.substr(1);
-    }
-    else if (text.size() > 1 && (text.back() == 'h' || text.back() == 'H') && std::isdigit(static_cast<unsigned char>(text[0])))
-    {
-        base = 16;
-        digits = text.substr(0, text.size() - 1);
-    }
-    if (digits.empty() || digits.size() > 8)
-        return std::nullopt;
-    uint32_t value = 0;
-    for (char c : digits)
-    {
-        const int digit = std::isdigit(static_cast<unsigned char>(c)) ? c - '0'
-                          : std::isxdigit(static_cast<unsigned char>(c)) ? std::tolower(static_cast<unsigned char>(c)) - 'a' + 10
-                                                                        : 99;
-        if (digit >= base)
-            return std::nullopt;
-        value = value * static_cast<uint32_t>(base) + static_cast<uint32_t>(digit);
-    }
-    return value;
-}
-}  // namespace
-
-void ListingParser::FindLabel(const std::string& sourceField, bool columnZeroIsLabel, uint16_t address, const ListingLine& line,
-                              std::string& parent)
-{
-    // sjasmplus: a word in the first source column is a label (with or without ':'); basic rows: "name:" first
-    if (sourceField.empty() || !IsLabelStart(sourceField[0]))
-        return;
-    size_t end = 0;
-    while (end < sourceField.size() && IsLabelChar(sourceField[end]))
-        end++;
-    std::string name = sourceField.substr(0, end);
-    const bool colon = end < sourceField.size() && sourceField[end] == ':';
-    if (!colon && !columnZeroIsLabel)
-        return;
-
-    // What follows the label decides its kind
-    size_t pos = colon ? end + 1 : end;
-    std::string word;
-    const size_t wordStart = NextToken(sourceField, pos, word);
-    word = Lower(word);
-
-    ListingLabel label;
-    label.kind = ListingLabel::Kind::Code;
-    label.value = address;
-    if (word == "equ" || word == "=" || word == "defl")
-    {
-        const std::optional<uint32_t> value = PlainNumber(sourceField.substr(wordStart + word.size()));
-        if (!value || *value > 0xFFFF)
-            return;   // an expression: the listing does not print its value
-        label.kind = ListingLabel::Kind::Const;
-        label.value = static_cast<uint16_t>(*value);
-    }
-    else
-    {
-        static const char* const kData[] = {"db", "dw", "dd", "ds", "dz", "dm", "dc", "dg", "dh", "defb", "defw", "defd",
-                                            "defs", "defm", "defg", "defh", "byte", "word", "block", "abyte", "abytec", "abytez"};
-        for (const char* data : kData)
-            if (word == data)
-                label.kind = ListingLabel::Kind::Data;
-    }
-
-    if (name[0] == '@')
-        name = name.substr(1);   // sjasmplus: '@' makes a global label of a name
-    else if (name[0] == '.')
-    {
-        if (parent.empty())
-            return;
-        name = parent + name;   // a local label belongs to the last global one
-    }
-    if (name.empty())
-        return;
-    if (label.kind != ListingLabel::Kind::Const && name.find('.') == std::string::npos)
-        parent = name;
-
-    for (const ListingLabel& known : _labels)
-        if (known.name == name)
-            return;   // the first definition wins (a file INCLUDEd twice)
-    label.name = std::move(name);
-    label.file = line.file;
-    label.lineNumber = line.lineNumber;
-    _labels.push_back(std::move(label));
-}
-
-void ListingParser::MapAddressRange(size_t lineIndex, uint32_t start, size_t count)
-{
-    for (size_t i = 0; i < count; i++)
-    {
-        uint32_t address = start + static_cast<uint32_t>(i);
-        if (address > 0xFFFF)
-            break;
-
-        _addressToLine[address] = static_cast<int32_t>(lineIndex);
-    }
-}
-
 void ListingParser::RecountStatistics()
 {
     _codeLineCount = 0;
     _totalBytes = 0;
+    _minAddress = 0xFFFF;
+    _maxAddress = 0;
 
     for (const auto& line : _lines)
     {
         if (line.hasCode)
-        {
             _codeLineCount++;
-            _totalBytes += line.bytes.size();
-        }
     }
-}
-
-/// endregion </Parsing>
-
-/// region <Token helpers>
-
-size_t ListingParser::NextToken(const std::string& line, size_t pos, std::string& token)
-{
-    while (pos < line.size() && std::isspace(static_cast<unsigned char>(line[pos])))
-        pos++;
-
-    size_t start = pos;
-    while (pos < line.size() && !std::isspace(static_cast<unsigned char>(line[pos])))
-        pos++;
-
-    token = line.substr(start, pos - start);
-
-    // Return the token start so callers can reconstruct the source tail
-    return start;
-}
-
-std::string ListingParser::TrimRight(const std::string& str)
-{
-    size_t end = str.size();
-    while (end > 0 && std::isspace(static_cast<unsigned char>(str[end - 1])))
-        end--;
-
-    return str.substr(0, end);
-}
-
-bool ListingParser::IsAllDigits(const std::string& str)
-{
-    if (str.empty())
-        return false;
-
-    return std::all_of(str.begin(), str.end(), [](unsigned char c) { return std::isdigit(c); });
-}
-
-bool ListingParser::IsHexDigit(char c)
-{
-    unsigned char uc = static_cast<unsigned char>(c);
-    return std::isdigit(uc) || (uc >= 'a' && uc <= 'f') || (uc >= 'A' && uc <= 'F');
-}
-
-bool ListingParser::IsHexPair(const std::string& str)
-{
-    return str.size() == 2 && IsHexDigit(str[0]) && IsHexDigit(str[1]);
-}
-
-bool ListingParser::IsHexString(const std::string& str)
-{
-    if (str.empty())
-        return false;
-
-    return std::all_of(str.begin(), str.end(), [](char c) { return IsHexDigit(c); });
-}
-
-uint32_t ListingParser::ParseHex32(const std::string& str)
-{
-    uint32_t value = 0;
-
-    for (char c : str)
+    for (const LineSpan& span : _module->spans)
     {
-        value <<= 4;
-
-        unsigned char uc = static_cast<unsigned char>(c);
-        if (uc >= '0' && uc <= '9')
-            value |= static_cast<uint32_t>(uc - '0');
-        else if (uc >= 'a' && uc <= 'f')
-            value |= static_cast<uint32_t>(uc - 'a' + 10);
-        else if (uc >= 'A' && uc <= 'F')
-            value |= static_cast<uint32_t>(uc - 'A' + 10);
+        _totalBytes += span.length;
+        const uint32_t last = span.address + span.length - 1;
+        _minAddress = std::min<uint16_t>(_minAddress, static_cast<uint16_t>(span.address));
+        if (last <= 0xFFFF)
+            _maxAddress = std::max<uint16_t>(_maxAddress, static_cast<uint16_t>(last));
     }
-
-    return value;
 }
 
-/// endregion </Token helpers>
+/// endregion </Statistics>

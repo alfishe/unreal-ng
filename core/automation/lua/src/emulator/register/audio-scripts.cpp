@@ -512,135 +512,82 @@ void LuaEmulator::RegisterAudioAndScripts(sol::state& lua)
         return result;
     });
 
-    // sjasmplus .lst source-listing navigation
-    lua.set_function("listing_load", [this](const std::string& path) -> sol::table {
+    // Source-level debug info: SourceControl and RunControl, the bodies REST gives; a refusal adds ok = false
+    auto sourceTable = [this](const SourceReply& reply) -> sol::table {
         sol::state_view lua_view(*_lua);
         sol::table result = lua_view.create_table();
-        Emulator* emulator = effectiveEmulator();
-        if (!emulator) { result["error"] = "no emulator"; return result; }
-        auto* ctx = emulator->GetContext();
-        ListingParser* parser = ctx && ctx->pDebugManager ? ctx->pDebugManager->GetListingParser() : nullptr;
-        if (!parser) { result["error"] = "listing parser not available"; return result; }
-
-        result["ok"] = parser->LoadListing(path);
-        if (result["ok"])
-        {
-            result["lines"] = static_cast<uint64_t>(parser->GetLineCount());
-            result["code_lines"] = static_cast<uint64_t>(parser->GetCodeLineCount());
-            result["total_bytes"] = static_cast<uint64_t>(parser->GetTotalBytes());
-            result["min_address"] = parser->GetMinAddress();
-            result["max_address"] = parser->GetMaxAddress();
-        }
+        for (const auto& [key, value] : reply.body.members)
+            result[key] = StateNodeToLua(lua_view.lua_state(), value);
+        result["ok"] = reply.Ok();
+        if (!reply.Ok())
+            result["error"] = reply.message;
         return result;
-    });
-
-    lua.set_function("listing_source_at", [this](sol::optional<unsigned> addressOpt) -> sol::table {
+    };
+    auto runTable = [this](const std::function<execution::RunReply(execution::RunControl&, const execution::Requester&)>& run)
+        -> sol::table {
         sol::state_view lua_view(*_lua);
         sol::table result = lua_view.create_table();
         Emulator* emulator = effectiveEmulator();
-        if (!emulator) { result["error"] = "no emulator"; return result; }
-        auto* ctx = emulator->GetContext();
-        ListingParser* parser = ctx && ctx->pDebugManager ? ctx->pDebugManager->GetListingParser() : nullptr;
-        if (!parser) { result["error"] = "listing parser not available"; return result; }
-        if (!parser->IsLoaded()) { result["error"] = "no listing loaded"; return result; }
-
-        Z80State* z80 = emulator->GetZ80State();
-        if (!z80) { result["error"] = "Z80 state not available"; return result; }
-
-        const uint16_t address = addressOpt.has_value() ? static_cast<uint16_t>(addressOpt.value()) : z80->pc;
-        const ListingLine* line = parser->FindLineByAddress(address);
-        result["found"] = line != nullptr;
-        if (line)
+        std::shared_ptr<Emulator> shared =
+            emulator ? EmulatorManager::GetInstance()->GetEmulator(emulator->GetId()) : nullptr;
+        if (!shared)
         {
-            result["line"] = line->lineNumber;
-            result["source"] = line->source;
-            result["has_code"] = line->hasCode;
-            if (line->hasCode)
-            {
-                result["address"] = line->addressStart;
-                result["address_end"] = line->addressEnd;
-            }
-        }
-        return result;
-    });
-
-    lua.set_function("listing_step_line", [this]() -> sol::table {
-        sol::state_view lua_view(*_lua);
-        sol::table result = lua_view.create_table();
-        Emulator* emulator = effectiveEmulator();
-        if (!emulator) { result["error"] = "no emulator"; return result; }
-        auto* ctx = emulator->GetContext();
-        if (!ctx || !ctx->pDebugManager) { result["error"] = "debug manager not available"; return result; }
-        ListingParser* parser = ctx->pDebugManager->GetListingParser();
-        if (!parser) { result["error"] = "listing parser not available"; return result; }
-        if (!parser->IsLoaded()) { result["error"] = "no listing loaded"; return result; }
-
-        Z80State* z80 = emulator->GetZ80State();
-        if (!z80) { result["error"] = "Z80 state not available"; return result; }
-
-        const ListingLine* startLine = parser->FindLineByAddress(z80->pc);
-        const int startLineNumber = startLine ? startLine->lineNumber : -1;
-
-        const unsigned maxTStates = ctx->config.frame * 100;
-        emulator->RunUntilCondition(
-            [parser, startLineNumber](const Z80State& state) {
-                const ListingLine* line = parser->FindLineByAddress(state.pc);
-                return line != nullptr && line->lineNumber != startLineNumber;
-            },
-            maxTStates);
-
-        z80 = emulator->GetZ80State();
-        const ListingLine* endLine = z80 ? parser->FindLineByAddress(z80->pc) : nullptr;
-        result["line_changed"] = endLine != nullptr && endLine->lineNumber != startLineNumber;
-        if (z80)
-            result["pc"] = z80->pc;
-        if (endLine)
-        {
-            result["line"] = endLine->lineNumber;
-            result["source"] = endLine->source;
-        }
-        return result;
-    });
-
-    lua.set_function("listing_run_to_line", [this](int lineNumber) -> sol::table {
-        sol::state_view lua_view(*_lua);
-        sol::table result = lua_view.create_table();
-        Emulator* emulator = effectiveEmulator();
-        if (!emulator) { result["error"] = "no emulator"; return result; }
-        auto* ctx = emulator->GetContext();
-        if (!ctx || !ctx->pDebugManager) { result["error"] = "debug manager not available"; return result; }
-        ListingParser* parser = ctx->pDebugManager->GetListingParser();
-        if (!parser) { result["error"] = "listing parser not available"; return result; }
-        if (!parser->IsLoaded()) { result["error"] = "no listing loaded"; return result; }
-
-        Z80State* z80 = emulator->GetZ80State();
-        if (!z80) { result["error"] = "Z80 state not available"; return result; }
-
-        const ListingLine* target = parser->FindNextCodeLine(lineNumber);
-        if (!target)
-        {
-            result["error"] = "no code line at or after line " + std::to_string(lineNumber);
+            result["ok"] = false;
+            result["error"] = "no emulator";
             return result;
         }
-
-        const uint16_t targetAddress = target->addressStart;
-        const bool alreadyAt = z80->pc == targetAddress;
-        if (!alreadyAt)
+        execution::script::Check(*emulator, execution::Origin::Lua);
+        execution::RunControl control(shared);
+        const execution::RunReply reply = run(control, execution::script::RequesterOf(*emulator, execution::Origin::Lua));
+        if (reply.status == execution::RunReply::Status::Revoked)
+            throw std::runtime_error(reply.message);
+        for (const auto& [key, value] : reply.body.members)
+            result[key] = StateNodeToLua(lua_view.lua_state(), value);
+        result["ok"] = reply.Ok();
+        if (!reply.Ok())
         {
-            const unsigned maxTStates = ctx->config.frame * 500;
-            emulator->RunUntilCondition(
-                [targetAddress](const Z80State& state) { return state.pc == targetAddress; }, maxTStates);
+            result["error"] = reply.message;
+            result["code"] = std::string(reply.Code());
         }
-
-        z80 = emulator->GetZ80State();
-        const bool reached = z80 && z80->pc == targetAddress;
-        result["reached"] = reached;
-        result["already_at"] = alreadyAt;
-        if (z80)
-            result["pc"] = z80->pc;
-        result["line"] = target->lineNumber;
-        result["source"] = target->source;
         return result;
+    };
+
+    lua.set_function("listing_load", [this, sourceTable](const std::string& path) -> sol::table {
+        Emulator* emulator = effectiveEmulator();
+        return sourceTable(SourceControl(emulator ? emulator->GetContext() : nullptr).Load(path));
+    });
+
+    lua.set_function("listing_status", [this, sourceTable]() -> sol::table {
+        Emulator* emulator = effectiveEmulator();
+        return sourceTable(SourceControl(emulator ? emulator->GetContext() : nullptr).Status());
+    });
+
+    lua.set_function("listing_source_at", [this, sourceTable](sol::optional<unsigned> addressOpt, sol::optional<int> context) -> sol::table {
+        Emulator* emulator = effectiveEmulator();
+        Z80State* z80 = emulator ? emulator->GetZ80State() : nullptr;
+        if (!addressOpt.has_value() && z80 == nullptr)
+        {
+            SourceReply refusal;
+            refusal.error = SourceControlError::NotAvailable;
+            refusal.message = "Z80 state not available";
+            return sourceTable(refusal);
+        }
+        const uint16_t address = addressOpt.has_value() ? static_cast<uint16_t>(addressOpt.value()) : z80->pc;
+        return sourceTable(SourceControl(emulator->GetContext()).SourceAt(address, context.value_or(5)));
+    });
+
+    lua.set_function("listing_step_line", [runTable](sol::optional<uint64_t> maxTStates) -> sol::table {
+        const uint64_t budget = maxTStates.value_or(0);
+        return runTable([budget](execution::RunControl& control, const execution::Requester& requester) {
+            return control.StepLine(requester, budget);
+        });
+    });
+
+    lua.set_function("listing_run_to_line", [runTable](int lineNumber, sol::optional<uint64_t> maxTStates) -> sol::table {
+        const uint64_t budget = maxTStates.value_or(0);
+        return runTable([lineNumber, budget](execution::RunControl& control, const execution::Requester& requester) {
+            return control.RunToLine(requester, lineNumber, budget);
+        });
     });
 
     // Port trace (PDR) bindings — runtime feature "porttrace"
