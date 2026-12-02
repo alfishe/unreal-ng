@@ -894,6 +894,7 @@ public:
     // region Source Listing (implementation: api/debug_api.cpp)
     ADD_METHOD_TO(EmulatorAPI::loadListing, "/api/v1/emulator/{id}/listing/load", drogon::Post);
     ADD_METHOD_TO(EmulatorAPI::listingSourceAt, "/api/v1/emulator/{id}/listing/source_at", drogon::Get);
+    ADD_METHOD_TO(EmulatorAPI::listingStatus, "/api/v1/emulator/{id}/listing/status", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::stepLine, "/api/v1/emulator/{id}/listing/step_line", drogon::Post);
     ADD_METHOD_TO(EmulatorAPI::runToLine, "/api/v1/emulator/{id}/listing/run_to_line", drogon::Post);
     // endregion Source Listing
@@ -2299,6 +2300,8 @@ void findMemory(const drogon::HttpRequestPtr& req, std::function<void(const drog
     // Source Listing
     void loadListing(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
                      const std::string& id) const;
+    void listingStatus(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+                       const std::string& id) const;
     void listingSourceAt(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
                          const std::string& id) const;
     void stepLine(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,

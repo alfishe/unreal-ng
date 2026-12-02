@@ -2985,6 +2985,55 @@ TEST_F(McpTools_Test, SourceAt_TextShowsTheLines)
         EXPECT_NE(result.text.find(part), std::string::npos) << part << " in: " << result.text;
 }
 
+/// With an SLD the line names its page, column and macro, a stale line says so, the load and status count the bytes
+TEST_F(McpTools_Test, SourceAt_SldFieldsAndStaleInTheText)
+{
+    Json::Value line;
+    line["line"] = 9;
+    line["file"] = "main.asm";
+    line["has_code"] = true;
+    line["address"] = 0x8004;
+    line["page"] = 2;
+    line["column"] = 5;
+    line["source"] = "border 2";
+    line["macro_file"] = "inc.asm";
+    line["macro_line"] = 4;
+    line["check"] = "differs";
+    line["stale"] = true;
+    Json::Value answer;
+    answer["address"] = 0x8004;
+    answer["line"] = line;
+    answer["context"].append(line);
+    _caller->routes["GET /api/v1/emulator/emu-1/listing/source_at?address=0x8004"] = {200, answer};
+
+    Json::Value args;
+    args["action"] = "source_at";
+    args["address"] = "0x8004";
+    mcp::ToolResult result = RunTool(*_registry, "manage_symbols", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    for (const char* part : {"main.asm:9:5 0x8004 page 2  border 2", "(macro inc.asm:4)", "STALE", "\n> main.asm:9"})
+        EXPECT_NE(result.text.find(part), std::string::npos) << part << " in: " << result.text;
+
+    Json::Value status;
+    status["loaded"] = true;
+    status["files"].append("/abs/main.sld");
+    status["files"].append("/abs/main.lst");
+    status["lines"] = 30;
+    status["min_address"] = 0x8000;
+    status["max_address"] = 0xC004;
+    status["check"]["matching"] = 12;
+    status["check"]["differing"] = 1;
+    status["check"]["unmapped"] = 0;
+    status["check"]["unchecked"] = 0;
+    _caller->routes["GET /api/v1/emulator/emu-1/listing/status"] = {200, status};
+    args = Json::Value();
+    args["action"] = "listing_status";
+    result = RunTool(*_registry, "manage_symbols", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    for (const char* part : {"/abs/main.sld /abs/main.lst", "12 match", "1 differ (stale"})
+        EXPECT_NE(result.text.find(part), std::string::npos) << part << " in: " << result.text;
+}
+
 // MCP-04: tap and combo forward count / gap_frames
 TEST_F(McpTools_Test, TypeInput_Tap_ForwardsCountAndGap)
 {

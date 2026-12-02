@@ -126,6 +126,7 @@
 #include <debugger/analyzers/osaware/osaware_event.h>
 #include <debugger/assembler/z80textassembler.h>
 #include <debugger/listing/listingparser.h>
+#include <debugger/listing/sourcecontrol.h>
 #include <emulator/platform.h>
 #include <emulator/ports/portdecoder.h>
 #include <emulator/config.h>

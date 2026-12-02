@@ -17,6 +17,7 @@
 #include <debugger/labels/symbolcontrol.h>
 #include <emulator/state/statenodejson.h>
 #include <debugger/listing/listingparser.h>
+#include <debugger/listing/sourcecontrol.h>
 #include <emulator/emulator.h>
 #include <emulator/emulatormanager.h>
 #include <emulator/execution/runcontrol.h>
@@ -25,6 +26,7 @@
 #include <emulator/platform.h>
 
 #include <cctype>
+#include <cstdio>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -2030,9 +2032,72 @@ void CLIProcessor::HandleAssemble(const ClientSession& session, const std::vecto
     session.SendResponse(ss.str());
 }
 
-// HandleListing — sjasmplus .lst source-listing navigation (mirrors the WebAPI
-// listing/load, listing/source_at, listing/step_line and listing/run_to_line
-// endpoints).
+namespace
+{
+const StateNode* Member(const StateNode& node, const char* key)
+{
+    return node.find(key);
+}
+
+constexpr const char* NEWLINE = CLIProcessor::NEWLINE;
+
+std::string Hex4(int64_t value)
+{
+    char text[8];
+    std::snprintf(text, sizeof(text), "$%04X", static_cast<unsigned>(value & 0xFFFF));
+    return text;
+}
+
+/// "main.asm:23:18  $C003-$C003 page 3  ld (hl),a  [stale]" for a SourceControl line node
+std::string ListingLineText(const StateNode& line)
+{
+    std::string text;
+    if (const StateNode* file = Member(line, "file"))
+        text += file->s + ":";
+    if (const StateNode* number = Member(line, "line"))
+        text += std::to_string(number->i);
+    if (const StateNode* column = Member(line, "column"))
+        text += ":" + std::to_string(column->i);
+    const StateNode* address = Member(line, "address");
+    const StateNode* end = Member(line, "address_end");
+    if (address != nullptr && end != nullptr)
+        text += "  " + Hex4(address->i) + "-" + Hex4(end->i);
+    if (const StateNode* page = Member(line, "page"))
+        text += " page " + std::to_string(page->i);
+    if (const StateNode* macroFile = Member(line, "macro_file"))
+        text += " (macro " + macroFile->s + ":" + std::to_string(Member(line, "macro_line") ? Member(line, "macro_line")->i : 0) + ")";
+    if (const StateNode* source = Member(line, "source"))
+        text += std::string(NEWLINE) + "  " + source->s;
+    if (const StateNode* stale = Member(line, "stale"); stale != nullptr && stale->b)
+        text += std::string(NEWLINE) + "  [stale: memory differs from the build]";
+    return text;
+}
+
+/// What is loaded, for `listing load` and `listing info`
+std::string ListingStatusText(const StateNode& body)
+{
+    std::stringstream ss;
+    if (const StateNode* files = Member(body, "files"))
+        for (const StateNode& file : files->items)
+            ss << "File: " << file.s << NEWLINE;
+    auto count = [&body](const char* key) { return Member(body, key) ? Member(body, key)->i : 0; };
+    ss << "Lines: " << count("lines") << " (" << count("code_lines") << " code), bytes: " << count("total_bytes") << NEWLINE;
+    ss << "Address range: " << Hex4(count("min_address")) << "-" << Hex4(count("max_address"));
+    if (const StateNode* device = Member(body, "device"))
+        ss << NEWLINE << "Device: " << (Member(*device, "page_count") ? Member(*device, "page_count")->i : 0) << " pages of "
+           << (Member(*device, "page_size") ? Member(*device, "page_size")->i : 0) << " bytes";
+    if (const StateNode* check = Member(body, "check"))
+    {
+        auto field = [check](const char* key) { return Member(*check, key) ? Member(*check, key)->i : 0; };
+        ss << NEWLINE << "Bytes vs memory: " << field("matching") << " match, " << field("differing") << " differ, "
+           << field("unmapped") << " unmapped, " << field("unchecked") << " unchecked";
+    }
+    return ss.str();
+}
+}  // namespace
+
+// HandleListing — source-level debug info (SourceControl; stepping through RunControl): the same verbs and refusals
+// as the WebAPI listing/load, listing/status, listing/source_at, listing/step_line and listing/run_to_line endpoints.
 void CLIProcessor::HandleListing(const ClientSession& session, const std::vector<std::string>& args)
 {
     auto emulator = GetSelectedEmulator(session);
@@ -2041,93 +2106,46 @@ void CLIProcessor::HandleListing(const ClientSession& session, const std::vector
         session.SendResponse("No emulator selected.");
         return;
     }
-
-    auto* ctx = emulator->GetContext();
-    if (!ctx || !ctx->pDebugManager)
-    {
-        session.SendResponse("Debug manager not available.");
-        return;
-    }
-
-    ListingParser* parser = ctx->pDebugManager->GetListingParser();
-    if (!parser)
-    {
-        session.SendResponse("Listing parser not available.");
-        return;
-    }
-
+    EmulatorContext* ctx = emulator->GetContext();
+    SourceControl control(ctx);
     const std::string subcommand = args.empty() ? "info" : args[0];
 
     if (subcommand == "load")
     {
         if (args.size() < 2)
         {
-            session.SendResponse("Usage: listing load <path>");
+            session.SendResponse("Usage: listing load <path>   (an sjasmplus .lst or .sld; the other file beside it too)");
             return;
         }
-
-        if (parser->LoadListing(args[1]))
-        {
-            std::stringstream ss;
-            ss << std::dec;
-            ss << "Loaded " << parser->GetLineCount() << " lines (" << parser->GetCodeLineCount()
-               << " code, " << parser->GetTotalBytes() << " bytes)" << NEWLINE;
-            ss << std::hex << std::uppercase << std::setfill('0');
-            ss << "Address range: $" << std::setw(4) << parser->GetMinAddress() << "-$" << std::setw(4)
-               << parser->GetMaxAddress() << NEWLINE;
-            session.SendResponse(ss.str());
-        }
-        else
-        {
-            session.SendResponse("Failed to load listing: " + args[1]);
-        }
+        const SourceReply reply = control.Load(args[1]);
+        session.SendResponse(reply.Ok() ? "Loaded" + std::string(NEWLINE) + ListingStatusText(reply.body) : "Error: " + reply.message);
         return;
     }
 
     if (subcommand == "clear")
     {
-        parser->Clear();
+        if (ctx != nullptr && ctx->pDebugManager != nullptr && ctx->pDebugManager->GetListingParser() != nullptr)
+            ctx->pDebugManager->GetListingParser()->Clear();
         session.SendResponse("Listing cleared.");
         return;
     }
 
-    if (subcommand == "info")
+    if (subcommand == "info" || subcommand == "status")
     {
-        if (!parser->IsLoaded())
-        {
+        const SourceReply reply = control.Status();
+        if (!reply.Ok())
+            session.SendResponse("Error: " + reply.message);
+        else if (const StateNode* loaded = Member(reply.body, "loaded"); loaded == nullptr || !loaded->b)
             session.SendResponse("No listing loaded. Use 'listing load <path>' first.");
-            return;
-        }
-
-        std::stringstream ss;
-        ss << std::dec;
-        ss << "Source: " << parser->GetSourcePath() << NEWLINE;
-        ss << "Lines: " << parser->GetLineCount() << " (" << parser->GetCodeLineCount() << " code)" << NEWLINE;
-        ss << "Bytes: " << parser->GetTotalBytes() << NEWLINE;
-        ss << std::hex << std::uppercase << std::setfill('0');
-        ss << "Address range: $" << std::setw(4) << parser->GetMinAddress() << "-$" << std::setw(4)
-           << parser->GetMaxAddress();
-        session.SendResponse(ss.str());
-        return;
-    }
-
-    if (!parser->IsLoaded())
-    {
-        session.SendResponse("No listing loaded. Use 'listing load <path>' first.");
-        return;
-    }
-
-    Z80State* z80State = emulator->GetZ80State();
-    if (!z80State)
-    {
-        session.SendResponse("Z80 state not available.");
+        else
+            session.SendResponse(ListingStatusText(reply.body));
         return;
     }
 
     if (subcommand == "source" || subcommand == "source_at")
     {
-        // Address defaults to PC
-        uint16_t address = z80State->pc;
+        Z80State* z80State = emulator->GetZ80State();
+        uint16_t address = z80State != nullptr ? z80State->pc : 0;
         if (args.size() >= 2)
         {
             try
@@ -2135,10 +2153,10 @@ void CLIProcessor::HandleListing(const ClientSession& session, const std::vector
                 const std::string& addrStr = args[1];
                 if (addrStr.rfind("0x", 0) == 0 || addrStr.rfind("0X", 0) == 0)
                     address = static_cast<uint16_t>(std::stoul(addrStr.substr(2), nullptr, 16));
-                else if (addrStr[0] == '$')
+                else if (addrStr[0] == '$' || addrStr[0] == '#')
                     address = static_cast<uint16_t>(std::stoul(addrStr.substr(1), nullptr, 16));
                 else
-                    address = static_cast<uint16_t>(std::stoul(addrStr, nullptr, 0));
+                    address = static_cast<uint16_t>(std::stoul(addrStr, nullptr, 10));
             }
             catch (...)
             {
@@ -2146,114 +2164,62 @@ void CLIProcessor::HandleListing(const ClientSession& session, const std::vector
                 return;
             }
         }
-
-        const ListingLine* line = parser->FindLineByAddress(address);
-        if (!line)
+        else if (z80State == nullptr)
         {
-            std::stringstream ss;
-            ss << std::hex << std::uppercase << std::setfill('0');
-            ss << "No source line covers $" << std::setw(4) << address;
-            session.SendResponse(ss.str());
+            session.SendResponse("Z80 state not available.");
             return;
         }
-
-        std::stringstream ss;
-        ss << std::hex << std::uppercase << std::setfill('0');
-        ss << "Line " << std::dec << line->lineNumber;
-        if (line->hasCode)
-            ss << "  $" << std::hex << std::setw(4) << line->addressStart << "-$" << std::setw(4) << line->addressEnd;
-        ss << NEWLINE;
-        ss << "  " << line->source;
-        session.SendResponse(ss.str());
+        const SourceReply reply = control.SourceAt(address, 0);
+        if (!reply.Ok())
+        {
+            const StateNode* hint = Member(reply.body, "hint");
+            session.SendResponse("Error: " + reply.message + " (" + Hex4(address) + ")" +
+                                 (hint != nullptr ? std::string(NEWLINE) + hint->s : std::string()));
+            return;
+        }
+        session.SendResponse(ListingLineText(*Member(reply.body, "line")));
         return;
     }
 
-    if (subcommand == "stepline" || subcommand == "step_line")
+    const bool step = subcommand == "stepline" || subcommand == "step_line";
+    const bool runTo = subcommand == "runtoline" || subcommand == "run_to_line";
+    if (step || runTo)
     {
-        // Stop on the first instruction whose listing line differs from the starting line
-        const ListingLine* startLine = parser->FindLineByAddress(z80State->pc);
-        const int startLineNumber = startLine ? startLine->lineNumber : -1;
-
-        const unsigned maxTStates = ctx->config.frame * 100;  // ~2 s of emulated time
-        emulator->RunUntilCondition(
-            [parser, startLineNumber](const Z80State& state) {
-                const ListingLine* line = parser->FindLineByAddress(state.pc);
-                return line != nullptr && line->lineNumber != startLineNumber;
-            },
-            maxTStates);
-
-        z80State = emulator->GetZ80State();
-        const ListingLine* endLine = z80State ? parser->FindLineByAddress(z80State->pc) : nullptr;
-        const bool lineChanged = endLine != nullptr && endLine->lineNumber != startLineNumber;
-
-        std::stringstream ss;
-        ss << (lineChanged ? "Stepped to a different source line" : "Stopped without reaching a different source line")
-           << NEWLINE;
-        if (endLine)
-            ss << "Line " << endLine->lineNumber << ": " << endLine->source << NEWLINE;
-        if (z80State)
-        {
-            ss << std::hex << std::uppercase << std::setfill('0');
-            ss << "PC: $" << std::setw(4) << z80State->pc;
-        }
-        session.SendResponse(ss.str());
-        return;
-    }
-
-    if (subcommand == "runtoline" || subcommand == "run_to_line")
-    {
-        if (args.size() < 2)
-        {
-            session.SendResponse("Usage: listing runtoline <line>");
-            return;
-        }
-
         int lineNumber = 0;
-        try
+        if (runTo)
         {
-            lineNumber = std::stoi(args[1]);
+            if (args.size() < 2)
+            {
+                session.SendResponse("Usage: listing runtoline <line>");
+                return;
+            }
+            try
+            {
+                lineNumber = std::stoi(args[1]);
+            }
+            catch (...)
+            {
+                session.SendResponse("Invalid line number.");
+                return;
+            }
         }
-        catch (...)
+        if (RunControlHeld(session, emulator))
+            return;
+        execution::RunControl run(emulator);
+        const execution::RunReply reply = step ? run.StepLine(CliRequester(ctx), 0) : run.RunToLine(CliRequester(ctx), lineNumber, 0);
+        if (!reply.Ok())
         {
-            session.SendResponse("Invalid line number.");
+            session.SendResponse("Error: " + reply.message);
             return;
         }
-
-        const ListingLine* target = parser->FindNextCodeLine(lineNumber);
-        if (!target)
-        {
-            session.SendResponse("No code line at or after line " + std::to_string(lineNumber) +
-                                 " in loaded listing");
-            return;
-        }
-
-        const uint16_t targetAddress = target->addressStart;
-        const bool alreadyAt = z80State->pc == targetAddress;
-
-        if (!alreadyAt)
-        {
-            const unsigned maxTStates = ctx->config.frame * 500;  // ~10 s of emulated time
-            emulator->RunUntilCondition(
-                [targetAddress](const Z80State& state) { return state.pc == targetAddress; }, maxTStates);
-        }
-
-        z80State = emulator->GetZ80State();
-        const bool reached = z80State && z80State->pc == targetAddress;
-
-        std::stringstream ss;
-        ss << (alreadyAt ? "Already at target line" : (reached ? "Reached target line"
-                                                                : "Safety limit reached before target line"))
-           << NEWLINE;
-        ss << "Target: line " << target->lineNumber << ": " << target->source << NEWLINE;
-        if (z80State)
-        {
-            ss << std::hex << std::uppercase << std::setfill('0');
-            ss << "PC: $" << std::setw(4) << z80State->pc;
-        }
-        session.SendResponse(ss.str());
+        std::string text = reply.message;
+        if (const StateNode* line = Member(reply.body, step ? "to_line" : "target_line"))
+            text += std::string(NEWLINE) + ListingLineText(*line);
+        if (Z80State* z80State = emulator->GetZ80State())
+            text += std::string(NEWLINE) + "PC: " + Hex4(z80State->pc);
+        session.SendResponse(text);
         return;
     }
 
-    session.SendResponse("Unknown subcommand: " + subcommand +
-                         " (expected load|clear|info|source|stepline|runtoline)");
+    session.SendResponse("Unknown subcommand: " + subcommand + " (expected load|clear|info|source|stepline|runtoline)");
 }

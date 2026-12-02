@@ -113,6 +113,7 @@
 #include <debugger/analyzers/coverage/coverageexport.h>
 #include <debugger/assembler/z80textassembler.h>
 #include <debugger/listing/listingparser.h>
+#include <debugger/listing/sourcecontrol.h>
 #include <emulator/platform.h>
 #include <emulator/ports/portdecoder.h>
 #include <emulator/config.h>
@@ -592,6 +593,47 @@ inline pybind11::dict PythonRunUntil(Emulator& self, const pybind11::kwargs& kwa
     d = StateNodeToPy(reply.body).cast<py::dict>();
     d["ok"] = true;
     return d;
+}
+
+/// A SourceControl reply: the body, ok = True; a refusal: ok = False, error = the message (and the hint)
+inline pybind11::object SourceReplyPy(const SourceReply& reply)
+{
+    namespace py = pybind11;
+    py::dict d = StateNodeToPy(reply.body).cast<py::dict>();
+    d["ok"] = reply.Ok();
+    if (!reply.Ok())
+        d["error"] = reply.message;
+    return std::move(d);
+}
+
+/// A source-level run (step_line, run_to_line) through RunControl, the GIL released while it runs; the body, ok
+inline pybind11::object ListingRunPy(
+    Emulator& self, const std::function<execution::RunReply(execution::RunControl&, const execution::Requester&)>& run)
+{
+    namespace py = pybind11;
+    py::dict d;
+    std::shared_ptr<Emulator> shared = EmulatorManager::GetInstance()->GetEmulator(self.GetId());
+    if (!shared)
+    {
+        d["ok"] = false;
+        d["error"] = "no emulator";
+        return std::move(d);
+    }
+    execution::script::Check(self, execution::Origin::Python);
+    const execution::Requester requester = execution::script::RequesterOf(self, execution::Origin::Python);
+    execution::RunReply reply;
+    {
+        py::gil_scoped_release release;
+        execution::RunControl control(shared);
+        reply = run(control, requester);
+    }
+    if (reply.status == execution::RunReply::Status::Revoked)
+        throw std::runtime_error(reply.message);
+    d = StateNodeToPy(reply.body).cast<py::dict>();
+    d["ok"] = reply.Ok();
+    if (!reply.Ok())
+        d["error"] = reply.message;
+    return std::move(d);
 }
 
 /// One symbol verb through SymbolControl: keyword arguments as options (a list as a comma list), the reply's body; a
@@ -9606,123 +9648,41 @@ namespace PythonBindings
             return d;
         }, "Resolve a label name to its address, or an address to label(s)", py::arg("query"), py::arg("cpu") = "")
 
-        .def("listing_load", [](Emulator& self, const std::string& path) -> py::dict {
-            py::dict d;
-            auto* ctx = self.GetContext();
-            ListingParser* parser = ctx && ctx->pDebugManager ? ctx->pDebugManager->GetListingParser() : nullptr;
-            if (!parser) { d["error"] = "listing parser not available"; return d; }
+        // Source-level debug info: SourceControl and RunControl, the bodies REST gives; a refusal adds ok = False
+        .def("listing_load", [](Emulator& self, const std::string& path) -> py::object {
+            return SourceReplyPy(SourceControl(self.GetContext()).Load(path));
+        }, "Load an sjasmplus listing (.lst) or SLD (--sld) and the other file of the build beside it", py::arg("path"))
 
-            d["ok"] = parser->LoadListing(path);
-            if (d["ok"].cast<bool>())
-            {
-                d["lines"] = static_cast<uint64_t>(parser->GetLineCount());
-                d["code_lines"] = static_cast<uint64_t>(parser->GetCodeLineCount());
-                d["total_bytes"] = static_cast<uint64_t>(parser->GetTotalBytes());
-                d["min_address"] = parser->GetMinAddress();
-                d["max_address"] = parser->GetMaxAddress();
-            }
-            return d;
-        }, "Load a sjasmplus .lst source listing", py::arg("path"))
+        .def("listing_status", [](Emulator& self) -> py::object {
+            return SourceReplyPy(SourceControl(self.GetContext()).Status());
+        }, "What is loaded and the build's bytes against memory")
 
-        .def("listing_source_at", [](Emulator& self, py::object addressValue) -> py::dict {
-            py::dict d;
-            auto* ctx = self.GetContext();
-            ListingParser* parser = ctx && ctx->pDebugManager ? ctx->pDebugManager->GetListingParser() : nullptr;
-            if (!parser) { d["error"] = "listing parser not available"; return d; }
-            if (!parser->IsLoaded()) { d["error"] = "no listing loaded"; return d; }
-
+        .def("listing_source_at", [](Emulator& self, py::object addressValue, int context) -> py::object {
             Z80State* z80 = self.GetZ80State();
-            if (!z80) { d["error"] = "Z80 state not available"; return d; }
-
+            if (addressValue.is_none() && z80 == nullptr)
+            {
+                py::dict d;
+                d["ok"] = false;
+                d["error"] = "Z80 state not available";
+                return std::move(d);
+            }
             const uint16_t address = addressValue.is_none() ? z80->pc : addressValue.cast<uint16_t>();
-            const ListingLine* line = parser->FindLineByAddress(address);
-            d["found"] = line != nullptr;
-            if (line)
-            {
-                d["line"] = line->lineNumber;
-                d["source"] = line->source;
-                d["has_code"] = line->hasCode;
-                if (line->hasCode)
-                {
-                    d["address"] = line->addressStart;
-                    d["address_end"] = line->addressEnd;
-                }
-            }
-            return d;
-        }, "Source line for an address (default: PC)", py::arg("address") = py::none())
+            return SourceReplyPy(SourceControl(self.GetContext()).SourceAt(address, context));
+        }, "Source line of the byte at an address (default: PC) in the page mapped there", py::arg("address") = py::none(),
+           py::arg("context") = 5)
 
-        .def("listing_step_line", [](Emulator& self) -> py::dict {
-            py::dict d;
-            auto* ctx = self.GetContext();
-            if (!ctx || !ctx->pDebugManager) { d["error"] = "debug manager not available"; return d; }
-            ListingParser* parser = ctx->pDebugManager->GetListingParser();
-            if (!parser) { d["error"] = "listing parser not available"; return d; }
-            if (!parser->IsLoaded()) { d["error"] = "no listing loaded"; return d; }
+        .def("listing_step_line", [](Emulator& self, uint64_t maxTStates) -> py::object {
+            return ListingRunPy(self, [maxTStates](execution::RunControl& control, const execution::Requester& requester) {
+                return control.StepLine(requester, maxTStates);
+            });
+        }, "Step to the next source line (RunControl::StepLine)", py::arg("max_tstates") = 0)
 
-            Z80State* z80 = self.GetZ80State();
-            if (!z80) { d["error"] = "Z80 state not available"; return d; }
-
-            const ListingLine* startLine = parser->FindLineByAddress(z80->pc);
-            const int startLineNumber = startLine ? startLine->lineNumber : -1;
-
-            const unsigned maxTStates = ctx->config.frame * 100;
-            self.RunUntilCondition(
-                [parser, startLineNumber](const Z80State& state) {
-                    const ListingLine* line = parser->FindLineByAddress(state.pc);
-                    return line != nullptr && line->lineNumber != startLineNumber;
-                },
-                maxTStates);
-
-            z80 = self.GetZ80State();
-            const ListingLine* endLine = z80 ? parser->FindLineByAddress(z80->pc) : nullptr;
-            d["line_changed"] = endLine != nullptr && endLine->lineNumber != startLineNumber;
-            if (z80)
-                d["pc"] = z80->pc;
-            if (endLine)
-            {
-                d["line"] = endLine->lineNumber;
-                d["source"] = endLine->source;
-            }
-            return d;
-        }, "Step to the next source line")
-
-        .def("listing_run_to_line", [](Emulator& self, int lineNumber) -> py::dict {
-            py::dict d;
-            auto* ctx = self.GetContext();
-            if (!ctx || !ctx->pDebugManager) { d["error"] = "debug manager not available"; return d; }
-            ListingParser* parser = ctx->pDebugManager->GetListingParser();
-            if (!parser) { d["error"] = "listing parser not available"; return d; }
-            if (!parser->IsLoaded()) { d["error"] = "no listing loaded"; return d; }
-
-            Z80State* z80 = self.GetZ80State();
-            if (!z80) { d["error"] = "Z80 state not available"; return d; }
-
-            const ListingLine* target = parser->FindNextCodeLine(lineNumber);
-            if (!target)
-            {
-                d["error"] = "no code line at or after line " + std::to_string(lineNumber);
-                return d;
-            }
-
-            const uint16_t targetAddress = target->addressStart;
-            const bool alreadyAt = z80->pc == targetAddress;
-            if (!alreadyAt)
-            {
-                const unsigned maxTStates = ctx->config.frame * 500;
-                self.RunUntilCondition(
-                    [targetAddress](const Z80State& state) { return state.pc == targetAddress; }, maxTStates);
-            }
-
-            z80 = self.GetZ80State();
-            const bool reached = z80 && z80->pc == targetAddress;
-            d["reached"] = reached;
-            d["already_at"] = alreadyAt;
-            if (z80)
-                d["pc"] = z80->pc;
-            d["line"] = target->lineNumber;
-            d["source"] = target->source;
-            return d;
-        }, "Run until PC reaches the first code byte of a listing line", py::arg("line"));
+        .def("listing_run_to_line", [](Emulator& self, int lineNumber, uint64_t maxTStates) -> py::object {
+            return ListingRunPy(self, [lineNumber, maxTStates](execution::RunControl& control, const execution::Requester& requester) {
+                return control.RunToLine(requester, lineNumber, maxTStates);
+            });
+        }, "Run until PC reaches the first code byte of a listing line (RunControl::RunToLine)", py::arg("line"),
+           py::arg("max_tstates") = 0);
 
         // Port trace (PDR) bindings — runtime feature "porttrace"
         registerPortTraceBindings(emulatorClass);

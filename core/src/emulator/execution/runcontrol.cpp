@@ -10,6 +10,7 @@
 #include "debugger/debugmanager.h"
 #include "debugger/keyboard/debugkeyboardmanager.h"
 #include "debugger/listing/listingparser.h"
+#include "debugger/listing/sourcecontrol.h"
 #include "debugger/targets/gscardtarget.h"
 #include "debugger/ttd/ttdcontrol.h"
 #include "debugger/watch/framewatch.h"
@@ -964,21 +965,10 @@ uint64_t Budget(Emulator& emulator, uint64_t maxTStates, unsigned frames)
     return std::min<uint64_t>(maxTStates, 700000000ull);
 }
 
-StateNode ListingLineNode(const ListingLine& line)
+/// A listing line for a step reply; with `at`, the fields of the byte the step stopped on (page, columns, stale)
+StateNode ListingLineNode(const ListingLine& line, const ListingParser& parser, const ListingSource* at = nullptr)
 {
-    StateNode node = StateNode::Object();
-    node["line"] = line.lineNumber;
-    if (!line.file.empty())
-        node["file"] = line.file;
-    node["has_code"] = line.hasCode;
-    if (line.hasCode)
-    {
-        node["address"] = static_cast<int>(line.addressStart);
-        node["address_end"] = static_cast<int>(line.addressEnd);
-        node["size"] = static_cast<int64_t>(line.bytes.size());
-    }
-    node["source"] = line.source;
-    return node;
+    return SourceControl::LineNode(line, parser, at);
 }
 
 /// The loaded listing, or the refusal: Failed without a debug manager, Conflict "No listing loaded"
@@ -1130,27 +1120,30 @@ RunReply RunControl::StepLine(const Requester& requester, uint64_t maxTStates)
         refusal.message = "Z80 state not available";
         return refusal;
     }
+    // Lines by identity: the same number in another file, or the same address in another page, is another line
     const ListingLine* startLine = parser->FindLineByAddress(z80->pc);
-    const int startLineNumber = startLine != nullptr ? startLine->lineNumber : -1;
     // The first instruction on another listing line; from an uncovered PC, the first covered one
     _emulator->RunUntilCondition(
-        [parser, startLineNumber](const Z80State& state) {
+        [parser, startLine](const Z80State& state) {
             const ListingLine* line = parser->FindLineByAddress(state.pc);
-            return line != nullptr && line->lineNumber != startLineNumber;
+            return line != nullptr && line != startLine;
         },
         Budget(*_emulator, maxTStates, 100));
     z80 = _emulator->GetZ80State();
-    const ListingLine* endLine = z80 != nullptr ? parser->FindLineByAddress(z80->pc) : nullptr;
-    const bool lineChanged = endLine != nullptr && endLine->lineNumber != startLineNumber;
+    const ListingSource end = z80 != nullptr ? parser->SourceAt(z80->pc) : ListingSource{};
+    const bool lineChanged = end.line != nullptr && end.line != startLine;
     RunReply reply =
         Finish(lineChanged ? "Stepped to a different source line" : "Stopped without reaching a different source line");
     if (!reply.Ok())
         return reply;
     reply.body["line_changed"] = lineChanged;
     if (startLine != nullptr)
-        reply.body["from_line"] = ListingLineNode(*startLine);
-    if (endLine != nullptr)
-        reply.body["to_line"] = ListingLineNode(*endLine);
+        reply.body["from_line"] = ListingLineNode(*startLine, *parser);
+    if (end.line != nullptr)
+    {
+        reply.body["to_line"] = ListingLineNode(*end.line, *parser, &end);
+        reply.body["stale"] = end.Stale();
+    }
     return reply;
 }
 
@@ -1180,13 +1173,18 @@ RunReply RunControl::RunToLine(const Requester& requester, int line, uint64_t ma
         refusal.message = "Z80 state not available";
         return refusal;
     }
+    // At the line's first byte, and in its page when the debug info has pages (the same address in another page is
+    // another line)
     const uint16_t address = target->addressStart;
-    const bool alreadyAt = z80->pc == address;
+    auto atTarget = [parser, target, address](uint16_t pc) {
+        return pc == address && (target->page < 0 || parser->FindLineByAddress(pc) == target);
+    };
+    const bool alreadyAt = atTarget(z80->pc);
     if (!alreadyAt)
-        _emulator->RunUntilCondition([address](const Z80State& state) { return state.pc == address; },
+        _emulator->RunUntilCondition([&atTarget](const Z80State& state) { return atTarget(state.pc); },
                                      Budget(*_emulator, maxTStates, 500));
     z80 = _emulator->GetZ80State();
-    const bool reached = z80 != nullptr && z80->pc == address;
+    const bool reached = z80 != nullptr && atTarget(z80->pc);
     RunReply reply = Finish(alreadyAt ? "Already at target line"
                                       : reached ? "Reached target line" : "Safety limit reached before target line");
     if (!reply.Ok())
@@ -1194,7 +1192,14 @@ RunReply RunControl::RunToLine(const Requester& requester, int line, uint64_t ma
     reply.body["status"] = reached ? "success" : "timeout";
     reply.body["reached"] = reached;
     reply.body["already_at"] = alreadyAt;
-    reply.body["target_line"] = ListingLineNode(*target);
+    if (reached)
+    {
+        const ListingSource at = parser->SourceAt(z80->pc);
+        reply.body["target_line"] = ListingLineNode(*target, *parser, at.line == target ? &at : nullptr);
+        reply.body["stale"] = at.Stale();
+    }
+    else
+        reply.body["target_line"] = ListingLineNode(*target, *parser);
     return reply;
 }
 

@@ -1,0 +1,42 @@
+# file opened: main.asm
+ 1    0000              ; Source-level debug info fixture (unreal-asm tests/debuginfo): sjasmplus 1.23.1
+ 2    0000              ;   sjasmplus --fullpath=off --sld=main.sld --lst=main.lst main.asm
+ 3    0000                  DEVICE ZXSPECTRUM128
+ 4    0000                  SLDOPT COMMENT break, log
+ 5    0000                  ORG #8000
+ 6    8000                  INCLUDE "inc.asm"
+# file opened: inc.asm
+ 1+   8000              ; Included by main.asm: a macro and a routine
+ 2+   8000                  MACRO border c
+ 3+   8000 ~                    ld a,c
+ 4+   8000 ~                    out (254),a
+ 5+   8000                  ENDM
+ 6+   8000              helper:
+ 7+   8000 C9               ret
+ 8+   8001
+# file closed: inc.asm
+ 7    8001              main:
+ 8    8001 F3               di
+ 9    8002                  border 2        ; log "border"
+ 9    8002 3E 02       >        ld a,2
+ 9    8004 D3 FE       >        out (254),a
+10    8006 CD 00 80         call helper     ; break
+11    8009              .loop:
+12    8009 18 FE            jr .loop
+13    800B 01 02 03 04  table: db 1,2,3,4,5,6,7,8,9
+13    800F 05 06 07 08
+13    8013 09
+14    8014                  SLOT 3
+15    8014                  PAGE 1
+16    8014                  ORG #C000
+17    C000              inpage1:
+18    C000 00               nop
+19    C001 C9               ret
+20    C002                  PAGE 3
+21    C002                  ORG #C000
+22    C000              inpage3:
+23    C000 21 0B 80         ld hl,table
+23    C003 77             ld (hl),a
+24    C004 C9               ret
+25    C005
+# file closed: main.asm
