@@ -60,19 +60,43 @@ bool NamedPipe::fail(const std::string& why)
 
 #ifndef _WIN32
 
-std::string NamedPipe::readerPath(const std::string& path)
+std::string NamedPipe::readerPath() const
 {
-    return path;
+    return _readerFd >= 0 ? "pipe:" + std::to_string(_readerFd) : std::string();
 }
 
 bool NamedPipe::create(const std::string& path)
 {
+    close();
     _path = path;
+    _failed = false;
+    _lastError.clear();
     std::signal(SIGPIPE, SIG_IGN);  // a reader gone is an EPIPE from write(), not a signal
-    ::unlink(path.c_str());
-    if (mkfifo(path.c_str(), 0600) != 0)
+    int fds[2] = {-1, -1};
+    if (::pipe(fds) != 0)
         return fail("Cannot make the pipe '" + path + "': " + std::strerror(errno));
+    // Both ends out of every other child; the spawner hands the reader's end to its own. The writer's end stays
+    // non-blocking: no write waits without looking at the abort flag
+    for (const int fd : fds)
+        fcntl(fd, F_SETFD, fcntl(fd, F_GETFD, 0) | FD_CLOEXEC);
+    fcntl(fds[1], F_SETFL, fcntl(fds[1], F_GETFL, 0) | O_NONBLOCK);
+    _readerFd = fds[0];
+    _fd = fds[1];
     return true;
+}
+
+int NamedPipe::readerDescriptor() const
+{
+    return _readerFd;
+}
+
+void NamedPipe::releaseReader()
+{
+    if (_readerFd >= 0)
+    {
+        ::close(_readerFd);
+        _readerFd = -1;
+    }
 }
 
 bool NamedPipe::tryOpenForWrite()
@@ -81,14 +105,7 @@ bool NamedPipe::tryOpenForWrite()
         return true;
     if (_failed)
         return false;
-    // Non-blocking: ENXIO while no reader has the FIFO open. The descriptor stays non-blocking: no write waits
-    // without looking at the abort flag
-    _fd = ::open(_path.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
-    if (_fd >= 0)
-        return true;
-    if (errno == ENXIO || errno == EINTR)
-        return false;
-    return fail("Cannot open pipe '" + _path + "': " + std::strerror(errno));
+    return fail("Pipe '" + _path + "' is not open");
 }
 
 bool NamedPipe::openForWriteTimeout(int timeoutMs, const std::atomic<bool>* abortFlag)
@@ -162,11 +179,11 @@ void NamedPipe::close()
         ::close(_fd);
         _fd = -1;
     }
+    releaseReader();
 }
 
-void NamedPipe::remove(const std::string& path)
+void NamedPipe::remove(const std::string&)
 {
-    ::unlink(path.c_str());
 }
 
 bool NamedPipe::isOpen() const
@@ -228,9 +245,26 @@ OVERLAPPED* Overlapped(std::vector<unsigned char>& storage)
 }
 }  // namespace
 
-std::string NamedPipe::readerPath(const std::string& path)
+namespace
 {
-    return "\\\\.\\pipe\\" + path;
+std::string PipePath(const std::string& name)
+{
+    return "\\\\.\\pipe\\" + name;
+}
+}  // namespace
+
+std::string NamedPipe::readerPath() const
+{
+    return _path.empty() ? std::string() : PipePath(_path);
+}
+
+int NamedPipe::readerDescriptor() const
+{
+    return -1;
+}
+
+void NamedPipe::releaseReader()
+{
 }
 
 bool NamedPipe::create(const std::string& path)
@@ -246,7 +280,7 @@ bool NamedPipe::create(const std::string& path)
     SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};  // not inherited by children
     // One instance, made first by us (a name taken by another process is refused, not shared); remote clients refused.
     // No output buffer of its own: the system's quota; the overlapped writes never block the writer
-    HANDLE handle = CreateNamedPipeW(Widen(readerPath(path)).c_str(),
+    HANDLE handle = CreateNamedPipeW(Widen(PipePath(path)).c_str(),
                                      PIPE_ACCESS_OUTBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
                                      PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 65536, 0, 0,
                                      &attributes);

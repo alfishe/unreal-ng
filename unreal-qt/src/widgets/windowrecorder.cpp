@@ -7,7 +7,6 @@
 #include <QPainter>
 #include <QProcess>
 #include <QStandardPaths>
-#include <QTemporaryDir>
 #include <QTimer>
 
 #include <algorithm>
@@ -24,6 +23,10 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+
+#ifdef Q_OS_UNIX
+#include <fcntl.h>
+#endif
 
 #include "devicescreenwrapper.h"
 #include "emulator/emulator.h"
@@ -374,10 +377,9 @@ struct WindowRecorder::Writer
     std::string nativeCodec = "h264";
     uint32_t audioRate = 44100;
     bool audio = false;
-    /// The sound goes into the same ffmpeg through this pipe (no muxing afterwards): a FIFO in soundDir (Unix), a
-    /// named pipe (Windows). Null: the sound goes to a file, muxed at the end
+    /// The sound goes into the same ffmpeg through this pipe (no muxing afterwards): an anonymous pipe whose reader
+    /// end ffmpeg inherits (Unix), a named pipe (Windows). Null: the sound goes to a file, muxed at the end
     std::shared_ptr<NamedPipe> soundPipe;
-    std::shared_ptr<QTemporaryDir> soundDir;  ///< the FIFO's private directory (this user's alone), removed with it
     std::atomic<uint64_t> framesDone{0};
     /// The writer thread's helpers for a frame's rows (made once: three threads started for every frame cost more
     /// than the rows at 1080p)
@@ -1115,8 +1117,19 @@ struct WindowRecorder::Writer
         }
         QProcess process;
         process.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+#ifdef Q_OS_UNIX
+        // ffmpeg reads the sound from the pipe's reader end ("pipe:N"): kept open across its exec (close-on-exec off
+        // in the child alone); ours goes once it runs
+        if (soundPipe && soundPipe->readerDescriptor() >= 0)
+        {
+            const int readerEnd = soundPipe->readerDescriptor();
+            process.setChildProcessModifier([readerEnd]() { fcntl(readerEnd, F_SETFD, 0); });
+        }
+#endif
         if (!inProcess)
             process.start(ffmpeg, args);
+        if (soundPipe)
+            soundPipe->releaseReader();
         QFile sound;
         std::string failure;
         std::deque<QByteArray> backlog;  // sound waiting for ffmpeg to open the pipe (it does so after the first frames)
@@ -1728,29 +1741,19 @@ bool WindowRecorder::begin(DeviceScreenWrapper* screen, const std::shared_ptr<Em
     _soundPath.clear();
     QString fifo;
     std::shared_ptr<NamedPipe> soundPipe;
-    std::shared_ptr<QTemporaryDir> soundDir;
     _audio = request.audio;
     if (request.audio && !native)
     {
         const QFileInfo target(path);
         // The sound reaches the same ffmpeg through a pipe: one file from the start, nothing to mux (and copy) at the
-        // end, however large the picture is. Unix: a FIFO in a private directory of its own (this user's alone; any
-        // file system of the target, another emulator's FIFO never in the way); Windows: a named pipe of a name no
-        // other has, open to this user and, once ffmpeg runs, to this ffmpeg alone
+        // end, however large the picture is. Unix: an anonymous pipe whose reader's end ffmpeg inherits ("pipe:N";
+        // the emulator gone, ffmpeg sees the end and finishes, never blocked on a FIFO's open); Windows: a named pipe
+        // of a name no other has, open to this user and, once ffmpeg runs, to this ffmpeg alone
         soundPipe = std::make_shared<NamedPipe>();
-#ifdef Q_OS_WIN
-        const std::string pipeName = NamedPipe::uniqueName("sound");
-#else
-        soundDir = std::make_shared<QTemporaryDir>(QDir::tempPath() + "/unreal-rec-XXXXXX");
-        const std::string pipeName = soundDir->isValid() ? soundDir->filePath("sound.fifo").toStdString() : std::string();
-#endif
-        if (!pipeName.empty() && soundPipe->create(pipeName))
-            fifo = QString::fromStdString(NamedPipe::readerPath(pipeName));
+        if (soundPipe->create(NamedPipe::uniqueName("sound")))
+            fifo = QString::fromStdString(soundPipe->readerPath());
         else
-        {
             soundPipe.reset();
-            soundDir.reset();
-        }
         if (fifo.isEmpty())  // no pipe: the picture and the sound in two files, muxed at the end
         {
             _videoPath = target.dir().filePath("." + target.completeBaseName() + ".video." + target.suffix());
@@ -1945,7 +1948,6 @@ bool WindowRecorder::begin(DeviceScreenWrapper* screen, const std::shared_ptr<Em
     writer->mux.soundPath = _soundPath;
     writer->mux.sampleRate = _sampleRate;
     writer->soundPipe = soundPipe;
-    writer->soundDir = soundDir;
     writer->native = native;
     writer->nv12 = nv12;
     writer->yuv444 = yuv444;

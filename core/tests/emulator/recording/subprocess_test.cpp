@@ -10,7 +10,10 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <string>
+
 #include "_helpers/testwaithelper.h"
+#include "common/named_pipe.h"
 #include "common/subprocess.h"
 
 namespace
@@ -43,6 +46,28 @@ TEST(Subprocess_Test, TheChildKeepsNoDescriptorOfTheParent)
     child.closeStdin();
     EXPECT_EQ(child.waitForFinished(5000), 0);
     close(pipeFds[0]);
+}
+
+/// A pipe's reader end kept for the child (as ffmpeg reads "pipe:N"): the bytes arrive, and the writer gone (closed
+/// here; an emulator killed closes it the same way) the child sees the end and exits. A FIFO opened by name left an
+/// ffmpeg blocked in open() for good when the emulator died before its writer came
+TEST(Subprocess_Test, TheChildReadsAKeptPipeEndAndSeesTheWriterGo)
+{
+    NamedPipe pipe;
+    ASSERT_TRUE(pipe.create(NamedPipe::uniqueName("kept"))) << pipe.getLastError();
+    const int readerEnd = pipe.readerDescriptor();
+    ASSERT_GE(readerEnd, 0);
+
+    Subprocess child;
+    ASSERT_TRUE(child.spawn("/bin/sh", {"-c", "cat <&" + std::to_string(readerEnd)}, {readerEnd}))
+        << child.getLastError();
+    pipe.releaseReader();  // the child holds it now
+
+    ASSERT_TRUE(pipe.write("hello", 5)) << pipe.getLastError();
+    pipe.close();
+    child.closeStdin();
+    EXPECT_EQ(child.readAllStdout(), "hello");
+    EXPECT_EQ(child.waitForFinished(5000), 0) << "the writer gone, the child saw the end";
 }
 
 #endif

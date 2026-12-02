@@ -189,27 +189,22 @@ bool FFmpegPipeEncoder::Start(const std::string& filename, const EncoderConfig& 
                 std::getenv("UNREAL_RECORDING_FFMPEG_SCALE") == nullptr;
 #if defined(__linux__)
         // NVENC asked for and seen by ffmpeg: the frame is encoded in process instead of 600 MB/s (4K) through the
-        // FIFO into ffmpeg (startNvencSegment)
+        // pipe into ffmpeg (startNvencSegment)
         _inProcessNvenc = _nv12 && _videoEncoderName.find("nvenc") != std::string::npos &&
                           std::getenv("UNREAL_RECORDING_FFMPEG_NVENC") == nullptr;
 #endif
     }
 
-    // Create temp directory for named pipes
+    // The recording's temp directory (segments, scaling tables, the sound file)
     if (!createTempDir())
     {
         return false;
     }
 
-    // Build pipe paths
-#ifndef _WIN32
-    _videoPipePath = _tempDir + "/video.fifo";
-    _audioPipePath = _tempDir + "/audio.fifo";
-#else
-    // Windows named pipes (\\.\pipe\name): names no other pipe has, in this process or another emulator's
+    // The pipes' names: Windows named pipes (\\.\pipe\name) no other pipe has, in this process or another
+    // emulator's; on Unix only a name in messages (anonymous pipes, the reader's end inherited by ffmpeg)
     _videoPipePath = NamedPipe::uniqueName("video");
     _audioPipePath = NamedPipe::uniqueName("audio");
-#endif
 
     if (_segmented)
     {
@@ -278,8 +273,16 @@ bool FFmpegPipeEncoder::Start(const std::string& filename, const EncoderConfig& 
     // Build ffmpeg arguments
     auto args = buildFFmpegArgs(filename, config);
 
-    // Spawn ffmpeg process
-    if (!_ffmpegProcess.spawn(_ffmpegPath, args))
+    // Spawn ffmpeg process: it holds the pipes' reader ends from its start (Unix), ours go at once
+    std::vector<int> readerEnds;
+    for (const NamedPipe* pipe : {_videoPipe.get(), _audioPipe.get()})
+        if (pipe && pipe->readerDescriptor() >= 0)
+            readerEnds.push_back(pipe->readerDescriptor());
+    const bool spawned = _ffmpegProcess.spawn(_ffmpegPath, args, readerEnds);
+    for (NamedPipe* pipe : {_videoPipe.get(), _audioPipe.get()})
+        if (pipe)
+            pipe->releaseReader();
+    if (!spawned)
     {
         _lastError = "Failed to spawn ffmpeg: " + _ffmpegProcess.getLastError();
         cleanup();
@@ -1098,9 +1101,9 @@ std::string FFmpegPipeEncoder::resolveAudioEncoder(const EncoderConfig& config, 
     return "aac";
 }
 
-std::string FFmpegPipeEncoder::getFFmpegPipePath(const std::string& pipeName) const
+std::string FFmpegPipeEncoder::getFFmpegPipePath(const NamedPipe& pipe)
 {
-    return NamedPipe::readerPath(pipeName);
+    return pipe.readerPath();
 }
 
 std::vector<std::string> FFmpegPipeEncoder::buildFFmpegArgs(const std::string& filename, const EncoderConfig& config)
@@ -1158,7 +1161,7 @@ std::vector<std::string> FFmpegPipeEncoder::buildFFmpegArgs(const std::string& f
         // Use integer fps to avoid floating point PTS issues
         args.push_back(std::to_string(static_cast<int>(std::round(_fps))));
         args.push_back("-i");
-        args.push_back(getFFmpegPipePath(_videoPipePath));
+        args.push_back(getFFmpegPipePath(*_videoPipe));
         videoInputIndex = inputIndex++;
     }
 
@@ -1176,7 +1179,7 @@ std::vector<std::string> FFmpegPipeEncoder::buildFFmpegArgs(const std::string& f
         args.push_back("-ac");
         args.push_back(std::to_string(config.audioChannels));
         args.push_back("-i");
-        args.push_back(getFFmpegPipePath(_audioPipePath));
+        args.push_back(getFFmpegPipePath(*_audioPipe));
         audioInputIndex = inputIndex++;
     }
 
@@ -1640,7 +1643,8 @@ bool FFmpegPipeEncoder::NeighborIsFrameScaler(const std::string& ffmpeg, const s
 }
 
 std::vector<std::string> FFmpegPipeEncoder::buildSegmentArgs(uint32_t width, uint32_t height,
-                                                             const std::string& segmentFile, const Segment& segment)
+                                                             const std::string& segmentFile, const Segment& segment,
+                                                             const NamedPipe& pipe)
 {
     const FrameScaler::Layout layout = FrameScaler::ComputeLayout(width, height, _width, _height);
     std::vector<std::string> args = {"-y", "-nostats", "-loglevel", "warning", "-threads", "0",
@@ -1648,7 +1652,7 @@ std::vector<std::string> FFmpegPipeEncoder::buildSegmentArgs(uint32_t width, uin
                                      "-pix_fmt", _nv12 ? "nv12" : "rgba",
                                      "-s", std::to_string(width) + "x" + std::to_string(height),
                                      "-r", std::to_string(static_cast<int>(std::round(_fps))),
-                                     "-i", getFFmpegPipePath(segment.pipePath)};
+                                     "-i", getFFmpegPipePath(pipe)};
     if (_nv12)
     {
         // The frame as the file has it (FrameScaler's BT.709 limited range): tagged, uploaded for VA-API, encoded
@@ -1773,11 +1777,7 @@ bool FFmpegPipeEncoder::startSegment(uint32_t width, uint32_t height)
             return false;
         }
     }
-#ifndef _WIN32
-    segment->pipePath = TempFile(_tempDir, "video-" + index + ".fifo");
-#else
     segment->pipePath = NamedPipe::uniqueName("video-" + index);
-#endif
     _videoPipePath = segment->pipePath;
     const std::string segmentFile = TempFile(_tempDir, "segment-" + index + ".mkv");
     auto pipe = std::make_unique<NamedPipe>();
@@ -1789,7 +1789,13 @@ bool FFmpegPipeEncoder::startSegment(uint32_t width, uint32_t height)
 
     markWriterStarting();
     segment->process = std::make_unique<Subprocess>();
-    if (!segment->process->spawn(_ffmpegPath, buildSegmentArgs(width, height, segmentFile, *segment)))
+    std::vector<int> readerEnd;
+    if (pipe->readerDescriptor() >= 0)
+        readerEnd.push_back(pipe->readerDescriptor());
+    const bool spawned =
+        segment->process->spawn(_ffmpegPath, buildSegmentArgs(width, height, segmentFile, *segment, *pipe), readerEnd);
+    pipe->releaseReader();  // ffmpeg holds it from its start (Unix)
+    if (!spawned)
     {
         _lastError = "Failed to spawn ffmpeg: " + segment->process->getLastError();
         NamedPipe::remove(segment->pipePath);
