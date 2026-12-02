@@ -151,6 +151,10 @@ on by default; the build hosts run ccache 4.14.3). Two layers:
   restores master's). Sizes 3G, 3G and 1G each for the debuggers; the job log ends with the statistics. An MSYS2 shell
   does not see the PATH the action sets: the MinGW job passes `-DUNREAL_CCACHE_PROGRAM`. Linux, 2026-12-01: gcc 16
   119 -> 15 min, gcc 14 49 -> 2 min, debuggers 21 -> 2 min (99 % hits) from a cache one commit old.
+- **Qt resources: a fixed time.** rcc writes each file's modification time into `qrc_*.cpp`: in a new checkout every
+  one of them differed and missed, and the 21 MB `qrc_crtpresets.cpp` compiled alone for 7 s at the end of a build from
+  the cache (16.4 s on the Linux host, 7.5 s with a hit). The root `CMakeLists.txt` runs every custom command through
+  `cmake -E env QT_RCC_SOURCE_DATE_OVERRIDE=1` (`RULE_LAUNCH_CUSTOM`): the output depends on the contents only.
 - **Windows: not Visual Studio's ninja.** Its bundled `ninja.exe` (1.12.1) spends about 12 ms of its single thread on
   each cache hit's `/showIncludes` output, and ccache waits on the pipe meanwhile: a build of `core` all from the cache
   took 12 s of ninja's CPU and 16-18 s, with MSYS2's ninja (1.13.2) or Qt's (1.12.1 too, built otherwise) 3 s and
