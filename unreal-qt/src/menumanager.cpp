@@ -1309,6 +1309,9 @@ void MenuManager::createDebugMenu()
         {MetadataSettings::Switch::Notes, tr("&Notes and Tooltips"),
          tr("The blocks' descriptions and the comments in the disassembly and the tooltips")},
         {MetadataSettings::Switch::Labels, tr("&Labels"), tr("The labels in the disassembly and the tooltips")},
+        {MetadataSettings::Switch::Source, tr("&Source Lines"),
+         tr("The source lines of the loaded debug info (sjasmplus .sld / .lst) in the disassembly; lines whose bytes "
+            "in memory are not the build's are marked")},
     };
     QList<QPair<QAction*, MetadataSettings::Switch>> metadataActions;
     for (const MetadataItem& item : metadataItems)
@@ -1330,6 +1333,7 @@ void MenuManager::createDebugMenu()
             action->setChecked(settings.IsOn(which));
             action->setEnabled(which == MetadataSettings::Switch::Metadata ||
                                which == MetadataSettings::Switch::Labels ||
+                               which == MetadataSettings::Switch::Source ||
                                settings.IsOn(MetadataSettings::Switch::Metadata));
         }
     };

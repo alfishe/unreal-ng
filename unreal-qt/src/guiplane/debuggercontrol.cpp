@@ -53,7 +53,8 @@ const std::vector<std::pair<QString, MetadataSettings::Switch>>& Switches()
         {QStringLiteral("regions"), MetadataSettings::Switch::Regions},
         {QStringLiteral("colours"), MetadataSettings::Switch::Colours},
         {QStringLiteral("notes"), MetadataSettings::Switch::Notes},
-        {QStringLiteral("labels"), MetadataSettings::Switch::Labels}};
+        {QStringLiteral("labels"), MetadataSettings::Switch::Labels},
+        {QStringLiteral("source"), MetadataSettings::Switch::Source}};
     return switches;
 }
 
@@ -249,7 +250,7 @@ void DebuggerControl::BindHost()
                 MetadataSettings::Instance().Set(which, on);
                 return Result::Success(QJsonObject{{"switch", name}, {"on", on}});
             }
-        return Result::Failure(errors::kBadRequest, QStringLiteral("switch: metadata, regions, colours, notes or labels"));
+        return Result::Failure(errors::kBadRequest, QStringLiteral("switch: metadata, regions, colours, notes, labels or source"));
     });
 }
 

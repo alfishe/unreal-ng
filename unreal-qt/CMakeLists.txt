@@ -938,6 +938,10 @@ if (TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/qt/disassemblystrip_test.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/debugger/disassemblystrip.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/debugger/disassemblystrip.h"
+        # The disassembly's source column: the debug info's line by the mapped page, stale rows (phase1-debuginfo-plan §3.4)
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/qt/disassemblysource_test.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/debugger/disassemblysource.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/debugger/disassemblysource.h"
         # The debugger's PC history dialog (debugger additions tdd §7)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/qt/pchistorypane_test.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/debugger/pchistorypane.cpp"

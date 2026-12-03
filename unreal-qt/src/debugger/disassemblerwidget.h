@@ -59,6 +59,10 @@ struct DisassemblyLine
     QString bytes;
     QString label;
     QString mnemonic;
+    QString sourcePos;  ///< "file:line" of loaded debug info where a source line starts (Debug > Metadata > Source Lines)
+    QString source;     ///< that source line's text
+    bool stale = false; ///< the bytes in memory are not the build's (another build, overwritten): drawn as a warning
+    bool hasSource = false; ///< a source line covers the row: its tooltip adds the source context (read on hover)
     QString comment;  ///< the markup comment, else the description of the block the row starts; PC: the runtime hints
     QString tip;      ///< the row's tooltip: the instruction with its addresses, the runtime hints, the whole comment
 };
@@ -93,6 +97,8 @@ public:
     void setPlaceholder(const QString& text);
     /// The scrollbar at the top row's address (no action of its own)
     void setScrollAddress(uint16_t address);
+    /// The source context of a row with source (rich text, "" none): asked for when its tooltip is shown
+    void setSourceTip(std::function<QString(uint16_t)> sourceTip) { m_sourceTip = std::move(sourceTip); }
 
     int lineHeight() const;
     /// Lines the viewport holds, one partly shown at the bottom included / whole lines only
@@ -152,6 +158,7 @@ private:
     /// changes), and QPainter::drawText shaped every piece on every paint
     const QStaticText& laidOut(const QString& text) const;
 
+    std::function<QString(uint16_t)> m_sourceTip;
     std::vector<DisassemblyLine> m_lines;
     mutable QHash<QString, QStaticText> m_texts;  ///< laidOut's, cleared when the font changes or it grows past a limit
     mutable QString m_textsFont;

@@ -1838,9 +1838,10 @@ emu.assemble("ld a,2\nout (254),a", "0x8000", true)  -- + write bytes to RAM
 emu.label_resolve("main_loop")       -- by name
 emu.label_resolve(0x8100)            -- by address: exact, aliases, nearest below/above
 
--- Source listings
-emu.listing_load("game.lst")
-emu.listing_source_at()              -- source line at PC; emu.listing_source_at(0x8100)
+-- Source-level debug info (sjasmplus .lst or .sld; the bodies of the WebAPI listing routes, plus ok / error)
+emu.listing_load("game.sld")         -- the .lst beside it read too: pages, columns, macro lines, the build's bytes
+emu.listing_status()                 -- what is loaded, check: matching / differing / unmapped bytes
+emu.listing_source_at()              -- source line at PC in the page mapped there; emu.listing_source_at(0x8100, 2)
 emu.listing_step_line()              -- run until the source line changes (~2 s budget)
 emu.listing_run_to_line(120)         -- run to first code byte of line 120 (~10 s budget)
 ```

@@ -10,9 +10,14 @@ Three layers, each usable alone:
   MCP `manage_symbols`). Annotates `/disasm` output.
 - **Assembler** — `/assemble` turns Z80 source text into bytes (optionally
   written into memory) and returns its own symbol table.
-- **Listing** — a loaded sjasmplus `.lst` file (`sjasmplus --lst`, INCLUDEd
-  files too) maps addresses to source lines (`/listing/*`): "what source is
-  at PC", "step to the next source line", "run to line N". Its labels join
+- **Listing** — sjasmplus debug info, the listing (`--lst`) and/or the SLD
+  (`--sld`), maps addresses to source lines (`/listing/*`): "what source is
+  at PC", "step to the next source line", "run to line N". Load either file:
+  the other one of the build beside it is read too. The SLD adds the device
+  page of each line (a lookup takes the page mapped at the address now, so
+  banked code finds its own line), columns and the macro line that defined an
+  instruction; the listing adds the bytes, so each line is checked against
+  memory (`stale`: memory is not the build). Its labels join
   the label manager as the set `listing:<path>` (disassembly, breakpoints and
   `resolve` name them; they go when the listing is cleared or replaced), and
   the MCP answer lists them: no need to grep the `.lst`.
@@ -33,11 +38,13 @@ manage_symbols {"action":"list"}
 manage_symbols {"action":"resolve","name":"MainLoop"}          # exactly one of name / address
 manage_symbols {"action":"resolve","address":"0x8000"}
 
-# listing (sjasmplus .lst)
-manage_symbols {"action":"load_listing","path":"/abs/path/game.lst"}
-# -> Listing loaded: game.asm, 289 lines, code 0x8000-0x81D2 (449 bytes); 47 labels ...
+# debug info (sjasmplus: build with --sld=game.sld --lst=game.lst; load either, the pair is read)
+manage_symbols {"action":"load_listing","path":"/abs/path/game.sld"}
+# -> Listing loaded: game.sld + game.lst (SLD pages + listing bytes) ... bytes vs memory: N matching, ...
 #    code: start 0x8000, main_loop 0x800B, ...   data: ball_x 0x81B1, ...   const: ATTR 0x5800, ...
+manage_symbols {"action":"listing_status"}                      # files, pages, bytes matching / differing (stale)
 manage_symbols {"action":"source_at","address":"0x8010","context":3}
+# -> game.asm:42:5 page 2 ... (macro inc.asm:4); STALE when memory is not the build
 manage_symbols {"action":"step_line"}
 manage_symbols {"action":"step_line","max_tstates":200000}
 manage_symbols {"action":"run_to_line","line":42}
@@ -55,7 +62,7 @@ invoke_api {"method":"POST","path":"/api/v1/emulator/{id}/symbols/save","body":{
 Notes on the MCP forms (from `mcp-symbols.cpp` and `mcp-analysis.cpp`):
 
 - `manage_symbols` actions: `load_labels`, `list`, `resolve`, `load_listing`,
-  `source_at`, `step_line`, `run_to_line`. `load_labels` needs `path`;
+  `listing_status`, `source_at`, `step_line`, `run_to_line`. `load_labels` needs `path`;
   `resolve` needs exactly one of `name` / `address`; `source_at` needs
   `address`; `run_to_line` needs `line`.
 - `debug_code assemble` defaults `write` to `true` (the WebAPI default is
@@ -159,7 +166,8 @@ the label table. To use them in disassembly, `POST /labels` for each one.
 
 ```bash
 curl -s -X POST "$BASE/emulator/$EMU_ID/listing/load" -H 'Content-Type: application/json' \
-  -d '{"path":"scratch/game.lst"}' | jq .
+  -d '{"path":"scratch/game.sld"}' | jq .
+curl -s "$BASE/emulator/$EMU_ID/listing/status" | jq '.files, .device, .check'
 curl -s "$BASE/emulator/$EMU_ID/listing/source_at?address=0x8010&context=3" | jq .
 curl -s -X POST "$BASE/emulator/$EMU_ID/listing/step_line" | jq .
 curl -s -X POST "$BASE/emulator/$EMU_ID/listing/step_line" -H 'Content-Type: application/json' \
@@ -170,7 +178,11 @@ curl -s -X POST "$BASE/emulator/$EMU_ID/listing/run_to_line" -H 'Content-Type: a
 
 Response fields worth asserting:
 
-- `listing/load`: `status`, `path`, `lines`, `code_lines`, `total_bytes`,
+- `listing/load` and `listing/status`: `path`, `files[]` (the file asked for,
+  then its pair), `sld` / `listing` (which kinds were read), `device`
+  (`page_size`, `page_count` from the SLD), `check` (bytes `matching`,
+  `differing`, `unmapped`, `unchecked` against memory), `keywords` (the SLD
+  comment keywords), `lines`, `code_lines`, `total_bytes`,
   `min_address`, `max_address`, `main_file` (the file line numbers refer to:
   the one with the most code, not a wrapper that INCLUDEs it), `labels[]`
   (`name`, `value`, `kind` code / data / const, `line`, `file`; an `equ` of an
@@ -179,7 +191,8 @@ Response fields worth asserting:
   listing rows".
 - `source_at` (`address` required; `context` default 5, clamped 0-50):
   `found`, `address_hex`, `line` (`{line, file, has_code, address, address_end,
-  size, source}`), `context[]` of the same shape, `context_from`,
+  size, page, source, column, column_end, macro_file, macro_line, data, check,
+  stale}`; `page` -1 without an SLD), `context[]` of the same shape, `context_from`,
   `context_to`, `source_path`. 404 with a `hint` giving the covered address
   range if the address is outside the listing.
 - `step_line` (body optional; `max_tstates` 0/absent = frame size x 100,
@@ -189,11 +202,25 @@ Response fields worth asserting:
   covered it stops on the first covered line.
 - `run_to_line` (`line` required; `max_tstates` 0/absent = frame size x 500,
   about 10 s): `status` (`success` | `timeout`), `reached`, `already_at`,
-  `pc`, `sp`, `state`, `target_line`. The target is the first line at or
-  after `line` that has code bytes; 404 if there is none.
+  `pc`, `sp`, `state`, `target_line`, `stale`. The target is the first line
+  at or after `line` that has code bytes; 404 if there is none. With an SLD it
+  stops only when PC is there in the line's page (another page mapped at the
+  same address runs on). `step_line` compares lines, not line numbers: two
+  files' line 12 are different lines.
 
 Both stepping calls leave the machine paused, and run with breakpoints
 skipped.
+
+## In the debuggers
+
+The Qt debugger's disassembly shows a source column with debug info loaded
+(Debug > Metadata > Source Lines, on by default; GUI plane `metadata.set`
+`{"switch":"source"}`): `file:line` and the text where a source line starts, a
+stale row in red-orange with `!`; the tooltip shows the source line
+highlighted amid four lines before and after it, its page, the macro line and
+why a row is stale. eCat (`unreal-debugger`) shows the same after each
+instruction (`--debug-info game.sld`, or a load on any plane). Both read the
+loaded module only: load it once, every view follows.
 
 ## Typical workflow: break at a label, step by source line
 
@@ -233,11 +260,14 @@ confirmed).
 - **Breakpoints do not fire during `step_line` / `run_to_line`.** Both skip
   breakpoints; a routine you want to catch with a breakpoint needs
   `control_execution resume`, not `run_to_line`.
-- **Label file extensions.** The MCP schema text mentions `.sld` / `.lbl`
-  files, but the loader's extension table does not list them (see above);
-  an unrecognized extension is only accepted if the first line looks like a
-  map or VICE file. Prefer `.sym`, `.map`, `.vice`, `.s`/`.asm` or `.z88`
-  names, or `POST /labels` directly. Whether `.sld` loads is not confirmed.
+- **Label file extensions.** `load_labels` (`/symbols/load`) takes `.sym`,
+  `.map`, `.vice`, `.s`/`.asm` or `.z88`; an unrecognized extension is only
+  accepted if the first line looks like a map or VICE file. An `.sld` is debug
+  info: load it with `load_listing` (its labels come with it).
+- **STALE lines.** `stale: true` (MCP text `STALE`) means the bytes in memory
+  are not what the build emitted at that line: an older build, a program not
+  loaded yet, self-modifying code or another page mapped. Reassemble and
+  reload, or map the right page, before trusting the line.
 - **`POST /labels` conflict.** An existing name or invalid parameters returns
   409 `Conflict` "Label already exists or invalid parameters"; update with
   `PUT /labels/{name}` instead (it changes only `active`, `comment`, `type`,

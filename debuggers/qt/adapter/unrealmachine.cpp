@@ -42,6 +42,9 @@
 #include "debugger/history/historycontrol.h"
 #include "debugger/disassembler/z80disasm.h"
 #include "debugger/labels/labelmanager.h"
+#include "debugger/listing/listingparser.h"
+#include "debugger/listing/sourcecontrol.h"
+#include "debugger/listing/sourcetip.h"
 #include "debugger/search/memorysearch.h"
 #include "debugger/targets/gscardtarget.h"
 #include "debugger/timeline/twintimeline.h"
@@ -128,6 +131,7 @@ public:
         l.valid = d.isValid;
         l.text = d.isValid ? text : "DB " + hex(buf[0]);
         if (m_labels) l.label = d.label;
+        source_line((uint16_t)PC, l);
         const uint32_t f = d.opcode.flags;
         l.conditional = d.hasCondition || (f & OF_CONDITION) || d.isDjnz;
         if (d.hasReturn || (f & OF_RET)) {
@@ -163,10 +167,16 @@ public:
         }
         return m_label_chars;
     }
+    std::string source_tip(unsigned int address) override
+    {
+        return sourcetip::At(listing_parser(), (uint16_t)address);
+    }
     unsigned int labels_serial() override
     {
         LabelManager * lm = label_manager();
-        return lm ? (unsigned int)lm->GetLabelCount() : 0;
+        const ListingParser * listing = listing_parser();
+        // Debug info loaded or dropped (its generation) changes the serial too: the lines are decoded again
+        return (lm ? (unsigned int)lm->GetLabelCount() : 0u) + (listing ? (unsigned int)listing->Generation() * 7919u : 0u);
     }
 
 private:
@@ -176,6 +186,30 @@ private:
     DebugCpuId m_cpu;
     size_t m_label_count = (size_t)-1;
     unsigned int m_label_chars = 0;
+
+    // The main CPU's debug info (the card CPUs have none); a labels-free listing shows none either
+    const ListingParser * listing_parser() const
+    {
+        if (!m_labels || IsCardCpu(m_cpu) || m_context == nullptr || m_context->pDebugManager == nullptr) return nullptr;
+        return m_context->pDebugManager->GetListingParser();
+    }
+
+    // The source line at the address: copied under the parser's lock, never waiting for a load (busy: empty until the
+    // load's generation decodes the lines again)
+    void source_line(uint16_t address, DisasmLine &l) const
+    {
+        const ListingParser * listing = listing_parser();
+        if (listing == nullptr || !listing->IsLoaded()) return;
+        const ListingSourceInfo info = listing->SourceInfoAt(address);
+        if (!info.found) return;
+        std::string text = info.text;
+        const size_t first = text.find_first_not_of(" \t");
+        text = first == std::string::npos ? std::string() : text.substr(first);
+        while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\r')) text.pop_back();
+        l.source_pos = info.file + ":" + std::to_string(info.line);
+        l.source = text;
+        l.stale = info.Stale();
+    }
 
     LabelManager * label_manager() const
     {
@@ -1395,6 +1429,16 @@ private:
     std::string machine_id() const override { return m_emu->GetId(); }
     // A board's action in process: DebugBoards::Action (the NeoGS media requests: checked here, applied on the
     // machine's thread)
+    BoardAnswer load_debug_info(const std::string &path) override
+    {
+        const ::Emulator::ContextLease lease = m_emu->LeaseContext();
+        EmulatorContext * context = lease.get();
+        if (context == nullptr) return {false, "No machine"};
+        const SourceReply reply = SourceControl(context).Load(path);
+        if (!reply.Ok()) return {false, reply.message};
+        return {true, "Debug info loaded: " + path};
+    }
+
     BoardAnswer board_action(const std::string &board, const std::string &action, const std::string &arg) override
     {
         const ::Emulator::ContextLease lease = m_emu->LeaseContext();

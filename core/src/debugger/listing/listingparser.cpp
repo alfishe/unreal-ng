@@ -131,7 +131,16 @@ bool ListingParser::HasListingFile() const
 
 bool ListingParser::LoadListing(const std::string& path)
 {
-    Clear();
+    std::unique_lock<std::shared_mutex> lock(_mutex);
+    const bool loaded = LoadLocked(path);
+    _generation.fetch_add(1, std::memory_order_acq_rel);
+    return loaded;
+}
+
+bool ListingParser::LoadLocked(const std::string& path)
+{
+    DropPublishedLabels();
+    ResetState();
 
     std::vector<uint8_t> bytes;
     if (!ReadBytes(path, bytes))
@@ -174,7 +183,8 @@ bool ListingParser::LoadListing(const std::string& path)
     {
         if (_logger)
             _logger->Error(_MODULE, _SUBMODULE, "ListingParser::LoadListing - no source lines in: %s", path.c_str());
-        Clear();
+        DropPublishedLabels();
+        ResetState();
         return false;
     }
 
@@ -249,8 +259,60 @@ void ListingParser::BuildLines(const std::string& directory)
 
 void ListingParser::Clear()
 {
+    std::unique_lock<std::shared_mutex> lock(_mutex);
     DropPublishedLabels();
     ResetState();
+    _generation.fetch_add(1, std::memory_order_acq_rel);
+}
+
+ListingSourceInfo ListingParser::SourceInfoAt(uint16_t address, int context) const
+{
+    ListingSourceInfo info;
+    std::shared_lock<std::shared_mutex> lock(_mutex, std::try_to_lock);
+    if (!lock.owns_lock())
+    {
+        info.busy = true;
+        return info;
+    }
+    const ListingSource at = SourceAt(address);
+    if (at.line == nullptr)
+        return info;
+    info.found = true;
+    info.file = at.line->file;
+    info.line = at.line->lineNumber;
+    info.text = at.line->source;
+    info.page = at.line->page;
+    info.check = at.check;
+    if (at.span != nullptr)
+    {
+        info.column = at.span->source.columnBegin;
+        info.page = at.span->page;
+        info.data = at.span->data;
+        if (at.span->definition.Known())
+        {
+            info.macroFile = _module->File(at.span->definition.file);
+            info.macroLine = static_cast<int>(at.span->definition.line);
+        }
+    }
+    if (context > 0)
+    {
+        const int from = at.line->lineNumber - context;
+        const int to = at.line->lineNumber + context;
+        // One row per line number (a macro's expansion rows repeat the call's number), in order
+        for (const ListingLine& line : _lines)
+        {
+            if (line.file != at.line->file || line.lineNumber < from || line.lineNumber > to)
+                continue;
+            const bool current = line.lineNumber == at.line->lineNumber;
+            auto same = std::find_if(info.context.begin(), info.context.end(),
+                                     [&line](const ListingSourceInfo::ContextLine& c) { return c.line == line.lineNumber; });
+            if (same == info.context.end())
+                info.context.push_back({line.lineNumber, line.source, current});
+        }
+        std::sort(info.context.begin(), info.context.end(),
+                  [](const ListingSourceInfo::ContextLine& a, const ListingSourceInfo::ContextLine& b) { return a.line < b.line; });
+    }
+    return info;
 }
 
 void ListingParser::ResetState()

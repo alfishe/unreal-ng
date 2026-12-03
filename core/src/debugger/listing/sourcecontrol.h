@@ -52,12 +52,13 @@ public:
     SourceReply SourceAt(uint16_t address, int context = 5);
     SourceReply Status();
 
-    /// A line of the loaded debug info (the step and run replies use it too); with `at`, its fields for that byte
+    /// A line of the loaded debug info (the step and run replies use it too); with `at`, its fields for that byte.
+    /// The caller holds the parser's ReadLock
     static StateNode LineNode(const ListingLine& line, const ListingParser& parser, const ListingSource* at = nullptr);
 
 private:
-    /// The parser, or a reply refusing: NotAvailable without one, Conflict when `loaded` is asked and nothing is
-    ListingParser* Parser(SourceReply& refusal, bool loaded) const;
+    /// The parser, or NotAvailable in `refusal` without one
+    ListingParser* Parser(SourceReply& refusal) const;
 
     EmulatorContext* _context = nullptr;
 };

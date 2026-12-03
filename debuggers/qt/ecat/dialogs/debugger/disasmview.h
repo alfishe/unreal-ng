@@ -59,6 +59,8 @@ public:
     void toggle_breakpoint(unsigned int address);
     //The instruction under the cursor
     bool cursor_line(DisasmLine &line) const;
+    //The tooltip of a row with source: the source line amid its context (rich text, "" none)
+    QString source_tip(unsigned int address) const;
     //The windows of a paged space: a line marks where each one starts
     void set_windows(const std::vector<AddressWindow> &windows) { m_windows = windows; }
     //Not in ecat (gui-card-debugger S4): the addresses whose bytes come from elsewhere at run time (a NeoGS's ZX-DMA
@@ -134,6 +136,8 @@ private:
     void sync_header();
     void place_header();
     bool label_cut(const std::string &label) const;
+    //The source column of the buffer line: "file:line  text" where a source line starts, "!" on a stale row
+    QString source_text(int i) const;
     PaintedRows m_painted_arrows;   //The arrows' strip as one row
     std::vector<AddressWindow> m_windows;
     unsigned int m_runtime_from = 1;

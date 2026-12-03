@@ -15,6 +15,7 @@ constexpr Entry kEntries[MetadataSettings::kCount] = {
     {"Debugger/MetadataColours"},
     {"Debugger/MetadataNotes"},
     {"Debugger/Labels"},
+    {"Debugger/Source"},
 };
 }  // namespace
 
@@ -38,7 +39,7 @@ bool MetadataSettings::IsOn(Switch which) const
 
 bool MetadataSettings::Uses(Switch which) const
 {
-    if (which == Switch::Labels || which == Switch::Metadata)
+    if (which == Switch::Labels || which == Switch::Source || which == Switch::Metadata)
         return IsOn(which);
     return IsOn(Switch::Metadata) && IsOn(which);
 }

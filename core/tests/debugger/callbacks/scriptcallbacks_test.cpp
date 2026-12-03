@@ -510,8 +510,16 @@ TEST_F(ScriptCallbacks_Test, UnpacedHooksHoldTheAudioWhileTheyKeepFramesLong)
         frame(kPeriod / 2, kPeriod / 2);
     EXPECT_TRUE(_callbacks->IsUnpaced());
     EXPECT_GT(_callbacks->HookStatus().framesOverShare, 0u);
-    for (unsigned i = 0; i < ScriptCallbackManager::kUnpacedCalmFrames; i++)
+    // Calm frames give the pace back. The hooks' time is the host's real clock: a busy host can stretch one call over
+    // a quarter of the period and restart the count, so run calm frames until the pace is back (bounded) and check
+    // it took at least the full count
+    unsigned calm = 0;
+    while (_callbacks->IsUnpaced() && calm < ScriptCallbackManager::kUnpacedCalmFrames * 20)
+    {
         frame(0, kPeriod / 10);
+        calm++;
+    }
     EXPECT_FALSE(_callbacks->IsUnpaced()) << "calm frames give the pace back";
+    EXPECT_GE(calm, ScriptCallbackManager::kUnpacedCalmFrames);
     EXPECT_EQ(sound->hostOutputHolds(SoundManager::HostHoldReason::Unpaced), 0);
 }

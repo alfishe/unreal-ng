@@ -38,6 +38,13 @@ const char* CheckName(ListingSource::Check check)
     return "unchecked";
 }
 
+void NotLoaded(SourceReply& refusal)
+{
+    refusal.error = SourceControlError::Conflict;
+    refusal.message = "No listing loaded";
+    refusal.body["hint"] = "POST /api/v1/emulator/{id}/listing/load first";
+}
+
 StateNode CheckNode(const ListingByteCheck& check)
 {
     StateNode node = StateNode::Object();
@@ -106,7 +113,7 @@ SourceControl::SourceControl(EmulatorContext* context) : _context(context)
 {
 }
 
-ListingParser* SourceControl::Parser(SourceReply& refusal, bool loaded) const
+ListingParser* SourceControl::Parser(SourceReply& refusal) const
 {
     ListingParser* parser =
         _context != nullptr && _context->pDebugManager != nullptr ? _context->pDebugManager->GetListingParser() : nullptr;
@@ -114,13 +121,6 @@ ListingParser* SourceControl::Parser(SourceReply& refusal, bool loaded) const
     {
         refusal.error = SourceControlError::NotAvailable;
         refusal.message = "Listing parser not available";
-        return nullptr;
-    }
-    if (loaded && !parser->IsLoaded())
-    {
-        refusal.error = SourceControlError::Conflict;
-        refusal.message = "No listing loaded";
-        refusal.body["hint"] = "POST /api/v1/emulator/{id}/listing/load first";
         return nullptr;
     }
     return parser;
@@ -165,7 +165,7 @@ StateNode SourceControl::LineNode(const ListingLine& line, const ListingParser& 
 SourceReply SourceControl::Load(const std::string& path)
 {
     SourceReply reply;
-    ListingParser* parser = Parser(reply, false);
+    ListingParser* parser = Parser(reply);
     if (parser == nullptr)
         return reply;
     if (!parser->LoadListing(path))
@@ -177,6 +177,7 @@ SourceReply SourceControl::Load(const std::string& path)
                             : "file not found: '" + path + "'" + FileHelper::RelativePathHint(path);
         return reply;
     }
+    const auto lock = parser->ReadLock();
     reply.body["status"] = "success";
     Describe(*parser, reply.body);
     // The labels it defines (also in the label manager as the set "listing:<path>")
@@ -199,9 +200,15 @@ SourceReply SourceControl::Load(const std::string& path)
 SourceReply SourceControl::SourceAt(uint16_t address, int context)
 {
     SourceReply reply;
-    ListingParser* parser = Parser(reply, true);
+    ListingParser* parser = Parser(reply);
     if (parser == nullptr)
         return reply;
+    const auto lock = parser->ReadLock();
+    if (!parser->IsLoaded())
+    {
+        NotLoaded(reply);
+        return reply;
+    }
     const ListingSource at = parser->SourceAt(address);
     if (at.line == nullptr)
     {
@@ -238,9 +245,10 @@ SourceReply SourceControl::SourceAt(uint16_t address, int context)
 SourceReply SourceControl::Status()
 {
     SourceReply reply;
-    ListingParser* parser = Parser(reply, false);
+    ListingParser* parser = Parser(reply);
     if (parser == nullptr)
         return reply;
+    const auto lock = parser->ReadLock();
     reply.body["loaded"] = parser->IsLoaded();
     if (parser->IsLoaded())
         Describe(*parser, reply.body);

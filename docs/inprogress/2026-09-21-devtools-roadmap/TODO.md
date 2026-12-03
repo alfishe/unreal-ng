@@ -18,11 +18,13 @@ Design only (checked 2026-11-29): architecture and roadmap written; no `unreal-d
 
 - [ ] **Phase 1 — Normalized Debug-Info Engine (`libunreal-debuginfo`)**
   - [x] Reconciled with unreal-asm (2026-10-09, [debuginfo-reconciliation.md](debuginfo-reconciliation.md)): `.sym`, `.map`, `.lst` labels, SLD labels and the containers exist; build on the library, not beside it
-  - [ ] Standalone `libunreal-debuginfo` parser library (SLD v1, `.lst`, `.sym`, `.cdb`/`.adb`) → an unreal-asm `debuginfo/` module: SLD `T` / `K` / `Z` in full, `.lst` lines, SDCC `.cdb` / `.adb`
-  - [ ] Core normalized debug-info model (R5)
-  - [ ] (Physical page, offset) → line lookup engine & identity binding
-  - [ ] Module load binding & byte-hash staleness detection
-  - [ ] `ListingParser` (WebAPI `/listing/*`, source stepping) as a facade over the model; the Qt disassembler's source column (the GDB stub uses neither)
+  - [x] unreal-asm `debuginfo/` module: SLD v1 `T` / `K` / `Z` / `L` / `F` in full, sjasmplus `.lst` lines, merged into one `DebugModule` (a0dc6324f, [phase1-debuginfo-plan.md](phase1-debuginfo-plan.md) S1)
+  - [ ] SDCC `.cdb` / `.adb` into the same module
+  - [x] Core normalized debug-info model (R5) for sjasmplus: `DebugModule` (files, lines, spans with page, columns, macro origin, bytes)
+  - [x] (Compile page, address) → line lookup through the page mapped now; StepLine compares line identity (S2-S3)
+  - [x] Module load binding & staleness: the build's bytes against memory per span, `stale` on every plane (S2-S3)
+  - [x] `ListingParser` as a facade over the model, `SourceControl` one layer for CLI / WebAPI / MCP / Python / Lua (S2-S3)
+  - [x] Source column in the Qt disassembler (Debug > Metadata > Source Lines) and eCat (`--debug-info`) (S4); recipe and docs (S5)
 
 - [ ] **Phase 2 — `unreal-devd` Daemon MVP, DAP Adapter & VS Code VSIX**
   - [ ] Standalone `unreal-devd` executable core & IPC client
@@ -33,7 +35,7 @@ Design only (checked 2026-11-29): architecture and roadmap written; no `unreal-d
 
 - [ ] **Phase 3 — Source-Declared Trigger Engine & Action Classes**
   - [ ] Registry-driven trigger engine generalization
-  - [ ] sjasmplus SLD `K` record parser & trigger compiler (`@break`, `@log`, `@watch`, `@assert`, `@budget`, `@trace`)
+  - [ ] Trigger compiler over the SLD `K` records (read since phase 1): `break`, `log`, `watch`, `assert`, `budget`, `trace` (plain words: sjasmplus refuses keywords starting with `@`)
   - [ ] Action classification & determinism matrix (observe, annotate, mutate, control, delegate)
   - [ ] Retroactive query backend over TTD timeline
 

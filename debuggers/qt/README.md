@@ -269,6 +269,17 @@ none), Add / a bad pair refused with the core's words / Edit, a host loop at `#8
 page of 256, the page before at one read, a held read takes no page), Start with Stack words, the opcode markers off
 and on, nothing widens the side tabs or the window, Delete, off frees it all; the host's bytes and registers put back.
 
+## Source lines
+
+With source-level debug info loaded (an sjasmplus `.sld` or `.lst`, its pair beside it read too:
+[phase 1 plan](../../docs/inprogress/2026-09-21-devtools-roadmap/phase1-debuginfo-plan.md)) the main CPU's listing
+shows, after each instruction, the source line it came from: `main.asm:9  border 2` where a source line starts,
+looked up by the page mapped at the address. A row whose bytes in memory are not the build's is stale: `!` in the
+breakpoint colour. The tooltip over the instruction shows the source line highlighted amid four lines before and after
+it, its page, the macro line that defined it and why a row is stale (read on hover, `core/src/debugger/listing/sourcetip.h`). Load it with `--debug-info main.sld` or on any plane (`manage_symbols load_listing`, `POST
+/listing/load`); the listing follows a load or a clear. In this process only: over the WebAPI the listing has no
+labels and no source.
+
 ## Breakpoints
 
 The Breakpoints tab lists every processor's breakpoints, a row each with its CPU (`main`, `gs`, `ms`): the

@@ -25,8 +25,9 @@ public:
         Colours,   ///< the memory view coloured by kind, its legend
         Notes,     ///< the block descriptions and comments in the disassembly and the tooltips
         Labels,    ///< the labels in the disassembly (not markup: apart from Metadata)
+        Source,    ///< the source lines of loaded debug info in the disassembly (apart from Metadata)
     };
-    static constexpr size_t kCount = 5;
+    static constexpr size_t kCount = 6;
 
     static MetadataSettings& Instance();
 

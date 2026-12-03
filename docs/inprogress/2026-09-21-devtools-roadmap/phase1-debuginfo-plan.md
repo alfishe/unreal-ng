@@ -105,7 +105,8 @@ StepLine compares lines by identity (the old code compared numbers only: line 10
 
 | # | State |
 |---|---|
-| S1 | done in `scratch/wt-debuginfo` (not landed): unreal-asm `DebugInfo_*` tests |
-| S2 | done in the worktree: `ListingBinding_Test` (page binding, stale, listing alone, SLD alone), old listing tests unchanged |
-| S3 | done in the worktree: SourceControl, RunControl line identity, CLI / Lua / Python / REST / MCP moved; MCP live 48/48 incl. test_debuginfo.py |
-| S4-S5 | open |
+| S1 | landed a0dc6324f (2026-12-02): unreal-asm `DebugInfo_*` tests |
+| S2 | landed a0dc6324f: `ListingBinding_Test` (page binding, stale, listing alone, SLD alone), old listing tests unchanged |
+| S3 | landed a0dc6324f: SourceControl, RunControl line identity, CLI / Lua / Python / REST / MCP moved; MCP live 48/48 incl. test_debuginfo.py |
+| S4 | done in the worktree: `ListingParser` reads under a shared lock (`SourceInfoAt` never waits: busy during a load), the Qt disassembler's source column (`DisassemblySourceColumn`, Debug > Metadata > Source Lines, GUI plane `metadata.set` `source`), eCat's listing (`--debug-info`, self-check); the tooltip of both: the source line highlighted amid ±4 lines (`sourcetip.h`); Qt tests Mac + Linux |
+| S5 | done in the worktree: recipe `.recipe/analysis/symbols-listings-and-source-stepping.md`, command-interface §7.4, WebAPI / CLI / Python / Lua / MCP docs, toolchain design §9 keywords without `@` |

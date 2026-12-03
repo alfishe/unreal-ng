@@ -27,6 +27,7 @@
 #include "debugger/debuggercpu.h"
 #include "debugger/debugmanager.h"
 #include "debugger/disassembler/z80disasm.h"
+#include "debugger/disassemblysource.h"
 #include "debugger/markup/memorymarkup.h"
 #include "debuggerwindow.h"
 #include "metadatasettings.h"
@@ -53,6 +54,9 @@ const QColor kLabelColor(0x8A, 0x2B, 0xE2);     // Blue violet for labels
 const QColor kMnemonicColor(0x00, 0x00, 0x00);  // Black for mnemonics
 const QColor kCommentColor(0x80, 0x80, 0x80);   // Gray for comments
 const QColor kDataColor(0xA0, 0x80, 0x60);      // Muted brown: `db` rows (bytes and mnemonic)
+const QColor kSourcePosColor(0x60, 0x80, 0xA0); // Slate: "file:line" of the debug info
+const QColor kSourceColor(0x00, 0x60, 0x60);    // Teal: the source line
+const QColor kStaleColor(0xC0, 0x30, 0x00);     // Red-orange: a source line whose bytes in memory are not the build's
 
 // An operand the disassembler named, "label (#ADDR)": the view keeps the label
 const QRegularExpression kLabelAddress(QStringLiteral("([^\\s,()]+) \\(#[0-9A-Fa-f]{4}\\)"));
@@ -100,7 +104,8 @@ bool SamePaint(const DisassemblyLine& a, const DisassemblyLine& b)
 {
     return a.kind == b.kind && a.address == b.address && a.breakpoint == b.breakpoint && a.pc == b.pc &&
            a.cursor == b.cursor && a.runTime == b.runTime && a.mark == b.mark && a.bytes == b.bytes &&
-           a.label == b.label && a.mnemonic == b.mnemonic && a.comment == b.comment;
+           a.label == b.label && a.mnemonic == b.mnemonic && a.sourcePos == b.sourcePos && a.source == b.source &&
+           a.stale == b.stale && a.comment == b.comment;
 }
 }  // namespace
 
@@ -188,7 +193,13 @@ QString DisassemblyView::lineText(const DisassemblyLine& line) const
                        .arg(hexAddress(line.address));
     text += line.bytes.leftJustified(BYTECODE_COL_WIDTH) + QLatin1Char(' ');
     text += line.label.leftJustified(LABEL_COL_WIDTH) + QLatin1Char(' ');
-    text += line.mnemonic.leftJustified(m_mnemonicWidth) + line.comment;
+    text += line.mnemonic.leftJustified(m_mnemonicWidth);
+    if (!line.sourcePos.isEmpty())
+        text += (line.stale ? QStringLiteral("! ") : QString()) + line.sourcePos + QStringLiteral("  ") + line.source +
+                QStringLiteral("  ");
+    else if (line.stale)
+        text += QStringLiteral("!  ");
+    text += line.comment;
     while (text.endsWith(QLatin1Char(' ')))
         text.chop(1);
     return text;
@@ -285,14 +296,25 @@ void DisassemblyView::paintEvent(QPaintEvent* event)
         if (!line.label.isEmpty())
             text(LABEL_COL, y, line.label, kLabelColor);
         text(MNEMONIC_COL, y, line.mnemonic, data ? kDataColor : kMnemonicColor);
-        if (!line.comment.isEmpty())
-        {
-            // The comment fills what is left of the row; a longer one ends in an ellipsis (its whole text: the tip)
-            const int column = MNEMONIC_COL + std::max(m_mnemonicWidth, static_cast<int>(line.mnemonic.size()) + 1);
+        // After the mnemonic: the source line of the debug info, then the comment; they fill what is left of the row,
+        // a longer one ends in an ellipsis (the whole text: the tip)
+        int column = MNEMONIC_COL + std::max(m_mnemonicWidth, static_cast<int>(line.mnemonic.size()) + 1);
+        const auto piece = [&](const QString& value, const QColor& color) {
             const int room = area.width() - (left + column * cw) - kTextMargin;
-            if (room > cw * 3)
-                text(column, y, metrics.elidedText(line.comment, Qt::ElideRight, room), kCommentColor);
+            if (value.isEmpty() || room <= cw * 3)
+                return;
+            const QString shown = metrics.elidedText(value, Qt::ElideRight, room);
+            text(column, y, shown, color);
+            column += static_cast<int>(shown.size()) + 2;
+        };
+        if (!line.sourcePos.isEmpty())
+        {
+            piece(line.stale ? QStringLiteral("! ") + line.sourcePos : line.sourcePos, line.stale ? kStaleColor : kSourcePosColor);
+            piece(line.source, line.stale ? kStaleColor : kSourceColor);
         }
+        else if (line.stale)
+            piece(QStringLiteral("!"), kStaleColor);   // a further row of a stale source line
+        piece(line.comment, kCommentColor);
     }
 }
 
@@ -465,7 +487,11 @@ bool DisassemblyView::viewportEvent(QEvent* event)
         // The row's whole text: the instruction with its addresses, the runtime hints, the comment
         auto* help = static_cast<QHelpEvent*>(event);
         const int line = lineAt(help->pos());
-        const QString tip = line >= 0 ? m_lines[static_cast<size_t>(line)].tip : QString();
+        QString tip = line >= 0 ? m_lines[static_cast<size_t>(line)].tip : QString();
+        // A row with source: the source line in the middle of its context, under the row's own text (rich text)
+        if (line >= 0 && m_lines[static_cast<size_t>(line)].hasSource && m_sourceTip)
+            if (const QString source = m_sourceTip(m_lines[static_cast<size_t>(line)].address); !source.isEmpty())
+                tip = tip.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")) + QStringLiteral("<br>") + source;
         if (tip.isEmpty())
             QToolTip::hideText();
         else
@@ -508,6 +534,14 @@ DisassemblerWidget::DisassemblerWidget(QWidget* parent) : QWidget(parent), ui(ne
 
     // The painted rows
     m_view = new DisassemblyView(this);
+    // A row's source context, read when its tooltip is shown (main CPU, Source Lines on)
+    m_view->setSourceTip([this](uint16_t address) {
+        EmulatorContext* context = getEmulatorContext();
+        if (context == nullptr || context->pDebugManager == nullptr || m_cpu != DebugCpuId::Main ||
+            !MetadataSettings::Instance().Uses(MetadataSettings::Switch::Source))
+            return QString();
+        return DisassemblySourceColumn::Tip(context->pDebugManager->GetListingParser(), address);
+    });
     QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     font.setStyleHint(QFont::TypeWriter);
     font.setPointSize(12);  // Default is usually 9 points
@@ -1104,6 +1138,11 @@ void DisassemblerWidget::layoutLines()
                                        ? context->pDebugManager->GetMemoryMarkup()
                                        : nullptr;
 
+    // The source lines of loaded debug info (main CPU; Source Lines on): "file:line  text" where a line starts
+    DisassemblySourceColumn sourceColumn(settings.Uses(MetadataSettings::Switch::Source) && m_cpu == DebugCpuId::Main
+                                             ? context->pDebugManager->GetListingParser()
+                                             : nullptr);
+
     const size_t capacity = static_cast<size_t>(std::max(1, m_view->lineCapacity()));
     const size_t fullLines = static_cast<size_t>(std::max(0, m_view->fullLines()));
     std::vector<DisassemblyLine> lines;
@@ -1206,6 +1245,14 @@ void DisassemblerWidget::layoutLines()
                                                           : line.comment + QStringLiteral("  ; ") + *note;
                     line.tip += QStringLiteral("\n; section timer: ") + *note;
                 }
+
+            if (const DisassemblySourceCell cell = sourceColumn.Row(row.address); cell.found)
+            {
+                line.sourcePos = cell.pos;
+                line.source = cell.text;
+                line.stale = cell.stale;
+                line.hasSource = true;
+            }
 
             line.breakpoint = hasBreakpointAtAddress(row.address);
             // Marked addresses (Ctrl+1..5): the lowest mark's digit between the breakpoint column and the address
