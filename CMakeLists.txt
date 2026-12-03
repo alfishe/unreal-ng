@@ -49,6 +49,10 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Sanitize.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Lto.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Linker.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Ccache.cmake)
+# rcc writes each file's modification time into the generated qrc_*.cpp: in a new checkout (worktree, CI) all of them
+# differed, ccache missed every one, and the 21 MB qrc_crtpresets.cpp compiled alone for 7 s at the end of a build from
+# the cache. A fixed time makes the output depend on the contents only (QResource::lastModified() is not used)
+set_property(GLOBAL PROPERTY RULE_LAUNCH_CUSTOM "\"${CMAKE_COMMAND}\" -E env QT_RCC_SOURCE_DATE_OVERRIDE=1")
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Autogen.cmake)
 # -DUNREAL_PGO=GENERATE | USE: the release workflow's profile-guided build (tools/pgo/README.md)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Pgo.cmake)
