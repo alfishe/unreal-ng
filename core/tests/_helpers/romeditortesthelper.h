@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -21,6 +22,7 @@
 #include "emulator/mainloop.h"
 #include "emulator/memory/memory.h"
 #include "emulator/ports/models/portdecoder_atm3.h"
+#include "loaders/snapshot/machinestatetransfer.h"
 
 /// Fixture base for tests against the real ROM editors of several machines.
 /// Frames are driven synchronously through MainLoop::RunFrame (no emulator
@@ -91,11 +93,26 @@ public:
         return name;
     }
 
+private:
+    struct SharedEditor
+    {
+        std::shared_ptr<Emulator> emulator;  ///< The holder (not in EmulatorManager)
+        std::string model;
+        ROMModeEnum mode = RM_SOS;
+    };
+    static std::map<std::string, SharedEditor>& SharedEditors()
+    {
+        static std::map<std::string, SharedEditor> editors;
+        return editors;
+    }
+
 protected:
     std::shared_ptr<Emulator> _emulator;
     EmulatorContext* _context = nullptr;
     MainLoop_CUT* _loop = nullptr;
     DebugKeyboardManager* _keys = nullptr;
+    std::string _bootModel;          ///< The model the last Boot created
+    ROMModeEnum _bootMode = RM_SOS;  ///< The ROM it reset into
 
     void SetUp() override
     {
@@ -143,12 +160,13 @@ protected:
         return _context->pMemory->DirectReadFromZ80Memory(address);
     }
 
-    /// Boots `model` from reset into the ROM `mode` selects and waits for
-    /// `bootText` on screen (about 60-90 frames on every model)
-    void Boot(const std::string& model, ROMModeEnum mode, const std::string& bootText)
+    /// A fresh instance of `model` set up for the editor tests (reset into the ROM `mode` selects), not run yet
+    void CreateInstance(const std::string& model, ROMModeEnum mode)
     {
         _emulator = EmulatorManager::GetInstance()->CreateEmulatorWithModel("rom-editor", model, LoggerLevel::LogError);
         ASSERT_TRUE(_emulator) << model;
+        _bootModel = model;
+        _bootMode = mode;
         _context = _emulator->GetContext();
         _context->config.reset_rom = mode;
         _emulator->Reset();
@@ -159,6 +177,14 @@ protected:
         _loop = reinterpret_cast<MainLoop_CUT*>(_context->pMainLoop);
         _keys = _context->pDebugManager->GetKeyboardManager();
         ASSERT_NE(_keys, nullptr);
+    }
+
+    /// Boots `model` from reset into the ROM `mode` selects and waits for
+    /// `bootText` on screen (about 60-90 frames on every model)
+    void Boot(const std::string& model, ROMModeEnum mode, const std::string& bootText)
+    {
+        CreateInstance(model, mode);
+        ASSERT_FALSE(HasFatalFailure());
 
         ASSERT_TRUE(RunUntil([&] { return ScreenHas(bootText); }, 500))
             << model << " never showed '" << bootText << "':\n" << Screen();
@@ -253,6 +279,47 @@ protected:
         ASSERT_TRUE(RunUntil([&] { return ScreenHas("A>"); }, 500)) << "no TR-DOS prompt:\n" << Screen();
         ASSERT_EQ(_context->emulatorState.hw_turbo_ratio, 1) << "the CPU must run at 3.5 MHz";
     }
+
+    /// BootEditor once per test suite: the first test that asks for `editor` boots it (and checks the boot), the
+    /// booted state is kept in a holder instance outside EmulatorManager, and every test gets a fresh registered
+    /// instance of the same model with that state moved in through the clone path of MachineStateTransfer (the full
+    /// state, as a TTD checkpoint restore), ready to type. Fresh debugger components (keyboard manager, monitor,
+    /// typer) per test, as with a cold boot. Not for the ZX-Evo editor: its boot keeps state in the AVR NVRAM, which
+    /// does not move. The holders go in TearDownTestSuite
+    void BootEditorShared(const std::string& editor)
+    {
+        auto it = SharedEditors().find(editor);
+        if (it == SharedEditors().end())
+        {
+            BootEditor(editor);
+            ASSERT_FALSE(HasFatalFailure());
+            // The ROM forgets the boot's last key first: both KSTATE slots free ($5C00 / $5C04 = #FF, five interrupts
+            // after the release). Otherwise a key pressed in the copy's first frame can fall in that window and be
+            // taken for the old key held (CS+0 for DELETE right after the `0`)
+            ASSERT_TRUE(RunUntil([&] { return SysVar(0x5C00) == 0xFF && SysVar(0x5C04) == 0xFF; }, 50))
+                << editor << ": the ROM still holds a key";
+
+            const TMemModel* model = Config::FindModelByShortName(_bootModel);
+            ASSERT_NE(model, nullptr) << _bootModel;
+            auto holder = std::make_shared<Emulator>("rom-editor-boot", LoggerLevel::LogError);
+            holder->SetPreferredModel(model->Model, model->defaultRAM);
+            ASSERT_TRUE(holder->Init()) << _bootModel;
+            holder->GetContext()->config.reset_rom = _bootMode;
+            const MachineStateTransfer::Report kept = MachineStateTransfer::Apply(*_context, *holder->GetContext());
+            ASSERT_TRUE(kept.ok && kept.clone) << editor << ": " << kept.ToString();
+            it = SharedEditors().emplace(editor, SharedEditor{holder, _bootModel, _bootMode}).first;
+            EmulatorManager::GetInstance()->RemoveEmulator(_emulator->GetUUID());
+            _emulator.reset();
+        }
+        const SharedEditor& booted = it->second;
+        CreateInstance(booted.model, booted.mode);
+        ASSERT_FALSE(HasFatalFailure());
+        const MachineStateTransfer::Report report =
+            MachineStateTransfer::Apply(*booted.emulator->GetContext(), *_context);
+        ASSERT_TRUE(report.ok && report.clone) << editor << ": " << report.ToString();
+    }
+
+    static void TearDownTestSuite() { SharedEditors().clear(); }
 
     /// Boots one editor of the matrix, ready to type
     void BootEditor(const std::string& editor)

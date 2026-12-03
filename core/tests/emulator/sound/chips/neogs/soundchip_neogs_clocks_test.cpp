@@ -14,7 +14,8 @@
 //
 // Runtime justification: the host tests run a Pentagon with the card for up
 // to a few hundred frames per case (12 cases); the card-only tests run tens
-// of milliseconds of card time per clock.
+// of milliseconds of card time per clock (the drift tests 150 frames, 500 in
+// the long tier).
 
 #include <gtest/gtest.h>
 
@@ -31,6 +32,7 @@
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/gsslot.h"
 #include "_helpers/soundcardscope.h"
+#include "_helpers/testtier.h"
 #include "emulator/cpu/core.h"
 #include "emulator/cpu/z80.h"
 #include "emulator/emulator.h"
@@ -64,6 +66,12 @@ constexpr ClockCase kClocks[] = {
 };
 
 constexpr int64_t kTicksPerMs = 120000;
+
+/// The frames the drift tests run: 150 in the default run, 500 in the long tier. A drift of one 120 MHz tick per
+/// frame (the smallest the integer card clock can have) passes the one-instruction bound (60 ticks at 24 MHz, 144 at
+/// 10 MHz) within 144 frames at every clock; an overshoot that is not paid back adds up to a whole instruction in a
+/// few frames
+int DriftFrames() { return TestTier::Pick(150, 500); }
 
 /// Minimal Z80 program builder
 struct Asm
@@ -157,7 +165,8 @@ TEST_P(NeoGSClocks_Card, FramesTrackHostTimeWithoutDrift)
     const int64_t base = c.chip->cardTicks();
     const uint64_t stepsBase = c.steps();
     const int64_t oneInstruction = 12 * k.ticksPerCycle;
-    for (int i = 1; i <= 500; i++)
+    const int frames = DriftFrames();
+    for (int i = 1; i <= frames; i++)
     {
         c.runFrames(1);
         const int64_t off = c.chip->cardTicks() - base - static_cast<int64_t>(i) * frameTicks;
@@ -165,8 +174,8 @@ TEST_P(NeoGSClocks_Card, FramesTrackHostTimeWithoutDrift)
         ASSERT_LE(off, oneInstruction) << "frame " << i << ": the card is " << off << " ticks ahead of the host";
     }
 
-    // 500 frames of JR $ at this clock
-    const double expectedSteps = 500.0 * static_cast<double>(frameTicks) / static_cast<double>(oneInstruction);
+    // The frames of JR $ at this clock
+    const double expectedSteps = static_cast<double>(frames) * static_cast<double>(frameTicks) / static_cast<double>(oneInstruction);
     EXPECT_NEAR(static_cast<double>(c.steps() - stepsBase), expectedSteps, 2.0);
 }
 
@@ -192,7 +201,7 @@ TEST_P(NeoGSClocks_Card, OvershootOfUnalignedInstructionsDoesNotAccumulate)
     ASSERT_NE(frameTicks % (33 * k.ticksPerCycle), 0) << "the case must not be frame-aligned, or it proves nothing";
 
     const int64_t base = c.chip->cardTicks();
-    for (int i = 1; i <= 500; i++)
+    for (int i = 1; i <= DriftFrames(); i++)
     {
         c.runFrames(1);
         const int64_t off = c.chip->cardTicks() - base - static_cast<int64_t>(i) * frameTicks;

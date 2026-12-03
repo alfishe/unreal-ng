@@ -166,8 +166,10 @@ TEST_P(ZXPolyGroupModels_Test, ReplicatedSnapshotStaysInLockstep)
     ZXPolyGroup::Divergence divergence = _group->CheckLockstep();
     ASSERT_FALSE(divergence.diverged) << divergence.what;
 
+    // A module that splits off does so at the first frame that treats it differently: 1 s of emulated time, 4 s in
+    // the long tier
     ZXPolyGroup::Divergence afterRun;
-    constexpr unsigned FRAMES = 200;
+    const unsigned FRAMES = TestTier::Pick(50u, 200u);
     const unsigned done = RunInLockstep(FRAMES, afterRun);
     EXPECT_EQ(done, FRAMES) << "module " << afterRun.module << " at frame " << done << ": " << afterRun.what;
 }
@@ -695,9 +697,10 @@ TEST_P(ZXPolyGroupModels_Test, FloatingBusValueComesFromTheMaster)
     CreateGroup(GetParam());
     SetUpFloatingBusProbe(*_group);
 
+    // A slave that read its own plane escapes in the first frame (the loop polls the bus across the whole frame)
     ZXPolyGroup::Divergence divergence;
-    const unsigned done = RunInLockstep(50, divergence);
-    EXPECT_EQ(done, 50u) << "module " << divergence.module << ": " << divergence.what;
+    const unsigned done = RunInLockstep(10, divergence);
+    EXPECT_EQ(done, 10u) << "module " << divergence.module << ": " << divergence.what;
     for (size_t m = 1; m < ZXPolyGroup::MODULES; m++)
         EXPECT_EQ(_group->GetContext(m)->pMemory->DirectReadFromZ80Memory(0x9003), 0x00) << "module " << m;
 }
@@ -860,10 +863,10 @@ TEST_P(ZXPolyGroupModels_Test, PictureFollowsTheBeamAtHostSpeed)
 
 /// Running the slaves on worker threads gives the same machine as running them
 /// one after another: identical per-frame composed pictures and CPU state.
-/// Long tier: 150 frames each way (~1.3 s); the default run 60, the key press at frame 40 included (~0.5 s)
+/// Long tier: 150 frames each way (~1.3 s); the default run 50, the key press at frames 40-46 included (~0.5 s)
 TEST_P(ZXPolyGroupModels_Test, ParallelSlavesMatchSequentialSlaves)
 {
-    const unsigned frames = TestTier::Pick(60u, 150u);
+    const unsigned frames = TestTier::Pick(50u, 150u);
     auto run = [&](bool parallel, std::vector<uint64_t>& hashes) {
         CreateGroup(GetParam());
         _group->SetParallelSlaves(parallel);
@@ -903,9 +906,11 @@ TEST_P(ZXPolyGroupModels_Test, ParallelSlavesMatchSequentialSlaves)
 /// module has the same state at every frame boundary as with the slaves
 /// finished before the master goes on - including keys queued in the middle
 /// of a frame from the master's own thread, as host keys arrive in live mode
-/// Boot-bound (1500 frames on four machines, twice)
+/// Boot-bound (105 frames on four machines, twice: the keys at frames 40-83 and 20 frames after them)
 TEST_P(ZXPolyGroupModels_Test, PipelinedSlavesMatchSynchronousSlaves)
 {
+    constexpr unsigned CHUNKS = 7;
+    constexpr unsigned CHUNK_FRAMES = 15;
     auto run = [&](bool pipelined, std::vector<uint64_t>& hashes, unsigned& overlapped) {
         CreateGroup(GetParam());    // turbo on every member: unlimited speed
         _group->SetPipelinedSlaves(pipelined);
@@ -934,9 +939,9 @@ TEST_P(ZXPolyGroupModels_Test, PipelinedSlavesMatchSynchronousSlaves)
         };
 
         std::vector<uint32_t> picture;
-        for (unsigned chunk = 0; chunk < 10; chunk++)
+        for (unsigned chunk = 0; chunk < CHUNKS; chunk++)
         {
-            _group->RunFrames(15);
+            _group->RunFrames(CHUNK_FRAMES);
             ASSERT_FALSE(_group->CheckLockstep().diverged) << "chunk " << chunk;
             _group->Compose(picture);
 
@@ -974,7 +979,8 @@ TEST_P(ZXPolyGroupModels_Test, PipelinedSlavesMatchSynchronousSlaves)
     run(true, pipelined, overlappedPipelined);
 
     EXPECT_EQ(overlappedSynchronous, 0u);
-    EXPECT_GT(overlappedPipelined, 100u) << "the slaves did not overlap the master";
+    // Two frames in three overlapped at least
+    EXPECT_GT(overlappedPipelined, CHUNKS * CHUNK_FRAMES * 2 / 3) << "the slaves did not overlap the master";
     ASSERT_EQ(synchronous.size(), pipelined.size());
     for (size_t chunk = 0; chunk < synchronous.size(); chunk++)
         ASSERT_EQ(synchronous[chunk], pipelined[chunk]) << "state after chunk " << chunk;
@@ -987,6 +993,9 @@ TEST_P(ZXPolyGroupModels_Test, PipelinedSlavesMatchSynchronousSlaves)
 /// all four modules' memory must match between the two schedules
 TEST_P(ZXPolyGroupModels_Test, StatusReadsMatchWhilePipelined)
 {
+    // The program reads the status registers all the time: every frame has thousands of reads
+    constexpr unsigned CHUNKS = 5;
+    constexpr unsigned CHUNK_FRAMES = 6;
     auto run = [&](bool pipelined, std::vector<uint64_t>& hashes, unsigned& overlapped) {
         CreateGroup(GetParam());    // turbo on every member: unlimited speed
         _group->SetPipelinedSlaves(pipelined);
@@ -1018,9 +1027,9 @@ TEST_P(ZXPolyGroupModels_Test, StatusReadsMatchWhilePipelined)
                 overlapped += _group->IsPipelining() ? 1u : 0u;
             }
         };
-        for (unsigned chunk = 0; chunk < 5; chunk++)
+        for (unsigned chunk = 0; chunk < CHUNKS; chunk++)
         {
-            _group->RunFrames(10);
+            _group->RunFrames(CHUNK_FRAMES);
             uint64_t hash = 1469598103934665603ull;
             for (size_t m = 0; m < ZXPolyGroup::MODULES; m++)
             {
@@ -1046,7 +1055,8 @@ TEST_P(ZXPolyGroupModels_Test, StatusReadsMatchWhilePipelined)
     run(true, pipelined, overlappedPipelined);
 
     EXPECT_EQ(overlappedSynchronous, 0u);
-    EXPECT_GT(overlappedPipelined, 30u) << "the slaves did not overlap the master";
+    // Three frames in five overlapped at least
+    EXPECT_GT(overlappedPipelined, CHUNKS * CHUNK_FRAMES * 3 / 5) << "the slaves did not overlap the master";
     ASSERT_EQ(synchronous.size(), pipelined.size());
     for (size_t chunk = 0; chunk < synchronous.size(); chunk++)
         ASSERT_EQ(synchronous[chunk], pipelined[chunk]) << "state after chunk " << chunk;
@@ -1096,7 +1106,7 @@ TEST_P(ZXPolyGroupModels_Test, LockstepIsCheckedAtTheFrameBoundary)
 /// T-states. The slaves take the same multiplier at the same frame start, so
 /// the machine stays in lockstep through speed changes - in both schedules,
 /// with identical states
-/// Boot-bound (40 frames stretched up to x8 on four machines, twice)
+/// Boot-bound (16 frames stretched up to x8 on four machines, twice): a speed takes effect at the next frame start
 TEST_P(ZXPolyGroupModels_Test, SpeedMultiplierKeepsTheSlavesInStep)
 {
     auto run = [&](bool pipelined, std::vector<uint64_t>& hashes) {
@@ -1111,7 +1121,7 @@ TEST_P(ZXPolyGroupModels_Test, SpeedMultiplierKeepsTheSlavesInStep)
             ASSERT_TRUE(master->SetSpeedMultiplier(speed));
             for (unsigned chunk = 0; chunk < 2; chunk++)
             {
-                _group->RunFrames(5);
+                _group->RunFrames(2);
                 const ZXPolyGroup::Divergence divergence = _group->CheckLockstep();
                 ASSERT_FALSE(divergence.diverged) << "x" << int(speed) << " chunk " << chunk << ": module "
                                                   << divergence.module << " " << divergence.what;
@@ -1152,7 +1162,7 @@ TEST_P(ZXPolyGroupModels_Test, SpeedMultiplierKeepsTheSlavesInStep)
 /// requested from another thread while that hook runs (here: from a slave's
 /// worker thread, the widest window) must reach all four at the same frame
 /// start - the master may not take it one frame before the slaves
-/// Boot-bound (60 stretched frames on four machines)
+/// Boot-bound (45 stretched frames on four machines: nine requests, every speed and every change between them)
 TEST_P(ZXPolyGroupModels_Test, SpeedChangeDuringTheFrameHookReachesAllFourTogether)
 {
     CreateGroup(GetParam());
@@ -1177,7 +1187,7 @@ TEST_P(ZXPolyGroupModels_Test, SpeedChangeDuringTheFrameHookReachesAllFourTogeth
             master->SetSpeedMultiplier(speeds[next++ % sizeof(speeds)]);
     };
 
-    for (unsigned f = 0; f < 60; f++)
+    for (unsigned f = 0; f < 45; f++)
     {
         loop->RunFramePublic();
         const ZXPolyGroup::Divergence divergence = _group->CheckLockstep();

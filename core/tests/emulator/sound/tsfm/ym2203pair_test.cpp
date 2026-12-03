@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -721,13 +722,18 @@ public:
             Machine().RunFrame(true);
     }
 
-    /// `seconds` of one source's left channel from the next frame on, mean removed
-    std::vector<double> Capture(AudioSourceType source, double seconds)
+    /// `seconds` of one source's left channel from the next frame on, mean removed; `afterFrame` (when set) runs
+    /// after every frame of the capture
+    std::vector<double> Capture(AudioSourceType source, double seconds, const std::function<void()>& afterFrame = {})
     {
         const size_t rate = Context()->pSoundManager->getCoreRate();
         _capture->startCapture(static_cast<size_t>(seconds * double(rate)) * 2, source);
         for (int guard = 0; guard < 400 && !_capture->isCaptureComplete(); guard++)
+        {
             Machine().RunFrame(true);
+            if (afterFrame)
+                afterFrame();
+        }
         std::vector<double> left(_capture->getCapturedSamples() / 2);
         double mean = 0.0;
         for (size_t i = 0; i < left.size(); i++)
@@ -812,8 +818,8 @@ class Ym2203PairBoards_Test : public ::testing::TestWithParam<std::tuple<Board, 
 {
 };
 
-/// One board, one event at one T-state inside a frame (~150-300 ms: a machine with its sound devices, about 40
-/// emulated frames and two captures; the card renders all five of its paths each frame)
+/// One board, one event at one T-state inside a frame (~100-200 ms: a machine with its sound devices, about 40
+/// emulated frames, most of them the two captures; the card renders all five of its paths each frame)
 TEST_P(Ym2203PairBoards_Test, ToneSurvivesEventAtAnyTState)
 {
     using namespace pairboards;
@@ -870,18 +876,14 @@ TEST_P(Ym2203PairBoards_Test, ToneSurvivesEventAtAnyTState)
     Ym2203Pair& pair = *m.Pair();
     const uint64_t anchors = pair.renderAnchors();
 
-    const Tone fm = Measure(m.Capture(m.FmSource(fmChip), 0.3), m.Rate());
+    // The steady state: the cursor in bounds at the end of every frame of both captures (30 frames), no re-anchor
+    const auto inBounds = [&] { ExpectCursorInBounds(m, where.c_str()); };
+    const Tone fm = Measure(m.Capture(m.FmSource(fmChip), 0.3, inBounds), m.Rate());
     EXPECT_NEAR(fm.hz, kFmNoteHz, kFmNoteHz * 0.01) << where << ": FM note";
     EXPECT_LT(fm.worstPeriod, 0.05) << where << ": an FM period broken (" << fm.periods << " periods)";
-    const Tone ssg = Measure(m.Capture(m.SsgSource(ssgChip), 0.3), m.Rate());
+    const Tone ssg = Measure(m.Capture(m.SsgSource(ssgChip), 0.3, inBounds), m.Rate());
     EXPECT_NEAR(ssg.hz, kSsgToneHz, kSsgToneHz * 0.01) << where << ": SSG tone";
     EXPECT_LT(ssg.worstPeriod, 0.05) << where << ": an SSG period broken (" << ssg.periods << " periods)";
-
-    for (int i = 0; i < 20; i++)
-    {
-        m.Frames(1);
-        ExpectCursorInBounds(m, where.c_str());
-    }
     EXPECT_EQ(pair.renderAnchors(), anchors) << where << ": the cursor was re-anchored in the steady state";
 }
 

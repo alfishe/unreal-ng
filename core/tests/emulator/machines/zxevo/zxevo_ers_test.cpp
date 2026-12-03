@@ -12,7 +12,8 @@
 // Of the three NedoOS boots (~300 frames each, about 2 s) the default run keeps
 // NedoOsBootsFromAHostFolder; the long tier (UNREAL_LONG_TESTS=1) runs all three.
 // The TR-DOS tests wait after each command until NEO-DOS reads keys again
-// (RunUntilTrDosReady); the long tier keeps the fixed waits.
+// (RunUntilTrDosReady), and after each ERS menu key until the ERS idles in its
+// menu again (RunUntilErsIdle); the long tier keeps the fixed waits.
 
 #include <base/featuremanager.h>
 #include <emulator/cpu/core.h>
@@ -180,6 +181,26 @@ protected:
         }
     }
 
+    /// After a key in an ERS menu: the fixed @p maxFrames in the long tier; in the default run until the ERS is back in
+    /// its menu key wait (the HALT at #6117, ROM page 28, every ERS menu and list idles there) at two frame ends in a
+    /// row, at most @p maxFrames (measured 2026-12-02: idle again 1 to 8 frames after the key's release)
+    void RunUntilErsIdle(int maxFrames)
+    {
+        if (TestTier::Long())
+        {
+            _emulator->RunNFrames(static_cast<unsigned>(maxFrames), true);
+            return;
+        }
+        Memory* memory = _context->pMemory;
+        Z80* z80 = _context->pCore->GetZ80();
+        int idle = 0;
+        for (int frame = 0; frame < maxFrames && idle < 2; frame++)
+        {
+            _emulator->RunNFrames(1, true);
+            idle = z80->pc == 0x6117 && memory->IsBank0ROM() && memory->GetROMPage() == 28u ? idle + 1 : 0;
+        }
+    }
+
     /// The ERS FPGA suitability probe (rst8service.a80 VERSION_): IN (#13BD)
     /// to save, OUT (#13BD),%1010, IN (#13BD) and compare. Returns the value
     /// read back right after the %1010 write, or -1 when the probe never ran
@@ -214,7 +235,7 @@ TEST_F(ZXEvoErs_Test, FloppyBootNvramBootsTheDiskInDriveA)
 
     // "TR-DOS boot" (Enter on the first menu entry): the list of the disk's BASIC files, then run the first one
     Tap(ZXKEY_ENTER);
-    _emulator->RunNFrames(100, true);
+    RunUntilErsIdle(100);
     EXPECT_EQ(rtc.NvramImage()[0xEB], 0x03);
     Tap(ZXKEY_ENTER);
     EmulatorTestHelper::RunUntil(_emulator.get(), [&] { return _context->pCore->GetZ80()->pc >= 0x6000 && !_context->pMemory->IsBank0ROM(); }, 300);
@@ -507,7 +528,7 @@ TEST_F(ZXEvoErs_Test, SdCardTrdMountedAsDriveBReadAndWrittenByTrdos)
     for (ZXKeysEnum key : {ZXKEY_F, ZXKEY_ENTER, ZXKEY_6})
     {
         Tap(key);
-        _emulator->RunNFrames(40, true);
+        RunUntilErsIdle(40);
     }
     EXPECT_EQ(_context->emulatorState.evo.fddMask, 0x02) << "drive B is now served by the ERS";
 
@@ -690,7 +711,7 @@ TEST_F(ZXEvoErs_Test, SdCardFolderTrdMountedReadWrittenAndExported)
     for (ZXKeysEnum key : {ZXKEY_F, ZXKEY_ENTER, ZXKEY_6})  // File browse -> the TRD -> 6. Mount B:
     {
         Tap(key);
-        _emulator->RunNFrames(40, true);
+        RunUntilErsIdle(40);
     }
     ASSERT_EQ(_context->emulatorState.evo.fddMask, 0x02);
 
@@ -781,7 +802,7 @@ TEST_F(ZXEvoErs_Test, ImageMntAutomountFromAHostFolder)
     EXPECT_EQ(_context->emulatorState.evo.fddMask, 0x01) << "nothing mounted from the card while automount is off";
 
     Tap(ZXKEY_N);  // main menu: automount on (CMOS #EC bit 5)
-    _emulator->RunNFrames(20, true);
+    RunUntilErsIdle(20);
     auto* decoder = static_cast<PortDecoder_ATM3*>(_context->pPortDecoder);
     decoder->GetEvoAvr().WriteAddress(0xEC);
     ASSERT_EQ(decoder->GetEvoAvr().ReadData() & 0x20, 0x20) << "the ERS stored the automount bit";

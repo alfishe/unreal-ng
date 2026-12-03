@@ -22,7 +22,7 @@ protected:
 
     void BootAndArm()
     {
-        BootEditor(GetParam());
+        BootEditorShared(GetParam());
         ASSERT_FALSE(HasFatalFailure());
         _monitor = _context->pDebugManager->GetEditorMonitor();
         ASSERT_NE(_monitor, nullptr);

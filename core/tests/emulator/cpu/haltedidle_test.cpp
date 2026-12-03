@@ -46,10 +46,19 @@
 
 namespace
 {
+/// FNV-1a over 64-bit words (the tail bytewise): every step is a bijection of the running hash, so one differing word
+/// always changes it; eight times faster than bytewise on the framebuffers and sound buffers hashed at every checkpoint
 uint64_t Fnv(const void* data, size_t size, uint64_t h = 1469598103934665603ull)
 {
     const uint8_t* p = static_cast<const uint8_t*>(data);
-    for (size_t i = 0; i < size; i++)
+    size_t i = 0;
+    for (; i + sizeof(uint64_t) <= size; i += sizeof(uint64_t))
+    {
+        uint64_t word;
+        std::memcpy(&word, p + i, sizeof(word));
+        h = (h ^ word) * 1099511628211ull;
+    }
+    for (; i < size; i++)
         h = (h ^ p[i]) * 1099511628211ull;
     return h;
 }

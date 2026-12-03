@@ -56,24 +56,26 @@
 
 namespace
 {
+/// FNV-1a over 64-bit words in four interleaved lanes, the tail bytewise: a point per frame hashes up to 4 MB of RAM
+/// (8 MB for the Quake II core's SDRAM), and a bytewise hash's one multiply chain made that most of a case's time.
+/// Only compared with itself: equal memory, equal hash
 uint64_t Fnv1a(const uint8_t* data, size_t size)
 {
-    uint64_t h = 1469598103934665603ull;
-    for (size_t i = 0; i < size; ++i)
-        h = (h ^ data[i]) * 1099511628211ull;
-    return h;
-}
-
-/// FNV-1a over 64-bit words (a size that is a multiple of 8): the 8 MB of the Quake II core's SDRAM per point
-uint64_t Fnv1aWords(const uint8_t* data, size_t size)
-{
-    uint64_t h = 1469598103934665603ull;
-    for (size_t i = 0; i + 8 <= size; i += 8)
-    {
-        uint64_t w = 0;
-        std::memcpy(&w, data + i, 8);
-        h = (h ^ w) * 1099511628211ull;
-    }
+    constexpr uint64_t kBasis = 1469598103934665603ull, kPrime = 1099511628211ull;
+    uint64_t lane[4] = {kBasis, kBasis ^ 1, kBasis ^ 2, kBasis ^ 3};
+    size_t i = 0;
+    for (; i + 32 <= size; i += 32)
+        for (size_t k = 0; k < 4; ++k)
+        {
+            uint64_t w = 0;
+            std::memcpy(&w, data + i + k * 8, 8);
+            lane[k] = (lane[k] ^ w) * kPrime;
+        }
+    uint64_t h = kBasis;
+    for (const uint64_t l : lane)
+        h = (h ^ l) * kPrime;
+    for (; i < size; ++i)
+        h = (h ^ data[i]) * kPrime;
     return h;
 }
 
@@ -602,7 +604,7 @@ TEST_F(TTDEngineModels_Fixture, Vdac4Quake2CoreRestoresAtEveryCheckpoint)
         s.personality = tang->GetPersonality();
         Vdac4EspStateWriter w(s.state);
         tang->SaveQ2(w);
-        s.sdram = Fnv1aWords(tang->Q2Model()->Memory(), Vdac4BomzhCore::kMemoryBytes);
+        s.sdram = Fnv1a(tang->Q2Model()->Memory(), Vdac4BomzhCore::kMemoryBytes);
         uint32_t* pixels = nullptr;
         size_t bytes = 0;
         context->pScreen->GetFramebufferData(&pixels, &bytes);

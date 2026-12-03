@@ -682,7 +682,7 @@ class SoundChipTurboSoundEvents_Test : public ::testing::TestWithParam<std::tupl
 };
 
 /// One board, one event at one point of a frame (0, mid, the last T-state): the tone carries on and the device's sample
-/// phase is the mixer's at every frame end afterwards. ~60-120 ms each (a machine, ~40 emulated frames with HQ AY
+/// phase is the mixer's at every frame end afterwards. ~40-80 ms each (a machine, 20-35 emulated frames with HQ AY
 /// rendering, two to four captures)
 TEST_P(SoundChipTurboSoundEvents_Test, ToneAndSamplePhaseSurviveEvent)
 {
@@ -764,8 +764,10 @@ TEST_P(SoundChipTurboSoundEvents_Test, ToneAndSamplePhaseSurviveEvent)
         ASSERT_EQ(m.Rate(), 48000.0) << where;
     }
 
+    // The tone's captures check the device's count and phase against the mixer's at every one of their frames (eight
+    // a chip): with the settle, at least 11 frame ends after the event, more than a whole cycle of the per-frame sample
+    // count (903 / 904 on the Pentagon)
     ExpectTone(m, reference, where);
-    m.Frames(10, true, where + " (after)");
 }
 
 INSTANTIATE_TEST_SUITE_P(

@@ -149,12 +149,34 @@ protected:
         RunToBoundary();
     }
 
+    /// The picture's digest, taken at every recorded boundary: FNV-1a over 64-bit words in four lanes (a byte-wise
+    /// FNV of the megabytes of the framebuffer was a quarter of the suite's time); any byte that differs shows
     uint64_t ScreenHash() const
     {
         uint32_t* fb = nullptr;
         size_t size = 0;
         _context->pScreen->GetFramebufferData(&fb, &size);
-        return fb ? ttd::HashBytes(reinterpret_cast<const uint8_t*>(fb), size) : 0;
+        if (!fb)
+            return 0;
+        constexpr uint64_t prime = 1099511628211ull;
+        uint64_t lane[4] = {1469598103934665603ull, 0x84222325cbf29ce4ull, 0x9ce484222325cbf2ull, 0x2325cbf29ce48422ull};
+        const uint8_t* bytes = reinterpret_cast<const uint8_t*>(fb);
+        size_t i = 0;
+        for (; i + 32 <= size; i += 32)
+        {
+            for (size_t k = 0; k < 4; k++)
+            {
+                uint64_t word;
+                std::memcpy(&word, bytes + i + k * 8, sizeof(word));
+                lane[k] = (lane[k] ^ word) * prime;
+            }
+        }
+        uint64_t hash = size;
+        for (uint64_t value : lane)
+            hash = (hash ^ value) * prime;
+        for (; i < size; i++)
+            hash = (hash ^ bytes[i]) * prime;
+        return hash;
     }
 
     std::string ScreenText() const

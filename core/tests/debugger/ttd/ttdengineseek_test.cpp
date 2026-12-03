@@ -165,12 +165,12 @@ protected:
         EXPECT_EQ(seen.frame, expected.frame);
         EXPECT_EQ(seen.t, expected.t);
         ASSERT_EQ(seen.ram.size(), expected.ram.size());
-        for (size_t i = 0; i < seen.ram.size(); ++i)
-            if (seen.ram[i] != expected.ram[i])
-            {
-                ADD_FAILURE() << "RAM differs at " << i << " (page " << i / 0x4000 << ")";
-                break;
-            }
+        if (seen.ram != expected.ram)   // one memcmp; the first differing byte only on failure
+        {
+            const size_t i = static_cast<size_t>(
+                std::mismatch(seen.ram.begin(), seen.ram.end(), expected.ram.begin()).first - seen.ram.begin());
+            ADD_FAILURE() << "RAM differs at " << i << " (page " << i / 0x4000 << ")";
+        }
         for (const auto& [id, bytes] : expected.devices)
             EXPECT_TRUE(seen.devices.count(id) && seen.devices.at(id) == bytes) << "device " << int(id);
     }

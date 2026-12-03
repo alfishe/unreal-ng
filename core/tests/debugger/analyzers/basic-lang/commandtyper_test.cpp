@@ -24,7 +24,7 @@ protected:
 
     void Ready()
     {
-        BootEditor(GetParam());
+        BootEditorShared(GetParam());
         ASSERT_FALSE(HasFatalFailure());
         _typer = _context->pDebugManager->GetCommandTyper();
         ASSERT_NE(_typer, nullptr);
@@ -263,7 +263,7 @@ static std::string HexBytes(const std::vector<uint8_t>& bytes)
 
 /// The TR-DOS idiom from BASIC: keywords are keys on the 48K editor, so the line holds no blanks around them.
 /// A blank after `REM :` is what TR-DOS takes for the command token at #3D03 and does nothing ("0 OK").
-/// Boot-bound like every test here (the editor boots from reset)
+/// The editor boots once per suite (BootEditorShared); each test starts from a copy of it
 TEST_P(CommandTyperKeyword_Test, TrDosIdiomIsStoredWithoutBlanks)
 {
     Ready();
@@ -437,7 +437,7 @@ class CommandTyperTrDosIdiom_Test : public CommandTyper_Test
 INSTANTIATE_TEST_SUITE_P(Editors, CommandTyperTrDosIdiom_Test, ::testing::Values("Pentagon-48BASIC"),
                          RomEditorFixture::ParamName);
 
-/// Boot-bound (the editor boots from reset) and disk-bound (TR-DOS reads the catalogue)
+/// Disk-bound (TR-DOS reads the catalogue); the editor boots once per suite (BootEditorShared)
 TEST_P(CommandTyperTrDosIdiom_Test, CatThroughUsr15619)
 {
     Ready();
