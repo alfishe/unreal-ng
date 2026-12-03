@@ -5477,17 +5477,38 @@ written on failure.
 
 #### 7.4 Source Listing Commands
 
-Source-level debugging driven by assembler listings (sjasmplus `.lst` and
-compatible formats). A listing maps source lines to code addresses, enabling
-source-level stepping and run-to-line on top of the same stepping engine.
-Built on `ListingParser`.
+Source-level debugging driven by sjasmplus debug info: the listing (`--lst`) and the SLD (`--sld`). Either file loads
+alone; the other one of the same build beside it is read too and merged (unreal-asm `unrealasm::debuginfo`): the SLD
+gives each line's device page, columns and the macro line that defined an instruction, the listing its bytes and
+text. A lookup is page-aware: the line of the byte in the page mapped at the address now. Each line is checked
+against memory: `stale` when the bytes there are not the build's (another build, not loaded yet, overwritten).
+Built on `ListingParser`; every plane goes through `SourceControl` (`core/src/debugger/listing/sourcecontrol.h`): one
+body, one refusal (nothing loaded: `Conflict` "No listing loaded", no line there: `NotFound`, a bad file:
+`BadRequest`). Stepping is `RunControl`'s (**Runs to a place** in §7).
+
+| Verb | CLI | WebAPI | MCP `manage_symbols` | Python / Lua |
+| :--- | :--- | :--- | :--- | :--- |
+| load | `listing load <file>` | `POST /listing/load` `{path}` | `load_listing` (`path`) | `listing_load(path)` |
+| status | `listing status` (`info`) | `GET /listing/status` | `listing_status` | `listing_status()` |
+| source line at | `listing source_at [addr]` | `GET /listing/source_at?address=&context=` | `source_at` (`address`, `context`) | `listing_source_at(addr?, context?)` |
+
+A line: `line`, `file`, `has_code`, `address`, `address_end`, `size`, `page` (-1 without one), `source`, `column`,
+`column_end`, `macro_file`, `macro_line`, `data`, `check` (`matching`, `differing`, `unmapped`, `unchecked`),
+`stale`. Load and status add `path`, `files`, `sld`, `listing`, `device` (`page_size`, `page_count`), the counts,
+`main_file`, `keywords` (the SLD's comment keywords) and `check` (bytes matching, differing, unmapped, unchecked);
+load adds the labels published.
+
+The debuggers show it: the Qt disassembler's source column (Debug > Metadata > Source Lines, the GUI plane's
+`metadata.set` `source`) and eCat's listing (`--debug-info`): `file:line` and the text where a source line starts,
+a stale row marked; the tooltip shows the source line highlighted amid four lines before and after it, its page, the
+macro line and why a row is stale (`core/src/debugger/listing/sourcetip.h`, one builder for both).
 
 | Command | Arguments | Description | Status |
 | :--- | :--- | :--- | :--- |
-| `listing load <file>` | `<path>` | Load a source listing and build the line→address map. Prints line/code-line/byte-range statistics. | ✅ Implemented |
+| `listing load <file>` | `<path>` | Load an sjasmplus `.lst` or `.sld` (its pair beside it too). Prints the files, the device's pages, the counts and the byte check. | ✅ Implemented |
 | `listing clear` | | Unload the current listing. | ✅ Implemented |
-| `listing info` | | Show loaded-listing statistics. | ✅ Implemented |
-| `listing source_at <addr>` | `<address>` | Show the source line covering `<address>` (alias: `listing source`). | ✅ Implemented |
+| `listing status` | | What is loaded and the build's bytes against memory (alias: `listing info`). | ✅ Implemented |
+| `listing source_at <addr>` | `<address>` | Show the source line of the byte at `<address>` in the page mapped there: column, page, macro line, `STALE` (alias: `listing source`). | ✅ Implemented |
 | `listing step_line` | | Run until the source line under PC changes (source-level step; ~2 s budget). | ✅ Implemented |
 | `listing run_to_line <N>` | `<line>` | Run until PC reaches the first code byte of line N at/after the given number (~10 s budget). | ✅ Implemented |
 

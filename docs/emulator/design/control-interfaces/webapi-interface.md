@@ -804,11 +804,17 @@ PUT    /api/v1/emulator/{id}/labels/{name}     Update label (body: {"address", "
 ### Assembler & Source Listings
 ```
 POST /api/v1/emulator/{id}/assemble            Assemble Z80 source (body: {"code", "address", "write": false})
-POST /api/v1/emulator/{id}/listing/load        Load source listing (body: {"path"})
-GET  /api/v1/emulator/{id}/listing/source_at   Source line for an address (?address=, default: PC)
+POST /api/v1/emulator/{id}/listing/load        Load sjasmplus debug info: .lst or .sld, its pair beside it too (body: {"path"})
+GET  /api/v1/emulator/{id}/listing/status      What is loaded, the device's pages, the build's bytes against memory
+GET  /api/v1/emulator/{id}/listing/source_at   Source line of the byte at an address in the page mapped there (?address=, default: PC; ?context=5)
 POST /api/v1/emulator/{id}/listing/step_line   Run until the source line changes (body: {"max_tstates": N})
 POST /api/v1/emulator/{id}/listing/run_to_line Run to first code byte of a line (body: {"line": N})
 ```
+
+The bodies and refusals come from one layer, `SourceControl` ([command-interface §7.4](command-interface.md#74-source-listing-commands)):
+a line is `{line, file, has_code, address, address_end, size, page, source, column, column_end, macro_file,
+macro_line, data, check, stale}`; `stale` is true when the bytes in memory are not the build's. Nothing loaded is 409
+`No listing loaded`, an address no line covers 404, an unreadable file 400.
 
 ### Screenshots
 

@@ -8,7 +8,10 @@
 #include <istream>
 
 #include "emulator/platform.h"
+#include <atomic>
 #include <memory>
+#include <mutex>
+#include <shared_mutex>
 
 // Forward declarations
 class ModuleLogger;
@@ -60,6 +63,31 @@ struct ListingSource
     bool Stale() const { return check == Check::Differs; }
 };
 
+/// @brief The source of a byte, copied (ListingParser::SourceInfoAt): safe to keep and use on any thread
+struct ListingSourceInfo
+{
+    bool found = false;
+    bool busy = false;         // a load held the lock: nothing read, ask again later (the GUI keeps what it shows)
+    std::string file;
+    int line = 0;
+    int column = 0;            // 0: unknown (a listing alone)
+    int32_t page = -1;         // the compile page, -1 without one
+    std::string text;          // the source line
+    std::string macroFile;     // where a macro's instruction is defined ("" outside macros)
+    int macroLine = 0;
+    bool data = false;         // a byte of a DB / DW run
+    ListingSource::Check check = ListingSource::Check::Unchecked;
+    /// The lines of the same file around it, when asked for (a tooltip's context); `current` marks its own
+    struct ContextLine
+    {
+        int line = 0;
+        std::string text;
+        bool current = false;
+    };
+    std::vector<ContextLine> context;
+    bool Stale() const { return check == ListingSource::Check::Differs; }
+};
+
 /// @brief Bytes of the loaded build against memory (ListingParser::CheckBytes): runs of emitted bytes
 struct ListingByteCheck
 {
@@ -81,6 +109,10 @@ struct ListingByteCheck
 /// LoadListing takes either file by its content and the other one beside it ("game.sld" with "game.lst"). Line
 /// numbers are per file: lookups by number (FindLineByNumber, FindNext/PrevCodeLine) take the main file, the one with
 /// the most code bytes (the program a wrapper .asm INCLUDEs).
+///
+/// Threads: LoadListing and Clear take the lock exclusively. A reader on another thread than the loader (the GUI,
+/// WebAPI, a script) holds ReadLock() while it uses the pointers and references the getters return, or uses
+/// SourceInfoAt, which copies under the lock. Generation() changes with every load and clear (a cache key).
 class ListingParser
 {
     /// region <ModuleLogger definitions for Module/Submodule>
@@ -103,11 +135,13 @@ protected:
     std::string _mainFile;
     std::vector<ListingLabel> _labels;
     std::string _publishedSet;                     // the label manager's set of the labels ("" = none)
-    bool _loaded = false;
+    std::atomic<bool> _loaded{false};             // read without the lock (IsLoaded)
     uint16_t _minAddress = 0xFFFF;
     uint16_t _maxAddress = 0;
     size_t _codeLineCount = 0;
     size_t _totalBytes = 0;
+    mutable std::shared_mutex _mutex;
+    std::atomic<uint64_t> _generation{0};
     /// endregion </Fields>
 
     /// region <Constructors / destructors>
@@ -121,6 +155,13 @@ public:
     // File operations
     bool LoadListing(const std::string& path);
     void Clear();
+    /// Hold while using what the getters return from a thread other than the loader's
+    std::shared_lock<std::shared_mutex> ReadLock() const { return std::shared_lock<std::shared_mutex>(_mutex); }
+    /// Changes with every load and clear
+    uint64_t Generation() const { return _generation.load(std::memory_order_acquire); }
+    /// SourceAt copied under the lock: for any thread (the debuggers' source column). Never waits: while a load holds
+    /// the lock it answers busy (a GUI thread must not wait for a load that waits for a source step)
+    ListingSourceInfo SourceInfoAt(uint16_t address, int context = 0) const;
     bool IsLoaded() const { return _loaded; }
     const std::string& GetSourcePath() const { return _sourcePath; }
     /// The debug files read: the one asked for, then its pair when one was beside it
@@ -161,6 +202,7 @@ public:
     static constexpr const char* LABEL_SET_PREFIX = "listing:";
 
 protected:
+    bool LoadLocked(const std::string& path);
     void BuildLines(const std::string& directory);
     void RecountStatistics();
     void IndexMainFile();

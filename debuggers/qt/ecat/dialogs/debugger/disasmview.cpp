@@ -201,6 +201,17 @@ bool DisasmView::viewportEvent(QEvent *event)
             return true;
         }
     }
+    if (event->type() == QEvent::ToolTip) {
+        const QHelpEvent * h = static_cast<QHelpEvent*>(event);
+        const int i = row_at(h->pos().y());
+        if (i >= 0 && i < (int)m_buf->size() && h->pos().x() >= x_text() && !m_buf->at(i).d.source_pos.empty()) {
+            const QString tip = source_tip(m_buf->at(i).address);
+            if (!tip.isEmpty()) {
+                QToolTip::showText(h->globalPos(), tip, viewport());
+                return true;
+            }
+        }
+    }
     if (event->type() == QEvent::ToolTip && m_label_chars) {
         const QHelpEvent * h = static_cast<QHelpEvent*>(event);
         const int i = row_at(h->pos().y());
@@ -215,6 +226,21 @@ bool DisasmView::viewportEvent(QEvent *event)
         return true;
     }
     return QAbstractScrollArea::viewportEvent(event);
+}
+
+QString DisasmView::source_tip(unsigned int address) const
+{
+    return QString::fromStdString(m_disasm->source_tip(address));
+}
+
+QString DisasmView::source_text(int i) const
+{
+    const DisasmLine &d = m_buf->at(i).d;
+    if (d.source_pos.empty()) return d.stale ? QStringLiteral("!") : QString();
+    //Only where a source line starts: the rows after it of the same line show none
+    if (i > 0 && m_buf->at(i - 1).d.source_pos == d.source_pos) return d.stale ? QStringLiteral("!") : QString();
+    return (d.stale ? QStringLiteral("! ") : QString()) + QString::fromStdString(d.source_pos) + QStringLiteral("  ") +
+           QString::fromStdString(d.source);
 }
 
 QString DisasmView::format_address(unsigned int address) const
@@ -528,7 +554,7 @@ QString DisasmView::row_key(int row, unsigned int pc) const
     const DisasmBuffer::Line &l = m_buf->at(i);
     const int cursor = (i == m_cursor) ? (hasFocus() ? 2 : 1) : 0;
     return QString::number(l.address) + ' ' + bytes_text(l) + ' ' + QString::fromStdString(l.d.text) + ' '
-           + QString::fromStdString(l.d.label) + ' ' + QString::number(m_label_chars) + ' ' + QString::number(l.d.valid ? 1 : 0) + QString::number(l.d.flow) + QString::number(l.address == pc ? 1 : 0)
+           + QString::fromStdString(l.d.label) + ' ' + source_text(i) + ' ' + QString::number(m_label_chars) + ' ' + QString::number(l.d.valid ? 1 : 0) + QString::number(l.d.flow) + QString::number(l.address == pc ? 1 : 0)
            + QString::number(cpu->has_breakpoint(l.address) ? 1 : 0) + QString::number(cursor) + window_start(i)
            + (runtime_bytes(l.address) ? QString(" rt") + QString::number(row == 0 ? 1 : 0) : QString());
 }
@@ -703,13 +729,21 @@ void DisasmView::paintEvent(QPaintEvent *event)
         p.setPen(sel ? c.selection_text : tc);
         p.drawText(x_text(), y + base_y, QString::fromStdString(l.d.text));
         //A note after the instruction (the section timer's), dim
+        int after = x_text() + dbg::text_width(fm, QString::fromStdString(l.d.text)) + 2 * m_cw;
         if (!m_notes.isEmpty()) {
             const auto note = m_notes.constFind(l.address);
             if (note != m_notes.constEnd()) {
-                const QString text = QString::fromStdString(l.d.text);
+                const QString text = QStringLiteral("; ") + *note;
                 p.setPen(sel ? c.selection_text : c.dim);
-                p.drawText(x_text() + dbg::text_width(fm, text) + 2 * m_cw, y + base_y, QStringLiteral("; ") + *note);
+                p.drawText(after, y + base_y, text);
+                after += dbg::text_width(fm, text) + 2 * m_cw;
             }
+        }
+        //The source line of loaded debug info where it starts (a stale one: "!" in the breakpoint colour)
+        const QString source = source_text(i);
+        if (!source.isEmpty()) {
+            p.setPen(sel ? c.selection_text : (l.d.stale ? c.breakpoint : c.reg_name));
+            p.drawText(after, y + base_y, source);
         }
 
         //A window of the paged space starts here: a line over the row and its

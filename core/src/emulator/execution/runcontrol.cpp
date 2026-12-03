@@ -1113,6 +1113,13 @@ RunReply RunControl::StepLine(const Requester& requester, uint64_t maxTStates)
     Z80State* z80 = _emulator->GetZ80State();
     if (parser == nullptr)
         return refusal;
+    // The lines stay while it runs: a load from another client waits for the step
+    const auto lock = parser->ReadLock();
+    if (!parser->IsLoaded())   // cleared before the lock was taken: the refusal of an unloaded listing
+    {
+        Listing(*_emulator, refusal);
+        return refusal;
+    }
     if (z80 == nullptr)
     {
         refusal.status = RunReply::Status::Failed;
@@ -1157,6 +1164,12 @@ RunReply RunControl::RunToLine(const Requester& requester, int line, uint64_t ma
     ListingParser* parser = Listing(*_emulator, refusal);
     if (parser == nullptr)
         return refusal;
+    const auto lock = parser->ReadLock();
+    if (!parser->IsLoaded())   // cleared before the lock was taken: the refusal of an unloaded listing
+    {
+        Listing(*_emulator, refusal);
+        return refusal;
+    }
     const ListingLine* target = parser->FindNextCodeLine(line);
     if (target == nullptr)
     {

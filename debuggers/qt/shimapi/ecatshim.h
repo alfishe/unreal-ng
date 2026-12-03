@@ -43,6 +43,12 @@ struct DisasmLine {
     bool has_target = false;
     unsigned int target = 0;
     std::string label;          // the symbol at this address, if any
+    // The source line of loaded debug info (SLD / listing) at this address, by the page mapped now: "file:line" and
+    // its text; stale: the bytes in memory are not the build's. Empty without debug info (the tooltip:
+    // DisAsm::source_tip)
+    std::string source_pos;
+    std::string source;
+    bool stale = false;
 };
 
 typedef uint8_t (*CommandBytes)[15];
@@ -54,8 +60,12 @@ public:
     virtual unsigned int decode(CommandBytes bytes, unsigned int PC, unsigned int max_len, DisasmLine * out) = 0;
     virtual unsigned int unit_bytes() const { return 1; }
     //The labels' column: as wide as the longest name (0: no labels, no column); the serial moves when they change
+    //(also when debug info is loaded or dropped: the source lines are decoded again)
     virtual unsigned int label_chars() { return 0; }
     virtual unsigned int labels_serial() { return 0; }
+    //The tooltip of a row with source: its line in the middle of the lines around it, highlighted, page, macro line,
+    //why stale (rich text; "" none). Read when the tooltip is shown
+    virtual std::string source_tip(unsigned int address) { (void)address; return std::string(); }
 };
 
 struct CpuRegister {
@@ -415,6 +425,13 @@ public:
         bool ok = false;
         std::string message;
     };
+    // Source-level debug info (an sjasmplus .sld or .lst, its pair beside it read too): the main CPU's listing shows
+    // the source line at each row (--debug-info). In this process only; over the WebAPI load it in the emulator
+    virtual BoardAnswer load_debug_info(const std::string &path)
+    {
+        (void)path;
+        return {false, "Debug info loads in this process only: load it in the emulator (manage_symbols load_listing)"};
+    }
     virtual BoardAnswer board_action(const std::string &board, const std::string &action, const std::string &arg)
     {
         (void)board;

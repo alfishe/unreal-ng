@@ -260,34 +260,34 @@ SLD `<page>` is the page in the *assembler's* device model (`DEVICE`), not where
 
 ### 9.1 Carrier: sjasmplus `SLDOPT COMMENT`
 
-sjasmplus already exports end-of-line comments containing registered keywords into SLD as type `K` records (`SLDOPT COMMENT <kw1>, <kw2>, ...`; keywords are case sensitive). This gives exact file/line, page and address for every annotation **without a custom parser of source files**.
+sjasmplus already exports end-of-line comments containing registered keywords into SLD as type `K` records (`SLDOPT COMMENT <kw1>, <kw2>, ...`; keywords are case sensitive and cannot start with `@`: sjasmplus 1.23 refuses such a name, checked while writing the phase 1 fixture, so the keywords are plain words). This gives exact file/line, page and address for every annotation **without a custom parser of source files**.
 
-The daemon injects the keyword list: via a generated include, or by prepending `SLDOPT COMMENT @break,@log,@watch,@assert,@budget,@trace` through the build invocation. Source stays clean:
+The daemon injects the keyword list: via a generated include, or by prepending `SLDOPT COMMENT break,log,watch,assert,budget,trace` through the build invocation. Source stays clean:
 
 ```asm
     DEVICE ZXSPECTRUM128
     ORG $8000
 main:
-    call init          ; @log "init, hl={hl:04x}"
+    call init          ; log "init, hl={hl:04x}"
 .loop:
     halt
-    call draw_frame    ; @budget 22000T
-    call update        ; @break if (lives == 0)
+    call draw_frame    ; budget 22000T
+    call update        ; break if (lives == 0)
     jr .loop
 
-lives   db 3           ; @watch write
+lives   db 3           ; watch write
 ```
 
 ### 9.2 Annotation grammar (initial)
 
 | Keyword | Form | Meaning |
 |---|---|---|
-| `@break` | `@break [if <expr>] [hits <n>]` | Conditional breakpoint at this address |
-| `@log` | `@log "<fmt>" [if <expr>]` | Logpoint, no stop; format placeholders are expressions |
-| `@watch` | `@watch [read\|write\|rw] [if <expr>]` | Watchpoint on the label on this line (size from `+sizeof`/struct) |
-| `@assert` | `@assert <expr>` | Stop and report when false |
-| `@budget` | `@budget <n>T` \| `@budget line <n>` | Routine starting here must return within N T-states, or before raster line N |
-| `@trace` | `@trace <name>` | Emit a named span start/end into the TTD timeline |
+| `break` | `break [if <expr>] [hits <n>]` | Conditional breakpoint at this address |
+| `log` | `log "<fmt>" [if <expr>]` | Logpoint, no stop; format placeholders are expressions |
+| `watch` | `watch [read\|write\|rw] [if <expr>]` | Watchpoint on the label on this line (size from `+sizeof`/struct) |
+| `assert` | `assert <expr>` | Stop and report when false |
+| `budget` | `budget <n>T` \| `budget line <n>` | Routine starting here must return within N T-states, or before raster line N |
+| `trace` | `trace <name>` | Emit a named span start/end into the TTD timeline |
 
 Expressions use the shared expression evaluator (`2026-08-26-expression-evaluator`). Symbols resolve through the normalized debug-info model, including struct fields.
 
@@ -371,7 +371,7 @@ unreal-devd
 | Hover | Instruction T-states, flags affected, contention for the active model (from `DEVICE`/project), value/address of symbols, struct layout |
 | Selection T-state sum | Status bar / CodeLens for selected block, with best/worst case for conditional branches |
 | Macro expansion view | Virtual document with the expanded macro (SLD def-file/def-line gives origin) |
-| Annotation support | Syntax highlight, validation and quick fixes for `@break`, `@budget`, … |
+| Annotation support | Syntax highlight, validation and quick fixes for `break`, `budget`, … |
 | Runtime overlays (when connected) | Gutter coverage, measured per-line T-states, CodeLens call counts and cumulative time per routine |
 | Semantic tokens | Distinguish code/data/equ/macro/struct symbols using SLD traits |
 
@@ -442,7 +442,7 @@ Derived features:
 
 - Per-source-line T-states including contention, from opcode profiler data mapped through debug info.
 - **Raster timeline:** which source line executed at which beam position. For multicolor, border effects and interrupt sync.
-- `@budget` violations are reported with the offending path.
+- `budget` violations are reported with the offending path.
 
 ### 13.6 Crash and anomaly reports
 

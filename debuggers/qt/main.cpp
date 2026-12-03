@@ -8,6 +8,7 @@
 //   unreal-debugger --connect 127.0.0.1:8090 [--emulator id]   a running emulator (unreal-qt) through its WebAPI;
 //                                           --self-check, --measure and --screenshot work on it too
 //   unreal-debugger --zoom 1.5 [...]      the window's scale (Ctrl+= / Ctrl+- / Ctrl+0, Ctrl + the wheel)
+//   unreal-debugger --debug-info main.sld [...]   sjasmplus debug info (.sld / .lst): the listing's source column
 //   unreal-debugger --self-check --timeline-shots DIR   also saves the twin timeline paused and running as PNGs
 //   unreal-debugger --connect ... --gui-gap-check [--gap-latency-ms 300] [--gap-stall-ms 6000] [--gap-limit-ms 50]
 //                                         the GUI thread's longest stall through a proxy that delays, then stalls,
@@ -932,6 +933,57 @@ DisasmView * main_listing(QWidget * window, ecatshim::CPU * cpu)
 {
     QTabWidget * cpu_tabs = tabs_with(window, QString::fromStdString(cpu->name + " :"));
     return cpu_tabs ? cpu_tabs->widget(0)->findChild<DisasmView *>() : nullptr;
+}
+
+// The listing's source column (phase1-debuginfo-plan §3.4): unreal-asm's sjasmplus fixture loaded, its build put in
+// page 2 at #8000; the macro line's rows give its position once and its tooltip, an overwritten byte makes its row
+// stale. In this process only (over the WebAPI the listing has no labels, no source)
+void source_check(QWidget * window, ecatshim::Emulator * m, ecatshim::CPU * cpu,
+                  const std::function<void(bool, const char *)> &check)
+{
+    QDir d(QCoreApplication::applicationDirPath());
+    const QString fixture = "core/src/3rdparty/unreal-asm/testdata/debuginfo/sjasmplus/main.sld";
+    while (!d.exists(fixture) && d.cdUp()) {}
+    if (!d.exists(fixture)) {
+        printf("  (source column: skipped, no checkout above the binary)\n");
+        return;
+    }
+    const ecatshim::Emulator::BoardAnswer loaded = m->load_debug_info(d.filePath(fixture).toStdString());
+    if (!loaded.ok) {
+        printf("  (source column: skipped, %s)\n", loaded.message.c_str());
+        return;
+    }
+    DisasmView * code = main_listing(window, cpu);
+    check(code != nullptr, "source column: the main listing found");
+    if (code == nullptr) return;
+    // main.lst at #8000: ret / di / ld a,2 / out (254),a / call helper / jr .loop (page 2 sits there after reset)
+    const unsigned int build[] = {0xC9, 0xF3, 0x3E, 0x02, 0xD3, 0xFE, 0xCD, 0x00, 0x80, 0x18, 0xFE};
+    unsigned int saved[11];
+    for (unsigned int i = 0; i < 11; i++) {
+        saved[i] = cpu->peek_mem(0x8000 + i);
+        cpu->poke_mem(0x8000 + i, build[i]);
+    }
+    const auto line_at = [&](unsigned int address, DisasmLine &line) {
+        code->refresh_memory();
+        code->go_to(address);
+        QApplication::processEvents();
+        return code->cursor_line(line);
+    };
+    DisasmLine first, second;
+    const bool read = line_at(0x8002, first) && line_at(0x8004, second);
+    check(read && first.source_pos == "main.asm:9" && first.source.rfind("border 2", 0) == 0 && !first.stale,
+          "source column: the macro line \"border 2\" at #8002");
+    const QString tip = code->source_tip(0x8004);
+    check(read && second.source_pos == first.source_pos && tip.contains("page 2") && tip.contains("macro inc.asm:4") &&
+              tip.contains("<b>9</b>") && tip.contains(">12&nbsp;"),
+          "source column: the tooltip, line 9 amid its context, its page and macro line");
+    printf("  (#8002: %s  %s)\n", first.source_pos.c_str(), first.source.c_str());
+    cpu->poke_mem(0x8004, 0x00);
+    DisasmLine stale;
+    check(line_at(0x8004, stale) && stale.stale && code->source_tip(0x8004).contains("Stale"),
+          "source column: an overwritten byte makes its row stale, the tooltip says why");
+    for (unsigned int i = 0; i < 11; i++) cpu->poke_mem(0x8000 + i, saved[i]);
+    code->refresh_memory();
 }
 
 // The NeoGS DMA tab's ZX-DMA trace (gui-card-debugger B3.2): its toggle only with a NeoGS; expanded, the header and
@@ -2873,6 +2925,7 @@ int self_check(ecatshim::Emulator * m, QWidget * window)
     }
 
     window_check(window, cpu, check);
+    source_check(window, m, cpu, check);
 
     // The window's scale: the views' font and their rows follow it, the keys step it, 100 % gives every size back
     {
@@ -3091,6 +3144,8 @@ int main(int argc, char * argv[])
     QCommandLineOption connectOpt("connect", "A running emulator's WebAPI instead of a machine of its own", "host:port");
     QCommandLineOption zoomOpt("zoom", "The debugger window's scale (1.5 = 150 %)", "scale");
     parser.addOption(zoomOpt);
+    QCommandLineOption debugInfoOpt("debug-info", "sjasmplus debug info (.sld or .lst, its pair beside it read too): the listing shows the source lines", "file");
+    parser.addOption(debugInfoOpt);
     QCommandLineOption emulatorOpt("emulator", "With --connect: the emulator's id or symbolic id (default: the first)", "id");
     parser.addOption(connectOpt);
     parser.addOption(emulatorOpt);
@@ -3200,6 +3255,11 @@ int main(int argc, char * argv[])
             printf("%s %-20s %8u  %s\n", paged ? "page" : (tab ? "tab " : "more"), d->name.c_str(), a->get_size(), d->type.c_str());
         }
         return 0;
+    }
+
+    if (parser.isSet(debugInfoOpt)) {
+        const ecatshim::Emulator::BoardAnswer loaded = machine->load_debug_info(parser.value(debugInfoOpt).toStdString());
+        fprintf(loaded.ok ? stdout : stderr, "%s\n", loaded.message.c_str());
     }
 
     ScreenView screen(machine.get());
