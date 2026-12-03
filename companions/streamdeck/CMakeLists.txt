@@ -48,14 +48,16 @@ endif()
 
 # ---------------------------------------------------------------- libsdb
 file(GLOB SD_LIB_SOURCES CONFIGURE_DEPENDS ${SD_DIR}/lib/src/*.cpp)
-add_library(sdb STATIC ${SD_LIB_SOURCES})
+# the source tree's data/: the last place the data directory is looked for (sdb/datadir.h), for a build not installed.
+# A generated file of its own: an absolute path in a -D made datadir.cpp miss the compiler cache in every new checkout
+get_filename_component(SD_SOURCE_DATA ${SD_DIR}/../../data ABSOLUTE)
+set(SD_SOURCE_DATA_CPP ${CMAKE_CURRENT_BINARY_DIR}/sdb-sourcedatadir.cpp)
+file(CONFIGURE OUTPUT ${SD_SOURCE_DATA_CPP}
+    CONTENT "namespace sdb::data { const char* SourceDataDir() { return \"${SD_SOURCE_DATA}\"; } }\n")
+add_library(sdb STATIC ${SD_LIB_SOURCES} ${SD_SOURCE_DATA_CPP})
 target_include_directories(sdb PUBLIC ${SD_DIR}/lib/include)
 target_include_directories(sdb SYSTEM PUBLIC ${SD_3RDPARTY})   # nlohmann/json is part of the public headers
 target_compile_options(sdb PRIVATE ${SD_WARNINGS})
-# the source tree's data/: the last place the data directory is looked for (sdb/datadir.h), for a build not installed
-get_filename_component(SD_SOURCE_DATA ${SD_DIR}/../../data ABSOLUTE)
-set_source_files_properties(${SD_DIR}/lib/src/datadir.cpp PROPERTIES
-    COMPILE_DEFINITIONS "SDB_SOURCE_DATA_DIR=\"${SD_SOURCE_DATA}\"")
 if(NOT MSVC)
     set_source_files_properties(${SD_DIR}/lib/src/svg.cpp PROPERTIES COMPILE_OPTIONS "-Wno-error")   # nanosvg inside
 endif()

@@ -133,9 +133,12 @@ function(unreal_tui_debugger name app)
     set_target_properties(${name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
     # The golden dumps and unit tests (a micro-harness of their own, no test framework)
-    add_executable(${name}-tests ${CMAKE_CURRENT_SOURCE_DIR}/${app}/tests/test-main.cpp)
+    # The app's source folder (golden dumps) comes from a generated file of its own: an absolute path in a -D made
+    # test-main.cpp miss the compiler cache in every new checkout; now only this one-line file compiles there
+    set(appdir ${CMAKE_CURRENT_BINARY_DIR}/${name}-appdir.cpp)
+    file(CONFIGURE OUTPUT ${appdir} CONTENT "const char* UnrealTuiAppDir() { return \"${CMAKE_CURRENT_SOURCE_DIR}/${app}\"; }\n")
+    add_executable(${name}-tests ${CMAKE_CURRENT_SOURCE_DIR}/${app}/tests/test-main.cpp ${appdir})
     target_link_libraries(${name}-tests PRIVATE ${name}-core)
-    target_compile_definitions(${name}-tests PRIVATE UNREAL_TUI_APP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/${app}")
     set_target_properties(${name}-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
     # Zero warnings on our own code
