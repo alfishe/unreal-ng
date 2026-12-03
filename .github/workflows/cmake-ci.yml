@@ -23,7 +23,7 @@ on:
 # gh api in the throttle job reads this workflow's runs
 permissions:
   contents: read
-  actions: read
+  actions: write  # the throttle reads the runs; ccache-save deletes a job's older caches
 
 env:
   BUILD_TYPE: Release
@@ -195,10 +195,10 @@ jobs:
 
       - name: Save the compiler cache
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: actions/cache/save@v6
+        uses: ./.github/actions/ccache-save
         with:
-          path: scratch/ccache
-          key: ccache-linux-gcc14-${{ github.sha }}
+          key: linux-gcc14
+          token: ${{ github.token }}
   build-gcc-latest:
     needs: throttle
     runs-on: ubuntu-latest
@@ -282,10 +282,10 @@ jobs:
 
       - name: Save the compiler cache
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: actions/cache/save@v6
+        uses: ./.github/actions/ccache-save
         with:
-          path: scratch/ccache
-          key: ccache-gcc16-${{ github.sha }}
+          key: gcc16
+          token: ${{ github.token }}
   build-streamdeck-linux:
     needs: throttle
     runs-on: ubuntu-latest
@@ -582,10 +582,10 @@ jobs:
 
       - name: Save the compiler cache
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: actions/cache/save@v6
+        uses: ./.github/actions/ccache-save
         with:
-          path: scratch/ccache
-          key: ccache-debuggers-linux-${{ github.sha }}
+          key: debuggers-linux
+          token: ${{ github.token }}
 
   build-debuggers-macos:
     needs: throttle
@@ -653,10 +653,10 @@ jobs:
 
       - name: Save the compiler cache
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: actions/cache/save@v6
+        uses: ./.github/actions/ccache-save
         with:
-          path: scratch/ccache
-          key: ccache-debuggers-macos-${{ github.sha }}
+          key: debuggers-macos
+          token: ${{ github.token }}
 
   build-debuggers-windows-msvc:
     needs: throttle
@@ -733,10 +733,10 @@ jobs:
 
       - name: Save the compiler cache
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: actions/cache/save@v6
+        uses: ./.github/actions/ccache-save
         with:
-          path: scratch/ccache
-          key: ccache-debuggers-msvc-${{ github.sha }}
+          key: debuggers-msvc
+          token: ${{ github.token }}
 
   build-debuggers-windows-mingw:
     needs: throttle
@@ -823,7 +823,7 @@ jobs:
 
       - name: Save the compiler cache
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: actions/cache/save@v6
+        uses: ./.github/actions/ccache-save
         with:
-          path: scratch/ccache
-          key: ccache-debuggers-mingw-${{ github.sha }}
+          key: debuggers-mingw
+          token: ${{ github.token }}

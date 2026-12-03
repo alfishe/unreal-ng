@@ -1123,30 +1123,30 @@ if (BUILD_QT_APPS)
 
         list(APPEND WIN_MINGW_SYMBOL_COMMANDS
             # Strip debug info from executables (in-place)
-            COMMAND strip --strip-debug "${CMAKE_BINARY_DIR}/bin/unreal-qt.exe"
-            COMMAND strip --strip-debug "${CMAKE_BINARY_DIR}/bin/unreal-screen-viewer.exe"
-            COMMAND strip --strip-debug "${CMAKE_BINARY_DIR}/bin/unreal-videowall.exe"
+            COMMAND strip --strip-debug --preserve-dates "${CMAKE_BINARY_DIR}/bin/unreal-qt.exe"
+            COMMAND strip --strip-debug --preserve-dates "${CMAKE_BINARY_DIR}/bin/unreal-screen-viewer.exe"
+            COMMAND strip --strip-debug --preserve-dates "${CMAKE_BINARY_DIR}/bin/unreal-videowall.exe"
         )
 
         foreach(_tool IN LISTS SYMBOL_TOOLS)
             list(APPEND WIN_MINGW_SYMBOL_COMMANDS
-                COMMAND strip --strip-debug "${CMAKE_BINARY_DIR}/bin/${_tool}.exe"
+                COMMAND strip --strip-debug --preserve-dates "${CMAKE_BINARY_DIR}/bin/${_tool}.exe"
             )
         endforeach()
 
         list(APPEND WIN_MINGW_SYMBOL_COMMANDS
             # Add debug link back to executable (for addr2line to find symbols)
-            COMMAND objcopy --add-gnu-debuglink="${SYMBOLS_STAGING_DIR}/unreal-qt.debug"
+            COMMAND objcopy --preserve-dates --add-gnu-debuglink="${SYMBOLS_STAGING_DIR}/unreal-qt.debug"
                 "${CMAKE_BINARY_DIR}/bin/unreal-qt.exe"
-            COMMAND objcopy --add-gnu-debuglink="${SYMBOLS_STAGING_DIR}/unreal-screen-viewer.debug"
+            COMMAND objcopy --preserve-dates --add-gnu-debuglink="${SYMBOLS_STAGING_DIR}/unreal-screen-viewer.debug"
                 "${CMAKE_BINARY_DIR}/bin/unreal-screen-viewer.exe"
-            COMMAND objcopy --add-gnu-debuglink="${SYMBOLS_STAGING_DIR}/unreal-videowall.debug"
+            COMMAND objcopy --preserve-dates --add-gnu-debuglink="${SYMBOLS_STAGING_DIR}/unreal-videowall.debug"
                 "${CMAKE_BINARY_DIR}/bin/unreal-videowall.exe"
         )
 
         foreach(_tool IN LISTS SYMBOL_TOOLS)
             list(APPEND WIN_MINGW_SYMBOL_COMMANDS
-                COMMAND objcopy --add-gnu-debuglink="${SYMBOLS_STAGING_DIR}/${_tool}.debug"
+                COMMAND objcopy --preserve-dates --add-gnu-debuglink="${SYMBOLS_STAGING_DIR}/${_tool}.debug"
                     "${CMAKE_BINARY_DIR}/bin/${_tool}.exe"
             )
         endforeach()
@@ -1196,30 +1196,30 @@ if (BUILD_QT_APPS)
 
         list(APPEND LINUX_SYMBOL_COMMANDS
             # Strip executables
-            COMMAND strip --strip-debug "${CMAKE_BINARY_DIR}/bin/unreal-qt"
-            COMMAND strip --strip-debug "${CMAKE_BINARY_DIR}/bin/unreal-screen-viewer"
-            COMMAND strip --strip-debug "${CMAKE_BINARY_DIR}/bin/unreal-videowall"
+            COMMAND strip --strip-debug --preserve-dates "${CMAKE_BINARY_DIR}/bin/unreal-qt"
+            COMMAND strip --strip-debug --preserve-dates "${CMAKE_BINARY_DIR}/bin/unreal-screen-viewer"
+            COMMAND strip --strip-debug --preserve-dates "${CMAKE_BINARY_DIR}/bin/unreal-videowall"
         )
 
         foreach(_tool IN LISTS SYMBOL_TOOLS)
             list(APPEND LINUX_SYMBOL_COMMANDS
-                COMMAND strip --strip-debug "${CMAKE_BINARY_DIR}/bin/${_tool}"
+                COMMAND strip --strip-debug --preserve-dates "${CMAKE_BINARY_DIR}/bin/${_tool}"
             )
         endforeach()
 
         list(APPEND LINUX_SYMBOL_COMMANDS
             # Add debug link
-            COMMAND objcopy --add-gnu-debuglink="${SYMBOLS_STAGING_DIR}/unreal-qt.debug"
+            COMMAND objcopy --preserve-dates --add-gnu-debuglink="${SYMBOLS_STAGING_DIR}/unreal-qt.debug"
                 "${CMAKE_BINARY_DIR}/bin/unreal-qt"
-            COMMAND objcopy --add-gnu-debuglink="${SYMBOLS_STAGING_DIR}/unreal-screen-viewer.debug"
+            COMMAND objcopy --preserve-dates --add-gnu-debuglink="${SYMBOLS_STAGING_DIR}/unreal-screen-viewer.debug"
                 "${CMAKE_BINARY_DIR}/bin/unreal-screen-viewer"
-            COMMAND objcopy --add-gnu-debuglink="${SYMBOLS_STAGING_DIR}/unreal-videowall.debug"
+            COMMAND objcopy --preserve-dates --add-gnu-debuglink="${SYMBOLS_STAGING_DIR}/unreal-videowall.debug"
                 "${CMAKE_BINARY_DIR}/bin/unreal-videowall"
         )
 
         foreach(_tool IN LISTS SYMBOL_TOOLS)
             list(APPEND LINUX_SYMBOL_COMMANDS
-                COMMAND objcopy --add-gnu-debuglink="${SYMBOLS_STAGING_DIR}/${_tool}.debug"
+                COMMAND objcopy --preserve-dates --add-gnu-debuglink="${SYMBOLS_STAGING_DIR}/${_tool}.debug"
                     "${CMAKE_BINARY_DIR}/bin/${_tool}"
             )
         endforeach()

@@ -1,0 +1,58 @@
+# Save the job's compiler cache (scratch/ccache) as ccache-<key>-<sha>, then delete the job's older entries: each run
+# saved one under its own sha and kept them all, about half of the repository's 10 GB of caches, so the newest pushed
+# out other jobs' caches. Use it where the cache is saved (master only, see ../ccache/action.yml); the job needs
+# `permissions: actions: write` for the delete. Without python3 the old entries stay (a notice says so).
+name: ccache-save
+description: Save scratch/ccache as ccache-<key>-<sha> and delete the job's older ccache-<key>-* entries
+inputs:
+  key:
+    description: The job's cache name, the same as for ../ccache
+    required: true
+  token:
+    description: A token with actions write access (github.token)
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Save the compiler cache
+      uses: actions/cache/save@v6
+      with:
+        path: scratch/ccache
+        key: ccache-${{ inputs.key }}-${{ github.sha }}
+
+    - name: Delete the older compiler caches of this job
+      shell: bash
+      env:
+        PREFIX: ccache-${{ inputs.key }}-
+        KEEP: ccache-${{ inputs.key }}-${{ github.sha }}
+        TOKEN: ${{ inputs.token }}
+        REPO: ${{ github.repository }}
+        API: ${{ github.api_url }}
+      run: |
+        PY=$(command -v python3 || command -v python || true)
+        if [ -z "$PY" ]; then echo "::notice::no python: the older $PREFIX* caches stay"; exit 0; fi
+        "$PY" - <<'EOF'
+        import json, os, re, urllib.parse, urllib.request
+        api, repo, token = os.environ["API"], os.environ["REPO"], os.environ["TOKEN"]
+        prefix, keep = os.environ["PREFIX"], os.environ["KEEP"]
+        own = re.compile(re.escape(prefix) + r"[0-9a-f]{40}$")  # not another job's key that starts the same
+        def call(method, url):
+            request = urllib.request.Request(url, method=method, headers={
+                "Authorization": "Bearer " + token, "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28"})
+            with urllib.request.urlopen(request) as response:
+                return json.loads(response.read() or b"{}")
+        query = urllib.parse.urlencode({"key": prefix, "per_page": 100})
+        caches = call("GET", f"{api}/repos/{repo}/actions/caches?{query}").get("actions_caches", [])
+        freed = 0
+        for cache in caches:
+            if cache["key"] == keep or not own.match(cache["key"]):
+                continue
+            try:
+                call("DELETE", f"{api}/repos/{repo}/actions/caches/{cache['id']}")
+                freed += cache.get("size_in_bytes", 0)
+                print("deleted", cache["key"])
+            except Exception as error:  # best effort: a cache another run deleted first
+                print("not deleted", cache["key"], error)
+        print(f"freed {freed / 1e9:.2f} GB")
+        EOF
