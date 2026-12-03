@@ -20,6 +20,69 @@ namespace ttd {
 namespace {
 constexpr uint64_t kFNV1aOffsetBasis = 0xcbf29ce484222325ULL;
 constexpr uint64_t kFNV1aPrime       = 0x100000001b3ULL;
+
+constexpr uint64_t PowerMod64(uint64_t base, unsigned exponent)
+{
+    uint64_t result = 1;
+    for (; exponent != 0; exponent >>= 1, base *= base)
+        if (exponent & 1u)
+            result *= base;
+    return result;
+}
+
+// Blocks of one repeated byte (the ROM region is 2 MB filled with #FF around the loaded images; fresh RAM is zeros) in
+// one step, the same value as the byte loop. For a byte b, h ^ b == h + b - 2 * (h & b), and (h & b) depends only on
+// the low byte of h; the low byte of the next h depends only on the low byte before. So after a block of n bytes b,
+// h_n = h * P^n + C_b(h & #FF), with C_b(l) = the byte loop from l minus l * P^n. Zeros: C = 0 (h ^ 0 == h)
+constexpr size_t kFillBlock = 64;
+constexpr uint64_t kFNV1aPrimeFillBlock = PowerMod64(kFNV1aPrime, kFillBlock);
+
+uint64_t ByteLoop(uint64_t h, const uint8_t* data, size_t size)
+{
+    for (size_t i = 0; i < size; ++i)
+    {
+        h ^= static_cast<uint64_t>(data[i]);
+        h *= kFNV1aPrime;
+    }
+    return h;
+}
+
+struct FillBlockFF
+{
+    uint64_t c[256];
+    FillBlockFF()
+    {
+        uint8_t ones[kFillBlock];
+        std::memset(ones, 0xFF, sizeof(ones));
+        for (uint64_t l = 0; l < 256; ++l)
+            c[l] = ByteLoop(l, ones, kFillBlock) - l * kFNV1aPrimeFillBlock;
+    }
+};
+
+uint64_t MixBytes(uint64_t h, const uint8_t* data, size_t size)
+{
+    static const FillBlockFF kFF;
+    size_t i = 0;
+    for (; i + kFillBlock <= size; i += kFillBlock)
+    {
+        uint64_t any = 0;
+        uint64_t all = ~uint64_t(0);
+        for (size_t w = 0; w < kFillBlock; w += sizeof(uint64_t))
+        {
+            uint64_t word;
+            std::memcpy(&word, data + i + w, sizeof(word));
+            any |= word;
+            all &= word;
+        }
+        if (any == 0)
+            h *= kFNV1aPrimeFillBlock;
+        else if (all == ~uint64_t(0))
+            h = h * kFNV1aPrimeFillBlock + kFF.c[h & 0xFF];
+        else
+            h = ByteLoop(h, data + i, kFillBlock);
+    }
+    return ByteLoop(h, data + i, size - i);
+}
 } // namespace
 
 uint64_t HashBytes(const uint8_t* data, size_t size)
@@ -28,13 +91,7 @@ uint64_t HashBytes(const uint8_t* data, size_t size)
     {
         return 0;
     }
-    uint64_t h = kFNV1aOffsetBasis;
-    for (size_t i = 0; i < size; ++i)
-    {
-        h ^= static_cast<uint64_t>(data[i]);
-        h *= kFNV1aPrime;
-    }
-    return h;
+    return MixBytes(kFNV1aOffsetBasis, data, size);
 }
 
 uint64_t HashCombine(uint64_t seed, const uint8_t* data, size_t size)
@@ -45,13 +102,7 @@ uint64_t HashCombine(uint64_t seed, const uint8_t* data, size_t size)
     {
         return seed;
     }
-    uint64_t h = seed ? seed : kFNV1aOffsetBasis;
-    for (size_t i = 0; i < size; ++i)
-    {
-        h ^= static_cast<uint64_t>(data[i]);
-        h *= kFNV1aPrime;
-    }
-    return h;
+    return MixBytes(seed ? seed : kFNV1aOffsetBasis, data, size);
 }
 
 /// endregion </Hash primitives>

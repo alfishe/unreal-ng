@@ -9,7 +9,9 @@
 #include <iomanip>
 #include <iterator>
 #include <limits>  // Required for UINT32_MAX
+#include <mutex>
 #include <sstream>
+#include <unordered_map>
 
 #include "3rdparty/message-center/messagecenter.h"
 #include "common/modulelogger.h"
@@ -580,6 +582,33 @@ void LabelManager::Rebuild()
     _view = std::move(view);
 }
 
+namespace
+{
+// The firmware bundles, decoded and merged, for every machine of the process: each machine's start read, decoded and
+// normalized the same files again (about a third of the unit tests' CPU went there). Keyed by everything the result
+// depends on, the file's size and time included, so an edited bundle is read again
+std::mutex g_bundleSetsMutex;
+std::unordered_map<std::string, std::shared_ptr<const unrealasm::symbols::SymbolSet>> g_bundleSets;
+
+std::string BundleSetKey(const std::filesystem::path& file, const unrealasm::symbols::BundleHit& hit, const std::string& title)
+{
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(file, ec);
+    if (ec)
+        return {};
+    const auto time = std::filesystem::last_write_time(file, ec);
+    if (ec)
+        return {};
+    std::string key = file.string();
+    key += '\n' + std::to_string(size);
+    key += '\n' + std::to_string(static_cast<long long>(time.time_since_epoch().count()));
+    key += '\n' + hit.set + '\n' + title + '\n' + hit.space;
+    for (const std::string& name : hit.bundle->except)
+        key += '\n' + name;
+    return key;
+}
+}  // namespace
+
 std::vector<std::string> LabelManager::ApplyBundles(const std::string& folder, const std::vector<std::string>& pageSha256)
 {
     using namespace unrealasm::symbols;
@@ -618,7 +647,22 @@ std::vector<std::string> LabelManager::ApplyBundles(const std::string& folder, c
             applied.push_back(hit.set);
             continue;
         }
-        const std::string path = (root / FileHelper::ToFsPath(hit.bundle->file)).string();
+        const std::filesystem::path filePath = root / FileHelper::ToFsPath(hit.bundle->file);
+        const std::string title = hit.bundle->title.empty() ? hit.bundle->file : hit.bundle->title;
+        const std::string key = BundleSetKey(filePath, hit, title);
+        if (!key.empty())
+        {
+            std::lock_guard<std::mutex> lock(g_bundleSetsMutex);
+            const auto cached = g_bundleSets.find(key);
+            if (cached != g_bundleSets.end())
+            {
+                added.push_back(*cached->second);
+                applied.push_back(hit.set);
+                changed = true;
+                continue;
+            }
+        }
+        const std::string path = filePath.string();
         std::vector<uint8_t> file;
         int score = 0;
         std::string reason;
@@ -638,7 +682,7 @@ std::vector<std::string> LabelManager::ApplyBundles(const std::string& folder, c
                     records.push_back(std::move(symbol));
         ImportOptions options;
         options.set = hit.set;
-        options.title = hit.bundle->title.empty() ? hit.bundle->file : hit.bundle->title;
+        options.title = title;
         options.origin.kind = "bundle";
         options.origin.where = hit.bundle->file;
         options.policy = MergePolicy::Replace;
@@ -656,6 +700,11 @@ std::vector<std::string> LabelManager::ApplyBundles(const std::string& folder, c
         if (!Merge(set, normalized, options.policy, report))
             continue;
         LOGDEBUG("Symbol bundle %s: %zu symbols as %s", hit.bundle->id.c_str(), report.added, hit.set.c_str());
+        if (!key.empty())
+        {
+            std::lock_guard<std::mutex> lock(g_bundleSetsMutex);
+            g_bundleSets.emplace(key, std::make_shared<const SymbolSet>(set));
+        }
         added.push_back(std::move(set));
         applied.push_back(hit.set);
         changed = true;

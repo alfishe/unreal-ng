@@ -17,8 +17,10 @@
 #include <emulator/cpu/z80.h>
 #include <emulator/platform.h>
 
+#include <algorithm>
 #include <cstring>
 #include <random>
+#include <vector>
 
 using namespace ttd;
 
@@ -76,6 +78,37 @@ TEST(MachineStateHash_Test, HashCombine_NilSeedActsAsOffsetBasis)
 {
     const uint8_t data[] = {0x11, 0x22, 0x33};
     EXPECT_EQ(HashCombine(0, data, sizeof(data)), HashBytes(data, sizeof(data)));
+}
+
+/// Blocks of one repeated byte (#00, #FF) take a shortcut: the value stays the plain byte-by-byte FNV-1a, which saved
+/// sessions keep as their ROM signature. Runs of every alignment and length around the block size, from many seeds
+TEST(MachineStateHash_Test, HashBytes_FilledBlocksMatchTheByteLoop)
+{
+    const auto byteLoop = [](uint64_t h, const uint8_t* data, size_t size) {
+        for (size_t i = 0; i < size; ++i)
+        {
+            h ^= data[i];
+            h *= 0x100000001b3ULL;
+        }
+        return h;
+    };
+    std::vector<uint8_t> data(1200, 0);
+    std::fill(data.begin() + 300, data.begin() + 900, uint8_t(0xFF));
+    data[0] = 0x11;
+    data[130] = 0x5A;
+    data[600] = 0x7E;
+    data[1199] = 0xC3;
+    for (size_t offset : {0u, 1u, 7u, 63u, 64u, 65u, 290u, 301u, 640u})
+        for (size_t size : {0u, 1u, 63u, 64u, 65u, 128u, 129u, 200u, 535u})
+        {
+            if (offset + size > data.size())
+                continue;
+            const uint8_t* at = data.data() + offset;
+            EXPECT_EQ(HashBytes(at, size), size ? byteLoop(0xcbf29ce484222325ULL, at, size) : 0u)
+                << offset << "+" << size;
+            for (uint64_t seed : {0x1234ULL, 0xFFULL, 0x80ULL, 0xFEDCBA9876543210ULL})
+                EXPECT_EQ(HashCombine(seed, at, size), byteLoop(seed, at, size)) << seed << " " << offset << "+" << size;
+        }
 }
 
 /// endregion </HashBytes>
