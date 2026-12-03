@@ -1,0 +1,276 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+:root{--canvas:#0a0b0c;--bg:#101113;--panel:#16181a;--panel2:#1b1e21;--sunk:#0d0e10;--line:#26292d;--line2:#34383d;
+--txt:#e9e7e4;--dim:#9b9995;--dim2:#6a6966;--accent:#f0a844;--btn:#1e2124;--btnh:#282c30;--sel:#1f2226;
+--part:#7fd39b;--io:#7cbcf0;--irq:#f2c65c;--bp:#e88070;--wp:#e88bb4;--sys:#c297e8;--user:#e695cf;}
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:2400px;height:1400px;background:var(--canvas);color:var(--txt);font:13px "Helvetica Neue",Helvetica,Arial,sans-serif;overflow:hidden}
+.mono{font-family:"JetBrains Mono",Menlo,monospace;font-variant-numeric:tabular-nums}
+.titlebar{height:38px;display:flex;align-items:center;padding:0 14px;gap:14px;background:var(--bg);border-bottom:1px solid var(--line)}
+.dots span{display:inline-block;width:12px;height:12px;border-radius:6px;margin-right:6px}
+.title{font-weight:600}
+.chip{font:11px Menlo,monospace;padding:3px 8px;border:1px solid var(--line2);border-radius:3px;color:var(--dim)}
+.chip.rec{color:#ff6b5b;border-color:#5a2a26}
+.spacer{flex:1}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 12px;background:var(--btn);border:1px solid var(--line2);border-radius:3px;color:var(--txt);font-size:12px}
+.btn.acc{background:#3a2a10;border-color:var(--accent);color:var(--accent);font-weight:600}
+.top{display:flex;height:560px;gap:8px;padding:8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px;display:flex;flex-direction:column}
+.ctitle{font:10px Menlo,monospace;letter-spacing:1px;text-transform:uppercase;color:var(--dim);margin-bottom:10px;display:flex;gap:10px;align-items:center}
+.ctitle b{color:var(--txt);font-weight:600}
+.mon{width:700px}
+.screen{flex:1;background:#000;border-radius:3px;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
+.screen img{height:100%;image-rendering:pixelated}
+.readout{margin-top:10px;display:flex;justify-content:space-between;color:var(--dim);font-size:12px}
+.readout .mono b{color:var(--txt)}
+.ghost{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;opacity:.22;mix-blend-mode:screen}
+.insp{flex:1}
+.kv{display:grid;grid-template-columns:120px 1fr;row-gap:7px;font-size:12.5px}
+.kv .k{color:var(--dim)}
+.tag{display:inline-block;font:11px Menlo,monospace;padding:1px 6px;border-radius:3px;background:#24282c;color:var(--dim);margin-right:4px}
+.sep{height:1px;background:var(--line);margin:14px 0}
+.row{display:flex;gap:6px;flex-wrap:wrap}
+.edit{display:grid;grid-template-columns:22px 70px 1fr 90px;font:12px Menlo,monospace;row-gap:6px;color:var(--dim);margin:6px 0 12px}
+.edit .op{color:var(--accent)}
+.transport{height:64px;margin:0 8px;background:var(--panel);border:1px solid var(--line);border-radius:6px;display:flex;align-items:center;padding:0 16px;gap:22px}
+.bigtime{font:600 30px Menlo,monospace;letter-spacing:-.5px}
+.subtime{font:12px Menlo,monospace;color:var(--dim)}
+.tbtns{display:flex;gap:0}
+.tbtns .b{width:40px;height:34px;display:flex;align-items:center;justify-content:center;background:var(--btn);border:1px solid var(--line2);margin-left:-1px;font-size:15px;color:var(--txt)}
+.tbtns .b:first-child{border-radius:3px 0 0 3px}.tbtns .b:last-child{border-radius:0 3px 3px 0}
+.tbtns .b.play{background:#3a2a10;color:var(--accent);border-color:var(--accent);z-index:1}
+.tbtns .b.rec{color:#ff6b5b}
+.tl{position:absolute;left:8px;top:680px;width:2384px;height:676px;background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.status{position:absolute;left:0;right:0;bottom:0;height:36px;background:var(--bg);border-top:1px solid var(--line);display:flex;align-items:center;padding:0 16px;gap:22px;font:12px Menlo,monospace;color:var(--dim)}
+.status b{color:var(--txt);font-weight:400}
+.ok{color:#7fd39b}
+canvas{position:absolute;left:0;top:0}
+</style></head>
+<body>
+<div class="titlebar">
+  <div class="dots"><span style="background:#ff5f57"></span><span style="background:#febc2e"></span><span style="background:#28c840"></span></div>
+  <div class="title">TTD Studio</div>
+  <span class="chip">Pentagon 128K</span><span class="chip">instance 0f3a·7c</span><span class="chip">solomon.tap</span><span class="chip rec">● recording paused · browsing</span>
+  <div class="spacer"></div>
+  <span class="chip">ws://127.0.0.1:8090 · 2 ms</span>
+  <div class="btn">Attach ▾</div><div class="btn">Dark ▾</div>
+</div>
+
+<div class="top">
+  <div class="card mon">
+    <div class="ctitle"><b>Skim</b> · frame under the cursor · machine stays<span class="spacer"></span>ghost: <b>sibling at same offset</b></div>
+    <div class="screen"><img src="img/solkey.png"><div class="ghost"><img src="img/load5.png"></div></div>
+    <div class="readout"><span class="mono">resume 1 · <b>F 1 064</b> · 0:21.28</span><span class="mono">+5.68 s from fork · title</span></div>
+  </div>
+  <div class="card mon">
+    <div class="ctitle"><b>Program</b> · the machine<span class="spacer"></span>border · screen 5 · 7FFD=10</div>
+    <div class="screen"><img src="img/example.scr.png"></div>
+    <div class="readout"><span class="mono">resume 3 · <b>F 1 180 +7 T</b> · line 0 · tact 7</span><span class="mono">PC 74D1 · SP 63F7 · IM 2</span></div>
+  </div>
+  <div class="card insp">
+    <div class="ctitle"><b>Inspector</b></div>
+    <div class="kv">
+      <div class="k">Branch</div><div><b>resume 3</b> &nbsp;<span class="tag">★ pinned</span><span class="tag">active</span></div>
+      <div class="k">Forked</div><div class="mono">trunk · F 1 050 · 0:21.00</div>
+      <div class="k">Length</div><div class="mono">240 frames · 4.80 s</div>
+      <div class="k">Created by</div><div class="mono">qt · resume in the past</div>
+      <div class="k">Tags</div><div><span class="tag">speedrun</span><span class="tag">route-b</span></div>
+      <div class="k">Note</div><div style="color:var(--dim)">skip the first key, take the left door</div>
+      <div class="k">Children</div><div class="mono">— &nbsp;<span style="color:var(--dim)">siblings at F 1 050: trunk</span></div>
+    </div>
+    <div class="row" style="margin-top:14px"><div class="btn">Switch</div><div class="btn">Rename</div><div class="btn">Tags</div><div class="btn">Note</div><div class="btn">Unpin</div><div class="btn">Compare…</div><div class="btn">Save lineage</div><div class="btn" style="color:#e88070">Delete</div></div>
+    <div class="sep"></div>
+    <div class="ctitle"><b>Pending input edits</b> · 3 · fork at F 1 132</div>
+    <div class="edit">
+      <span class="op">↔</span><span>O</span><span>F 1 140 → F 1 132 (−8)</span><span>hold 10</span>
+      <span class="op" style="color:#e88070">✕</span><span>P</span><span>F 1 160 · removed</span><span>hold 15</span>
+      <span class="op">＋</span><span>joy.fire</span><span>F 1 192 · inserted</span><span>hold 6</span>
+    </div>
+    <div class="row"><div class="btn acc">Apply as new branch ⏎</div><div class="btn">Revert Esc</div><div class="btn">Undo ⌘Z</div>
+      <span style="color:var(--dim);font-size:12px;align-self:center;margin-left:8px">replays 158 frames of resume 3’s input · job</span></div>
+    <div class="sep"></div>
+    <div class="ctitle"><b>Compare</b> · resume 3 vs trunk · +130 fr from F 1 050</div>
+    <div style="display:flex;gap:12px;align-items:flex-start">
+      <img src="img/example.scr.png" style="width:150px;image-rendering:pixelated;border:1px solid var(--accent)">
+      <img src="img/solkey.png" style="width:150px;image-rendering:pixelated;border:1px solid var(--line2)">
+      <div class="kv" style="grid-template-columns:110px 1fr;font-size:12px">
+        <div class="k">screens differ</div><div class="mono">from F 1 061</div>
+        <div class="k">RAM differs</div><div class="mono">214 bytes · 9 ranges</div>
+        <div class="k">first divergence</div><div class="mono">F 1 050 input Q</div>
+        <div class="k">PC</div><div class="mono">74D1 / 8A30</div>
+        <div class="k"></div><div class="row"><div class="btn">Diff…</div><div class="btn">Swap</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="transport">
+  <div><div class="bigtime">0:23.60</div><div class="subtime">frame 1 180 · +7 T · line 0</div></div>
+  <div class="spacer"></div>
+  <div class="tbtns">
+    <div class="b">⏮</div><div class="b rec">●◀</div><div class="b">⏪</div><div class="b">◀|</div><div class="b">◀</div>
+    <div class="b play">❚❚</div>
+    <div class="b">▶</div><div class="b">|▶</div><div class="b">⏩</div><div class="b rec">▶●</div><div class="b">⏭</div>
+  </div>
+  <div class="spacer"></div>
+  <canvas id="dial" width="420" height="50" style="position:static"></canvas>
+  <div class="subtime" style="text-align:right">view 16.00 s · 800 frames<br>snap: frame</div>
+</div>
+
+<div class="tl"><canvas id="tl" width="2384" height="640"></canvas>
+  <div class="status">
+    <span>position <b>23.60 s</b> (−2.20 s to the branch end)</span><span>history <b>1 529 frames</b></span><span><b>11.2 MB</b></span><span><b>4 branches</b> · 1 pending</span>
+    <span class="spacer"></span><span>thumbs 32/32 cached · skim 3.1 ms</span><span>repaint 1.9 ms</span><span class="ok">● connected</span>
+  </div>
+</div>
+
+<script>
+const C={bg:'#101113',panel:'#16181a',panel2:'#1b1e21',sunk:'#0d0e10',line:'#26292d',line2:'#34383d',txt:'#e9e7e4',dim:'#9b9995',dim2:'#6a6966',
+accent:'#f0a844',part:'#7fd39b',io:'#7cbcf0',irq:'#f2c65c',bp:'#e88070',wp:'#e88bb4',sys:'#c297e8',user:'#e695cf'};
+const MONO='Menlo, monospace', UI='"Helvetica Neue",Helvetica,Arial';
+// ---------- speed dial
+(()=>{const c=document.getElementById('dial').getContext('2d');c.strokeStyle=C.dim2;c.fillStyle=C.dim;c.font='11px '+MONO;c.textAlign='center';
+ const L=['−16','','−4','−2','−1','','1','2','4','','16','max'];
+ for(let i=0;i<=40;i++){const x=10+i*10;c.beginPath();c.moveTo(x,14);c.lineTo(x,i%5?20:24);c.stroke();}
+ [['−16',10],['−4',90],['−1',170],['1',250],['4',330],['16',390]].forEach(([t,x])=>c.fillText(t,x,40));
+ c.fillStyle=C.accent;c.beginPath();c.roundRect(234,6,32,18,9);c.fill();c.fillStyle='#000';c.font='bold 11px '+MONO;c.fillText('1×',250,19);
+ c.fillStyle=C.dim;c.font='10px '+MONO;c.fillText('speed',212,10);})();
+
+// ---------- timeline
+const cv=document.getElementById('tl'),g=cv.getContext('2d');
+const W=cv.width, HDR=270, X0=HDR+10, X1=W-26, F0=600, F1=1400, PX=(X1-X0)/(F1-F0);
+const fx=f=>X0+(f-F0)*PX, PH=1180;
+let y=0;
+function rect(x,y,w,h,c){g.fillStyle=c;g.fillRect(x,y,w,h);}
+function text(t,x,y,c,f,al){g.fillStyle=c;g.font=f;g.textAlign=al||'left';g.fillText(t,x,y);}
+rect(0,0,W,640,C.panel);
+// header column
+rect(0,0,HDR,640,C.bg);rect(HDR,0,1,640,C.line);
+// ---- ruler 0..34
+rect(HDR+1,0,W-HDR,34,C.panel2);
+for(let f=F0;f<=F1;f+=10){const x=fx(f);const major=f%50===0;g.fillStyle=major?C.line2:C.line;g.fillRect(x,major?16:26,1,major?18:8);
+ if(major)text((f/50)+' s',x+4,13,C.dim,'11px '+MONO);}
+text('TRACKS',14,22,C.dim,'10px '+MONO);
+text('F 600 – 1 400',HDR-12,22,C.dim2,'10px '+MONO,'right');
+// marker flags on ruler (on top) row 34..58
+y=34;rect(HDR+1,y,W-HDR,24,C.sunk);
+const flags=[[700,'part','PART boot→load'],[1000,'io','I/O tape stop'],[1050,'sys','FORK resume 3'],[1132,'accent','EDIT'],[1210,'user','USER boss'],[1262,'bp','BREAK 8A30']];
+flags.forEach(([f,k,l])=>{const x=fx(f),col=C[k];g.fillStyle=col;g.beginPath();g.moveTo(x,y+4);g.lineTo(x+6,y+10);g.lineTo(x,y+16);g.lineTo(x-6,y+10);g.closePath();g.fill();
+ text(l,x+10,y+15,col,'11px '+MONO);});
+text('Markers',14,y+16,C.txt,'12px '+UI);
+// ---- branch lanes 58..
+y=62;
+const LH=26;
+const lanes=[
+ {name:'trunk',ind:0,from:0,to:1500,parent:null,icon:'●',col:'#6d84a8'},
+ {name:'resume 1',ind:1,from:780,to:1240,parent:0,col:'#6d84a8'},
+ {name:'try 2',ind:2,from:960,to:1330,parent:1,col:'#6d84a8'},
+ {name:'resume 3',ind:1,from:1050,to:1290,parent:0,icon:'★',active:true},
+ {name:'edit · pending',ind:2,from:1132,to:1290,parent:3,pending:true},
+];
+lanes.forEach((l,i)=>{const ly=y+i*LH; if(l.active)rect(0,ly,W,LH,'#1d1a14');
+ // header
+ const tx=14+l.ind*16; if(l.ind){g.strokeStyle=C.line2;g.beginPath();g.moveTo(tx-9,ly-8);g.lineTo(tx-9,ly+13);g.lineTo(tx-3,ly+13);g.stroke();}
+ text((l.icon?l.icon+' ':'')+l.name,tx,ly+17,l.pending?C.accent:(l.active?C.accent:C.txt),(l.active?'600 ':'')+'12.5px '+UI);
+ text(l.pending?'3 edits':((l.to-l.from)+' fr'),HDR-12,ly+17,C.dim2,'11px '+MONO,'right');
+ // bar
+ const a=Math.max(fx(l.from),X0), b=Math.min(fx(l.to),X1);
+ if(l.pending){g.setLineDash([6,4]);g.strokeStyle=C.accent;g.lineWidth=1.5;g.strokeRect(a,ly+8,b-a,10);g.setLineDash([]);g.lineWidth=1;
+   g.fillStyle='rgba(240,168,68,.10)';g.fillRect(a,ly+8,b-a,10);}
+ else {g.fillStyle=l.active?C.accent:l.col; g.globalAlpha=l.active?1:.55; g.fillRect(a,ly+8,b-a,10); g.globalAlpha=1;
+   if(l.to<F1){g.fillStyle=l.active?C.accent:'#8ea2c4';g.fillRect(b-2,ly+5,2,16);} }
+ // fork connector
+ if(l.parent!==null){const py=y+l.parent*LH+13, x=fx(l.from);g.strokeStyle=l.pending?C.accent:(l.active?C.accent:'#6d84a8');if(l.pending)g.setLineDash([3,3]);
+   g.beginPath();g.moveTo(x,py+5);g.lineTo(x,ly+13);g.stroke();g.setLineDash([]);g.fillStyle=g.strokeStyle;g.beginPath();g.arc(x,py+5,3,0,7);g.fill();}
+});
+y+=lanes.length*LH+8;
+rect(0,y-4,W,1,C.line);
+// ---- lineage tracks
+// beyond end-of-lineage dim
+function lineageDim(ty,th){g.fillStyle='rgba(0,0,0,.45)';g.fillRect(fx(1290),ty,X1-fx(1290),th);}
+// filmstrip
+const FH=96; text('Filmstrip',14,y+20,C.txt,'12px '+UI); text('lineage',14,y+38,C.dim2,'11px '+MONO);
+rect(HDR+1,y,W-HDR,FH,C.sunk);
+const imgs={};
+const seq=f=> f<700?'boot0': f<1000?('load'+Math.min(7,Math.floor((f-700)/38))) : f<1100?'solkey' : 'example.scr';
+const SL=44;  // frames per slot
+const loadImg=n=>new Promise(r=>{const i=new Image();i.onload=()=>r(i);i.src='img/'+n+'.png';});
+const names=new Set();for(let f=F0;f<1290;f+=SL/2)names.add(seq(f));
+Promise.all([...names].map(n=>loadImg(n).then(i=>imgs[n]=i))).then(draw2);
+let FY=y; y+=FH+4;
+// phases
+const PHY=y; text('Phases',14,y+17,C.txt,'12px '+UI); rect(HDR+1,y,W-HDR,24,C.sunk);
+[[600,700,'boot','part'],[700,1000,'tape load · solomon.tap','io'],[1000,1100,'title','irq'],[1100,1290,'level 1','user']].forEach(([a,b,l,k])=>{
+ const x=fx(a),w=fx(b)-x;g.fillStyle=C[k];g.globalAlpha=36/255;g.fillRect(x,y+2,w-2,20);g.globalAlpha=1;g.fillRect(x,y+2,2,20);text(l,x+8,y+16,C[k],'11px '+MONO);});
+lineageDim(y,24); y+=28;
+// input track
+const keys=['Q','A','O','P','SPACE','joy.fire'];const IH=17;
+text('Input',14,y+16,C.txt,'12px '+UI); text('editable',14,y+34,C.accent,'11px '+MONO);
+keys.forEach((k,i)=>{rect(HDR+1,y+i*IH,W-HDR,IH-1,i%2?C.sunk:'#0f1012');text(k,HDR-12,y+i*IH+13,C.dim,'11px '+MONO,'right');});
+const clip=(k,a,len,mode)=>{const i=keys.indexOf(k),cy=y+i*IH+2,x=fx(a),w=Math.max(4,len*PX);
+ if(mode==='old'){g.setLineDash([3,3]);g.strokeStyle=C.dim;g.strokeRect(x+.5,cy+.5,w,IH-6);g.setLineDash([]);return;}
+ if(mode==='del'){g.fillStyle='rgba(232,128,112,.25)';g.fillRect(x,cy,w,IH-5);g.strokeStyle=C.bp;g.beginPath();g.moveTo(x,cy+IH-5);g.lineTo(x+w,cy);g.moveTo(x,cy);g.lineTo(x+w,cy+IH-5);g.stroke();return;}
+ g.fillStyle=mode==='new'?C.accent:(mode==='moved'?'#f0c27a':'#7cbcf0');g.globalAlpha=mode?1:.8;g.fillRect(x,cy,w,IH-5);g.globalAlpha=1;
+ if(mode==='new'||mode==='moved'){g.strokeStyle='#fff';g.strokeRect(x+.5,cy+.5,w-1,IH-6);} };
+[['SPACE',640,8],['SPACE',695,6],['SPACE',1010,10],['Q',1060,12],['Q',1088,6],['A',1110,9],['O',1150,6],['Q',1170,14],['O',1205,8],['A',1222,10],['SPACE',1240,6],['O',1258,14],['P',1270,9],
+ ['P',820,4],['O',930,5],['joy.fire',1120,5]].forEach(c=>clip(...c));
+clip('O',1140,10,'old');clip('O',1132,10,'moved');clip('P',1160,15,'del');clip('joy.fire',1192,6,'new');
+// selection marquee
+g.strokeStyle=C.accent;g.setLineDash([2,3]);g.strokeRect(fx(1128),y+1,fx(1200)-fx(1128),keys.length*IH-2);g.setLineDash([]);
+lineageDim(y,keys.length*IH); y+=keys.length*IH+4;
+// ports
+text('Ports',14,y+18,C.txt,'12px '+UI);text('#FE  AY  #7FFD',14,y+34,C.dim2,'11px '+MONO);
+rect(HDR+1,y,W-HDR,38,C.sunk);
+let s=7;const rnd=()=>((s=(s*16807)%2147483647)/2147483647);
+for(let f=F0;f<1290;f+=3){const x=fx(f);let fe=f>=700&&f<1000?0.7+0.3*rnd():0.05*rnd(), ay=f>=1000?0.25+0.6*rnd()*(f%50<25?1:.5):0.05*rnd();
+ g.fillStyle=C.irq;g.fillRect(x,y+36-fe*16,PX*3-1,fe*16);g.fillStyle=C.io;g.fillRect(x,y+18-ay*16,PX*3-1,ay*16);
+ if(f%150===0){g.fillStyle=C.sys;g.fillRect(x,y+2,PX*3-1,6);}}
+lineageDim(y,38); y+=42;
+// memory activity
+const MY=y, MH=640-y-8;
+text('Memory',14,y+18,C.txt,'12px '+UI);text('read  write  exec',14,y+34,C.dim2,'11px '+MONO);
+[['#0000',0],['#4000',.25],['#8000',.5],['#C000',.75]].forEach(([t,v])=>text(t,HDR-12,MY+v*MH+12,C.dim2,'11px '+MONO,'right'));
+rect(HDR+1,y,W-HDR,MH,'#000');
+const A=a=>MY+(a/65536)*MH;
+function dot(f,a,col,w,h){g.fillStyle=col;g.fillRect(fx(f),A(a),w||PX*2,h||1.6);}
+for(let f=F0;f<1290;f+=2){
+ // ROM reads + exec
+ for(let k=0;k<3;k++)dot(f,(0x0500+rnd()*0x1200)|0,'#36d16a');
+ if(f<1000){dot(f,0x0556+rnd()*0x80,'#ffffff');}
+ if(f>=700&&f<1000){ // loader writes progressive screen
+  const p=(f-700)/300, a=0x4000+p*6912; dot(f,a+rnd()*80,'#ff3cf0',PX*2,2.2); dot(f,0x4000+rnd()*p*6912,'#7a2a78');}
+ if(f>=1000){ // game
+  const ph=(f%60)/60; dot(f,0x8000+ph*0x3000,'#ff3cf0',PX*2,2); dot(f,0x4000+((f*37)%6144),'#ff3cf0');
+  dot(f,0x4000+rnd()*6912,'#36d16a'); dot(f,0x6000+rnd()*0x1800,'#ffffff'); dot(f,0x6000+rnd()*0x1800,'#ffffff');
+  dot(f,0xC000+((f*11)%0x3000),'#36d16a'); dot(f,0xFF00+rnd()*0xF0,'#ff3cf0');}
+}
+lineageDim(y,MH);
+// end of history label
+text('end of resume 3',fx(1290)+8,MY+16,C.dim,'11px '+MONO);
+
+function draw2(){
+ // filmstrip on frame grid
+ for(let f=Math.floor(F0/SL)*SL;f<1290;f+=SL){const x=fx(f)+2,w=SL*PX-4; const im=imgs[seq(f+SL/2)];
+  const h=FH-8; g.save();g.beginPath();g.rect(Math.max(x,X0),FY+4,Math.min(x+w,fx(1290))-Math.max(x,X0),h);g.clip();
+  g.imageSmoothingEnabled=false; g.drawImage(im,x,FY+4,w,h); g.restore();
+  if(x>=X0){g.fillStyle='rgba(0,0,0,.7)';g.fillRect(x,FY+FH-18,40,14);text('F'+(f+SL/2|0),x+4,FY+FH-7,C.txt,'10px '+MONO);}}
+ lineageDim(FY,FH);
+ // hover cursor + card over filmstrip at frame 1064 (skim on resume 1)
+ const hx=fx(1064); g.fillStyle='#fff';g.beginPath();g.arc(hx,62+LH+13,4,0,7);g.fill();g.strokeStyle='rgba(255,255,255,.55)';g.setLineDash([4,3]);g.beginPath();g.moveTo(hx,34);g.lineTo(hx,640);g.stroke();g.setLineDash([]);
+ // playhead
+ const px=fx(PH);g.fillStyle=C.accent;g.fillRect(px,34,1.5,606);g.beginPath();g.moveTo(px-7,0);g.lineTo(px+8,0);g.lineTo(px+.7,12);g.closePath();g.fill();
+ g.fillStyle=C.accent;g.beginPath();g.roundRect(px-36,14,74,18,3);g.fill();text('F 1 180',px+1,27,'#000','bold 11px '+MONO,'center');
+ // hover card
+ const cx=hx-318, cy=FY+6, cw=300, ch=168; g.fillStyle='rgba(27,30,33,.97)';g.strokeStyle=C.line2;g.beginPath();g.roundRect(cx,cy,cw,ch,6);g.fill();g.stroke();
+ const im=imgs['solkey']; g.imageSmoothingEnabled=false; g.drawImage(im,cx+8,cy+8,152,152*im.height/im.width);
+ text('resume 1',cx+170,cy+24,C.txt,'600 12px '+UI);text('F 1 064 +0 T',cx+170,cy+44,C.txt,'12px '+MONO);text('0:21.28',cx+170,cy+62,C.dim,'12px '+MONO);
+ text('+5.68 s from fork',cx+170,cy+80,C.dim,'11px '+MONO);text('phase: title',cx+170,cy+98,C.irq,'11px '+MONO);
+ text('click: switch here',cx+170,cy+128,C.dim2,'11px '+MONO);text('⌥ click: compare',cx+170,cy+144,C.dim2,'11px '+MONO);
+ // zoom scrollbar
+ const zy=640-12; rect(X0,zy,X1-X0,6,'#1e2124'); const a=X0+(F0/1529)*(X1-X0), b=X0+(F1/1529)*(X1-X0); g.fillStyle=C.line2;g.fillRect(a,zy,b-a,6);
+ [a,b].forEach(v=>{g.fillStyle=C.dim;g.beginPath();g.arc(v,zy+3,6,0,7);g.fill();});
+ document.title='ready';
+}
+</script>
+</body></html>

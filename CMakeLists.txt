@@ -349,6 +349,13 @@ if (BUILD_QT_APPS)
     message(STATUS ">>> Building guicontrol + unreal-gui")
     add_subdirectory(guicontrol)
 
+    # The WebSocket framing shared by the clients outside the core (TTD Studio, the Stream Deck companion)
+    add_subdirectory(shared/websocket)
+
+    # Before unreal-qt: its build adds core/tests, which defines unreal-ttd-studio-tests through ttdstudio_add_tests
+    message(STATUS ">>> Building unreal-ttd-studio")
+    add_subdirectory(unreal-ttd-studio)
+
     message(STATUS ">>> Building unreal-qt")
     add_subdirectory(unreal-qt)
     

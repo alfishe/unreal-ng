@@ -1,0 +1,125 @@
+// The timeline: one QWidget painted with QPainter (no QGraphicsScene). Left the branch tree, right the ruler (its
+// tick step picked for the zoom: frames, seconds, minutes), one lane per branch from its fork to its end, the playhead.
+// Wheel / pinch zoom around the pointer, shift + wheel or a horizontal swipe pans, a middle or right drag pans, a press
+// or drag scrubs (seeks, the newest frame winning), a press on another branch's lane switches to it at that frame,
+// a double click fits the history.
+#pragma once
+
+#include <QPair>
+#include <QWidget>
+
+namespace studio
+{
+
+class Session;
+
+class TimelineView : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit TimelineView(Session& session, QWidget* parent = nullptr);
+
+    /// Keep the playhead in view while it moves
+    void SetFollow(bool follow);
+    [[nodiscard]] bool Follow() const
+    {
+        return _follow;
+    }
+    /// The whole history in view; it stays fitted (as the history grows, the window resizes) until a zoom or a pan
+    void FitAll();
+    /// Zoom by a factor around the playhead (> 1 zooms in)
+    void ZoomBy(double factor);
+
+    [[nodiscard]] QSize sizeHint() const override;
+    [[nodiscard]] QSize minimumSizeHint() const override;
+
+    /// What the ruler labels its ticks with: the timecode, the frame number or both (two checkboxes in the ruler's
+    /// context menu, at least one on; remembered)
+    void SetRulerLabels(bool timecode, bool frames);
+    [[nodiscard]] bool RulerTimecode() const
+    {
+        return _rulerTimecode;
+    }
+    [[nodiscard]] bool RulerFrames() const
+    {
+        return _rulerFrames;
+    }
+
+    static constexpr int kHeader = 320;  // the widest the branch tree gets
+    static constexpr int kRuler = 30;
+    static constexpr int kLaneHeight = 26;
+
+signals:
+    void viewChanged();
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    void wheelEvent(QWheelEvent* event) override;
+    bool event(QEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
+    void leaveEvent(QEvent* event) override;
+
+private:
+    [[nodiscard]] double XOf(double frame) const;
+    [[nodiscard]] double FrameAt(double x) const;
+    [[nodiscard]] int LaneAt(double y) const;
+    [[nodiscard]] double LaneY(int lane) const;
+    /// The lanes scroll up and down when there are more than fit (wheel over the tree, Alt + wheel, the scroll bar)
+    [[nodiscard]] double MaxScrollY() const;
+    void ScrollTo(double y);
+    void RevealActiveLane();
+    [[nodiscard]] QRectF ScrollTrack() const;
+    [[nodiscard]] QRectF ScrollThumb() const;
+    /// Lanes scrolled out of view above and below
+    [[nodiscard]] QPair<int, int> HiddenLanes() const;
+    void PaintScrollBar(QPainter& p);
+    [[nodiscard]] double TimelineWidth() const;
+    void ZoomAround(double x, double factor);
+    void PanBy(double pixels);
+    void ClampView();
+    void Refit();
+    /// The frames the view may show: the history's first frame to the end of its longest lane
+    [[nodiscard]] QPair<double, double> HistorySpan() const;
+    /// Zoom out stops where the history fills kMinFill of the lanes
+    [[nodiscard]] double MaxFramesPerPx() const;
+    [[nodiscard]] double HeaderWidth() const;
+    void UpdateHeader();
+    [[nodiscard]] QRectF FlagRect(QPainter& p) const;
+    void OnPosition();
+    void OnBranches();
+    void PaintRuler(QPainter& p);
+    void PaintLanes(QPainter& p);
+    void PaintHeader(QPainter& p);
+    void PaintPlayhead(QPainter& p);
+    void PaintEmpty(QPainter& p, const QString& text);
+    void RulerMenu(const QPoint& at);
+
+    Session& _session;
+    double _header = 0;        // the branch tree's width (0: one branch, no tree)
+    double _scrollY = 0;       // the lanes scrolled up by this many pixels
+    double _viewStart = 0;     // the frame at the left edge of the lanes
+    double _framesPerPx = 1;   // zoom
+    bool _autoFit = true;  // refit on every change of the span or the size until the user zooms or pans
+    bool _follow = true;
+    enum class Drag
+    {
+        None,
+        Scrub,
+        Pan,
+        Scroll,  // the lanes' scroll bar
+    } _drag = Drag::None;
+    double _dragX = 0;
+    QPointF _pressAt;
+    bool _panMoved = false;  // a right press that moved pans, one that did not opens the ruler's menu
+    bool _rulerTimecode = true;
+    bool _rulerFrames = true;
+    int _hoverLane = -1;
+    int _revealedBranch = -1;  // the active branch last brought into view
+};
+
+}  // namespace studio

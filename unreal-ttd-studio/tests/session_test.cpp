@@ -1,0 +1,257 @@
+#include "fakeconnection.h"
+#include "model/session.h"
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QSignalSpy>
+#include <gtest/gtest.h>
+
+namespace studio
+{
+namespace
+{
+const QString kId = QStringLiteral("0f3a-instance");
+
+QJsonObject PositionValue(qint64 frame, qint64 first = 0, qint64 end = 1000)
+{
+    return QJsonObject{{"frame", frame}, {"tinframe", 0}, {"first", first}, {"end", end}, {"state", "detached"},
+                       {"history", true}, {"paused", true}, {"fps", 50.0}};
+}
+
+/// A session attached to kId with a history 0..1000 at frame 500, every start-up call answered
+struct Attached
+{
+    test::FakeConnection connection;
+    Session session{connection};
+
+    Attached()
+    {
+        connection.SetOpen(true);
+        connection.Answer("/api/v1/emulator$", 200,
+                          QJsonObject{{"emulators", QJsonArray{QJsonObject{{"id", kId}, {"symbolic_id", "zx1"}}}}});
+        connection.Answer("ttd/position", 404, QJsonObject{});
+        connection.Answer("ttd/branches", 200, QJsonObject{{"branches", QJsonArray{}}});
+        connection.Push("ttd.position", kId, PositionValue(500));
+        connection.Answer("ttd/screen-at", 404, QJsonObject{});
+        connection.Answer("capture/screen", 404, QJsonObject{});
+    }
+};
+}  // namespace
+
+TEST(TtdStudioSession, AttachesToTheFirstInstanceAndFollowsItsPositionTopic)
+{
+    test::FakeConnection connection;
+    Session session(connection);
+    EXPECT_FALSE(session.Attached());
+    connection.SetOpen(true);
+    EXPECT_TRUE(connection.subscribed.contains("ttd.position"));
+    EXPECT_TRUE(connection.subscribed.contains("ttd.branches"));
+    EXPECT_TRUE(connection.subscribed.contains("run.state"));
+    ASSERT_TRUE(connection.Answer("/api/v1/emulator$", 200,
+                                  QJsonObject{{"emulators", QJsonArray{QJsonObject{{"id", kId}, {"symbolic_id", "zx1"},
+                                                                                   {"is_running", true}}}}}));
+    EXPECT_TRUE(session.Attached());
+    EXPECT_EQ(session.InstanceLabel(), "zx1");
+    EXPECT_TRUE(session.MachineRunning());
+
+    connection.Push("ttd.position", QStringLiteral("other"), PositionValue(7));
+    EXPECT_FALSE(session.GetPosition().valid) << "another instance's topic is not ours";
+    connection.Push("ttd.position", kId, PositionValue(321, 10, 900));
+    ASSERT_TRUE(session.GetPosition().valid);
+    EXPECT_EQ(session.GetPosition().frame, 321);
+    EXPECT_EQ(session.GetPosition().first, 10);
+    EXPECT_EQ(session.GetPosition().end, 900);
+
+    connection.Push("run.state", kId, QJsonObject{{"state", "paused"}});
+    EXPECT_FALSE(session.MachineRunning());
+}
+
+TEST(TtdStudioSession, AttachesToThePreferredInstanceBySymbolicId)
+{
+    test::FakeConnection connection;
+    Session session(connection);
+    session.SetPreferredInstance("zx2");
+    connection.SetOpen(true);
+    connection.Answer("/api/v1/emulator$", 200,
+                      QJsonObject{{"emulators", QJsonArray{QJsonObject{{"id", "a"}, {"symbolic_id", "zx1"}},
+                                                           QJsonObject{{"id", "b"}, {"symbolic_id", "zx2"}}}}});
+    EXPECT_EQ(session.Instance(), "b");
+    EXPECT_EQ(connection.Count("/api/v1/emulator/b/ttd/position"), 1);
+}
+
+TEST(TtdStudioSession, ScrubbingSendsOneSeekAtATimeAndOnlyTheNewestTarget)
+{
+    Attached a;
+    a.session.Seek(100);
+    a.session.Seek(110);
+    a.session.Seek(120);
+    a.session.Seek(130);
+    ASSERT_EQ(a.connection.Pending("ttd/seek").size(), 1);
+    EXPECT_EQ(a.connection.calls[a.connection.Pending("ttd/seek").first()].body.toObject().value("frame").toInteger(), 100);
+    EXPECT_EQ(a.session.TargetFrame(), 130);
+
+    a.connection.Answer("ttd/seek", 200, QJsonObject{{"arrived_at", QJsonObject{{"frame", 100}, {"tinframe", 0}}}});
+    EXPECT_EQ(a.session.GetPosition().frame, 100) << "the reply moves the cursor before the topic does";
+    const QVector<int> next = a.connection.Pending("ttd/seek");
+    ASSERT_EQ(next.size(), 1);
+    EXPECT_EQ(a.connection.calls[next.first()].body.toObject().value("frame").toInteger(), 130);
+    a.connection.Answer("ttd/seek", 200, QJsonObject{{"arrived_at", QJsonObject{{"frame", 130}, {"tinframe", 0}}}});
+    EXPECT_TRUE(a.connection.Pending("ttd/seek").isEmpty());
+    EXPECT_EQ(a.connection.Count("ttd/seek"), 2);
+    EXPECT_EQ(a.session.TargetFrame(), 130);
+}
+
+TEST(TtdStudioSession, SeekStaysInsideTheHistory)
+{
+    Attached a;
+    a.session.Seek(-50);
+    ASSERT_EQ(a.connection.Pending("ttd/seek").size(), 1);
+    EXPECT_EQ(a.connection.calls[a.connection.Pending("ttd/seek").first()].body.toObject().value("frame").toInteger(), 0);
+    a.connection.Answer("ttd/seek", 200, QJsonObject{{"arrived_at", QJsonObject{{"frame", 0}}}});
+    a.session.Seek(5000);
+    EXPECT_EQ(a.connection.calls[a.connection.Pending("ttd/seek").first()].body.toObject().value("frame").toInteger(), 1000);
+}
+
+TEST(TtdStudioSession, BranchesAreReadAgainOnlyWhenTheirRevisionChanges)
+{
+    Attached a;
+    const int before = a.connection.Count("ttd/branches?");
+    a.connection.Push("ttd.branches", kId, QJsonObject{{"revision", 4}});
+    EXPECT_EQ(a.connection.Count("ttd/branches?"), before + 1);
+    a.connection.Push("ttd.branches", kId, QJsonObject{{"revision", 4}});
+    EXPECT_EQ(a.connection.Count("ttd/branches?"), before + 1) << "same revision: nothing to read";
+
+    QJsonObject trunk{{"id", 0}, {"name", "trunk"}, {"parent", QJsonValue()}, {"fork", QJsonValue()},
+                      {"end", QJsonObject{{"frame", 1000}}}, {"length", 1000}};
+    QJsonObject fork{{"id", 1}, {"name", "try"}, {"parent", 0}, {"fork", QJsonObject{{"frame", 400}}},
+                     {"end", QJsonObject{{"frame", 700}}}, {"length", 300}, {"active", true}};
+    ASSERT_TRUE(a.connection.Answer("ttd/branches?", 200, QJsonObject{{"branches", QJsonArray{trunk, fork}}}));
+    ASSERT_EQ(a.session.Branches().size(), 2);
+    ASSERT_EQ(a.session.Lanes().size(), 2);
+    EXPECT_EQ(a.session.Lanes()[1].start, 400);
+
+    // Two changes while a read is in flight: one more read after it, not two
+    a.connection.Push("ttd.branches", kId, QJsonObject{{"revision", 5}});
+    a.connection.Push("ttd.branches", kId, QJsonObject{{"revision", 6}});
+    EXPECT_EQ(a.connection.Pending("ttd/branches?").size(), 1);
+    a.connection.Answer("ttd/branches?", 200, QJsonObject{{"branches", QJsonArray{trunk}}});
+    EXPECT_EQ(a.connection.Pending("ttd/branches?").size(), 1);
+    a.connection.Answer("ttd/branches?", 200, QJsonObject{{"branches", QJsonArray{trunk}}});
+    EXPECT_TRUE(a.connection.Pending("ttd/branches?").isEmpty());
+    EXPECT_EQ(a.session.Branches().size(), 1);
+}
+
+TEST(TtdStudioSession, ADroppedConnectionDetachesAndRepliesOfTheOldAttachAreIgnored)
+{
+    Attached a;
+    a.session.Seek(200);
+    ASSERT_EQ(a.connection.Pending("ttd/seek").size(), 1);
+    a.connection.SetOpen(false);
+    EXPECT_FALSE(a.session.Attached());
+    EXPECT_FALSE(a.session.GetPosition().valid);
+    // The old seek's answer comes late: it must not move anything
+    a.connection.Answer("ttd/seek", 200, QJsonObject{{"arrived_at", QJsonObject{{"frame", 200}}}});
+    EXPECT_FALSE(a.session.GetPosition().valid);
+
+    // The emulator is back: attached again
+    a.connection.SetOpen(true);
+    a.connection.Answer("/api/v1/emulator$", 200, QJsonObject{{"emulators", QJsonArray{QJsonObject{{"id", kId}}}}});
+    EXPECT_TRUE(a.session.Attached());
+}
+
+TEST(TtdStudioSession, SwitchingABranchSeeksToTheClickedFrameOnIt)
+{
+    Attached a;
+    a.session.SwitchBranch(3, 640);
+    ASSERT_TRUE(a.connection.Answer("ttd/branches/3/switch", 200,
+                                    QJsonObject{{"arrived_at", QJsonObject{{"frame", 700}}}}));
+    const QVector<int> seek = a.connection.Pending("ttd/seek");
+    ASSERT_EQ(seek.size(), 1);
+    EXPECT_EQ(a.connection.calls[seek.first()].body.toObject().value("frame").toInteger(), 640);
+}
+
+TEST(TtdStudioSession, RecordResumesADetachedSessionAndStartsWithoutOne)
+{
+    Attached a;
+    a.session.Record();
+    EXPECT_EQ(a.connection.Count("ttd/resume"), 1);
+    QJsonObject idle = PositionValue(0, 0, 0);
+    idle["state"] = "idle";
+    idle["history"] = false;
+    a.connection.Push("ttd.position", kId, idle);
+    a.session.Record();
+    EXPECT_EQ(a.connection.Count("ttd/start"), 1);
+    QJsonObject recording = idle;
+    recording["state"] = "recording";
+    a.connection.Push("ttd.position", kId, recording);
+    a.session.Record();
+    EXPECT_EQ(a.connection.Count("ttd/start") + a.connection.Count("ttd/resume"), 2) << "recording: nothing to do";
+}
+
+TEST(TtdStudioSession, PlayAtTheLiveEndResumesTheMachine)
+{
+    Attached a;
+    QJsonObject live = PositionValue(1000, 0, 1000);
+    live["state"] = "recording";
+    a.connection.Push("ttd.position", kId, live);
+    a.session.SetSpeed(1);
+    EXPECT_EQ(a.connection.Count("/" + kId + "/resume"), 1);
+    EXPECT_EQ(a.session.Speed(), 0) << "the machine runs, no history playback";
+}
+
+}  // namespace studio
+
+namespace studio
+{
+
+TEST(TtdStudioSession, TheActiveBranchGrowsWithTheRecordingWithoutARevision)
+{
+    test::FakeConnection connection;
+    Session session(connection);
+    connection.SetOpen(true);
+    connection.Answer("/api/v1/emulator$", 200, QJsonObject{{"emulators", QJsonArray{QJsonObject{{"id", "i"}}}}});
+    QJsonObject trunk{{"id", 0}, {"parent", QJsonValue()}, {"fork", QJsonValue()}, {"end", QJsonObject{{"frame", 500}}},
+                      {"length", 500}};
+    QJsonObject fork{{"id", 1}, {"parent", 0}, {"fork", QJsonObject{{"frame", 200}}}, {"end", QJsonObject{{"frame", 210}}},
+                     {"length", 10}, {"active", true}};
+    connection.Answer("ttd/branches?", 200, QJsonObject{{"branches", QJsonArray{trunk, fork}}});
+    QJsonObject position{{"frame", 260}, {"first", 0}, {"end", 260}, {"state", "recording"}, {"history", true}};
+    connection.Push("ttd.position", "i", position);
+    ASSERT_EQ(session.Branches().size(), 2);
+    EXPECT_EQ(session.Branches()[1].endFrame, 260);
+    EXPECT_EQ(session.Branches()[1].length, 60);
+    EXPECT_EQ(session.Branches()[0].endFrame, 500) << "only the active branch records";
+    EXPECT_EQ(session.Lanes()[1].end, 260);
+
+    const int reads = connection.Count("ttd/branches?");
+    position["state"] = "detached";
+    connection.Push("ttd.position", "i", position);
+    EXPECT_EQ(connection.Count("ttd/branches?"), reads + 1) << "the recording paused: the ends read again";
+}
+
+TEST(TtdStudioSession, BeforeTheFirstForkTheTrunkIsStillALane)
+{
+    // The emulator lists no branches while the history is one line
+    Attached a;
+    ASSERT_EQ(a.session.Branches().size(), 1);
+    EXPECT_TRUE(a.session.Branches()[0].active);
+    EXPECT_EQ(a.session.Branches()[0].endFrame, 1000);
+    ASSERT_EQ(a.session.Lanes().size(), 1);
+    EXPECT_EQ(a.session.Lanes()[0].end, 1000);
+}
+
+TEST(TtdStudioSession, ABurstOfChangesReachesTheUiAsOneTransaction)
+{
+    Attached a;
+    QSignalSpy spy(&a.session, &Session::changed);
+    for (int frame = 501; frame <= 540; ++frame)
+        a.connection.Push("ttd.position", kId, PositionValue(frame));
+    EXPECT_EQ(spy.count(), 0) << "nothing leaves before the UI tick";
+    EXPECT_EQ(a.session.GetPosition().frame, 540) << "the model itself is current at once";
+    ASSERT_TRUE(spy.wait(1000));
+    // Pushes all landed before the tick: one transaction, the newest state
+    ASSERT_EQ(spy.count(), 1);
+    EXPECT_TRUE(spy.at(0).at(0).toUInt() & Session::kPositionChange);
+}
+
+}  // namespace studio

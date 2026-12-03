@@ -15,7 +15,9 @@ socket, and the socket also pushes state changes, so clients never poll.
 - The companion token on the handshake (`Authorization: Bearer unc_…`), or the first message `{"op":"auth","token":…}`
   for clients that cannot set headers.
 - Without a token: calls (each passes the REST gates, as a request without a token does) and, from this host (a
-  loopback peer), the `debug.*` topics, as `/api/v1/websocket`. The other topics and the `surface` topic need the
+  loopback peer), the `debug.*` topics, as `/api/v1/websocket`, and the read topics `run.state`, `ttd.position`,
+  `ttd.branches` and `ttd.status` (published state only; TTD Studio and other local tools follow the machine with
+  them). The other topics and the `surface` topic need the
   token (`companion_required` otherwise; the `debug.*` topics from another host too).
 - A token on the handshake passes the HTTP gates like any request with it: an unknown or revoked one is refused
   before the upgrade (401 `companion_unknown`), one with `X-Unreal-Source: mcp` too (403 `companion_not_for_agents`).
@@ -224,7 +226,8 @@ same without a call (a `find-last` or `reverse-continue` job: `done` of `total` 
 - A state topic sends each instance's value at once on `subscribe`, then only values that changed, one `state`
   message per instance, at most `max_hz` times a second (1 … 50, default 10, per connection). `{"op":"gone"}` tells an
   instance went.
-- A prefix such as `debug.*` from a peer without a token (a loopback debugger) takes the event topics and skips the
+- A prefix such as `debug.*` from a peer without a token (a loopback debugger) takes the event topics (and, `ttd.*`,
+  the loopback read topics) and skips the
   state topics it may not have, without an error; a name it may not have is still `companion_required`.
 - A topic of the process (`streamdeck.status`, `host.stats`, `host.clients`, `video.present`, `controllers.devices`) sends one `state` message without `instance`:
   `{"t":"streamdeck.status","op":"state","value":{…}}`, at once on `subscribe`, then on change.

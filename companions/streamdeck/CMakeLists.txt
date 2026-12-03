@@ -56,6 +56,11 @@ file(CONFIGURE OUTPUT ${SD_SOURCE_DATA_CPP}
     CONTENT "namespace sdb::data { const char* SourceDataDir() { return \"${SD_SOURCE_DATA}\"; } }\n")
 add_library(sdb STATIC ${SD_LIB_SOURCES} ${SD_SOURCE_DATA_CPP})
 target_include_directories(sdb PUBLIC ${SD_DIR}/lib/include)
+# The RFC 6455 framing (shared/websocket) is part of sdb/websocket.h
+if (NOT TARGET unreal-wsframe)
+    add_subdirectory(${SD_DIR}/../../shared/websocket ${CMAKE_CURRENT_BINARY_DIR}/wsframe)
+endif ()
+target_link_libraries(sdb PUBLIC unreal-wsframe)
 target_include_directories(sdb SYSTEM PUBLIC ${SD_3RDPARTY})   # nlohmann/json is part of the public headers
 target_compile_options(sdb PRIVATE ${SD_WARNINGS})
 if(NOT MSVC)

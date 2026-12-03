@@ -896,7 +896,7 @@ TEST_F(WsHub_Test, TheHostsMetersAreReadOnTimeAtTheSubscribersRate)
 TEST_F(WsHub_Test, TopicsNeedATokenAndPushEachInstancesStateOnceThenChanges)
 {
     Inbox anonymous;
-    Connect(anonymous, "");
+    Connect(anonymous, "", "", "192.168.1.5");
     Send(anonymous, R"({"op":"subscribe","topics":["run.state"]})");
     EXPECT_EQ(anonymous.Last()["error"].asString(), "companion_required");
 
@@ -1175,6 +1175,35 @@ TEST_F(WsHub_Test, InstancesSendsTheViewOnceThenEachChangedEntryAndGoneAsTheEven
     Send(inbox, R"({"op":"snapshot"})");
     EXPECT_EQ(inbox.Last()["error"].asString(), "bad_request") << "snapshot needs the topic";
     EXPECT_EQ(_hub->TimerDelay(), 0);
+}
+
+TEST_F(WsHub_Test, ReadTopicsNeedNoTokenFromThisHostOnly)
+{
+    // A local tool (TTD Studio) follows the machine without pairing: published state only
+    Inbox local;
+    Connect(local, "");
+    Send(local, R"({"op":"subscribe","topics":["ttd.*","run.state"]})");
+    const Json::Value ack = local.Ops("subscribed").empty() ? Json::Value() : local.Ops("subscribed").back();
+    ASSERT_EQ(ack["op"].asString(), "subscribed");
+    std::vector<std::string> topics;
+    for (const Json::Value& name : ack["topics"])
+        topics.push_back(name.asString());
+    for (const char* name : {"run.state", "ttd.branches", "ttd.position", "ttd.status"})
+        EXPECT_NE(std::find(topics.begin(), topics.end(), name), topics.end()) << name;
+    EXPECT_TRUE(local.Ops("error").empty());
+
+    // Another state topic still takes the companion, even from this host
+    Inbox other;
+    Connect(other, "");
+    Send(other, R"({"op":"subscribe","topics":["surfaces.context"]})");
+    EXPECT_EQ(other.Last()["error"].asString(), "companion_required");
+
+    // From another host the read topics take the token too
+    Inbox remote;
+    Connect(remote, "", "", "192.168.1.5");
+    Send(remote, R"({"op":"subscribe","topics":["ttd.position"]})");
+    EXPECT_EQ(remote.Last()["error"].asString(), "companion_required");
+    EXPECT_TRUE(remote.Ops("subscribed").empty());
 }
 
 TEST_F(WsHub_Test, DebugTopicsCarryDebugEventHubsEventsAndNeedNoTokenFromThisHost)

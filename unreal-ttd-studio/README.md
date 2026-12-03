@@ -1,0 +1,45 @@
+# TTD Studio (`unreal-ttd-studio`)
+
+The visual editor of a time-travel recording: a timeline with the branch tree, a transport and the machine's picture at
+the cursor. A separate program, a client of a running emulator over its WebSocket (`/api/v1/ws`); it does not link the
+core. Design, phases and acceptance: [docs/inprogress/2026-12-02-ttd-studio](../docs/inprogress/2026-12-02-ttd-studio/README.md).
+
+## Run
+
+```bash
+unreal-ttd-studio                                   # ws://127.0.0.1:8090/api/v1/ws, the first instance
+unreal-ttd-studio --url ws://127.0.0.1:8090/api/v1/ws --instance <id or symbolic id>
+unreal-ttd-studio -platform offscreen --screenshot shot.png --size 1600x1000   # render once and quit
+```
+
+It attaches when the emulator answers, follows `ttd.position`, `ttd.branches` and `run.state`, and attaches again after
+the emulator restarts. From this host no token is needed; from another host the topics need the companion token.
+
+## Keys
+
+| Key | Action |
+|-----|--------|
+| Space | play / pause (at the live end: run the machine) |
+| ← / → (Shift: 50 frames) | step a frame |
+| Home / End | first / last frame |
+| J / K / L | shuttle backward / stop / forward (each press doubles, up to 16x) |
+| R | record from here (continues a paused recording at the cursor, or starts one) |
+| F, double click on the ruler | fit the history |
+| + / − | zoom around the playhead |
+
+Timeline: wheel or pinch zooms around the pointer, Shift + wheel or a horizontal swipe pans, a right or middle drag
+pans, a press or drag on the ruler or the active lane scrubs, a press on another branch's lane switches to it at that
+frame, a press on a row of the tree switches to that branch.
+
+## Code
+
+| Folder | What |
+|--------|------|
+| `src/net` | `WsClient` (QTcpSocket + `shared/websocket` framing, reconnect with backoff, pings), `StudioConnection` (calls with request ids, topics re-sent on every open) |
+| `src/model` | `Session` (one attached instance: cursor, branches, run state, picture; latest-wins seek and picture), `ParseBranches` / `LayoutLanes` |
+| `src/widgets` | `TimelineView`, `TransportBar`, `Monitor`, `Inspector`, `HeaderStrip`, `StatusLine`, `theme` (colors, fonts, icons): all painted with QPainter |
+| `resources` | Inter + JetBrains Mono (OFL), the icon set |
+| `tests` | `unreal-ttd-studio-tests` (gtest, offscreen): model against a fake connection, the WebSocket client against a local server |
+
+Tests: `tools/build/build.sh unreal-ttd-studio-tests`, then `build/bin/unreal-ttd-studio-tests`; `test-parallel` runs
+them beside `core-tests`.

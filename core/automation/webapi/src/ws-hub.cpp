@@ -153,6 +153,14 @@ bool IsStateTopic(const std::string& name)
     return std::find(names.begin(), names.end(), name) != names.end();
 }
 
+/// The state topics a peer on this host reads without a token: published state only (the TTD cursor's seqlock, the
+/// branch table's summary, the run state), never a read that holds the emulation thread. TTD Studio and other local
+/// tools follow the machine with them; from another host they still take the companion token.
+bool IsLoopbackReadTopic(const std::string& name)
+{
+    return name == "run.state" || name == "ttd.position" || name == "ttd.branches" || name == "ttd.status";
+}
+
 /// The peer is this host (the debug topics need no token from it, as /api/v1/websocket)
 bool IsLoopback(const std::string& host)
 {
@@ -572,13 +580,15 @@ void WsHub::SubscribeTopics(WsConnection& connection, const Json::Value& message
             continue;
         }
         bool matched = false;
+        const bool local = IsLoopback(connection.host);
         for (const std::string& name : TopicNames())
             if (Matches(pattern, name))
             {
                 matched = true;
                 // A prefix from a peer without a token ("debug.*" from this host, as before the monitoring topics
                 // came) takes the event topics it may have, not an error for the state topics it may not
-                if (pattern != name && !IsEventTopic(name) && connection.token.empty() && !connection.companion)
+                if (pattern != name && !IsEventTopic(name) && !(local && IsLoopbackReadTopic(name)) &&
+                    connection.token.empty() && !connection.companion)
                     continue;
                 names.insert(name);
             }
@@ -587,9 +597,12 @@ void WsHub::SubscribeTopics(WsConnection& connection, const Json::Value& message
                       "no topic '" + pattern + "' (" + TopicList() + ")");
     }
 
-    // The state topics and `instances` need the companion; the debug topics a companion or a loopback peer
-    const bool needsCompanion =
-        std::any_of(names.begin(), names.end(), [](const std::string& name) { return !IsEventTopic(name); });
+    // The state topics and `instances` need the companion; the debug topics and the loopback read topics a companion
+    // or a loopback peer
+    const bool local = IsLoopback(connection.host);
+    const bool needsCompanion = std::any_of(names.begin(), names.end(), [local](const std::string& name) {
+        return !IsEventTopic(name) && !(local && IsLoopbackReadTopic(name));
+    });
     bool companion = false;
     bool told = false;
     if (needsCompanion || !connection.token.empty())
@@ -599,11 +612,10 @@ void WsHub::SubscribeTopics(WsConnection& connection, const Json::Value& message
         if (connection.closing)
             return;
     }
-    const bool local = IsLoopback(connection.host);
     size_t added = 0;
     for (const std::string& name : names)
     {
-        if (IsEventTopic(name) ? (companion || local) : companion)
+        if (IsEventTopic(name) || IsLoopbackReadTopic(name) ? (companion || local) : companion)
         {
             connection.topics.insert(name);
             added++;

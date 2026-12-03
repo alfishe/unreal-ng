@@ -14,53 +14,27 @@
 #include <vector>
 
 #include "sdb/eventloop.h"
+#include "unreal/websocket/frame.h"
 
 namespace sdb::ws
 {
 
-enum class Opcode : std::uint8_t
-{
-    Continuation = 0x0,
-    Text = 0x1,
-    Binary = 0x2,
-    Close = 0x8,
-    Ping = 0x9,
-    Pong = 0xA,
-};
-
-// Close codes the client sends or reports (RFC 6455 §7.4.1).
-inline constexpr int kCloseNormal = 1000;
-inline constexpr int kCloseGoingAway = 1001;
-inline constexpr int kCloseProtocolError = 1002;
-inline constexpr int kCloseNoStatus = 1005;
-inline constexpr int kCloseAbnormal = 1006;  // no close frame: connect failed, refused handshake, drop, timeout
-inline constexpr int kCloseTooBig = 1009;
-
-// Sec-WebSocket-Accept for a Sec-WebSocket-Key: base64(SHA-1(key + GUID)).
-std::string AcceptKey(std::string_view key);
-std::string Base64(std::string_view bytes);
-
-// One frame. mask != nullptr masks the payload with those 4 bytes (a client must; a server must not).
-std::string EncodeFrame(Opcode op, std::string_view payload, bool fin = true, const std::uint8_t* mask = nullptr);
-
-struct Frame
-{
-    Opcode op = Opcode::Text;
-    bool fin = true;
-    bool masked = false;
-    std::string payload;  // unmasked
-};
-
-enum class DecodeResult
-{
-    NeedMore,
-    Frame,
-    Error,
-};
-
-// Takes one frame off the front of buffer. Error: reserved bits, an unknown opcode, a fragmented or long control
-// frame, or a payload over maxPayload (*closeCode says which close to send).
-DecodeResult DecodeFrame(std::string& buffer, Frame& out, std::size_t maxPayload, int* closeCode);
+// The framing lives in shared/websocket (unreal::ws); the names stay reachable here.
+using unreal::ws::Opcode;
+using unreal::ws::kCloseNormal;
+using unreal::ws::kCloseGoingAway;
+using unreal::ws::kCloseProtocolError;
+using unreal::ws::kCloseNoStatus;
+using unreal::ws::kCloseAbnormal;
+using unreal::ws::kCloseTooBig;
+using unreal::ws::AcceptKey;
+using unreal::ws::Base64;
+using unreal::ws::EncodeFrame;
+using unreal::ws::Frame;
+using unreal::ws::DecodeResult;
+using unreal::ws::DecodeFrame;
+using unreal::ws::ParsedUrl;
+using unreal::ws::ParseUrl;
 
 struct ClientOptions
 {
@@ -76,15 +50,6 @@ struct ClientOptions
     std::size_t maxMessage = 16u << 20;  // a bigger incoming message closes with 1009
     std::size_t highWater = 4u << 20;    // Send* refuses while this much is queued
 };
-
-struct ParsedUrl
-{
-    std::string host;
-    int port = 80;
-    std::string path = "/";
-};
-// false (and *error) for anything but ws://host[:port][/path]; IPv6 as [::1].
-bool ParseUrl(std::string_view url, ParsedUrl* out, std::string* error);
 
 class Client
 {
