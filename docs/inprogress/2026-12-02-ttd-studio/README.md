@@ -241,10 +241,10 @@ script. G3 and G4 are measured before they are built: if `screen-at` per frame s
 
 | Phase | Content | Done when |
 |-------|---------|-----------|
-| S0 | **Implemented, not landed (2026-12-03).** App skeleton: CMake target `unreal-ttd-studio` (Qt app like `unreal-screen-viewer`), connection (WebSocket calls + topics, reconnect), instance picker, `Session` model, fake connection for tests | attaches to an instance, shows `position` and `branches` text, survives an emulator restart |
-| S1 | **Implemented, not landed (2026-12-03).** TimelineView: ruler + LOD, zoom / pan, playhead, branch lanes as a tree, switch by click, transport + speed dial, time readout, status line, Program monitor | A1, A3 |
+| S0 | **Landed a1fe2b1f4 (2026-12-03), built with `-DUNREAL_TTD_STUDIO=ON`.** App skeleton: CMake target `unreal-ttd-studio` (Qt app like `unreal-screen-viewer`), connection (WebSocket calls + topics, reconnect), instance picker, `Session` model, fake connection for tests | attaches to an instance, shows `position` and `branches` text, survives an emulator restart |
+| S1 | **Landed a1fe2b1f4 (2026-12-03).** Also real-time 1x play with sound, the preview cropped to the overscan viewport. TimelineView: ruler + LOD, zoom / pan, playhead, branch lanes as a tree, switch by click, transport + speed dial, time readout, status line, Program monitor | A1, A3 |
 | S2 | Filmstrip + skim monitor + dwell cards (`screen-at`, cache on the frame grid; G3 if measured necessary) | A2 |
-| S3 | Phases, markers (bookmarks + barriers), ports track; branch management (context menu, inspector), compare | every branch verb reachable from the UI |
+| S3 | **Partly landed a1fe2b1f4:** marks (M, rename, tags, color, delete; `ttd.bookmarks` topic). Open: phases, barriers, ports track; branch management (context menu, inspector), compare | every branch verb reachable from the UI |
 | S4 | G1 + input track read-only | input clips match `explain-frame input` on sampled frames |
 | S5 | G2 + input editing, undo, apply as a job, switch to the result | A4 |
 | S6 | G4 + memory activity track | the strip of the unem recording reproduced on a demo session |
