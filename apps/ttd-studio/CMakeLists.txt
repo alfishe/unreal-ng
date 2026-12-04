@@ -61,5 +61,6 @@ function(ttdstudio_add_tests)
     add_executable(unreal-ttd-studio-tests ${TTD_STUDIO_TEST_SOURCES})
     set_target_properties(unreal-ttd-studio-tests PROPERTIES AUTOMOC ON)
     target_link_libraries(unreal-ttd-studio-tests PRIVATE ttd-studio-lib Qt6::Test gtest)
+    target_include_directories(unreal-ttd-studio-tests PRIVATE ${TTD_STUDIO_DIR}/../../core/tests)  # TestPathHelper
     target_include_directories(unreal-ttd-studio-tests PRIVATE ${TTD_STUDIO_DIR}/tests)
 endfunction()

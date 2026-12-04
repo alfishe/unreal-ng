@@ -452,7 +452,7 @@ via one of:
 Never write to the OS temp directory or a hardcoded path (`/tmp/...`, `C:\Temp\...`) - those aren't cleaned up
 by CI and aren't scoped to the repository. `std::filesystem::temp_directory_path()`, `QTemporaryDir` and
 `QDir::tempPath()` lead there too, so every test program's `main()` calls `TestPathHelper::RedirectTempToScratch()`
-first (core-tests, unreal-qt-tests, the Stream Deck tests): it points `TMPDIR` / `TMP` / `TEMP` of the process at
+first (core-tests, unreal-qt-tests, the Stream Deck and TTD Studio tests): it points `TMPDIR` / `TMP` / `TEMP` of the process at
 `scratch/<pid>/tmp`, and the code under test and the child processes it starts write under `scratch/` as well. A new
 test program does the same as its first line. See
 [Local RAII cleanup helpers (ScopedTestFile)](#local-raii-cleanup-helpers-scopedtestfile) below for how to make
