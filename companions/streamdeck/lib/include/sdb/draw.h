@@ -40,7 +40,7 @@ void Tri(Rgb& im, float x0, float y0, float x1, float y1, float x2, float y2, Co
 int Text(Rgb& im, int x, int y, const std::string& s, int scale, Color c);
 int TextCentered(Rgb& im, int cx, int y, const std::string& s, int scale, Color c);
 int TextShadow(Rgb& im, int x, int y, const std::string& s, int scale, Color c, Color shadow);
-[[nodiscard]] bool Renderable(const std::string& s);  // every char drawable (A-Z 0-9 space and a few symbols)
+[[nodiscard]] bool Renderable(const std::string& s);  // every char drawable (A-Z 0-9 space, the ZX Spectrum symbols; \x01 £, \x02 ©)
 [[nodiscard]] std::string AllowedChars();
 
 }  // namespace sdb::draw

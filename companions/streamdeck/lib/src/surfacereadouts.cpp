@@ -4,6 +4,8 @@
 #include <array>
 #include <set>
 
+#include "sdb/zxkeys.h"
+
 namespace sdb::scn
 {
 
@@ -13,14 +15,14 @@ constexpr std::array<std::string_view, 7> kBase = {"ttd.position", "run.state", 
                                                    "media.disk",   "audio.mute", "debug.mode"};
 
 // readouts.h's table, in its order (toggle.<id> and audio.source.<key> are prefixes)
-constexpr std::array<std::string_view, 32> kKnown = {
+constexpr std::array<std::string_view, 33> kKnown = {
     "ttd.position",    "run.state",         "machine",          "media.tape",       "media.disk",
     "audio.mute",      "debug.mode",        "audio.mixer",      "host.stats",       "host.clients",
     "emulator.stats",  "debug.breakpoints", "media.slots",      "recording.state",  "debug.labels",
     "ttd.status",      "debug.analyzers",   "controllers.state", "video.window",    "video.crt_params",
     "video.viewport",  "video.temporal",    "machine.previous", "machine.switches", "media.recent",     "media.rzx",
     "input.connectors", "cap.record",       "actions.unavailable", "debug.buffers",
-    "ttd.branch",       "ttd.branch_list"};
+    "ttd.branch",       "ttd.branch_list",  "input.zx_cursor"};
 
 // The fields of ttd.position as the core publishes it (core/automation/webapi/src/ws-hub.cpp, the topic and
 // GET /api/v1/surfaces/readouts): a path into it names one of them
@@ -40,6 +42,12 @@ std::string_view KnownName(std::string_view path)
 
 void AddValue(const Face& f, std::set<std::string>& readouts, std::set<std::string>& paths)
 {
+    if (!f.zx.empty())
+    {
+        // a ZX key: its label follows the editor's cursor (sdb/zxkeys.h)
+        paths.insert(std::string(zx::kCursorReadout));
+        readouts.insert(std::string(zx::kCursorReadout));
+    }
     if (!f.value || f.value->readout.empty() || f.value->readout.substr(0, 4) == "gui.")
         return;
     paths.insert(f.value->readout);

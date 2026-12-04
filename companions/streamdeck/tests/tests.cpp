@@ -603,8 +603,9 @@ void TestScenes()
     CHECK(draw::Renderable("TAPE ERROR R 12%"));
     CHECK(draw::Renderable("lower case ok"));
     CHECK(!draw::Renderable(""));
-    CHECK(!draw::Renderable("under_score"));
-    CHECK(!draw::Renderable("tilde~"));
+    CHECK(draw::Renderable("under_score ~ \x01 \x02"));  // the ZX Spectrum set (sdb/zxkeys.h)
+    CHECK(!draw::Renderable("back`tick"));
+    CHECK(!draw::Renderable("\x03"));
     CHECK_EQ(draw::TextWidth("AB", 3), 2 * 6 * 3 - 3);
 
     // every scene has the requested size and is deterministic

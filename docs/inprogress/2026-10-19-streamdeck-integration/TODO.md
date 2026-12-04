@@ -75,6 +75,10 @@ beside `surface`) is not on `/api/v1/ws` yet: `/api/v1/companions/events` meanwh
   ENTER, the scroll keys, CAPS SHIFT, SYMBOL SHIFT); a scroll key at its end is dimmed; dial turns and strip swipes
   scroll too, the strip holds CAPS | SPACE | SYMBOL. A dry run plays nav steps. deckflow round-trips `window` / `pin`
   ([scenarios.md](scenarios.md), [pipeline.md](../../companions/streamdeck/pipeline.md)).
+- 2026-11-22: ZX key faces (`face.zx`, spec `zx:`): a keyboard key's label shows what it enters now, by the 48K
+  editor's cursor (core readout `input.zx_cursor`: K / L / C / E / G) and the shifts the deck holds (latched strip
+  zones, held keys and dials); the table generated from the 48K ROM (`tools/gen_zxkeys.py`), the deck font draws the
+  whole Spectrum set ([scenarios.md §4.3](scenarios.md#43-zx-key-faces)).
 
 ## Open
 

@@ -12,6 +12,7 @@
 /// | `media.rzx` | {loaded, active, name, state, frame, total_frames, progress, desyncs} |
 /// | `input.connectors` | {connectors: [{id, kind, device, fixed, port?}]} the joystick connectors |
 /// | `cap.record` | {available, recording, paused, frames, seconds, bytes, output} the video recording |
+/// | `input.zx_cursor` | {mode: K / L / C / E / G} the 48K BASIC editor's cursor (null: not in that editor) |
 
 #include <string>
 #include <vector>

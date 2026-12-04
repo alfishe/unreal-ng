@@ -8,6 +8,7 @@
 #include "sdb/format.h"
 #include "sdb/iconpacks.h"
 #include "sdb/scenariorender.h"
+#include "sdb/zxkeys.h"
 
 namespace sdb::scn
 {
@@ -193,8 +194,12 @@ void Runtime::EnsureMonitor()
                         {
                             add(n->state);
                             for (const Face* f : {&n->face, n->faceOn ? &*n->faceOn : nullptr})
+                            {
                                 if (f && f->value)
                                     add(f->value->readout);
+                                if (f && !f->zx.empty())
+                                    add(std::string(zx::kCursorReadout));
+                            }
                         }
                 }
             }
@@ -363,7 +368,14 @@ void Runtime::Render(bool force)
             else if (const Node* n = _page.keys[static_cast<size_t>(k)])
             {
                 const bool on = IsOn(*n);
-                const Face& f = on && n->faceOn ? *n->faceOn : n->face;
+                const Face& drawn = on && n->faceOn ? *n->faceOn : n->face;
+                Face zxFace;  // a ZX key: its label is what the key enters now
+                if (!drawn.zx.empty())
+                {
+                    zxFace = drawn;
+                    zxFace.label = ZxLabelLocked(drawn);
+                }
+                const Face& f = drawn.zx.empty() ? drawn : zxFace;
                 h = Mix(Mix(Mix(HashFace(f), HashStr(n->id + n->title)), pressed), n->IsMenu());
                 const std::string pack = f.glyph.empty() ? std::string() : PackLocked();
                 if (!f.glyph.empty())
@@ -1473,6 +1485,30 @@ json Runtime::CurrentPage() const
     return PageLocked();
 }
 
+bool Runtime::ZxShiftHeldLocked(std::string_view key) const
+{
+    auto sends = [key](const Job& j) {
+        if (j.action.kind != "action" || j.action.spec.value("id", "") != "input.key")
+            return false;
+        const json& v = j.action.spec.contains("value") ? j.action.spec["value"] : json();
+        return v.is_object() && v.value("key", "") == key;
+    };
+    return std::any_of(_holds.begin(), _holds.end(), [&](const auto& h) { return sends(h.second); }) ||
+           std::any_of(_latched.begin(), _latched.end(), [&](const auto& l) { return sends(l.second); });
+}
+
+std::string Runtime::ZxLabelLocked(const Face& f) const
+{
+    // the editor's cursor as the core reads it; none (no machine, not the 48K editor): letters, as 128 BASIC types
+    zx::Cursor mode = zx::Cursor::L;
+    if (const auto it = _readouts.find(std::string(zx::kCursorReadout));
+        it != _readouts.end() && it->second.is_object() && it->second.contains("mode") &&
+        it->second["mode"].is_string())
+        mode = zx::ParseCursor(it->second["mode"].get<std::string>()).value_or(zx::Cursor::L);
+    std::string label = zx::Label(f.zx, mode, ZxShiftHeldLocked("caps"), ZxShiftHeldLocked("symbol"));
+    return label.empty() ? f.label : label;
+}
+
 ValueShown Runtime::ShownLocked(const FaceValue& v) const
 {
     if (!v.readout.empty() && v.readout.front() == '@')
@@ -1510,6 +1546,8 @@ json Runtime::PageLocked() const
             if (const auto flash = _flashUntil.find(k); flash != _flashUntil.end() && now < flash->second)
                 e["flash"] = true;
             const Face& f = IsOn(*n) && n->faceOn ? *n->faceOn : n->face;
+            if (!f.zx.empty())
+                e["label"] = ZxLabelLocked(f);  // what the ZX key enters now
             if (!f.value)
                 continue;
             const ValueShown v = ShownLocked(*f.value);

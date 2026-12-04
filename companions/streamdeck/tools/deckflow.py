@@ -70,7 +70,8 @@ NAV_GLYPHS = {"back": "nav.back", "home": "nav.home"}
 
 # Fields of a key entry, of a menu section, of a dial; the order fresh entries are written in
 KEY_FIELDS = ["at", "pin", "uc", "open", "action", "gui", "value", "hold", "params", "steps", "nav", "do", "then", "long",
-              "title", "label", "glyph", "glyph_on", "state", "show", "face", "face_on", "tags", "activity", "extra"]
+              "title", "label", "glyph", "glyph_on", "zx", "state", "show", "face", "face_on", "tags", "activity",
+              "extra"]
 INCLUDE_FIELDS = ["at", "open", "uc", "title", "label", "glyph", "face", "tags", "extra"]
 MENU_FIELDS = ["title", "uc", "glyph", "label", "show", "long", "context", "readonly", "width", "window", "strip", "list",
                "back", "navigation", "face", "tags", "extra", "dials", "keys"]
@@ -733,6 +734,8 @@ class Project:
             f = {"label": e.get("label") or str(e.get("title") or "").upper()[:10], "bg": gen.BG, "fg": gen.FG}
         if e.get("show") and not suffix:
             f["value"] = dict(e["show"])  # a value face: the readout as big text, the label as its caption
+        if e.get("zx") and not suffix:
+            f["zx"] = e["zx"]  # a ZX key: the label shows what it enters now (sdb/zxkeys.h)
         f.update(extra)
         return f
 
@@ -1039,6 +1042,8 @@ def project_model(doc, vocab, base=None, where=""):
             return
         if n.get("long") is not None:
             m["long"] = decompile_step(n["long"], vocab)
+        if face.get("zx"):
+            m["zx"] = face.pop("zx")
         if isinstance(face.get("value"), dict):
             v = face.pop("value")  # in the spec's order (the project's keys are sorted)
             m["show"] = {k: v[k] for k in SHOW_FIELDS if k in v}
@@ -1689,6 +1694,13 @@ class Patcher:
 
 # ---------------------------------------------------------------- checks
 
+def zx_keys():
+    """The 40 key names a ZX key face (zx:) takes: the rows of the daemon's table (lib/src/zxkeys_table.inc)."""
+    path = os.path.join(HERE, "..", "lib", "src", "zxkeys_table.inc")
+    with open(path, encoding="utf-8") as f:
+        return {m.group(1) for m in re.finditer(r'^\{"([^"]+)", \{', f.read(), re.M)}
+
+
 def check_model(model, vocab, spec=None, where_default=""):
     """Issues of a model against the vocabularies; spec gives the lines."""
     issues = []
@@ -1912,6 +1924,9 @@ def check_model(model, vocab, spec=None, where_default=""):
                 step(n["do"], nid, "do")
             if n.get("show") is not None:
                 show(n["show"], nid)
+            if n.get("zx") is not None and str(n["zx"]) not in zx_keys():
+                issues.append(Issue(at(nid, "zx"), f"zx: '{n['zx']}' is not a ZX Spectrum key as input.key names it "
+                                                   "(1..0, a..z, enter, space, caps, symbol)"))
             long_step(n, nid)
             if not (acts or n.get("steps") or n.get("nav") or n.get("do") or n.get("show")):
                 issues.append(Issue(at(nid), f"key {nid} does nothing: give it action, gui, steps, nav, do, open or "

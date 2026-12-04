@@ -14,6 +14,7 @@
 #include "sdb/format.h"
 #include "sdb/surfacereadouts.h"
 #include "sdb/valueface.h"
+#include "sdb/zxkeys.h"
 
 namespace sdb::scn
 {
@@ -76,6 +77,14 @@ struct Parser
                 f.glyph = j["glyph"].get<std::string>();
             else if (!j["glyph"].is_null())
                 Error(id, "face.glyph must be a glyph id (a string)");
+        }
+        if (j.contains("zx") && !j["zx"].is_null())
+        {
+            if (j["zx"].is_string() && zx::IsKey(j["zx"].get<std::string>()))
+                f.zx = j["zx"].get<std::string>();
+            else
+                Error(id, "face.zx must be a ZX Spectrum key as input.key names it (\"p\", \"1\", \"space\", "
+                          "\"enter\", \"caps\", \"symbol\")");
         }
         if (j.contains("value") && !j["value"].is_null())
         {
@@ -1071,6 +1080,8 @@ json FaceJson(const Face& f)
         j["image"] = f.image;
     if (!f.glyph.empty())
         j["glyph"] = f.glyph;
+    if (!f.zx.empty())
+        j["zx"] = f.zx;
     if (f.value)
     {
         json v{{"readout", f.value->readout}};

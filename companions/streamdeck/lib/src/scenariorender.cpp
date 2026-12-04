@@ -34,8 +34,15 @@ int FitScale(const std::string& s, int width, int maxScale)
 std::string DisplayText(const std::string& s)
 {
     std::string out;
-    for (char c : s)
+    for (std::size_t i = 0; i < s.size(); ++i)
     {
+        const char c = s[i];
+        if (static_cast<unsigned char>(c) == 0xC2 && i + 1 < s.size() &&
+            (static_cast<unsigned char>(s[i + 1]) == 0xA3 || static_cast<unsigned char>(s[i + 1]) == 0xA9))
+        {
+            out += static_cast<unsigned char>(s[++i]) == 0xA3 ? '\x01' : '\x02';  // £, ©: the font's own (draw.h)
+            continue;
+        }
         if ((static_cast<unsigned char>(c) & 0xC0) == 0x80)
             continue;  // UTF-8 continuation: one blank per character
         const char up = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));

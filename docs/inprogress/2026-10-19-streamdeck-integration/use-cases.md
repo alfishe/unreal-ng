@@ -140,7 +140,8 @@ Playing and watching: big obvious keys, nothing that needs the debugger.
 - U1.7 The whole keyboard on the deck: one deck key per Spectrum key, the rows as on the 48K (`input.key`, held); a
   deck narrower than ten keys shows a window of the columns between pinned edge keys (scroll keys, home, ENTER, the
   shifts) that the scroll keys, a dial turn or a swipe move; CAPS SHIFT, SPACE and SYMBOL SHIFT on the strip (the
-  shifts latch for the next key) and on the dials (held while pressed)
+  shifts latch for the next key) and on the dials (held while pressed); each key's label shows what it enters now:
+  the 48K editor's cursor (K, L, C, E, G: `input.zx_cursor`) and the shifts held ([scenarios.md §4.3](scenarios.md#43-zx-key-faces))
 
 ### U2. Undo a mistake
 - U2.1 A dial back through the history: `ttd.seek_by` (dial, `unit` seconds); press: continue from there (the TTD
