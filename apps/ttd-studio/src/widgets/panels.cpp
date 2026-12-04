@@ -361,7 +361,7 @@ void Inspector::paintEvent(QPaintEvent*)
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setPen(Qt::NoPen);
         p.setBrush(own);
-        p.drawRoundedRect(QRectF(118, y + 6, 10, 10), 3, 3);  // the branch's color, left of its name
+        p.drawRoundedRect(QRectF(122, y + 4, 4, 14), 1.5, 1.5);  // the branch's color, a bar left of its name (as in the tree)
         p.setRenderHint(QPainter::Antialiasing, false);
         row(QStringLiteral("Branch"), DisplayName(active->name), false, theme::kText, QFont::DemiBold);
         if (active->forkFrame >= 0)

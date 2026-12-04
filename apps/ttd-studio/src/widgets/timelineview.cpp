@@ -32,6 +32,7 @@ constexpr double kLanesTop = TimelineView::kRuler + 8;
 constexpr double kMinFramesPerPx = 1.0 / 48.0;  // zoom in: down to one frame, 48 px wide
 constexpr double kMinFill = 0.8;                 // zoom out: the history fills at least 80 % of the lanes
 constexpr double kOverscroll = 0.1;              // pan: at most 10 % of the view past either end
+constexpr double kColorBar = 4;                  // a branch's color, left of its icon in the tree
 constexpr int kMarkTags = 8;                     // the core's limit on a mark's tags
 constexpr double kMajorMinPx = 92;              // labelled ticks at least this far apart
 
@@ -363,14 +364,14 @@ double TimelineView::HeaderWidth() const
         // One branch: no tree, just its name (icon, name, pin), as narrow as that
         const Branch& b = rows[lanes.first().branch];
         const QString name = DisplayName(b.name);
-        return std::ceil(10 + 21 + nameMetrics.horizontalAdvance(name) + (b.pinned ? 16 : 0) + 12);
+        return std::ceil(10 + kColorBar + 3 + 21 + nameMetrics.horizontalAdvance(name) + (b.pinned ? 16 : 0) + 12);
     }
     double widest = 0;
     for (const Lane& lane : lanes)
     {
         const Branch& b = rows[lane.branch];
         const QString name = DisplayName(b.name);
-        const double w = 14 + lane.depth * 18 + 12 + 21 + nameMetrics.horizontalAdvance(name) + (b.pinned ? 16 : 0) +
+        const double w = 14 + lane.depth * 18 + 12 + kColorBar + 3 + 21 + nameMetrics.horizontalAdvance(name) + (b.pinned ? 16 : 0) +
                          8 + lengthMetrics.horizontalAdvance(QStringLiteral("%1 fr").arg(theme::Grouped(b.length))) +
                          12;
         widest = std::max(widest, w);
@@ -685,14 +686,19 @@ void TimelineView::PaintHeader(QPainter& p)
             p.drawLine(QPointF(gx, y - kLaneHeight / 2.0 + 6), QPointF(gx, y + kLaneHeight / 2.0));
             p.drawLine(QPointF(gx, y + kLaneHeight / 2.0), QPointF(gx + 6, y + kLaneHeight / 2.0));
         }
-        const QColor own = theme::BranchColor(b.color, b.parent < 0);
-        const QColor text = b.active ? own : theme::kText;
         double x = indent;
         if (b.children > 0)
             theme::DrawIcon(p, QStringLiteral("chevron-down"), QRectF(x - 2, y, 12, kLaneHeight), 12, theme::kDim2);
         x += 12;
+        // The branch's color as a bar left of its icon; the name stays in the text ink (readable on every color)
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(theme::BranchColor(b.color, b.parent < 0));
+        p.drawRoundedRect(QRectF(x, y + 5, kColorBar, kLaneHeight - 10), 1.5, 1.5);
+        p.setRenderHint(QPainter::Antialiasing, false);
+        x += kColorBar + 3;
         theme::DrawIcon(p, QStringLiteral("branch"), QRectF(x, y, 16, kLaneHeight), 14,
-                        own);
+                        b.active ? theme::kText : theme::kDim);
         x += 21;
         const QString length = alone ? QString() : QStringLiteral("%1 fr").arg(theme::Grouped(b.length));
         p.setFont(theme::Mono(10.5));
@@ -700,7 +706,7 @@ void TimelineView::PaintHeader(QPainter& p)
         p.setPen(theme::kDim2);
         p.drawText(QRectF(0, y, _header - 12, kLaneHeight), Qt::AlignVCenter | Qt::AlignRight, length);
         p.setFont(theme::Ui(12.5, b.active ? QFont::DemiBold : QFont::Medium));
-        p.setPen(text);
+        p.setPen(theme::kText);
         const double room = _header - 12 - lengthWidth - 8 - x - (b.pinned ? 16 : 0);
         const QString name = p.fontMetrics().elidedText(DisplayName(b.name),
                                                         Qt::ElideRight, static_cast<int>(std::max(10.0, room)));
