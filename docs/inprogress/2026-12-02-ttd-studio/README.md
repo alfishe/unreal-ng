@@ -38,10 +38,11 @@ Owner decisions (2026-12-02):
   so an agent can do everything the studio does.
 - R3. Reads never park the machine ([session rules](../../emulator/design/control-interfaces/command-interface.md#ttd-session-rules)): the
   studio may be open while a game runs and records; it reads `position`, `timeline`, `memory-series` and the
-  published branch list, which do not move or pause the machine. `screen-at` does park the machine for one replay
-  (a few ms) and pauses a running recording for browsing, so the filmstrip and its hover card
-  ask for it only while the machine stands in its history with no recording, play or seek on its way; otherwise
-  they wait and show what they have (owner, 2026-12-03: "while recording, just wait").
+  published branch list, which do not move or pause the machine. `screen-at` holds the CPU for one replay (a few ms)
+  and the machine goes on: a 1x play keeps its frame rate with `screen-at` back to back (measured 2026-12-03, about
+  110 calls/s). It pauses a running recording for browsing (D8), so the filmstrip and its hover card wait while a
+  recording runs or a seek is on its way and show what they have (owner, 2026-12-03: "while recording, just wait");
+  while the history plays they fill.
 - R4. Changes are pushed, not polled at a high rate: the `ttd.position` and `ttd.branches` topics drive the
   playhead and the lane tree; a full re-read happens only on a topic event.
 - R5. Reconnect is normal: the emulator may restart, the
@@ -248,7 +249,7 @@ a strip of 50 fills in well under a second coarse-first, and `/ttd/position` pol
 |-------|---------|-----------|
 | S0 | **Landed a1fe2b1f4 (2026-12-03), built with `-DUNREAL_TTD_STUDIO=ON`.** App skeleton: CMake target `unreal-ttd-studio` (Qt app like `unreal-screen-viewer`), connection (WebSocket calls + topics, reconnect), instance picker, `Session` model, fake connection for tests | attaches to an instance, shows `position` and `branches` text, survives an emulator restart |
 | S1 | **Landed a1fe2b1f4 (2026-12-03).** Also real-time 1x play with sound, the preview cropped to the overscan viewport. TimelineView: ruler + LOD, zoom / pan, playhead, branch lanes as a tree, switch by click, transport + speed dial, time readout, status line, Program monitor | A1, A3 |
-| S2 | **Landed (2026-12-03).** Filmstrip + hover card on the timeline, no skim monitor (owner) (`screen-at`, one call in flight, coarse-first fill, nearest the pointer first; cache keyed by the holding branch and the frame, 1200 thumbnails; waits while recording / running / playing / seeking; a run-control refusal retries after 1 s). A click or a branch switch keeps the play mode. G3 dropped by measurement. Open: fill the strip during a play without parking the machine (owner's question, 2026-12-03) | A2 |
+| S2 | **Landed (2026-12-03).** Filmstrip + hover card on the timeline, no skim monitor (owner) (`screen-at`, one call in flight, coarse-first fill, nearest the pointer first; cache keyed by the holding branch and the frame, 1200 thumbnails; waits while recording / seeking, fills while the history plays: `screen-at` off a recording holds the CPU for its replay only, the machine goes on; a run-control refusal retries after 1 s). A click or a branch switch keeps the play mode. G3 dropped by measurement | A2 |
 | S3 | **Partly landed a1fe2b1f4:** marks (M, rename, tags, color, delete; `ttd.bookmarks` topic). Open: phases, barriers, ports track; branch management (context menu, inspector), compare | every branch verb reachable from the UI |
 | S4 | G1 + input track read-only | input clips match `explain-frame input` on sampled frames |
 | S5 | G2 + input editing, undo, apply as a job, switch to the result | A4 |

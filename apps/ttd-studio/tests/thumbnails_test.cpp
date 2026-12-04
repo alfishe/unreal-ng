@@ -145,7 +145,7 @@ TEST(TtdStudioFilmstrip, AsksOneFrameAtATimeAndKeepsWhatCame)
     EXPECT_EQ(strip.thumbnails.Requests(), sent);
 }
 
-TEST(TtdStudioFilmstrip, WaitsWhileARecordingRunsOrTheMachineRuns)
+TEST(TtdStudioFilmstrip, WaitsWhileARecordingRunsButFillsWhileTheMachinePlays)
 {
     Strip strip;
     strip.connection.Push("ttd.position", kId, PositionValue(500, QStringLiteral("recording")));
@@ -153,13 +153,9 @@ TEST(TtdStudioFilmstrip, WaitsWhileARecordingRunsOrTheMachineRuns)
     EXPECT_EQ(strip.thumbnails.Requests(), 0) << "screen-at would pause the recording";
     EXPECT_EQ(strip.thumbnails.Waiting(), "recording");
 
+    // The recording stopped, the machine plays the history: screen-at holds it for the replay only, the strip fills
     strip.connection.Push("ttd.position", kId, PositionValue(500));
     strip.connection.Push("run.state", kId, QJsonObject{{"state", "running"}});
-    strip.thumbnails.Want({100, 200});
-    EXPECT_EQ(strip.thumbnails.Requests(), 0) << "screen-at would park the running machine";
-
-    // The machine stops: the strip goes on by itself
-    strip.connection.Push("run.state", kId, QJsonObject{{"state", "paused"}});
     strip.Tick();
     EXPECT_EQ(strip.PendingFrames(), QVector<qint64>({100}));
 }

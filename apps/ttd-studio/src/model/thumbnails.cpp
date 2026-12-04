@@ -29,10 +29,9 @@ QString Thumbnails::Waiting() const
         return QStringLiteral("no history");
     if (_session.Recording())
         return QStringLiteral("recording");
-    if (_session.MachineRunning() || _session.Playing())
-        return QStringLiteral("the machine runs");  // also between a click's seek and the resume: screen-at parks it
-    if (_session.Speed() != 0)
-        return QStringLiteral("playing");
+    // A running or playing machine is no reason to wait: off a recording, screen-at holds the CPU for its replay only
+    // and the machine goes on (measured: a 1x play keeps its frame rate with screen-at back to back). A seek on its way
+    // (a click's pause, seek and resume included) goes first
     if (_session.TargetFrame() != pos.frame)
         return QStringLiteral("seeking");
     if (_retry.isActive())

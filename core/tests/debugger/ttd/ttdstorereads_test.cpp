@@ -381,6 +381,25 @@ TEST_F(TTDStoreReads_Test, ARunningRecordingMachineRunsAndRecordsOnAfterStoreRea
 }
 
 // Runtime: ~200 ms, boot-bound (the loop at real speed, as above)
+/// The machine playing the history (detached, resumed after a seek, as TTD Studio's 1x play): screen-at of another
+/// frame leaves it playing on its line, the position not moved by the read
+TEST_F(TTDStoreReads_Test, AMachinePlayingTheHistoryPlaysOnAfterScreenAt)
+{
+    ASSERT_TRUE(Run("start").Ok());
+    const uint64_t first = Frame();
+    _emulator->RunNFrames(40, /*skipBreakpoints=*/true);
+    ASSERT_TRUE(Run("stop").Ok());
+    ASSERT_TRUE(Run("seek", {{"frame", std::to_string(first + 1)}, {"tinframe", "0"}}).Ok());
+    ASSERT_EQ(_ttd->GetState(), TTDSessionState::Detached);
+    _emulator->StartAsync();
+    const TTDReply screen = Run("screen-at", {{"frame", std::to_string(first + 35)}});
+    ASSERT_TRUE(screen.Ok()) << screen.message;
+    ExpectRunsOn("screen-at");
+    EXPECT_EQ(_ttd->GetState(), TTDSessionState::Detached) << "still on the history's line";
+    EXPECT_LT(Frame(), first + 30) << "the read did not move the position to its frame";
+}
+
+// Runtime: ~200 ms, boot-bound (the loop at real speed, as above)
 /// A stopped recording whose machine runs on: the store reads leave it running; the machine now and a point inside
 /// a frame park it, as before
 TEST_F(TTDStoreReads_Test, ARunningMachineWithAStoppedRecordingRunsOnAfterStoreReads)
@@ -401,6 +420,10 @@ TEST_F(TTDStoreReads_Test, ARunningMachineWithAStoppedRecordingRunsOnAfterStoreR
     ExpectRunsOn("memory-diff");
     ASSERT_TRUE(Run("memory-series", {{"ranges", "0x5B00:2"}, {"from_frame", early}, {"to_frame", later}}).Ok());
     ExpectRunsOn("memory-series");
+    // screen-at replays the frame, the CPU held for it only (a filmstrip fills while the machine runs)
+    const TTDReply screen = Run("screen-at", {{"frame", early}});
+    ASSERT_TRUE(screen.Ok()) << screen.message;
+    ExpectRunsOn("screen-at");
     EXPECT_EQ(_ttd->GetState(), TTDSessionState::Idle);
 
     const TTDReply inside = Run("memory-at", {{"space", "cpu"}, {"frame", later}, {"tinframe", "30000"},
