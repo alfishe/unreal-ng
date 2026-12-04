@@ -9,6 +9,7 @@
 - Python scripts must compute the root at runtime (`REPO_ROOT = Path(__file__).resolve().parents[N]`) instead of hardcoding it — this works from any working directory.
 - In GUI code use platform APIs (e.g., `QStandardPaths::writableLocation()`) instead of hardcoded user directories.
 - To detect and repair leaks, run `python3 tools/fix-absolute-paths.py` (dry run over tracked markdown by default; add `--ext py --apply` to widen and write). Supports `--root` to also strip historical mount points of this checkout.
+- In Markdown prose and tables put `$hex` addresses in code spans: GitHub renders a pair of `$` as inline math. Fenced blocks and mermaid labels are safe.
 
 ## C++ Conventions
 - **Methods/Functions**: Use `PascalCase` (e.g., `GetExecutableDir()`).

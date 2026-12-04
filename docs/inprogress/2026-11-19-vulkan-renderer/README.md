@@ -1,6 +1,8 @@
 # Vulkan renderer
 
-Status: in progress (2026-11-19). Owner decision: a Vulkan renderer of its own next to GL (not Qt RHI, not "GL draws,
+Status: landed on master 2026-11-24 (`7dd42fd1a`, with the [presenter stabilization](../2026-11-22-presenter-stabilization/README.md)).
+Built by default on Linux only (`UNREAL_VULKAN`); the Steam Deck and the release images stay on GL (no Vulkan in the
+CI / release images; the Deck decision: stabilization §1.15). Started 2026-11-19. Owner decision: a Vulkan renderer of its own next to GL (not Qt RHI, not "GL draws,
 Vulkan shows"); GL stays the fallback. Every shader effect runs on both and the two are compared pixel by pixel.
 
 Background: [frame presenter](../2026-10-26-frame-presenter/README.md) section 6.2 (the deferred Vulkan presenter) and
@@ -80,7 +82,7 @@ and GL draws from then on (`dropVulkan`).
   the composition and beam models (exact), each preset at its parameters and a few frames (FrameCount, history,
   feedback; tolerance per channel), the custom shader. Smooth motion's device steps run on both backends against
   the CPU reference (`smoothmotiongpu_test`, exact: they are integer), the pass times on both (`gpupasstimes_test`).
-- The window on .238 (Wayland, X11) and the Mac (MoltenVK): presenter stats through the WebAPI.
+- The window on a Linux host (Wayland, X11) and the Mac (MoltenVK): presenter stats through the WebAPI.
 - One GPU per comparison: under Xvfb GL is Mesa's llvmpipe, so the test takes the Vulkan device of that name
   (`Setup::preferredDevice`; the app: `UNREAL_VULKAN_DEVICE`). Two GPUs differ by their rasterisers' ties and their
   compilers' maths (crt-yah mean 1.7, a mask step on a tie), which is not a backend's fault.
@@ -90,11 +92,11 @@ Results 2026-11-20:
 | Run | Result |
 |-----|--------|
 | Mac (Apple GL / MoltenVK), unreal-qt-tests | 38 passed; custom shader 0 bytes differ; presets max 1 except crt-royale (mean 0.09) |
-| .238 Xvfb, GL llvmpipe / Vulkan llvmpipe | 39 passed; custom shader 2 pixels by 6 (mask tie); newpixie mean 0.6 (its `fract(sin(x) * 43758)` grain) |
-| .238 Xvfb, smooth motion + pass times on the NVIDIA T1200 | 19 passed (bit-exact with the CPU) |
-| .238 Xvfb, the app's window (`capture/screen?source=window`), every CRT profile and preset, GL vs Vulkan llvmpipe / NVIDIA | profiles exact on all; presets mean <= 0.1 except newpixie 0.9-1.2, crt-yah 1.7 (NVIDIA), crt-royale 0.87 (NVIDIA); NVIDIA swapchain 301 presented, 0 dropped, error p99 0.17 ms |
+| Xvfb, GL llvmpipe / Vulkan llvmpipe | 39 passed; custom shader 2 pixels by 6 (mask tie); newpixie mean 0.6 (its `fract(sin(x) * 43758)` grain) |
+| Xvfb, smooth motion + pass times on the NVIDIA T1200 | 19 passed (bit-exact with the CPU) |
+| Xvfb, the app's window (`capture/screen?source=window`), every CRT profile and preset, GL vs Vulkan llvmpipe / NVIDIA | profiles exact on all; presets mean <= 0.1 except newpixie 0.9-1.2, crt-yah 1.7 (NVIDIA), crt-royale 0.87 (NVIDIA); NVIDIA swapchain 301 presented, 0 dropped, error p99 0.17 ms |
 
-The owner's desktop session on .238 (GNOME 60 Hz, `SESSION=1` runs of `window_compare.py`; Intel UHD, NVIDIA T1200):
+A desktop session (GNOME 60 Hz, `SESSION=1` runs of `window_compare.py`; Intel UHD, NVIDIA T1200):
 the pictures of Vulkan Intel and GL Intel within 4 levels on Wayland and X11 (profiles exact). Present timing over
 25 s of a running snapshot (error: screen time minus the time asked):
 
@@ -132,7 +134,7 @@ ten even so). Across the Edge, guest-advanced, Intel, 20 s: 5 of 978 off the bea
 surface with absolute times): FIFO, each present carries its frame's time (`PRESENT_AT_NEAREST_REFRESH_CYCLE`: the
 refresh nearest to it), Mesa turns it into mutter's commit timer and the present thread no longer waits for the time.
 Mesa offers only the present stage's own clock (`PRESENT_STAGE_LOCAL`): calibrated against `CLOCK_MONOTONIC` once a
-second (0.5-1.4 us apart on .238). Screen times from `vkGetPastPresentationTimingEXT` (first pixel out). Without the
+second (0.5-1.4 us apart). Screen times from `vkGetPastPresentationTimingEXT` (first pixel out). Without the
 extension the MAILBOX grid above stays. Found on the way (mutter 50.1 sources, `MUTTER_DEBUG=frame-clock,wayland` on
 a headless gnome-shell of its own):
 - mutter applies a timed commit in the frame it dispatches next (`on_before_update`: the frame's expected
@@ -143,6 +145,10 @@ a headless gnome-shell of its own):
   commit), and mutter discards the feedback of a content update as soon as the next commit applies. When the barrier
   does not hold the second commit (a headless virtual monitor) both apply in one frame: the picture shows, its
   feedback says discarded (1705 of 1714), no screen times. The live session holds it (2194 of 2194 presented).
+
+Measuring (owner): one run per case with full per-frame data (`UNREAL_PRESENT_TRACE`, `WAYLAND_DEBUG`, vmstat), not
+repeated short loops. A private headless gnome-shell (own D-Bus, HOME, `GSETTINGS_BACKEND=memory`) runs while the
+desktop session is locked, but its present-timing feedback is useless (the barrier case above).
 
 Live GNOME session, Across the Edge, Intel, 40 s each, load 6-15 (`UNREAL_PRESENT_TRACE`, WAYLAND_DEBUG, vmstat):
 
@@ -245,7 +251,7 @@ Vulkan 32, both leads at 19-20 ms: gamescope's spread, still open).
    staging uploads and readbacks), `GlDevice`.
 2. The passes on the layer: composition, beam model, custom shader, slang runner, HUD; then smooth motion's device.
 3. The comparison test for every effect.
-4. The Vulkan window path and presenter; WebAPI stats; .238 and Mac runs.
+4. The Vulkan window path and presenter; WebAPI stats; Linux and Mac runs.
 5. Settings / automation: `renderer` gl | vulkan on every plane (the window display settings: `renderer`, `renderers`
    offered, `renderer_active`; `video.present` carries `renderer`), View > Renderer (a build with Vulkan), kept in
    `View/Renderer`; `UNREAL_RENDERER` wins at start. Done 2026-11-20.

@@ -133,6 +133,9 @@ both bundled as application fonts ([mockups/fonts/](mockups/fonts/)).
   timeline itself (nothing over the branch lanes; the card asks the emulator for nothing). The emulator's own window keeps showing the machine as well.
 - **Branch tree** in the track header: indent = parent, ● the trunk, ★ pinned, the active branch highlighted in the
   accent color, the others muted; collapse a subtree to one summary lane.
+- **Themes** (owner, 2026-12-03): dark (the default look) with an amber accent and the red record button; light with
+  neutral near-white panels and a deep blue accent (`#2563d9`), the record red kept apart from it
+  (`apps/ttd-studio/src/widgets/theme.cpp`).
 - **Tracks below the lanes** follow the active branch's lineage (what `timeline` returns for it). A track can be
   hidden or soloed; heights are draggable.
 - **Compare**: select two branches -> the hover card shows the same frame offset from the fork on each; a diff band on

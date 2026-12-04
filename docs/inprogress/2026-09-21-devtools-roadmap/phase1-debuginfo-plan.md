@@ -1,6 +1,7 @@
 # Phase 1 debug info: implementation plan
 
-Status: in progress, started 2026-12-02. Builds Phase 1 of [prioritized-roadmap.md](prioritized-roadmap.md) the way
+Status: phase 1 done 2026-12-02 (S1-S3 a0dc6324f, S4-S5 7e0a17428, landed with 6f4492e98), except SDCC `.cdb` /
+`.adb` ([TODO.md](TODO.md)); the next roadmap phase is `unreal-devd` / DAP. Started 2026-12-02. Builds Phase 1 of [prioritized-roadmap.md](prioritized-roadmap.md) the way
 [debuginfo-reconciliation.md](debuginfo-reconciliation.md) recommends: on unreal-asm, not beside it. Model:
 [unreal-ng-developer-toolchain-design.md](unreal-ng-developer-toolchain-design.md) §8.1-8.2.
 
@@ -108,5 +109,5 @@ StepLine compares lines by identity (the old code compared numbers only: line 10
 | S1 | landed a0dc6324f (2026-12-02): unreal-asm `DebugInfo_*` tests |
 | S2 | landed a0dc6324f: `ListingBinding_Test` (page binding, stale, listing alone, SLD alone), old listing tests unchanged |
 | S3 | landed a0dc6324f: SourceControl, RunControl line identity, CLI / Lua / Python / REST / MCP moved; MCP live 48/48 incl. test_debuginfo.py |
-| S4 | done in the worktree: `ListingParser` reads under a shared lock (`SourceInfoAt` never waits: busy during a load), the Qt disassembler's source column (`DisassemblySourceColumn`, Debug > Metadata > Source Lines, GUI plane `metadata.set` `source`), eCat's listing (`--debug-info`, self-check); the tooltip of both: the source line highlighted amid ±4 lines (`sourcetip.h`); Qt tests Mac + Linux |
-| S5 | done in the worktree: recipe `.recipe/analysis/symbols-listings-and-source-stepping.md`, command-interface §7.4, WebAPI / CLI / Python / Lua / MCP docs, toolchain design §9 keywords without `@` |
+| S4 | landed 7e0a17428 (2026-12-02): `ListingParser` reads under a shared lock (`SourceInfoAt` never waits: busy during a load), the Qt disassembler's source column (`DisassemblySourceColumn`, Debug > Metadata > Source Lines, GUI plane `metadata.set` `source`), eCat's listing (`--debug-info`, self-check); the tooltip of both: the source line highlighted amid ±4 lines (`sourcetip.h`); Qt tests Mac + Linux |
+| S5 | landed 7e0a17428: recipe `.recipe/analysis/symbols-listings-and-source-stepping.md`, command-interface §7.4, WebAPI / CLI / Python / Lua / MCP docs, toolchain design §9 keywords without `@` |

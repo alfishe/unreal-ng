@@ -21,10 +21,10 @@ collection and measures it. Status: see the index in [tools/poc/README.md](../RE
 
 ## Requirements
 
-- The corpus is real: the vtrd.in mirror (`/Volumes/TB4-4Tb/Data/zx-spectrum/vtrd/files`: `gamez`, `full_ver`,
+- The corpus is real: a local vtrd.in mirror (`<corpus>/vtrd/files`: `gamez`, `full_ver`,
   `translat`, `demo_ver`, `demoz`, `sbor`, `press`, `system`; ZIPs of mostly SCL / TRD / TAP) read **in place**: the
   ZIP members are inflated in memory, nothing is extracted or copied. Snapshots: the `*.z80 / *.sna / *.szx` under
-  `/Volumes/TB4-4Tb/Data/zx-spectrum` outside vtrd, and the five game pairs in `testdata/loaders/rzx/oracle`.
+  the local ZX collection (`<corpus>`) outside vtrd, and the five game pairs in `testdata/loaders/rzx/oracle`.
 - The signatures are computed by the library itself (`Compute`, `Compare`, `CompareFileSets`), the variants of the
   disk with the core's own writers (`FloppyFormats::Save`, `TrdosFileSystem::Write / Delete`, `TzxArchiveWriter`,
   `TapArchiveWriter`), so the POC measures what the emulator will run.
@@ -32,7 +32,7 @@ collection and measures it. Status: see the index in [tools/poc/README.md](../RE
 
 ## Constraints
 
-- Read-only corpus: never write into `/Volumes/TB4-4Tb/Data` or `../zx-software-catalog`, never copy the corpus
+- Read-only corpus: never write into the corpus or its catalog, never copy the corpus
   into the repository. Nothing from the corpus is executed (`pcutilz`, `emulz` are skipped).
 - Raw output (per-file TSV, logs, the temporary images of the re-pack) in `scratch/2026-10-23-poc-034/`.
 - No online lookups (P-13).
@@ -69,9 +69,10 @@ Jaccard 0.67); exact-content collisions only between releases that hold the same
 ```bash
 cmake -DBUILD_SIGNATURE_POC=ON cmake-build-agent-release     # once
 tools/build/build.sh signature-poc
-V=/Volumes/TB4-4Tb/Data/zx-spectrum/vtrd/files
+C=/path/to/zx-collection  # the local ZX collection (`<corpus>` above)
+V=$C/vtrd/files
 cmake-build-agent-release/bin/signature-poc --out scratch/2026-10-23-poc-034/final --repack-every 10 \
-    --snapshots testdata/loaders/rzx/oracle --snapshots /Volumes/TB4-4Tb/Data/zx-spectrum \
+    --snapshots testdata/loaders/rzx/oracle --snapshots $C \
     $V/gamez $V/full_ver $V/translat $V/demo_ver $V/demoz $V/sbor $V/press $V/system
 ```
 

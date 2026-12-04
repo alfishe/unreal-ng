@@ -8,7 +8,7 @@ part of the card's protocol the player uses.
 
 | | |
 |---|---|
-| File | `DEMOS/WILDSND/prosiak.exe`, MAME pack `sp_hdd_sys.chd` (DSS 1.71); copy in `~/Downloads/zx-spectrum/sprinter/peripherals/developer-interest/disk-notes/` |
+| File | `DEMOS/WILDSND/prosiak.exe`, MAME pack `sp_hdd_sys.chd` (DSS 1.71) |
 | Size / CRC32 | 150 003 bytes, `2114b9b9` |
 | Banner | "Boot Loader For Sprinter By Rob F." (the same author as the card) |
 | Listings | [loader.asm](loader.asm) (stage 1 and the depacker), [stage2-vm.asm](stage2-vm.asm), [player.asm](player.asm) |
@@ -142,7 +142,7 @@ The probe, as the ISA journal of the emulator recorded it in slot 0 (`GET /state
 
 Robus published the firmware and the tools on GitHub:
 [RobusAsmCoder/Wild-Sound](https://github.com/RobusAsmCoder/Wild-Sound) (one commit, 2021-05-23; no
-license file). Local clone: `~/Downloads/zx-spectrum/sprinter/peripherals/wild-sound/Wild-Sound`.
+license file).
 
 - **Firmware** (STM32F405, Keil), `STM_AYX32_TSL/STM_AYX32_TSL_WILDSOUND/SRC`. The "commands" above
   are **virtual AY registers**: port 0 is the AY register select, port 1 the AY data (on a Spectrum the

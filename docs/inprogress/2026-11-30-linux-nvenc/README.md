@@ -1,12 +1,13 @@
 # In-process NVENC on Linux
 
-Status: implemented 2026-11-30 in branch `nvenc-linux` (sink A); phases 1-4 done, see Results.
+Status: landed on master 2026-11-30 (`c2dc6384b`, sink A); the window recorder's NVENC (section 4) landed the same day
+(`9f97e8553`). Phases 1-4 done, see Results.
 
 ## Why
 
 Content recording (`video/record`) on Linux goes through ffmpeg. Since fc4bf46b4 the encoder's writer thread builds
 the NV12 frame (`FrameScaler::ScaleIntoNv12`) at every profile and ffmpeg (`h264_nvenc` / `hevc_nvenc`) only encodes.
-At 4K the frame is 12 MB, 600 MB/s through a FIFO. Linux Xeon E5-2696 v4 (.74, GTX 980 Ti), 7th Reality, 4K NVENC
+At 4K the frame is 12 MB, 600 MB/s through a FIFO. A Linux host (Maxwell GPU), 7th Reality, 4K NVENC
 H.264, per-thread CPU in % of a core:
 
 | Part | CPU | Where |
@@ -20,14 +21,14 @@ removes a 600 MB/s copy through the kernel and a second copy in ffmpeg.
 
 Windows already records content in process: `NvencEncoder` (`core/recording/src/platform/windows/`) lends its locked
 NV12 input buffer (`AcquireFrameTarget`), `ScaleIntoNv12` writes the frame straight into it, NVENC reads it by DMA.
-ffmpeg there is 0 %; the matrix's `gl-content-h264` on .40 adds 6-8 % to idle.
+ffmpeg there is 0 %; the matrix's `gl-content-h264` on a Windows host adds 6-8 % to idle.
 
 ## Goal
 
 The same on Linux with an NVIDIA GPU: the frame is written once, into NVENC's buffer; no 12 MB pipe, no ffmpeg copy.
 
 Expected at 4K (estimate, to be measured): writer = `ScaleIntoNv12` only (~20 % of a core; 3.4 ms at 1080p,
-~13 ms at 4K on this Xeon's clock) and the encode calls; ffmpeg ~0-5 %. App + ffmpeg 198-216 -> ~100-130 %.
+~13 ms at 4K on that host) and the encode calls; ffmpeg ~0-5 %. App + ffmpeg 198-216 -> ~100-130 %.
 1080p gains less (the 3 MB pipe costs ~5 %; ffmpeg's read 20-25 % goes).
 
 ## Requirements
@@ -41,7 +42,7 @@ Expected at 4K (estimate, to be measured): writer = `ScaleIntoNv12` only (~20 % 
   Explicit `engine ffmpeg` keeps the ffmpeg path (A/B runs, VA-API, other containers).
 - No change to Windows behavior; the Windows encoder and the Linux one share the session, buffer ring and output code.
 - Tests: the existing `nvencencoder_test.cpp` runs on Linux where NVENC exists (skips otherwise, as on Windows);
-  CI has no NVIDIA GPU, so the code path is built there and run by hand on .74 / .238.
+  CI has no NVIDIA GPU, so the code path is built there and run by hand on Linux hosts with an NVIDIA GPU.
 
 ## Design
 
@@ -106,10 +107,10 @@ through NVENC".
 
 ## Phases
 
-1. Shared core extracted from `NvencEncoder` (Windows unchanged; MSVC build + Windows content recording on .40,
+1. Shared core extracted from `NvencEncoder` (Windows unchanged; MSVC build + Windows content recording,
    byte-compared bitstream before / after on a fixed input).
-2. Linux device + probe (`dlopen` libcuda / libnvidia-encode), `nvencencoder_test.cpp` built on Linux, run on .74.
-3. The stage in `FFmpegPipeEncoder` (A), selection; live 4K / 1440p / 1080p on .74 (matrix
+2. Linux device + probe (`dlopen` libcuda / libnvidia-encode), `nvencencoder_test.cpp` built and run on Linux.
+3. The stage in `FFmpegPipeEncoder` (A), selection; live 4K / 1440p / 1080p on Linux (matrix
    cells + `prof4k`-style per-thread CPU, 3 interleaved rounds), file checks (frames, tags, sound in sync).
 4. Docs: `recording-system.md`, `environment-variables.md` (`UNREAL_RECORDING_FFMPEG_NVENC`), this file
    -> DONE.
@@ -117,12 +118,12 @@ through NVENC".
 ## Results (2026-11-30)
 
 - Phase 1: `NvencSession` (`core/recording/src/platform/nvenc/`) drives both recorders; the Windows `NvencEncoder`
-  keeps its Mp4Muxer + MF AAC. MSVC build on .40 with zero warnings; `NvencEncoder_Test` (H.264 / H.265, lookahead,
-  no B-frames) and the hardware ffmpeg tests pass on the RTX of .40.
+  keeps its Mp4Muxer + MF AAC. MSVC build with zero warnings; `NvencEncoder_Test` (H.264 / H.265, lookahead,
+  no B-frames) and the hardware ffmpeg tests pass on an RTX GPU.
 - Phase 2: libcuda / libnvidia-encode loaded with `dlopen`, CUDA context pushed around every NVENC call.
-- Phase 3: on .74 (gcc, zero warnings) 249 recording tests pass, among them
+- Phase 3: on Linux (gcc, zero warnings) 249 recording tests pass, among them
   `FixedFrame_LinuxNvencEncodesInProcessInOrder` (B-frames + lookahead, frames decode in order, sound present).
-  Live A/B, 3 interleaved rounds (`UNREAL_RECORDING_FFMPEG_NVENC=1` = old path), host load ~45 from others:
+  Live A/B, 3 interleaved rounds (`UNREAL_RECORDING_FFMPEG_NVENC=1` = old path):
 
   | Profile | writer thread old -> new | ffmpeg old -> new |
   |---|---|---|
@@ -130,10 +131,10 @@ through NVENC".
   | 1080p | 23-25 % -> 13 % | 19-22 % -> 0 % |
 
   No lost frames; files: same picture, BT.709 / sRGB tags, AAC track, durations, clean decode; H.264 High profile.
-- macOS (.20): core-tests build with zero warnings (stubs, no NVENC).
-- Window recorder (section 4, follow-up): .74 1080p H.264, 3 interleaved rounds: ffmpeg 11-17 % -> 0 %, writer
+- macOS: core-tests build with zero warnings (stubs, no NVENC).
+- Window recorder (section 4, follow-up): Linux 1080p H.264, 3 interleaved rounds: ffmpeg 11-17 % -> 0 %, writer
   p50 3.4-4.4 -> 1.2-1.6 ms per frame, first frame +0.3 s (CUDA context); H.265 MKV / MP4 (hvc1), no-sound MP4 checked
-  with ffprobe. .40 (MSVC, zero warnings): 14 tests; live ffmpeg 3-6 % -> 0 %. Found on the way: `FFmpegProbe`
+  with ffprobe. Windows (MSVC, zero warnings): 14 tests; live ffmpeg 3-6 % -> 0 %. Found on the way: `FFmpegProbe`
   deadlocked on the Windows pipe (`ffmpeg -encoders` > 4 KB), so the Windows window recorder never saw a hardware
   encoder; fixed (`FFmpegProbe_Test.EncoderList_ReadsTheWholeList`). Maxwell HEVC refused B-frames: caps query.
 

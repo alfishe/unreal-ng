@@ -37,6 +37,7 @@ taken (not followed further); refuses = the program's own firmware check stops i
   ROM bytes behind `#0000` matched `gmx.rom`, plane 4).
 - GMX Commander is the only program that needs 5.00 (its RAM variables). Switch: `data/configs/gmx/unreal.ini`,
   `GMX=rom\gmx.rom`, then restart; each firmware keeps its own CMOS file.
+  Owner 2026-11-05: on 6.44 this is accepted as the program's limit and closed; not to be re-verified or fixed.
 
 ## Media used
 

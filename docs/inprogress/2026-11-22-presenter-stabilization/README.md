@@ -243,6 +243,9 @@ effects on the GPU and on the CPU):
 | At the frame's time: 56-62 "late" of 1300 on GL, the lead at 20 ms | gamescope's screen times come 1.5-2 ms after the vblank, a frame at the first refresh after its time read up to 18.7 ms at 16.7 ms a refresh | `PresentLead` measures that constant offset (the 5th percentile of the errors on time, up to 3 ms): 0 late, lead 6 ms |
 | `blend` / `interpolate` set by hand drew on any display | no rates were looked at: on a display that shows each frame for whole refreshes a blend is a ghost that comes and goes | `SmoothMotionHelps`: drawn only where the display beats with the machine (a ZX 48K: on at 60 Hz, off at gamescope's 50 Hz, on again) |
 
+Lesson: judge smooth motion by the pictures shown per second on screen, not only by error percentiles: on the Deck the
+percentiles looked fine while 13 pictures a second were shown.
+
 Still not covered (no display or machine here to measure them on, and the layers' rules are frozen without a scene
 set to judge them by):
 

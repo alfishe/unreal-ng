@@ -858,6 +858,13 @@ instruction. Exact (lockstep twins with and without the promise, every Next fram
   0.5 % of a 28 MHz frame, and it was deferred. That stands.
 - Dropping the Sprinter's second AY: judged not worth the change in the output (§8.11 of the Sprinter design).
 - SIMD in the TS-Conf gathers: after P6 the render is a smaller share; measure again first.
+- Drawing straight into the present ring slot (no `Screen::LatchFramebuffer` copy per frame): dropped by the owner
+  (2026-10-21). The copy is 5-8 % of a frame at 1x only, a few hundredths of a percent of one core in absolute terms,
+  and turbo does not pay it. An audit found blockers: ZX batch rendering without ScreenHQ never redraws the border;
+  the live buffer and the slots are owned separately; the TTD screenshot stream and `ComposeDisplay`, the parked
+  `SnapshotLive`, turbo's `ServeLiveRequest`, the VDAC2 external picture, the 11-frame delay against the write slot and
+  the temporal effects' write-back all depend on the copy. Revisit only if the 1x CPU cost becomes a real constraint
+  (many instances on a video wall), starting from these blockers.
 
 ## 6. Suggested order
 

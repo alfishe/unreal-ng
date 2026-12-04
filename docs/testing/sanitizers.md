@@ -359,6 +359,8 @@ chains, the DSD bit byte, the duplicate-breakpoint leak and the test fixtures' l
   luck (`ExecutionArbiterMachine_Test.ReadingTheVideoLog...`, `TimeTravelController_JournalSegments_Test.Switching...`).
   Rerun alone before blaming a change.
 - **Shards stop at the first finding**: after a fix, rerun everything - the next bug may have been behind it.
+- **Long TSan runs**: start the shards detached (`nohup`); a background shell command is killed at its time limit and
+  takes the shards with it.
 - **zsh**: an unmatched glob is an error (`rm scratch/x/asan.*` with no file aborts the command); quote patterns
   passed to tools (`-U 'OPENSSL*'`).
 - **Your own artifacts**: sanitizer build directories are several GB each; crash reports of your sanitizer runs pile

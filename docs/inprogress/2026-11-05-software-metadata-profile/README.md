@@ -154,3 +154,6 @@ One core handler, `markup::Execute` (`core/src/debugger/markup/markupcontrol.h`)
 - Physical keys of other machines (Sprinter, ATM, Next pages) go through the same absolute page index; card CPUs get
   their own store.
 </content>
+- Showcase video (owner, 2026-11-05): the memory markup on Zynaps (the 48K, 128K and GS versions all have full annotated
+  reverses), the profile built from the annotations rather than hand marks, the scene scripted over MCP and the window
+  recorded. Not done.

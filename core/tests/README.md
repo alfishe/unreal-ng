@@ -1954,6 +1954,12 @@ Service Monitor crashes into page 5 on 2 of 12 sampled patterns
 seed survives it hides the finding instead of removing the input. Zero matches
 what `Memory` already gives every other page.
 
+Two more traps when two machines are compared step for step:
+
+- `Emulator::RunNFrames(n)` runs n x frame-length T-states from the current position (`TStateRunBudget`), not to a
+  frame end: align both machines first.
+- Sprinter BIOS 3.06 with no disk leaves the WD1793 awake for about 120 frames (`IsStepInert` false until it sleeps).
+
 ### 8. Avoid O(N) buffer initialization loops in Debug builds
 
 When tests exercise subsystem initialization, profiling, or snapshot buffers:

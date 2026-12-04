@@ -552,7 +552,7 @@ picture into an NV12 frame with `FrameScaler::ScaleIntoNv12` (the same bytes as 
 and encodes it (`-pix_fmt nv12`, `hwupload` for VA-API); one segment for the whole recording, at every profile.
 `UNREAL_RECORDING_FFMPEG_SCALE` makes ffmpeg build the frame from the source picture instead (A/B runs): conversion,
 nearest scaling or remap tables, 4:2:0 and bars, a new segment per picture size, the segments concatenated at the end.
-Measured at 1080p on a Linux Xeon E5-2696 v4 with 7th Reality, CPU of the app + ffmpeg in % of a core: NVENC H.265
+Measured at 1080p on a Linux host with 7th Reality, CPU of the app + ffmpeg in % of a core: NVENC H.265
 190 -> 116 (GL screen) and 223 -> 153 (Vulkan), ffmpeg itself 125-138 -> 21-25; software libx264 335 -> 235, libx265
 878 -> 760. The writer thread spends about 3.4 ms per frame on the scaling there. At 4K (2026-11-30, NVENC H.264,
 3 interleaved rounds) ffmpeg's frame building was 212-245 % (82 % of it swscale, mostly the area 4:4:4 -> 4:2:0 step);
@@ -567,11 +567,17 @@ of an `NvencSession` (`platform/nvenc/`: the driver's `libnvidia-encode.so.1` an
 a CUDA context, the Windows encoder's configuration and buffer ring), and the bitstream goes into `segment-0.mp4`
 through `Mp4Muxer` (`common/`, B-frames by `ctts`). No ffmpeg runs while recording; the join adds the sound and
 writes the requested container as before. A session that does not open leaves the segment to ffmpeg (the
-diagnostics say why); `UNREAL_RECORDING_FFMPEG_NVENC` forces ffmpeg (A/B). Measured on the Linux Xeon (.74, GTX 980
-Ti, Xvfb, 7th Reality, 3 interleaved rounds, H.264): the writer thread at 4K 80-94 -> 29-39 % of a core, ffmpeg
+diagnostics say why); `UNREAL_RECORDING_FFMPEG_NVENC` forces ffmpeg (A/B). Measured on a Linux host (Maxwell GPU,
+Xvfb, 7th Reality, 3 interleaved rounds, H.264): the writer thread at 4K 80-94 -> 29-39 % of a core, ffmpeg
 82-95 -> 0 %; at 1080p writer 23-25 -> 13 %, ffmpeg 19-22 -> 0 %; no lost frames, the same picture, tags and sound.
 Windows' `NvencEncoder` drives the same `NvencSession` (D3D11 device) with its own `Mp4Muxer` and Media Foundation
 AAC.
+
+Known risk: with NVENC in the emulator's process a driver crash or hang takes the emulator down with it (ffmpeg used to
+absorb it); `UNREAL_RECORDING_FFMPEG_NVENC` keeps encoding in ffmpeg. The pipe to ffmpeg is not a CPU cost of its own:
+the writer's p50 of 3-9 ms a frame is waiting for ffmpeg, the stdin writer uses about 4 % of a core; a `vmsplice`
+prototype (4 -> 3 %) was dropped. Never take Linux Vulkan idle CPU from Xvfb (no DRI3: frames copied by the CPU);
+measure under Xwayland or a real session.
 
 **Window recording through NVENC (Linux, Windows).** The window recorder (`unreal-qt` `WindowRecorder`) reads the
 transfer-nv12 frame back from the GPU; when ffmpeg would encode it with `h264_nvenc` / `hevc_nvenc` (NV12, not
@@ -582,8 +588,8 @@ next one (`stts` in runs, `ctts` for B-frames, timescale = frame rate x 1000). S
 ffmpeg copies the video and adds the sound into the requested container (`hvc1` tag for H.265 in MP4/MOV). Status
 `transfer` reads `nvenc`. A session that does not open leaves the recording to ffmpeg (stderr says why);
 `UNREAL_RECORDING_FFMPEG_NVENC` forces ffmpeg. NVENC caps decide B-frames and lookahead (Maxwell HEVC has no
-B-frames: GTX 980 Ti). Measured at 1080p H.264 (.74, GTX 980 Ti, 3 interleaved rounds): ffmpeg 11-17 % -> 0 %,
-writer per frame p50 3.4-4.4 -> 1.2-1.6 ms; the first frame comes ~0.3 s later (CUDA context). Windows (.40, RTX):
+B-frames: GTX 980 Ti). Measured at 1080p H.264 (Linux, Maxwell GPU, 3 interleaved rounds): ffmpeg 11-17 % -> 0 %,
+writer per frame p50 3.4-4.4 -> 1.2-1.6 ms; the first frame comes ~0.3 s later (CUDA context). Windows (an RTX GPU):
 ffmpeg 3-6 % -> 0 %. `FFmpegProbe` used to read `ffmpeg -encoders` only after exit: on Windows the pipe (~4 KB)
 filled, ffmpeg blocked until the 5 s timeout and the list came back empty, so the Windows window recorder always fell
 back to libx264; the probe now drains both pipes while waiting.
@@ -595,7 +601,7 @@ caller's row stride; the 33 MB 4K frame is built once and never copied. The macO
 repeated, 100 thousand pixels instead of 8.3 million). The pool hands the same few buffers round, so each keeps
 `FrameTarget::layoutKey` - the source size, output size and format of the frame last written into it - as a value on
 its IOSurface; a buffer that already has this layout's bars gets the picture only (at 1080p the bars of a ZX frame are
-a third of the bytes; content recording on an M3 Ultra: process CPU 44.6 % -> 38.4 %, mean of four interleaved runs),
+a third of the bytes; content recording on Apple silicon: process CPU 44.6 % -> 38.4 %, mean of four interleaved runs),
 and a buffer the pool makes anew has no key and is drawn whole; the ffmpeg pipe encoder lends a queue slot from a buffer pool
 (the pool also ends the per-frame 33 MB allocation). The NVENC encoder (Windows) lends its locked NV12 input buffer
 (`FrameTargetFormat::Nv12`): `FrameScaler::ScaleIntoNv12` converts the colors once per SOURCE pixel (BT.709 limited

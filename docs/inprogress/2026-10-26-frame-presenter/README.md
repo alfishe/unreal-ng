@@ -323,6 +323,14 @@ has at the refresh's time: the scroller moves 4 x w pixels, not two half-bright 
   pictures 1/2 to 1/6 of the blend's error, 52-90 % of the changed pixels exact; full-screen effects fall back to the
   blend; 1.3-2.3 ms p50 per frame pair on one core without SIMD. Most games draw every 2nd-5th frame and gain
   nothing between consecutive frames: section 4.5.
+- **How the choice was made (owner, 2026-10-31 .. 11-01).** After LayerFlow on Aleste showed flickering dot sprites,
+  a shimmering scroller and lagging diagonals, per-content fixes were rejected as tuning to one scene: motion-search
+  interpolation is never artifact-free on animated dots, flicker and periodic patterns. The owner first set three
+  modes: as before; switch the display to the machine's rate where possible (built, section 4.7); otherwise a
+  phosphor-averaging "interpolate" (CRT light per refresh, no picture analysis). On 2026-11-01 the owner asked instead
+  for one algorithm both smooth and sharp on any display (a look-ahead of 2-3 frames allowed), judged only by automatic
+  measurement, never by looking at renders: LayerFlow work resumed with the eye model, and the phosphor mode was not
+  built. Custom refresh timings (NVAPI / ADL, EDID overrides) stay research only.
 
 ### 4.5 Games: their own picture cadence, from the game profile
 

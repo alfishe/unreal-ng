@@ -5,7 +5,7 @@ machines run at 50. Why is the Next several times slower, and what is the plan t
 
 Answer in one line: **a 28 MHz Next executes eight times the instructions of a 3.5 MHz machine per frame, and after every
 one of them the core runs about ten device hooks; on x86 a few of those hooks were integer divisions and redundant
-recomputations that Apple silicon hid. Six of them are fixed on the branch (24-31 to 37-49 fps on the Deck); the rest is
+recomputations that Apple silicon hid. Six of them are fixed and landed (24-31 to 37-49 fps on the Deck); the rest is
 listed here, ordered, with the structural fix last.**
 
 This work runs on its own branch (`next-perf`, worktree `scratch/wt-next-perf`), apart from the VRR / frame presenter work.
@@ -39,8 +39,15 @@ division on the hot path.
 
 ## 3. The inefficiencies
 
-Status: **fixed** = on the `next-perf` branch, not landed; **open** = not started. Shares are of the emulation thread's
-samples on the Deck.
+Status: **fixed** = landed on master (the `next-perf` branch is gone); **open** = not started. Shares are of the
+emulation thread's samples on the Deck.
+
+Landed: `e3a035d83` (2026-11-07: the per-instruction hooks, the sprite fill from the resolved table, a quiet UART
+asleep, the frame deadline; Deck title ~25 -> 17-18.5 ms of the emulation thread per frame) and `f46b36cf5`
+(2026-11-08: the M1 hook's end by address, `UpdateScreen` in CPU T-states, `Now28`'s CPU looked up once; about 15 ms).
+Landing rule (owner, 2026-11-07): each measured, tested step lands on master on its own, never mixed with VRR / frame
+presenter commits. What is not listed as fixed is open. Measure on the Steam Deck through the regular Deck bundle
+([steamdeck recipe](../../../.recipe/testing/steamdeck.md)) and with interleaved A/B on an x86 host.
 
 ### 3.1 `NextInterruptSource::LineStartT` recomputed on every instruction (fixed)
 

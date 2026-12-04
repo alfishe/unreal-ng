@@ -233,6 +233,8 @@ Option (b) + (c) of §4.1, with these choices:
   the window covers again. Save reads every evicted segment back for the call. A branch forked
   while the folder is written starts its files at its fork copy even when its first capture already began a
   second segment (segments of one frame: before P3 such a branch got no files).
+  The segment size is fixed at record time (the history limit / 8, else 3000 frames), so a limit set after recording
+  cannot evict a short recording. No plane sets the read-back cache capacity (4 segments, LRU); owner: not needed.
 - **Not covered (edges):** the branch state, per-branch coverage and bookmarks are not in the folder (a save from
   memory has them).
 

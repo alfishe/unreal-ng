@@ -151,7 +151,7 @@ the screen.
   picture says so.
 - The Profi+ keyboard's cursor keys, its `*` (their own joystick lines) and its RESET are not wired in the
   emulator yet; a click on them says so.
-- A second switch draws every picture in another style, kept for all models: **Photo** (the default), **Schematic**
+- A second switch draws every picture in another style, kept for all models: **Photo** (the default; owner 2026-10-23: it stays the default), **Schematic**
   (flat fills in the real colours and one outline per part and key, legible at a glance) and **Hybrid (hints)** (the
   photo's keys on the flat case, and a small tag on each key that presses a combination: `CS+1` on EDIT, `SS+O` on
   the 128's `;`, `JOY` on the Profi+ cursor keys). The same as `video window osd_keyboard_style=<style>` on every

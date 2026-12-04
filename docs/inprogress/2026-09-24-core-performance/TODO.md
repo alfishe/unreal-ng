@@ -32,6 +32,25 @@ order is §I in the review doc itself.
 - **§A, partly re-done another way:** the ZX renderer draws whole cells (`f4c8f1ca0`) with NEON / SSE2
   (`1c79a3f14`, 2026-10-19).
 
+## CPU step / HALT idle cycle (paused by the owner 2026-10-21)
+
+Landed (2026-10-21): `84bd01d6e` (the opcode fetch inlined into `Z80Step`), `460a4bbbe` (halted idle fetches in one
+go on the plain step), `629e43bfa` (halted idle in one go through the Profi v5 video wait: the bus overlay's
+`RepeatFetchPureUntil` stretches), `82efbc98c` (halted idle on TS-Conf: `NextAssertT`, `IdleFetchesUntil` /
+`OnIdleFetches`; 3.5 MHz BASIC idle 921 -> 332 us a frame).
+
+Deferred to a later cycle (owner: "more cycles later"):
+- rare instruction-start checks;
+- HALT phase B: contended 48K / 128K (the ULA period-8 pattern per line window, reusing the stretch mechanism);
+- inner-loop redesign; prefix-handler inlining;
+- TS-Conf HALT at 14 MHz (arbiter waits).
+
+Dropped: removing the `LatchFramebuffer` copy (not worth it; reasons in
+[heavy-machines-perf analysis §5](../2026-10-13-heavy-machines-perf/analysis.md#not-proposed)).
+
+Measuring: interleaved base / prototype rounds ([performance-guidelines.md](../../guidelines/performance-guidelines.md));
+the second binary of a pair read about 1.8 % faster in an A/A run: correct for it.
+
 ## Checked open on 2026-11-29
 
 - E2: `Memory::SyncToDisk` still runs twice per frame (`Core::FinishCPUFrame` and the main loop), with `msync`.

@@ -20,3 +20,14 @@ Notes:
   with the same lines costs nothing. Each VoiceForge pass prints its spend (tokens and dollars, this run and the whole
   script) when the VoiceForge version reports it. `--no-voice` still measures the lines and keeps their timing, so the
   subtitled and voiced cuts match.
+
+Filming pitfalls:
+
+- ffmpeg composites (PNG overlays) can write `rotation=-90` display-matrix side data. Before handing a video over,
+  check `ffprobe -show_entries stream_side_data=rotation` and remux with
+  `ffmpeg -display_rotation 0 -i in.mp4 -c copy out.mp4`.
+- Setting PC while the CPU sits in HALT resumes at PC+1: set it at a breakpoint stop instead.
+- A WebAPI mutating call shows the "Remote control" toast for seconds: release the session
+  (`DELETE /control/session`) and wait before filming.
+- The debugger's side pane has a large minimum width, so its splitter does not move; widen the debugger window instead
+  (the disassembly takes the stretch).

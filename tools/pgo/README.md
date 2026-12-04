@@ -93,6 +93,11 @@ Two findings shaped the training:
 - On every toolchain a family left to the boots is a risk: the profile marks its code cold. A held-out scenario that
   gets slower is answered with a training scenario for its family, never by moving it into the training.
 
+Comparing the Next boot across packages: builds before `4f87d95b5` (2026-11-14) ship no `testdata/machines/zxnext/card`,
+so the Next waits in the boot ROM (card absent, 0 blocks read); later builds boot NextZXOS from the card (about 3.4x
+the CPU time a frame). A "slower Next" against an older release is this workload change, not a regression: with the
+card given to the old release both run the same.
+
 The pictures are byte-identical with and without PGO: on macOS arm64, every non-boot scenario of both sets (40) was captured at
 its last frame in both packages, and the 40 pairs are identical pixel for pixel. PGO changes the layout and the
 inlining of the code, never what the code computes.

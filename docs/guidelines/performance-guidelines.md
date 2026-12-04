@@ -175,6 +175,13 @@ by 3x.
 6. **Record the result** in the design document or the commit message: the
    commits compared, the load, the table of rounds.
 
+The second binary of a pair can read faster by itself (an A/A run once gave the second side about 1.8 %): run an A/A
+beside the A/B and correct for it. On a host where the code layout moves rows (MSVC with LTO on Zen 2: a sound-only
+change made TS-Conf 5 % slower and Pentagon 4 % faster), decide only with an A/A rebuild, interleaved rounds and a gcc
+build without LTO, then confirm on the real target (a game in unreal-qt). On Windows,
+`\Processor(_Total)\% Processor Time` can read about 100 % on an idle host: use per-core counters or
+`\Hyper-V Hypervisor Logical Processor(_Total)\% Total Run Time`.
+
 Before a change, find where the time goes: a profile per function and source line of a benchmark run
 ([tools/profiling/xctrace/](../../tools/profiling/xctrace/README.md), macOS). A profile shows where the time
 goes; whether a change helps is shown only by the A/B rounds above.

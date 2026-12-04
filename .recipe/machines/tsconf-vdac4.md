@@ -78,6 +78,11 @@ VDAC2 program behaves on a VDAC4 board (the Tang's late FT812, its profile diffe
 - **Switches** for A/B runs: `UNREAL_XTENSA_JIT=0/1` (or the `esp_jit` feature), `UNREAL_VDAC4_ESP_THREAD`,
   `UNREAL_VDAC4_FT_THREAD`, `UNREAL_VDAC4_FT_DRAW_THREAD`, `UNREAL_VDAC4_ESP_LATENCY`
   ([environment-variables.md](../../docs/emulator/environment-variables.md)).
+- **Deterministic runs** (A/B, hashes): the board's ESP clock keeps running across the SPG load and reset (own
+  supply), so frames run between `/emulator/start` and the load shift the ESP's ms phase and runs diverge (Metal
+  Slug at about frame 3800). Recipe: `POST /pause` right after start; `run_frames 1`, then `run_frames 50 - frame`;
+  insert the media and load the SPG; run the measured frames. 12 of 12 concurrent runs then give the same hashes
+  (the T-state inside the frame may still differ by under a ms).
 
 ## MCP (preferred)
 

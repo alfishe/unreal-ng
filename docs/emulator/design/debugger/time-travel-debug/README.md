@@ -132,6 +132,21 @@ TTD files in other folders:
   [articles/bug-hunt-ttd.md](../../../../../.recipe/articles/bug-hunt-ttd.md),
   [articles/game-reverse-pipeline.md](../../../../../.recipe/articles/game-reverse-pipeline.md).
 
+### Agent queries: acceptance (owner, 2026-11-01)
+
+Every agent-facing TTD query (cause chain, find event, explain frame, diff, bookmarks, run-until watches, answer
+budgets, the analyzer pipeline) is accepted only on a measurement through WebAPI and MCP: the loop an agent runs today
+against the one new call (calls, bytes, MCP text characters, ms; relative numbers), as the timeline summary's live run
+did ([plan](../../../../inprogress/2026-10-31-ttd-timeline-summary/plan.md)). A feature that does not prove effective is
+dropped.
+- Run the live script on a real ROM, not only RAM code: unit tests on RAM code missed the Pentagon frame starting
+  inside the 128K ROM's IM 1 handler.
+- Run an all-model probe (every creatable model of `GET /api/v1/emulator/models`, as the
+  [explain-frame plan](../../../../inprogress/2026-11-02-ttd-explain-frame/plan.md) did): it found the Next clock-unit and
+  8K-slot defects.
+- A CLI flag that defaults to true must be parsed only when given (`FlagOption` sets an absent flag to false); test the
+  verb path (`TTDControl::Execute`), not only the controller query.
+
 ## Code map
 
 `core/src/debugger/ttd/` (about 200 files):

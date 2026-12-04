@@ -71,3 +71,21 @@ named the cause from the source first.
   gap is smaller on the coding part (zx-vibes is built for it) and larger on the debugging part (no time travel).
 - A difference counts when the three-run ranges do not overlap; otherwise the report says "no difference".
 - Every contender's solve rate is reported; an unsolved run is not dropped.
+
+## Video (owner decisions)
+
+The POC answers a public claim that "the emulator makes no difference, any MCP plugin will do"; the result is shown as
+a video of the same task run by the same model on each surface, with tool-call and token counters on screen.
+
+- Two videos: "before" on the first round's numbers, "after" once R1-R4 of
+  [agent efficiency](../../../docs/inprogress/2026-11-30-agent-efficiency/README.md) are done (POC re-run first).
+- The "after" video (owner, 2026-12-01): two contenders only, unreal-ng (MCP + recipes) against zx-vibes (its own
+  JavaScript 48K core, no RZX), all five acts; `minimal` is dropped from it. `full` is never labeled "42 tools" on
+  screen.
+- Cuts: Russian subtitles only, and the same with a voiced sports-commentator track (upbeat male voices only); an
+  English cut with US sports-broadcast commentary and the panel labels in English.
+- Honest numbers: cache reads shown apart from fresh input (Claude Code defers MCP schemas; only a few are loaded per
+  run, the rest is a cache read).
+- Clip speed follows the line's length (voice plus about 1.5 s), so the commentary never sags; long tables are checked
+  against two subtitle lines. Every filming artifact (dialogs, terminal close prompts) is reviewed before filming.
+- Status: the "after" video done 2026-12-01 (take 2 of all five acts), Russian and English cuts.

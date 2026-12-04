@@ -174,7 +174,9 @@ sync mode lives here only: the emulator planes have no video wall command
 ([`videowall_singlesync.py`](../../../../tools/verification/videowall/src/videowall_singlesync.py) drives it).
 `tilegrid.layout` switches the wall's window mode, the F10 / Ctrl+F switches: `frameless` and `fullscreen` fill the
 screen with tiles (machines are created for them), `windowed` restores the window and drops the extra tiles. It is not
-a layout preset (how many tiles, where, of what size): the wall has none yet.
+a layout preset (how many tiles, where, of what size): the wall has none yet. A future layout format (plane command,
+saved preset) gives each tile its place and size, so a mosaic of mixed sizes needs no format change; window modes are
+never called presets (owner).
 
 `screen` is the shared [`ScreenBinding`](../../../../guicontrol/include/guicontrol/screenbinding.h) of
 `guicontrol-widgets`: unreal-qt binds its main screen as `main/screen` (`zoom` is View > Scale, `fullscreen` the

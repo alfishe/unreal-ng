@@ -8,4 +8,18 @@
 
 ---
 
-No open bugs.
+## 2026-12-02
+
+### 2026-12-02 #1 TTD coverage index not rebuilt after `SetEnableCoverageIndex(false)` (to verify)
+Found during the test CPU cuts (owner's build-speed series): `TimeTravelController::SetEnableCoverageIndex(false)`
+clears `coverageIndex`, and switching it on again does not rebuild it for the frames already recorded, so a query with
+the index after an off / on toggle may see an empty index. The `TTD_ReverseSearchIndex` and coverage integration tests
+toggle it (off, then on) inside one session. Status: open, to verify whether the queries fall back correctly or the
+index must be rebuilt.
+
+## 2026-11-30
+
+### 2026-11-30 #1 gui_state `zoom` reports the logical zoom on a fractional DPR
+On a 125 % desktop, after Scale 1, `gui_state` gives `zoom` 0.8 (logical widget size over the native size,
+`guicontrol/src/screenbinding.cpp` `ScreenBinding::Publish`) while the picture is drawn at a whole device-pixel scale.
+Known since the HiDPI scaling landing (`f8a544da6`). Status: open (the code still divides logical sizes).

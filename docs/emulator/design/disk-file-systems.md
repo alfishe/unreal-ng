@@ -222,6 +222,11 @@ monitor's mounted drives; it is left alone.
 BS-DOS 52..105 (`mb01fs.h`, read and written), from Busy's own description, "Format diskety MB-01" in
 [mb02form.htm](https://busy.speccy.cz/tvorba/mb02form.htm).
 
+No real MB-01 disk image is known (searched 2026-10-29: a byte scan of 6043 images of 1024-byte-sector kinds found
+0 MB-01 and 53 MB-02; ZXDB's `.mbd` downloads are all MB-02; Busy's pages describe MB-01 and DC58 with no file), so
+the reader and writer are checked only against a synthetic disk (`Mb01Disk()` in
+`core/src/3rdparty/unreal-disk/tests/mb02fs_test.cpp`).
+
 - **Geometry**: 1024-byte sectors, two sides; 40 x 5 (400 KB), 80 x 5 (800 KB) or 80 x 11 (1760 KB); a FAT of 1, 2
   or 4 sectors. LSNs as on MB-02 (assumed: the description gives none).
 - **Boot**: anywhere on track 0, side 0 (a bad sector there does not spoil the disk), the backup sector right after
