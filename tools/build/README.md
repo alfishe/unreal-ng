@@ -305,8 +305,10 @@ taking them from the master cache (97 misses before, 14 after, MinGW). Keep chec
   `lib/` needs `git add -f lib/<module>`.
 - After a submodule bump, fetch the new commit into the main checkout's module repo
   (`git -C <main>/lib/<module> fetch <url> <branch>`), else new worktrees cannot take it from there.
-- clang-tidy 23 rejects the repo `.clang-tidy` (`AnalyzeTemporaryDtors`) as an invalid configuration and then checks
-  nothing. Use a copy without that line (`--config-file=`), and check a deliberately bad name first.
+- clang-tidy: the repo `.clang-tidy` holds real-defect checks plus the naming of the coding guidelines; nothing runs
+  it yet. It needs a compile database (`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` once, then `clang-tidy -p <build dir>`);
+  after editing the file run `clang-tidy --verify-config`: an unknown key makes clang-tidy reject the whole
+  configuration and check nothing.
 
 ## Landing on master
 
