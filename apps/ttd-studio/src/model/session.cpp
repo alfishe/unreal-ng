@@ -38,12 +38,13 @@ QString ErrorText(int status, const QJsonValue& body)
     return text;
 }
 
-QImage DecodePicture(const QJsonValue& body)
+}  // namespace
+
+QImage Session::DecodePicture(const QJsonValue& body)
 {
     const QByteArray data = QByteArray::fromBase64(body.toObject().value("data").toString().toLatin1());
     return data.isEmpty() ? QImage() : QImage::fromData(data, "PNG");
 }
-}  // namespace
 
 Session::Session(Connection& connection, QObject* parent) : QObject(parent), _connection(connection)
 {
@@ -180,7 +181,7 @@ void Session::Detach()
     _marks.clear();
     _markRevision = -1;
     _marksInFlight = _marksAgain = false;
-    _seekInFlight = false;
+    _seekInFlight = _pauseInFlight = _playAfterSeek = _playing = _resumeSent = _resumeSeen = _resumeAnswered = false;
     _seekTarget = _seekSent = -1;
     _pictureInFlight = _pictureAgain = false;
     _running = false;
@@ -253,6 +254,18 @@ void Session::OnTopic(const QString& topic, const QString& instance, const QJson
     else if (topic == kRunState)
     {
         const bool running = value.toObject().value("state").toString() == QLatin1String("running");
+        if (running && _resumeAnswered)
+            _resumeSeen = true;
+        // The machine stopped by itself (the line's end, a breakpoint, another client's pause): the play is over. Not
+        // while a pause, seek or resume of ours is on its way, nor on a "paused" sent before our resume was seen
+        // running (the topic lags the calls: that one is the pause before the seek, not a stop)
+        if (!running && _playing && _resumeSent && _resumeSeen && !_pauseInFlight && !_seekInFlight &&
+            _seekTarget < 0 && !_playAfterSeek)
+        {
+            _playing = false;
+            _resumeSent = _resumeAnswered = false;
+            Mark(kSpeedChange);
+        }
         if (running != _running)
         {
             _running = running;
@@ -341,6 +354,19 @@ void Session::ApplyPosition(const QJsonValue& value)
         RequestPicture();
 }
 
+bool Session::PastFrames(qint64& first, qint64& last) const
+{
+    if (!_position.valid || !_position.history)
+        return false;
+    qint64 end = _position.end;
+    for (const Branch& b : _branches)
+        if (b.active)
+            end = std::max(end, b.endFrame);
+    first = _position.first;
+    last = end - 1;  // the frames that ended: the one the end stands in has not
+    return last >= first;
+}
+
 bool Session::EnsureTrunk()
 {
     // Before the first fork the emulator lists no branches ("the history is one line"): the trunk is still a lane
@@ -407,12 +433,22 @@ void Session::Seek(qint64 frame)
     if (!Attached() || !_position.valid)
         return;
     frame = std::clamp(frame, _position.first, std::max(_position.first, _position.end));
-    // The machine playing the history (1x): it stops where the seek takes it
-    if (_running && _position.state == QLatin1String("detached"))
+    // The machine going (1x play, or run by someone else): it stops first, the seek goes once the pause is answered.
+    // Sent together, the pause could land after the seek and after the resume a play on asks for: it then stood still
+    if (MachineGoing())
+        HaltThen([this] {
+            if (_seekTarget >= 0 && !_seekInFlight)
+                SendSeek();
+            else if (!_seekInFlight && _playAfterSeek)
+            {
+                _playAfterSeek = false;
+                PlayRealtime();
+            }
+        });
+    if (_pauseInFlight)
     {
-        _connection.Call("POST", Route("pause"), QJsonObject{}, [](int, const QJsonValue&) {});
-        _running = false;
-        Mark(kRunStateChange);
+        _seekTarget = frame;
+        return;
     }
     if (_seekInFlight)
     {
@@ -423,6 +459,30 @@ void Session::Seek(qint64 frame)
         return;
     _seekTarget = frame;
     SendSeek();
+}
+
+void Session::MoveTo(qint64 frame)
+{
+    if (!Attached() || !_position.valid)
+        return;
+    if (_speed != 0)
+    {
+        // Played by seeks at a speed: the clock starts again from the new frame
+        _playAnchor = std::clamp(frame, _position.first, std::max(_position.first, _position.end - 1));
+        _playClock.restart();
+        Seek(_playAnchor);
+        return;
+    }
+    // 1x: the play is the studio's own mode, not the machine's run state as last heard (the topic lags: a click right
+    // after play, or while the pause before the last seek is still reported, read as "paused" and the play stopped).
+    // The machine stops for the seek and resumes once the seek has landed on the new frame
+    Seek(frame);
+    if (!_playing)
+        return;
+    if (_seekInFlight || _pauseInFlight || _seekTarget >= 0)
+        _playAfterSeek = true;  // resumes once the pause and the last seek are answered
+    else
+        PlayRealtime();  // already there: nothing to seek, the machine just goes on
 }
 
 void Session::SendSeek()
@@ -466,6 +526,8 @@ void Session::SendSeek()
                              _playAfterSeek = false;
                              if (Ok(status))
                                  PlayRealtime();
+                             else
+                                 StopPlaying();
                          }
                      });
 }
@@ -474,10 +536,57 @@ void Session::PlayRealtime()
 {
     // The machine itself plays the history forward on its line, paced by its sound like any run, heard; it pauses
     // at the line's end by itself. A plain resume: TTD's resume would fork a branch
-    _connection.Call("POST", Route("resume"), QJsonObject{}, [this](int status, const QJsonValue& body) {
-        if (!Ok(status))
-            SetError(ErrorText(status, body));
+    if (!_playing)
+        return;  // paused meanwhile
+    _resumeSent = true;
+    _resumeSeen = _resumeAnswered = false;
+    const quint64 generation = _generation;
+    _connection.Call("POST", Route("resume"), QJsonObject{}, [this, generation](int status, const QJsonValue& body) {
+        if (generation != _generation)
+            return;
+        if (Ok(status))
+        {
+            _resumeAnswered = _resumeSent;  // a "running" heard from now on is this resume's
+            return;
+        }
+        SetError(ErrorText(status, body));
+        StopPlaying();
     });
+}
+
+bool Session::MachineGoing() const
+{
+    // Resumed by us (its "running" may not be heard yet) or heard running, on the history's line
+    return (_running || _resumeSent) && _position.state == QLatin1String("detached");
+}
+
+void Session::HaltThen(std::function<void()> then)
+{
+    _running = false;
+    _resumeSent = _resumeAnswered = false;
+    _pauseInFlight = true;
+    Mark(kRunStateChange);
+    const quint64 generation = _generation;
+    _connection.Call("POST", Route("pause"), QJsonObject{}, [this, generation, then](int, const QJsonValue&) {
+        if (generation != _generation)
+            return;
+        _pauseInFlight = false;
+        then();
+    });
+}
+
+void Session::StopPlaying()
+{
+    const bool was = _playing;
+    _playing = false;
+    _playAfterSeek = false;
+    if (MachineGoing() && !_pauseInFlight)
+        HaltThen([this] {
+            if (_seekTarget >= 0 && !_seekInFlight)
+                SendSeek();
+        });
+    if (was)
+        Mark(kSpeedChange);
 }
 
 void Session::Step(int frames)
@@ -505,6 +614,8 @@ void Session::SetSpeed(int speed)
         _rate = speed;
         Mark(kSpeedChange);
     }
+    if (speed != 1 || !_position.history)
+        StopPlaying();  // any other mode ends the 1x play (K, a step, a shuttle speed)
     if (speed == _speed)
         return;
     if (speed != 0 && Attached() && _position.valid)
@@ -516,17 +627,21 @@ void Session::SetSpeed(int speed)
             _connection.Call("POST", Route("resume"), QJsonObject{}, [](int, const QJsonValue&) {});
             speed = 0;
         }
-        else if (speed == 1 && _position.history && !_running)
+        else if (speed == 1 && _position.history)
         {
             // 1x: the machine plays the recording in real time with its sound, not a train of seeks. Off the
             // history's line (not detached yet, a seek on its way) it first goes to the playhead
-            if (_position.state == QLatin1String("detached") && !_seekInFlight && _seekTarget < 0)
+            if (_playing)
+                return;
+            _playing = true;
+            Mark(kSpeedChange);
+            if (_position.state == QLatin1String("detached") && !_seekInFlight && !_pauseInFlight && _seekTarget < 0)
                 PlayRealtime();
             else
             {
                 _playAfterSeek = true;
                 const qint64 at = TargetFrame();
-                if (!_seekInFlight)
+                if (!_seekInFlight && !_pauseInFlight)
                 {
                     _seekTarget = at;
                     SendSeek();
@@ -534,8 +649,6 @@ void Session::SetSpeed(int speed)
             }
             speed = 0;
         }
-        else if (_running)
-            _connection.Call("POST", Route("pause"), QJsonObject{}, [](int, const QJsonValue&) {});
     }
     _speed = speed;
     if (_speed == 0)
@@ -578,7 +691,7 @@ void Session::OnPlayTick()
 
 void Session::TogglePlay()
 {
-    if (_running)
+    if (_playing || _running)
         Pause();
     else
         SetSpeed(_speed != 0 ? 0 : _rate);
@@ -587,8 +700,12 @@ void Session::TogglePlay()
 void Session::Pause()
 {
     SetSpeed(0);
-    if (_running && Attached())
-        _connection.Call("POST", Route("pause"), QJsonObject{}, [](int, const QJsonValue&) {});
+    // The machine run by someone else (no play of ours): it stops too
+    if (Attached() && _running && !_pauseInFlight)
+        HaltThen([this] {
+            if (_seekTarget >= 0 && !_seekInFlight)
+                SendSeek();
+        });
 }
 
 void Session::Record()
@@ -606,10 +723,21 @@ void Session::SwitchBranch(int branchId, qint64 frame)
 {
     if (!Attached())
         return;
-    SetSpeed(0);
+    // The mode survives the switch (owner, 2026-12-03: a click moves the playhead, never changes the mode): the play
+    // stops for it and goes on from the arrival (or the clicked frame) at the same speed
+    const bool playing = _playing;
+    const int speed = _speed;
+    _playing = _playAfterSeek = false;
+    if (_speed != 0)
+    {
+        _speed = 0;
+        _playTimer.stop();
+    }
+    Mark(kSpeedChange);
     const quint64 generation = _generation;
+    auto send = [this, generation, branchId, frame, playing, speed]() {
     _connection.Call("POST", Route(QStringLiteral("ttd/branches/%1/switch").arg(branchId)), QJsonObject{},
-                     [this, generation, frame](int status, const QJsonValue& body) {
+                     [this, generation, frame, playing, speed](int status, const QJsonValue& body) {
                          if (generation != _generation)
                              return;
                          if (!Ok(status))
@@ -629,7 +757,23 @@ void Session::SwitchBranch(int branchId, qint64 frame)
                              Seek(frame);
                          else
                              RequestPicture();
+                         if (speed != 0)
+                             SetSpeed(speed);
+                         else if (playing)
+                         {
+                             _playing = true;
+                             Mark(kSpeedChange);
+                             if (_seekInFlight || _pauseInFlight || _seekTarget >= 0)
+                                 _playAfterSeek = true;
+                             else
+                                 PlayRealtime();
+                         }
                      });
+    };
+    if (MachineGoing() && !_pauseInFlight)
+        HaltThen(send);
+    else
+        send();
 }
 
 /// endregion </Actions>
@@ -794,7 +938,9 @@ void Session::RequestPicture()
                          [done](int status, const QJsonValue& body) { done(Ok(status) ? DecodePicture(body) : QImage()); });
     };
     // A running machine: its presented frame (cheap, never parks it). Paused in the history: that frame exactly
-    if (_running || !_position.history || frame < _position.first)
+    // Playing 1x (also between a click's seek and its resume): the live picture too, screen-at would park the machine
+    // just resumed
+    if (_running || _playing || !_position.history || frame < _position.first)
     {
         live();
         return;

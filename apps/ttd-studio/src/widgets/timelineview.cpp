@@ -1,6 +1,8 @@
 #include "widgets/timelineview.h"
 
+#include "emulator/video/displaygeometry.h"
 #include "model/session.h"
+#include "model/thumbnails.h"
 #include "widgets/palettepicker.h"
 #include "widgets/theme.h"
 
@@ -71,8 +73,11 @@ QString Clock(qint64 seconds)
 }
 }  // namespace
 
-TimelineView::TimelineView(Session& session, QWidget* parent) : QWidget(parent), _session(session)
+TimelineView::TimelineView(Session& session, Thumbnails* thumbnails, QWidget* parent)
+    : QWidget(parent), _session(session), _thumbnails(thumbnails)
 {
+    if (_thumbnails != nullptr)
+        connect(_thumbnails, &Thumbnails::changed, this, qOverload<>(&QWidget::update));
     setMouseTracking(true);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setFocusPolicy(Qt::StrongFocus);
@@ -105,12 +110,13 @@ QSize TimelineView::sizeHint() const
 {
     const int lanes = std::max(1, static_cast<int>(_session.Lanes().size()));
     // Room for up to 8 lanes; more scroll
-    return {1200, static_cast<int>(kLanesTop) + std::min(lanes, 8) * kLaneHeight + 60};
+    return {1200, static_cast<int>(kLanesTop) + std::min(lanes, 8) * kLaneHeight + 60 + (_thumbnails ? kFilmHeight : 0)};
 }
 
 QSize TimelineView::minimumSizeHint() const
 {
-    return {static_cast<int>(_header) + 200, static_cast<int>(kLanesTop) + kLaneHeight * 2 + 20};
+    return {static_cast<int>(_header) + 200,
+            static_cast<int>(kLanesTop) + kLaneHeight * 2 + 20 + (_thumbnails ? kFilmHeight : 0)};
 }
 
 void TimelineView::SetFollow(bool follow)
@@ -140,9 +146,19 @@ double TimelineView::LaneY(int lane) const
     return kLanesTop + lane * kLaneHeight - _scrollY;
 }
 
+double TimelineView::LanesBottom() const
+{
+    return height() - (_thumbnails != nullptr ? kFilmHeight : 0);
+}
+
+double TimelineView::FilmTop() const
+{
+    return LanesBottom();
+}
+
 int TimelineView::LaneAt(double y) const
 {
-    if (y < kLanesTop)
+    if (y < kLanesTop || y >= LanesBottom())
         return -1;
     const int lane = static_cast<int>((y - kLanesTop + _scrollY) / kLaneHeight);
     return lane < _session.Lanes().size() ? lane : -1;
@@ -151,7 +167,7 @@ int TimelineView::LaneAt(double y) const
 double TimelineView::MaxScrollY() const
 {
     const double content = static_cast<double>(_session.Lanes().size()) * kLaneHeight + 8;
-    return std::max(0.0, content - (height() - kLanesTop));
+    return std::max(0.0, content - (LanesBottom() - kLanesTop));
 }
 
 void TimelineView::ScrollTo(double y)
@@ -171,7 +187,7 @@ void TimelineView::RevealActiveLane()
         if (rows[lanes[i].branch].active)
         {
             const double top = i * kLaneHeight;
-            const double view = height() - kLanesTop - 8;
+            const double view = LanesBottom() - kLanesTop - 8;
             if (top < _scrollY)
                 ScrollTo(top);
             else if (top + kLaneHeight > _scrollY + view)
@@ -182,7 +198,7 @@ void TimelineView::RevealActiveLane()
 
 QRectF TimelineView::ScrollTrack() const
 {
-    return QRectF(width() - 9, kLanesTop, 6, height() - kLanesTop - 4);
+    return QRectF(width() - 9, kLanesTop, 6, LanesBottom() - kLanesTop - 4);
 }
 
 QRectF TimelineView::ScrollThumb() const
@@ -410,6 +426,7 @@ void TimelineView::paintEvent(QPaintEvent*)
     PaintRuler(p);
     PaintLanes(p);
     PaintMarks(p);
+    PaintFilmstrip(p);
     if (!pos.history)
         PaintEmpty(p, QStringLiteral("No history yet: record (R) to start one"));
     PaintPlayhead(p);
@@ -417,6 +434,7 @@ void TimelineView::paintEvent(QPaintEvent*)
     if (_header > 0)
         PaintHeader(p);
     PaintScrollBar(p);
+    PaintHoverCard(p);
 }
 
 void TimelineView::PaintEmpty(QPainter& p, const QString& text)
@@ -464,7 +482,7 @@ void TimelineView::PaintRuler(QPainter& p)
             continue;
         // A faint guide through the lanes at each labelled tick
         p.setPen(QPen(theme::kGrid, 1));
-        p.drawLine(QPointF(x, kRuler), QPointF(x, height()));
+        p.drawLine(QPointF(x, kRuler), QPointF(x, LanesBottom()));
         const qint64 value = std::llround(units);
         // Timecode: m:ss:ff on frame ticks, m:ss on second ticks; frames: the tick's frame number; both: the timecode
         // with the frame number under it
@@ -495,12 +513,12 @@ void TimelineView::PaintLanes(QPainter& p)
     const QVector<Lane>& lanes = _session.Lanes();
     const QVector<Branch>& rows = _session.Branches();
     p.save();
-    p.setClipRect(QRectF(_header, kRuler, width() - _header, height() - kRuler), Qt::IntersectClip);
+    p.setClipRect(QRectF(_header, kRuler, width() - _header, LanesBottom() - kRuler), Qt::IntersectClip);
     p.setRenderHint(QPainter::Antialiasing, true);
     // Only the lanes in view (a fork's link from a parent above the view is clipped)
     const int firstLane = std::max(0, static_cast<int>(_scrollY / kLaneHeight) - 1);
     const int lastLane = std::min(static_cast<int>(lanes.size()) - 1,
-                                  static_cast<int>((_scrollY + height() - kLanesTop) / kLaneHeight) + 1);
+                                  static_cast<int>((_scrollY + LanesBottom() - kLanesTop) / kLaneHeight) + 1);
     for (int i = firstLane; i <= lastLane; ++i)
     {
         const Lane& lane = lanes[i];
@@ -539,7 +557,7 @@ QPair<int, int> TimelineView::HiddenLanes() const
 {
     // Lanes at least half out of view count as hidden
     const int total = static_cast<int>(_session.Lanes().size());
-    const double view = height() - kLanesTop;
+    const double view = LanesBottom() - kLanesTop;
     const int above = std::clamp(static_cast<int>(std::floor(_scrollY / kLaneHeight + 0.5)), 0, total);
     const int shown = static_cast<int>(std::floor((_scrollY + view) / kLaneHeight + 0.5));
     return {above, std::clamp(total - shown, 0, total - above)};
@@ -556,14 +574,14 @@ void TimelineView::PaintScrollBar(QPainter& p)
     auto edge = [&](bool top, int hidden) {
         if (hidden <= 0)
             return;
-        const double y0 = top ? kLanesTop - 8 : height() - 22.0;
+        const double y0 = top ? kLanesTop - 8 : LanesBottom() - 22.0;
         QLinearGradient fade(0, y0, 0, y0 + 22);
         fade.setColorAt(top ? 0.0 : 1.0, theme::kBg);
         fade.setColorAt(top ? 1.0 : 0.0, theme::Alpha(theme::kBg, 0));
         p.fillRect(QRectF(0, y0, width(), 22), fade);
         const QString text = QStringLiteral("%1 %2 more").arg(top ? QStringLiteral("▲") : QStringLiteral("▼")).arg(hidden);
         const double w = tagMetrics.horizontalAdvance(text) + 16;
-        const QRectF tag(width() - 18 - w, top ? kLanesTop - 4 : height() - 22.0, w, 18);
+        const QRectF tag(width() - 18 - w, top ? kLanesTop - 4 : LanesBottom() - 22.0, w, 18);
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setPen(QPen(theme::kLine2, 1));
         p.setBrush(theme::kPanel2);
@@ -589,10 +607,10 @@ void TimelineView::PaintHeader(QPainter& p)
     const QVector<Lane>& lanes = _session.Lanes();
     const QVector<Branch>& rows = _session.Branches();
     p.save();
-    p.setClipRect(QRectF(0, kRuler, _header - 1, height() - kRuler));
+    p.setClipRect(QRectF(0, kRuler, _header - 1, LanesBottom() - kRuler));
     const int firstRow = std::max(0, static_cast<int>(_scrollY / kLaneHeight) - 1);
     const int lastRow = std::min(static_cast<int>(lanes.size()) - 1,
-                                 static_cast<int>((_scrollY + height() - kLanesTop) / kLaneHeight) + 1);
+                                 static_cast<int>((_scrollY + LanesBottom() - kLanesTop) / kLaneHeight) + 1);
     for (int i = firstRow; i <= lastRow; ++i)
     {
         const Lane& lane = lanes[i];
@@ -670,6 +688,142 @@ void TimelineView::PaintPlayhead(QPainter& p)
     p.setPen(theme::kOnAccent);
     p.drawText(flag, Qt::AlignCenter, label);
     p.setRenderHint(QPainter::Antialiasing, false);
+}
+
+double TimelineView::SlotWidth() const
+{
+    // The shape the monitors draw a picture in (the CRT's frame), at the strip's height
+    QSize size = _session.Picture().size();
+    if (size.isEmpty())
+        size = QSize(352, 288);
+    const DisplayGeometry::Size shape =
+        DisplayGeometry::DisplayFrame(static_cast<uint16_t>(size.width()), static_cast<uint16_t>(size.height()));
+    const double w = shape.width > 0 ? shape.width : size.width();
+    const double h = shape.height > 0 ? shape.height : size.height();
+    return std::round(kThumbHeight * w / h) + 2;
+}
+
+void TimelineView::PaintFilmstrip(QPainter& p)
+{
+    if (_thumbnails == nullptr)
+        return;
+    const double top = FilmTop();
+    p.save();
+    p.setClipping(false);
+    p.fillRect(QRectF(0, top, width(), kFilmHeight), theme::kPanel2);
+    p.setPen(QPen(theme::kLine, 1));
+    p.drawLine(QPointF(0, top + 0.5), QPointF(width(), top + 0.5));
+    if (_header > 0)
+    {
+        QFont title = theme::Ui(10, QFont::DemiBold);
+        title.setLetterSpacing(QFont::AbsoluteSpacing, 1.2);
+        p.setFont(title);
+        p.setPen(theme::kDim);
+        p.drawText(QRectF(14, top, _header - 28, kFilmHeight), Qt::AlignVCenter | Qt::AlignLeft,
+                   QStringLiteral("FILMSTRIP"));
+        const QString waiting = _thumbnails->Waiting();
+        if (!waiting.isEmpty() && _session.GetPosition().history)
+        {
+            p.setFont(theme::Ui(10.5));
+            p.setPen(theme::kDim2);
+            p.drawText(QRectF(14, top, _header - 28, kFilmHeight - 8), Qt::AlignBottom | Qt::AlignLeft,
+                       QStringLiteral("waits: %1").arg(waiting));
+        }
+    }
+    p.setClipRect(QRectF(_header, top + 1, width() - _header, kFilmHeight - 1));
+    qint64 first = 0;
+    qint64 last = -1;
+    if (!_session.PastFrames(first, last))
+    {
+        p.restore();
+        return;
+    }
+    const double slotWidth = SlotWidth();
+    const QVector<FilmSlot> cells = FilmSlots(_viewStart, _framesPerPx, TimelineWidth(), slotWidth, first, last);
+    const double y = top + (kFilmHeight - kThumbHeight) / 2.0;
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    for (const FilmSlot& slot : cells)
+    {
+        const QRectF cell(_header + slot.x0 + 1, y, slotWidth - 2, kThumbHeight);
+        const QImage thumb = _thumbnails->Thumb(slot.frame);
+        if (!thumb.isNull())
+            p.drawImage(cell, thumb);
+        else
+            p.fillRect(cell, theme::kSunk);  // not here yet (no text: shaping 40 labels doubled a repaint)
+        if (slot.frame == _cardFrame)
+        {
+            p.setPen(QPen(theme::kAccent, 1.5));
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(cell.adjusted(0.75, 0.75, -0.75, -0.75));
+        }
+    }
+    // The hover position: a quiet line through the lanes and the strip
+    if (_hoverX >= 0 && _drag == Drag::None)
+    {
+        p.setClipRect(QRectF(_header, kRuler, width() - _header, height() - kRuler));
+        p.setPen(QPen(theme::Alpha(theme::kText, 110), 1, Qt::DotLine));
+        const double x = std::round(_hoverX) + 0.5;
+        p.drawLine(QPointF(x, kRuler), QPointF(x, height()));
+    }
+    p.restore();
+    // What the strip shows now is what it asks for: the pointer's neighbourhood first, else the playhead's
+    const double focus = _hoverX >= 0 ? _hoverX - _header : XOf(static_cast<double>(_session.GetPosition().frame)) - _header;
+    _thumbnails->Want(FilmOrder(cells, focus));
+}
+
+void TimelineView::PaintHoverCard(QPainter& p)
+{
+    if (_thumbnails == nullptr || _cardFrame < 0 || _hoverX < 0 || _drag != Drag::None)
+        return;
+    // The strip's thumbnail under the pointer, enlarged; nothing while that cell is still empty
+    const QImage image = _thumbnails->Thumb(_cardFrame);
+    if (image.isNull())
+        return;
+    const double pictureHeight = 132;
+    const double pictureWidth = std::round(pictureHeight * (SlotWidth() - 2) / kThumbHeight);
+    const QRectF card(std::clamp(_hoverX - pictureWidth / 2 - 6, _header + 2, width() - pictureWidth - 14),
+                      std::max<double>(kRuler + 2, FilmTop() - pictureHeight - 38), pictureWidth + 12, pictureHeight + 34);
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(QPen(theme::kLine2, 1));
+    p.setBrush(theme::kPanel2);
+    p.drawRoundedRect(card, 6, 6);
+    const QRectF picture(card.left() + 6, card.top() + 6, pictureWidth, pictureHeight);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    p.drawImage(picture, image);
+    const Position& pos = _session.GetPosition();
+    p.setFont(theme::Mono(11));
+    p.setPen(theme::kText);
+    p.drawText(QRectF(card.left() + 8, picture.bottom() + 2, card.width() - 16, 24), Qt::AlignVCenter | Qt::AlignLeft,
+               QStringLiteral("F %1").arg(theme::Grouped(_cardFrame)));
+    p.setPen(theme::kDim);
+    p.drawText(QRectF(card.left() + 8, picture.bottom() + 2, card.width() - 16, 24), Qt::AlignVCenter | Qt::AlignRight,
+               theme::Time(_cardFrame, pos.fps));
+    p.restore();
+}
+
+void TimelineView::HoverAt(const QPointF& at)
+{
+    if (_thumbnails == nullptr)
+        return;
+    // Only the filmstrip answers the pointer (owner, 2026-12-03: no preview over the branch lanes): the card enlarges
+    // the cell's thumbnail, it asks the emulator for nothing
+    qint64 first = 0;
+    qint64 last = -1;
+    qint64 cell = -1;
+    if (at.x() >= _header && at.y() >= FilmTop() && at.y() < height() && _session.PastFrames(first, last))
+        for (const FilmSlot& slot : FilmSlots(_viewStart, _framesPerPx, TimelineWidth(), SlotWidth(), first, last))
+            if (at.x() - _header >= slot.x0 && at.x() - _header < slot.x1)
+            {
+                cell = slot.frame;
+                break;
+            }
+    const double x = cell >= 0 ? at.x() : -1;
+    if (x == _hoverX && cell == _cardFrame)
+        return;
+    _hoverX = x;
+    _cardFrame = cell;
+    update();
 }
 
 /// endregion </Painting>
@@ -804,10 +958,7 @@ void TimelineView::mousePressEvent(QMouseEvent* event)
             !_session.Branches()[_session.Lanes()[markLane].branch].onLineage)
             _session.SwitchBranch(m.branch, m.frame);
         else
-        {
-            _session.SetSpeed(0);
-            _session.Seek(m.frame);
-        }
+            _session.MoveTo(m.frame);
         return;
     }
     const qint64 frame = std::llround(FrameAt(at.x()));
@@ -822,8 +973,7 @@ void TimelineView::mousePressEvent(QMouseEvent* event)
         }
     }
     _drag = Drag::Scrub;
-    _session.SetSpeed(0);
-    _session.Seek(frame);
+    _session.MoveTo(frame);
 }
 
 void TimelineView::mouseMoveEvent(QMouseEvent* event)
@@ -846,7 +996,7 @@ void TimelineView::mouseMoveEvent(QMouseEvent* event)
     }
     if (_drag == Drag::Scrub)
     {
-        _session.Seek(std::llround(FrameAt(std::max<double>(_header, at.x()))));
+        _session.MoveTo(std::llround(FrameAt(std::max<double>(_header, at.x()))));
         return;
     }
     const int lane = LaneAt(at.y());
@@ -855,6 +1005,7 @@ void TimelineView::mouseMoveEvent(QMouseEvent* event)
         _hoverLane = lane;
         update();
     }
+    HoverAt(at);
 }
 
 void TimelineView::mouseReleaseEvent(QMouseEvent* event)
@@ -883,7 +1034,7 @@ int TimelineView::LaneOfBranch(int branchId) const
 
 int TimelineView::MarkHit(const QPointF& at) const
 {
-    if (at.x() < _header || at.y() < kLanesTop)
+    if (at.x() < _header || at.y() < kLanesTop || at.y() >= LanesBottom())
         return -1;
     const QVector<studio::Mark>& marks = _session.Marks();
     int best = -1;
@@ -912,7 +1063,7 @@ void TimelineView::PaintMarks(QPainter& p)
     if (marks.isEmpty())
         return;
     p.save();
-    p.setClipRect(QRectF(_header, kLanesTop - 4, width() - _header, height() - kLanesTop + 4));
+    p.setClipRect(QRectF(_header, kLanesTop - 4, width() - _header, LanesBottom() - kLanesTop + 4));
     p.setRenderHint(QPainter::Antialiasing, true);
     const QFont font = theme::Ui(11, QFont::Medium);
     const QFontMetricsF metrics(font);
@@ -928,7 +1079,7 @@ void TimelineView::PaintMarks(QPainter& p)
             continue;
         const double top = LaneY(lane) + 2;
         const double bottom = LaneY(lane) + kLaneHeight - 2;
-        if (bottom < kLanesTop || top > height())
+        if (bottom < kLanesTop || top > LanesBottom())
             continue;
         const QColor color = m.color >= 0 ? theme::TagColor(m.color) : theme::kText;
         // The staff through the lane and a pennant at its top
@@ -1050,6 +1201,7 @@ void TimelineView::mouseDoubleClickEvent(QMouseEvent* event)
 
 void TimelineView::leaveEvent(QEvent*)
 {
+    HoverAt(QPointF(-1, -1));
     if (_hoverLane != -1)
     {
         _hoverLane = -1;

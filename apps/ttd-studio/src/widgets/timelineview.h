@@ -12,13 +12,15 @@ namespace studio
 {
 
 class Session;
+class Thumbnails;
 
 class TimelineView : public QWidget
 {
     Q_OBJECT
 
 public:
-    explicit TimelineView(Session& session, QWidget* parent = nullptr);
+    /// thumbnails: the filmstrip's pictures (nullptr: no filmstrip)
+    explicit TimelineView(Session& session, Thumbnails* thumbnails = nullptr, QWidget* parent = nullptr);
 
     /// Keep the playhead in view while it moves
     void SetFollow(bool follow);
@@ -54,6 +56,8 @@ public:
     static constexpr int kHeader = 320;  // the widest the branch tree gets
     static constexpr int kRuler = 30;
     static constexpr int kLaneHeight = 26;
+    static constexpr int kFilmHeight = 58;      // the filmstrip band under the lanes
+    static constexpr int kThumbHeight = 48;     // a thumbnail in it
 
 signals:
     void viewChanged();
@@ -102,6 +106,16 @@ private:
     void PaintHeader(QPainter& p);
     void PaintPlayhead(QPainter& p);
     void PaintEmpty(QPainter& p, const QString& text);
+    /// The filmstrip: the active lineage's frames on a grid of thumbnails, the hover position
+    void PaintFilmstrip(QPainter& p);
+    void PaintHoverCard(QPainter& p);
+    /// Where the lanes end (the filmstrip below them)
+    [[nodiscard]] double LanesBottom() const;
+    [[nodiscard]] double FilmTop() const;
+    /// A thumbnail's width in the strip: the picture's display shape at kThumbHeight
+    [[nodiscard]] double SlotWidth() const;
+    /// The pointer at a point: over the strip the hover card shows the cell's thumbnail enlarged
+    void HoverAt(const QPointF& at);
     void RulerMenu(const QPoint& at);
     /// Marks: a flag on its branch's lane at its frame, its name beside it when there is room
     void PaintMarks(QPainter& p);
@@ -113,6 +127,9 @@ private:
     void MarkMenu(const QPoint& global, int mark);
 
     Session& _session;
+    Thumbnails* _thumbnails = nullptr;
+    double _hoverX = -1;        // the pointer's x over the strip (-1: elsewhere)
+    qint64 _cardFrame = -1;     // the hover card's frame (-1: no card)
     double _header = 0;        // the branch tree's width (0: one branch, no tree)
     double _scrollY = 0;       // the lanes scrolled up by this many pixels
     double _viewStart = 0;     // the frame at the left edge of the lanes

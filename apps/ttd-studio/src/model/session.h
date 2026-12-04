@@ -3,6 +3,8 @@
 // and the ones that follow the mouse or the clock (seek, the picture) keep one in flight, the newest target winning.
 #pragma once
 
+#include <functional>
+
 #include <QElapsedTimer>
 #include <QImage>
 #include <QJsonValue>
@@ -85,6 +87,12 @@ public:
     {
         return _running;
     }
+    /// The 1x play is on: the studio's mode, kept across seeks, clicks and branch switches while the machine stops
+    /// for them; off on pause, another speed, the machine stopping by itself
+    [[nodiscard]] bool Playing() const
+    {
+        return _playing;
+    }
     /// The frame the cursor is heading to (a seek in flight or queued), else the cursor
     [[nodiscard]] qint64 TargetFrame() const;
     /// Shuttle speed: 0 stopped, negative backward (frames of history per frame of wall clock at the machine's fps)
@@ -109,9 +117,31 @@ public:
     {
         return _lastError;
     }
+    /// Bumps on every attach and detach: an answer asked for under an older one is dropped
+    [[nodiscard]] quint64 Generation() const
+    {
+        return _generation;
+    }
+    /// A route of the attached instance: /api/v1/emulator/<id>/<tail>
+    [[nodiscard]] QString Route(const QString& tail) const;
+    /// The picture cut to the window's overscan viewport (video.viewport), as the emulator's window shows it
+    [[nodiscard]] QImage Cropped(const QImage& image) const;
+    /// The viewport's rectangle in the frame (null: none known): a change re-cuts every picture
+    [[nodiscard]] QRect ViewCrop() const
+    {
+        return _viewCrop;
+    }
+    /// The PNG of a picture answer ({data: base64}); null when it is not one
+    static QImage DecodePicture(const QJsonValue& body);
+    /// The frame range of the active branch's lineage whose pictures screen-at gives: the history's first frame to
+    /// the last frame that ended on the active branch; false without a history
+    [[nodiscard]] bool PastFrames(qint64& first, qint64& last) const;
 
     // Actions
     void Seek(qint64 frame);
+    /// The playhead to the frame, the mode kept (a click or a drag on the timeline): paused stays paused, playing
+    /// plays on from there at the same speed (1x: the machine resumes once the seek lands)
+    void MoveTo(qint64 frame);
     void Step(int frames);
     void ToStart();
     void ToEnd();
@@ -177,11 +207,13 @@ private:
     bool EnsureTrunk();
     void ApplyPosition(const QJsonValue& value);
     void PlayRealtime();
+    [[nodiscard]] bool MachineGoing() const;
+    void HaltThen(std::function<void()> then);  // pause the machine, `then` once the pause is answered
+    void StopPlaying();
     void SendSeek();
     void OnPlayTick();
     void RequestPicture();
     void SetError(const QString& error);
-    QString Route(const QString& tail) const;
 
     Connection& _connection;
     QString _preferred;
@@ -201,6 +233,11 @@ private:
 
     // Seek: one in flight, the newest target queued
     bool _seekInFlight = false;
+    bool _pauseInFlight = false;
+    bool _playing = false;     // the 1x play mode (Playing())
+    bool _resumeSent = false;  // our resume went and no pause since: the machine goes even before run.state says so
+    bool _resumeAnswered = false;  // that resume answered: the topic's next "running" is its own
+    bool _resumeSeen = false;  // run.state said "running" since that resume: a later "paused" is a real stop  // a 1x play stopping for a seek: the seek goes when the pause is answered
     qint64 _seekTarget = -1;   // queued, -1 none
     bool _playAfterSeek = false;  // 1x play asked off the history's line: the machine resumes once the seek lands
     qint64 _seekSent = -1;
@@ -222,7 +259,6 @@ private:
     QRect _viewCrop;     // the display's rectangle in the frame (video.viewport), null: none known
     QSize _frameSize;    // the frame it belongs to
     void ApplyViewport(const QJsonValue& value);
-    [[nodiscard]] QImage Cropped(const QImage& image) const;
     qint64 _pictureFrame = -1;
 
     QString _lastError;
