@@ -1,6 +1,10 @@
 # GUI control plane
 
-Status: phases 1-6 done (2026-11-08); phase 7 (one port, §4.10) implemented and checked live 2026-11-08 (`tools/guicontrol/verify_one_port.py`).
+Status: phases 1-7 done (phase 7, one port, §4.10, checked live 2026-11-08 with `tools/guicontrol/verify_one_port.py`);
+on every system since 2026-11-09 (`d6ca73a8a`): macOS, Linux, Steam Deck and Windows (MSVC, MinGW). Owner priority
+since: stabilize, no new features. New GUI verbs (hex view goto and the like) never go into the core's
+`ActionRegistry`; they belong to this plane. `tilegrid.layout` is a window mode for now (layout presets and mosaic: the
+video wall plan).
 
 Owner decisions (2026-11-07):
 

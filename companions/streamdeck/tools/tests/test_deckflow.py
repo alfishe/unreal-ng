@@ -516,6 +516,29 @@ class WindowedMenuTest(WideMenuTest):
         self.assertTrue([i for i in map(str, self.pipe.check("fx")) if "window: [first, last]" in i])
 
 
+class ZxKeyTest(Base):
+    def test_zx_key_face(self):
+        """`zx:` is the face's zx (the label shows what the ZX key enters now): built, checked, synced back."""
+        p = self.paths.spec("fx")
+        text = read(p)
+        old = "    nmi:    {uc: C1.3, action: mach.nmi}"
+        self.assertIn(old, text)
+        write(p, text.replace(old, old + "\n    zxp:    {at: [3, 3], action: input.key, value: {key: p, hold: true}, "
+                                            "hold: true, zx: p, label: PRINT}", 1))
+        self.assertEqual([str(i) for i in self.pipe.check("fx") if i.error], [])
+        self.build()
+        key = find(y.load(read(self.paths.project("fx")))["root"], "zxp")
+        self.assertEqual(key["face"]["zx"], "p")
+        self.assertEqual(key["face"]["label"], "PRINT")
+        self.studio_edit(lambda d: find(d["root"], "zxp")["face"].update(zx="o"))
+        self.build()
+        self.assertIn("zx: o", self.spec_text())
+        self.assertEqual(self.spec_model(), self.project_model())
+        write(p, self.spec_text().replace("zx: o", "zx: shift", 1))
+        issues = [str(i) for i in self.pipe.check("fx")]
+        self.assertTrue([i for i in issues if "zx: 'shift' is not a ZX Spectrum key" in i], issues)
+
+
 class SyncTest(Base):
     def setUp(self):
         super().setUp()

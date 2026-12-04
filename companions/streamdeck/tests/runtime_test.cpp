@@ -9,7 +9,9 @@
 
 #include "check.h"
 #include "sdb/reconnect.h"
+#include "sdb/draw.h"
 #include "sdb/scenariorender.h"
+#include "sdb/zxkeys.h"
 
 using namespace sdb;
 using namespace sdb::scn;
@@ -538,6 +540,29 @@ void TestStripKey()
     CHECK(live.Key().find("run.state") != std::string::npos);
 }
 
+// Every label of the ZX key table (every key, cursor mode and shift) is drawable in the deck's font
+void TestZxLabelsAreDrawable()
+{
+    const char* keys[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "q", "w", "e", "r", "t", "y", "u", "i",
+                          "o", "p", "a", "s", "d", "f", "g", "h", "j", "k", "l", "enter", "caps", "z", "x", "c",
+                          "v", "b", "n", "m", "symbol", "space"};
+    using zx::Cursor;
+    for (const char* k : keys)
+    {
+        CHECK(zx::IsKey(k));
+        for (Cursor c : {Cursor::K, Cursor::L, Cursor::C, Cursor::E, Cursor::G})
+            for (int shift = 0; shift < 4; ++shift)
+            {
+                const std::string label = zx::Label(k, c, (shift & 1) != 0, (shift & 2) != 0);
+                CHECK(!label.empty() && draw::Renderable(label));
+            }
+    }
+    CHECK(!zx::IsKey("shift") && zx::Label("shift", Cursor::L, false, false).empty());
+    CHECK(zx::Label("2", Cursor::L, false, true) == "@" && zx::Label("x", Cursor::L, false, true) == "\x01");
+    CHECK(zx::Label("p", Cursor::E, false, true) == "\x02" && zx::Label("h", Cursor::L, false, true) == "^");
+    CHECK(zx::Label("1", Cursor::G, true, false) == "INV BLOCK 1" && zx::Label("1", Cursor::G, true, true) == "BLOCK 1");
+}
+
 // A wide menu (width over the deck's columns) and strip keys: a dial's nav scroll and a swipe move the window of
 // columns (clamped; the same menu, no menu change); a strip key zone taps its action; a latch zone holds until the next
 // key lets go, a second tap lets it go, a second latch goes with it as one combination; a dial press holds
@@ -597,7 +622,7 @@ void TestWideMenuAndStripKeys()
         "dials": [ { "index": 0, "label": "CAPS", "turn": { "kind": "nav", "to": "scroll", "by": "$ticks" },
                      "press": { "kind": "action", "id": "input.key", "value": { "key": "caps", "hold": true }, "hold": true } } ],
         "items": [
-          { "id": "q", "type": "action", "title": "Q", "at": [1, 0], "do": { "kind": "action", "id": "input.key", "value": { "key": "q", "hold": true }, "hold": true } },
+          { "id": "q", "type": "action", "title": "Q", "at": [1, 0], "face": { "zx": "q", "label": "PLOT" }, "do": { "kind": "action", "id": "input.key", "value": { "key": "q", "hold": true }, "hold": true } },
           { "id": "p", "type": "action", "title": "P", "at": [1, 9], "do": { "kind": "action", "id": "input.key", "value": { "key": "p", "hold": true }, "hold": true } }
         ] } })");
     Runtime rt(dev, Load(doc), std::move(host), opt);
@@ -649,6 +674,40 @@ void TestWideMenuAndStripKeys()
     swipe.x = 300, swipe.x2 = 600;
     rt.Inject(swipe);
     rt.Step(0);
+
+    // a ZX key's label: what it enters now, by the editor's cursor and the shifts the deck holds
+    auto labelAt = [&](int k) -> std::string {
+        const json page = rt.CurrentPage();
+        for (const auto& e : page["keys"])
+            if (e["key"] == k)
+                return e.value("label", "");
+        return "";
+    };
+    CHECK(labelAt(9) == "Q");  // no cursor readout: letters
+    rt.SetReadout("input.zx_cursor", {{"mode", "K"}});
+    rt.Step(0);
+    CHECK(labelAt(9) == "PLOT");
+    tapZone(2);  // SYMBOL latched
+    CHECK(labelAt(9) == "<=");
+    tapZone(0);  // a second latch: the pair goes at once (the editor's mode changes), nothing stays down
+    CHECK(labelAt(9) == "PLOT");
+    rt.Inject({EventType::DialDown, 0});  // CAPS held on the dial, SYMBOL latched: the extended mode's key
+    rt.Step(0);
+    tapZone(2);
+    CHECK(labelAt(9) == "SIN");
+    tapZone(2);
+    rt.Inject({EventType::DialUp, 0});
+    rt.Step(0);
+    CHECK(labelAt(9) == "PLOT");
+    rt.SetReadout("input.zx_cursor", {{"mode", "E"}});
+    rt.Inject({EventType::DialDown, 0});  // CAPS held on the dial
+    rt.Step(0);
+    CHECK(labelAt(9) == "ASN");
+    rt.Inject({EventType::DialUp, 0});
+    rt.Step(0);
+    CHECK(labelAt(9) == "SIN");
+    rt.SetReadout("input.zx_cursor", {{"mode", nullptr}});  // left the 48K editor: letters again
+    CHECK(labelAt(9) == "Q");
 
     h->log.clear();  // a one-shot shift: down from its tap until the next key lets go
     tapZone(0);
@@ -808,6 +867,7 @@ void TestRuntime()
 {
     TestShowStopped();
     TestStripKey();
+    TestZxLabelsAreDrawable();
     TestWideMenuAndStripKeys();
     TestWindowedMenu();
     std::printf("runtime\n");

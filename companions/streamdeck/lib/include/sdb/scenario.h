@@ -58,6 +58,8 @@ struct Face
     std::string glyph;  // v2: a glyph id of data/streamdeck/icons/glyphs.json, drawn from the deck's icon pack
                         // (sdb/iconpacks.h); before image, svg and icon
     std::optional<FaceValue> value;  // v2: a live value, drawn instead of the picture (a glyph shrinks above it)
+    std::string zx;  // a ZX Spectrum key ("p", "1", "space"; sdb/zxkeys.h): the label shows what it enters now (the
+                     // cursor mode of the machine's editor, the shifts the deck holds); `label` before the first value
     draw::Color bg{16, 16, 28}, fg{255, 255, 255};
 };
 

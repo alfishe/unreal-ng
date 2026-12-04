@@ -19,6 +19,7 @@
 #include "debugger/ttd/timetravelhooks.h"
 #include "emulator/actions/readouts.h"
 #include "emulator/capture/recordingcontrol.h"
+#include "emulator/cpu/core.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/emulatormanager.h"
@@ -27,6 +28,7 @@
 #include "emulator/media/floppyformats.h"
 #include "emulator/media/mediamanager.h"
 #include "emulator/media/recentfiles.h"
+#include "emulator/memory/memory.h"
 #include "pch.h"
 #include "unrealdisk/trdosfs.h"
 
@@ -147,7 +149,8 @@ TEST_F(HostActionsMachine_Test, TheAreaActionsAreInTheCatalogueWithParamsScopesA
 
     // The area's readouts are in the vocabulary
     for (const char* name :
-         {"machine.previous", "machine.switches", "media.recent", "media.rzx", "input.connectors", "cap.record"})
+         {"machine.previous", "machine.switches", "media.recent", "media.rzx", "input.connectors", "cap.record",
+          "input.zx_cursor"})
     {
         const ReadoutSet set = ReadReadouts(_id, {name});
         EXPECT_TRUE(set.unknown.empty()) << name;
@@ -410,6 +413,35 @@ TEST_F(HostActionsMachine_Test, AJoystickKindGoesOnAConnectorAndTheReadoutShowsI
     EXPECT_EQ(Run("input.joystick_type", Press({{"kind", "none"}})).error, "Bad Request") << "which connector";
     EXPECT_EQ(Run("input.joystick_type", Press({{"kind", "trackball"}})).error, "Bad Request");
     EXPECT_EQ(Run("input.mouse_button", Press({{"button", "fourth"}})).error, "Bad Request");
+}
+
+TEST_F(HostActionsMachine_Test, TheZxCursorReadoutFollowsTheFortyEightKEditorsSystemVariables)
+{
+    EmulatorContext* context = _emulator->GetContext();
+    Memory* memory = context->pMemory;
+    Z80* z80 = context->pCore->GetZ80();
+    memory->SetROM48k();
+    z80->pc = 0x10A8;  // KEY-INPUT: the editor waits in the ROM
+    auto mode = [&](uint8_t modeVar, uint8_t flags, uint8_t flags2) {
+        memory->DirectWriteToZ80Memory(23617, modeVar);
+        memory->DirectWriteToZ80Memory(23611, flags);
+        memory->DirectWriteToZ80Memory(23658, flags2);
+        const ReadoutSet set = ReadReadouts(_id, {"input.zx_cursor"});
+        const StateNode* m = Field(set.values, {"input.zx_cursor", "mode"});
+        return m == nullptr || m->kind != StateNode::Kind::String ? std::string("null") : m->s;
+    };
+    EXPECT_EQ(mode(0, 0x00, 0x00), "K");
+    EXPECT_EQ(mode(0, 0x08, 0x00), "L");
+    EXPECT_EQ(mode(0, 0x08, 0x08), "C") << "CAPS LOCK in L";
+    EXPECT_EQ(mode(0, 0x00, 0x08), "K") << "K stays K with CAPS LOCK";
+    EXPECT_EQ(mode(1, 0x08, 0x00), "E");
+    EXPECT_EQ(mode(2, 0x08, 0x00), "G");
+    EXPECT_EQ(mode(7, 0x08, 0x00), "null") << "not the editor's MODE";
+    z80->pc = 0x8000;
+    EXPECT_EQ(mode(0, 0x08, 0x00), "null") << "the CPU in RAM: a program, not the editor";
+    z80->pc = 0x10A8;
+    memory->SetROM128k();
+    EXPECT_EQ(mode(0, 0x08, 0x00), "null") << "128 BASIC's ROM: its editor types letters, no K mode";
 }
 
 /// endregion </RZX, input>

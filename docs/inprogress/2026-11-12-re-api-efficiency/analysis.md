@@ -455,6 +455,16 @@ Thousands of calls per recording, F1 / F2 exposure on every one, and runs that a
 
 **Outcome (2026-11-27).** Open (waits for the owner's choice of the runner: Lua + C or WASM).
 
+**Owner positions on the runner (2026-11-23..27).**
+- One mechanism for offline runs and for real-time bots and tests, both LLM agents and programmatic bots.
+- Rejected: an invented scenario DSL, a rule table that grows into one, and long generic proposals.
+- TTD tricks (branches, explore) are not real time, so they do not answer the real-time part.
+- Wanted: something like a scenario language, but universal, compiled into real-time behavior hooks.
+- WASM: skeptical (a heavy runtime; "why bytecode when there is Lua and native C"), but interested that a WASM bot's
+  state could be covered by TTD checkpoints and rewind.
+- Next step: the owner's choice between "bot = external player (Lua + C)" and "bot = part of the recording (WASM,
+  rewinds with TTD)", decided on a measured POC.
+
 **Proposal.**
 A server-side script player: `POST /input/script`, MCP `input action=play_script`.
 
@@ -573,7 +583,7 @@ About 170 lines per case, and per-case differences that make runs not comparable
 
 **Still present.** Yes.
 
-**Outcome (2026-11-27).** Done 2026-11-26 (`df5cd5b79`) as the verb `preset` (created beside the existing instances, selected only with `select=true`) and `keys set`.
+**Outcome (2026-11-27).** Done 2026-11-26 (`df5cd5b79`) as the verb `preset` (created beside the existing instances, selected only with `select=true`) and `keys set`. The name "lab machine" was rejected (owner, 2026-11-26).
 
 **Proposal.**
 `emulator_manage action=lab` (`POST /emulator/lab`):

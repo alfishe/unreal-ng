@@ -6,7 +6,12 @@ Requirements rev. 3 and design rev. 2 (2026-09-28): NeoGS in master, NeoGS targe
 
 Plan: [PLAN.md](../PLAN.md) #45 (T2).
 
-## Design §4 (card hooks) — in progress on `deck-controllers` (2026-10-27)
+## Design §4 (card hooks) — done (built on `deck-controllers`, 2026-10-27)
+
+Owner decision 2026-10-27: build the full §4 (debug runner loop, bus callbacks swapped in by `setDebugHooks`, card
+breakpoints / watchpoints at the next card instruction boundary, card events, protocol breakpoints) first, then the
+read-value script callbacks on top. Rejected: deferring the read-value hooks, or minimal read-only card hooks. The fast
+loop stays untouched (P1: GS playback benchmark within 2 %).
 
 ### A. Core: debug loop, card breakpoints, events, park — done
 
@@ -404,6 +409,9 @@ what an agent reads):
     `debug.timeline` (≤ 10 Hz), CLI `timeline`, Lua / Python `timeline()` / `timeline_arm()`, MCP `inspect_state`
     aspect `timeline`. Tests: `TwinTimeline_Test`, `OpenApiTimelineRoutes_Test`, the hub's positions, the MCP aspect,
     `tools/verification/mcp/test_timeline.py`.
+    Owner decisions 2026-11-25: the timeline extends the existing `ExecHistory` (`ExecRecord` gets `t`, frame as
+    uint32, still 16 bytes; interrupts as records), not a new ring; v1 = paused detail + running density at 10 Hz; the
+    S1 card strip and the S3 line stay until the owner has seen C03; the MAIN lane density = GS port accesses per tick.
   - [x] **Twin timeline phase 2, embedded debugger (2026-11-26, landed d62b0a30e).** The Qt canvas
     (gui-card-debugger §A5.1, C03) on the phase 1 data: `TwinTimelineView` (`unreal-qt/src/debugger/twintimelineview.h`),
     a full-width strip under the card line (S1, kept, as the S3 line), shown only while a card CPU is fitted. MAIN lane
@@ -701,6 +709,12 @@ reach its boundary.
     forward). The firmware right after its boot (the classic card's RAM test, the NeoGS's command wait loop) runs
     no CALL for frames on end, so these tests give the card nested routines of its own in its RAM, interrupts off
     (`ttdtest::LoadCardRoutines`, the live script's `plant_card_routines`).
+
+### Open (2026-11-27)
+
+- The main window's `DeviceScreen` costs about 13 ms/s more while an automation session is held.
+- Mid-frame video mode switches in the events.
+- Live-show content with real GS music: the demo "Two Effect" (AAA Band, 2013).
 
 ### Later
 

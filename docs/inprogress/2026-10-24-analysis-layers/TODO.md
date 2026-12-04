@@ -6,6 +6,9 @@ native reverse-engineering recipe on top since 2026-10-29 (`6708722b6`). P6 hold
 for the five causes in [score-p6.md](baselines/score-p6.md); nobody on it. PLAN.md row **#111** (T2). It is the
 umbrella for #29 (2026-01-14 analyzers) and #75 (font finder). Owner decisions of 2026-10-25 in
 [plan.md](plan.md#owner-decisions-2026-10-25).
+Owner 2026-10-29: unreal-ng keeps its own reverse-engineering recipe instead of driving zx-reaper; it is proven by an
+end-to-end run on an untuned game scored against a reference (Skool Daze,
+[baselines/native-skool-daze.md](baselines/native-skool-daze.md)). Detectors stay generic, never tuned to one game.
 
 ## Documents
 

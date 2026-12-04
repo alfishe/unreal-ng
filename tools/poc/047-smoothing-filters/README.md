@@ -189,3 +189,11 @@ Wrong share per scene (mean over the elements), `scratch/suite/run52.txt`:
 
 Rejected rules, measured on the suite: depth, whole (small objects move whole), reach (any vector in any block),
 carry (any unfitted pixel of a moving block), loose. The binary keeps only the accepted `layers`.
+
+### Status: frozen (owner, 2026-10-30)
+
+Rule tuning stopped on 2026-10-30: `layers` is the accepted universal filter, shipped as
+`core/src/emulator/video/smoothlayers.{h,cpp}`. Do not reopen rule tuning without a written plan and an acceptance
+criterion. Frozen does not mean defects stay: a defect a scene finds is fixed (owner, 2026-11-26). Acceptance:
+`core/tests/emulator/video/smoothscenes_test.cpp` together with the suites of this POC and
+[POC 055](../055-interpolation-low-end/README.md).

@@ -452,7 +452,7 @@ via one of:
 Never write to the OS temp directory or a hardcoded path (`/tmp/...`, `C:\Temp\...`) - those aren't cleaned up
 by CI and aren't scoped to the repository. `std::filesystem::temp_directory_path()`, `QTemporaryDir` and
 `QDir::tempPath()` lead there too, so every test program's `main()` calls `TestPathHelper::RedirectTempToScratch()`
-first (core-tests, unreal-qt-tests, the Stream Deck tests): it points `TMPDIR` / `TMP` / `TEMP` of the process at
+first (core-tests, unreal-qt-tests, the Stream Deck and TTD Studio tests): it points `TMPDIR` / `TMP` / `TEMP` of the process at
 `scratch/<pid>/tmp`, and the code under test and the child processes it starts write under `scratch/` as well. A new
 test program does the same as its first line. See
 [Local RAII cleanup helpers (ScopedTestFile)](#local-raii-cleanup-helpers-scopedtestfile) below for how to make
@@ -1953,6 +1953,12 @@ Service Monitor crashes into page 5 on 2 of 12 sampled patterns
 (`profrom-service-monitor-menu-flashing.md` section 10) - choosing whichever
 seed survives it hides the finding instead of removing the input. Zero matches
 what `Memory` already gives every other page.
+
+Two more traps when two machines are compared step for step:
+
+- `Emulator::RunNFrames(n)` runs n x frame-length T-states from the current position (`TStateRunBudget`), not to a
+  frame end: align both machines first.
+- Sprinter BIOS 3.06 with no disk leaves the WD1793 awake for about 120 frames (`IsStepInert` false until it sleeps).
 
 ### 8. Avoid O(N) buffer initialization loops in Debug builds
 

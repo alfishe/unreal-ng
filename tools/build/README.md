@@ -259,6 +259,57 @@ The test programs' data folders (unreal-asm, unreal-disk, Stream Deck tests) rea
 every object of the target differ per checkout, and a new worktree or clone compiled ~100 of them again instead of
 taking them from the master cache (97 misses before, 14 after, MinGW). Keep checkout paths off target-wide flags.
 
+## Build and test speed: decisions
+
+- **One machine, not a fleet** (owner, 2026-12-02): a script that gated a commit on several build hosts in parallel was
+  built and measured, then rejected: hosts change and nobody maintains host lists or configs. Speed work optimizes the
+  atomic steps of one machine instead: configure, worktree setup, build from the cache, the test run, the master cache.
+- **`stdafx.h` stays** (2026-11-29): with ccache it is included in each `core` source (about 0.6 s per source on a
+  miss, 800 sources), but the headers in it changed only a few times in three months and a new checkout misses little;
+  dropping it is open again only if misses become common.
+- **SDL off for local builds only** (owner, 2026-12-02): `build.sh` passes `-DUNREAL_TUI_SDL=OFF`; CI and the release
+  packages keep the terminal debuggers' SDL pixel window.
+- **Boot-bound tests go to the long tier** (owner, 2026-11-29); a test waiting for a typed ROM command waits on the
+  ROM's key-wait PC, not on text appearing on screen (NEO-DOS reads keys about 20 frames after its catalog shows).
+- **Compile structure** (2026-11-27): the Lua bindings are split per area (`emulator/register/*.cpp`; the public
+  `automation-lua.h` does not include `sol.hpp`); `EmulatorAPI` instantiates drogon's `HttpController` once
+  (`extern template`); the MCP core and the WebAPI hubs are libraries the tests link instead of recompiling; each Qt
+  moc output is included in its own source. `mcp-tools.cpp` stays one file (one compile is enough). Each item was
+  proven per object on every compiler before it landed.
+- Tried and rejected: runtime data as `LINK_DEPENDS` instead of `add_dependencies` (no gain, moc was the bound);
+  boot caches registered in `EmulatorManager` for tests (the leak guard fails: a shared boot is held outside the
+  manager); setting `UNREAL_SYMBOL_BUNDLES` in fixtures.
+- Production leads closed (owner, 2026-12-03): ROM signature, SAM2695 and instance create / remove cost are not worth
+  optimizing for users (spread over many small items, none dominant).
+- **Proving a speed-up**: parallel-build `.ninja_log` times lie under load; compile each changed object alone (ccache
+  off) in the master and the changed tree and compare; report total CPU and the critical file both (a split can raise
+  the total while it shortens the critical path).
+- Open: release CI time with the ccache is measured on the second regular master release (no extra release
+  dispatches for it); long tier round 2 (per-suite frame cuts) is an owner decision.
+
+## Troubleshooting
+
+- **A header edited while a build runs**: objects compiled from the old header get a newer mtime and ninja never
+  rebuilds them (struct layout mismatch, garbage reads). A test that passes on a clean build of the same base but fails
+  here: `touch` the edited headers and rebuild.
+- Distrust a baseline built after failed configures (a worktree once produced an `unreal-qt-tests` binary that crashed
+  in `TrafficWindow_Test`); rebuild clean before comparing.
+- Before / after comparisons of the test suite: run `core-tests` in shards with `--gtest_output=json` per shard and diff
+  per test.
+- macOS: if a fresh configure picks a Homebrew OpenSSL whose deprecations break `hosttls.cpp` under `-Werror`,
+  configure with `-DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)` (and `-U 'OPENSSL*'` to drop a cached one).
+- **Ignored directory names**: the root `.gitignore` ignores every directory named `obj`, `bin` / `Bin`, `build`,
+  `output`, `x64`, `x86`, `debug` / `Debug`, `release` / `Release`, and the top-level `lib/`. Vendored trees with such
+  directories lose files silently (an import once landed without `nlohmann/detail/output/`). After importing
+  third-party code run `git status --short --ignored <dir>` or build from a fresh worktree; a submodule bump under
+  `lib/` needs `git add -f lib/<module>`.
+- After a submodule bump, fetch the new commit into the main checkout's module repo
+  (`git -C <main>/lib/<module> fetch <url> <branch>`), else new worktrees cannot take it from there.
+- clang-tidy: the repo `.clang-tidy` holds real-defect checks plus the naming of the coding guidelines; nothing runs
+  it yet. It needs a compile database (`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` once, then `clang-tidy -p <build dir>`);
+  after editing the file run `clang-tidy --verify-config`: an unknown key makes clang-tidy reject the whole
+  configuration and check nothing.
+
 ## Landing on master
 
 Work happens in a worktree (`scratch/wt-<name>`), never on a branch switched in the shared main checkout. When the

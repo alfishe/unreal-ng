@@ -39,6 +39,17 @@ The image is multi-arch and runs natively by default, so there is no emulation c
 - **Data Types**: Use explicit fixed-width integer types (`uint8_t`, `uint16_t`, `uint32_t`, etc.) from `<cstdint>` instead of ambiguous types like `int` or `long` to guarantee size consistency across 32-bit and 64-bit platforms.
 - **Names `windows.h` takes**: `far`, `near`, `min`, `max`, `small`, `interface` and the like are macros on MSVC;
   a variable or field with such a name breaks the Windows build only (`farCycle`, `nearFrame`, not `far`, `near`).
+- **One side effect per expression**: the order of two side-effecting calls in one expression is unspecified and
+  MSVC evaluates the right one first (`rd(sp) + 0x100 * rd(sp + 1)` changed a Z80 bus phase). One read per statement.
+- **No `requires` probes of private members**: `requires(Card& c) { c.privateHook(); }` in a befriended class
+  template is false under MSVC 2019 (a fast path compiled out silently). Use a public constexpr mark.
+- **No `\u` escapes inside raw string literals**: MSVC 2019 expands them.
+- **Guard `__builtin_*`**; never tell identical empty functions apart by address (`/OPT:ICF` folds them).
+- MSVC 2019 `/O2` miscompiled `(uint16_t)(size_t + (int8_t)u8)` (zero-extended): keep such arithmetic in a typed
+  local. C4244 / C4267 also fire for int literals into `uint8_t` through `std::fill` / `make_unique` / `pair`.
+- **Tests on Windows**: NTFS 8.3 aliases (`README~1.TXT` may be another file), `resize_file` allocates on NTFS (use
+  `testfiles::ResizeSparse`), a refused loopback connect takes about 2 s, a read-only stream answers a seek inside its
+  buffer from the buffer, a lower-case drive letter in the cwd breaks path equality.
 - **Standard Library**: Stick to the C++ standard library. Avoid POSIX-only or Windows-only APIs.
 - **Sockets and child processes**: every raw socket (listening and accepted) gets `setSocketNoInherit`
   (`platform-sockets.h`: close-on-exec, or not inheritable on Windows), and a process the emulator starts gets only

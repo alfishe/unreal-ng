@@ -126,6 +126,13 @@ scp deck@<host>:/tmp/deck.png scratch/
 - Processes started over SSH die with the session (`KillUserProcesses`): start through Steam as above, or with
   `systemd-run --user`.
 - In Game Mode the window has no menu: everything goes through the WebAPI / MCP (or the Stream Deck).
+- The process is `qt-main`: `pkill -x unreal-qt` kills nothing; kill by pid. A stale `reaper SteamLaunch` or a living
+  `qt-main` makes Steam ignore a launch request.
+- Another session may have installed its own bundle: compare the sha256 of `/proc/<pid>/exe` with the bundle's
+  AppImage before trusting a measurement.
+- gamescope ignores Qt's full-screen state (no `_NET_WM_STATE`): the window keeps its created size; check with
+  `xwininfo -root -tree` on `:1`.
+- Background jobs over SSH die when the session closes: run A/B rounds in a foreground SSH command.
 
 ## Load a game, show the border
 
@@ -220,6 +227,9 @@ curl -s "$B/emulator/$I/capture/screen?area=full&format=png&path=<deck-folder>/s
 - The pads themselves cannot be pressed over SSH: the bindings are checked by the profile's match and, for the keys,
   by `keyboard/tap` on the same keys; the rumble by `game.events` (an event's `fires` count) or the
   `controllers/haptics_trial` of [input/game-haptics.md](../input/game-haptics.md).
+- A Next game over the API: insert the card folder (`media/sd/insert`, then `reset`) and run the game from the
+  NextZXOS Browser ([tools/machines/next/browser-drive](../../tools/machines/next/browser-drive/README.md)); a
+  `snapshot/load` of a bare `.nex` shows black.
 - Remove your folder afterwards (`<deck-folder>`), and the tunnel (`pkill -f "18090:127.0.0.1:8090"`).
 
 ## Check the Stream Deck

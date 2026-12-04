@@ -1,12 +1,14 @@
 #include "emulator/actions/machinereadouts.h"
 
 #include "emulator/capture/recordingcontrol.h"
+#include "emulator/cpu/core.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/io/controllers/controllermanager.h"
 #include "emulator/io/controllers/controllertypes.h"
 #include "emulator/machinenames.h"
 #include "emulator/media/recentfiles.h"
+#include "emulator/memory/memory.h"
 #include "emulator/ports/portdecoder.h"
 #include "emulator/rzx/rzxlauncher.h"
 
@@ -100,12 +102,42 @@ StateNode Connectors(Emulator& emulator)
     }
     return node;
 }
+// The 48K editor's cursor: MODE (23617) 1 = E, 2 = G, 0 = K / L / C by FLAGS (23611) bit 3 (L when set) and FLAGS2
+// (23658) bit 3 (CAPS LOCK: C), as the ROM's K-DECODE reads them. Only while the 48K BASIC ROM is paged in and the
+// CPU runs in a ROM (the editor waits for a key there): elsewhere (128 BASIC's editor, TR-DOS, a game) those bytes say
+// nothing, the mode is null. A live read of three bytes and PC, like the WebAPI's memory read: nothing waits.
+StateNode ZxCursor(Emulator& emulator)
+{
+    StateNode node = StateNode::Object();
+    node["mode"] = StateNode();
+    EmulatorContext* context = emulator.GetContext();
+    Memory* memory = context != nullptr ? context->pMemory : nullptr;
+    Z80* z80 = context != nullptr && context->pCore != nullptr ? context->pCore->GetZ80() : nullptr;
+    if (memory == nullptr || z80 == nullptr || memory->base_sos_rom == nullptr || !memory->IsBank0ROM() ||
+        memory->GetROMPageForBank(0) != memory->GetROMPageFromAddress(memory->base_sos_rom) || z80->pc >= 0x4000)
+        return node;
+    constexpr uint16_t kFlags = 23611, kMode = 23617, kFlags2 = 23658;
+    const uint8_t mode = memory->DirectReadFromZ80Memory(kMode);
+    if (mode == 1)
+        node["mode"] = std::string("E");
+    else if (mode == 2)
+        node["mode"] = std::string("G");
+    else if (mode == 0)
+    {
+        if ((memory->DirectReadFromZ80Memory(kFlags) & 0x08) == 0)
+            node["mode"] = std::string("K");
+        else
+            node["mode"] = std::string((memory->DirectReadFromZ80Memory(kFlags2) & 0x08) != 0 ? "C" : "L");
+    }
+    return node;  // another MODE: not the editor's sysvars
+}
 }  // namespace
 
 const std::vector<std::string>& MachineReadoutNames()
 {
     static const std::vector<std::string> names = {"machine.previous", "machine.switches", "media.recent",
-                                                   "media.rzx",        "input.connectors", "cap.record"};
+                                                   "media.rzx",        "input.connectors", "cap.record",
+                                                   "input.zx_cursor"};
     return names;
 }
 
@@ -123,6 +155,8 @@ StateNode ReadMachineReadout(Emulator& emulator, const std::string& name)
         return Connectors(emulator);
     if (name == "cap.record")
         return capture::RecordingReadout(emulator);
+    if (name == "input.zx_cursor")
+        return ZxCursor(emulator);
     return {};
 }
 

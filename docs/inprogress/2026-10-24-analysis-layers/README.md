@@ -1,6 +1,7 @@
 # Analysis layers: let the emulator do the reverse engineering legwork
 
-**Status:** proposal, no code. PLAN.md row #111. Read this file first, then [design.md](design.md) (how each
+**Status:** built: P0-P5b on master since 2026-10-26 (last phase `f4b5886d3`), the native reverse-engineering
+recipe since 2026-10-29; state in [TODO.md](TODO.md). PLAN.md row #111. Read this file first, then [design.md](design.md) (how each
 module is built) and [plan.md](plan.md) (order of work, tests, risks, open questions).
 
 ## The problem in one picture

@@ -10,6 +10,11 @@ that exists by now: exec taps (breakpoints that never stop), conditions, and Lua
 thread ([script-callbacks.md](../../../docs/features/script-callbacks.md)). This POC measures the second against the
 first before anything is built.
 
+**Decided 2026-11-11 (owner):** the native `SectionTimerAnalyzer` ships on every plane (`8a72caa95`: CLI
+`sectiontimer`, WebAPI / WebSocket `/section-timer`, Python, Lua, MCP `analyze_performance` action `section_timer`);
+the owner prefers native analyzers to Lua for shipped tools ("write once and forget"). The Lua way stays for ad-hoc
+timers. Further section-timer work is stabilization, not this POC.
+
 ## Goals
 
 1. **G1: exact on taps.** Can exec taps on the markers plus a Lua hook compute the same passes as the reference script,

@@ -199,6 +199,10 @@ private:
     [[nodiscard]] bool IsOn(const Node& n) const;
     [[nodiscard]] std::map<std::string, bool> OnStates() const;
     [[nodiscard]] ValueShown ShownLocked(const FaceValue& v) const;  // a value face's text now (_mu held)
+    // A ZX key face's label now (Face::zx, sdb/zxkeys.h): the cursor readout and the shifts the deck holds (_mu held)
+    [[nodiscard]] std::string ZxLabelLocked(const Face& f) const;
+    // A held key, dial or latched strip zone sends input.key `key` ("caps", "symbol") (_mu held)
+    [[nodiscard]] bool ZxShiftHeldLocked(std::string_view key) const;
     [[nodiscard]] json PageLocked() const;  // DescribePage and what the value faces show (_mu held)
     void PollReadouts();
     void EnsureMonitor();

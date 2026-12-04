@@ -122,6 +122,7 @@ core, one producer each, all from published values (never a read that holds the 
 | `audio.mute` | `{muted, master}` | mixer | on change |
 | `debug.mode` | `{enabled}` | debugger | on change |
 | `toggle.<action id>` | `{on}` | the action's `State()` (§5) | on change |
+| `input.zx_cursor` | `{mode: K\|L\|C\|E\|G\|null}` the 48K BASIC editor's cursor (null: not in that editor) | MODE, FLAGS, FLAGS2 and PC, read live (three bytes, nothing waits) | per frame tick |
 | `host.stats`, `host.clients` | the process's CPU %, memory, threads; connections per plane | monitoring (`monitoringapi.h`) | 2 Hz |
 | `emulator.stats`, `debug.breakpoints`, `media.slots`, `recording.state`, `debug.labels`, `ttd.status`, `debug.analyzers`, `controllers.state` | the use case C10 summaries ([command-interface.md §17](../../emulator/design/control-interfaces/command-interface.md#17-monitoring)) | monitoring | `emulator.stats` 2 Hz, the rest on change |
 
