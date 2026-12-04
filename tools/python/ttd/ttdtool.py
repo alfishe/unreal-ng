@@ -6,7 +6,9 @@ Design: docs/inprogress/2026-11-08-ttd-branches/tools.md. Format: storage.md the
 Commands (every one takes a .ttd file or a recording folder unless noted):
 
     info <path>                       header, streams, parts, sizes per stream and per branch, segments
-    tree <path>                       the branch tree with the controller's records
+    tree <path>                       the branch tree with the controller's records (and the edits beside them)
+    meta <path> --branch B [--name N] [--tags T,..] [--add-tag T] [--remove-tag T] [--note S] [--pin | --unpin]
+         [--color 0..31 | none] [--apply]   edit a branch the way the emulator does: appended beside the recording
     validate <path> [--json]          everything the loader checks, the branch table, dependencies, the folder index
     extract <path> --branch B (--lineage | --subtree) -o OUT [--apply]
     prune <path> <criteria> [-o OUT] [--apply] [--force]
@@ -20,6 +22,10 @@ Commands (every one takes a .ttd file or a recording folder unless noted):
 Rules for every writing command: a dry run unless --apply (the plan printed first); never in place (a new file,
 written as OUT.partial and renamed; a folder's branches.tdx replaced by rename, tombstones before files go); a folder
 whose owner.pid names a running process is refused; the output is validated before success is reported.
+
+Branch edits (name, tags, note, pin, color) live beside the recording, never in the .ttd: a file's in FILE.meta, a
+folder's as meta records in branches.tdx (storage.md §4.2). Every command reads them as the emulator does; a file
+written from a session (extract, prune -o, join, recover) gets OUT.meta with the edits of the lines it keeps.
 
 Exit codes: 0 done (or a sound file), 1 problems found or the command refused, 2 bad arguments.
 
@@ -48,7 +54,8 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ttdlib import folder as fld                                                      # noqa: E402
-from ttdlib.session import (BranchedSession, Line, content_crcs, open_branched, read_branched,  # noqa: E402
+from ttdlib.session import (COLORS, BranchedSession, BranchMeta, Line, apply_meta, compact_meta,  # noqa: E402
+                            content_crcs, meta_record, meta_records_for, open_branched, read_branched,
                             validate_branched)
 from ttdlib.ttdcontainer import RECORD_HEADER, STREAM_NAMES, Container, TtdError     # noqa: E402
 from ttdlib.writer import ContainerWriter, copy_parts, stored_payload               # noqa: E402
@@ -66,6 +73,8 @@ class Loaded:
     session: BranchedSession
     folder: bool
     files: List[Path]
+    metas: List[bytes]                # the edits beside it (a file's .meta, a folder's index and its source's)
+    meta_note: str = ""               # why the edits could not be read ("" when fine or none)
 
 
 def load(path: Path) -> Loaded:
@@ -83,7 +92,35 @@ def load(path: Path) -> Loaded:
             raise TtdError(f"{path}: {e.strerror}") from e
         files, is_folder = [path], False
     c = open_branched(data)
-    return Loaded(path, data, c, read_branched(c), is_folder, files)
+    s = read_branched(c)
+    metas, note = (fld.folder_meta(path), "") if is_folder else fld.file_meta(path)
+    apply_meta(s, metas)
+    return Loaded(path, data, c, s, is_folder, files, metas, note)
+
+
+_HUES = ("red", "orange", "amber", "green", "teal", "blue", "violet", "pink")
+_TONES = ("soft", "light", "strong", "deep")
+
+
+def color_text(index: int) -> str:
+    """A branch color as the studio names it: "18 strong amber" (the tag palette, 8 hues by 4 tones)."""
+    if not 0 <= index < COLORS:
+        return "none"
+    return f"{index} {_TONES[index // len(_HUES)]} {_HUES[index % len(_HUES)]}"
+
+
+def meta_text(info: BranchMeta) -> str:
+    """The editable metadata of a record, only what is set."""
+    text = ""
+    if info.tags:
+        text += f"  tags {','.join(info.tags)}"
+    if info.note:
+        text += f"  note {json.dumps(info.note, ensure_ascii=False)}"
+    if info.color >= 0:
+        text += f"  color {color_text(info.color)}"
+    if info.pinned:
+        text += "  PINNED"
+    return text
 
 
 def stream_name(c: Container, sid: int) -> str:
@@ -102,7 +139,7 @@ def micros_text(micros: int) -> str:
 def line_label(line: Line) -> str:
     info = line.info
     if line.id == 0:
-        return "trunk"
+        return "trunk" + (f" '{info.name}'" if info and info.name and info.name != "trunk" else "")
     return f"branch {line.id}" + (f" '{info.name}'" if info and info.name else "")
 
 
@@ -118,6 +155,8 @@ def find_branch(s: BranchedSession, key: str) -> int:
             matches.append(line.id)
     if len(matches) == 1:
         return matches[0]
+    if not matches and key.lower() in ("trunk", "main"):
+        return 0   # the root by its usual names (the studio calls it main)
     if not matches:
         raise TtdError(f"no branch '{key}' (ids: {', '.join(str(i) for i in s.lines)})")
     raise TtdError(f"'{key}' names {len(matches)} branches ({matches}): use the id")
@@ -178,17 +217,16 @@ def tree_rows(s: BranchedSession) -> List[Tuple[int, str]]:
         line = s.lines[line_id]
         info = line.info
         if line_id == 0:
-            text = f"trunk  frames {line.checkpoints[0].frame}..{line.end_frame}"
+            text = f"{line_label(line)}  frames {line.checkpoints[0].frame}..{line.end_frame}"
+            if info:
+                text += meta_text(info)
         else:
             text = (f"[{line_id}] {info.name if info else '(no record)'}  fork {line.fork_frame}:{line.fork_t}  "
                     f"length {line.end_frame - line.fork_frame}")
             if info:
                 text += f"  created {micros_text(info.created_micros)} by {info.created_by or '-'}"
                 text += f"  run {info.run or '-'}  reason {info.reason or '-'}"
-                if info.tags:
-                    text += f"  tags {','.join(info.tags)}"
-                if info.pinned:
-                    text += "  PINNED"
+                text += meta_text(info)
                 text += f"  guid {info.guid_text}"
         if s.active_line() == line_id:
             text += "  (active)"
@@ -205,7 +243,7 @@ def cmd_tree(args) -> int:
     ld = load(Path(args.path))
     for _, row in tree_rows(ld.session):
         print(row)
-    for note in ld.session.notes:
+    for note in ld.session.notes + ([ld.meta_note] if ld.meta_note else []):
         print(f"note: {note}")
     return 0
 
@@ -222,7 +260,9 @@ def branch_stats(ld: Loaded) -> List[dict]:
         out.append({"line": line.id, "name": info.name if info else ("trunk" if line.id == 0 else ""),
                     "parent": line.parent, "frames": line.end_frame - line.checkpoints[0].frame + 1,
                     "checkpoints": len(line.checkpoints), "parts": len(line.parts), "bytes": own,
-                    "unique_bytes": unique, "shared_bytes": shared})
+                    "unique_bytes": unique, "shared_bytes": shared,
+                    "tags": list(info.tags) if info else [], "note": info.note if info else "",
+                    "pinned": bool(info and info.pinned), "color": info.color if info else -1})
     return out
 
 
@@ -323,6 +363,7 @@ def folder_problems(folder: Path) -> List[str]:
 def cmd_validate(args) -> int:
     path = Path(args.path)
     problems: List[str] = []
+    notes: List[str] = []       # not problems: the edits beside a recording are never needed to load it
     if path.is_dir():
         problems += folder_problems(path)
         try:
@@ -335,16 +376,21 @@ def cmd_validate(args) -> int:
         problems += validate_branched(data)
         try:
             c = open_branched(data)
-            ld = Loaded(path, data, c, read_branched(c), False, [path])
+            metas, note = fld.file_meta(path)
+            ld = Loaded(path, data, c, read_branched(c), False, [path], metas, note)
+            if note:
+                notes.append(f"the branch edits are not read: {note} (the file loads as saved)")
             problems += branch_problems(ld)
         except TtdError:
             pass
     if args.json:
-        print(json.dumps({"path": str(path), "sound": not problems, "problems": problems}, indent=2))
+        print(json.dumps({"path": str(path), "sound": not problems, "problems": problems, "notes": notes}, indent=2))
     else:
         print(f"{path}: {'sound' if not problems else f'{len(problems)} problem(s)'}")
         for p in problems:
             print(f"  {p}")
+        for n in notes:
+            print(f"  note: {n}")
     return 0 if not problems else 1
 
 
@@ -397,6 +443,11 @@ def replace_file(target: Path, data: bytes) -> None:
 
 
 def finish_write(args, out: Path, data: bytes, original: BranchedSession, keep: Sequence[int], what: str) -> int:
+    """Write @p data to @p out (validated), and OUT.meta with the edits of the kept lines when there are any."""
+    sidecar = meta_records_for(original, list(keep))
+    side = fld.meta_path(out)
+    if side.exists():
+        raise TtdError(f"{side} exists: it would give the new file another file's edits (move it away)")
     problems = check_output(data, original, keep)
     if problems:
         print(f"refused: the {what} would not validate:")
@@ -404,14 +455,21 @@ def finish_write(args, out: Path, data: bytes, original: BranchedSession, keep: 
             print(f"  {p}")
         return 1
     if not args.apply:
-        print(f"dry run: would write {out} ({len(data)} bytes, lines {sorted(keep)}); --apply writes it")
+        print(f"dry run: would write {out} ({len(data)} bytes, lines {sorted(keep)})"
+              + (f" and {side.name} ({len(sidecar)} branch edit(s))" if sidecar else "") + "; --apply writes it")
         return 0
     write_new(out, data)
     again = check_output(out.read_bytes(), original, keep)
     if again:
         print(f"{out}: written but does not validate: {again}")
         return 1
-    print(f"wrote {out}: {len(data)} bytes, lines {sorted(keep)}; validated")
+    if sidecar:
+        write_new(side, fld.write_meta_file(sidecar, open_branched(data).zstd_version))
+        if fld.file_meta(out) != (compact_meta(sidecar), ""):
+            print(f"{side}: written but reads back wrong")
+            return 1
+    print(f"wrote {out}: {len(data)} bytes, lines {sorted(keep)}"
+          + (f", {side.name} with {len(sidecar)} branch edit(s)" if sidecar else "") + "; validated")
     return 0
 
 
@@ -550,6 +608,101 @@ def cmd_prune(args) -> int:
     return 0
 
 
+def split_tags(text: str) -> List[str]:
+    out: List[str] = []
+    for t in text.split(","):
+        t = t.strip()
+        if t and t not in out:
+            out.append(t)
+    return out
+
+
+def edited_meta(s: BranchedSession, line: Line, args) -> BranchMeta:
+    """The branch's metadata with the edits of @p args (branch-update's rules: a name unique, tags a set, color
+    0..31 or none). Raises TtdError."""
+    info = line.info
+    if info is None:
+        if line.id != 0:
+            raise TtdError(f"{line_label(line)} has no record (no GUID to name it by): it cannot be edited")
+        info = BranchMeta(name="trunk")
+    m = BranchMeta(**vars(info))
+    m.tags = list(info.tags)
+    if args.name is not None:
+        name = args.name.strip()
+        if not name:
+            raise TtdError("a name cannot be empty")
+        clash = [l.id for l in s.lines.values() if l.id != line.id and l.info and l.info.name == name]
+        if clash:
+            raise TtdError(f"a branch is already named '{name}' (branch {clash[0]})")
+        m.name = name
+    if args.tags is not None:
+        m.tags = split_tags(args.tags)
+    for t in split_tags(",".join(args.add_tag or [])):
+        if t not in m.tags:
+            m.tags.append(t)
+    for t in split_tags(",".join(args.remove_tag or [])):
+        if t in m.tags:
+            m.tags.remove(t)
+    if args.note is not None:
+        m.note = args.note
+    if args.pin:
+        m.pinned = True
+    if args.unpin:
+        m.pinned = False
+    if args.color is not None:
+        text = args.color.strip().lower()
+        if text in ("none", "null", "-1", ""):
+            m.color = -1
+        elif text.isdigit() and int(text) < COLORS:
+            m.color = int(text)
+        else:
+            raise TtdError(f"color '{args.color}': 0..{COLORS - 1} or none")
+    return m
+
+
+def cmd_meta(args) -> int:
+    path = Path(args.path)
+    fld.refuse_live(path)
+    ld = load(path)
+    s = ld.session
+    line = s.lines[find_branch(s, args.branch)]
+    before = line.info
+    m = edited_meta(s, line, args)
+    record = meta_record(m, line.id == 0)
+    print(f"{line_label(line)}:{meta_text(before) if before else ''}  ->  name {m.name}{meta_text(m)}")
+    if ld.folder:
+        target = path / fld.INDEX_FILE
+        intact = False
+        if target.is_file():
+            try:
+                intact = not fld.read_index(target.read_bytes()).damaged
+            except TtdError:
+                intact = False
+        base = target.read_bytes() if intact else fld.rebuilt_index(path)
+        data = fld.append_records(base, [record])
+        how = "append a meta record to" + ("" if intact else " (rebuilt first: missing or damaged)")
+    else:
+        target = fld.meta_path(path)
+        # Written anew from what it held (TTDBranchMetaFile::Append): a damaged tail loses only itself, a foreign or
+        # unreadable file holds nothing
+        data = fld.write_meta_file(ld.metas + [record], ld.container.zstd_version)
+        how = "write" + (f" (the old one: {ld.meta_note}; its complete records kept)" if ld.meta_note else "")
+    if not args.apply:
+        print(f"dry run: would {how} {target}; --apply does it")
+        return 0
+    if target.exists():
+        replace_file(target, data)
+    else:
+        write_new(target, data)
+    after = load(path).session.lines[line.id].info
+    if after is None or (after.name, after.tags, after.note, after.pinned, after.color) != \
+            (m.name, m.tags, m.note, m.pinned, m.color):
+        print(f"{target}: written but the branch reads back otherwise")
+        return 1
+    print(f"wrote {target}; validated")
+    return 0
+
+
 def cmd_join(args) -> int:
     path, out = Path(args.path), Path(args.output)
     if not fld.is_recording_folder(path):
@@ -563,6 +716,7 @@ def cmd_join(args) -> int:
         print(f"  {f}")
     data = fld.join_files(files)
     s = read_branched(open_branched(data))
+    apply_meta(s, fld.folder_meta(path))   # the folder's edits go with it (OUT.meta)
     return finish_write(args, out, data, s, list(s.lines), "joined file")
 
 
@@ -675,6 +829,7 @@ def cmd_recover(args) -> int:
         base += len(keep)
     data = w.finalize()
     s = read_branched(open_branched(data))
+    apply_meta(s, fld.folder_meta(path))
     print("recoverable:")
     for line in s.lines.values():
         print(f"  {line_label(line):32s} frames {line.checkpoints[0].frame}..{line.end_frame} "
@@ -801,6 +956,20 @@ def parser() -> argparse.ArgumentParser:
         s = sub.add_parser(name, help=helptext)
         s.add_argument("path")
         s.set_defaults(fn=fn)
+    s = sub.add_parser("meta", help="edit a branch's name, tags, note, pin, color (beside the recording)")
+    s.add_argument("path")
+    s.add_argument("--branch", required=True, help="id, GUID (or 8+ leading hex digits) or name; 0 the trunk")
+    s.add_argument("--name")
+    s.add_argument("--tags", help="the whole set, comma separated ('' none)")
+    s.add_argument("--add-tag", action="append", metavar="TAG")
+    s.add_argument("--remove-tag", action="append", metavar="TAG")
+    s.add_argument("--note")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--pin", action="store_true")
+    g.add_argument("--unpin", action="store_true")
+    s.add_argument("--color", help=f"0..{COLORS - 1} (the tag palette) or none")
+    s.add_argument("--apply", action="store_true")
+    s.set_defaults(fn=cmd_meta)
     s = sub.add_parser("validate", help="everything the loader checks, plus branches and the folder index")
     s.add_argument("path")
     s.add_argument("--json", action="store_true")

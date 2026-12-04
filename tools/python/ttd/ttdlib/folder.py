@@ -10,8 +10,14 @@ JoinSessionFiles (core/src/debugger/ttd/engine/ttdrecordingwriter.cpp):
   a part of its own (a prune's delete records share one). Kinds: 1 create (the
   branch table's create record), 2 source {Str path, Varint size, 16-byte UUID},
   3 delete {Varint line}, 4 segment {Str file, Varint line, Varint firstFrame,
-  Varint frameSpan, Varint parts, Varint bytes}. A cut or damaged part ends
-  the list; the complete records before it count.
+  Varint frameSpan, Varint parts, Varint bytes}, 5 meta {U8 flags (bit 0 the
+  trunk's), the branch's whole record: an edit of its name, tags, note, pin,
+  color; per branch the last one counts}. A cut or damaged part ends the list;
+  the complete records before it count.
+- A loaded session file's edits go to "<file>.meta" beside it (run.ttd ->
+  run.ttd.meta): the same container holding meta records only. The .ttd is
+  never rewritten; a missing or damaged sidecar or index is never fatal (the
+  file loads with the metadata it was saved with).
 - The join copies every part as stored, renumbering parts; the header is the
   first file's plus the streams later files declare; a damaged part refuses.
 
@@ -31,7 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Set, Tuple
 
-from .session import BRANCH_TABLE, Create, known_stream, parse_create
+from .session import BRANCH_TABLE, META_KIND, Create, compact_meta, known_stream, parse_create
 from .ttdcontainer import Reader, StreamDesc, TtdContainerError, TtdError, open_container, read_record
 from .writer import ContainerWriter, stored_payload, string, varint
 
@@ -39,7 +45,8 @@ OWNER_FILE = "owner.pid"
 INDEX_FILE = "branches.tdx"
 KEEP_DAYS = 7                              # kCrashedRecordingKeep
 
-INDEX_CREATE, INDEX_SOURCE, INDEX_DELETE, INDEX_SEGMENT = 1, 2, 3, 4
+INDEX_CREATE, INDEX_SOURCE, INDEX_DELETE, INDEX_SEGMENT, INDEX_META = 1, 2, 3, 4, META_KIND
+META_SUFFIX = ".meta"                      # kBranchMetaSuffix
 _TAIL = "cut or damaged tail"
 _SEGMENT = re.compile(r"^segment-(\d{1,9})(?:-b(\d{1,9}))?\.ttd$")
 
@@ -129,6 +136,7 @@ class BranchIndex:
     creates: List[bytes] = field(default_factory=list)
     deleted: Set[int] = field(default_factory=set)
     segments: List[Segment] = field(default_factory=list)
+    metas: List[bytes] = field(default_factory=list)   # meta records (kind byte included), in order
     records: int = 0
     damaged: str = ""                       # why the list ended early ("" when it did not)
     zstd_version: int = 0
@@ -159,6 +167,10 @@ def read_index(data: bytes) -> BranchIndex:
                 elif kind == INDEX_SEGMENT:
                     out.segments.append(Segment(r.string(), r.varint(), r.varint(), r.varint(), r.varint(),
                                                 r.varint()))
+                elif kind == INDEX_META:
+                    if len(payload) < 2:
+                        raise ValueError("a meta record without its flags")
+                    out.metas.append(payload)
                 out.records += 1
             except ValueError as e:
                 out.damaged = f"part {part.index}: {e}"
@@ -213,12 +225,21 @@ def write_index(content: BranchIndex, zstd_version: int) -> bytes:
         add(segment_record(seg))
     for rest in content.creates[create:]:
         add(rest)
+    # The branches' edits after them (a record names its branch by GUID: the order does not matter)
+    for meta in compact_meta(content.metas):
+        add(meta)
     return w.unfinalized()
 
 
 def append_deletes(data: bytes, lines: List[int]) -> bytes:
     """@p data (branches.tdx) with one more part holding a delete record per line (TTDRecordingFolder::DeleteLines).
     The new part continues the file's numbering; a damaged tail is dropped first."""
+    return append_records(data, [delete_record(line) for line in lines], one_part=True)
+
+
+def append_records(data: bytes, records: List[bytes], one_part: bool = False) -> bytes:
+    """@p data (branches.tdx or a .meta) with @p records appended, each a part of its own (NoteBranchMeta) or all
+    in one (@p one_part). The new parts continue the file's numbering; a damaged tail is dropped first."""
     c = open_container(data, lambda sid: sid == BRANCH_TABLE)
     good = [p for p in c.parts if not p.damaged]
     # Re-emit the complete parts as stored, then the new one: the result is what an append to an intact file gives
@@ -227,10 +248,70 @@ def append_deletes(data: bytes, lines: List[int]) -> bytes:
         for rec in part.physical:
             w.add_stored(rec.stream_id, rec.flags, stored_payload(c, rec), rec.raw_size)
         w.end_part(part.first_frame, part.frame_count, part.branch, part.dependencies, part.extra)
-    for line in lines:
-        w.add_record(BRANCH_TABLE, delete_record(line))
-    w.end_part()
+    for record in records:
+        w.add_record(BRANCH_TABLE, record)
+        if not one_part:
+            w.end_part()
+    if one_part:
+        w.end_part()
     return w.unfinalized()
+
+
+# ---------------------------------------------------------------------------
+# Branch edits: the .meta sidecar of a file, the meta records of a folder
+# ---------------------------------------------------------------------------
+
+def meta_path(path: Path) -> Path:
+    """The sidecar of the session file @p path: run.ttd -> run.ttd.meta."""
+    return path.with_name(path.name + META_SUFFIX)
+
+
+def read_meta_file(data: bytes) -> BranchIndex:
+    """A .meta read back (TTDBranchMetaFile::Read): its records in .metas, damage in .damaged. Raises
+    TtdContainerError when it is not a container."""
+    return read_index(data)
+
+
+def write_meta_file(records: List[bytes], zstd_version: int) -> bytes:
+    """A .meta holding @p records compacted (the last per branch), each a part (TTDBranchMetaFile::Append's first
+    write in a process)."""
+    w = ContainerWriter(0, b"\0" * 16, 0, zstd_version, [StreamDesc(BRANCH_TABLE, 1, True, "branch-meta")], b"")
+    for meta in compact_meta(records):
+        w.add_record(BRANCH_TABLE, meta)
+        w.end_part()
+    return w.unfinalized()
+
+
+def file_meta(path: Path) -> Tuple[List[bytes], str]:
+    """The edits beside the session file @p path, and why they could not be read ("" when fine or missing)."""
+    side = meta_path(path)
+    if not side.is_file():
+        return [], ""
+    try:
+        index = read_meta_file(side.read_bytes())
+    except (OSError, TtdContainerError) as e:
+        return [], f"{side}: {e}"
+    return index.metas, (f"{side}: {index.damaged}" if index.damaged else "")
+
+
+def folder_meta(folder: Path, depth: int = 0) -> List[bytes]:
+    """The edits a recording folder's session carries (CollectFolderMeta): its source's first (a folder's index, a
+    file's sidecar), then its own index's; a damaged index gives none."""
+    tdx = folder / INDEX_FILE
+    if depth > 16 or not tdx.is_file():
+        return []
+    try:
+        index = read_index(tdx.read_bytes())
+    except (OSError, TtdContainerError):
+        return []
+    out: List[bytes] = []
+    if index.source:
+        src = Path(index.source.path)
+        if src.is_dir():
+            out += folder_meta(src, depth + 1)
+        else:
+            out += file_meta(src)[0]
+    return out + index.metas
 
 
 # ---------------------------------------------------------------------------
@@ -297,7 +378,7 @@ def index_from_files(folder: Path) -> BranchIndex:
 
 
 def rebuilt_index(folder: Path) -> bytes:
-    """branches.tdx written again from the files, keeping the old one's deletes and source (RebuildBranchIndex).
+    """branches.tdx written again from the files, keeping the old one's deletes, source and edits (RebuildBranchIndex).
     The zstd version is the old index's, else the first segment's (what the emulator that recorded wrote)."""
     content = index_from_files(folder)
     zstd_version = 0
@@ -305,7 +386,7 @@ def rebuilt_index(folder: Path) -> bytes:
     if tdx.is_file():
         try:
             old = read_index(tdx.read_bytes())
-            content.deleted, content.source = old.deleted, old.source
+            content.deleted, content.source, content.metas = old.deleted, old.source, old.metas
             zstd_version = old.zstd_version
         except TtdContainerError:
             pass

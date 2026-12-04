@@ -47,6 +47,7 @@ BRANCH_FIRST, BRANCH_LAST = 0x0201, 0x023F
 BRANCH_FRAME_FIRST, BRANCH_FRAME_LAST = 0x0240, 0x027F
 FRAME_FIRST, FRAME_LAST = 0x0100, 0x013F
 ENGINE_STREAMS = {1, 2, 3, 5, 6, 7, 13, 14, 15, 16}   # 2: piece tables (a folder's segment files), read past
+COLORS = 32                # the tag palette a branch color indexes (ttdbranchtable.h)
 BRANCH_STATE = 18          # holderstream::kBranchState: U8 1, Varint active line, the trunk's branch record
 TIME_ANCHOR_BYTES = 24
 NO_LINE = 0xFFFFFFFF
@@ -118,7 +119,9 @@ def encode_create(c: Create) -> bytes:
 
 @dataclass
 class BranchMeta:
-    """The controller's branch record, version 1 (ttdcontrollersessionfile.cpp WriteBranchRecord)."""
+    """The controller's branch record, version 1 (ttdcontrollersessionfile.cpp WriteBranchRecord): identity,
+    metadata, end, then the color as an optional trailing field (Varint color + 1, 0 = none; an older record ends
+    before it)."""
     guid: bytes = b"\0" * 16
     name: str = ""
     created_micros: int = 0
@@ -130,6 +133,7 @@ class BranchMeta:
     pinned: bool = False
     end_frame: int = 0
     end_t: int = 0
+    color: int = -1                     # the tag palette's index 0..31, -1 none (the studio's default color)
 
     @property
     def guid_text(self) -> str:
@@ -151,6 +155,13 @@ def parse_meta(payload: bytes) -> Optional[BranchMeta]:
         m.note = r.string()
         m.pinned = r.u8() != 0
         m.end_frame, m.end_t = r.varint(), r.varint()
+        # The trailing color, when the writer had it: out of the palette reads as none (ReadBranchRecord)
+        if r.left() > 0:
+            try:
+                color = r.varint()
+                m.color = color - 1 if 1 <= color <= COLORS else -1
+            except ValueError:
+                m.color = -1
         return m
     except ValueError:
         return None
@@ -162,7 +173,8 @@ def encode_meta(m: BranchMeta) -> bytes:
         string(m.run) + string(m.reason) + varint(len(m.tags))
     for t in m.tags:
         out += string(t)
-    return out + string(m.note) + bytes([1 if m.pinned else 0]) + varint(m.end_frame) + varint(m.end_t)
+    return out + string(m.note) + bytes([1 if m.pinned else 0]) + varint(m.end_frame) + varint(m.end_t) + \
+        varint(m.color + 1 if 0 <= m.color < COLORS else 0)
 
 
 # ---------------------------------------------------------------------------
@@ -182,9 +194,18 @@ class Line:
     base: Dict[Tuple[int, int], int] = field(default_factory=dict)   # tables under the first checkpoint's changes
     holder: Dict[int, bytes] = field(default_factory=dict)
 
+    edit: Optional[BranchMeta] = None   # the metadata after the edits beside the file (apply_meta)
+    trunk_record: bytes = b""           # the trunk's record from the branch state (line 0 only)
+
+    @property
+    def saved_info(self) -> Optional[BranchMeta]:
+        """The metadata the file holds: the create record's, the trunk's from the branch state."""
+        return parse_meta(self.trunk_record if self.id == 0 else self.meta)
+
     @property
     def info(self) -> Optional[BranchMeta]:
-        return parse_meta(self.meta)
+        """The metadata as the emulator shows it: the file's with the edits beside it applied."""
+        return self.edit if self.edit is not None else self.saved_info
 
     @property
     def end_frame(self) -> int:
@@ -485,6 +506,16 @@ def read_branched(c: Container) -> BranchedSession:
         s.parts_loaded += 1
     if 0 not in s.lines or not s.lines[0].checkpoints:
         raise TtdError(s.stopped_at or "the file holds no checkpoint")
+    # The trunk's record: in the branch state after the active line (a file of one line has it when its trunk was
+    # edited; RestoreTrunkState)
+    if 0 in s.lines and s.holder.get(BRANCH_STATE):
+        try:
+            r = Reader(s.holder[BRANCH_STATE])
+            if r.u8() == 1:
+                r.varint()
+                s.lines[0].trunk_record = r.take(r.left())
+        except ValueError:
+            pass
     return s
 
 
@@ -567,3 +598,65 @@ def validate_branched(data: bytes) -> List[str]:
         if len(cache) > 4096:
             cache.clear()
     return problems
+
+
+# ---------------------------------------------------------------------------
+# Edits beside the file: meta records (TimeTravelController::ApplyBranchMeta)
+# ---------------------------------------------------------------------------
+
+META_KIND = 5                       # kBranchIndexMeta: U8 5, U8 flags, the branch's whole record
+META_TRUNK = 1                      # kBranchMetaTrunk: the flag of the trunk's record
+_GUID_AT, _GUID_SIZE = 3, 16
+
+
+def meta_record(m: BranchMeta, trunk: bool) -> bytes:
+    """A meta record: an edit of one branch (the trunk by its flag, the others by the GUID in the record)."""
+    return bytes([META_KIND, META_TRUNK if trunk else 0]) + encode_meta(m)
+
+
+def compact_meta(records: List[bytes]) -> List[bytes]:
+    """The records that count: the last per branch, in the order of those last ones (CompactBranchMeta);
+    malformed ones dropped."""
+    def key(r: bytes) -> bytes:
+        return b"trunk" if r[1] & META_TRUNK else r[_GUID_AT:_GUID_AT + _GUID_SIZE]
+    good = [r for r in records if len(r) >= _GUID_AT + _GUID_SIZE and r[0] == META_KIND]
+    last = {key(r): i for i, r in enumerate(good)}
+    return [r for i, r in enumerate(good) if last[key(r)] == i]
+
+
+def apply_meta(s: BranchedSession, records: List[bytes]) -> int:
+    """The edits applied to the session's lines (Line.edit), as the emulator applies them at load: the name when
+    given, note, tags, pin and color; a record whose branch the session lacks is skipped. Returns how many applied."""
+    by_guid = {}
+    for line in s.lines.values():
+        saved = line.saved_info
+        if saved is not None:
+            by_guid[saved.guid] = line
+    applied = 0
+    for record in compact_meta(records):
+        m = parse_meta(record[2:])
+        if m is None:
+            continue
+        line = s.lines.get(0) if record[1] & META_TRUNK else by_guid.get(m.guid)
+        if line is None:
+            continue
+        base = line.info or BranchMeta(name="trunk" if line.id == 0 else "")
+        base = BranchMeta(**vars(base))
+        taken = any(other is not line and other.info and other.info.name == m.name for other in s.lines.values())
+        if m.name and not taken:   # a name another branch has is skipped (the emulator logs it)
+            base.name = m.name
+        base.note, base.tags, base.pinned, base.color = m.note, list(m.tags), m.pinned, m.color
+        line.edit = base
+        applied += 1
+    return applied
+
+
+def meta_records_for(s: BranchedSession, lines: Optional[List[int]] = None) -> List[bytes]:
+    """The edited lines' metadata as meta records (a sidecar for a file written from the session), @p lines only
+    when given."""
+    out = []
+    for line in s.lines.values():
+        if line.edit is None or (lines is not None and line.id not in lines):
+            continue
+        out.append(meta_record(line.edit, line.id == 0))
+    return out

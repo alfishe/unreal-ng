@@ -222,6 +222,11 @@ Option (b) + (c) of §4.1, with these choices:
   session loads from the `.ttd` alone, with the metadata it was saved with (a log line, no refusal, no warning to
   the user; the index is rebuilt as before). A meta record that cannot be written (a read-only folder, a full disk)
   never fails the edit: it applies in memory (Save As keeps it), with a log line.
+- **The Python tools** (`tools/python/ttd`, ttdlib and `ttdtool.py`) read the color, kind 5 records and sidecars the
+  same way (the last per branch, unknown GUIDs skipped, a damaged store never fatal), and write them as the emulator
+  does: `ttdtool.py meta` edits a branch (a file's sidecar written anew, compacted; a folder's index appended), and a
+  file a command writes from a session gets `<out>.meta` with the kept lines' edits. Checked both ways against the
+  emulator (2026-12-04).
 - **Delete:** the delete records are appended, then the lines' files removed. `Segments()` skips the files of
   deleted lines; `TTDRecordingFolder::Open` deletes them (a crash between the record and the removal).
 - **Join:** the header declares the union of the files' streams (a branch file declares the branch table and the

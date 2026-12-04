@@ -19,9 +19,9 @@ python3 ttdtool.py tree session.ttd
 |---|---|
 | `ttdtool.py` | the command line |
 | `ttdlib/ttdcontainer.py` | the container and the trunk-only reader (moved from the analyzer; it uses it too) |
-| `ttdlib/session.py` | the branch-aware read, rule for rule as the engine's loader; branch records; content CRCs |
+| `ttdlib/session.py` | the branch-aware read, rule for rule as the engine's loader; branch records (with the color); the edits beside a file applied (meta records); content CRCs |
 | `ttdlib/writer.py` | the container writer, byte for byte as the C++ one (verbatim part copy, index, trailer) |
-| `ttdlib/folder.py` | recording folders: segment names, `branches.tdx`, owner pid, the join, crashed folders |
+| `ttdlib/folder.py` | recording folders: segment names, `branches.tdx` (meta records too), a file's `.meta` sidecar, owner pid, the join, crashed folders |
 | `tests/` | pytest over the C++-written fixtures in `testdata/ttd/branches/` |
 
 Every error the library or the tool raises on purpose is a `ttdlib.TtdError`; damaged input never raises anything
@@ -34,7 +34,8 @@ A `<path>` is a `.ttd` file or a recording folder (a folder is joined in memory,
 | Command | Does |
 |---|---|
 | `info <path>` | header, stream totals, parts, each line's frames, checkpoints, parts and bytes; a folder's segments |
-| `tree <path>` | the branch tree: id, name, fork frame and T, length, created, by, run, reason, tags, pinned, GUID, the active branch |
+| `tree <path>` | the branch tree: id, name, fork frame and T, length, created, by, run, reason, tags, note, color, pinned, GUID, the active branch; the trunk's edited name and metadata too |
+| `meta <path> --branch B [--name N] [--tags T,..] [--add-tag T] [--remove-tag T] [--note S] [--pin \| --unpin] [--color 0..31 \| none]` | edits a branch as the emulator's `branch-update` does (a name unique, tags a set, a color of the tag palette or none). B is an id, GUID, name, or `trunk` / `main` for the root. A file's edit is written to `FILE.meta` (the old records compacted, the new one after), a folder's appended to `branches.tdx` as a meta record; the `.ttd` is never written |
 | `validate <path> [--json]` | everything the loader checks (every part, every branch's create and fork), every version decoded to its CRC, the branch table (cycles, parents, forks inside the parent, unique GUIDs), each part's dependencies inside its lineage, a folder's `branches.tdx` against its files. Exit 1 on any problem |
 | `stats <path> [--json]` | per line: frames, checkpoints, parts, bytes, unique bytes (what deleting it with its descendants frees), shared bytes (its ancestors') |
 | `extract <path> --branch B [--lineage \| --subtree] -o OUT` | a new file with the trunk and B's ancestors whole and B (`--subtree`: and every descendant). Parts are copied verbatim, branch ids kept, the index rewritten |
@@ -45,7 +46,14 @@ A `<path>` is a `.ttd` file or a recording folder (a folder is joined in memory,
 | `gc [--root DIR] [--older-than DAYS]` | recording folders under `~/.unreal-ng/ttd` (or DIR) whose `owner.pid` names no running process and whose newest file is older than DAYS (default 7), each listed by name with its age from `stat`. Saved `.ttd` files in the root are never touched |
 | `flatten <path> --branch B -o OUT [--url URL]` | a branch's lineage as one linear file: needs the C++ engine, so it asks a running emulator over the WebAPI (create an instance of the recorded model, take `/control/session`, `ttd/load`, switch to B, `ttd/dump` with `lineage=true`, delete the instance). Without an emulator it says so (`extract --lineage` gives a branched file instead) |
 
-Rules for every command that writes (`extract`, `prune`, `join`, `reindex`, `recover -o`, `gc`, `flatten`):
+Branch edits (name, tags, note, pin, color) are never in the `.ttd`: a file's are in `FILE.meta` beside it, a
+folder's are meta records (kind 5) in its `branches.tdx`, the last per branch counting
+([storage.md §4.2](../../../docs/inprogress/2026-11-08-ttd-branches/storage.md)). Every command reads them as the
+emulator does (`tree`, `stats`, `prune` criteria, `find` by name), a damaged or missing one only loses the edits
+(`validate` notes it, the recording stays sound). A file written from a session (`extract`, `prune -o`, `join`,
+`recover -o`) gets `OUT.meta` with the edits of the lines it keeps; an `OUT.meta` already there is refused.
+
+Rules for every command that writes (`extract`, `prune`, `join`, `reindex`, `recover -o`, `gc`, `flatten`, `meta`):
 
 - a dry run unless `--apply`: the plan (lines, files, bytes) is printed and nothing changes;
 - never in place: a new file is written as `OUT.partial`, synced and renamed; an existing `OUT` is refused; a
@@ -64,6 +72,7 @@ python3 ttdtool.py extract testdata/ttd/branches/deep-lineage.ttd --branch side 
 python3 ttdtool.py prune testdata/ttd/branches/many-short.ttd --run run-1 -o scratch/pruned.ttd   # the plan
 python3 ttdtool.py join testdata/ttd/branches/folder-crashed -o scratch/crashed.ttd --apply
 python3 ttdtool.py gc --older-than 14                                                            # the list
+python3 ttdtool.py meta scratch/side.ttd --branch side --color 18 --add-tag boss --apply           # scratch/side.ttd.meta
 ```
 
 ## Fixtures

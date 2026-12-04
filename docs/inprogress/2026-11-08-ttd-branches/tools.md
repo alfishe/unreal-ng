@@ -60,6 +60,7 @@ tools/python/ttd/
 | `recover <folder>` | what a crashed recording keeps, per branch | - (or `-o` a joined file) |
 | `gc <ttd root> --older-than <days> [--apply]` | crashed folders older than N days: listed by explicit names with their ages from `stat`, deleted only with `--apply` | deletes folders |
 | `stats <file|folder> [--json]` | per branch: frames, bytes on disk, unique bytes (what deleting it frees), shared bytes | - |
+| `meta <file|folder> --branch B [--name] [--tags] [--add-tag] [--remove-tag] [--note] [--pin\|--unpin] [--color]` | edit a branch's name, tags, note, pin, color as `branch-update` does: a file's in `<file>.meta`, a folder's a kind 5 record in `branches.tdx` (storage.md §4.2); every command reads them, written files carry them in `<out>.meta` | writes the sidecar / appends to the index |
 
 Rules for every writing command:
 
