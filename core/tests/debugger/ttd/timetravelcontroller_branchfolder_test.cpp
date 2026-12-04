@@ -624,3 +624,84 @@ TEST_F(TimeTravelController_BranchFolder_Test, AFolderCutByACrashLoads)
         _ttd->InvalidateSession("next round");
     }
 }
+
+/// Branch edits on a live recording are appended to branches.tdx at once (meta records, storage.md §5.2): a crash
+/// keeps them, the recovered folder loads with them
+TEST_F(TimeTravelController_BranchFolder_Test, EditsAreAppendedAndSurviveRecovery)
+{
+    RecordTree();
+    const std::string folder = Folder();
+    ASSERT_FALSE(folder.empty());
+    const ttd::TTDGuid guid1 = _ttd->Branches().Get(1)->guid;
+    std::string error;
+    ttd::TTDBranchUpdate edit;
+    edit.name = "edited";
+    edit.tags = std::vector<std::string>{"x", "y"};
+    edit.color = 4;
+    ASSERT_TRUE(_ttd->UpdateBranch(1, edit, error)) << error;
+    ttd::TTDBranchUpdate trunk;
+    trunk.color = 2;
+    trunk.note = "the first history";
+    ASSERT_TRUE(_ttd->UpdateBranch(ttd::kTTDTrunk, trunk, error)) << error;
+
+    ttd::TTDBranchIndex index;
+    ASSERT_TRUE(ttd::TTDRecordingFolder::ReadBranchIndex(FileHelper::PathCombine(folder, ttd::kBranchIndexFile), index,
+                                                         error))
+        << error;
+    EXPECT_EQ(index.metas.size(), 2u) << "one meta record per edit";
+
+    // The crash's state: the folder as it is; recovered, loaded and named
+    _ttd->WaitShadowFiles();
+    const std::string copy = CopyFolder(folder, "ttd-branch-folder-meta");
+    ASSERT_TRUE(LoadFolder(copy, error)) << error;
+    _ttd->SetSessionSourcePath(copy);
+    const ttd::TTDBranchInfo* b = _ttd->Branches().FindGuid(guid1);
+    ASSERT_NE(b, nullptr);
+    EXPECT_EQ(b->meta.name, "edited");
+    EXPECT_EQ(b->meta.tags, (std::vector<std::string>{"x", "y"}));
+    EXPECT_EQ(b->meta.color, 4);
+    EXPECT_EQ(_ttd->Branches().Trunk().meta.color, 2);
+    EXPECT_EQ(_ttd->Branches().Trunk().meta.note, "the first history");
+}
+
+/// Renaming the trunk of a recording without branches creates branches.tdx (the segments, then the meta record):
+/// the folder still loads whole and the name survives
+TEST_F(TimeTravelController_BranchFolder_Test, RenamingTheTrunkAloneSurvives)
+{
+    RecordTrunk();
+    const std::string folder = Folder();
+    ASSERT_FALSE(folder.empty());
+    const size_t checkpoints = _ttd->GetCheckpointCount();
+    std::string error;
+    ttd::TTDBranchUpdate edit;
+    edit.name = "main";
+    ASSERT_TRUE(_ttd->UpdateBranch(ttd::kTTDTrunk, edit, error)) << error;
+    ASSERT_TRUE(fs::exists(FileHelper::ToFsPath(FileHelper::PathCombine(folder, ttd::kBranchIndexFile))));
+
+    _ttd->WaitShadowFiles();
+    const std::string copy = CopyFolder(folder, "ttd-branch-folder-trunk-meta");
+    ASSERT_TRUE(LoadFolder(copy, error)) << error;
+    _ttd->SetSessionSourcePath(copy);
+    EXPECT_EQ(_ttd->Branches().Count(), 1u);
+    EXPECT_EQ(_ttd->GetCheckpointCount(), checkpoints);
+    EXPECT_EQ(_ttd->Branches().Trunk().meta.name, "main");
+}
+
+/// branches.tdx is never needed for the edits' sake: deleted, the folder loads with the names its files hold
+TEST_F(TimeTravelController_BranchFolder_Test, AFolderWithoutItsIndexLoadsAsRecorded)
+{
+    RecordTree();
+    const std::string folder = Folder();
+    const std::string name1 = _ttd->Branches().Get(1)->meta.name;
+    std::string error;
+    ttd::TTDBranchUpdate edit;
+    edit.name = "edited";
+    ASSERT_TRUE(_ttd->UpdateBranch(1, edit, error)) << error;
+    _ttd->WaitShadowFiles();
+    const std::string copy = CopyFolder(folder, "ttd-branch-folder-no-index");
+    fs::remove(FileHelper::ToFsPath(FileHelper::PathCombine(copy, ttd::kBranchIndexFile)));
+    ASSERT_TRUE(LoadFolder(copy, error)) << error;
+    _ttd->SetSessionSourcePath(copy);
+    ASSERT_EQ(_ttd->Branches().Count(), 3u);
+    EXPECT_EQ(_ttd->Branches().Get(1)->meta.name, name1);
+}

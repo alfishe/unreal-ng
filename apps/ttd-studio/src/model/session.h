@@ -156,8 +156,22 @@ public:
     {
         return _position.valid && _position.state == QLatin1String("recording");
     }
-    /// Switches to the branch, then seeks to the frame on it (-1: where the switch arrives)
-    void SwitchBranch(int branchId, qint64 frame = -1);
+    /// Switches to the branch, then seeks to the frame on it (-1: where the switch arrives); then() runs once the
+    /// switch is answered OK
+    void SwitchBranch(int branchId, qint64 frame = -1, std::function<void()> then = {});
+    /// Edits a branch's metadata (PATCH /ttd/branches/{id}: name, note, tags, pinned, color), then reads the tree again
+    void UpdateBranch(int branchId, const QJsonObject& changes);
+    void RenameBranch(int branchId, const QString& name);
+    void SetBranchColor(int branchId, int color);
+    void SetBranchTags(int branchId, const QStringList& tags);
+    void SetBranchNote(int branchId, const QString& note);
+    void SetBranchPinned(int branchId, bool pinned);
+    /// The branch and every branch forked from it, directly or not (indexes into Branches(), the branch first)
+    [[nodiscard]] QVector<int> Subtree(int branchId) const;
+    /// Deletes a branch and its descendants, pinned ones too (the person confirmed): DELETE /ttd/branches/{id}. On
+    /// the machine's lineage the machine first goes to the parent at the fork. The trunk (no parent) clears the whole
+    /// history instead: the recording stops, POST /ttd/invalidate, and Record starts a new one
+    void DeleteBranch(int branchId);
 
     // Marks: a mark at the playhead goes on the branch holding that frame
     /// Adds a mark at the playhead, or removes the one there (the hotkey)
@@ -198,6 +212,7 @@ private:
     void Attach(const QString& instance, const QString& label);
     void Detach();
     void RefreshBranches();
+    void ReadTrunkAlone();
     void RefreshMarks();
     void EditMark(const QString& label, const QJsonObject& body);
     /// Notes a change for the next UI tick

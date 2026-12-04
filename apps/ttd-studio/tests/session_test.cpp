@@ -8,6 +8,8 @@
 #include <QSignalSpy>
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 namespace studio
 {
 namespace
@@ -523,6 +525,162 @@ TEST(TtdStudioSession, PlayGoesAtTheShuttlesRate)
     EXPECT_EQ(a.session.Rate(), 4);
     a.session.TogglePlay();
     EXPECT_EQ(a.session.Speed(), 4);
+}
+
+}  // namespace studio
+
+namespace studio
+{
+namespace
+{
+/// trunk (0) ── side (3, fork 200)
+///          └── try (1, fork 400, on the lineage) ── deeper (2, fork 600, active)
+void FourBranches(Attached& a)
+{
+    auto row = [](int id, const char* name, QJsonValue parent, qint64 fork, qint64 end, bool active, bool lineage) {
+        return QJsonObject{{"id", id}, {"name", name}, {"parent", parent},
+                           {"fork", fork < 0 ? QJsonValue() : QJsonValue(QJsonObject{{"frame", fork}})},
+                           {"end", QJsonObject{{"frame", end}}}, {"length", end - std::max<qint64>(0, fork)},
+                           {"active", active}, {"on_lineage", lineage}};
+    };
+    static int revision = 100;  // a new one each time: the same revision reads nothing
+    a.connection.Push("ttd.branches", kId, QJsonObject{{"revision", ++revision}});
+    ASSERT_TRUE(a.connection.Answer(
+        "ttd/branches?", 200,
+        QJsonObject{{"branches", QJsonArray{row(0, "", QJsonValue(), -1, 1000, false, true),
+                                            row(1, "try", 0, 400, 700, false, true),
+                                            row(2, "deeper", 1, 600, 900, true, true),
+                                            row(3, "side", 0, 200, 300, false, false)}}}));
+    ASSERT_EQ(a.session.Branches().size(), 4);
+}
+}  // namespace
+
+TEST(TtdStudioSession, ABranchsSubtreeHoldsEveryBranchForkedFromItDirectlyOrNot)
+{
+    Attached a;
+    FourBranches(a);
+    auto ids = [&](int branch) {
+        QVector<int> out;
+        for (int i : a.session.Subtree(branch))
+            out.append(a.session.Branches()[i].id);
+        std::sort(out.begin() + 1, out.end());
+        return out;
+    };
+    EXPECT_EQ(ids(1), (QVector<int>{1, 2}));
+    EXPECT_EQ(ids(3), (QVector<int>{3}));
+    EXPECT_EQ(ids(0), (QVector<int>{0, 1, 2, 3}));
+    EXPECT_TRUE(a.session.Subtree(42).isEmpty());
+}
+
+TEST(TtdStudioSession, DeletingABranchOffTheLineageAsksTheEmulatorAtOnce)
+{
+    Attached a;
+    FourBranches(a);
+    a.session.DeleteBranch(3);
+    const QVector<int> calls = a.connection.Pending("ttd/branches/3?force=true");
+    ASSERT_EQ(calls.size(), 1);
+    EXPECT_EQ(a.connection.calls[calls.first()].method, "DELETE");
+    EXPECT_EQ(a.connection.Count("/switch"), 0);
+    const int reads = a.connection.Count("ttd/branches?");
+    a.connection.Answer("ttd/branches/3?force=true", 200, QJsonObject{{"deleted", true}});
+    EXPECT_EQ(a.connection.Count("ttd/branches?"), reads + 1) << "the tree is read again";
+}
+
+TEST(TtdStudioSession, DeletingABranchOnTheLineageGoesToItsParentAtTheForkFirst)
+{
+    Attached a;
+    FourBranches(a);
+    a.session.DeleteBranch(1);
+    ASSERT_EQ(a.connection.Pending("ttd/branches/0/switch").size(), 1);
+    EXPECT_EQ(a.connection.Count("ttd/branches/1?force=true"), 0) << "the emulator keeps the machine's own line";
+    ASSERT_TRUE(a.connection.Answer("ttd/branches/0/switch", 200, QJsonObject{{"arrived_at", QJsonObject{{"frame", 1000}}}}));
+    const QVector<int> seek = a.connection.Pending("ttd/seek");
+    ASSERT_EQ(seek.size(), 1);
+    EXPECT_EQ(a.connection.calls[seek.first()].body.toObject().value("frame").toInteger(), 400);
+    ASSERT_EQ(a.connection.Pending("ttd/branches/1?force=true").size(), 1);
+    // A branch that recorded nothing since its fork is gone once the machine leaves it: 404 is not an error
+    a.connection.Answer("ttd/branches/1?force=true", 404, QJsonObject{{"error", "no such branch"}});
+    EXPECT_TRUE(a.session.LastError().isEmpty());
+}
+
+TEST(TtdStudioSession, DeletingTheTrunkStopsTheRecordingAndClearsTheHistory)
+{
+    Attached a;
+    FourBranches(a);
+    QJsonObject recording = PositionValue(1000);
+    recording["state"] = "recording";
+    a.connection.Push("ttd.position", kId, recording);
+    ASSERT_TRUE(a.session.Recording());
+    // The state change read the tree again: answered, so the count below sees only the delete's own read
+    while (a.connection.Answer("ttd/branches?", 200, QJsonObject{{"branches", QJsonArray{}}}))
+    {
+    }
+    FourBranches(a);
+    a.session.DeleteBranch(0);
+    ASSERT_EQ(a.connection.Pending("ttd/stop").size(), 1);
+    EXPECT_EQ(a.connection.Count("ttd/invalidate"), 0) << "the emulator refuses to clear while recording";
+    a.connection.Answer("ttd/stop", 200, QJsonObject{{"stopped", true}});
+    ASSERT_EQ(a.connection.Pending("ttd/invalidate").size(), 1);
+    EXPECT_TRUE(std::none_of(a.connection.calls.begin(), a.connection.calls.end(),
+                             [](const auto& call) { return call.method == "DELETE"; }))
+        << "the trunk is never DELETEd";
+    const int reads = a.connection.Count("ttd/branches?");
+    a.connection.Answer("ttd/invalidate", 200, QJsonObject{{"invalidated", true}});
+    EXPECT_EQ(a.connection.Count("ttd/branches?"), reads + 1);
+    EXPECT_TRUE(a.session.LastError().isEmpty());
+}
+
+TEST(TtdStudioSession, BranchEditsArePatchesAndTheTreeIsReadAgain)
+{
+    Attached a;
+    FourBranches(a);
+    auto lastBody = [&] {
+        const QVector<int> pending = a.connection.Pending("ttd/branches/3");
+        EXPECT_FALSE(pending.isEmpty());
+        if (pending.isEmpty())
+            return QJsonObject();
+        EXPECT_EQ(a.connection.calls[pending.last()].method, "PATCH");
+        return a.connection.calls[pending.last()].body.toObject();
+    };
+    a.session.RenameBranch(3, QStringLiteral("  boss fight "));
+    EXPECT_EQ(lastBody().value("name").toString(), "boss fight");
+    a.session.SetBranchColor(3, 21);
+    EXPECT_EQ(lastBody().value("color").toInt(), 21);
+    a.session.SetBranchColor(3, -1);
+    EXPECT_EQ(lastBody().value("color").toInt(), -1) << "-1 clears it";
+    a.session.SetBranchTags(3, {QStringLiteral("speedrun"), QStringLiteral("bug")});
+    EXPECT_EQ(lastBody().value("tags").toArray().size(), 2);
+    a.session.SetBranchTags(3, {});
+    EXPECT_EQ(lastBody().value("tags").toString(), "") << "no tags: an empty string clears them";
+    a.session.SetBranchNote(3, QStringLiteral("dies at the door"));
+    EXPECT_EQ(lastBody().value("note").toString(), "dies at the door");
+    a.session.SetBranchPinned(3, true);
+    EXPECT_TRUE(lastBody().value("pinned").toBool());
+    const int before = a.connection.Count("ttd/branches/3");
+    a.session.RenameBranch(3, QStringLiteral("   "));
+    EXPECT_EQ(a.connection.Count("ttd/branches/3"), before) << "an empty name is not sent";
+
+    const int reads = a.connection.Count("ttd/branches?");
+    a.connection.Answer("ttd/branches/3", 200, QJsonObject{{"updated", true}});
+    EXPECT_EQ(a.connection.Count("ttd/branches?"), reads + 1);
+}
+
+TEST(TtdStudioSession, BeforeTheFirstForkMainsMetadataIsReadFromItsBranchInfo)
+{
+    Attached a;
+    a.connection.Push("ttd.branches", kId, QJsonObject{{"revision", 41}});
+    ASSERT_TRUE(a.connection.Answer("ttd/branches?", 200, QJsonObject{{"branches", QJsonArray{}}}));
+    ASSERT_EQ(a.session.Branches().size(), 1) << "main stands in for the one line";
+    ASSERT_TRUE(a.connection.Answer(
+        "ttd/branches/0", 200,
+        QJsonObject{{"branch", QJsonObject{{"id", 0}, {"name", "trunk"}, {"parent", QJsonValue()}, {"color", 9},
+                                           {"tags", QJsonArray{"boss"}}, {"note", "door"}, {"pinned", true}}}}));
+    const Branch& main = a.session.Branches().first();
+    EXPECT_EQ(main.color, 9);
+    EXPECT_EQ(main.tags, QStringList{"boss"});
+    EXPECT_EQ(main.note, "door");
+    EXPECT_TRUE(main.pinned);
+    EXPECT_EQ(DisplayName(main.name), "main");
 }
 
 }  // namespace studio

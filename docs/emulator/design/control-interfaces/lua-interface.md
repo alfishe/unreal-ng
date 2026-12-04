@@ -1455,7 +1455,8 @@ ttd_branch_switch("+00:00:25.150")               -- at its end; ttd_branch_switc
 ttd_branch_switch_to("previous")            -- the branch left last (again: further back); "next_sibling" / "prev_sibling":
 -- the next / previous branch at the nearest fork (the reply adds fork_frame, siblings); error for another word
 ttd_branch_update("+00:00:25.150", {name = "boss fight", note = "...", add_tags = {"boss"}, pinned = true})
--- also tags = {...} (replace), remove_tags = {...}; --> { updated = true, branch, text } or { updated = false, error }
+-- also tags = {...} (replace), remove_tags = {...}, color = 0..31 or "none" (the tag palette's index, as a bookmark's);
+-- kept on disk at once; --> { updated = true, branch, text } or { updated = false, error }
 ttd_branch_delete("boss fight", true)       -- force: pinned ones too; its descendants go with it
 -- --> { deleted = true, removed = {ids}, removed_names = {...}, text }  or  { deleted = false, error = "..." }
 ttd_branch_info("probe")                    -- --> {branch, children, ancestors, files, file_bytes, folder, active, text}

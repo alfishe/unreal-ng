@@ -50,6 +50,10 @@ public:
     static constexpr int kMinWidth = 260;
     static constexpr int kStripWidth = 30;
 
+signals:
+    /// A right click on the branch rows: the branch menu (rename, tags, note, color, pin, delete) of that branch
+    void branchMenuRequested(int branchId, const QPoint& global);
+
 protected:
     void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
@@ -66,6 +70,9 @@ private:
     bool _collapsed = false;
     bool _tabHover = false;
     int _expandedWidth = 520;
+    double _branchRowsBottom = 0;  // the branch section's rows end here (painted)
+    QRectF _tagsRow;               // the active branch's Tags row (painted): a click edits them
+    bool _tagsHover = false;
 };
 
 class HeaderStrip : public QWidget, public PaintedControls

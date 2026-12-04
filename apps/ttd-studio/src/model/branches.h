@@ -24,6 +24,7 @@ struct Branch
     QString note;
     QStringList tags;
     bool pinned = false;
+    int color = -1;           // the tag palette's index, -1: the default (main one color, the forks another)
     bool active = false;      // the machine's line
     bool onLineage = false;   // the active branch or one of its ancestors
     int children = 0;
@@ -38,6 +39,9 @@ struct Lane
     qint64 end = 0;
     bool lastChild = true; // no later sibling below it (tree connectors)
 };
+
+/// What the studio calls a branch: the root's empty name and the emulator's "trunk" read "main" (owner, 2026-12-04)
+QString DisplayName(const QString& name);
 
 /// The rows of a GET /ttd/branches answer (missing or malformed fields keep their defaults)
 QVector<Branch> ParseBranches(const QJsonValue& body);

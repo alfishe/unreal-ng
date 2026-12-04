@@ -4745,6 +4745,37 @@ TEST_F(McpTools_Test, TimeTravel_BranchUpdate_PatchesNameTagsAndPin)
     EXPECT_EQ(call->body["add_tags"][0].asString(), "boss");
 }
 
+/// The branch's color goes through as given (an index, -1 clears) and the answer's text names it
+TEST_F(McpTools_Test, TimeTravel_BranchUpdate_PassesTheColor)
+{
+    Json::Value reply;
+    reply["updated"] = true;
+    reply["branch"] = BranchRow(1, "boss fight", false);
+    reply["branch"]["color"] = 7;
+    _caller->routes["PATCH /api/v1/emulator/emu-1/ttd/branches/1"] = {200, reply};
+
+    Json::Value args;
+    args["action"] = "branch_update";
+    args["branch"] = 1;
+    args["color"] = 7;
+    mcp::ToolResult result = RunTool(*_registry, "time_travel", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_NE(result.text.find("color 7"), std::string::npos) << result.text;
+    const FakeApiCaller::RecordedCall* call = _caller->Last("PATCH", "/api/v1/emulator/emu-1/ttd/branches/1");
+    ASSERT_NE(call, nullptr);
+    EXPECT_EQ(call->body["color"].asInt(), 7);
+
+    args["color"] = -1;
+    reply["branch"]["color"] = Json::Value();
+    _caller->routes["PATCH /api/v1/emulator/emu-1/ttd/branches/1"] = {200, reply};
+    result = RunTool(*_registry, "time_travel", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_EQ(result.text.find("color"), std::string::npos) << "no color, no word: " << result.text;
+    call = _caller->Last("PATCH", "/api/v1/emulator/emu-1/ttd/branches/1");
+    ASSERT_NE(call, nullptr);
+    EXPECT_EQ(call->body["color"].asInt(), -1);
+}
+
 TEST_F(McpTools_Test, TimeTravel_BranchDelete_ForceInTheQueryAndNamesWhatWent)
 {
     Json::Value reply;

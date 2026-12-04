@@ -38,6 +38,22 @@ public:
     /// Zoom by a factor around the playhead (> 1 zooms in)
     void ZoomBy(double factor);
 
+    /// The branch last picked by a click in the tree or on a lane (-1: none); framed in the tree
+    [[nodiscard]] int SelectedBranch() const
+    {
+        return _selectedBranch;
+    }
+    void SelectBranch(int branchId);
+    /// What Delete acts on: the selected branch, else the active one (-1: no history)
+    [[nodiscard]] int DeleteTarget() const;
+    /// Delete / Backspace: asks, then deletes DeleteTarget() with its descendants (the trunk: the whole history)
+    void DeleteSelectedBranch();
+    /// The branch menu (a right click on its name in the tree, or on the inspector): switch, rename, tags, note,
+    /// color, pin, delete
+    void BranchMenu(const QPoint& global, int branchId);
+    /// The confirmation's text for deleting a branch: what goes, and what happens to the machine
+    [[nodiscard]] QString DeleteQuestion(int branchId) const;
+
     [[nodiscard]] QSize sizeHint() const override;
     [[nodiscard]] QSize minimumSizeHint() const override;
 
@@ -125,6 +141,8 @@ private:
     [[nodiscard]] int MarkHit(const QPointF& at) const;
     /// The lanes' context menu: the mark under the pointer (rename, tags, color, delete) and the playhead's mark
     void MarkMenu(const QPoint& global, int mark);
+    /// Asks (a yes / no box), then deletes
+    void ConfirmDelete(int branchId);
 
     Session& _session;
     Thumbnails* _thumbnails = nullptr;
@@ -149,6 +167,7 @@ private:
     bool _rulerTimecode = true;
     bool _rulerFrames = true;
     int _hoverLane = -1;
+    int _selectedBranch = -1;  // a branch id
     int _revealedBranch = -1;  // the active branch last brought into view
 };
 

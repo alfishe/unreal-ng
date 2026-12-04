@@ -528,7 +528,7 @@ void LuaEmulator::RegisterGsAndTimeTravel(sol::state& lua)
     });
 
     // ttd_branch_update(branch, {name = "...", note = "...", tags = {...}, add_tags = {...}, remove_tags = {...},
-    // pinned = true}): the branch as it is now, or {updated = false, error = ...}
+    // pinned = true, color = 0..31 or "none"}): the branch as it is now, or {updated = false, error = ...}
     lua.set_function("ttd_branch_update", [this](sol::this_state ts, sol::object branch,
                                                   sol::table argsTable) -> sol::object {
         std::map<std::string, std::string> options{{"branch", TtdOptionText(branch)}};

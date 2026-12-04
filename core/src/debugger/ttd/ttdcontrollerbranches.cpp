@@ -693,6 +693,11 @@ bool TimeTravelController::UpdateBranch(uint32_t branch, const TTDBranchUpdate& 
         error = "branch " + std::to_string(branch) + " does not exist";
         return false;
     }
+    if (update.color && (*update.color < -1 || *update.color > 31))
+    {
+        error = "a branch color is 0..31 (the tag palette's index) or -1 (none)";
+        return false;
+    }
     if (update.name)
     {
         if (update.name->empty())
@@ -709,8 +714,11 @@ bool TimeTravelController::UpdateBranch(uint32_t branch, const TTDBranchUpdate& 
         _branches.UpdateTags(branch, update.tags ? &*update.tags : nullptr, update.addTags, update.removeTags);
     if (update.pinned)
         _branches.SetPinned(branch, *update.pinned);
+    if (update.color)
+        _branches.SetColor(branch, *update.color);
     if (const TTDBranchInfo* updated = _branches.Get(branch))
         NoteBranchEvent("updated", *updated);
+    PersistBranchMeta(branch);
     error.clear();
     return true;
 }

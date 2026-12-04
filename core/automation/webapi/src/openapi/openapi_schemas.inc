@@ -1558,6 +1558,10 @@
     schemas["TTDBranch"]["properties"]["tags"]["items"]["type"] = "string";
     schemas["TTDBranch"]["properties"]["note"]["type"] = "string";
     schemas["TTDBranch"]["properties"]["pinned"]["type"] = "boolean";
+    schemas["TTDBranch"]["properties"]["color"]["type"] = "integer";
+    schemas["TTDBranch"]["properties"]["color"]["nullable"] = true;
+    schemas["TTDBranch"]["properties"]["color"]["description"] =
+        "An index 0..31 into the tag palette (as a bookmark's color), or null for none.";
     schemas["TTDBranch"]["properties"]["children"]["type"] = "integer";
     schemas["TTDBranch"]["properties"]["active"]["type"] = "boolean";
     schemas["TTDBranch"]["properties"]["on_lineage"]["type"] = "boolean";
@@ -1611,6 +1615,10 @@
     schemas["TTDBranchUpdateRequest"]["properties"]["pinned"]["type"] = "boolean";
     schemas["TTDBranchUpdateRequest"]["properties"]["pinned"]["description"] =
         "A pinned branch survives a prune and a delete without force.";
+    schemas["TTDBranchUpdateRequest"]["properties"]["color"]["type"] = "integer";
+    schemas["TTDBranchUpdateRequest"]["properties"]["color"]["nullable"] = true;
+    schemas["TTDBranchUpdateRequest"]["properties"]["color"]["description"] =
+        "The branch's color: an index 0..31 into the tag palette (as a bookmark's); null, -1 or \"none\" clears it.";
 
     schemas["TTDBranchSwitchRequest"]["type"] = "object";
     schemas["TTDBranchSwitchRequest"]["description"] =

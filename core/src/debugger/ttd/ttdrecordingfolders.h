@@ -35,6 +35,12 @@ namespace ttd
 {
     constexpr const char* kRecordingOwnerFile = "owner.pid";
     constexpr const char* kBranchIndexFile = "branches.tdx";
+    /// A loaded session file's branch edits: "<file>.meta" next to it (run.ttd -> run.ttd.meta)
+    constexpr const char* kBranchMetaSuffix = ".meta";
+    /// A meta record (storage.md §4.2): kind 5, flags (bit 0: the trunk's), the branch's whole record as the
+    /// branch table writes it (its GUID, name, note, tags, pin, color). Per branch the last one wins
+    constexpr uint8_t kBranchIndexMeta = 5;
+    constexpr uint8_t kBranchMetaTrunk = 1;
     constexpr const char* kCrashedRecordingsCleanupStep = "ttd-crashed-recordings";
     constexpr std::chrono::hours kCrashedRecordingKeep{24 * 7};
 
@@ -85,9 +91,39 @@ namespace ttd
         };
         std::optional<Source> source;
         std::vector<std::vector<uint8_t>> creates;   ///< the branch table's create records, as written
+        std::vector<std::vector<uint8_t>> metas;     ///< meta records (kind byte included), in order
         std::set<uint32_t> deleted;                  ///< lines with a delete record
         std::vector<Segment> segments;
         size_t records = 0;                          ///< read (a cut file keeps its complete ones)
+    };
+
+    /// The meta records of @p records that count: the last one per branch (the trunk's by its flag, the others
+    /// by GUID), in the order of those last ones; malformed ones dropped
+    std::vector<std::vector<uint8_t>> CompactBranchMeta(const std::vector<std::vector<uint8_t>>& records);
+
+    /// A loaded session file's sidecar of branch edits, "<file>.meta": the container of branches.tdx holding meta
+    /// records only (TTD branches storage.md §4.2). The .ttd file is never written; the sidecar is not needed to
+    /// load it (missing, damaged or unwritable: the file loads with the metadata it was saved with).
+    ///
+    /// The container cannot be continued by another process, so the first Append of a process writes the file
+    /// anew from the records it had (compacted: the last per branch), each synced, then appends: a crash in that
+    /// first write keeps the records written so far.
+    class TTDBranchMetaFile
+    {
+    public:
+        explicit TTDBranchMetaFile(std::string path);
+        ~TTDBranchMetaFile();
+        const std::string& Path() const { return _path; }
+        /// The meta records the file holds (complete ones before a damage or a cut); false when it is missing or
+        /// not a meta file
+        static bool Read(const std::string& path, std::vector<std::vector<uint8_t>>& out, std::string& error);
+        /// Append one meta record, synced
+        bool Append(const std::vector<uint8_t>& record, std::string* error = nullptr);
+
+    private:
+        struct Writer;
+        std::string _path;
+        std::unique_ptr<Writer> _writer;
     };
 
     /// One recording's folder: created when a recording starts, its owner
@@ -129,6 +165,9 @@ namespace ttd
         /// The folder continues the session loaded from @p path (a file or a recording folder): a source record
         /// in branches.tdx, so SaveAs joins that file first (Q-11)
         bool NoteSource(const std::string& path, std::string* error = nullptr);
+        /// A branch's metadata edited: a meta record appended (branches.tdx created from the files first when there
+        /// is none: the trunk alone)
+        bool NoteBranchMeta(const std::vector<uint8_t>& metaRecord, std::string* error = nullptr);
         /// A segment file closed (after the index has the branches; before, a rebuild finds it)
         bool NoteSegmentClosed(const std::string& path);
         /// Delete branch lines (children first): delete records appended, then their files removed
@@ -140,7 +179,8 @@ namespace ttd
         /// What branches.tdx would hold if written from the segment files now (a create from each branch's first
         /// file, a segment record per file)
         TTDBranchIndex IndexFromFiles() const;
-        /// Write branches.tdx again from the files (it is missing or damaged), keeping the delete records it has
+        /// Write branches.tdx again from the files (it is missing or damaged), keeping the source, delete and meta
+        /// records it has
         bool RebuildBranchIndex(std::string* error = nullptr);
         /// Delete all but the newest @p keep segment files (a black box's window moved on); how many went
         size_t DropOldestSegments(size_t keep);

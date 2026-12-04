@@ -311,6 +311,17 @@ bool TTDBranchTable::SetPinned(uint32_t id, bool pinned)
     return true;
 }
 
+bool TTDBranchTable::SetColor(uint32_t id, int color)
+{
+    if (color < -1 || color > 31)
+        return false;
+    TTDBranchInfo* b = Mutable(id);
+    if (b == nullptr)
+        return false;
+    b->meta.color = color;
+    return true;
+}
+
 bool TTDBranchTable::UpdateTags(uint32_t id, const std::vector<std::string>* set, const std::vector<std::string>& add,
                                 const std::vector<std::string>& remove)
 {

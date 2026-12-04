@@ -164,7 +164,7 @@ all through `TTDControl` verbs.
 | `branch-info` | `branch` | one branch with its children and its files |
 | `branch-create` | `at {branch?, frame, tinframe}` (default here), `name`, `reason`, `tags`, `note`, `run {frames, input}` | the new branch; with `run`: after the recorded turbo run (Q-6), its end and the outcome readouts asked for (`read: [addresses / watches]`) |
 | `branch-switch` | `branch`, `at` | the position reached |
-| `branch-update` | `branch`, `name`, `tags` (set / add / remove), `note`, `pinned` | the branch |
+| `branch-update` | `branch`, `name`, `tags` (set / add / remove), `note`, `pinned`, `color` (0..31 or none, 2026-12-04) | the branch; appended on disk at once ([storage.md §4.2](storage.md)) |
 | `branch-delete` | `branch`, `force` | what was deleted (descendants, bytes, files) or the refusal with the pinned / active branches named |
 | `branch-prune` | the `branches` filter, `dry_run` (default true) | the list that is (would be) deleted, bytes freed |
 | `save` (existing `dump`) | + `lineage=<branch>` | the file; default all branches |

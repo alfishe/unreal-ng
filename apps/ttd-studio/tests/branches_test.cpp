@@ -77,4 +77,21 @@ TEST(TtdStudioBranches, ACycleOrAMissingParentStillGivesEveryBranchOneLane)
     EXPECT_EQ(seen, (QVector<int>{5, 6, 7}));
 }
 
+TEST(TtdStudioBranches, TheRootReadsMainWhateverTheEmulatorCallsIt)
+{
+    EXPECT_EQ(DisplayName(QString()), "main");
+    EXPECT_EQ(DisplayName(QStringLiteral("trunk")), "main") << "the emulator's name for the root";
+    EXPECT_EQ(DisplayName(QStringLiteral("try")), "try");
+}
+
+TEST(TtdStudioBranches, AColorIsAPaletteIndexOrTheDefault)
+{
+    const QVector<Branch> rows = ParseBranches(QJsonObject{
+        {"branches", QJsonArray{QJsonObject{{"id", 0}, {"color", QJsonValue()}},
+                                QJsonObject{{"id", 1}, {"parent", 0}, {"color", 13}}}}});
+    ASSERT_EQ(rows.size(), 2);
+    EXPECT_EQ(rows[0].color, -1);
+    EXPECT_EQ(rows[1].color, 13);
+}
+
 }  // namespace studio

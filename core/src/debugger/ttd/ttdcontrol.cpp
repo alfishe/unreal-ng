@@ -581,7 +581,7 @@ const std::vector<std::string>& TTDControl::OptionsFor(const std::string& verb)
         {"branch-prune", {"scope", "created_by", "run", "tag", "name_prefix", "pinned", "min_length", "max_length",
                           "created_after", "created_before", "dry_run"}},
         {"branch-switch", {"branch", "frame", "tinframe", "to"}},
-        {"branch-update", {"branch", "name", "note", "tags", "add_tags", "remove_tags", "pinned"}},
+        {"branch-update", {"branch", "name", "note", "tags", "add_tags", "remove_tags", "pinned", "color"}},
         {"branch-delete", {"branch", "force"}},
         {"load", {"path"}},
         {"export-clip", {"from", "to", "path", "chunk", "codec", "scale"}},
@@ -965,6 +965,7 @@ StateNode BranchNode(const TTDBranchInfo& b, const TTDSessionInfo& info)
     node["tags"] = tags;
     node["note"] = b.meta.note;
     node["pinned"] = b.meta.pinned;
+    node["color"] = b.meta.color < 0 ? StateNode() : StateNode(static_cast<unsigned>(b.meta.color));
     node["children"] = static_cast<uint64_t>(b.children.size());
     node["active"] = b.id == info.activeBranch;
     bool onLineage = false;
@@ -2622,8 +2623,16 @@ TTDReply TTDControlBackend::BranchUpdate(const TTDRequest& request)
             return Fail(TTDControlError::BadRequest, "pinned must be true or false");
         update.pinned = value;
     }
+    if (const std::string* c = Option(request, "color"))
+    {
+        int color = kBookmarkNoColor;
+        if (!ParseBookmarkColor(*c, color))
+            return Fail(TTDControlError::BadRequest, kColorRule);
+        update.color = color;
+    }
     if (update.Empty())
-        return Fail(TTDControlError::BadRequest, "branch-update needs name, note, tags, add_tags, remove_tags or pinned");
+        return Fail(TTDControlError::BadRequest,
+                    "branch-update needs name, note, tags, add_tags, remove_tags, pinned or color");
     std::string error;
     if (!_manager->UpdateBranch(id, update, error))
         return Fail(error.find("already named") != std::string::npos ? TTDControlError::Conflict
@@ -2690,10 +2699,22 @@ TTDReply TTDControlBackend::BranchInfo(const TTDRequest& request)
         // The trunk alone: nothing about branches to show but the trunk itself
         StateNode node = StateNode::Object();
         node["id"] = static_cast<uint64_t>(kTTDTrunk);
-        node["name"] = std::string("trunk");
+        node["name"] = info.trunkAlone && !info.trunkAlone->meta.name.empty() ? info.trunkAlone->meta.name
+                                                                               : std::string("trunk");
         node["parent"] = StateNode();
         node["length"] = info.currentEndFrame >= info.sessionStartFrame ? info.currentEndFrame - info.sessionStartFrame : 0;
         node["active"] = true;
+        // Its metadata can be edited before the first fork (the studio's main): shown as on a listed branch
+        StateNode tags = StateNode::Array();
+        if (info.trunkAlone)
+            for (const std::string& t : info.trunkAlone->meta.tags)
+                tags.push(t);
+        node["tags"] = tags;
+        node["note"] = info.trunkAlone ? info.trunkAlone->meta.note : std::string();
+        node["pinned"] = info.trunkAlone && info.trunkAlone->meta.pinned;
+        node["color"] = info.trunkAlone && info.trunkAlone->meta.color >= 0
+                            ? StateNode(static_cast<unsigned>(info.trunkAlone->meta.color))
+                            : StateNode();
         reply.body["branch"] = node;
         reply.body["children"] = StateNode::Array();
         reply.body["ancestors"] = StateNode::Array();
@@ -5878,7 +5899,6 @@ TTDReply TTDControlBackend::Load(const TTDRequest& request)
     }
     // A session loads only into an instance of the model it was recorded on: the reason says so
     std::string err;
-    _manager->SetSessionSourcePath(*path);
     bool loaded = false;
     in.close();   // the engine reads the file where its loader asks
     loaded = _manager->DeserializeSessionFile(file, err);
@@ -5889,6 +5909,8 @@ TTDReply TTDControlBackend::Load(const TTDRequest& request)
         body["error"] = err;
         return Fail(TTDControlError::BadRequest, err, body);
     }
+    // After the load (a failed one leaves the old session's path): the branch edits kept next to the path apply
+    _manager->SetSessionSourcePath(*path);
     const TTDSessionInfo info = _manager->ReadSessionInfo();
     TTDReply reply;
     reply.body["ok"] = true;

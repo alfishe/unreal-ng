@@ -1141,8 +1141,8 @@ void CLIProcessor::HandleTTDBranch(const ClientSession& session, EmulatorContext
     }
 
     // The options after the positional arguments: --scope S, --created-by P, --tag T, --name-prefix P, --pinned B,
-    // --limit N, --offset N (list); --name N, --note TEXT, --tags a,b, --add-tags, --remove-tags, --pin, --unpin
-    // (update); --force (delete)
+    // --limit N, --offset N (list); --name N, --note TEXT, --tags a,b, --add-tags, --remove-tags, --pin, --unpin,
+    // --color 0..31|none (update); --force (delete)
     std::map<std::string, std::string> options;
     std::vector<std::string> positional;
     for (size_t i = first; i < args.size(); ++i)
@@ -1157,7 +1157,7 @@ void CLIProcessor::HandleTTDBranch(const ClientSession& session, EmulatorContext
             {"--reason", "reason"},   {"--frame", "frame"},           {"--tinframe", "tinframe"},
             {"--on", "branch"},       {"--frames", "run_frames"},     {"--input", "input"},
             {"--read", "read"},       {"--media", "media"},           {"--poke", "poke"},
-            {"--regs", "regs"}};
+            {"--regs", "regs"},       {"--color", "color"}};
         if (const auto it = valued.find(args[i]); it != valued.end())
         {
             if (i + 1 >= args.size())
@@ -1256,7 +1256,7 @@ void CLIProcessor::HandleTTDBranch(const ClientSession& session, EmulatorContext
     if (action == "update" || action == "edit" || action == "note")
     {
         if (!needsBranch("ttd branch update <branch> [--name N] [--note TEXT] [--tags a,b] [--add-tags a] "
-                         "[--remove-tags a] [--pin|--unpin]"))
+                         "[--remove-tags a] [--pin|--unpin] [--color 0..31|none]"))
             return;
         run("branch-update");
         return;

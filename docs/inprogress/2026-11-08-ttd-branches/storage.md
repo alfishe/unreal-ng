@@ -42,6 +42,14 @@ writer `engine/ttdrecordingwriter.*`.
 - `part_end.branch` / `index_part.branch` = the local id of the branch whose records the part holds. **A part holds
   one branch's records.**
 - Local ids are per file: `save` / `join` / `extract` renumber them densely; GUIDs never change.
+- **As built, the branch record** (`WriteBranchRecord`, `ttdcontrollersessionfile.cpp`; the create's bytes, a branch
+  line's meta, the branch state's trunk record): `U8 version = 1, GUID[16], Str name, U64 created host micros,
+  Str created_by, Str run, Str reason, Varint tag count, Str tags..., Str note, U8 pinned, Varint end frame,
+  Varint end T`, then since 2026-12-04 an optional trailing `Varint color + 1` (0 = none; the color is an index
+  0..31 into the bookmarks' tag palette). The version stays 1: no reader checks that a record is used up, so an older
+  build reads the record as before and a newer one reads the color only when bytes remain (none: no color). The
+  branch state (holder stream) is written since 2026-12-04 also by a save of one line whose trunk was edited, so the
+  trunk's name, note, tags, pin and color survive Save As (an unedited one-line file is byte for byte as before).
 
 ### 3.2 Branch content streams
 
@@ -115,6 +123,7 @@ per-unit index of architecture.md §7 is rebuilt from these records on load.
 | Resume / edit in the past | a new branch: the current segment file closes, the branch's first file opens; nothing deleted (F-1 fixed) |
 | Switch | the current segment closes; recording on the target opens its next file |
 | Delete / prune | `delete` records appended to `branches.tdx`, then the branch's files deleted |
+| Metadata edit (name, note, tags, pin, color) | a `meta` record (kind 5) appended to `branches.tdx` at once, the index created first from the files when the trunk is alone (2026-12-04, S-5: a recording can be hours long, nothing is rewritten) |
 | Memory eviction | nothing on disk (the files are complete before a segment may leave memory); a seek into an evicted segment reads its file back (P3, [architecture.md §5.3-5.4](architecture.md#53-history-limit-and-memory)) |
 | Disk full | warning at a free-space threshold (default 1 GB or 10 minutes at the measured rate), recording pauses at the limit (S-7) |
 | Clean close | unsaved folder deleted (S-8) |
@@ -192,7 +201,27 @@ Option (b) + (c) of §4.1, with these choices:
   create record's bytes), 3 delete `{line}`, 4 segment `{file name, line, first frame, frame span, parts, bytes}`.
   Created at the first fork from the files there (`RebuildBranchIndex`: delete records first, then per file the
   branch's create before its first segment), then appended: the create before the branch's first file opens, a
-  segment record when a file closes. A cut keeps its complete records. Meta updates (rename, tags) come with P5.
+  segment record when a file closes. A cut keeps its complete records. Kind 5 **meta** (2026-12-04): `{U8 5,
+  U8 flags (bit 0: the trunk's), the branch record (§3.1) as the table has it now}`, appended and synced on every
+  successful `branch-update` (`TimeTravelController::PersistBranchMeta`); the GUID names the branch, the trunk's by
+  its flag (a folder's files do not carry the trunk's GUID), the last record per branch wins. With the trunk alone
+  the index is created by the first edit (`TTDRecordingFolder::NoteBranchMeta` -> `RebuildBranchIndex`), then the
+  segments are appended as with branches. `RebuildBranchIndex` keeps the source, delete and meta records (the meta
+  ones compacted: the last per branch). A build without kind 5 skips it. On load of a folder (Load, recovery) the
+  records apply after the branches are built: the source's first (its sidecar or its folder), then the folder's;
+  name (skipped with a log line when another branch has it), note, tags, pin, color; unknown GUIDs are ignored.
+- **A loaded file's edits: the sidecar `<file>.meta`** (`run.ttd` -> `run.ttd.meta`, `TTDBranchMetaFile`): the
+  container of `branches.tdx` (stream 0x0200, stream name `branch-meta`, one synced part per record) holding kind 5
+  records only. After a load from a file every successful `branch-update` appends one; the `.ttd` file is never
+  written (S-5). A container cannot be continued by another process, so a process's first edit writes the sidecar
+  anew from the records it held (compacted), then appends. A session loaded from a recording folder appends to that
+  folder's `branches.tdx` instead, unless a running process still records into it (then the edits stay in memory).
+  Save As folds the edits into the new file (it writes the table as it is), which needs no sidecar.
+- **Only the `.ttd` file is mandatory** (owner, 2026-12-04): `branches.tdx` and the sidecar are never needed to load.
+  Missing, damaged (the complete records before the damage apply), unreadable, or written by another build: the
+  session loads from the `.ttd` alone, with the metadata it was saved with (a log line, no refusal, no warning to
+  the user; the index is rebuilt as before). A meta record that cannot be written (a read-only folder, a full disk)
+  never fails the edit: it applies in memory (Save As keeps it), with a log line.
 - **Delete:** the delete records are appended, then the lines' files removed. `Segments()` skips the files of
   deleted lines; `TTDRecordingFolder::Open` deletes them (a crash between the record and the removal).
 - **Join:** the header declares the union of the files' streams (a branch file declares the branch table and the

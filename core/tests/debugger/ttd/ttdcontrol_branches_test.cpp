@@ -2,9 +2,12 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <future>
+#include <iterator>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/testpathhelper.h"
@@ -13,8 +16,10 @@
 #include "common/filehelper.h"
 #include "debugger/debugmanager.h"
 #include "debugger/keyboard/debugkeyboardmanager.h"
+#include "debugger/ttd/engine/ttdbytes.h"
 #include "debugger/ttd/timetravelcontroller.h"
 #include "debugger/ttd/ttdcontrol.h"
+#include "debugger/ttd/ttdrecordingfolders.h"
 #include "emulator/cpu/core.h"
 #include "emulator/cpu/z80.h"
 #include "emulator/emulator.h"
@@ -123,6 +128,39 @@ protected:
     {
         RecordTrunk();
         ResumeWithAKeyAt10();
+    }
+
+    static std::vector<uint8_t> ReadBytes(const std::string& path)
+    {
+        std::ifstream in(FileHelper::ToFsPath(path), std::ios::binary);
+        return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+
+    static void WriteBytes(const std::string& path, const std::vector<uint8_t>& bytes)
+    {
+        std::ofstream out(FileHelper::ToFsPath(path), std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+
+    /// The trunk and branch 1 saved to a file and loaded from it through the verb (the load names the path)
+    std::string SaveAndLoad(const std::string& tag)
+    {
+        RecordTrunkAndBranch();
+        const std::string file = TestPathHelper::GetUniqueTestScratchPath(tag) + ".ttd";
+        const ttd::TTDReply dump = Run("dump", {{"path", file}});
+        EXPECT_TRUE(dump.Ok()) << dump.message;
+        const ttd::TTDReply load = Run("load", {{"path", file}});
+        EXPECT_TRUE(load.Ok()) << load.message;
+        return file;
+    }
+
+    /// A branch's node as the verbs give it (branch-info)
+    StateNode Node(const std::string& branch)
+    {
+        const ttd::TTDReply info = Run("branch-info", {{"branch", branch}});
+        EXPECT_TRUE(info.Ok()) << branch << ": " << info.message;
+        const StateNode* b = info.body.find("branch");
+        return b ? *b : StateNode();
     }
 };
 
@@ -348,4 +386,209 @@ TEST_F(TTDControl_Branches_Test, TheListNamesTheBranchesLeavingTheMomentsFrame)
     list = Run("branches");
     ASSERT_TRUE(list.Ok()) << list.message;
     EXPECT_EQ(list.body.find("forks_here")->size(), 0u);
+}
+
+/// A branch's color: an index into the bookmarks' tag palette, set and cleared as a bookmark's; null when none
+TEST_F(TTDControl_Branches_Test, UpdateSetsAndClearsTheColor)
+{
+    RecordTrunkAndBranch();
+    EXPECT_EQ(Node("trunk").find("color")->kind, StateNode::Kind::Null) << "no color until one is set";
+
+    const uint64_t revision = _ttd->ReadSessionInfo().branches->revision;
+    ttd::TTDReply up = Run("branch-update", {{"branch", Fork1()}, {"color", "5"}});
+    ASSERT_TRUE(up.Ok()) << up.message << " (a color alone is an edit)";
+    EXPECT_EQ(up.body.find("branch")->find("color")->i, 5);
+    EXPECT_NE(_ttd->ReadSessionInfo().branches->revision, revision) << "a color edit publishes a new list";
+    EXPECT_EQ(_ttd->ReadSessionInfo().branches->Find(1)->meta.color, 5);
+    EXPECT_EQ(Node(Fork1()).find("color")->i, 5);
+
+    ASSERT_TRUE(Run("branch-update", {{"branch", "trunk"}, {"color", "31"}}).Ok());
+    EXPECT_EQ(Node("trunk").find("color")->i, 31);
+    for (const char* clear : {"none", "null", "-1", ""})
+    {
+        ASSERT_TRUE(Run("branch-update", {{"branch", "trunk"}, {"color", "7"}}).Ok());
+        up = Run("branch-update", {{"branch", "trunk"}, {"color", clear}});
+        ASSERT_TRUE(up.Ok()) << clear << ": " << up.message;
+        EXPECT_EQ(up.body.find("branch")->find("color")->kind, StateNode::Kind::Null) << clear;
+    }
+    for (const char* bad : {"32", "-2", "red", "1.5"})
+        EXPECT_EQ(Run("branch-update", {{"branch", Fork1()}, {"color", bad}}).error, ttd::TTDControlError::BadRequest)
+            << bad;
+    EXPECT_EQ(_ttd->ReadSessionInfo().branches->Find(1)->meta.color, 5) << "a refused color changes nothing";
+}
+
+/// Before the first fork the trunk's metadata can be edited, and branch-info shows it (the studio's main)
+TEST_F(TTDControl_Branches_Test, TheTrunkAloneShowsItsEditedMetadata)
+{
+    RecordTrunk();
+    ASSERT_FALSE(_ttd->ReadSessionInfo().branches) << "the trunk alone";
+    StateNode trunk = Node("trunk");
+    EXPECT_EQ(trunk.find("color")->kind, StateNode::Kind::Null);
+    EXPECT_FALSE(trunk.find("pinned")->b);
+    ASSERT_TRUE(Run("branch-update", {{"branch", "trunk"}, {"color", "9"}, {"tags", "boss,bug"}, {"note", "door"},
+                                      {"pinned", "true"}, {"name", "main"}})
+                    .Ok());
+    ASSERT_FALSE(_ttd->ReadSessionInfo().branches) << "an edit makes no branch";
+    trunk = Node("0");
+    EXPECT_EQ(trunk.find("name")->s, "main");
+    EXPECT_EQ(trunk.find("color")->i, 9);
+    EXPECT_EQ(trunk.find("tags")->size(), 2u);
+    EXPECT_EQ(trunk.find("note")->s, "door");
+    EXPECT_TRUE(trunk.find("pinned")->b);
+}
+
+/// Colors go into the file with the rest of the metadata: the branches' and the trunk's
+TEST_F(TTDControl_Branches_Test, SaveKeepsTheColors)
+{
+    RecordTrunkAndBranch();
+    ASSERT_TRUE(Run("branch-update", {{"branch", Fork1()}, {"color", "12"}}).Ok());
+    ASSERT_TRUE(Run("branch-update", {{"branch", "trunk"}, {"color", "0"}, {"name", "main"}}).Ok());
+    const std::string file = TestPathHelper::GetUniqueTestScratchPath("branch-colors") + ".ttd";
+    ASSERT_TRUE(Run("dump", {{"path", file}}).Ok());
+    std::error_code ec;
+    std::filesystem::remove(FileHelper::ToFsPath(file + ttd::kBranchMetaSuffix), ec);
+    ASSERT_TRUE(Run("load", {{"path", file}}).Ok());
+    EXPECT_EQ(Node("main").find("color")->i, 0);
+    EXPECT_EQ(Node("1").find("color")->i, 12);
+}
+
+/// A file of one line keeps the trunk's metadata too (its branch state is saved since 2026-12-04)
+TEST_F(TTDControl_Branches_Test, SaveOfOneLineKeepsTheTrunksName)
+{
+    RecordTrunk();
+    std::string error;
+    ttd::TTDBranchUpdate update;
+    update.name = "main";
+    update.color = 3;
+    ASSERT_TRUE(_ttd->UpdateBranch(ttd::kTTDTrunk, update, error)) << error;
+    const std::string file = TestPathHelper::GetUniqueTestScratchPath("branch-one-line") + ".ttd";
+    ASSERT_TRUE(Run("dump", {{"path", file}}).Ok());
+    ASSERT_TRUE(Run("load", {{"path", file}}).Ok());
+    EXPECT_EQ(_ttd->Branches().Trunk().meta.name, "main");
+    EXPECT_EQ(_ttd->Branches().Trunk().meta.color, 3);
+}
+
+/// Edits of a loaded file are appended to "<file>.meta" at once, never into the .ttd (storage.md S-5): a load of
+/// the file in a fresh session has them; the file's bytes stay as saved
+TEST_F(TTDControl_Branches_Test, EditsOfALoadedFileGoToItsSidecar)
+{
+    const std::string file = SaveAndLoad("branch-sidecar");
+    const std::vector<uint8_t> saved = ReadBytes(file);
+    ASSERT_FALSE(saved.empty());
+    const std::string fork = Fork1();
+    const std::string sidecar = file + ttd::kBranchMetaSuffix;
+    EXPECT_FALSE(std::filesystem::exists(FileHelper::ToFsPath(sidecar))) << "no edit, no sidecar";
+
+    ASSERT_TRUE(Run("branch-update", {{"branch", fork}, {"name", "renamed"}, {"color", "3"}}).Ok());
+    ASSERT_TRUE(Run("branch-update", {{"branch", "trunk"}, {"name", "main"}, {"tags", "t"}}).Ok());
+    ASSERT_TRUE(Run("branch-update", {{"branch", "renamed"}, {"note", "kept"}, {"pinned", "true"}}).Ok());
+    EXPECT_EQ(Fork1(), "renamed");
+    std::vector<std::vector<uint8_t>> records;
+    std::string error;
+    ASSERT_TRUE(ttd::TTDBranchMetaFile::Read(sidecar, records, error)) << error;
+    EXPECT_EQ(records.size(), 3u) << "one record per edit";
+
+    // The file again: the session is built anew from it, the edits from the sidecar
+    ASSERT_TRUE(Run("load", {{"path", file}}).Ok());
+    const StateNode b = Node("renamed");
+    EXPECT_EQ(b.find("color")->i, 3);
+    EXPECT_EQ(b.find("note")->s, "kept");
+    EXPECT_TRUE(b.find("pinned")->b);
+    EXPECT_EQ(_ttd->Branches().Trunk().meta.name, "main");
+    EXPECT_EQ(_ttd->Branches().Trunk().meta.tags, (std::vector<std::string>{"t"}));
+    EXPECT_EQ(ReadBytes(file), saved) << "the .ttd file is never written";
+
+    // A later edit in this process goes on from what the sidecar held
+    ASSERT_TRUE(Run("branch-update", {{"branch", "renamed"}, {"color", "none"}}).Ok());
+    ASSERT_TRUE(Run("load", {{"path", file}}).Ok());
+    EXPECT_EQ(Node("renamed").find("color")->kind, StateNode::Kind::Null);
+    EXPECT_EQ(_ttd->Branches().Trunk().meta.name, "main");
+    EXPECT_EQ(ReadBytes(file), saved);
+}
+
+/// Only the .ttd is needed (owner, 2026-12-04): a sidecar missing, garbage, cut or not writable never fails a load
+/// or an edit; the session has what the file was saved with, plus the complete records before a damage
+TEST_F(TTDControl_Branches_Test, ALoadNeverNeedsTheSidecar)
+{
+    const std::string file = SaveAndLoad("branch-sidecar-damage");
+    const std::string fork = Fork1();
+    const std::string sidecar = file + ttd::kBranchMetaSuffix;
+    ASSERT_TRUE(Run("branch-update", {{"branch", fork}, {"name", "first"}}).Ok());
+    ASSERT_TRUE(Run("branch-update", {{"branch", "first"}, {"color", "9"}}).Ok());
+    ASSERT_TRUE(Run("load", {{"path", file}}).Ok());   // the session's writer closed before the file is cut
+    ASSERT_EQ(Node("first").find("color")->i, 9);
+
+    // Cut inside its last record: the rename stays, the color goes
+    std::vector<uint8_t> bytes = ReadBytes(sidecar);
+    ASSERT_GT(bytes.size(), 8u);
+    bytes.resize(bytes.size() - 5);
+    WriteBytes(sidecar, bytes);
+    ttd::TTDReply load = Run("load", {{"path", file}});
+    ASSERT_TRUE(load.Ok()) << load.message;
+    EXPECT_EQ(Node("first").find("color")->kind, StateNode::Kind::Null);
+
+    // Missing: the names as saved; an edit works and starts a new sidecar
+    std::error_code ec;
+    std::filesystem::remove(FileHelper::ToFsPath(sidecar), ec);
+    load = Run("load", {{"path", file}});
+    ASSERT_TRUE(load.Ok()) << load.message;
+    EXPECT_EQ(Fork1(), fork);
+    ASSERT_TRUE(Run("branch-update", {{"branch", fork}, {"color", "4"}}).Ok());
+    ASSERT_TRUE(Run("load", {{"path", file}}).Ok());
+    EXPECT_EQ(Node(fork).find("color")->i, 4);
+
+    // Garbage: the file loads as saved; the next edit writes the sidecar anew
+    WriteBytes(sidecar, std::vector<uint8_t>(64, 0xA5));
+    load = Run("load", {{"path", file}});
+    ASSERT_TRUE(load.Ok()) << load.message;
+    EXPECT_EQ(Node(fork).find("color")->kind, StateNode::Kind::Null);
+    ASSERT_TRUE(Run("branch-update", {{"branch", fork}, {"color", "6"}}).Ok());
+    ASSERT_TRUE(Run("load", {{"path", file}}).Ok());
+    EXPECT_EQ(Node(fork).find("color")->i, 6);
+
+    // Not writable (a folder in its place): the load and the edit work, the edit stays in memory
+    std::filesystem::remove(FileHelper::ToFsPath(sidecar), ec);
+    std::filesystem::create_directories(FileHelper::ToFsPath(sidecar) / "occupied", ec);
+    load = Run("load", {{"path", file}});
+    ASSERT_TRUE(load.Ok()) << load.message;
+    const ttd::TTDReply up = Run("branch-update", {{"branch", fork}, {"name", "in memory"}, {"color", "2"}});
+    ASSERT_TRUE(up.Ok()) << up.message;
+    EXPECT_EQ(Node("in memory").find("color")->i, 2);
+    EXPECT_TRUE(std::filesystem::is_directory(FileHelper::ToFsPath(sidecar)));
+    std::filesystem::remove_all(FileHelper::ToFsPath(sidecar), ec);
+}
+
+/// A record written before the color existed (no trailing field) still applies, with no color
+TEST_F(TTDControl_Branches_Test, ARecordWithoutTheColorStillReads)
+{
+    const std::string file = SaveAndLoad("branch-sidecar-v1");
+    ASSERT_TRUE(Run("branch-update", {{"branch", "trunk"}, {"color", "8"}}).Ok());
+    ASSERT_TRUE(Run("load", {{"path", file}}).Ok());   // the session's writer closed; the color is in the sidecar
+    ASSERT_EQ(_ttd->Branches().Trunk().meta.color, 8);
+    const ttd::TTDBranchInfo trunk = _ttd->Branches().Trunk();
+    ttd::TTDByteWriter w;
+    w.U8(ttd::kBranchIndexMeta);
+    w.U8(ttd::kBranchMetaTrunk);
+    w.U8(1);   // the branch record, version 1, ending at the end position as before 2026-12-04
+    w.Bytes(trunk.guid.data(), trunk.guid.size());
+    w.Str("old main");
+    w.U64(trunk.meta.createdHostMicros);
+    w.Str(trunk.meta.createdBy);
+    w.Str(trunk.meta.run);
+    w.Str(trunk.meta.reason);
+    w.Varint(1);
+    w.Str("legacy");
+    w.Str("an older build's edit");
+    w.U8(0);
+    w.Varint(trunk.end.frame);
+    w.Varint(trunk.end.tInFrame);
+    {
+        ttd::TTDBranchMetaFile meta(file + ttd::kBranchMetaSuffix);
+        std::string error;
+        ASSERT_TRUE(meta.Append(w.bytes, &error)) << error;
+    }
+    ASSERT_TRUE(Run("load", {{"path", file}}).Ok());
+    EXPECT_EQ(_ttd->Branches().Trunk().meta.name, "old main");
+    EXPECT_EQ(_ttd->Branches().Trunk().meta.tags, (std::vector<std::string>{"legacy"}));
+    EXPECT_EQ(_ttd->Branches().Trunk().meta.color, -1) << "the last record wins: it has no color";
 }

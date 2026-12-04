@@ -535,8 +535,9 @@ void EmulatorAPI::switchTTDBranchRelative(const HttpRequestPtr& req,
 /// @brief PATCH /api/v1/emulator/{id}/ttd/branches/{branch} (only the fields given change)
 ///
 /// Body: { "name": "...", "note": "...", "tags": [...] or "a,b" (replace), "add_tags": [...], "remove_tags": [...],
-/// "pinned": true | false }. 200 with { "updated", "branch", "text" }, 400 for nothing to change or a broken bound,
-/// 404 for an unknown branch, 409 for a name another branch has.
+/// "pinned": true | false, "color": 0..31 (the tag palette's index) | null | -1 | "none" (clears) }. 200 with
+/// { "updated", "branch", "text" }, 400 for nothing to change or a broken bound, 404 for an unknown branch, 409 for a
+/// name another branch has. The edit is kept on disk at once (appended next to the recording or the loaded file).
 void EmulatorAPI::patchTTDBranch(const HttpRequestPtr& req,
                                  std::function<void(const HttpResponsePtr&)>&& callback,
                                  const std::string& id, const std::string& branch) const
@@ -544,6 +545,10 @@ void EmulatorAPI::patchTTDBranch(const HttpRequestPtr& req,
     std::map<std::string, std::string> options;
     if (!OptionsFromJson(req, options, callback))
         return;
+    // "color": null clears the color (the options skip nulls)
+    if (const auto json = req->getJsonObject(); json && json->isObject() && json->isMember("color") &&
+                                                (*json)["color"].isNull())
+        options["color"] = "none";
     options["branch"] = branch;
     RespondTTD(id, "branch-update", std::move(options), callback);
 }

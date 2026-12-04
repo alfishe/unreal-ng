@@ -63,6 +63,7 @@ struct TTDBranchMeta
     std::vector<std::string> tags;   ///< sorted, unique
     std::string note;
     bool pinned = false;
+    int color = -1;                  ///< 0..31, the tag palette's index (kBookmarkColors, as a bookmark's); -1 none
 };
 
 /// An edit of a branch's metadata: only the fields set change
@@ -74,10 +75,11 @@ struct TTDBranchUpdate
     std::vector<std::string> addTags;
     std::vector<std::string> removeTags;
     std::optional<bool> pinned;
+    std::optional<int> color;   ///< 0..31, or -1 to clear
 
     bool Empty() const
     {
-        return !name && !note && !tags && addTags.empty() && removeTags.empty() && !pinned;
+        return !name && !note && !tags && addTags.empty() && removeTags.empty() && !pinned && !color;
     }
 };
 
@@ -154,6 +156,8 @@ public:
     bool Rename(uint32_t id, std::string name, std::string& error);
     bool SetNote(uint32_t id, std::string note);
     bool SetPinned(uint32_t id, bool pinned);
+    /// 0..31 (the tag palette's index) or -1 (none); false for another value or an unknown id
+    bool SetColor(uint32_t id, int color);
     /// Tags set, added or removed (each list may be empty)
     bool UpdateTags(uint32_t id, const std::vector<std::string>* set, const std::vector<std::string>& add,
                     const std::vector<std::string>& remove);

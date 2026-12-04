@@ -476,7 +476,16 @@ private:
     TTDTimelineResult QueryTimelineOn(const TTDTimelineOptions& options, const TimelineMachine& machine) const;
     /// The loaded file's branches into the tree and their controller lines, each built by @p buildLine on its
     /// own lineage; the saved active branch becomes the active one
-    void CommitLoadedBranches(const std::function<void(const std::vector<uint8_t>&)>& buildLine);
+    void CommitLoadedBranches(const std::function<void(const std::vector<uint8_t>&)>& buildLine, uint32_t tip);
+    /// The loaded file's branch state: the trunk's GUID and metadata; the saved active branch (the trunk when none)
+    uint32_t RestoreTrunkState();
+    /// The branch state stream: @p activeNumber (the file's number of the active branch), the trunk's record
+    std::vector<uint8_t> BranchStateBytes(uint32_t activeNumber) const;
+    /// A loaded session's path names where its branch edits are kept (TTD branches storage.md §4.2): a file's
+    /// sidecar "<file>.meta", a recording folder's branches.tdx. The edits kept there before are applied (by GUID,
+    /// the trunk's by its flag); a missing, damaged or unreadable store only leaves the metadata as loaded
+    void BindBranchMetaStore(const std::string& path);
+    void ApplyBranchMeta(const std::vector<std::vector<uint8_t>>& records);
     /// Save with branches: each branch's record and coverage, the session's branch state
     void AddBranchesToSave(TTDSessionSaveParams& params);
     /// Save the active lineage alone: the engine's lineage file, the lineage's bookmarks moved to the trunk
@@ -510,8 +519,10 @@ public:
         const TTDSerializable& liveSlotDevice);
 
     /// @brief Record where a just-deserialized session came from.
-    /// Callers that loaded from a path should set it so GetSessionInfo can
-    /// report provenance; streams with no path leave it empty.
+    /// Callers that loaded from a path set it after the load so GetSessionInfo can
+    /// report provenance; streams with no path leave it empty. It binds the
+    /// session's branch edits to the path too: the edits kept next to it are
+    /// applied, later ones appended there (BindBranchMetaStore).
     void SetSessionSourcePath(const std::string& path);
 
     /// @brief In-memory capture/restore divergence self-test.
@@ -1169,7 +1180,8 @@ public:
     /// deleted. False only when none was
     bool DeleteBranches(const std::vector<uint32_t>& branches, bool force, std::vector<uint32_t>& removed,
                         std::vector<BranchDeleteRefusal>& refused);
-    /// Edit @p branch's name, note, tags or pin (the table's rules: a name stays unique among the live branches)
+    /// Edit @p branch's name, note, tags, pin or color (the table's rules: a name stays unique among the live
+    /// branches); the edit is appended where the session keeps edits at once (PersistBranchMeta)
     bool UpdateBranch(uint32_t branch, const TTDBranchUpdate& update, std::string& error);
     /// Who asks for the next fork and why (createdBy, run, tags, note, name; reason when empty: resume): taken by
     /// the next fork only
@@ -2148,6 +2160,8 @@ private:
     std::vector<TTDLineageSpan> _lineageView;
     /// GetSessionInfo's branch list: rebuilt when the table's revision or the active branch moved
     mutable std::shared_ptr<const TTDBranchesView> _branchesView;
+    mutable std::shared_ptr<const TTDBranchInfo> _trunkAloneView;   ///< the published trunkAlone, by revision
+    mutable uint64_t _trunkAloneRevision = 0;
     mutable uint32_t _branchesViewTip = kTTDTrunk;
     /// The trunk alone (a new session, a load, an invalidation): the active line's state stays the trunk's
     void ResetBranches();
@@ -2604,6 +2618,9 @@ private:
     std::vector<uint8_t> _screenshotScratch;
     std::string _shadowRecordingRoot;
     std::unique_ptr<TTDRecordingFolder> _shadowFolder;
+    /// Where a loaded session's branch edits go (BindBranchMetaStore): a file's sidecar, or the folder it came from
+    std::unique_ptr<TTDBranchMetaFile> _metaFile;
+    std::unique_ptr<TTDRecordingFolder> _metaFolder;
     std::unique_ptr<TTDRecordingWriter> _shadowWriter;
     /// A pause's file still being written (FinishQueue done, FinishWait not yet): the pause does not wait for the
     /// disk (a loaded host's writer backlog: 2-92 ms of a 6-118 ms pause, 2026-11-24). Closed when written (a seek
@@ -2653,6 +2670,11 @@ private:
     void PollFinishingFiles();
     /// The branch's record for the branch table (identity, metadata, end)
     std::vector<uint8_t> BranchRecordBytes(uint32_t id) const;
+    /// The branch's meta record (kind 5, TTD branches storage.md §4.2): what an edit appends
+    std::vector<uint8_t> BranchMetaRecord(uint32_t id) const;
+    /// The branch's metadata appended where the session keeps edits (the recording folder, the loaded file's
+    /// sidecar or folder); a failed write only logs
+    void PersistBranchMeta(uint32_t id);
     /// The shadow session's files: finished (stop, a new session) or deleted (invalidated)
     void FinishShadowFiles();
     void DiscardShadowFiles();

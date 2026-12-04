@@ -436,6 +436,9 @@ struct TTDSessionInfo
     /// The active branch's end in it is where its recording stood at the last change of the table; it goes on
     /// to currentEndFrame
     std::shared_ptr<const TTDBranchesView> branches;
+    /// The trunk's record while it is alone (branches null): its metadata (name, tags, note, pinned, color) can be
+    /// edited before the first fork, and branch-info shows it. Null once there are branches (they hold it)
+    std::shared_ptr<const TTDBranchInfo> trunkAlone;
     uint32_t activeBranch = kTTDTrunk;   ///< continued at its end; the lineage shown ends with it
     uint32_t viewedBranch = kTTDTrunk;   ///< the one the current moment belongs to (on the active lineage)
     TTDBranchEvent branchEvent;          ///< the table's last change

@@ -4,12 +4,15 @@
 #include "model/session.h"
 #include "model/thumbnails.h"
 #include "widgets/palettepicker.h"
+#include "widgets/tageditor.h"
 #include "widgets/theme.h"
 
 #include <QFontMetricsF>
 #include <QLinearGradient>
 #include <QInputDialog>
 #include <QMenu>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
 #include <QPainter>
@@ -29,6 +32,7 @@ constexpr double kLanesTop = TimelineView::kRuler + 8;
 constexpr double kMinFramesPerPx = 1.0 / 48.0;  // zoom in: down to one frame, 48 px wide
 constexpr double kMinFill = 0.8;                 // zoom out: the history fills at least 80 % of the lanes
 constexpr double kOverscroll = 0.1;              // pan: at most 10 % of the view past either end
+constexpr int kMarkTags = 8;                     // the core's limit on a mark's tags
 constexpr double kMajorMinPx = 92;              // labelled ticks at least this far apart
 
 /// A ruler step: labelled ticks every `major` units, `minor` ticks between; frames mode counts frames, else seconds
@@ -82,6 +86,14 @@ TimelineView::TimelineView(Session& session, Thumbnails* thumbnails, QWidget* pa
     setAttribute(Qt::WA_OpaquePaintEvent);
     setFocusPolicy(Qt::StrongFocus);
     setAccessibleName(QStringLiteral("Timeline"));
+    // A deleted (or no longer listed) branch is no longer selected
+    connect(&_session, &Session::changed, this, [this](unsigned changes) {
+        if (!(changes & Session::kBranchesChange) || _selectedBranch < 0)
+            return;
+        const QVector<Branch>& rows = _session.Branches();
+        if (std::none_of(rows.begin(), rows.end(), [this](const Branch& b) { return b.id == _selectedBranch; }))
+            SelectBranch(-1);
+    });
     // What the timeline holds, not where the playhead runs (the transport's readout says that): the branches and
     // the history's span
     connect(&_session, &Session::changed, this, [this](unsigned changes) {
@@ -91,10 +103,10 @@ TimelineView::TimelineView(Session& session, Thumbnails* thumbnails, QWidget* pa
         QString text = QStringLiteral("no history");
         if (pos.valid && pos.history)
         {
-            QString active = QStringLiteral("trunk");
+            QString active = QStringLiteral("main");
             for (const Branch& b : _session.Branches())
-                if (b.active && !b.name.isEmpty())
-                    active = b.name;
+                if (b.active)
+                    active = DisplayName(b.name);
             text = QStringLiteral("%1 branches, on %2; history frames %3 to %4")
                        .arg(std::max<qsizetype>(1, _session.Branches().size()))
                        .arg(active)
@@ -338,19 +350,26 @@ void TimelineView::OnPosition()
 
 double TimelineView::HeaderWidth() const
 {
-    // One branch: no tree to show, the lane takes the whole width. Else as wide as the widest row (indent, chevron,
-    // icon, name, pin, length), within bounds
+    // As wide as the widest row (indent, chevron, icon, name, pin, length), within bounds. One branch shows too: its
+    // name is where its menu and the selection for Delete are (owner, 2026-12-04)
     const QVector<Lane>& lanes = _session.Lanes();
     const QVector<Branch>& rows = _session.Branches();
-    if (lanes.size() < 2)
+    if (lanes.isEmpty())
         return 0;
     const QFontMetricsF nameMetrics(theme::Ui(12.5, QFont::DemiBold));
     const QFontMetricsF lengthMetrics(theme::Mono(10.5));
+    if (lanes.size() == 1)
+    {
+        // One branch: no tree, just its name (icon, name, pin), as narrow as that
+        const Branch& b = rows[lanes.first().branch];
+        const QString name = DisplayName(b.name);
+        return std::ceil(10 + 21 + nameMetrics.horizontalAdvance(name) + (b.pinned ? 16 : 0) + 12);
+    }
     double widest = 0;
     for (const Lane& lane : lanes)
     {
         const Branch& b = rows[lane.branch];
-        const QString name = b.name.isEmpty() ? QStringLiteral("trunk") : b.name;
+        const QString name = DisplayName(b.name);
         const double w = 14 + lane.depth * 18 + 12 + 21 + nameMetrics.horizontalAdvance(name) + (b.pinned ? 16 : 0) +
                          8 + lengthMetrics.horizontalAdvance(QStringLiteral("%1 fr").arg(theme::Grouped(b.length))) +
                          12;
@@ -425,8 +444,9 @@ void TimelineView::paintEvent(QPaintEvent*)
         const QString count = above + below == 0
                                   ? QString::number(total)
                                   : QStringLiteral("%1–%2 of %3").arg(above + 1).arg(total - below).arg(total);
-        p.drawText(QRectF(14, 0, _header - 28, kRuler), Qt::AlignVCenter | Qt::AlignLeft,
-                   QStringLiteral("BRANCHES  %1").arg(count));
+        if (total > 1)  // one branch: a narrow column with its name only
+            p.drawText(QRectF(14, 0, _header - 28, kRuler), Qt::AlignVCenter | Qt::AlignLeft,
+                       QStringLiteral("BRANCHES  %1").arg(count));
     }
 
     const Position& pos = _session.GetPosition();
@@ -552,7 +572,11 @@ void TimelineView::PaintLanes(QPainter& p)
             p.fillRect(QRectF(_header, y, width() - _header, kLaneHeight), theme::Alpha(theme::kAccent, theme::IsDark() ? 14 : 22));
         else if (i == _hoverLane)
             p.fillRect(QRectF(_header, y, width() - _header, kLaneHeight), theme::kSelection);
-        const QColor color = b.active ? theme::kAccent : (b.onLineage ? theme::kLaneLineage : theme::kLane);
+        // The branch's own color (main one, the forks another, or the one set); the machine's branch at full
+        // strength and thicker, its ancestors a little faded, the rest more
+        QColor color = theme::BranchColor(b.color, b.parent < 0);
+        if (!b.active)
+            color.setAlphaF(b.onLineage ? 0.75 : 0.5);
         const double xs = XOf(static_cast<double>(lane.start));
         const double xe = std::max(xs + 2, XOf(static_cast<double>(lane.end)));
         // Fork: from the parent's lane down to this one
@@ -644,7 +668,15 @@ void TimelineView::PaintHeader(QPainter& p)
             p.fillRect(row, theme::Alpha(theme::kAccent, theme::IsDark() ? 18 : 30));
         else if (i == _hoverLane)
             p.fillRect(row, theme::kSelection);
-        const double indent = 14 + lane.depth * 18;
+        if (b.id == _selectedBranch)
+        {
+            // The selection (what Delete acts on): a frame, apart from the active branch's fill
+            p.setPen(QPen(theme::Alpha(theme::kAccent, 200), 1));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(row.adjusted(2.5, 1.5, -2.5, -1.5), 4, 4);
+        }
+        const bool alone = _session.Lanes().size() == 1;  // the narrow column: icon and name only
+        const double indent = alone ? -2 : 14 + lane.depth * 18;
         // Tree guide: an elbow from the parent
         if (lane.depth > 0)
         {
@@ -653,23 +685,24 @@ void TimelineView::PaintHeader(QPainter& p)
             p.drawLine(QPointF(gx, y - kLaneHeight / 2.0 + 6), QPointF(gx, y + kLaneHeight / 2.0));
             p.drawLine(QPointF(gx, y + kLaneHeight / 2.0), QPointF(gx + 6, y + kLaneHeight / 2.0));
         }
-        const QColor text = b.active ? theme::kAccent : theme::kText;
+        const QColor own = theme::BranchColor(b.color, b.parent < 0);
+        const QColor text = b.active ? own : theme::kText;
         double x = indent;
         if (b.children > 0)
             theme::DrawIcon(p, QStringLiteral("chevron-down"), QRectF(x - 2, y, 12, kLaneHeight), 12, theme::kDim2);
         x += 12;
         theme::DrawIcon(p, QStringLiteral("branch"), QRectF(x, y, 16, kLaneHeight), 14,
-                        b.active ? theme::kAccent : theme::kDim);
+                        own);
         x += 21;
-        const QString length = QStringLiteral("%1 fr").arg(theme::Grouped(b.length));
+        const QString length = alone ? QString() : QStringLiteral("%1 fr").arg(theme::Grouped(b.length));
         p.setFont(theme::Mono(10.5));
-        const double lengthWidth = p.fontMetrics().horizontalAdvance(length);
+        const double lengthWidth = alone ? -8 : p.fontMetrics().horizontalAdvance(length);
         p.setPen(theme::kDim2);
         p.drawText(QRectF(0, y, _header - 12, kLaneHeight), Qt::AlignVCenter | Qt::AlignRight, length);
         p.setFont(theme::Ui(12.5, b.active ? QFont::DemiBold : QFont::Medium));
         p.setPen(text);
         const double room = _header - 12 - lengthWidth - 8 - x - (b.pinned ? 16 : 0);
-        const QString name = p.fontMetrics().elidedText(b.name.isEmpty() ? QStringLiteral("trunk") : b.name,
+        const QString name = p.fontMetrics().elidedText(DisplayName(b.name),
                                                         Qt::ElideRight, static_cast<int>(std::max(10.0, room)));
         p.drawText(QRectF(x, y, room, kLaneHeight), Qt::AlignVCenter | Qt::AlignLeft, name);
         if (b.pinned)
@@ -916,7 +949,7 @@ bool TimelineView::event(QEvent* event)
             const Lane& l = _session.Lanes()[lane];
             const Branch& b = _session.Branches()[l.branch];
             const double fps = _session.GetPosition().fps;
-            QString text = QStringLiteral("<b>%1</b><br>").arg((b.name.isEmpty() ? QStringLiteral("trunk") : b.name).toHtmlEscaped());
+            QString text = QStringLiteral("<b>%1</b><br>").arg(DisplayName(b.name).toHtmlEscaped());
             if (b.forkFrame >= 0)
                 text += QStringLiteral("forked at F %1 (%2)<br>").arg(b.forkFrame).arg(theme::Time(b.forkFrame, fps));
             text += QStringLiteral("%1 frames · ends F %2").arg(b.length).arg(b.endFrame);
@@ -967,6 +1000,7 @@ void TimelineView::mousePressEvent(QMouseEvent* event)
         if (lane >= 0)
         {
             const Branch& b = _session.Branches()[_session.Lanes()[lane].branch];
+            SelectBranch(b.id);
             if (!b.active)
                 _session.SwitchBranch(b.id);
         }
@@ -989,6 +1023,8 @@ void TimelineView::mousePressEvent(QMouseEvent* event)
     {
         const Lane& l = _session.Lanes()[lane];
         const Branch& b = _session.Branches()[l.branch];
+        if (frame >= l.start && frame <= l.end)
+            SelectBranch(b.id);
         if (!b.active && frame >= l.start && frame <= l.end)
         {
             _session.SwitchBranch(b.id, frame);
@@ -1040,7 +1076,13 @@ void TimelineView::mouseReleaseEvent(QMouseEvent* event)
         update();
     _drag = Drag::None;
     // A right click without a drag on the ruler: what its labels show; on the lanes: the marks
-    if (click && _pressAt.y() < kRuler && _pressAt.x() >= _header)
+    if (click && _pressAt.x() < _header && _pressAt.y() >= kLanesTop && LaneAt(_pressAt.y()) >= 0)
+    {
+        const int branchId = _session.Branches()[_session.Lanes()[LaneAt(_pressAt.y())].branch].id;
+        SelectBranch(branchId);
+        BranchMenu(event->globalPosition().toPoint(), branchId);
+    }
+    else if (click && _pressAt.y() < kRuler && _pressAt.x() >= _header)
         RulerMenu(event->globalPosition().toPoint());
     else if (click && _pressAt.x() >= _header && _session.GetPosition().history)
         MarkMenu(event->globalPosition().toPoint(), MarkHit(_pressAt));
@@ -1156,19 +1198,9 @@ void TimelineView::MarkMenu(const QPoint& global, int mark)
             if (ok)
                 _session.RenameMark(m.label, name);
         });
-        menu.addAction(QStringLiteral("Tags…"), this, [this, m] {
-            bool ok = false;
-            const QString text =
-                QInputDialog::getText(this, QStringLiteral("Mark tags"),
-                                      QStringLiteral("Tags, comma separated (letters, digits, _ . -)"),
-                                      QLineEdit::Normal, m.tags.join(QStringLiteral(", ")), &ok);
-            if (!ok)
-                return;
-            QStringList tags;
-            for (const QString& tag : text.split(QLatin1Char(','), Qt::SkipEmptyParts))
-                if (!tag.trimmed().isEmpty())
-                    tags.append(tag.trimmed());
-            _session.SetMarkTags(m.label, tags);
+        menu.addAction(QStringLiteral("Tags…"), this, [this, m, at = global] {
+            TagPopup::Open(this, at, QStringLiteral("Tags of mark \"%1\"").arg(m.label), m.tags, kMarkTags,
+                           [this, label = m.label](const QStringList& tags) { _session.SetMarkTags(label, tags); });
         });
         QMenu* color = menu.addMenu(QStringLiteral("Color"));
         PalettePicker::AddTo(color, m.color, [this, label = m.label, &menu](int index) {
@@ -1184,6 +1216,140 @@ void TimelineView::MarkMenu(const QPoint& global, int mark)
     else
         menu.addAction(QStringLiteral("Add mark at playhead"), QKeySequence(Qt::Key_M), this,
                        [this] { _session.AddMarkHere(); });
+    menu.exec(global);
+}
+
+void TimelineView::SelectBranch(int branchId)
+{
+    if (branchId == _selectedBranch)
+        return;
+    _selectedBranch = branchId;
+    update();
+}
+
+int TimelineView::DeleteTarget() const
+{
+    const QVector<Branch>& rows = _session.Branches();
+    if (_selectedBranch >= 0 &&
+        std::any_of(rows.begin(), rows.end(), [this](const Branch& b) { return b.id == _selectedBranch; }))
+        return _selectedBranch;
+    const auto active = std::find_if(rows.begin(), rows.end(), [](const Branch& b) { return b.active; });
+    return active != rows.end() ? active->id : -1;
+}
+
+void TimelineView::DeleteSelectedBranch()
+{
+    if (const int target = DeleteTarget(); target >= 0)
+        ConfirmDelete(target);
+}
+
+QString TimelineView::DeleteQuestion(int branchId) const
+{
+    const QVector<int> subtree = _session.Subtree(branchId);
+    if (subtree.isEmpty())
+        return {};
+    const QVector<Branch>& rows = _session.Branches();
+    const Branch& b = rows[subtree.first()];
+    auto nameOf = [](const Branch& branch) {
+        return DisplayName(branch.name);
+    };
+    if (b.parent < 0)
+    {
+        const Position& pos = _session.GetPosition();
+        return QStringLiteral("Delete \"main\": the whole history goes (%1 branches, %2 frames)%3. The machine stays "
+                              "where it is; Record starts a new recording.\n\nThis cannot be undone.")
+            .arg(std::max<qsizetype>(1, rows.size()))
+            .arg(theme::Grouped(pos.valid ? pos.end - pos.first : b.length))
+            .arg(_session.Recording() ? QStringLiteral(", the recording stops") : QString());
+    }
+    qint64 frames = 0;
+    int pinned = 0;
+    for (int i : subtree)
+    {
+        frames += rows[i].length;
+        pinned += rows[i].pinned ? 1 : 0;
+    }
+    QString text = QStringLiteral("Delete branch \"%1\"").arg(nameOf(b));
+    if (subtree.size() == 2)
+        text += QStringLiteral(" and the branch forked from it");
+    else if (subtree.size() > 2)
+        text += QStringLiteral(" and the %1 branches forked from it").arg(subtree.size() - 1);
+    text += QStringLiteral(" (%1 frames)?").arg(theme::Grouped(frames));
+    if (pinned > 0)
+        text += pinned == 1 ? QStringLiteral(" One of them is pinned.") : QStringLiteral(" %1 of them are pinned.").arg(pinned);
+    if (b.active || b.onLineage)
+    {
+        const auto parent = std::find_if(rows.begin(), rows.end(), [&](const Branch& r) { return r.id == b.parent; });
+        text += QStringLiteral(" The machine first goes back to \"%1\" at frame %2.")
+                    .arg(parent != rows.end() ? nameOf(*parent) : QStringLiteral("main"))
+                    .arg(b.forkFrame);
+    }
+    return text + QStringLiteral("\n\nThis cannot be undone.");
+}
+
+void TimelineView::ConfirmDelete(int branchId)
+{
+    const QString question = DeleteQuestion(branchId);
+    if (question.isEmpty())
+        return;
+    const bool trunk = _session.Subtree(branchId).isEmpty() ||
+                       _session.Branches()[_session.Subtree(branchId).first()].parent < 0;
+    QMessageBox box(QMessageBox::Warning, trunk ? QStringLiteral("Clear the history") : QStringLiteral("Delete branch"),
+                    question, QMessageBox::Cancel, this);
+    QPushButton* yes = box.addButton(trunk ? QStringLiteral("Clear history") : QStringLiteral("Delete"),
+                                     QMessageBox::DestructiveRole);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    if (box.clickedButton() == yes)
+        _session.DeleteBranch(branchId);
+}
+
+void TimelineView::BranchMenu(const QPoint& global, int branchId)
+{
+    const QVector<int> subtree = _session.Subtree(branchId);
+    if (subtree.isEmpty())
+        return;
+    const Branch b = _session.Branches()[subtree.first()];
+    QMenu menu(this);
+    QAction* title = menu.addAction(DisplayName(b.name));
+    title->setEnabled(false);
+    menu.addSeparator();
+    QAction* go = menu.addAction(QStringLiteral("Switch to"), this, [this, id = b.id] { _session.SwitchBranch(id); });
+    go->setEnabled(!b.active);
+    menu.addSeparator();
+    menu.addAction(QStringLiteral("Rename…"), this, [this, id = b.id, name = DisplayName(b.name)] {
+        bool ok = false;
+        const QString text = QInputDialog::getText(this, QStringLiteral("Rename branch"), QStringLiteral("Name"),
+                                                   QLineEdit::Normal, name, &ok)
+                                 .trimmed();
+        if (ok && !text.isEmpty() && text != name)
+            _session.RenameBranch(id, text);
+    });
+    menu.addAction(QStringLiteral("Tags…"), this, [this, id = b.id, tags = b.tags, name = b.name, at = global] {
+        TagPopup::Open(this, at, QStringLiteral("Tags of \"%1\"").arg(DisplayName(name)), tags, 0,
+                       [this, id](const QStringList& list) { _session.SetBranchTags(id, list); });
+    });
+    menu.addAction(QStringLiteral("Note…"), this, [this, id = b.id, note = b.note] {
+        bool ok = false;
+        const QString text = QInputDialog::getMultiLineText(this, QStringLiteral("Branch note"), QStringLiteral("Note"),
+                                                            note, &ok);
+        if (ok && text != note)
+            _session.SetBranchNote(id, text);
+    });
+    QMenu* color = menu.addMenu(QStringLiteral("Color"));
+    PalettePicker::AddTo(color, b.color, [this, id = b.id, &menu](int index) {
+        _session.SetBranchColor(id, index);
+        menu.close();
+    });
+    menu.addAction(b.pinned ? QStringLiteral("Unpin") : QStringLiteral("Pin (kept by prune)"), this,
+                   [this, id = b.id, pinned = b.pinned] { _session.SetBranchPinned(id, !pinned); });
+    menu.addSeparator();
+    menu.addAction(b.parent < 0 ? QStringLiteral("Delete main (clear history)…")
+                                : (subtree.size() > 1 ? QStringLiteral("Delete with %1 fork%2…")
+                                                            .arg(subtree.size() - 1)
+                                                            .arg(subtree.size() > 2 ? "s" : "")
+                                                      : QStringLiteral("Delete…")),
+                   QKeySequence(Qt::Key_Delete), this, [this, id = b.id] { ConfirmDelete(id); });
     menu.exec(global);
 }
 

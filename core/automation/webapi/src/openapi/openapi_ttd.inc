@@ -722,11 +722,13 @@
         one["responses"]["404"]["description"] = "Emulator instance not found, or unknown branch";
 
         Json::Value& patch = paths["/api/v1/emulator/{id}/ttd/branches/{branch}"]["patch"];
-        patch["summary"] = "Edit a TTD branch: name, note, tags, pin";
+        patch["summary"] = "Edit a TTD branch: name, note, tags, pin, color";
         patch["tags"].append("Time-Travel Debug");
         patch["description"] =
             "Only the fields given change. The history does not move; a pinned branch survives a prune and a delete "
-            "without force.";
+            "without force. The edit is kept on disk at once: appended to the live recording's branches.tdx, the "
+            "loaded file's <file>.meta sidecar or the loaded folder's branches.tdx (the .ttd file is never "
+            "rewritten).";
         patch["parameters"].append(idParam());
         patch["parameters"].append(branchParam());
         patch["requestBody"]["content"]["application/json"]["schema"]["$ref"] =

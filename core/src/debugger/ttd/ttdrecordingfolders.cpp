@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <system_error>
 
 #include "common/filehelper.h"
@@ -188,7 +189,8 @@ namespace ttd
             return ParseSegmentFileName(name, number, line);
         }
 
-        /// branches.tdx records (stream 0x0200, as the branch table's): 1 create, 2 source, 3 delete, 4 segment
+        /// branches.tdx records (stream 0x0200, as the branch table's): 1 create, 2 source, 3 delete, 4 segment,
+        /// 5 meta (kBranchIndexMeta)
         constexpr uint8_t kIndexCreate = 1;
         constexpr uint8_t kIndexSource = 2;
         constexpr uint8_t kIndexDelete = 3;
@@ -441,7 +443,13 @@ namespace ttd
                     if (ok)
                         out.segments.push_back(std::move(seg));
                 }
-                // other kinds (meta updates, later) are skipped
+                else if (kind == kBranchIndexMeta)
+                {
+                    ok = bytes.size() >= 2;
+                    if (ok)
+                        out.metas.push_back(std::move(bytes));
+                }
+                // other kinds (a later build's) are skipped
                 if (!ok)
                     break;
                 ++out.records;
@@ -523,6 +531,10 @@ namespace ttd
         for (; create < content.creates.size(); ++create)
             if (!AppendIndexRecord(content.creates[create], error))
                 return false;
+        // The branches' edits after them (a record names its branch by GUID: the order does not matter)
+        for (const std::vector<uint8_t>& meta : CompactBranchMeta(content.metas))
+            if (!AppendIndexRecord(meta, error))
+                return false;
         return true;
     }
 
@@ -546,8 +558,96 @@ namespace ttd
         {
             content.deleted = old.deleted;
             content.source = old.source;
+            content.metas = std::move(old.metas);
         }
         return OpenIndex(content, error);
+    }
+
+    bool TTDRecordingFolder::NoteBranchMeta(const std::vector<uint8_t>& metaRecord, std::string* error)
+    {
+        if (!_index && !RebuildBranchIndex(error))
+            return false;
+        return AppendIndexRecord(metaRecord, error);
+    }
+
+    std::vector<std::vector<uint8_t>> CompactBranchMeta(const std::vector<std::vector<uint8_t>>& records)
+    {
+        // kind, flags, then the branch record: its version byte, the 16-byte GUID
+        constexpr size_t kGuidAt = 3, kGuidSize = 16;
+        auto keyOf = [](const std::vector<uint8_t>& r) {
+            return (r[1] & kBranchMetaTrunk) ? std::string("trunk")
+                                             : std::string(r.begin() + kGuidAt, r.begin() + kGuidAt + kGuidSize);
+        };
+        std::map<std::string, size_t> last;
+        for (size_t i = 0; i < records.size(); ++i)
+            if (records[i].size() >= kGuidAt + kGuidSize && records[i][0] == kBranchIndexMeta)
+                last[keyOf(records[i])] = i;
+        std::vector<std::vector<uint8_t>> out;
+        for (size_t i = 0; i < records.size(); ++i)
+            if (records[i].size() >= kGuidAt + kGuidSize && records[i][0] == kBranchIndexMeta &&
+                last[keyOf(records[i])] == i)
+                out.push_back(records[i]);
+        return out;
+    }
+
+    struct TTDBranchMetaFile::Writer
+    {
+        std::unique_ptr<TTDFileSink> sink;
+        TTDContainerWriter writer;
+    };
+
+    TTDBranchMetaFile::TTDBranchMetaFile(std::string path) : _path(std::move(path)) {}
+
+    TTDBranchMetaFile::~TTDBranchMetaFile() = default;
+
+    bool TTDBranchMetaFile::Read(const std::string& path, std::vector<std::vector<uint8_t>>& out, std::string& error)
+    {
+        out.clear();
+        TTDBranchIndex index;
+        if (!TTDRecordingFolder::ReadBranchIndex(path, index, error))
+            return false;
+        out = std::move(index.metas);
+        return true;
+    }
+
+    bool TTDBranchMetaFile::Append(const std::vector<uint8_t>& record, std::string* error)
+    {
+        auto fail = [&](const std::string& why) {
+            _writer.reset();
+            if (error)
+                *error = why;
+            return false;
+        };
+        if (!_writer)
+        {
+            // This process's first edit: the file anew from what it held (a damaged or foreign file holds nothing)
+            std::vector<std::vector<uint8_t>> old;
+            std::string why;
+            std::error_code ec;
+            if (fs::exists(FileHelper::ToFsPath(_path), ec))
+            {
+                if (!Read(_path, old, why))
+                    old.clear();
+                fs::remove(FileHelper::ToFsPath(_path), ec);
+            }
+            auto writer = std::make_unique<Writer>();
+            writer->sink = std::make_unique<TTDFileSink>(_path);
+            if (!writer->sink->Valid())
+                return fail(_path + ": " + writer->sink->Error());
+            TTDContainerHeader header;
+            header.streams.push_back({sessionstream::kBranchTable, 1, TTDStreamKind::Required, "branch-meta"});
+            if (!writer->writer.Begin(*writer->sink, header, &why))
+                return fail(_path + ": " + why);
+            _writer = std::move(writer);
+            for (const std::vector<uint8_t>& meta : CompactBranchMeta(old))
+                if (!_writer->writer.AddRecord(sessionstream::kBranchTable, meta) ||
+                    !_writer->writer.EndPart(TTDPartEnd{}, /*sync=*/true))
+                    return fail("cannot write " + _path);
+        }
+        if (!_writer->writer.AddRecord(sessionstream::kBranchTable, record) ||
+            !_writer->writer.EndPart(TTDPartEnd{}, /*sync=*/true))
+            return fail("cannot write " + _path);
+        return true;
     }
 
     bool TTDRecordingFolder::NoteBranchCreated(const std::vector<uint8_t>& createRecord, std::string* error)

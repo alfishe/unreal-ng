@@ -7486,7 +7486,8 @@ namespace PythonBindings
                     value["error"] = reply.message;
                 }
                 return StateNodeToPy(value);
-            }, "Edit a branch: name='...', note='...', tags=[...], add_tags=[...], remove_tags=[...], pinned=True",
+            }, "Edit a branch: name='...', note='...', tags=[...], add_tags=[...], remove_tags=[...], pinned=True, "
+               "color=0..31 (the tag palette's index) or 'none'",
                py::arg("branch"))
 
             .def("ttd_branch_delete", [](Emulator& self, py::object branch, bool force) -> py::object {

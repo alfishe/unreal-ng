@@ -569,8 +569,10 @@ types:
       Stream 0x0200, in the first part of a branch (part_end.branch = the
       branch): its creation. A session file holds create records only; the
       folder index branches.tdx (a container of its own, stream 0x0200
-      "branch-index") also has source and delete records
-      (tools/python/ttd/ttdlib/folder.py)
+      "branch-index") also has source, delete, segment and meta records
+      (tools/python/ttd/ttdlib/folder.py); meta (kind 5: u1 flags, bit 0
+      the trunk's, then a branch_record) is also all a loaded file's
+      sidecar "<file>.meta" holds (TTD branches storage.md §5.2)
     seq:
       - id: kind
         type: u1
@@ -628,9 +630,15 @@ types:
         type: vlq
       - id: end_t
         type: vlq
+      - id: color_plus_one
+        type: vlq
+        if: not _io.eof
+        doc: >-
+          optional (2026-12-04, the version stays 1): the color + 1, an index 0..31 into the bookmarks' tag palette;
+          0 or absent = none
 
   payload_branch_state:
-    doc: Stream 18 (holder, with branches only)
+    doc: Stream 18 (holder, with branches; since 2026-12-04 also one line with an edited trunk)
     seq:
       - id: version
         type: u1

@@ -31,6 +31,7 @@ add_library(ttd-studio-lib STATIC
     src/widgets/transportbar.cpp
     src/widgets/panels.cpp
     src/widgets/palettepicker.cpp
+    src/widgets/tageditor.cpp
     src/widgets/studiostyle.cpp
     src/widgets/hudoverlay.cpp
     src/widgets/accessibility.cpp

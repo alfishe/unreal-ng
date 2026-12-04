@@ -382,6 +382,28 @@ bool Session::EnsureTrunk()
     return true;
 }
 
+void Session::ReadTrunkAlone()
+{
+    // The list is empty before the first fork; main's name, tags, note, pin and color come from its branch-info
+    const quint64 generation = _generation;
+    _connection.Call("GET", Route(QStringLiteral("ttd/branches/0")), QJsonValue(),
+                     [this, generation](int status, const QJsonValue& body) {
+                         if (generation != _generation || !Ok(status) || _branches.size() != 1)
+                             return;
+                         const QVector<Branch> rows =
+                             ParseBranches(QJsonObject{{"branches", QJsonArray{body.toObject().value("branch")}}});
+                         if (rows.isEmpty())
+                             return;
+                         Branch& trunk = _branches.first();
+                         trunk.name = rows.first().name;
+                         trunk.tags = rows.first().tags;
+                         trunk.note = rows.first().note;
+                         trunk.pinned = rows.first().pinned;
+                         trunk.color = rows.first().color;
+                         Mark(kBranchesChange);
+                     });
+}
+
 void Session::RefreshBranches()
 {
     if (!Attached())
@@ -401,9 +423,12 @@ void Session::RefreshBranches()
                          if (Ok(status))
                          {
                              _branches = ParseBranches(body);
+                             const bool alone = _branches.isEmpty();
                              EnsureTrunk();
                              _lanes = LayoutLanes(_branches, _position.first);
                              Mark(kBranchesChange);
+                             if (alone && !_branches.isEmpty())
+                                 ReadTrunkAlone();
                          }
                          else if (status != 0)
                              SetError(ErrorText(status, body));
@@ -719,7 +744,7 @@ void Session::Record()
     });
 }
 
-void Session::SwitchBranch(int branchId, qint64 frame)
+void Session::SwitchBranch(int branchId, qint64 frame, std::function<void()> then)
 {
     if (!Attached())
         return;
@@ -735,9 +760,9 @@ void Session::SwitchBranch(int branchId, qint64 frame)
     }
     Mark(kSpeedChange);
     const quint64 generation = _generation;
-    auto send = [this, generation, branchId, frame, playing, speed]() {
+    auto send = [this, generation, branchId, frame, playing, speed, then = std::move(then)]() {
     _connection.Call("POST", Route(QStringLiteral("ttd/branches/%1/switch").arg(branchId)), QJsonObject{},
-                     [this, generation, frame, playing, speed](int status, const QJsonValue& body) {
+                     [this, generation, frame, playing, speed, then](int status, const QJsonValue& body) {
                          if (generation != _generation)
                              return;
                          if (!Ok(status))
@@ -768,12 +793,124 @@ void Session::SwitchBranch(int branchId, qint64 frame)
                              else
                                  PlayRealtime();
                          }
+                         if (then)
+                             then();
                      });
     };
     if (MachineGoing() && !_pauseInFlight)
         HaltThen(send);
     else
         send();
+}
+
+void Session::UpdateBranch(int branchId, const QJsonObject& changes)
+{
+    if (!Attached() || changes.isEmpty())
+        return;
+    const quint64 generation = _generation;
+    _connection.Call("PATCH", Route(QStringLiteral("ttd/branches/%1").arg(branchId)), changes,
+                     [this, generation](int status, const QJsonValue& body) {
+                         if (generation != _generation)
+                             return;
+                         SetError(Ok(status) ? QString() : ErrorText(status, body));
+                         RefreshBranches();
+                     });
+}
+
+void Session::RenameBranch(int branchId, const QString& name)
+{
+    if (!name.trimmed().isEmpty())
+        UpdateBranch(branchId, QJsonObject{{"name", name.trimmed()}});
+}
+
+void Session::SetBranchColor(int branchId, int color)
+{
+    UpdateBranch(branchId, QJsonObject{{"color", color}});
+}
+
+void Session::SetBranchTags(int branchId, const QStringList& tags)
+{
+    UpdateBranch(branchId, QJsonObject{{"tags", tags.isEmpty() ? QJsonValue(QStringLiteral(""))
+                                                               : QJsonValue(QJsonArray::fromStringList(tags))}});
+}
+
+void Session::SetBranchNote(int branchId, const QString& note)
+{
+    UpdateBranch(branchId, QJsonObject{{"note", note}});
+}
+
+void Session::SetBranchPinned(int branchId, bool pinned)
+{
+    UpdateBranch(branchId, QJsonObject{{"pinned", pinned}});
+}
+
+QVector<int> Session::Subtree(int branchId) const
+{
+    QVector<int> out;
+    for (int i = 0; i < _branches.size(); ++i)
+        if (_branches[i].id == branchId)
+            out.append(i);
+    // Breadth first: each found branch adds its children
+    for (int k = 0; k < out.size(); ++k)
+        for (int i = 0; i < _branches.size(); ++i)
+            if (_branches[i].parent == _branches[out[k]].id && _branches[i].id != _branches[out[k]].id)
+                out.append(i);
+    return out;
+}
+
+void Session::DeleteBranch(int branchId)
+{
+    if (!Attached())
+        return;
+    const auto it = std::find_if(_branches.begin(), _branches.end(), [&](const Branch& b) { return b.id == branchId; });
+    if (it == _branches.end())
+        return;
+    const Branch branch = *it;
+    const quint64 generation = _generation;
+    auto done = [this, generation](int status, const QJsonValue& body) {
+        if (generation != _generation)
+            return;
+        SetError(Ok(status) ? QString() : ErrorText(status, body));
+        RefreshBranches();
+        RefreshMarks();
+        RequestPicture();
+    };
+    if (branch.parent < 0)
+    {
+        // The trunk holds everything: the whole history goes, the machine stays where it is
+        StopPlaying();
+        auto invalidate = [this, generation, done] {
+            if (generation != _generation)
+                return;
+            _connection.Call("POST", Route("ttd/invalidate"),
+                             QJsonObject{{"reason", QStringLiteral("TTD Studio: main deleted")}}, done);
+        };
+        if (Recording())
+            _connection.Call("POST", Route("ttd/stop"), QJsonObject{},
+                             [this, generation, invalidate, done](int status, const QJsonValue& body) {
+                                 if (generation != _generation)
+                                     return;
+                                 if (Ok(status))
+                                     invalidate();
+                                 else
+                                     done(status, body);
+                             });
+        else
+            invalidate();
+        return;
+    }
+    auto remove = [this, generation, branchId, done] {
+        if (generation != _generation)
+            return;
+        // 404: already gone (a branch that recorded nothing since its fork goes when the machine leaves it)
+        _connection.Call("DELETE", Route(QStringLiteral("ttd/branches/%1?force=true").arg(branchId)), QJsonValue(),
+                         [done](int status, const QJsonValue& body) { done(status == 404 ? 200 : status, body); });
+    };
+    // The emulator keeps the machine's own line: step off it first, to the parent where this branch left it
+    if (branch.active || branch.onLineage)
+        SwitchBranch(branch.parent, branch.forkFrame, remove);
+    else
+        remove();
 }
 
 /// endregion </Actions>

@@ -4,6 +4,7 @@
 
 #include "model/session.h"
 #include "net/connection.h"
+#include "widgets/tageditor.h"
 #include "widgets/theme.h"
 
 #include <QHelpEvent>
@@ -48,13 +49,13 @@ void Describe(QWidget* widget, const QString& text)
         widget->setAccessibleDescription(text);
 }
 
-/// "trunk" or the active branch's name
+/// "main" or the active branch's name
 QString ActiveBranchName(const Session& session)
 {
     for (const Branch& b : session.Branches())
         if (b.active)
-            return b.name.isEmpty() ? QStringLiteral("trunk") : b.name;
-    return QStringLiteral("trunk");
+            return DisplayName(b.name);
+    return QStringLiteral("main");
 }
 
 double Chip(QPainter& p, double x, double cy, const QString& text, const QColor& fg, const QColor& border,
@@ -145,7 +146,7 @@ void Monitor::paintEvent(QPaintEvent*)
     if (pos.valid)
     {
         left = QStringLiteral("%1 · F %2 · %3")
-                   .arg(pos.branchName.isEmpty() ? QStringLiteral("trunk") : pos.branchName)
+                   .arg(DisplayName(pos.branchName))
                    .arg(theme::Grouped(pos.frame))
                    .arg(theme::Time(pos.frame, pos.fps));
     }
@@ -241,24 +242,41 @@ void Inspector::mousePressEvent(QMouseEvent* event)
     // Folded, the whole strip unfolds it; unfolded, the tab folds it
     if (event->button() == Qt::LeftButton && (_collapsed || TabRect().contains(event->position())))
         SetCollapsed(!_collapsed);
+    else if (event->button() == Qt::LeftButton && !_collapsed && _tagsRow.contains(event->position()))
+    {
+        for (const Branch& b : _session.Branches())
+            if (b.active)
+                TagPopup::Open(this, mapToGlobal(_tagsRow.bottomLeft().toPoint() + QPoint(120, 2)),
+                               QStringLiteral("Tags of \"%1\"").arg(DisplayName(b.name)), b.tags, 0,
+                               [this, id = b.id](const QStringList& tags) { _session.SetBranchTags(id, tags); });
+    }
+    else if (event->button() == Qt::RightButton && !_collapsed && event->position().y() < _branchRowsBottom)
+    {
+        for (const Branch& b : _session.Branches())
+            if (b.active)
+                emit branchMenuRequested(b.id, event->globalPosition().toPoint());
+    }
 }
 
 void Inspector::mouseMoveEvent(QMouseEvent* event)
 {
     const bool hover = _collapsed || TabRect().contains(event->position());
-    if (hover != _tabHover)
+    const bool tags = !_collapsed && _tagsRow.contains(event->position());
+    if (hover != _tabHover || tags != _tagsHover)
     {
         _tabHover = hover;
-        setCursor(hover ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        _tagsHover = tags;
+        setCursor(hover || tags ? Qt::PointingHandCursor : Qt::ArrowCursor);
         update();
     }
 }
 
 void Inspector::leaveEvent(QEvent*)
 {
-    if (_tabHover)
+    if (_tabHover || _tagsHover)
     {
         _tabHover = false;
+        _tagsHover = false;
         unsetCursor();
         update();
     }
@@ -318,6 +336,7 @@ void Inspector::paintEvent(QPaintEvent*)
             active = &b;
     const Position& pos = _session.GetPosition();
     double y = kCaption + 6;
+    _tagsRow = QRectF();
     auto row = [&](const QString& key, const QString& value, bool mono, const QColor& color = theme::kText,
                    int weight = QFont::Normal) {
         p.setFont(theme::Ui(12.5));
@@ -338,14 +357,19 @@ void Inspector::paintEvent(QPaintEvent*)
     }
     if (active)
     {
-        row(QStringLiteral("Branch"), active->name.isEmpty() ? QStringLiteral("trunk") : active->name, false,
-            theme::kText, QFont::DemiBold);
+        const QColor own = theme::BranchColor(active->color, active->parent < 0);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(own);
+        p.drawRoundedRect(QRectF(118, y + 6, 10, 10), 3, 3);  // the branch's color, left of its name
+        p.setRenderHint(QPainter::Antialiasing, false);
+        row(QStringLiteral("Branch"), DisplayName(active->name), false, theme::kText, QFont::DemiBold);
         if (active->forkFrame >= 0)
         {
-            QString parent = QStringLiteral("trunk");
+            QString parent = QStringLiteral("main");
             for (const Branch& b : _session.Branches())
                 if (b.id == active->parent)
-                    parent = b.name.isEmpty() ? QStringLiteral("trunk") : b.name;
+                    parent = DisplayName(b.name);
             row(QStringLiteral("Forked"), QStringLiteral("%1 · F %2 · %3")
                                               .arg(parent)
                                               .arg(theme::Grouped(active->forkFrame))
@@ -359,16 +383,37 @@ void Inspector::paintEvent(QPaintEvent*)
         if (!active->createdBy.isEmpty())
             row(QStringLiteral("Created by"),
                 active->reason.isEmpty() ? active->createdBy : active->createdBy + QStringLiteral(" · ") + active->reason, true);
-        if (!active->tags.isEmpty())
-            row(QStringLiteral("Tags"), active->tags.join(QStringLiteral(", ")), true);
-        if (!active->note.isEmpty())
-            row(QStringLiteral("Note"), active->note, false);
+        // Always listed, so the right-click menu that edits them is where they are
+        // Tags as chips; a click edits them in place
+        _tagsRow = QRectF(4, y, width() - 8, 22);
+        if (_tagsHover)
+        {
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setPen(Qt::NoPen);
+            p.setBrush(theme::Alpha(theme::kButtonHover, 160));
+            p.drawRoundedRect(_tagsRow, 5, 5);
+            p.setRenderHint(QPainter::Antialiasing, false);
+        }
+        if (active->tags.isEmpty())
+            row(QStringLiteral("Tags"), _tagsHover ? QStringLiteral("add a tag…") : QStringLiteral("—"), true,
+                theme::kDim2);
+        else
+        {
+            p.setFont(theme::Ui(12.5));
+            p.setPen(theme::kDim);
+            p.drawText(QRectF(12, y, 120, 22), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("Tags"));
+            TagChips::PaintRow(p, active->tags, 132, width() - 12, y + 11);
+            y += 23;
+        }
+        row(QStringLiteral("Note"), active->note.isEmpty() ? QStringLiteral("—") : active->note.simplified(), false,
+            active->note.isEmpty() ? theme::kDim2 : theme::kText);
         row(QStringLiteral("Children"), QString::number(active->children), true);
-        if (active->pinned)
-            row(QStringLiteral("Pinned"), QStringLiteral("yes"), true, theme::kAccent);
+        row(QStringLiteral("Pinned"), active->pinned ? QStringLiteral("yes") : QStringLiteral("no"), true,
+            active->pinned ? theme::kAccent : theme::kDim2);
     }
     else
-        row(QStringLiteral("Branch"), QStringLiteral("trunk"), false, theme::kText, QFont::DemiBold);
+        row(QStringLiteral("Branch"), QStringLiteral("main"), false, theme::kText, QFont::DemiBold);
+    _branchRowsBottom = y;
 
     y += 10;
     p.setPen(QPen(theme::kLine, 1));

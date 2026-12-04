@@ -6840,7 +6840,8 @@ std::string FormatMarker(const Json::Value& marker)
            FormatTimePoint(marker["frame"], marker["tinframe"]);
 }
 
-/// One branch as a line: "* '+00:00:02.160' (id 1) - 12 frames, forked at frame 108, ends at frame 120 [a, b] pinned: note"
+/// One branch as a line: "* '+00:00:02.160' (id 1) - 12 frames, forked at frame 108, ends at frame 120 [a, b] pinned,
+/// color 3: note"
 std::string FormatTtdBranchLine(const Json::Value& b)
 {
     std::string line = std::string(b["active"].asBool() ? "* " : "  ") + "'" + b["name"].asString() + "' (id " +
@@ -6865,6 +6866,10 @@ std::string FormatTtdBranchLine(const Json::Value& b)
     if (b["pinned"].asBool())
     {
         line += " pinned";
+    }
+    if (b["color"].isIntegral())
+    {
+        line += ", color " + std::to_string(b["color"].asInt());
     }
     if (!b["created_by"].asString().empty())
     {
@@ -7349,7 +7354,7 @@ void RegisterTimeTravel(ToolRegistry& registry)
         "was: one call per what-if probe instead of seek + resume + key presses + run + memory reads), 'branch_switch' "
         "(continue on a branch at frame / tinframe on it, default its end; or to=previous: the branch left last, "
         "to=next_sibling / prev_sibling: the next / previous branch at the nearest fork), 'branch_update' "
-        "(rename, note, tags / add_tags / remove_tags, pinned), 'branch_delete' (the branch and its descendants; not "
+        "(rename, note, tags / add_tags / remove_tags, pinned, color; kept on disk at once), 'branch_delete' (the branch and its descendants; not "
         "the trunk or the active lineage; force=true deletes pinned ones), 'branch_prune' (delete the branches a filter "
         "selects - run, created_by, tag, name_prefix, min_length / max_length, created_after / created_before - "
         "keeping the active lineage and pinned ones; dry_run defaults to true: it lists what would go). 'dump' saves every branch; lineage=true "
@@ -7482,7 +7487,8 @@ void RegisterTimeTravel(ToolRegistry& registry)
     schema["properties"]["remove_tags"]["description"] = "bookmark_note / branch_update: tags to remove";
     schema["properties"]["color"]["type"] = "integer";
     schema["properties"]["color"]["description"] =
-        "bookmark_add / bookmark_note: the bookmark's color, an index 0..31 into the tag palette; -1 clears it";
+        "bookmark_add / bookmark_note: the bookmark's color; branch_update: the branch's color. An index 0..31 into "
+        "the tag palette; -1 clears it";
     schema["properties"]["rename"]["type"] = "string";
     schema["properties"]["rename"]["description"] =
         "bookmark_note: the bookmark's new label; branch_update: the branch's new name";
@@ -9113,7 +9119,7 @@ void RegisterTimeTravel(ToolRegistry& registry)
                 else if (action == "branch_update")
                 {
                     Json::Value body(Json::objectValue);
-                    for (const char* key : {"note", "tags", "add_tags", "remove_tags", "pinned"})
+                    for (const char* key : {"note", "tags", "add_tags", "remove_tags", "pinned", "color"})
                     {
                         if (args.isMember(key))
                         {

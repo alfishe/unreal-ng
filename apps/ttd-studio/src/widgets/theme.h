@@ -41,6 +41,8 @@ inline QColor kWellLine;
 inline QColor kSelection;
 inline QColor kLane;
 inline QColor kLaneLineage;
+inline QColor kBranchMain;  // the default color of main (no color set)
+inline QColor kBranchFork;  // the default color of every other branch
 inline QColor kGrid;        // the faint lane separators
 inline QColor kRecord;
 inline QColor kRecordOff;   // the record icon disabled
@@ -73,6 +75,8 @@ void ApplyTheme(Mode mode);
 constexpr int kTagColors = 32;
 constexpr int kTagColumns = 8;
 [[nodiscard]] QColor TagColor(int index);
+/// A branch's color: its palette index when set, else main's or the forks' default
+[[nodiscard]] QColor BranchColor(int index, bool main);
 [[nodiscard]] QString TagColorName(int index);
 
 /// Registers the bundled faces (once, before the first window)

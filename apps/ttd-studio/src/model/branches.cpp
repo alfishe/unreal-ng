@@ -10,6 +10,11 @@
 namespace studio
 {
 
+QString DisplayName(const QString& name)
+{
+    return name.isEmpty() || name == QLatin1String("trunk") ? QStringLiteral("main") : name;
+}
+
 QVector<Branch> ParseBranches(const QJsonValue& body)
 {
     QVector<Branch> rows;
@@ -35,6 +40,7 @@ QVector<Branch> ParseBranches(const QJsonValue& body)
         b.pinned = o.value("pinned").toBool();
         b.active = o.value("active").toBool();
         b.onLineage = o.value("on_lineage").toBool();
+        b.color = o.value("color").isDouble() ? o.value("color").toInt(-1) : -1;
         b.children = o.value("children").toInt();
         rows.append(b);
     }

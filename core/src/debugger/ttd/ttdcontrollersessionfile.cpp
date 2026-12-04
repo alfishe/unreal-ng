@@ -26,10 +26,12 @@
 #include "debugger/ttd/ttddirtytracker.h"
 #include "debugger/ttd/ttddumpformat.h"
 #include "debugger/ttd/ttdperipheralregistry.h"
+#include "debugger/ttd/ttdrecordingfolders.h"
 #include "debugger/ttd/ttdsessionfacts.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/slots/slotmanager.h"
+#include "platform/processinfo.h"
 
 namespace ttd
 {
@@ -118,7 +120,9 @@ bool IsV1File(const std::vector<uint8_t>& bytes)
 constexpr const char* kV1Refused =
     "a v1 .ttd file: this build reads session files in the engine's format only (record the session again)";
 
-/// A branch's record in a file (the branch table's create, TTD branches storage.md §3.1): identity, metadata, end
+/// A branch's record in a file (the branch table's create, TTD branches storage.md §3.1): identity, metadata, end,
+/// then the color as an optional trailing field (varint color + 1, 0 = none). The version stays 1: no reader checks
+/// that a record is used up, so an older build reads a record with the color as one without it
 constexpr uint8_t kBranchRecordVersion = 1;
 
 void WriteBranchRecord(TTDByteWriter& w, const TTDBranchInfo& b)
@@ -137,6 +141,7 @@ void WriteBranchRecord(TTDByteWriter& w, const TTDBranchInfo& b)
     w.U8(b.meta.pinned ? 1 : 0);
     w.Varint(b.end.frame);
     w.Varint(b.end.tInFrame);
+    w.Varint(static_cast<uint64_t>(b.meta.color + 1));
 }
 
 bool ReadBranchRecord(TTDByteReader& r, TTDGuid& guid, TTDBranchMeta& meta, TTDPosition& end)
@@ -154,6 +159,11 @@ bool ReadBranchRecord(TTDByteReader& r, TTDGuid& guid, TTDBranchMeta& meta, TTDP
     if (!r.Str(meta.note) || !r.U8(pinned) || !r.Varint(end.frame) || !r.Varint(end.tInFrame))
         return false;
     meta.pinned = pinned != 0;
+    // The trailing color, when the writer had it (an older record ends here): out of the palette reads as none
+    meta.color = -1;
+    uint64_t color = 0;
+    if (r.Left() > 0 && r.Varint(color) && color >= 1 && color <= 32)
+        meta.color = static_cast<int>(color) - 1;
     return true;
 }
 }  // namespace
@@ -284,6 +294,10 @@ bool TimeTravelController::SaveSessionTo(ITTDByteSink& sink, std::string& err, b
         AddLineageToSave(params);
     else if (_branches.HasBranches())
         AddBranchesToSave(params);
+    else if (const TTDBranchMeta& trunk = _branches.Trunk().meta;
+             trunk.name != "trunk" || !trunk.note.empty() || !trunk.tags.empty() || trunk.pinned || trunk.color >= 0)
+        // One line whose trunk was edited: its branch state keeps the edit (an unedited one writes the file as before)
+        params.holderStreams.push_back({holderstream::kBranchState, "branch-state", BranchStateBytes(0)});
 
     // Two tiers: the file holds every segment, those on disk only are read back for the save (memory peaks here)
     if (!ReadBackAll(err))
@@ -432,12 +446,18 @@ void TimeTravelController::AddBranchesToSave(TTDSessionSaveParams& params)
     for (const auto& [id, journal] : marks)
         if (id != kTTDTrunk && !journal.IsEmpty())
             params.lineHolderStreams[id].push_back({holderstream::kBookmarks, "bookmarks", EncodeBookmarks(journal)});
-    // The session's branch state: the active branch, the trunk's record
+    params.holderStreams.push_back(
+        {holderstream::kBranchState, "branch-state", BranchStateBytes(local.count(_tip) ? local[_tip] : 0)});
+}
+
+std::vector<uint8_t> TimeTravelController::BranchStateBytes(uint32_t activeNumber) const
+{
+    // The session's branch state: the active branch (the file's number), the trunk's record
     TTDByteWriter state;
     state.U8(1);
-    state.Varint(local.count(_tip) ? local[_tip] : 0);
+    state.Varint(activeNumber);
     WriteBranchRecord(state, _branches.Trunk());
-    params.holderStreams.push_back({holderstream::kBranchState, "branch-state", std::move(state.bytes)});
+    return std::move(state.bytes);
 }
 
 std::unique_ptr<TimeTravelEngine> TimeTravelController::LoadEngineSession(const ITTDByteSource& source,
@@ -661,8 +681,11 @@ void TimeTravelController::CommitLoadedSession(std::unique_ptr<TimeTravelEngine>
         const TTDTimePoint trunkEnd = TimelineEnd();
         _branches.SetEnd(kTTDTrunk, {kTTDTrunk, trunkEnd.frame, trunkEnd.tInFrame});
     }
+    _metaFile.reset();     // the new session's edits go next to its path, once the caller names it
+    _metaFolder.reset();
+    const uint32_t savedTip = RestoreTrunkState();
     if (_engine->LineIds() > 1)
-        CommitLoadedBranches(buildLine);
+        CommitLoadedBranches(buildLine, savedTip);
 
     DisarmInputPlayback();
     _shadowEvents = TTDV1EventCursor{_line->inputJournal.Size(), _line->externalEvents.Size(), 0};
@@ -715,32 +738,39 @@ void TimeTravelController::CommitLoadedSession(std::unique_ptr<TimeTravelEngine>
              static_cast<unsigned long long>(_line->timeline.back().time.frame), coverage.empty() ? "absent" : "loaded");
 }
 
-void TimeTravelController::CommitLoadedBranches(const std::function<void(const std::vector<uint8_t>&)>& buildLine)
+uint32_t TimeTravelController::RestoreTrunkState()
 {
-    // The branch state: the active branch, the trunk's record
+    // The branch state: the active branch, the trunk's record (a file of one line has it when its trunk was edited)
     uint32_t tip = kTTDTrunk;
+    TTDByteReader r(_loadedBranches.state);
+    uint8_t version = 0;
+    uint32_t active = 0;
+    TTDGuid guid{};
+    TTDBranchMeta meta;
+    TTDPosition end;
+    if (r.U8(version) && version == 1 && r.VarintAs(active) && ReadBranchRecord(r, guid, meta, end))
     {
-        TTDByteReader r(_loadedBranches.state);
-        uint8_t version = 0;
-        uint32_t active = 0;
-        TTDGuid guid{};
-        TTDBranchMeta meta;
-        TTDPosition end;
-        if (r.U8(version) && version == 1 && r.VarintAs(active) && ReadBranchRecord(r, guid, meta, end))
-        {
-            tip = active;
-            _branches.Reset(guid);
-            std::string error;
-            if (meta.name != "trunk")
-                _branches.Rename(kTTDTrunk, meta.name, error);
-            _branches.SetNote(kTTDTrunk, meta.note);
-            _branches.SetPinned(kTTDTrunk, meta.pinned);
-            _branches.UpdateTags(kTTDTrunk, &meta.tags, {}, {});
-        }
-        else if (!_loadedBranches.state.empty())
-            MLOGWARNING("TimeTravelController::DeserializeSession — the branch state could not be read: the trunk is "
-                        "active");
+        tip = active;
+        _branches.Reset(guid);
+        std::string error;
+        if (meta.name != "trunk")
+            _branches.Rename(kTTDTrunk, meta.name, error);
+        _branches.SetNote(kTTDTrunk, meta.note);
+        _branches.SetPinned(kTTDTrunk, meta.pinned);
+        _branches.UpdateTags(kTTDTrunk, &meta.tags, {}, {});
+        _branches.SetColor(kTTDTrunk, meta.color);
+        const TTDTimePoint trunkEnd = TimelineEnd();
+        _branches.SetEnd(kTTDTrunk, {kTTDTrunk, trunkEnd.frame, trunkEnd.tInFrame});
     }
+    else if (!_loadedBranches.state.empty())
+        MLOGWARNING("TimeTravelController::DeserializeSession — the branch state could not be read: the trunk is "
+                    "active");
+    return tip;
+}
+
+void TimeTravelController::CommitLoadedBranches(const std::function<void(const std::vector<uint8_t>&)>& buildLine,
+                                                uint32_t tip)
+{
     const TTDTimePoint trunkEnd = TimelineEnd();
     _branches.SetEnd(kTTDTrunk, {kTTDTrunk, trunkEnd.frame, trunkEnd.tInFrame});
 
@@ -997,6 +1027,122 @@ std::vector<uint8_t> TimeTravelController::BranchRecordBytes(uint32_t id) const
     if (const TTDBranchInfo* info = _branches.Get(id))
         WriteBranchRecord(w, *info);
     return std::move(w.bytes);
+}
+
+std::vector<uint8_t> TimeTravelController::BranchMetaRecord(uint32_t id) const
+{
+    TTDByteWriter w;
+    if (const TTDBranchInfo* info = _branches.Get(id))
+    {
+        w.U8(kBranchIndexMeta);
+        w.U8(id == kTTDTrunk ? kBranchMetaTrunk : 0);
+        WriteBranchRecord(w, *info);
+    }
+    return std::move(w.bytes);
+}
+
+void TimeTravelController::PersistBranchMeta(uint32_t id)
+{
+    // Appended next to the data, never a .ttd rewritten (TTD branches storage.md S-5): the live recording's
+    // branches.tdx, the loaded file's sidecar or the loaded folder's branches.tdx. A write that fails leaves the edit
+    // in memory (Save As keeps it): a log line, never a failed edit
+    const std::vector<uint8_t> record = BranchMetaRecord(id);
+    if (record.empty())
+        return;
+    std::string error;
+    if (_shadowFolder && !_shadowFilesStopped && !_shadowFolder->HasBranchIndex())
+        WaitFinishingFiles();   // the index is made from the files (the trunk alone): they are whole first
+    if (_shadowFolder && !_shadowFilesStopped && !_shadowFolder->NoteBranchMeta(record, &error))
+        MLOGWARNING("TimeTravelController: branch %u's edit is not kept in the recording folder: %s", id,
+                    error.c_str());
+    if (_metaFile && !_metaFile->Append(record, &error))
+        MLOGWARNING("TimeTravelController: branch %u's edit is not kept next to the file: %s", id, error.c_str());
+    if (_metaFolder && !_metaFolder->NoteBranchMeta(record, &error))
+        MLOGWARNING("TimeTravelController: branch %u's edit is not kept in %s: %s", id, _metaFolder->Path().c_str(),
+                    error.c_str());
+}
+
+namespace
+{
+/// The meta records of a recording folder: its source's first (the file's sidecar or the folder's), then its own
+void CollectFolderMeta(const TTDRecordingFolder& folder, std::vector<std::vector<uint8_t>>& out, int depth)
+{
+    if (!folder.HasBranchIndex() || depth > 16)
+        return;
+    TTDBranchIndex index;
+    std::string why;
+    if (!TTDRecordingFolder::ReadBranchIndex(folder.BranchIndexPath(), index, why))
+        return;   // a damaged index: the folder loads with the metadata of its files
+    if (index.source)
+    {
+        if (const auto source = TTDRecordingFolder::Open(index.source->path))
+            CollectFolderMeta(*source, out, depth + 1);
+        else
+        {
+            std::vector<std::vector<uint8_t>> sidecar;
+            if (TTDBranchMetaFile::Read(index.source->path + kBranchMetaSuffix, sidecar, why))
+                out.insert(out.end(), sidecar.begin(), sidecar.end());
+        }
+    }
+    out.insert(out.end(), index.metas.begin(), index.metas.end());
+}
+}  // namespace
+
+void TimeTravelController::BindBranchMetaStore(const std::string& path)
+{
+    _metaFile.reset();
+    _metaFolder.reset();
+    if (path.empty())
+        return;
+    std::vector<std::vector<uint8_t>> records;
+    std::error_code ec;
+    if (auto folder = TTDRecordingFolder::Open(path))
+    {
+        CollectFolderMeta(*folder, records, 0);
+        // A folder another recording still writes (its owner runs, this process included) is not written into
+        const uint32_t owner = ReadRecordingOwner(folder->Path());
+        if (owner != 0 && platform::IsProcessAlive(owner))
+            MLOGINFO("TimeTravelController: %s is still being recorded into: branch edits stay in memory",
+                     folder->Path().c_str());
+        else
+            _metaFolder = std::move(folder);
+    }
+    else
+    {
+        // The sidecar: missing is the usual case; damaged or unreadable, the file loads as saved (a log line)
+        _metaFile = std::make_unique<TTDBranchMetaFile>(path + kBranchMetaSuffix);
+        std::string why;
+        if (std::filesystem::exists(FileHelper::ToFsPath(_metaFile->Path()), ec) &&
+            !TTDBranchMetaFile::Read(_metaFile->Path(), records, why))
+            MLOGWARNING("TimeTravelController: the branch edits in %s cannot be read (%s): the session has the "
+                        "metadata it was saved with",
+                        _metaFile->Path().c_str(), why.c_str());
+    }
+    ApplyBranchMeta(records);
+}
+
+void TimeTravelController::ApplyBranchMeta(const std::vector<std::vector<uint8_t>>& records)
+{
+    for (const std::vector<uint8_t>& record : CompactBranchMeta(records))
+    {
+        TTDByteReader r(record.data() + 2, record.size() - 2);
+        TTDGuid guid{};
+        TTDBranchMeta meta;
+        TTDPosition end;
+        if (!ReadBranchRecord(r, guid, meta, end))
+            continue;
+        const TTDBranchInfo* target = (record[1] & kBranchMetaTrunk) ? &_branches.Trunk() : _branches.FindGuid(guid);
+        if (!target)
+            continue;   // a branch the session does not have (deleted, or not saved into this file)
+        const uint32_t id = target->id;
+        std::string error;
+        if (!meta.name.empty() && meta.name != target->meta.name && !_branches.Rename(id, meta.name, error))
+            MLOGWARNING("TimeTravelController: branch %u keeps its name: %s", id, error.c_str());
+        _branches.SetNote(id, meta.note);
+        _branches.UpdateTags(id, &meta.tags, {}, {});
+        _branches.SetPinned(id, meta.pinned);
+        _branches.SetColor(id, meta.color);
+    }
 }
 
 }  // namespace ttd

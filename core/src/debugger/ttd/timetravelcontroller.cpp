@@ -429,6 +429,8 @@ bool TimeTravelController::StartRecording()
     _loadedFromFile   = false;
     _inputHistoryComplete = true;
     _sourcePath.clear();
+    _metaFile.reset();
+    _metaFolder.reset();
     _capturedAtUnixMs = 0;
     _loadedRomSignature = 0;
     _loadedNotRecorded.clear();
@@ -614,6 +616,8 @@ void TimeTravelController::InvalidateSession(const char* reason)
     _loadedFromFile = false;
     _inputHistoryComplete = true;
     _sourcePath.clear();
+    _metaFile.reset();
+    _metaFolder.reset();
     _capturedAtUnixMs = 0;
     _sessionModelId = 0;
     _loadedRomSignature = 0;
@@ -1010,7 +1014,18 @@ TTDSessionInfo TimeTravelController::GetSessionInfo() const
     info.activeBranch = _tip;
     info.viewedBranch = _viewId;
     if (!_branches.HasBranches())
+    {
         _branchesView.reset();
+        // The trunk alone: its record, copied again only when the table changed (an edit bumps the revision)
+        // (a new session resets the table: its GUID changes even when the revision count starts over)
+        if (!_trunkAloneView || _trunkAloneRevision != _branches.Revision() ||
+            _trunkAloneView->guid != _branches.Trunk().guid)
+        {
+            _trunkAloneView = std::make_shared<TTDBranchInfo>(_branches.Trunk());
+            _trunkAloneRevision = _branches.Revision();
+        }
+        info.trunkAlone = _trunkAloneView;
+    }
     else
     {
         if (!_branchesView || _branchesView->revision != _branches.Revision() || _branchesViewTip != _tip)
@@ -1066,6 +1081,8 @@ void TimeTravelController::SetSessionSourcePath(const std::string& path)
 {
     const SessionOperation op{*this, SessionOperation::Kind::Change};
     _sourcePath = path;
+    if (_loadedFromFile)
+        BindBranchMetaStore(path);
 }
 
 bool TimeTravelController::OnMachineThread() const

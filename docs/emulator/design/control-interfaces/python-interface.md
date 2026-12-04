@@ -1945,7 +1945,8 @@ emu.ttd_branch_switch('+00:00:25.150')           # at its end; emu.ttd_branch_sw
 emu.ttd_branch_switch_to('previous')             # the branch left last (again: further back); 'next_sibling' /
 # 'prev_sibling': the next / previous branch at the nearest fork (adds 'fork_frame', 'siblings'); ValueError for another word
 emu.ttd_branch_update('+00:00:25.150', name='boss fight', note='...', add_tags=['boss'], pinned=True)
-# also tags=[...] (replace), remove_tags=[...]; -> {'updated': True, 'branch': {...}, 'text': ...};
+# also tags=[...] (replace), remove_tags=[...], color=0..31 or 'none' (the tag palette's index, as a bookmark's);
+# kept on disk at once; -> {'updated': True, 'branch': {...}, 'text': ...};
 # ValueError for nothing to change or a bound broken, {'updated': False, 'error': ...} otherwise
 emu.ttd_branch_delete('boss fight', force=True)   # force: pinned ones too; its descendants go with it
 # -> {'deleted': True, 'removed': [ids], 'removed_names': [...], 'text': ...} or {'deleted': False, 'error': ...}

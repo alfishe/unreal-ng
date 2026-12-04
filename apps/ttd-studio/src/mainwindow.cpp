@@ -54,7 +54,10 @@ MainWindow::MainWindow(const StudioOptions& options, QWidget* parent) : QMainWin
     auto* monitors = new QSplitter(Qt::Horizontal);
     monitors->setHandleWidth(1);
     monitors->addWidget(new Monitor(*_session));
-    monitors->addWidget(new Inspector(*_session));
+    auto* inspector = new Inspector(*_session);
+    monitors->addWidget(inspector);
+    connect(inspector, &Inspector::branchMenuRequested, this,
+            [this](int branchId, const QPoint& global) { _timeline->BranchMenu(global, branchId); });
     monitors->setStretchFactor(0, 3);
     monitors->setStretchFactor(1, 2);
     // Neither side drags away to nothing: the inspector folds with its own tab instead
@@ -184,6 +187,9 @@ void MainWindow::AddShortcuts()
     add(timeline, QStringLiteral("Zoom in"),
         {{Qt::Key_Plus, [this] { _timeline->ZoomBy(1.5); }}, {Qt::Key_Equal, [this] { _timeline->ZoomBy(1.5); }}});
     add(timeline, QStringLiteral("Zoom out"), {{Qt::Key_Minus, [this] { _timeline->ZoomBy(1 / 1.5); }}});
+    add(timeline, QStringLiteral("Delete the selected branch (asks first)"),
+        {{Qt::Key_Delete, [this] { _timeline->DeleteSelectedBranch(); }},
+         {Qt::Key_Backspace, [this] { _timeline->DeleteSelectedBranch(); }}});
 
     // The mouse on the timeline (timelineview.cpp): listed, bound there
     const QString mouse = QStringLiteral("Mouse");
@@ -191,7 +197,9 @@ void MainWindow::AddShortcuts()
     const QString shift = QKeySequence(Qt::SHIFT | Qt::Key_Left).toString(QKeySequence::NativeText).chopped(
         QKeySequence(Qt::Key_Left).toString(QKeySequence::NativeText).size());
     hints.append({mouse, QStringLiteral("click / drag"), QStringLiteral("Move the playhead (a play goes on)")});
-    hints.append({mouse, QStringLiteral("click a lane"), QStringLiteral("Switch to that branch there")});
+    hints.append({mouse, QStringLiteral("click a lane"), QStringLiteral("Switch to that branch there, select it")});
+    hints.append({mouse, QStringLiteral("right-click a name"),
+                  QStringLiteral("Branch menu: switch, rename, tags, note, color, pin, delete (also on the inspector)")});
     hints.append({mouse, QStringLiteral("wheel / pinch"), QStringLiteral("Zoom about the pointer")});
     hints.append({mouse, shift + QStringLiteral("wheel / swipe"), QStringLiteral("Pan")});
     hints.append({mouse, QStringLiteral("right / middle drag"), QStringLiteral("Pan")});

@@ -67,6 +67,8 @@ void SetDark()
     kSelection = QColor(0x1f, 0x22, 0x26);
     kLane = QColor(0x4a, 0x55, 0x68);
     kLaneLineage = QColor(0x6b, 0x7a, 0x93);
+    kBranchMain = QColor(0x34, 0x58, 0xb4);  // navy, lifted to read on the dark background
+    kBranchFork = QColor(0x5a, 0x60, 0x69);  // dark gray
     kGrid = QColor(255, 255, 255, 9);
     kRecord = QColor(0xe5, 0x48, 0x3a);
     kRecordOff = QColor(0x5a, 0x34, 0x30);
@@ -103,6 +105,8 @@ void SetLight()
     kSelection = QColor(0xec, 0xec, 0xea);
     kLane = QColor(0xb9, 0xc6, 0xdb);
     kLaneLineage = QColor(0x7d, 0x95, 0xbf);
+    kBranchMain = QColor(0x1e, 0x3a, 0x8a);  // navy
+    kBranchFork = QColor(0x4b, 0x55, 0x63);  // dark gray
     kGrid = QColor(0, 0, 0, 12);
     kRecord = QColor(0xd4, 0x2f, 0x22);
     kRecordOff = QColor(0xe6, 0xb9, 0xb3);
@@ -187,6 +191,13 @@ QColor TagColor(int index)
     if (index < 0 || index >= kTagColors)
         return {};
     return QColor::fromRgb(kPalette[index]);
+}
+
+QColor BranchColor(int index, bool main)
+{
+    if (index >= 0 && index < kTagColors)
+        return TagColor(index);
+    return main ? kBranchMain : kBranchFork;
 }
 
 QString TagColorName(int index)

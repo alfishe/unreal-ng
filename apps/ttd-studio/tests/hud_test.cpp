@@ -153,5 +153,44 @@ TEST(StudioAccessibility, TheHeaderOffersTheCardAndTheThemes)
     EXPECT_EQ(themes[0][0].value<theme::Mode>(), theme::Mode::Dark);
 }
 
+TEST(StudioTimeline, TheDeleteQuestionSaysWhatGoesAndDeleteActsOnlyOnASelection)
+{
+    Attached a;
+    auto row = [](int id, const char* name, QJsonValue parent, qint64 fork, qint64 end, bool active, bool pinned) {
+        return QJsonObject{{"id", id}, {"name", name}, {"parent", parent},
+                           {"fork", fork < 0 ? QJsonValue() : QJsonValue(QJsonObject{{"frame", fork}})},
+                           {"end", QJsonObject{{"frame", end}}}, {"length", end - std::max<qint64>(0, fork)},
+                           {"active", active}, {"on_lineage", active || id == 0}, {"pinned", pinned}};
+    };
+    a.connection.Push("ttd.branches", kId, QJsonObject{{"revision", 7}});
+    ASSERT_TRUE(a.connection.Answer("ttd/branches?", 200,
+                                    QJsonObject{{"branches", QJsonArray{row(0, "", QJsonValue(), -1, 1000, false, false),
+                                                                        row(1, "try", 0, 400, 700, true, false),
+                                                                        row(2, "deeper", 1, 600, 900, false, true)}}}));
+    TimelineView view(a.session);
+
+    const QString branch = view.DeleteQuestion(1);
+    EXPECT_TRUE(branch.contains("\"try\" and the branch forked from it")) << branch.toStdString();
+    EXPECT_TRUE(branch.contains("One of them is pinned")) << branch.toStdString();
+    EXPECT_TRUE(branch.contains("goes back to \"main\" at frame 400")) << branch.toStdString();
+    EXPECT_FALSE(view.DeleteQuestion(2).contains("goes back")) << "off the lineage: the machine stays";
+    const QString trunk = view.DeleteQuestion(0);
+    EXPECT_TRUE(trunk.contains("Delete \"main\": the whole history goes (3 branches")) << trunk.toStdString();
+    EXPECT_TRUE(trunk.contains("Record starts a new recording")) << trunk.toStdString();
+    EXPECT_TRUE(view.DeleteQuestion(42).isEmpty());
+
+    // Nothing selected: Delete acts on the active branch; a selection wins; a deleted branch is no longer selected
+    EXPECT_EQ(view.DeleteTarget(), 1);
+    view.SelectBranch(2);
+    EXPECT_EQ(view.SelectedBranch(), 2);
+    EXPECT_EQ(view.DeleteTarget(), 2);
+    QSignalSpy changed(&a.session, &Session::changed);
+    a.connection.Push("ttd.branches", kId, QJsonObject{{"revision", 8}});
+    a.connection.Answer("ttd/branches?", 200, QJsonObject{{"branches", QJsonArray{row(0, "", QJsonValue(), -1, 1000, true, false)}}});
+    ASSERT_TRUE(changed.wait(1000));  // the change reaches the views on the UI tick
+    EXPECT_EQ(view.SelectedBranch(), -1);
+    EXPECT_EQ(view.DeleteTarget(), 0) << "the trunk alone: Delete clears the history";
+}
+
 }  // namespace
 }  // namespace studio
