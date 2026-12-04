@@ -749,7 +749,7 @@ These were needed by, or triggered by, the NeoGS work. They are not counted in
 ### 8.1 Method
 
 1. **Find the sessions.** `grep -l -i neogs` over the Claude Code transcripts
-   (`~/.claude/projects/-Volumes-TB4-4Tb-Projects-Test-unreal-ng/*.jsonl`).
+   (`~/.claude/projects/<project>/*.jsonl`).
    Three sessions did the NeoGS work: `43a90e1c`, `20607a0d`, `a6408adb`.
    Others mention NeoGS because they worked beside it (media manager, ATM3,
    TTD rules); they are excluded.

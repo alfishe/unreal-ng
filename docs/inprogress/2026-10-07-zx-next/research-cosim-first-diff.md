@@ -96,7 +96,7 @@ Everything after block 18 is the restart loop.
 
 ## State dump at frame 1500
 
-jnext `state.txt`: HALT in the NextZXOS Welcome loop, IM 1, IFF on, MMU `FF FF 0A 11 04 05 00 01`. Ours: PC `0168`, IFF off (restart loop). The references show the "Welcome to NextZXOS!" page; ours has none. Dumps: `/Volumes/TB4-4Tb/Projects/emulators/cosim-out/{jnext2,zfull,mfull,ours}`.
+jnext `state.txt`: HALT in the NextZXOS Welcome loop, IM 1, IFF on, MMU `FF FF 0A 11 04 05 00 01`. Ours: PC `0168`, IFF off (restart loop). The references show the "Welcome to NextZXOS!" page; ours has none. Dumps: `<emulators>/cosim-out/{jnext2,zfull,mfull,ours}`.
 
 ## Next steps
 

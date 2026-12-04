@@ -4,7 +4,7 @@
 |---|---|
 | **Date** | 2026-11-17 |
 | **Tool** | rasm v3.3.3 (Roudoudou / Edouard Berge), `rasm.c` 35768 lines, commit `a5796b9` |
-| **Source of truth** | `/Volumes/TB4-4Tb/Projects/emulators/rasm/rasm.c` (function names and line numbers below refer to it) |
+| **Source of truth** | `<emulators>/rasm/rasm.c` (function names and line numbers below refer to it) |
 | **Probes** | `scratch/wt-rasm/scratch/rasm/probe/` (`p.sh name [options] < src` assembles, prints messages and `xxd` of `name.bin`); every rule marked "probe" was run on the built binary |
 | **Docs** | `rasm/resources/md/*.md` (French) and `github/rasm-doc/src/*.tex`; where they disagree with the binary the binary wins (e.g. `REPEAT_COUNTER`/`WHILE_COUNTER` are documented but do not exist in 3.3.3, §6.3) |
 | **Purpose** | implementation-grade spec for a C++ rasm engine (byte for byte, labels equal), the rasm to IR front end and the IR to rasm backend |

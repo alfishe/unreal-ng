@@ -6,10 +6,10 @@
   shared: load average 49-59 during every run (other sessions building), so all timings are pessimistic.
 - Library: `core/swsignature` as committed on the branch `ctl-signatures` (sector path for TRD / SCL, the catalog
   rule, uniform RAM pages left out); the tool: [`cpp/sigpoc.cpp`](cpp/sigpoc.cpp), target `signature-poc`.
-- Corpus: `/Volumes/TB4-4Tb/Data/zx-spectrum/vtrd/files/{gamez,full_ver,translat,demo_ver,demoz,sbor,press,system}`,
+- Corpus: `<zx-data>/vtrd/files/{gamez,full_ver,translat,demo_ver,demoz,sbor,press,system}`,
   read in place (ZIP members inflated in memory): 20 745 ZIPs, 21 279 media, 1904 MB. `pcutilz` and `emulz` skipped.
 - Snapshots: the five pairs in `testdata/loaders/rzx/oracle` (`<game>-300.z80`, `<game>-end.z80`) and every
-  `*.z80 / *.sna / *.szx` under `/Volumes/TB4-4Tb/Data/zx-spectrum` outside vtrd.
+  `*.z80 / *.sna / *.szx` under `<zx-data>` outside vtrd.
 - Variants per title: every 10th disk / tape (`--repack-every 10`) re-packed with the core's writers
   (`FloppyFormats::Save` to TRD / SCL / FDI / UDI, `TzxArchiveWriter`, `TapArchiveWriter`), renamed (the file; the
   disk label at sector 9 + `#F5`) and saved to (`TrdosFileSystem::Write`: a 200-byte `HISCORE` file added as data and
@@ -21,9 +21,9 @@
 Commands:
 
 ```bash
-V=/Volumes/TB4-4Tb/Data/zx-spectrum/vtrd/files
+V=<zx-data>/vtrd/files
 cmake-build-agent-release/bin/signature-poc --out scratch/2026-10-23-poc-034/final --repack-every 10 \
-    --snapshots testdata/loaders/rzx/oracle --snapshots /Volumes/TB4-4Tb/Data/zx-spectrum \
+    --snapshots testdata/loaders/rzx/oracle --snapshots <zx-data> \
     $V/gamez $V/full_ver $V/translat $V/demo_ver $V/demoz $V/sbor $V/press $V/system
 cmake-build-agent-release/bin/signature-poc --out scratch/2026-10-23-poc-034/full --repack-every 10 --cross-check ...
 cmake-build-agent-release/bin/signature-poc --out scratch/2026-10-23-poc-034/speed --speed 5000 $V/gamez $V/full_ver $V/press

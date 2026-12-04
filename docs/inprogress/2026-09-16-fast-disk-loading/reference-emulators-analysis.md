@@ -2,7 +2,7 @@
 
 Findings from reading Unreal Speccy, UnrealSpeccyP, ZXMAK2 and Xpeccy(-plus), compared with the uncommitted
 implementation in this repo (`diskfastload.cpp`, `wd1793.cpp/.h`, `z80.cpp`).
-Reference paths are under `/Volumes/TB4-4Tb/Projects/emulators/github/`. Line numbers are as read.
+Reference paths are under `<emulators>/github/`. Line numbers are as read.
 Unreal's `.cpp` files are cp1251/CRLF, so grep needs `LC_ALL=C grep -a`.
 
 ## Glossary

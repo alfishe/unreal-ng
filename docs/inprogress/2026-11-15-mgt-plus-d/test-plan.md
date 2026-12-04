@@ -72,7 +72,7 @@ Rules of `core/tests/README.md` apply: about 10 ms per test, integration under 1
 
 ## 5. Oracles
 
-- MAME (`/Volumes/TB4-4Tb/Projects/emulators/github/mame/zx`, `spectrum -exp plusd`) and Fuse for the same disk:
+- MAME (`<emulators>/github/mame/zx`, `spectrum -exp plusd`) and Fuse for the same disk:
   CAT output and the first frames of a work after `LOAD`.
 - FDC: register traces of a G+DOS boot in Fuse (debugger log) against ours (WD state per command).
 

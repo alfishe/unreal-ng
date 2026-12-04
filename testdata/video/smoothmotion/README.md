@@ -7,7 +7,7 @@ rule, so the motion a filter should show is known exactly.
 
 This folder holds only the built programs and their truth. The Z80 sources, the build, the docs and the programs'
 own checker live in their own repo, `zx-smooth-motion-tests` (locally
-`/Volumes/TB4-4Tb/Projects/ZX-Spectrum/zx-smooth-motion-tests`): change them there, never here.
+`<projects>/zx-smooth-motion-tests`): change them there, never here.
 
 | File | What it is |
 |---|---|
@@ -49,7 +49,7 @@ Build in the source repo (`./build.sh`, sjasmplus 1.20 or newer; it checks the b
 then copy here and re-measure:
 
 ```
-tools/verification/smoothmotion/sync-testdata.sh /Volumes/TB4-4Tb/Projects/ZX-Spectrum/zx-smooth-motion-tests
+tools/verification/smoothmotion/sync-testdata.sh <projects>/zx-smooth-motion-tests
 tools/verification/smoothmotion/run_scenes.sh <webapi port> --update
 ```
 

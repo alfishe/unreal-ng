@@ -3,7 +3,7 @@
 Purpose: collect how existing emulators and one hardware-derived FPGA core implement the ZX Profi
 (Profi 1024 / 512, "PROFI+") so unreal-ng can implement `PortDecoder_Profi` correctly.
 
-Corpus root used below: `/Volumes/TB4-4Tb/Projects/emulators/github/` (abbreviated `$C/`).
+Corpus root used below: `<emulators>/github/` (abbreviated `$C/`).
 
 Sources that actually contain Profi code (everything else in the corpus was grepped and has none):
 

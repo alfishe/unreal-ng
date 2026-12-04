@@ -72,7 +72,7 @@ bogus register writes.
 
 Investigating why this bug class kept recurring per-model led to checking
 how other multi-machine Speccy-clone emulators avoid it
-(`/Volumes/TB4-4Tb/Projects/emulators/github/Xpeccy`): every machine file
+(`<emulators>/github/Xpeccy`): every machine file
 there calls one shared `zx_dev_wr()` for Covox/SoundDrive/GeneralSound,
 gated by a single per-machine `flgBDI` boolean - the card's own address
 pattern lives in exactly one place, never duplicated per model. Adopted the

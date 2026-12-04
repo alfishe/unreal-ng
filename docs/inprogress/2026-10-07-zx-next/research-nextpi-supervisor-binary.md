@@ -1,7 +1,7 @@
 # NextPi 1.93D: the supervisor and the NBN commands taken apart
 
 Date 2026-10-13. Source: `NextPi-1_93D.tar.gz` from https://zx.xalior.com/NextPi2/ (MD5 bb12e6f6e262f7030435ced61d94ea78), kept in the
-collection at `/Volumes/WDC14Tb-3/Consoles/ZX Spectrum/OS/NextPi/1.93D/` (archive, extracted image, `extracted/opt-nextpi/`). Image
+collection at `<archive>/Consoles/ZX Spectrum/OS/NextPi/1.93D/` (archive, extracted image, `extracted/opt-nextpi/`). Image
 `NextPi2-20260924.img` (15 GB, MD5 61739968c7cb832846a47c33d977173b): MBR with 0 FAT boot (44 MB), 1 ext4 root (10 GB), 2 FAT `/NextPi`
 (3 GB), 3 ext4 (1 GB). Raspbian stretch (pi-gen, 2018-11-13), kernel 4.19.66+. This note replaces the guesses of
 [research-pi-accelerator.md](research-pi-accelerator.md) where the two differ (section 5).

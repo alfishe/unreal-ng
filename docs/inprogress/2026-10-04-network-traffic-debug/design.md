@@ -9,8 +9,8 @@ One list of everything a machine's network adapters sent and received, on every 
 
 ```text
 #   time (machine)     adapter     dir   summary
-12  f 4504  +20 ms     isa2.eth    out   ARP who-has 172.16.0.1 tell 172.16.15.142
-13  f 4506  +2 ms      isa2.eth    in    ARP 172.16.0.1 is-at 74:AC:B9:1B:DE:A4
+12  f 4504  +20 ms     isa2.eth    out   ARP who-has 192.168.0.1 tell 192.168.0.142
+13  f 4506  +2 ms      isa2.eth    in    ARP 192.168.0.1 is-at 02:00:5E:00:00:01
 40  f 9120  +4 ms      zxnetusb    out   TCP 10.0.2.15:1025 > 93.184.216.34:80 connect
 41  f 9122             zxnetusb    in    TCP 93.184.216.34:80 > 10.0.2.15:1025 connected
 42  f 9123             zxnetusb    out   TCP 120 bytes: GET /index.html HTTP/1.0

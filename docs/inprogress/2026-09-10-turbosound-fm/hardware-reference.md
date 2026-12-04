@@ -12,8 +12,8 @@ The design ([tsfm-tdd.md](tsfm-tdd.md)) implements this document; where they dis
 | 1 | NedoPC rev. C schematic | [materials/tsfm-rev-c-schematic.png](materials/tsfm-rev-c-schematic.png) | Analog mix, reset wiring, clock wiring |
 | 2 | NedoPC rev. C manual (`tfm_c.pdf`); ALCO *TFM programmer's guide* v1.11 (`tfm-prg.pdf`) | same site (not copied: binary PDFs) | Intended use, player protocol |
 | 2 | TFM Compiler 1.2 player source `TFMCOM12.$H` (Alone Coder) | `tfmtools.zip`, same site | What real software does on the ports |
-| 3 | Unreal Speccy (zx-evo fork) `io.cpp`, `sndrender/sndchip.cpp` | `/Volumes/TB4-4Tb/Projects/emulators/github/zx-evo/pentevo/unreal/Unreal/` | Behaviour of the reference emulator since 2007 |
-| 3 | ymfm @ `81aec25c` | `/Volumes/TB4-4Tb/Projects/emulators/github/ymfm` | YM2203 chip internals (reverse-engineered) |
+| 3 | Unreal Speccy (zx-evo fork) `io.cpp`, `sndrender/sndchip.cpp` | `<emulators>/github/zx-evo/pentevo/unreal/Unreal/` | Behaviour of the reference emulator since 2007 |
+| 3 | ymfm @ `81aec25c` | `<emulators>/github/ymfm` | YM2203 chip internals (reverse-engineered) |
 | 4 | MiSTer `rtl/turbosound.sv` (alfishe fork) | MiSTer ZX-Spectrum core | FPGA re-implementation. **Not ground truth** — it differs from the CPLD in three places (§3.4) |
 
 Revision 1 of the design took the port protocol from rank 4. This document replaces it with rank 1.

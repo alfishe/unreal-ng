@@ -1183,4 +1183,4 @@ must be proven harmless before anything uses it.
   - `core/src/emulator/emulator.cpp:2903-2918`;
   - `core/src/emulator/memory/scorpion/scorpionmemory.cpp:50-65`.
 
-Paths starting with `emulators/github/` are under `/Volumes/TB4-4Tb/Projects/`.
+Paths starting with `emulators/github/` are under the local reference collection (`<emulators>/..`).

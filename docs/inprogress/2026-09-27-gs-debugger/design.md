@@ -2130,6 +2130,6 @@ sources before this design was fixed. Its claims, one by one:
 | Two views: CPU 64K and a physical page inspector | **Already required** (V3). | requirements V3. |
 
 Sources outside the repository used here live under
-`/Volumes/TB4-4Tb/Projects/emulators/github/`: `neogs` (git-svn mirror of
+`<emulators>/github/`: `neogs` (git-svn mirror of
 NedoPC `ngs`, FPGA and firmware sources), `GeneralSound` (original hardware
 revisions and programming guides), `Xpeccy`, `unreal-speccy`.

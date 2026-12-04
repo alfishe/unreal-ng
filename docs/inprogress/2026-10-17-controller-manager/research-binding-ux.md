@@ -6,7 +6,7 @@
 | **Status** | Research; feeds the binding editor redesign ([ui-ux.md §3.1](ui-ux.md#31-binding-editor)) |
 | **Why** | Owner 2026-10-18 on the first binding editor: "not intuitive at all, cryptic and inconvenient" |
 
-Two surveys: the source checkouts in `/Volumes/TB4-4Tb/Projects/emulators/github/` (Mesen2, BizHawk, RetroArch, MAME,
+Two surveys: the source checkouts in `<emulators>/github/` (Mesen2, BizHawk, RetroArch, MAME,
 Xpeccy, ZEsarUX, DOSBox-X, WinUAE, amiberry, vAmiga, fs-uae, ZX-M8XXX, zxsp, Zero-Emulator) and the web (Dolphin,
 PCSX2, DuckStation, OpenEmu, Steam Input, PPSSPP, yuzu / Ryujinx, Fuse, Spectaculator, XAG 107, Game Accessibility
 Guidelines). Paths below are relative to the checkouts.

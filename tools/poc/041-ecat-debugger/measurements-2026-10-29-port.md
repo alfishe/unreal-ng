@@ -4,7 +4,7 @@
 
 - macOS 15 (Darwin 24.6), Apple Silicon, Qt 6 Widgets, release build `cmake-build-agent-release`, target
   `ecat-debugger-poc` (`-DBUILD_ECAT_DEBUGGER_POC=ON`).
-- eCat3 branch `dev` at `27a98108`, worktree `/Volumes/TB4-4Tb/Projects/emulators/github/ecat3-dev`.
+- eCat3 branch `dev` at `27a98108`, worktree `<emulators>/github/ecat3-dev`.
 - Copied as they are into `cpp/ecat/`: `dialogs/debugger/*` (celleditor, debuggerwindow, debugstyle, debugutil,
   disasmview, memoryview, memorywindow, registersview, sideviews), `dialogs/numfmt.h`, `dialogs/genericdbgwnd.*`,
   `emulator/disasm_buffer.*`. The icons used by the window are aliased in `cpp/resources/ecat.qrc`.

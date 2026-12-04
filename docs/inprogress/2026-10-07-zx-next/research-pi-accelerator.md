@@ -4,12 +4,12 @@ Date: 2026-10-12. Read-only research for a future Pi peer model in unreal-ng. No
 
 Source tags used below:
 
-- `[VHDL]` = `/Volumes/TB4-4Tb/Data/zx-spectrum/zx-next/fpga/ZX_Spectrum_Next_FPGA/cores/zxnext/src/` (official core: `zxnext.vhd`, `zxnext_top_issue5.vhd`, `audio/i2s.vhd`, `audio/i2s/*.vhd`, `serial/uart*.vhd`)
-- `[DIST]` = `/Volumes/TB4-4Tb/Data/zx-spectrum/zx-next/documents/nextzxos-distribution-docs/` (NextZXOS distribution docs: `rpi/linux/*.txt`, `rpi/DotCommands/*.md`, `dotcommands/pisend.txt`, `extra-hw/rpi/PIreadme.txt`, `extra-hw/io-port-system/{ports,registers}.txt`)
-- `[WIKI]` = `/Volumes/TB4-4Tb/Data/zx-spectrum/zx-next/documents/specnext-wiki/` (local mirror of wiki.specnext.dev; Pi:* pages are `Pi_*.html`)
-- `[EMU]` = `/Volumes/TB4-4Tb/Data/zx-spectrum/zx-next/emulators/` (jnext 810cfdff22ac, zesarux 2d8dba1, MAME next driver f43983b62edf)
+- `[VHDL]` = `<zx-data>/zx-next/fpga/ZX_Spectrum_Next_FPGA/cores/zxnext/src/` (official core: `zxnext.vhd`, `zxnext_top_issue5.vhd`, `audio/i2s.vhd`, `audio/i2s/*.vhd`, `serial/uart*.vhd`)
+- `[DIST]` = `<zx-data>/zx-next/documents/nextzxos-distribution-docs/` (NextZXOS distribution docs: `rpi/linux/*.txt`, `rpi/DotCommands/*.md`, `dotcommands/pisend.txt`, `extra-hw/rpi/PIreadme.txt`, `extra-hw/io-port-system/{ports,registers}.txt`)
+- `[WIKI]` = `<zx-data>/zx-next/documents/specnext-wiki/` (local mirror of wiki.specnext.dev; Pi:* pages are `Pi_*.html`)
+- `[EMU]` = `<zx-data>/zx-next/emulators/` (jnext 810cfdff22ac, zesarux 2d8dba1, MAME next driver f43983b62edf)
 - `[WEB]` = fetched from the web on 2026-10-12 (GitHub API / raw files)
-- `[UNG]` = this worktree, `/Volumes/TB4-4Tb/Projects/Test/unreal-ng/scratch/wt-next-copper2`
+- `[UNG]` = this worktree
 
 Nothing here is from the Pi-side NextPi image itself (the 6 GB image is not on this machine, and the main `StalePixels/NextPi` repo URL returned 404, so it is private or renamed). Everything about the Pi-side software comes from the shipped docs in `[DIST]`, the wiki, and the Next-side client sources on GitHub. Where that is a limit it is said so.
 
@@ -159,7 +159,7 @@ Wire format as implemented by `piput.c`/`piget.c`/`nbn*.c` in `[WEB] StalePixels
 - **NextZXOS TZX/TAP loader** uploads the tape file with `.piput` (NextPi 1.91+) or `.pisend`, runs `nextpi-tzx_load` (tape2wav, libspectrum 1.5.0/1.6) on the Pi, and receives the audio as I2S -> NR #A2 bit 0 (EAR) with sample rate adjusted by `tape2wav`. [DIST nextzxos-changelog.txt:13-20 (v2.09) and more at 1002, 1081-1094; WIKI Pi_NextPi.html "TZX tape emulation up to x8"]
 - **NextPi UI** (`NextPiUI`, `nextpi-ui_file`, `nextpi-ui_texteditor`, `nextpi-admin_uihelper`) - Next-side file browser over the same SUP link. [DIST CHANGELOG2.txt, WIKI Pi_CLI.html]
 - **Terminex, NEXTCOM, NBNshell/NBNget** - serial terminal tools. [DIST CHANGELOG1.txt; WEB StalePixels repos]
-- CSpect plugin author notes "the NextPi SUPervisor uses non-ASCII control bytes" and a "proposed NextPi GPIO protocol to control the SUPervisor and applications when the UART is otherwise engaged" (not implemented to my knowledge). [WEB/local `/Volumes/TB4-4Tb/Data/zx-spectrum/zx-next/tools/Threetwosevensixseven-CSpectPlugins/README.md`]
+- CSpect plugin author notes "the NextPi SUPervisor uses non-ASCII control bytes" and a "proposed NextPi GPIO protocol to control the SUPervisor and applications when the UART is otherwise engaged" (not implemented to my knowledge). [WEB/local `<zx-data>/zx-next/tools/Threetwosevensixseven-CSpectPlugins/README.md`]
 
 ### 2.5 The Pi side
 
@@ -295,13 +295,13 @@ Not Pi: NR #A8/#A9 (ESP GPIO0) stay as modelled. NR #A3 does not exist in the sh
 ## Source list
 
 Local:
-- `/Volumes/TB4-4Tb/Data/zx-spectrum/zx-next/fpga/ZX_Spectrum_Next_FPGA/cores/zxnext/src/zxnext.vhd` (lines 233-236, 394-454, 798-820, 1217-1245, 1709-1710, 1941-1950, 2268-2373, 3255-3350, 3381-3416, 5070-5085, 5536-5575, 6007-6015, 6163-6201, 6465-6531)
+- `<zx-data>/zx-next/fpga/ZX_Spectrum_Next_FPGA/cores/zxnext/src/zxnext.vhd` (lines 233-236, 394-454, 798-820, 1217-1245, 1709-1710, 1941-1950, 2268-2373, 3255-3350, 3381-3416, 5070-5085, 5536-5575, 6007-6015, 6163-6201, 6465-6531)
 - `.../zxnext_top_issue5.vhd` (154-155, 801, 2293-2338), `.../audio/i2s.vhd`, `.../audio/i2s/`
-- `/Volumes/TB4-4Tb/Data/zx-spectrum/zx-next/documents/nextzxos-distribution-docs/rpi/linux/*.txt`, `rpi/DotCommands/{PIGET,PIPUT,PIVER}.md`, `dotcommands/pisend.txt`, `extra-hw/rpi/PIreadme.txt`, `extra-hw/io-port-system/{ports,registers}.txt`, `nextzxos-changelog.txt`
-- `/Volumes/TB4-4Tb/Data/zx-spectrum/zx-next/documents/specnext-wiki/Pi_*.html`, `NextReg_$A0.html`, `$A2`, `$A3`, `$90`, `$98`, `Dot_pisend.html`, `GPIO_Socket_(J15).html`
-- `/Volumes/TB4-4Tb/Data/zx-spectrum/zx-next/emulators/jnext/{src/peripheral/uart_device.h,i2c.h; doc/design/ESP01-EMULATOR-DESIGN.md; src/doc/developer-guide/03-subsystems/06-peripherals.md}`, `/emulators/mame-next-device-sources/specnext.cpp`, `/emulators/zesarux/src/{uartbridge.c,machines/tbblue.h,operaciones.c}`
-- `/Volumes/TB4-4Tb/Data/zx-spectrum/zx-next/tests/jnext-vhdl-derived/test-plans/UART-I2C-TEST-PLAN-DESIGN.md`
-- `/Volumes/TB4-4Tb/Data/zx-spectrum/zx-next/tools/Threetwosevensixseven-CSpectPlugins/README.md`
+- `<zx-data>/zx-next/documents/nextzxos-distribution-docs/rpi/linux/*.txt`, `rpi/DotCommands/{PIGET,PIPUT,PIVER}.md`, `dotcommands/pisend.txt`, `extra-hw/rpi/PIreadme.txt`, `extra-hw/io-port-system/{ports,registers}.txt`, `nextzxos-changelog.txt`
+- `<zx-data>/zx-next/documents/specnext-wiki/Pi_*.html`, `NextReg_$A0.html`, `$A2`, `$A3`, `$90`, `$98`, `Dot_pisend.html`, `GPIO_Socket_(J15).html`
+- `<zx-data>/zx-next/emulators/jnext/{src/peripheral/uart_device.h,i2c.h; doc/design/ESP01-EMULATOR-DESIGN.md; src/doc/developer-guide/03-subsystems/06-peripherals.md}`, `/emulators/mame-next-device-sources/specnext.cpp`, `/emulators/zesarux/src/{uartbridge.c,machines/tbblue.h,operaciones.c}`
+- `<zx-data>/zx-next/tests/jnext-vhdl-derived/test-plans/UART-I2C-TEST-PLAN-DESIGN.md`
+- `<zx-data>/zx-next/tools/Threetwosevensixseven-CSpectPlugins/README.md`
 - `[UNG] core/src/emulator/io/z80n/{nextuart.h,nextuart.cpp,nextboard.cpp}`, `core/src/emulator/io/serial/comportspec.h`, `core/src/emulator/io/network/networkmanager.{h,cpp}`
 
 Web (fetched 2026-10-12):

@@ -210,17 +210,17 @@ private:
 ### 4.1 Current flow
 
 ```
-LLM: load_software(type="disk", path="/Users/dev/game.trd", drive=0)
+LLM: load_software(type="disk", path="/Users/me/game.trd", drive=0)
   ↓
-MCP bridge: POST /api/v1/emulator/{id}/disk/0/insert { "path": "/Users/dev/game.trd" }
+MCP bridge: POST /api/v1/emulator/{id}/disk/0/insert { "path": "/Users/me/game.trd" }
   ↓
-WebAPI: tries to open "/Users/dev/game.trd" on the emulator host → fails if remote
+WebAPI: tries to open "/Users/me/game.trd" on the emulator host → fails if remote
 ```
 
 ### 4.2 New flow
 
 ```
-LLM: load_software(type="disk", path="/Users/dev/game.trd", drive=0)
+LLM: load_software(type="disk", path="/Users/me/game.trd", drive=0)
   ↓
 MCP bridge:
   1. Detects path is local (file exists on MCP host)

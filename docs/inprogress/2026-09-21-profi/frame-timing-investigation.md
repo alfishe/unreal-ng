@@ -1,6 +1,6 @@
 # ZX Profi frame timing: what the emulator sources actually say
 
-Date: 2026-09-21. Read-only research over `/Volumes/TB4-4Tb/Projects/emulators/github/` (called `$C` below).
+Date: 2026-09-21. Read-only research over `<emulators>/github/` (called `$C` below).
 Follow-up to section 3.2 of `existing-emulators-review.md`, which was inconclusive.
 Karabas-Pro (FPGA clone board) is deliberately not used as evidence here; it is a clone, and its own generator is not the original Profi's.
 

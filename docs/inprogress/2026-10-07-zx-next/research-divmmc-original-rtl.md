@@ -4,7 +4,7 @@
 [esxdos-and-sd.md](esxdos-and-sd.md) and the [storage survey](../2026-09-28-storage-controllers-survey/divide-divmmc-esxdos.md) section 2
 
 Until now the classic board was known only second-hand (zxsp, pico-spec, Karabas-Pro RTL, MAME). The primary sources are public and are now in
-the collection: `/Volumes/TB4-4Tb/Data/zx-spectrum/hardware/sd-divmmc/mprato-DivMMC/` (upstream https://github.com/mprato/DivMMC, commit `dd92c68`,
+the collection: `<zx-data>/hardware/sd-divmmc/mprato-DivMMC/` (upstream https://github.com/mprato/DivMMC, commit `dd92c68`,
 2023-02-22; GPL-3.0): the CPLD source `divmmc/divmmc.vhd` (version 1.0, 2012-11-22), the schematic `DivMMC_2013_schematic.pdf`, Zilog's
 `docs/Divide_pgm_model.txt` and the 2023 `docs/Divmmc_allram_manual.txt`. This note reads them against the Next core 3.02.03
 (`device/divmmc.vhd`, `zxnext.vhd`, `serial/spi_master.vhd`) and records what that changes.

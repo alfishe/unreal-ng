@@ -80,7 +80,7 @@ The design in one paragraph:
 | Board BOM and flash notes | Flash chip (29F040, PLCC32), decoder alternatives | `neogs/pcad/revC-VS/NeoGS.bom`, `neogs/z80/pgmflash/README`, `neogs/z80/flasher00/readme.txt` |
 | minimp3 | MP3 decoder library (CC0) | upstream `lieff/minimp3`; local copies in `emulators/github/mame/3rdparty/minimp3/`, `zxtune/3rdparty/minimp3/` |
 
-Paths starting with `emulators/github/` are under `/Volumes/TB4-4Tb/Projects/`.
+Paths starting with `emulators/github/` are under the local reference collection (`<emulators>/..`).
 Paths starting with `materials/` are under
 `docs/inprogress/2026-09-19-general-sound/`.
 

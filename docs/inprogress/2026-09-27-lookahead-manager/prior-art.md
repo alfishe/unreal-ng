@@ -1,7 +1,7 @@
 # Look-Ahead / Run-Ahead — Prior Art
 
 **Created:** 2026-09-27
-**Sources:** local emulator collection `/Volumes/TB4-4Tb/Projects/emulators/github`
+**Sources:** local emulator collection `<emulators>/github`
 (paths below are relative to it). Read-only survey.
 
 Only four codebases in the collection reduce input lag by running ahead:

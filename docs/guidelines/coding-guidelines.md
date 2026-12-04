@@ -7,6 +7,9 @@
 ## Paths in Documentation and Scripts
 - Reference repository files **relative to the repository root only** — never with machine-specific absolute paths (documentation, Python, and code comments alike).
 - Python scripts must compute the root at runtime (`REPO_ROOT = Path(__file__).resolve().parents[N]`) instead of hardcoding it — this works from any working directory.
+- Local collections outside the repo are written as placeholders: `<emulators>` (reference emulator checkouts),
+  `<zx-data>` (ZX hardware, software and documentation collection), `<archive>` (offline archive), `<projects>`
+  (sibling projects). No host names, host roles, LAN addresses or per-host timings in committed files.
 - In GUI code use platform APIs (e.g., `QStandardPaths::writableLocation()`) instead of hardcoded user directories.
 - To detect and repair leaks, run `python3 tools/fix-absolute-paths.py` (dry run over tracked markdown by default; add `--ext py --apply` to widen and write). Supports `--root` to also strip historical mount points of this checkout.
 - In Markdown prose and tables put `$hex` addresses in code spans: GitHub renders a pair of `$` as inline math. Fenced blocks and mermaid labels are safe.
