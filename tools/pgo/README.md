@@ -73,7 +73,7 @@ A spread is the plain package's own round-to-round noise (a change inside it is 
 | TurboSound FM `hu2010fm.scl` | -13 % | -16 % | -14 % | -15 % |
 | MoonSound `moonsound_2.trd` (Scorpion, PCM) | -17 % | -20 % | -24 % | -9 % |
 | Covox `scroller_by_demarche.sna` | -14 % | -21 % | -15 % | -13 % |
-| NeoGS `npl044.scl` (MP3 from the SD card) | -21 % | -26 % | -23 % | -32 % |
+| NeoGS `npl044.scl` (MP3 from the SD card, muted by the player then) | -21 % | -26 % | -23 % | -32 % |
 | TS-Conf `slideshow.spg` | -29 % | -16 % | -20 % | -19 % |
 | ATM `nedodem2.trd` | -20 % | -29 % | -7 % | -4 % |
 | Sprinter boot, frames 300-1300 | -5 % | -27 % | -19 % | -12 % |
@@ -136,8 +136,8 @@ A scenario can carry:
 - `fast`: the fast loaders on, for families whose subject is the program (sound cards, clones);
 - `expect`: mixer sources (`GET /audio/levels`) that must sound at its end, else the run fails. A program that never
   reached its sound card would train nothing of it, and nothing else would notice. Not checked: the General Sound
-  tracker (it uploads its modules to the card and plays them on the AY) and the NeoGS MP3 player (headless under
-  `run_frames` its decoder stalls a few seconds in).
+  tracker (it uploads its modules to the card and plays them on the AY). The NeoGS MP3 players get no ENTER, their
+  mute key; until 2026-12-04 the scenarios pressed it, and the players decoded at volume #FEFE (silence).
 
 DOOM is not in the training (its WAD is not in the repository). A family whose hot path lacks a scenario is trained
 by its models' boots only; add a scenario to `corpus.py` (training or held-out, never both) rather than leave it to

@@ -75,7 +75,8 @@ SCENARIOS = [
     dict(family='disk', set='holdout', kind='disk', model='PENTAGON', path='loaders/trd/atarin.trd', warmup=50, frames=1500),
     # Sound cards. Each program is driven to its card's music (the boot menu of a TR-DOS disk takes ENTER, a tune its
     # key) and `expect` checks the card sounds at the end. Not checked: the GS (the tracker uploads its modules to the
-    # card and plays on the AY) and the NeoGS MP3 player (it starts the file, the decoder stalls under run_frames)
+    # card and plays on the AY). The NeoGS MP3 players get no ENTER: it is their mute key (VOL #FEFE, the decoder runs
+    # and plays silence); the disk boots straight into them
     dict(family='sound', set='train', kind='snapshot', model='PENTAGON', path='sound/tsfm/tech_support.sna',
          expect=['fm1', 'fm2']),
     dict(fast=True, family='sound', set='train', kind='disk', model='PENTAGON', path='sound/tsfm/sonic3d.trd',
@@ -87,7 +88,8 @@ SCENARIOS = [
     dict(fast=True, family='sound', set='train', kind='disk', model='PENTAGON',
          path='sound/generalsound/soundtracker_20th_anniversary.scl', keys=[(600, 'enter')], start=700),
     dict(fast=True, family='sound', set='train', kind='disk', model='PENTAGON', path='sound/neogs/programs/neo_player_light.scl',
-         media={'sd.ngs': 'sound/neogs/mp3'}, keys=[(600, 'enter'), (1500, '5'), (1600, '2')], start=1700),
+         media={'sd.ngs': 'sound/neogs/mp3'}, keys=[(1500, '5'), (1600, '2')], start=1700,
+         expect=['gs_mp3']),
     dict(family='sound', set='train', kind='snapshot', model='PENTAGON', path='sound/soundrive/balldreams2.sna',
          expect=['covox']),
     dict(fast=True, family='sound', set='train', kind='tape', model='48K', path='sound/beeper/thevocoders.tap',
@@ -99,7 +101,8 @@ SCENARIOS = [
     dict(family='sound', set='holdout', kind='snapshot', model='PENTAGON', path='sound/covox/scroller_by_demarche.sna',
          keys=[(100, 'space')], warmup=2700, frames=1500, expect=['covox']),
     dict(fast=True, family='sound', set='holdout', kind='disk', model='PENTAGON', path='sound/neogs/programs/npl044.scl',
-         media={'sd.ngs': 'sound/neogs/mp3'}, keys=[(600, 'enter'), (1500, '2')], warmup=1600, frames=1500),
+         media={'sd.ngs': 'sound/neogs/mp3'}, keys=[(1500, '2')], warmup=1600, frames=1500,
+         expect=['gs_mp3']),
     # Clones
     dict(family='clones', set='train', kind='snapshot', model='TSL', path='machines/tsconf/spg/sprites.spg'),
     dict(family='clones', set='train', kind='snapshot', model='TSL', path='machines/tsconf/vdac2-sdk/test3.spg'),

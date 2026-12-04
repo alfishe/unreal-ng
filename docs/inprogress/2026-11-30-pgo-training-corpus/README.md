@@ -109,8 +109,10 @@ Notes on the measurement:
 - A held-out scenario slower with PGO on one toolchain: report it with its A/A spread; widening the training for that
   family is a new decision, not a quiet move of the scenario.
 - If no program of a family is in `testdata/`, the family is trained by boot only and the README says so.
-- NeoGS: headless, under WebAPI `run_frames`, the MP3 player's decoder stalls a few seconds into the file (its play
-  time stays at 00:00:01-03), so the NeoGS scenarios train the player and the card's Z80, not a full MP3 decode. A
-  possible defect, not investigated here.
+- NeoGS (resolved 2026-12-04): the suspected decoder stall was not one. The test folder's files last 8, 30 and 8 s,
+  and the player moves to the next one, so its play time kept starting again. The players decoded and played every
+  file, but in silence: the scenarios pressed ENTER, which is the players' mute key (VOL #FEFE). The scenarios no
+  longer press it and check `gs_mp3` with `expect`. The held-out figures of `npl044` were measured muted: the
+  decode and the resampling ran, only the output was silent.
 - The General Sound program uploads its modules to the card and plays them on the AY: the GS DAC path has no
   training scenario in `testdata/`.
