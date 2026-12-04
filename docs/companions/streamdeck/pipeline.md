@@ -132,6 +132,7 @@ Key fields (`id: {...}` in a menu's `keys`; ids unique in the file):
 | `glyph`, `glyph_on` | glyph ids of [glyphs.json](icons/glyphs.md); `glyph: none` = no picture (the key shows its title) | the glyphs bound to the action in glyphs.json (also per param: `snapshot.quick` save / load) |
 | `state` | a readout path; the face is `glyph_on` while it is true | the action's (`run.state.paused`, `toggle.<id>`, `toggle.set.toggle.<name>`) |
 | `show` | a value key: `{readout: <path>, format: <template>, warn: n, alert: n}`; the key shows the readout's value as big text, its `label` (else the title) as the caption, its glyph shrunk above; a key with `show` needs no action (a press does nothing) | |
+| `zx` | a ZX Spectrum key (`1`..`0`, `a`..`z`, `enter`, `space`, `caps`, `symbol`): the label shows what it enters now, by the 48K editor's cursor and the shifts held; `label` stays the fallback (the project's `face.zx`, [scenarios.md §4.3](../../inprogress/2026-10-19-streamdeck-integration/scenarios.md#43-zx-key-faces)) | |
 | `face`, `face_on` | more face fields (`bg`, `fg`, `fit`, ...), merged over the generated face | |
 | `tags`, `activity`, `extra` | more tags; `activity: false`; any other node field, as it is | |
 

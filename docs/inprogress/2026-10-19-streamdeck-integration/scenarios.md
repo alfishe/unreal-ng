@@ -34,7 +34,7 @@ is.
 - [2. The action kind](#2-the-action-kind)
   - [2.1 The gui kind](#21-the-gui-kind)
 - [3. Paths](#3-paths)
-- [4. State-bound faces](#4-state-bound-faces) (4.1 glyph faces, 4.2 value faces)
+- [4. State-bound faces](#4-state-bound-faces) (4.1 glyph faces, 4.2 value faces, 4.3 ZX key faces)
 - [5. Activity](#5-activity)
 - [6. The palette](#6-the-palette)
 - [7. Contexts on menus](#7-contexts-on-menus)
@@ -250,6 +250,23 @@ Studio: the inspector's Value (a readout picker), Format, Warn at, Alert at; the
 Done 2026-10-22 (C10): `Face::value` (`FaceValue`), `sdb/valueface.h` (the template, the thresholds), the nested
 fields of `ReadoutField` / `FieldOf`, `KnownReadouts`, `RenderFace(..., shown)`, the runtime's change-only redraw,
 the system host's readouts route, the studio's fields, deckflow's `show`; the product scenario's `monitor` menu.
+
+### 4.3 ZX key faces
+
+A key that types a ZX Spectrum key (`input.key`) can show what that key enters now instead of a fixed label:
+`"face": {"zx": "p", "glyph": "zx.p", "label": "PRINT"}`. The label follows the 48K BASIC editor's cursor (the core
+readout `input.zx_cursor`, `{mode: K | L | C | E | G | null}`, from MODE, FLAGS and FLAGS2 while the 48K ROM is paged
+in and the CPU runs in it) and the shifts the deck holds (a latched strip zone, a held key or dial pressing `caps` /
+`symbol`): K gives the keyword (PRINT), L and C the letter, SYMBOL SHIFT the red symbol (`"`), CAPS SHIFT on a digit
+the editing code (EDIT, DELETE), E the extended words (TAB; a shift: ©), G the block graphics and UDGs; CAPS + SYMBOL
+together show the extended mode's words (what the next key enters). No cursor (no machine, 128 BASIC, a game): the
+letters. The table comes from the 48K ROM's own key tables (`companions/streamdeck/tools/gen_zxkeys.py` writes
+`lib/src/zxkeys_table.inc`, `sdb/zxkeys.h`); the deck font draws the whole Spectrum set (£ and © as `\x01`, `\x02`).
+`zx` names one of the 40 keys as `input.key` does (`1`..`0`, `a`..`z`, `enter`, `space`, `caps`, `symbol`), anything
+else is an error; `label` stays the fallback. Deckflow: the key field `zx: p`.
+
+Done 2026-11-22: `Face::zx`, `sdb/zxkeys.h`, the runtime's label (DescribePage `label`, the redraw on a change), the
+readout `input.zx_cursor`, the font's symbols, deckflow's `zx`; the product scenario's `keyboard` menu.
 
 ## 5. Activity
 

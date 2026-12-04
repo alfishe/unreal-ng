@@ -1493,6 +1493,7 @@ root:
           face:
             glyph: zx.1
             label: EDIT
+            zx: "1"
           id: zx1
           tags:
             - uc:U1.7
@@ -1512,6 +1513,7 @@ root:
           face:
             glyph: zx.2
             label: "CAPS LOCK"
+            zx: "2"
           id: zx2
           tags:
             - uc:U1.7
@@ -1531,6 +1533,7 @@ root:
           face:
             glyph: zx.3
             label: "TRUE VIDEO"
+            zx: "3"
           id: zx3
           tags:
             - uc:U1.7
@@ -1550,6 +1553,7 @@ root:
           face:
             glyph: zx.4
             label: "INV VIDEO"
+            zx: "4"
           id: zx4
           tags:
             - uc:U1.7
@@ -1569,6 +1573,7 @@ root:
           face:
             glyph: zx.5
             label: LEFT
+            zx: "5"
           id: zx5
           tags:
             - uc:U1.7
@@ -1588,6 +1593,7 @@ root:
           face:
             glyph: zx.6
             label: DOWN
+            zx: "6"
           id: zx6
           tags:
             - uc:U1.7
@@ -1607,6 +1613,7 @@ root:
           face:
             glyph: zx.7
             label: UP
+            zx: "7"
           id: zx7
           tags:
             - uc:U1.7
@@ -1626,6 +1633,7 @@ root:
           face:
             glyph: zx.8
             label: RIGHT
+            zx: "8"
           id: zx8
           tags:
             - uc:U1.7
@@ -1664,6 +1672,7 @@ root:
           face:
             glyph: zx.9
             label: GRAPHICS
+            zx: "9"
           id: zx9
           tags:
             - uc:U1.7
@@ -1683,6 +1692,7 @@ root:
           face:
             glyph: zx.0
             label: DELETE
+            zx: "0"
           id: zx0
           tags:
             - uc:U1.7
@@ -1718,6 +1728,7 @@ root:
           face:
             glyph: zx.q
             label: PLOT
+            zx: q
           id: zxq
           tags:
             - uc:U1.7
@@ -1737,6 +1748,7 @@ root:
           face:
             glyph: zx.w
             label: DRAW
+            zx: w
           id: zxw
           tags:
             - uc:U1.7
@@ -1756,6 +1768,7 @@ root:
           face:
             glyph: zx.e
             label: REM
+            zx: e
           id: zxe
           tags:
             - uc:U1.7
@@ -1775,6 +1788,7 @@ root:
           face:
             glyph: zx.r
             label: RUN
+            zx: r
           id: zxr
           tags:
             - uc:U1.7
@@ -1794,6 +1808,7 @@ root:
           face:
             glyph: zx.t
             label: RAND
+            zx: t
           id: zxt
           tags:
             - uc:U1.7
@@ -1813,6 +1828,7 @@ root:
           face:
             glyph: zx.y
             label: RETURN
+            zx: y
           id: zxy
           tags:
             - uc:U1.7
@@ -1832,6 +1848,7 @@ root:
           face:
             glyph: zx.u
             label: IF
+            zx: u
           id: zxu
           tags:
             - uc:U1.7
@@ -1851,6 +1868,7 @@ root:
           face:
             glyph: zx.i
             label: INPUT
+            zx: i
           id: zxi
           tags:
             - uc:U1.7
@@ -1886,6 +1904,7 @@ root:
           face:
             glyph: zx.o
             label: POKE
+            zx: o
           id: zxo
           tags:
             - uc:U1.7
@@ -1905,6 +1924,7 @@ root:
           face:
             glyph: zx.p
             label: PRINT
+            zx: p
           id: zxp
           tags:
             - uc:U1.7
@@ -1940,6 +1960,7 @@ root:
           face:
             glyph: zx.a
             label: NEW
+            zx: a
           id: zxa
           tags:
             - uc:U1.7
@@ -1959,6 +1980,7 @@ root:
           face:
             glyph: zx.s
             label: SAVE
+            zx: s
           id: zxs
           tags:
             - uc:U1.7
@@ -1978,6 +2000,7 @@ root:
           face:
             glyph: zx.d
             label: DIM
+            zx: d
           id: zxd
           tags:
             - uc:U1.7
@@ -1997,6 +2020,7 @@ root:
           face:
             glyph: zx.f
             label: FOR
+            zx: f
           id: zxf
           tags:
             - uc:U1.7
@@ -2016,6 +2040,7 @@ root:
           face:
             glyph: zx.g
             label: "GO TO"
+            zx: g
           id: zxg
           tags:
             - uc:U1.7
@@ -2035,6 +2060,7 @@ root:
           face:
             glyph: zx.h
             label: "GO SUB"
+            zx: h
           id: zxh
           tags:
             - uc:U1.7
@@ -2054,6 +2080,7 @@ root:
           face:
             glyph: zx.j
             label: LOAD
+            zx: j
           id: zxj
           tags:
             - uc:U1.7
@@ -2073,6 +2100,7 @@ root:
           face:
             glyph: zx.k
             label: LIST
+            zx: k
           id: zxk
           tags:
             - uc:U1.7
@@ -2108,6 +2136,7 @@ root:
           face:
             glyph: zx.l
             label: LET
+            zx: l
           id: zxl
           tags:
             - uc:U1.7
@@ -2164,6 +2193,7 @@ root:
           face:
             glyph: zx.z
             label: COPY
+            zx: z
           id: zxz
           tags:
             - uc:U1.7
@@ -2183,6 +2213,7 @@ root:
           face:
             glyph: zx.x
             label: CLEAR
+            zx: x
           id: zxx
           tags:
             - uc:U1.7
@@ -2202,6 +2233,7 @@ root:
           face:
             glyph: zx.c
             label: CONT
+            zx: c
           id: zxc
           tags:
             - uc:U1.7
@@ -2221,6 +2253,7 @@ root:
           face:
             glyph: zx.v
             label: CLS
+            zx: v
           id: zxv
           tags:
             - uc:U1.7
@@ -2240,6 +2273,7 @@ root:
           face:
             glyph: zx.b
             label: BORDER
+            zx: b
           id: zxb
           tags:
             - uc:U1.7
@@ -2259,6 +2293,7 @@ root:
           face:
             glyph: zx.n
             label: NEXT
+            zx: n
           id: zxn
           tags:
             - uc:U1.7
@@ -2278,6 +2313,7 @@ root:
           face:
             glyph: zx.m
             label: PAUSE
+            zx: m
           id: zxm
           tags:
             - uc:U1.7
