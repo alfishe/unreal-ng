@@ -1,11 +1,16 @@
 #include "widgets/panels.h"
 
+#include "emulator/video/displaygeometry.h"
+
 #include "model/session.h"
 #include "net/connection.h"
 #include "widgets/theme.h"
 
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
+#include <QSettings>
+#include <QSplitter>
 #include <QTimer>
 
 #include <algorithm>
@@ -87,10 +92,15 @@ void Monitor::paintEvent(QPaintEvent*)
     const QImage& image = _session.Picture();
     if (!image.isNull() && _session.Attached())
     {
-        // Integer scale when it fits (crisp pixels), else the largest fit; nearest neighbour either way
-        const double fit = std::min(area.width() / image.width(), area.height() / image.height());
+        // The shape the emulator's window draws the picture in: the CRT's 352:288 frame (352x304 of an overscan
+        // viewport -> 372x304), then an integer scale when it fits, else the largest fit; nearest neighbour
+        const DisplayGeometry::Size shape = DisplayGeometry::DisplayFrame(static_cast<uint16_t>(image.width()),
+                                                                          static_cast<uint16_t>(image.height()));
+        const double w = shape.width > 0 ? shape.width : image.width();
+        const double h = shape.height > 0 ? shape.height : image.height();
+        const double fit = std::min(area.width() / w, area.height() / h);
         const double scale = fit >= 1.0 ? std::floor(fit) : fit;
-        const QSizeF size(image.width() * scale, image.height() * scale);
+        const QSizeF size(w * scale, h * scale);
         const QRectF target(std::round(area.center().x() - size.width() / 2),
                             std::round(area.center().y() - size.height() / 2), size.width(), size.height());
         p.setRenderHint(QPainter::SmoothPixmapTransform, false);
@@ -130,6 +140,11 @@ void Monitor::paintEvent(QPaintEvent*)
 Inspector::Inspector(Session& session, QWidget* parent) : QWidget(parent), _session(session)
 {
     setAttribute(Qt::WA_OpaquePaintEvent);
+    setMouseTracking(true);
+    setMinimumWidth(kMinWidth);
+    _expandedWidth = std::max(kMinWidth, QSettings().value(QStringLiteral("inspector/width"), 520).toInt());
+    if (QSettings().value(QStringLiteral("inspector/collapsed"), false).toBool())
+        QTimer::singleShot(0, this, [this] { SetCollapsed(true); });  // once the splitter holds it
     connect(&_session, &Session::changed, this, [this](unsigned changes) {
         if (changes & (Session::kBranchesChange | Session::kPositionChange | Session::kAttachedChange))
             update();
@@ -138,14 +153,135 @@ Inspector::Inspector(Session& session, QWidget* parent) : QWidget(parent), _sess
 
 QSize Inspector::sizeHint() const
 {
-    return {520, 520};
+    return {_collapsed ? kStripWidth : _expandedWidth, 520};
+}
+
+QSize Inspector::minimumSizeHint() const
+{
+    return {_collapsed ? kStripWidth : kMinWidth, 0};
+}
+
+void Inspector::SetCollapsed(bool collapsed)
+{
+    auto* splitter = qobject_cast<QSplitter*>(parentWidget());
+    if (collapsed == _collapsed)
+        return;
+    const int index = splitter != nullptr ? splitter->indexOf(this) : -1;
+    QList<int> sizes = splitter != nullptr ? splitter->sizes() : QList<int>();
+    if (collapsed)
+        _expandedWidth = std::max(kMinWidth, width());
+    _collapsed = collapsed;
+    _tabHover = false;
+    // Folded: a fixed strip the splitter cannot widen; unfolded: back to the width it had, never under the minimum
+    setMinimumWidth(collapsed ? kStripWidth : kMinWidth);
+    setMaximumWidth(collapsed ? kStripWidth : QWIDGETSIZE_MAX);
+    if (index > 0 && sizes.size() > index)
+    {
+        const int total = sizes[index - 1] + sizes[index];
+        const int mine = collapsed ? kStripWidth : std::min(_expandedWidth, std::max(kMinWidth, total - 200));
+        sizes[index] = mine;
+        sizes[index - 1] = total - mine;
+        splitter->setSizes(sizes);
+    }
+    QSettings settings;
+    settings.setValue(QStringLiteral("inspector/collapsed"), collapsed);
+    settings.setValue(QStringLiteral("inspector/width"), _expandedWidth);
+    updateGeometry();
+    update();
+}
+
+QRectF Inspector::TabRect() const
+{
+    // Top right: the same place folded and unfolded, a second click needs no aim
+    return {width() - kStripWidth + 5.0, 5.0, kStripWidth - 10.0, kCaption - 10.0};
+}
+
+void Inspector::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    if (!_collapsed && width() >= kMinWidth && event->oldSize().width() > 0)
+    {
+        _expandedWidth = width();
+        QSettings().setValue(QStringLiteral("inspector/width"), _expandedWidth);
+    }
+}
+
+void Inspector::mousePressEvent(QMouseEvent* event)
+{
+    // Folded, the whole strip unfolds it; unfolded, the tab folds it
+    if (event->button() == Qt::LeftButton && (_collapsed || TabRect().contains(event->position())))
+        SetCollapsed(!_collapsed);
+}
+
+void Inspector::mouseMoveEvent(QMouseEvent* event)
+{
+    const bool hover = _collapsed || TabRect().contains(event->position());
+    if (hover != _tabHover)
+    {
+        _tabHover = hover;
+        setCursor(hover ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        update();
+    }
+}
+
+void Inspector::leaveEvent(QEvent*)
+{
+    if (_tabHover)
+    {
+        _tabHover = false;
+        unsetCursor();
+        update();
+    }
+}
+
+void Inspector::PaintTab(QPainter& p)
+{
+    const QRectF tab = TabRect();
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(QPen(_tabHover ? theme::kLine2 : theme::kWellLine, 1));
+    p.setBrush(_tabHover ? theme::kButtonHover : theme::kWell);
+    p.drawRoundedRect(tab.adjusted(0.5, 0.5, -0.5, -0.5), 4, 4);
+    // A chevron toward where the panel goes: right folds it away, left brings it back
+    const QPointF c = tab.center();
+    const double d = _collapsed ? -1.0 : 1.0;
+    QPainterPath chevron;
+    chevron.moveTo(c.x() - 2.0 * d, c.y() - 4.0);
+    chevron.lineTo(c.x() + 2.0 * d, c.y());
+    chevron.lineTo(c.x() - 2.0 * d, c.y() + 4.0);
+    p.setPen(QPen(_tabHover ? theme::kText : theme::kDim, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(chevron);
+    p.restore();
+}
+
+void Inspector::PaintStrip(QPainter& p)
+{
+    p.fillRect(rect(), _tabHover ? theme::Alpha(theme::kButtonHover, 120) : theme::kPanel);
+    PaintTab(p);
+    // The panel's name down the strip, read bottom to top
+    QFont bold = theme::Mono(10.5, QFont::Bold);
+    bold.setLetterSpacing(QFont::AbsoluteSpacing, 0.8);
+    p.save();
+    p.setFont(bold);
+    p.setPen(_tabHover ? theme::kText : theme::kDim);
+    p.translate(width() / 2.0, kCaption + 8);
+    p.rotate(90);
+    p.drawText(QRectF(0, -10, 200, 20), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("INSPECTOR"));
+    p.restore();
 }
 
 void Inspector::paintEvent(QPaintEvent*)
 {
     QPainter p(this);
+    if (_collapsed)
+    {
+        PaintStrip(p);
+        return;
+    }
     p.fillRect(rect(), theme::kPanel);
     Caption(p, QRectF(0, 0, width(), kCaption), QStringLiteral("INSPECTOR"), QString(), QString());
+    PaintTab(p);
     const Branch* active = nullptr;
     for (const Branch& b : _session.Branches())
         if (b.active)
@@ -267,8 +403,13 @@ void HeaderStrip::paintEvent(QPaintEvent*)
     // Right: the connection
     const bool open = _connection.IsOpen();
     QString text = _connection.Url();
-    if (open && _connection.LastRoundTripMs() >= 0)
-        text += QStringLiteral(" · %1 ms").arg(_connection.LastRoundTripMs());
+    // The round trip in a fixed three-digit field (mono font): the chip neither jumps nor resizes as it changes
+    if (open)
+    {
+        const qint64 ms = _connection.LastRoundTripMs();
+        text += ms >= 0 ? QStringLiteral(" · %1 ms").arg(std::min<qint64>(ms, 999), 3, 10, QLatin1Char(' '))
+                        : QStringLiteral(" · --- ms");
+    }
     p.setFont(theme::Mono(11));
     const double w = p.fontMetrics().horizontalAdvance(text) + 30;
     const double connectionLeft = width() - w - 16;

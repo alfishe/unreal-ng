@@ -332,7 +332,38 @@ TEST(TTDAgentBookmarks_Stream_Test, B8_VersionOneStillReads)
     EXPECT_TRUE(all[1].note.empty());
     EXPECT_FALSE(all[1].context.valid);
 
-    std::vector<uint8_t> v3 = w.bytes;
-    v3[0] = 3;
-    EXPECT_FALSE(ttd::DecodeBookmarks(v3, journal));
+    std::vector<uint8_t> v4 = w.bytes;
+    v4[0] = 4;
+    EXPECT_FALSE(ttd::DecodeBookmarks(v4, journal));
+}
+
+/// B9: the color (the tag palette's index) and the branch: set, edited, cleared, refused out of range, listed, saved
+TEST_F(TTDAgentBookmarks_Test, B9_ColorAndBranchThroughTheVerbsAndTheFile)
+{
+    Record(4);
+    ttd::TTDControl control(_context);
+    ttd::TTDReply r = control.Execute(
+        {"bookmark-add", {{"label", "red"}, {"frame", std::to_string(_frames[1])}, {"color", "5"}, {"context", "false"}}});
+    ASSERT_TRUE(r.Ok()) << r.message;
+    EXPECT_EQ(r.body.find("bookmark")->find("color")->i, 5);
+    EXPECT_EQ(r.body.find("bookmark")->find("branch")->i, 0) << "the trunk";
+    EXPECT_EQ(control.Execute({"bookmark-add", {{"label", "bad"}, {"color", "32"}}}).error,
+              ttd::TTDControlError::BadRequest);
+
+    ASSERT_TRUE(control.Execute({"bookmark-note", {{"label", "red"}, {"color", "31"}}}).Ok());
+    ttd::TTDBookmark found;
+    ASSERT_TRUE(_ttd->FindBookmark("red", found));
+    EXPECT_EQ(found.color, 31);
+
+    std::string err;
+    std::ostringstream out;
+    ASSERT_TRUE(_ttd->SerializeSession(out, err)) << err;
+    std::istringstream in(out.str());
+    ASSERT_TRUE(_ttd->DeserializeSession(in, err)) << err;
+    ASSERT_TRUE(_ttd->FindBookmark("red", found));
+    EXPECT_EQ(found.color, 31) << "the file keeps the color";
+
+    r = control.Execute({"bookmark-note", {{"label", "red"}, {"color", "none"}}});
+    ASSERT_TRUE(r.Ok()) << r.message;
+    EXPECT_EQ(r.body.find("bookmark")->find("color")->kind, StateNode::Kind::Null);
 }

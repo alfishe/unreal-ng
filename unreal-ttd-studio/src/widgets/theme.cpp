@@ -172,6 +172,33 @@ bool IsDark()
     return g_dark;
 }
 
+QColor TagColor(int index)
+{
+    static constexpr QRgb kPalette[kTagColors] = {
+        // soft
+        0xfca5a5, 0xfdba74, 0xfcd34d, 0x86efac, 0x5eead4, 0x93c5fd, 0xc4b5fd, 0xf9a8d4,
+        // light
+        0xf87171, 0xfb923c, 0xfbbf24, 0x4ade80, 0x2dd4bf, 0x60a5fa, 0xa78bfa, 0xf472b6,
+        // strong
+        0xdc2626, 0xea580c, 0xd97706, 0x16a34a, 0x0d9488, 0x2563eb, 0x7c3aed, 0xdb2777,
+        // deep
+        0x991b1b, 0x9a3412, 0x92400e, 0x166534, 0x115e59, 0x1e40af, 0x5b21b6, 0x9d174d,
+    };
+    if (index < 0 || index >= kTagColors)
+        return {};
+    return QColor::fromRgb(kPalette[index]);
+}
+
+QString TagColorName(int index)
+{
+    static const char* const kHues[kTagColumns] = {"red", "orange", "amber", "green", "teal", "blue", "violet", "pink"};
+    static const char* const kTones[kTagColors / kTagColumns] = {"soft", "light", "strong", "deep"};
+    if (index < 0 || index >= kTagColors)
+        return QStringLiteral("no color");
+    return QStringLiteral("%1 %2").arg(QLatin1String(kTones[index / kTagColumns]),
+                                       QLatin1String(kHues[index % kTagColumns]));
+}
+
 QColor Alpha(const QColor& color, int alpha)
 {
     QColor c = color;

@@ -4,13 +4,18 @@
 //   --screenshot <png>               render the window (no screen needed: -platform offscreen) once it has attached
 //                                    and shows a picture, or after --screenshot-wait ms, save it and quit
 //   --size <w>x<h>                   the window size (for --screenshot)
+//   --setting <key=value>            a setting for the --screenshot run (repeatable); such a run keeps its settings
+//                                    in a folder of its own, never the person's
 //   --theme system|light|dark        the look (default: the last choice in the window, system the first time)
 
 #include "mainwindow.h"
 #include "model/session.h"
+#include "widgets/studiostyle.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QSettings>
+#include <QTemporaryDir>
 #include <QIcon>
 #include <QTimer>
 
@@ -21,8 +26,9 @@ int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
     // One look on every platform (only the window frame is the system's): Fusion for the few stock parts (splitters,
-    // tooltips); everything else is painted by the studio in its bundled fonts
-    QApplication::setStyle(QStringLiteral("Fusion"));
+    // tooltips, dialogs), the menus in the studio's own style; everything else is painted by the studio in its
+    // bundled fonts
+    QApplication::setStyle(new studio::StudioStyle);
     QCoreApplication::setApplicationName(QStringLiteral("unreal-ttd-studio"));
     QCoreApplication::setOrganizationName(QStringLiteral("Unreal-NG"));
     QIcon icon;
@@ -44,8 +50,27 @@ int main(int argc, char** argv)
     QCommandLineOption size(QStringLiteral("size"), QStringLiteral("Window size WxH."), QStringLiteral("size"));
     QCommandLineOption themeOption(QStringLiteral("theme"), QStringLiteral("system, light or dark."),
                                    QStringLiteral("mode"));
-    parser.addOptions({url, instance, screenshot, wait, size, themeOption});
+    QCommandLineOption setting(QStringLiteral("setting"),
+                               QStringLiteral("With --screenshot: a setting key=value for this run (repeatable)."),
+                               QStringLiteral("key=value"));
+    parser.addOptions({url, instance, screenshot, wait, size, themeOption, setting});
     parser.process(app);
+
+    // A screenshot run keeps its settings apart, in a folder of its own that goes with it: it never reads or writes
+    // the person's (panel widths, ruler labels), and --setting gives it the ones it shows
+    QTemporaryDir screenshotSettings;
+    if (parser.isSet(screenshot))
+    {
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, screenshotSettings.path());
+        QSettings settings;
+        for (const QString& pair : parser.values(setting))
+        {
+            const qsizetype eq = pair.indexOf(QLatin1Char('='));
+            if (eq > 0)
+                settings.setValue(pair.left(eq), pair.mid(eq + 1));
+        }
+    }
 
     studio::StudioOptions options;
     options.url = parser.value(url);

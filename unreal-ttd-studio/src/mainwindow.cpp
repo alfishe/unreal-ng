@@ -50,6 +50,9 @@ MainWindow::MainWindow(const StudioOptions& options, QWidget* parent) : QMainWin
     monitors->addWidget(new Inspector(*_session));
     monitors->setStretchFactor(0, 3);
     monitors->setStretchFactor(1, 2);
+    // Neither side drags away to nothing: the inspector folds with its own tab instead
+    monitors->setCollapsible(0, false);
+    monitors->setCollapsible(1, false);
 
     auto* upper = new QWidget;
     auto* upperColumn = new QVBoxLayout(upper);
@@ -150,6 +153,7 @@ void MainWindow::AddShortcuts()
         _session->SetSpeed(speed < 0 ? 0 : (speed == 0 ? 1 : std::min(16, speed * 2)));
     });
     bind(Qt::Key_R, [this] { _session->Record(); });
+    bind(Qt::Key_M, [this] { _session->ToggleMarkHere(); });
     bind(Qt::Key_F, [this] { _timeline->FitAll(); });
     bind(Qt::Key_Plus, [this] { _timeline->ZoomBy(1.5); });
     bind(Qt::Key_Equal, [this] { _timeline->ZoomBy(1.5); });

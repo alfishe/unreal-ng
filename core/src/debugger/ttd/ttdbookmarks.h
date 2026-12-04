@@ -58,6 +58,7 @@
 ///   - SerializeSession / DeserializeSession — persisted as the session
 ///     file's "bookmarks" holder stream (ttdcontrollersessionfile.cpp).
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -83,6 +84,10 @@ constexpr size_t kMaxBookmarkTagLength = 31;
 constexpr size_t kMaxBookmarkWatches = 8;
 constexpr size_t kMaxBookmarkWatchLength = 16;
 constexpr size_t kMaxBookmarkInstructionLength = 63;
+/// A bookmark's color: an index into the fixed tag palette of kBookmarkColors entries (the clients draw it), or
+/// kBookmarkNoColor (the client's default)
+constexpr int kBookmarkColors = 32;
+constexpr int kBookmarkNoColor = -1;
 
 /// @brief The machine at the bookmark's moment, taken once when it is added (a seek to it would show the same).
 struct TTDBookmarkContext
@@ -122,6 +127,7 @@ struct TTDBookmark
     std::vector<std::string> tags;          ///< <= kMaxBookmarkTags, each 1..kMaxBookmarkTagLength of [A-Za-z0-9_.-]
     TTDBookmarkContext context;             ///< The machine at the moment
     std::vector<TTDBookmarkWatch> watches;  ///< <= kMaxBookmarkWatches
+    int color = kBookmarkNoColor;           ///< 0..kBookmarkColors-1, or kBookmarkNoColor
 
     bool HasTag(const std::string& tag) const;
 };
@@ -184,9 +190,22 @@ public:
     /// @brief True iff Size() == 0. Thread-safe.
     bool IsEmpty() const;
 
+    /// @brief Counts every change (add, edit, remove, drop, clear): a client re-reads the list when it moved
+    uint64_t Revision() const
+    {
+        return _revision.load(std::memory_order_acquire);
+    }
+
+    /// @brief Called after every change, outside the lock (the controller tells the ttd.bookmarks topic)
+    void SetOnChange(std::function<void()> onChange);
+
 private:
+    void Changed();
+
     mutable std::mutex _mutex;
     std::vector<TTDBookmark> _bookmarks;  // sorted by time (ascending)
+    std::atomic<uint64_t> _revision{0};
+    std::function<void()> _onChange;  // set once, before any change
 };
 
 } // namespace ttd

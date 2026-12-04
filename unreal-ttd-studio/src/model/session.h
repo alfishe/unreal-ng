@@ -12,6 +12,7 @@
 #include <QVector>
 
 #include "model/branches.h"
+#include "model/marks.h"
 
 namespace studio
 {
@@ -71,6 +72,15 @@ public:
     {
         return _branchRevision;
     }
+    /// The marks (TTD bookmarks), time-sorted
+    [[nodiscard]] const QVector<studio::Mark>& Marks() const
+    {
+        return _marks;
+    }
+    /// The branch of the viewed lineage that holds the frame (the branch a mark there goes on)
+    [[nodiscard]] int BranchHolding(qint64 frame) const;
+    /// The mark on that branch at that frame (index into Marks), -1 none
+    [[nodiscard]] int MarkAt(qint64 frame, int branch) const;
     [[nodiscard]] bool MachineRunning() const
     {
         return _running;
@@ -81,6 +91,11 @@ public:
     [[nodiscard]] int Speed() const
     {
         return _speed;
+    }
+    /// The rate play goes at (the shuttle's choice, 1x at first): kept while stopped, set by every non-zero speed
+    [[nodiscard]] int Rate() const
+    {
+        return _rate;
     }
     [[nodiscard]] const QImage& Picture() const
     {
@@ -114,6 +129,17 @@ public:
     /// Switches to the branch, then seeks to the frame on it (-1: where the switch arrives)
     void SwitchBranch(int branchId, qint64 frame = -1);
 
+    // Marks: a mark at the playhead goes on the branch holding that frame
+    /// Adds a mark at the playhead, or removes the one there (the hotkey)
+    void ToggleMarkHere();
+    /// Adds a mark at the playhead when there is none
+    void AddMarkHere();
+    void DeleteMark(const QString& label);
+    void RenameMark(const QString& label, const QString& name);
+    /// -1 clears it
+    void SetMarkColor(const QString& label, int color);
+    void SetMarkTags(const QString& label, const QStringList& tags);
+
     /// What a `changed` carries (bits)
     enum Change : unsigned
     {
@@ -125,6 +151,7 @@ public:
         kPictureChange = 1u << 5,
         kErrorChange = 1u << 6,
         kConnectionChange = 1u << 7,  // the socket opened or closed
+        kMarksChange = 1u << 8,
     };
     /// The UI clock: at most one `changed` per tick
     static constexpr int kCommitMs = 16;
@@ -141,12 +168,15 @@ private:
     void Attach(const QString& instance, const QString& label);
     void Detach();
     void RefreshBranches();
+    void RefreshMarks();
+    void EditMark(const QString& label, const QJsonObject& body);
     /// Notes a change for the next UI tick
     void Mark(unsigned changes);
     void Commit();
     /// Adds the trunk when the emulator lists no branch yet (no fork so far); true when it did
     bool EnsureTrunk();
     void ApplyPosition(const QJsonValue& value);
+    void PlayRealtime();
     void SendSeek();
     void OnPlayTick();
     void RequestPicture();
@@ -164,14 +194,20 @@ private:
     bool _branchesInFlight = false;
     bool _branchesAgain = false;
     bool _running = false;
+    QVector<studio::Mark> _marks;
+    qint64 _markRevision = -1;
+    bool _marksInFlight = false;
+    bool _marksAgain = false;
 
     // Seek: one in flight, the newest target queued
     bool _seekInFlight = false;
     qint64 _seekTarget = -1;   // queued, -1 none
+    bool _playAfterSeek = false;  // 1x play asked off the history's line: the machine resumes once the seek lands
     qint64 _seekSent = -1;
 
     // Shuttle
     int _speed = 0;
+    int _rate = 1;
     QTimer _playTimer;
     QTimer _commitTimer;
     unsigned _dirty = 0;
@@ -182,6 +218,11 @@ private:
     bool _pictureInFlight = false;
     bool _pictureAgain = false;
     QImage _picture;
+    QImage _rawPicture;  // as it came: the whole frame; _picture is it cropped to the window's viewport
+    QRect _viewCrop;     // the display's rectangle in the frame (video.viewport), null: none known
+    QSize _frameSize;    // the frame it belongs to
+    void ApplyViewport(const QJsonValue& value);
+    [[nodiscard]] QImage Cropped(const QImage& image) const;
     qint64 _pictureFrame = -1;
 
     QString _lastError;

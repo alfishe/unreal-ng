@@ -41,7 +41,7 @@ struct Result
 };
 
 /// {overscan, overscan_available (a Pentagon), viewport, viewports[], framebuffer "384x304", display "352x304",
-/// video_mode}
+/// video_mode, crop {x, y, width, height}: the display's rectangle in the framebuffer}
 StateNode Report(Emulator& emulator);
 /// One line: "overscan on, viewport symmetric (352x304 of 384x304)"
 std::string Summary(Emulator& emulator);

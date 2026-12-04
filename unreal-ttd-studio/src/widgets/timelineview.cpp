@@ -1,10 +1,12 @@
 #include "widgets/timelineview.h"
 
 #include "model/session.h"
+#include "widgets/palettepicker.h"
 #include "widgets/theme.h"
 
 #include <QFontMetricsF>
 #include <QLinearGradient>
+#include <QInputDialog>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
@@ -88,6 +90,8 @@ TimelineView::TimelineView(Session& session, QWidget* parent) : QWidget(parent),
         }
         if (changes & Session::kBranchesChange)
             OnBranches();
+        if (changes & Session::kMarksChange)
+            update();
         if (changes & (Session::kPositionChange | Session::kAttachedChange))
             OnPosition();
         // Play starts or stops (the shuttle, the machine, a recording): the active branch comes into view; between
@@ -405,6 +409,7 @@ void TimelineView::paintEvent(QPaintEvent*)
         p.fillRect(QRectF(_header, kRuler, x0 - _header, height() - kRuler), theme::kSunk);
     PaintRuler(p);
     PaintLanes(p);
+    PaintMarks(p);
     if (!pos.history)
         PaintEmpty(p, QStringLiteral("No history yet: record (R) to start one"));
     PaintPlayhead(p);
@@ -715,6 +720,19 @@ bool TimelineView::event(QEvent* event)
     if (event->type() == QEvent::ToolTip)
     {
         auto* help = static_cast<QHelpEvent*>(event);
+        if (const int mark = MarkHit(help->pos()); mark >= 0)
+        {
+            const studio::Mark& m = _session.Marks()[mark];
+            QString text = QStringLiteral("<b>%1</b><br>%2 · F %3")
+                               .arg(m.label.toHtmlEscaped(), theme::Time(m.frame, _session.GetPosition().fps))
+                               .arg(m.frame);
+            if (!m.tags.isEmpty())
+                text += QStringLiteral("<br>%1").arg(m.tags.join(QStringLiteral(", ")).toHtmlEscaped());
+            if (!m.note.isEmpty())
+                text += QStringLiteral("<br><i>%1</i>").arg(m.note.toHtmlEscaped());
+            QToolTip::showText(help->globalPos(), text, this);
+            return true;
+        }
         const int lane = LaneAt(help->pos().y());
         if (lane >= 0)
         {
@@ -777,6 +795,21 @@ void TimelineView::mousePressEvent(QMouseEvent* event)
         }
         return;
     }
+    // A mark: the playhead goes there (on its branch)
+    if (const int mark = MarkHit(at); mark >= 0)
+    {
+        const studio::Mark& m = _session.Marks()[mark];
+        const int markLane = LaneOfBranch(m.branch);
+        if (markLane >= 0 && !_session.Branches()[_session.Lanes()[markLane].branch].active &&
+            !_session.Branches()[_session.Lanes()[markLane].branch].onLineage)
+            _session.SwitchBranch(m.branch, m.frame);
+        else
+        {
+            _session.SetSpeed(0);
+            _session.Seek(m.frame);
+        }
+        return;
+    }
     const qint64 frame = std::llround(FrameAt(at.x()));
     if (lane >= 0)
     {
@@ -832,9 +865,152 @@ void TimelineView::mouseReleaseEvent(QMouseEvent* event)
     if (_drag == Drag::Scroll)
         update();
     _drag = Drag::None;
-    // A right click without a drag on the ruler: what its labels show
+    // A right click without a drag on the ruler: what its labels show; on the lanes: the marks
     if (click && _pressAt.y() < kRuler && _pressAt.x() >= _header)
         RulerMenu(event->globalPosition().toPoint());
+    else if (click && _pressAt.x() >= _header && _session.GetPosition().history)
+        MarkMenu(event->globalPosition().toPoint(), MarkHit(_pressAt));
+}
+
+int TimelineView::LaneOfBranch(int branchId) const
+{
+    const QVector<Lane>& lanes = _session.Lanes();
+    for (int i = 0; i < lanes.size(); ++i)
+        if (_session.Branches()[lanes[i].branch].id == branchId)
+            return i;
+    return -1;
+}
+
+int TimelineView::MarkHit(const QPointF& at) const
+{
+    if (at.x() < _header || at.y() < kLanesTop)
+        return -1;
+    const QVector<studio::Mark>& marks = _session.Marks();
+    int best = -1;
+    double bestDx = 7.0;  // the flag's reach
+    for (int i = 0; i < marks.size(); ++i)
+    {
+        const int lane = LaneOfBranch(marks[i].branch);
+        if (lane < 0)
+            continue;
+        const double y = LaneY(lane);
+        if (at.y() < y || at.y() >= y + kLaneHeight)
+            continue;
+        const double dx = std::abs(at.x() - XOf(static_cast<double>(marks[i].frame)));
+        if (dx < bestDx)
+        {
+            bestDx = dx;
+            best = i;
+        }
+    }
+    return best;
+}
+
+void TimelineView::PaintMarks(QPainter& p)
+{
+    const QVector<studio::Mark>& marks = _session.Marks();
+    if (marks.isEmpty())
+        return;
+    p.save();
+    p.setClipRect(QRectF(_header, kLanesTop - 4, width() - _header, height() - kLanesTop + 4));
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const QFont font = theme::Ui(11, QFont::Medium);
+    const QFontMetricsF metrics(font);
+    p.setFont(font);
+    for (int i = 0; i < marks.size(); ++i)
+    {
+        const studio::Mark& m = marks[i];
+        const int lane = LaneOfBranch(m.branch);
+        if (lane < 0)
+            continue;
+        const double x = std::round(XOf(static_cast<double>(m.frame))) + 0.5;
+        if (x < _header - 8 || x > width() + 8)
+            continue;
+        const double top = LaneY(lane) + 2;
+        const double bottom = LaneY(lane) + kLaneHeight - 2;
+        if (bottom < kLanesTop || top > height())
+            continue;
+        const QColor color = m.color >= 0 ? theme::TagColor(m.color) : theme::kText;
+        // The staff through the lane and a pennant at its top
+        p.setPen(QPen(color, 1.5));
+        p.drawLine(QPointF(x, top), QPointF(x, bottom));
+        QPainterPath flag;
+        flag.moveTo(x, top);
+        flag.lineTo(x + 9, top + 3.5);
+        flag.lineTo(x, top + 7);
+        flag.closeSubpath();
+        p.setPen(QPen(theme::Alpha(theme::kCanvas, 200), 1));
+        p.setBrush(color);
+        p.drawPath(flag);
+        // The name when the next mark on the lane leaves room for it
+        double room = width() - x;
+        for (int j = i + 1; j < marks.size(); ++j)
+            if (marks[j].branch == m.branch)
+            {
+                room = XOf(static_cast<double>(marks[j].frame)) - x;
+                break;
+            }
+        const double textWidth = metrics.horizontalAdvance(m.label);
+        if (room > textWidth + 20)
+        {
+            const QRectF plate(x + 11, top - 1, textWidth + 8, 15);
+            p.setPen(Qt::NoPen);
+            p.setBrush(theme::Alpha(theme::kBg, 210));
+            p.drawRoundedRect(plate, 3, 3);
+            p.setPen(theme::kText);
+            p.drawText(plate.adjusted(4, 0, 0, 0), Qt::AlignVCenter | Qt::AlignLeft, m.label);
+        }
+    }
+    p.restore();
+}
+
+void TimelineView::MarkMenu(const QPoint& global, int mark)
+{
+    QMenu menu(this);
+    const Position& pos = _session.GetPosition();
+    const int here = _session.MarkAt(pos.frame, _session.BranchHolding(pos.frame));
+    if (mark >= 0)
+    {
+        const studio::Mark m = _session.Marks()[mark];
+        QAction* title = menu.addAction(m.label);
+        title->setEnabled(false);
+        menu.addAction(QStringLiteral("Rename…"), this, [this, m] {
+            bool ok = false;
+            const QString name = QInputDialog::getText(this, QStringLiteral("Rename mark"), QStringLiteral("Name"),
+                                                       QLineEdit::Normal, m.label, &ok)
+                                     .trimmed();
+            if (ok)
+                _session.RenameMark(m.label, name);
+        });
+        menu.addAction(QStringLiteral("Tags…"), this, [this, m] {
+            bool ok = false;
+            const QString text =
+                QInputDialog::getText(this, QStringLiteral("Mark tags"),
+                                      QStringLiteral("Tags, comma separated (letters, digits, _ . -)"),
+                                      QLineEdit::Normal, m.tags.join(QStringLiteral(", ")), &ok);
+            if (!ok)
+                return;
+            QStringList tags;
+            for (const QString& tag : text.split(QLatin1Char(','), Qt::SkipEmptyParts))
+                if (!tag.trimmed().isEmpty())
+                    tags.append(tag.trimmed());
+            _session.SetMarkTags(m.label, tags);
+        });
+        QMenu* color = menu.addMenu(QStringLiteral("Color"));
+        PalettePicker::AddTo(color, m.color, [this, label = m.label, &menu](int index) {
+            _session.SetMarkColor(label, index);
+            menu.close();
+        });
+        menu.addAction(QStringLiteral("Delete mark"), this, [this, label = m.label] { _session.DeleteMark(label); });
+        menu.addSeparator();
+    }
+    if (here >= 0)
+        menu.addAction(QStringLiteral("Remove mark at playhead"), QKeySequence(Qt::Key_M), this,
+                       [this] { _session.ToggleMarkHere(); });
+    else
+        menu.addAction(QStringLiteral("Add mark at playhead"), QKeySequence(Qt::Key_M), this,
+                       [this] { _session.AddMarkHere(); });
+    menu.exec(global);
 }
 
 void TimelineView::RulerMenu(const QPoint& at)

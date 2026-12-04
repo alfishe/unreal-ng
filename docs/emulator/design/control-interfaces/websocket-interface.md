@@ -16,7 +16,7 @@ socket, and the socket also pushes state changes, so clients never poll.
   for clients that cannot set headers.
 - Without a token: calls (each passes the REST gates, as a request without a token does) and, from this host (a
   loopback peer), the `debug.*` topics, as `/api/v1/websocket`, and the read topics `run.state`, `ttd.position`,
-  `ttd.branches` and `ttd.status` (published state only; TTD Studio and other local tools follow the machine with
+  `ttd.branches`, `ttd.bookmarks`, `ttd.status` and `video.viewport` (published state only; TTD Studio and other local tools follow the machine with
   them). The other topics and the `surface` topic need the
   token (`companion_required` otherwise; the `debug.*` topics from another host too).
 - A token on the handshake passes the HTTP gates like any request with it: an unknown or revoked one is refused
@@ -94,6 +94,22 @@ switched to, updated or deleted (never per frame; the list itself is `GET …/tt
 
 ```json
 ← {"op":"state","t":"ttd.branches","instance":"0f3a…","value":{"available":true,"count":3,"revision":7,"active":{"id":2,"guid":"…","name":"probe"},"viewed":{"id":2,"guid":"…","name":"probe"},"last":{"seq":4,"event":"created","branch":{"id":2,"guid":"…","name":"probe"},"removed":0}}}
+```
+
+The `ttd.bookmarks` topic pushes the bookmarks' count and a revision that moves on every add, edit (note, tags,
+label, color) and removal, never per frame; a client reads the list (`GET …/ttd/bookmarks`) when the revision moved:
+
+```text
+← {"op":"state","t":"ttd.bookmarks","instance":"0f3a…","value":{"available":true,"count":7,"revision":12}}
+```
+
+The `video.viewport` topic is the overscan report of `GET …/video/viewport`, pushed when overscan or the viewport
+changes; its `crop` is the rectangle of the framebuffer the window shows, so a client crops a full-frame picture
+(a screenshot, `ttd/screen-at`) to it and shows what the window shows (TTD Studio's preview):
+
+```text
+← {"op":"state","t":"video.viewport","instance":"0f3a…","value":{"overscan":true,"viewport":"symmetric",
+   "framebuffer":"384x304","display":"352x304","crop":{"x":0,"y":0,"width":352,"height":304},…}}
 ```
 
 A dial's seek and the surface context (control surfaces S2) are calls too; their pushes (`ctx`, the `ttd.position`

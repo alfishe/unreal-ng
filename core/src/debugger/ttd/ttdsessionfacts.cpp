@@ -43,7 +43,7 @@ bool ReadMask(TTDByteReader& r, uint16_t version, PeripheralMask& mask)
     return true;
 }
 // 1: frame, T, label. 2 (2026-11-03, agent notes): + note, tags, the context at the moment, watched ranges
-constexpr uint16_t kBookmarksVersion = 2;
+constexpr uint16_t kBookmarksVersion = 3;  // 3: the color
 }  // namespace
 
 std::vector<uint8_t> EncodeSessionFacts(const TTDSessionFacts& facts)
@@ -143,6 +143,7 @@ std::vector<uint8_t> EncodeBookmarks(const TTDBookmarkJournal& bookmarks)
             w.U8(static_cast<uint8_t>(watch.bytes.size()));
             w.Bytes(watch.bytes.data(), watch.bytes.size());
         }
+        w.U8(b.color == kBookmarkNoColor ? 0xFF : static_cast<uint8_t>(b.color));
     }
     return std::move(w.bytes);
 }
@@ -192,6 +193,13 @@ bool DecodeBookmarks(const std::vector<uint8_t>& bytes, TTDBookmarkJournal& book
                 if (!r.U16(watch.address) || !r.U8(watch.length) || !r.U8(n) || !r.Bytes(watch.bytes, n))
                     return false;
             }
+        }
+        if (version >= 3)
+        {
+            uint8_t color = 0xFF;
+            if (!r.U8(color))
+                return false;
+            b.color = color == 0xFF ? kBookmarkNoColor : color;
         }
         read.Add(b);   // one that breaks a bound (a hand-edited file) is left out, the rest load
     }

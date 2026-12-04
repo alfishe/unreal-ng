@@ -178,6 +178,21 @@ TEST_F(TTD_Bookmarks_Test, DropAfter_RemovesStrictlyFuture_KeepsBoundary)
     EXPECT_EQ(bookmarks[1].label, "at-boundary");
 }
 
+TEST_F(TTD_Bookmarks_Test, EveryChangeMovesTheRevisionAndTellsTheHook)
+{
+    int told = 0;
+    _journal.SetOnChange([&]() { ++told; });
+    const uint64_t start = _journal.Revision();
+    ASSERT_TRUE(_journal.Add(MakeBm(10, 0, "a")));
+    EXPECT_FALSE(_journal.Add(MakeBm(20, 0, "a"))) << "a duplicate";
+    ASSERT_TRUE(_journal.Edit("a", [](ttd::TTDBookmark& b) { b.color = 3; }));
+    EXPECT_FALSE(_journal.Edit("a", [](ttd::TTDBookmark& b) { b.color = ttd::kBookmarkColors; })) << "out of the palette";
+    ASSERT_TRUE(_journal.Remove("a"));
+    _journal.Clear();  // already empty: no change
+    EXPECT_EQ(_journal.Revision() - start, 3u);
+    EXPECT_EQ(told, 3);
+}
+
 TEST_F(TTD_Bookmarks_Test, Clear_ResetsToEmpty)
 {
     ASSERT_TRUE(_journal.Add(MakeBm(1, 0, "a")));

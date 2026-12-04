@@ -1194,6 +1194,10 @@ public:
     std::vector<TTDLineageSpan> ActiveLineage() const { return _branches.Lineage(_tip); }
     /// The branches as last published (no fresh publish asked)
     TTDBranchesPublished PublishedBranches() const override;
+    TTDBookmarksPublished PublishedBookmarks() const override
+    {
+        return {static_cast<uint64_t>(_bookmarks.Size()), _bookmarks.Revision()};
+    }
 
     /// endregion </Branches>
     /// The media a recording continued from @p from could not set back there (M5, F11): another medium in the

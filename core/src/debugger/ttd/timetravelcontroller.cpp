@@ -133,6 +133,8 @@ namespace ttd {
 TimeTravelController::TimeTravelController(EmulatorContext* context)
     : _context(context)
 {
+    // Every bookmark change reaches the ttd.bookmarks topic (a coalesced tick of the hub)
+    _bookmarks.SetOnChange([this]() { NotifyReadoutsChanged(_context, "ttd.bookmarks"); });
     if (_context)
     {
         _memory = _context->pMemory;

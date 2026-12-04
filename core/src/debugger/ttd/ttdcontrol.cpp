@@ -538,8 +538,8 @@ const std::vector<std::string>& TTDControl::OptionsFor(const std::string& verb)
         {"reverse-step", {"count", "tstates", "scanlines", "cpu"}},
         {"reverse-step-over", {"cpu"}},
         {"bookmarks", {"tag", "text"}},
-        {"bookmark-add", {"label", "frame", "tinframe", "note", "tags", "watch", "context"}},
-        {"bookmark-note", {"label", "note", "append", "tags", "add_tags", "remove_tags", "rename"}},
+        {"bookmark-add", {"label", "frame", "tinframe", "note", "tags", "watch", "context", "color"}},
+        {"bookmark-note", {"label", "note", "append", "tags", "add_tags", "remove_tags", "rename", "color"}},
         {"bookmark-export", {"format", "tag", "title", "path"}},
         {"bookmark-delete", {"label"}},
         {"port-events", {"*"}},
@@ -2043,10 +2043,27 @@ const char* CodeKindName(uint8_t kind)
     }
 }
 
+/// "none" / "" or 0..kBookmarkColors-1 (the tag palette's index)
+bool ParseBookmarkColor(const std::string& text, int& color)
+{
+    if (text.empty() || text == "none" || text == "null" || text == "-1")
+    {
+        color = kBookmarkNoColor;
+        return true;
+    }
+    uint64_t value = 0;
+    if (!ParseU64(text, value) || value >= static_cast<uint64_t>(kBookmarkColors))
+        return false;
+    color = static_cast<int>(value);
+    return true;
+}
+
 StateNode BookmarkNode(const TTDBookmark& bm)
 {
     StateNode entry = TimePointNode(bm.time);
     entry["label"] = bm.label;
+    entry["branch"] = static_cast<unsigned>(bm.branch);
+    entry["color"] = bm.color == kBookmarkNoColor ? StateNode() : StateNode(static_cast<unsigned>(bm.color));
     entry["note"] = bm.note;
     StateNode tags = StateNode::Array();
     for (const std::string& tag : bm.tags)
@@ -2098,6 +2115,10 @@ StateNode BookmarkNode(const TTDBookmark& bm)
 std::string BookmarkLine(const TTDBookmark& bm)
 {
     std::string line = "'" + bm.label + "' " + TTDBookmarkTimeText(bm.time);
+    if (bm.branch != kTTDTrunk)
+        line += " branch " + std::to_string(bm.branch);
+    if (bm.color != kBookmarkNoColor)
+        line += " color " + std::to_string(bm.color);
     if (!bm.tags.empty())
     {
         line += " [";
@@ -2117,6 +2138,8 @@ std::string BookmarkLine(const TTDBookmark& bm)
         line += " - " + bm.note;
     return line;
 }
+
+const char* const kColorRule = "color is 0..31 (the tag palette's index) or none";
 
 }  // namespace
 
@@ -2181,6 +2204,8 @@ TTDReply TTDControlBackend::BookmarkAdd(const TTDRequest& request)
     bool context = true;
     if (const std::string* c = Option(request, "context"); c && !ParseBool(*c, context))
         return Fail(TTDControlError::BadRequest, "context must be true or false");
+    if (const std::string* c = Option(request, "color"); c && !ParseBookmarkColor(*c, bookmark.color))
+        return Fail(TTDControlError::BadRequest, kColorRule);
 
     // The label and the bounds are the client's contract (400); a duplicate label or a position outside
     // the timeline conflicts with the session (409)
@@ -2212,12 +2237,16 @@ TTDReply TTDControlBackend::BookmarkNote(const TTDRequest& request)
     const std::string* addTags = Option(request, "add_tags");
     const std::string* removeTags = Option(request, "remove_tags");
     const std::string* rename = Option(request, "rename");
+    const std::string* colorText = Option(request, "color");
+    int color = kBookmarkNoColor;
+    if (colorText && !ParseBookmarkColor(*colorText, color))
+        return Fail(TTDControlError::BadRequest, kColorRule);
     bool append = false;
     if (const std::string* a = Option(request, "append"); a && !ParseBool(*a, append))
         return Fail(TTDControlError::BadRequest, "append must be true or false");
-    if (!note && !tags && !addTags && !removeTags && !rename)
+    if (!note && !tags && !addTags && !removeTags && !rename && !colorText)
         return Fail(TTDControlError::BadRequest,
-                    "bookmark-note needs note (append), tags, add_tags, remove_tags or rename");
+                    "bookmark-note needs note (append), tags, add_tags, remove_tags, rename or color");
     if (rename && rename->empty())
         return Fail(TTDControlError::BadRequest, "rename must be a non-empty label");
     TTDBookmark found;
@@ -2240,6 +2269,8 @@ TTDReply TTDControlBackend::BookmarkNote(const TTDRequest& request)
                     b.tags.erase(std::remove(b.tags.begin(), b.tags.end(), t), b.tags.end());
             if (rename)
                 b.label = *rename;
+            if (colorText)
+                b.color = color;
         },
         &err);
     if (!ok)

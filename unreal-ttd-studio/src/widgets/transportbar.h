@@ -28,7 +28,10 @@ public:
     [[nodiscard]] QSize sizeHint() const override;
     [[nodiscard]] QSize minimumSizeHint() const override;
 
-    static constexpr int kSpeeds[] = {-16, -8, -4, -2, -1, 0, 1, 2, 4, 8, 16};
+    /// The shuttle's rates: 1x in the middle (the default), reverse to its left, faster to its right; stopping is
+    /// the play button's (or K), not a point on the scale
+    static constexpr int kSpeeds[] = {-16, -8, -4, -2, -1, 1, 2, 4, 8, 16};
+    static constexpr int kCenter = 5;  // 1x
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -61,6 +64,7 @@ private:
 
     void Layout();
     int ButtonAt(const QPointF& at) const;
+    [[nodiscard]] double SpeedX(int index) const;
     void SpeedAt(double x);
     [[nodiscard]] QString IconOf(const Button& b) const;
     void PaintRecord(QPainter& p, const Button& b, bool enabled, bool on) const;

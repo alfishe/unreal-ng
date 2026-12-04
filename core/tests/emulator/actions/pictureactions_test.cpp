@@ -366,9 +366,17 @@ TEST_F(PictureActions_Test, TheViewportCropsTheOverscanFrameOnly)
     const StateNode readout = ReadReadout(*_emulator, "video.viewport");
     EXPECT_EQ(readout.find("viewport")->s, "screen_only");
     EXPECT_EQ(readout.find("display")->s, "256x192");
+    // Where the display sits in the frame: a client crops a full-frame picture to it (TTD Studio's preview)
+    const StateNode* crop = readout.find("crop");
+    ASSERT_NE(crop, nullptr);
+    EXPECT_EQ(crop->find("x")->i, 48);
+    EXPECT_EQ(crop->find("y")->i, 64);
+    EXPECT_EQ(crop->find("width")->i, 256);
+    EXPECT_EQ(crop->find("height")->i, 192);
     EXPECT_EQ(Run("video.viewport", Press({{"viewport", "huge"}})).error, "Bad Request");
     ASSERT_TRUE(Run("video.overscan_toggle", Press({{"on", false}})).ok);
     EXPECT_EQ(VideoViewport::NameOf(_emulator->GetDisplayViewport()), "full");
+    EXPECT_EQ(ReadReadout(*_emulator, "video.viewport").find("crop")->find("x")->i, 0) << "no overscan: the whole frame";
 }
 
 TEST_F(PictureActions_Test, TheOverscanFeatureSwitchesTheFrameAndFollowsIt)

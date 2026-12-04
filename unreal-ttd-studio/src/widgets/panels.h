@@ -34,12 +34,35 @@ class Inspector : public QWidget
 public:
     explicit Inspector(Session& session, QWidget* parent = nullptr);
     [[nodiscard]] QSize sizeHint() const override;
+    [[nodiscard]] QSize minimumSizeHint() const override;
+
+    /// Collapsed: a narrow strip with the panel's name; the tab at the top right folds and unfolds it (remembered,
+    /// the expanded width too). Expanded it never gets narrower than kMinWidth
+    void SetCollapsed(bool collapsed);
+    [[nodiscard]] bool Collapsed() const
+    {
+        return _collapsed;
+    }
+
+    static constexpr int kMinWidth = 260;
+    static constexpr int kStripWidth = 30;
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void leaveEvent(QEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
+    [[nodiscard]] QRectF TabRect() const;
+    void PaintTab(QPainter& p);
+    void PaintStrip(QPainter& p);
+
     Session& _session;
+    bool _collapsed = false;
+    bool _tabHover = false;
+    int _expandedWidth = 520;
 };
 
 class HeaderStrip : public QWidget

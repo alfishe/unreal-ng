@@ -1,6 +1,8 @@
 #include "fakeconnection.h"
 #include "model/session.h"
 
+#include <QBuffer>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSignalSpy>
@@ -31,6 +33,7 @@ struct Attached
                           QJsonObject{{"emulators", QJsonArray{QJsonObject{{"id", kId}, {"symbolic_id", "zx1"}}}}});
         connection.Answer("ttd/position", 404, QJsonObject{});
         connection.Answer("ttd/branches", 200, QJsonObject{{"branches", QJsonArray{}}});
+        connection.Answer("ttd/bookmarks", 200, QJsonObject{{"bookmarks", QJsonArray{}}});
         connection.Push("ttd.position", kId, PositionValue(500));
         connection.Answer("ttd/screen-at", 404, QJsonObject{});
         connection.Answer("capture/screen", 404, QJsonObject{});
@@ -252,6 +255,135 @@ TEST(TtdStudioSession, ABurstOfChangesReachesTheUiAsOneTransaction)
     // Pushes all landed before the tick: one transaction, the newest state
     ASSERT_EQ(spy.count(), 1);
     EXPECT_TRUE(spy.at(0).at(0).toUInt() & Session::kPositionChange);
+}
+
+/// M at the playhead: a mark there goes on, the next press takes it off; the list is read again on the topic
+TEST(TtdStudioSession, TheMarkHotkeyTogglesTheMarkAtThePlayhead)
+{
+    Attached a;
+    a.session.ToggleMarkHere();
+    const QVector<int> add = a.connection.Pending("ttd/bookmarks");
+    ASSERT_EQ(add.size(), 1);
+    EXPECT_EQ(a.connection.calls[add.first()].method, QStringLiteral("POST"));
+    const QJsonObject body = a.connection.calls[add.first()].body.toObject();
+    EXPECT_EQ(body.value("label").toString(), QStringLiteral("Mark 1"));
+    EXPECT_EQ(body.value("frame").toInteger(), 500);
+    ASSERT_TRUE(a.connection.Answer("ttd/bookmarks", 201, QJsonObject{}));
+
+    // The emulator says the list changed: read again, the mark is there
+    a.connection.Push("ttd.bookmarks", kId, QJsonObject{{"count", 1}, {"revision", 1}});
+    const QJsonObject mark{{"label", "Mark 1"}, {"frame", 500}, {"tinframe", 0}, {"branch", 0}, {"color", 5},
+                           {"tags", QJsonArray{"boss"}}};
+    while (a.connection.Answer("ttd/bookmarks", 200, QJsonObject{{"bookmarks", QJsonArray{mark}}}))
+    {
+    }
+    ASSERT_EQ(a.session.Marks().size(), 1);
+    EXPECT_EQ(a.session.Marks()[0].color, 5);
+    EXPECT_EQ(a.session.Marks()[0].tags, QStringList{QStringLiteral("boss")});
+    EXPECT_EQ(a.session.MarkAt(500, 0), 0);
+
+    a.session.ToggleMarkHere();
+    const QVector<int> remove = a.connection.Pending("ttd/bookmarks/Mark%201");
+    ASSERT_EQ(remove.size(), 1);
+    EXPECT_EQ(a.connection.calls[remove.first()].method, QStringLiteral("DELETE"));
+}
+
+TEST(TtdStudioSession, AMarkNameIsTheLowestFreeNumber)
+{
+    QVector<Mark> marks(2);
+    marks[0].label = QStringLiteral("Mark 1");
+    marks[1].label = QStringLiteral("Mark 3");
+    EXPECT_EQ(NextMarkLabel(marks), QStringLiteral("Mark 2"));
+}
+
+/// The machine at frame F (a seek to F - 1's end) shows F - 1's picture: the studio asks for that frame
+TEST(TtdStudioSession, ThePictureIsTheLastFinishedFrame)
+{
+    test::FakeConnection connection;
+    Session session{connection};
+    connection.SetOpen(true);
+    connection.Answer("/api/v1/emulator$", 200,
+                      QJsonObject{{"emulators", QJsonArray{QJsonObject{{"id", kId}, {"symbolic_id", "zx1"}}}}});
+    connection.Answer("ttd/position", 404, QJsonObject{});
+    connection.Push("ttd.position", kId, PositionValue(500));
+    const QVector<int> asked = connection.Pending("ttd/screen-at");
+    ASSERT_EQ(asked.size(), 1);
+    EXPECT_EQ(connection.calls[asked.first()].body.toObject().value("frame").toInteger(), 499);
+}
+
+/// 1x in the history: the machine itself plays (a plain resume, heard), not a train of seeks; a seek while it
+/// plays stops it first
+TEST(TtdStudioSession, OneTimesPlaysTheMachineInRealTime)
+{
+    Attached a;
+    a.session.SetSpeed(1);
+    ASSERT_EQ(a.connection.Pending("/resume").size(), 1);
+    EXPECT_EQ(a.connection.Count("ttd/resume"), 0);  // TTD's resume would fork a branch
+    EXPECT_EQ(a.session.Speed(), 0);
+    a.connection.Answer("/resume", 200, QJsonObject{});
+    a.connection.Push("run.state", kId, QJsonObject{{"state", "running"}});
+    ASSERT_TRUE(a.session.MachineRunning());
+
+    a.session.Seek(200);
+    ASSERT_EQ(a.connection.Pending("/pause").size(), 1);
+    const QVector<int> seek = a.connection.Pending("ttd/seek");
+    ASSERT_EQ(seek.size(), 1);
+    EXPECT_GT(seek.first(), a.connection.Pending("/pause").first());  // paused before the seek goes
+    EXPECT_EQ(a.connection.calls[seek.first()].body.toObject().value("tinframe").toInteger(-1), 0);
+}
+
+/// Not on the history's line yet (a loaded file, idle): 1x first seeks to the playhead, then the machine plays
+TEST(TtdStudioSession, OneTimesOffTheLineSeeksFirst)
+{
+    Attached a;
+    QJsonObject idle = PositionValue(500);
+    idle["state"] = "idle";
+    a.connection.Push("ttd.position", kId, idle);
+    a.session.SetSpeed(1);
+    EXPECT_TRUE(a.connection.Pending("/resume").isEmpty());
+    ASSERT_TRUE(a.connection.Answer("ttd/seek", 200,
+                                    QJsonObject{{"arrived_at", QJsonObject{{"frame", 500}, {"tinframe", 0}}},
+                                                {"state", "detached"}, {"halt_reason", "target"}}));
+    EXPECT_EQ(a.connection.Pending("/resume").size(), 1);
+}
+
+/// The preview shows what the window shows: a whole-frame picture cropped to the overscan viewport
+TEST(TtdStudioSession, ThePictureIsCroppedToTheViewport)
+{
+    Attached a;
+    a.connection.Push("video.viewport", kId,
+                      QJsonObject{{"framebuffer", "384x304"},
+                                  {"crop", QJsonObject{{"x", 0}, {"y", 0}, {"width", 352}, {"height", 304}}}});
+    QImage frame(384, 304, QImage::Format_RGB32);
+    frame.fill(Qt::black);
+    QByteArray png;
+    QBuffer buffer(&png);
+    buffer.open(QIODevice::WriteOnly);
+    frame.save(&buffer, "PNG");
+    a.session.Seek(200);
+    ASSERT_TRUE(a.connection.Answer("ttd/seek", 200,
+                                    QJsonObject{{"arrived_at", QJsonObject{{"frame", 200}, {"tinframe", 0}}},
+                                                {"state", "detached"}}));
+    ASSERT_TRUE(a.connection.Answer("ttd/screen-at", 200, QJsonObject{{"data", QString::fromLatin1(png.toBase64())}}));
+    EXPECT_EQ(a.session.Picture().size(), QSize(352, 304));
+
+    // The viewport changes: the same picture cropped again
+    a.connection.Push("video.viewport", kId,
+                      QJsonObject{{"framebuffer", "384x304"},
+                                  {"crop", QJsonObject{{"x", 48}, {"y", 64}, {"width", 256}, {"height", 192}}}});
+    EXPECT_EQ(a.session.Picture().size(), QSize(256, 192));
+}
+
+/// The shuttle keeps its rate while stopped (1x at first): play goes at it
+TEST(TtdStudioSession, PlayGoesAtTheShuttlesRate)
+{
+    Attached a;
+    EXPECT_EQ(a.session.Rate(), 1);
+    a.session.SetSpeed(4);
+    a.session.SetSpeed(0);
+    EXPECT_EQ(a.session.Rate(), 4);
+    a.session.TogglePlay();
+    EXPECT_EQ(a.session.Speed(), 4);
 }
 
 }  // namespace studio

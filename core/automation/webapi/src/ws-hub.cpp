@@ -154,11 +154,12 @@ bool IsStateTopic(const std::string& name)
 }
 
 /// The state topics a peer on this host reads without a token: published state only (the TTD cursor's seqlock, the
-/// branch table's summary, the run state), never a read that holds the emulation thread. TTD Studio and other local
+/// branch table's summary, the run state, the overscan viewport), never a read that holds the emulation thread. TTD Studio and other local
 /// tools follow the machine with them; from another host they still take the companion token.
 bool IsLoopbackReadTopic(const std::string& name)
 {
-    return name == "run.state" || name == "ttd.position" || name == "ttd.branches" || name == "ttd.status";
+    return name == "run.state" || name == "ttd.position" || name == "ttd.branches" || name == "ttd.status" ||
+           name == "ttd.bookmarks" || name == "video.viewport";
 }
 
 /// The peer is this host (the debug topics need no token from it, as /api/v1/websocket)
@@ -699,13 +700,15 @@ const std::vector<std::string>& WsHub::TopicNames()
 const std::vector<std::string>& WsHub::StateTopicNames()
 {
     static const std::vector<std::string> names = [] {
-        std::vector<std::string> all = {"run.state",   "ttd.position", "ttd.branches", "surfaces.context",
-                                        kStreamDeck, "audio.mixer"};
+        std::vector<std::string> all = {"run.state",   "ttd.position", "ttd.branches", "ttd.bookmarks",
+                                        "surfaces.context", kStreamDeck, "audio.mixer"};
         // Monitoring (monitoring::ProcessNames / InstanceNames: host.stats, emulator.stats, debug.breakpoints, ...)
         all.insert(all.end(), monitoring::ProcessNames().begin(), monitoring::ProcessNames().end());
         all.insert(all.end(), monitoring::InstanceNames().begin(), monitoring::InstanceNames().end());
         // The machine area: the readouts of the same name (machinereadouts.h), read by Read below
         all.insert(all.end(), {"media.recent", "media.rzx", "cap.record", "machine.switches", "input.connectors"});
+        // The overscan viewport: TTD Studio crops its preview to what the window shows
+        all.push_back("video.viewport");
         return all;
     }();
     return names;
@@ -802,6 +805,18 @@ Json::Value WsHub::Read(const std::string& name, const std::string& instanceId, 
         }
         else
             value["last"] = Json::Value(Json::nullValue);
+        return value;
+    }
+    if (name == "ttd.bookmarks")
+    {
+        // The bookmarks' count and revision: sent when one is added, edited or removed (the journal's change hook),
+        // never per frame; the list itself is GET .../ttd/bookmarks
+        const ttd::ITimeTravelHooks* hooks = context->pTimeTravelHooks;
+        const ttd::TTDBookmarksPublished published = hooks != nullptr ? hooks->PublishedBookmarks()
+                                                                      : ttd::TTDBookmarksPublished{};
+        value["available"] = hooks != nullptr;
+        value["count"] = static_cast<Json::UInt64>(published.count);
+        value["revision"] = static_cast<Json::UInt64>(published.revision);
         return value;
     }
     if (name == "audio.mixer")
@@ -1479,7 +1494,7 @@ WsHub::ReadoutCadence WsHub::Cadence(const std::string& name)
         "debug.labels",      "debug.analyzers",  "surfaces.context", "media.recent",    "machine.previous",
         "machine.switches",  "input.connectors", "video.window",     "video.crt_params", "video.viewport",
         "video.temporal",    "actions.unavailable", "analysis.progress", "analysis.ready", "controllers.devices",
-        "debug.markup", "ttd.branches", "jobs.progress", "jobs.done",
+        "debug.markup", "ttd.branches", "ttd.bookmarks", "jobs.progress", "jobs.done",
     };
     // With wall time: read on time while subscribed
     static const std::set<std::string> meters = {"host.stats", "host.clients", kStreamDeck};

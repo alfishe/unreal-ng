@@ -54,7 +54,8 @@ TransportBar::TransportBar(Session& session, TimelineView& timeline, QWidget* pa
         [this] { return _session.Recording(); });
     add("follow", "follow", "Follow the playhead", Kind::Toggle, [this] { _timeline.SetFollow(!_timeline.Follow()); },
         attached, [this] { return _timeline.Follow(); });
-    add("fit", "zoom-fit", "Fit the history (F)", Kind::Toggle, [this] { _timeline.FitAll(); }, history);
+    add("fit", "zoom-fit", "Fit the history (F): lit while the whole history is in view", Kind::Toggle,
+        [this] { _timeline.FitAll(); }, history, [this] { return _timeline.Fitted(); });
 
     connect(&_session, &Session::changed, this, [this](unsigned changes) {
         if (changes & (Session::kPositionChange | Session::kSpeedChange | Session::kRunStateChange | Session::kAttachedChange))
@@ -148,9 +149,23 @@ void TransportBar::paintEvent(QPaintEvent*)
     // the absolute frame and the t-state within it, only a step smaller. Every field has a fixed width (sized for
     // 99 hours, 99 999 999 frames, +999 999 t-states): nothing moves while the numbers run
     const QFont timeFont = theme::Mono(26, QFont::Medium);
-    const double timeBase = 30;
+    // The readout (the timecode over the frame / t-state plates) sits in the bar's middle: the timecode's digits
+    // from 7 px, the plates' bottom 7 px over the bar's bottom (kHeight 64)
+    const double timeBase = 25;
     p.setFont(timeFont);
-    const double tagX = 18 + p.fontMetrics().horizontalAdvance(QStringLiteral("00:00:00.000")) + 8;
+    // The plates' geometry (drawn below), measured here: the rate tag's right edge is the t-state plate's
+    constexpr double kFieldFont = 14;
+    constexpr double kFieldsLeft = 24;
+    constexpr double kFieldGap = 20;
+    const QFont captionFont = theme::Ui(kFieldFont, QFont::Medium);
+    const QFontMetricsF caption(captionFont);
+    const QFontMetricsF metrics(theme::Mono(kFieldFont));
+    const QString widestFrame = theme::Grouped(99999999);
+    const QString widestT = QStringLiteral("+%1").arg(theme::Grouped(999999));
+    const double tValueRight = kFieldsLeft + caption.horizontalAdvance(QStringLiteral("frame")) + 6 +
+                               metrics.horizontalAdvance(widestFrame) + kFieldGap +
+                               caption.horizontalAdvance(QStringLiteral("t-state")) + 6 +
+                               metrics.horizontalAdvance(widestT);
     if (pos.valid)
     {
         const QString full = theme::Time(pos.frame, pos.fps);
@@ -166,7 +181,11 @@ void TransportBar::paintEvent(QPaintEvent*)
         const QString rate = std::abs(pos.fps - std::round(pos.fps)) < 0.005
                                  ? QStringLiteral("%1 fps").arg(std::lround(pos.fps))
                                  : QStringLiteral("%1 fps").arg(pos.fps, 0, 'f', 2);
-        const QRectF tag(tagX, timeBase - 17, p.fontMetrics().horizontalAdvance(rate) + 10, 17);
+        const double tagWidth = p.fontMetrics().horizontalAdvance(rate) + 10;
+        // Its right edge on the t-state plate's (the plate reaches 6.5 px past the value; the tag's border is drawn
+        // half a pixel inside its rect)
+        const double tagRight = tValueRight + 7;
+        const QRectF tag(tagRight - tagWidth, timeBase - 17, tagWidth, 17);
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setPen(QPen(theme::Alpha(theme::kAccent, 140), 1));
         p.setBrush(theme::Alpha(theme::kAccent, 24));
@@ -180,37 +199,38 @@ void TransportBar::paintEvent(QPaintEvent*)
         p.setPen(theme::kDim2);
         p.drawText(QPointF(18, timeBase), QStringLiteral("--:--:--.---"));
     }
-    p.setFont(theme::Mono(17));
-    const double lineBase = 55;
+    // The frame / t-state plates: caption and value in one size, on one baseline
+    p.setFont(theme::Mono(kFieldFont));
+    const double lineBase = 50;
     if (pos.valid)
     {
-        const QFontMetricsF metrics(p.font());
-        const QFont captionFont = theme::Ui(11.5, QFont::Medium);
-        const QFontMetricsF caption(captionFont);
-        double lx = 24;
-        // A caption, then its number left-aligned in a field as wide as the widest value: the next caption never moves
+        double lx = kFieldsLeft;
+        // A caption, then its number right-aligned in a field as wide as the widest value: the next caption never moves
         auto field = [&](const QString& name, const QString& text, const QString& widest, const QColor& color) {
             // A faint plate under the caption and its field: what the number belongs to
-            const double plateWidth = caption.horizontalAdvance(name) + 5 + metrics.horizontalAdvance(widest);
+            const double plateWidth = caption.horizontalAdvance(name) + 6 + metrics.horizontalAdvance(widest);
             p.setRenderHint(QPainter::Antialiasing, true);
             p.setPen(QPen(theme::kWellLine, 1));
             p.setBrush(theme::kWell);
-            p.drawRoundedRect(QRectF(lx - 6.5, lineBase - 16.5, plateWidth + 13, 22), 5, 5);
+            const QRectF plate(lx - 6.5, lineBase - 16.5, plateWidth + 13, 22);
+            p.drawRoundedRect(plate, 5, 5);
             p.setRenderHint(QPainter::Antialiasing, false);
+            // One baseline for both, the digits centered on the plate
+            const double baseline = std::round(plate.center().y() + metrics.capHeight() / 2);
             p.setFont(captionFont);
             p.setPen(theme::kDim);
-            p.drawText(QPointF(lx, lineBase), name);
-            lx += caption.horizontalAdvance(name) + 5;
-            p.setFont(theme::Mono(17));
+            p.drawText(QPointF(lx, baseline), name);
+            lx += caption.horizontalAdvance(name) + 6;
+            p.setFont(theme::Mono(kFieldFont));
             p.setPen(color);
-            p.drawText(QPointF(lx, lineBase), text);
+            // The value against the field's right edge: digits line up from the right as the number grows
+            p.drawText(QPointF(lx + metrics.horizontalAdvance(widest) - metrics.horizontalAdvance(text), baseline), text);
             lx += metrics.horizontalAdvance(widest);
         };
-        field(QStringLiteral("frame"), theme::Grouped(pos.frame), theme::Grouped(99999999), theme::kText);
-        lx += 20;
+        field(QStringLiteral("frame"), theme::Grouped(pos.frame), widestFrame, theme::kText);
+        lx += kFieldGap;
         // While the machine runs or the shuttle plays, the cursor sits on a frame boundary plus the last instruction's
         // overrun (0..20 t), a new one each update: noise, not a position. The t-state means something only at rest
-        const QString widestT = QStringLiteral("+%1").arg(theme::Grouped(999999));
         if (_session.MachineRunning() || _session.Speed() != 0)
             field(QStringLiteral("t-state"), QStringLiteral("—"), widestT, theme::kDim2);
         else
@@ -294,36 +314,47 @@ void TransportBar::paintEvent(QPaintEvent*)
         p.setPen(QPen(theme::kWellLine, 1));
         p.setBrush(theme::kWell);
         p.drawRoundedRect(track, 4, 4);
-        const double stepX = _dial.width() / (kSpeedCount - 1);
-        const int speed = _session.Speed();
-        int index = 5;
+        const int rate = _session.Rate();
+        int index = kCenter;
         for (int i = 0; i < kSpeedCount; ++i)
-            if (kSpeeds[i] == speed)
+            if (kSpeeds[i] == rate)
                 index = i;
-        const double zeroX = _dial.left() + 5 * stepX;
-        const double knobX = _dial.left() + index * stepX;
-        if (index != 5)
+        const bool playing = _session.Speed() != 0 || _session.MachineRunning();
+        const double centerX = SpeedX(kCenter);
+        const double knobX = SpeedX(index);
+        if (index != kCenter)
         {
             p.setPen(Qt::NoPen);
-            p.setBrush(theme::Alpha(theme::kAccent, 110));
-            p.drawRoundedRect(QRectF(std::min(zeroX, knobX), y - 2, std::abs(knobX - zeroX), 4), 2, 2);
+            p.setBrush(theme::Alpha(theme::kAccent, playing ? 110 : 60));
+            p.drawRoundedRect(QRectF(std::min(centerX, knobX), y - 2, std::abs(knobX - centerX), 4), 2, 2);
         }
         p.setFont(theme::Mono(10));
         for (int i = 0; i < kSpeedCount; ++i)
         {
-            const double x = _dial.left() + i * stepX;
-            p.setPen(QPen(i == 5 ? theme::kDim : theme::kLine2, 1));
-            p.drawLine(QPointF(x, y - (i == 5 ? 6 : 2)), QPointF(x, y + (i == 5 ? 6 : 2)));
+            const double x = SpeedX(i);
+            const bool center = i == kCenter;
+            p.setPen(QPen(center ? theme::kDim : theme::kLine2, 1));
+            p.drawLine(QPointF(x, y - (center ? 6 : 2)), QPointF(x, y + (center ? 6 : 2)));
             p.setPen(i == index ? theme::kAccent : theme::kDim2);
-            const QString label = kSpeeds[i] == 0 ? QStringLiteral("0") : QStringLiteral("%1×").arg(kSpeeds[i]);
-            p.drawText(QRectF(x - 20, y + 7, 40, 14), Qt::AlignCenter, label);
+            p.drawText(QRectF(x - 20, y + 7, 40, 14), Qt::AlignCenter, QStringLiteral("%1×").arg(kSpeeds[i]));
         }
+        // The knob: filled while playing at the rate, a ring while stopped (the rate play will go at)
+        if (!playing)
+        {
+            p.setPen(QPen(theme::kAccent, 2));
+            p.setBrush(theme::kPanel);
+            p.drawEllipse(QPointF(knobX, y), 6, 6);
+            p.setRenderHint(QPainter::Antialiasing, false);
+        }
+        else
+        {
         p.setPen(QPen(theme::kOnAccent, 2));
         p.setBrush(theme::kAccent);
         p.drawEllipse(QPointF(knobX, y), 7, 7);
         p.setPen(Qt::NoPen);
         p.setBrush(theme::kOnAccent);
         p.drawEllipse(QPointF(knobX, y), 2.2, 2.2);
+        }
     }
     p.setRenderHint(QPainter::Antialiasing, false);
 
@@ -391,11 +422,23 @@ int TransportBar::ButtonAt(const QPointF& at) const
     return -1;
 }
 
+double TransportBar::SpeedX(int index) const
+{
+    // 1x in the middle; the reverse rates share the left half, the faster ones the right half
+    const double half = _dial.width() / 2;
+    const double center = _dial.left() + half;
+    if (index <= kCenter)
+        return center - (kCenter - index) * half / kCenter;
+    return center + (index - kCenter) * half / (kSpeedCount - 1 - kCenter);
+}
+
 void TransportBar::SpeedAt(double x)
 {
-    const double stepX = _dial.width() / (kSpeedCount - 1);
-    const int index = std::clamp(static_cast<int>(std::lround((x - _dial.left()) / stepX)), 0, kSpeedCount - 1);
-    _session.SetSpeed(kSpeeds[index]);
+    int best = kCenter;
+    for (int i = 0; i < kSpeedCount; ++i)
+        if (std::abs(SpeedX(i) - x) < std::abs(SpeedX(best) - x))
+            best = i;
+    _session.SetSpeed(kSpeeds[best]);
 }
 
 void TransportBar::mouseMoveEvent(QMouseEvent* event)

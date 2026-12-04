@@ -7480,6 +7480,9 @@ void RegisterTimeTravel(ToolRegistry& registry)
     schema["properties"]["remove_tags"]["type"] = "array";
     schema["properties"]["remove_tags"]["items"]["type"] = "string";
     schema["properties"]["remove_tags"]["description"] = "bookmark_note / branch_update: tags to remove";
+    schema["properties"]["color"]["type"] = "integer";
+    schema["properties"]["color"]["description"] =
+        "bookmark_add / bookmark_note: the bookmark's color, an index 0..31 into the tag palette; -1 clears it";
     schema["properties"]["rename"]["type"] = "string";
     schema["properties"]["rename"]["description"] =
         "bookmark_note: the bookmark's new label; branch_update: the branch's new name";
@@ -8945,7 +8948,7 @@ void RegisterTimeTravel(ToolRegistry& registry)
                 else if (action == "bookmark_add")
                 {
                     Json::Value body;
-                    for (const char* key : {"label", "frame", "tinframe", "note", "tags", "watch", "context"})
+                    for (const char* key : {"label", "frame", "tinframe", "note", "tags", "watch", "context", "color"})
                     {
                         if (args.isMember(key))
                         {
@@ -8969,7 +8972,7 @@ void RegisterTimeTravel(ToolRegistry& registry)
                 else if (action == "bookmark_note")
                 {
                     Json::Value body;
-                    for (const char* key : {"note", "append", "tags", "add_tags", "remove_tags", "rename"})
+                    for (const char* key : {"note", "append", "tags", "add_tags", "remove_tags", "rename", "color"})
                     {
                         if (args.isMember(key))
                         {

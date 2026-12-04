@@ -28,6 +28,11 @@ public:
     }
     /// The whole history in view; it stays fitted (as the history grows, the window resizes) until a zoom or a pan
     void FitAll();
+    /// The whole history in view (FitAll, until a zoom or a pan): the fit button is lit
+    [[nodiscard]] bool Fitted() const
+    {
+        return _autoFit;
+    }
     /// Zoom by a factor around the playhead (> 1 zooms in)
     void ZoomBy(double factor);
 
@@ -98,6 +103,14 @@ private:
     void PaintPlayhead(QPainter& p);
     void PaintEmpty(QPainter& p, const QString& text);
     void RulerMenu(const QPoint& at);
+    /// Marks: a flag on its branch's lane at its frame, its name beside it when there is room
+    void PaintMarks(QPainter& p);
+    /// The lane of the branch (-1: not shown)
+    [[nodiscard]] int LaneOfBranch(int branchId) const;
+    /// The mark under the point (index into Session::Marks), -1 none
+    [[nodiscard]] int MarkHit(const QPointF& at) const;
+    /// The lanes' context menu: the mark under the pointer (rename, tags, color, delete) and the playhead's mark
+    void MarkMenu(const QPoint& global, int mark);
 
     Session& _session;
     double _header = 0;        // the branch tree's width (0: one branch, no tree)

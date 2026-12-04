@@ -23,16 +23,21 @@ add_library(ttd-studio-lib STATIC
     src/net/wsclient.cpp
     src/net/connection.cpp
     src/model/branches.cpp
+    src/model/marks.cpp
     src/model/session.cpp
     src/widgets/theme.cpp
     src/widgets/timelineview.cpp
     src/widgets/transportbar.cpp
     src/widgets/panels.cpp
+    src/widgets/palettepicker.cpp
+    src/widgets/studiostyle.cpp
     src/mainwindow.cpp
 )
 qt6_add_resources(TTD_STUDIO_RESOURCES ${CMAKE_CURRENT_SOURCE_DIR}/resources/studio.qrc)
 target_sources(ttd-studio-lib PRIVATE ${TTD_STUDIO_RESOURCES})
 target_include_directories(ttd-studio-lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+# Header-only: the CRT shape of a picture (emulator/video/displaygeometry.h), the same the emulator's window draws in
+target_include_directories(ttd-studio-lib PRIVATE ${ROOT_DIR}/core/src)
 target_link_libraries(ttd-studio-lib PUBLIC Qt6::Widgets Qt6::Network Qt6::Svg unreal-wsframe guicontrol-widgets)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)

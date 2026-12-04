@@ -146,6 +146,13 @@ public:
     virtual void RecordIoWrite(uint16_t port, uint8_t value, uint16_t m1pc) = 0;
 };
 
+/// The bookmarks as the ttd.bookmarks topic shows them
+struct TTDBookmarksPublished
+{
+    uint64_t count = 0;
+    uint64_t revision = 0;
+};
+
 class ITimeTravelHooks
 {
 public:
@@ -256,6 +263,9 @@ public:
     /// The branches as last published (TTDBranchesPublished): a copy under the publish lock, never a request for a
     /// fresh publish, so a topic read on every frame costs the machine nothing
     virtual TTDBranchesPublished PublishedBranches() const = 0;
+    /// The bookmarks' count and revision (every add, edit, removal moves it): no lock the machine holds, so the
+    /// ttd.bookmarks topic reads it at any rate; the list itself is GET .../ttd/bookmarks
+    virtual TTDBookmarksPublished PublishedBookmarks() const = 0;
     /// Empty when @p action may run now; otherwise one sentence saying why not
     virtual std::string RecordingGuard(TTDGuardedAction action) const = 0;
     /// Time travel is not available for this instance (a ZX-Poly member); empty: available

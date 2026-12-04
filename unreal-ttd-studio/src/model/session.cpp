@@ -17,6 +17,8 @@ namespace
 const QString kPosition = QStringLiteral("ttd.position");
 const QString kBranches = QStringLiteral("ttd.branches");
 const QString kRunState = QStringLiteral("run.state");
+const QString kBookmarks = QStringLiteral("ttd.bookmarks");
+const QString kViewport = QStringLiteral("video.viewport");
 
 bool Ok(int status)
 {
@@ -92,7 +94,7 @@ void Session::OnOpen(bool open)
         Detach();
         return;
     }
-    _connection.Subscribe({kPosition, kBranches, kRunState}, 30);
+    _connection.Subscribe({kPosition, kBranches, kRunState, kBookmarks, kViewport}, 30);
     ListInstances();
 }
 
@@ -161,6 +163,7 @@ void Session::Attach(const QString& instance, const QString& label)
         ApplyPosition(value);
     });
     RefreshBranches();
+    RefreshMarks();
 }
 
 void Session::Detach()
@@ -174,6 +177,9 @@ void Session::Detach()
     _lanes.clear();
     _branchRevision = -1;
     _branchesInFlight = _branchesAgain = false;
+    _marks.clear();
+    _markRevision = -1;
+    _marksInFlight = _marksAgain = false;
     _seekInFlight = false;
     _seekTarget = _seekSent = -1;
     _pictureInFlight = _pictureAgain = false;
@@ -190,6 +196,7 @@ void Session::Detach()
         Mark(kPositionChange);
         Mark(kBranchesChange);
         Mark(kRunStateChange);
+        Mark(kMarksChange);
     }
 }
 
@@ -232,6 +239,17 @@ void Session::OnTopic(const QString& topic, const QString& instance, const QJson
             RefreshBranches();
         }
     }
+    else if (topic == kBookmarks)
+    {
+        const qint64 revision = value.toObject().value("revision").toInteger(-1);
+        if (revision != _markRevision)
+        {
+            _markRevision = revision;
+            RefreshMarks();
+        }
+    }
+    else if (topic == kViewport)
+        ApplyViewport(value);
     else if (topic == kRunState)
     {
         const bool running = value.toObject().value("state").toString() == QLatin1String("running");
@@ -241,6 +259,40 @@ void Session::OnTopic(const QString& topic, const QString& instance, const QJson
             Mark(kRunStateChange);
         }
     }
+}
+
+void Session::ApplyViewport(const QJsonValue& value)
+{
+    // The window shows the frame cropped to the overscan viewport; the preview shows the same
+    const QJsonObject o = value.toObject();
+    const QJsonObject crop = o.value("crop").toObject();
+    const QStringList frame = o.value("framebuffer").toString().split(QLatin1Char('x'));
+    QRect rect;
+    QSize size;
+    if (!crop.isEmpty() && frame.size() == 2)
+    {
+        rect = QRect(crop.value("x").toInt(), crop.value("y").toInt(), crop.value("width").toInt(),
+                     crop.value("height").toInt());
+        size = QSize(frame[0].toInt(), frame[1].toInt());
+    }
+    if (rect == _viewCrop && size == _frameSize)
+        return;
+    _viewCrop = rect;
+    _frameSize = size;
+    if (!_rawPicture.isNull())
+    {
+        _picture = Cropped(_rawPicture);
+        Mark(kPictureChange);
+    }
+}
+
+QImage Session::Cropped(const QImage& image) const
+{
+    // Only a picture of the frame the crop belongs to (a frame of another size: as it is)
+    if (_viewCrop.isEmpty() || image.size() != _frameSize || _viewCrop == image.rect() ||
+        !image.rect().contains(_viewCrop))
+        return image;
+    return image.copy(_viewCrop);
 }
 
 void Session::ApplyPosition(const QJsonValue& value)
@@ -355,6 +407,13 @@ void Session::Seek(qint64 frame)
     if (!Attached() || !_position.valid)
         return;
     frame = std::clamp(frame, _position.first, std::max(_position.first, _position.end));
+    // The machine playing the history (1x): it stops where the seek takes it
+    if (_running && _position.state == QLatin1String("detached"))
+    {
+        _connection.Call("POST", Route("pause"), QJsonObject{}, [](int, const QJsonValue&) {});
+        _running = false;
+        Mark(kRunStateChange);
+    }
     if (_seekInFlight)
     {
         _seekTarget = frame == _seekSent ? -1 : frame;
@@ -373,7 +432,9 @@ void Session::SendSeek()
     _seekInFlight = true;
     _seekSent = frame;
     const quint64 generation = _generation;
-    _connection.Call("POST", Route("ttd/seek"), QJsonObject{{"frame", frame}},
+    // Frame F's start, the point the emulator names F (F - 1's end): the picture there is F - 1's, the cursor F,
+    // as the position topic says after any run
+    _connection.Call("POST", Route("ttd/seek"), QJsonObject{{"frame", frame}, {"tinframe", 0}},
                      [this, generation, frame](int status, const QJsonValue& body) {
                          if (generation != _generation)
                              return;
@@ -400,7 +461,23 @@ void Session::SendSeek()
                              SetError(ErrorText(status, body));
                          if (_seekTarget >= 0)
                              SendSeek();
+                         else if (_playAfterSeek)
+                         {
+                             _playAfterSeek = false;
+                             if (Ok(status))
+                                 PlayRealtime();
+                         }
                      });
+}
+
+void Session::PlayRealtime()
+{
+    // The machine itself plays the history forward on its line, paced by its sound like any run, heard; it pauses
+    // at the line's end by itself. A plain resume: TTD's resume would fork a branch
+    _connection.Call("POST", Route("resume"), QJsonObject{}, [this](int status, const QJsonValue& body) {
+        if (!Ok(status))
+            SetError(ErrorText(status, body));
+    });
 }
 
 void Session::Step(int frames)
@@ -423,6 +500,11 @@ void Session::ToEnd()
 
 void Session::SetSpeed(int speed)
 {
+    if (speed != 0 && speed != _rate)
+    {
+        _rate = speed;
+        Mark(kSpeedChange);
+    }
     if (speed == _speed)
         return;
     if (speed != 0 && Attached() && _position.valid)
@@ -432,6 +514,24 @@ void Session::SetSpeed(int speed)
         {
             // Nothing recorded ahead: run the machine itself
             _connection.Call("POST", Route("resume"), QJsonObject{}, [](int, const QJsonValue&) {});
+            speed = 0;
+        }
+        else if (speed == 1 && _position.history && !_running)
+        {
+            // 1x: the machine plays the recording in real time with its sound, not a train of seeks. Off the
+            // history's line (not detached yet, a seek on its way) it first goes to the playhead
+            if (_position.state == QLatin1String("detached") && !_seekInFlight && _seekTarget < 0)
+                PlayRealtime();
+            else
+            {
+                _playAfterSeek = true;
+                const qint64 at = TargetFrame();
+                if (!_seekInFlight)
+                {
+                    _seekTarget = at;
+                    SendSeek();
+                }
+            }
             speed = 0;
         }
         else if (_running)
@@ -481,7 +581,7 @@ void Session::TogglePlay()
     if (_running)
         Pause();
     else
-        SetSpeed(_speed != 0 ? 0 : 1);
+        SetSpeed(_speed != 0 ? 0 : _rate);
 }
 
 void Session::Pause()
@@ -534,6 +634,128 @@ void Session::SwitchBranch(int branchId, qint64 frame)
 
 /// endregion </Actions>
 
+/// region <Marks>
+
+void Session::RefreshMarks()
+{
+    if (!Attached())
+        return;
+    if (_marksInFlight)
+    {
+        _marksAgain = true;
+        return;
+    }
+    _marksInFlight = true;
+    const quint64 generation = _generation;
+    _connection.Call("GET", Route("ttd/bookmarks"), QJsonValue(), [this, generation](int status, const QJsonValue& body) {
+        if (generation != _generation)
+            return;
+        _marksInFlight = false;
+        if (Ok(status))
+        {
+            _marks = ParseMarks(body);
+            Mark(kMarksChange);
+        }
+        if (_marksAgain)
+        {
+            _marksAgain = false;
+            RefreshMarks();
+        }
+    });
+}
+
+int Session::BranchHolding(qint64 frame) const
+{
+    // Up the viewed lineage from the cursor's branch to the first branch that forked at or before the frame
+    int id = _position.branchId >= 0 ? _position.branchId : 0;
+    for (const Branch& b : _branches)
+        if (b.active && _position.branchId < 0)
+            id = b.id;
+    for (int guard = 0; guard < 4096; ++guard)
+    {
+        const auto it = std::find_if(_branches.begin(), _branches.end(), [id](const Branch& b) { return b.id == id; });
+        if (it == _branches.end() || it->parent < 0 || frame >= it->forkFrame)
+            return id;
+        id = it->parent;
+    }
+    return id;
+}
+
+int Session::MarkAt(qint64 frame, int branch) const
+{
+    for (int i = 0; i < _marks.size(); ++i)
+        if (_marks[i].frame == frame && _marks[i].branch == branch)
+            return i;
+    return -1;
+}
+
+void Session::ToggleMarkHere()
+{
+    if (!Attached() || !_position.valid || !_position.history)
+        return;
+    const int at = MarkAt(_position.frame, BranchHolding(_position.frame));
+    if (at >= 0)
+        DeleteMark(_marks[at].label);
+    else
+        AddMarkHere();
+}
+
+void Session::AddMarkHere()
+{
+    if (!Attached() || !_position.valid || !_position.history)
+        return;
+    if (MarkAt(_position.frame, BranchHolding(_position.frame)) >= 0)
+        return;
+    const QJsonObject body{{"label", NextMarkLabel(_marks)},
+                           {"frame", _position.frame},
+                           {"tinframe", _position.tinframe},
+                           {"context", false}};
+    _connection.Call("POST", Route("ttd/bookmarks"), body, [this](int status, const QJsonValue& reply) {
+        SetError(Ok(status) ? QString() : ErrorText(status, reply));
+        RefreshMarks();
+    });
+}
+
+void Session::DeleteMark(const QString& label)
+{
+    if (!Attached())
+        return;
+    const QString path = Route(QStringLiteral("ttd/bookmarks/") + QString::fromLatin1(QUrl::toPercentEncoding(label)));
+    _connection.Call("DELETE", path, QJsonValue(), [this](int status, const QJsonValue& reply) {
+        SetError(Ok(status) ? QString() : ErrorText(status, reply));
+        RefreshMarks();
+    });
+}
+
+void Session::EditMark(const QString& label, const QJsonObject& body)
+{
+    if (!Attached())
+        return;
+    const QString path = Route(QStringLiteral("ttd/bookmarks/") + QString::fromLatin1(QUrl::toPercentEncoding(label)));
+    _connection.Call("PUT", path, body, [this](int status, const QJsonValue& reply) {
+        SetError(Ok(status) ? QString() : ErrorText(status, reply));
+        RefreshMarks();
+    });
+}
+
+void Session::RenameMark(const QString& label, const QString& name)
+{
+    if (!name.isEmpty() && name != label)
+        EditMark(label, QJsonObject{{"rename", name}});
+}
+
+void Session::SetMarkColor(const QString& label, int color)
+{
+    EditMark(label, QJsonObject{{"color", color}});
+}
+
+void Session::SetMarkTags(const QString& label, const QStringList& tags)
+{
+    EditMark(label, QJsonObject{{"tags", tags.isEmpty() ? QJsonValue(QStringLiteral("")) : QJsonValue(QJsonArray::fromStringList(tags))}});
+}
+
+/// endregion </Marks>
+
 /// region <Picture>
 
 void Session::RequestPicture()
@@ -547,14 +769,17 @@ void Session::RequestPicture()
     }
     _pictureInFlight = true;
     const quint64 generation = _generation;
-    const qint64 frame = _position.frame;
+    // The machine at (F, t) inside frame F shows the last frame it finished, F - 1 (a seek to F's end lands at
+    // F + 1's start): the emulator's window presents that one, the studio asks for the same
+    const qint64 frame = _position.frame - 1;
     auto done = [this, generation, frame](const QImage& image) {
         if (generation != _generation)
             return;
         _pictureInFlight = false;
         if (!image.isNull())
         {
-            _picture = image;
+            _rawPicture = image;
+            _picture = Cropped(image);
             _pictureFrame = frame;
             Mark(kPictureChange);
         }
@@ -569,7 +794,7 @@ void Session::RequestPicture()
                          [done](int status, const QJsonValue& body) { done(Ok(status) ? DecodePicture(body) : QImage()); });
     };
     // A running machine: its presented frame (cheap, never parks it). Paused in the history: that frame exactly
-    if (_running || !_position.history)
+    if (_running || !_position.history || frame < _position.first)
     {
         live();
         return;

@@ -103,6 +103,15 @@ StateNode Report(Emulator& emulator)
         node["framebuffer"] = std::to_string(fb.width) + "x" + std::to_string(fb.height);
         node["display"] = std::to_string(screen->GetDisplayWidth()) + "x" + std::to_string(screen->GetDisplayHeight());
         node["video_mode"] = Screen::GetVideoModeName(screen->GetVideoMode());
+        // Where the display sits in the framebuffer: what a client crops a full-frame picture (a screenshot, a TTD
+        // frame) to, to show what the window shows
+        const DisplayViewport viewport = overscan ? emulator.GetDisplayViewport() : DisplayViewport{};
+        StateNode crop = StateNode::Object();
+        crop["x"] = static_cast<int64_t>(viewport.cropLeft);
+        crop["y"] = static_cast<int64_t>(viewport.cropTop);
+        crop["width"] = static_cast<int64_t>(screen->GetDisplayWidth());
+        crop["height"] = static_cast<int64_t>(screen->GetDisplayHeight());
+        node["crop"] = crop;
     }
     return node;
 }

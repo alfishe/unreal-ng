@@ -1070,6 +1070,50 @@ TEST_F(WsHub_Test, TtdBranchesPushesTheLastChangeAndThePositionNamesTheBranch)
     EXPECT_EQ(states("ttd.branches").back()["value"]["active"]["name"].asString(), "trunk");
 }
 
+/// ttd.bookmarks: the count and the revision, pushed when a bookmark is added, edited or removed.
+/// Runtime: 10 recorded frames (~10 ms)
+TEST_F(WsHub_Test, TtdBookmarksPushesTheRevisionOnEveryChange)
+{
+    EmulatorContext* context = _emulator->GetContext();
+    _emulator->GetFeatureManager()->setFeature(Features::kDebugMode, true);
+    _emulator->GetFeatureManager()->setFeature(Features::kTimeTravel, true);
+    ASSERT_TRUE(context->pTimeTravelController->StartRecording());
+    _emulator->RunNFrames(10);
+    context->pTimeTravelController->StopRecording();
+
+    Inbox inbox;
+    Connect(inbox);
+    Send(inbox, R"({"op":"subscribe","topics":["ttd.bookmarks"],"max_hz":20})");
+    auto states = [&]() {
+        std::vector<Json::Value> out;
+        for (const Json::Value& message : inbox.Ops("state"))
+            if (message["t"].asString() == "ttd.bookmarks" && message["instance"].asString() == _id)
+                out.push_back(message["value"]);
+        return out;
+    };
+    ASSERT_EQ(states().size(), 1u);
+    EXPECT_EQ(states()[0]["count"].asUInt(), 0u);
+    const uint64_t start = states()[0]["revision"].asUInt64();
+
+    ttd::TTDControl control(context);
+    ASSERT_TRUE(control.Execute({"bookmark-add", {{"label", "a"}, {"context", "false"}}}).Ok());
+    _hub->OnChange(_id);  // NC_READOUTS_CHANGED "ttd.bookmarks"
+    Advance(50);
+    _hub->Tick();
+    ASSERT_GE(states().size(), 2u);
+    EXPECT_EQ(states().back()["count"].asUInt(), 1u);
+    EXPECT_GT(states().back()["revision"].asUInt64(), start);
+
+    // An edit keeps the count and moves the revision
+    const uint64_t added = states().back()["revision"].asUInt64();
+    ASSERT_TRUE(control.Execute({"bookmark-note", {{"label", "a"}, {"color", "7"}}}).Ok());
+    _hub->OnChange(_id);
+    Advance(50);
+    _hub->Tick();
+    EXPECT_EQ(states().back()["count"].asUInt(), 1u);
+    EXPECT_GT(states().back()["revision"].asUInt64(), added);
+}
+
 /// endregion </Readouts and topics>
 
 /// region <instances and debug.*>
@@ -1182,13 +1226,13 @@ TEST_F(WsHub_Test, ReadTopicsNeedNoTokenFromThisHostOnly)
     // A local tool (TTD Studio) follows the machine without pairing: published state only
     Inbox local;
     Connect(local, "");
-    Send(local, R"({"op":"subscribe","topics":["ttd.*","run.state"]})");
+    Send(local, R"({"op":"subscribe","topics":["ttd.*","run.state","video.viewport"]})");
     const Json::Value ack = local.Ops("subscribed").empty() ? Json::Value() : local.Ops("subscribed").back();
     ASSERT_EQ(ack["op"].asString(), "subscribed");
     std::vector<std::string> topics;
     for (const Json::Value& name : ack["topics"])
         topics.push_back(name.asString());
-    for (const char* name : {"run.state", "ttd.branches", "ttd.position", "ttd.status"})
+    for (const char* name : {"run.state", "ttd.branches", "ttd.bookmarks", "ttd.position", "ttd.status", "video.viewport"})
         EXPECT_NE(std::find(topics.begin(), topics.end(), name), topics.end()) << name;
     EXPECT_TRUE(local.Ops("error").empty());
 

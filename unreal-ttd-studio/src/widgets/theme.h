@@ -67,6 +67,14 @@ void ApplyTheme(Mode mode);
 /// A token with an alpha (0..255)
 [[nodiscard]] QColor Alpha(const QColor& color, int alpha);
 
+/// The tag palette: 32 fixed colors, the same in both themes (a mark's color is an index into it, kept by the
+/// emulator). 8 hues (red, orange, amber, green, teal, blue, violet, pink) in columns, 4 tones in rows: soft, light,
+/// strong, deep; index = row * kTagColumns + column
+constexpr int kTagColors = 32;
+constexpr int kTagColumns = 8;
+[[nodiscard]] QColor TagColor(int index);
+[[nodiscard]] QString TagColorName(int index);
+
 /// Registers the bundled faces (once, before the first window)
 void LoadFonts();
 /// Inter at a pixel size

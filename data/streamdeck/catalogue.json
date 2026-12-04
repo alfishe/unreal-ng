@@ -640,6 +640,14 @@
    "params": "path, tolerant? (false), switch_model? (true)"
   },
   {
+   "id": "rzx.record",
+   "label": "Record an RZX",
+   "group": "Media",
+   "kind": "press",
+   "held": false,
+   "params": "path (the .rzx file to write)"
+  },
+  {
    "id": "rzx.stop",
    "label": "Stop the RZX",
    "group": "Media",

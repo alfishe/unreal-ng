@@ -45,6 +45,8 @@ bool ValidateBookmark(const TTDBookmark& bookmark, std::string* err)
             return fail("a watched range is 1.." + std::to_string(kMaxBookmarkWatchLength) + " bytes");
     if (bookmark.context.instruction.size() > kMaxBookmarkInstructionLength)
         return fail("the context's instruction text is too long");
+    if (bookmark.color != kBookmarkNoColor && (bookmark.color < 0 || bookmark.color >= kBookmarkColors))
+        return fail("color is 0.." + std::to_string(kBookmarkColors - 1) + " (the tag palette) or none");
     return true;
 }
 
@@ -55,7 +57,7 @@ bool TTDBookmarkJournal::Add(const TTDBookmark& bookmark, std::string* err)
     if (!ValidateBookmark(bookmark, err))
         return false;
 
-    std::lock_guard<std::mutex> lk(_mutex);
+    std::unique_lock<std::mutex> lk(_mutex);
 
     for (const auto& existing : _bookmarks)
     {
@@ -75,7 +77,21 @@ bool TTDBookmarkJournal::Add(const TTDBookmark& bookmark, std::string* err)
     auto it = std::upper_bound(_bookmarks.begin(), _bookmarks.end(), bookmark.time,
                                [](const TTDTimePoint& t, const TTDBookmark& b) { return t < b.time; });
     _bookmarks.insert(it, bookmark);
+    lk.unlock();
+    Changed();
     return true;
+}
+
+void TTDBookmarkJournal::SetOnChange(std::function<void()> onChange)
+{
+    _onChange = std::move(onChange);
+}
+
+void TTDBookmarkJournal::Changed()
+{
+    _revision.fetch_add(1, std::memory_order_acq_rel);
+    if (_onChange)
+        _onChange();
 }
 
 std::vector<TTDBookmark> TTDBookmarkJournal::Snapshot() const
@@ -100,7 +116,7 @@ bool TTDBookmarkJournal::Find(const std::string& label, TTDBookmark& out) const
 
 bool TTDBookmarkJournal::Edit(const std::string& label, const std::function<void(TTDBookmark&)>& edit, std::string* err)
 {
-    std::lock_guard<std::mutex> lk(_mutex);
+    std::unique_lock<std::mutex> lk(_mutex);
     auto it = std::find_if(_bookmarks.begin(), _bookmarks.end(), [&](const TTDBookmark& b) { return b.label == label; });
     if (it == _bookmarks.end())
     {
@@ -123,55 +139,85 @@ bool TTDBookmarkJournal::Edit(const std::string& label, const std::function<void
                 return false;
             }
     *it = std::move(changed);
+    lk.unlock();
+    Changed();
     return true;
 }
 
 bool TTDBookmarkJournal::Remove(const std::string& label)
 {
-    std::lock_guard<std::mutex> lk(_mutex);
-    auto it = std::find_if(_bookmarks.begin(), _bookmarks.end(),
-                           [&](const TTDBookmark& b) { return b.label == label; });
-    if (it == _bookmarks.end())
-        return false;
-    _bookmarks.erase(it);
+    {
+        std::lock_guard<std::mutex> lk(_mutex);
+        auto it = std::find_if(_bookmarks.begin(), _bookmarks.end(),
+                               [&](const TTDBookmark& b) { return b.label == label; });
+        if (it == _bookmarks.end())
+            return false;
+        _bookmarks.erase(it);
+    }
+    Changed();
     return true;
 }
 
 size_t TTDBookmarkJournal::RemoveOnBranches(const std::vector<uint32_t>& branches)
 {
-    std::lock_guard<std::mutex> lk(_mutex);
-    const size_t before = _bookmarks.size();
-    _bookmarks.erase(std::remove_if(_bookmarks.begin(), _bookmarks.end(),
-                                    [&](const TTDBookmark& b) {
-                                        return std::find(branches.begin(), branches.end(), b.branch) != branches.end();
-                                    }),
-                     _bookmarks.end());
-    return before - _bookmarks.size();
+    size_t removed = 0;
+    {
+        std::lock_guard<std::mutex> lk(_mutex);
+        const size_t before = _bookmarks.size();
+        _bookmarks.erase(std::remove_if(_bookmarks.begin(), _bookmarks.end(),
+                                        [&](const TTDBookmark& b) {
+                                            return std::find(branches.begin(), branches.end(), b.branch) !=
+                                                   branches.end();
+                                        }),
+                         _bookmarks.end());
+        removed = before - _bookmarks.size();
+    }
+    if (removed != 0)
+        Changed();
+    return removed;
 }
 
 void TTDBookmarkJournal::DropBefore(const TTDTimePoint& t)
 {
-    std::lock_guard<std::mutex> lk(_mutex);
-    _bookmarks.erase(std::remove_if(_bookmarks.begin(), _bookmarks.end(), [&](const TTDBookmark& b) { return b.time < t; }),
-                     _bookmarks.end());
+    size_t before = 0;
+    size_t after = 0;
+    {
+        std::lock_guard<std::mutex> lk(_mutex);
+        before = _bookmarks.size();
+        _bookmarks.erase(
+            std::remove_if(_bookmarks.begin(), _bookmarks.end(), [&](const TTDBookmark& b) { return b.time < t; }),
+            _bookmarks.end());
+        after = _bookmarks.size();
+    }
+    if (before != after)
+        Changed();
 }
 
 void TTDBookmarkJournal::DropAfter(const TTDTimePoint& t)
 {
-    std::lock_guard<std::mutex> lk(_mutex);
+    std::unique_lock<std::mutex> lk(_mutex);
 
     // Same shape as TTDExternalEventJournal::DropAfter: erase every bookmark
     // with time > t. Bookmarks exactly at t are kept — they point at the
     // resume point itself, which stays valid.
     auto it = std::find_if(_bookmarks.begin(), _bookmarks.end(),
                            [&](const TTDBookmark& b) { return t < b.time; });
+    if (it == _bookmarks.end())
+        return;
     _bookmarks.erase(it, _bookmarks.end());
+    lk.unlock();
+    Changed();
 }
 
 void TTDBookmarkJournal::Clear()
 {
-    std::lock_guard<std::mutex> lk(_mutex);
-    _bookmarks.clear();
+    {
+        std::lock_guard<std::mutex> lk(_mutex);
+        if (_bookmarks.empty())
+            return;
+        _bookmarks.clear();
+    }
+    Changed();
 }
 
 size_t TTDBookmarkJournal::Size() const
