@@ -5,7 +5,7 @@
 # - the master cache, read only (ccache 4.14 or newer): the own cache of the master worktree each host keeps,
 #   scratch/wt-ccache-master, which tools/build/ccache-master.sh builds at github/master after landings. A new
 #   worktree finds there everything master compiled, so its first build compiles only what it changed. Path:
-#   UNREAL_CCACHE_MASTER_DIR (default: that worktree of the main checkout; a Windows clone passes it); used when it
+#   UNREAL_CCACHE_MASTER_DIR (default: that worktree of the main checkout; a separate clone passes it); used when it
 #   exists at configure time, and build.sh configures before every build
 # Settings that let one checkout reuse what another compiled:
 # - base_dir = the checkout's root: absolute paths in the command lines become relative, so the same file in

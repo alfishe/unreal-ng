@@ -34,7 +34,7 @@ branch, process or file is never touched, even when it looks stale.
    main checkout's `scratch/<topic>/` (or where the owner said), and the report names the path.
 4. **The worktree and its branch**: `git worktree remove --force scratch/wt-<name>` (the directory too, if a file
    held it), `git worktree prune`, `git branch -d <branch>` (it is in master now; `-d` refuses when it is not).
-5. **The build hosts**: the task's worktrees and branches there, its clone on the Windows host, its build folders,
+5. **The build hosts**: the task's worktrees and branches there, its build folders,
    its Docker containers and images, its files in shared places.
 6. **Temporary files**: test-only sources added for a visual check, scratch scripts, logs, bundles, patches.
 7. **The report** says what was removed and what was kept on purpose, and why (an artifact the owner wants, a

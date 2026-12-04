@@ -118,7 +118,7 @@ on by default; the build hosts run ccache 4.14.3). Two layers:
 | Layer | Where | Written by | Removed |
 |-------|-------|------------|---------|
 | Own cache | `<checkout>/scratch/ccache`, 10 GiB (`-DUNREAL_CCACHE_SIZE=`) | that checkout's builds | with the worktree (`git worktree remove`) |
-| Master cache, read only | `scratch/wt-ccache-master/scratch/ccache` of the main checkout, 40 GiB | `tools/build/ccache-master.sh` | never; ccache trims it, least recently used first |
+| Master cache, read only | `scratch/wt-ccache-master/scratch/ccache` of the main checkout, 40 GiB | `tools/build/ccache-master.sh` (Windows: `.ps1`) | never; ccache trims it, least recently used first |
 
 - **A new worktree compiles only what it changed.** Its first build finds the rest in the master cache. Measured on
   2026-11-27, `all` + `core-tests`, the first worktree with an empty cache, then a second one at the same commit
@@ -130,18 +130,20 @@ on by default; the build hosts run ccache 4.14.3). Two layers:
   remove it) and builds it; when master has not moved since its last build with the same CMake version it returns at
   once (after a CMake update the cache of the same SHA missed 161 of 2565 compiles in a new worktree). One run at a time
   (pool `ccache-master`). `--status` prints where it is.
-- **A clone (the Windows host)** has no main checkout to find the master cache in: pass its directory,
-  `-DUNREAL_CCACHE_MASTER_DIR=C:/Projects/GitHub/unreal-ng-ccache-master/scratch/ccache`. That clone belongs to
-  `tools/build/ccache-master.ps1` (`powershell -ExecutionPolicy Bypass -File tools\build\ccache-master.ps1` from any
-  clone of the host, after a landing; `-Status` prints where it is): it follows github/master and builds `all` +
-  `core-tests` with MSVC and with MinGW into one cache. A task clone hits it only with the same options: `-G Ninja
+- **The Windows host** has the same layout (a main checkout, task worktrees `scratch/wt-<task>`, submodules by
+  `tools/build/submodules.sh` from Git Bash); its master worktree belongs to `tools/build/ccache-master.ps1`
+  (`powershell -ExecutionPolicy Bypass -File tools\build\ccache-master.ps1` from any checkout of the host, after a
+  landing; `-Status` prints where it is): it follows github/master and builds `all` + `core-tests` with MSVC and with
+  MinGW into one cache. A worktree found it by itself; a separate clone passes
+  `-DUNREAL_CCACHE_MASTER_DIR=<main checkout>/scratch/wt-ccache-master/scratch/ccache`. A task build hits it only with
+  the same options: `-G Ninja
   -DCMAKE_BUILD_TYPE=Release -DBUILD_QT_APPS=ON -DTESTS=ON -DENABLE_PYTHON_AUTOMATION=OFF -DTRANTOR_USE_TLS=none
   -DBUILD_C-ARES=OFF -DUNREAL_DEBUG_INFO=lines`, Qt's `CMAKE_PREFIX_PATH` (`msvc2022_64` / `mingw_64`), for MSVC
   `-DCMAKE_MAKE_PROGRAM=C:/Qt/Tools/Ninja/ninja.exe`.
 - **What makes a cache shareable** (set on the launcher's command line, above any `ccache.conf`): `base_dir` = the
   checkout's root (`-DUNREAL_CCACHE_BASE_DIR=OFF` leaves it out: the release CI's PGO jobs, where GCC rejects the
-  profile of objects compiled through it), `hash_dir=false`, `depend_mode=true`. Precompiled headers are off with ccache: a PCH holds absolute
-  paths and ccache hashes its bytes, so its users never hit in another checkout; `core`'s `stdafx.h` is included in
+  profile of objects compiled through it), `hash_dir=false`, `depend_mode=true`. Precompiled headers are off with
+  ccache: a PCH holds absolute paths and ccache hashes its bytes, so its users never hit in another checkout; `core`'s `stdafx.h` is included in
   each source instead (`unreal_precompile_headers()`), costing about 0.3-0.6 s per `core` source on a miss. MSVC
   writes debug info into the objects (`/Z7`): ccache cannot cache `/Zi`.
 - **Statistics**: `ccache -d <checkout>/scratch/ccache -s` (`Remote storage` = hits in the master cache).
