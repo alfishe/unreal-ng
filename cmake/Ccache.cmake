@@ -9,7 +9,9 @@
 #   exists at configure time, and build.sh configures before every build
 # Settings that let one checkout reuse what another compiled:
 # - base_dir = the checkout's root: absolute paths in the command lines become relative, so the same file in
-#   scratch/wt-a and scratch/wt-b hashes the same
+#   scratch/wt-a and scratch/wt-b hashes the same. UNREAL_CCACHE_BASE_DIR=OFF leaves it out, for a build whose checkout
+#   path never changes and that compiles with PGO: GCC on Windows rejects the profile of objects compiled through
+#   base_dir (coverage-mismatch), even when both passes go through ccache (the release CI's MinGW job)
 # - hash_dir = false: the working directory stays out of the hash (with -g it is in by default); the debug info of a
 #   reused object names the checkout that compiled it first
 # - precompiled headers off (CMAKE_DISABLE_PRECOMPILE_HEADERS): a PCH holds the absolute paths of its headers and
@@ -26,6 +28,7 @@ include_guard(GLOBAL)
 
 option(UNREAL_CCACHE "Compile through ccache when it is installed" ON)
 set(UNREAL_CCACHE_SIZE "10G" CACHE STRING "Size of the checkout's own ccache (scratch/ccache)")
+option(UNREAL_CCACHE_BASE_DIR "Relative paths for ccache (base_dir = the checkout): hits across checkouts" ON)
 
 if (UNREAL_CCACHE)
     find_program(UNREAL_CCACHE_PROGRAM ccache)
@@ -41,9 +44,13 @@ if (UNREAL_CCACHE)
         # KEY=VALUE on the command line came with 4.8
         message(STATUS "ccache: ${UNREAL_CCACHE_VERSION} is older than 4.8, compiling without it")
     else ()
-        get_filename_component(UNREAL_CCACHE_BASE_DIR "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
-        set(UNREAL_CCACHE_LAUNCHER "${UNREAL_CCACHE_PROGRAM}" "base_dir=${UNREAL_CCACHE_BASE_DIR}"
-            "cache_dir=${UNREAL_CCACHE_BASE_DIR}/scratch/ccache" "max_size=${UNREAL_CCACHE_SIZE}" "hash_dir=false"
+        get_filename_component(UNREAL_CCACHE_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+        set(UNREAL_CCACHE_LAUNCHER "${UNREAL_CCACHE_PROGRAM}")
+        if (UNREAL_CCACHE_BASE_DIR)
+            list(APPEND UNREAL_CCACHE_LAUNCHER "base_dir=${UNREAL_CCACHE_ROOT}")
+        endif ()
+        list(APPEND UNREAL_CCACHE_LAUNCHER
+            "cache_dir=${UNREAL_CCACHE_ROOT}/scratch/ccache" "max_size=${UNREAL_CCACHE_SIZE}" "hash_dir=false"
             "depend_mode=true")
         set(CMAKE_DISABLE_PRECOMPILE_HEADERS ON)
         set(UNREAL_CCACHE_ACTIVE ON)
@@ -51,7 +58,7 @@ if (UNREAL_CCACHE)
         # The master cache: scratch/wt-ccache-master of the main checkout (git's common directory is its .git)
         if (NOT DEFINED UNREAL_CCACHE_MASTER_DIR)
             execute_process(COMMAND git rev-parse --path-format=absolute --git-common-dir
-                            WORKING_DIRECTORY "${UNREAL_CCACHE_BASE_DIR}" OUTPUT_VARIABLE _common
+                            WORKING_DIRECTORY "${UNREAL_CCACHE_ROOT}" OUTPUT_VARIABLE _common
                             ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
             if (_common)
                 get_filename_component(_main "${_common}/.." ABSOLUTE)
@@ -60,7 +67,7 @@ if (UNREAL_CCACHE)
         endif ()
         set(_master "")
         if (UNREAL_CCACHE_MASTER_DIR AND IS_DIRECTORY "${UNREAL_CCACHE_MASTER_DIR}"
-            AND NOT UNREAL_CCACHE_MASTER_DIR STREQUAL "${UNREAL_CCACHE_BASE_DIR}/scratch/ccache")
+            AND NOT UNREAL_CCACHE_MASTER_DIR STREQUAL "${UNREAL_CCACHE_ROOT}/scratch/ccache")
             if (UNREAL_CCACHE_VERSION VERSION_LESS 4.14)
                 message(STATUS "ccache: ${UNREAL_CCACHE_VERSION} cannot read the master cache (4.14 can)")
             else ()
@@ -81,7 +88,7 @@ if (UNREAL_CCACHE)
         foreach (lang C CXX OBJC OBJCXX)
             set(CMAKE_${lang}_COMPILER_LAUNCHER ${UNREAL_CCACHE_LAUNCHER})
         endforeach ()
-        message(STATUS "ccache: ${UNREAL_CCACHE_VERSION}, own cache ${UNREAL_CCACHE_BASE_DIR}/scratch/ccache${_master}")
+        message(STATUS "ccache: ${UNREAL_CCACHE_VERSION}, own cache ${UNREAL_CCACHE_ROOT}/scratch/ccache${_master}")
         # Visual Studio's bundled ninja spends ~12 ms of its single thread per cache hit on the /showIncludes output
         # (ccache waits on the pipe meanwhile): about 4x MSYS2's or Qt's ninja, 61-82 s vs 53 s for a full build
         # from the cache on the Windows build host (2026-11-28). Only a hint: the ninja is the caller's choice

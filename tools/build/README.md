@@ -139,7 +139,8 @@ on by default; the build hosts run ccache 4.14.3). Two layers:
   -DBUILD_C-ARES=OFF -DUNREAL_DEBUG_INFO=lines`, Qt's `CMAKE_PREFIX_PATH` (`msvc2022_64` / `mingw_64`), for MSVC
   `-DCMAKE_MAKE_PROGRAM=C:/Qt/Tools/Ninja/ninja.exe`.
 - **What makes a cache shareable** (set on the launcher's command line, above any `ccache.conf`): `base_dir` = the
-  checkout's root, `hash_dir=false`, `depend_mode=true`. Precompiled headers are off with ccache: a PCH holds absolute
+  checkout's root (`-DUNREAL_CCACHE_BASE_DIR=OFF` leaves it out: the release CI's PGO jobs, where GCC rejects the
+  profile of objects compiled through it), `hash_dir=false`, `depend_mode=true`. Precompiled headers are off with ccache: a PCH holds absolute
   paths and ccache hashes its bytes, so its users never hit in another checkout; `core`'s `stdafx.h` is included in
   each source instead (`unreal_precompile_headers()`), costing about 0.3-0.6 s per `core` source on a miss. MSVC
   writes debug info into the objects (`/Z7`): ccache cannot cache `/Zi`.

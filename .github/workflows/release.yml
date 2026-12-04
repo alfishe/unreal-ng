@@ -154,10 +154,10 @@ jobs:
         with:
           submodules: recursive
 
-      # The instrumented build compiles through ccache (the cache of the last master release). The build with the
-      # profile cannot hit (the profile changes every run) but stays on ccache: base_dir makes ccache pass relative
-      # source paths, and GCC rejects a profile whose file names differ from the instrumented objects' (an error,
-      # coverage-mismatch)
+      # The instrumented build compiles through ccache (the cache of the last master release); the build with the
+      # profile cannot hit (the profile changes every run). Without base_dir (UNREAL_CCACHE_BASE_DIR=OFF, the runner's
+      # checkout path never changes): with it GCC rejects the profile (coverage-mismatch), on Windows even when both
+      # passes go through ccache
       - uses: ./.github/actions/ccache
         if: env.PGO_TRAINING == 'ON'
         with:
@@ -194,6 +194,7 @@ jobs:
             -DUNREAL_TUI_SDL_REQUIRED=ON \
             -DUNREAL_PACKAGE_BASENAME=UnrealNG-Suite-Linux-x86_64 \
             -DUNREAL_CCACHE_SIZE=2G \
+            -DUNREAL_CCACHE_BASE_DIR=OFF \
             -DUNREAL_PGO=${{ env.PGO_TRAINING == 'ON' && 'GENERATE' || '' }}
 
       # Profile-guided build (cmake/Pgo.cmake, tools/pgo/README.md): an instrumented unreal-qt, its training run,
@@ -537,10 +538,10 @@ jobs:
         with:
           submodules: recursive
 
-      # The instrumented build compiles through ccache (the cache of the last master release). The build with the
-      # profile cannot hit (the profile changes every run) but stays on ccache: base_dir makes ccache pass relative
-      # source paths, and GCC rejects a profile whose file names differ from the instrumented objects' (an error,
-      # coverage-mismatch)
+      # The instrumented build compiles through ccache (the cache of the last master release); the build with the
+      # profile cannot hit (the profile changes every run). Without base_dir (UNREAL_CCACHE_BASE_DIR=OFF, the runner's
+      # checkout path never changes): with it GCC rejects the profile (coverage-mismatch), on Windows even when both
+      # passes go through ccache
       - uses: ./.github/actions/ccache
         id: ccache
         if: env.PGO_TRAINING == 'ON'
@@ -580,7 +581,8 @@ jobs:
           CCACHE_PROGRAM='${{ steps.ccache.outputs.program }}'
           CCACHE_ARGS=()
           if [ -n "$CCACHE_PROGRAM" ]; then
-            CCACHE_ARGS=(-DUNREAL_CCACHE_PROGRAM="$(cygpath -m "$CCACHE_PROGRAM")" -DUNREAL_CCACHE_SIZE=2G)
+            CCACHE_ARGS=(-DUNREAL_CCACHE_PROGRAM="$(cygpath -m "$CCACHE_PROGRAM")" -DUNREAL_CCACHE_SIZE=2G
+              -DUNREAL_CCACHE_BASE_DIR=OFF)
           fi
           cmake -B build -G Ninja "${CCACHE_ARGS[@]}" \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
