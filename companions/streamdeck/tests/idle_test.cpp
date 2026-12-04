@@ -1,6 +1,7 @@
 // The data directory ($data: where it is looked for, in which order, how paths resolve), picture references with a
 // region (#xywh=), and the idle scenario: valid for every model, every picture it names exists, its strip and its
 // logo keys are drawn (not black). Uses the repository's data/streamdeck/themes/unrealng; no hardware.
+#include "testscratch.h"
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
@@ -267,7 +268,7 @@ void TestIdleRender()
 void TestIdle()
 {
     std::printf("idle scenario, data directory\n");
-    const fs::path t = fs::temp_directory_path() / "sdb-idle-test";
+    const fs::path t = sdbtest::ScratchDir() / "sdb-idle-test";
     std::error_code ec;
     fs::remove_all(t, ec);
     fs::create_directories(t);

@@ -102,6 +102,9 @@ file(GLOB SD_TEST_SOURCES CONFIGURE_DEPENDS ${SD_DIR}/tests/*.cpp)
 add_executable(streamdeck-tests EXCLUDE_FROM_ALL ${SD_TEST_SOURCES})
 target_compile_options(streamdeck-tests PRIVATE ${SD_WARNINGS})
 target_link_libraries(streamdeck-tests PRIVATE sdb)
+# TestPathHelper (tests/testscratch.cpp): files the tests write go under the repository's scratch/, never the system
+# temp directory
+target_include_directories(streamdeck-tests PRIVATE ${SD_DIR}/../../core/tests)
 # the source tree's data/ (the shipped catalogue, $data paths; not a copy in bin/) and the generator's fixture
 # (absolute paths: only on the two sources that read them, so the other test objects stay the same in every checkout
 # and come from the shared compiler cache in a new worktree or clone)

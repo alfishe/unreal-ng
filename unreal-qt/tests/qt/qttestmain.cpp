@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include "common/encoderconfig.h"
+#include "_helpers/testpathhelper.h"
 
 #ifdef UNREAL_VULKAN
 #include "sharedvulkandevice.h"
@@ -13,6 +14,9 @@
 
 int main(int argc, char** argv)
 {
+    // The temp directory is this process's scratch folder (QTemporaryDir, QDir::tempPath, the code under test): never
+    // the system temp directory (core/tests/main.cpp)
+    TestPathHelper::RedirectTempToScratch();
     // UNREAL_QT_TEST_PLATFORM=cocoa (or xcb, windows) runs the suites on the real platform: real fonts and metrics,
     // for the checks that depend on them (InkCentre_Test). Default: offscreen
     const QByteArray platform = qgetenv("UNREAL_QT_TEST_PLATFORM");
@@ -24,7 +28,7 @@ int main(int argc, char** argv)
         qputenv("QT_QPA_FONTDIR", qgetenv("WINDIR") + "\\Fonts");
 #endif
     QApplication app(argc, argv);
-    // Settings of their own, in a folder that goes away, never the user's: an INI file on every platform. Without an
+    // Settings of their own, in a folder that goes away (under scratch/), never the user's: an INI file on every platform. Without an
     // organization name QSettings() writes nothing on Windows (the registry), so a choice kept per model was lost there
     QTemporaryDir settingsFolder;
     QCoreApplication::setOrganizationName(QStringLiteral("Unreal-NG-Tests"));

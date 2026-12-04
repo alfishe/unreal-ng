@@ -1,4 +1,5 @@
 // Scenario documents in JSON / YAML / CSV / TSV: every format round-trips to the same scenario.
+#include "testscratch.h"
 #include <filesystem>
 #include <string>
 
@@ -106,7 +107,7 @@ void TestIo()
           err.find("two roots") != std::string::npos);
     CHECK(!io::Deserialize("a: [1,\n", io::Format::Yaml, &err));
     // files: the extension picks the format; saving is atomic
-    const auto dir = std::filesystem::temp_directory_path() / "sdb-io-test";
+    const auto dir = sdbtest::ScratchDir() / "sdb-io-test";
     std::filesystem::create_directories(dir);
     for (const char* ext : {"json", "yaml", "yml", "csv", "tsv"})
     {

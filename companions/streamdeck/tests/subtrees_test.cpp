@@ -1,4 +1,5 @@
 // Subtrees between files: export, import (as a menu / merged items), includes (links) with prefixes, cycles, inlining.
+#include "testscratch.h"
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -83,7 +84,7 @@ void TestSubtrees()
                .ok);  // not a document
 
     // includes (links)
-    const auto dir = std::filesystem::temp_directory_path() / "sdb-include-test";
+    const auto dir = sdbtest::ScratchDir() / "sdb-include-test";
     std::filesystem::create_directories(dir / "lib");
     Write(dir / "lib" / "debug.deck.yaml", frag);
     json host = json::parse(R"({ "name": "host", "model": "plusxl", "root": { "id": "home", "type": "menu", "items": [

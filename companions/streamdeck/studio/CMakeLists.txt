@@ -73,8 +73,8 @@ add_dependencies(unreal-streamdeck-studio unreal-streamdeck)
 
 # ---------------------------------------------------------------- tests (no window: offscreen)
 add_executable(streamdeck-studio-tests EXCLUDE_FROM_ALL
-    ${SD_STUDIO}/tests/studio_test.cpp ${SD_STUDIO}/tests/editor_test.cpp)
+    ${SD_STUDIO}/tests/studio_test.cpp ${SD_STUDIO}/tests/editor_test.cpp ${SD_DIR}/tests/testscratch.cpp)
 set_target_properties(streamdeck-studio-tests PROPERTIES AUTOMOC ON)
-target_include_directories(streamdeck-studio-tests PRIVATE ${SD_DIR}/tests)
+target_include_directories(streamdeck-studio-tests PRIVATE ${SD_DIR}/tests ${SD_DIR}/../../core/tests)
 target_compile_options(streamdeck-studio-tests PRIVATE ${SD_WARNINGS})
 target_link_libraries(streamdeck-studio-tests PRIVATE sdb-studio-editor)

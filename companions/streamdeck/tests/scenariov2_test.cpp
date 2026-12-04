@@ -1,6 +1,7 @@
 // Scenario format v2 (docs/inprogress/2026-10-19-streamdeck-integration/scenarios.md): parse, validate, serialize,
 // v1 -> v2 conversion, the action kind (call mapping, the REST fallback), path roots, the catalogue check, the runtime's
 // held actions, state-bound faces, contexts on menus and the activity flash; the generator's fixture output.
+#include "testscratch.h"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -349,7 +350,7 @@ void TestScenarioV2()
     // ---- Execute: substitution, path roots of params, the default host
     {
         CallHost host;
-        const fs::path dir = fs::temp_directory_path() / "sdb-v2-scenario";
+        const fs::path dir = sdbtest::ScratchDir() / "sdb-v2-scenario";
         json step = json::parse(
             R"({"kind":"multi","steps":[{"kind":"action","id":"media.open","value":{"path":"$scenario/a.tap"}},
                                          {"kind":"action","id":"ttd.seek_by","value":{"d":"$ticks","rate":"$rate"}}]})");
@@ -378,7 +379,7 @@ void TestScenarioV2()
 
     // ---- path roots
     {
-        const fs::path t = fs::temp_directory_path() / "sdb-v2-roots";
+        const fs::path t = sdbtest::ScratchDir() / "sdb-v2-roots";
         fs::remove_all(t);
         fs::create_directories(t / "data" / "streamdeck");
         fs::create_directories(t / "testdata" / "loaders");

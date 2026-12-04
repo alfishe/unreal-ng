@@ -365,6 +365,34 @@ public:
         return fullPath.string();
     }
 
+    /// @brief Point this process's temp directory at <process scratch>/tmp.
+    ///
+    /// Sets TMPDIR, TMP and TEMP (the variables std::filesystem::temp_directory_path, Qt's QDir::tempPath and
+    /// QTemporaryDir, mkstemp and GetTempPath read), so code a test reaches - screenshots, recordings, the process temp
+    /// folder, QTemporaryDir - and every child process it starts write under scratch/ and go away with the process's
+    /// scratch folder: a test never writes to the system temp directory. Call it first in a test program's main(),
+    /// before anything asks for the temp directory.
+    static fs::path RedirectTempToScratch()
+    {
+        const fs::path temp = GetProcessScratchDir() / "tmp";
+        std::error_code ec;
+        fs::create_directories(temp, ec);
+#ifdef _WIN32
+        const std::wstring value = temp.wstring();
+        for (const wchar_t* name : {L"TMP", L"TEMP", L"TMPDIR"})
+        {
+            _wputenv_s(name, value.c_str());  // the CRT's copy and the process environment (GetTempPath, children)
+        }
+#else
+        const std::string value = temp.string();
+        for (const char* name : {"TMPDIR", "TMP", "TEMP"})
+        {
+            setenv(name, value.c_str(), 1);
+        }
+#endif
+        return temp;
+    }
+
     /// @brief Get absolute path for a test scratch artifact.
     ///
     /// The same as GetUniqueTestScratchPath(): the path lies in the per-process scratch directory. It used to be

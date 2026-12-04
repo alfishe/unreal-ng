@@ -1,6 +1,7 @@
 // Stream Deck Studio without a window: the device wire v2 client (Join, Welcome and its errors, replay, input both
 // ways, own-role feature reports, Leave, reconnect) against a small fake daemon in this process, and the --listen v1
 // server. Qt offscreen, one thread; waits spin the event loop until a condition holds (no sleeps).
+#include "testscratch.h"
 #include <QApplication>
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -453,6 +454,7 @@ void TestEditor();  // editor_test.cpp
 
 int main(int argc, char** argv)
 {
+    sdbtest::RedirectTempToScratch();  // QTemporaryDir and the code under test write under scratch/
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);  // widgets: the editor tests (editor_test.cpp)
     TestJoinPayload();

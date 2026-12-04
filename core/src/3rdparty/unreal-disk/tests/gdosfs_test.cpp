@@ -165,7 +165,7 @@ TEST(GdosFs_Test, WriteCodeAfterTheLastFile)
     ASSERT_TRUE(fs.Read(f, back, error)) << error;
     EXPECT_EQ(back, body);
 
-    const std::string path = ::testing::TempDir() + "gdos-write.mgt";
+    const std::string path = (unrealdisk::testing::ScratchFolder("gdos-write") / "gdos-write.mgt").string();
     const FloppySaveResult saved = FloppyFormats::Save({}, *disk, path, false);
     ASSERT_TRUE(saved.saved) << saved.reason;
     std::ifstream in(path, std::ios::binary);

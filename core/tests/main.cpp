@@ -68,6 +68,9 @@ static void PinTimeZone()
 int main(int argc, char **argv)
 {
   PinTimeZone();
+  // The temp directory is this process's scratch folder: nothing a test or the code under test writes "to temp" lands
+  // in the system temp directory, and it goes away with the process
+  TestPathHelper::RedirectTempToScratch();
   // No wall clock in a test: the adaptive turbo render decimation measures the host's speed, so two machines under
   // load skipped different frames. Every loop of this process uses the fixed cadence
   MainLoop::AdaptiveDefault() = false;

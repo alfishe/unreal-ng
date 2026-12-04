@@ -15,12 +15,7 @@ inline std::string TestDataPath(const std::string& relative)
     return std::string(TestDataDir()) + "/" + relative;
 }
 
-/// A fresh folder under the system temp directory for one test
-inline std::filesystem::path ScratchFolder(const std::string& name)
-{
-    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "unreal-disk-tests" / name;
-    std::filesystem::remove_all(folder);
-    std::filesystem::create_directories(folder);
-    return folder;
-}
+/// A fresh folder for one test under the repository's scratch/ (next to testdata/), in a folder of this process that
+/// goes away when it ends: never the system temp directory
+std::filesystem::path ScratchFolder(const std::string& name);
 }  // namespace unrealdisk::testing

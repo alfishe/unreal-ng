@@ -131,7 +131,7 @@ Full guide: [`core/tests/README.md`](core/tests/README.md). Non-negotiables:
 - **About 10 ms per test, integration under 1 s**: full variants behind `TestTier::Long()` (`UNREAL_LONG_TESTS=1`, CI runs it)
 - **Stop looping once assertion passes** - keep diagnostics on failure path
 - **`EnableTurboMode()`** on boot-bound tests (not when asserting on pixels)
-- **Scratch files**: `TestPathHelper::GetUniqueTestScratchPath()`
+- **Scratch files**: `TestPathHelper::GetUniqueTestScratchPath()`; never the system temp (test `main()` calls `RedirectTempToScratch()`)
 - **Avoid `vector::resize(n,0)`** on large buffers - use `ZeroInitBuffer`
 - **Second thread in a test**: wait for it to start, bound the loop by both sides, assert the race happened ([concurrency tests](core/tests/README.md#concurrency-tests))
 - **A test checks behavior, not speed**: no wall-clock thresholds (`EXPECT_LT(ms, 20)`), no "at most N Hz"; a speed-up is proven by an A/B measurement in the report, not by a test. Count what happened instead (calls, paints, tries, bytes)

@@ -3,6 +3,7 @@
 // released ends a daemon its parents started, never one started by hand), the routes on the automation planes; the
 // pairing against a fake host (pending, approved: the token in the companion file; refused, unreachable), the
 // strip's lines, and the deck's tap on a notice.
+#include "testscratch.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -61,7 +62,7 @@ struct NullTransport final : Transport
 fs::path Scratch(const std::string& name)
 {
     static int counter = 0;
-    const fs::path dir = fs::temp_directory_path() /
+    const fs::path dir = sdbtest::ScratchDir() /
                          ("sdb-life-" + std::to_string(life::CurrentPid()) + "-" + std::to_string(++counter));
     fs::create_directories(dir);
     return dir / name;

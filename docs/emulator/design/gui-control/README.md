@@ -59,13 +59,15 @@ owner-only and removed when the host stops; an entry whose process is gone is sk
 
 ```json
 {"id": "41234", "pid": 41234, "program": "unreal-qt", "version": "…", "protocol": 1,
- "socket": "/var/folders/…/unreal-gui-41234-3fa9c1", "started": 1794093637000,
+ "socket": "/var/folders/…/ug-3fa9c1d2", "started": 1794093637000,
  "endpoints": ["http://127.0.0.1:8090"], "tcp_port": 9300, "tcp_bind": ""}
 ```
 
 `endpoints` are the emulator WebAPIs the program serves: where a client crosses from a window to its machine.
 
-The id is the pid; a second host in one process gets `<pid>-1`. The local socket accepts the same user only. A TCP
+The id is the pid; a second host in one process gets `<pid>-1`. The local socket is `ug-<8 random hex digits>` in the
+temp folder: short, as a Unix socket path is at most 103 bytes on macOS (107 on Linux) and a test's temp folder lies
+deep in its checkout's `scratch/`; clients take it from the discovery file. It accepts the same user only. A TCP
 listener opens only on request ([§8](#8-settings)), on all interfaces unless bound to one, and **without
 authentication** for now: the host logs that once.
 

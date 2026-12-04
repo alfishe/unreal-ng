@@ -1,4 +1,5 @@
 // Hardware-free unit tests: model table, golden report bytes, input parsing, image ops, LCD mapping, theme upload.
+#include "testscratch.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -559,7 +560,7 @@ void TestTheme()
 {
     std::puts("theme");
     namespace fs = std::filesystem;
-    const fs::path dir = fs::temp_directory_path() / "sdb_theme_test";
+    const fs::path dir = sdbtest::ScratchDir() / "sdb_theme_test";
     fs::remove_all(dir);
     fs::create_directories(dir / "k");
     auto writeBmp = [&](const fs::path& p, const Rgb& im) {
@@ -797,7 +798,7 @@ void TestDebuggerScenes()
 
     // theme with a grid + fit
     namespace fs = std::filesystem;
-    const fs::path dir = fs::temp_directory_path() / "sdb_theme_grid";
+    const fs::path dir = sdbtest::ScratchDir() / "sdb_theme_grid";
     fs::remove_all(dir);
     fs::create_directories(dir);
     {
@@ -906,6 +907,7 @@ void TestEmulation()
 
 int main()
 {
+    sdbtest::RedirectTempToScratch();  // the code under test writes under scratch/, never the system temp
     TestModels();
     TestProtocol();
     TestInput();

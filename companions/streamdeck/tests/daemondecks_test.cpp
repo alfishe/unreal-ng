@@ -1,6 +1,7 @@
 // The daemon's logical decks and their automation routes: the deck list, brightness per deck, a scenario per deck
 // (the others keep theirs), the start scenario back, watched files, loads asked for by a runtime, MCP over the same
 // routes. Runtimes on null transports, no hardware, no network.
+#include "testscratch.h"
 #include "sdb/daemondecks.h"
 
 #include <filesystem>
@@ -109,7 +110,7 @@ Reply Call(const automation::Api& api, const std::string& method, const std::str
 
 void TestDaemonDecks()
 {
-    const fs::path dir = fs::temp_directory_path() / "sdb-daemondecks-test";
+    const fs::path dir = sdbtest::ScratchDir() / "sdb-daemondecks-test";
     fs::create_directories(dir);
     const fs::path mine = dir / "mine.deck.json", broken = dir / "broken.deck.json";
     WriteScenario(mine, "mine");

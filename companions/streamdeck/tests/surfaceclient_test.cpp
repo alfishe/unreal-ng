@@ -3,6 +3,7 @@
 // (the executor from another thread, the REST fallback without a socket), ctx, target, activity, a second deck and
 // its bye, a refused view target, reconnect after a drop, revoked and a new token. Then the pieces it feeds: readout
 // paths, a scenario's needs, the runtime's live state and the strip's timeline.
+#include "testscratch.h"
 #include "sdb/surfaceclient.h"
 
 #include <algorithm>
@@ -337,7 +338,7 @@ void TestRevokedAndNewToken()
 {
     net::EventLoop loop;
     FakeHost host(loop);
-    const auto file = std::filesystem::temp_directory_path() / "sdb-surface-revoke-test.json";
+    const auto file = sdbtest::ScratchDir() / "sdb-surface-revoke-test.json";
     std::filesystem::remove(file);
     surface::Client client(loop, Options(host, file.string()));
     auto deck = Sink(false);

@@ -24,6 +24,10 @@
 #include <atomic>
 #include <utility>
 
+#ifndef Q_OS_WIN
+#include <sys/un.h>
+#endif
+
 namespace guicontrol
 {
 
@@ -116,16 +120,33 @@ bool Host::Start(QString* error)
     // A host killed by a signal leaves its file behind: clients skip it, the next host removes it
     discovery::RemoveStale(directory);
 
-    // A random suffix: a stale socket of a crashed host never blocks the name, another user's never collides
-    const QString name = QStringLiteral("unreal-gui-%1-%2")
-                             .arg(_id)
-                             .arg(QRandomGenerator::global()->generate() & 0xFFFFFF, 6, 16, QChar('0'));
+    // A short random name: a Unix socket path is at most 103 bytes (macOS; 107 on Linux) with its folder, and the temp
+    // folder of a test is deep in its checkout's scratch/. Clients take the path from the discovery file, never build
+    // it. Random: a stale socket of a crashed host never blocks the name, another user's never collides (one more try
+    // when it does)
     _local = new QLocalServer(this);
     _local->setSocketOptions(QLocalServer::UserAccessOption);
-    if (!_local->listen(name))
+    bool listening = false;
+    QString name;
+    for (int attempt = 0; attempt < 3 && !listening; ++attempt)
+    {
+        name = QStringLiteral("ug-%1").arg(QRandomGenerator::global()->generate(), 8, 16, QChar('0'));
+        listening = _local->listen(name);
+    }
+    if (!listening)
     {
         if (error != nullptr)
+        {
             *error = _local->errorString();
+#ifndef Q_OS_WIN
+            const QByteArray path = QFile::encodeName(QDir::cleanPath(QDir::tempPath()) + QLatin1Char('/') + name);
+            if (path.size() >= static_cast<qsizetype>(sizeof(sockaddr_un::sun_path)))
+                *error = QStringLiteral("the socket path is too long (%1 bytes, at most %2): %3")
+                             .arg(path.size())
+                             .arg(sizeof(sockaddr_un::sun_path) - 1)
+                             .arg(QString::fromLocal8Bit(path));
+#endif
+        }
         delete _local;
         _local = nullptr;
         return false;

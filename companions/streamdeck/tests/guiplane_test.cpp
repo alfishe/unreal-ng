@@ -1,6 +1,7 @@
 // The daemon's GUI control plane client (sdb/guiplane.h) against a fake host: the call and its answer between events,
 // a refusal with its message, a reconnect after the program restarted, the host chosen by its WebAPI endpoint from
 // the discovery files, the root state's readouts, a real Unix socket (POSIX), and the `gui` kind of a scenario step.
+#include "testscratch.h"
 #include "sdb/guiplane.h"
 
 #include <atomic>
@@ -138,7 +139,7 @@ void TestDiscovery()
     CHECK(gui::SameEndpoint("http://127.0.0.1:8090/api", "HTTP://127.0.0.1:8090"));
     CHECK(!gui::SameEndpoint("http://127.0.0.1:8090", "http://127.0.0.1:8091"));
 
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "sdb-guiplane-test";
+    const std::filesystem::path dir = sdbtest::ScratchDir() / "sdb-guiplane-test";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
     auto write = [&](const std::string& id, long long pid, const std::string& endpoint) {
@@ -172,11 +173,14 @@ void TestDiscovery()
 // A real Unix socket and a host thread that answers one call
 void TestUnixSocket()
 {
-    const std::string path = (std::filesystem::temp_directory_path() / "sdb-guiplane.sock").string();
+    const std::string path = (sdbtest::ScratchDir() / "gp.sock").string();  // short: the path holds 103 / 107 bytes
     ::unlink(path.c_str());
     const int server = ::socket(AF_UNIX, SOCK_STREAM, 0);
     sockaddr_un address{};
     address.sun_family = AF_UNIX;
+    CHECK(path.size() < sizeof(address.sun_path));  // a socket path is at most 103 (macOS) / 107 (Linux) bytes
+    if (path.size() >= sizeof(address.sun_path))
+        return;
     std::memcpy(address.sun_path, path.c_str(), path.size() + 1);
     CHECK(::bind(server, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0);
     CHECK(::listen(server, 1) == 0);

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #ifndef _WIN32
 #include <fcntl.h>
 #include <sys/file.h>
@@ -87,7 +88,10 @@ public:
 #ifndef _WIN32
         if (serial.empty())
             return;
-        std::string name = "/tmp/streamdeck-";
+        // In TMPDIR when it is set (macOS: one per user, the same for all of its processes; a test points it at its
+        // scratch folder), else /tmp, as daemonlife.cpp does for its lock
+        const char* tmp = std::getenv("TMPDIR");
+        std::string name = std::string(tmp != nullptr && *tmp != '\0' ? tmp : "/tmp") + "/streamdeck-";
         for (char c : serial)
             name += std::isalnum(static_cast<unsigned char>(c)) ? c : '_';
         name += ".lock";
