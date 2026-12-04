@@ -154,8 +154,10 @@ jobs:
         with:
           submodules: recursive
 
-      # The instrumented build compiles through ccache (the cache of the last master release); the build with the
-      # profile cannot hit (the profile changes every run) and compiles without it
+      # The instrumented build compiles through ccache (the cache of the last master release). The build with the
+      # profile cannot hit (the profile changes every run) but stays on ccache: base_dir makes ccache pass relative
+      # source paths, and GCC rejects a profile whose file names differ from the instrumented objects' (an error,
+      # coverage-mismatch)
       - uses: ./.github/actions/ccache
         if: env.PGO_TRAINING == 'ON'
         with:
@@ -216,8 +218,6 @@ jobs:
         run: python3 tools/pgo/train.py build/bin/unreal-qt --profile-dir build/pgo
 
       - name: Build
-        env:
-          CCACHE_DISABLE: 1
         run: |
           if [ "$PGO_TRAINING" = ON ]; then cmake -S . -B build -DUNREAL_PGO=USE; fi
           cmake --build build --parallel
@@ -537,8 +537,10 @@ jobs:
         with:
           submodules: recursive
 
-      # The instrumented build compiles through ccache (the cache of the last master release); the build with the
-      # profile cannot hit (the profile changes every run) and compiles without it
+      # The instrumented build compiles through ccache (the cache of the last master release). The build with the
+      # profile cannot hit (the profile changes every run) but stays on ccache: base_dir makes ccache pass relative
+      # source paths, and GCC rejects a profile whose file names differ from the instrumented objects' (an error,
+      # coverage-mismatch)
       - uses: ./.github/actions/ccache
         id: ccache
         if: env.PGO_TRAINING == 'ON'
@@ -624,8 +626,6 @@ jobs:
 
       - name: Build
         shell: msys2 {0}
-        env:
-          CCACHE_DISABLE: 1
         run: |
           if [ "$PGO_TRAINING" = ON ]; then cmake -S . -B build -DUNREAL_PGO=USE; fi
           cmake --build build --parallel
