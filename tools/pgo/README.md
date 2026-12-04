@@ -40,10 +40,10 @@ a release builds without LTO (`cmake/Lto.cmake` turns it off while `UNREAL_PGO=G
 it back on. The profile is the same: measured 2026-12-02 on one commit, LTO instrumented build (A) against non-LTO
 (B), each followed by its training run and the LTO `USE` build:
 
-| | Apple Clang (.20) | gcc 14 (.74) |
+| | Apple Clang (macOS arm64) | gcc 14 (Linux x86_64) |
 |---|---|---|
-| Instrumented build of `unreal-qt` (half the cores, no ccache) | 333 -> 258 s | 359 -> 305 s |
-| Training run | 63 -> 65 s | 1058 -> 591 s |
+| Instrumented build of `unreal-qt` (no ccache) | -23 % | -15 % |
+| Training run | the same | -44 % |
 | Profile | every function of A's profile is in B's with the same CFG hash (75 988); B also has 7 922 functions the LTO link of A dropped | no coverage mismatch in the `USE` build (an error with GCC) |
 | `ab.py` of the two `USE` builds, 5 rounds, median | +1.1 % (inside the A spread) | -3.0 % (inside the A spread) |
 
@@ -57,9 +57,9 @@ The gain is measured on the **held-out set** of `corpus.py`: programs of every f
 flipped each round; a row is the best round of each package. The change of the medians is printed beside it, and the
 A spread is the plain package's own round-to-round noise (a change inside it is no change).
 
-2026-12-01, one commit, change of ms per frame with PGO (best rounds; gcc on .74: medians, see below):
+2026-12-01, one commit, change of ms per frame with PGO (best rounds; gcc on Linux: medians, see below):
 
-| Held-out scenario | Apple Clang (.20) | MSVC (.40) | MinGW gcc (.40) | gcc (.74) |
+| Held-out scenario | Apple Clang (macOS arm64) | MSVC (Windows x86_64) | MinGW gcc (Windows x86_64) | gcc (Linux x86_64) |
 |-------------------|------------------:|-----------:|----------------:|----------:|
 | RZX `garfield` (48K) | -24 % | -25 % | -26 % | -19 % |
 | RZX `ericfloaters` | -27 % | -33 % | -33 % | -23 % |
@@ -79,22 +79,21 @@ A spread is the plain package's own round-to-round noise (a change inside it is 
 | Sprinter boot, frames 300-1300 | -5 % | -27 % | -19 % | -12 % |
 | Next boot, frames 300-1300 | -27 % | -37 % | -36 % | -25 % |
 | **Mean** | **-18 %** | **-24 %** | **-22 %** | **-20 %** |
-| Training run | 54 s | 1262 s | 408 s | 968 s |
+| Training run on the CI runners | 2 min | 15-22 min | 3-4 min | 7 min |
 | Rounds, A spread | 8, 1-6 % | 6, 3-67 % | 6, 5-14 % | 10, 26-70 % |
 
-No held-out scenario is slower on any toolchain. The hosts: .20 an M3 Ultra (macOS arm64); .40 a 64-core Zen 2
-(Windows x86_64, MSVC 2022 and MSYS2 MinGW); .74 a dual Xeon E5-2696 v4 with its desktop in use, whose round-to-round
-noise is large (20-70 %), so its column gives the change of the medians of 10 rounds (best rounds: mean -22 %).
+No held-out scenario is slower on any toolchain. The Linux machine was in use meanwhile and its round-to-round noise
+is large (20-70 %), so its column gives the change of the medians of 10 rounds (best rounds: mean -22 %).
 
 Two findings shaped the training:
 
 - With the Sprinter trained by its boot alone (about 50 frames), gcc built the Sprinter boot **slower** with PGO
-  (+18 % median over 10 rounds on .74). A training scenario that boots DSS from the floppy and draws Flex Navigator
+  (+18 % median over 10 rounds). A training scenario that boots DSS from the floppy and draws Flex Navigator
   with the accelerator turned it into -12 %.
 - On every toolchain a family left to the boots is a risk: the profile marks its code cold. A held-out scenario that
   gets slower is answered with a training scenario for its family, never by moving it into the training.
 
-The pictures are byte-identical with and without PGO: on .20, every non-boot scenario of both sets (40) was captured at
+The pictures are byte-identical with and without PGO: on macOS arm64, every non-boot scenario of both sets (40) was captured at
 its last frame in both packages, and the 40 pairs are identical pixel for pixel. PGO changes the layout and the
 inlining of the code, never what the code computes.
 

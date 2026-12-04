@@ -46,19 +46,19 @@ training's CPU time. Each scenario runs for a time budget (frames are only its u
 most a tenth. The budgets live in one table next to the scenarios, so a reviewer sees the mix.
 
 **DOOM leaves the training.** `DOOM.ELF` stays where it is (`testdata/vdac4`, on master), `DOOM1.WAD` and
-`_DOOM.SPG` are not added. DOOM is still timed by hand as a held-out VDAC4 check on the build hosts, from the
-owner's NAS copy, not from the repository.
+`_DOOM.SPG` are not added. DOOM is still timed by hand as a held-out VDAC4 check, from a copy outside the
+repository.
 
 ## 3. Proving the gain
 
 `tools/pgo/ab.py` (new) runs the held-out set on two packages of the same commit, PGO and plain LTO, interleaved, three
 rounds or more, and prints ms per frame per scenario with the A/A spread of the plain build next to it.
 
-| Host | Toolchain |
+| Platform | Toolchain |
 |---|---|
-| .20 (macOS arm64) | Apple Clang |
-| .40 (Windows x86_64) | MSVC, MinGW gcc |
-| .74 (Linux x86_64) | gcc |
+| macOS arm64 | Apple Clang |
+| Windows x86_64 | MSVC, MinGW gcc |
+| Linux x86_64 | gcc |
 
 **Accepted when**, on every toolchain: the held-out mean is faster; no held-out scenario is slower by more than its
 A/A spread; the pictures are byte-identical with and without PGO (PGO never changes what the code computes); the
@@ -68,9 +68,9 @@ training stays within the CI budget (at most the current training time plus half
 
 | # | Phase | Done when |
 |---|---|---|
-| P1 | The mechanism from `pgo-ci` on master's base, without the DOOM files (`Pgo.cmake`, CMake hooks next to ccache / lld, workflow, `train.py`, README) | an instrumented build trains with the current workload minus DOOM on .20 |
-| P2 | The corpus: a scenario table (family, set, model, file, how it is driven, time budget) read by `train.py`; RZX playback, tape at real speed, disk boot, card programs | `train.py --list` shows the mix; one training run on each host |
-| P3 | `ab.py` and the held-out measurement on the three hosts | the acceptance of section 3, figures in `tools/pgo/README.md` |
+| P1 | The mechanism from `pgo-ci` on master's base, without the DOOM files (`Pgo.cmake`, CMake hooks next to ccache / lld, workflow, `train.py`, README) | an instrumented build trains with the current workload minus DOOM on macOS |
+| P2 | The corpus: a scenario table (family, set, model, file, how it is driven, time budget) read by `train.py`; RZX playback, tape at real speed, disk boot, card programs | `train.py --list` shows the mix; one training run on each platform |
+| P3 | `ab.py` and the held-out measurement on the three platforms | the acceptance of section 3, figures in `tools/pgo/README.md` |
 | P4 | Release workflow with the new training, the old figures replaced, branch `pgo-ci` deleted | a CI release run green on every package |
 
 ## 5. Status
@@ -79,8 +79,8 @@ training stays within the CI budget (at most the current training time plus half
 |---|---|
 | P1 | done: the mechanism on master's base, no DOOM files |
 | P2 | done, reworked after the first measurements (below): `corpus.py` with frame budgets from `REFERENCE_MS`, `train.py --list / --only / --quick / --calibrate`, `expect` checks of the sound cards |
-| P3 | done 2026-12-01 on all four toolchains: held-out mean Apple Clang -18 %, MSVC -24 %, MinGW -22 %, gcc -20 % (median of 10 rounds), none slower; pictures byte-identical (40 of 40, .20). Figures in `tools/pgo/README.md` |
-| P4 | open: a CI release run with the new training |
+| P3 | done 2026-12-01 on all four toolchains: held-out mean Apple Clang -18 %, MSVC -24 %, MinGW -22 %, gcc -20 % (median of 10 rounds), none slower; pictures byte-identical (40 of 40, macOS arm64). Figures in `tools/pgo/README.md` |
+| P4 | done 2026-12-01: CI release runs green on every package (training on the runners: MSVC 22 min, Linux 7, MinGW 4, macOS arm64 2; within the budget of section 3); `pgo-ci` deleted. Follow-up 2026-12-03: the GCC / Clang instrumented build goes without LTO and macOS x86_64 without PGO, the release from 186 to 124 minutes (`tools/pgo/README.md`) |
 
 What changed against sections 2-3 while measuring:
 
@@ -89,21 +89,20 @@ What changed against sections 2-3 while measuring:
 | Budgets in **frames** (share of 20 s of plain-build CPU time divided by the scenario's reference ms per frame), not wall time | instrumentation slows paths unevenly by toolchain (Clang 1.2x, gcc 15x, MSVC 40x): a fixed wall time gave MSVC about 150 frames per scenario, a tape still in its pilot tone |
 | Demo family from Pentagon snapshots (`insult-1`, `s4b-1`, `7threality`; held out `earshaver-1`, `atebit`) instead of the TZX demos | the TZX demos use custom loaders that fasttape does not serve; their loading ate the whole budget |
 | Sound programs driven to their card: `keys` (menu ENTER, tune key), `media` (MP3 folder on the NeoGS SD card), MoonSound on the Scorpion, `expect` mixer sources checked at the end | several programs sat in a menu or played on the AY; a program that never reached its card trained nothing of it |
-| Sprinter training scenario (DSS floppy boot, Flex Navigator drawn with the accelerator) | trained by its boot alone, the Sprinter boot was +18 % slower with gcc PGO (10-round median on .74); with the scenario -12 % |
+| Sprinter training scenario (DSS floppy boot, Flex Navigator drawn with the accelerator) | trained by its boot alone, the Sprinter boot was +18 % slower with gcc PGO (10-round median); with the scenario -12 % |
 | The tape plays before `LOAD ""` is typed | the ROM could reach LD-BYTES before the script paused the machine; with the tape stopped the fasttape trap declined and the block loaded from the signal at real speed (about every other run on Windows) |
 | `train.py` removes the profile files of an earlier run | a rerun in the same build directory added to the old profile |
 
 Notes on the measurement:
 
-- .74 (gcc) is a NUMA desktop in use; A/A spread 20-70 % per round. Its figures are the medians of 10 rounds;
+- The gcc machine (Linux, two NUMA nodes) was in use; A/A spread 20-70 % per round. Its figures are the medians of 10 rounds;
   pinning to one node (`numactl`) did not reduce the noise. Its last run still typed `LOAD ""` before the tape
   played (the change above came after); the training set and frames were the same.
 - MinGW with ccache: the `USE` build failed with `-Werror=coverage-mismatch`; the PGO build directories need
   `-DUNREAL_CCACHE=OFF` (README). The release workflow's MinGW job installs no ccache, so CI is not affected;
-  gcc on .74 and Clang on .20 built with ccache without the error.
-- CI budget: the training took 1262 s with MSVC on .40 (pgo-ci's training took 13-17 min on the CI runners), 968 s
-  with gcc on .74, 408 s with MinGW, 54 s with Clang. P4 measures it on the runners against the limit of section 3
-  (the current time plus half).
+  gcc on Linux and Clang on macOS built with ccache without the error.
+- CI budget: pgo-ci's training took 13-17 min on the CI runners; the new one took 15-22 min with MSVC, within the
+  limit of section 3 (the current time plus half).
 
 ## 6. Open points
 

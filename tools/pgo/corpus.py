@@ -115,7 +115,7 @@ SCENARIOS = [
     dict(family='clones', set='holdout', kind='boot', model='SPRINTER', warmup=300, frames=1000),
     dict(family='clones', set='holdout', kind='boot', model='NEXT', warmup=300, frames=1000),
     # VDAC4: the ESP32 firmware's boot and idle (JIT on), the FT812. An ESP32 app needs a launcher that is not in
-    # testdata, so there is no held-out VDAC4 scenario: DOOM is timed by hand on the build hosts (README)
+    # testdata, so there is no held-out VDAC4 scenario: DOOM is timed by hand (README)
     dict(family='vdac4', set='train', kind='boot', model='TSL-VDAC4', jit=True),
 ]
 
@@ -135,7 +135,7 @@ def label(scenario):
 
 
 # ms per frame of each training scenario (its label) and each model's boot on a plain Release build, the reference the
-# frame counts come from. Measured by `train.py --calibrate <plain unreal-qt>` (Apple Clang, M3 Ultra, 2026-12-01); re-measure
+# frame counts come from. Measured by `train.py --calibrate <plain unreal-qt>` (Apple Clang, macOS arm64, 2026-12-01); re-measure
 # when a scenario is added or the emulator's cost moves a lot. A missing entry counts DEFAULT_MS
 DEFAULT_MS = 1.0
 REFERENCE_MS = {
