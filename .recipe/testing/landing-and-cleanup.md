@@ -49,12 +49,11 @@ git branch -d <branch>                                                       # r
 ## 5. The build hosts
 
 ```bash
-# Linux / macOS host, in the host's main checkout:
+# Every build host (Linux, macOS, Windows from Git Bash), in the host's main checkout:
 git worktree remove --force scratch/wt-<name>; rm -rf scratch/wt-<name>; git worktree prune
 git branch -D <branch> 2>/dev/null                 # only a branch the task created there
 docker rm <the task's containers>; docker rmi <the task's images>
-# Windows host: the task's own clone
-rmdir /s /q <projects dir>\unreal-ng-<name>
+# Windows host, a task that made its own clone (the layout before the main checkout): remove that clone
 ```
 
 List first (`git worktree list`, `ls -d scratch/wt-*`) and remove only names of this task.

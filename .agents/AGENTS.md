@@ -72,8 +72,9 @@ when it is installed. Nothing to set, nothing to clean. Details: [`tools/build/R
   `scratch/wt-ccache-master` belongs to `tools/build/ccache-master.sh`: never edit, reset, build in or remove it.
 - **After a landing run `tools/build/ccache-master.sh`** (background, any checkout of the host): it builds the new
   master there. Without it new worktrees still hit everything that did not change since its last run.
-- **A clone** (the Windows host) passes `-DUNREAL_CCACHE_MASTER_DIR=<the master clone>/scratch/ccache` at configure;
-  the master clone follows master by `tools/build/ccache-master.ps1` (after a landing, like `ccache-master.sh`).
+- **The Windows host** has the same main checkout + worktrees; its master worktree follows master by
+  `tools/build/ccache-master.ps1` (MSVC + MinGW; after a landing, like `ccache-master.sh`). A separate clone passes
+  `-DUNREAL_CCACHE_MASTER_DIR=<main checkout>/scratch/wt-ccache-master/scratch/ccache` at configure.
 - An existing build directory switches to it at its next configure (`build.sh` configures every time; after a plain
   `cmake --build` run `cmake -S . -B <dir>` once). `-DUNREAL_CCACHE=OFF` turns it off (timing a cold compile).
 - **Linker**: gcc / clang off Apple link with lld when it is installed (Linux, MinGW; not with LTO), 5-10 times faster

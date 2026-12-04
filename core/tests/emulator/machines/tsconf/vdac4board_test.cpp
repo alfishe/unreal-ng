@@ -14,6 +14,7 @@
 #include <string>
 
 #include "common/cleanupmanager.h"
+#include "common/filehelper.h"
 #include "common/processtempfolder.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatormanager.h"
@@ -32,7 +33,9 @@ int OwnFolders()
     int count = 0;
     std::error_code ec;
     for (fs::directory_iterator it(fs::temp_directory_path(ec), ec), end; !ec && it != end; it.increment(ec))
-        if (it->path().filename().string().rfind(prefix, 0) == 0)
+        // UTF-8, as the cleanup reads it: path::string() throws on Windows for a name outside the ANSI code page,
+        // and the temp folder holds other programs' files
+        if (FileHelper::FromFsPath(it->path().filename()).rfind(prefix, 0) == 0)
             ++count;
     return count;
 }

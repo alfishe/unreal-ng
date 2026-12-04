@@ -1,18 +1,18 @@
-# Keep the Windows host's master cache current: the counterpart of ccache-master.sh for a host with clones instead of
-# a main checkout. The clone C:\Projects\GitHub\unreal-ng-ccache-master follows github/master and is built with MSVC
-# and with MinGW (all + core-tests, the gate's options); its own ccache, <clone>\scratch\ccache, is the master cache the
-# task clones read: configure them with -DUNREAL_CCACHE_MASTER_DIR=C:/Projects/GitHub/unreal-ng-ccache-master/scratch/ccache
-# and the same options (tools/build/README.md, "Compiler cache"). Run it after a landing, from any clone of the host;
-# when master has not moved since its last build it returns at once.
+# Keep the Windows host's master cache current: ccache-master.sh for Windows, with MSVC and MinGW. The worktree
+# <main checkout>\scratch\wt-ccache-master follows github/master and is built with both compilers (all + core-tests,
+# the gate's options); its own ccache, <worktree>\scratch\ccache, is the master cache. A task worktree of the same main
+# checkout (scratch\wt-<task>) finds it by itself at configure (cmake/Ccache.cmake) and hits it with the same options
+# (tools/build/README.md, "Compiler cache"). Run it after a landing, from any checkout of the host; when master has not
+# moved since its last build it returns at once.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\build\ccache-master.ps1            # fetch master, build if it moved
 #   powershell -ExecutionPolicy Bypass -File tools\build\ccache-master.ps1 -Status    # where it is, cache size
 #
-# The clone belongs to this script, not to a task: it is never removed and holds no edits (a checkout is forced).
+# The worktree belongs to this script, not to a task: it is never removed and holds no edits (a checkout is forced).
 # Its cache is 40 GiB, trimmed by ccache itself, least recently used first. One run at a time (a named mutex).
+# The main checkout's remote for GitHub is named github, as on the other build hosts.
 param(
     [switch]$Status,
-    [string]$Clone = "C:\Projects\GitHub\unreal-ng-ccache-master",
     [string]$Ccache = "C:\Tools\ccache\ccache.exe",
     [string]$VcVars = "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat",
     [string]$QtMsvc = "C:\Qt\6.9.3\msvc2022_64",
@@ -22,15 +22,21 @@ param(
     [string]$MsvcNinja = "C:\Qt\Tools\Ninja\ninja.exe"
 )
 $ErrorActionPreference = "Stop"
-$cache = Join-Path $Clone "scratch\ccache"
-$stamp = Join-Path $Clone "scratch\ccache-master.built"
+# The main checkout of the checkout this script came from (a worktree's common .git is the main checkout's)
+$gitCommon = git -C $PSScriptRoot rev-parse --path-format=absolute --git-common-dir
+if ($LASTEXITCODE -ne 0) { throw "not in a git checkout: $PSScriptRoot" }
+$gitCommon = $gitCommon -replace '/', '\'
+$Main = Split-Path -Parent $gitCommon
+$Worktree = Join-Path $Main "scratch\wt-ccache-master"
+$cache = Join-Path $Worktree "scratch\ccache"
+$stamp = Join-Path $Worktree "scratch\ccache-master.built"
 
 if ($Status) {
-    if (Test-Path $Clone) {
+    if (Test-Path $Worktree) {
         $built = if (Test-Path $stamp) { (Get-Content $stamp).Substring(0, 9) } else { "never" }
-        "clone: $Clone at $(git -C $Clone rev-parse --short HEAD), built: $built"
+        "worktree: $Worktree at $(git -C $Worktree rev-parse --short HEAD), built: $built"
         & $Ccache -d $cache -s | Select-String "Cache size"
-    } else { "no master clone: $Clone" }
+    } else { "no master worktree: $Worktree" }
     exit 0
 }
 
@@ -40,23 +46,31 @@ if (-not $mutex.WaitOne(0)) {
     [void]$mutex.WaitOne()
 }
 try {
-    if (-not (Test-Path $Clone)) {
-        # The repository this script came from
-        $url = git -C $PSScriptRoot remote get-url origin
-        git clone -q $url $Clone
-        if ($LASTEXITCODE -ne 0) { throw "clone failed" }
+    git -C $Main fetch -q github master
+    if ($LASTEXITCODE -ne 0) { throw "fetch of github master failed in $Main" }
+    $target = git -C $Main rev-parse github/master
+    if (-not (Test-Path (Join-Path $Worktree ".git"))) {
+        git -C $Main worktree add -q --detach $Worktree $target
+        if ($LASTEXITCODE -ne 0) { throw "worktree add failed: $Worktree" }
     }
-    git -C $Clone fetch -q origin master
-    $target = git -C $Clone rev-parse FETCH_HEAD
     # The stamp names the CMake version too: after a CMake update the cache of the same SHA misses (ccache-master.sh)
     $built = "$target $(& cmake --version 2>$null | Select-Object -First 1)"
     if ((Test-Path $stamp) -and (Get-Content $stamp) -eq $built) {
         "master cache current at $($target.Substring(0, 9))"
         exit 0
     }
-    git -C $Clone checkout -q --force --detach $target
-    git -C $Clone submodule update -q --init --recursive --force
-    New-Item -ItemType Directory -Force (Join-Path $Clone "scratch") | Out-Null
+    git -C $Worktree checkout -q --force --detach $target
+    if ($LASTEXITCODE -ne 0) { throw "checkout of $target failed in $Worktree" }
+    # Submodules from the main checkout's copies where it has them, as tools/build/submodules.sh does (seconds, not a
+    # network clone); the objects are copied (--dissociate)
+    $paths = git -C $Worktree config -f .gitmodules --get-regexp '\.path$' | ForEach-Object { ($_ -split ' ', 2)[1] }
+    foreach ($p in $paths) {
+        $ref = Join-Path $gitCommon "modules\$p"
+        $refArgs = if (Test-Path (Join-Path $ref "HEAD")) { @("--reference", $ref, "--dissociate") } else { @() }
+        git -C $Worktree -c protocol.file.allow=always submodule update -q --init --recursive --force @refArgs -- $p
+        if ($LASTEXITCODE -ne 0) { throw "submodule update failed: $p" }
+    }
+    New-Item -ItemType Directory -Force (Join-Path $Worktree "scratch") | Out-Null
 
     # The options of a gate build (build.sh passes lines; the Windows gate configures the same by hand)
     $common = "-G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_QT_APPS=ON -DTESTS=ON -DENABLE_PYTHON_AUTOMATION=OFF " +
@@ -70,10 +84,10 @@ try {
     $jobs = [Environment]::ProcessorCount
     $start = Get-Date
     foreach ($c in $compilers) {
-        $dir = Join-Path $Clone "b-$($c.Name)"
-        $log = Join-Path $Clone "scratch\ccache-master-$($c.Name).log"
+        $dir = Join-Path $Worktree "b-$($c.Name)"
+        $log = Join-Path $Worktree "scratch\ccache-master-$($c.Name).log"
         $env:PATH = "$($c.Path);$path0"
-        $configure = "cmake -S `"$Clone`" -B `"$dir`" $common -DCMAKE_PREFIX_PATH=$($c.Prefix -replace '\\', '/') $($c.Extra)"
+        $configure = "cmake -S `"$Worktree`" -B `"$dir`" $common -DCMAKE_PREFIX_PATH=$($c.Prefix -replace '\\', '/') $($c.Extra)"
         $build = "cmake --build `"$dir`" -j $jobs --target all core-tests"
         $cmd = "$configure > `"$log`" 2>&1 && $build >> `"$log`" 2>&1"
         if ($c.Name -eq "msvc") { $cmd = "call `"$VcVars`" >nul && $cmd" }
