@@ -46,6 +46,17 @@ publish() {
 
 listForeign() { git log --format='  %h %an: %s' "$@" | cut -c1-140 | head -20; }
 
+# The landing is not finished until the task is cleaned up (docs/guidelines/landing-guidelines.md)
+cleanupChecklist() {
+    cat <<'CHECKLIST'
+landed. Not done until the cleanup, in this turn (docs/guidelines/landing-guidelines.md):
+  [ ] plans of the task say landed (status rows, index)        [ ] ccache-master on each build host used
+  [ ] processes the task started stopped (local + hosts)       [ ] kept artifacts moved to scratch/<topic>/
+  [ ] worktree removed, branch deleted (unless a series goes on) [ ] host worktrees / clones / images removed
+  [ ] report: what was removed, what was kept and why
+CHECKLIST
+}
+
 if [ $ONLY = 1 ]; then
     [ $# -eq 0 ] || { echo "--publish-only takes no SHA (it publishes HEAD)"; exit 2; }
     git fetch -q github master
@@ -61,8 +72,9 @@ if [ $ONLY = 1 ]; then
         echo "rebuild the branch on github/master (git merge --no-edit github/master, not master) and retry"
         exit 1
     fi
-    publish "$HEADSHA"
-    exit $?
+    publish "$HEADSHA" || exit 1
+    cleanupChecklist
+    exit 0
 fi
 
 if [ $# -ne 1 ]; then
@@ -158,5 +170,6 @@ else
     echo "main checkout NOT synced (not on master, or it changed during the landing)"
 fi
 if [ $PUSH = 1 ]; then
-    publish "$NEW"
+    publish "$NEW" || { echo "master moved locally but the push failed: fix it and push with --publish-only"; exit 1; }
 fi
+cleanupChecklist

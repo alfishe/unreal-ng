@@ -61,7 +61,9 @@ matches; it names the recipe(s) for that action.
 | Starting a game from its title screen (which keys / joystick) | [analysis/game-start-input.md](analysis/game-start-input.md) | memory-counters, port-trace, input/joystick |
 | Building, installing or driving Unreal NG on a Steam Deck (the bundle, Game Mode, the Steam library, a Stream Deck on its USB-C, screenshots with gamescopectl) | [testing/steamdeck.md](testing/steamdeck.md) | everything else |
 | Finding where the emulator itself (the host process) spends its CPU time | [testing/host-profiling.md](testing/host-profiling.md) | analysis/* (they profile the guest) |
-| Starting the GitHub release build (rolling snapshot `continuous`), following it, a failed build job or a 403 at publishing | [testing/release-build.md](testing/release-build.md) | everything else |
+| Landing a finished task on master and cleaning up after it (processes, worktree, branch, host copies) | [testing/landing-and-cleanup.md](testing/landing-and-cleanup.md) | everything else |
+| Starting the GitHub release build (rolling snapshot `continuous`), following it, a failed build job or a 403 at publishing | [testing/landing-and-cleanup.md](testing/landing-and-cleanup.md) | Landing from a worktree, then the mandatory cleanup: master cache, the task's processes by working directory, kept artifacts, worktree and branch, host worktrees / clones / Docker images, the report |
+| [testing/release-build.md](testing/release-build.md) | everything else |
 | A test that crashes or fails only in CI's gcc job (`build-gcc-latest`): which test, the job's conditions, the `gcc:16` container repro, gdb, checking the fix | [testing/ci-gcc-crash.md](testing/ci-gcc-crash.md) | everything else |
 | Which video mode a machine is in, putting it into another, finding where frame / window / tile / recording disagree | [testing/video-modes.md](testing/video-modes.md) | media/agent-screenshot-view.md (it only shows a frame) |
 | A Sprinter boot straight into a program (tests, benchmarks, a GUI session) | [media/sprinter-test-images.md](media/sprinter-test-images.md) | demo-runner, Flex Navigator walking |

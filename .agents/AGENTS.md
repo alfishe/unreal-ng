@@ -97,7 +97,15 @@ tools/build/land.sh --publish-only                              # push HEAD with
 ```
 
 It refuses when a push would publish another session's unpushed commits. Do not push `master` by hand, do not
-merge or land other sessions' branches. Details: [`tools/build/README.md`](tools/build/README.md#landing-on-master).
+merge or land other sessions' branches.
+
+**After landing, in the same turn, before the report (mandatory: a landing without it is unfinished):** the plan
+docs of the task already say landed (in the landed commits), `ccache-master` on each build host used, every process
+the task started stopped, artifacts the owner wants moved out to `scratch/<topic>/` of the main checkout, the
+worktree removed and its branch deleted, the task's worktrees / clones / build folders / Docker images on the hosts
+removed, the report lists what was removed and what was kept. `land.sh` prints this checklist. Rules:
+[`docs/guidelines/landing-guidelines.md`](docs/guidelines/landing-guidelines.md); commands:
+[`.recipe/testing/landing-and-cleanup.md`](.recipe/testing/landing-and-cleanup.md). Details: [`tools/build/README.md`](tools/build/README.md#landing-on-master).
 
 ## Shared machines (scratch, scratchpads, remote hosts)
 
@@ -180,6 +188,7 @@ Models list: `GET /api/v1/emulator/models`. Per-machine recipes: [`.recipe/machi
 - **Cross-platform**: Zero warnings on gcc/clang/mingw/msvc. See `docs/guidelines/cross-platform-compatibility.md`
 - **Coding**: See `docs/guidelines/coding-guidelines.md`
 - **POCs**: every POC in `tools/poc/NNN-name/`, registered in the index of `tools/poc/README.md` (next free number), charter (goals, requirements, constraints, acceptance criteria) before measuring. See `docs/guidelines/poc-guidelines.md`
+- **Landing**: plans updated in the landing, cleanup right after it (processes, worktree, branch, host copies). See `docs/guidelines/landing-guidelines.md`
 - **Releases**: no `.github/workflows/*` change lands while a release build runs (its publish gets a 403 and the old snapshot is already gone); a failed publish = a new run on master, not a re-run. See `docs/guidelines/release-guidelines.md`
 - **Deploys**: a full bundle install that re-registers the app (Steam entry) every time; no IPs or accounts in the repo. See `docs/guidelines/deploy-guidelines.md`
 - **Environment variables**: all of them in [`docs/emulator/environment-variables.md`](docs/emulator/environment-variables.md); a new variable gets a row there

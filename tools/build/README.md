@@ -287,6 +287,10 @@ BUILD_DIR=$PWD/cmake-build-agent-release tools/build/build.sh \
   local master and the main checkout alone. Refuses when HEAD carries commits local master also holds and github lacks
   (a merge of local master by mistake), and when github/master has commits HEAD lacks.
 - `origin` is pushed by the owner; the landing ends with the github push.
+- **Then the cleanup, in the same turn** (mandatory; `land.sh` prints the checklist after a landing): the master
+  cache on each build host used, the task's processes, its worktree and branch, its copies on the build hosts, kept
+  artifacts moved out first. Rules: [landing guidelines](../../docs/guidelines/landing-guidelines.md); commands:
+  [landing and cleanup recipe](../../.recipe/testing/landing-and-cleanup.md).
 
 ## How it works, and why it does not get stuck
 
