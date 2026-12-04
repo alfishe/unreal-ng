@@ -1,10 +1,10 @@
 # TTD Studio (docs/inprogress/2026-12-02-ttd-studio): the visual editor of a time-travel recording, a WebSocket client
 # of a running emulator (/api/v1/ws). Qt Widgets painted with QPainter; no link to the core.
 cmake_minimum_required(VERSION 3.16.0)
-include(${CMAKE_CURRENT_LIST_DIR}/../cmake/MacOSDeploymentTarget.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/MacOSDeploymentTarget.cmake)
 project(unreal-ttd-studio LANGUAGES CXX)
 
-get_filename_component(ROOT_DIR ../ ABSOLUTE BASE_DIR ${CMAKE_CURRENT_SOURCE_DIR})
+get_filename_component(ROOT_DIR ../../ ABSOLUTE BASE_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 include(${ROOT_DIR}/cmake/QtDiscovery.cmake)
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network Svg)
 set(CMAKE_AUTOMOC ON)

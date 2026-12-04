@@ -17,7 +17,7 @@
 |--------------|-----------------|
 | `core/` (engine, automation, tests) | `tools/build/build.sh` (zero warnings) + `tools/build/test.sh` |
 | `core/automation/mcp/` (or a WebAPI endpoint an MCP tool forwards to) | the above + `tools/verification/mcp/run_all.py --launch <unreal-qt>` ([MCP testing](docs/guidelines/mcp-testing-guidelines.md)) |
-| Only Qt apps (`unreal-qt/`, `unreal-*-viewer/`, `unreal-videowall/`) | `tools/build/build.sh` (zero warnings). No `core-tests` needed. |
+| Only Qt apps (`unreal-qt/`, `unreal-*-viewer/`, `unreal-videowall/`, `apps/ttd-studio/`) | `tools/build/build.sh` (zero warnings). No `core-tests` needed. |
 | Documentation only (`docs/`, `.recipe/`, `*.md`) | `python3 tools/fix-absolute-paths.py --path <files>` (no build) |
 | Only `tools/` scripts | Run the script itself (its tests or a dry run) |
 | Mixed or other | Proportional checks; state what you ran |
@@ -35,6 +35,7 @@ Report results. Wait for explicit "commit" instruction.
 | `unreal-qt/` | Qt desktop UI (Debugger, Memory Viewer, Screen Viewer). |
 | `unreal-screen-viewer/` | Standalone Screen Viewer. |
 | `unreal-videowall/` | Standalone Video Wall. |
+| `apps/` | Standalone clients of a running emulator: `ttd-studio/` (TTD Studio, WebSocket; `-DUNREAL_TTD_STUDIO=ON`, off by default), `steamdeck-client/` (SDL3, frozen). |
 | `debuggers/` | Debuggers: `qt/` (unreal-debugger), `tui/` (classic and TS-Conf terminal debuggers over WebSocket). |
 | `scratch/` | Git-ignored. ALL test artifacts go here. |
 | `docs/` | Documentation. `docs/inprogress/` for active design work. |

@@ -136,8 +136,11 @@ both bundled as application fonts ([mockups/fonts/](mockups/fonts/)).
 
 ## 4. Client architecture
 
+Built only with `-DUNREAL_TTD_STUDIO=ON` (root `CMakeLists.txt`, off by default until it lands; it also needs
+`BUILD_QT_APPS`), which adds the program `unreal-ttd-studio` and its tests `unreal-ttd-studio-tests`.
+
 ```
-unreal-ttd-studio/
+apps/ttd-studio/
   src/net/        StudioConnection: WebSocket calls + topic subscriptions, REST fallback, reconnect
   src/model/      Session (one per attached instance): position, branches, timeline, markers, inputs,
                   view window, selection, playback; emits positionChanged, branchesChanged, viewChanged, …

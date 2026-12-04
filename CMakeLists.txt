@@ -19,6 +19,7 @@ option(BENCHMARKS "Enable benchmarks" OFF)
 # Enable testclient console app: -DBUILD_TESTCLIENT=ON -> then `ninja testclient`
 option(BUILD_TESTCLIENT "Build testclient console app" OFF)
 option(BUILD_QT_APPS "Build Qt-based applications (unreal-qt, unreal-screen-viewer)" ON)
+option(UNREAL_TTD_STUDIO "Build TTD Studio (apps/ttd-studio, needs BUILD_QT_APPS); off until it lands" OFF)
 option(UNREAL_BUNDLE_QT "Bundle a private Qt runtime in native Linux packages" OFF)
 option(BUILD_POC "Build PoC research tools (codec comparison etc.)" OFF)
 option(BUILD_ZXDLSS_TOOLS "Build the ZX DLSS algorithm module and tools (tools/verification/zxdlss)" OFF)
@@ -353,8 +354,10 @@ if (BUILD_QT_APPS)
     add_subdirectory(shared/websocket)
 
     # Before unreal-qt: its build adds core/tests, which defines unreal-ttd-studio-tests through ttdstudio_add_tests
-    message(STATUS ">>> Building unreal-ttd-studio")
-    add_subdirectory(unreal-ttd-studio)
+    if (UNREAL_TTD_STUDIO)
+        message(STATUS ">>> Building unreal-ttd-studio")
+        add_subdirectory(apps/ttd-studio)
+    endif ()
 
     message(STATUS ">>> Building unreal-qt")
     add_subdirectory(unreal-qt)
