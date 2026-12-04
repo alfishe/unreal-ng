@@ -2,9 +2,12 @@
 // inspector (the active branch, read only), the header strip (instance, state, connection) and the status line.
 #pragma once
 
+#include "widgets/accessibility.h"
 #include "widgets/theme.h"
 
 #include <QWidget>
+
+#include <utility>
 
 namespace studio
 {
@@ -65,29 +68,36 @@ private:
     int _expandedWidth = 520;
 };
 
-class HeaderStrip : public QWidget
+class HeaderStrip : public QWidget, public PaintedControls
 {
     Q_OBJECT
 
 public:
     HeaderStrip(Session& session, StudioConnection& connection, QWidget* parent = nullptr);
     [[nodiscard]] QSize sizeHint() const override;
+    /// The ? button and the theme switch for a screen reader
+    [[nodiscard]] QVector<PaintedControl> AccessibleControls() const override;
 
 signals:
     /// A press on the theme switch (system / light / dark)
     void themeRequested(theme::Mode mode);
+    /// A press on the ? button (the keyboard and mouse card)
+    void helpRequested();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void leaveEvent(QEvent* event) override;
+    bool event(QEvent* event) override;
 
 private:
     Session& _session;
     StudioConnection& _connection;
     QRectF _themeRects[3];  // system, light, dark (laid out by paintEvent)
     int _themeHover = -1;
+    QRectF _helpRect;       // the ? button left of the theme switch
+    bool _helpHover = false;
 };
 
 class StatusLine : public QWidget
@@ -102,6 +112,11 @@ protected:
     void paintEvent(QPaintEvent* event) override;
 
 private:
+    /// The position and the history (left)
+    [[nodiscard]] QString LeftText() const;
+    /// The connection or the last error (right), and whether all is well (the color)
+    [[nodiscard]] std::pair<QString, bool> RightText() const;
+
     Session& _session;
     StudioConnection& _connection;
 };

@@ -6,12 +6,14 @@
 #include "net/connection.h"
 #include "widgets/theme.h"
 
+#include <QHelpEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QSettings>
 #include <QSplitter>
 #include <QTimer>
+#include <QToolTip>
 
 #include <algorithm>
 #include <cmath>
@@ -39,6 +41,22 @@ void Caption(QPainter& p, const QRectF& row, const QString& title, const QString
 }
 
 /// A rounded chip with a text; returns its right edge
+/// Sets a widget's accessible description when it changed (a screen reader announces each change)
+void Describe(QWidget* widget, const QString& text)
+{
+    if (widget->accessibleDescription() != text)
+        widget->setAccessibleDescription(text);
+}
+
+/// "trunk" or the active branch's name
+QString ActiveBranchName(const Session& session)
+{
+    for (const Branch& b : session.Branches())
+        if (b.active)
+            return b.name.isEmpty() ? QStringLiteral("trunk") : b.name;
+    return QStringLiteral("trunk");
+}
+
 double Chip(QPainter& p, double x, double cy, const QString& text, const QColor& fg, const QColor& border,
             const QColor& dot = QColor())
 {
@@ -69,9 +87,16 @@ double Chip(QPainter& p, double x, double cy, const QString& text, const QColor&
 Monitor::Monitor(Session& session, QWidget* parent) : QWidget(parent), _session(session)
 {
     setAttribute(Qt::WA_OpaquePaintEvent);
+    setAccessibleName(QStringLiteral("Program monitor"));
     connect(&_session, &Session::changed, this, [this](unsigned changes) {
         if (changes & (Session::kPictureChange | Session::kPositionChange | Session::kAttachedChange))
             update();
+        if (changes & (Session::kPositionChange | Session::kAttachedChange))
+        {
+            const Position& pos = _session.GetPosition();
+            Describe(this, pos.valid ? QStringLiteral("the machine's screen at frame %1").arg(pos.frame)
+                                     : QStringLiteral("no picture"));
+        }
     });
 }
 
@@ -143,6 +168,11 @@ Inspector::Inspector(Session& session, QWidget* parent) : QWidget(parent), _sess
     setMouseTracking(true);
     setMinimumWidth(kMinWidth);
     _expandedWidth = std::max(kMinWidth, QSettings().value(QStringLiteral("inspector/width"), 520).toInt());
+    setAccessibleName(QStringLiteral("Inspector"));
+    connect(&_session, &Session::changed, this, [this](unsigned changes) {
+        if (changes & (Session::kBranchesChange | Session::kAttachedChange))
+            Describe(this, QStringLiteral("branch %1").arg(ActiveBranchName(_session)));
+    });
     if (QSettings().value(QStringLiteral("inspector/collapsed"), false).toBool())
         QTimer::singleShot(0, this, [this] { SetCollapsed(true); });  // once the splitter holds it
     connect(&_session, &Session::changed, this, [this](unsigned changes) {
@@ -364,9 +394,20 @@ HeaderStrip::HeaderStrip(Session& session, StudioConnection& connection, QWidget
 {
     setAttribute(Qt::WA_OpaquePaintEvent);
     setMouseTracking(true);
+    setAccessibleName(QStringLiteral("TTD Studio header"));
     connect(&_session, &Session::changed, this, [this](unsigned changes) {
         if (changes & (Session::kAttachedChange | Session::kPositionChange | Session::kBranchesChange | Session::kRunStateChange | Session::kConnectionChange))
             update();
+        if (changes & (Session::kAttachedChange | Session::kRunStateChange | Session::kConnectionChange))
+        {
+            QString text = _session.Attached() ? QStringLiteral("instance %1").arg(_session.InstanceLabel())
+                                               : QStringLiteral("no instance");
+            if (_session.GetPosition().valid)
+                text += QStringLiteral(", %1").arg(_session.GetPosition().state);
+            text += _connection.IsOpen() ? QStringLiteral(", connected to %1").arg(_connection.Url())
+                                         : QStringLiteral(", not connected");
+            Describe(this, text);
+        }
     });
 }
 
@@ -445,7 +486,52 @@ void HeaderStrip::paintEvent(QPaintEvent*)
         p.drawText(_themeRects[i], Qt::AlignCenter, theme::ModeName(kModes[i]));
         sx += widths[i];
     }
+
+    // The ? button: the keyboard and mouse card
+    _helpRect = QRectF(frame.left() - 10 - 28, frame.top(), 28, frame.height());
+    p.setPen(QPen(_helpHover ? theme::kLine2 : theme::kLine, 1));
+    p.setBrush(_helpHover ? theme::kButtonHover : theme::kPanel2);
+    p.drawRoundedRect(_helpRect.adjusted(0.5, 0.5, -0.5, -0.5), 5, 5);
+    theme::DrawIcon(p, QStringLiteral("help"), _helpRect, 16, _helpHover ? theme::kText : theme::kDim);
     p.setRenderHint(QPainter::Antialiasing, false);
+}
+
+QVector<PaintedControl> HeaderStrip::AccessibleControls() const
+{
+    static const theme::Mode kModes[3] = {theme::Mode::System, theme::Mode::Light, theme::Mode::Dark};
+    QVector<PaintedControl> controls;
+    PaintedControl help;
+    help.name = QStringLiteral("Keyboard and mouse");
+    help.keys = QStringLiteral("?, F1");
+    help.rect = _helpRect.toAlignedRect();
+    help.press = [this] { emit const_cast<HeaderStrip*>(this)->helpRequested(); };
+    controls.append(help);
+    for (int i = 0; i < 3; ++i)
+    {
+        PaintedControl c;
+        c.name = QStringLiteral("Theme: %1").arg(theme::ModeName(kModes[i]));
+        c.role = QAccessible::RadioButton;
+        c.rect = _themeRects[i].toAlignedRect();
+        c.checkable = true;
+        c.checked = theme::CurrentMode() == kModes[i];
+        c.press = [this, mode = kModes[i]] { emit const_cast<HeaderStrip*>(this)->themeRequested(mode); };
+        controls.append(std::move(c));
+    }
+    return controls;
+}
+
+bool HeaderStrip::event(QEvent* event)
+{
+    if (event->type() == QEvent::ToolTip)
+    {
+        auto* help = static_cast<QHelpEvent*>(event);
+        if (_helpRect.contains(help->pos()))
+            QToolTip::showText(help->globalPos(), QStringLiteral("Keyboard and mouse (? / F1)"), this);
+        else
+            QToolTip::hideText();
+        return true;
+    }
+    return QWidget::event(event);
 }
 
 void HeaderStrip::mousePressEvent(QMouseEvent* event)
@@ -456,6 +542,8 @@ void HeaderStrip::mousePressEvent(QMouseEvent* event)
     for (int i = 0; i < 3; ++i)
         if (_themeRects[i].contains(event->position()))
             emit themeRequested(kModes[i]);
+    if (_helpRect.contains(event->position()))
+        emit helpRequested();
 }
 
 void HeaderStrip::mouseMoveEvent(QMouseEvent* event)
@@ -464,10 +552,12 @@ void HeaderStrip::mouseMoveEvent(QMouseEvent* event)
     for (int i = 0; i < 3; ++i)
         if (_themeRects[i].contains(event->position()))
             hover = i;
-    if (hover != _themeHover)
+    const bool help = _helpRect.contains(event->position());
+    if (hover != _themeHover || help != _helpHover)
     {
         _themeHover = hover;
-        setCursor(hover >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        _helpHover = help;
+        setCursor(hover >= 0 || help ? Qt::PointingHandCursor : Qt::ArrowCursor);
         update();
     }
 }
@@ -475,6 +565,7 @@ void HeaderStrip::mouseMoveEvent(QMouseEvent* event)
 void HeaderStrip::leaveEvent(QEvent*)
 {
     _themeHover = -1;
+    _helpHover = false;
     update();
 }
 
@@ -486,10 +577,39 @@ StatusLine::StatusLine(Session& session, StudioConnection& connection, QWidget* 
     : QWidget(parent), _session(session), _connection(connection)
 {
     setAttribute(Qt::WA_OpaquePaintEvent);
+    setAccessibleName(QStringLiteral("Status"));
     connect(&_session, &Session::changed, this, [this](unsigned changes) {
         if (changes & (Session::kAttachedChange | Session::kPositionChange | Session::kBranchesChange | Session::kErrorChange | Session::kConnectionChange))
+        {
             update();
+            // The state only: the position is the transport's (announcing it 50 times a second helps no one)
+            Describe(this, RightText().first);
+        }
     });
+}
+
+QString StatusLine::LeftText() const
+{
+    const Position& pos = _session.GetPosition();
+    if (!pos.valid)
+        return {};
+    const qint64 toEnd = pos.end - pos.frame;
+    return QStringLiteral("position %1 s (%2 s to the end)    history %3 frames    %4 branches")
+        .arg(static_cast<double>(pos.frame) / pos.fps, 0, 'f', 2)
+        .arg(static_cast<double>(std::max<qint64>(0, toEnd)) / pos.fps, 0, 'f', 2)
+        .arg(theme::Grouped(pos.end - pos.first))
+        .arg(std::max<qsizetype>(1, _session.Branches().size()));
+}
+
+std::pair<QString, bool> StatusLine::RightText() const
+{
+    if (!_session.LastError().isEmpty())
+        return {_session.LastError(), false};
+    if (!_connection.IsOpen())
+        return {_connection.LastError().isEmpty() ? QStringLiteral("connecting…")
+                                                  : QStringLiteral("reconnecting: %1").arg(_connection.LastError()),
+                false};
+    return {_session.Attached() ? QStringLiteral("● connected") : QStringLiteral("● connected, no instance"), true};
 }
 
 QSize StatusLine::sizeHint() const
@@ -504,35 +624,10 @@ void StatusLine::paintEvent(QPaintEvent*)
     p.setPen(QPen(theme::kLine, 1));
     p.drawLine(QPointF(0, 0.5), QPointF(width(), 0.5));
     p.setFont(theme::Mono(11));
-    const Position& pos = _session.GetPosition();
-    QString left;
-    if (pos.valid)
-    {
-        const qint64 toEnd = pos.end - pos.frame;
-        left = QStringLiteral("position %1 s (%2 s to the end)    history %3 frames    %4 branches")
-                   .arg(static_cast<double>(pos.frame) / pos.fps, 0, 'f', 2)
-                   .arg(static_cast<double>(std::max<qint64>(0, toEnd)) / pos.fps, 0, 'f', 2)
-                   .arg(theme::Grouped(pos.end - pos.first))
-                   .arg(std::max<qsizetype>(1, _session.Branches().size()));
-    }
     p.setPen(theme::kDim);
-    p.drawText(QRectF(16, 0, width() / 2.0, height()), Qt::AlignVCenter | Qt::AlignLeft, left);
-    QString right;
-    QColor color = theme::kOk;
-    if (!_session.LastError().isEmpty())
-    {
-        right = _session.LastError();
-        color = theme::kWarn;
-    }
-    else if (!_connection.IsOpen())
-    {
-        right = _connection.LastError().isEmpty() ? QStringLiteral("connecting…")
-                                                  : QStringLiteral("reconnecting: %1").arg(_connection.LastError());
-        color = theme::kWarn;
-    }
-    else
-        right = _session.Attached() ? QStringLiteral("● connected") : QStringLiteral("● connected, no instance");
-    p.setPen(color);
+    p.drawText(QRectF(16, 0, width() / 2.0, height()), Qt::AlignVCenter | Qt::AlignLeft, LeftText());
+    const auto [right, ok] = RightText();
+    p.setPen(ok ? theme::kOk : theme::kWarn);
     const QString text = p.fontMetrics().elidedText(right, Qt::ElideLeft, std::max(40, width() / 2 - 32));
     p.drawText(QRectF(width() / 2.0, 0, width() / 2.0 - 16, height()), Qt::AlignVCenter | Qt::AlignRight, text);
 }

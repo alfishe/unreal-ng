@@ -14,6 +14,7 @@ class Host;
 namespace studio
 {
 
+class HudOverlay;
 class Session;
 class Thumbnails;
 class StudioConnection;
@@ -39,6 +40,11 @@ public:
     {
         return *_session;
     }
+    /// The keyboard and mouse card (? / F1)
+    [[nodiscard]] HudOverlay& Hud()
+    {
+        return *_hud;
+    }
 
 private:
     void AddShortcuts();
@@ -52,6 +58,7 @@ private:
     Session* _session = nullptr;
     TimelineView* _timeline = nullptr;
     Thumbnails* _thumbnails = nullptr;
+    HudOverlay* _hud = nullptr;
     QWidget* _splitters[2] = {nullptr, nullptr};
     std::unique_ptr<guicontrol::Host> _guiHost;
 };

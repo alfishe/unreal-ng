@@ -8,6 +8,7 @@
 #include <QHelpEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QRegularExpression>
 #include <QToolTip>
 
 #include <algorithm>
@@ -127,6 +128,45 @@ void TransportBar::Layout()
         }
     const double dialLeft = std::max(x + togglesWidth + 40, width() - kDialWidth - 190.0);
     _dial = QRectF(dialLeft, cy - 14, std::min(kDialWidth, width() - dialLeft - 170.0), 26);
+}
+
+QVector<PaintedControl> TransportBar::AccessibleControls() const
+{
+    QVector<PaintedControl> controls;
+    const Position& pos = _session.GetPosition();
+    PaintedControl readout;
+    readout.name = QStringLiteral("Position");
+    readout.role = QAccessible::StaticText;
+    readout.rect = QRect(0, 0, static_cast<int>(kReadout), height());
+    if (pos.valid)
+        readout.value = QStringLiteral("%1, frame %2").arg(theme::Time(pos.frame, pos.fps)).arg(pos.frame);
+    controls.append(readout);
+    // A button's tip is "What it does (Key): more": the name and the key for the screen reader
+    static const QRegularExpression kTip(QStringLiteral("^([^(:]*?)\\s*(?:\\(([^)]*)\\))?(?::.*)?$"));
+    for (const Button& b : _buttons)
+    {
+        PaintedControl c;
+        const QRegularExpressionMatch m = kTip.match(b.tip);
+        c.name = m.hasMatch() ? m.captured(1) : b.tip;
+        c.keys = m.hasMatch() ? m.captured(2) : QString();
+        if (b.kind == Kind::Play)
+            c.name = IconOf(b) == QLatin1String("pause") ? QStringLiteral("Pause") : QStringLiteral("Play");
+        c.rect = b.rect.toAlignedRect();
+        c.enabled = !b.enabled || b.enabled();
+        c.checkable = b.kind == Kind::Toggle || b.kind == Kind::Record || b.id == QLatin1String("reverse");
+        c.checked = b.on && b.on();
+        c.press = b.action;
+        controls.append(std::move(c));
+    }
+    PaintedControl speed;
+    speed.name = QStringLiteral("Shuttle speed");
+    speed.role = QAccessible::Slider;
+    speed.rect = _dial.toAlignedRect();
+    speed.enabled = pos.valid && pos.history;
+    speed.value = _session.Speed() == 0 ? QStringLiteral("stopped") : QStringLiteral("%1x").arg(_session.Speed());
+    speed.keys = QStringLiteral("J, K, L");
+    controls.append(speed);
+    return controls;
 }
 
 QString TransportBar::IconOf(const Button& b) const

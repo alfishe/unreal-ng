@@ -196,6 +196,7 @@ markers, `M` marker, `A` `B` `L` loop). Added for branches and input:
 | click / drag the timeline while playing | the playhead moves, the mode stays (owner, 2026-12-03): paused stays paused, a play goes on from the new frame at its speed; at 1x the machine pauses, seeks, and resumes once the seek has landed (the play is the studio's own mode, not the lagging `run.state`) | `pause`, `seek`, `resume` (or `branch-switch` first) |
 | double-click the gap after a fork | Branch Here (an empty branch at the playhead) | `branch-create` |
 | `Ctrl+Alt+B` | previous branch | `branch-switch {to: previous}` |
+| `?` / `F1` / the header's ? | the keyboard and mouse card over the window (any key or a click closes it; the window's keys stay quiet meanwhile) | none |
 | `[` / `]` | previous / next sibling at the nearest fork | `branch-switch {to: prev_sibling / next_sibling}` |
 | right-click a lane | rename, tags, note, pin, delete (with confirm), save lineage | `branch-update`, `branch-delete`, `dump --lineage` |
 | select two lanes, `C` | compare | `screen-at`, `diff` |
@@ -254,7 +255,7 @@ a strip of 50 fills in well under a second coarse-first, and `/ttd/position` pol
 | S4 | G1 + input track read-only | input clips match `explain-frame input` on sampled frames |
 | S5 | G2 + input editing, undo, apply as a job, switch to the result | A4 |
 | S6 | G4 + memory activity track | the strip of the unem recording reproduced on a demo session |
-| S7 | Themes (dark / light tokens of the UI spec), keyboard + HUD, accessibility names, Linux / Windows run | A5, Qt tests green on Linux |
+| S7 | **Landed (2026-12-04).** Themes (dark / light / system, since S1); the keyboard and mouse card (`?` / `F1` / the header's ? button) filled from the same table that binds the keys, so it lists exactly what works; accessibility: every panel has a name and a live description, the painted controls (transport buttons, readout, speed bar, theme switch, ?) are child elements with name, role, state, place, shortcut and a press action; built and tested on macOS (clang), Linux (gcc) and Windows (MSVC) | A5, Qt tests green on Linux |
 
 Each phase: build, its tests, the live MCP scripts for any new verb; land per phase on owner request.
 

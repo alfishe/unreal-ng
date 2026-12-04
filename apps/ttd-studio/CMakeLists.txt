@@ -32,6 +32,8 @@ add_library(ttd-studio-lib STATIC
     src/widgets/panels.cpp
     src/widgets/palettepicker.cpp
     src/widgets/studiostyle.cpp
+    src/widgets/hudoverlay.cpp
+    src/widgets/accessibility.cpp
     src/mainwindow.cpp
 )
 qt6_add_resources(TTD_STUDIO_RESOURCES ${CMAKE_CURRENT_SOURCE_DIR}/resources/studio.qrc)

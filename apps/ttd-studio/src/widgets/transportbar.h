@@ -3,6 +3,8 @@
 // bar (-16x .. 16x, 0 in the middle stops).
 #pragma once
 
+#include "widgets/accessibility.h"
+
 #include <QRectF>
 #include <QString>
 #include <QVector>
@@ -18,7 +20,7 @@ namespace studio
 class Session;
 class TimelineView;
 
-class TransportBar : public QWidget
+class TransportBar : public QWidget, public PaintedControls
 {
     Q_OBJECT
 
@@ -27,6 +29,8 @@ public:
 
     [[nodiscard]] QSize sizeHint() const override;
     [[nodiscard]] QSize minimumSizeHint() const override;
+    /// The readout, the buttons and the speed bar for a screen reader
+    [[nodiscard]] QVector<PaintedControl> AccessibleControls() const override;
 
     /// The shuttle's rates: 1x in the middle (the default), reverse to its left, faster to its right; stopping is
     /// the play button's (or K), not a point on the scale

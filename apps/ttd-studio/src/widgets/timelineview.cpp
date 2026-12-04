@@ -81,6 +81,29 @@ TimelineView::TimelineView(Session& session, Thumbnails* thumbnails, QWidget* pa
     setMouseTracking(true);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setFocusPolicy(Qt::StrongFocus);
+    setAccessibleName(QStringLiteral("Timeline"));
+    // What the timeline holds, not where the playhead runs (the transport's readout says that): the branches and
+    // the history's span
+    connect(&_session, &Session::changed, this, [this](unsigned changes) {
+        if (!(changes & (Session::kBranchesChange | Session::kAttachedChange | Session::kPositionChange)))
+            return;
+        const Position& pos = _session.GetPosition();
+        QString text = QStringLiteral("no history");
+        if (pos.valid && pos.history)
+        {
+            QString active = QStringLiteral("trunk");
+            for (const Branch& b : _session.Branches())
+                if (b.active && !b.name.isEmpty())
+                    active = b.name;
+            text = QStringLiteral("%1 branches, on %2; history frames %3 to %4")
+                       .arg(std::max<qsizetype>(1, _session.Branches().size()))
+                       .arg(active)
+                       .arg(pos.first)
+                       .arg(pos.end);
+        }
+        if (accessibleDescription() != text)
+            setAccessibleDescription(text);
+    });
     const QSettings settings;
     _rulerTimecode = settings.value(QStringLiteral("timeline/rulerTimecode"), true).toBool();
     _rulerFrames = settings.value(QStringLiteral("timeline/rulerFrames"), true).toBool();

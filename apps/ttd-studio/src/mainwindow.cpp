@@ -5,6 +5,7 @@
 #include "model/session.h"
 #include "model/thumbnails.h"
 #include "net/connection.h"
+#include "widgets/hudoverlay.h"
 #include "widgets/panels.h"
 #include "widgets/theme.h"
 #include "widgets/timelineview.h"
@@ -21,6 +22,9 @@
 #include <QToolTip>
 #include <QUrl>
 #include <QVBoxLayout>
+
+#include <algorithm>
+#include <functional>
 
 namespace studio
 {
@@ -42,6 +46,7 @@ MainWindow::MainWindow(const StudioOptions& options, QWidget* parent) : QMainWin
     column->setSpacing(0);
     auto* header = new HeaderStrip(*_session, *_connection, central);
     connect(header, &HeaderStrip::themeRequested, this, [this](theme::Mode mode) { SetThemeMode(static_cast<int>(mode)); });
+    connect(header, &HeaderStrip::helpRequested, this, [this] { _hud->Toggle(); });
     column->addWidget(header);
 
     _thumbnails = new Thumbnails(*_session, *_connection, this);
@@ -74,6 +79,7 @@ MainWindow::MainWindow(const StudioOptions& options, QWidget* parent) : QMainWin
     column->addWidget(rows, 1);
     column->addWidget(new StatusLine(*_session, *_connection, central));
     setCentralWidget(central);
+    _hud = new HudOverlay(central);
     resize(1600, 1000);
 
     Restyle();
@@ -132,34 +138,70 @@ void MainWindow::Restyle()
 
 void MainWindow::AddShortcuts()
 {
-    auto bind = [this](const QKeySequence& key, auto action) {
-        auto* shortcut = new QShortcut(key, this);
-        shortcut->setContext(Qt::WindowShortcut);
-        connect(shortcut, &QShortcut::activated, this, action);
+    // One table binds the keys and fills the keyboard card: a key is listed exactly when it does something
+    struct Key
+    {
+        QKeySequence sequence;
+        std::function<void()> action;
     };
-    bind(Qt::Key_Space, [this] { _session->TogglePlay(); });
-    bind(Qt::Key_Left, [this] { _session->Step(-1); });
-    bind(Qt::Key_Right, [this] { _session->Step(1); });
-    bind(QKeySequence(Qt::SHIFT | Qt::Key_Left), [this] { _session->Step(-50); });
-    bind(QKeySequence(Qt::SHIFT | Qt::Key_Right), [this] { _session->Step(50); });
-    bind(Qt::Key_Home, [this] { _session->ToStart(); });
-    bind(Qt::Key_End, [this] { _session->ToEnd(); });
-    bind(Qt::Key_K, [this] { _session->SetSpeed(0); });
+    QVector<KeyHint> hints;
+    auto add = [this, &hints](const QString& group, const QString& what, std::initializer_list<Key> keys) {
+        QStringList shown;
+        for (const Key& key : keys)
+        {
+            auto* shortcut = new QShortcut(key.sequence, this);
+            shortcut->setContext(Qt::WindowShortcut);
+            connect(shortcut, &QShortcut::activated, this, key.action);
+            shown << HudOverlay::KeyText(key.sequence);
+        }
+        hints.append(KeyHint{group, shown.join(QStringLiteral(" / ")), what});
+    };
+    const QString playback = QStringLiteral("Playback");
+    const QString navigate = QStringLiteral("Navigate");
+    const QString timeline = QStringLiteral("Timeline");
+    add(playback, QStringLiteral("Play / pause"), {{Qt::Key_Space, [this] { _session->TogglePlay(); }}});
     // J / L: shuttle backward / forward, each press one step faster (1, 2, 4, 8, 16); the other way slows down first
-    bind(Qt::Key_J, [this] {
+    add(playback, QStringLiteral("Play backward, faster each press"), {{Qt::Key_J, [this] {
         const int speed = _session->Speed();
         _session->SetSpeed(speed > 0 ? 0 : (speed == 0 ? -1 : std::max(-16, speed * 2)));
-    });
-    bind(Qt::Key_L, [this] {
+    }}});
+    add(playback, QStringLiteral("Play forward, faster each press"), {{Qt::Key_L, [this] {
         const int speed = _session->Speed();
         _session->SetSpeed(speed < 0 ? 0 : (speed == 0 ? 1 : std::min(16, speed * 2)));
-    });
-    bind(Qt::Key_R, [this] { _session->Record(); });
-    bind(Qt::Key_M, [this] { _session->ToggleMarkHere(); });
-    bind(Qt::Key_F, [this] { _timeline->FitAll(); });
-    bind(Qt::Key_Plus, [this] { _timeline->ZoomBy(1.5); });
-    bind(Qt::Key_Equal, [this] { _timeline->ZoomBy(1.5); });
-    bind(Qt::Key_Minus, [this] { _timeline->ZoomBy(1 / 1.5); });
+    }}});
+    add(playback, QStringLiteral("Stop the shuttle"), {{Qt::Key_K, [this] { _session->SetSpeed(0); }}});
+    add(playback, QStringLiteral("Record from here"), {{Qt::Key_R, [this] { _session->Record(); }}});
+    add(navigate, QStringLiteral("One frame back / forward"),
+        {{Qt::Key_Left, [this] { _session->Step(-1); }}, {Qt::Key_Right, [this] { _session->Step(1); }}});
+    add(navigate, QStringLiteral("50 frames back / forward"),
+        {{QKeySequence(Qt::SHIFT | Qt::Key_Left), [this] { _session->Step(-50); }},
+         {QKeySequence(Qt::SHIFT | Qt::Key_Right), [this] { _session->Step(50); }}});
+    add(navigate, QStringLiteral("First / last frame"),
+        {{Qt::Key_Home, [this] { _session->ToStart(); }}, {Qt::Key_End, [this] { _session->ToEnd(); }}});
+    add(navigate, QStringLiteral("Add / remove a mark at the playhead"),
+        {{Qt::Key_M, [this] { _session->ToggleMarkHere(); }}});
+    add(timeline, QStringLiteral("Fit the whole history"), {{Qt::Key_F, [this] { _timeline->FitAll(); }}});
+    add(timeline, QStringLiteral("Zoom in"),
+        {{Qt::Key_Plus, [this] { _timeline->ZoomBy(1.5); }}, {Qt::Key_Equal, [this] { _timeline->ZoomBy(1.5); }}});
+    add(timeline, QStringLiteral("Zoom out"), {{Qt::Key_Minus, [this] { _timeline->ZoomBy(1 / 1.5); }}});
+
+    // The mouse on the timeline (timelineview.cpp): listed, bound there
+    const QString mouse = QStringLiteral("Mouse");
+    // The Shift key in the platform's notation, as the keycaps above write it ("⇧" on macOS, "Shift+" elsewhere)
+    const QString shift = QKeySequence(Qt::SHIFT | Qt::Key_Left).toString(QKeySequence::NativeText).chopped(
+        QKeySequence(Qt::Key_Left).toString(QKeySequence::NativeText).size());
+    hints.append({mouse, QStringLiteral("click / drag"), QStringLiteral("Move the playhead (a play goes on)")});
+    hints.append({mouse, QStringLiteral("click a lane"), QStringLiteral("Switch to that branch there")});
+    hints.append({mouse, QStringLiteral("wheel / pinch"), QStringLiteral("Zoom about the pointer")});
+    hints.append({mouse, shift + QStringLiteral("wheel / swipe"), QStringLiteral("Pan")});
+    hints.append({mouse, QStringLiteral("right / middle drag"), QStringLiteral("Pan")});
+    hints.append({mouse, QStringLiteral("wheel on the tree"), QStringLiteral("Scroll the lanes")});
+    hints.append({mouse, QStringLiteral("double-click ruler"), QStringLiteral("Fit the whole history")});
+    hints.append({mouse, QStringLiteral("right-click"), QStringLiteral("Mark and ruler menu")});
+
+    add(QStringLiteral("Help"), QStringLiteral("This card"),
+        {{Qt::Key_Question, [this] { _hud->Toggle(); }}, {Qt::Key_F1, [this] { _hud->Toggle(); }}});
+    _hud->SetHints(std::move(hints));
 }
 
 void MainWindow::StartGuiControl(const QString& url)

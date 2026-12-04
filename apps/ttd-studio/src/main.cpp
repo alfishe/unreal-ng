@@ -7,9 +7,12 @@
 //   --setting <key=value>            a setting for the --screenshot run (repeatable); such a run keeps its settings
 //                                    in a folder of its own, never the person's
 //   --theme system|light|dark        the look (default: the last choice in the window, system the first time)
+//   --keys                           open with the keyboard and mouse card up (? / F1 in the window)
 
 #include "mainwindow.h"
 #include "model/session.h"
+#include "widgets/hudoverlay.h"
+#include "widgets/accessibility.h"
 #include "widgets/studiostyle.h"
 
 #include <QApplication>
@@ -29,6 +32,7 @@ int main(int argc, char** argv)
     // tooltips, dialogs), the menus in the studio's own style; everything else is painted by the studio in its
     // bundled fonts
     QApplication::setStyle(new studio::StudioStyle);
+    studio::InstallAccessibility();
     QCoreApplication::setApplicationName(QStringLiteral("unreal-ttd-studio"));
     QCoreApplication::setOrganizationName(QStringLiteral("Unreal-NG"));
     QIcon icon;
@@ -53,7 +57,8 @@ int main(int argc, char** argv)
     QCommandLineOption setting(QStringLiteral("setting"),
                                QStringLiteral("With --screenshot: a setting key=value for this run (repeatable)."),
                                QStringLiteral("key=value"));
-    parser.addOptions({url, instance, screenshot, wait, size, themeOption, setting});
+    QCommandLineOption keys(QStringLiteral("keys"), QStringLiteral("Open with the keyboard and mouse card up."));
+    parser.addOptions({url, instance, screenshot, wait, size, themeOption, setting, keys});
     parser.process(app);
 
     // A screenshot run keeps its settings apart, in a folder of its own that goes with it: it never reads or writes
@@ -85,6 +90,8 @@ int main(int argc, char** argv)
             window.resize(wh[0].toInt(), wh[1].toInt());
     }
     window.show();
+    if (parser.isSet(keys))
+        window.Hud().Toggle();
 
     if (parser.isSet(screenshot))
     {
