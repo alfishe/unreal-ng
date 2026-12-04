@@ -15,6 +15,7 @@ namespace studio
 {
 
 class Session;
+class Thumbnails;
 class StudioConnection;
 class TimelineView;
 
@@ -50,6 +51,7 @@ private:
     StudioConnection* _connection = nullptr;
     Session* _session = nullptr;
     TimelineView* _timeline = nullptr;
+    Thumbnails* _thumbnails = nullptr;
     QWidget* _splitters[2] = {nullptr, nullptr};
     std::unique_ptr<guicontrol::Host> _guiHost;
 };

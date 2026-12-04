@@ -37,8 +37,11 @@ Owner decisions (2026-12-02):
   ([automation planes](../../guidelines/automation-planes-guidelines.md)). The studio is one more client of them,
   so an agent can do everything the studio does.
 - R3. Reads never park the machine ([session rules](../../emulator/design/control-interfaces/command-interface.md#ttd-session-rules)): the
-  studio may be open while a game runs and records; skimming and thumbnails use `screen-at`, `memory-series`,
-  `timeline` and the published branch list, which do not move or pause the machine.
+  studio may be open while a game runs and records; it reads `position`, `timeline`, `memory-series` and the
+  published branch list, which do not move or pause the machine. `screen-at` does park the machine for one replay
+  (a few ms) and pauses a running recording for browsing, so the filmstrip and its hover card
+  ask for it only while the machine stands in its history with no recording, play or seek on its way; otherwise
+  they wait and show what they have (owner, 2026-12-03: "while recording, just wait").
 - R4. Changes are pushed, not polled at a high rate: the `ttd.position` and `ttd.branches` topics drive the
   playhead and the lane tree; a full re-read happens only on a topic event.
 - R5. Reconnect is normal: the emulator may restart, the
@@ -59,8 +62,8 @@ Owner decisions (2026-12-02):
 
 - A1. Attach to a running instance with a recording: the lanes show the trunk and every branch with correct fork
   points and lengths; the playhead follows the machine within one topic event.
-- A2. Skimming the filmstrip at 50 thumbnails does not pause a recording machine (`recording_paused` stays false;
-  checked over WebAPI).
+- A2. Skimming the filmstrip while a machine records sends no `screen-at` and does not pause the recording
+  (`recording_paused` stays false, the machine's fps and `/ttd/position` latency unchanged; checked over WebAPI).
 - A3. Scrub and play backward at 1x / 4x / 16x on a 50k-frame session without the studio's UI thread blocking on a
   call (every call is asynchronous).
 - A4. Delete one key press on the input track, apply: a new branch forks at that press's frame, its remaining
@@ -96,15 +99,15 @@ both bundled as application fonts ([mockups/fonts/](mockups/fonts/)).
 ```
 +--------------------------------------------------------------------------------------------------+
 | unreal-ttd-studio — Pentagon 128K · instance 0f3a… · recording           [Attach v] [Theme] [?]  |
-+------------------------------+------------------------------+------------------------------------+
-| SKIM  (screen-at, machine    | PROGRAM (the machine, after  | INSPECTOR                          |
-|        does not move)        |          seek)               |  Branch "resume 3" · fork F 802    |
-|                              |                              |  length 1 204 fr · by webapi       |
-|   [ 256x192 + border ]       |   [ 256x192 + border ]       |  tags: speedrun   note: …          |
-|                              |                              |  [Switch] [Rename] [Pin] [Delete]  |
-|  F 1 180 · 0:23.60 · br 3    |  F 1 104 +7 T · line 0       |  -------------------------------   |
-|  [ghost: sibling / prev fr]  |                              |  Selection: 3 presses F1180..1196  |
-+------------------------------+------------------------------+  [Apply as branch] [Revert]       |
++-------------------------------------------------------------+------------------------------------+
+| PROGRAM (the machine, after seek)                           | INSPECTOR                          |
+|                                                             |  Branch "resume 3" · fork F 802    |
+|                                                             |  length 1 204 fr · by webapi       |
+|                   [ 256x192 + border ]                      |  tags: speedrun   note: …          |
+|                                                             |  [Switch] [Rename] [Pin] [Delete]  |
+|  F 1 104 +7 T · line 0                                      |  -------------------------------   |
+|                                                             |  Selection: 3 presses F1180..1196  |
++-------------------------------------------------------------+  [Apply as branch] [Revert]       |
 | 0:21.84   frame 1104 +7 T    |<<  <|  <  ||  >  |>  >>| ▸rec   speed -16 ··· 1x ··· 16 max      |
 +--------------+-----------------------------------------------------------------------------------+
 | TRACKS       | 14 s    15 s    16 s    17 s    18 s    19 s    20 s    21 s    22 s              |
@@ -124,14 +127,14 @@ both bundled as application fonts ([mockups/fonts/](mockups/fonts/)).
 +--------------------------------------------------------------------------------------------------+
 ```
 
-- **Two monitors** like an NLE's Source / Program pair: SKIM shows the frame under the mouse or the selection
-  (`screen-at`, the machine stays), PROGRAM shows the machine where it stands (after a click / drag = `seek`). The
-  emulator's own window keeps showing the machine as well.
+- **One monitor**, PROGRAM: the machine where it stands (after a click / drag = `seek`). No second, skim monitor
+  (owner, 2026-12-03): hovering the filmstrip shows the thumbnail under the pointer enlarged in a card on the
+  timeline itself (nothing over the branch lanes; the card asks the emulator for nothing). The emulator's own window keeps showing the machine as well.
 - **Branch tree** in the track header: indent = parent, ● the trunk, ★ pinned, the active branch highlighted in the
   accent color, the others muted; collapse a subtree to one summary lane.
 - **Tracks below the lanes** follow the active branch's lineage (what `timeline` returns for it). A track can be
   hidden or soloed; heights are draggable.
-- **Compare**: select two branches -> the monitors show the same frame offset from the fork on each; a diff band on
+- **Compare**: select two branches -> the hover card shows the same frame offset from the fork on each; a diff band on
   the ruler marks the frames where their screens differ (`diff` / `screen-at` hashes).
 
 ## 4. Client architecture
@@ -146,7 +149,7 @@ apps/ttd-studio/
                   view window, selection, playback; emits positionChanged, branchesChanged, viewChanged, …
                   ThumbnailCache, ActivityCache (frame-grid keyed, LRU, filled asynchronously)
   src/widgets/    TimelineView (ruler + lanes + tracks, one QWidget painting with QPainter, no QGraphicsScene),
-                  BranchTreeHeader, Monitor (skim / program), TransportBar, TimeReadout, Inspector, HudOverlay
+                  BranchTreeHeader, Monitor (program), TransportBar, TimeReadout, Inspector, HudOverlay
   src/edit/       InputTrackModel (the parent's presses + pending edits), EditCommand (undo stack)
   tests/          QTest units for the model, the cache and the edit model against a fake connection
 ```
@@ -171,7 +174,7 @@ apps/ttd-studio/
 |-------|-------------|--------|-------|
 | Ruler, playhead | `position`, `ttd.position` topic | yes | LOD per UI spec §5, units frame / time / T |
 | Branch lanes | `branches` (published, never parks), `ttd.branches` topic, `branch-info` | yes | fork frame, length, creator, tags, pinned |
-| Filmstrip, skim monitor | `screen-at` (png, `shown`) | yes, one frame per call | **G3**: a batch form for a strip |
+| Filmstrip, hover card | `screen-at` (png, `shown`) | yes, one frame per call | **G3**: a batch form for a strip |
 | Phases | `timeline` (phases, tags `tape disk input net sound …`, buckets) | yes | `--file` reads a `.ttd` without loading it |
 | Markers | `bookmark list`, `markers` (replay barriers) | yes | user markers = bookmarks with notes and tags |
 | Ports | `port-events`, `timeline` buckets | yes | density per bucket |
@@ -181,14 +184,15 @@ apps/ttd-studio/
 
 ## 6. Interaction
 
-The UI spec's §7 and §8 tables stand (drag seeks, wheel zooms about the cursor, Shift+wheel pans, dwell cards,
+The UI spec's §7 and §8 tables stand (drag seeks, wheel zooms about the cursor, Shift+wheel pans, hover cards (at once, no dwell),
 follow margin, `space` play, `Shift+space` reverse, arrows / Shift / Alt step frame / scanline / instruction, `,` `.`
 markers, `M` marker, `A` `B` `L` loop). Added for branches and input:
 
 | Gesture | Result | Verb |
 |---------|--------|------|
-| hover the filmstrip or a lane | skim monitor shows that frame | `screen-at` |
+| hover the filmstrip | a card on the timeline shows the thumbnail under the pointer enlarged (nothing over the lanes) | none (the strip's own `screen-at`) |
 | click / drag a lane | that branch becomes active and the machine goes there | `branch-switch` (frame, tinframe) |
+| click / drag the timeline while playing | the playhead moves, the mode stays (owner, 2026-12-03): paused stays paused, a play goes on from the new frame at its speed; at 1x the machine pauses, seeks, and resumes once the seek has landed (the play is the studio's own mode, not the lagging `run.state`) | `pause`, `seek`, `resume` (or `branch-switch` first) |
 | double-click the gap after a fork | Branch Here (an empty branch at the playhead) | `branch-create` |
 | `Ctrl+Alt+B` | previous branch | `branch-switch {to: previous}` |
 | `[` / `]` | previous / next sibling at the nearest fork | `branch-switch {to: prev_sibling / next_sibling}` |
@@ -235,7 +239,8 @@ stimuli); a replay barrier (a load) inside the range ends the replay there (D42)
 
 Each lands with its tests (`core/tests/debugger/ttd/`), the OpenAPI entry, MCP `time_travel` action and a live MCP
 script. G3 and G4 are measured before they are built: if `screen-at` per frame stays under a budget the UI can hide
-(a cache plus coarse-first fill), G3 is dropped.
+(a cache plus coarse-first fill), G3 is dropped. **G3 dropped (2026-12-03):** one `screen-at` per frame is a few ms,
+a strip of 50 fills in well under a second coarse-first, and `/ttd/position` polls stay a few ms meanwhile.
 
 ## 9. Phases
 
@@ -243,7 +248,7 @@ script. G3 and G4 are measured before they are built: if `screen-at` per frame s
 |-------|---------|-----------|
 | S0 | **Landed a1fe2b1f4 (2026-12-03), built with `-DUNREAL_TTD_STUDIO=ON`.** App skeleton: CMake target `unreal-ttd-studio` (Qt app like `unreal-screen-viewer`), connection (WebSocket calls + topics, reconnect), instance picker, `Session` model, fake connection for tests | attaches to an instance, shows `position` and `branches` text, survives an emulator restart |
 | S1 | **Landed a1fe2b1f4 (2026-12-03).** Also real-time 1x play with sound, the preview cropped to the overscan viewport. TimelineView: ruler + LOD, zoom / pan, playhead, branch lanes as a tree, switch by click, transport + speed dial, time readout, status line, Program monitor | A1, A3 |
-| S2 | Filmstrip + skim monitor + dwell cards (`screen-at`, cache on the frame grid; G3 if measured necessary) | A2 |
+| S2 | **Landed (2026-12-03).** Filmstrip + hover card on the timeline, no skim monitor (owner) (`screen-at`, one call in flight, coarse-first fill, nearest the pointer first; cache keyed by the holding branch and the frame, 1200 thumbnails; waits while recording / running / playing / seeking; a run-control refusal retries after 1 s). A click or a branch switch keeps the play mode. G3 dropped by measurement. Open: fill the strip during a play without parking the machine (owner's question, 2026-12-03) | A2 |
 | S3 | **Partly landed a1fe2b1f4:** marks (M, rename, tags, color, delete; `ttd.bookmarks` topic). Open: phases, barriers, ports track; branch management (context menu, inspector), compare | every branch verb reachable from the UI |
 | S4 | G1 + input track read-only | input clips match `explain-frame input` on sampled frames |
 | S5 | G2 + input editing, undo, apply as a job, switch to the result | A4 |

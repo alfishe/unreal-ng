@@ -131,7 +131,7 @@ void TransportBar::Layout()
 
 QString TransportBar::IconOf(const Button& b) const
 {
-    if (b.kind == Kind::Play && (_session.Speed() > 0 || _session.MachineRunning()))
+    if (b.kind == Kind::Play && (_session.Speed() > 0 || _session.Playing() || _session.MachineRunning()))
         return QStringLiteral("pause");
     return b.icon;
 }
@@ -231,7 +231,7 @@ void TransportBar::paintEvent(QPaintEvent*)
         lx += kFieldGap;
         // While the machine runs or the shuttle plays, the cursor sits on a frame boundary plus the last instruction's
         // overrun (0..20 t), a new one each update: noise, not a position. The t-state means something only at rest
-        if (_session.MachineRunning() || _session.Speed() != 0)
+        if (_session.Playing() || _session.MachineRunning() || _session.Speed() != 0)
             field(QStringLiteral("t-state"), QStringLiteral("—"), widestT, theme::kDim2);
         else
             field(QStringLiteral("t-state"), QStringLiteral("+%1").arg(theme::Grouped(pos.tinframe)), widestT,
@@ -319,7 +319,7 @@ void TransportBar::paintEvent(QPaintEvent*)
         for (int i = 0; i < kSpeedCount; ++i)
             if (kSpeeds[i] == rate)
                 index = i;
-        const bool playing = _session.Speed() != 0 || _session.MachineRunning();
+        const bool playing = _session.Speed() != 0 || _session.Playing() || _session.MachineRunning();
         const double centerX = SpeedX(kCenter);
         const double knobX = SpeedX(index);
         if (index != kCenter)

@@ -3,6 +3,7 @@
 #include "guicontrol/host.h"
 #include "guicontrol/windowbinding.h"
 #include "model/session.h"
+#include "model/thumbnails.h"
 #include "net/connection.h"
 #include "widgets/panels.h"
 #include "widgets/theme.h"
@@ -43,7 +44,8 @@ MainWindow::MainWindow(const StudioOptions& options, QWidget* parent) : QMainWin
     connect(header, &HeaderStrip::themeRequested, this, [this](theme::Mode mode) { SetThemeMode(static_cast<int>(mode)); });
     column->addWidget(header);
 
-    _timeline = new TimelineView(*_session);
+    _thumbnails = new Thumbnails(*_session, *_connection, this);
+    _timeline = new TimelineView(*_session, _thumbnails);
     auto* monitors = new QSplitter(Qt::Horizontal);
     monitors->setHandleWidth(1);
     monitors->addWidget(new Monitor(*_session));
