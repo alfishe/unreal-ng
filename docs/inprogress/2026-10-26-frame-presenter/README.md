@@ -704,7 +704,8 @@ directly: the screen time minus the frame's target.
   `smooth_motion` etc.) stay. `UNREAL_QT_VIEW_SETTINGS=off` leaves the instances' `[VIDEO]` values alone. The
   report's `present.sync` {mode: off / vrr / display_rate / interpolate, reason} names the step in effect and why the
   ones before it are not; the software screen has neither VRR nor a switch, so it interpolates unless the display's
-  own rate fits. **Tools > Video Synchronization** shows it live (four times a second, as the audio settings show the
+  own rate fits, with the cheap interpolation (`interpolate-lite`: the full one on the CPU cost about a third of a core
+  on a moving picture; `smooth_motion` = `interpolate` set outright still draws the full one there). **Tools > Video Synchronization** shows it live (four times a second, as the audio settings show the
   dynamic rate control): the step and the reason, the display's range, the switch, the machine's rate, the
   presenter's shown / dropped / late and timing error, and while interpolating the interpolation's work per second
   (frames in, pictures drawn, interpolated, blended, motion fields, flicker held).

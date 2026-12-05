@@ -1145,9 +1145,11 @@ if (TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/crtprofiles.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/crtbeammodel.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/crtbeamshapes.cpp"
+        "${ROOT_DIR}/core/src/common/threadpool.cpp"  # ForRows' workers (crtrows.h)
+        "${ROOT_DIR}/core/src/common/threadhelper.cpp"
     )
     set_target_properties(crt-render PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
-    target_include_directories(crt-render PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_include_directories(crt-render PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${ROOT_DIR}/core/src")
     target_link_libraries(crt-render PRIVATE Qt6::Gui)
 endif()
 
