@@ -27,6 +27,8 @@ import re
 import subprocess
 import sys
 from collections import OrderedDict
+from pathlib import Path
+REPO_ROOT = Path(__file__).resolve().parents[4]
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DOCS_DUMPS = os.path.join(HERE, "dumps")
@@ -34,7 +36,7 @@ HAVE_DUMPS = os.path.isdir(DOCS_DUMPS)
 
 SRC = sys.argv[1] if len(sys.argv) > 1 else (
     DOCS_DUMPS if HAVE_DUMPS
-    else "/Volumes/TB4-4Tb/Projects/Test/unreal-ng/scratch")
+    else str(REPO_ROOT / "scratch"))
 OUT = sys.argv[2] if len(sys.argv) > 2 else (HERE if HAVE_DUMPS else "scratch")
 os.makedirs(OUT, exist_ok=True)
 

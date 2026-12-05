@@ -843,6 +843,7 @@ public:
     ADD_METHOD_TO(EmulatorAPI::getTTDBacktrace, "/api/v1/emulator/{id}/ttd/backtrace", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::getTTDFindEvent, "/api/v1/emulator/{id}/ttd/find-event", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::getTTDExplainFrame, "/api/v1/emulator/{id}/ttd/explain-frame", drogon::Get);
+    ADD_METHOD_TO(EmulatorAPI::getTTDInputs, "/api/v1/emulator/{id}/ttd/inputs", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::getTTDDiffMoments, "/api/v1/emulator/{id}/ttd/diff", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::getTTDReplayCheck, "/api/v1/emulator/{id}/ttd/replay-check", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::seekCheckTTD, "/api/v1/emulator/{id}/ttd/seek-check", drogon::Get, drogon::Post);
@@ -2683,6 +2684,8 @@ void findMemory(const drogon::HttpRequestPtr& req, std::function<void(const drog
                          std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
     void getTTDExplainFrame(const drogon::HttpRequestPtr& req,
                             std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
+    void getTTDInputs(const drogon::HttpRequestPtr& req,
+                      std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
     void getTTDDiffMoments(const drogon::HttpRequestPtr& req,
                            std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
     void getTTDReplayCheck(const drogon::HttpRequestPtr& req,

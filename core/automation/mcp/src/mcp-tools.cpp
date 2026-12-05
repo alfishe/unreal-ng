@@ -7271,7 +7271,7 @@ const std::vector<std::string>& TimeTravelActions()
                                "bookmark_add", "bookmark_list", "bookmark_note", "bookmark_export",
                                "bookmark_delete", "seek_bookmark", "branch_list", "branch_info", "branch_create",
                                "branch_switch", "branch_update", "branch_delete", "branch_prune", "coverage_probe", "coverage_scan", "coverage_rare", "coverage_summary", "timeline",
-                               "cause_chain", "backtrace", "find_event", "explain_frame", "diff", "replay_check", "seek_check_on", "seek_check_off", "history_limit", "journal_on", "journal_off", "journal_build", "journal_build_cancel",
+                               "cause_chain", "backtrace", "find_event", "explain_frame", "inputs", "diff", "replay_check", "seek_check_on", "seek_check_off", "history_limit", "journal_on", "journal_off", "journal_build", "journal_build_cancel",
                                "export_clip",
                                "memory_at", "memory_series", "memory_diff", "screen_at", "card_seek", "card_step", "card_reverse_continue",
                                "card_reverse_step_over", "card_step_over", "card_step_out", "card_run_to_cursor",
@@ -7393,6 +7393,11 @@ void RegisterTimeTravel(ToolRegistry& registry)
         "changed per range (screen pixels / attributes, stack, RAM) with its writers, the screen % changed and the "
         "border colours, keys held / pressed, markers; sections picks some ('routines,memory'), limit entries per "
         "list (default 8); one replay of the frame, the machine stays where it was). "
+        "'inputs' (the recorded input of from_frame..to_frame on branch's lineage, default the active branch's whole "
+        "history: the holds as spans from press to release - keyboard keys, kempston / pad / connector buttons, mouse "
+        "buttons, panel switches; held = not released by the end - and the events with the controls each pressed or "
+        "released; input_kinds picks event kinds ('key,joystick'), limit events and spans each (default 1000); reads "
+        "the journals only: nothing moves, a recording goes on). "
         "'diff' (what differs between two moments: one call instead of seek + registers + memory reads at each end "
         "+ memory_diff + find_last per range; from_frame (from_tinframe) and to_frame (to_tinframe; default: the "
         "current position), any T inside a frame; the answer: the registers, latches and 8K slot mapping that "
@@ -7496,7 +7501,8 @@ void RegisterTimeTravel(ToolRegistry& registry)
     schema["properties"]["branch"]["description"] =
         "branch_info / branch_switch / branch_update / branch_delete: the branch - its id (0 = the trunk), its GUID or "
         "its name; branch_create: fork on this branch (at frame / tinframe on it, default its end); timeline with "
-        "file: the file's branch to read (default the one it saved as active)";
+        "file: the file's branch to read (default the one it saved as active); inputs: whose lineage (default the active "
+        "branch)";
     schema["properties"]["to"]["type"] = "string";
     schema["properties"]["to"]["enum"] = Json::Value(Json::arrayValue);
     for (const char* to : {"previous", "next_sibling", "prev_sibling"})
@@ -7851,16 +7857,22 @@ void RegisterTimeTravel(ToolRegistry& registry)
     schema["properties"]["before_tin"]["description"] = "find_last / reverse_continue: T-states within before_frame (default 0)";
     schema["properties"]["from_frame"]["type"] = "integer";
     schema["properties"]["from_frame"]["description"] =
-        "Starting frame for coverage_scan / coverage_rare / coverage_summary / port_events / probe_frames / journal_build / export_clip; the oldest "
-        "frame find_last / reverse_continue look at; diff: the first moment";
+        "Starting frame for coverage_scan / coverage_rare / coverage_summary / port_events / probe_frames / journal_build / export_clip / inputs; the "
+        "oldest frame find_last / reverse_continue look at; diff: the first moment";
     schema["properties"]["to_frame"]["type"] = "integer";
     schema["properties"]["to_frame"]["description"] =
-        "Ending frame for coverage_scan / coverage_rare / coverage_summary / port_events / probe_frames / journal_build / export_clip; diff: the "
-        "second moment (default: the current position)";
+        "Ending frame for coverage_scan / coverage_rare / coverage_summary / port_events / probe_frames / journal_build / export_clip / inputs; diff: "
+        "the second moment (default: the current position)";
     schema["properties"]["chunk"]["type"] = "integer";
     schema["properties"]["chunk"]["description"] = "export_clip: frames per zstd chunk (default 500)";
     schema["properties"]["kind"]["type"] = "string";
     schema["properties"]["kind"]["description"] = "Coverage kind: 'executed', 'written', or 'read'";
+    schema["properties"]["input_kinds"]["type"] = "string";
+    schema["properties"]["input_kinds"]["description"] =
+        "inputs: comma list of event kinds (default all): key, pc-key, joystick, mouse-buttons, mouse-move, "
+        "mouse-wheel, mouse-counters, keyboard-reset, next-pad, connector-state, host-keys, front-panel-switch, "
+        "gs-command, gs-data, gs-nmi, gs-reset-card, gs-reset, gs-read-data, net-event, net-frame, net-link-reset, "
+        "midi-panic";
     schema["properties"]["addr_from"]["type"] = "string";
     schema["properties"]["addr_from"]["description"] =
         "Start Z80 address of a range for find_last or a coverage query (e.g. '0xBF00' or 48896)";
@@ -7878,7 +7890,7 @@ void RegisterTimeTravel(ToolRegistry& registry)
         "Max results for coverage_scan and blocks for coverage_rare (default 200, at most 10000), port_events (default 100), find_last / "
         "reverse_continue with all (default 100, at most 10000), frames per probe for probe_frames (default 1000, at most "
         "10000), or max buckets for coverage_summary (default 100), entries per list for explain_frame (default 8, at "
-        "most 100) and diff (default 16, at most 200), diverged frames for replay_check (default 8, at most 200), "
+        "most 100), events and spans each for inputs (default 1000, at most 100000) and diff (default 16, at most 200), diverged frames for replay_check (default 8, at most 200), "
         "rows for branch_list (default 1000; the answer text shows the first 20)";
     schema["properties"]["stride"]["type"] = "integer";
     schema["properties"]["stride"]["description"] = "replay_check: check every n-th frame of the range (default 1)";
@@ -9444,6 +9456,28 @@ void RegisterTimeTravel(ToolRegistry& registry)
                             return;
                         }
                         // One block per section: an agent may read only this
+                        std::string out = body["text"].asString();
+                        body.removeMember("text");
+                        done(ToolResult::Ok(out, std::move(body)));
+                    });
+                }
+                else if (action == "inputs")
+                {
+                    std::string query = "/ttd/inputs?text=true";
+                    for (const char* field : {"from_frame", "to_frame", "limit"})
+                        if (args.isMember(field))
+                            query += std::string("&") + field + "=" + std::to_string(args[field].asUInt64());
+                    if (args.isMember("branch"))
+                        query += "&branch=" + UrlEncodeSegment(args["branch"].asString());
+                    if (args.isMember("input_kinds"))
+                        query += "&kinds=" + UrlEncodeSegment(args["input_kinds"].asString());
+                    caller.Call("GET", Endpoint(id, query), nullptr, [done](int status, Json::Value body) {
+                        if (status != 200)
+                        {
+                            done(ToolResult::Error("HTTP " + std::to_string(status) + ": " + DescribeErrorBody(body)));
+                            return;
+                        }
+                        // The holds, then the events: an agent may read only this
                         std::string out = body["text"].asString();
                         body.removeMember("text");
                         done(ToolResult::Ok(out, std::move(body)));

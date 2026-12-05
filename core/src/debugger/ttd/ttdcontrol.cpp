@@ -398,6 +398,8 @@ private:
     TTDReply Backtrace(const TTDRequest& request);
     TTDReply FindEvent(const TTDRequest& request);
     TTDReply ExplainFrame(const TTDRequest& request);
+    /// inputs (TTD Studio G1): the recorded input of a frame range on a lineage, events and paired holds
+    TTDReply Inputs(const TTDRequest& request);
     TTDReply DiffMoments(const TTDRequest& request);
     TTDReply ReplayCheck(const TTDRequest& request);
     TTDReply SeekCheck(const TTDRequest& request);
@@ -519,7 +521,7 @@ const std::vector<std::string>& TTDControl::Verbs()
         "position", "seek", "step-back", "step-forward", "resume", "step-instruction", "reverse-step", "reverse-step-over",
         "markers", "bookmarks", "bookmark-add", "bookmark-note", "bookmark-delete", "bookmark-export",
         "port-events", "find-last", "reverse-continue", "probe-frames", "coverage-probe", "coverage-scan", "coverage-rare", "coverage-summary",
-        "timeline", "cause-chain", "backtrace", "find-event", "explain-frame", "diff", "replay-check", "seek-check", "memory-at", "memory-series", "memory-diff", "screen-at", "file-info", "dump", "load", "export-clip",
+        "timeline", "cause-chain", "backtrace", "find-event", "explain-frame", "inputs", "diff", "replay-check", "seek-check", "memory-at", "memory-series", "memory-diff", "screen-at", "file-info", "dump", "load", "export-clip",
         "branches", "branch-info", "branch-create", "branch-switch", "branch-update", "branch-delete", "branch-prune"};
     return verbs;
 }
@@ -568,6 +570,7 @@ const std::vector<std::string>& TTDControl::OptionsFor(const std::string& verb)
                         "dir", "port", "port_mask", "value_mask", "key", "pressed", "order", "from_frame", "to_frame",
                         "limit", "max_frames", "text"}},
         {"explain-frame", {"frame", "sections", "limit", "text"}},
+        {"inputs", {"from_frame", "to_frame", "branch", "kinds", "limit", "text"}},
         {"diff", {"from_frame", "from_tinframe", "to_frame", "to_tinframe", "sections", "limit", "writers", "text"}},
         {"replay-check", {"from_frame", "to_frame", "stride", "limit", "text"}},
         {"seek-check", {"enabled"}},
@@ -842,6 +845,8 @@ TTDReply TTDControlBackend::Run(const std::string& verb, const TTDRequest& reque
         return FindEvent(request);
     if (verb == "explain-frame")
         return ExplainFrame(request);
+    if (verb == "inputs")
+        return Inputs(request);
     if (verb == "diff")
         return DiffMoments(request);
     if (verb == "replay-check")
@@ -5157,6 +5162,173 @@ TTDReply TTDControlBackend::FindEvent(const TTDRequest& request)
     reply.body["ms"] = res.ms;
     if (text)
         reply.body["text"] = TTDFindEventText(q, res);
+    return reply;
+}
+
+namespace
+{
+std::string InputTime(const TTDTimePoint& t)
+{
+    return std::to_string(t.frame) + ":" + std::to_string(t.tInFrame);
+}
+
+std::string JoinNames(const std::vector<std::string>& names, const char* sign)
+{
+    std::string out;
+    for (const std::string& n : names)
+        out += std::string(out.empty() ? "" : " ") + sign + n;
+    return out;
+}
+
+/// inputs as text (an agent may read only this): the range, then the holds, then the events
+std::string InputsText(const TTDInputsResult& r)
+{
+    constexpr size_t kLines = 100;
+    std::string text = "Input " + std::to_string(r.fromFrame) + ".." + std::to_string(r.toFrame) + " on branch " +
+                       std::to_string(r.branch) + ": " + std::to_string(r.eventCount) + " event(s), " +
+                       std::to_string(r.spans.size()) + (r.moreSpans ? "+" : "") + " hold(s)\n";
+    if (!r.spans.empty())
+        text += "holds:\n";
+    for (size_t i = 0; i < r.spans.size() && i < kLines; ++i)
+    {
+        const TTDInputsSpan& s = r.spans[i];
+        text += "  " + s.device + " " + s.control + "  " + InputTime(s.from) + " .. " +
+                (s.held ? std::string("(held)") : InputTime(s.to)) + "\n";
+    }
+    if (r.spans.size() > kLines)
+        text += "  ... " + std::to_string(r.spans.size() - kLines) + " more\n";
+    if (!r.events.empty())
+        text += "events:\n";
+    for (size_t i = 0; i < r.events.size() && i < kLines; ++i)
+    {
+        const TTDInputsEvent& e = r.events[i];
+        std::string what = JoinNames(e.pressed, "+");
+        const std::string up = JoinNames(e.released, "-");
+        what += (what.empty() || up.empty() ? "" : " ") + up;
+        if (e.kind == TTDInputKind::MouseMove || e.kind == TTDInputKind::MouseCounters)
+            what = std::to_string(e.dx) + "," + std::to_string(e.dy);
+        else if (e.kind == TTDInputKind::MouseWheel)
+            what = std::to_string(e.wheel);
+        else if (e.hasValue)
+            what = "#" + std::string(1, "0123456789ABCDEF"[e.value >> 4]) + "0123456789ABCDEF"[e.value & 15];
+        text += "  " + InputTime(e.time) + " " + TTDInputKindName(e.kind) + " " + e.device +
+                (what.empty() ? "" : " " + what) + "\n";
+    }
+    if (r.events.size() > kLines || r.eventCount > r.events.size())
+        text += "  ... " + std::to_string(r.eventCount - std::min<uint64_t>(r.events.size(), kLines)) + " more\n";
+    return text;
+}
+}  // namespace
+
+TTDReply TTDControlBackend::Inputs(const TTDRequest& request)
+{
+    TTDInputsQuery q;
+    if (const std::string* t = Option(request, "from_frame"); t && !ParseU64(*t, q.fromFrame))
+        return Fail(TTDControlError::BadRequest, "Invalid from_frame: '" + *t + "' (expected unsigned integer)");
+    if (const std::string* t = Option(request, "to_frame"); t && !ParseU64(*t, q.toFrame))
+        return Fail(TTDControlError::BadRequest, "Invalid to_frame: '" + *t + "' (expected unsigned integer)");
+    if (q.toFrame < q.fromFrame)
+        return Fail(TTDControlError::BadRequest, "to_frame is before from_frame");
+    if (const std::string* t = Option(request, "kinds"))
+        for (const std::string& name : SplitList(*t))
+        {
+            TTDInputKind kind{};
+            if (!TTDInputKindByName(name, kind))
+            {
+                std::string known;
+                for (unsigned k = 0; k <= static_cast<unsigned>(kLastTTDInputKind); ++k)
+                    known += std::string(known.empty() ? "" : " ") + TTDInputKindName(static_cast<TTDInputKind>(k));
+                return Fail(TTDControlError::BadRequest, "Invalid kind: '" + name + "' (kinds: " + known + ")");
+            }
+            q.kinds |= uint64_t{1} << static_cast<unsigned>(kind);
+        }
+    if (const std::string* t = Option(request, "limit"))
+    {
+        uint64_t n = 0;
+        if (!ParseUpTo(*t, TTDInputsQuery::kMaxLimit, n) || n == 0)
+            return Fail(TTDControlError::BadRequest, "Invalid limit: '" + *t + "' (expected 1.." +
+                                                         std::to_string(TTDInputsQuery::kMaxLimit) + ")");
+        q.limit = static_cast<uint32_t>(n);
+    }
+    bool text = false;
+    if (std::string flag = FlagOption(request, "text", text); !flag.empty())
+        return Fail(TTDControlError::BadRequest, flag);
+    if (Option(request, "branch"))
+    {
+        if (auto refusal = ResolveBranch(request, q.branch))
+            return *refusal;
+        q.hasBranch = true;
+    }
+
+    const TTDInputsResult res = _manager->QueryInputs(q);
+    if (!res.error.empty())
+        return Fail(res.error.rfind("Unknown branch", 0) == 0 ? TTDControlError::NotFound
+                                                               : TTDControlError::NotAvailable,
+                    res.error);
+
+    TTDReply reply;
+    StateNode& b = reply.body;
+    b["branch"] = static_cast<uint64_t>(res.branch);
+    b["from_frame"] = res.fromFrame;
+    b["to_frame"] = res.toFrame;
+    b["count"] = res.eventCount;
+    b["more_events"] = res.eventCount > res.events.size();
+    auto names = [](const std::vector<std::string>& list) {
+        StateNode a = StateNode::Array();
+        for (const std::string& n : list)
+            a.push(n);
+        return a;
+    };
+    StateNode events = StateNode::Array();
+    for (const TTDInputsEvent& e : res.events)
+    {
+        StateNode n = TimePointNode(e.time);
+        n["kind"] = std::string(TTDInputKindName(e.kind));
+        n["device"] = e.device;
+        if (!e.pressed.empty())
+            n["pressed"] = names(e.pressed);
+        if (!e.released.empty())
+            n["released"] = names(e.released);
+        if (e.hasState)
+            n["state"] = static_cast<uint64_t>(e.state);
+        if (e.kind == TTDInputKind::MouseMove)
+        {
+            n["dx"] = static_cast<int64_t>(e.dx);
+            n["dy"] = static_cast<int64_t>(e.dy);
+        }
+        else if (e.kind == TTDInputKind::MouseCounters)
+        {
+            n["x"] = static_cast<int64_t>(e.dx);
+            n["y"] = static_cast<int64_t>(e.dy);
+        }
+        else if (e.kind == TTDInputKind::MouseWheel)
+            n["steps"] = static_cast<int64_t>(e.wheel);
+        if (e.hasValue)
+            n["value"] = static_cast<unsigned>(e.value);
+        if (e.netIndex != 0)
+            n["net_index"] = static_cast<uint64_t>(e.netIndex);
+        events.push(n);
+    }
+    b["events"] = events;
+    StateNode spans = StateNode::Array();
+    for (const TTDInputsSpan& s : res.spans)
+    {
+        StateNode n = StateNode::Object();
+        n["device"] = s.device;
+        n["control"] = s.control;
+        n["from"] = TimePointNode(s.from);
+        if (s.held)
+            n["held"] = true;
+        else
+            n["to"] = TimePointNode(s.to);
+        spans.push(n);
+    }
+    b["spans"] = spans;
+    b["more_spans"] = res.moreSpans;
+    b["devices"] = names(res.devices);
+    b["ms"] = res.ms;
+    if (text)
+        b["text"] = InputsText(res);
     return reply;
 }
 

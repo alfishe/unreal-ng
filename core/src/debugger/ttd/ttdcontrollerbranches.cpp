@@ -203,12 +203,12 @@ void TimeTravelController::ViewOwnerOfFrame(uint64_t frame)
         ViewBranch(owner);
 }
 
-std::vector<TTDInputEvent> TimeTravelController::LineageInputEvents() const
+std::vector<TTDInputEvent> TimeTravelController::LineageInputEvents(uint32_t tip) const
 {
     if (_lines.size() <= 1)
-        return _line->inputJournal.Events();
+        return _lines.front()->inputJournal.Events();
     std::vector<uint32_t> chain;
-    for (uint32_t id = _tip;; id = _engine->LineParent(id))
+    for (uint32_t id = tip;; id = _engine->LineParent(id))
     {
         chain.push_back(id);
         if (id == kTTDTrunk || !_engine->HasLine(id))

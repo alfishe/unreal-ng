@@ -2,7 +2,8 @@
 """time_travel: record, stop, the history in status, seek back, the machine state follows, rare coverage,
 port events with their context, reverse-continue first per PC, memory-at the machine now, probe frames, the
 timeline, the cause chain, find event, explain frame, diff of two moments, the replay check and the seek check,
-bookmarks with notes and export, branches: list, rename and pin, switch, delete, create with a run, info, prune"""
+bookmarks with notes and export, branches: list, rename and pin, switch, delete, create with a run, info, prune;
+the recorded input of a lineage"""
 
 import re
 import sys
@@ -449,6 +450,28 @@ def test_branch_create_info_prune(s):
     expect(r.is_error and 'filter' in r.text.lower(), 'prune needs a filter', r.text)
     r = s.call('time_travel', {'action': 'branch_create', 'run_frames': 3, 'input': ['x:nosuch']}, ok=False)
     expect(r.is_error, 'a bad input refused', r.text)
+
+def test_inputs_pairs_the_holds_of_a_lineage(s):
+    # A probe branch pressing A for two frames on the history of test_record_stop_seek; the trunk has no key
+    before = s.call('time_travel', {'action': 'status'}).text
+    first = int(re.search(r'frames (\d+)\.\.', before).group(1))
+    r = s.call('time_travel', {'action': 'branch_create', 'name': 'mcp-inputs', 'frame': first + 4, 'run_frames': 4,
+                               'input': ['0:a:2'], 'go_back': True})
+    expect(not r.is_error and r.structured.get('created'), 'a probe branch with a key', r.text)
+    r = s.call('time_travel', {'action': 'inputs', 'branch': 'mcp-inputs'})
+    v = r.structured
+    held = [x for x in v.get('spans', []) if x.get('device') == 'keyboard' and x.get('control') == 'A']
+    expect(not r.is_error and len(held) == 1 and 'to' in held[0] and held[0]['to']['frame'] > held[0]['from']['frame'],
+           'A held from its press to its release', v)
+    expect('keyboard A' in r.text and 'holds:' in r.text, 'the hold in the text', r.text)
+    expect(any('A' in e.get('pressed', []) for e in v.get('events', [])), 'the press among the events', v)
+    r = s.call('time_travel', {'action': 'inputs', 'input_kinds': 'key'})
+    expect(not r.is_error and not [x for x in r.structured.get('spans', []) if x.get('control') == 'A'],
+           'not on the active lineage', r.text)
+    r = s.call('time_travel', {'action': 'inputs', 'input_kinds': 'keys'}, ok=False)
+    expect(r.is_error and 'kind' in r.text, 'an unknown kind named', r.text)
+    r = s.call('time_travel', {'action': 'branch_delete', 'branch': 'mcp-inputs'})
+    expect(not r.is_error, 'the probe deleted', r.text)
 
 if __name__ == '__main__':
     sys.exit(main(globals()))

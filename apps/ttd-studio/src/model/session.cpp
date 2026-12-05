@@ -181,6 +181,10 @@ void Session::Detach()
     _marks.clear();
     _markRevision = -1;
     _marksInFlight = _marksAgain = false;
+    _inputSpans.clear();
+    _inputsCut = _inputsInFlight = _inputsAgain = false;
+    _inputsEnd = -1;
+    _inputsBranch = -2;
     _seekInFlight = _pauseInFlight = _playAfterSeek = _playing = _resumeSent = _resumeSeen = _resumeAnswered = false;
     _seekTarget = _seekSent = -1;
     _pictureInFlight = _pictureAgain = false;
@@ -198,6 +202,7 @@ void Session::Detach()
         Mark(kBranchesChange);
         Mark(kRunStateChange);
         Mark(kMarksChange);
+        Mark(kInputsChange);
     }
 }
 
@@ -238,6 +243,8 @@ void Session::OnTopic(const QString& topic, const QString& instance, const QJson
         {
             _branchRevision = revision;
             RefreshBranches();
+            if (_position.valid && _position.history)
+                RefreshInputs();  // a branch made with its input, a lineage cut back
         }
     }
     else if (topic == kBookmarks)
@@ -349,6 +356,20 @@ void Session::ApplyPosition(const QJsonValue& value)
     }
     if (stateChanged)
         RefreshBranches();  // a recording paused or ended: the ends as the emulator has them
+    // The input track follows the lineage: another branch, a recording that paused or ended, one that grew
+    if (!_position.history)
+    {
+        if (!_inputSpans.isEmpty())
+        {
+            _inputSpans.clear();
+            _inputsCut = false;
+            Mark(kInputsChange);
+        }
+        _inputsBranch = -2;
+    }
+    else if (_position.branchId != _inputsBranch || stateChanged ||
+             (Recording() && _position.end >= _inputsEnd + kInputsEveryFrames))
+        RefreshInputs();
     Mark(kPositionChange);
     if (moved || _picture.isNull())
         RequestPicture();
@@ -941,6 +962,46 @@ void Session::RefreshMarks()
         {
             _marksAgain = false;
             RefreshMarks();
+        }
+    });
+}
+
+void Session::RefreshInputs()
+{
+    if (!Attached())
+        return;
+    _inputsBranch = _position.branchId;
+    _inputsEnd = _position.end;
+    if (_inputsInFlight)
+    {
+        _inputsAgain = true;
+        return;
+    }
+    _inputsInFlight = true;
+    const quint64 generation = _generation;
+    const QString path = Route(QStringLiteral("ttd/inputs?limit=%1&kinds=%2")
+                                   .arg(kInputsLimit)
+                                   .arg(QString::fromLatin1(QUrl::toPercentEncoding(QString::fromLatin1(kHoldKinds)))));
+    _connection.Call("GET", path, QJsonValue(), [this, generation](int status, const QJsonValue& body) {
+        if (generation != _generation)
+            return;
+        _inputsInFlight = false;
+        if (Ok(status))
+        {
+            _inputSpans = ParseInputSpans(body);
+            _inputsCut = body.toObject().value("more_spans").toBool();
+            Mark(kInputsChange);
+        }
+        else if (status == 404 && !_inputSpans.isEmpty())
+        {
+            _inputSpans.clear();  // no history (any more)
+            _inputsCut = false;
+            Mark(kInputsChange);
+        }
+        if (_inputsAgain)
+        {
+            _inputsAgain = false;
+            RefreshInputs();
         }
     });
 }

@@ -133,6 +133,18 @@ TimelineView::TimelineView(Session& session, Thumbnails* thumbnails, QWidget* pa
             OnBranches();
         if (changes & Session::kMarksChange)
             update();
+        if (changes & (Session::kInputsChange | Session::kAttachedChange))
+        {
+            const int rowsBefore = static_cast<int>(_inputRows.size());
+            _inputRows = InputRows(_session.InputSpans(), kInputRows);
+            _inputHover = -1;
+            if (_inputRows.size() != rowsBefore)
+            {
+                ScrollTo(_scrollY);  // the lanes lost or gained room
+                updateGeometry();
+            }
+            update();
+        }
         if (changes & (Session::kPositionChange | Session::kAttachedChange))
             OnPosition();
         // Play starts or stops (the shuttle, the machine, a recording): the active branch comes into view; between
@@ -146,13 +158,15 @@ QSize TimelineView::sizeHint() const
 {
     const int lanes = std::max(1, static_cast<int>(_session.Lanes().size()));
     // Room for up to 8 lanes; more scroll
-    return {1200, static_cast<int>(kLanesTop) + std::min(lanes, 8) * kLaneHeight + 60 + (_thumbnails ? kFilmHeight : 0)};
+    return {1200, static_cast<int>(kLanesTop) + std::min(lanes, 8) * kLaneHeight + 60 + (_thumbnails ? kFilmHeight : 0) +
+                      static_cast<int>(InputHeight())};
 }
 
 QSize TimelineView::minimumSizeHint() const
 {
     return {static_cast<int>(_header) + 200,
-            static_cast<int>(kLanesTop) + kLaneHeight * 2 + 20 + (_thumbnails ? kFilmHeight : 0)};
+            static_cast<int>(kLanesTop) + kLaneHeight * 2 + 20 + (_thumbnails ? kFilmHeight : 0) +
+                static_cast<int>(InputHeight())};
 }
 
 void TimelineView::SetFollow(bool follow)
@@ -184,12 +198,22 @@ double TimelineView::LaneY(int lane) const
 
 double TimelineView::LanesBottom() const
 {
-    return height() - (_thumbnails != nullptr ? kFilmHeight : 0);
+    return InputTop();
+}
+
+double TimelineView::InputHeight() const
+{
+    return _inputRows.isEmpty() ? 0 : kInputTitle + static_cast<double>(_inputRows.size()) * kInputRow + 4;
+}
+
+double TimelineView::InputTop() const
+{
+    return FilmTop() - InputHeight();
 }
 
 double TimelineView::FilmTop() const
 {
-    return LanesBottom();
+    return height() - (_thumbnails != nullptr ? kFilmHeight : 0);
 }
 
 int TimelineView::LaneAt(double y) const
@@ -470,6 +494,7 @@ void TimelineView::paintEvent(QPaintEvent*)
     PaintRuler(p);
     PaintLanes(p);
     PaintMarks(p);
+    PaintInputs(p);
     PaintFilmstrip(p);
     if (!pos.history)
         PaintEmpty(p, QStringLiteral("No history yet: record (R) to start one"));
@@ -833,6 +858,120 @@ void TimelineView::PaintFilmstrip(QPainter& p)
     _thumbnails->Want(FilmOrder(cells, focus));
 }
 
+void TimelineView::PaintInputs(QPainter& p)
+{
+    if (_inputRows.isEmpty())
+        return;
+    const double top = InputTop();
+    const double h = InputHeight();
+    const QVector<InputSpan>& spans = _session.InputSpans();
+    const Position& pos = _session.GetPosition();
+    p.save();
+    p.setClipping(false);
+    p.fillRect(QRectF(0, top, width(), h), theme::kPanel);
+    p.setPen(QPen(theme::kLine, 1));
+    p.drawLine(QPointF(0, top + 0.5), QPointF(width(), top + 0.5));
+    // The title and the rows' names in the tree's column (one branch, no tree: over the left edge of the track)
+    const double labelWidth = _header > 0 ? _header - 20 : 96;
+    QFont title = theme::Ui(10, QFont::DemiBold);
+    title.setLetterSpacing(QFont::AbsoluteSpacing, 1.2);
+    p.setFont(title);
+    p.setPen(theme::kDim);
+    p.drawText(QRectF(14, top, labelWidth, kInputTitle), Qt::AlignVCenter | Qt::AlignLeft,
+               _session.InputsCut() ? QStringLiteral("INPUT  (first %1 holds)").arg(spans.size()) : QStringLiteral("INPUT"));
+    const QFont label = theme::Mono(10);
+    const QFontMetricsF labelMetrics(label);
+    for (int r = 0; r < _inputRows.size(); ++r)
+    {
+        const InputRow& row = _inputRows[r];
+        const double y = top + kInputTitle + r * kInputRow;
+        if (r % 2 == 1)
+            p.fillRect(QRectF(_header, y, width() - _header, kInputRow), theme::kGrid);
+        p.setFont(label);
+        p.setPen(row.others ? theme::kDim2 : theme::kText);
+        p.drawText(QRectF(20, y, labelWidth - 6, kInputRow), Qt::AlignVCenter | Qt::AlignLeft,
+                   labelMetrics.elidedText(row.label, Qt::ElideRight, labelWidth - 6));
+    }
+    // The clips: a press to its release, a hold that lasts to the lineage's end runs to it
+    p.setClipRect(QRectF(_header, top + 1, width() - _header, h - 1));
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const double xMin = _header - 4;
+    const double xMax = width() + 4;
+    const QFont clipFont = theme::Mono(8.5, QFont::DemiBold);
+    const QFontMetricsF clipMetrics(clipFont);
+    for (int r = 0; r < _inputRows.size(); ++r)
+    {
+        const InputRow& row = _inputRows[r];
+        const double y = top + kInputTitle + r * kInputRow + 2;
+        for (int index : row.spans)
+        {
+            const InputSpan& s = spans[index];
+            const double x0 = XOf(static_cast<double>(s.from));
+            const double end = s.held ? static_cast<double>(std::max(pos.end, s.from + 1)) : static_cast<double>(s.to);
+            const double x1 = std::max(x0 + 2, XOf(end));
+            if (x1 < xMin || x0 > xMax)
+                continue;
+            QColor color = s.device == QLatin1String("keyboard") ? theme::kAccent : theme::kBranchFork;
+            if (row.others)
+                color.setAlphaF(0.6);
+            if (index == _inputHover)
+                color = color.lighter(130);
+            p.setPen(Qt::NoPen);
+            p.setBrush(color);
+            const QRectF clip(std::max(x0, xMin), y, std::min(x1, xMax) - std::max(x0, xMin), kInputRow - 4);
+            p.drawRoundedRect(clip, 2, 2);
+            // Its name inside when it fits (the merged row: each clip says which control it is)
+            const QString name = row.others ? s.device + QLatin1Char(' ') + s.control : s.control;
+            if (clip.width() > clipMetrics.horizontalAdvance(name) + 8)
+            {
+                p.setFont(clipFont);
+                p.setPen(theme::kOnAccent);
+                p.drawText(clip.adjusted(4, 0, -2, 0), Qt::AlignVCenter | Qt::AlignLeft, name);
+            }
+        }
+    }
+    p.restore();
+}
+
+int TimelineView::InputHit(const QPointF& at) const
+{
+    if (_inputRows.isEmpty() || at.x() < _header)
+        return -1;
+    const double rowY = at.y() - InputTop() - kInputTitle;
+    if (rowY < 0 || at.y() >= FilmTop())
+        return -1;
+    const int r = static_cast<int>(rowY / kInputRow);
+    if (r >= _inputRows.size())
+        return -1;
+    const QVector<InputSpan>& spans = _session.InputSpans();
+    const double frame = FrameAt(at.x());
+    const double slack = 3 * _framesPerPx;  // a short hold is at least a few pixels wide to point at
+    for (int index : _inputRows[r].spans)
+    {
+        const InputSpan& s = spans[index];
+        const double end = s.held ? static_cast<double>(_session.GetPosition().end) : static_cast<double>(s.to);
+        if (frame >= static_cast<double>(s.from) - slack && frame <= std::max(end, static_cast<double>(s.from)) + slack)
+            return index;
+    }
+    return -1;
+}
+
+QString TimelineView::InputHoldText(int span) const
+{
+    const QVector<InputSpan>& spans = _session.InputSpans();
+    if (span < 0 || span >= spans.size())
+        return {};
+    const InputSpan& s = spans[span];
+    const QString from = QStringLiteral("%1:%2").arg(s.from).arg(s.fromT);
+    if (s.held)
+        return QStringLiteral("%1 %2   %3 .. (held)").arg(s.device, s.control, from);
+    return QStringLiteral("%1 %2   %3 .. %4:%5   %6 fr")
+        .arg(s.device, s.control, from)
+        .arg(s.to)
+        .arg(s.toT)
+        .arg(s.to - s.from);
+}
+
 void TimelineView::PaintHoverCard(QPainter& p)
 {
     if (_thumbnails == nullptr || _cardFrame < 0 || _hoverX < 0 || _drag != Drag::None)
@@ -1068,6 +1207,16 @@ void TimelineView::mouseMoveEvent(QMouseEvent* event)
     if (lane != _hoverLane)
     {
         _hoverLane = lane;
+        update();
+    }
+    const int hold = InputHit(at);
+    if (hold != _inputHover)
+    {
+        _inputHover = hold;
+        if (hold >= 0)
+            QToolTip::showText(event->globalPosition().toPoint(), InputHoldText(hold), this);
+        else
+            QToolTip::hideText();
         update();
     }
     HoverAt(at);
@@ -1397,9 +1546,10 @@ void TimelineView::mouseDoubleClickEvent(QMouseEvent* event)
 void TimelineView::leaveEvent(QEvent*)
 {
     HoverAt(QPointF(-1, -1));
-    if (_hoverLane != -1)
+    if (_hoverLane != -1 || _inputHover != -1)
     {
         _hoverLane = -1;
+        _inputHover = -1;
         update();
     }
 }

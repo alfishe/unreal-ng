@@ -3,14 +3,14 @@
 #
 #   run-ref.sh <jnext|zesarux|mame> <card> <frames> <out-dir>
 #
-#   <card>     a card folder (TBBLUE.FW, machines/next/...) or a name under $NEXT_COSIM_CARDS (default
-#              /Volumes/TB4-4Tb/Projects/emulators/cosim-cards); an SD image <card>.img is built next to it
+#   <card>     a card folder (TBBLUE.FW, machines/next/...) or a name under $NEXT_COSIM_CARDS (required);
+#              an SD image <card>.img is built next to it
 #              (mk-sd-image.sh) the first time and whenever the folder is newer
 #   <frames>   video frames to run, then dump and exit
 #   <out-dir>  receives trace.txt, state.txt (regs, MMU slots, NR 00-FF), screen.png, run.log
 #
 # Environment (all optional):
-#   NEXT_COSIM_BUILD   where build-ref.sh built the emulators (default /Volumes/TB4-4Tb/Projects/emulators/build)
+#   NEXT_COSIM_BUILD   where build-ref.sh built the emulators (required)
 #   COSIM_KINDS        NRW,NRR,POUT,PIN,MMU,IRQ,PCS,FRM (default: all but PCS)
 #   COSIM_PCS=N        one PCS line every N instructions
 #   COSIM_PCWIN=a:n,.. a PCS line for EVERY instruction in frames [a, a+n) (frames are 1-based)
@@ -19,8 +19,8 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 emu=${1:?emulator: jnext|zesarux|mame}; card=${2:?card}; frames=${3:?frames}; out=${4:?out-dir}
-cards=${NEXT_COSIM_CARDS:-/Volumes/TB4-4Tb/Projects/emulators/cosim-cards}
-build=${NEXT_COSIM_BUILD:-/Volumes/TB4-4Tb/Projects/emulators/build}
+cards=${NEXT_COSIM_CARDS:?set NEXT_COSIM_CARDS to the cards folder of provision-cards.sh}
+build=${NEXT_COSIM_BUILD:?set NEXT_COSIM_BUILD to where build-ref.sh built the emulators}
 
 [ -d "$card" ] || card="$cards/$card"
 [ -f "$card/TBBLUE.FW" ] || { echo "card $card has no TBBLUE.FW" >&2; exit 1; }

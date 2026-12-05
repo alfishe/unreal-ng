@@ -211,8 +211,8 @@ TEST_F(StringHelper_Test, Utf8WideRoundTrip)
         {"\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E", U"\u65E5\u672C\u8A9E", "3-byte: CJK"},
         {"\xE2\x82\xAC", U"\u20AC", "3-byte: euro sign"},
         {"\xF0\x9F\x99\x82", U"\U0001F642", "4-byte: emoji (surrogate pair on Windows)"},
-        {"//172.16.17.10/Macintosh HD/\xD0\xA1\xD0\xBD\xD0\xB8\xD0\xBC\xD0\xBA\xD0\xB8/\xE6\x97\xA5\xE6\x9C\xAC/\xF0\x9F\x99\x82.sna",
-         U"//172.16.17.10/Macintosh HD/\u0421\u043D\u0438\u043C\u043A\u0438/\u65E5\u672C/\U0001F642.sna", "mixed path"},
+        {"//192.0.2.10/Macintosh HD/\xD0\xA1\xD0\xBD\xD0\xB8\xD0\xBC\xD0\xBA\xD0\xB8/\xE6\x97\xA5\xE6\x9C\xAC/\xF0\x9F\x99\x82.sna",
+         U"//192.0.2.10/Macintosh HD/\u0421\u043D\u0438\u043C\u043A\u0438/\u65E5\u672C/\U0001F642.sna", "mixed path"},
     };
 
     for (const auto& test : cases)

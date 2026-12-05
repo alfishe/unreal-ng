@@ -1600,6 +1600,15 @@ local f = ttd_explain_frame(1204, {sections = "time,routines,memory", limit = 4}
 --   memory = { {region = "screen pixels", addr = 0x4800, changed = 1024, writers = { {pc = 0x9A12,
 --   text = "ld (hl),a", count = 1024} }}, ... }, more_memory = 2, frames_replayed = 1, ms = ... }
 
+-- The recorded input of a frame range: from_frame, to_frame (default the whole history), branch (default the active
+-- one), kinds ("key,joystick,..."), limit (1000), text
+local inp = ttd_inputs{from_frame = 100, to_frame = 200, kinds = "key"}
+-- { branch = 0, from_frame = 100, to_frame = 200, count = 3,
+--   events = { {frame = 120, tinframe = 300, kind = "key", device = "keyboard", pressed = {"Q"}}, ... },
+--   spans = { {device = "keyboard", control = "Q", from = {frame = 120, tinframe = 300},
+--   to = {frame = 131, tinframe = 41000}}, {device = "kempston", control = "fire", from = {...}, held = true} },
+--   devices = {"keyboard", "kempston"}, ms = ... }
+
 -- What differs between two moments: from_frame (+ from_tinframe), to_frame (+ to_tinframe; default the current
 -- position), options sections ("cpu,paging,memory,screen,devices,between"), limit (16), writers (true), text
 local d = ttd_diff{from_frame = 1201, to_frame = 1204, sections = "cpu,memory"}

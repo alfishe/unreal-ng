@@ -14,6 +14,7 @@
 #include <QVector>
 
 #include "model/branches.h"
+#include "model/inputs.h"
 #include "model/marks.h"
 
 namespace studio
@@ -79,6 +80,19 @@ public:
     {
         return _marks;
     }
+    /// The input track: the holds of the active lineage (GET /ttd/inputs), read again when the lineage changes and,
+    /// while recording, at most once per kInputsEveryFrames of growth
+    [[nodiscard]] const QVector<InputSpan>& InputSpans() const
+    {
+        return _inputSpans;
+    }
+    /// More holds than one answer carries: the track shows the first ones
+    [[nodiscard]] bool InputsCut() const
+    {
+        return _inputsCut;
+    }
+    static constexpr qint64 kInputsEveryFrames = 50;
+    static constexpr int kInputsLimit = 100000;
     /// The branch of the viewed lineage that holds the frame (the branch a mark there goes on)
     [[nodiscard]] int BranchHolding(qint64 frame) const;
     /// The mark on that branch at that frame (index into Marks), -1 none
@@ -196,6 +210,7 @@ public:
         kErrorChange = 1u << 6,
         kConnectionChange = 1u << 7,  // the socket opened or closed
         kMarksChange = 1u << 8,
+        kInputsChange = 1u << 9,
     };
     /// The UI clock: at most one `changed` per tick
     static constexpr int kCommitMs = 16;
@@ -214,6 +229,7 @@ private:
     void RefreshBranches();
     void ReadTrunkAlone();
     void RefreshMarks();
+    void RefreshInputs();
     void EditMark(const QString& label, const QJsonObject& body);
     /// Notes a change for the next UI tick
     void Mark(unsigned changes);
@@ -245,6 +261,12 @@ private:
     qint64 _markRevision = -1;
     bool _marksInFlight = false;
     bool _marksAgain = false;
+    QVector<InputSpan> _inputSpans;
+    bool _inputsCut = false;
+    bool _inputsInFlight = false;
+    bool _inputsAgain = false;
+    qint64 _inputsEnd = -1;      // the session end the track was last asked at
+    int _inputsBranch = -2;      // the active branch it was asked for (-2: never)
 
     // Seek: one in flight, the newest target queued
     bool _seekInFlight = false;

@@ -124,6 +124,17 @@ void LuaEmulator::RegisterTimeTravelAndWindow(sol::state& lua)
         return StateNodeToLua(ts, TtdScriptValue(TtdRun("explain-frame", options)));
     });
 
+    // ttd_inputs{from_frame = F, to_frame = G, branch = B, kinds = "key,joystick", limit = N, text = true}: the
+    // recorded input of a frame range on a lineage (default: the active branch's whole history) - each event with
+    // the controls it pressed and released, and the holds as spans from press to release (TTD Studio G1)
+    lua.set_function("ttd_inputs", [this](sol::this_state ts, sol::optional<sol::table> argsTable) -> sol::object {
+        std::map<std::string, std::string> options;
+        if (argsTable)
+            for (const auto& [key, value] : *argsTable)
+                options[key.as<std::string>()] = TtdOptionText(value);
+        return StateNodeToLua(ts, TtdScriptValue(TtdRun("inputs", options)));
+    });
+
     // ttd_diff{from_frame = F, from_tinframe = T, to_frame = G, to_tinframe = T, sections = "cpu,memory", limit = N,
     // writers = false, text = true}: what differs between two moments (the second defaults to the current one) -
     // registers, latches, mapping, memory with the last writes, screen, devices, the keys and markers in between

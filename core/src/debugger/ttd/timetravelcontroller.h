@@ -90,6 +90,7 @@
 #include "ttdbacktrace.h"
 #include "ttdfindevent.h"
 #include "ttdexplainframe.h"
+#include "ttdinputs.h"
 #include "ttddiffmoments.h"
 #include "ttdreplaycheck.h"
 #include "ttdcoverageindex.h"
@@ -1528,6 +1529,11 @@ public:
     /// machine is put back where it stood; a live recording pauses for browsing
     TTDExplainFrameResult QueryExplainFrame(const TTDExplainFrameQuery& query);
 
+    /// @brief The recorded input of a frame range on a branch's lineage (TTD Studio G1, ttdinputs.h): the events with
+    /// the controls they pressed and released, and the holds paired into spans. Reads the journals only: the machine
+    /// does not move and a live recording goes on (it is held for the read)
+    TTDInputsResult QueryInputs(const TTDInputsQuery& query) const;
+
     /// @brief What differs between two moments (docs/inprogress/2026-11-03-ttd-diff-moments/design.md): the
     /// registers, the latches and the slot mapping, the RAM in ranges per region with the last write in between, the
     /// screen and border, the devices, and the time, keys and markers in between. Replays to each moment and puts the
@@ -2218,7 +2224,9 @@ private:
     /// View the lineage line holding @p frame (OwnerOnLineage)
     void ViewOwnerOfFrame(uint64_t frame);
     /// The input events of the active lineage in time order: each line's part before the next line starts
-    std::vector<TTDInputEvent> LineageInputEvents() const;
+    std::vector<TTDInputEvent> LineageInputEvents() const { return LineageInputEvents(_tip); }
+    /// The same for the lineage of branch @p tip
+    std::vector<TTDInputEvent> LineageInputEvents(uint32_t tip) const;
 
     /// A query's way out: the machine reads the line that owns where it stands again
     struct LineageViewGuard

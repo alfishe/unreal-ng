@@ -2,10 +2,14 @@
 // tick step picked for the zoom: frames, seconds, minutes), one lane per branch from its fork to its end, the playhead.
 // Wheel / pinch zoom around the pointer, shift + wheel or a horizontal swipe pans, a middle or right drag pans, a press
 // or drag scrubs (seeks, the newest frame winning), a press on another branch's lane switches to it at that frame,
-// a double click fits the history.
+// a double click fits the history. Under the lanes the input track (read-only): one row per key or button the active
+// lineage used, a clip per hold from its press to its release.
 #pragma once
 
 #include <QPair>
+#include <QVector>
+
+#include "model/inputs.h"
 #include <QWidget>
 
 namespace studio
@@ -74,6 +78,19 @@ public:
     static constexpr int kLaneHeight = 26;
     static constexpr int kFilmHeight = 58;      // the filmstrip band under the lanes
     static constexpr int kThumbHeight = 48;     // a thumbnail in it
+    static constexpr int kInputTitle = 18;      // the input track's title row
+    static constexpr int kInputRow = 16;        // a control's row in it
+    static constexpr int kInputRows = 8;        // at most; more controls share the last row
+
+    /// The input track's rows as drawn (empty: no hold recorded, no track)
+    [[nodiscard]] const QVector<InputRow>& InputTrackRows() const
+    {
+        return _inputRows;
+    }
+    /// The hold under a point of the track (index into Session::InputSpans), -1 none
+    [[nodiscard]] int InputHit(const QPointF& at) const;
+    /// What the hover over a hold says: the control, its press and release, its length
+    [[nodiscard]] QString InputHoldText(int span) const;
 
 signals:
     void viewChanged();
@@ -125,7 +142,11 @@ private:
     /// The filmstrip: the active lineage's frames on a grid of thumbnails, the hover position
     void PaintFilmstrip(QPainter& p);
     void PaintHoverCard(QPainter& p);
-    /// Where the lanes end (the filmstrip below them)
+    /// The input track: a band between the lanes and the filmstrip, as tall as its rows (0: no holds)
+    [[nodiscard]] double InputHeight() const;
+    [[nodiscard]] double InputTop() const;
+    void PaintInputs(QPainter& p);
+    /// Where the lanes end (the input track and the filmstrip below them)
     [[nodiscard]] double LanesBottom() const;
     [[nodiscard]] double FilmTop() const;
     /// A thumbnail's width in the strip: the picture's display shape at kThumbHeight
@@ -145,6 +166,8 @@ private:
     void ConfirmDelete(int branchId);
 
     Session& _session;
+    QVector<InputRow> _inputRows;
+    int _inputHover = -1;       // the hold under the pointer
     Thumbnails* _thumbnails = nullptr;
     double _hoverX = -1;        // the pointer's x over the strip (-1: elsewhere)
     qint64 _cardFrame = -1;     // the hover card's frame (-1: no card)

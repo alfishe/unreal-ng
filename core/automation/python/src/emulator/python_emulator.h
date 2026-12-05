@@ -8056,6 +8056,21 @@ namespace PythonBindings
                "markers. kwargs: sections ('routines,memory'), limit, text",
                 py::arg("frame") = py::none());
 
+        emulatorClass.def("ttd_inputs", [](Emulator& self, py::kwargs kwargs) -> py::object {
+                std::map<std::string, std::string> options;
+                TtdKwargsPy(options, kwargs);
+                const ttd::TTDReply reply = TtdRunPy(self, "inputs", options);
+                if (reply.error == ttd::TTDControlError::BadRequest)
+                    throw py::value_error(reply.message);
+                StateNode value = reply.body;
+                if (!reply.Ok())
+                    value["error"] = reply.message;
+                return StateNodeToPy(value);
+            }, "The recorded input of a frame range on a lineage (default: the active branch's whole history): events "
+               "with the controls they pressed and released (device keyboard, kempston, mouse, next-pad-left, ...), "
+               "and the holds as spans from press to release (held: not released by the end). kwargs: from_frame, "
+               "to_frame, branch (id, GUID or name), kinds ('key,joystick'), limit, text");
+
         emulatorClass.def("ttd_diff", [](Emulator& self, uint64_t fromFrame, py::kwargs kwargs) -> py::object {
                 std::map<std::string, std::string> options;
                 TtdKwargsPy(options, kwargs);

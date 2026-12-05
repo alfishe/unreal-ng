@@ -44,7 +44,7 @@ struct blip_t;
 /// This mirrors how multi-machine Speccy-clone emulators structure the
 /// same peripheral - e.g. Xpeccy's `sdrvCreate(type)` + one shared
 /// `zx_dev_wr()` dispatch tried by every machine after its own FDC-
-/// precedence gate (`/Volumes/TB4-4Tb/Projects/emulators/github/Xpeccy/
+/// precedence gate (`<emulators>/github/Xpeccy/
 /// src/libxpeccy/hardware/common.c`) - adopted here after
 /// `PortDecoder_Scorpion256` turned out to have none of
 /// `PortDecoder_Pentagon128`'s per-model SoundDrive fix (see

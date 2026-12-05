@@ -5,16 +5,16 @@
 Status: design, 2026-12-02. Nothing built yet.
 
 A new standalone application, `unreal-ttd-studio`, that shows a TTD session the way a non-linear video editor shows
-a sequence: a ruler, stacked tracks, a filmstrip, markers, a branch tree, and an input track that can be edited.
-Editing the past forks a new branch; nothing recorded is ever lost.
+a sequence: a ruler, stacked tracks, a filmstrip, markers, a branch tree, and an input track.
 
 Owner decisions (2026-12-02):
 
 - A **new, separate interface**. The Qt panel (`unreal-qt/src/widgets/ttdwidget.*`) is not extended and not changed.
 - A **standalone executable** (like `unreal-screen-viewer`) that talks to any emulator instance over WebSocket /
   WebAPI, not a window inside `unreal-qt` and not a mode of `unreal-debugger`.
-- Version 1 covers **branches and an editable input track** (TAS-style: change the presses in the past, the history
-  is recomputed into a new branch).
+- Version 1 covers **branches and a read-only input track**. Editing the input of the past (an earlier draft by an
+  agent, TAS-style, recorded here as an owner decision without one) is dropped (owner, 2026-12-04): no use case for
+  game, software or demo developers.
 
 ## 1. Charter
 
@@ -25,8 +25,6 @@ Owner decisions (2026-12-02):
 2. Move through it like footage: scrub, skim without moving the machine, play forward and backward at any speed,
    step by frame / scanline / instruction.
 3. Manage branches visually: create, switch, rename, tag, note, pin, delete, compare two branches side by side.
-4. Edit the input of the past: move, stretch, delete and insert key and joystick presses on a track; the edit
-   becomes a new branch recomputed from the first changed frame.
 
 ### Requirements
 
@@ -57,7 +55,7 @@ Owner decisions (2026-12-02):
 - No change to the emulation thread's cost when the studio is closed (it is a separate process).
 - No change to `TtdWidget`, the Embedded debugger's TTD controls or eCat.
 - Not in scope (owner decisions that stand, see the TTD index "Not planned"): merging branches, forks to other
-  models, loads as branch points (D42), media in the stream (P4).
+  models, loads as branch points (D42), media in the stream (P4); editing the input of the past (owner, 2026-12-04).
 
 ### Acceptance criteria
 
@@ -67,8 +65,6 @@ Owner decisions (2026-12-02):
   (`recording_paused` stays false, the machine's fps and `/ttd/position` latency unchanged; checked over WebAPI).
 - A3. Scrub and play backward at 1x / 4x / 16x on a 50k-frame session without the studio's UI thread blocking on a
   call (every call is asynchronous).
-- A4. Delete one key press on the input track, apply: a new branch forks at that press's frame, its remaining
-  input equals the parent's minus that press, and a `replay-check` of the new branch passes.
 - A5. Every studio action has a verb an MCP test drives (`tools/verification/mcp/`).
 
 ## 2. References and what we take
@@ -154,8 +150,7 @@ apps/ttd-studio/
                   ThumbnailCache, ActivityCache (frame-grid keyed, LRU, filled asynchronously)
   src/widgets/    TimelineView (ruler + lanes + tracks, one QWidget painting with QPainter, no QGraphicsScene),
                   BranchTreeHeader, Monitor (program), TransportBar, TimeReadout, Inspector, HudOverlay
-  src/edit/       InputTrackModel (the parent's presses + pending edits), EditCommand (undo stack)
-  tests/          QTest units for the model, the cache and the edit model against a fake connection
+  tests/          QTest units for the model and the cache against a fake connection
 ```
 
 - One `Session` owns the state; every view observes it (the UI spec's model). Calls are asynchronous with request
@@ -169,8 +164,7 @@ apps/ttd-studio/
 - Look (S0): Inter for text and JetBrains Mono for numbers are bundled (`resources/fonts`, OFL); the icon set
   (`resources/icons`, 24 x 24 SVG in `currentColor`) is rasterised by `QSvgRenderer` once per name, size, color and
   pixel ratio.
-- Every user action maps to one verb call; the studio keeps no shadow state the emulator does not have, except
-  unapplied input edits (they are the studio's document until applied).
+- Every user action maps to one verb call; the studio keeps no shadow state the emulator does not have.
 
 ## 5. Tracks and their sources
 
@@ -182,7 +176,7 @@ apps/ttd-studio/
 | Phases | `timeline` (phases, tags `tape disk input net sound …`, buckets) | yes | `--file` reads a `.ttd` without loading it |
 | Markers | `bookmark list`, `markers` (replay barriers) | yes | user markers = bookmarks with notes and tags |
 | Ports | `port-events`, `timeline` buckets | yes | density per bucket |
-| Input | — | **G1** | the recorded input events of a frame range |
+| Input | `inputs` (G1: events and held spans of a lineage) | yes | reads while recording |
 | Memory activity | `coverage` (`scan`, `summary`) per frame range | partly | **G4**: address x time buckets read / write / exec |
 | Compare band | `diff`, `screen-at` | yes | |
 
@@ -205,42 +199,19 @@ markers, `M` marker, `A` `B` `L` loop). Added for branches and input:
 | click the Tags row of the inspector, or Tags… in a branch's or mark's menu | edit the tags as chips: typing then Enter, space or comma adds one (letters, digits, `_ . -`), its × or Backspace on the empty input removes one, Enter applies, a click outside applies, Esc drops the edits; the same painted look on every platform | `branch-update tags`, `bookmark-note tags` |
 | `Delete` / `Backspace` on the selected branch (a click in the tree or on a lane selects it; framed in the tree; nothing selected: the active branch) | asks, naming what goes (the branch, its forks, how many are pinned, the frames), then deletes them; on the machine's lineage the machine first goes to the parent at the fork (the emulator keeps the machine's own line). The root, shown as `main` (the emulator calls it `trunk`; owner, 2026-12-04; a single branch shows as a narrow column with its name only): the whole history is cleared (the recording stops, `invalidate`), the machine stays where it is and Record starts a new recording (owner, 2026-12-04) | `branch-switch`, `DELETE branches/{id}?force=true`; trunk: `stop`, `invalidate` |
 | select two lanes, `C` | compare | `screen-at`, `diff` |
-| drag a press on the input track | move it in time (snaps to frames) | studio edit |
-| drag a press's edge | hold longer / shorter | studio edit |
-| `Delete` on presses | remove | studio edit |
-| `I` at the playhead | insert a press (key picker / joystick button) | studio edit |
-| `Enter` / Apply | the pending edits become a new branch | **G2** |
-| `Esc` / Revert | drop the pending edits | studio edit |
 
-## 7. Editing the input
+## 7. The input track (read-only)
 
-The recorded input of the active lineage is shown as clips: one clip per key or joystick button held, from press to
-release, on a sub-row per key (only keys that were used get a row). Edits are kept by the studio as a pending
-document (undo / redo) and drawn over the recorded clips (moved = outline at the old place, new = accent, removed =
-struck through).
-
-Apply:
-
-1. The first frame `F` touched by any edit is the fork point.
-2. The new branch forks at the start of `F` on the active branch (D13: a frame is its end, so the fork is the end of
-   `F - 1`).
-3. It replays the parent's recorded input from `F` to the parent's end with the edits applied, frame by frame,
-   recording as it goes (the machine is a clone of the parent at `F`; external events after `F` that are not input -
-   a tape that was playing, a disk - follow the `media` rule of `resume`).
-4. The studio switches to the new branch at the same frame offset the playhead had, so the edited moment is in view.
-
-The run is long for long histories, so it is a job (`async=true`, [jobs.md](../../emulator/design/control-interfaces/jobs.md)):
-progress in frames, cancel keeps the frames run so far as the branch.
-
-Limits: input is what the session records as input events (keyboard, joystick, Kempston mouse, General Sound host
-stimuli); a replay barrier (a load) inside the range ends the replay there (D42), the answer says where.
+The recorded input of the active lineage (`inputs`, G1) as clips: one clip per key or button held, from press to
+release, on a row per control that was used (the ZX keys first, then the other devices; past 8 rows the rest share
+one). A hold still down runs to the lineage's end; a hover names the control, its press and release. It reads the
+past only: nothing on it is edited (owner, 2026-12-04).
 
 ## 8. Core work (new verbs, every plane)
 
 | Id | Verb | What | Why the existing verbs do not do it |
 |----|------|------|-------------------------------------|
-| G1 | `ttd inputs [--from F] [--to G] [--branch B] [--limit N]` | The recorded input events of a frame range on a branch's lineage: frame, tinframe, device, key / button, down / up, plus held spans paired | `explain-frame` gives one frame; `port-events key` sees port reads, not the input the user gave |
-| G2 | `ttd branch create … --replay-input [--edits JSON]` | Fork at F and replay the parent's input from F with edits (move / delete / insert / hold) to the parent's end or `--frames N`; a job | `branch create --input` runs only the presses given, and at most 10000 frames, without the parent's recorded input |
+| G1 | **Landed (2026-12-04).** `ttd inputs [--from F] [--to G] [--branch B] [--kinds K] [--limit N]` | The recorded input events of a frame range on a branch's lineage: frame, tinframe, device, key / button, down / up, plus held spans paired | `explain-frame` gives one frame; `port-events key` sees port reads, not the input the user gave |
 | G3 | `ttd screen-at --frames F,F,… --scale S` | Several frames' pictures in one call, small (thumbnail scale), one forward replay walk | one call per frame replays each frame in a sandbox: a strip of 30 is 30 replays |
 | G4 | `ttd activity --from F --to G --buckets N --rows R` | Address x time grid of reads / writes / executes over the lineage (from the coverage index; built on first use) | `coverage scan` answers per address, not a grid for drawing |
 
@@ -257,8 +228,7 @@ a strip of 50 fills in well under a second coarse-first, and `/ttd/position` pol
 | S1 | **Landed a1fe2b1f4 (2026-12-03).** Also real-time 1x play with sound, the preview cropped to the overscan viewport. TimelineView: ruler + LOD, zoom / pan, playhead, branch lanes as a tree, switch by click, transport + speed dial, time readout, status line, Program monitor | A1, A3 |
 | S2 | **Landed (2026-12-03).** Filmstrip + hover card on the timeline, no skim monitor (owner) (`screen-at`, one call in flight, coarse-first fill, nearest the pointer first; cache keyed by the holding branch and the frame, 1200 thumbnails; waits while recording / seeking, fills while the history plays: `screen-at` off a recording holds the CPU for its replay only, the machine goes on; a run-control refusal retries after 1 s). A click or a branch switch keeps the play mode. G3 dropped by measurement | A2 |
 | S3 | **Partly landed a1fe2b1f4:** marks (M, rename, tags, color, delete; `ttd.bookmarks` topic). Branch management landed: delete (tree context menu, `Delete` / `Backspace` with confirm; deleting `main` clears the history for a new recording); branch colors (main navy by default, the forks dark gray, a palette color per branch, shown as a bar left of the name in the tree and the inspector; the machine's branch full strength and thicker), rename, tags (chips: add, remove), note, pin from the branch menu (tree and inspector); every edit is appended next to the recording at once (the `.ttd` is never rewritten; losing that metadata is not fatal). Open: phases, barriers, ports track; compare | every branch verb reachable from the UI |
-| S4 | G1 + input track read-only | input clips match `explain-frame input` on sampled frames |
-| S5 | G2 + input editing, undo, apply as a job, switch to the result | A4 |
+| S4 | **Landed (2026-12-04).** G1 + input track read-only: under the lanes one row per control the active lineage used (the ZX keys first, then the other devices; past 8 rows the rest share a "+N more" row), a clip per hold from press to release, a hold still down runs to the lineage's end; a hover names the control, its press and release. Read again on a branch switch, a branch-table change, a recording that pauses or ends, and every 50 frames while recording | input clips match `explain-frame input` on sampled frames (core test `TTDInputsSession_Test`: the verb's holds equal `explain-frame`'s held keys on every frame) |
 | S6 | G4 + memory activity track | the strip of the unem recording reproduced on a demo session |
 | S7 | **Landed (2026-12-04).** Themes (dark / light / system, since S1); the keyboard and mouse card (`?` / `F1` / the header's ? button) filled from the same table that binds the keys, so it lists exactly what works; accessibility: every panel has a name and a live description, the painted controls (transport buttons, readout, speed bar, theme switch, ?) are child elements with name, role, state, place, shortcut and a press action; built and tested on macOS (clang), Linux (gcc) and Windows (MSVC) | A5, Qt tests green on Linux |
 
@@ -267,10 +237,9 @@ Each phase: build, its tests, the live MCP scripts for any new verb; land per ph
 ## 10. Tests
 
 - Model and cache units against a fake connection (no emulator): branch tree from a `branches` answer, LOD steps,
-  frame-grid thumbnail keys, input clip pairing, edit document undo / redo, edit -> `--edits` JSON.
-- Core: each new verb's tests on synthetic sessions (`core/tests/_helpers/ttd*`), G2 with `replay-check` of the
-  result.
-- Live: an MCP script per new verb; one studio smoke run offscreen on the Linux host (attach, read, apply one edit).
+  frame-grid thumbnail keys, input clip pairing.
+- Core: each new verb's tests on synthetic sessions (`core/tests/_helpers/ttd*`).
+- Live: an MCP script per new verb; one studio smoke run offscreen on the Linux host (attach, read).
 - No pixel compares across platforms ([test rules](../../../core/tests/README.md)): count calls, thumbnails, rows.
 
 ## 11. Open questions (for the owner, when the phase comes)
@@ -278,5 +247,3 @@ Each phase: build, its tests, the live MCP scripts for any new verb; land per ph
 - Name of the executable and window (`unreal-ttd-studio` used here).
 - Whether `unreal-qt` gets a menu item "Open in TTD Studio" (launches the studio attached to that instance) — a
   one-line change outside the panel.
-- G2 edits of non-input events (pokes, register edits already exist as `--poke` / `--regs`) on the same track or a
-  separate one.
