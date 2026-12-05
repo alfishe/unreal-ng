@@ -19,8 +19,11 @@
 #include <sys/time.h>
 #include <unistd.h>
 #if defined(__APPLE__)
-#include <libproc.h>
+#include <TargetConditionals.h>
 #include <mach/mach.h>
+#if !TARGET_OS_IPHONE
+#include <libproc.h>   // not in the iOS SDK: the thread count comes from task_threads there
+#endif
 #elif defined(__linux__)
 #include <cstdio>
 #include <cstring>
@@ -138,9 +141,21 @@ ProcessSample SampleProcess()
         sample.peakResidentBytes = std::max<uint64_t>(sample.peakResidentBytes, info.resident_size_max);
         sample.virtualBytes = static_cast<uint64_t>(info.virtual_size);
     }
+#if TARGET_OS_IPHONE
+    thread_act_array_t threads = nullptr;
+    mach_msg_type_number_t threadCount = 0;
+    if (task_threads(mach_task_self(), &threads, &threadCount) == KERN_SUCCESS)
+    {
+        sample.threads = static_cast<uint32_t>(threadCount);
+        for (mach_msg_type_number_t i = 0; i < threadCount; ++i)
+            mach_port_deallocate(mach_task_self(), threads[i]);
+        vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(threads), threadCount * sizeof(thread_act_t));
+    }
+#else
     proc_taskinfo task{};
     if (proc_pidinfo(getpid(), PROC_PIDTASKINFO, 0, &task, sizeof(task)) == static_cast<int>(sizeof(task)))
         sample.threads = static_cast<uint32_t>(task.pti_threadnum);
+#endif
 #elif defined(__linux__)
     ReadProcStatus(sample);
 #endif

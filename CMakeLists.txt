@@ -19,6 +19,10 @@ option(BENCHMARKS "Enable benchmarks" OFF)
 # Enable testclient console app: -DBUILD_TESTCLIENT=ON -> then `ninja testclient`
 option(BUILD_TESTCLIENT "Build testclient console app" OFF)
 option(BUILD_QT_APPS "Build Qt-based applications (unreal-qt, unreal-screen-viewer)" ON)
+if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    # The iOS client (apps/ios-client) links the core through its embed library; no Qt there
+    set(BUILD_QT_APPS OFF CACHE BOOL "Qt applications are not built for iOS" FORCE)
+endif ()
 option(UNREAL_TTD_STUDIO "Build TTD Studio (apps/ttd-studio, needs BUILD_QT_APPS); off until it lands" OFF)
 option(UNREAL_BUNDLE_QT "Bundle a private Qt runtime in native Linux packages" OFF)
 option(BUILD_POC "Build PoC research tools (codec comparison etc.)" OFF)
@@ -476,6 +480,15 @@ endif ()
 option(BUILD_ECAT_DEBUGGER_POC "Build POC 041 ecat-debugger-poc (tools/poc/041-ecat-debugger)" OFF)
 if (BUILD_ECAT_DEBUGGER_POC AND TARGET unrealng::core)
 	add_subdirectory(tools/poc/041-ecat-debugger/cpp)
+endif ()
+
+# The embed library of the iOS client (apps/ios-client): the core behind a C interface for a native host app. Built
+# on Apple hosts (on macOS too, so the normal builds compile it); the app itself is an Xcode project
+# (apps/ios-client/scripts/build.sh)
+option(UNREAL_EMBED "Build the embed library of the iOS client (apps/ios-client/embed)" ${APPLE})
+if (UNREAL_EMBED)
+	message(STATUS ">>> Building the embed library (apps/ios-client/embed)")
+	add_subdirectory(apps/ios-client/embed)
 endif ()
 
 # Steam Deck client experiments (SDL3), built on their own: the other PoCs are not needed
