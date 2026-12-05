@@ -295,6 +295,7 @@ TEST_F(GSZxDmaTrace_Test, TheClassicGSHasNoZxDma)
     const StateNode r = report();
     EXPECT_FALSE(Field(r, "available").b);
     EXPECT_NE(Field(r, "description").s.find("NeoGS"), std::string::npos) << Field(r, "description").s;
-    for (const StateNode& entry : Field(DeviceState::Catalog(_ctx), "reports").items)
+    const StateNode catalog = DeviceState::Catalog(_ctx);  // kept: a range-for keeps only its outer temporary alive
+    for (const StateNode& entry : Field(catalog, "reports").items)
         EXPECT_NE(Field(entry, "id").s, "gs-zxdma") << "listed only with a NeoGS";
 }

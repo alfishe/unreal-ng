@@ -1114,11 +1114,17 @@ private:
     {
         if (index < 0)
             return index;
-        Node& node = _nodes[index];
-        if (node.left >= 0)
-            node.left = Fold(node.left);
-        if (node.right >= 0)
-            node.right = Fold(node.right);
+        // By index, never a reference held across the calls: a fold below adds a node, and the vector may move
+        if (const int left = _nodes[index].left; left >= 0)
+        {
+            const int foldedLeft = Fold(left);
+            _nodes[index].left = foldedLeft;
+        }
+        if (const int right = _nodes[index].right; right >= 0)
+        {
+            const int foldedRight = Fold(right);
+            _nodes[index].right = foldedRight;
+        }
         const Node& n = _nodes[index];
         auto isConst = [&](int i) { return i >= 0 && _nodes[i].kind == Node::Const && _nodes[i].label.empty(); };
         Node folded;

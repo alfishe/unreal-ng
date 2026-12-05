@@ -474,22 +474,25 @@ TEST(JobControl_Test, ActionsRefuseBadInput)
 
 TEST(JobControl_Test, StatusListAndCancelOfARegistryJob)
 {
+    // Ended jobs stay listed in the process-wide registry: a repeated run takes an instance of its own
+    static int run = 0;
+    const std::string instance = "jobcontrol-test-instance-" + std::to_string(++run);
     std::string error;
     auto gate = std::make_shared<Gate>();
     jobs::Spec spec = GatedSpec(gate, "jobcontrol-test-lane");
-    spec.emulatorId = "jobcontrol-test-instance";
+    spec.emulatorId = instance;
     const uint64_t id = jobs::Registry::Instance().Submit(std::move(spec), error);
     ASSERT_NE(id, 0u) << error;
     ASSERT_TRUE(TestWait::For([&] { return gate->entered.load() == 1; }));
     const std::string job = std::to_string(id);
 
-    jobs::Reply list = jobs::Execute(nullptr, "list", {{"instance", "jobcontrol-test-instance"}});
+    jobs::Reply list = jobs::Execute(nullptr, "list", {{"instance", instance}});
     ASSERT_TRUE(list.Ok()) << list.message;
     EXPECT_EQ(list.body["count"].i, 1);
     ASSERT_EQ(list.body["jobs"].items.size(), 1u);
     EXPECT_EQ(list.body["jobs"].items[0]["job"].i, static_cast<int64_t>(id));
     EXPECT_NE(list.text.find(job), std::string::npos) << list.text;
-    EXPECT_EQ(jobs::ProgressTopic("jobcontrol-test-instance")["count"].i, 1);
+    EXPECT_EQ(jobs::ProgressTopic(instance)["count"].i, 1);
 
     jobs::Reply wait = jobs::Execute(nullptr, "wait", {{"job", job}, {"wait_ms", "1"}});
     ASSERT_TRUE(wait.Ok());
@@ -502,7 +505,7 @@ TEST(JobControl_Test, StatusListAndCancelOfARegistryJob)
     ASSERT_TRUE(status.Ok());
     EXPECT_EQ(status.body["state"].s, "cancelled");
     EXPECT_TRUE(status.body["ended"].b);
-    EXPECT_EQ(jobs::DoneTopic("jobcontrol-test-instance")["last_job"].i, static_cast<int64_t>(id));
+    EXPECT_EQ(jobs::DoneTopic(instance)["last_job"].i, static_cast<int64_t>(id));
     EXPECT_EQ(jobs::Execute(nullptr, "cancel", {{"job", job}}).error, jobs::Error::Conflict) << "it ended already";
 }
 

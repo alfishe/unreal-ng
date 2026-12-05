@@ -4,6 +4,7 @@
 // the TTD clip start one
 
 #include <algorithm>
+#include <filesystem>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -68,6 +69,8 @@ std::string Testdata(const char* relative)
 std::string Scratch(const char* leaf)
 {
     const std::string folder = TestPathHelper::GetUniqueTestScratchPath(leaf);
+    std::error_code ec;
+    std::filesystem::remove_all(FileHelper::ToFsPath(folder), ec);   // a repeated run in this process left its files
     FileHelper::CreateFolders(folder);
     return folder;
 }

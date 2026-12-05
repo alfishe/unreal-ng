@@ -479,6 +479,8 @@ TEST(HostInputControl_Test, DatabaseImportAndLearn)
 {
     namespace fs = std::filesystem;
     const fs::path root = TestPathHelper::GetUniqueTestScratchPath("host-learn");
+    std::error_code ec;
+    fs::remove_all(root, ec);   // a repeated run in this process left its files
     std::string error;
     ASSERT_TRUE(DeviceDatabase::SetUser("", error)) << "no user layer from an earlier test";
     FakeOwner owner((root / "profiles").string());
