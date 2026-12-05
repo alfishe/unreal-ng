@@ -26,6 +26,7 @@ add_library(ttd-studio-lib STATIC
     src/model/marks.cpp
     src/model/inputs.cpp
     src/model/activity.cpp
+    src/model/memorymap.cpp
     src/model/session.cpp
     src/model/thumbnails.cpp
     src/widgets/theme.cpp

@@ -153,7 +153,7 @@ dropped.
 
 | Role | Files |
 |------|-------|
-| Controller (the one entry point) | `timetravelcontroller.{h,cpp}`; one file per verb group: `ttdcontroller{backtrace,bookmarks,branches,cardpositions,causechain,clipexport,diffmoments,explainframe,findevent,inputs,pastreads,replaycheck,sessionfile,timeline}.cpp` |
+| Controller (the one entry point) | `timetravelcontroller.{h,cpp}`; one file per verb group: `ttdcontroller{activity,backtrace,bookmarks,branches,cardpositions,causechain,clipexport,diffmoments,explainframe,findevent,inputs,pastreads,replaycheck,sessionfile,timeline}.cpp` |
 | Verbs for every plane | `ttdcontrol.{h,cpp}` (`TTDControl`) |
 | Session plumbing | `ttdsession.h`, `ttdsessiontypes.h`, `ttdsessionport.*` (coordinator sink), `ttdsessionfacts.*`, `ttdrecordingfolders.*`, `ttdcursorcell.*` (published cursor), `timetravelframecache.h`, `timelinemarks.*`, `ttddisplayparticipant.h`, `ttdscreenlayout.h` |
 | Query results | `ttdbacktrace.h`, `ttdcausechain.*`, `ttddiffmoments.h`, `ttdexplainframe.h`, `ttdfindevent.h`, `ttdinputs.*` (the `inputs` verb: events and paired holds), `ttdreplaycheck.h`, `ttdtimeline.*`, `ttdbookmarks.*`, `ttdbookmarkexport.*` |

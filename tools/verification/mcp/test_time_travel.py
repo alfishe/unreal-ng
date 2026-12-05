@@ -3,7 +3,7 @@
 port events with their context, reverse-continue first per PC, memory-at the machine now, probe frames, the
 timeline, the cause chain, find event, explain frame, diff of two moments, the replay check and the seek check,
 bookmarks with notes and export, branches: list, rename and pin, switch, delete, create with a run, info, prune;
-the recorded input of a lineage"""
+the recorded input of a lineage; the memory activity grid"""
 
 import re
 import sys
@@ -472,6 +472,23 @@ def test_inputs_pairs_the_holds_of_a_lineage(s):
     expect(r.is_error and 'kind' in r.text, 'an unknown kind named', r.text)
     r = s.call('time_travel', {'action': 'branch_delete', 'branch': 'mcp-inputs'})
     expect(not r.is_error, 'the probe deleted', r.text)
+
+def test_activity_grids_the_history(s):
+    # The history of test_record_stop_seek, live (the CPU's mapping kept): the CPU view and the page view
+    r = s.call('time_travel', {'action': 'activity', 'columns': 20, 'rows': 16})
+    v = r.structured
+    expect(not r.is_error and v.get('space') == 'cpu' and len(v.get('rows', [])) == 16, 'the CPU view, 16 bands', r.text)
+    expect(v.get('covered') and v.get('columns', 0) >= 1, 'the index covers the history', v)
+    executed = v.get('grid', {}).get('executed', [])
+    expect(len(executed) == 16 and any(executed), 'some band executed', v)
+    expect('Memory activity' in r.text and 'executed:' in r.text, 'the busiest bands in the text', r.text)
+    r = s.call('time_travel', {'action': 'activity', 'space': 'ram', 'page_rows': 4, 'activity_kinds': 'written'})
+    v = r.structured
+    expect(not r.is_error and v.get('space') == 'ram' and set(v.get('grid', {})) == {'written'},
+           'the page view, written only', r.text)
+    expect(len(v.get('rows', [])) % 4 == 0 and all('page' in x for x in v['rows']), 'four bands per page', v)
+    r = s.call('time_travel', {'action': 'activity', 'rows': 12}, ok=False)
+    expect(r.is_error and 'power of two' in r.text, 'bands: a power of two', r.text)
 
 if __name__ == '__main__':
     sys.exit(main(globals()))

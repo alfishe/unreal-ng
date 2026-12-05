@@ -4,19 +4,23 @@
 // or drag scrubs (seeks, the newest frame winning), a press on another branch's lane switches to it at that frame,
 // a double click fits the history. Under the lanes the filmstrip. Collapsed (the default) that is all; expanded, the
 // blocks of tracks follow under the filmstrip (README §7.0), each optional and foldable: the input (read-only: one row
-// per key or button the active lineage used, a clip per hold), the phases, the counters.
+// per key or button the active lineage used, a clip per hold), the phases, the counters, the memory activity map.
 #pragma once
 
+#include <QImage>
 #include <QPair>
 #include <QVector>
 
 #include "model/inputs.h"
 #include <QWidget>
 
+class QMenu;
+
 namespace studio
 {
 
 class Activity;
+class MemoryMap;
 class Session;
 class Thumbnails;
 
@@ -72,8 +76,11 @@ public:
         Input,
         Phases,
         Counters,
+        Memory,
     };
-    static constexpr int kBlockCount = 3;
+    static constexpr int kBlockCount = 4;
+    /// The Memory block's grid (nullptr: no such block); set once, after construction
+    void SetMemoryMap(MemoryMap* memory);
     /// Expanded: the blocks show under a smaller filmstrip; collapsed: lanes and a larger filmstrip only (remembered)
     void SetExpanded(bool expanded);
     [[nodiscard]] bool Expanded() const
@@ -154,6 +161,7 @@ public:
     static constexpr int kBlockEmpty = 18;      // a block with nothing to draw: one line that says why
     static constexpr int kPhaseRow = 20;
     static constexpr int kCounterRow = 24;
+    static constexpr int kMemoryHeight = 160;   // the Memory block's grid aims at this height
     static constexpr int kBlockHeader = 176;    // the header column is at least this wide when expanded
     static constexpr int kInputRow = 16;        // a control's row in it
     static constexpr int kInputRows = 8;        // at most; more devices share the last row
@@ -175,6 +183,14 @@ public:
     [[nodiscard]] QString PhaseText(int phase) const;
     /// The counter row and bucket under a point of the Counters block ({-1, -1}: none)
     [[nodiscard]] QPair<int, int> CounterHit(const QPointF& at) const;
+    /// The Memory block's grid row and column under a point ({-1, -1}: none)
+    [[nodiscard]] QPair<int, int> MemoryHit(const QPointF& at) const;
+    /// The Memory block's kinds drawn: a bit per MemoryGrid::Kind (the block's menu; remembered)
+    void SetMemoryKinds(unsigned kinds);
+    [[nodiscard]] unsigned MemoryKinds() const
+    {
+        return _memoryKinds;
+    }
 
     /// The horizontal scroll: the frame at the lanes' left edge between lo and hi (the history's span with the
     /// overscroll), `visible` frames shown of first..end, the lanes from x `header`
@@ -282,6 +298,10 @@ private:
     void PaintInputs(QPainter& p, const QRectF& content);
     void PaintPhases(QPainter& p, const QRectF& content);
     void PaintCounters(QPainter& p, const QRectF& content);
+    void PaintMemory(QPainter& p, const QRectF& content);
+    /// A grid row's height in the Memory block (px)
+    [[nodiscard]] double MemoryRowHeight() const;
+    void MemoryMenu(QMenu& menu);
     /// The pointer at a point: over the strip the hover card shows the cell's thumbnail enlarged
     void HoverAt(const QPointF& at);
     void RulerMenu(const QPoint& at);
@@ -299,8 +319,14 @@ private:
     Session& _session;
     Activity* _activity = nullptr;
     bool _expanded = false;
-    bool _blockShown[kBlockCount] = {true, false, true};  // Phases (coarse regimes) on request
-    bool _blockFolded[kBlockCount] = {false, false, false};
+    bool _blockShown[kBlockCount] = {true, false, true, true};  // Phases (coarse regimes) on request
+    bool _blockFolded[kBlockCount] = {false, false, false, false};
+    MemoryMap* _memory = nullptr;
+    unsigned _memoryKinds = 0x7;
+    QImage _memoryImage;           // the grid as pixels, a pixel a cell (rebuilt when the grid or the kinds change)
+    int _memoryImageAnswers = -1;
+    unsigned _memoryImageKinds = 0;
+    bool _memoryImageDark = false;
     QStringList _counters;      // chosen ids; empty: the default set
     double _blocksScroll = 0;
     int _blocksHeightNoted = -1;  // the content height heightWanted last told

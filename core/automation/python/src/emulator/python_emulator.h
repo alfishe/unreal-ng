@@ -8071,6 +8071,22 @@ namespace PythonBindings
                "and the holds as spans from press to release (held: not released by the end). kwargs: from_frame, "
                "to_frame, branch (id, GUID or name), kinds ('key,joystick'), limit, text");
 
+        emulatorClass.def("ttd_activity", [](Emulator& self, py::kwargs kwargs) -> py::object {
+                std::map<std::string, std::string> options;
+                TtdKwargsPy(options, kwargs);
+                const ttd::TTDReply reply = TtdRunPy(self, "activity", options);
+                if (reply.error == ttd::TTDControlError::BadRequest)
+                    throw py::value_error(reply.message);
+                StateNode value = reply.body;
+                if (!reply.Ok())
+                    value["error"] = reply.message;
+                return StateNodeToPy(value);
+            }, "Memory activity as an address x time grid from the coverage index: rows (address bands: the CPU's 64 KB, "
+               "or per physical page), grid {executed, written, read} with per row its distinct addresses per column "
+               "(an empty list: nothing), max per kind. kwargs: from_frame, to_frame, columns, rows (cpu bands over 64 KB) and "
+               "page_rows (ram bands per page), each a power of two, "
+               "space ('auto', 'cpu', 'ram'), kinds ('written,read'), text");
+
         emulatorClass.def("ttd_diff", [](Emulator& self, uint64_t fromFrame, py::kwargs kwargs) -> py::object {
                 std::map<std::string, std::string> options;
                 TtdKwargsPy(options, kwargs);

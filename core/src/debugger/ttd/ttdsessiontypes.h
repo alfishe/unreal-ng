@@ -566,6 +566,60 @@ struct TTDCoverageSummaryResult
     bool indexAvailable = false;
 };
 
+/// @brief The address x time grid of memory activity (TTD Studio G4, ttdcontrolleractivity.cpp).
+///
+/// Space Cpu: rows split the 64 KB the CPU addressed (a key goes to the window that showed its page in that frame).
+/// Space Ram: per physical page touched in the window (RAM pages, then the ROM bucket) pageRows bands of its
+/// 16 KB. Auto picks Cpu when the frames carry the CPU's mapping (a live recording) and Ram otherwise (a session loaded
+/// from a file keeps no mapping)
+enum class TTDActivitySpace : uint8_t
+{
+    Auto = 0,
+    Cpu = 1,
+    Ram = 2
+};
+
+struct TTDActivityQuery
+{
+    uint64_t fromFrame = 0;
+    uint64_t toFrame = UINT64_MAX;  ///< UINT64_MAX: the lineage's end
+    uint32_t columns = 200;         ///< Time buckets (fewer when the range has fewer frames)
+    uint32_t rows = 32;             ///< Cpu: bands over 64 KB (a power of two)
+    uint32_t pageRows = 8;          ///< Ram: bands per 16 KB page (a power of two)
+    TTDActivitySpace space = TTDActivitySpace::Auto;
+    uint8_t kinds = 0x7;            ///< Bit per TTDCoverageKind (executed 1, written 2, read 4)
+    static constexpr uint32_t kMaxColumns = 2000;
+    static constexpr uint32_t kMaxRows = 1024;
+};
+
+/// One row of the grid: an address band
+struct TTDActivityRow
+{
+    uint32_t pageField = 0;  ///< Ram: the page (kCoverageNoPageField: ROM and cache); Cpu: 0
+    uint32_t from = 0;       ///< First address of the band: a CPU address (Cpu) or an offset in the page (Ram)
+    uint32_t to = 0;         ///< Last address, inclusive
+};
+
+struct TTDActivityResult
+{
+    std::string error;  ///< Non-empty: nothing else is valid
+    uint64_t fromFrame = 0;
+    uint64_t toFrame = 0;
+    uint64_t bucketSize = 1;
+    TTDActivitySpace space = TTDActivitySpace::Ram;
+    uint8_t kinds = 0;  ///< Kinds answered: asked and indexed for some frame of the range
+    std::vector<TTDActivityRow> rows;
+    /// Per kind (TTDCoverageKind order), rows x columns distinct addresses touched, row-major; empty when not answered
+    std::vector<uint32_t> cells[3];
+    uint32_t max[3] = {0, 0, 0};  ///< The largest cell per kind
+    uint64_t coveredFrom = 0;     ///< The frames the index covers (any asked kind), inside the range
+    uint64_t coveredTo = 0;
+    bool covered = false;          ///< Some frame of the range is indexed
+    uint64_t unmappedFrames = 0;   ///< Cpu: frames with no CPU mapping (skipped)
+    size_t columnCount = 0;       ///< Time buckets: cells[k][row * columnCount + column]
+    double ms = 0;
+};
+
 /// @brief Why a SeekTo call stopped where it did.
 ///
 /// Mirrors the automation contract per parent TDD §10.4 / §717:

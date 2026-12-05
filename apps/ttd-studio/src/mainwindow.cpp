@@ -4,6 +4,7 @@
 #include "guicontrol/windowbinding.h"
 #include "model/session.h"
 #include "model/activity.h"
+#include "model/memorymap.h"
 #include "model/thumbnails.h"
 #include "net/connection.h"
 #include "widgets/hudoverlay.h"
@@ -54,8 +55,10 @@ MainWindow::MainWindow(const StudioOptions& options, QWidget* parent) : QMainWin
     _thumbnails = new Thumbnails(*_session, *_connection, this);
     _activity = new Activity(*_session, *_connection, this);
     _timeline = new TimelineView(*_session, _thumbnails, _activity);
+    _memoryMap = new MemoryMap(*_session, *_connection, this);
+    _timeline->SetMemoryMap(_memoryMap);
     auto* monitors = new QSplitter(Qt::Horizontal);
-    monitors->setHandleWidth(1);
+    monitors->setHandleWidth(kSplitterHandle);
     monitors->addWidget(new Monitor(*_session));
     auto* inspector = new Inspector(*_session);
     monitors->addWidget(inspector);
@@ -72,32 +75,40 @@ MainWindow::MainWindow(const StudioOptions& options, QWidget* parent) : QMainWin
     upperColumn->setContentsMargins(0, 0, 0, 0);
     upperColumn->setSpacing(0);
     upperColumn->addWidget(monitors, 1);
-    upperColumn->addWidget(new TransportBar(*_session, *_timeline));
 
+    // Two parts the person sizes with the handle between them (owner, 2026-12-04): above the Program monitor and the
+    // inspector, below the transport and the timeline. The height dragged is kept (per collapsed / expanded timeline,
+    // across runs) and a window resize goes to the upper part
     auto* rows = new QSplitter(Qt::Vertical);
-    rows->setHandleWidth(1);
+    rows->setHandleWidth(kSplitterHandle);
+    rows->setChildrenCollapsible(false);
     rows->addWidget(upper);
-    // The timeline and under it its horizontal scroll bar (shown while the history is wider than the view)
+    // The transport, the timeline and under it its horizontal scroll bar (shown while the history is wider than the view)
     auto* timelineBox = new QWidget;
     auto* timelineColumn = new QVBoxLayout(timelineBox);
     timelineColumn->setContentsMargins(0, 0, 0, 0);
     timelineColumn->setSpacing(0);
+    _transport = new TransportBar(*_session, *_timeline);
+    timelineColumn->addWidget(_transport);
     timelineColumn->addWidget(_timeline, 1);
     _timelineScroll = new TimelineScrollBar(*_timeline, timelineBox);
     timelineColumn->addWidget(_timelineScroll);
     rows->addWidget(timelineBox);
-    rows->setStretchFactor(0, 3);
-    rows->setStretchFactor(1, 2);
+    rows->setStretchFactor(0, 1);
+    rows->setStretchFactor(1, 0);
     _splitters[0] = rows;
     connect(_timeline, &TimelineView::heightWanted, this, &MainWindow::FitTimelineHeight);
-    // A height the person dragged stays (until the timeline is expanded or collapsed again)
-    connect(rows, &QSplitter::splitterMoved, this, [this] { _timelineSized = true; });
+    connect(rows, &QSplitter::splitterMoved, this, [this, rows] {
+        _timelineSized = true;
+        QSettings().setValue(LowerHeightKey(_timeline->Expanded()), rows->sizes().value(1));
+    });
     _splitters[1] = monitors;
     column->addWidget(rows, 1);
     column->addWidget(new StatusLine(*_session, *_connection, central));
     setCentralWidget(central);
     _hud = new HudOverlay(central);
     resize(1600, 1000);
+    QTimer::singleShot(0, this, &MainWindow::FitTimelineHeight);  // the remembered split once the window has a size
 
     Restyle();
     // System mode follows the OS switching light / dark while the studio runs
@@ -146,7 +157,12 @@ void MainWindow::Restyle()
     setPalette(palette);
     QToolTip::setPalette(palette);
     QToolTip::setFont(theme::Ui(12));
-    const QString handle = QStringLiteral("QSplitter::handle { background: %1; }").arg(theme::kLine.name());
+    // A handle wide enough to grab, drawn as a line (brighter under the pointer)
+    const QString handle = QStringLiteral("QSplitter::handle { background: %1; }"
+                                          "QSplitter::handle:vertical { margin: 2px 0px; }"
+                                          "QSplitter::handle:horizontal { margin: 0px 2px; }"
+                                          "QSplitter::handle:hover { background: %2; }")
+                               .arg(theme::kLine.name(), theme::kAccent.name());
     for (QWidget* splitter : _splitters)
         if (splitter != nullptr)
             splitter->setStyleSheet(handle);
@@ -256,20 +272,31 @@ void MainWindow::FitTimelineHeight()
     auto* rows = qobject_cast<QSplitter*>(_splitters[0]);
     if (rows == nullptr || rows->count() != 2)
         return;
-    if (_timeline->Expanded() != _timelineSizedExpanded)
-    {
-        _timelineSizedExpanded = _timeline->Expanded();
-        _timelineSized = false;
-    }
-    if (_timelineSized)
-        return;
     const QList<int> sizes = rows->sizes();
     const int total = sizes[0] + sizes[1];
     if (total <= 0)
         return;
+    const bool expanded = _timeline->Expanded();
+    if (expanded != _timelineSizedExpanded || !_timelineFitOnce)
+    {
+        // Expanded or collapsed (or the first fit): the height the person last dragged for that view, else a fit
+        _timelineSizedExpanded = expanded;
+        _timelineFitOnce = true;
+        const int saved = QSettings().value(LowerHeightKey(expanded), 0).toInt();
+        _timelineSized = saved > 0;
+        if (_timelineSized)
+        {
+            const int want = std::clamp(saved, _transport->sizeHint().height() + 60, std::max(120, total - 120));
+            rows->setSizes({total - want, want});
+            return;
+        }
+    }
+    if (_timelineSized)
+        return;
     const int bar = _timelineScroll->isVisible() ? TimelineScrollBar::kHeight : 0;
-    const int want =
-        std::clamp(_timeline->sizeHint().height() + bar, _timeline->minimumSizeHint().height() + bar, total * 3 / 5);
+    const int extra = _transport->sizeHint().height() + bar;
+    const int want = std::clamp(_timeline->sizeHint().height() + extra, _timeline->minimumSizeHint().height() + extra,
+                                total * 3 / 5);
     rows->setSizes({total - want, want});
 }
 

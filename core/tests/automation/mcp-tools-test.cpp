@@ -7705,3 +7705,33 @@ TEST_F(McpTools_Test, TimeTravel_InputsForwardsTheRangeAndAnswersTheText)
     ASSERT_FALSE(RunTool(*_registry, "time_travel", bare, *_caller).isError);
     EXPECT_NE(_caller->Last("GET", "/api/v1/emulator/emu-1/ttd/inputs?text=true"), nullptr);
 }
+
+/// time_travel activity (TTD Studio G4): the range, the grid's size, the space and the kinds reach GET /ttd/activity
+/// under the verb's names, with the text asked for; the answer is that text and the JSON as structured content
+TEST_F(McpTools_Test, TimeTravel_ActivityForwardsTheGridAndAnswersTheText)
+{
+    Json::Value body;
+    body["text"] = "Memory activity 0..99, space ram: 8 band(s) x 50 column(s) of 2 frame(s)\nwritten: 1 band(s) active\n";
+    body["rows"].append(Json::Value(Json::objectValue));
+    const std::string path = "/api/v1/emulator/emu-1/ttd/activity?text=true&from_frame=0&to_frame=99&columns=50"
+                             "&page_rows=8&space=ram&kinds=written%2Cread";
+    _caller->routes["GET " + path] = {200, body};
+    Json::Value args;
+    args["action"] = "activity";
+    args["from_frame"] = 0;
+    args["to_frame"] = 99;
+    args["columns"] = 50;
+    args["page_rows"] = 8;
+    args["space"] = "ram";
+    args["activity_kinds"] = "written,read";
+    mcp::ToolResult result = RunTool(*_registry, "time_travel", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    ASSERT_NE(_caller->Last("GET", path), nullptr) << _caller->calls.back().path;
+    EXPECT_NE(result.text.find("written: 1 band(s) active"), std::string::npos) << result.text;
+
+    Json::Value bare;
+    bare["action"] = "activity";
+    _caller->routes["GET /api/v1/emulator/emu-1/ttd/activity?text=true"] = {200, body};
+    ASSERT_FALSE(RunTool(*_registry, "time_travel", bare, *_caller).isError);
+    EXPECT_NE(_caller->Last("GET", "/api/v1/emulator/emu-1/ttd/activity?text=true"), nullptr);
+}

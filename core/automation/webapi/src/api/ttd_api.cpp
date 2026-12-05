@@ -104,12 +104,15 @@ static void RunTTD(const std::string& id, const std::string& verb, std::map<std:
 }
 
 /// A long verb (TTDControl::AsyncVerbs) called synchronously walks or replays for seconds: it answers from the
-/// long-call pool, the HTTP workers stay free for other clients. With async given the verb only queues a job
+/// long-call pool, the HTTP workers stay free for other clients. With async given the verb only queues a job.
+/// `activity` reads the coverage index for up to a second over a long history (no job form): from the pool too, or
+/// the socket topics of every client on its worker (a play's position, TTD Studio's) would wait for it
 static void RespondTTD(const std::string& id, const std::string& verb, std::map<std::string, std::string> options,
                        std::function<void(const HttpResponsePtr&)>& callback)
 {
     const auto& longVerbs = ttd::TTDControl::AsyncVerbs();
-    if (std::find(longVerbs.begin(), longVerbs.end(), verb) == longVerbs.end() || options.count("async") != 0)
+    const bool pooled = verb == "activity" || std::find(longVerbs.begin(), longVerbs.end(), verb) != longVerbs.end();
+    if (!pooled || options.count("async") != 0)
     {
         RunTTD(id, verb, std::move(options), callback);
         return;
@@ -1003,6 +1006,14 @@ void EmulatorAPI::getTTDInputs(const HttpRequestPtr& req, std::function<void(con
                                const std::string& id) const
 {
     RespondTTD(id, "inputs", OptionsFromQuery(req, "inputs"), callback);
+}
+
+/// @brief GET /api/v1/emulator/{id}/ttd/activity
+/// Memory activity as an address x time grid from the coverage index (TTD Studio G4)
+void EmulatorAPI::getTTDActivity(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                                 const std::string& id) const
+{
+    RespondTTD(id, "activity", OptionsFromQuery(req, "activity"), callback);
 }
 
 /// @brief GET /api/v1/emulator/{id}/ttd/diff

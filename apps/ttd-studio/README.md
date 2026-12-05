@@ -33,11 +33,24 @@ pans, a press or drag on the ruler or the active lane scrubs, a press on another
 frame, a press on a row of the tree switches to that branch. Under the lanes a scroll bar shows how much of the history is in view while it
 is wider than the view: drag its thumb, press its track, or turn a plain mouse wheel over it to pan.
 
+The window has two parts with a handle between them: above the Program monitor and the inspector, below the transport
+and the timeline. Drag the handle to size them; the lower part's height is kept (one for the collapsed timeline, one
+for the expanded, across runs) and a window resize goes to the upper part. Until it is dragged the lower part fits
+its content.
+
 Collapsed (the default) the timeline shows the branch lanes and a large filmstrip. Expanded (`E`, the *Blocks* button under the
 filmstrip's name, the chevron button on the active branch's row, or the Tracks menu in the column's corner) a smaller filmstrip and the blocks under it: Input,
-Phases, Counters, each shown or hidden in the Tracks menu, folded by a click on its title, its own menu on the title's
+Phases, Counters, Memory, each shown or hidden in the Tracks menu, folded by a click on its title, its own menu on the title's
 `⋯` or a right click (the Counters menu picks the counters). A hidden or folded block asks the emulator nothing;
 Phases and Counters read `ttd/timeline` (the counters for the visible window only), never while recording.
+
+The Memory block is the address x time map of the visible window (`ttd/activity`, the coverage index): a row per
+address band, a cell lit where its frames wrote (magenta), read (green) or executed (white; dark in the light theme)
+a byte of the band, stronger for more bytes; the hover names the band, the frames and the bytes per kind. Its menu
+picks the address space (*Automatic*: the CPU's 64 KB when the frames carry the CPU's mapping, a live recording; else
+the physical pages, a session loaded from a file keeps no mapping), the bands (over 64 KB, or per page) and the kinds
+drawn. It reads the view and the page after it, not while recording; during a play it goes on (a few ms per call),
+asking for the page the play turns to before the view gets there.
 
 ## Code
 

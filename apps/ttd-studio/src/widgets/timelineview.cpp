@@ -2,6 +2,7 @@
 
 #include "emulator/video/displaygeometry.h"
 #include "model/activity.h"
+#include "model/memorymap.h"
 #include "model/session.h"
 #include "model/thumbnails.h"
 #include "widgets/palettepicker.h"
@@ -25,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <iterator>
 
 namespace studio
@@ -1150,7 +1152,24 @@ void TimelineView::HoverAt(const QPointF& at)
 
 namespace
 {
-const char* const kBlockKeys[TimelineView::kBlockCount] = {"input", "phases", "counters"};
+const char* const kBlockKeys[TimelineView::kBlockCount] = {"input", "phases", "counters", "memory"};
+
+/// The Memory map's colors per MemoryGrid::Kind (README §7.6): executed the text's (white on dark), written magenta,
+/// read green
+QColor MemoryKindColor(int kind)
+{
+    switch (kind)
+    {
+        case MemoryGrid::kExecuted:
+            return theme::kText;
+        case MemoryGrid::kWritten:
+            return QColor(0xe8, 0x4f, 0xd8);
+        default:
+            return QColor(0x5f, 0xd3, 0x7b);
+    }
+}
+
+const char* const kMemoryKindNames[MemoryGrid::kKinds] = {"executed", "written", "read"};
 
 /// A phase's color: its first regime tag's (the phases read apart), quiet in both themes
 QColor PhaseColor(const QStringList& tags)
@@ -1191,8 +1210,37 @@ QString TimelineView::BlockName(Block block)
             return QStringLiteral("Phases");
         case Block::Counters:
             return QStringLiteral("Counters");
+        case Block::Memory:
+            return QStringLiteral("Memory");
     }
     return {};
+}
+
+void TimelineView::SetMemoryMap(MemoryMap* memory)
+{
+    _memory = memory;
+    if (_memory == nullptr)
+        return;
+    const QSettings settings;
+    _memory->SetSpace(settings.value(QStringLiteral("timeline/memory/space"), QStringLiteral("auto")).toString());
+    _memory->SetRows(settings.value(QStringLiteral("timeline/memory/rows"), 32).toInt());
+    _memory->SetPageRows(settings.value(QStringLiteral("timeline/memory/pageRows"), 8).toInt());
+    _memoryKinds = settings.value(QStringLiteral("timeline/memory/kinds"), 0x7).toUInt() & 0x7;
+    connect(_memory, &MemoryMap::changed, this, [this] {
+        updateGeometry();
+        ScrollBlocksTo(_blocksScroll);
+        update();
+        NoteBlocksHeight();
+    });
+    connect(this, &TimelineView::viewChanged, this, &TimelineView::WantActivity);
+    WantActivity();
+}
+
+void TimelineView::SetMemoryKinds(unsigned kinds)
+{
+    _memoryKinds = kinds & 0x7;
+    QSettings().setValue(QStringLiteral("timeline/memory/kinds"), _memoryKinds);
+    update();
 }
 
 void TimelineView::LoadBlockSettings()
@@ -1294,7 +1342,9 @@ bool TimelineView::BlockDrawn(Block block) const
 {
     if (!_expanded || !BlockShown(block))
         return false;
-    // Phases and counters come from Activity: no such blocks without it
+    // Phases and counters come from Activity, the memory map from MemoryMap: no such blocks without them
+    if (block == Block::Memory)
+        return _memory != nullptr;
     return block == Block::Input || _activity != nullptr;
 }
 
@@ -1318,8 +1368,20 @@ double TimelineView::BlockContentHeight(Block block) const
             const QStringList ids = Counters();
             return ids.isEmpty() ? kBlockEmpty : static_cast<double>(ids.size()) * kCounterRow + 4;
         }
+        case Block::Memory:
+        {
+            const int rows = _memory != nullptr ? static_cast<int>(_memory->Grid().rows.size()) : 0;
+            return rows == 0 ? kBlockEmpty : rows * MemoryRowHeight() + 4;
+        }
     }
     return 0;
+}
+
+double TimelineView::MemoryRowHeight() const
+{
+    // About kMemoryHeight for the whole grid, at least 2 px a row (a long page list scrolls with the blocks)
+    const int rows = _memory != nullptr ? static_cast<int>(_memory->Grid().rows.size()) : 0;
+    return rows == 0 ? 0 : std::clamp(std::floor(static_cast<double>(kMemoryHeight) / rows), 2.0, 10.0);
 }
 
 double TimelineView::BlocksContentHeight() const
@@ -1415,6 +1477,14 @@ QRectF TimelineView::Disclosure() const
 
 void TimelineView::WantActivity()
 {
+    if (_memory != nullptr)
+    {
+        if (BlockDrawn(Block::Memory) && !BlockFolded(Block::Memory) && width() > _header)
+            _memory->Want(static_cast<qint64>(std::floor(FrameAt(_header))),
+                          static_cast<qint64>(std::ceil(FrameAt(width()))), static_cast<int>(TimelineWidth() / 2));
+        else
+            _memory->Want(-1, -1, 0);
+    }
     if (_activity == nullptr)
         return;
     const bool phases = BlockDrawn(Block::Phases) && !BlockFolded(Block::Phases);
@@ -1442,7 +1512,9 @@ void TimelineView::TracksMenu(const QPoint& global)
     for (int i = 0; i < kBlockCount; ++i)
     {
         const auto b = static_cast<Block>(i);
-        if (b != Block::Input && _activity == nullptr)
+        if ((b == Block::Phases || b == Block::Counters) && _activity == nullptr)
+            continue;
+        if (b == Block::Memory && _memory == nullptr)
             continue;
         QAction* shown = menu.addAction(BlockName(b));
         shown->setCheckable(true);
@@ -1491,7 +1563,58 @@ void TimelineView::BlockMenu(const QPoint& global, Block block)
         }
         menu.addAction(QStringLiteral("Default set"), this, [this] { SetCounters({}); });
     }
+    if (block == Block::Memory && _memory != nullptr)
+        MemoryMenu(menu);
     menu.exec(global);
+}
+
+void TimelineView::MemoryMenu(QMenu& menu)
+{
+    // The space, the bands, the kinds drawn
+    menu.addSeparator();
+    QMenu* space = menu.addMenu(QStringLiteral("Address space"));
+    const struct
+    {
+        const char* id;
+        const char* title;
+    } spaces[] = {{"auto", "Automatic (CPU when mapped)"}, {"cpu", "CPU 64K"}, {"ram", "Physical pages"}};
+    for (const auto& s : spaces)
+    {
+        QAction* a = space->addAction(QLatin1String(s.title));
+        a->setCheckable(true);
+        a->setChecked(_memory->Space() == QLatin1String(s.id));
+        connect(a, &QAction::triggered, this, [this, id = QString::fromLatin1(s.id)] {
+            QSettings().setValue(QStringLiteral("timeline/memory/space"), id);
+            _memory->SetSpace(id);
+        });
+    }
+    // The bands of the space drawn: over the CPU's 64 KB, or per page
+    const bool pages = _memory->Grid().space == QLatin1String("ram");
+    QMenu* bands = menu.addMenu(pages ? QStringLiteral("Bands per page") : QStringLiteral("Address bands"));
+    for (const int rows : pages ? std::initializer_list<int>{2, 4, 8, 16, 32} : std::initializer_list<int>{16, 32, 64, 128})
+    {
+        QAction* a = bands->addAction(QStringLiteral("%1 (%2 bytes each)").arg(rows).arg((pages ? 0x4000 : 0x10000) / rows));
+        a->setCheckable(true);
+        a->setChecked((pages ? _memory->PageRows() : _memory->Rows()) == rows);
+        connect(a, &QAction::triggered, this, [this, rows, pages] {
+            QSettings().setValue(pages ? QStringLiteral("timeline/memory/pageRows") : QStringLiteral("timeline/memory/rows"),
+                                 rows);
+            if (pages)
+                _memory->SetPageRows(rows);
+            else
+                _memory->SetRows(rows);
+        });
+    }
+    menu.addSeparator();
+    for (int k = 0; k < MemoryGrid::kKinds; ++k)
+    {
+        QAction* a = menu.addAction(QStringLiteral("Show %1").arg(QLatin1String(kMemoryKindNames[k])));
+        a->setCheckable(true);
+        a->setChecked((_memoryKinds & (1u << k)) != 0);
+        connect(a, &QAction::toggled, this, [this, k](bool on) {
+            SetMemoryKinds(on ? _memoryKinds | (1u << k) : _memoryKinds & ~(1u << k));
+        });
+    }
 }
 
 void TimelineView::PaintBlocks(QPainter& p)
@@ -1529,6 +1652,9 @@ void TimelineView::PaintBlocks(QPainter& p)
             case Block::Counters:
                 PaintCounters(p, content);
                 break;
+            case Block::Memory:
+                PaintMemory(p, content);
+                break;
         }
     }
     if (_header > 0)
@@ -1561,6 +1687,8 @@ void TimelineView::PaintBlockTitle(QPainter& p, Block block, const QRectF& row)
                                                            : QString::number(_activity->PhaseAnswer().phases.size());
     else if (block == Block::Counters)
         count = QString::number(Counters().size());
+    else if (block == Block::Memory && _memory != nullptr && _memory->Grid().Valid())
+        count = _memory->Grid().space == QLatin1String("cpu") ? QStringLiteral("CPU 64K") : QStringLiteral("pages");
     if (!count.isEmpty())
     {
         const double nameWidth = p.fontMetrics().horizontalAdvance(name);
@@ -1735,6 +1863,141 @@ QPair<int, int> TimelineView::CounterHit(const QPointF& at) const
     return {-1, -1};
 }
 
+void TimelineView::PaintMemory(QPainter& p, const QRectF& content)
+{
+    const MemoryGrid& grid = _memory->Grid();
+    if (!grid.Valid())
+    {
+        const QString waiting = _memory->Waiting();
+        const QString error = _memory->LastError();
+        PaintBlockNote(p, content,
+                       !error.isEmpty() ? error : (waiting.isEmpty() ? QStringLiteral("reading…") : waiting));
+        return;
+    }
+    if (!grid.covered)
+    {
+        PaintBlockNote(p, content, QStringLiteral("the coverage index holds none of these frames"));
+        return;
+    }
+    const double rowH = MemoryRowHeight();
+    const int rows = static_cast<int>(grid.rows.size());
+    // The grid as pixels, a cell each: a kind's color over the background, stronger for more addresses of the band
+    // (the square root of its share of the kind's largest cell: a single byte shows)
+    const bool dark = theme::IsDark();
+    if (_memoryImageAnswers != _memory->Answers() || _memoryImageKinds != _memoryKinds || _memoryImageDark != dark ||
+        _memoryImage.width() != grid.columns || _memoryImage.height() != rows)
+    {
+        _memoryImageAnswers = _memory->Answers();
+        _memoryImageKinds = _memoryKinds;
+        _memoryImageDark = dark;
+        _memoryImage = QImage(grid.columns, rows, QImage::Format_RGB32);
+        const QColor bg = theme::kBg;
+        QColor colors[MemoryGrid::kKinds];
+        for (int k = 0; k < MemoryGrid::kKinds; ++k)
+            colors[k] = MemoryKindColor(k);
+        // Read under written under executed: the rarer kinds on top
+        static const int kOrder[] = {MemoryGrid::kRead, MemoryGrid::kWritten, MemoryGrid::kExecuted};
+        for (int r = 0; r < rows; ++r)
+        {
+            auto* line = reinterpret_cast<QRgb*>(_memoryImage.scanLine(r));
+            for (int c = 0; c < grid.columns; ++c)
+            {
+                double red = bg.redF(), green = bg.greenF(), blue = bg.blueF();
+                for (const int k : kOrder)
+                {
+                    if ((_memoryKinds & (1u << k)) == 0 || grid.max[k] == 0)
+                        continue;
+                    const quint32 n = grid.Cell(k, r, c);
+                    if (n == 0)
+                        continue;
+                    const double a = 0.3 + 0.7 * std::sqrt(static_cast<double>(n) / grid.max[k]);
+                    red += (colors[k].redF() - red) * a;
+                    green += (colors[k].greenF() - green) * a;
+                    blue += (colors[k].blueF() - blue) * a;
+                }
+                line[c] = qRgb(static_cast<int>(red * 255), static_cast<int>(green * 255), static_cast<int>(blue * 255));
+            }
+        }
+    }
+    const Position& pos = _session.GetPosition();
+    const double lastX = XOf(static_cast<double>(std::max(pos.first, pos.end - 1) + 1));
+    const double x0 = XOf(static_cast<double>(grid.from));
+    const double x1 = XOf(static_cast<double>(grid.from + grid.columns * grid.bucket));
+    const QRectF target(x0, content.top() + 2, x1 - x0, rows * rowH);
+    p.save();
+    p.setClipRect(QRectF(_header, content.top(), std::max(0.0, std::min<double>(width(), lastX) - _header),
+                         content.height()),
+                  Qt::IntersectClip);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+    p.drawImage(target, _memoryImage);
+    p.restore();
+
+    // The header: the address at each window (cpu) or the page at its first band (ram), a line between them
+    const QFont font = theme::Mono(9);
+    const QFontMetricsF metrics(font);
+    p.setFont(font);
+    double lastLabel = -1e9;
+    for (int r = 0; r < rows; ++r)
+    {
+        const MemoryGrid::Row& row = grid.rows[r];
+        const bool boundary = grid.space == QLatin1String("cpu") ? row.from % 0x4000 == 0
+                                                                 : (r == 0 || grid.rows[r - 1].page != row.page);
+        if (!boundary)
+            continue;
+        const double y = content.top() + 2 + r * rowH;
+        if (r > 0)
+        {
+            p.setPen(QPen(theme::Alpha(theme::kLine2, 160), 1));
+            p.drawLine(QPointF(_header, y + 0.5), QPointF(std::min<double>(width(), lastX), y + 0.5));
+        }
+        if (y - lastLabel < metrics.height())
+            continue;  // too close to the label above
+        lastLabel = y;
+        const QString text = grid.space == QLatin1String("cpu")
+                                 ? QStringLiteral("#%1").arg(row.from, 4, 16, QLatin1Char('0')).toUpper()
+                                 : (row.page == MemoryGrid::kRomPage ? QStringLiteral("ROM")
+                                                                     : QStringLiteral("RAM %1").arg(row.page));
+        p.setPen(theme::kDim);
+        p.drawText(QRectF(26, y, _header - 32, metrics.height()), Qt::AlignTop | Qt::AlignLeft, text);
+    }
+    // The kinds drawn, as a legend under the labels when there is room
+    const double legendY = content.top() + 2 + rows * rowH - metrics.height();
+    if (legendY - lastLabel >= metrics.height() * 2)
+    {
+        double x = 26;
+        for (int k = 0; k < MemoryGrid::kKinds; ++k)
+        {
+            if ((_memoryKinds & (1u << k)) == 0)
+                continue;
+            p.fillRect(QRectF(x, legendY + 3, 7, 7), MemoryKindColor(k));
+            static const char* const kShort[MemoryGrid::kKinds] = {"exec", "write", "read"};
+            const QString name = QLatin1String(kShort[k]);
+            p.setPen(theme::kDim2);
+            p.drawText(QRectF(x + 10, legendY, 60, metrics.height()), Qt::AlignTop | Qt::AlignLeft, name);
+            x += 12 + metrics.horizontalAdvance(name) + 8;
+        }
+    }
+}
+
+QPair<int, int> TimelineView::MemoryHit(const QPointF& at) const
+{
+    if (_memory == nullptr || at.x() < _header || !BlockDrawn(Block::Memory) || BlockFolded(Block::Memory))
+        return {-1, -1};
+    const MemoryGrid& grid = _memory->Grid();
+    if (!grid.Valid() || grid.rows.isEmpty() || at.y() < BlocksTop())
+        return {-1, -1};
+    const QRectF r = BlockRect(Block::Memory);
+    const double rowY = at.y() - r.top() - kBlockTitle - 2;
+    if (rowY < 0)
+        return {-1, -1};
+    const int row = static_cast<int>(rowY / MemoryRowHeight());
+    const double frame = FrameAt(at.x());
+    const auto column = static_cast<qint64>(std::floor((frame - static_cast<double>(grid.from)) / grid.bucket));
+    if (row >= grid.rows.size() || column < 0 || column >= grid.columns)
+        return {-1, -1};
+    return {row, static_cast<int>(column)};
+}
+
 /// endregion </Blocks>
 
 /// region <Input>
@@ -1824,6 +2087,22 @@ bool TimelineView::event(QEvent* event)
                                      .arg(frames)
                                      .arg(value / static_cast<double>(frames), 0, 'f', 1)
                                : QStringLiteral("<br>F %1").arg(f.from);
+            QToolTip::showText(help->globalPos(), text, this);
+            return true;
+        }
+        if (const auto [row, column] = MemoryHit(help->pos()); row >= 0)
+        {
+            const MemoryGrid& grid = _memory->Grid();
+            const MemoryGrid::Row& band = grid.rows[row];
+            const qint64 from = grid.from + column * grid.bucket;
+            const qint64 to = std::min(from + grid.bucket - 1, grid.to);
+            QString text = QStringLiteral("<b>%1</b>").arg(band.label.toHtmlEscaped());
+            text += from == to ? QStringLiteral("<br>F %1").arg(from) : QStringLiteral("<br>F %1 – %2").arg(from).arg(to);
+            for (int k = 0; k < MemoryGrid::kKinds; ++k)
+                if (!grid.cells[k].isEmpty())
+                    text += QStringLiteral("<br>%1: %2 byte(s)")
+                                .arg(QLatin1String(kMemoryKindNames[k]))
+                                .arg(grid.Cell(k, row, column));
             QToolTip::showText(help->globalPos(), text, this);
             return true;
         }

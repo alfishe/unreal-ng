@@ -27,6 +27,9 @@ These are the "answer the question backwards" primitives:
 - *What did the player press, and when?* (which keys over a level, how long fire was held, the input of a branch) →
   `inputs` (MCP `inputs`: every recorded event with the controls it pressed and released, and the holds paired from
   press to release over the lineage, held ones marked; no `explain_frame input` per frame)
+- *Where in memory did this part of the run work?* (a loader filling memory, code moving to another area, a buffer
+  cleared every frame, a bank switched in) → `activity` (MCP `activity`: the address x time grid from the coverage
+  index, the busiest bands per kind and when; `space ram` per physical page, `cpu` the 64 KB as the CPU saw it)
 - *What differs between these two moments?* (before and after the player died, the title and the first level, either
   side of an OUT) → `diff` (MCP `diff`: the registers, latches and 8K slots that differ, the memory ranges with their
   bytes and last writers, screen, border, the devices changed, the keys and markers in between; any T inside a frame;

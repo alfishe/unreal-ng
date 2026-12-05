@@ -18,6 +18,7 @@ class HudOverlay;
 class Session;
 class Thumbnails;
 class Activity;
+class MemoryMap;
 class StudioConnection;
 class TimelineView;
 class TimelineScrollBar;
@@ -73,10 +74,19 @@ private:
     TimelineScrollBar* _timelineScroll = nullptr;
     Thumbnails* _thumbnails = nullptr;
     Activity* _activity = nullptr;
+    MemoryMap* _memoryMap = nullptr;
     HudOverlay* _hud = nullptr;
     QWidget* _splitters[2] = {nullptr, nullptr};
     bool _timelineSized = false;  // the person dragged the timeline's height
     bool _timelineSizedExpanded = false;
+    bool _timelineFitOnce = false;
+    QWidget* _transport = nullptr;
+    static constexpr int kSplitterHandle = 5;
+    /// The settings key of the lower part's height the person dragged, per collapsed / expanded timeline
+    static QString LowerHeightKey(bool expanded)
+    {
+        return expanded ? QStringLiteral("layout/lowerHeight/expanded") : QStringLiteral("layout/lowerHeight/collapsed");
+    }
     std::unique_ptr<guicontrol::Host> _guiHost;
 };
 

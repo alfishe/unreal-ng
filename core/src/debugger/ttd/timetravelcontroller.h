@@ -1529,6 +1529,11 @@ public:
     /// machine is put back where it stood; a live recording pauses for browsing
     TTDExplainFrameResult QueryExplainFrame(const TTDExplainFrameQuery& query);
 
+    /// @brief Memory activity as an address x time grid (TTD Studio G4): per cell the distinct addresses written, read
+    /// and executed, from the coverage index of the active lineage. Reads the index only: nothing moves, a live
+    /// recording is held for the read
+    TTDActivityResult QueryActivity(const TTDActivityQuery& query) const;
+
     /// @brief The recorded input of a frame range on a branch's lineage (TTD Studio G1, ttdinputs.h): the events with
     /// the controls they pressed and released, and the holds paired into spans. Reads the journals only: the machine
     /// does not move and a live recording goes on (it is held for the read)

@@ -2094,6 +2094,15 @@ inp = emu.ttd_inputs(from_frame=100, to_frame=200, kinds='key')
 #  'spans': [{'device': 'keyboard', 'control': 'Q', 'from': {'frame': 120, 'tinframe': 300},
 #             'to': {'frame': 131, 'tinframe': 41000}}, ...], 'devices': ['keyboard'], 'ms': ...}
 
+# Memory activity as an address x time grid (the coverage index): from_frame, to_frame (default the whole history),
+# columns=200, rows=32 (cpu bands over 64 KB), page_rows=8 (ram bands per page), space='auto'|'cpu'|'ram',
+# kinds='executed,written,read', text=False
+act = emu.ttd_activity(from_frame=0, to_frame=749, columns=250, space='ram')
+# {'space': 'ram', 'from_frame': 0, 'to_frame': 749, 'bucket_size': 3, 'columns': 250, 'covered': True,
+#  'rows': [{'page': 0, 'from': 0, 'to': 2047, 'label': 'RAM 0 +#0000-#07FF'}, ..., {'page': 'rom', ...}],
+#  'grid': {'written': [[0, 12, 3, ...], [], ...], 'read': [...], 'executed': [...]},
+#  'max': {'written': 2048, 'read': 1907, 'executed': 412}, 'unmapped_frames': 0, 'ms': ...}
+
 # What differs between two moments: from_frame, keyword from_tinframe, to_frame, to_tinframe (default: the current
 # position), sections='cpu,paging,memory,screen,devices,between' (default all), limit=16, writers=True, text=False
 d = emu.ttd_diff(1201, to_frame=1204, sections='cpu,memory')

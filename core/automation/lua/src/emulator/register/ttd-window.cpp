@@ -135,6 +135,17 @@ void LuaEmulator::RegisterTimeTravelAndWindow(sol::state& lua)
         return StateNodeToLua(ts, TtdScriptValue(TtdRun("inputs", options)));
     });
 
+    // ttd_activity{from_frame = F, to_frame = G, columns = N, rows = R, page_rows = P, space = "auto"|"cpu"|"ram",
+    // kinds = "executed,written,read", text = true}: memory activity as an address x time grid from the coverage index
+    // - rows (address bands), grid.written / read / executed (per row its counts per column), max (TTD Studio G4)
+    lua.set_function("ttd_activity", [this](sol::this_state ts, sol::optional<sol::table> argsTable) -> sol::object {
+        std::map<std::string, std::string> options;
+        if (argsTable)
+            for (const auto& [key, value] : *argsTable)
+                options[key.as<std::string>()] = TtdOptionText(value);
+        return StateNodeToLua(ts, TtdScriptValue(TtdRun("activity", options)));
+    });
+
     // ttd_diff{from_frame = F, from_tinframe = T, to_frame = G, to_tinframe = T, sections = "cpu,memory", limit = N,
     // writers = false, text = true}: what differs between two moments (the second defaults to the current one) -
     // registers, latches, mapping, memory with the last writes, screen, devices, the keys and markers in between

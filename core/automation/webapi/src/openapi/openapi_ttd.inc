@@ -1687,6 +1687,54 @@
     }
 
     // =====================================================================
+    // GET /ttd/activity — memory activity as an address x time grid (TTD Studio G4)
+    // =====================================================================
+    {
+        Json::Value& op = paths["/api/v1/emulator/{id}/ttd/activity"]["get"];
+        op["summary"] = "Memory activity as an address x time grid: distinct addresses written, read, executed per cell";
+        op["tags"].append("Time-Travel Debug");
+        op["description"] =
+            "From the coverage index of the active lineage: the frames from_frame..to_frame split into columns, the "
+            "addresses into bands (rows), and per cell the count of distinct addresses of the band its frames wrote, "
+            "read or executed. Space cpu: the 64 KB the CPU addressed (a page goes to the window that showed it at the "
+            "frame's start; frames without the mapping are skipped and counted). Space ram: per physical page touched "
+            "in the range (RAM pages in order, then rom: ROM and cache share it) page_rows bands of its 16 KB. Auto: cpu "
+            "when the frames carry the mapping (a live recording), ram otherwise (a session loaded from a file). Reads "
+            "the index only: the machine does not move. Reply: from_frame, to_frame, bucket_size, columns, space, "
+            "covered, covered_from, covered_to, unmapped_frames, rows[] {page (ram: a number or rom), from, to, "
+            "label}, grid {executed, written, read: per row a list of counts per column, empty when all zero}, max "
+            "{per kind}, ms, text (text=true).";
+        op["parameters"][0]["name"] = "id";
+        op["parameters"][0]["in"] = "path";
+        op["parameters"][0]["required"] = true;
+        op["parameters"][0]["schema"]["type"] = "string";
+        const struct
+        {
+            const char* name;
+            const char* type;
+            const char* description;
+        } query[] = {
+            {"from_frame", "integer", "First frame (default: the history's start)"},
+            {"to_frame", "integer", "Last frame, inclusive (default: the lineage's end)"},
+            {"columns", "integer", "Time buckets, 1..2000 (default 200; fewer when the range has fewer frames)"},
+            {"rows", "integer", "Space cpu: bands over 64 KB, a power of two 1..1024 (default 32)"},
+            {"page_rows", "integer", "Space ram: bands per 16 KB page, a power of two 1..1024 (default 8)"},
+            {"space", "string", "auto (default), cpu or ram"},
+            {"kinds", "string", "Comma list of executed, written, read (default all)"},
+            {"text", "boolean", "Also return the busiest bands per kind as text (default false)"},
+        };
+        Json::ArrayIndex i = 1;
+        for (const auto& q : query)
+        {
+            op["parameters"][i]["name"] = q.name;
+            op["parameters"][i]["in"] = "query";
+            op["parameters"][i]["schema"]["type"] = q.type;
+            op["parameters"][i]["description"] = q.description;
+            ++i;
+        }
+    }
+
+    // =====================================================================
     // GET /ttd/replay-check — does the replay reproduce the recording
     // =====================================================================
     {
