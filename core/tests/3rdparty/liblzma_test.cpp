@@ -545,11 +545,13 @@ TEST_F(LzmaTest, PackUnrealQtSrcFolder)
     for (const auto& [originalPath, originalContent] : files)
     {
         // Read file size
-        uint32_t size = *reinterpret_cast<const uint32_t*>(&decompressed[offset]);
+        uint32_t size = 0;   // the blob packs its fields: memcpy, a cast would be a misaligned load
+        std::memcpy(&size, &decompressed[offset], sizeof(size));
         offset += sizeof(uint32_t);
         
         // Read path length
-        uint16_t pathLen = *reinterpret_cast<const uint16_t*>(&decompressed[offset]);
+        uint16_t pathLen = 0;
+        std::memcpy(&pathLen, &decompressed[offset], sizeof(pathLen));
         offset += sizeof(uint16_t);
         
         // Read path
@@ -696,11 +698,13 @@ TEST_F(LzmaTest, PackCoreSrcFolder)
     for (const auto& [originalPath, originalContent] : files)
     {
         // Read file size
-        uint32_t size = *reinterpret_cast<const uint32_t*>(&decompressed[offset]);
+        uint32_t size = 0;   // the blob packs its fields: memcpy, a cast would be a misaligned load
+        std::memcpy(&size, &decompressed[offset], sizeof(size));
         offset += sizeof(uint32_t);
         
         // Read path length
-        uint16_t pathLen = *reinterpret_cast<const uint16_t*>(&decompressed[offset]);
+        uint16_t pathLen = 0;
+        std::memcpy(&pathLen, &decompressed[offset], sizeof(pathLen));
         offset += sizeof(uint16_t);
         
         // Read path

@@ -377,6 +377,9 @@ struct TTDDeviceDescriptor
     std::string instance;                     ///< default: TTDDeviceName() in lower case
     PeripheralId legacyId = PeripheralId::None;    ///< the legacy id, None for a device added after the freeze
                                                    ///< (restore order ties follow it)
+    /// The byte before layoutVersion, named so it is never uninitialized: gcc compares layoutVersion and stateSize
+    /// as one 64-bit word with it and masks it off, which valgrind reports as a jump on uninitialized memory
+    uint8_t reserved = 0;
     uint16_t layoutVersion = 1;               ///< bumped when the device's bytes change meaning
     uint32_t stateSize = 0;                   ///< TTDStateSize(): exact, or the largest when variableSize
     bool variableSize = false;

@@ -54,6 +54,17 @@ tools/sanitize/configure.sh asan                                   # -> cmake-bu
 BUILD_DIR=$PWD/cmake-build-asan tools/build/build.sh core-tests    # or unreal-qt, unreal-asm-tests
 ```
 
+What `cmake/Sanitize.cmake` adds per compiler, besides the sanitizer flags:
+
+- **MSVC**: `/bigobj` (the instrumentation multiplies an object's sections; `mcp-tools.cpp` stops at the COFF limit,
+  `C1128`, without it), and `cmake/Linker.cmake` keeps `link.exe` instead of `lld-link`: cl's `/fsanitize=address` leaves
+  its runtime to `link.exe` (`/INFERASANLIBS`), `lld-link` ends in undefined `__asan_load*`. The configure log says
+  `Linker: link.exe (SANITIZE=address)`. Configure from a VS developer shell (`vcvars64.bat`): its `PATH` also holds
+  the ASan runtime DLL the tests load.
+- **gcc**: `-Wno-error=maybe-uninitialized` (false reports inside libstdc++ `<regex>`) and `-Wno-error=array-bounds`
+  (gcc 13 reports a false out-of-bounds `memmove` in libstdc++'s `vector = {x}` once ASan instruments it:
+  `memorycounters.cpp`, `breakpointmanager.cpp`). They stay warnings.
+
 Run one suite while working, everything before calling a run clean (shards in parallel; each shard stops at its first
 finding, so a finding can hide the next one in the same shard - rerun after each fix):
 
@@ -273,12 +284,29 @@ ASAN_OPTIONS=detect_leaks=1 docker/linux/build.sh --sanitize address,undefined -
 grep -A12 "^Direct leak\|^Indirect leak" scratch/lsan.log | grep "/src/core/src/" | head -20
 ```
 
+Natively on a Linux build host (no Docker there): its gcc build links `core-tests` with `-DSANITIZE=address`;
+`address,undefined` makes the program's code larger than the 2 GB a default x86-64 binary may span (`ld.lld: relocation
+R_X86_64_PC32 out of range` from `crtbeginS.o`, 2026-12-05), so UBSan runs on macOS or in a build of its own. Run under
+`setarch -R` (the kernel's high `mmap_rnd_bits` collides with the sanitizer shadow) and with the repo's suppressions:
+
+```bash
+cmake -S . -B cmake-build-asan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DTESTS=ON -DSANITIZE=address
+BUILD_DIR=$PWD/cmake-build-asan setarch -R tools/build/build.sh core-tests
+cd cmake-build-asan/bin && ASAN_OPTIONS=detect_leaks=1 \
+    LSAN_OPTIONS=suppressions=$PWD/../../tools/sanitize/lsan.supp setarch -R ./core-tests
+```
+
+`tools/sanitize/lsan.supp` holds the leaks outside our code, each with the test that shows it (the NVIDIA driver's 48
+bytes from the hardware encoder test). A leak at exit names no test: run the shard's tests in chunks
+(`--gtest_filter` of each chunk, in parallel) until the chunk is a few tests long.
+
 What both tools found on 2026-10-10 (`EmulatorManager_Test.CreateEmulatorWith*`, `Z80_Test.*` ...):
 
 | Size | Site | Meaning |
 |--:|:--|:--|
 | ~700 KB | `Emulator::Emulator` / `Emulator::Init` from `CreateEmulatorWithModel` | a create that fails (unknown model, unsupported RAM) leaks the half-built instance: `Config`, `EmulatorContext`, loggers (BUGS.md) |
 | 16 KB | `WD1793::WD1793` creating the four `FDD`s | test-only: the drives are freed by `Emulator::ReleaseNoGuard`, so tests that build a bare `Core` (`Z80_Test`) leak them |
+| ~1.2 MB per archive | `LoaderSCL::loadData` (2026-12-05, `swsignature` over disk images) | an SCL archive refused after the blank disk was formatted kept the disk: fixed, the loader frees it |
 
 ## 10. Crash reports from the field
 

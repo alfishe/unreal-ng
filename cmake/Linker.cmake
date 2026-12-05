@@ -25,6 +25,9 @@ if (UNREAL_LLD AND NOT APPLE AND NOT MSVC AND NOT (UNREAL_LTO AND UNREAL_LTO_SUP
     else ()
         message(STATUS "Linker: the system's (lld not found)")
     endif ()
+elseif (UNREAL_LLD AND MSVC AND SANITIZE)
+    # cl's /fsanitize=address leaves its runtime to link.exe (/INFERASANLIBS): lld-link ends in undefined __asan_*
+    message(STATUS "Linker: link.exe (SANITIZE=${SANITIZE})")
 elseif (UNREAL_LLD AND MSVC AND NOT (UNREAL_LTO AND UNREAL_LTO_SUPPORTED) AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.29)
     # CMake looks for lld-link on the PATH only; LLVM's installer does not put it there, a VS developer shell neither
     get_filename_component(_unreal_cl_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)

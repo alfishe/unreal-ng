@@ -7,6 +7,13 @@
 HostTls_Test.*
 TimeTravelEngineHeap_Test.*
 TTDControl_Test.LoadingAFileDoesNotHoldItInMemory
+# A recording that must keep up with a running machine (frames reached within a wall-clock wait), and two that
+# drive the loop from a second thread and passed the 90-minute shard limit (2026-12-05, native valgrind on Linux)
+TTDControl_Test.TheStatusOfARunningRecordingFollowsIt
+TTDStoreReads_Test.AMachinePlayingTheHistoryPlaysOnAfterScreenAt
+TimeTravelController_PublishedInfo_Test.AutomationReadsWhileTheLoopRecords
+TimeTravelController_JournalSegments_Test.SwitchingFromAnotherThreadWhileTheMachineRuns
+TTD_InputPlayback_Test.HostInputFromAnotherThreadReplaysExactly
 
 # B. Boot-bound machine runs over 60 s each under valgrind (the 2026-10-10 full run on .238): they exercise emulation,
 #    which the native and ASan runs cover; the threaded and lifetime tests that take long stay in

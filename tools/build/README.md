@@ -174,7 +174,8 @@ gcc and clang off Apple link with **lld** when it is installed (`cmake/Linker.cm
 log says `Linker: lld`): Linux (`apt install lld`) and MinGW (MSYS2's `mingw64/bin/ld.lld`). MSVC links with
 **lld-link** when CMake is 3.29+ and LLVM is installed (`C:/Program Files/LLVM/bin`, or Visual Studio's clang tools; the
 log says `Linker: lld-link (<path>)`). Left alone: macOS (`ld64.lld` was no faster than Apple's `ld`) and LTO builds
-(gcc's LTO needs GNU ld's plugin, MSVC's `/GL` needs `link.exe`; the release packages keep their linker).
+(gcc's LTO needs GNU ld's plugin, MSVC's `/GL` needs `link.exe`; the release packages keep their linker), and MSVC
+sanitizer builds (`-DSANITIZE=address`: cl leaves the ASan runtime to `link.exe`, `lld-link` does not find it).
 `-DUNREAL_LLD=OFF` keeps the system's linker.
 
 `core-tests` lists its tests for ctest only when ctest runs (`gtest_discover_tests(... DISCOVERY_MODE PRE_TEST)`): as a
