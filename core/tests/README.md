@@ -1925,12 +1925,11 @@ the settle then ends exactly when the test's own claim becomes true.
 
 ### 7. Power-on RAM is a hidden global input
 
-`Memory::RandomizeMemoryContent()` fills RAM pages 5 and 7 from the **global
-`rand()`**, which nothing seeds. The pattern any one emulator gets therefore
-depends on how many `rand()` calls every preceding test in the process made -
-so speeding up an unrelated boot test can change what a later test's machine
-boots into. Both orders reproduce perfectly; this is a hidden input, not flake,
-and `--gtest_shuffle` is the only thing that finds it.
+`Memory::RandomizeMemoryContent()` fills RAM pages 5 and 7 from a generator
+seeded by `std::random_device` (`[MISC] RAMPowerOn=RANDOM`, the default): every
+run of a test gets a different pattern. A program that reads memory it never
+wrote (PQ-DOS on the Profi does) then boots differently from run to run, and a
+test of it fails now and then.
 
 If your test boots far enough for RAM contents to matter, create the machine
 with zeroed RAM (`[MISC] RAMPowerOn=ZERO`, the create-time override every

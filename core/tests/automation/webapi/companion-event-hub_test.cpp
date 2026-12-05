@@ -17,6 +17,7 @@
 #include <json/json.h>
 
 #include <chrono>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -26,49 +27,54 @@ namespace
 {
 constexpr const char* kToken = "unc_events-secret-0123456789";
 
-/// What one client received, parsed, and whether it was closed
+/// What one client received, parsed, and whether it was closed. The callbacks share the store: a hub may call a send
+/// or a close it took before the client went away, after the test that owned this inbox returned
 class Inbox
 {
 public:
     CompanionEventHub::Send Sender()
     {
-        return [this](const std::string& text) {
+        return [store = _store](const std::string& text) {
             Json::Value value;
             Json::CharReaderBuilder reader;
             std::string errors;
             std::istringstream stream(text);
             Json::parseFromStream(reader, stream, &value, &errors);
-            std::lock_guard<std::mutex> lock(_mutex);
-            _messages.push_back(value);
+            std::lock_guard<std::mutex> lock(store->mutex);
+            store->messages.push_back(value);
         };
     }
     CompanionEventHub::Close Closer()
     {
-        return [this] {
-            std::lock_guard<std::mutex> lock(_mutex);
-            _closed = true;
+        return [store = _store] {
+            std::lock_guard<std::mutex> lock(store->mutex);
+            store->closed = true;
         };
     }
     std::vector<Json::Value> Messages()
     {
-        std::lock_guard<std::mutex> lock(_mutex);
-        return _messages;
+        std::lock_guard<std::mutex> lock(_store->mutex);
+        return _store->messages;
     }
     Json::Value Last()
     {
-        std::lock_guard<std::mutex> lock(_mutex);
-        return _messages.empty() ? Json::Value() : _messages.back();
+        std::lock_guard<std::mutex> lock(_store->mutex);
+        return _store->messages.empty() ? Json::Value() : _store->messages.back();
     }
     bool Closed()
     {
-        std::lock_guard<std::mutex> lock(_mutex);
-        return _closed;
+        std::lock_guard<std::mutex> lock(_store->mutex);
+        return _store->closed;
     }
 
 private:
-    std::mutex _mutex;
-    std::vector<Json::Value> _messages;
-    bool _closed = false;
+    struct Store
+    {
+        std::mutex mutex;
+        std::vector<Json::Value> messages;
+        bool closed = false;
+    };
+    std::shared_ptr<Store> _store = std::make_shared<Store>();
 };
 
 Json::Value Entry(const std::string& id, const std::string& state)

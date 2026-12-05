@@ -30,6 +30,7 @@
 #include <atomic>
 #include <chrono>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -40,26 +41,27 @@ namespace
 constexpr const char* kFirst = "123e4567-e89b-12d3-a456-426614174000";
 constexpr const char* kSecond = "223e4567-e89b-12d3-a456-426614174001";
 
-/// What one client received, parsed
+/// What one client received, parsed. The sender shares the store: the hub may call a send it took before the client
+/// went away (DebugEventHub::Send), after the test that owned this inbox returned
 class Inbox
 {
 public:
     DebugEventHub::Send Sender()
     {
-        return [this](const std::string& text) {
+        return [store = _store](const std::string& text) {
             Json::Value value;
             Json::CharReaderBuilder reader;
             std::string errors;
             std::istringstream stream(text);
             Json::parseFromStream(reader, stream, &value, &errors);
-            std::lock_guard<std::mutex> lock(_mutex);
-            _messages.push_back(value);
+            std::lock_guard<std::mutex> lock(store->mutex);
+            store->messages.push_back(value);
         };
     }
     std::vector<Json::Value> Messages()
     {
-        std::lock_guard<std::mutex> lock(_mutex);
-        return _messages;
+        std::lock_guard<std::mutex> lock(_store->mutex);
+        return _store->messages;
     }
     std::vector<Json::Value> Events()
     {
@@ -71,8 +73,12 @@ public:
     }
 
 private:
-    std::mutex _mutex;
-    std::vector<Json::Value> _messages;
+    struct Store
+    {
+        std::mutex mutex;
+        std::vector<Json::Value> messages;
+    };
+    std::shared_ptr<Store> _store = std::make_shared<Store>();
 };
 
 void PostPause(const char* emulator, bool breakpoint)
