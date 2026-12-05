@@ -23,7 +23,7 @@ unreachable on 2026-10-07, so re-fetch before acting.
 | `crt-effects` | `7c1c38e66` | 2026-09-12 | +6 | - [ ] |
 | `disasm-table` | `428566b6c` | 2026-09-21 | +59 | - [ ] |
 | `frame-diagnostics` | `815c79453` | 2026-09-17 | +5 | - [ ] |
-| `ios-client` | `4c07d5176` | 2026-09-21 | +16 | - [ ] |
+| `ios-client` | `4c07d5176` | 2026-09-21 | +16 | - [ ] ported to `apps/ios-client/` 2026-12-04; delete after the owner's OK |
 | `master-z80lib` | `315983e14` | 2026-09-25 | +6 | - [ ] differs from origin's (`20efff9c7`, +2) |
 | `new-gui` | `5c64c5f73` | 2026-09-14 | +33 | - [ ] |
 | `nvenc-zero-copy` | `cb9f266a0` | 2026-10-05 | +4 | - [ ] |
