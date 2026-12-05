@@ -158,6 +158,32 @@ TEST(TimeTravelController_RzxPlayback_Test, SeekBackLandsOnTheStraightPlay)
     EXPECT_EQ(m.emulator->GetRzxStatus().player.desyncs, 0u);
 }
 
+/// A session recorded during an RZX playback, loaded where no RZX plays: the refusal says so and names the seek
+/// (E7 of the reverse-engineering API review)
+TEST(TimeTravelController_RzxPlayback_Test, ASessionOfAPlaybackLoadedWithoutItSaysWhatBindsIt)
+{
+    const std::string path = TestPathHelper::GetUniqueTestScratchPath("rzx-session.ttd");
+    {
+        Machine m("48K", Fixture("archive/ericfloaters.rzx"));
+        ASSERT_NE(m.emulator, nullptr);
+        m.Frames(5);
+        ASSERT_TRUE(m.ttd->StartRecording());
+        m.Frames(5);
+        m.ttd->StopRecording();
+        ASSERT_TRUE(m.ttd->DumpSession(path).ok);
+    }
+
+    Emulator* plain = EmulatorTestHelper::CreateStandardEmulator("48K", LoggerLevel::LogError);
+    ASSERT_NE(plain, nullptr);
+    plain->GetFeatureManager()->setFeature(Features::kDebugMode, true);
+    plain->GetFeatureManager()->setFeature(Features::kTimeTravel, true);
+    std::string err;
+    EXPECT_FALSE(plain->GetContext()->pTimeTravelController->DeserializeSessionFile(path, err));
+    EXPECT_NE(err.find("recorded during an RZX playback"), std::string::npos) << err;
+    EXPECT_NE(err.find("rzx_playback seek"), std::string::npos) << err;
+    EmulatorTestHelper::CleanupEmulator(plain);
+}
+
 /// The playback stopped during the recording: a seek back into it plays the
 /// RZX again (hooks in, the machine's frame interrupt masked), a seek past
 /// the stop is live; the engine has the replay source of each stretch

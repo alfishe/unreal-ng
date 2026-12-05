@@ -817,7 +817,8 @@ games/switchblade/tools/rec_rzx.py (5 000-frame chunks to reach `FROM`).
 
 **Still present.** The verb exists: `POST /rzx/seek` (`core/automation/webapi/src/api/rzx_api.cpp:240-253`, since 4516abfa5, 2026-09-29), MCP `rzx_playback action=seek` (`mcp-tools.cpp:7797, 7861`).
 
-**Outcome (2026-11-27).** Open.
+**Outcome (2026-11-27).** Open. **Done 2026-12-04:** the `rzx_playback` description, the recipe and the F4 refusal
+name `seek` (TODO E7).
 
 **Proposal.**
 Mention seek in the `rzx_playback` description and in `.recipe/media/play-rzx.md` as the way to a start frame.
@@ -879,11 +880,11 @@ games/nether-earth-editor/work/edB/NOTES.md, lines 4-5.
 | E4 | `memory_at` states the moment it read | Ergonomics | P3 | S | Yes | done 2026-11-19 (`9b6e49897`) |
 | E5 | `capture.json` writes the script start frame | Ergonomics | P3 | S | Yes | done 2026-11-24 (`2683ddc69`) |
 | E6 | Key script error explains the separator | Ergonomics | P3 | S | Partly | done 2026-11-25 (`96aea1d42`, `5aeaf906a`) |
-| E7 | RZX seek discoverability | Ergonomics | P3 | S | Verb exists | open |
+| E7 | RZX seek discoverability | Ergonomics | P3 | S | Verb exists | done 2026-12-04 |
 | E8 | Capability check before a session | Ergonomics | P3 | S | Unverified | done 2026-11-24 (`2683ddc69`) |
 
 In total: 28 items (5 P1, 9 P2, 14 P3).
-On 2026-11-28: 25 done or closed, 3 open (F4, S3, E7).
+On 2026-12-04: 26 done or closed, 2 open (F4, S3).
 F1 and E3 share the run answer; S2 carries S1 and S3 when they run long; E2 feeds V3.
 
 ## 7. Review (2026-11-12)

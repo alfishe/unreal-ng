@@ -543,6 +543,14 @@ std::unique_ptr<TimeTravelEngine> TimeTravelController::LoadEngineSession(const 
     if (bind && loaded->BindLive(LiveRegions(), _peripherals.DeviceEntries(), &unbound) != 0)
     {
         err = "this machine cannot take the session: " + unbound;
+        // Recorded while an RZX played (E7 of the reverse-engineering API review): say what binds it and how to
+        // reach a frame of the recording without stepping there
+        const auto isRzx = [](const TTDDeviceEntry& e) { return e.descriptor.type == TTDDeviceType::RzxPlayback; };
+        const std::vector<TTDDeviceEntry> live = _peripherals.DeviceEntries();
+        const std::vector<TTDDeviceEntry>& recorded = loaded->Devices().Entries();
+        if (std::any_of(recorded.begin(), recorded.end(), isRzx) && std::none_of(live.begin(), live.end(), isRzx))
+            err += " (recorded during an RZX playback: play the same .rzx here first; to reach a frame of a "
+                   "recording, rzx seek (MCP rzx_playback seek) moves there directly)";
         return nullptr;
     }
 
