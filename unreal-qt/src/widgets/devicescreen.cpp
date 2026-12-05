@@ -120,7 +120,9 @@ void DeviceScreen::setFrameSource(ScreenFrames source)
     _sync = VideoSync::Off;
     _syncReason.clear();
     _smooth.Reset();
-    _smooth.SetMode(mode);
+    // Auto on the software screen interpolates with the cheap interpolation: LayerFlow on the CPU cost about a third
+    // of a core on a moving picture. `interpolate` set outright stays the full one
+    _smooth.SetMode(_smoothAuto ? smoothmotion::Mode::InterpolateLite : mode);
     _smooth.SetLite(false);
     _smoothGuard.StartOver();
     _smoothSteppedDown = _smoothTooSlow = false;
