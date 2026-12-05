@@ -153,6 +153,8 @@ public:
 
     // Actions
     void Seek(qint64 frame);
+    /// Seek to a moment inside a frame (a Found hit, a Why link): the frame and its T-state
+    void SeekExact(qint64 frame, qint64 tinframe);
     /// The playhead to the frame, the mode kept (a click or a drag on the timeline): paused stays paused, playing
     /// plays on from there at the same speed (1x: the machine resumes once the seek lands)
     void MoveTo(qint64 frame);
@@ -277,8 +279,10 @@ private:
     bool _resumeAnswered = false;  // that resume answered: the topic's next "running" is its own
     bool _resumeSeen = false;  // run.state said "running" since that resume: a later "paused" is a real stop  // a 1x play stopping for a seek: the seek goes when the pause is answered
     qint64 _seekTarget = -1;   // queued, -1 none
+    qint64 _seekTargetTin = 0; // its T-state in the frame
     bool _playAfterSeek = false;  // 1x play asked off the history's line: the machine resumes once the seek lands
     qint64 _seekSent = -1;
+    qint64 _seekSentTin = 0;
 
     // Shuttle
     int _speed = 0;

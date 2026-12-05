@@ -18,6 +18,10 @@ class HudOverlay;
 class Session;
 class Thumbnails;
 class Activity;
+class CauseChain;
+class FindBar;
+class FindPanel;
+class Finder;
 class MemoryMap;
 class StudioConnection;
 class TimelineView;
@@ -53,6 +57,15 @@ public:
     {
         return *_activity;
     }
+    /// Find and Why (README §7.2, 7.3)
+    [[nodiscard]] Finder& GetFinder()
+    {
+        return *_finder;
+    }
+    [[nodiscard]] CauseChain& GetCauseChain()
+    {
+        return *_why;
+    }
     [[nodiscard]] HudOverlay& Hud()
     {
         return *_hud;
@@ -75,6 +88,11 @@ private:
     Thumbnails* _thumbnails = nullptr;
     Activity* _activity = nullptr;
     MemoryMap* _memoryMap = nullptr;
+    Finder* _finder = nullptr;
+    CauseChain* _why = nullptr;
+    FindBar* _findBar = nullptr;
+    FindPanel* _findPanel = nullptr;
+    bool _findOpen = false;  // a search or a chain was open at the last change
     HudOverlay* _hud = nullptr;
     QWidget* _splitters[2] = {nullptr, nullptr};
     bool _timelineSized = false;  // the person dragged the timeline's height

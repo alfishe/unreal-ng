@@ -26,6 +26,8 @@ add_library(ttd-studio-lib STATIC
     src/model/marks.cpp
     src/model/inputs.cpp
     src/model/activity.cpp
+    src/model/finder.cpp
+    src/model/causechain.cpp
     src/model/memorymap.cpp
     src/model/session.cpp
     src/model/thumbnails.cpp
@@ -37,6 +39,8 @@ add_library(ttd-studio-lib STATIC
     src/widgets/tageditor.cpp
     src/widgets/studiostyle.cpp
     src/widgets/hudoverlay.cpp
+    src/widgets/findbar.cpp
+    src/widgets/findpanel.cpp
     src/widgets/accessibility.cpp
     src/mainwindow.cpp
 )

@@ -27,6 +27,10 @@ the emulator restarts. From this host no token is needed; from another host the 
 | F, double click on the ruler | fit the history |
 | E | expand / collapse the blocks under the filmstrip (input, phases, counters) |
 | + / − | zoom around the playhead |
+| Ctrl+F, / | the find bar: when did it happen (memory, code, port, border, key, screen) |
+| Enter, F3 / Shift+Enter, Shift+F3 | the next / previous hit from the playhead |
+| Ctrl+Shift+F | the find bar in Why mode: where the value of a byte or a register at the playhead came from |
+| Esc | stop the search after the window in flight; again: close the bar |
 
 Timeline: wheel or pinch zooms around the pointer, Shift + wheel or a horizontal swipe pans, a right or middle drag
 pans, a press or drag on the ruler or the active lane scrubs, a press on another branch's lane switches to it at that
@@ -44,6 +48,15 @@ Phases, Counters, Memory, each shown or hidden in the Tracks menu, folded by a c
 `⋯` or a right click (the Counters menu picks the counters). A hidden or folded block asks the emulator nothing;
 Phases and Counters read `ttd/timeline` (the counters for the visible window only), never while recording.
 
+Find (`Ctrl+F`) searches the active branch with `ttd/find-event`: Next and Previous from the playhead, All for every hit,
+in windows of 3000 frames, one call at a time (Stop or `Esc` ends after the window in flight). The hits are ticks on the
+Find block's Found row and rows of the Found tab beside the inspector; a click on either moves the playhead to the hit's
+frame and T-state, and *Why this value?* in a hit's menu steps its instruction and asks the cause chain of the byte it
+wrote. Why (`Ctrl+Shift+F`, an address or a register) asks `ttd/cause-chain` at the playhead: the Why tab shows the chain
+as a tree, the Why row its links as dots joined to the link they explain; *Follow* on a link that stopped for depth or the
+link limit asks on from its inputs and grafts the answers under it. While a recording runs nothing is asked: the bar
+says *pause to search*. Another branch drops the hits and the chain.
+
 The Memory block is the address x time map of the visible window (`ttd/activity`, the coverage index): a row per
 address band, a cell lit where its frames wrote (magenta), read (green) or executed (white; dark in the light theme)
 a byte of the band, stronger for more bytes; the hover names the band, the frames and the bytes per kind. Its menu
@@ -57,8 +70,8 @@ asking for the page the play turns to before the view gets there.
 | Folder | What |
 |--------|------|
 | `src/net` | `WsClient` (QTcpSocket + `shared/websocket` framing, reconnect with backoff, pings), `StudioConnection` (calls with request ids, topics re-sent on every open) |
-| `src/model` | `Session` (one attached instance: cursor, branches, run state, picture; latest-wins seek and picture), `ParseBranches` / `LayoutLanes`, `Thumbnails`, `Activity` (phases and counters from `ttd/timeline`) |
-| `src/widgets` | `TimelineView`, `TransportBar`, `Monitor`, `Inspector`, `HeaderStrip`, `StatusLine`, `theme` (colors, fonts, icons): all painted with QPainter |
+| `src/model` | `Session` (one attached instance: cursor, branches, run state, picture; latest-wins seek and picture), `ParseBranches` / `LayoutLanes`, `Thumbnails`, `Activity` (phases and counters from `ttd/timeline`), `Finder` (`ttd/find-event` walked in windows), `CauseChain` (`ttd/cause-chain`, Follow grafting) |
+| `src/widgets` | `TimelineView`, `TransportBar`, `Monitor`, `Inspector`, `HeaderStrip`, `StatusLine`, `theme` (colors, fonts, icons): all painted with QPainter; `FindBar` and `FindPanel` (the Found and Why tabs) use stock Qt controls in the studio palette |
 | `resources` | Inter + JetBrains Mono (OFL), the icon set |
 | `tests` | `unreal-ttd-studio-tests` (gtest, offscreen): model against a fake connection, the WebSocket client against a local server |
 

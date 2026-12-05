@@ -20,6 +20,8 @@ namespace studio
 {
 
 class Activity;
+class CauseChain;
+class Finder;
 class MemoryMap;
 class Session;
 class Thumbnails;
@@ -75,10 +77,16 @@ public:
     {
         Input,
         Phases,
+        Find,
         Counters,
         Memory,
     };
-    static constexpr int kBlockCount = 4;
+    static constexpr int kBlockCount = 5;
+    /// The Find block's rows (README §7.2, 7.3): the hits of the search and the links of the cause chain (nullptr: no
+    /// such block); set once, after construction. Drawn while a search or a chain is open
+    void SetFind(Finder* finder, CauseChain* why);
+    /// The Find block's row and item under a point: row 0 the Found row (a hit), 1 the Why row (a link); {-1, -1} none
+    [[nodiscard]] QPair<int, int> FindHit(const QPointF& at) const;
     /// The Memory block's grid (nullptr: no such block); set once, after construction
     void SetMemoryMap(MemoryMap* memory);
     /// Expanded: the blocks show under a smaller filmstrip; collapsed: lanes and a larger filmstrip only (remembered)
@@ -161,6 +169,7 @@ public:
     static constexpr int kBlockEmpty = 18;      // a block with nothing to draw: one line that says why
     static constexpr int kPhaseRow = 20;
     static constexpr int kCounterRow = 24;
+    static constexpr int kFindRow = 18;         // the Found row and the Why row
     static constexpr int kMemoryHeight = 160;   // the Memory block's grid aims at this height
     static constexpr int kBlockHeader = 176;    // the header column is at least this wide when expanded
     static constexpr int kInputRow = 16;        // a control's row in it
@@ -299,6 +308,11 @@ private:
     void PaintPhases(QPainter& p, const QRectF& content);
     void PaintCounters(QPainter& p, const QRectF& content);
     void PaintMemory(QPainter& p, const QRectF& content);
+    void PaintFind(QPainter& p, const QRectF& content);
+    /// A Why link's dot on its row (no moment: none)
+    [[nodiscard]] bool WhyDot(int link, QPointF& at, const QRectF& content) const;
+    /// What the hover over a hit or a link says
+    [[nodiscard]] QString FindText(int row, int index) const;
     /// A grid row's height in the Memory block (px)
     [[nodiscard]] double MemoryRowHeight() const;
     void MemoryMenu(QMenu& menu);
@@ -319,8 +333,10 @@ private:
     Session& _session;
     Activity* _activity = nullptr;
     bool _expanded = false;
-    bool _blockShown[kBlockCount] = {true, false, true, true};  // Phases (coarse regimes) on request
-    bool _blockFolded[kBlockCount] = {false, false, false, false};
+    bool _blockShown[kBlockCount] = {true, false, true, true, true};  // Phases (coarse regimes) on request
+    bool _blockFolded[kBlockCount] = {false, false, false, false, false};
+    Finder* _finder = nullptr;
+    CauseChain* _why = nullptr;
     MemoryMap* _memory = nullptr;
     unsigned _memoryKinds = 0x7;
     QImage _memoryImage;           // the grid as pixels, a pixel a cell (rebuilt when the grid or the kinds change)

@@ -2,6 +2,8 @@
 
 #include "emulator/video/displaygeometry.h"
 #include "model/activity.h"
+#include "model/causechain.h"
+#include "model/finder.h"
 #include "model/memorymap.h"
 #include "model/session.h"
 #include "model/thumbnails.h"
@@ -1152,7 +1154,7 @@ void TimelineView::HoverAt(const QPointF& at)
 
 namespace
 {
-const char* const kBlockKeys[TimelineView::kBlockCount] = {"input", "phases", "counters", "memory"};
+const char* const kBlockKeys[TimelineView::kBlockCount] = {"input", "phases", "find", "counters", "memory"};
 
 /// The Memory map's colors per MemoryGrid::Kind (README §7.6): executed the text's (white on dark), written magenta,
 /// read green
@@ -1208,6 +1210,8 @@ QString TimelineView::BlockName(Block block)
             return QStringLiteral("Input");
         case Block::Phases:
             return QStringLiteral("Phases");
+        case Block::Find:
+            return QStringLiteral("Find");
         case Block::Counters:
             return QStringLiteral("Counters");
         case Block::Memory:
@@ -1345,6 +1349,8 @@ bool TimelineView::BlockDrawn(Block block) const
     // Phases and counters come from Activity, the memory map from MemoryMap: no such blocks without them
     if (block == Block::Memory)
         return _memory != nullptr;
+    if (block == Block::Find)
+        return _finder != nullptr && (_finder->HasQuery() || (_why != nullptr && _why->HasChain()));
     return block == Block::Input || _activity != nullptr;
 }
 
@@ -1363,6 +1369,8 @@ double TimelineView::BlockContentHeight(Block block) const
             return _inputRows.isEmpty() ? kBlockEmpty : static_cast<double>(_inputRows.size()) * kInputRow + 4;
         case Block::Phases:
             return 4;  // the bar runs in the title's row, right of the title
+        case Block::Find:
+            return 2 * kFindRow + 4;
         case Block::Counters:
         {
             const QStringList ids = Counters();
@@ -1516,6 +1524,8 @@ void TimelineView::TracksMenu(const QPoint& global)
             continue;
         if (b == Block::Memory && _memory == nullptr)
             continue;
+        if (b == Block::Find && _finder == nullptr)
+            continue;
         QAction* shown = menu.addAction(BlockName(b));
         shown->setCheckable(true);
         shown->setChecked(BlockShown(b));
@@ -1649,6 +1659,9 @@ void TimelineView::PaintBlocks(QPainter& p)
             case Block::Phases:
                 PaintPhases(p, QRectF(0, r.top(), width(), kPhaseRow));
                 break;
+            case Block::Find:
+                PaintFind(p, content);
+                break;
             case Block::Counters:
                 PaintCounters(p, content);
                 break;
@@ -1687,6 +1700,8 @@ void TimelineView::PaintBlockTitle(QPainter& p, Block block, const QRectF& row)
                                                            : QString::number(_activity->PhaseAnswer().phases.size());
     else if (block == Block::Counters)
         count = QString::number(Counters().size());
+    else if (block == Block::Find && _finder != nullptr)
+        count = QStringLiteral("%1 hits · %2 links").arg(_finder->Hits().size()).arg(_why != nullptr ? _why->Links().size() : 0);
     else if (block == Block::Memory && _memory != nullptr && _memory->Grid().Valid())
         count = _memory->Grid().space == QLatin1String("cpu") ? QStringLiteral("CPU 64K") : QStringLiteral("pages");
     if (!count.isEmpty())
@@ -2072,6 +2087,11 @@ bool TimelineView::event(QEvent* event)
             QToolTip::showText(help->globalPos(), PhaseText(phase), this);
             return true;
         }
+        if (const auto [row, index] = FindHit(help->pos()); row >= 0)
+        {
+            QToolTip::showText(help->globalPos(), FindText(row, index), this);
+            return true;
+        }
         if (const auto [row, bucket] = CounterHit(help->pos()); row >= 0 && _activity != nullptr)
         {
             const TimelineAnswer& answer = _activity->BucketAnswer();
@@ -2178,6 +2198,15 @@ void TimelineView::mousePressEvent(QMouseEvent* event)
     }
     if (at.y() >= BlocksTop() && at.x() < _header)
         return;  // the blocks' row names
+    // A hit or a link: the playhead goes to its moment
+    if (const auto [row, index] = FindHit(at); row >= 0)
+    {
+        if (row == 0)
+            _finder->Select(index);
+        else
+            _why->Select(index);
+        return;
+    }
     const int lane = LaneAt(at.y());
     if (at.x() < _header)
     {
@@ -2726,4 +2755,173 @@ void TimelineScrollBar::wheelEvent(QWheelEvent* event)
     event->accept();
 }
 
+/// region <Find block>
+
+void TimelineView::SetFind(Finder* finder, CauseChain* why)
+{
+    _finder = finder;
+    _why = why;
+    const auto refresh = [this] {
+        updateGeometry();
+        ScrollBlocksTo(_blocksScroll);
+        update();
+        NoteBlocksHeight();
+    };
+    if (_finder != nullptr)
+        connect(_finder, &Finder::changed, this, refresh);
+    if (_why != nullptr)
+        connect(_why, &CauseChain::changed, this, refresh);
+}
+
+bool TimelineView::WhyDot(int link, QPointF& at, const QRectF& content) const
+{
+    const WhyLink& l = _why->Links()[link];
+    if (!l.hasMoment)
+        return false;
+    at = QPointF(XOf(static_cast<double>(l.frame) + 0.5), content.top() + kFindRow + kFindRow / 2.0 + 2);
+    return true;
+}
+
+void TimelineView::PaintFind(QPainter& p, const QRectF& content)
+{
+    const QRectF found(0, content.top() + 2, width(), kFindRow);
+    const QRectF why(0, content.top() + 2 + kFindRow, width(), kFindRow);
+    // The rows' names in the header column
+    p.setFont(theme::Ui(10.5));
+    p.setPen(theme::kDim);
+    p.drawText(QRectF(18, found.top(), _header - 24, found.height()), Qt::AlignVCenter | Qt::AlignLeft,
+               QStringLiteral("Found"));
+    p.drawText(QRectF(18, why.top(), _header - 24, why.height()), Qt::AlignVCenter | Qt::AlignLeft,
+               QStringLiteral("Why"));
+    p.save();
+    p.setClipRect(QRectF(_header, content.top(), width() - _header, content.height()), Qt::IntersectClip);
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    // Hits: a tick each, the selected one brighter and taller
+    const QColor hue(0xf0, 0xa8, 0x44);
+    const QVector<FoundHit>& hits = _finder->Hits();
+    if (hits.isEmpty())
+    {
+        const QString status = _finder->HasQuery() ? _finder->Status() : QString();
+        p.setFont(theme::Ui(10.5));
+        p.setPen(theme::kDim2);
+        p.drawText(found.adjusted(_header + 10, 0, -10, 0), Qt::AlignVCenter | Qt::AlignLeft,
+                   status.isEmpty() ? QStringLiteral("no search") : status);
+    }
+    for (int i = 0; i < hits.size(); ++i)
+    {
+        const double x = XOf(static_cast<double>(hits[i].frame) + 0.5);
+        if (x < _header - 2 || x > width() + 2)
+            continue;
+        const bool selected = i == _finder->Selected();
+        QColor c = hue;
+        c.setAlpha(selected ? 255 : 150);
+        p.setPen(QPen(c, selected ? 3 : 1.5));
+        p.drawLine(QPointF(x, found.top() + (selected ? 1 : 4)), QPointF(x, found.bottom() - (selected ? 1 : 4)));
+    }
+
+    // Links: a dot at each moment, joined to the link it explains (its parent, later, to the right)
+    if (_why != nullptr && _why->HasChain())
+    {
+        const QVector<WhyLink>& links = _why->Links();
+        const QColor link(0x5f, 0xb8, 0xe8);
+        p.setPen(QPen(theme::Alpha(link, 120), 1));
+        for (int i = 0; i < links.size(); ++i)
+        {
+            QPointF a;
+            QPointF b;
+            if (links[i].parent >= 0 && WhyDot(i, a, content) && WhyDot(links[i].parent, b, content))
+                p.drawLine(a, b);
+        }
+        for (int i = 0; i < links.size(); ++i)
+        {
+            QPointF a;
+            if (!WhyDot(i, a, content))
+                continue;
+            const bool selected = i == _why->Selected();
+            p.setPen(selected ? QPen(theme::kText, 1.5) : Qt::NoPen);
+            p.setBrush(links[i].stop.isEmpty() ? link : theme::Alpha(link, 140));
+            p.drawEllipse(a, selected ? 4.5 : 3.5, selected ? 4.5 : 3.5);
+        }
+        if (links.isEmpty())
+        {
+            p.setFont(theme::Ui(10.5));
+            p.setPen(theme::kDim2);
+            p.drawText(why.adjusted(_header + 10, 0, -10, 0), Qt::AlignVCenter | Qt::AlignLeft, _why->Status());
+        }
+    }
+    p.restore();
+}
+
+QPair<int, int> TimelineView::FindHit(const QPointF& at) const
+{
+    if (_finder == nullptr || at.x() < _header || !BlockDrawn(Block::Find) || BlockFolded(Block::Find))
+        return {-1, -1};
+    const QRectF r = BlockRect(Block::Find);
+    const QRectF content(0, r.top() + kBlockTitle, width(), r.height() - kBlockTitle);
+    const double y = at.y() - content.top() - 2;
+    if (y < 0 || y >= 2 * kFindRow)
+        return {-1, -1};
+    constexpr double kReach = 5;  // px either side of a tick or a dot
+    int best = -1;
+    double bestDistance = kReach;
+    if (y < kFindRow)
+    {
+        const QVector<FoundHit>& hits = _finder->Hits();
+        for (int i = 0; i < hits.size(); ++i)
+        {
+            const double d = std::abs(XOf(static_cast<double>(hits[i].frame) + 0.5) - at.x());
+            if (d <= bestDistance)
+            {
+                best = i;
+                bestDistance = d;
+            }
+        }
+        return best >= 0 ? QPair<int, int>{0, best} : QPair<int, int>{-1, -1};
+    }
+    if (_why == nullptr)
+        return {-1, -1};
+    for (int i = 0; i < _why->Links().size(); ++i)
+    {
+        QPointF dot;
+        if (!WhyDot(i, dot, content))
+            continue;
+        const double d = std::abs(dot.x() - at.x());
+        if (d <= bestDistance)
+        {
+            best = i;
+            bestDistance = d;
+        }
+    }
+    return best >= 0 ? QPair<int, int>{1, best} : QPair<int, int>{-1, -1};
+}
+
+QString TimelineView::FindText(int row, int index) const
+{
+    if (row == 0)
+    {
+        const FoundHit& h = _finder->Hits()[index];
+        QString text = QStringLiteral("<b>%1:%2</b>").arg(h.frame).arg(h.tinframe);
+        if (h.pc >= 0)
+            text += QStringLiteral(" · #%1 %2").arg(h.pc, 4, 16, QLatin1Char('0')).arg(h.text.toHtmlEscaped());
+        if (h.before >= 0)
+            text += QStringLiteral("<br>%1 → %2").arg(h.before).arg(h.after);
+        if (!h.why.isEmpty())
+            text += QStringLiteral("<br>%1").arg(h.why.toHtmlEscaped());
+        return text;
+    }
+    const WhyLink& l = _why->Links()[index];
+    QString text = QStringLiteral("<b>%1</b> %2 = #%3").arg(l.kind, l.name.toHtmlEscaped()).arg(l.value, 2, 16, QLatin1Char('0'));
+    if (l.hasMoment)
+        text += QStringLiteral("<br>%1:%2").arg(l.frame).arg(l.tinframe);
+    if (l.pc >= 0)
+        text += QStringLiteral(" · #%1 %2").arg(l.pc, 4, 16, QLatin1Char('0')).arg(l.text.toHtmlEscaped());
+    if (!l.stop.isEmpty())
+        text += QStringLiteral("<br>stopped: %1").arg(l.stop.toHtmlEscaped());
+    return text;
+}
+
+/// endregion </Find block>
+
 }  // namespace studio
+

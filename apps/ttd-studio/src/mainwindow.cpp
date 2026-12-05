@@ -4,9 +4,13 @@
 #include "guicontrol/windowbinding.h"
 #include "model/session.h"
 #include "model/activity.h"
+#include "model/causechain.h"
+#include "model/finder.h"
 #include "model/memorymap.h"
 #include "model/thumbnails.h"
 #include "net/connection.h"
+#include "widgets/findbar.h"
+#include "widgets/findpanel.h"
 #include "widgets/hudoverlay.h"
 #include "widgets/panels.h"
 #include "widgets/theme.h"
@@ -57,6 +61,9 @@ MainWindow::MainWindow(const StudioOptions& options, QWidget* parent) : QMainWin
     _timeline = new TimelineView(*_session, _thumbnails, _activity);
     _memoryMap = new MemoryMap(*_session, *_connection, this);
     _timeline->SetMemoryMap(_memoryMap);
+    _finder = new Finder(*_session, *_connection, this);
+    _why = new CauseChain(*_session, *_connection, this);
+    _timeline->SetFind(_finder, _why);
     auto* monitors = new QSplitter(Qt::Horizontal);
     monitors->setHandleWidth(kSplitterHandle);
     monitors->addWidget(new Monitor(*_session));
@@ -64,11 +71,24 @@ MainWindow::MainWindow(const StudioOptions& options, QWidget* parent) : QMainWin
     monitors->addWidget(inspector);
     connect(inspector, &Inspector::branchMenuRequested, this,
             [this](int branchId, const QPoint& global) { _timeline->BranchMenu(global, branchId); });
+    // Found and Why: beside the inspector while a search or a chain is open
+    _findPanel = new FindPanel(*_finder, *_why);
+    _findPanel->hide();
+    monitors->addWidget(_findPanel);
+    connect(_findPanel, &FindPanel::contentChanged, this, [this] {
+        const bool open = _findPanel->HasContent();
+        _findPanel->setVisible(open);
+        if (open && !_findOpen)
+            _timeline->SetExpanded(true);  // the Find block's rows under the filmstrip
+        _findOpen = open;
+    });
     monitors->setStretchFactor(0, 3);
     monitors->setStretchFactor(1, 2);
+    monitors->setStretchFactor(2, 3);
     // Neither side drags away to nothing: the inspector folds with its own tab instead
     monitors->setCollapsible(0, false);
     monitors->setCollapsible(1, false);
+    monitors->setCollapsible(2, false);
 
     auto* upper = new QWidget;
     auto* upperColumn = new QVBoxLayout(upper);
@@ -90,6 +110,16 @@ MainWindow::MainWindow(const StudioOptions& options, QWidget* parent) : QMainWin
     timelineColumn->setSpacing(0);
     _transport = new TransportBar(*_session, *_timeline);
     timelineColumn->addWidget(_transport);
+    _findBar = new FindBar(*_finder, *_why);
+    timelineColumn->addWidget(_findBar);
+    connect(_why, &CauseChain::changed, this, [this] {
+        if (_why->HasChain())
+            _findPanel->ShowWhy();
+    });
+    connect(_finder, &Finder::changed, this, [this] {
+        if (_finder->Busy())
+            _findPanel->ShowFound();
+    });
     timelineColumn->addWidget(_timeline, 1);
     _timelineScroll = new TimelineScrollBar(*_timeline, timelineBox);
     timelineColumn->addWidget(_timelineScroll);
@@ -221,6 +251,20 @@ void MainWindow::AddShortcuts()
     add(timeline, QStringLiteral("Zoom in"),
         {{Qt::Key_Plus, [this] { _timeline->ZoomBy(1.5); }}, {Qt::Key_Equal, [this] { _timeline->ZoomBy(1.5); }}});
     add(timeline, QStringLiteral("Zoom out"), {{Qt::Key_Minus, [this] { _timeline->ZoomBy(1 / 1.5); }}});
+    const QString find = QStringLiteral("Find");
+    add(find, QStringLiteral("Find: when did it happen"),
+        {{QKeySequence(Qt::CTRL | Qt::Key_F), [this] { _findBar->OpenFind(); }},
+         {Qt::Key_Slash, [this] { _findBar->OpenFind(); }}});
+    add(find, QStringLiteral("The next / previous hit from the playhead"),
+        {{Qt::Key_F3, [this] { _findBar->Run(Finder::Mode::Next); }},
+         {QKeySequence(Qt::SHIFT | Qt::Key_F3), [this] { _findBar->Run(Finder::Mode::Previous); }}});
+    add(find, QStringLiteral("Why: where a value came from"),
+        {{QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F), [this] { _findBar->OpenWhy(); }}});
+    add(find, QStringLiteral("Stop the search, close the bar"),
+        {{Qt::Key_Escape, [this] {
+            if (_findBar->isVisible())
+                _findBar->Escape();
+        }}});
     add(timeline, QStringLiteral("Delete the selected branch (asks first)"),
         {{Qt::Key_Delete, [this] { _timeline->DeleteSelectedBranch(); }},
          {Qt::Key_Backspace, [this] { _timeline->DeleteSelectedBranch(); }}});

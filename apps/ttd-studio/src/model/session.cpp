@@ -476,9 +476,15 @@ qint64 Session::TargetFrame() const
 
 void Session::Seek(qint64 frame)
 {
+    SeekExact(frame, 0);
+}
+
+void Session::SeekExact(qint64 frame, qint64 tinframe)
+{
     if (!Attached() || !_position.valid)
         return;
     frame = std::clamp(frame, _position.first, std::max(_position.first, _position.end));
+    tinframe = std::max<qint64>(0, tinframe);
     // The machine going (1x play, or run by someone else): it stops first, the seek goes once the pause is answered.
     // Sent together, the pause could land after the seek and after the resume a play on asks for: it then stood still
     if (MachineGoing())
@@ -494,16 +500,20 @@ void Session::Seek(qint64 frame)
     if (_pauseInFlight)
     {
         _seekTarget = frame;
+        _seekTargetTin = tinframe;
         return;
     }
     if (_seekInFlight)
     {
-        _seekTarget = frame == _seekSent ? -1 : frame;
+        const bool same = frame == _seekSent && tinframe == _seekSentTin;
+        _seekTarget = same ? -1 : frame;
+        _seekTargetTin = tinframe;
         return;
     }
-    if (frame == _position.frame && _position.state == QLatin1String("detached"))
+    if (frame == _position.frame && tinframe == _position.tinframe && _position.state == QLatin1String("detached"))
         return;
     _seekTarget = frame;
+    _seekTargetTin = tinframe;
     SendSeek();
 }
 
@@ -534,13 +544,16 @@ void Session::MoveTo(qint64 frame)
 void Session::SendSeek()
 {
     const qint64 frame = _seekTarget;
+    const qint64 tinframe = _seekTargetTin;
     _seekTarget = -1;
+    _seekTargetTin = 0;
     _seekInFlight = true;
     _seekSent = frame;
+    _seekSentTin = tinframe;
     const quint64 generation = _generation;
     // Frame F's start, the point the emulator names F (F - 1's end): the picture there is F - 1's, the cursor F,
-    // as the position topic says after any run
-    _connection.Call("POST", Route("ttd/seek"), QJsonObject{{"frame", frame}, {"tinframe", 0}},
+    // as the position topic says after any run. A hit or a link names a T-state inside the frame
+    _connection.Call("POST", Route("ttd/seek"), QJsonObject{{"frame", frame}, {"tinframe", tinframe}},
                      [this, generation, frame](int status, const QJsonValue& body) {
                          if (generation != _generation)
                              return;
