@@ -13,6 +13,7 @@
 #include <QTimer>
 #include <QVector>
 
+#include "model/barriers.h"
 #include "model/branches.h"
 #include "model/inputs.h"
 #include "model/marks.h"
@@ -90,6 +91,11 @@ public:
     [[nodiscard]] bool InputsCut() const
     {
         return _inputsCut;
+    }
+    /// The replay barriers of the active lineage (GET /ttd/markers), time-sorted; read again with the input track
+    [[nodiscard]] const QVector<Barrier>& Barriers() const
+    {
+        return _barriers;
     }
     static constexpr qint64 kInputsEveryFrames = 50;
     static constexpr int kInputsLimit = 100000;
@@ -189,6 +195,17 @@ public:
     /// the machine's lineage the machine first goes to the parent at the fork. The trunk (no parent) clears the whole
     /// history instead: the recording stops, POST /ttd/invalidate, and Record starts a new one
     void DeleteBranch(int branchId);
+    /// A new branch at the playhead on the active lineage (POST /ttd/branches with frame and tinframe): the machine
+    /// stands on it, empty until it records; an empty name lets the emulator pick one
+    void CreateBranchHere(const QString& name);
+    /// Back to the branch left last (POST /ttd/branches/switch {to: previous}); again walks the trail further back
+    void SwitchBack();
+    /// Prunes branches by a filter (POST /ttd/branches/prune: created_by, tag, name_prefix, max_length, pinned...):
+    /// dryRun asks what would go. done(ok, answer) with the answer's body (would_delete / deleted, kept, text)
+    void PruneBranches(const QJsonObject& filter, bool dryRun, std::function<void(bool, const QJsonObject&)> done);
+    /// Writes the history to a .ttd file on the emulator's machine (POST /ttd/dump): lineage the active branch's
+    /// lineage as one linear history, else every branch. done(ok, the error's text or the bytes written)
+    void SaveHistory(const QString& path, bool lineage, std::function<void(bool, const QString&)> done);
 
     // Marks: a mark at the playhead goes on the branch holding that frame
     /// Adds a mark at the playhead, or removes the one there (the hotkey)
@@ -214,6 +231,7 @@ public:
         kConnectionChange = 1u << 7,  // the socket opened or closed
         kMarksChange = 1u << 8,
         kInputsChange = 1u << 9,
+        kBarriersChange = 1u << 10,
     };
     /// The UI clock: at most one `changed` per tick
     static constexpr int kCommitMs = 16;
@@ -233,6 +251,7 @@ private:
     void ReadTrunkAlone();
     void RefreshMarks();
     void RefreshInputs();
+    void RefreshBarriers();
     void EditMark(const QString& label, const QJsonObject& body);
     /// Notes a change for the next UI tick
     void Mark(unsigned changes);
@@ -270,6 +289,9 @@ private:
     bool _inputsAgain = false;
     qint64 _inputsEnd = -1;      // the session end the track was last asked at
     int _inputsBranch = -2;      // the active branch it was asked for (-2: never)
+    QVector<Barrier> _barriers;
+    bool _barriersInFlight = false;
+    bool _barriersAgain = false;
 
     // Seek: one in flight, the newest target queued
     bool _seekInFlight = false;

@@ -271,6 +271,13 @@ void MainWindow::AddShortcuts()
             if (_findBar->isVisible())
                 _findBar->Escape();
         }}});
+    add(navigate, QStringLiteral("Previous / next barrier (where a replay stops)"),
+        {{Qt::Key_BracketLeft, [this] { _timeline->GoToBarrier(false); }},
+         {Qt::Key_BracketRight, [this] { _timeline->GoToBarrier(true); }}});
+    add(timeline, QStringLiteral("New branch at the playhead (asks a name)"),
+        {{Qt::Key_B, [this] { _timeline->NewBranchHere(); }}});
+    add(timeline, QStringLiteral("Switch back to the branch left last"),
+        {{QKeySequence(Qt::SHIFT | Qt::Key_B), [this] { _session->SwitchBack(); }}});
     add(timeline, QStringLiteral("Delete the selected branch (asks first)"),
         {{Qt::Key_Delete, [this] { _timeline->DeleteSelectedBranch(); }},
          {Qt::Key_Backspace, [this] { _timeline->DeleteSelectedBranch(); }}});
@@ -283,11 +290,13 @@ void MainWindow::AddShortcuts()
     hints.append({mouse, QStringLiteral("click / drag"), QStringLiteral("Move the playhead (a play goes on)")});
     hints.append({mouse, QStringLiteral("click a lane"), QStringLiteral("Switch to that branch there, select it")});
     hints.append({mouse, QStringLiteral("right-click a name"),
-                  QStringLiteral("Branch menu: switch, rename, tags, note, color, pin, delete (also on the inspector)")});
+                  QStringLiteral("Branch menu: switch, new branch, rename, tags, note, color, pin, save, prune, delete "
+                                 "(also on the inspector)")});
     hints.append({mouse, QStringLiteral("wheel / pinch"), QStringLiteral("Zoom about the pointer")});
     hints.append({mouse, shift + QStringLiteral("wheel / swipe"), QStringLiteral("Pan")});
     hints.append({mouse, QStringLiteral("right / middle drag"), QStringLiteral("Pan")});
     hints.append({mouse, QStringLiteral("wheel on the tree"), QStringLiteral("Scroll the lanes")});
+    hints.append({mouse, QStringLiteral("click a ruler diamond"), QStringLiteral("Go to that barrier (hover: what it is)")});
     hints.append({mouse, QStringLiteral("double-click ruler"), QStringLiteral("Fit the whole history")});
     hints.append({mouse, QStringLiteral("right-click"), QStringLiteral("Mark and ruler menu")});
 

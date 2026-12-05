@@ -24,6 +24,7 @@ add_library(ttd-studio-lib STATIC
     src/net/connection.cpp
     src/model/branches.cpp
     src/model/marks.cpp
+    src/model/barriers.cpp
     src/model/inputs.cpp
     src/model/activity.cpp
     src/model/finder.cpp
@@ -43,6 +44,7 @@ add_library(ttd-studio-lib STATIC
     src/widgets/findbar.cpp
     src/widgets/findpanel.cpp
     src/widgets/watchdialog.cpp
+    src/widgets/prunedialog.cpp
     src/widgets/accessibility.cpp
     src/mainwindow.cpp
 )

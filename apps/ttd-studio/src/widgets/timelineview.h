@@ -8,6 +8,7 @@
 // variable of the session's list), the counters, the memory activity map.
 #pragma once
 
+#include <QColor>
 #include <QImage>
 #include <QPair>
 #include <QVector>
@@ -155,6 +156,13 @@ public:
     /// The branch menu (a right click on its name in the tree, or on the inspector): switch, rename, tags, note,
     /// color, pin, delete
     void BranchMenu(const QPoint& global, int branchId);
+    /// B: asks a name, then a new branch at the playhead on the active lineage (the machine stands on it)
+    void NewBranchHere();
+    /// The prune form, then a dry run's list to confirm, then the prune
+    void PruneBranches();
+    /// A save dialog, then the history to that .ttd file (the emulator writes it): lineage the active branch's
+    /// lineage as one linear history, else every branch
+    void SaveHistoryAs(bool lineage);
     /// The confirmation's text for deleting a branch: what goes, and what happens to the machine
     [[nodiscard]] QString DeleteQuestion(int branchId) const;
 
@@ -191,6 +199,15 @@ public:
     static constexpr int kInputRow = 16;        // a control's row in it
     static constexpr int kInputRows = 8;        // at most; more devices share the last row
     static constexpr int kWatchRow = 22;        // a watch's row
+
+    static constexpr double kBarrierSize = 4.5;  // a barrier diamond's half width on the ruler
+
+    /// The barrier diamond under a point of the ruler (index into Session::Barriers), -1 none
+    [[nodiscard]] int BarrierHit(const QPointF& at) const;
+    /// What the hover over a barrier says: its kind, the emulator's reason, its moment
+    [[nodiscard]] QString BarrierText(int barrier) const;
+    /// The playhead to the next / previous barrier of the active lineage (] / [); false when there is none
+    bool GoToBarrier(bool forward);
 
     /// The input track's rows as drawn (empty: no hold recorded, no track)
     [[nodiscard]] const QVector<InputRow>& InputTrackRows() const
@@ -343,6 +360,9 @@ private:
     /// The pointer at a point: over the strip the hover card shows the cell's thumbnail enlarged
     void HoverAt(const QPointF& at);
     void RulerMenu(const QPoint& at);
+    /// Barriers (Session::Barriers): a diamond on the ruler in its kind's color, a faint guide down the lanes
+    void PaintBarriers(QPainter& p);
+    [[nodiscard]] static QColor BarrierColor(const QString& kind);
     /// Marks: a flag on its branch's lane at its frame, its name beside it when there is room
     void PaintMarks(QPainter& p);
     /// The lane of the branch (-1: not shown)

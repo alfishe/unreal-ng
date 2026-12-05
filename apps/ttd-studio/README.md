@@ -32,10 +32,15 @@ the emulator restarts. From this host no token is needed; from another host the 
 | Ctrl+Shift+F | the find bar in Why mode: where the value of a byte or a register at the playhead came from |
 | Esc | stop the search after the window in flight; again: close the bar |
 | Ctrl+W | add a watch track (a memory variable over time) |
+| [ / ] | the previous / next barrier (a moment a replay stops at) |
+| B | a new branch at the playhead (asks a name; empty: the emulator names it) |
+| Shift+B | switch back to the branch left last (again: further back along the trail) |
+| M | add / remove a mark at the playhead |
+| Delete, Backspace | delete the selected branch with its forks (asks first) |
 
 Timeline: wheel or pinch zooms around the pointer, Shift + wheel or a horizontal swipe pans, a right or middle drag
 pans, a press or drag on the ruler or the active lane scrubs, a press on another branch's lane switches to it at that
-frame, a press on a row of the tree switches to that branch. Under the lanes a scroll bar shows how much of the history is in view while it
+frame, a press on a row of the tree switches to that branch, a press on a diamond of the ruler goes to that barrier. Under the lanes a scroll bar shows how much of the history is in view while it
 is wider than the view: drag its thumb, press its track, or turn a plain mouse wheel over it to pan.
 
 The window has two parts with a handle between them: above the Program monitor and the inspector, below the transport
@@ -43,7 +48,20 @@ and the timeline. Drag the handle to size them; the lower part's height is kept 
 for the expanded, across runs) and a window resize goes to the upper part. Until it is dragged the lower part fits
 its content.
 
-Collapsed (the default) the timeline shows the branch lanes and a large filmstrip. Expanded (`E`, the *Blocks* button under the
+Barriers (`ttd/markers`) are the moments of the active lineage a replay cannot cross: the tape started or stopped, a
+disk was written, a debugger edited the machine, a reset. Each is a diamond on the ruler in its kind's color (tape
+amber, disk blue, debugger edit red, reset violet, other gray) with a faint dashed guide down the lanes; the hover names
+the kind, the emulator's reason and the moment. They are read on attach, on a branch switch, a branch-table change, a
+recording that pauses or ends and every 50 frames while recording.
+
+The branch menu (a right click on a name in the tree or on the inspector) reaches every branch verb: switch to, switch
+back (`to=previous`), a new branch at the playhead (the active branch's menu, the lanes' menu, `B`), rename, tags, note,
+color, pin, *Save this lineage as…* (`ttd/dump` with `lineage`: one linear history) and *Save all branches as…* (the
+emulator writes the file, so the path is on its machine), *Prune branches…* (made by, tagged, name prefix, shorter
+than: a dry run lists what would go, a second confirm deletes; the active lineage and pinned branches stay) and
+delete.
+
+Collapsed (the default) the timeline shows the ruler with the barriers, the branch lanes and a large filmstrip. Expanded (`E`, the *Blocks* button under the
 filmstrip's name, the chevron button on the active branch's row, or the Tracks menu in the column's corner) a smaller filmstrip and the blocks under it: Input,
 Phases, Find, Watches, Counters, Memory, each shown or hidden in the Tracks menu, folded by a click on its title, its own menu on the title's
 `⋯` or a right click (the Counters menu picks the counters). A hidden or folded block asks the emulator nothing;
@@ -83,8 +101,8 @@ instruction in the Found tab (a watch on a memory page: the playhead goes to the
 | Folder | What |
 |--------|------|
 | `src/net` | `WsClient` (QTcpSocket + `shared/websocket` framing, reconnect with backoff, pings), `StudioConnection` (calls with request ids, topics re-sent on every open) |
-| `src/model` | `Session` (one attached instance: cursor, branches, run state, picture; latest-wins seek and picture), `ParseBranches` / `LayoutLanes`, `Thumbnails`, `Activity` (phases and counters from `ttd/timeline`), `Finder` (`ttd/find-event` walked in windows), `CauseChain` (`ttd/cause-chain`, Follow grafting), `MemoryMap` (`ttd/activity`), `Watches` (`ttd/watches` and their `ttd/memory-series` values) |
-| `src/widgets` | `TimelineView`, `TransportBar`, `Monitor`, `Inspector`, `HeaderStrip`, `StatusLine`, `theme` (colors, fonts, icons): all painted with QPainter; `FindBar`, `FindPanel` (the Found and Why tabs) and `WatchDialog` (the add / edit form) use stock Qt controls in the studio palette |
+| `src/model` | `Session` (one attached instance: cursor, branches, run state, picture; latest-wins seek and picture), `ParseBranches` / `LayoutLanes`, `Thumbnails`, `Activity` (phases and counters from `ttd/timeline`), `Finder` (`ttd/find-event` walked in windows), `CauseChain` (`ttd/cause-chain`, Follow grafting), `MemoryMap` (`ttd/activity`), `Watches` (`ttd/watches` and their `ttd/memory-series` values), `ParseBarriers` (`ttd/markers`) |
+| `src/widgets` | `TimelineView`, `TransportBar`, `Monitor`, `Inspector`, `HeaderStrip`, `StatusLine`, `theme` (colors, fonts, icons): all painted with QPainter; `FindBar`, `FindPanel` (the Found and Why tabs) , `WatchDialog` (the add / edit form) and `PruneDialog` use stock Qt controls in the studio palette |
 | `resources` | Inter + JetBrains Mono (OFL), the icon set |
 | `tests` | `unreal-ttd-studio-tests` (gtest, offscreen): model against a fake connection, the WebSocket client against a local server |
 

@@ -9,20 +9,26 @@
 #include "model/thumbnails.h"
 #include "model/watches.h"
 #include "widgets/palettepicker.h"
+#include "widgets/prunedialog.h"
 #include "widgets/tageditor.h"
 #include "widgets/theme.h"
 #include "widgets/watchdialog.h"
 
+#include <QCursor>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFontMetricsF>
-#include <QLinearGradient>
 #include <QInputDialog>
+#include <QJsonArray>
+#include <QLinearGradient>
 #include <QMenu>
 #include <QMessageBox>
-#include <QPushButton>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
+#include <QPushButton>
 #include <QSettings>
 #include <QTimer>
 #include <QToolTip>
@@ -154,7 +160,7 @@ TimelineView::TimelineView(Session& session, Thumbnails* thumbnails, Activity* a
             OnBranches();
         if (changes & (Session::kBranchesChange | Session::kAttachedChange | Session::kRunStateChange))
             WantActivity();
-        if (changes & Session::kMarksChange)
+        if (changes & (Session::kMarksChange | Session::kBarriersChange))
             update();
         if (changes & (Session::kInputsChange | Session::kAttachedChange))
         {
@@ -556,6 +562,7 @@ void TimelineView::paintEvent(QPaintEvent*)
         p.fillRect(QRectF(_header, kRuler, x0 - _header, height() - kRuler), theme::kSunk);
     PaintRuler(p);
     PaintLanes(p);
+    PaintBarriers(p);
     PaintMarks(p);
     PaintFilmstrip(p);
     PaintBlocks(p);
@@ -2097,6 +2104,11 @@ bool TimelineView::event(QEvent* event)
     if (event->type() == QEvent::ToolTip)
     {
         auto* help = static_cast<QHelpEvent*>(event);
+        if (const int barrier = BarrierHit(help->pos()); barrier >= 0)
+        {
+            QToolTip::showText(help->globalPos(), BarrierText(barrier), this);
+            return true;
+        }
         if (const int mark = MarkHit(help->pos()); mark >= 0)
         {
             const studio::Mark& m = _session.Marks()[mark];
@@ -2248,6 +2260,13 @@ void TimelineView::mousePressEvent(QMouseEvent* event)
             _finder->Select(index);
         else
             _why->Select(index);
+        return;
+    }
+    // A barrier on the ruler: the playhead goes to its moment
+    if (const int barrier = BarrierHit(at); barrier >= 0)
+    {
+        const Barrier& b = _session.Barriers()[barrier];
+        _session.SeekExact(b.frame, b.tinframe);
         return;
     }
     const int lane = LaneAt(at.y());
@@ -2405,6 +2424,88 @@ int TimelineView::MarkHit(const QPointF& at) const
     return best;
 }
 
+QColor TimelineView::BarrierColor(const QString& kind)
+{
+    // Fixed hues by kind (README §3: the marker hues): the tape amber, a disk blue, a debugger's edit red, a reset
+    // violet, anything else gray
+    if (kind == QLatin1String("tape_control"))
+        return theme::TagColor(10);
+    if (kind == QLatin1String("disk_write"))
+        return theme::TagColor(13);
+    if (kind == QLatin1String("debugger_edit"))
+        return theme::TagColor(8);
+    if (kind == QLatin1String("hardware_reset"))
+        return theme::TagColor(14);
+    return theme::kDim;
+}
+
+int TimelineView::BarrierHit(const QPointF& at) const
+{
+    if (at.x() < _header || at.y() < kRuler - 2 * kBarrierSize - 4 || at.y() >= kRuler)
+        return -1;
+    const QVector<Barrier>& barriers = _session.Barriers();
+    int best = -1;
+    double bestDx = kBarrierSize + 2.0;
+    for (int i = 0; i < barriers.size(); ++i)
+    {
+        const double dx = std::abs(at.x() - XOf(static_cast<double>(barriers[i].frame)));
+        if (dx < bestDx)
+        {
+            bestDx = dx;
+            best = i;
+        }
+    }
+    return best;
+}
+
+QString TimelineView::BarrierText(int barrier) const
+{
+    const QVector<Barrier>& barriers = _session.Barriers();
+    if (barrier < 0 || barrier >= barriers.size())
+        return {};
+    const Barrier& b = barriers[barrier];
+    QString text = QStringLiteral("<b>Barrier: %1</b>").arg(BarrierKindName(b.kind).toHtmlEscaped());
+    if (!b.reason.isEmpty())
+        text += QStringLiteral("<br>%1").arg(b.reason.toHtmlEscaped());
+    text += QStringLiteral("<br>%1 · F %2 T %3")
+                .arg(theme::Time(b.frame, _session.GetPosition().fps))
+                .arg(b.frame)
+                .arg(b.tinframe);
+    text += QStringLiteral("<br><i>A replay stops here: the machine changed outside the recorded input</i>");
+    return text;
+}
+
+void TimelineView::PaintBarriers(QPainter& p)
+{
+    const QVector<Barrier>& barriers = _session.Barriers();
+    if (barriers.isEmpty())
+        return;
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const double cy = kRuler - kBarrierSize - 2;
+    double lastX = -1e9;
+    for (const Barrier& b : barriers)
+    {
+        const double x = std::round(XOf(static_cast<double>(b.frame))) + 0.5;
+        if (x < _header - kBarrierSize || x > width() + kBarrierSize)
+            continue;
+        const QColor color = BarrierColor(b.kind);
+        // A faint guide down the lanes: where a replay of the active lineage stops
+        if (x - lastX >= 2)
+        {
+            p.setPen(QPen(theme::Alpha(color, 90), 1, Qt::DashLine));
+            p.drawLine(QPointF(x, kRuler), QPointF(x, LanesBottom()));
+        }
+        lastX = x;
+        const QPointF diamond[4] = {{x, cy - kBarrierSize}, {x + kBarrierSize, cy}, {x, cy + kBarrierSize},
+                                    {x - kBarrierSize, cy}};
+        p.setPen(QPen(theme::kPanel2, 1));
+        p.setBrush(color);
+        p.drawPolygon(diamond, 4);
+    }
+    p.restore();
+}
+
 void TimelineView::PaintMarks(QPainter& p)
 {
     const QVector<studio::Mark>& marks = _session.Marks();
@@ -2499,7 +2600,94 @@ void TimelineView::MarkMenu(const QPoint& global, int mark)
     else
         menu.addAction(QStringLiteral("Add mark at playhead"), QKeySequence(Qt::Key_M), this,
                        [this] { _session.AddMarkHere(); });
+    menu.addAction(QStringLiteral("New branch at the playhead…"), QKeySequence(Qt::Key_B), this,
+                   [this] { NewBranchHere(); });
     menu.exec(global);
+}
+
+void TimelineView::NewBranchHere()
+{
+    const Position& pos = _session.GetPosition();
+    if (!pos.valid || !pos.history)
+        return;
+    bool ok = false;
+    const QString name =
+        QInputDialog::getText(this, QStringLiteral("New branch"),
+                              QStringLiteral("A new branch at F %1 (empty: the emulator names it)").arg(pos.frame),
+                              QLineEdit::Normal, QString(), &ok);
+    if (ok)
+        _session.CreateBranchHere(name);
+}
+
+void TimelineView::PruneBranches()
+{
+    if (!_session.GetPosition().history)
+        return;
+    PruneDialog form(_session.Branches(), this);
+    if (form.exec() != QDialog::Accepted)
+        return;
+    const QJsonObject filter = form.Filter();
+    QPointer<TimelineView> self(this);
+    _session.PruneBranches(filter, true, [self, filter](bool ok, const QJsonObject& answer) {
+        if (!self || !ok)
+            return;
+        const int count = static_cast<int>(answer.value("would_delete").toArray().size());
+        if (count == 0)
+        {
+            QMessageBox::information(self, QStringLiteral("Prune branches"),
+                                     QStringLiteral("Nothing to delete: %1").arg(answer.value("text").toString()));
+            return;
+        }
+        QMessageBox box(QMessageBox::Warning, QStringLiteral("Prune branches"),
+                        QStringLiteral("Delete %1 branch%2 with %3 frames?\n\n%4")
+                            .arg(count)
+                            .arg(count == 1 ? "" : "es")
+                            .arg(answer.value("frames").toInteger())
+                            .arg(PruneNames(answer, 12)),
+                        QMessageBox::Cancel, self);
+        QPushButton* go = box.addButton(QStringLiteral("Delete"), QMessageBox::DestructiveRole);
+        box.setDefaultButton(QMessageBox::Cancel);
+        box.exec();
+        if (box.clickedButton() == go && self)
+            self->_session.PruneBranches(filter, false, {});
+    });
+}
+
+void TimelineView::SaveHistoryAs(bool lineage)
+{
+    if (!_session.GetPosition().history)
+        return;
+    QSettings settings;
+    const QString folder = settings.value(QStringLiteral("timeline/saveFolder")).toString();
+    const QString path = QFileDialog::getSaveFileName(
+        this, lineage ? QStringLiteral("Save this lineage (written by the emulator)")
+                      : QStringLiteral("Save all branches (written by the emulator)"),
+        folder.isEmpty() ? QStringLiteral("history.ttd") : folder + QStringLiteral("/history.ttd"),
+        QStringLiteral("TTD sessions (*.ttd)"));
+    if (path.isEmpty())
+        return;
+    settings.setValue(QStringLiteral("timeline/saveFolder"), QFileInfo(path).absolutePath());
+    QPointer<TimelineView> self(this);
+    _session.SaveHistory(path, lineage, [self, path](bool ok, const QString& text) {
+        if (!self)
+            return;
+        if (ok)
+            QToolTip::showText(QCursor::pos(),
+                               QStringLiteral("Saved %1 (%2 bytes)").arg(QFileInfo(path).fileName(), text), self);
+        else
+            QMessageBox::warning(self, QStringLiteral("Save"), QStringLiteral("Not saved: %1").arg(text));
+    });
+}
+
+bool TimelineView::GoToBarrier(bool forward)
+{
+    const Position& pos = _session.GetPosition();
+    const QVector<Barrier>& barriers = _session.Barriers();
+    const int i = NextBarrier(barriers, pos.frame, pos.tinframe, forward);
+    if (i < 0)
+        return false;
+    _session.SeekExact(barriers[i].frame, barriers[i].tinframe);
+    return true;
 }
 
 void TimelineView::SelectBranch(int branchId)
@@ -2599,6 +2787,11 @@ void TimelineView::BranchMenu(const QPoint& global, int branchId)
     menu.addSeparator();
     QAction* go = menu.addAction(QStringLiteral("Switch to"), this, [this, id = b.id] { _session.SwitchBranch(id); });
     go->setEnabled(!b.active);
+    menu.addAction(QStringLiteral("Switch back"), QKeySequence(Qt::SHIFT | Qt::Key_B), this,
+                   [this] { _session.SwitchBack(); });
+    if (b.active)
+        menu.addAction(QStringLiteral("New branch at the playhead…"), QKeySequence(Qt::Key_B), this,
+                       [this] { NewBranchHere(); });
     menu.addSeparator();
     menu.addAction(QStringLiteral("Rename…"), this, [this, id = b.id, name = DisplayName(b.name)] {
         bool ok = false;
@@ -2626,6 +2819,11 @@ void TimelineView::BranchMenu(const QPoint& global, int branchId)
     });
     menu.addAction(b.pinned ? QStringLiteral("Unpin") : QStringLiteral("Pin (kept by prune)"), this,
                    [this, id = b.id, pinned = b.pinned] { _session.SetBranchPinned(id, !pinned); });
+    menu.addSeparator();
+    if (b.active)
+        menu.addAction(QStringLiteral("Save this lineage as…"), this, [this] { SaveHistoryAs(true); });
+    menu.addAction(QStringLiteral("Save all branches as…"), this, [this] { SaveHistoryAs(false); });
+    menu.addAction(QStringLiteral("Prune branches…"), this, [this] { PruneBranches(); });
     menu.addSeparator();
     menu.addAction(b.parent < 0 ? QStringLiteral("Delete main (clear history)…")
                                 : (subtree.size() > 1 ? QStringLiteral("Delete with %1 fork%2…")
