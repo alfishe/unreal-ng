@@ -226,10 +226,12 @@ the global `std::cout` / `std::cerr` (concurrent output to them is not a race by
 resetting the field width; `race_top:std::__1::ios_base::width` covers the same when the symbolizer leaves the global
 unnamed) and on `lua_sethook`, the one Lua call made from another thread by design (a stop breaks
 into a running script); it is in one of the two stacks of each such report, so the interpreter's other accesses stay
-reported. The live reads of the memory access counters (`race_top:MemoryCounters::Read`) are allowed like the guest
-memory reads: one thread counts, the reader holds the allocation lock. A scalar read live on purpose elsewhere (a
+reported. The live reads of the memory access counters (`MemoryCounters::Read`) go through `LiveRead`: one thread counts, the
+reader holds the allocation lock. A scalar read live on purpose elsewhere (a
 status read of a running machine: its frame, its clock multiplier) goes through `LiveRead` (`sysdefs.h`, allowed as
-`race_top:LiveRead`; TTD's `CurrentPosition` is such a poll by contract). Containers, pointers to storage that can be freed and read-modify-write are never
+`race_top:LiveRead`; TTD's `CurrentPosition` is such a poll by contract). `LiveRead` is `noinline` and, on gcc, `noipa`
+as well: gcc's IPA-SRA would otherwise pass the reference as a value and move the read into the caller, where no rule
+matches it. Containers, pointers to storage that can be freed and read-modify-write are never
 suppressed: they are bugs.
 
 Tests get no blanket entry: a file-wide `race_top:_test.cpp` once hid production races whose other access sat in a test

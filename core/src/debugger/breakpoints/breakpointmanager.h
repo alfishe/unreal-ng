@@ -97,6 +97,42 @@ enum BreakpointHitModeEnum : uint8_t
     BRK_HIT_MULTIPLE     // every hitTarget-th hit
 };
 
+/// A descriptor field the emulation thread writes as it matches (its only writer) while another thread copies the
+/// descriptor under the manager's lock (GetBreakpointById, the lists): atomic loads and stores, no read-modify-write,
+/// so the hot path stays a plain load and store. A copy reads it once
+template <typename T>
+class MachineWrittenField
+{
+public:
+    MachineWrittenField(T value = T{}) : _value(value) {}
+    MachineWrittenField(const MachineWrittenField& other) : _value(other.Load()) {}
+    MachineWrittenField& operator=(const MachineWrittenField& other)
+    {
+        Store(other.Load());
+        return *this;
+    }
+    MachineWrittenField& operator=(T value)
+    {
+        Store(value);
+        return *this;
+    }
+    operator T() const { return Load(); }
+    /// The writer's increment (one writer: a load and a store)
+    T operator++()
+    {
+        const T next = static_cast<T>(Load() + 1);
+        Store(next);
+        return next;
+    }
+
+private:
+    // acquire / release: conditionFailed is stored after conditionError, a copy that sees it set sees the reason
+    T Load() const { return _value.load(std::memory_order_acquire); }
+    void Store(T value) { _value.store(value, std::memory_order_release); }
+
+    std::atomic<T> _value;
+};
+
 ///
 /// Descriptor for a single address / port breakpoint
 ///
@@ -144,21 +180,21 @@ struct BreakpointDescriptor
     // Keyboard breakpoint (key = z80address, press / release = keyType): what the program last saw of the key, one
     // bit per half-row (any key: a key of that row was down). Hot-path state, written by the emulation thread: the
     // breakpoint fires on the read that sees the change it waits for, not on every read of a scanning loop
-    uint8_t keySeenRows = 0;
+    MachineWrittenField<uint8_t> keySeenRows = 0;
 
     // Hit counting (design F5): matchCount every match, hitCount the matches whose condition held. matchCount is
     // kept only while there is a condition (without one it equals hitCount, and the hot path skips the store)
     BreakpointHitModeEnum hitMode = BRK_HIT_ALWAYS;
     uint32_t hitTarget = 0;
-    uint32_t hitCount = 0;
-    uint32_t matchCount = 0;
+    MachineWrittenField<uint32_t> hitCount = 0;
+    MachineWrittenField<uint32_t> matchCount = 0;
 
     // The condition (design F1; breakpoint-taps conditions-and-callbacks.md): evaluated after the trigger matched,
     // before the hit policy. Null: none. A condition that fails to evaluate marks the breakpoint (conditionFailed,
     // the reason in conditionError) and it stops matching until the condition is set again or the breakpoint is
     // enabled again; it never stops the machine. Written by the emulation thread once, as hitCount is
     BreakpointConditionPtr condition;
-    uint8_t conditionFailed = 0;
+    MachineWrittenField<uint8_t> conditionFailed = 0;
 
     // Used if breakpoint is set to any matching address in specific memory page (independently of Z80 address)
     uint8_t page = 0xFF;                     // Page number (ROM 0-63 or RAM 0-255)

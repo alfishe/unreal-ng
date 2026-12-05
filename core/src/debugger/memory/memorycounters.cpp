@@ -5,6 +5,7 @@
 #include <queue>
 
 #include "debugger/memory/memoryread.h"
+#include "sysdefs.h"
 #include "debugger/search/memorysearch.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/memory/memory.h"
@@ -176,9 +177,10 @@ Result Read(EmulatorContext* context, const Request& request)
         const size_t at = space.base + address;
         if (result.allocated && at < view.size)
         {
-            cell.reads = view.reads[at];
-            cell.writes = view.writes[at];
-            cell.executes = view.executes[at];
+            // live: the emulation thread counts while this reads (one thread increments, a count one step old)
+            cell.reads = LiveRead(view.reads[at]);
+            cell.writes = LiveRead(view.writes[at]);
+            cell.executes = LiveRead(view.executes[at]);
         }
         return cell;
     };
