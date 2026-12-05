@@ -52,6 +52,38 @@ bool AddNumber(QUrlQuery& q, const char* name, const QString& text, QString* err
     q.addQueryItem(QLatin1String(name), QString::number(v));
     return true;
 }
+
+/// The page field: 0..255 or rom ("" none)
+bool AddPage(QUrlQuery& q, const QString& text, QString* error)
+{
+    const QString t = text.trimmed();
+    if (t.isEmpty())
+        return true;
+    if (t.compare(QLatin1String("rom"), Qt::CaseInsensitive) == 0)
+    {
+        q.addQueryItem(QStringLiteral("phys_page"), QStringLiteral("rom"));
+        return true;
+    }
+    qint64 v = 0;
+    if (!ParseNumber(t, v) || v > 255)
+    {
+        if (error)
+            *error = QStringLiteral("page: 0..255 or rom");
+        return false;
+    }
+    q.addQueryItem(QStringLiteral("phys_page"), QString::number(v));
+    return true;
+}
+
+/// " RAM 5", " ROM" for the description ("" no page)
+QString PageText(const QString& page)
+{
+    const QString t = page.trimmed();
+    if (t.isEmpty())
+        return {};
+    return t.compare(QLatin1String("rom"), Qt::CaseInsensitive) == 0 ? QStringLiteral(" ROM")
+                                                                      : QStringLiteral(" RAM ") + t;
+}
 }  // namespace
 
 bool ParseNumber(const QString& text, qint64& value)
@@ -96,7 +128,7 @@ QUrlQuery FindQuery::Params(QString* error) const
                 *error = QStringLiteral("an address is needed");
             return fail();
         }
-        if (!AddNumber(q, "addr", addr, error, "address"))
+        if (!AddNumber(q, "addr", addr, error, "address") || !AddPage(q, page, error))
             return fail();
         q.addQueryItem(QStringLiteral("cond"), cond);
         if (cond == QLatin1String("equals") || cond == QLatin1String("becomes") || cond == QLatin1String("differs"))
@@ -125,7 +157,8 @@ QUrlQuery FindQuery::Params(QString* error) const
                 *error = QStringLiteral("an address is needed");
             return fail();
         }
-        if (!AddNumber(q, "addr", addr, error, "address") || !AddNumber(q, "addr_to", addrTo, error, "range end"))
+        if (!AddNumber(q, "addr", addr, error, "address") || !AddNumber(q, "addr_to", addrTo, error, "range end") ||
+            !AddPage(q, page, error))
             return fail();
     }
     else if (kind == QLatin1String("port"))
@@ -172,7 +205,8 @@ QString FindQuery::Describe() const
     QString d = kind;
     if (kind == QLatin1String("mem"))
     {
-        d += QLatin1Char(' ') + addr.trimmed() + (word ? QStringLiteral(" word ") : QStringLiteral(" ")) + cond;
+        d += QLatin1Char(' ') + addr.trimmed() + PageText(page) + (word ? QStringLiteral(" word ") : QStringLiteral(" ")) +
+             cond;
         if (cond == QLatin1String("equals") || cond == QLatin1String("becomes") || cond == QLatin1String("differs"))
             d += QLatin1Char(' ') + value.trimmed();
         if (cond == QLatin1String("bit_set") || cond == QLatin1String("bit_clear"))
@@ -181,7 +215,8 @@ QString FindQuery::Describe() const
             d += QStringLiteral(" exact");
     }
     else if (kind == QLatin1String("exec"))
-        d += QLatin1Char(' ') + addr.trimmed() + (addrTo.trimmed().isEmpty() ? QString() : QStringLiteral("..") + addrTo.trimmed());
+        d += QLatin1Char(' ') + addr.trimmed() +
+             (addrTo.trimmed().isEmpty() ? QString() : QStringLiteral("..") + addrTo.trimmed()) + PageText(page);
     else if (kind == QLatin1String("port"))
     {
         d += QLatin1Char(' ') + dir + QLatin1Char(' ') + port.trimmed();

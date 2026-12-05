@@ -111,6 +111,31 @@ TEST(TtdStudioFind, AQueryGivesTheVerbsParameters)
     EXPECT_FALSE(pp.hasQueryItem("value"));
 }
 
+TEST(TtdStudioFind, APageSearchesThatPageWhereverItIsMapped)
+{
+    FindQuery q;
+    q.addr = QStringLiteral("#1234");
+    q.page = QStringLiteral("5");
+    QString error;
+    EXPECT_EQ(q.Params(&error).queryItemValue("phys_page"), "5");
+    EXPECT_EQ(q.Describe(), "mem #1234 RAM 5 changed");
+
+    FindQuery code;
+    code.kind = QStringLiteral("exec");
+    code.addr = QStringLiteral("#0000");
+    code.addrTo = QStringLiteral("#1FFF");
+    code.page = QStringLiteral("ROM");
+    EXPECT_EQ(code.Params(&error).queryItemValue("phys_page"), "rom");
+    EXPECT_EQ(code.Describe(), "exec #0000..#1FFF ROM");
+
+    code.page.clear();
+    EXPECT_FALSE(code.Params(&error).hasQueryItem("phys_page")) << "no page: the one mapped at each moment";
+    code.page = QStringLiteral("256");
+    error.clear();
+    EXPECT_TRUE(code.Params(&error).isEmpty());
+    EXPECT_FALSE(error.isEmpty());
+}
+
 TEST(TtdStudioFind, NextWalksWindowsFromThePlayheadAndLandsOnTheHit)
 {
     Attached a;

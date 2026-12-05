@@ -115,7 +115,12 @@ MainWindow::MainWindow(const StudioOptions& options, QWidget* parent) : QMainWin
     _transport = new TransportBar(*_session, *_timeline);
     timelineColumn->addWidget(_transport);
     _findBar = new FindBar(*_finder, *_why);
+    _findBar->SetLabelSource(_watches);
     timelineColumn->addWidget(_findBar);
+    connect(_timeline, &TimelineView::findRequested, this, [this](const FindQuery& query) {
+        _findBar->SetQuery(query);
+        _findBar->OpenFind();
+    });
     connect(_why, &CauseChain::changed, this, [this] {
         if (_why->HasChain())
             _findPanel->ShowWhy();
@@ -297,7 +302,7 @@ void MainWindow::AddShortcuts()
     hints.append({mouse, QStringLiteral("right / middle drag"), QStringLiteral("Pan")});
     hints.append({mouse, QStringLiteral("wheel on the tree"), QStringLiteral("Scroll the lanes")});
     hints.append({mouse, QStringLiteral("drag a watch's name"), QStringLiteral("Move the watch to another row")});
-    hints.append({mouse, QStringLiteral("right-click a memory cell"), QStringLiteral("Watch that band")});
+    hints.append({mouse, QStringLiteral("right-click a memory cell"), QStringLiteral("Watch that band, find a change or code in it")});
     hints.append({mouse, QStringLiteral("click a ruler diamond"), QStringLiteral("Go to that barrier (hover: what it is)")});
     hints.append({mouse, QStringLiteral("double-click ruler"), QStringLiteral("Fit the whole history")});
     hints.append({mouse, QStringLiteral("right-click"), QStringLiteral("Mark and ruler menu")});

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "model/finder.h"
+#include "model/watches.h"
 
 #include <QWidget>
 
@@ -14,6 +15,7 @@ class QLineEdit;
 class QPushButton;
 class QSpinBox;
 class QStackedWidget;
+class QStringListModel;
 class QToolButton;
 
 namespace studio
@@ -42,8 +44,14 @@ public:
     /// Find mode: Next / Previous / All with the fields; Why mode: asks
     void Run(Finder::Mode mode);
     [[nodiscard]] bool WhyMode() const;
-    /// The Why field as a target: an address (#5C78, $5C78, 0x5C78, decimal) or a register; false when it is neither
-    static bool ParseWhyTarget(const QString& text, WhyTarget& target);
+    /// The Why field as a target: an address (#5C78, $5C78, 0x5C78, decimal), a register or a label; false when it is
+    /// none of them
+    static bool ParseWhyTarget(const QString& text, WhyTarget& target, const QVector<WatchLabel>& labels = {});
+    /// An address field as the verb takes it: a number as typed, a label as its address ("#5C78"); anything else as
+    /// typed (the query says what is wrong)
+    [[nodiscard]] static QString ResolveAddress(const QString& text, const QVector<WatchLabel>& labels);
+    /// The labels the address fields complete and resolve (read again each time the bar opens; nullptr none)
+    void SetLabelSource(Watches* source);
 
 signals:
     void closed();
@@ -57,6 +65,10 @@ private:
     void SyncKind();
     void SyncStatus();
     void ShowHistory();
+    void SyncLabels();
+    void ReadLabels();
+    /// The query's address fields as typed, before the labels are resolved
+    [[nodiscard]] FindQuery TypedQuery() const;
 
     Finder& _finder;
     CauseChain& _why;
@@ -65,6 +77,7 @@ private:
     QStackedWidget* _fields = nullptr;
     // mem
     QLineEdit* _memAddr = nullptr;
+    QLineEdit* _memPage = nullptr;
     QComboBox* _memSize = nullptr;
     QComboBox* _memCond = nullptr;
     QLineEdit* _memValue = nullptr;
@@ -73,6 +86,7 @@ private:
     // exec
     QLineEdit* _execFrom = nullptr;
     QLineEdit* _execTo = nullptr;
+    QLineEdit* _execPage = nullptr;
     // port
     QComboBox* _portDir = nullptr;
     QLineEdit* _port = nullptr;
@@ -97,6 +111,9 @@ private:
     QToolButton* _history = nullptr;
     QLabel* _status = nullptr;
     QToolButton* _close = nullptr;
+
+    Watches* _labelSource = nullptr;
+    QStringListModel* _labelNames = nullptr;  // every address field's completer
 };
 
 }  // namespace studio

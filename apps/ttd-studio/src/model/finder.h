@@ -24,6 +24,8 @@ struct FindQuery
     QString kind = QStringLiteral("mem");     // mem, exec, port, border, key, screen
     QString addr;                             // mem / exec: an address (#5C78, $5C78, 0x5C78, 23672)
     QString addrTo;                           // exec: the range's end ("" one address)
+    QString page;                             // mem / exec: a physical page (0..255 or rom), the address's offset in
+                                              // its 16 KB; "" the page mapped at the address at each moment
     QString cond = QStringLiteral("changed"); // mem: changed increased decreased equals becomes differs bit_set
                                               // bit_clear; screen: change cleared
     QString value;                            // mem: V of equals / becomes / differs; port: the value; border: a colour

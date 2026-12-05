@@ -5,6 +5,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCompleter>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -15,6 +16,7 @@
 #include <QRegularExpression>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QStringListModel>
 #include <QToolButton>
 
 namespace studio
@@ -81,7 +83,10 @@ FindBar::FindBar(Finder& finder, CauseChain& why, QWidget* parent) : QWidget(par
 
     _fields = new QStackedWidget(this);
     // Memory: address, size, condition, value / bit, exact
-    _memAddr = Field(QStringLiteral("address #5C78"), 110, this);
+    _memAddr = Field(QStringLiteral("address or label"), 130, this);
+    _memPage = Field(QStringLiteral("page (mapped)"), 95, this);
+    _memPage->setToolTip(QStringLiteral("A physical page (0..255 or rom): the address's offset in that page, wherever it "
+                                        "is mapped. Empty: the page mapped at the address at each moment"));
     _memSize = Choice({{QStringLiteral("byte"), QStringLiteral("1")}, {QStringLiteral("word"), QStringLiteral("2")}}, this);
     _memCond = Choice({{QStringLiteral("changed"), QStringLiteral("changed")},
                        {QStringLiteral("becomes"), QStringLiteral("becomes")},
@@ -98,11 +103,13 @@ FindBar::FindBar(Finder& finder, CauseChain& why, QWidget* parent) : QWidget(par
     _memBit->setPrefix(QStringLiteral("bit "));
     _memExact = new QCheckBox(QStringLiteral("every write"), this);
     _memExact->setToolTip(QStringLiteral("Every write, also a value undone before the frame ends (slower)"));
-    _fields->addWidget(Group({_memAddr, _memSize, _memCond, _memValue, _memBit, _memExact}, this));
+    _fields->addWidget(Group({_memAddr, _memPage, _memSize, _memCond, _memValue, _memBit, _memExact}, this));
     // Code: an address or a range
-    _execFrom = Field(QStringLiteral("address #8000"), 110, this);
-    _execTo = Field(QStringLiteral("to (optional)"), 110, this);
-    _fields->addWidget(Group({_execFrom, _execTo}, this));
+    _execFrom = Field(QStringLiteral("address or label"), 130, this);
+    _execTo = Field(QStringLiteral("to (optional)"), 130, this);
+    _execPage = Field(QStringLiteral("page (mapped)"), 95, this);
+    _execPage->setToolTip(_memPage->toolTip());
+    _fields->addWidget(Group({_execFrom, _execTo, _execPage}, this));
     // Port: direction, port, mask, value
     _portDir = Choice({{QStringLiteral("out"), QStringLiteral("out")}, {QStringLiteral("in"), QStringLiteral("in")}}, this);
     _port = Field(QStringLiteral("port #FE"), 90, this);
@@ -124,8 +131,18 @@ FindBar::FindBar(Finder& finder, CauseChain& why, QWidget* parent) : QWidget(par
     _screenMin->setSuffix(QStringLiteral(" %"));
     _fields->addWidget(Group({_screenCond, _screenMin}, this));
     // Why: a byte or a register at the playhead
-    _whyTarget = Field(QStringLiteral("address #5C78 or register HL"), 220, this);
+    _whyTarget = Field(QStringLiteral("address #5C78, register HL or a label"), 240, this);
     _fields->addWidget(Group({_whyTarget}, this));
+    // The address fields complete the emulator's labels
+    _labelNames = new QStringListModel(this);
+    for (QLineEdit* edit : {_memAddr, _execFrom, _execTo, _whyTarget})
+    {
+        auto* completer = new QCompleter(_labelNames, edit);
+        completer->setCaseSensitivity(Qt::CaseInsensitive);
+        completer->setFilterMode(Qt::MatchContains);
+        completer->setMaxVisibleItems(12);
+        edit->setCompleter(completer);
+    }
     row->addWidget(_fields);
 
     _previous = new QPushButton(QStringLiteral("◀"), this);
@@ -181,9 +198,35 @@ bool FindBar::WhyMode() const
     return _mode->currentData().toString() == QLatin1String("why");
 }
 
+void FindBar::SetLabelSource(Watches* source)
+{
+    if (_labelSource != nullptr)
+        disconnect(_labelSource, nullptr, this, nullptr);
+    _labelSource = source;
+    if (_labelSource != nullptr)
+        connect(_labelSource, &Watches::labelsChanged, this, &FindBar::SyncLabels);
+    SyncLabels();
+}
+
+void FindBar::SyncLabels()
+{
+    QStringList names;
+    if (_labelSource != nullptr)
+        for (const WatchLabel& label : _labelSource->Labels())
+            names << label.name;
+    _labelNames->setStringList(names);
+}
+
+void FindBar::ReadLabels()
+{
+    if (_labelSource != nullptr)
+        _labelSource->ReadLabels();
+}
+
 void FindBar::OpenFind()
 {
     _mode->setCurrentIndex(0);
+    ReadLabels();
     show();
     QLineEdit* first = _fields->currentWidget()->findChild<QLineEdit*>();
     if (first != nullptr)
@@ -198,6 +241,7 @@ void FindBar::OpenFind()
 void FindBar::OpenWhy()
 {
     _mode->setCurrentIndex(1);
+    ReadLabels();
     show();
     _whyTarget->setFocus();
     _whyTarget->selectAll();
@@ -255,13 +299,37 @@ void FindBar::SyncStatus()
     _history->setEnabled(!_finder.History().isEmpty());
 }
 
+QString FindBar::ResolveAddress(const QString& text, const QVector<WatchLabel>& labels)
+{
+    qint64 number = 0;
+    if (text.trimmed().isEmpty() || ParseNumber(text, number))
+        return text;
+    if (const WatchLabel* label = FindLabel(labels, text.trimmed()))
+        return QStringLiteral("#%1").arg(label->address, 4, 16, QLatin1Char('0')).toUpper();
+    return text;
+}
+
 FindQuery FindBar::Query() const
+{
+    FindQuery q = TypedQuery();
+    const QVector<WatchLabel> none;
+    const QVector<WatchLabel>& labels = _labelSource != nullptr ? _labelSource->Labels() : none;
+    if (q.kind == QLatin1String("mem") || q.kind == QLatin1String("exec"))
+    {
+        q.addr = ResolveAddress(q.addr, labels);
+        q.addrTo = ResolveAddress(q.addrTo, labels);
+    }
+    return q;
+}
+
+FindQuery FindBar::TypedQuery() const
 {
     FindQuery q;
     q.kind = _kind->currentData().toString();
     if (q.kind == QLatin1String("mem"))
     {
         q.addr = _memAddr->text();
+        q.page = _memPage->text().trimmed();
         q.word = _memSize->currentData().toString() == QLatin1String("2");
         q.cond = _memCond->currentData().toString();
         q.value = _memValue->text();
@@ -272,6 +340,7 @@ FindQuery FindBar::Query() const
     {
         q.addr = _execFrom->text();
         q.addrTo = _execTo->text();
+        q.page = _execPage->text().trimmed();
     }
     else if (q.kind == QLatin1String("port"))
     {
@@ -302,6 +371,7 @@ void FindBar::SetQuery(const FindQuery& q)
     if (q.kind == QLatin1String("mem"))
     {
         _memAddr->setText(q.addr);
+        _memPage->setText(q.page);
         SelectData(_memSize, q.word ? QStringLiteral("2") : QStringLiteral("1"));
         SelectData(_memCond, q.cond);
         _memValue->setText(q.value);
@@ -312,6 +382,7 @@ void FindBar::SetQuery(const FindQuery& q)
     {
         _execFrom->setText(q.addr);
         _execTo->setText(q.addrTo);
+        _execPage->setText(q.page);
     }
     else if (q.kind == QLatin1String("port"))
     {
@@ -335,7 +406,7 @@ void FindBar::SetQuery(const FindQuery& q)
     SyncKind();
 }
 
-bool FindBar::ParseWhyTarget(const QString& text, WhyTarget& target)
+bool FindBar::ParseWhyTarget(const QString& text, WhyTarget& target, const QVector<WatchLabel>& labels)
 {
     const QString t = text.trimmed();
     target = WhyTarget{};
@@ -348,7 +419,14 @@ bool FindBar::ParseWhyTarget(const QString& text, WhyTarget& target)
         return true;
     }
     qint64 addr = 0;
-    if (!ParseNumber(t, addr) || addr > 0xFFFF)
+    if (!ParseNumber(t, addr))
+    {
+        const WatchLabel* label = FindLabel(labels, t);
+        if (label == nullptr)
+            return false;
+        addr = label->address;
+    }
+    if (addr > 0xFFFF)
         return false;
     target.memory = true;
     target.addr = static_cast<int>(addr);
@@ -359,16 +437,30 @@ void FindBar::Run(Finder::Mode mode)
 {
     if (WhyMode())
     {
+        const QVector<WatchLabel> none;
         WhyTarget target;
-        if (!ParseWhyTarget(_whyTarget->text(), target))
+        if (!ParseWhyTarget(_whyTarget->text(), target, _labelSource != nullptr ? _labelSource->Labels() : none))
         {
-            _status->setText(QStringLiteral("an address (#5C78) or a register (A, HL, IX...)"));
+            _status->setText(QStringLiteral("an address (#5C78), a register (A, HL, IX...) or a label"));
             return;
         }
         _why.Ask(target);
         return;
     }
-    _finder.Find(Query(), mode);
+    // A name that is no label (yet): said here, not as "not a number"
+    const FindQuery typed = TypedQuery();
+    const FindQuery query = Query();
+    if (query.kind == QLatin1String("mem") || query.kind == QLatin1String("exec"))
+        for (const auto& [was, now] : {std::pair{typed.addr, query.addr}, std::pair{typed.addrTo, query.addrTo}})
+        {
+            qint64 number = 0;
+            if (!now.trimmed().isEmpty() && !ParseNumber(now, number))
+            {
+                _status->setText(QStringLiteral("%1: not a number (#5C78) or a known label").arg(was.trimmed()));
+                return;
+            }
+        }
+    _finder.Find(query, mode);
 }
 
 void FindBar::ShowHistory()

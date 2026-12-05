@@ -166,4 +166,32 @@ TEST(TtdStudioMemoryMap, TheBlockDrawsTheGridAndNamesTheCellUnderThePointer)
     view.grab();  // paints without a fault
 }
 
+TEST(TtdStudioMemoryMap, ABandOffersAFindOverIt)
+{
+    Attached a;
+    TimelineView view(a.session);
+    view.SetMemoryMap(&a.memory);
+    view.SetExpanded(true);
+    view.SetBlockShown(TimelineView::Block::Memory, true);
+    view.SetBlockFolded(TimelineView::Block::Memory, false);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !a.Calls().isEmpty(); }, 1000));
+    ASSERT_TRUE(a.connection.Answer("ttd/activity", 200, GridBody()));
+
+    // A RAM page's band: its first byte changing in that page; no code search (code is found by the CPU address)
+    const QVector<FindQuery> page = view.BandSearches(1);
+    ASSERT_EQ(page.size(), 1);
+    EXPECT_EQ(page[0].kind, "mem");
+    EXPECT_EQ(page[0].addr, "#2000");
+    EXPECT_EQ(page[0].page, "5");
+    EXPECT_EQ(page[0].cond, "changed");
+    // A ROM band: code run in it, no change
+    const QVector<FindQuery> rom = view.BandSearches(2);
+    ASSERT_EQ(rom.size(), 1);
+    EXPECT_EQ(rom[0].kind, "exec");
+    EXPECT_EQ(rom[0].addr, "#0000");
+    EXPECT_EQ(rom[0].addrTo, "#1FFF");
+    EXPECT_EQ(rom[0].page, "rom");
+    EXPECT_TRUE(view.BandSearches(9).isEmpty());
+}
+
 }  // namespace studio

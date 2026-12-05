@@ -6,6 +6,7 @@
 #include "model/finder.h"
 #include "model/session.h"
 #include "model/watches.h"
+#include "widgets/findbar.h"
 #include "widgets/timelineview.h"
 #include "widgets/watchdialog.h"
 
@@ -430,6 +431,47 @@ TEST(TtdStudioWatches, TheLabelsAreReadWhenAskedAndDroppedOnDetach)
     a.watches.ReadLabels();
     ASSERT_TRUE(a.connection.Answer("/labels", 404, QJsonObject{}));
     EXPECT_EQ(came.count(), 1);
+}
+
+TEST(TtdStudioWatches, TheFindBarCompletesAndResolvesLabels)
+{
+    const QVector<WatchLabel> labels{{QStringLiteral("lives"), 0x5C3A}, {QStringLiteral("Draw"), 0x8000}};
+    EXPECT_EQ(FindBar::ResolveAddress(QStringLiteral("LIVES"), labels), "#5C3A") << "ignoring case";
+    EXPECT_EQ(FindBar::ResolveAddress(QStringLiteral("$5C3A"), labels), "$5C3A") << "a number as typed";
+    EXPECT_EQ(FindBar::ResolveAddress(QStringLiteral("nothing"), labels), "nothing");
+    WhyTarget target;
+    ASSERT_TRUE(FindBar::ParseWhyTarget(QStringLiteral("Draw"), target, labels));
+    EXPECT_TRUE(target.memory);
+    EXPECT_EQ(target.addr, 0x8000);
+    ASSERT_TRUE(FindBar::ParseWhyTarget(QStringLiteral("hl"), target, labels));
+    EXPECT_FALSE(target.memory) << "a register before a label";
+    EXPECT_FALSE(FindBar::ParseWhyTarget(QStringLiteral("nothing"), target, labels));
+
+    // The bar reads the labels as it opens, its fields complete them and the query carries the address
+    Attached a;
+    Finder finder(a.session, a.connection);
+    CauseChain why(a.session, a.connection);
+    FindBar bar(finder, why);
+    bar.SetLabelSource(&a.watches);
+    bar.OpenFind();
+    ASSERT_TRUE(a.connection.Answer(
+        "/labels", 200,
+        QJsonObject{{"labels", QJsonArray{QJsonObject{{"name", "lives"}, {"address", 0x5C3A}},
+                                          QJsonObject{{"name", "Draw"}, {"address", 0x8000}}}}}));
+    auto* address = bar.findChild<QLineEdit*>();
+    ASSERT_NE(address, nullptr);
+    ASSERT_NE(address->completer(), nullptr);
+    EXPECT_EQ(address->completer()->model()->rowCount(), 2);
+    FindQuery typed;
+    typed.addr = QStringLiteral("lives");
+    typed.cond = QStringLiteral("becomes");
+    typed.value = QStringLiteral("0");
+    bar.SetQuery(typed);
+    EXPECT_EQ(bar.Query().addr, "#5C3A");
+    bar.Run(Finder::Mode::Next);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !a.connection.Pending("ttd/find-event").isEmpty(); }, 1000));
+    const QUrlQuery sent(QUrl(a.connection.calls[a.connection.Pending("ttd/find-event").first()].path).query());
+    EXPECT_EQ(sent.queryItemValue("addr"), QString::number(0x5C3A));
 }
 
 TEST(TtdStudioWatches, AMemoryLinkOfTheChainNamesItsAddress)

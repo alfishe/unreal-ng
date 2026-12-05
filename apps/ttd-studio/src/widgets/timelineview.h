@@ -13,6 +13,7 @@
 #include <QPair>
 #include <QVector>
 
+#include "model/finder.h"
 #include "model/inputs.h"
 #include <QWidget>
 
@@ -236,6 +237,9 @@ public:
     [[nodiscard]] QPair<int, int> CounterHit(const QPointF& at) const;
     /// The Memory block's grid row and column under a point ({-1, -1}: none)
     [[nodiscard]] QPair<int, int> MemoryHit(const QPointF& at) const;
+    /// The searches a band of the Memory block offers (its menu): its first byte changing (not ROM), code run in it
+    /// (not a RAM page's band, code is found by the CPU address)
+    [[nodiscard]] QVector<FindQuery> BandSearches(int row) const;
     /// The Memory block's kinds drawn: a bit per MemoryGrid::Kind (the block's menu; remembered)
     void SetMemoryKinds(unsigned kinds);
     [[nodiscard]] unsigned MemoryKinds() const
@@ -268,6 +272,8 @@ signals:
     void viewChanged();
     /// Expanded or collapsed, a block shown, hidden, folded or unfolded: the height it wants (sizeHint) changed
     void heightWanted();
+    /// A search asked from the timeline (a cell of the Memory block): the find bar takes it
+    void findRequested(const studio::FindQuery& query);
 
 protected:
     void paintEvent(QPaintEvent* event) override;

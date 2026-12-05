@@ -3516,29 +3516,69 @@ void TimelineView::EditWatch(int watch, const QString& address, const QString& s
 
 void TimelineView::MemoryCellMenu(const QPoint& global, int row)
 {
-    if (_memory == nullptr || _watches == nullptr || row < 0 || row >= _memory->Grid().rows.size())
+    if (_memory == nullptr || row < 0 || row >= _memory->Grid().rows.size())
         return;
     const MemoryGrid& grid = _memory->Grid();
     const MemoryGrid::Row band = grid.rows[row];
     // The band's first byte: a CPU address; in the physical pages its RAM page and the offset in it (a ROM band: the
     // CPU address, the ROM sitting at #0000)
-    QString space;
-    int page = -1;
-    if (grid.space == QLatin1String("ram") && band.page >= 0 && band.page != MemoryGrid::kRomPage)
-    {
-        space = QStringLiteral("ram");
-        page = band.page;
-    }
+    const bool ram = grid.space == QLatin1String("ram") && band.page >= 0 && band.page != MemoryGrid::kRomPage;
+    const QString space = ram ? QStringLiteral("ram") : QString();
+    const int page = ram ? band.page : -1;
     const QString address = QStringLiteral("#%1").arg(band.from, 4, 16, QLatin1Char('0')).toUpper();
+    const QString where = (ram ? QStringLiteral("RAM %1 ").arg(page) : QString()) + address;
     QMenu menu(this);
     QAction* title = menu.addAction(band.label);
     title->setEnabled(false);
     menu.addSeparator();
-    menu.addAction(QStringLiteral("Watch this band…  (%1%2)")
-                       .arg(page >= 0 ? QStringLiteral("RAM %1 ").arg(page) : QString(), address),
-                   this, [this, address, space, page] { EditWatch(-1, address, space, page); })
-        ->setEnabled(_watches->List().size() < Watches::kMaxWatches);
+    if (_watches != nullptr)
+        menu.addAction(QStringLiteral("Watch this band…  (%1)").arg(where), this,
+                       [this, address, space, page] { EditWatch(-1, address, space, page); })
+            ->setEnabled(_watches->List().size() < Watches::kMaxWatches);
+    for (const FindQuery& query : BandSearches(row))
+    {
+        const QString text = query.kind == QLatin1String("mem")
+                                 ? QStringLiteral("Find when it changes…  (%1)").arg(where)
+                                 : QStringLiteral("Find code run in it…  (%1%2)")
+                                       .arg(query.addr, query.addrTo.isEmpty() ? QString() : QStringLiteral("..") + query.addrTo);
+        menu.addAction(text, this, [this, query] { emit findRequested(query); });
+    }
     menu.exec(global);
+}
+
+QVector<FindQuery> TimelineView::BandSearches(int row) const
+{
+    QVector<FindQuery> searches;
+    if (_memory == nullptr || row < 0 || row >= _memory->Grid().rows.size())
+        return searches;
+    const MemoryGrid& grid = _memory->Grid();
+    const MemoryGrid::Row& band = grid.rows[row];
+    const bool ram = grid.space == QLatin1String("ram") && band.page >= 0 && band.page != MemoryGrid::kRomPage;
+    const bool rom = grid.space == QLatin1String("ram") && band.page == MemoryGrid::kRomPage;
+    const auto hex = [](quint32 v) { return QStringLiteral("#%1").arg(v, 4, 16, QLatin1Char('0')).toUpper(); };
+    // Its first byte changing (ROM does not change): a page's band in that page wherever it is mapped (the offset is
+    // the address in its 16 KB)
+    if (!rom)
+    {
+        FindQuery changed;
+        changed.kind = QStringLiteral("mem");
+        changed.addr = hex(band.from);
+        changed.page = ram ? QString::number(band.page) : QString();
+        changed.cond = QStringLiteral("changed");
+        searches.append(changed);
+    }
+    // Code run in it, found by the CPU address: a RAM page's band has none (where the page sits differs by machine and
+    // moment)
+    if (!ram)
+    {
+        FindQuery ran;
+        ran.kind = QStringLiteral("exec");
+        ran.addr = hex(band.from);
+        ran.addrTo = band.to > band.from ? hex(band.to) : QString();
+        ran.page = rom ? QStringLiteral("rom") : QString();
+        searches.append(ran);
+    }
+    return searches;
 }
 
 void TimelineView::WatchMenu(const QPoint& global, int watch)

@@ -83,6 +83,13 @@ picks the address space (*Automatic*: the CPU's 64 KB when the frames carry the 
 the physical pages, a session loaded from a file keeps no mapping), the bands (over 64 KB, or per page) and the kinds
 drawn. It reads the view and the page after it, not while recording; during a play it goes on (a few ms per call),
 asking for the page the play turns to before the view gets there.
+A right click on a cell offers *Watch this band…*, *Find when it changes…* (the band's first byte; a RAM page's band in
+that page wherever it is mapped) and *Find code run in it…* (the band's addresses; not for a RAM page's band, code is
+found by the CPU address): the find bar opens filled in.
+
+The find bar's address fields (Memory, Code, Why) take a number or a label (the same `GET /labels` list, read as the
+bar opens, completed as you type; the query sends the label's address), and Memory and Code an optional page
+(`phys_page`: 0..255 or rom, the address's offset in that page wherever it is mapped).
 
 The Watches block draws the session's watch list (`ttd/watches`, kept with the recording, so a list set over MCP or
 in another studio shows here and the other way round), a row per variable while the list is not empty: the header the
