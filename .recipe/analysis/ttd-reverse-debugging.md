@@ -30,6 +30,10 @@ These are the "answer the question backwards" primitives:
 - *Where in memory did this part of the run work?* (a loader filling memory, code moving to another area, a buffer
   cleared every frame, a bank switched in) → `activity` (MCP `activity`: the address x time grid from the coverage
   index, the busiest bands per kind and when; `space ram` per physical page, `cpu` the 64 KB as the CPU saw it)
+- *Follow these variables over the run, and show them to the person* (lives, a score, a level byte) → `watches`
+  (MCP `watches`: `watch_op add` with `name`, `addr`, `space`, `size`; the list is kept with the recording and TTD
+  Studio draws a track per watch, so what the agent adds the person sees, and the other way round); the values over the
+  history with one `memory_series` (`changes_only`) over the ranges the answer names; no `memory_at` per frame
 - *What differs between these two moments?* (before and after the player died, the title and the first level, either
   side of an OUT) → `diff` (MCP `diff`: the registers, latches and 8K slots that differ, the memory ranges with their
   bytes and last writers, screen, border, the devices changed, the keys and markers in between; any T inside a frame;

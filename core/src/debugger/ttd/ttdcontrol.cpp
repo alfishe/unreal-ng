@@ -417,6 +417,8 @@ private:
     TTDReply BranchInfo(const TTDRequest& request);
     TTDReply BranchCreate(const TTDRequest& request);
     TTDReply BranchPrune(const TTDRequest& request);
+    /// watches (TTD Studio G5): the session's watch list - list, set, add, update, remove, move, clear
+    TTDReply Watches(const TTDRequest& request);
     /// The branch `branch` names (an id, a GUID or a name); empty: all good, otherwise the reply to send
     std::optional<TTDReply> ResolveBranch(const TTDRequest& request, uint32_t& id) const;
     TTDReply BookmarkExport(const TTDRequest& request);
@@ -524,7 +526,8 @@ const std::vector<std::string>& TTDControl::Verbs()
         "markers", "bookmarks", "bookmark-add", "bookmark-note", "bookmark-delete", "bookmark-export",
         "port-events", "find-last", "reverse-continue", "probe-frames", "coverage-probe", "coverage-scan", "coverage-rare", "coverage-summary",
         "timeline", "cause-chain", "backtrace", "find-event", "explain-frame", "inputs", "activity", "diff", "replay-check", "seek-check", "memory-at", "memory-series", "memory-diff", "screen-at", "file-info", "dump", "load", "export-clip",
-        "branches", "branch-info", "branch-create", "branch-switch", "branch-update", "branch-delete", "branch-prune"};
+        "branches", "branch-info", "branch-create", "branch-switch", "branch-update", "branch-delete", "branch-prune",
+        "watches"};
     return verbs;
 }
 
@@ -589,6 +592,8 @@ const std::vector<std::string>& TTDControl::OptionsFor(const std::string& verb)
         {"branch-switch", {"branch", "frame", "tinframe", "to"}},
         {"branch-update", {"branch", "name", "note", "tags", "add_tags", "remove_tags", "pinned", "color"}},
         {"branch-delete", {"branch", "force"}},
+        {"watches", {"action", "name", "new_name", "space", "address", "page", "size", "signed", "format", "view",
+                     "position", "list", "text"}},
         {"load", {"path"}},
         {"export-clip", {"from", "to", "path", "chunk", "codec", "scale"}},
     };
@@ -906,6 +911,8 @@ TTDReply TTDControlBackend::Run(const std::string& verb, const TTDRequest& reque
         return BranchCreate(request);
     if (verb == "branch-prune")
         return BranchPrune(request);
+    if (verb == "watches")
+        return Watches(request);
     return Fail(TTDControlError::Internal, "verb '" + verb + "' has no implementation");
 }
 
@@ -7136,6 +7143,249 @@ TTDReply TTDControlBackend::MemorySeries(const TTDRequest& request)
     limits["max_bytes"] = bytes;
     limits["bytes_per_row"] = rowBytes;
     reply.body["limits"] = limits;
+    return reply;
+}
+
+namespace
+{
+StateNode WatchNode(const TTDWatch& w)
+{
+    StateNode node = StateNode::Object();
+    node["name"] = w.name;
+    node["space"] = w.space;
+    node["address"] = static_cast<uint64_t>(w.address);
+    node["page"] = w.page >= 0 ? StateNode(static_cast<int64_t>(w.page)) : StateNode();
+    node["size"] = static_cast<uint64_t>(w.size);
+    node["signed"] = w.isSigned;
+    node["format"] = TTDWatchFormatName(w.format);
+    node["view"] = TTDWatchViewName(w.view);
+    node["range"] = w.SeriesRange();
+    return node;
+}
+
+/// The fields of a watch from @p field (a name -> its text or nullptr), over @p watch: only those given change.
+/// Empty: all good; otherwise the 400 text
+template <typename Field>
+std::string WatchFromFields(Field field, TTDWatch& watch)
+{
+    if (const std::string* t = field("space"))
+    {
+        std::string space = *t;
+        std::transform(space.begin(), space.end(), space.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        // "ram7": the memory and its page in one word
+        size_t digits = space.size();
+        while (digits > 0 && std::isdigit(static_cast<unsigned char>(space[digits - 1])))
+            --digits;
+        if (digits > 0 && digits < space.size() && space != "cpu")
+        {
+            uint64_t page = 0;
+            if (!ParseUpTo(space.substr(digits), 255, page))
+                return "Invalid space: '" + *t + "' (cpu, or a memory's name with its page: ram7)";
+            watch.page = static_cast<int>(page);
+            space.resize(digits);
+        }
+        else if (space == "cpu")
+            watch.page = -1;
+        watch.space = space;
+    }
+    for (const char* name : {"address", "offset"})
+        if (const std::string* t = field(name))
+        {
+            uint64_t address = 0;
+            if (!ParseUpTo(*t, 0xFFFFFF, address))
+                return std::string("Invalid ") + name + ": '" + *t + "' (decimal, or hex as 0x.., #.. or $..)";
+            watch.address = static_cast<uint32_t>(address);
+        }
+    if (const std::string* t = field("page"))
+    {
+        uint64_t page = 0;
+        if (t->empty() || *t == "none" || *t == "-1")
+            watch.page = -1;
+        else if (!ParseUpTo(*t, 255, page))
+            return "Invalid page: '" + *t + "' (0..255, or none)";
+        else
+            watch.page = static_cast<int>(page);
+    }
+    if (const std::string* t = field("size"))
+    {
+        uint64_t size = 0;
+        if (!ParseUpTo(*t, 2, size) || size == 0)
+            return "Invalid size: '" + *t + "' (1: a byte, 2: a word)";
+        watch.size = static_cast<uint8_t>(size);
+    }
+    if (const std::string* t = field("signed"); t && !ParseBool(*t, watch.isSigned))
+        return "signed must be true or false";
+    if (const std::string* t = field("format"); t && !ParseTTDWatchFormat(*t, watch.format))
+        return "Invalid format: '" + *t + "' (dec, hex or bin)";
+    if (const std::string* t = field("view"); t && !ParseTTDWatchView(*t, watch.view))
+        return "Invalid view: '" + *t + "' (values or graph)";
+    return {};
+}
+
+/// `list`: a JSON array of watch objects {name, space, address | offset, page, size, signed, format, view}
+std::string WatchesFromJson(const std::string& text, std::vector<TTDWatch>& out)
+{
+    StateNode list;
+    std::string error;
+    if (!StateNodeFromJsonText(text, list, &error) || !list.isArray())
+        return "Invalid list: expected a JSON array of watch objects" + (error.empty() ? std::string() : " (" + error + ")");
+    for (const StateNode& item : list.items)
+    {
+        const std::string where = "list[" + std::to_string(out.size()) + "]: ";
+        if (!item.isObject())
+            return where + "every entry is an object such as {\"name\": \"lives\", \"address\": \"0x5C3A\"}";
+        std::deque<std::string> texts;
+        auto field = [&](const char* name) -> const std::string* {
+            const StateNode* n = item.find(name);
+            if (!n || n->kind == StateNode::Kind::Null)
+                return nullptr;
+            texts.push_back(n->kind == StateNode::Kind::String ? n->s
+                            : n->kind == StateNode::Kind::Int  ? std::to_string(n->i)
+                            : n->kind == StateNode::Kind::Bool ? std::string(n->b ? "true" : "false")
+                                                               : std::to_string(static_cast<int64_t>(n->d)));
+            return &texts.back();
+        };
+        TTDWatch watch;
+        const std::string* name = field("name");
+        if (!name || (!field("address") && !field("offset")))
+            return where + "a watch needs name and address";
+        watch.name = *name;
+        if (std::string err = WatchFromFields(field, watch); !err.empty())
+            return where + err;
+        out.push_back(std::move(watch));
+    }
+    return {};
+}
+}  // namespace
+
+TTDReply TTDControlBackend::Watches(const TTDRequest& request)
+{
+    std::string action = "list";
+    if (const std::string* a = Option(request, "action"))
+    {
+        action = *a;
+        std::transform(action.begin(), action.end(), action.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    }
+    static const std::set<std::string> actions = {"list", "set", "add", "update", "remove", "move", "clear"};
+    if (!actions.count(action))
+        return Fail(TTDControlError::BadRequest,
+                    "Invalid action: '" + action + "' (list, set, add, update, remove, move or clear)");
+    auto field = [&](const char* name) { return Option(request, name); };
+    std::vector<TTDWatch> list = _manager->Watches();
+    const std::string* name = Option(request, "name");
+    std::optional<size_t> at;
+    if (action == "update" || action == "remove" || action == "move")
+    {
+        if (!name)
+            return Fail(TTDControlError::BadRequest, "watches " + action + " needs name");
+        at = FindTTDWatch(list, *name);
+        if (!at)
+            return Fail(TTDControlError::NotFound, "no watch is named '" + *name + "'");
+    }
+    // Where an added or moved watch goes: 0 is the first; absent or past the end: the last
+    size_t position = list.size();
+    if (const std::string* p = Option(request, "position"))
+    {
+        uint64_t value = 0;
+        if (!ParseU64(*p, value))
+            return Fail(TTDControlError::BadRequest, "Invalid position: '" + *p + "' (0 is the first)");
+        position = static_cast<size_t>(std::min<uint64_t>(value, list.size()));
+    }
+    else if (action == "move")
+        return Fail(TTDControlError::BadRequest, "watches move needs position (0 is the first)");
+
+    std::string done;
+    if (action == "set")
+    {
+        const std::string* text = Option(request, "list");
+        if (!text)
+            return Fail(TTDControlError::BadRequest,
+                        "watches set needs list: a JSON array of {name, space, address, page, size, signed, format, "
+                        "view}");
+        std::vector<TTDWatch> replaced;
+        if (std::string err = WatchesFromJson(*text, replaced); !err.empty())
+            return Fail(TTDControlError::BadRequest, err);
+        list = std::move(replaced);
+        done = "set";
+    }
+    else if (action == "clear")
+    {
+        list.clear();
+        done = "cleared";
+    }
+    else if (action == "add")
+    {
+        if (!name || (!Option(request, "address") && !Option(request, "space")))
+            return Fail(TTDControlError::BadRequest,
+                        "watches add needs name and address (space cpu, size 1, unsigned, dec, values by default)");
+        if (FindTTDWatch(list, *name))
+            return Fail(TTDControlError::Conflict, "a watch is already named '" + *name + "'");
+        if (list.size() >= kTTDMaxWatches)
+            return Fail(TTDControlError::Conflict, "at most " + std::to_string(kTTDMaxWatches) +
+                                                       " watches (one memory-series call reads them all): remove one");
+        TTDWatch watch;
+        watch.name = *name;
+        if (std::string err = WatchFromFields(field, watch); !err.empty())
+            return Fail(TTDControlError::BadRequest, err);
+        list.insert(list.begin() + static_cast<std::ptrdiff_t>(position), std::move(watch));
+        done = "added '" + *name + "'";
+    }
+    else if (action == "update")
+    {
+        TTDWatch& watch = list[*at];
+        if (const std::string* renamed = Option(request, "new_name"))
+        {
+            if (*renamed != watch.name && FindTTDWatch(list, *renamed))
+                return Fail(TTDControlError::Conflict, "a watch is already named '" + *renamed + "'");
+            watch.name = *renamed;
+        }
+        if (std::string err = WatchFromFields(field, watch); !err.empty())
+            return Fail(TTDControlError::BadRequest, err);
+        done = "updated '" + watch.name + "'";
+    }
+    else if (action == "remove")
+    {
+        list.erase(list.begin() + static_cast<std::ptrdiff_t>(*at));
+        done = "removed '" + *name + "'";
+    }
+    else if (action == "move")
+    {
+        TTDWatch moved = list[*at];
+        list.erase(list.begin() + static_cast<std::ptrdiff_t>(*at));
+        position = std::min(position, list.size());
+        list.insert(list.begin() + static_cast<std::ptrdiff_t>(position), std::move(moved));
+        done = "moved '" + *name + "' to " + std::to_string(position);
+    }
+    if (action != "list")
+    {
+        std::string error;
+        if (!_manager->SetWatches(list, error))
+            return Fail(TTDControlError::BadRequest, error);
+        list = _manager->Watches();
+    }
+
+    TTDReply reply;
+    StateNode nodes = StateNode::Array();
+    std::string text;
+    for (size_t i = 0; i < list.size(); ++i)
+    {
+        const TTDWatch& w = list[i];
+        nodes.push(WatchNode(w));
+        text += std::to_string(i) + ". " + w.name + "  " + w.SeriesRange() + (w.isSigned ? " signed" : "") + " " +
+                TTDWatchFormatName(w.format) + " " + TTDWatchViewName(w.view) + "\n";
+    }
+    if (list.empty())
+        text = "No watches\n";
+    if (!done.empty())
+        text = "Watches " + done + "\n" + text;
+    reply.body["watches"] = nodes;
+    reply.body["count"] = static_cast<uint64_t>(list.size());
+    reply.body["max"] = static_cast<uint64_t>(kTTDMaxWatches);
+    reply.body["revision"] = _manager->PublishedWatches().revision;
+    reply.body["text"] = text;
+    reply.created = action == "add";
     return reply;
 }
 

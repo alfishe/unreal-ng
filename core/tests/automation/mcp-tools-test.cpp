@@ -7708,6 +7708,87 @@ TEST_F(McpTools_Test, TimeTravel_InputsForwardsTheRangeAndAnswersTheText)
 
 /// time_travel activity (TTD Studio G4): the range, the grid's size, the space and the kinds reach GET /ttd/activity
 /// under the verb's names, with the text asked for; the answer is that text and the JSON as structured content
+/// watches (TTD Studio G5): each watch_op goes to its route with the fields renamed to the REST body's
+TEST_F(McpTools_Test, TimeTravel_WatchesMapsEachOpToItsRoute)
+{
+    Json::Value list;
+    list["text"] = "0. lives  cpu:0x5C3A:1 dec values\n";
+    list["count"] = 1;
+    const std::string base = "/api/v1/emulator/emu-1/ttd/watches";
+    _caller->routes["GET " + base] = {200, list};
+    _caller->routes["POST " + base] = {201, list};
+    _caller->routes["PATCH " + base + "/lives"] = {200, list};
+    _caller->routes["DELETE " + base + "/lives"] = {200, list};
+    _caller->routes["POST " + base + "/lives/move"] = {200, list};
+    _caller->routes["PUT " + base] = {200, list};
+
+    Json::Value args;
+    args["action"] = "watches";
+    mcp::ToolResult result = RunTool(*_registry, "time_travel", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_NE(result.text.find("lives  cpu:0x5C3A:1"), std::string::npos) << result.text;
+    EXPECT_NE(_caller->Last("GET", base), nullptr);
+
+    args["watch_op"] = "add";
+    args["name"] = "lives";
+    args["addr"] = "0x5C3A";
+    args["size"] = 1;
+    args["watch_format"] = "hex";
+    args["watch_view"] = "graph";
+    result = RunTool(*_registry, "time_travel", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    const FakeApiCaller::RecordedCall* add = _caller->Last("POST", base);
+    ASSERT_NE(add, nullptr);
+    EXPECT_EQ(add->body["name"].asString(), "lives");
+    EXPECT_EQ(add->body["address"].asString(), "0x5C3A");
+    EXPECT_EQ(add->body["format"].asString(), "hex");
+    EXPECT_EQ(add->body["view"].asString(), "graph");
+
+    Json::Value update;
+    update["action"] = "watches";
+    update["watch_op"] = "update";
+    update["name"] = "lives";
+    update["rename"] = "men";
+    ASSERT_FALSE(RunTool(*_registry, "time_travel", update, *_caller).isError);
+    const FakeApiCaller::RecordedCall* patch = _caller->Last("PATCH", base + "/lives");
+    ASSERT_NE(patch, nullptr);
+    EXPECT_EQ(patch->body["new_name"].asString(), "men");
+
+    Json::Value move;
+    move["action"] = "watches";
+    move["watch_op"] = "move";
+    move["name"] = "lives";
+    move["position"] = 0;
+    ASSERT_FALSE(RunTool(*_registry, "time_travel", move, *_caller).isError);
+    ASSERT_NE(_caller->Last("POST", base + "/lives/move"), nullptr);
+    EXPECT_EQ(_caller->Last("POST", base + "/lives/move")->body["position"].asInt(), 0);
+
+    Json::Value remove;
+    remove["action"] = "watches";
+    remove["watch_op"] = "remove";
+    remove["name"] = "lives";
+    ASSERT_FALSE(RunTool(*_registry, "time_travel", remove, *_caller).isError);
+    EXPECT_TRUE(_caller->Saw("DELETE", base + "/lives"));
+
+    Json::Value set;
+    set["action"] = "watches";
+    set["watch_op"] = "set";
+    Json::Value entry;
+    entry["name"] = "a";
+    entry["address"] = 16384;
+    set["watches"].append(entry);
+    ASSERT_FALSE(RunTool(*_registry, "time_travel", set, *_caller).isError);
+    const FakeApiCaller::RecordedCall* put = _caller->Last("PUT", base);
+    ASSERT_NE(put, nullptr);
+    ASSERT_EQ(put->body["watches"].size(), 1u);
+    EXPECT_EQ(put->body["watches"][0]["name"].asString(), "a");
+
+    Json::Value nameless;
+    nameless["action"] = "watches";
+    nameless["watch_op"] = "remove";
+    EXPECT_TRUE(RunTool(*_registry, "time_travel", nameless, *_caller).isError);
+}
+
 TEST_F(McpTools_Test, TimeTravel_ActivityForwardsTheGridAndAnswersTheText)
 {
     Json::Value body;

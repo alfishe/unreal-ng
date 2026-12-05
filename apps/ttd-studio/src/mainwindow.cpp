@@ -8,6 +8,7 @@
 #include "model/finder.h"
 #include "model/memorymap.h"
 #include "model/thumbnails.h"
+#include "model/watches.h"
 #include "net/connection.h"
 #include "widgets/findbar.h"
 #include "widgets/findpanel.h"
@@ -64,6 +65,8 @@ MainWindow::MainWindow(const StudioOptions& options, QWidget* parent) : QMainWin
     _finder = new Finder(*_session, *_connection, this);
     _why = new CauseChain(*_session, *_connection, this);
     _timeline->SetFind(_finder, _why);
+    _watches = new Watches(*_session, *_connection, this);
+    _timeline->SetWatches(_watches);
     auto* monitors = new QSplitter(Qt::Horizontal);
     monitors->setHandleWidth(kSplitterHandle);
     monitors->addWidget(new Monitor(*_session));
@@ -73,6 +76,7 @@ MainWindow::MainWindow(const StudioOptions& options, QWidget* parent) : QMainWin
             [this](int branchId, const QPoint& global) { _timeline->BranchMenu(global, branchId); });
     // Found and Why: beside the inspector while a search or a chain is open
     _findPanel = new FindPanel(*_finder, *_why);
+    connect(_findPanel, &FindPanel::watchRequested, this, [this](const QString& address) { _timeline->EditWatch(-1, address); });
     _findPanel->hide();
     monitors->addWidget(_findPanel);
     connect(_findPanel, &FindPanel::contentChanged, this, [this] {
@@ -260,6 +264,8 @@ void MainWindow::AddShortcuts()
          {QKeySequence(Qt::SHIFT | Qt::Key_F3), [this] { _findBar->Run(Finder::Mode::Previous); }}});
     add(find, QStringLiteral("Why: where a value came from"),
         {{QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F), [this] { _findBar->OpenWhy(); }}});
+    add(find, QStringLiteral("Add a watch track (a variable over time)"),
+        {{QKeySequence(Qt::CTRL | Qt::Key_W), [this] { _timeline->EditWatch(-1); }}});
     add(find, QStringLiteral("Stop the search, close the bar"),
         {{Qt::Key_Escape, [this] {
             if (_findBar->isVisible())

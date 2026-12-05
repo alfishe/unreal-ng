@@ -146,6 +146,18 @@ void LuaEmulator::RegisterTimeTravelAndWindow(sol::state& lua)
         return StateNodeToLua(ts, TtdScriptValue(TtdRun("activity", options)));
     });
 
+    // ttd_watches{action = "list"|"set"|"add"|"update"|"remove"|"move"|"clear", name = N, new_name = M,
+    // address = A, space = "cpu"|"ram7"|..., page = P, size = 1|2, signed = true, format = "dec"|"hex"|"bin",
+    // view = "values"|"graph", position = P, list = JSON}: the session's watch list (TTD Studio G5) - watches (each
+    // {name, space, address, page, size, signed, format, view, range}), count, max, revision
+    lua.set_function("ttd_watches", [this](sol::this_state ts, sol::optional<sol::table> argsTable) -> sol::object {
+        std::map<std::string, std::string> options;
+        if (argsTable)
+            for (const auto& [key, value] : *argsTable)
+                options[key.as<std::string>()] = TtdOptionText(value);
+        return StateNodeToLua(ts, TtdScriptValue(TtdRun("watches", options)));
+    });
+
     // ttd_diff{from_frame = F, from_tinframe = T, to_frame = G, to_tinframe = T, sections = "cpu,memory", limit = N,
     // writers = false, text = true}: what differs between two moments (the second defaults to the current one) -
     // registers, latches, mapping, memory with the last writes, screen, devices, the keys and markers in between

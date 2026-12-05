@@ -23,6 +23,7 @@ class FindBar;
 class FindPanel;
 class Finder;
 class MemoryMap;
+class Watches;
 class StudioConnection;
 class TimelineView;
 class TimelineScrollBar;
@@ -66,6 +67,11 @@ public:
     {
         return *_why;
     }
+    /// The watch list and its values (README §7.4)
+    [[nodiscard]] Watches& GetWatches()
+    {
+        return *_watches;
+    }
     [[nodiscard]] HudOverlay& Hud()
     {
         return *_hud;
@@ -90,6 +96,7 @@ private:
     MemoryMap* _memoryMap = nullptr;
     Finder* _finder = nullptr;
     CauseChain* _why = nullptr;
+    Watches* _watches = nullptr;
     FindBar* _findBar = nullptr;
     FindPanel* _findPanel = nullptr;
     bool _findOpen = false;  // a search or a chain was open at the last change

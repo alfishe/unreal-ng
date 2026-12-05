@@ -29,6 +29,7 @@ add_library(ttd-studio-lib STATIC
     src/model/finder.cpp
     src/model/causechain.cpp
     src/model/memorymap.cpp
+    src/model/watches.cpp
     src/model/session.cpp
     src/model/thumbnails.cpp
     src/widgets/theme.cpp
@@ -41,6 +42,7 @@ add_library(ttd-studio-lib STATIC
     src/widgets/hudoverlay.cpp
     src/widgets/findbar.cpp
     src/widgets/findpanel.cpp
+    src/widgets/watchdialog.cpp
     src/widgets/accessibility.cpp
     src/mainwindow.cpp
 )

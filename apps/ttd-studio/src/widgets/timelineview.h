@@ -4,7 +4,8 @@
 // or drag scrubs (seeks, the newest frame winning), a press on another branch's lane switches to it at that frame,
 // a double click fits the history. Under the lanes the filmstrip. Collapsed (the default) that is all; expanded, the
 // blocks of tracks follow under the filmstrip (README §7.0), each optional and foldable: the input (read-only: one row
-// per key or button the active lineage used, a clip per hold), the phases, the counters, the memory activity map.
+// per key or button the active lineage used, a clip per hold), the phases, find and why, the watches (a row per
+// variable of the session's list), the counters, the memory activity map.
 #pragma once
 
 #include <QImage>
@@ -25,6 +26,7 @@ class Finder;
 class MemoryMap;
 class Session;
 class Thumbnails;
+class Watches;
 
 class TimelineView;
 
@@ -78,10 +80,11 @@ public:
         Input,
         Phases,
         Find,
+        Watches,
         Counters,
         Memory,
     };
-    static constexpr int kBlockCount = 5;
+    static constexpr int kBlockCount = 6;
     /// The Find block's rows (README §7.2, 7.3): the hits of the search and the links of the cause chain (nullptr: no
     /// such block); set once, after construction. Drawn while a search or a chain is open
     void SetFind(Finder* finder, CauseChain* why);
@@ -89,6 +92,19 @@ public:
     [[nodiscard]] QPair<int, int> FindHit(const QPointF& at) const;
     /// The Memory block's grid (nullptr: no such block); set once, after construction
     void SetMemoryMap(MemoryMap* memory);
+    /// The Watches block's list and values (nullptr: no such block); set once, after construction. Drawn while the
+    /// list is not empty
+    void SetWatches(Watches* watches);
+    /// The watch row under a point and the change pointed at: {watch, index into its series (>= 1)}; {watch, -1} on
+    /// the row away from a change (or on its name); {-1, -1} none
+    [[nodiscard]] QPair<int, int> WatchHit(const QPointF& at) const;
+    /// A click on a change: the playhead goes to the frame before it and Find *Memory changed* (exact) lands on the
+    /// write itself (a cpu watch with a finder); another space: to the frame the value is new in
+    void GoToWrite(int watch, int change);
+    /// The add (watch -1) or edit form; the edit goes to the emulator (G5)
+    void EditWatch(int watch, const QString& address = QString());
+    /// A watch name's menu: edit, the form, remove, move up / down
+    void WatchMenu(const QPoint& global, int watch);
     /// Expanded: the blocks show under a smaller filmstrip; collapsed: lanes and a larger filmstrip only (remembered)
     void SetExpanded(bool expanded);
     [[nodiscard]] bool Expanded() const
@@ -174,6 +190,7 @@ public:
     static constexpr int kBlockHeader = 176;    // the header column is at least this wide when expanded
     static constexpr int kInputRow = 16;        // a control's row in it
     static constexpr int kInputRows = 8;        // at most; more devices share the last row
+    static constexpr int kWatchRow = 22;        // a watch's row
 
     /// The input track's rows as drawn (empty: no hold recorded, no track)
     [[nodiscard]] const QVector<InputRow>& InputTrackRows() const
@@ -309,6 +326,13 @@ private:
     void PaintCounters(QPainter& p, const QRectF& content);
     void PaintMemory(QPainter& p, const QRectF& content);
     void PaintFind(QPainter& p, const QRectF& content);
+    void PaintWatches(QPainter& p, const QRectF& content);
+    void PaintWatchValues(QPainter& p, int watch, const QRectF& track, qint64 end);
+    void PaintWatchGraph(QPainter& p, int watch, const QRectF& track, qint64 end);
+    /// What the hover over a watch row says (change -1: the value under the pointer)
+    [[nodiscard]] QString WatchText(int watch, int change, double frame) const;
+    /// Where the watches' values end: the frame after the last one read (-1: nothing read)
+    [[nodiscard]] qint64 WatchesEnd() const;
     /// A Why link's dot on its row (no moment: none)
     [[nodiscard]] bool WhyDot(int link, QPointF& at, const QRectF& content) const;
     /// What the hover over a hit or a link says
@@ -333,11 +357,12 @@ private:
     Session& _session;
     Activity* _activity = nullptr;
     bool _expanded = false;
-    bool _blockShown[kBlockCount] = {true, false, true, true, true};  // Phases (coarse regimes) on request
-    bool _blockFolded[kBlockCount] = {false, false, false, false, false};
+    bool _blockShown[kBlockCount] = {true, false, true, true, true, true};  // Phases (coarse regimes) on request
+    bool _blockFolded[kBlockCount] = {false, false, false, false, false, false};
     Finder* _finder = nullptr;
     CauseChain* _why = nullptr;
     MemoryMap* _memory = nullptr;
+    Watches* _watches = nullptr;
     unsigned _memoryKinds = 0x7;
     QImage _memoryImage;           // the grid as pixels, a pixel a cell (rebuilt when the grid or the kinds change)
     int _memoryImageAnswers = -1;

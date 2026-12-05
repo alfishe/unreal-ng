@@ -16,7 +16,7 @@ socket, and the socket also pushes state changes, so clients never poll.
   for clients that cannot set headers.
 - Without a token: calls (each passes the REST gates, as a request without a token does) and, from this host (a
   loopback peer), the `debug.*` topics, as `/api/v1/websocket`, and the read topics `run.state`, `ttd.position`,
-  `ttd.branches`, `ttd.bookmarks`, `ttd.status` and `video.viewport` (published state only; TTD Studio and other local tools follow the machine with
+  `ttd.branches`, `ttd.bookmarks`, `ttd.watches`, `ttd.status` and `video.viewport` (published state only; TTD Studio and other local tools follow the machine with
   them). The other topics and the `surface` topic need the
   token (`companion_required` otherwise; the `debug.*` topics from another host too).
 - A token on the handshake passes the HTTP gates like any request with it: an unknown or revoked one is refused
@@ -101,6 +101,14 @@ label, color) and removal, never per frame; a client reads the list (`GET …/tt
 
 ```text
 ← {"op":"state","t":"ttd.bookmarks","instance":"0f3a…","value":{"available":true,"count":7,"revision":12}}
+```
+
+The `ttd.watches` topic does the same for the session's watch list (TTD Studio G5): its count and a revision that
+moves on every edit and on a load that replaces the list; a client reads it (`GET …/ttd/watches`) when the revision
+moved:
+
+```text
+← {"op":"state","t":"ttd.watches","instance":"0f3a…","value":{"available":true,"count":2,"revision":5}}
 ```
 
 The `video.viewport` topic is the overscan report of `GET …/video/viewport`, pushed when overscan or the viewport
@@ -200,6 +208,7 @@ same without a call (a `find-last` or `reverse-continue` job: `done` of `total` 
 | `run.state` | per instance `{state: running \| paused \| stopped, speed, turbo, pace: {preset, label, unit, count, interval_ms, effective_ms, running, stop_reason}}` (`speed`: the host setting 1..16, as the `run.state` readout; the composed clock with the machine's own turbo is `emulator.stats` cpu.multiplier; `pace`: the paced run, `GET /run_pace` without its tick count) | none (a read) | implemented (`pace` 2026-10-21) |
 | `ttd.position` | per instance the TTD published cursor `{frame, tinframe, first, end, end_tinframe, state, history, paused, fps, unit, unit_count}` (the `ttd position` verb's bounds; `unit`: the scrub unit of `ttd.seek_by`, `ttd.scrub_unit`); with more than the trunk also `branch {id, guid, name}` (the branch the cursor is on) and `branch_count` | none | implemented (`unit` 2026-10-21, `branch` 2026-11-13) |
 | `ttd.branches` | per instance the branch table's summary: `{available, count, revision, active {id, guid, name}, viewed {id, guid, name}, previous {id, guid, name} | null (the branch `to=previous` goes to), last: {seq, event: created \| switched \| updated \| deleted, branch {id, guid, name}, removed} \| null}` (`removed`: how many branches a delete took; a prune is one delete event naming its first branch; the rows are `GET /ttd/branches`, [TTD branches](../../../inprogress/2026-11-08-ttd-branches/surfaces.md)) | none | implemented (2026-11-13) |
+| `ttd.watches` | per instance the session's watch list summary `{available, count, revision}` (the revision moves on every edit of `ttd watches` and on a load that replaces the list); the list itself: `GET …/ttd/watches` | per change | implemented (TTD Studio S9) |
 | `surfaces.context` | per instance the surface context `{context, set, by, default}` (`GET /api/v1/surfaces/context`) | none | implemented |
 | `streamdeck.status` | the Stream Deck daemon as unreal-qt supervises it, once for the process (no `instance`): `{attached, state, mode, activity, own, pid, deck_attached, restarts, error, version, decks, viewers, surface, pairing: {state, code, paired, companion_id, error}, pack: {serial: a pack or scenario}}` (the fields of `GET /api/v1/streamdeck` that change with events, [command-interface.md §16.2](./command-interface.md#162-the-stream-deck-daemon)) | none | implemented (SD7) |
 | `audio.mixer` | per instance the mixer's levels and mute / solo: `{master: {muted}, solo, devices: [{source, muted, solo, audible, volume, peak, active, channels?: [{key, muted, solo, audible, volume?, peak?}]}]}` (`GET /audio/levels`, the readout `audio.mixer`; [mixer channels](../audio/mixer-channels-and-settings.md)); a meter that moves sends at `max_hz` | none | implemented |

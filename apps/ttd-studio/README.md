@@ -31,6 +31,7 @@ the emulator restarts. From this host no token is needed; from another host the 
 | Enter, F3 / Shift+Enter, Shift+F3 | the next / previous hit from the playhead |
 | Ctrl+Shift+F | the find bar in Why mode: where the value of a byte or a register at the playhead came from |
 | Esc | stop the search after the window in flight; again: close the bar |
+| Ctrl+W | add a watch track (a memory variable over time) |
 
 Timeline: wheel or pinch zooms around the pointer, Shift + wheel or a horizontal swipe pans, a right or middle drag
 pans, a press or drag on the ruler or the active lane scrubs, a press on another branch's lane switches to it at that
@@ -44,7 +45,7 @@ its content.
 
 Collapsed (the default) the timeline shows the branch lanes and a large filmstrip. Expanded (`E`, the *Blocks* button under the
 filmstrip's name, the chevron button on the active branch's row, or the Tracks menu in the column's corner) a smaller filmstrip and the blocks under it: Input,
-Phases, Counters, Memory, each shown or hidden in the Tracks menu, folded by a click on its title, its own menu on the title's
+Phases, Find, Watches, Counters, Memory, each shown or hidden in the Tracks menu, folded by a click on its title, its own menu on the title's
 `⋯` or a right click (the Counters menu picks the counters). A hidden or folded block asks the emulator nothing;
 Phases and Counters read `ttd/timeline` (the counters for the visible window only), never while recording.
 
@@ -65,13 +66,25 @@ the physical pages, a session loaded from a file keeps no mapping), the bands (o
 drawn. It reads the view and the page after it, not while recording; during a play it goes on (a few ms per call),
 asking for the page the play turns to before the view gets there.
 
+The Watches block draws the session's watch list (`ttd/watches`, kept with the recording, so a list set over MCP or
+in another studio shows here and the other way round), a row per variable while the list is not empty: the header the
+name and the value at the playhead's frame start, the row *Values* (a segment per value, the value inside when it
+fits, a slanted edge at each change, runs too narrow to tell apart hatched) or *Graph* (a step line over the values
+read). One `ttd/memory-series` call reads every watch (`changes_only`, its pages followed), again on a branch switch,
+a branch-table change, a recording that pauses or ends and every 50 frames while recording; the `ttd.watches`
+topic's revision says when to read the list. Add one with `Ctrl+W`, *Add watch…* in the Tracks menu or the block's
+menu, or *Watch this…* on a Memory hit in the Found tab; a double click on a name edits it, a right click offers
+edit, values / graph, the format, move up / down, remove. A click on a change lands on the write: the playhead goes
+to the start of the frame before it and Find *Memory changed* (exact) runs from there, the write's T-state, PC and
+instruction in the Found tab (a watch on a memory page: the playhead goes to the frame the value is new in).
+
 ## Code
 
 | Folder | What |
 |--------|------|
 | `src/net` | `WsClient` (QTcpSocket + `shared/websocket` framing, reconnect with backoff, pings), `StudioConnection` (calls with request ids, topics re-sent on every open) |
-| `src/model` | `Session` (one attached instance: cursor, branches, run state, picture; latest-wins seek and picture), `ParseBranches` / `LayoutLanes`, `Thumbnails`, `Activity` (phases and counters from `ttd/timeline`), `Finder` (`ttd/find-event` walked in windows), `CauseChain` (`ttd/cause-chain`, Follow grafting) |
-| `src/widgets` | `TimelineView`, `TransportBar`, `Monitor`, `Inspector`, `HeaderStrip`, `StatusLine`, `theme` (colors, fonts, icons): all painted with QPainter; `FindBar` and `FindPanel` (the Found and Why tabs) use stock Qt controls in the studio palette |
+| `src/model` | `Session` (one attached instance: cursor, branches, run state, picture; latest-wins seek and picture), `ParseBranches` / `LayoutLanes`, `Thumbnails`, `Activity` (phases and counters from `ttd/timeline`), `Finder` (`ttd/find-event` walked in windows), `CauseChain` (`ttd/cause-chain`, Follow grafting), `MemoryMap` (`ttd/activity`), `Watches` (`ttd/watches` and their `ttd/memory-series` values) |
+| `src/widgets` | `TimelineView`, `TransportBar`, `Monitor`, `Inspector`, `HeaderStrip`, `StatusLine`, `theme` (colors, fonts, icons): all painted with QPainter; `FindBar`, `FindPanel` (the Found and Why tabs) and `WatchDialog` (the add / edit form) use stock Qt controls in the studio palette |
 | `resources` | Inter + JetBrains Mono (OFL), the icon set |
 | `tests` | `unreal-ttd-studio-tests` (gtest, offscreen): model against a fake connection, the WebSocket client against a local server |
 

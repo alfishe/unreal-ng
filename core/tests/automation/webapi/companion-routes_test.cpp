@@ -53,6 +53,7 @@ const std::set<std::string> kDebugRoutes = {
     "DELETE /markup/layers",
     "DELETE /ttd/bookmarks/{label}",
     "DELETE /ttd/branches/{branch}",
+    "DELETE /ttd/watches/{name}",
     "DELETE /watches/{watch}",
     "POST /analysis/build",
     "POST /analysis/cancel",
@@ -146,6 +147,8 @@ const std::set<std::string> kDebugRoutes = {
     "POST /ttd/screen-at",
     "POST /ttd/seek-check",
     "POST /ttd/step-instruction",
+    "POST /ttd/watches",
+    "POST /ttd/watches/{name}/move",
     "POST /video/window/record/frames",
     "PUT /breakpoints/active",
     "PUT /breakpoints/{bp_id}/condition",
@@ -163,6 +166,7 @@ const std::set<std::string> kDebugRoutes = {
     "PUT /memory/{type}/{page}/{offset}",
     "PUT /registers/{name}",
     "PUT /ttd/bookmarks/{label}",
+    "PUT /ttd/watches",
 };
 }  // namespace
 
