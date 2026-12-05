@@ -190,7 +190,7 @@ namespace ttd
         }
 
         /// branches.tdx records (stream 0x0200, as the branch table's): 1 create, 2 source, 3 delete, 4 segment,
-        /// 5 meta (kBranchIndexMeta)
+        /// 5 meta (kBranchIndexMeta), 6 the watch list (kWatchesMeta)
         constexpr uint8_t kIndexCreate = 1;
         constexpr uint8_t kIndexSource = 2;
         constexpr uint8_t kIndexDelete = 3;
@@ -443,7 +443,7 @@ namespace ttd
                     if (ok)
                         out.segments.push_back(std::move(seg));
                 }
-                else if (kind == kBranchIndexMeta)
+                else if (kind == kBranchIndexMeta || kind == kWatchesMeta)
                 {
                     ok = bytes.size() >= 2;
                     if (ok)

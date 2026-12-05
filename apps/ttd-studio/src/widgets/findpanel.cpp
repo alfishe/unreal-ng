@@ -195,6 +195,8 @@ void FindPanel::FoundMenu(const QPoint& at)
             _why.AskAfterInstruction(target, hit.frame, hit.tinframe);
             ShowWhy();
         });
+        connect(menu.addAction(QStringLiteral("Watch this…")), &QAction::triggered, this,
+                [this, address = q.addr] { emit watchRequested(address); });
     }
     menu.exec(_found->viewport()->mapToGlobal(at));
 }

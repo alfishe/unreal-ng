@@ -42,6 +42,8 @@ public:
 signals:
     /// Shown or hidden content changed (the window shows or hides the panel)
     void contentChanged();
+    /// *Watch this* on a Memory hit: the add-watch form for the searched address
+    void watchRequested(const QString& address);
 
 private:
     void FillFound();

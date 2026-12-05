@@ -548,6 +548,7 @@ private:
     void HandleTTDExplainFrame(const ClientSession& session, EmulatorContext* context, const std::vector<std::string>& args);
     void HandleTTDInputs(const ClientSession& session, EmulatorContext* context, const std::vector<std::string>& args);
     void HandleTTDActivity(const ClientSession& session, EmulatorContext* context, const std::vector<std::string>& args);
+    void HandleTTDWatches(const ClientSession& session, EmulatorContext* context, const std::vector<std::string>& args);
     void HandleTTDDiffMoments(const ClientSession& session, EmulatorContext* context, const std::vector<std::string>& args);
     void HandleTTDReplayCheck(const ClientSession& session, EmulatorContext* context, const std::vector<std::string>& args);
     void HandleTTDSeekCheck(const ClientSession& session, EmulatorContext* context, const std::vector<std::string>& args);

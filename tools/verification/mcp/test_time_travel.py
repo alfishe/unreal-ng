@@ -3,7 +3,7 @@
 port events with their context, reverse-continue first per PC, memory-at the machine now, probe frames, the
 timeline, the cause chain, find event, explain frame, diff of two moments, the replay check and the seek check,
 bookmarks with notes and export, branches: list, rename and pin, switch, delete, create with a run, info, prune;
-the recorded input of a lineage; the memory activity grid"""
+the recorded input of a lineage; the memory activity grid; the session's watch list"""
 
 import re
 import sys
@@ -489,6 +489,37 @@ def test_activity_grids_the_history(s):
     expect(len(v.get('rows', [])) % 4 == 0 and all('page' in x for x in v['rows']), 'four bands per page', v)
     r = s.call('time_travel', {'action': 'activity', 'rows': 12}, ok=False)
     expect(r.is_error and 'power of two' in r.text, 'bands: a power of two', r.text)
+
+def test_watches_keep_an_ordered_list(s):
+    s.call('time_travel', {'action': 'watches', 'watch_op': 'clear'})
+    r = s.call('time_travel', {'action': 'watches', 'watch_op': 'add', 'name': 'mcp-lives', 'addr': '0x5C3A'})
+    expect(not r.is_error and [w['name'] for w in r.structured.get('watches', [])] == ['mcp-lives'], 'added', r.text)
+    expect(r.structured['watches'][0].get('range') == 'cpu:0x5C3A:1', 'its memory_series range', r.structured)
+    r = s.call('time_travel', {'action': 'watches', 'watch_op': 'add', 'name': 'mcp-score', 'addr': 0x1800,
+                               'space': 'ram7', 'size': 2, 'watch_format': 'hex', 'position': 0})
+    v = r.structured
+    expect(not r.is_error and [w['name'] for w in v.get('watches', [])] == ['mcp-score', 'mcp-lives'],
+           'the second first', r.text)
+    expect(v['watches'][0].get('page') == 7 and v['watches'][0].get('range') == 'ram7:0x1800:2', 'ram7 split', v)
+    revision = v.get('revision', 0)
+    r = s.call('time_travel', {'action': 'watches', 'watch_op': 'move', 'name': 'mcp-score', 'position': 5})
+    expect([w['name'] for w in r.structured.get('watches', [])] == ['mcp-lives', 'mcp-score'], 'moved last', r.text)
+    expect(r.structured.get('revision', 0) > revision, 'the revision moved', r.structured)
+    r = s.call('time_travel', {'action': 'watches', 'watch_op': 'update', 'name': 'mcp-lives', 'rename': 'mcp-hearts',
+                               'watch_view': 'graph'})
+    expect(r.structured['watches'][0].get('name') == 'mcp-hearts' and r.structured['watches'][0].get('view') == 'graph',
+           'renamed, a graph', r.structured)
+    expect('mcp-hearts' in r.text, 'the list in the text', r.text)
+    r = s.call('time_travel', {'action': 'watches', 'watch_op': 'add', 'name': 'mcp-score', 'addr': 1}, ok=False)
+    expect(r.is_error and 'mcp-score' in r.text, 'a name taken is refused', r.text)
+    r = s.call('time_travel', {'action': 'watches', 'watch_op': 'remove', 'name': 'nope'}, ok=False)
+    expect(r.is_error, 'an unknown name is refused', r.text)
+    # The ranges the answer names read with one memory_series
+    ranges = ', '.join(w['range'] for w in s.call('time_travel', {'action': 'watches'}).structured['watches'])
+    r = s.call('time_travel', {'action': 'memory_series', 'memory_ranges': ranges, 'changes_only': True, 'limit': 10})
+    expect(not r.is_error, 'memory_series reads the watched ranges', r.text)
+    r = s.call('time_travel', {'action': 'watches', 'watch_op': 'clear'})
+    expect(not r.is_error and r.structured.get('count') == 0, 'cleared', r.text)
 
 if __name__ == '__main__':
     sys.exit(main(globals()))

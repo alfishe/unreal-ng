@@ -8087,6 +8087,22 @@ namespace PythonBindings
                "page_rows (ram bands per page), each a power of two, "
                "space ('auto', 'cpu', 'ram'), kinds ('written,read'), text");
 
+        emulatorClass.def("ttd_watches", [](Emulator& self, py::kwargs kwargs) -> py::object {
+                std::map<std::string, std::string> options;
+                TtdKwargsPy(options, kwargs);
+                const ttd::TTDReply reply = TtdRunPy(self, "watches", options);
+                if (reply.error == ttd::TTDControlError::BadRequest)
+                    throw py::value_error(reply.message);
+                StateNode value = reply.body;
+                if (!reply.Ok())
+                    value["error"] = reply.message;
+                return StateNodeToPy(value);
+            }, "The session's watch list (TTD Studio G5, at most 16 memory variables kept with the recording): watches "
+               "(each {name, space, address, page, size, signed, format, view, range}), count, max, revision. kwargs: "
+               "action ('list', 'set', 'add', 'update', 'remove', 'move', 'clear'), name, new_name, address, space "
+               "('cpu', 'ram7', ...), page, size (1 or 2), signed, format ('dec', 'hex', 'bin'), view ('values', "
+               "'graph'), position (0 is the first), list (a JSON array for set)");
+
         emulatorClass.def("ttd_diff", [](Emulator& self, uint64_t fromFrame, py::kwargs kwargs) -> py::object {
                 std::map<std::string, std::string> options;
                 TtdKwargsPy(options, kwargs);

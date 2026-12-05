@@ -7,9 +7,11 @@
 #include "model/memorymap.h"
 #include "model/session.h"
 #include "model/thumbnails.h"
+#include "model/watches.h"
 #include "widgets/palettepicker.h"
 #include "widgets/tageditor.h"
 #include "widgets/theme.h"
+#include "widgets/watchdialog.h"
 
 #include <QFontMetricsF>
 #include <QLinearGradient>
@@ -1154,7 +1156,7 @@ void TimelineView::HoverAt(const QPointF& at)
 
 namespace
 {
-const char* const kBlockKeys[TimelineView::kBlockCount] = {"input", "phases", "find", "counters", "memory"};
+const char* const kBlockKeys[TimelineView::kBlockCount] = {"input", "phases", "find", "watches", "counters", "memory"};
 
 /// The Memory map's colors per MemoryGrid::Kind (README §7.6): executed the text's (white on dark), written magenta,
 /// read green
@@ -1212,6 +1214,8 @@ QString TimelineView::BlockName(Block block)
             return QStringLiteral("Phases");
         case Block::Find:
             return QStringLiteral("Find");
+        case Block::Watches:
+            return QStringLiteral("Watches");
         case Block::Counters:
             return QStringLiteral("Counters");
         case Block::Memory:
@@ -1351,6 +1355,8 @@ bool TimelineView::BlockDrawn(Block block) const
         return _memory != nullptr;
     if (block == Block::Find)
         return _finder != nullptr && (_finder->HasQuery() || (_why != nullptr && _why->HasChain()));
+    if (block == Block::Watches)
+        return _watches != nullptr && !_watches->List().isEmpty();
     return block == Block::Input || _activity != nullptr;
 }
 
@@ -1371,6 +1377,8 @@ double TimelineView::BlockContentHeight(Block block) const
             return 4;  // the bar runs in the title's row, right of the title
         case Block::Find:
             return 2 * kFindRow + 4;
+        case Block::Watches:
+            return _watches != nullptr ? static_cast<double>(_watches->List().size()) * kWatchRow + 4 : 0;
         case Block::Counters:
         {
             const QStringList ids = Counters();
@@ -1524,7 +1532,7 @@ void TimelineView::TracksMenu(const QPoint& global)
             continue;
         if (b == Block::Memory && _memory == nullptr)
             continue;
-        if (b == Block::Find && _finder == nullptr)
+        if ((b == Block::Find && _finder == nullptr) || (b == Block::Watches && _watches == nullptr))
             continue;
         QAction* shown = menu.addAction(BlockName(b));
         shown->setCheckable(true);
@@ -1535,6 +1543,13 @@ void TimelineView::TracksMenu(const QPoint& global)
             if (on)
                 SetExpanded(true);
         });
+    }
+    if (_watches != nullptr)
+    {
+        menu.addSeparator();
+        QAction* add = menu.addAction(QStringLiteral("Add watch…"), this, [this] { EditWatch(-1); });
+        add->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_W));
+        add->setEnabled(_watches->List().size() < Watches::kMaxWatches);
     }
     menu.exec(global);
 }
@@ -1575,6 +1590,12 @@ void TimelineView::BlockMenu(const QPoint& global, Block block)
     }
     if (block == Block::Memory && _memory != nullptr)
         MemoryMenu(menu);
+    if (block == Block::Watches && _watches != nullptr)
+    {
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("Add watch…"), this, [this] { EditWatch(-1); })
+            ->setEnabled(_watches->List().size() < Watches::kMaxWatches);
+    }
     menu.exec(global);
 }
 
@@ -1662,6 +1683,9 @@ void TimelineView::PaintBlocks(QPainter& p)
             case Block::Find:
                 PaintFind(p, content);
                 break;
+            case Block::Watches:
+                PaintWatches(p, content);
+                break;
             case Block::Counters:
                 PaintCounters(p, content);
                 break;
@@ -1702,6 +1726,10 @@ void TimelineView::PaintBlockTitle(QPainter& p, Block block, const QRectF& row)
         count = QString::number(Counters().size());
     else if (block == Block::Find && _finder != nullptr)
         count = QStringLiteral("%1 hits · %2 links").arg(_finder->Hits().size()).arg(_why != nullptr ? _why->Links().size() : 0);
+    else if (block == Block::Watches && _watches != nullptr)
+        count = !_watches->Error().isEmpty() ? _watches->Error()
+                : _watches->Cut()            ? QStringLiteral("%1 · to F %2").arg(_watches->List().size()).arg(_watches->ReadTo())
+                                             : QString::number(_watches->List().size());
     else if (block == Block::Memory && _memory != nullptr && _memory->Grid().Valid())
         count = _memory->Grid().space == QLatin1String("cpu") ? QStringLiteral("CPU 64K") : QStringLiteral("pages");
     if (!count.isEmpty())
@@ -2092,6 +2120,15 @@ bool TimelineView::event(QEvent* event)
             QToolTip::showText(help->globalPos(), FindText(row, index), this);
             return true;
         }
+        if (const auto [watch, change] = WatchHit(help->pos()); watch >= 0)
+        {
+            const QString text = WatchText(watch, change, FrameAt(help->pos().x()));
+            if (text.isEmpty())
+                QToolTip::hideText();
+            else
+                QToolTip::showText(help->globalPos(), text, this);
+            return true;
+        }
         if (const auto [row, bucket] = CounterHit(help->pos()); row >= 0 && _activity != nullptr)
         {
             const TimelineAnswer& answer = _activity->BucketAnswer();
@@ -2197,7 +2234,13 @@ void TimelineView::mousePressEvent(QMouseEvent* event)
         return;
     }
     if (at.y() >= BlocksTop() && at.x() < _header)
-        return;  // the blocks' row names
+        return;  // the blocks' row names (a watch's name: a double click edits it, the right button its menu)
+    // A watch's change: the playhead lands on the write
+    if (const auto [watch, change] = WatchHit(at); watch >= 0 && change >= 1)
+    {
+        GoToWrite(watch, change);
+        return;
+    }
     // A hit or a link: the playhead goes to its moment
     if (const auto [row, index] = FindHit(at); row >= 0)
     {
@@ -2307,7 +2350,10 @@ void TimelineView::mouseReleaseEvent(QMouseEvent* event)
             if (BlockRect(static_cast<Block>(i)).contains(_pressAt) &&
                 (_pressAt.x() < _header || BlockTitleAt(_pressAt) == i))
                 blockAt = i;
-    if (blockAt >= 0)
+    const int watchAt = click && _pressAt.x() < _header && BlockTitleAt(_pressAt) < 0 ? WatchHit(_pressAt).first : -1;
+    if (watchAt >= 0)
+        WatchMenu(event->globalPosition().toPoint(), watchAt);
+    else if (blockAt >= 0)
         BlockMenu(event->globalPosition().toPoint(), static_cast<Block>(blockAt));
     else if (click && _pressAt.y() >= BlocksTop())
     {
@@ -2621,8 +2667,13 @@ void TimelineView::SetRulerLabels(bool timecode, bool frames)
 
 void TimelineView::mouseDoubleClickEvent(QMouseEvent* event)
 {
-    if (event->button() == Qt::LeftButton && event->position().y() < kRuler)
+    if (event->button() != Qt::LeftButton)
+        return;
+    if (event->position().y() < kRuler)
         FitAll();
+    else if (event->position().x() < _header && BlockTitleAt(event->position()) < 0)
+        if (const int watch = WatchHit(event->position()).first; watch >= 0)
+            EditWatch(watch);
 }
 
 void TimelineView::leaveEvent(QEvent*)
@@ -2923,5 +2974,326 @@ QString TimelineView::FindText(int row, int index) const
 
 /// endregion </Find block>
 
-}  // namespace studio
+/// region <Watches block>
 
+namespace
+{
+const QColor kWatchColor(0x7f, 0xd3, 0x9b);
+}  // namespace
+
+void TimelineView::SetWatches(Watches* watches)
+{
+    _watches = watches;
+    if (_watches == nullptr)
+        return;
+    connect(_watches, &Watches::changed, this, [this] {
+        updateGeometry();
+        ScrollBlocksTo(_blocksScroll);
+        update();
+        NoteBlocksHeight();
+    });
+}
+
+qint64 TimelineView::WatchesEnd() const
+{
+    if (_watches == nullptr || _watches->ReadTo() < 0)
+        return -1;
+    return _watches->ReadTo() + 1;
+}
+
+void TimelineView::PaintWatches(QPainter& p, const QRectF& content)
+{
+    const QVector<WatchDef>& list = _watches->List();
+    const QVector<WatchSeries>& series = _watches->Series();
+    const Position& pos = _session.GetPosition();
+    const qint64 end = WatchesEnd();
+    const QFont nameFont = theme::Mono(10);
+    const QFontMetricsF nameMetrics(nameFont);
+    for (int w = 0; w < list.size(); ++w)
+    {
+        const WatchDef& def = list[w];
+        const double y = content.top() + 2 + w * kWatchRow;
+        if (w % 2 == 1)
+            p.fillRect(QRectF(_header, y, width() - _header, kWatchRow), theme::kGrid);
+        // The header: the name, the value at the playhead (the frame's start)
+        qint64 value = 0;
+        const bool known = _watches->ValueAt(w, pos.frame, value);
+        const QString valueText = known ? def.Text(value) : QStringLiteral("…");
+        p.setFont(nameFont);
+        const double valueWidth = nameMetrics.horizontalAdvance(valueText);
+        p.setPen(theme::kAccent);
+        p.drawText(QRectF(26, y, _header - 32, kWatchRow), Qt::AlignVCenter | Qt::AlignRight, valueText);
+        p.setPen(theme::kText);
+        p.drawText(QRectF(26, y, _header - 40 - valueWidth, kWatchRow), Qt::AlignVCenter | Qt::AlignLeft,
+                   nameMetrics.elidedText(def.name, Qt::ElideRight, static_cast<int>(_header - 40 - valueWidth)));
+
+        const QRectF track(_header, y + 3, width() - _header, kWatchRow - 6);
+        if (w >= series.size() || series[w].frames.isEmpty() || end < 0)
+        {
+            p.setFont(theme::Ui(10.5));
+            p.setPen(theme::kDim2);
+            const QString why = !_watches->Error().isEmpty() ? _watches->Error()
+                                : pos.history                ? QStringLiteral("reading…")
+                                                             : QStringLiteral("no history");
+            p.drawText(track.adjusted(10, 0, 0, 0), Qt::AlignVCenter | Qt::AlignLeft, why);
+            continue;
+        }
+        p.save();
+        p.setClipRect(QRectF(_header, y, width() - _header, kWatchRow), Qt::IntersectClip);
+        if (def.view == QLatin1String("graph"))
+            PaintWatchGraph(p, w, track, end);
+        else
+            PaintWatchValues(p, w, track, end);
+        p.restore();
+    }
+}
+
+void TimelineView::PaintWatchValues(QPainter& p, int watch, const QRectF& track, qint64 end)
+{
+    // A logic analyzer's bus: a segment per run of one value, slanted at each change, the value inside when it fits;
+    // runs narrower than kDense px join a hatched block
+    constexpr double kDense = 4;
+    const WatchDef& def = _watches->List()[watch];
+    const WatchSeries& s = _watches->Series()[watch];
+    const QColor line = kWatchColor;
+    const QColor fill = theme::Alpha(kWatchColor, theme::IsDark() ? 40 : 60);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setFont(theme::Mono(9.5));
+    const QFontMetricsF metrics(p.font());
+    const double mid = track.center().y();
+    double denseFrom = -1;
+    double denseTo = -1;
+    auto flushDense = [&] {
+        if (denseFrom < 0)
+            return;
+        const QRectF r(denseFrom, track.top(), std::max(2.0, denseTo - denseFrom), track.height());
+        p.fillRect(r, fill);
+        p.fillRect(r, QBrush(theme::Alpha(line, 170), Qt::BDiagPattern));
+        denseFrom = denseTo = -1;
+    };
+    const int first = std::max(0, s.RunAt(static_cast<qint64>(std::floor(FrameAt(_header)))));
+    for (int i = first; i < s.frames.size(); ++i)
+    {
+        const qint64 from = s.frames[i];
+        const qint64 to = i + 1 < s.frames.size() ? s.frames[i + 1] : end;
+        if (to <= from)
+            continue;
+        const double x0 = XOf(static_cast<double>(from));
+        const double x1 = XOf(static_cast<double>(to));
+        if (x0 > width())
+            break;
+        if (x1 - x0 < kDense)
+        {
+            if (denseFrom < 0)
+                denseFrom = x0;
+            denseTo = x1;
+            continue;
+        }
+        flushDense();
+        const double slant = std::min(3.0, (x1 - x0) / 4);
+        QPolygonF shape;
+        shape << QPointF(x0, mid) << QPointF(x0 + slant, track.top() + 0.5) << QPointF(x1 - slant, track.top() + 0.5)
+              << QPointF(x1, mid) << QPointF(x1 - slant, track.bottom() - 0.5) << QPointF(x0 + slant, track.bottom() - 0.5);
+        p.setPen(QPen(line, 1));
+        p.setBrush(fill);
+        p.drawPolygon(shape);
+        const QString text = def.Text(s.values[i]);
+        // The text stays in view while the run is wider than the view
+        const double left = std::max(x0 + slant + 2, static_cast<double>(_header) + 4);
+        const double right = std::min(x1 - slant - 2, static_cast<double>(width()) - 4);
+        if (right - left >= metrics.horizontalAdvance(text))
+        {
+            p.setPen(theme::kText);
+            p.drawText(QRectF(left, track.top(), right - left, track.height()), Qt::AlignVCenter | Qt::AlignLeft, text);
+        }
+    }
+    flushDense();
+}
+
+void TimelineView::PaintWatchGraph(QPainter& p, int watch, const QRectF& track, qint64 end)
+{
+    // A step line scaled to the value's range over what was read
+    const WatchSeries& s = _watches->Series()[watch];
+    const double span = static_cast<double>(s.max - s.min);
+    auto yOf = [&](qint64 v) {
+        return span <= 0 ? track.center().y()
+                         : track.bottom() - 0.5 - (track.height() - 1) * static_cast<double>(v - s.min) / span;
+    };
+    QPainterPath path;
+    const int first = std::max(0, s.RunAt(static_cast<qint64>(std::floor(FrameAt(_header)))));
+    for (int i = first; i < s.frames.size(); ++i)
+    {
+        const qint64 to = i + 1 < s.frames.size() ? s.frames[i + 1] : end;
+        const double x0 = std::max(XOf(static_cast<double>(s.frames[i])), static_cast<double>(_header) - 1);
+        const double x1 = std::min(XOf(static_cast<double>(to)), static_cast<double>(width()) + 1);
+        const double y = yOf(s.values[i]);
+        if (path.isEmpty())
+            path.moveTo(x0, y);
+        else
+            path.lineTo(x0, y);
+        path.lineTo(x1, y);
+        if (XOf(static_cast<double>(to)) > width())
+            break;
+    }
+    if (path.isEmpty())
+        return;
+    QPainterPath area = path;
+    area.lineTo(path.currentPosition().x(), track.bottom());
+    area.lineTo(path.elementAt(0).x, track.bottom());
+    area.closeSubpath();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.fillPath(area, theme::Alpha(kWatchColor, theme::IsDark() ? 35 : 50));
+    p.strokePath(path, QPen(kWatchColor, 1.5));
+}
+
+QPair<int, int> TimelineView::WatchHit(const QPointF& at) const
+{
+    if (_watches == nullptr || !BlockDrawn(Block::Watches) || BlockFolded(Block::Watches) || at.y() < BlocksTop())
+        return {-1, -1};
+    const QRectF r = BlockRect(Block::Watches);
+    const double y = at.y() - r.top() - kBlockTitle - 2;
+    if (y < 0 || at.y() >= r.bottom())
+        return {-1, -1};
+    const int watch = static_cast<int>(y / kWatchRow);
+    if (watch >= _watches->List().size())
+        return {-1, -1};
+    if (at.x() < _header || watch >= _watches->Series().size())
+        return {watch, -1};
+    // The nearest change within kReach px: its edge is at the start of the frame the value is new in
+    constexpr double kReach = 5;
+    const WatchSeries& s = _watches->Series()[watch];
+    int best = -1;
+    double bestDistance = kReach;
+    const int around = s.RunAt(static_cast<qint64>(std::llround(FrameAt(at.x()))));
+    for (int i = std::max(1, around - 2); i < s.frames.size() && i <= around + 3; ++i)
+    {
+        const double d = std::abs(XOf(static_cast<double>(s.frames[i])) - at.x());
+        if (d <= bestDistance)
+        {
+            best = i;
+            bestDistance = d;
+        }
+    }
+    return {watch, best};
+}
+
+QString TimelineView::WatchText(int watch, int change, double frame) const
+{
+    const WatchDef& def = _watches->List()[watch];
+    QString text = QStringLiteral("<b>%1</b> · %2%3")
+                       .arg(def.name.toHtmlEscaped(), def.Where(), def.size == 2 ? QStringLiteral(" (word)") : QString());
+    if (watch >= _watches->Series().size())
+        return text;
+    const WatchSeries& s = _watches->Series()[watch];
+    if (change >= 1)
+        return text + QStringLiteral("<br>%1 → %2 at the start of F %3 (written in F %4)<br>a click lands on the write")
+                          .arg(def.Text(s.values[change - 1]), def.Text(s.values[change]))
+                          .arg(s.frames[change])
+                          .arg(s.frames[change] - 1);
+    qint64 value = 0;
+    const auto at = static_cast<qint64>(std::floor(frame));
+    if (at < 0 || at >= WatchesEnd() || !s.At(at, value))
+        return text;
+    const int run = s.RunAt(at);
+    const qint64 to = run + 1 < s.frames.size() ? s.frames[run + 1] - 1 : WatchesEnd() - 1;
+    return text + QStringLiteral("<br>%1 over F %2 – %3").arg(def.Text(value)).arg(s.frames[run]).arg(to);
+}
+
+void TimelineView::GoToWrite(int watch, int change)
+{
+    if (_watches == nullptr || watch < 0 || watch >= _watches->Series().size())
+        return;
+    const WatchSeries& s = _watches->Series()[watch];
+    if (change < 1 || change >= s.frames.size())
+        return;
+    const WatchDef& def = _watches->List()[watch];
+    const qint64 frame = s.frames[change];
+    if (def.space != QLatin1String("cpu") || _finder == nullptr)
+    {
+        _session.MoveTo(frame);
+        return;
+    }
+    // The value is new at F's start: the write ran in F - 1. From that frame's start, the first write that changed it
+    _session.SeekExact(frame - 1, 0);
+    FindQuery query;
+    query.kind = QStringLiteral("mem");
+    query.addr = QStringLiteral("#%1").arg(def.address, 4, 16, QLatin1Char('0')).toUpper();
+    query.cond = QStringLiteral("changed");
+    query.word = def.size == 2;
+    query.exact = true;
+    _finder->Find(query, Finder::Mode::Next);
+}
+
+void TimelineView::EditWatch(int watch, const QString& address)
+{
+    if (_watches == nullptr || watch >= _watches->List().size())
+        return;
+    const bool adding = watch < 0;
+    if (adding && _watches->List().size() >= Watches::kMaxWatches)
+    {
+        QMessageBox::information(this, QStringLiteral("Add watch"),
+                                 QStringLiteral("At most %1 watches: remove one first.").arg(Watches::kMaxWatches));
+        return;
+    }
+    WatchDef def = adding ? WatchDef() : _watches->List()[watch];
+    if (adding && !address.isEmpty())
+    {
+        qint64 a = 0;
+        if (ParseNumber(address, a))
+            def.address = static_cast<int>(a);
+    }
+    QStringList taken;
+    for (const WatchDef& w : _watches->List())
+        if (adding || w.name != def.name)
+            taken.append(w.name);
+    if (!WatchDialog::Ask(this, def, taken, adding))
+        return;
+    if (adding)
+    {
+        _watches->Add(def);
+        SetBlockShown(Block::Watches, true);
+        SetBlockFolded(Block::Watches, false);
+        SetExpanded(true);
+        return;
+    }
+    _watches->Update(_watches->List()[watch].name, WatchChanges(_watches->List()[watch], def));
+}
+
+void TimelineView::WatchMenu(const QPoint& global, int watch)
+{
+    if (_watches == nullptr || watch < 0 || watch >= _watches->List().size())
+        return;
+    const WatchDef def = _watches->List()[watch];
+    const int count = static_cast<int>(_watches->List().size());
+    QMenu menu(this);
+    QAction* title = menu.addAction(QStringLiteral("%1 · %2").arg(def.name, def.Where()));
+    title->setEnabled(false);
+    menu.addSeparator();
+    menu.addAction(QStringLiteral("Edit…"), this, [this, watch] { EditWatch(watch); });
+    const bool graph = def.view == QLatin1String("graph");
+    menu.addAction(graph ? QStringLiteral("Show as values") : QStringLiteral("Show as graph"), this, [this, def, graph] {
+        _watches->Update(def.name, QJsonObject{{"view", graph ? QStringLiteral("values") : QStringLiteral("graph")}});
+    });
+    QMenu* format = menu.addMenu(QStringLiteral("Format"));
+    for (const char* f : {"dec", "hex", "bin"})
+    {
+        QAction* a = format->addAction(QLatin1String(f));
+        a->setCheckable(true);
+        a->setChecked(def.format == QLatin1String(f));
+        connect(a, &QAction::triggered, this,
+                [this, name = def.name, f] { _watches->Update(name, QJsonObject{{"format", QLatin1String(f)}}); });
+    }
+    menu.addSeparator();
+    menu.addAction(QStringLiteral("Move up"), this, [this, name = def.name, watch] { _watches->Move(name, watch - 1); })
+        ->setEnabled(watch > 0);
+    menu.addAction(QStringLiteral("Move down"), this, [this, name = def.name, watch] { _watches->Move(name, watch + 1); })
+        ->setEnabled(watch + 1 < count);
+    menu.addSeparator();
+    menu.addAction(QStringLiteral("Add watch…"), this, [this] { EditWatch(-1); })->setEnabled(count < Watches::kMaxWatches);
+    menu.addAction(QStringLiteral("Remove"), this, [this, name = def.name] { _watches->Remove(name); });
+    menu.exec(global);
+}
+
+/// endregion </Watches block>
+
+}  // namespace studio

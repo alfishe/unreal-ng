@@ -41,6 +41,9 @@ namespace ttd
     /// branch table writes it (its GUID, name, note, tags, pin, color). Per branch the last one wins
     constexpr uint8_t kBranchIndexMeta = 5;
     constexpr uint8_t kBranchMetaTrunk = 1;
+    /// A watch list record (TTD Studio G5): kind 6, flags 0, the list as EncodeTTDWatches writes it. The last one
+    /// wins; a build before G5 skips the kind
+    constexpr uint8_t kWatchesMeta = 6;
     constexpr const char* kCrashedRecordingsCleanupStep = "ttd-crashed-recordings";
     constexpr std::chrono::hours kCrashedRecordingKeep{24 * 7};
 

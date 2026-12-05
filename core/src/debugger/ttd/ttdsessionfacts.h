@@ -34,6 +34,8 @@ constexpr uint16_t kBookmarks = sessionstream::kBookmarks;     ///< 12
 constexpr uint16_t kBranchState = sessionstream::kHolderFirstFree + 1;
 /// 19: a recording folder's coverage part starts at this frame (U64), before its kCoverage record
 constexpr uint16_t kCoverageFrom = sessionstream::kCoverageFrom;
+/// 20: the session's watch list (TTD Studio G5, EncodeTTDWatches); written when the list is not empty
+constexpr uint16_t kWatches = sessionstream::kHolderFirstFree + 3;
 }  // namespace holderstream
 
 struct TTDSessionFacts
