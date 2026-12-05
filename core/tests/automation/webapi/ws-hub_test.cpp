@@ -659,6 +659,8 @@ TEST_F(WsHub_Test, ActivityIsTheOtherSurfacesActionsOnTheBoundInstanceAtMostTwen
     Advance(1000);
     ActionOrigin gui;
     _registry->Submit("test.rewind", ActionValue{}, _id, gui, [&](ActionResult) { done++; });
+    // its answer too: the worker's callback writes this frame's counter
+    ASSERT_TRUE(TestWait::ForExactly(done, 26));
     ASSERT_TRUE(TestWait::For([&] { return watcher.Ops("activity").size() >= 21; }));
     EXPECT_EQ(watcher.Ops("activity").back()["dropped"].asInt(), 5);
     _hub->Stop();

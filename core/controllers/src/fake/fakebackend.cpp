@@ -27,32 +27,47 @@ size_t FakeBackend::DeviceCount() const
     return _devices.size();
 }
 
+// The sink is told out of this backend's lock, as a real backend tells it from its own thread: the service holds its
+// lock while it asks a backend (Probe -> DeviceCount), so telling it under ours is the reverse order
+
 bool FakeBackend::Connect(const HostDeviceInfo& device)
 {
-    std::lock_guard<std::mutex> lock(_mutex);
-    if (_sink == nullptr || !_devices.insert(device.id).second)
-        return false;
+    IBackendSink* sink = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        if (_sink == nullptr || !_devices.insert(device.id).second)
+            return false;
+        sink = _sink;
+    }
     HostDeviceInfo info = device;
     info.backend = Name();
-    _sink->OnDeviceAdded(info);
+    sink->OnDeviceAdded(info);
     return true;
 }
 
 bool FakeBackend::Disconnect(const HostDeviceId& device)
 {
-    std::lock_guard<std::mutex> lock(_mutex);
-    if (_sink == nullptr || _devices.erase(device) == 0)
-        return false;
-    _sink->OnDeviceRemoved(device);
+    IBackendSink* sink = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        if (_sink == nullptr || _devices.erase(device) == 0)
+            return false;
+        sink = _sink;
+    }
+    sink->OnDeviceRemoved(device);
     return true;
 }
 
 bool FakeBackend::Set(const HostDeviceId& device, const std::string& control, float value, uint64_t hostTimeNs)
 {
-    std::lock_guard<std::mutex> lock(_mutex);
-    if (_sink == nullptr || _devices.count(device) == 0)
-        return false;
-    _sink->OnControl({device, control, value, hostTimeNs});
+    IBackendSink* sink = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        if (_sink == nullptr || _devices.count(device) == 0)
+            return false;
+        sink = _sink;
+    }
+    sink->OnControl({device, control, value, hostTimeNs});
     return true;
 }
 

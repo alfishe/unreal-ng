@@ -25,6 +25,7 @@
 /// presses and releases the right button on the host (host {R}, then {}). The
 /// machine sees L, L+R, L: left stays held until automation releases it.
 
+#include <condition_variable>
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -56,6 +57,8 @@ public:
     /// region <Devices>
     /// A mouse device of the machine. The device unregisters before it goes away
     void AddSink(IMouseSink* sink);
+    /// Returns once no other thread calls the sink any more (a dispatch copies the list and calls out of the lock):
+    /// its owner may free it right after. Never from inside a sink's callback
     void RemoveSink(IMouseSink* sink);
     /// Some device of the machine can be read: capturing the host mouse makes sense
     bool HasMouseDevice() const;
@@ -107,12 +110,30 @@ public:
 
 private:
     bool AcceptsHostEvents() const;
-    std::vector<IMouseSink*> Sinks() const;
+    /// The sinks, copied out of the lock (a sink may ask the manager back), with the dispatch counted until the copy
+    /// goes: RemoveSink waits for it, so no sink in the copy is freed while it is called
+    class SinkList
+    {
+    public:
+        explicit SinkList(const MouseManager& owner);
+        ~SinkList();
+        SinkList(const SinkList&) = delete;
+        SinkList& operator=(const SinkList&) = delete;
+        std::vector<IMouseSink*>::const_iterator begin() const { return _sinks.begin(); }
+        std::vector<IMouseSink*>::const_iterator end() const { return _sinks.end(); }
+
+    private:
+        const MouseManager& _owner;
+        std::vector<IMouseSink*> _sinks;
+    };
+    SinkList Sinks() const;
 
     EmulatorContext* _context = nullptr;
 
     mutable std::mutex _mutex;  // sinks and button sources: emulator, worker and automation threads
     std::vector<IMouseSink*> _sinks;
+    mutable unsigned _dispatching = 0;              // SinkList copies alive (under _mutex)
+    mutable std::condition_variable _dispatchDone;  // _dispatching went to 0
     uint8_t _hostPressed = 0;
     uint8_t _automationPressed = 0;
     uint8_t _controllersPressed = 0;

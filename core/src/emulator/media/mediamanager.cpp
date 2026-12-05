@@ -956,7 +956,7 @@ MediaResult MediaManager::SetWriteProtect(const std::string& slotId, bool on)
 
 MediaResult MediaManager::Rescan(const std::string& slotId, const RescanOptions& options)
 {
-    std::lock_guard<std::recursive_mutex> lock(_mutex);
+    std::unique_lock<std::recursive_mutex> lock(_mutex);
     auto it = _slots.find(slotId);
     if (it == _slots.end())
         return MediaResult::Fail(MediaError::UnknownSlot, "no slot '" + slotId + "' on this machine");
@@ -1019,6 +1019,9 @@ MediaResult MediaManager::Rescan(const std::string& slotId, const RescanOptions&
         again.disposition = Disposition::Discard;  // decided above
     }
 
+    // The insert goes through the coordinator, which takes its lock and the CPU before this manager's (PrepareMediaOp):
+    // holding _mutex into it is the reverse order, a cycle with any other media operation. Insert checks the slot again
+    lock.unlock();
     MediaResult inserted = Insert(slotId, std::move(fresh), again);
     inserted.report.insert(inserted.report.begin(), opened.report.begin(), opened.report.end());
     return inserted;

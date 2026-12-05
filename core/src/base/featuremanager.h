@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -332,7 +333,7 @@ private:
     // onTtdRecordingStopped) - not by the 'timetravel' feature toggle, which merely
     // arms the capture machinery. Masking needs no saved states: the stored feature
     // values are untouched and show through again once the lock is released.
-    mutable bool _ttdShortcutOverrideActive = false;
+    std::atomic<bool> _ttdShortcutOverrideActive{false};  ///< read without the lock (isTtdRecordingActive)
 
     /// Guards _features/_aliases/_dirty: the WebAPI/HTTP thread mutates them
     /// while the MessageCenter worker reads them (e.g. HudModel feature

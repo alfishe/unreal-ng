@@ -42,13 +42,21 @@
     #define UNREAL_NOINLINE __attribute__((noinline))
 #endif
 
+// gcc's interprocedural passes see through noinline (IPA-SRA turns a const reference into a value, moving the load into
+// the caller): a function that must do its own memory access takes noipa there too. clang has no such pass
+#if defined(__GNUC__) && !defined(__clang__)
+    #define UNREAL_NOIPA __attribute__((noipa))
+#else
+    #define UNREAL_NOIPA
+#endif
+
 #ifdef __cplusplus
 /// A live read of a scalar another thread writes, where a value one step older or newer is fine (a status read of a
 /// running machine: its frame, its clock multiplier). Never for containers or pointers to storage that can be freed;
 /// not for a bit-field either (the argument would be a copy read by the caller: read the word that holds it).
 /// tools/sanitize/tsan.supp allows it as `race_top:LiveRead`
 template <typename T>
-UNREAL_NOINLINE T LiveRead(const T& value)
+UNREAL_NOINLINE UNREAL_NOIPA T LiveRead(const T& value)
 {
     return value;
 }
