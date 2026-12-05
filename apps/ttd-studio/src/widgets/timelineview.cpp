@@ -416,7 +416,7 @@ double TimelineView::HeaderWidth() const
         // One branch: no tree, just the disclosure and its name (icon, name, pin), as narrow as that
         const Branch& b = rows[lanes.first().branch];
         const QString name = DisplayName(b.name);
-        return std::max(least, std::ceil(24 + kColorBar + 3 + 21 + nameMetrics.horizontalAdvance(name) +
+        return std::max(least, std::ceil(30 + kColorBar + 3 + 21 + nameMetrics.horizontalAdvance(name) +
                                          (b.pinned ? 16 : 0) + 12));
     }
     double widest = 0;
@@ -424,7 +424,7 @@ double TimelineView::HeaderWidth() const
     {
         const Branch& b = rows[lane.branch];
         const QString name = DisplayName(b.name);
-        const double w = 14 + lane.depth * 18 + 12 + kColorBar + 3 + 21 + nameMetrics.horizontalAdvance(name) + (b.pinned ? 16 : 0) +
+        const double w = 20 + lane.depth * 18 + 12 + kColorBar + 3 + 21 + nameMetrics.horizontalAdvance(name) + (b.pinned ? 16 : 0) +
                          8 + lengthMetrics.horizontalAdvance(QStringLiteral("%1 fr").arg(theme::Grouped(b.length))) +
                          12;
         widest = std::max(widest, w);
@@ -546,7 +546,7 @@ void TimelineView::paintEvent(QPaintEvent*)
         p.setPen(theme::kText);
         p.drawText(button.adjusted(7, 0, -16, 0), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("Tracks"));
         theme::DrawIcon(p, QStringLiteral("chevron-down"), QRectF(button.right() - 15, button.top(), 12, button.height()),
-                        10, theme::kDim);
+                        11, theme::kText);
     }
     PaintScrollBar(p);
     PaintHoverCard(p);
@@ -748,11 +748,10 @@ void TimelineView::PaintHeader(QPainter& p)
             p.drawRoundedRect(row.adjusted(2.5, 1.5, -2.5, -1.5), 4, 4);
         }
         const bool alone = _session.Lanes().size() == 1;  // the narrow column: icon and name only
-        const double indent = alone ? 12 : 14 + lane.depth * 18;
-        // The active branch's row opens and closes the blocks (E)
+        const double indent = alone ? 18 : 20 + lane.depth * 18;
+        // The active branch's row opens and closes the blocks (E): a button, not a bare glyph
         if (b.active)
-            theme::DrawIcon(p, _expanded ? QStringLiteral("chevron-down") : QStringLiteral("chevron-right"),
-                            QRectF(1, y, 12, kLaneHeight), 12, theme::kAccent);
+            PaintToggle(p, QRectF(2, y + (kLaneHeight - 16) / 2.0, 16, 16), _expanded);
         // Tree guide: an elbow from the parent
         if (lane.depth > 0)
         {
@@ -855,10 +854,21 @@ void TimelineView::PaintFilmstrip(QPainter& p)
         title.setLetterSpacing(QFont::AbsoluteSpacing, 1.2);
         p.setFont(title);
         p.setPen(theme::kDim);
-        p.drawText(QRectF(14, top, _header - 28, FilmHeight()), Qt::AlignVCenter | Qt::AlignLeft,
-                   QStringLiteral("FILMSTRIP"));
+        p.drawText(QRectF(14, top + 6, _header - 28, 18), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("FILMSTRIP"));
+        // The blocks' switch where the eye looks for it: under the strip's name
+        const QRectF button = BlocksButton();
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(QPen(_expanded ? theme::kAccent : theme::kLine2, 1));
+        p.setBrush(_expanded ? theme::Alpha(theme::kAccent, theme::IsDark() ? 40 : 50) : theme::kButton);
+        p.drawRoundedRect(button.adjusted(0.5, 0.5, -0.5, -0.5), 4, 4);
+        p.setRenderHint(QPainter::Antialiasing, false);
+        theme::DrawIcon(p, _expanded ? QStringLiteral("chevron-down") : QStringLiteral("chevron-right"),
+                        QRectF(button.left() + 4, button.top(), 14, button.height()), 12, theme::kText);
+        p.setFont(theme::Ui(10.5, QFont::Medium));
+        p.setPen(theme::kText);
+        p.drawText(button.adjusted(20, 0, -6, 0), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("Blocks"));
         const QString waiting = _thumbnails->Waiting();
-        if (!waiting.isEmpty() && _session.GetPosition().history)
+        if (!waiting.isEmpty() && _session.GetPosition().history && FilmHeight() > 80)
         {
             p.setFont(theme::Ui(10.5));
             p.setPen(theme::kDim2);
@@ -939,25 +949,36 @@ void TimelineView::PaintInputs(QPainter& p, const QRectF& content)
     {
         const InputRow& row = _inputRows[r];
         const double y = top + r * kInputRow + 2;
-        for (int index : row.spans)
+        // Holds that overlap (a chord, a key pressed while another is down) are one clip naming its controls, and so are
+        // clips closer than a few pixels at this zoom (a word typed: "L O A D")
+        QVector<InputRun> runs;
+        for (const InputRun& run : InputRuns(spans, row, pos.end))
         {
-            const InputSpan& s = spans[index];
-            const double x0 = XOf(static_cast<double>(s.from));
-            const double end = s.held ? static_cast<double>(std::max(pos.end, s.from + 1)) : static_cast<double>(s.to);
-            const double x1 = std::max(x0 + 2, XOf(end));
+            if (!runs.isEmpty() && XOf(static_cast<double>(run.from)) - XOf(static_cast<double>(runs.last().to)) < 4)
+            {
+                runs.last().to = std::max(runs.last().to, run.to);
+                runs.last().spans += run.spans;
+            }
+            else
+                runs.append(run);
+        }
+        for (const InputRun& run : runs)
+        {
+            const double x0 = XOf(static_cast<double>(run.from));
+            const double x1 = std::max(x0 + 2, XOf(static_cast<double>(run.to)));
             if (x1 < xMin || x0 > xMax)
                 continue;
-            QColor color = s.device == QLatin1String("keyboard") ? theme::kAccent : theme::kBranchFork;
+            QColor color = row.device == QLatin1String("keyboard") ? theme::kAccent : theme::kBranchFork;
             if (row.others)
                 color.setAlphaF(0.6);
-            if (index == _inputHover)
+            if (run.spans.contains(_inputHover))
                 color = color.lighter(130);
             p.setPen(Qt::NoPen);
             p.setBrush(color);
             const QRectF clip(std::max(x0, xMin), y, std::min(x1, xMax) - std::max(x0, xMin), kInputRow - 4);
             p.drawRoundedRect(clip, 2, 2);
-            // Its name inside when it fits (the merged row: each clip says which control it is)
-            const QString name = row.others ? s.device + QLatin1Char(' ') + s.control : s.control;
+            // Its controls inside when they fit (the merged row: with their devices)
+            const QString name = InputRunLabel(spans, run, row.others);
             if (clip.width() > clipMetrics.horizontalAdvance(name) + 8)
             {
                 p.setFont(clipFont);
@@ -991,6 +1012,29 @@ int TimelineView::InputHit(const QPointF& at) const
             return index;
     }
     return -1;
+}
+
+QString TimelineView::InputTextAt(const QPointF& at) const
+{
+    // Every hold of the pointed row under the pointer: a chord names each of its controls
+    const int hit = InputHit(at);
+    if (hit < 0)
+        return {};
+    const QVector<InputSpan>& spans = _session.InputSpans();
+    const double frame = FrameAt(at.x());
+    const double slack = 3 * _framesPerPx;
+    QStringList lines;
+    for (const InputRow& row : _inputRows)
+        if (row.spans.contains(hit))
+            for (int index : row.spans)
+            {
+                const InputSpan& s = spans[index];
+                const double end = s.held ? static_cast<double>(_session.GetPosition().end) : static_cast<double>(s.to);
+                if (frame >= static_cast<double>(s.from) - slack &&
+                    frame <= std::max(end, static_cast<double>(s.from)) + slack)
+                    lines.append(InputHoldText(index));
+            }
+    return lines.join(QLatin1Char('\n'));
 }
 
 QString TimelineView::InputHoldText(int span) const
@@ -1302,6 +1346,22 @@ QRectF TimelineView::TracksButton() const
     return QRectF(_header - 74, 6, 64, 18);
 }
 
+QRectF TimelineView::BlocksButton() const
+{
+    return QRectF(12, FilmTop() + 28, 74, 20);
+}
+
+void TimelineView::PaintToggle(QPainter& p, const QRectF& r, bool open)
+{
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(QPen(open ? theme::kAccent : theme::kLine2, 1));
+    p.setBrush(open ? theme::Alpha(theme::kAccent, theme::IsDark() ? 40 : 50) : theme::kButton);
+    p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3);
+    p.restore();
+    theme::DrawIcon(p, open ? QStringLiteral("chevron-down") : QStringLiteral("chevron-right"), r, 12, theme::kText);
+}
+
 QRectF TimelineView::Disclosure() const
 {
     // The active branch's row, the chevron at its left edge
@@ -1312,7 +1372,7 @@ QRectF TimelineView::Disclosure() const
             const double y = LaneY(i);
             if (y + kLaneHeight <= kLanesTop || y >= LanesBottom())
                 return {};
-            return QRectF(0, y, 14, kLaneHeight);
+            return QRectF(0, y, 20, kLaneHeight);
         }
     return {};
 }
@@ -1448,7 +1508,7 @@ void TimelineView::PaintBlockTitle(QPainter& p, Block block, const QRectF& row)
     p.setPen(QPen(theme::kLine, 1));
     p.drawLine(QPointF(0, row.top() + 0.5), QPointF(width(), row.top() + 0.5));
     theme::DrawIcon(p, BlockFolded(block) ? QStringLiteral("chevron-right") : QStringLiteral("chevron-down"),
-                    QRectF(4, row.top(), 12, row.height()), 10, theme::kDim2);
+                    QRectF(3, row.top(), 14, row.height()), 12, theme::kText);
     QFont title = theme::Ui(10, QFont::DemiBold);
     title.setLetterSpacing(QFont::AbsoluteSpacing, 1.2);
     p.setFont(title);
@@ -1786,7 +1846,7 @@ void TimelineView::mousePressEvent(QMouseEvent* event)
         TracksMenu(mapToGlobal(TracksButton().bottomLeft().toPoint()));
         return;
     }
-    if (Disclosure().contains(at))
+    if (Disclosure().contains(at) || (_header > 0 && _thumbnails != nullptr && BlocksButton().contains(at)))
     {
         SetExpanded(!_expanded);
         return;
@@ -1879,7 +1939,7 @@ void TimelineView::mouseMoveEvent(QMouseEvent* event)
     {
         _inputHover = hold;
         if (hold >= 0)
-            QToolTip::showText(event->globalPosition().toPoint(), InputHoldText(hold), this);
+            QToolTip::showText(event->globalPosition().toPoint(), InputTextAt(at), this);
         else
             QToolTip::hideText();
         update();

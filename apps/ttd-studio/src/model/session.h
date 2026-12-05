@@ -161,6 +161,7 @@ public:
     void ToEnd();
     /// Plays the history at the speed (0 stops); at a live, paused end, a forward play resumes the machine
     void SetSpeed(int speed);
+    /// Space / the play button: playing forward, pause; else play forward (never backward)
     void TogglePlay();
     void Pause();
     /// Records: a paused recording continues from the cursor (POST /ttd/resume; in the past that forks), without one

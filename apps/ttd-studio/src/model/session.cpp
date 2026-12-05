@@ -737,10 +737,12 @@ void Session::OnPlayTick()
 
 void Session::TogglePlay()
 {
-    if (_playing || _running)
+    // Play always plays forward (owner, 2026-12-04): forward it pauses; stopped or playing backward it plays forward,
+    // at the shuttle's forward rate (1x after a backward one)
+    if (_playing || _running || _speed > 0)
         Pause();
     else
-        SetSpeed(_speed != 0 ? 0 : _rate);
+        SetSpeed(_rate > 0 ? _rate : 1);
 }
 
 void Session::Pause()

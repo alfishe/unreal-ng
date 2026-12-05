@@ -120,7 +120,7 @@ public:
     static constexpr int kCounterRow = 24;
     static constexpr int kBlockHeader = 176;    // the header column is at least this wide when expanded
     static constexpr int kInputRow = 16;        // a control's row in it
-    static constexpr int kInputRows = 8;        // at most; more controls share the last row
+    static constexpr int kInputRows = 8;        // at most; more devices share the last row
 
     /// The input track's rows as drawn (empty: no hold recorded, no track)
     [[nodiscard]] const QVector<InputRow>& InputTrackRows() const
@@ -131,6 +131,8 @@ public:
     [[nodiscard]] int InputHit(const QPointF& at) const;
     /// What the hover over a hold says: the control, its press and release, its length
     [[nodiscard]] QString InputHoldText(int span) const;
+    /// What the hover over the input block says: every hold of the pointed row under the pointer, one per line
+    [[nodiscard]] QString InputTextAt(const QPointF& at) const;
     /// The phase under a point of the Phases block (index into the phases), -1 none
     [[nodiscard]] int PhaseHit(const QPointF& at) const;
     /// What the hover over a phase says
@@ -212,6 +214,10 @@ private:
     void WantActivity();
     [[nodiscard]] QRectF TracksButton() const;
     [[nodiscard]] QRectF Disclosure() const;
+    /// The "Blocks" button under the filmstrip's name: expands / collapses like E
+    [[nodiscard]] QRectF BlocksButton() const;
+    /// A small square button with a chevron (open: down, accent)
+    void PaintToggle(QPainter& p, const QRectF& r, bool open);
     void NoteBlocksHeight();
     void PaintBlocks(QPainter& p);
     void PaintBlockTitle(QPainter& p, Block block, const QRectF& row);
@@ -236,7 +242,7 @@ private:
     Session& _session;
     Activity* _activity = nullptr;
     bool _expanded = false;
-    bool _blockShown[kBlockCount] = {true, true, false};
+    bool _blockShown[kBlockCount] = {true, false, true};  // Phases (coarse regimes) on request
     bool _blockFolded[kBlockCount] = {false, false, false};
     QStringList _counters;      // chosen ids; empty: the default set
     double _blocksScroll = 0;

@@ -2,6 +2,7 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QStringList>
 
 #include <algorithm>
 
@@ -44,12 +45,11 @@ QVector<InputRow> InputRows(const QVector<InputSpan>& spans, int maxRows)
     QVector<InputRow> rows;
     auto rowOf = [&](const InputSpan& s) {
         for (int r = 0; r < rows.size(); ++r)
-            if (rows[r].device == s.device && rows[r].control == s.control)
+            if (rows[r].device == s.device)
                 return r;
         InputRow row;
         row.device = s.device;
-        row.control = s.control;
-        row.label = s.device == QLatin1String("keyboard") ? s.control : s.device + QLatin1Char(' ') + s.control;
+        row.label = s.device;
         rows.append(row);
         return static_cast<int>(rows.size()) - 1;
     };
@@ -70,6 +70,37 @@ QVector<InputRow> InputRows(const QVector<InputSpan>& spans, int maxRows)
         rows.append(rest);
     }
     return rows;
+}
+
+QVector<InputRun> InputRuns(const QVector<InputSpan>& spans, const InputRow& row, qint64 end)
+{
+    QVector<InputRun> runs;
+    for (int index : row.spans)  // time-sorted by press
+    {
+        const InputSpan& s = spans[index];
+        const qint64 to = s.held ? std::max(end, s.from + 1) : std::max(s.to, s.from);
+        if (!runs.isEmpty() && s.from <= runs.last().to)
+        {
+            runs.last().to = std::max(runs.last().to, to);
+            runs.last().spans.append(index);
+        }
+        else
+            runs.append({s.from, to, {index}});
+    }
+    return runs;
+}
+
+QString InputRunLabel(const QVector<InputSpan>& spans, const InputRun& run, bool withDevice)
+{
+    QStringList names;
+    for (int index : run.spans)
+    {
+        const InputSpan& s = spans[index];
+        const QString name = withDevice ? s.device + QLatin1Char(' ') + s.control : s.control;
+        if (!names.contains(name))
+            names.append(name);
+    }
+    return names.join(QLatin1Char(' '));
 }
 
 }  // namespace studio

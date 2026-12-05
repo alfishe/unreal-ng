@@ -19,7 +19,7 @@ the emulator restarts. From this host no token is needed; from another host the 
 
 | Key | Action |
 |-----|--------|
-| Space | play / pause (at the live end: run the machine) |
+| Space | play forward / pause (also while playing backward: it plays forward; at the live end: run the machine) |
 | ← / → (Shift: 50 frames) | step a frame |
 | Home / End | first / last frame |
 | J / K / L | shuttle backward / stop / forward (each press doubles, up to 16x) |
@@ -32,8 +32,8 @@ Timeline: wheel or pinch zooms around the pointer, Shift + wheel or a horizontal
 pans, a press or drag on the ruler or the active lane scrubs, a press on another branch's lane switches to it at that
 frame, a press on a row of the tree switches to that branch.
 
-Collapsed (the default) the timeline shows the branch lanes and a large filmstrip. Expanded (`E`, the chevron on the
-active branch's row, or the Tracks menu in the column's corner) a smaller filmstrip and the blocks under it: Input,
+Collapsed (the default) the timeline shows the branch lanes and a large filmstrip. Expanded (`E`, the *Blocks* button under the
+filmstrip's name, the chevron button on the active branch's row, or the Tracks menu in the column's corner) a smaller filmstrip and the blocks under it: Input,
 Phases, Counters, each shown or hidden in the Tracks menu, folded by a click on its title, its own menu on the title's
 `⋯` or a right click (the Counters menu picks the counters). A hidden or folded block asks the emulator nothing;
 Phases and Counters read `ttd/timeline` (the counters for the visible window only), never while recording.

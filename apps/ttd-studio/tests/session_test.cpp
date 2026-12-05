@@ -527,6 +527,27 @@ TEST(TtdStudioSession, PlayGoesAtTheShuttlesRate)
     EXPECT_EQ(a.session.Speed(), 4);
 }
 
+/// Play always plays forward: stopped after a backward shuttle, or while one runs, it goes forward at 1x
+TEST(TtdStudioSession, PlayAlwaysPlaysForward)
+{
+    Attached a;
+    a.session.MoveTo(200);
+    ASSERT_TRUE(a.connection.Answer("ttd/seek", 200,
+                                    QJsonObject{{"arrived_at", QJsonObject{{"frame", 200}, {"tinframe", 0}}},
+                                                {"state", "detached"}, {"halt_reason", "target"}}));
+    a.session.SetSpeed(-4);
+    ASSERT_EQ(a.session.Speed(), -4);
+    a.session.TogglePlay();
+    EXPECT_TRUE(a.session.Playing()) << "backward -> forward 1x, not a pause";
+    EXPECT_GT(a.session.Rate(), 0);
+    a.session.TogglePlay();
+    EXPECT_FALSE(a.session.Playing());
+    a.session.SetSpeed(-2);
+    a.session.SetSpeed(0);
+    a.session.TogglePlay();
+    EXPECT_TRUE(a.session.Playing()) << "stopped after a backward shuttle -> forward";
+}
+
 }  // namespace studio
 
 namespace studio
