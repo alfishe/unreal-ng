@@ -1,0 +1,266 @@
+<!doctype html>
+<!-- TTD Studio v4 mockup: Find, Why and Watch tracks (README §7.2-7.4) drawn in the look of the built app (dark
+     theme tokens of apps/ttd-studio/src/widgets/theme.cpp). States by the URL hash: #find (default), #why, #watch. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+@font-face { font-family: Inter; src: url(fonts/Inter-Regular.woff2); font-weight: 400; }
+@font-face { font-family: Inter; src: url(fonts/Inter-Medium.woff2); font-weight: 500; }
+@font-face { font-family: Inter; src: url(fonts/Inter-SemiBold.woff2); font-weight: 600; }
+@font-face { font-family: JBM; src: url(fonts/JetBrainsMono-Regular.woff2); font-weight: 400; }
+@font-face { font-family: JBM; src: url(fonts/JetBrainsMono-Medium.woff2); font-weight: 500; }
+@font-face { font-family: JBM; src: url(fonts/JetBrainsMono-Bold.woff2); font-weight: 700; }
+:root {
+  --canvas:#0a0b0c; --bg:#101113; --panel:#16181a; --panel2:#1b1e21; --sunk:#0d0e10; --line:#26292d; --line2:#34383d;
+  --text:#e9e7e4; --dim:#9b9995; --dim2:#6a6966; --accent:#f0a844; --on:#1a1206; --button:#1e2124; --well:#0c0d0f;
+  --main:#4167c4; --fork:#5a6069; --ok:#7fd39b; --warn:#e87070; --find:#5fb8e8; --why:#c89cf0;
+}
+* { box-sizing: border-box; }
+body { margin:0; width:1600px; height:1000px; background:var(--bg); color:var(--text); font:13px Inter; overflow:hidden;
+       position:relative; }
+.abs { position:absolute; }
+.mono { font-family:JBM; font-variant-numeric:tabular-nums; }
+.dim { color:var(--dim); } .dim2 { color:var(--dim2); }
+.cap { font:600 10px Inter; letter-spacing:1.2px; color:var(--dim); text-transform:uppercase; }
+.chip { display:inline-block; border:1px solid var(--line2); border-radius:5px; padding:2px 8px; font:500 12px JBM;
+        background:var(--panel2); }
+/* top bar */
+#top { left:0; top:0; width:1600px; height:40px; border-bottom:1px solid var(--line); display:flex; align-items:center;
+       gap:10px; padding:0 14px; }
+#top b { font:600 15px Inter; margin-right:6px; }
+/* program + inspector */
+#prog { left:0; top:40px; width:1060px; height:300px; border-right:1px solid var(--line); background:var(--panel); }
+#prog img { position:absolute; left:368px; top:34px; width:330px; height:236px; image-rendering:pixelated;
+            border:16px solid #1a1aa0; box-sizing:content-box; width:298px; height:204px; }
+#insp { left:1060px; top:40px; width:540px; height:300px; background:var(--panel); }
+.tabs { display:flex; gap:2px; padding:8px 12px 0; border-bottom:1px solid var(--line); }
+.tab { padding:6px 12px; font:600 11px Inter; letter-spacing:1px; color:var(--dim); text-transform:uppercase;
+       border-bottom:2px solid transparent; }
+.tab.on { color:var(--text); border-color:var(--accent); }
+.tab .n { font:500 10px JBM; background:var(--button); border-radius:8px; padding:1px 6px; margin-left:5px; color:var(--dim); }
+.list { padding:6px 0; }
+.hit { display:grid; grid-template-columns:96px 150px 1fr; gap:6px; padding:5px 14px; font:12px JBM; color:var(--dim); }
+.hit.sel { background:#1f2a33; color:var(--text); box-shadow:inset 3px 0 var(--find); }
+.hit .w { grid-column:2 / 4; font:11.5px Inter; color:var(--dim2); }
+.tree { padding:6px 10px; font:12px JBM; }
+.link { display:flex; align-items:center; gap:7px; height:22px; color:var(--dim); white-space:nowrap; }
+.link.sel { background:#251f2e; color:var(--text); box-shadow:inset 3px 0 var(--why); }
+.badge { font:600 9.5px Inter; letter-spacing:.5px; text-transform:uppercase; border-radius:3px; padding:1px 5px;
+         background:#2b2433; color:var(--why); min-width:62px; text-align:center; }
+.badge.stop { background:#2a2c2f; color:var(--dim2); }
+.btn { border:1px solid var(--line2); background:var(--button); border-radius:5px; padding:2px 8px; font:500 11px Inter;
+       color:var(--text); }
+/* transport */
+#trans { left:0; top:340px; width:1600px; height:52px; border-top:1px solid var(--line); border-bottom:1px solid var(--line);
+         display:flex; align-items:center; padding:0 18px; gap:18px; }
+#trans .tc { font:500 30px JBM; } #trans .tc span { color:var(--accent); }
+/* timeline */
+#tl { left:0; top:392px; width:1600px; height:582px; }
+#hdr { left:0; top:0; width:200px; height:582px; background:var(--panel); border-right:1px solid var(--line); }
+#findbar { left:0; top:0; width:1600px; height:36px; background:var(--panel2); border-bottom:1px solid var(--line);
+           display:flex; align-items:center; gap:8px; padding:0 12px; }
+.field { border:1px solid var(--line2); background:var(--well); border-radius:5px; padding:3px 9px; font:12px JBM;
+         color:var(--text); display:flex; align-items:center; gap:6px; }
+.field .k { font:500 11px Inter; color:var(--dim); }
+.sel-arrow::after { content:"▾"; color:var(--dim2); margin-left:6px; font-size:10px; }
+.kbd { font:500 10.5px JBM; color:var(--dim); border:1px solid var(--line2); border-radius:4px; padding:0 5px; }
+.ruler { left:200px; top:36px; width:1400px; height:28px; background:var(--panel2); border-bottom:1px solid var(--line); }
+.tick { position:absolute; top:4px; font:10.5px JBM; color:var(--dim); }
+.tick::before { content:""; position:absolute; left:-1px; top:14px; width:1px; height:10px; background:var(--line2); }
+.rowlabel { position:absolute; left:14px; font:500 11.5px JBM; color:var(--text); }
+.rowcap { position:absolute; left:14px; }
+.lane { position:absolute; height:8px; border-radius:4px; }
+.clip { position:absolute; height:12px; border-radius:2px; background:var(--accent); font:600 9px JBM; color:var(--on);
+        padding-left:4px; line-height:12px; overflow:hidden; }
+.bus { position:absolute; height:14px; font:500 10px JBM; color:var(--text); line-height:14px; text-align:center;
+       background:#22303a; clip-path:polygon(4px 0,calc(100% - 4px) 0,100% 50%,calc(100% - 4px) 100%,4px 100%,0 50%); }
+.bus.bad { background:#4a2622; color:#ffb3a7; }
+.bus.hex { background:#2a2f24; }
+.found { position:absolute; width:3px; height:12px; background:var(--find); opacity:.55; border-radius:1px; }
+.found.sel { opacity:1; width:3px; box-shadow:0 0 0 2px #0f3448; }
+.playhead { position:absolute; width:1px; background:var(--text); opacity:.85; }
+.flag { position:absolute; top:3px; background:var(--accent); color:var(--on); font:700 11px JBM; border-radius:4px;
+        padding:1px 7px; }
+.popup { position:absolute; background:var(--panel2); border:1px solid var(--line2); border-radius:8px;
+         box-shadow:0 12px 40px rgba(0,0,0,.55); }
+.menu div { padding:6px 16px; font:12.5px Inter; } .menu .hl { background:var(--accent); color:var(--on); }
+.menu hr { border:0; border-top:1px solid var(--line); margin:4px 0; }
+.note { position:absolute; font:500 12px Inter; color:var(--canvas); background:#ffe08a; border-radius:5px;
+        padding:4px 8px; box-shadow:0 4px 14px rgba(0,0,0,.4); }
+#status { left:0; top:974px; width:1600px; height:26px; border-top:1px solid var(--line); display:flex; align-items:center;
+          gap:26px; padding:0 16px; font:12px JBM; color:var(--dim); }
+</style>
+</head>
+<body>
+<div id="top" class="abs"><b>TTD Studio</b><span class="chip">instance zx1</span><span class="chip">2 branches</span>
+  <span class="chip">● detached</span><span style="flex:1"></span>
+  <span class="chip" style="color:var(--ok)">● ws://127.0.0.1:8090/api/v1/ws · 5 ms</span></div>
+
+<div id="prog" class="abs"><div class="abs cap" style="left:12px;top:10px">Program · the machine</div>
+  <div class="abs mono dim" style="right:14px;top:9px">F 1 204</div>
+  <img src="img/example.scr.png">
+  <div class="abs mono dim" style="left:12px;bottom:8px;font-size:11.5px">main · F 1 204 +31 516 T · 00:00:24.659</div></div>
+
+<!-- Inspector: Found (find state) / Why (why state) / Branch (watch state) -->
+<div id="insp" class="abs">
+  <div class="tabs"><div class="tab">Branch</div><div class="tab on" data-s="find">Found<span class="n">3</span></div>
+    <div class="tab" data-s="why watch">Found<span class="n">3</span></div>
+    <div class="tab on" data-s="why">Why</div><div class="tab" data-s="find watch">Why</div></div>
+  <div class="list" data-s="find">
+    <div class="abs dim" style="right:14px;top:44px;font-size:11.5px">lives #5C80 becomes 0 · main</div>
+    <div style="height:20px"></div>
+    <div class="hit"><span>  412:28 410</span><span>#8A3C dec_lives+3</span><span>ld (#5C80),a</span>
+      <span class="w">1 -> 0 · game over of the first life set (expected)</span></div>
+    <div class="hit sel"><span>1 204:31 516</span><span>#8A3C dec_lives+3</span><span>ld (#5C80),a</span>
+      <span class="w">1 -> 0 · the write that made "becomes 0" true</span></div>
+    <div class="hit"><span>2 077:30 902</span><span>#8A3C dec_lives+3</span><span>ld (#5C80),a</span>
+      <span class="w">1 -> 0</span></div>
+    <div style="padding:10px 14px;font-size:11.5px" class="dim2">Enter / F3 next · Shift+F3 previous · click: the playhead goes there ·
+      <span style="color:var(--dim)">Why? (Ctrl+Shift+F)</span> on a hit: where the value came from</div>
+  </div>
+  <div class="tree" data-s="why">
+    <div class="link" style="color:var(--text);font:600 12px Inter;height:26px">lives #5C80 = 0 at 1 204:31 516
+      <span style="flex:1"></span><span class="btn">Watch this</span></div>
+    <div class="link"><span class="badge">store</span>#5C80 = 0<span class="dim2">1204:31 516</span>#8A3C dec_lives+3<span class="dim2">ld (#5C80),a</span></div>
+    <div class="link" style="padding-left:16px"><span class="badge">computed</span>A = 0<span class="dim2">1204:31 505</span>#8A39 dec_lives<span class="dim2">dec a</span></div>
+    <div class="link" style="padding-left:32px"><span class="badge">load</span>A = 1<span class="dim2">1204:31 492</span>#8A36 dec_lives<span class="dim2">ld a,(#5C80)</span></div>
+    <div class="link sel" style="padding-left:48px"><span class="badge">store</span>#5C80 = 1<span class="dim2">1204:30 990</span>#8A3C dec_lives+3<span class="dim2">ld (#5C80),a</span></div>
+    <div class="link" style="padding-left:64px"><span class="badge">computed</span>A = 1<span class="dim2">1204:30 979</span>#8A39 dec_lives<span class="dim2">dec a</span></div>
+    <div class="link" style="padding-left:80px"><span class="badge">load</span>A = 2<span class="dim2">1204:30 966</span>#8A36 dec_lives<span class="dim2">ld a,(#5C80)</span></div>
+    <div class="link" style="padding-left:96px"><span class="badge">store</span>#5C80 = 2<span class="dim2">1150:28 402</span>#8A3C dec_lives+3</div>
+    <div class="link" style="padding-left:112px"><span class="badge stop">depth</span><span class="dim2">stopped at depth 7</span><span class="btn">Follow</span></div>
+    <div style="padding:8px 4px 0;font:11.5px Inter" class="dim2">Two stores in frame 1 204 (30 990 and 31 516): dec_lives ran twice in one frame.</div>
+  </div>
+  <div class="list" data-s="watch" style="padding:14px">
+    <div class="dim" style="font-size:12px;line-height:22px">Branch <b style="color:var(--text)">main</b> · F 0 – 2 431 · created by recording</div>
+  </div>
+</div>
+
+<div id="trans" class="abs"><div class="tc">00:00:24.<span>659</span></div>
+  <span class="chip">frame 1 204</span><span class="chip">t-state +31 516</span><span style="flex:1"></span>
+  <span class="dim mono" style="font-size:12px">◀◀ &nbsp; ◀ &nbsp; ▶ &nbsp; ▶▶</span><span style="flex:1"></span>
+  <span class="dim mono" style="font-size:12px">stopped · 50.00 fps</span></div>
+
+<div id="tl" class="abs">
+  <div id="hdr" class="abs"></div>
+  <!-- the find bar (Ctrl+F) -->
+  <div id="findbar" class="abs">
+    <span class="cap" style="color:var(--find)">Find</span>
+    <span class="field sel-arrow" data-s="find watch">Memory</span>
+    <span class="field sel-arrow" data-s="why" style="color:var(--why)">Why</span>
+    <span class="field"><span class="k">at</span>lives <span class="dim2">#5C80</span></span>
+    <span class="field sel-arrow" data-s="find watch">byte</span>
+    <span class="field sel-arrow" data-s="find watch">becomes</span>
+    <span class="field" data-s="find watch" style="width:52px">0</span>
+    <span class="field" data-s="why"><span class="k">moment</span>playhead 1 204:31 516</span>
+    <span class="btn" data-s="find watch">◀ Prev</span><span class="btn" data-s="find watch">Next ▶</span>
+    <span class="btn" data-s="find watch">All</span><span class="btn" data-s="why">Ask</span>
+    <span class="dim mono" data-s="find watch" style="font-size:11.5px;margin-left:8px">3 hits · searched F 0 – 2 431 · 41 ms</span>
+    <span class="dim mono" data-s="why" style="font-size:11.5px;margin-left:8px">9 links · 2 frames traced · 18 ms</span>
+    <span style="flex:1"></span><span class="kbd">Esc</span><span class="dim" style="font-size:11px">close</span>
+  </div>
+  <div class="ruler abs" id="ruler"></div>
+  <!-- header column rows -->
+  <div class="abs" style="left:0;top:64px;width:200px">
+    <div class="rowcap cap" style="top:1px;color:var(--find)">Found</div>
+    <div class="rowcap cap" style="top:17px;color:var(--why)">Why</div>
+    <div class="rowcap cap" style="top:42px">Branches 2</div>
+    <div class="rowlabel" style="top:62px;font-family:Inter;font-weight:600">▾ main <span class="dim2 mono" style="font-weight:400;font-size:10.5px;margin-left:30px">2 431 fr</span></div>
+    <div class="rowlabel" style="top:88px;left:30px;font-family:Inter;font-weight:600">try-left <span class="dim2 mono" style="font-weight:400;font-size:10.5px;margin-left:18px">640 fr</span></div>
+    <div class="rowcap cap" style="top:118px">Input</div>
+    <div class="rowlabel" style="top:136px">O</div><div class="rowlabel" style="top:152px">P</div>
+    <div class="rowlabel" style="top:168px">SPACE</div><div class="rowlabel" style="top:184px">kempston fire</div>
+    <div class="rowcap cap" style="top:212px">Watch</div>
+    <div class="abs" style="left:170px;top:208px;width:18px;height:18px;border:1px solid var(--line2);border-radius:4px;text-align:center;line-height:16px;color:var(--dim)">+</div>
+    <div class="rowlabel" style="top:234px">lives <span style="float:right;margin-left:60px;color:#ffb3a7">0</span></div>
+    <div class="rowlabel" style="top:254px">score <span style="margin-left:43px;color:var(--dim)">#0A40</span></div>
+    <div class="rowlabel" style="top:274px">player_x</div><div class="rowlabel" style="top:290px;color:var(--dim)" >&nbsp;&nbsp;graph<span style="margin-left:44px;color:var(--text)">118</span></div>
+    <div class="rowlabel" style="top:318px">level <span style="margin-left:52px;color:var(--dim)">3</span></div>
+    <div class="rowcap cap" style="top:356px">Filmstrip</div>
+  </div>
+  <div class="abs" id="area" style="left:200px;top:64px;width:1400px;height:518px;overflow:hidden"></div>
+</div>
+
+<!-- watch state: the add form and a watch's menu -->
+<div class="popup" data-s="watch" style="left:186px;top:560px;width:330px;padding:14px 16px">
+  <div class="cap" style="margin-bottom:10px">Add watch</div>
+  <div style="display:grid;grid-template-columns:76px 1fr;gap:8px 10px;align-items:center;font-size:12px">
+    <span class="dim">Address</span><span class="field">enemy_hp<span class="dim2">#5CA2 · label</span></span>
+    <span class="dim">Size</span><span><span class="chip" style="border-color:var(--accent)">byte</span> <span class="chip">word</span> <span class="dim" style="margin-left:8px">☐ signed</span></span>
+    <span class="dim">Format</span><span><span class="chip" style="border-color:var(--accent)">dec</span> <span class="chip">hex</span> <span class="chip">bin</span></span>
+    <span class="dim">View</span><span><span class="chip" style="border-color:var(--accent)">values</span> <span class="chip">graph</span></span>
+    <span class="dim">Name</span><span class="field">enemy_hp</span>
+  </div>
+  <div style="margin-top:10px;font-size:11px" class="dim2">kept with the recording · 4 of 16 used</div>
+  <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px"><span class="btn">Cancel</span>
+    <span class="btn" style="background:var(--accent);color:var(--on);border-color:var(--accent)">Add</span></div>
+</div>
+<div class="popup menu" data-s="watch" style="left:120px;top:900px;width:190px;padding:4px 0;top:640px;left:540px">
+  <div>Edit…</div><div class="hl">Why is it 0 here?</div><div>Find next change</div><hr><div>Move up</div><div>Move down</div><hr>
+  <div style="color:var(--warn)">Remove</div></div>
+
+<div id="status" class="abs"><span>position 24.66 s (-23.96 s to the end)</span><span>history 2 431 frames</span>
+  <span>2 branches</span><span style="flex:1"></span><span style="color:var(--ok)">● connected</span></div>
+
+<script>
+const area = document.getElementById('area'), ruler = document.getElementById('ruler');
+const W = 1400, F0 = 0, F1 = 2431, X = f => (f - F0) / (F1 - F0) * (W - 20) + 10;
+const el = (cls, css, html = '') => { const d = document.createElement('div'); d.className = cls; d.style.cssText = css;
+  d.innerHTML = html; area.appendChild(d); return d; };
+for (let f = 0; f <= 2400; f += 200) { const t = document.createElement('div'); t.className = 'tick';
+  t.style.left = X(f) + 'px'; const s = f / 50; t.textContent = `0:${String(Math.floor(s)).padStart(2,'0')}  ${f}`; ruler.appendChild(t); }
+// grid background of the rows
+for (const [y, h] of [[132,16],[164,16],[248,20],[288,26]]) el('abs', `left:0;top:${y}px;width:${W}px;height:${h}px;background:rgba(255,255,255,.035)`);
+// Found ticks
+for (const [f, sel] of [[412,0],[1204,1],[2077,0]]) el('found' + (sel ? ' sel' : ''), `left:${X(f)-1}px;top:2px`);
+// lanes
+el('lane', `left:${X(0)}px;top:66px;width:${X(2431)-X(0)}px;background:var(--main)`);
+el('lane', `left:${X(1650)}px;top:92px;width:${X(2290)-X(1650)}px;height:6px;background:var(--fork)`);
+el('abs', `left:${X(1650)}px;top:70px;width:1px;height:24px;background:#5a6069`);
+// input clips
+const clips = { 136:[[60,140],[300,420],[900,1000],[1180,1230],[1700,1760]], 152:[[150,290],[520,700],[1240,1300],[1900,2050]],
+  168:[[10,30],[480,500],[1100,1110],[1500,1515],[2200,2215]], 184:[[700,900],[1150,1215],[2100,2300]] };
+const names = {136:'O',152:'P',168:'SPACE',184:'fire'};
+for (const y in clips) for (const [a, b] of clips[y]) el('clip', `left:${X(a)}px;top:${+y-2}px;width:${X(b)-X(a)}px;${y==184?'background:#5a6069':''}`, X(b)-X(a) > 26 ? names[y] : '');
+// watch: lives (values), score (hex values), player_x (graph), level (values)
+const bus = (y, segs, extra = '') => { for (const [a, b, v, c] of segs) el('bus ' + (c || ''), `left:${X(a)}px;top:${y}px;width:${X(b)-X(a)-1}px;${extra}`, X(b)-X(a) > 20 ? v : ''); };
+bus(232, [[0,412,'3'],[412,413,'',],[413,1150,'2'],[1150,1204,'2'],[1204,1700,'0','bad'],[1700,2077,'3'],[2077,2431,'0','bad']]);
+bus(252, [[0,300,'0000','hex'],[300,620,'0150','hex'],[620,980,'0300','hex'],[980,1400,'0A40','hex'],[1400,1900,'0C10','hex'],[1900,2431,'1220','hex']]);
+// graph: a step line
+const pts = []; let v = 60; for (let f = 0; f <= 2431; f += 18) { v += Math.round(Math.sin(f / 97) * 9 + Math.cos(f / 41) * 5); v = Math.max(8, Math.min(230, v)); pts.push([X(f), 300 - v / 240 * 26]); }
+const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('width', W); svg.setAttribute('height', 518);
+svg.style.cssText = 'position:absolute;left:0;top:0';
+let d = ''; pts.forEach(([x, y], i) => { d += i ? `H${x.toFixed(1)}V${y.toFixed(1)}` : `M${x.toFixed(1)},${y.toFixed(1)}`; });
+svg.innerHTML = `<path d="${d}" fill="none" stroke="#7fd39b" stroke-width="1.4"/>` +
+  `<line x1="0" x2="${W}" y1="300.5" y2="300.5" stroke="#26292d"/>`;
+area.appendChild(svg);
+bus(312, [[0,620,'1'],[620,1420,'2'],[1420,2431,'3']]);
+// filmstrip
+for (let i = 0; i < 22; i++) el('abs', `left:${10 + i * 63}px;top:362px;width:60px;height:46px;background:#0d0e10;border:1px solid #1d2023;` +
+  `background-image:url(img/example.scr.png);background-size:cover;opacity:${i % 3 ? .55 : .8}`);
+const state = (location.hash || '#find').slice(1);
+document.body.className = state;
+document.querySelectorAll('[data-s]').forEach(e => { if (!e.dataset.s.split(' ').includes(state)) e.style.display = 'none'; });
+// why state: links as dots joined on the Why row
+if (location.hash === '#why') {
+  const links = [[1150,0],[1204,1],[1204.4,0]];
+  const sv = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); sv.setAttribute('width', W); sv.setAttribute('height', 40);
+  sv.style.cssText = 'position:absolute;left:0;top:0';
+  sv.innerHTML = `<path d="M${X(1150)},24 C${X(1170)},16 ${X(1190)},16 ${X(1203)},24" stroke="#c89cf0" fill="none" stroke-width="1.3" opacity=".8"/>` +
+    `<circle cx="${X(1150)}" cy="24" r="4" fill="#c89cf0" opacity=".7"/>` +
+    `<circle cx="${X(1203)}" cy="24" r="4" fill="#c89cf0" stroke="#fff" stroke-width="1.5"/>` +
+    `<circle cx="${X(1206)}" cy="24" r="4" fill="#c89cf0"/>`;
+  area.appendChild(sv);
+  el('note', `left:${X(1150) - 150}px;top:2px`, '3 links in frame 1 204 · 1 at 1 150');
+}
+if (location.hash === '#watch') {
+  el('note', `left:${X(1204) + 10}px;top:226px`, 'click a change: the playhead lands on the write');
+}
+// the playhead
+el('playhead', `left:${X(1204)}px;top:0;height:410px`);
+const flag = document.createElement('div'); flag.className = 'flag'; flag.textContent = 'F 1 204';
+flag.style.left = (X(1204) - 32) + 'px'; ruler.appendChild(flag);
+</script>
+</body>
+</html>

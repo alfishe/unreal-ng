@@ -1,0 +1,222 @@
+<!doctype html>
+<!-- TTD Studio v5 mockup: the timeline collapsed (lanes + filmstrip) and expanded (blocks of tracks), README §7.0,
+     7.5, 7.6. State by the URL hash: #collapsed (default), #expanded. Dark theme tokens of the built app. -->
+<html><head><meta charset="utf-8"><style>
+@font-face { font-family: Inter; src: url(fonts/Inter-Regular.woff2); font-weight: 400; }
+@font-face { font-family: Inter; src: url(fonts/Inter-Medium.woff2); font-weight: 500; }
+@font-face { font-family: Inter; src: url(fonts/Inter-SemiBold.woff2); font-weight: 600; }
+@font-face { font-family: JBM; src: url(fonts/JetBrainsMono-Regular.woff2); font-weight: 400; }
+@font-face { font-family: JBM; src: url(fonts/JetBrainsMono-Medium.woff2); font-weight: 500; }
+@font-face { font-family: JBM; src: url(fonts/JetBrainsMono-Bold.woff2); font-weight: 700; }
+:root {
+  --canvas:#0a0b0c; --bg:#101113; --panel:#16181a; --panel2:#1b1e21; --sunk:#0d0e10; --line:#26292d; --line2:#34383d;
+  --text:#e9e7e4; --dim:#9b9995; --dim2:#6a6966; --accent:#f0a844; --on:#1a1206; --button:#1e2124; --well:#0c0d0f;
+  --main:#4167c4; --fork:#5a6069; --ok:#7fd39b; --warn:#e87070; --find:#5fb8e8; --why:#c89cf0;
+}
+* { box-sizing: border-box; }
+body { margin:0; width:1600px; height:1100px; background:var(--bg); color:var(--text); font:13px Inter; overflow:hidden;
+       position:relative; }
+.abs { position:absolute; }
+.mono { font-family:JBM; font-variant-numeric:tabular-nums; }
+.dim { color:var(--dim); } .dim2 { color:var(--dim2); }
+.cap { font:600 10px Inter; letter-spacing:1.2px; color:var(--dim); text-transform:uppercase; }
+.chip { display:inline-block; border:1px solid var(--line2); border-radius:5px; padding:2px 8px; font:500 12px JBM;
+        background:var(--panel2); }
+/* top bar */
+#top { left:0; top:0; width:1600px; height:40px; border-bottom:1px solid var(--line); display:flex; align-items:center;
+       gap:10px; padding:0 14px; }
+#top b { font:600 15px Inter; margin-right:6px; }
+/* program + inspector */
+#prog { left:0; top:40px; width:1060px; height:300px; border-right:1px solid var(--line); background:var(--panel); }
+#prog img { position:absolute; left:368px; top:34px; width:330px; height:236px; image-rendering:pixelated;
+            border:16px solid #1a1aa0; box-sizing:content-box; width:298px; height:204px; }
+#insp { left:1060px; top:40px; width:540px; height:300px; background:var(--panel); }
+.tabs { display:flex; gap:2px; padding:8px 12px 0; border-bottom:1px solid var(--line); }
+.tab { padding:6px 12px; font:600 11px Inter; letter-spacing:1px; color:var(--dim); text-transform:uppercase;
+       border-bottom:2px solid transparent; }
+.tab.on { color:var(--text); border-color:var(--accent); }
+.tab .n { font:500 10px JBM; background:var(--button); border-radius:8px; padding:1px 6px; margin-left:5px; color:var(--dim); }
+.list { padding:6px 0; }
+.hit { display:grid; grid-template-columns:96px 150px 1fr; gap:6px; padding:5px 14px; font:12px JBM; color:var(--dim); }
+.hit.sel { background:#1f2a33; color:var(--text); box-shadow:inset 3px 0 var(--find); }
+.hit .w { grid-column:2 / 4; font:11.5px Inter; color:var(--dim2); }
+.tree { padding:6px 10px; font:12px JBM; }
+.link { display:flex; align-items:center; gap:7px; height:22px; color:var(--dim); white-space:nowrap; }
+.link.sel { background:#251f2e; color:var(--text); box-shadow:inset 3px 0 var(--why); }
+.badge { font:600 9.5px Inter; letter-spacing:.5px; text-transform:uppercase; border-radius:3px; padding:1px 5px;
+         background:#2b2433; color:var(--why); min-width:62px; text-align:center; }
+.badge.stop { background:#2a2c2f; color:var(--dim2); }
+.btn { border:1px solid var(--line2); background:var(--button); border-radius:5px; padding:2px 8px; font:500 11px Inter;
+       color:var(--text); }
+/* transport */
+#trans { left:0; top:340px; width:1600px; height:52px; border-top:1px solid var(--line); border-bottom:1px solid var(--line);
+         display:flex; align-items:center; padding:0 18px; gap:18px; }
+#trans .tc { font:500 30px JBM; } #trans .tc span { color:var(--accent); }
+/* timeline */
+#tl { left:0; top:392px; width:1600px; height:582px; }
+#hdr { left:0; top:0; width:200px; height:582px; background:var(--panel); border-right:1px solid var(--line); }
+#findbar { left:0; top:0; width:1600px; height:36px; background:var(--panel2); border-bottom:1px solid var(--line);
+           display:flex; align-items:center; gap:8px; padding:0 12px; }
+.field { border:1px solid var(--line2); background:var(--well); border-radius:5px; padding:3px 9px; font:12px JBM;
+         color:var(--text); display:flex; align-items:center; gap:6px; }
+.field .k { font:500 11px Inter; color:var(--dim); }
+.sel-arrow::after { content:"▾"; color:var(--dim2); margin-left:6px; font-size:10px; }
+.kbd { font:500 10.5px JBM; color:var(--dim); border:1px solid var(--line2); border-radius:4px; padding:0 5px; }
+.ruler { left:200px; top:36px; width:1400px; height:28px; background:var(--panel2); border-bottom:1px solid var(--line); }
+.tick { position:absolute; top:4px; font:10.5px JBM; color:var(--dim); }
+.tick::before { content:""; position:absolute; left:-1px; top:14px; width:1px; height:10px; background:var(--line2); }
+.rowlabel { position:absolute; left:14px; font:500 11.5px JBM; color:var(--text); }
+.rowcap { position:absolute; left:14px; }
+.lane { position:absolute; height:8px; border-radius:4px; }
+.clip { position:absolute; height:12px; border-radius:2px; background:var(--accent); font:600 9px JBM; color:var(--on);
+        padding-left:4px; line-height:12px; overflow:hidden; }
+.bus { position:absolute; height:14px; font:500 10px JBM; color:var(--text); line-height:14px; text-align:center;
+       background:#22303a; clip-path:polygon(4px 0,calc(100% - 4px) 0,100% 50%,calc(100% - 4px) 100%,4px 100%,0 50%); }
+.bus.bad { background:#4a2622; color:#ffb3a7; }
+.bus.hex { background:#2a2f24; }
+.found { position:absolute; width:3px; height:12px; background:var(--find); opacity:.55; border-radius:1px; }
+.found.sel { opacity:1; width:3px; box-shadow:0 0 0 2px #0f3448; }
+.playhead { position:absolute; width:1px; background:var(--text); opacity:.85; }
+.flag { position:absolute; top:3px; background:var(--accent); color:var(--on); font:700 11px JBM; border-radius:4px;
+        padding:1px 7px; }
+.popup { position:absolute; background:var(--panel2); border:1px solid var(--line2); border-radius:8px;
+         box-shadow:0 12px 40px rgba(0,0,0,.55); }
+.menu div { padding:6px 16px; font:12.5px Inter; } .menu .hl { background:var(--accent); color:var(--on); }
+.menu hr { border:0; border-top:1px solid var(--line); margin:4px 0; }
+.note { position:absolute; font:500 12px Inter; color:var(--canvas); background:#ffe08a; border-radius:5px;
+        padding:4px 8px; box-shadow:0 4px 14px rgba(0,0,0,.4); }
+#status { left:0; top:974px; width:1600px; height:26px; border-top:1px solid var(--line); display:flex; align-items:center;
+          gap:26px; padding:0 16px; font:12px JBM; color:var(--dim); }
+</style>
+<style>
+.bh { white-space:nowrap; position:absolute; left:8px; font:600 10.5px Inter; letter-spacing:1.1px; text-transform:uppercase; color:var(--dim); }
+.bh .tw { color:var(--dim2); margin-right:5px; font-size:9px; }
+.bh .n { font:500 10px JBM; color:var(--dim2); letter-spacing:0; margin-left:6px; text-transform:none; }
+.bh .m { position:absolute; left:166px; color:var(--dim2); letter-spacing:0; }
+.sub { white-space:nowrap; position:absolute; left:26px; font:500 11px JBM; color:var(--text); }
+.sub .v { position:absolute; left:110px; color:var(--dim); }
+.sep { position:absolute; left:0; width:1600px; height:1px; background:var(--line); }
+</style></head>
+<body>
+<div id="top" class="abs"><b>TTD Studio</b><span class="chip">instance zx1</span><span class="chip">2 branches</span>
+  <span class="chip">● detached</span><span style="flex:1"></span>
+  <span class="chip" style="color:var(--ok)">● ws://127.0.0.1:8090/api/v1/ws · 5 ms</span></div>
+
+<div id="prog" class="abs"><div class="abs cap" style="left:12px;top:10px">Program · the machine</div>
+  <div class="abs mono dim" style="right:14px;top:9px">F 1 204</div>
+  <img src="img/example.scr.png">
+  <div class="abs mono dim" style="left:12px;bottom:8px;font-size:11.5px">main · F 1 204 +31 516 T · 00:00:24.659</div></div>
+
+<div id="insp" class="abs">
+  <div class="tabs"><div class="tab on">Branch</div><div class="tab">Found</div><div class="tab">Why</div></div>
+  <div style="padding:12px 14px;display:grid;grid-template-columns:96px 1fr;gap:6px;font-size:12.5px">
+    <span class="dim">Branch</span><span><b>main</b></span><span class="dim">Length</span><span class="mono">2 431 frames · 48.62 s</span>
+    <span class="dim">Created by</span><span>recording</span><span class="dim">Children</span><span>try-left at F 1 650</span>
+    <span class="dim">Watches</span><span class="mono">lives, score <span class="dim2">· kept with the recording</span></span></div>
+</div>
+<div id="trans" class="abs"><div class="tc">00:00:24.<span>659</span></div>
+  <span class="chip">frame 1 204</span><span class="chip">t-state +31 516</span><span style="flex:1"></span>
+  <span class="dim mono" style="font-size:12px">◀◀ &nbsp; ◀ &nbsp; ▶ &nbsp; ▶▶</span><span style="flex:1"></span>
+  <span class="dim mono" style="font-size:12px">stopped · 50.00 fps</span></div>
+<div id="tl" class="abs" style="height:682px">
+  <div id="hdr" class="abs" style="height:682px"></div>
+  <div class="abs" style="left:0;top:0;width:200px;height:28px;border-bottom:1px solid var(--line);background:var(--panel2)">
+    <span class="cap" style="position:absolute;left:12px;top:8px">Tracks</span>
+    <span class="btn" style="position:absolute;left:118px;top:4px">Tracks ▾</span></div>
+  <div class="ruler abs" id="ruler" style="top:0"></div>
+  <div class="abs" id="hcol" style="left:0;top:28px;width:200px;height:654px"></div>
+  <div class="abs" id="area" style="left:200px;top:28px;width:1400px;height:654px;overflow:hidden"></div>
+</div>
+<div id="status" class="abs" style="top:1074px"><span>position 24.66 s (-23.96 s to the end)</span><span>history 2 431 frames</span>
+  <span>2 branches</span><span style="flex:1"></span><span id="calls"></span><span style="color:var(--ok)">● connected</span></div>
+<script>
+const state = (location.hash || '#collapsed').slice(1);
+const area = document.getElementById('area'), hcol = document.getElementById('hcol'), ruler = document.getElementById('ruler');
+const W = 1400, F1 = 2431, X = f => f / F1 * (W - 20) + 10;
+const add = (par, cls, css, html = '') => { const d = document.createElement('div'); d.className = cls; d.style.cssText = css;
+  d.innerHTML = html; par.appendChild(d); return d; };
+const A = (cls, css, html) => add(area, cls, css, html), H = (cls, css, html) => add(hcol, cls, css, html);
+for (let f = 0; f <= 2400; f += 200) add(ruler, 'tick', `left:${X(f)}px`, `0:${String(f / 50).padStart(2, '0')}  ${f}`);
+let y = 6;
+// markers line
+for (const [f, t, c] of [[260, 'PART loader', '#7fd39b'], [610, 'tape stop', '#5fb8e8'], [1650, 'FORK try-left', '#c89cf0'], [1204, 'USER lives?', '#f0a844']])
+  A('abs', `left:${X(f)}px;top:${y}px;font:600 10.5px JBM;color:${c};white-space:nowrap`, '◆ ' + t);
+H('bh', `top:${y}px`, 'Markers');
+y += 22;
+// branches
+const exp = state === 'expanded';
+H('sub', `top:${y + 2}px;left:10px;font-family:Inter;font-weight:600`, `<span style="color:var(--accent)">${exp ? '▾' : '▸'}</span> main <span class="v" style="left:110px">2 431 fr</span>`);
+A('lane', `left:${X(0)}px;top:${y + 6}px;width:${X(2431) - X(0)}px;background:var(--main)`);
+y += 26;
+H('sub', `top:${y + 2}px;left:30px;font-family:Inter;font-weight:600`, 'try-left <span class="v" style="left:90px">640 fr</span>');
+A('abs', `left:${X(1650)}px;top:${y - 18}px;width:1px;height:24px;background:#5a6069`);
+A('lane', `left:${X(1650)}px;top:${y + 6}px;width:${X(2290) - X(1650)}px;height:6px;background:var(--fork)`);
+y += 28;
+// filmstrip
+const fh = exp ? 46 : 120, fw = exp ? 62 : 160;
+H('bh', `top:${y + 4}px`, 'Filmstrip');
+for (let x = 10; x < W - 10; x += fw + 3) A('abs', `left:${x}px;top:${y}px;width:${fw}px;height:${fh}px;border:1px solid #1d2023;` +
+  `background:#0d0e10 url(img/example.scr.png) center/cover;opacity:${(x / (fw + 3)) % 3 < 1 ? .9 : .6}`);
+y += fh + 8;
+const playTop = 0;
+if (!exp) {
+  add(document.getElementById('area'), 'abs', `left:${X(1204) + 12}px;top:${y + 6}px;font:12px Inter;color:var(--dim)`,
+    '▸ main (or <span class="kbd">E</span>) opens the blocks: input, phases, find, watches, counters, memory');
+  H('abs', `left:12px;top:${y + 4}px;font:11.5px Inter;color:var(--dim2);width:180px`, '5 blocks hidden');
+  document.getElementById('calls').textContent = 'calls: branches, thumbnails';
+} else {
+  document.getElementById('calls').textContent = 'calls: inputs, timeline, memory-series, activity (visible window)';
+  const block = (name, n, h, menu, draw, folded) => {
+    add(area, 'sep', `top:${y}px;left:0`); add(hcol, 'sep', `top:${y}px`);
+    H('bh', `top:${y + 5}px`, `<span class="tw">${folded ? '▸' : '▾'}</span>${name}<span class="n">${n}</span><span class="m">${menu}</span>`);
+    const y0 = y; y += folded ? 22 : 22 + h; draw && draw(y0, folded);
+  };
+  block('Input', '4', 4 * 14 + 2, '⋯', y0 => {
+    const rows = [['O', [[60,140],[300,420],[900,1000],[1180,1230],[1700,1760]]], ['P', [[150,290],[520,700],[1240,1300],[1900,2050]]],
+                  ['SPACE', [[10,30],[480,500],[1100,1110],[1500,1515],[2200,2215]]], ['fire', [[700,900],[1150,1215],[2100,2300]]]];
+    rows.forEach(([k, cl], i) => { H('sub', `top:${y0 + 22 + i * 14}px`, k);
+      cl.forEach(([a, b]) => A('clip', `left:${X(a)}px;top:${y0 + 22 + i * 14}px;width:${X(b) - X(a)}px;height:11px;line-height:11px;${k == 'fire' ? 'background:#5a6069' : ''}`, X(b) - X(a) > 24 ? k : '')); });
+  });
+  block('Phases', '', 18, '⋯', y0 => {
+    for (const [a, b, t, c] of [[0, 260, 'boot', '#1f3326'], [260, 610, 'tape load', '#1d2b36'], [610, 1650, 'level 1', '#2f2533'], [1650, 2431, 'level 2', '#33291d']])
+      A('abs', `left:${X(a)}px;top:${y0 + 22}px;width:${X(b) - X(a) - 2}px;height:15px;background:${c};font:500 10px JBM;color:var(--dim);padding-left:6px;line-height:15px`, t);
+  });
+  block('Find', '3 · lives = 0', 0, '⋯', y0 => {
+    for (const f of [412, 1204, 2077]) A('found' + (f == 1204 ? ' sel' : ''), `left:${X(f) - 1}px;top:${y0 + 5}px`);
+  }, true);
+  block('Watches', '2', 2 * 20, '+', y0 => {
+    const bus = (yy, segs, extra) => segs.forEach(([a, b, v, c]) => A('bus ' + (c || ''), `left:${X(a)}px;top:${yy}px;width:${X(b) - X(a) - 1}px;${extra || ''}`, X(b) - X(a) > 20 ? v : ''));
+    H('sub', `top:${y0 + 22}px`, 'lives <span class="v" style="color:#ffb3a7">0</span>');
+    bus(y0 + 22, [[0,412,'3'],[413,1150,'2'],[1150,1204,'2'],[1204,1700,'0','bad'],[1700,2077,'3'],[2077,2431,'0','bad']]);
+    H('sub', `top:${y0 + 42}px`, 'score <span class="v">#0A40</span>');
+    bus(y0 + 42, [[0,300,'0000','hex'],[300,620,'0150','hex'],[620,980,'0300','hex'],[980,1400,'0A40','hex'],[1400,1900,'0C10','hex'],[1900,2431,'1220','hex']]);
+  });
+  block('Counters', '3', 3 * 24, '⋯', y0 => {
+    const cs = [['OUT #FE', '#f0a844', f => f > 260 && f < 610 ? 0.9 + 0.1 * Math.sin(f) : 0.08 + 0.05 * Math.abs(Math.sin(f / 7))],
+                ['OUT AY', '#5fb8e8', f => f < 610 ? 0 : 0.45 + 0.35 * Math.abs(Math.sin(f / 23))],
+                ['RAM changed', '#e86fd8', f => f > 260 && f < 610 ? 0.75 : f > 610 ? 0.25 + 0.2 * Math.abs(Math.sin(f / 11)) : 0.02]];
+    cs.forEach(([n, c, fn], i) => { const yy = y0 + 24 + i * 24; H('sub', `top:${yy + 4}px`, n);
+      for (let x = 10; x < W - 10; x += 4) { const f = (x - 10) / (W - 20) * F1, v = fn(f);
+        if (v > 0.01) A('abs', `left:${x}px;top:${yy + 20 - v * 19}px;width:3px;height:${v * 19}px;background:${c};opacity:.8`); } });
+  });
+  block('Memory', 'CPU 64K', 128, 'W R X ⋯', y0 => {
+    const c = document.createElement('canvas'); c.width = W; c.height = 128; c.style.cssText = `position:absolute;left:0;top:${y0 + 22}px`;
+    area.appendChild(c); const g = c.getContext('2d'), rows = 32, rh = 128 / rows;
+    for (let x = 10; x < W - 10; x += 4) { const f = (x - 10) / (W - 20) * F1;
+      for (let r = 0; r < rows; r++) { const a = r * 2048; let col = null, al = 0;
+        if (a >= 0x4000 && a < 0x5b00 && (f > 600 || (f > 260 && ((x >> 2) % 3 == 0)))) { col = '232,111,216'; al = f > 600 ? .35 : .7; }
+        if (f > 260 && f < 610 && a >= 0x6000 && a < 0x6000 + (f - 260) / 350 * 0xa000) { col = '232,111,216'; al = .55; }
+        if (a >= 0x8000 && a < 0x9800 && f > 610) { col = '255,255,255'; al = .5 + .3 * Math.abs(Math.sin(f / 30 + r)); }
+        if (a < 0x4000 && f < 610 && r % 3 == 1) { col = '255,255,255'; al = .45; }
+        if (a >= 0x5c00 && a < 0x6000 && f > 610) { col = '127,211,155'; al = .5; }
+        if (a >= 0xc000 && a < 0xd000 && f > 610 && (x >> 3) % 5 < 3) { col = '127,211,155'; al = .35; }
+        if (col) { g.fillStyle = `rgba(${col},${al})`; g.fillRect(x, r * rh, 3, rh - .6); } } }
+    for (const [r, t] of [[0, '#0000 ROM'], [8, '#4000 screen'], [11, '#5800 sysvars'], [16, '#8000 game'], [24, '#C000 buffers']])
+      H('abs', `left:26px;top:${y0 + 22 + r * 4 - 1}px;font:10px JBM;color:var(--dim2)`, t);
+  });
+  H('abs', `left:8px;top:${y + 8}px;font:11px Inter;color:var(--dim2)`, 'Tracks ▾ shows / hides blocks');
+}
+A('playhead', `left:${X(1204)}px;top:0;height:${y}px`);
+add(ruler, 'flag', `left:${X(1204) - 32}px`, 'F 1 204');
+</script>
+</body></html>
