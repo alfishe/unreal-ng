@@ -10,9 +10,11 @@ Usage: analyze_wildplayer_ts.py <trace.json>
 import json
 import sys
 from collections import Counter
+from pathlib import Path
+REPO_ROOT = Path(__file__).resolve().parents[4]
 
 PATH = sys.argv[1] if len(sys.argv) > 1 else \
-    "/Volumes/TB4-4Tb/Projects/Test/unreal-ng/scratch/porttrace-wildplayer.json"
+    str(REPO_ROOT / "scratch/porttrace-wildplayer.json")
 
 with open(PATH) as f:
     data = json.load(f)

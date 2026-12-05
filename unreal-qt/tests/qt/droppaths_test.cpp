@@ -47,9 +47,9 @@ TEST(DropPaths_Test, AFinderReferenceQtLeftEmptyIsResolvedFromTheDragPasteboard)
         },
         [&](const QString& raw) {
             asked << raw;
-            return QStringLiteral("/Volumes/TB4-4Tb/testdata/across_the_edge_by_demarche.trd");
+            return QStringLiteral("/Volumes/Disk/testdata/across_the_edge_by_demarche.trd");
         });
-    EXPECT_EQ(result.paths, QStringList{"/Volumes/TB4-4Tb/testdata/across_the_edge_by_demarche.trd"});
+    EXPECT_EQ(result.paths, QStringList{"/Volumes/Disk/testdata/across_the_edge_by_demarche.trd"});
     EXPECT_TRUE(result.refusal.isEmpty());
     EXPECT_EQ(reads, 1);
     EXPECT_EQ(asked, QStringList{"file:///.file/id=7594310.23750028"});

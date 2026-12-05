@@ -14,6 +14,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+REPO_ROOT = Path(__file__).resolve().parents[4]
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -26,7 +28,7 @@ import wslink  # noqa: E402
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
 LZSA_TOOL = next((p for p in [
     os.path.join(REPO, "scratch", "prosiak", "ext", "lzsa", "lzsa"),
-    "/Volumes/TB4-4Tb/Projects/Test/unreal-ng/scratch/prosiak/ext/lzsa/lzsa",
+    str(REPO_ROOT / "scratch/prosiak/ext/lzsa/lzsa"),
 ] if os.path.exists(p)), None)
 AUTHOR_MUSIC = next((p for p in [
     os.path.expanduser("~/Downloads/zx-spectrum/sprinter/peripherals/wild-sound/Wild-Sound/STM_AYX32_TSL/TMT/MasonXM/Music"),

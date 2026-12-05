@@ -3,8 +3,8 @@
 N="$1"; F="${2:-300}"
 B=$(cd "$(dirname "$0")/../../../.." && pwd)
 W=/tmp/claude-501/cmp; mkdir -p $W
-J=/Volumes/TB4-4Tb/Projects/emulators/build/jnext/bld/jnext
-IMG=/Volumes/TB4-4Tb/Projects/emulators/cosim-cards/full.img
+J=${NEXT_COSIM_BUILD:?set NEXT_COSIM_BUILD to where build-ref.sh built the emulators}/jnext/bld/jnext
+IMG=${NEXT_COSIM_IMG:-${NEXT_COSIM_CARDS:?set NEXT_COSIM_CARDS or NEXT_COSIM_IMG}/full.img}
 rm -f $W/ref.png $W/frame.rgba
 if [ "${REF:-jnext}" = zesarux ]; then
   "$(dirname "$0")/nexzesarux.sh" "$N" "$F" $W/ref_full.png

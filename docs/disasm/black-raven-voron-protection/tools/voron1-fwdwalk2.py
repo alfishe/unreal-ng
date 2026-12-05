@@ -9,9 +9,11 @@ import json
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
+REPO_ROOT = Path(__file__).resolve().parents[4]
 
 ROOT = "http://localhost:8090/api/v1"
-OUT = "/Volumes/TB4-4Tb/Projects/Test/unreal-ng/scratch/voron1-fwdwalk2.json"
+OUT = str(REPO_ROOT / "scratch/voron1-fwdwalk2.json")
 if len(sys.argv) < 2:
     sys.exit("usage: voron1-fwdwalk2.py <emu-id>")
 EMU = sys.argv[1]

@@ -11,10 +11,12 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
+REPO_ROOT = Path(__file__).resolve().parents[4]
 
 ROOT = "http://localhost:8090/api/v1"
-UDI = "/Volumes/TB4-4Tb/Projects/Test/unreal-ng/testdata/loaders/udi/VORON1.UDI"
-OUT = "/Volumes/TB4-4Tb/Projects/Test/unreal-ng/scratch/voron1-trap-chain.json"
+UDI = str(REPO_ROOT / "testdata/loaders/udi/VORON1.UDI")
+OUT = str(REPO_ROOT / "scratch/voron1-trap-chain.json")
 
 
 def http(method, url, body=None, timeout=60):

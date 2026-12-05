@@ -5,8 +5,8 @@
 # up in $NEXT_COSIM_CARDS/mame-roms/tbblue/ (copied there by build-ref.sh).
 set -euo pipefail
 img=${1:?sd image}; frames=${2:?frames}; out=${3:?out-dir}
-cards=${NEXT_COSIM_CARDS:-/Volumes/TB4-4Tb/Projects/emulators/cosim-cards}
-build=${NEXT_COSIM_BUILD:-/Volumes/TB4-4Tb/Projects/emulators/build}
+cards=${NEXT_COSIM_CARDS:?set NEXT_COSIM_CARDS to the cards folder of provision-cards.sh}
+build=${NEXT_COSIM_BUILD:?set NEXT_COSIM_BUILD to where build-ref.sh built the emulators}
 bin="$build/mame/src/specnext"
 [ -x "$bin" ] || { echo "$bin missing: run build-ref.sh mame" >&2; exit 1; }
 [ -f "$cards/mame-roms/tbblue/boot-30100.bin" ] || { echo "$cards/mame-roms/tbblue/boot-30100.bin missing" >&2; exit 1; }
