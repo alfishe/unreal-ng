@@ -25,18 +25,25 @@ the emulator restarts. From this host no token is needed; from another host the 
 | J / K / L | shuttle backward / stop / forward (each press doubles, up to 16x) |
 | R | record from here (continues a paused recording at the cursor, or starts one) |
 | F, double click on the ruler | fit the history |
+| E | expand / collapse the blocks under the filmstrip (input, phases, counters) |
 | + / − | zoom around the playhead |
 
 Timeline: wheel or pinch zooms around the pointer, Shift + wheel or a horizontal swipe pans, a right or middle drag
 pans, a press or drag on the ruler or the active lane scrubs, a press on another branch's lane switches to it at that
 frame, a press on a row of the tree switches to that branch.
 
+Collapsed (the default) the timeline shows the branch lanes and a large filmstrip. Expanded (`E`, the chevron on the
+active branch's row, or the Tracks menu in the column's corner) a smaller filmstrip and the blocks under it: Input,
+Phases, Counters, each shown or hidden in the Tracks menu, folded by a click on its title, its own menu on the title's
+`⋯` or a right click (the Counters menu picks the counters). A hidden or folded block asks the emulator nothing;
+Phases and Counters read `ttd/timeline` (the counters for the visible window only), never while recording.
+
 ## Code
 
 | Folder | What |
 |--------|------|
 | `src/net` | `WsClient` (QTcpSocket + `shared/websocket` framing, reconnect with backoff, pings), `StudioConnection` (calls with request ids, topics re-sent on every open) |
-| `src/model` | `Session` (one attached instance: cursor, branches, run state, picture; latest-wins seek and picture), `ParseBranches` / `LayoutLanes` |
+| `src/model` | `Session` (one attached instance: cursor, branches, run state, picture; latest-wins seek and picture), `ParseBranches` / `LayoutLanes`, `Thumbnails`, `Activity` (phases and counters from `ttd/timeline`) |
 | `src/widgets` | `TimelineView`, `TransportBar`, `Monitor`, `Inspector`, `HeaderStrip`, `StatusLine`, `theme` (colors, fonts, icons): all painted with QPainter |
 | `resources` | Inter + JetBrains Mono (OFL), the icon set |
 | `tests` | `unreal-ttd-studio-tests` (gtest, offscreen): model against a fake connection, the WebSocket client against a local server |

@@ -10,6 +10,8 @@
 //   --keys                           open with the keyboard and mouse card up (? / F1 in the window)
 
 #include "mainwindow.h"
+#include "model/activity.h"
+#include "model/thumbnails.h"
 #include "model/session.h"
 #include "widgets/hudoverlay.h"
 #include "widgets/accessibility.h"
@@ -23,6 +25,7 @@
 #include <QTimer>
 
 #include <cstdio>
+#include <functional>
 #include <memory>
 
 int main(int argc, char** argv)
@@ -105,14 +108,24 @@ int main(int argc, char** argv)
             std::fprintf(stderr, "%s %s\n", ok ? "saved" : "could not save", qPrintable(path));
             QCoreApplication::exit(ok ? 0 : 1);
         };
-        // Once a picture and the branches are in (a short settle for the rest), or at the deadline
+        // Once a picture and the branches are in (a short settle for the rest, the filmstrip's thumbnails and the
+        // blocks' phases and counters read), or at the deadline
         studio::Session& session = window.GetSession();
+        studio::Activity& activity = window.GetActivity();
+        studio::Thumbnails& thumbnails = window.GetThumbnails();
         auto armed = std::make_shared<bool>(false);
-        QObject::connect(&session, &studio::Session::changed, &window, [save, &session, armed](unsigned changes) {
+        auto idle = std::make_shared<std::function<void()>>();
+        *idle = [save, &activity, &thumbnails, idle] {
+            if (activity.Busy() || thumbnails.Busy())
+                QTimer::singleShot(100, *idle);
+            else
+                save();
+        };
+        QObject::connect(&session, &studio::Session::changed, &window, [idle, &session, armed](unsigned changes) {
             if (*armed || !(changes & studio::Session::kPictureChange) || !session.GetPosition().valid)
                 return;
             *armed = true;
-            QTimer::singleShot(400, save);
+            QTimer::singleShot(400, *idle);
         });
         QTimer::singleShot(parser.value(wait).toInt(), save);
     }

@@ -58,6 +58,8 @@ public:
     [[nodiscard]] QImage Thumb(qint64 frame) const;
     /// Why nothing is asked now ("" when calls may go): recording, playing, ...
     [[nodiscard]] QString Waiting() const;
+    /// A call is out, or a wanted frame is neither cached nor refused yet (it may wait: Waiting says why)
+    [[nodiscard]] bool Busy() const;
     /// screen-at calls sent so far
     [[nodiscard]] int Requests() const
     {

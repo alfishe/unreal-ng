@@ -17,6 +17,7 @@ namespace studio
 class HudOverlay;
 class Session;
 class Thumbnails;
+class Activity;
 class StudioConnection;
 class TimelineView;
 
@@ -41,6 +42,15 @@ public:
         return *_session;
     }
     /// The keyboard and mouse card (? / F1)
+    [[nodiscard]] Thumbnails& GetThumbnails()
+    {
+        return *_thumbnails;
+    }
+    /// The phases and counters of the timeline's blocks
+    [[nodiscard]] Activity& GetActivity()
+    {
+        return *_activity;
+    }
     [[nodiscard]] HudOverlay& Hud()
     {
         return *_hud;
@@ -53,13 +63,18 @@ private:
     void SetThemeMode(int mode);
     /// Repaints everything in the tokens now in use (after a theme or a system scheme change)
     void Restyle();
+    /// The timeline row of the splitter as tall as the timeline wants, within 60% of the column
+    void FitTimelineHeight();
 
     StudioConnection* _connection = nullptr;
     Session* _session = nullptr;
     TimelineView* _timeline = nullptr;
     Thumbnails* _thumbnails = nullptr;
+    Activity* _activity = nullptr;
     HudOverlay* _hud = nullptr;
     QWidget* _splitters[2] = {nullptr, nullptr};
+    bool _timelineSized = false;  // the person dragged the timeline's height
+    bool _timelineSizedExpanded = false;
     std::unique_ptr<guicontrol::Host> _guiHost;
 };
 
