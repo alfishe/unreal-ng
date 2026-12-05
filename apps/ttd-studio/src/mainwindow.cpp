@@ -3,6 +3,7 @@
 #include "guicontrol/host.h"
 #include "guicontrol/windowbinding.h"
 #include "model/session.h"
+#include "model/activity.h"
 #include "model/thumbnails.h"
 #include "net/connection.h"
 #include "widgets/hudoverlay.h"
@@ -18,6 +19,7 @@
 #include <QSettings>
 #include <QShortcut>
 #include <QSplitter>
+#include <QTimer>
 #include <QStyleHints>
 #include <QToolTip>
 #include <QUrl>
@@ -50,7 +52,8 @@ MainWindow::MainWindow(const StudioOptions& options, QWidget* parent) : QMainWin
     column->addWidget(header);
 
     _thumbnails = new Thumbnails(*_session, *_connection, this);
-    _timeline = new TimelineView(*_session, _thumbnails);
+    _activity = new Activity(*_session, *_connection, this);
+    _timeline = new TimelineView(*_session, _thumbnails, _activity);
     auto* monitors = new QSplitter(Qt::Horizontal);
     monitors->setHandleWidth(1);
     monitors->addWidget(new Monitor(*_session));
@@ -78,6 +81,9 @@ MainWindow::MainWindow(const StudioOptions& options, QWidget* parent) : QMainWin
     rows->setStretchFactor(0, 3);
     rows->setStretchFactor(1, 2);
     _splitters[0] = rows;
+    connect(_timeline, &TimelineView::heightWanted, this, &MainWindow::FitTimelineHeight);
+    // A height the person dragged stays (until the timeline is expanded or collapsed again)
+    connect(rows, &QSplitter::splitterMoved, this, [this] { _timelineSized = true; });
     _splitters[1] = monitors;
     column->addWidget(rows, 1);
     column->addWidget(new StatusLine(*_session, *_connection, central));
@@ -95,6 +101,8 @@ MainWindow::MainWindow(const StudioOptions& options, QWidget* parent) : QMainWin
     });
 
     AddShortcuts();
+    // Expanded from the last run: its height once the window has its size
+    QTimer::singleShot(0, this, &MainWindow::FitTimelineHeight);
     if (options.guiControl)
         StartGuiControl(options.url);
     _connection->Start(options.url);
@@ -184,6 +192,8 @@ void MainWindow::AddShortcuts()
     add(navigate, QStringLiteral("Add / remove a mark at the playhead"),
         {{Qt::Key_M, [this] { _session->ToggleMarkHere(); }}});
     add(timeline, QStringLiteral("Fit the whole history"), {{Qt::Key_F, [this] { _timeline->FitAll(); }}});
+    add(timeline, QStringLiteral("Expand / collapse the blocks under the filmstrip"),
+        {{Qt::Key_E, [this] { _timeline->SetExpanded(!_timeline->Expanded()); }}});
     add(timeline, QStringLiteral("Zoom in"),
         {{Qt::Key_Plus, [this] { _timeline->ZoomBy(1.5); }}, {Qt::Key_Equal, [this] { _timeline->ZoomBy(1.5); }}});
     add(timeline, QStringLiteral("Zoom out"), {{Qt::Key_Minus, [this] { _timeline->ZoomBy(1 / 1.5); }}});
@@ -231,6 +241,26 @@ void MainWindow::StartGuiControl(const QString& url)
         return;
     }
     new guicontrol::WindowBinding(*_guiHost, this, QStringLiteral("main"));
+}
+
+void MainWindow::FitTimelineHeight()
+{
+    auto* rows = qobject_cast<QSplitter*>(_splitters[0]);
+    if (rows == nullptr || rows->count() != 2)
+        return;
+    if (_timeline->Expanded() != _timelineSizedExpanded)
+    {
+        _timelineSizedExpanded = _timeline->Expanded();
+        _timelineSized = false;
+    }
+    if (_timelineSized)
+        return;
+    const QList<int> sizes = rows->sizes();
+    const int total = sizes[0] + sizes[1];
+    if (total <= 0)
+        return;
+    const int want = std::clamp(_timeline->sizeHint().height(), _timeline->minimumSizeHint().height(), total * 3 / 5);
+    rows->setSizes({total - want, want});
 }
 
 }  // namespace studio

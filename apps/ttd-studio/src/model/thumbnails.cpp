@@ -128,6 +128,16 @@ void Thumbnails::OnSessionChanged(unsigned changes)
     Pump();
 }
 
+bool Thumbnails::Busy() const
+{
+    if (_inFlight || _retry.isActive())
+        return true;
+    return std::any_of(_wanted.begin(), _wanted.end(), [this](qint64 f) {
+        const Key key = KeyOf(f);
+        return !_cache.contains(key) && !_failed.contains(key) && InRange(f);
+    });
+}
+
 void Thumbnails::Pump()
 {
     if (_inFlight || !Waiting().isEmpty())

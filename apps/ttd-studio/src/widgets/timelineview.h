@@ -2,8 +2,9 @@
 // tick step picked for the zoom: frames, seconds, minutes), one lane per branch from its fork to its end, the playhead.
 // Wheel / pinch zoom around the pointer, shift + wheel or a horizontal swipe pans, a middle or right drag pans, a press
 // or drag scrubs (seeks, the newest frame winning), a press on another branch's lane switches to it at that frame,
-// a double click fits the history. Under the lanes the input track (read-only): one row per key or button the active
-// lineage used, a clip per hold from its press to its release.
+// a double click fits the history. Under the lanes the filmstrip. Collapsed (the default) that is all; expanded, the
+// blocks of tracks follow under the filmstrip (README §7.0), each optional and foldable: the input (read-only: one row
+// per key or button the active lineage used, a clip per hold), the phases, the counters.
 #pragma once
 
 #include <QPair>
@@ -15,6 +16,7 @@
 namespace studio
 {
 
+class Activity;
 class Session;
 class Thumbnails;
 
@@ -23,8 +25,39 @@ class TimelineView : public QWidget
     Q_OBJECT
 
 public:
-    /// thumbnails: the filmstrip's pictures (nullptr: no filmstrip)
-    explicit TimelineView(Session& session, Thumbnails* thumbnails = nullptr, QWidget* parent = nullptr);
+    /// thumbnails: the filmstrip's pictures (nullptr: no filmstrip); activity: the phases and counters (nullptr: no
+    /// such blocks)
+    explicit TimelineView(Session& session, Thumbnails* thumbnails = nullptr, Activity* activity = nullptr,
+                          QWidget* parent = nullptr);
+
+    /// The blocks under the filmstrip, in their order top to bottom
+    enum class Block
+    {
+        Input,
+        Phases,
+        Counters,
+    };
+    static constexpr int kBlockCount = 3;
+    /// Expanded: the blocks show under a smaller filmstrip; collapsed: lanes and a larger filmstrip only (remembered)
+    void SetExpanded(bool expanded);
+    [[nodiscard]] bool Expanded() const
+    {
+        return _expanded;
+    }
+    /// A block shown when expanded (the Tracks menu; remembered)
+    void SetBlockShown(Block block, bool shown);
+    [[nodiscard]] bool BlockShown(Block block) const;
+    /// A shown block folded to its title row (a click on the title; remembered)
+    void SetBlockFolded(Block block, bool folded);
+    [[nodiscard]] bool BlockFolded(Block block) const;
+    /// Where a block is drawn, its title row included (empty: not drawn)
+    [[nodiscard]] QRectF BlockRect(Block block) const;
+    [[nodiscard]] static QString BlockName(Block block);
+    /// The counters the Counters block draws (ids of CounterCatalog); empty: the default set of the answer
+    void SetCounters(const QStringList& ids);
+    [[nodiscard]] QStringList Counters() const;
+    /// The Tracks menu: expanded, and a check per block
+    void TracksMenu(const QPoint& global);
 
     /// Keep the playhead in view while it moves
     void SetFollow(bool follow);
@@ -76,9 +109,16 @@ public:
     static constexpr int kHeader = 320;  // the widest the branch tree gets
     static constexpr int kRuler = 30;
     static constexpr int kLaneHeight = 26;
-    static constexpr int kFilmHeight = 58;      // the filmstrip band under the lanes
+    static constexpr int kFilmHeight = 58;      // the filmstrip band under the lanes, expanded
     static constexpr int kThumbHeight = 48;     // a thumbnail in it
-    static constexpr int kInputTitle = 18;      // the input track's title row
+    static constexpr int kFilmBig = 104;        // collapsed
+    static constexpr int kThumbBig = 92;
+    static constexpr int kMaxLanesExpanded = 5; // expanded, more lanes scroll
+    static constexpr int kBlockTitle = 20;      // a block's title row
+    static constexpr int kBlockEmpty = 18;      // a block with nothing to draw: one line that says why
+    static constexpr int kPhaseRow = 20;
+    static constexpr int kCounterRow = 24;
+    static constexpr int kBlockHeader = 176;    // the header column is at least this wide when expanded
     static constexpr int kInputRow = 16;        // a control's row in it
     static constexpr int kInputRows = 8;        // at most; more controls share the last row
 
@@ -91,9 +131,17 @@ public:
     [[nodiscard]] int InputHit(const QPointF& at) const;
     /// What the hover over a hold says: the control, its press and release, its length
     [[nodiscard]] QString InputHoldText(int span) const;
+    /// The phase under a point of the Phases block (index into the phases), -1 none
+    [[nodiscard]] int PhaseHit(const QPointF& at) const;
+    /// What the hover over a phase says
+    [[nodiscard]] QString PhaseText(int phase) const;
+    /// The counter row and bucket under a point of the Counters block ({-1, -1}: none)
+    [[nodiscard]] QPair<int, int> CounterHit(const QPointF& at) const;
 
 signals:
     void viewChanged();
+    /// Expanded or collapsed, a block shown, hidden, folded or unfolded: the height it wants (sizeHint) changed
+    void heightWanted();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -142,15 +190,35 @@ private:
     /// The filmstrip: the active lineage's frames on a grid of thumbnails, the hover position
     void PaintFilmstrip(QPainter& p);
     void PaintHoverCard(QPainter& p);
-    /// The input track: a band between the lanes and the filmstrip, as tall as its rows (0: no holds)
-    [[nodiscard]] double InputHeight() const;
-    [[nodiscard]] double InputTop() const;
-    void PaintInputs(QPainter& p);
-    /// Where the lanes end (the input track and the filmstrip below them)
+    /// Where the lanes end (the filmstrip and the blocks below them)
     [[nodiscard]] double LanesBottom() const;
     [[nodiscard]] double FilmTop() const;
-    /// A thumbnail's width in the strip: the picture's display shape at kThumbHeight
+    [[nodiscard]] double FilmHeight() const;
+    [[nodiscard]] double ThumbHeight() const;
+    /// A thumbnail's width in the strip: the picture's display shape at ThumbHeight
     [[nodiscard]] double SlotWidth() const;
+    /// The blocks: where they start, a block's content height (title row excluded), the blocks' scroll
+    [[nodiscard]] double BlocksTop() const;
+    [[nodiscard]] double BlockContentHeight(Block block) const;
+    [[nodiscard]] double BlocksContentHeight() const;
+    [[nodiscard]] double MaxBlocksScroll() const;
+    void ScrollBlocksTo(double y);
+    [[nodiscard]] bool BlockDrawn(Block block) const;
+    /// The block whose title row is under the point (-1 none)
+    [[nodiscard]] int BlockTitleAt(const QPointF& at) const;
+    void BlockMenu(const QPoint& global, Block block);
+    void LoadBlockSettings();
+    /// What the blocks shown need from Activity: the phases, the counters' window
+    void WantActivity();
+    [[nodiscard]] QRectF TracksButton() const;
+    [[nodiscard]] QRectF Disclosure() const;
+    void NoteBlocksHeight();
+    void PaintBlocks(QPainter& p);
+    void PaintBlockTitle(QPainter& p, Block block, const QRectF& row);
+    void PaintBlockNote(QPainter& p, const QRectF& content, const QString& text);
+    void PaintInputs(QPainter& p, const QRectF& content);
+    void PaintPhases(QPainter& p, const QRectF& content);
+    void PaintCounters(QPainter& p, const QRectF& content);
     /// The pointer at a point: over the strip the hover card shows the cell's thumbnail enlarged
     void HoverAt(const QPointF& at);
     void RulerMenu(const QPoint& at);
@@ -166,6 +234,13 @@ private:
     void ConfirmDelete(int branchId);
 
     Session& _session;
+    Activity* _activity = nullptr;
+    bool _expanded = false;
+    bool _blockShown[kBlockCount] = {true, true, false};
+    bool _blockFolded[kBlockCount] = {false, false, false};
+    QStringList _counters;      // chosen ids; empty: the default set
+    double _blocksScroll = 0;
+    int _blocksHeightNoted = -1;  // the content height heightWanted last told
     QVector<InputRow> _inputRows;
     int _inputHover = -1;       // the hold under the pointer
     Thumbnails* _thumbnails = nullptr;

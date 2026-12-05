@@ -1,6 +1,7 @@
 #include "widgets/timelineview.h"
 
 #include "emulator/video/displaygeometry.h"
+#include "model/activity.h"
 #include "model/session.h"
 #include "model/thumbnails.h"
 #include "widgets/palettepicker.h"
@@ -23,6 +24,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace studio
 {
@@ -78,11 +80,23 @@ QString Clock(qint64 seconds)
 }
 }  // namespace
 
-TimelineView::TimelineView(Session& session, Thumbnails* thumbnails, QWidget* parent)
-    : QWidget(parent), _session(session), _thumbnails(thumbnails)
+TimelineView::TimelineView(Session& session, Thumbnails* thumbnails, Activity* activity, QWidget* parent)
+    : QWidget(parent), _session(session), _activity(activity), _thumbnails(thumbnails)
 {
     if (_thumbnails != nullptr)
         connect(_thumbnails, &Thumbnails::changed, this, qOverload<>(&QWidget::update));
+    LoadBlockSettings();
+    if (_activity != nullptr)
+    {
+        connect(_activity, &Activity::changed, this, [this] {
+            updateGeometry();
+            ScrollBlocksTo(_blocksScroll);
+            update();
+            NoteBlocksHeight();
+        });
+        // The counters follow the window: a zoom or a pan asks for its buckets once it settles
+        connect(this, &TimelineView::viewChanged, this, &TimelineView::WantActivity);
+    }
     setMouseTracking(true);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setFocusPolicy(Qt::StrongFocus);
@@ -131,6 +145,8 @@ TimelineView::TimelineView(Session& session, Thumbnails* thumbnails, QWidget* pa
         }
         if (changes & Session::kBranchesChange)
             OnBranches();
+        if (changes & (Session::kBranchesChange | Session::kAttachedChange | Session::kRunStateChange))
+            WantActivity();
         if (changes & Session::kMarksChange)
             update();
         if (changes & (Session::kInputsChange | Session::kAttachedChange))
@@ -140,8 +156,9 @@ TimelineView::TimelineView(Session& session, Thumbnails* thumbnails, QWidget* pa
             _inputHover = -1;
             if (_inputRows.size() != rowsBefore)
             {
-                ScrollTo(_scrollY);  // the lanes lost or gained room
+                ScrollBlocksTo(_blocksScroll);  // the blocks lost or gained room
                 updateGeometry();
+                NoteBlocksHeight();
             }
             update();
         }
@@ -157,16 +174,18 @@ TimelineView::TimelineView(Session& session, Thumbnails* thumbnails, QWidget* pa
 QSize TimelineView::sizeHint() const
 {
     const int lanes = std::max(1, static_cast<int>(_session.Lanes().size()));
-    // Room for up to 8 lanes; more scroll
-    return {1200, static_cast<int>(kLanesTop) + std::min(lanes, 8) * kLaneHeight + 60 + (_thumbnails ? kFilmHeight : 0) +
-                      static_cast<int>(InputHeight())};
+    // Room for up to 8 lanes (5 expanded); more scroll; expanded, the blocks as tall as they are, within reason
+    if (!_expanded)
+        return {1200, static_cast<int>(kLanesTop) + std::min(lanes, 8) * kLaneHeight + 60 + (_thumbnails ? kFilmBig : 0)};
+    return {1200, static_cast<int>(kLanesTop) + std::min(lanes, kMaxLanesExpanded) * kLaneHeight + 8 +
+                      (_thumbnails ? kFilmHeight : 0) + static_cast<int>(std::min(BlocksContentHeight(), 420.0))};
 }
 
 QSize TimelineView::minimumSizeHint() const
 {
     return {static_cast<int>(_header) + 200,
-            static_cast<int>(kLanesTop) + kLaneHeight * 2 + 20 + (_thumbnails ? kFilmHeight : 0) +
-                static_cast<int>(InputHeight())};
+            static_cast<int>(kLanesTop) + kLaneHeight * 2 + 20 + static_cast<int>(FilmHeight()) +
+                (_expanded ? kBlockTitle * 2 : 0)};
 }
 
 void TimelineView::SetFollow(bool follow)
@@ -198,22 +217,29 @@ double TimelineView::LaneY(int lane) const
 
 double TimelineView::LanesBottom() const
 {
-    return InputTop();
-}
-
-double TimelineView::InputHeight() const
-{
-    return _inputRows.isEmpty() ? 0 : kInputTitle + static_cast<double>(_inputRows.size()) * kInputRow + 4;
-}
-
-double TimelineView::InputTop() const
-{
-    return FilmTop() - InputHeight();
+    // Collapsed: the lanes take the room above the filmstrip at the bottom; expanded: as tall as the lanes (at most
+    // kMaxLanesExpanded, more scroll), the filmstrip and the blocks under them
+    const double bottom = height() - FilmHeight();
+    if (!_expanded)
+        return bottom;
+    const int lanes = std::max(1, static_cast<int>(_session.Lanes().size()));
+    const double lanesHeight = std::min(lanes, kMaxLanesExpanded) * kLaneHeight + 8;
+    return std::min(bottom, kLanesTop + lanesHeight);
 }
 
 double TimelineView::FilmTop() const
 {
-    return height() - (_thumbnails != nullptr ? kFilmHeight : 0);
+    return LanesBottom();
+}
+
+double TimelineView::FilmHeight() const
+{
+    return _thumbnails == nullptr ? 0 : (_expanded ? kFilmHeight : kFilmBig);
+}
+
+double TimelineView::ThumbHeight() const
+{
+    return _expanded ? kThumbHeight : kThumbBig;
 }
 
 int TimelineView::LaneAt(double y) const
@@ -380,15 +406,18 @@ double TimelineView::HeaderWidth() const
     const QVector<Lane>& lanes = _session.Lanes();
     const QVector<Branch>& rows = _session.Branches();
     if (lanes.isEmpty())
-        return 0;
+        return _expanded ? kBlockHeader : 0;
+    // Expanded: the blocks' titles and row names need the column
+    const double least = _expanded ? kBlockHeader : 0;
     const QFontMetricsF nameMetrics(theme::Ui(12.5, QFont::DemiBold));
     const QFontMetricsF lengthMetrics(theme::Mono(10.5));
     if (lanes.size() == 1)
     {
-        // One branch: no tree, just its name (icon, name, pin), as narrow as that
+        // One branch: no tree, just the disclosure and its name (icon, name, pin), as narrow as that
         const Branch& b = rows[lanes.first().branch];
         const QString name = DisplayName(b.name);
-        return std::ceil(10 + kColorBar + 3 + 21 + nameMetrics.horizontalAdvance(name) + (b.pinned ? 16 : 0) + 12);
+        return std::max(least, std::ceil(24 + kColorBar + 3 + 21 + nameMetrics.horizontalAdvance(name) +
+                                         (b.pinned ? 16 : 0) + 12));
     }
     double widest = 0;
     for (const Lane& lane : lanes)
@@ -400,7 +429,7 @@ double TimelineView::HeaderWidth() const
                          12;
         widest = std::max(widest, w);
     }
-    return std::clamp(std::ceil(widest), 150.0, static_cast<double>(kHeader));
+    return std::clamp(std::max(least, std::ceil(widest)), 150.0, static_cast<double>(kHeader));
 }
 
 void TimelineView::UpdateHeader()
@@ -440,6 +469,8 @@ void TimelineView::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
     ScrollTo(_scrollY);
+    ScrollBlocksTo(_blocksScroll);
+    WantActivity();
     if (_autoFit)
         Refit();
     else
@@ -494,14 +525,29 @@ void TimelineView::paintEvent(QPaintEvent*)
     PaintRuler(p);
     PaintLanes(p);
     PaintMarks(p);
-    PaintInputs(p);
     PaintFilmstrip(p);
+    PaintBlocks(p);
     if (!pos.history)
         PaintEmpty(p, QStringLiteral("No history yet: record (R) to start one"));
     PaintPlayhead(p);
     p.restore();
     if (_header > 0)
         PaintHeader(p);
+    // The Tracks button in the column's corner: expanded, and which blocks
+    if (_header > 0)
+    {
+        const QRectF button = TracksButton();
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(QPen(theme::kLine2, 1));
+        p.setBrush(theme::kButton);
+        p.drawRoundedRect(button, 4, 4);
+        p.setRenderHint(QPainter::Antialiasing, false);
+        p.setFont(theme::Ui(10.5, QFont::Medium));
+        p.setPen(theme::kText);
+        p.drawText(button.adjusted(7, 0, -16, 0), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("Tracks"));
+        theme::DrawIcon(p, QStringLiteral("chevron-down"), QRectF(button.right() - 15, button.top(), 12, button.height()),
+                        10, theme::kDim);
+    }
     PaintScrollBar(p);
     PaintHoverCard(p);
 }
@@ -702,7 +748,11 @@ void TimelineView::PaintHeader(QPainter& p)
             p.drawRoundedRect(row.adjusted(2.5, 1.5, -2.5, -1.5), 4, 4);
         }
         const bool alone = _session.Lanes().size() == 1;  // the narrow column: icon and name only
-        const double indent = alone ? -2 : 14 + lane.depth * 18;
+        const double indent = alone ? 12 : 14 + lane.depth * 18;
+        // The active branch's row opens and closes the blocks (E)
+        if (b.active)
+            theme::DrawIcon(p, _expanded ? QStringLiteral("chevron-down") : QStringLiteral("chevron-right"),
+                            QRectF(1, y, 12, kLaneHeight), 12, theme::kAccent);
         // Tree guide: an elbow from the parent
         if (lane.depth > 0)
         {
@@ -711,10 +761,9 @@ void TimelineView::PaintHeader(QPainter& p)
             p.drawLine(QPointF(gx, y - kLaneHeight / 2.0 + 6), QPointF(gx, y + kLaneHeight / 2.0));
             p.drawLine(QPointF(gx, y + kLaneHeight / 2.0), QPointF(gx + 6, y + kLaneHeight / 2.0));
         }
-        double x = indent;
-        if (b.children > 0)
-            theme::DrawIcon(p, QStringLiteral("chevron-down"), QRectF(x - 2, y, 12, kLaneHeight), 12, theme::kDim2);
-        x += 12;
+        // No chevron for a branch with forks (no subtree collapse, owner 2026-12-04): the elbows draw the tree, and
+        // the one chevron in the column is the blocks' disclosure
+        double x = indent + 12;
         // The branch's color as a bar left of its icon; the name stays in the text ink (readable on every color)
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setPen(Qt::NoPen);
@@ -787,7 +836,7 @@ double TimelineView::SlotWidth() const
         DisplayGeometry::DisplayFrame(static_cast<uint16_t>(size.width()), static_cast<uint16_t>(size.height()));
     const double w = shape.width > 0 ? shape.width : size.width();
     const double h = shape.height > 0 ? shape.height : size.height();
-    return std::round(kThumbHeight * w / h) + 2;
+    return std::round(ThumbHeight() * w / h) + 2;
 }
 
 void TimelineView::PaintFilmstrip(QPainter& p)
@@ -797,7 +846,7 @@ void TimelineView::PaintFilmstrip(QPainter& p)
     const double top = FilmTop();
     p.save();
     p.setClipping(false);
-    p.fillRect(QRectF(0, top, width(), kFilmHeight), theme::kPanel2);
+    p.fillRect(QRectF(0, top, width(), FilmHeight()), theme::kPanel2);
     p.setPen(QPen(theme::kLine, 1));
     p.drawLine(QPointF(0, top + 0.5), QPointF(width(), top + 0.5));
     if (_header > 0)
@@ -806,18 +855,18 @@ void TimelineView::PaintFilmstrip(QPainter& p)
         title.setLetterSpacing(QFont::AbsoluteSpacing, 1.2);
         p.setFont(title);
         p.setPen(theme::kDim);
-        p.drawText(QRectF(14, top, _header - 28, kFilmHeight), Qt::AlignVCenter | Qt::AlignLeft,
+        p.drawText(QRectF(14, top, _header - 28, FilmHeight()), Qt::AlignVCenter | Qt::AlignLeft,
                    QStringLiteral("FILMSTRIP"));
         const QString waiting = _thumbnails->Waiting();
         if (!waiting.isEmpty() && _session.GetPosition().history)
         {
             p.setFont(theme::Ui(10.5));
             p.setPen(theme::kDim2);
-            p.drawText(QRectF(14, top, _header - 28, kFilmHeight - 8), Qt::AlignBottom | Qt::AlignLeft,
+            p.drawText(QRectF(14, top, _header - 28, FilmHeight() - 8), Qt::AlignBottom | Qt::AlignLeft,
                        QStringLiteral("waits: %1").arg(waiting));
         }
     }
-    p.setClipRect(QRectF(_header, top + 1, width() - _header, kFilmHeight - 1));
+    p.setClipRect(QRectF(_header, top + 1, width() - _header, FilmHeight() - 1));
     qint64 first = 0;
     qint64 last = -1;
     if (!_session.PastFrames(first, last))
@@ -827,11 +876,11 @@ void TimelineView::PaintFilmstrip(QPainter& p)
     }
     const double slotWidth = SlotWidth();
     const QVector<FilmSlot> cells = FilmSlots(_viewStart, _framesPerPx, TimelineWidth(), slotWidth, first, last);
-    const double y = top + (kFilmHeight - kThumbHeight) / 2.0;
+    const double y = top + (FilmHeight() - ThumbHeight()) / 2.0;
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
     for (const FilmSlot& slot : cells)
     {
-        const QRectF cell(_header + slot.x0 + 1, y, slotWidth - 2, kThumbHeight);
+        const QRectF cell(_header + slot.x0 + 1, y, slotWidth - 2, ThumbHeight());
         const QImage thumb = _thumbnails->Thumb(slot.frame);
         if (!thumb.isNull())
             p.drawImage(cell, thumb);
@@ -858,42 +907,29 @@ void TimelineView::PaintFilmstrip(QPainter& p)
     _thumbnails->Want(FilmOrder(cells, focus));
 }
 
-void TimelineView::PaintInputs(QPainter& p)
+void TimelineView::PaintInputs(QPainter& p, const QRectF& content)
 {
-    if (_inputRows.isEmpty())
-        return;
-    const double top = InputTop();
-    const double h = InputHeight();
     const QVector<InputSpan>& spans = _session.InputSpans();
     const Position& pos = _session.GetPosition();
+    const double top = content.top();
     p.save();
-    p.setClipping(false);
-    p.fillRect(QRectF(0, top, width(), h), theme::kPanel);
-    p.setPen(QPen(theme::kLine, 1));
-    p.drawLine(QPointF(0, top + 0.5), QPointF(width(), top + 0.5));
-    // The title and the rows' names in the tree's column (one branch, no tree: over the left edge of the track)
-    const double labelWidth = _header > 0 ? _header - 20 : 96;
-    QFont title = theme::Ui(10, QFont::DemiBold);
-    title.setLetterSpacing(QFont::AbsoluteSpacing, 1.2);
-    p.setFont(title);
-    p.setPen(theme::kDim);
-    p.drawText(QRectF(14, top, labelWidth, kInputTitle), Qt::AlignVCenter | Qt::AlignLeft,
-               _session.InputsCut() ? QStringLiteral("INPUT  (first %1 holds)").arg(spans.size()) : QStringLiteral("INPUT"));
+    // The rows' names in the header column
+    const double labelWidth = _header - 26;
     const QFont label = theme::Mono(10);
     const QFontMetricsF labelMetrics(label);
     for (int r = 0; r < _inputRows.size(); ++r)
     {
         const InputRow& row = _inputRows[r];
-        const double y = top + kInputTitle + r * kInputRow;
+        const double y = top + r * kInputRow;
         if (r % 2 == 1)
             p.fillRect(QRectF(_header, y, width() - _header, kInputRow), theme::kGrid);
         p.setFont(label);
         p.setPen(row.others ? theme::kDim2 : theme::kText);
-        p.drawText(QRectF(20, y, labelWidth - 6, kInputRow), Qt::AlignVCenter | Qt::AlignLeft,
-                   labelMetrics.elidedText(row.label, Qt::ElideRight, labelWidth - 6));
+        p.drawText(QRectF(26, y, labelWidth, kInputRow), Qt::AlignVCenter | Qt::AlignLeft,
+                   labelMetrics.elidedText(row.label, Qt::ElideRight, static_cast<int>(labelWidth)));
     }
     // The clips: a press to its release, a hold that lasts to the lineage's end runs to it
-    p.setClipRect(QRectF(_header, top + 1, width() - _header, h - 1));
+    p.setClipRect(QRectF(_header, top, width() - _header, content.height()), Qt::IntersectClip);
     p.setRenderHint(QPainter::Antialiasing, true);
     const double xMin = _header - 4;
     const double xMax = width() + 4;
@@ -902,7 +938,7 @@ void TimelineView::PaintInputs(QPainter& p)
     for (int r = 0; r < _inputRows.size(); ++r)
     {
         const InputRow& row = _inputRows[r];
-        const double y = top + kInputTitle + r * kInputRow + 2;
+        const double y = top + r * kInputRow + 2;
         for (int index : row.spans)
         {
             const InputSpan& s = spans[index];
@@ -935,10 +971,11 @@ void TimelineView::PaintInputs(QPainter& p)
 
 int TimelineView::InputHit(const QPointF& at) const
 {
-    if (_inputRows.isEmpty() || at.x() < _header)
+    if (_inputRows.isEmpty() || at.x() < _header || !BlockDrawn(Block::Input) || BlockFolded(Block::Input))
         return -1;
-    const double rowY = at.y() - InputTop() - kInputTitle;
-    if (rowY < 0 || at.y() >= FilmTop())
+    const QRectF block = BlockRect(Block::Input);
+    const double rowY = at.y() - block.top() - kBlockTitle;
+    if (rowY < 0 || at.y() >= block.bottom() || at.y() < BlocksTop())
         return -1;
     const int r = static_cast<int>(rowY / kInputRow);
     if (r >= _inputRows.size())
@@ -981,7 +1018,7 @@ void TimelineView::PaintHoverCard(QPainter& p)
     if (image.isNull())
         return;
     const double pictureHeight = 132;
-    const double pictureWidth = std::round(pictureHeight * (SlotWidth() - 2) / kThumbHeight);
+    const double pictureWidth = std::round(pictureHeight * (SlotWidth() - 2) / ThumbHeight());
     const QRectF card(std::clamp(_hoverX - pictureWidth / 2 - 6, _header + 2, width() - pictureWidth - 14),
                       std::max<double>(kRuler + 2, FilmTop() - pictureHeight - 38), pictureWidth + 12, pictureHeight + 34);
     p.save();
@@ -1012,7 +1049,7 @@ void TimelineView::HoverAt(const QPointF& at)
     qint64 first = 0;
     qint64 last = -1;
     qint64 cell = -1;
-    if (at.x() >= _header && at.y() >= FilmTop() && at.y() < height() && _session.PastFrames(first, last))
+    if (at.x() >= _header && at.y() >= FilmTop() && at.y() < FilmTop() + FilmHeight() && _session.PastFrames(first, last))
         for (const FilmSlot& slot : FilmSlots(_viewStart, _framesPerPx, TimelineWidth(), SlotWidth(), first, last))
             if (at.x() - _header >= slot.x0 && at.x() - _header < slot.x1)
             {
@@ -1029,6 +1066,581 @@ void TimelineView::HoverAt(const QPointF& at)
 
 /// endregion </Painting>
 
+/// region <Blocks>
+
+namespace
+{
+const char* const kBlockKeys[TimelineView::kBlockCount] = {"input", "phases", "counters"};
+
+/// A phase's color: its first regime tag's (the phases read apart), quiet in both themes
+QColor PhaseColor(const QStringList& tags)
+{
+    static const QHash<QString, QColor> colors{
+        {QStringLiteral("tape"), QColor(0x3f, 0x8f, 0xc9)},  {QStringLiteral("disk"), QColor(0x5a, 0x9e, 0x8c)},
+        {QStringLiteral("net"), QColor(0x7a, 0x8f, 0xd8)},   {QStringLiteral("sound"), QColor(0xc9, 0x7f, 0x3f)},
+        {QStringLiteral("screen"), QColor(0xa8, 0x6f, 0xc9)}, {QStringLiteral("burst"), QColor(0xc9, 0x5a, 0x6a)},
+        {QStringLiteral("halt"), QColor(0x6f, 0x8a, 0x5a)},  {QStringLiteral("paging"), QColor(0x9a, 0x8a, 0x4a)},
+    };
+    for (const QString& t : tags)
+        if (const auto it = colors.find(t); it != colors.end())
+            return it.value();
+    return QColor(0x6a, 0x70, 0x78);
+}
+
+/// The regime tags only (input and a rare paging mark a phase but do not name it)
+QString PhaseName(const QStringList& tags)
+{
+    QStringList regime;
+    for (const QString& t : tags)
+        if (t != QLatin1String("input"))
+            regime.append(t);
+    return regime.isEmpty() ? QStringLiteral("idle") : regime.join(QStringLiteral(" · "));
+}
+
+const QColor kCounterColors[] = {QColor(0xf0, 0xa8, 0x44), QColor(0x5f, 0xb8, 0xe8), QColor(0xe8, 0x6f, 0xd8),
+                                 QColor(0x7f, 0xd3, 0x9b), QColor(0xc8, 0x9c, 0xf0), QColor(0xe8, 0x80, 0x70)};
+}  // namespace
+
+QString TimelineView::BlockName(Block block)
+{
+    switch (block)
+    {
+        case Block::Input:
+            return QStringLiteral("Input");
+        case Block::Phases:
+            return QStringLiteral("Phases");
+        case Block::Counters:
+            return QStringLiteral("Counters");
+    }
+    return {};
+}
+
+void TimelineView::LoadBlockSettings()
+{
+    const QSettings settings;
+    _expanded = settings.value(QStringLiteral("timeline/expanded"), false).toBool();
+    for (int i = 0; i < kBlockCount; ++i)
+    {
+        const QString key = QStringLiteral("timeline/blocks/") + QLatin1String(kBlockKeys[i]);
+        _blockShown[i] = settings.value(key + QStringLiteral("/shown"), _blockShown[i]).toBool();
+        _blockFolded[i] = settings.value(key + QStringLiteral("/folded"), _blockFolded[i]).toBool();
+    }
+    _counters = settings.value(QStringLiteral("timeline/counters")).toStringList();
+}
+
+void TimelineView::NoteBlocksHeight()
+{
+    // The blocks' content grew or shrank (inputs, phases, counters came in): the height wanted with it
+    const int height = _expanded ? static_cast<int>(BlocksContentHeight()) : 0;
+    if (height == _blocksHeightNoted)
+        return;
+    _blocksHeightNoted = height;
+    emit heightWanted();
+}
+
+void TimelineView::SetExpanded(bool expanded)
+{
+    if (expanded == _expanded)
+        return;
+    _expanded = expanded;
+    QSettings().setValue(QStringLiteral("timeline/expanded"), expanded);
+    _hoverX = -1;
+    _cardFrame = -1;
+    UpdateHeader();
+    ScrollTo(_scrollY);
+    ScrollBlocksTo(_blocksScroll);
+    RevealActiveLane();
+    WantActivity();
+    updateGeometry();
+    update();
+    emit heightWanted();
+}
+
+bool TimelineView::BlockShown(Block block) const
+{
+    return _blockShown[static_cast<int>(block)];
+}
+
+bool TimelineView::BlockFolded(Block block) const
+{
+    return _blockFolded[static_cast<int>(block)];
+}
+
+void TimelineView::SetBlockShown(Block block, bool shown)
+{
+    const int i = static_cast<int>(block);
+    if (_blockShown[i] == shown)
+        return;
+    _blockShown[i] = shown;
+    QSettings().setValue(QStringLiteral("timeline/blocks/%1/shown").arg(QLatin1String(kBlockKeys[i])), shown);
+    ScrollBlocksTo(_blocksScroll);
+    WantActivity();
+    updateGeometry();
+    emit heightWanted();
+    update();
+}
+
+void TimelineView::SetBlockFolded(Block block, bool folded)
+{
+    const int i = static_cast<int>(block);
+    if (_blockFolded[i] == folded)
+        return;
+    _blockFolded[i] = folded;
+    QSettings().setValue(QStringLiteral("timeline/blocks/%1/folded").arg(QLatin1String(kBlockKeys[i])), folded);
+    ScrollBlocksTo(_blocksScroll);
+    WantActivity();
+    updateGeometry();
+    emit heightWanted();
+    update();
+}
+
+void TimelineView::SetCounters(const QStringList& ids)
+{
+    _counters = ids;
+    QSettings().setValue(QStringLiteral("timeline/counters"), ids);
+    ScrollBlocksTo(_blocksScroll);
+    updateGeometry();
+    update();
+}
+
+QStringList TimelineView::Counters() const
+{
+    if (!_counters.isEmpty() || _activity == nullptr)
+        return _counters;
+    return DefaultCounters(_activity->BucketAnswer());
+}
+
+bool TimelineView::BlockDrawn(Block block) const
+{
+    if (!_expanded || !BlockShown(block))
+        return false;
+    // Phases and counters come from Activity: no such blocks without it
+    return block == Block::Input || _activity != nullptr;
+}
+
+double TimelineView::BlocksTop() const
+{
+    return FilmTop() + FilmHeight();
+}
+
+double TimelineView::BlockContentHeight(Block block) const
+{
+    if (BlockFolded(block))
+        return 0;
+    switch (block)
+    {
+        case Block::Input:
+            return _inputRows.isEmpty() ? kBlockEmpty : static_cast<double>(_inputRows.size()) * kInputRow + 4;
+        case Block::Phases:
+            return 4;  // the bar runs in the title's row, right of the title
+        case Block::Counters:
+        {
+            const QStringList ids = Counters();
+            return ids.isEmpty() ? kBlockEmpty : static_cast<double>(ids.size()) * kCounterRow + 4;
+        }
+    }
+    return 0;
+}
+
+double TimelineView::BlocksContentHeight() const
+{
+    double h = 0;
+    for (int i = 0; i < kBlockCount; ++i)
+        if (BlockDrawn(static_cast<Block>(i)))
+            h += kBlockTitle + BlockContentHeight(static_cast<Block>(i));
+    return h;
+}
+
+double TimelineView::MaxBlocksScroll() const
+{
+    return std::max(0.0, BlocksContentHeight() - (height() - BlocksTop()));
+}
+
+void TimelineView::ScrollBlocksTo(double y)
+{
+    const double clamped = std::clamp(y, 0.0, MaxBlocksScroll());
+    if (clamped == _blocksScroll)
+        return;
+    _blocksScroll = clamped;
+    update();
+}
+
+QRectF TimelineView::BlockRect(Block block) const
+{
+    if (!BlockDrawn(block))
+        return {};
+    double y = BlocksTop() - _blocksScroll;
+    for (int i = 0; i < kBlockCount; ++i)
+    {
+        const auto b = static_cast<Block>(i);
+        if (!BlockDrawn(b))
+            continue;
+        const double h = kBlockTitle + BlockContentHeight(b);
+        if (b == block)
+            return QRectF(0, y, width(), h);
+        y += h;
+    }
+    return {};
+}
+
+int TimelineView::BlockTitleAt(const QPointF& at) const
+{
+    if (at.y() < BlocksTop())
+        return -1;
+    for (int i = 0; i < kBlockCount; ++i)
+    {
+        const QRectF r = BlockRect(static_cast<Block>(i));
+        // The title is the header column's part of the row: right of it the Phases bar shares the row
+        if (!r.isEmpty() && at.x() < _header && at.y() >= r.top() && at.y() < r.top() + kBlockTitle)
+            return i;
+    }
+    return -1;
+}
+
+QRectF TimelineView::TracksButton() const
+{
+    return QRectF(_header - 74, 6, 64, 18);
+}
+
+QRectF TimelineView::Disclosure() const
+{
+    // The active branch's row, the chevron at its left edge
+    const QVector<Lane>& lanes = _session.Lanes();
+    for (int i = 0; i < lanes.size(); ++i)
+        if (_session.Branches()[lanes[i].branch].active)
+        {
+            const double y = LaneY(i);
+            if (y + kLaneHeight <= kLanesTop || y >= LanesBottom())
+                return {};
+            return QRectF(0, y, 14, kLaneHeight);
+        }
+    return {};
+}
+
+void TimelineView::WantActivity()
+{
+    if (_activity == nullptr)
+        return;
+    const bool phases = BlockDrawn(Block::Phases) && !BlockFolded(Block::Phases);
+    _activity->WantPhases(phases);
+    if (BlockDrawn(Block::Counters) && !BlockFolded(Block::Counters) && width() > _header)
+    {
+        // The visible window at about one bucket per 3 px
+        const auto from = static_cast<qint64>(std::floor(FrameAt(_header)));
+        const auto to = static_cast<qint64>(std::ceil(FrameAt(width())));
+        _activity->WantBuckets(from, to, static_cast<int>(TimelineWidth() / 3));
+    }
+    else
+        _activity->WantBuckets(-1, -1, 0);
+}
+
+void TimelineView::TracksMenu(const QPoint& global)
+{
+    QMenu menu(this);
+    QAction* expanded = menu.addAction(QStringLiteral("Expanded"));
+    expanded->setCheckable(true);
+    expanded->setChecked(_expanded);
+    expanded->setShortcut(QKeySequence(Qt::Key_E));
+    connect(expanded, &QAction::toggled, this, [this](bool on) { SetExpanded(on); });
+    menu.addSeparator();
+    for (int i = 0; i < kBlockCount; ++i)
+    {
+        const auto b = static_cast<Block>(i);
+        if (b != Block::Input && _activity == nullptr)
+            continue;
+        QAction* shown = menu.addAction(BlockName(b));
+        shown->setCheckable(true);
+        shown->setChecked(BlockShown(b));
+        // Showing a block shows the blocks
+        connect(shown, &QAction::toggled, this, [this, b](bool on) {
+            SetBlockShown(b, on);
+            if (on)
+                SetExpanded(true);
+        });
+    }
+    menu.exec(global);
+}
+
+void TimelineView::BlockMenu(const QPoint& global, Block block)
+{
+    QMenu menu(this);
+    QAction* title = menu.addAction(BlockName(block));
+    title->setEnabled(false);
+    menu.addSeparator();
+    menu.addAction(BlockFolded(block) ? QStringLiteral("Unfold") : QStringLiteral("Fold"), this,
+                   [this, block] { SetBlockFolded(block, !BlockFolded(block)); });
+    menu.addAction(QStringLiteral("Hide"), this, [this, block] { SetBlockShown(block, false); });
+    if (block == Block::Counters && _activity != nullptr)
+    {
+        // Which counters: a check each, the device ones by the port map's names
+        menu.addSeparator();
+        const TimelineAnswer& answer = _activity->BucketAnswer();
+        const QStringList chosen = Counters();
+        QMenu* devices = nullptr;
+        for (const CounterDef& c : CounterCatalog(answer.devices))
+        {
+            const bool perDevice = c.id.contains(QLatin1Char(':'));
+            if (perDevice && devices == nullptr)
+                devices = menu.addMenu(QStringLiteral("Per device"));
+            QAction* a = (perDevice ? devices : &menu)->addAction(c.title);
+            a->setCheckable(true);
+            a->setChecked(chosen.contains(c.id));
+            connect(a, &QAction::toggled, this, [this, id = c.id](bool on) {
+                QStringList ids = Counters();
+                ids.removeAll(id);
+                if (on)
+                    ids.append(id);
+                SetCounters(ids);
+            });
+        }
+        menu.addAction(QStringLiteral("Default set"), this, [this] { SetCounters({}); });
+    }
+    menu.exec(global);
+}
+
+void TimelineView::PaintBlocks(QPainter& p)
+{
+    if (!_expanded)
+        return;
+    const double top = BlocksTop();
+    p.save();
+    p.setClipping(false);
+    p.setClipRect(QRectF(0, top, width(), height() - top));
+    p.fillRect(QRectF(_header, top, width() - _header, height() - top), theme::kBg);
+    if (_header > 0)
+        p.fillRect(QRectF(0, top, _header, height() - top), theme::kPanel);
+    for (int i = 0; i < kBlockCount; ++i)
+    {
+        const auto b = static_cast<Block>(i);
+        const QRectF r = BlockRect(b);
+        if (r.isEmpty() || r.bottom() < top || r.top() > height())
+            continue;
+        PaintBlockTitle(p, b, QRectF(0, r.top(), width(), kBlockTitle));
+        if (BlockFolded(b))
+            continue;
+        const QRectF content(0, r.top() + kBlockTitle, width(), r.height() - kBlockTitle);
+        switch (b)
+        {
+            case Block::Input:
+                if (_inputRows.isEmpty())
+                    PaintBlockNote(p, content, QStringLiteral("no key or button held on this lineage"));
+                else
+                    PaintInputs(p, content);
+                break;
+            case Block::Phases:
+                PaintPhases(p, QRectF(0, r.top(), width(), kPhaseRow));
+                break;
+            case Block::Counters:
+                PaintCounters(p, content);
+                break;
+        }
+    }
+    if (_header > 0)
+    {
+        p.setPen(QPen(theme::kLine, 1));
+        p.drawLine(QPointF(_header - 0.5, top), QPointF(_header - 0.5, height()));
+    }
+    p.restore();
+}
+
+void TimelineView::PaintBlockTitle(QPainter& p, Block block, const QRectF& row)
+{
+    p.setPen(QPen(theme::kLine, 1));
+    p.drawLine(QPointF(0, row.top() + 0.5), QPointF(width(), row.top() + 0.5));
+    theme::DrawIcon(p, BlockFolded(block) ? QStringLiteral("chevron-right") : QStringLiteral("chevron-down"),
+                    QRectF(4, row.top(), 12, row.height()), 10, theme::kDim2);
+    QFont title = theme::Ui(10, QFont::DemiBold);
+    title.setLetterSpacing(QFont::AbsoluteSpacing, 1.2);
+    p.setFont(title);
+    p.setPen(theme::kDim);
+    const QString name = BlockName(block).toUpper();
+    p.drawText(QRectF(18, row.top(), _header - 40, row.height()), Qt::AlignVCenter | Qt::AlignLeft, name);
+    // What it holds, after the name
+    QString count;
+    if (block == Block::Input)
+        count = _session.InputsCut() ? QStringLiteral("first %1 holds").arg(_session.InputSpans().size())
+                                     : (_inputRows.isEmpty() ? QString() : QString::number(_inputRows.size()));
+    else if (block == Block::Phases && _activity != nullptr)
+        count = _activity->PhaseAnswer().phases.isEmpty() ? QString()
+                                                           : QString::number(_activity->PhaseAnswer().phases.size());
+    else if (block == Block::Counters)
+        count = QString::number(Counters().size());
+    if (!count.isEmpty())
+    {
+        const double nameWidth = p.fontMetrics().horizontalAdvance(name);
+        p.setFont(theme::Mono(9.5));
+        p.setPen(theme::kDim2);
+        p.drawText(QRectF(18 + nameWidth + 6, row.top(), _header - 64 - nameWidth, row.height()),
+                   Qt::AlignVCenter | Qt::AlignLeft, count);
+    }
+    theme::DrawIcon(p, QStringLiteral("more"), QRectF(_header - 22, row.top(), 16, row.height()), 12, theme::kDim2);
+}
+
+void TimelineView::PaintBlockNote(QPainter& p, const QRectF& content, const QString& text)
+{
+    p.setFont(theme::Ui(11));
+    p.setPen(theme::kDim2);
+    p.drawText(QRectF(_header + 10, content.top(), width() - _header - 20, kBlockEmpty), Qt::AlignVCenter | Qt::AlignLeft,
+               text);
+}
+
+void TimelineView::PaintPhases(QPainter& p, const QRectF& content)
+{
+    const QVector<Facts>& phases = _activity->PhaseAnswer().phases;
+    if (phases.isEmpty())
+    {
+        const QString waiting = _activity->Waiting();
+        PaintBlockNote(p, content, waiting.isEmpty() ? QStringLiteral("reading…") : waiting);
+        return;
+    }
+    p.save();
+    p.setClipRect(QRectF(_header, content.top(), width() - _header, content.height()), Qt::IntersectClip);
+    const QFont font = theme::Mono(9.5, QFont::Medium);
+    const QFontMetricsF metrics(font);
+    p.setFont(font);
+    const double y = content.top() + 2;
+    for (int i = 0; i < phases.size(); ++i)
+    {
+        const Facts& f = phases[i];
+        const double x0 = std::max(_header - 2, XOf(static_cast<double>(f.from)));
+        const double x1 = std::min(width() + 2.0, XOf(static_cast<double>(f.to + 1)));
+        if (x1 < _header || x0 > width())
+            continue;
+        QColor color = PhaseColor(f.tags);
+        color.setAlpha(theme::IsDark() ? 70 : 90);
+        const QRectF bar(x0, y, std::max(1.0, x1 - x0 - 1), kPhaseRow - 2);
+        p.fillRect(bar, color);
+        const QString name = PhaseName(f.tags);
+        if (bar.width() > metrics.horizontalAdvance(name) + 10)
+        {
+            p.setPen(theme::kText);
+            p.drawText(bar.adjusted(5, 0, -2, 0), Qt::AlignVCenter | Qt::AlignLeft, name);
+        }
+    }
+    p.restore();
+}
+
+int TimelineView::PhaseHit(const QPointF& at) const
+{
+    if (_activity == nullptr || at.x() < _header || !BlockDrawn(Block::Phases) || BlockFolded(Block::Phases))
+        return -1;
+    const QRectF r = BlockRect(Block::Phases);
+    if (at.y() < r.top() || at.y() >= r.top() + kPhaseRow || at.y() < BlocksTop())
+        return -1;
+    const QVector<Facts>& phases = _activity->PhaseAnswer().phases;
+    const double frame = FrameAt(at.x());
+    for (int i = 0; i < phases.size(); ++i)
+        if (frame >= static_cast<double>(phases[i].from) && frame < static_cast<double>(phases[i].to + 1))
+            return i;
+    return -1;
+}
+
+QString TimelineView::PhaseText(int phase) const
+{
+    if (_activity == nullptr || phase < 0 || phase >= _activity->PhaseAnswer().phases.size())
+        return {};
+    const Facts& f = _activity->PhaseAnswer().phases[phase];
+    const double fps = _session.GetPosition().fps;
+    QString text = QStringLiteral("<b>%1</b><br>F %2 – %3 (%4 frames, %5)")
+                       .arg(PhaseName(f.tags).toHtmlEscaped())
+                       .arg(f.from)
+                       .arg(f.to)
+                       .arg(f.to - f.from + 1)
+                       .arg(theme::Time(f.to - f.from + 1, fps));
+    if (f.tags.contains(QLatin1String("input")))
+        text += QStringLiteral("<br>keys pressed");
+    text += QStringLiteral("<br>OUT %1 · IN %2 · RAM changed %3 · screen frames %4")
+                .arg(theme::Grouped(static_cast<qint64>(f.values.value("out"))))
+                .arg(theme::Grouped(static_cast<qint64>(f.values.value("in"))))
+                .arg(theme::Grouped(static_cast<qint64>(f.values.value("ram_pieces"))))
+                .arg(theme::Grouped(static_cast<qint64>(f.values.value("screen_frames"))));
+    return text;
+}
+
+void TimelineView::PaintCounters(QPainter& p, const QRectF& content)
+{
+    const TimelineAnswer& answer = _activity->BucketAnswer();
+    const QStringList ids = Counters();
+    if (ids.isEmpty())
+    {
+        const QString waiting = _activity->Waiting();
+        PaintBlockNote(p, content, waiting.isEmpty() ? QStringLiteral("reading…") : waiting);
+        return;
+    }
+    const QFont label = theme::Mono(10);
+    const QFontMetricsF labelMetrics(label);
+    const QString waiting = _activity->Waiting();
+    for (int r = 0; r < ids.size(); ++r)
+    {
+        const QString& id = ids[r];
+        const double y = content.top() + r * kCounterRow;
+        if (r % 2 == 1)
+            p.fillRect(QRectF(_header, y, width() - _header, kCounterRow), theme::kGrid);
+        p.setFont(label);
+        p.setPen(theme::kText);
+        p.drawText(QRectF(26, y, _header - 32, kCounterRow), Qt::AlignVCenter | Qt::AlignLeft,
+                   labelMetrics.elidedText(CounterLabel(id, answer.devices), Qt::ElideRight,
+                                           static_cast<int>(_header - 32)));
+        const QRectF track(_header, y + 3, width() - _header, kCounterRow - 6);
+        const QString missing = answer.buckets.isEmpty() ? (waiting.isEmpty() ? QStringLiteral("reading…") : waiting)
+                                                         : CounterMissing(id, answer);
+        if (!missing.isEmpty())
+        {
+            p.setFont(theme::Ui(10.5));
+            p.setPen(theme::kDim2);
+            p.drawText(track.adjusted(10, 0, 0, 0), Qt::AlignVCenter | Qt::AlignLeft, missing);
+            continue;
+        }
+        // Per frame (a bucket's sum over its frames), scaled to the row's largest in view
+        double peak = 0;
+        for (const Facts& f : answer.buckets)
+        {
+            const double x0 = XOf(static_cast<double>(f.from));
+            const double x1 = XOf(static_cast<double>(f.to + 1));
+            if (x1 >= _header && x0 <= width())
+                peak = std::max(peak, f.values.value(id) / static_cast<double>(f.to - f.from + 1));
+        }
+        if (peak <= 0)
+            continue;
+        const QColor color = kCounterColors[r % std::size(kCounterColors)];
+        for (const Facts& f : answer.buckets)
+        {
+            const double v = f.values.value(id) / static_cast<double>(f.to - f.from + 1);
+            if (v <= 0)
+                continue;
+            const double x0 = std::max(_header, XOf(static_cast<double>(f.from)));
+            const double x1 = std::min(static_cast<double>(width()), XOf(static_cast<double>(f.to + 1)));
+            if (x1 <= x0)
+                continue;
+            // At least a pixel of height: a counter that moved shows
+            const double h = std::max(1.0, track.height() * v / peak);
+            p.fillRect(QRectF(x0, track.bottom() - h, std::max(1.0, x1 - x0 - (x1 - x0 > 3 ? 1 : 0)), h),
+                       theme::Alpha(color, 210));
+        }
+    }
+}
+
+QPair<int, int> TimelineView::CounterHit(const QPointF& at) const
+{
+    if (_activity == nullptr || at.x() < _header || !BlockDrawn(Block::Counters) || BlockFolded(Block::Counters))
+        return {-1, -1};
+    const QRectF r = BlockRect(Block::Counters);
+    const double rowY = at.y() - r.top() - kBlockTitle;
+    if (rowY < 0 || at.y() >= r.bottom() || at.y() < BlocksTop())
+        return {-1, -1};
+    const int row = static_cast<int>(rowY / kCounterRow);
+    if (row >= Counters().size())
+        return {-1, -1};
+    const QVector<Facts>& buckets = _activity->BucketAnswer().buckets;
+    const double frame = FrameAt(at.x());
+    for (int i = 0; i < buckets.size(); ++i)
+        if (frame >= static_cast<double>(buckets[i].from) && frame < static_cast<double>(buckets[i].to + 1))
+            return {row, i};
+    return {-1, -1};
+}
+
+/// endregion </Blocks>
+
 /// region <Input>
 
 void TimelineView::wheelEvent(QWheelEvent* event)
@@ -1038,6 +1650,14 @@ void TimelineView::wheelEvent(QWheelEvent* event)
     const QPoint angle = event->angleDelta();
     const QPoint pixels = event->pixelDelta();
     const double x = std::max<double>(_header, event->position().x());
+    // Over the blocks' column: the blocks scroll up and down
+    if (event->position().y() >= BlocksTop() && event->position().x() < _header && MaxBlocksScroll() > 0)
+    {
+        const double dy = pixels.isNull() ? angle.y() / 120.0 * kInputRow * 3 : pixels.y();
+        ScrollBlocksTo(_blocksScroll - dy);
+        event->accept();
+        return;
+    }
     // Over the branch tree (or with Alt): the lanes scroll up and down
     if (MaxScrollY() > 0 && (event->position().x() < _header || (event->modifiers() & Qt::AltModifier)))
     {
@@ -1085,6 +1705,29 @@ bool TimelineView::event(QEvent* event)
                 text += QStringLiteral("<br>%1").arg(m.tags.join(QStringLiteral(", ")).toHtmlEscaped());
             if (!m.note.isEmpty())
                 text += QStringLiteral("<br><i>%1</i>").arg(m.note.toHtmlEscaped());
+            QToolTip::showText(help->globalPos(), text, this);
+            return true;
+        }
+        if (const int phase = PhaseHit(help->pos()); phase >= 0)
+        {
+            QToolTip::showText(help->globalPos(), PhaseText(phase), this);
+            return true;
+        }
+        if (const auto [row, bucket] = CounterHit(help->pos()); row >= 0 && _activity != nullptr)
+        {
+            const TimelineAnswer& answer = _activity->BucketAnswer();
+            const Facts& f = answer.buckets[bucket];
+            const QString id = Counters()[row];
+            const double value = f.values.value(id);
+            const qint64 frames = f.to - f.from + 1;
+            QString text = QStringLiteral("<b>%1</b>: %2").arg(CounterLabel(id, answer.devices, true).toHtmlEscaped(),
+                                                               theme::Grouped(static_cast<qint64>(value)));
+            text += frames > 1 ? QStringLiteral("<br>F %1 – %2 (%3 frames, %4 a frame)")
+                                     .arg(f.from)
+                                     .arg(f.to)
+                                     .arg(frames)
+                                     .arg(value / static_cast<double>(frames), 0, 'f', 1)
+                               : QStringLiteral("<br>F %1").arg(f.from);
             QToolTip::showText(help->globalPos(), text, this);
             return true;
         }
@@ -1138,6 +1781,28 @@ void TimelineView::mousePressEvent(QMouseEvent* event)
         _dragX = at.y() - ScrollThumb().top();
         return;
     }
+    if (_header > 0 && TracksButton().contains(at))
+    {
+        TracksMenu(mapToGlobal(TracksButton().bottomLeft().toPoint()));
+        return;
+    }
+    if (Disclosure().contains(at))
+    {
+        SetExpanded(!_expanded);
+        return;
+    }
+    if (const int block = BlockTitleAt(at); block >= 0)
+    {
+        // The title folds the block; its ⋯ (the title's right end) opens its menu
+        const auto b = static_cast<Block>(block);
+        if (at.x() < _header && at.x() >= _header - 24)
+            BlockMenu(event->globalPosition().toPoint(), b);
+        else
+            SetBlockFolded(b, !BlockFolded(b));
+        return;
+    }
+    if (at.y() >= BlocksTop() && at.x() < _header)
+        return;  // the blocks' row names
     const int lane = LaneAt(at.y());
     if (at.x() < _header)
     {
@@ -1230,8 +1895,21 @@ void TimelineView::mouseReleaseEvent(QMouseEvent* event)
     if (_drag == Drag::Scroll)
         update();
     _drag = Drag::None;
-    // A right click without a drag on the ruler: what its labels show; on the lanes: the marks
-    if (click && _pressAt.x() < _header && _pressAt.y() >= kLanesTop && LaneAt(_pressAt.y()) >= 0)
+    // A right click without a drag on the ruler: what its labels show; on the lanes: the marks; on a block's title or
+    // in the blocks' column: the block's menu
+    int blockAt = -1;
+    if (click && _pressAt.y() >= BlocksTop())
+        for (int i = 0; i < kBlockCount; ++i)
+            if (BlockRect(static_cast<Block>(i)).contains(_pressAt) &&
+                (_pressAt.x() < _header || BlockTitleAt(_pressAt) == i))
+                blockAt = i;
+    if (blockAt >= 0)
+        BlockMenu(event->globalPosition().toPoint(), static_cast<Block>(blockAt));
+    else if (click && _pressAt.y() >= BlocksTop())
+    {
+        // the blocks' tracks: no menu of their own yet
+    }
+    else if (click && _pressAt.x() < _header && _pressAt.y() >= kLanesTop && LaneAt(_pressAt.y()) >= 0)
     {
         const int branchId = _session.Branches()[_session.Lanes()[LaneAt(_pressAt.y())].branch].id;
         SelectBranch(branchId);
