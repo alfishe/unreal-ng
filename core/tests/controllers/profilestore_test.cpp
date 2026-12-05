@@ -605,7 +605,8 @@ TEST(ProfileStore_Test, Aliases_APromotedDeviceKeepsItsProfilesAcrossRestarts)
 
     store.AddAlias(gc, bt);
     EXPECT_EQ(store.AliasesOf(bt), std::vector<HostDeviceId>{gc});
-    const Binding* north = Find(store.Resolve(context), bt, "", "north");
+    const ResolvedProfiles resolved = store.Resolve(context);  // kept: `north` points into it
+    const Binding* north = Find(resolved, bt, "", "north");
     ASSERT_NE(north, nullptr) << "the device scope under the new id";
     EXPECT_EQ(north->target.kind, TargetKind::Keys);
 

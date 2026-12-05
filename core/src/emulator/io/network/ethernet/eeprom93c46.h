@@ -16,6 +16,7 @@
 
 #include <array>
 #include <cstdint>
+#include <type_traits>
 
 class Eeprom93c46
 {
@@ -50,6 +51,7 @@ public:
         uint8_t outBits;      ///< bits of outWord still to come
         uint8_t reserved[3];
     };
+    static_assert(std::has_unique_object_representations_v<State>, "Eeprom93c46::State must have no padding bytes");
     const State& GetState() const { return _s; }
     void LoadState(const State& state) { _s = state; }
 

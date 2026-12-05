@@ -448,6 +448,10 @@ via one of:
   in-progress file - prefer this over `GetTestScratchPath` whenever a test could plausibly run under sharding
   (which, in practice, is essentially always). The per-process directory is removed automatically when the
   process exits, so per-test cleanup is optional; set `UNREAL_TEST_KEEP_SCRATCH=1` to keep it for debugging.
+  The path is unique per process, not per run of a test: under `--gtest_repeat` (or a second test with the same
+  leaf) the last run's files are still there. A test that checks a file is absent, refuses an overwrite or creates
+  a file exclusively starts from an empty place: a `ScratchFolder` (`_helpers/scratchfolder.h`, emptied when made
+  and when it goes) or a `remove_all` first. `--gtest_repeat=2` over the whole suite finds the ones that do not.
 
 Never write to the OS temp directory or a hardcoded path (`/tmp/...`, `C:\Temp\...`) - those aren't cleaned up
 by CI and aren't scoped to the repository. `std::filesystem::temp_directory_path()`, `QTemporaryDir` and

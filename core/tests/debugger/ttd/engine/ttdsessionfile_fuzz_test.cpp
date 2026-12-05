@@ -209,6 +209,8 @@ std::vector<uint8_t> ReadFile(const std::filesystem::path& path)
 std::vector<uint8_t> FolderJoined(TimeTravelEngine& e)
 {
     const std::string dir = TestPathHelper::GetUniqueTestScratchPath("ttd-fuzz-branch-folder");
+    std::error_code ec;
+    std::filesystem::remove_all(FileHelper::ToFsPath(dir), ec);   // a repeated run in this process left its files
     std::filesystem::create_directories(FileHelper::ToFsPath(dir));
     std::vector<std::string> files;
     for (uint32_t line = 0; line < e.LineIds(); ++line)

@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "_helpers/emulatortesthelper.h"
+#include "_helpers/scratchfolder.h"
 #include "_helpers/testpathhelper.h"
 #include "_helpers/testwaithelper.h"
 #include "base/featuremanager.h"
@@ -362,8 +363,8 @@ TEST_F(HostActions_Test, ADiskOpensInADriveTheProtectFlipsAndTheEjectDiscards)
 
 TEST_F(HostActions_Test, SnapshotsSaveRefuseAnOverwriteAndTheQuickSlotsRoundTrip)
 {
-    const std::string folder = TestPathHelper::GetUniqueTestScratchPath("host-actions-snapshots");
-    ASSERT_TRUE(FileHelper::CreateFolders(folder));
+    const ScratchFolder scratch("host-actions-snapshots");   // emptied: a repeated run finds no file of the last one
+    const std::string folder = scratch.Path().string();
     const std::string path = FileHelper::PathCombine(folder, "saved.szx");
     const ActionResult saved = Run("snapshot.save", Press({{"path", path}}));
     ASSERT_TRUE(saved.ok) << saved.message;

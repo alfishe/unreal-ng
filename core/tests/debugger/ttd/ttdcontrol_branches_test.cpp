@@ -142,11 +142,22 @@ protected:
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     }
 
+    /// A session file path in the scratch folder with no file and no sidecar there yet: the scratch folder lives as
+    /// long as the process, so a repeated run would find the last run's
+    static std::string FreshFile(const std::string& tag)
+    {
+        const std::string file = TestPathHelper::GetUniqueTestScratchPath(tag) + ".ttd";
+        std::error_code ec;
+        std::filesystem::remove(FileHelper::ToFsPath(file), ec);
+        std::filesystem::remove_all(FileHelper::ToFsPath(file + ttd::kBranchMetaSuffix), ec);
+        return file;
+    }
+
     /// The trunk and branch 1 saved to a file and loaded from it through the verb (the load names the path)
     std::string SaveAndLoad(const std::string& tag)
     {
         RecordTrunkAndBranch();
-        const std::string file = TestPathHelper::GetUniqueTestScratchPath(tag) + ".ttd";
+        const std::string file = FreshFile(tag);
         const ttd::TTDReply dump = Run("dump", {{"path", file}});
         EXPECT_TRUE(dump.Ok()) << dump.message;
         const ttd::TTDReply load = Run("load", {{"path", file}});
@@ -443,7 +454,7 @@ TEST_F(TTDControl_Branches_Test, SaveKeepsTheColors)
     RecordTrunkAndBranch();
     ASSERT_TRUE(Run("branch-update", {{"branch", Fork1()}, {"color", "12"}}).Ok());
     ASSERT_TRUE(Run("branch-update", {{"branch", "trunk"}, {"color", "0"}, {"name", "main"}}).Ok());
-    const std::string file = TestPathHelper::GetUniqueTestScratchPath("branch-colors") + ".ttd";
+    const std::string file = FreshFile("branch-colors");
     ASSERT_TRUE(Run("dump", {{"path", file}}).Ok());
     std::error_code ec;
     std::filesystem::remove(FileHelper::ToFsPath(file + ttd::kBranchMetaSuffix), ec);
@@ -461,7 +472,7 @@ TEST_F(TTDControl_Branches_Test, SaveOfOneLineKeepsTheTrunksName)
     update.name = "main";
     update.color = 3;
     ASSERT_TRUE(_ttd->UpdateBranch(ttd::kTTDTrunk, update, error)) << error;
-    const std::string file = TestPathHelper::GetUniqueTestScratchPath("branch-one-line") + ".ttd";
+    const std::string file = FreshFile("branch-one-line");
     ASSERT_TRUE(Run("dump", {{"path", file}}).Ok());
     ASSERT_TRUE(Run("load", {{"path", file}}).Ok());
     EXPECT_EQ(_ttd->Branches().Trunk().meta.name, "main");

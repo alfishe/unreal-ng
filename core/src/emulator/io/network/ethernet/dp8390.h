@@ -31,6 +31,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <type_traits>
 #include <vector>
 
 class Dp8390
@@ -140,9 +141,11 @@ public:
         uint8_t dmaActive;    ///< 0 none, 1 read, 2 write (remote DMA in progress)
         uint8_t txPending;    ///< a transmit is on the wire, PTX at txDoneAt
         uint8_t reserved1[2];
+        uint8_t reserved2[6];   ///< named padding: the state goes into TTD blobs byte for byte, so no byte is unset
         uint64_t txDoneAt;
         uint64_t framesIn, framesOut, framesFiltered, framesMissed;
     };
+    static_assert(std::has_unique_object_representations_v<State>, "Dp8390::State must have no padding bytes");
     const State& GetState() const { return _s; }
     void LoadState(const State& state);
 
