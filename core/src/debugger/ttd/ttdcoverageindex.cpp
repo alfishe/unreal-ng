@@ -61,13 +61,27 @@ uint32_t ReadVarint(const uint8_t* data, size_t& pos)
 
 }  // namespace
 
-TTDCoverageIndex::TTDCoverageIndex()
+// The recording buffers come with the first key recorded (AllocateSeen): an index that never records costs nothing
+TTDCoverageIndex::TTDCoverageIndex() = default;
+
+void TTDCoverageIndex::AllocateSeen(size_t kindIdx)
+{
+    _pending[kindIdx].reserve(kPendingReserve);
+    _seen[kindIdx].assign(kSeenWords, 0);
+    _seenWords[kindIdx].assign(kSeenSummaryWords, 0);
+}
+
+void TTDCoverageIndex::ReleaseRecordBuffers()
 {
     for (size_t k = 0; k < kKindCount; ++k)
     {
-        _pending[k].reserve(kPendingReserve);
-        _seen[k].assign(kSeenWords, 0);
-        _seenWords[k].assign(kSeenSummaryWords, 0);
+        if (!_pending[k].empty())
+            continue;   // a frame under accumulation: its keys hold bits until the seal
+        // A swap with an empty vector frees the storage: `v = {}` takes the initializer_list overload and keeps it
+        std::vector<TTDCoverageKey>().swap(_pending[k]);
+        std::vector<uint64_t>().swap(_seen[k]);
+        std::vector<uint64_t>().swap(_seenWords[k]);
+        std::fill(std::begin(_recent[k]), std::end(_recent[k]), TTDCoverageKey{0});
     }
 }
 
@@ -928,9 +942,10 @@ void TTDCoverageIndex::Clear()
 
     for (size_t k = 0; k < kKindCount; ++k)
     {
-        _pending[k].clear();
-        _seen[k].assign(kSeenWords, 0);
-        _seenWords[k].assign(kSeenSummaryWords, 0);
+        // Freed (a swap; `= {}` would keep the storage), back at the next key recorded (AllocateSeen)
+        std::vector<TTDCoverageKey>().swap(_pending[k]);
+        std::vector<uint64_t>().swap(_seen[k]);
+        std::vector<uint64_t>().swap(_seenWords[k]);
         std::fill(std::begin(_recent[k]), std::end(_recent[k]), TTDCoverageKey{0});
         _blocks[k].clear();
         for (GroupLevel& run : _groups[k])

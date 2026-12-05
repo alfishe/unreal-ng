@@ -1298,7 +1298,19 @@ TTDHeapBreakdown TimeTravelController::GetHeapBreakdown() const
     h.pageStoreTable = e.pieceVersions + e.referenceTables + e.deltaBase + e.bookkeeping;
     h.ramPayload = e.piecePayload;
     h.ramPayloadSlack = e.arenaSlack;
-    h.checkpoints = e.checkpoints + e.frameTable + _line->timeline.capacity() * sizeof(TTDCheckpoint);
+    // Every branch's own parts, not just the active one's: a file with 50 branches held most of its memory in the
+    // others, and the status showed none of it
+    size_t timelines = 0;
+    size_t journals = 0;
+    for (const std::unique_ptr<ControllerLine>& line : _lines)
+    {
+        if (!line)
+            continue;   // a deleted branch keeps its slot, empty
+        timelines += line->timeline.capacity() * sizeof(TTDCheckpoint);
+        journals += line->inputJournal.Events().capacity() * sizeof(TTDInputEvent) +
+                    line->externalEvents.Events().capacity() * sizeof(TTDExternalEvent);
+    }
+    h.checkpoints = e.checkpoints + e.frameTable + timelines;
     // The checkpoints' own device blobs are kept summed (_blobBytes): a walk over the timeline here ran at every
     // published seek and grew with the session (P1.S10 soak)
     h.deviceBlobs = e.deviceBlobs + e.frameStreams + static_cast<size_t>(_blobBytes);
@@ -1306,24 +1318,28 @@ TTDHeapBreakdown TimeTravelController::GetHeapBreakdown() const
     // Input journal + external-event journal — same pattern: capacity is
     // what's allocated, size is what's logically used. Plus the session-scope
     // dirty-page scratch buffer (reused every frame, counted once).
-    h.inputJournals = _line->inputJournal.Events().capacity() * sizeof(TTDInputEvent) +
-                      _line->externalEvents.Events().capacity() * sizeof(TTDExternalEvent) +
-                      _dirtyScratch.capacity() * sizeof(uint16_t) + e.eventLog;
+    h.inputJournals = journals + _dirtyScratch.capacity() * sizeof(uint16_t) + e.eventLog;
 
     // Write journal (committed ring chunks, not the nominal 64 MB), coverage
     // index and the decoded-frame cache hold the session's data; without a
     // session what they keep reserved is not the session's (zero, as before)
     if (!_line->timeline.empty())
     {
-        if (_line->writeJournal)
+        for (const std::unique_ptr<ControllerLine>& line : _lines)
         {
-            h.writeJournal = _line->writeJournal->HeapBytes();
-            const size_t used = _line->writeJournal->Size() * sizeof(TTDWriteRecord);
-            h.writeJournalSlack = h.writeJournal > used ? h.writeJournal - used : 0;
+            if (!line)
+                continue;
+            if (line->writeJournal)
+            {
+                const size_t held = line->writeJournal->HeapBytes();
+                const size_t used = line->writeJournal->Size() * sizeof(TTDWriteRecord);
+                h.writeJournal += held;
+                h.writeJournalSlack += held > used ? held - used : 0;
+            }
+            h.coverage += line->coverageIndex.HeapBytes();
+            h.coverageSlack += line->coverageIndex.CompressedSlackBytes();
         }
         h.writeJournal += e.writeJournal;
-        h.coverage = _line->coverageIndex.HeapBytes();
-        h.coverageSlack = _line->coverageIndex.CompressedSlackBytes();
         h.portReads = e.portReads + e.busVectors + e.mediaReads;
         h.portWrites = e.portWrites;
         h.portJournalSlack = e.portJournalSlack;
@@ -6054,6 +6070,11 @@ void TimeTravelController::SyncCoverageSink()
         _context->ttdCoverage = &_line->coverageIndex;
     else if (_context->ttdCoverage == &_line->coverageIndex)
         _context->ttdCoverage = nullptr;
+    // Off the recording, no index takes keys: their membership bitmaps (3 MB each) go until the next recording
+    if (_state != TTDSessionState::Recording)
+        for (const std::unique_ptr<ControllerLine>& line : _lines)
+            if (line)   // a deleted branch keeps its slot, empty
+                line->coverageIndex.ReleaseRecordBuffers();
 }
 
 void TimeTravelController::CoverageOffsets(const TTDSearchQuery& q, TTDCoverageOffsetSet& out) const

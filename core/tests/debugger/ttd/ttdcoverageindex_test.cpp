@@ -255,6 +255,45 @@ TEST(TTD_CoverageIndex_Test, ClearDropsEverything)
         TTDCoverageKind::Written, MakeCoverageKey(0, 0x4000), 100, found));
 }
 
+/// The membership bitmaps (1 MB per kind) belong to an index that records: a session holds an index per branch, and
+/// eager bitmaps kept 160 MB for a loaded file of 50 branches that never record
+TEST(TTD_CoverageIndex_Test, RecordBuffersComeWithRecordingAndGoAfterIt)
+{
+    TTDCoverageIndex index;
+    const size_t idle = index.HeapBytes();
+    EXPECT_LT(idle, size_t{64} * 1024) << "an index that never recorded holds the bitmaps";
+
+    const TTDCoverageKey a = MakeCoverageKey(2, 0x4123);
+    const TTDCoverageKey b = MakeCoverageKey(3, 0x0010);
+    constexpr size_t kBitmap = size_t{1} << 20;   // one kind's membership bitmap
+    SealFrameWith(index, 10, TTDCoverageKind::Written, {a});
+    EXPECT_GE(index.HeapBytes(), idle + kBitmap) << "recording a kind takes its bitmap";
+
+    // Mid-frame the pending keys keep their bitmap: a release drops only kinds with no frame under accumulation
+    index.Record(TTDCoverageKind::Executed, b);
+    const size_t both = index.HeapBytes();
+    index.ReleaseRecordBuffers();
+    const size_t midFrame = index.HeapBytes();
+    EXPECT_GE(both - midFrame, kBitmap) << "the sealed Written kind kept its bitmap";
+    EXPECT_LT(both - midFrame, 2 * kBitmap) << "the Executed kind lost its bitmap mid-frame";
+    index.Record(TTDCoverageKind::Executed, b);   // a repeat in the same frame still collapses
+    index.SealFrame(11);
+    index.ReleaseRecordBuffers();
+    EXPECT_GE(midFrame - index.HeapBytes(), kBitmap) << "the Executed kind kept its bitmap after its seal";
+
+    // Recording again after the release: the bitmap comes back clean and nothing indexed was lost
+    SealFrameWith(index, 12, TTDCoverageKind::Written, {a, b, a});
+    uint64_t found = 0;
+    ASSERT_TRUE(index.FindLastFrameTouching(TTDCoverageKind::Written, a, 11, found));
+    EXPECT_EQ(found, 10u);
+    ASSERT_TRUE(index.FindLastFrameTouching(TTDCoverageKind::Written, b, 12, found));
+    EXPECT_EQ(found, 12u);
+    ASSERT_TRUE(index.FindLastFrameTouching(TTDCoverageKind::Executed, b, 12, found));
+    EXPECT_EQ(found, 11u);
+    EXPECT_FALSE(index.FindLastFrameTouching(TTDCoverageKind::Written, b, 11, found))
+        << "a key from before the release leaked into a later frame";
+}
+
 // ---------------------------------------------------------------------------
 // Regressions from the repeat-filter optimisation
 // ---------------------------------------------------------------------------

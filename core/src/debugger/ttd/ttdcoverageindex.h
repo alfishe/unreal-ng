@@ -218,6 +218,11 @@ public:
     /// @brief Drop everything. Called when the session is invalidated.
     void Clear();
 
+    /// @brief Free the per-kind recording buffers (the membership bitmaps, the
+    /// pending list) of every kind with no frame under accumulation. They come
+    /// back at the next key recorded; nothing indexed is lost.
+    void ReleaseRecordBuffers();
+
     /// @brief Forget frames @p frame and later: a resume from the past
     /// discards that future, and a stale "this frame never touched X" would
     /// make reverse search skip a frame of the new history.
@@ -380,14 +385,22 @@ private:
     /// deduplicating at seal time cost +186 us/frame — almost doubling TTD's
     /// overhead. One load-and-test here drops the repeats at the source.
     ///
-    /// It is allocated once (1 MB per kind) and never bulk-cleared: SealFrame
-    /// clears exactly the bits listed in _pending, so per-frame work stays
-    /// proportional to distinct keys rather than to the size of the address
-    /// space. That is also why a 4 MB machine costs the same as a 128K one.
+    /// It is never bulk-cleared: SealFrame clears exactly the bits listed in
+    /// _pending, so per-frame work stays proportional to distinct keys rather
+    /// than to the size of the address space. That is also why a 4 MB machine
+    /// costs the same as a 128K one.
+    ///
+    /// Only an index that records needs it (1 MB per kind): it is allocated at
+    /// the first key recorded and freed by ReleaseRecordBuffers when the
+    /// recording stops. A session holds an index per branch, and a loaded file
+    /// with 50 branches kept 160 MB of these bitmaps for indexes that never
+    /// record.
     std::vector<uint64_t> _seen[kKindCount];
 
     inline bool TestAndSetSeen(size_t kindIdx, TTDCoverageKey key)
     {
+        if (_seen[kindIdx].empty()) [[unlikely]]
+            AllocateSeen(kindIdx);   // past the L1 filter: new keys and collisions only
         const size_t word = key >> 6;
         const uint64_t mask = uint64_t{1} << (key & 63);
         uint64_t& slot = _seen[kindIdx][word];
@@ -403,6 +416,8 @@ private:
     /// of the frame boundary)
     static constexpr size_t kSeenSummaryWords = kSeenWords / 64;
     std::vector<uint64_t> _seenWords[kKindCount];
+    /// The first key of a kind since its buffers were released: _seen and _seenWords zeroed, _pending reserved
+    void AllocateSeen(size_t kindIdx);
     /// Below this many keys the sort is cheaper than the walk over the summary
     static constexpr size_t kSortedWalkMinKeys = 256;
 
