@@ -371,7 +371,7 @@ not functional gaps in the emulator itself:
   re-baselining.
 - **`testdata/machines/profi/` fixtures are staged in a separate worktree, not
   committed here.** `git worktree list` shows a second checkout at
-  `/Users/dev/.qoder/worktree/unreal-ng/nrcTHG` (detached at `0a98d677`) holding the
+  `another tool's worktree` (detached at `0a98d677`) holding the
   `testdata/machines/profi/{rom,software}` tree that shows up as untracked in this
   worktree. TODO.md already tracks "decide `testdata/machines/profi/` fixtures +
   `testdata/NOTICE.md` row" as an open commit decision (only on explicit request per

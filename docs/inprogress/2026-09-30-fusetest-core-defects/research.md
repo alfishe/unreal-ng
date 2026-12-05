@@ -42,7 +42,7 @@ source does not count as a second vote.
 | Zilog Z80 CPU User Manual, I/O cycle timing | Documentation (CPU datasheet) | IORQ and RD go active at T2. Data is sampled on the falling edge of T3, after the automatic TW. Clock stretching lengthens the cycle, so the sample moves with it | Zilog UM0080, "Input or Output Cycles" |
 | Sinclair Wiki, Floating bus | Documentation | "The Z80 samples the data bus during the final T-state of the I/O machine cycle." | https://sinclair.wiki.zxnet.co.uk/wiki/Floating_bus |
 | WoS 48K / 128K reference, contended I/O table | Documentation (from hardware measurement) | High byte in #40-#7F with A0=1 gives `C:1, C:1, C:1, C:1`. The 128K reference says "Port 0x7ffd is not contended as of itself, but the high byte of the port address being 0x7f causes delays" | https://worldofspectrum.org/faq/reference/48kreference.htm, https://worldofspectrum.org/faq/reference/128kreference.htm |
-| MiSTer ZX-Spectrum core, `ula.sv` (Chris Smith's ULA logic: transparent latches `mreqt23`, `ioreqtw3`) | RTL (reimplementation from die-level reverse engineering) | The stall is computed at every CPU clock while the address is contended and MREQ is high. For an odd port, `ioreq_n` stays high, so every T of the I/O cycle is stallable (C:1 x4). The stall holds `CPUClk` high | `/Volumes/TB4-4Tb/Projects/mister/cores/ZX-Spectrum_MISTer-alfishe/rtl/ula.sv:255-261` |
+| MiSTer ZX-Spectrum core, `ula.sv` (Chris Smith's ULA logic: transparent latches `mreqt23`, `ioreqtw3`) | RTL (reimplementation from die-level reverse engineering) | The stall is computed at every CPU clock while the address is contended and MREQ is high. For an odd port, `ioreq_n` stays high, so every T of the I/O cycle is stallable (C:1 x4). The stall holds `CPUClk` high | `<mister>/cores/ZX-Spectrum_MISTer-alfishe/rtl/ula.sv:255-261` |
 | MiSTer `ula.sv`, floating-bus register | RTL | `ff_data` takes the VRAM byte at hc 9/B/D/F (pixel, attr, pixel, attr), keeps the last attribute and is set to #FF at hc 1 | `rtl/ula.sv:215, 218`; `ZX-Spectrum.sv:376-388` (the `port_ff` mux into `cpu_din`) |
 | MiSTer T80pa CPU wrapper | RTL | `DI_Reg <= DI` on the clock-low enable in TState 3, i.e. "latched at middle of T3". The ULA's stall delays that edge | `rtl/T80/T80pa.vhd:133, 177` |
 | FUSE 1.6.0 `readport()` | Emulator | `ula_contend_port_early` (T1), `ula_contend_port_late` (three C:1 steps: before T2, TW, T3), then `readport_internal` (floating bus sampled here, at T3), then `tstates++` | `.../fuse-1.6.0/periph.c:271-290`, `peripherals/ula.c:260-286`, `spectrum.c:231-296` |
@@ -245,17 +245,17 @@ grey +2 decoders must keep BFFD reads undecoded (floating bus).
 
 ## Files and links consulted
 
-- `/Volumes/TB4-4Tb/Projects/mister/cores/ZX-Spectrum_MISTer-alfishe/ZX-Spectrum.sv`, `rtl/ula.sv`, `rtl/T80/T80pa.vhd`
+- `<mister>/cores/ZX-Spectrum_MISTer-alfishe/ZX-Spectrum.sv`, `rtl/ula.sv`, `rtl/T80/T80pa.vhd`
 - `../../../scratch/wt-m1/scratch/coemu-sources/fuse-1.6.0` (`periph.c`, `peripherals/ula.c`, `peripherals/ay.c`, `spectrum.c`, `machines/spec128.c`, `ChangeLog`)
 - `../../../scratch/wt-m1/scratch/coemu-sources/zesarux/src/operaciones.c`
 - `../../../scratch/wt-coemu/scratch/fusetest-repo/fusetest/tests.asm`, `fusetest.asm`
-- `/Volumes/TB4-4Tb/Projects/emulators/github/jnext/src/core/emulator.cpp`
-- `/Volumes/TB4-4Tb/Projects/emulators/github/mame/src/mame/sinclair/spec128.cpp`, `specpls3.cpp`
-- `/Volumes/TB4-4Tb/Projects/emulators/github/ZXMAK2/src/ZXMAK2.Hardware/Spectrum/MemorySpectrum128.cs`, `General/AY8910.cs`
-- `/Volumes/TB4-4Tb/Projects/emulators/github/Xpeccy/src/libxpeccy/hardware/plus2.c`, `plus3.c`
-- `/Volumes/TB4-4Tb/Projects/emulators/github/zx-evo-unreal/Unreal/io.cpp`
-- `/Volumes/TB4-4Tb/Projects/emulators/github/karabas-pro/firmware/src/fpga/profi_plus3e/rtl/karabas_pro.vhd`
-- `/Volumes/TB4-4Tb/Projects/Knowledge/zx/05_development/05_display_and_timing/floating_bus.md`
+- `<emulators>/github/jnext/src/core/emulator.cpp`
+- `<emulators>/github/mame/src/mame/sinclair/spec128.cpp`, `specpls3.cpp`
+- `<emulators>/github/ZXMAK2/src/ZXMAK2.Hardware/Spectrum/MemorySpectrum128.cs`, `General/AY8910.cs`
+- `<emulators>/github/Xpeccy/src/libxpeccy/hardware/plus2.c`, `plus3.c`
+- `<emulators>/github/zx-evo-unreal/Unreal/io.cpp`
+- `<emulators>/github/karabas-pro/firmware/src/fpga/profi_plus3e/rtl/karabas_pro.vhd`
+- `<knowledge>/zx/05_development/05_display_and_timing/floating_bus.md`
 - Web: the service manual PDF, trastero PAL10H8 page, Velesoft UMBRELLA, Sinclair Wiki (ZX Spectrum 128, +2, Memory
   paging, Floating bus, AY-3-8912), WoS 128K reference and forum thread 42171, Spectrum for Everyone IN 7FFD fix,
   zxnet.co.uk Z70830 schematic.

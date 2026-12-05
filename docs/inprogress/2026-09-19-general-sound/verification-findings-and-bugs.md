@@ -10,7 +10,7 @@
   the actual GS firmware sources; root-cause analysis of the reported symptom
   *"software sees GS and pushes data, but no playback"*.
 - **Method**: Every claim below is grounded in the firmware source at
-  `/Volumes/TB4-4Tb/Projects/emulators/github/GeneralSound/firmware/src/v105b/src/`
+  `<emulators>/github/GeneralSound/firmware/src/v105b/src/`
   (in-tree copy: [`materials/gs/gs-firmware/`](materials/gs/gs-firmware/)) — no behavior inferred
   from documentation alone. Chip-level claims are backed by a passing GTest harness;
   application-level claims by live WebAPI-driven runs of real ZX programs through the real
@@ -534,7 +534,7 @@ code for MPAG 2).
 | LW mod player (BUG-9 fix) | `core/src/emulator/sound/chips/gs/gsmodplayer.cpp` / `.h` |
 | Personalities live smoke log | `scratch/gs-smoke4-app.log` (+ `gs-smoke3-app.log`) |
 | Emulator implementation | `core/src/emulator/sound/chips/gs/soundchip_gs.cpp` / `.h` |
-| Firmware sources | `/Volumes/TB4-4Tb/Projects/emulators/github/GeneralSound/firmware/src/v105b/src/` (`COM_L`, `COM_H`, `INIT_L`, `LOAD_L`, `ENGINE_L`, `QUANTUM`, `PLAY`, `GEN_L`, `INTTST` `.a80`) |
+| Firmware sources | `<emulators>/github/GeneralSound/firmware/src/v105b/src/` (`COM_L`, `COM_H`, `INIT_L`, `LOAD_L`, `ENGINE_L`, `QUANTUM`, `PLAY`, `GEN_L`, `INTTST` `.a80`) |
 | In-tree firmware copy | [`materials/gs/gs-firmware/`](materials/gs/gs-firmware/) |
 | Test module | `mods/_test/_test_spd_aft_loop.mod` in the GeneralSound repo |
 

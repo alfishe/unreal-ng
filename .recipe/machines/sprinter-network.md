@@ -133,16 +133,16 @@ it an address, other machines reach it. Design: [sn6-bridge-design.md](../../doc
 
 ```bash
 curl -s $B/$ID/network/adapters | jq -c '{library, error, adapters: [.adapters[] | select(.bridgeable) | {name, ipv4}]}'
-#  {"library":"libpcap version 1.10.1","error":"","adapters":[{"name":"en0","ipv4":["172.16.17.10"]}, ...]}
+#  {"library":"libpcap version 1.10.1","error":"","adapters":[{"name":"en0","ipv4":["192.168.1.10"]}, ...]}
 curl -s -X POST $B/$ID/network/config -H 'Content-Type: application/json' -d '{"ethernet_mode":"bridge","bridge_adapter":"en0"}'
 curl -s $B/$ID/state/network | jq -c '.ethernet_gateway | {mode, bridge}'
 #  {"mode":"bridge","bridge":{"adapter":"en0","open":true,"error":"","received":3,"sent":0,"filtered":54,...}}
 type 'B:'; type 'NETCFG -i'; type 'CLS'; type 'IFUP'
-#  DHCP: got OFFER 172.16.30.122 (server 172.16.16.1)  - the LAN's own router
-type 'CLS'; type 'PING -n 3 172.16.16.1'     # Reply from 172.16.16.1 ... Received = 3
-type 'CLS'; type 'NSLOOKUP example.com'      # Querying example.com at 172.16.16.1 ... Address: ...
+#  DHCP: got OFFER 192.168.1.122 (server 192.168.1.1)  - the LAN's own router
+type 'CLS'; type 'PING -n 3 192.168.1.1'     # Reply from 192.168.1.1 ... Received = 3
+type 'CLS'; type 'NSLOOKUP example.com'      # Querying example.com at 192.168.1.1 ... Address: ...
 curl -s "$B/$ID/network/frames?last=6" | jq -r '.frames[] | "\(.direction) \(.port) \(.summary)"'
-#  lan_in lan ARP who-has 172.16.30.122 tell 172.16.16.1 / to_card isa2.eth ...
+#  lan_in lan ARP who-has 192.168.1.122 tell 192.168.1.1 / to_card isa2.eth ...
 ```
 
 Back to NAT: `{"ethernet_mode":"nat"}`. CLI: `network adapters`, `network set ethernet_mode=bridge bridge_adapter=en0`;

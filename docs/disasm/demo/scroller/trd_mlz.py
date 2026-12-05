@@ -7,9 +7,11 @@
    producing the exact expected contents of every demo RAM page.
 """
 import os
+from pathlib import Path
+REPO_ROOT = Path(__file__).resolve().parents[4]
 
-TRD = "/Volumes/TB4-4Tb/Projects/Test/unreal-ng/testdata/sound/covox/scroller_by_demarche.trd"
-OUT = "/Volumes/TB4-4Tb/Projects/Test/unreal-ng/build/trd_files"
+TRD = str(REPO_ROOT / "testdata/sound/covox/scroller_by_demarche.trd")
+OUT = str(REPO_ROOT / "scratch/trd_files")
 
 
 def extract_catalog(data):

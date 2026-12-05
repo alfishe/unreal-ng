@@ -89,11 +89,11 @@ at a boundary the scorer can see (22 of 106).
 ## Commands
 
 Run from the worktree root. `MM_SKOOL` is skoolkid's Manic Miner disassembly (`sources/mm.skool` of the
-skoolkid/manicminer repository; on the dev machine a clone in `/Volumes/TB4-4Tb/Projects/emulators/github/`).
+skoolkid/manicminer repository; on the dev machine a clone in `<emulators>/github/`).
 `scratch/reaper-mm/` holds the run artifacts of 2026-10-24 (not in the repo).
 
 ```bash
-MM_SKOOL=/Volumes/TB4-4Tb/Projects/emulators/github/skoolkid-manicminer/sources/mm.skool
+MM_SKOOL=<emulators>/github/skoolkid-manicminer/sources/mm.skool
 S=tools/verification/analysis/score_draft.py
 E=tools/verification/analysis/expected/manic-miner-records.json
 

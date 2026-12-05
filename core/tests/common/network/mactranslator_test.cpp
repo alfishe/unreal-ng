@@ -12,13 +12,13 @@
 
 namespace
 {
-const MacTranslator::Mac kHost{0x9C, 0x76, 0x0E, 0x30, 0x18, 0x2E};
+const MacTranslator::Mac kHost{0x00, 0x00, 0x5E, 0x00, 0x53, 0x01};
 const MacTranslator::Mac kCard{0x02, 0x53, 0x50, 0x00, 0x00, 0x02};
-const MacTranslator::Mac kRouter{0x74, 0xAC, 0xB9, 0x1B, 0xDE, 0xA4};
+const MacTranslator::Mac kRouter{0x00, 0x00, 0x5E, 0x00, 0x53, 0x02};
 const MacTranslator::Mac kBroadcast{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-constexpr uint32_t kCardIp = 0xAC101E7A;    // 172.16.30.122
-constexpr uint32_t kHostIp = 0xAC100D37;    // 172.16.13.55
-constexpr uint32_t kRouterIp = 0xAC101001;  // 172.16.16.1
+constexpr uint32_t kCardIp = 0xC000027A;    // 192.0.2.122 (RFC 5737)
+constexpr uint32_t kHostIp = 0xC0000237;    // 192.0.2.55
+constexpr uint32_t kRouterIp = 0xC0000201;  // 192.0.2.1
 
 void Put16(std::vector<uint8_t>& f, size_t at, uint16_t v)
 {
@@ -93,7 +93,7 @@ TEST(MacTranslator_Test, DhcpThenTrafficBothWays)
     EXPECT_EQ(0, std::memcmp(out.data() + 42 + 28, kCard.data(), 6)) << "chaddr stays the card's";
     EXPECT_TRUE(t.Guests().empty()) << "0.0.0.0 is no address";
 
-    // The router's ACK, broadcast: the card learns 172.16.30.122
+    // The router's ACK, broadcast: the card learns 192.0.2.122
     std::vector<uint8_t> ack = Dhcp(kBroadcast, kRouter, kRouterIp, 0xFFFFFFFF, 67, 68, 2, kCardIp, kCard);
     ASSERT_TRUE(t.Inbound(ack));
     ASSERT_EQ(t.Guests().count(kCardIp), 1u);

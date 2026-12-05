@@ -8,7 +8,7 @@
 
 Branches on both remotes, checked against master `d59959065` (2026-10-07). "Merged" = the branch
 tip is an ancestor of master: deleting it loses no commit. "+N" = commits on the branch that are
-not on master. The origin list is from the local tracking refs; origin (`172.16.21.25`) was
+not on master. The origin list is from the local tracking refs; origin (the owner's own server) was
 unreachable on 2026-10-07, so re-fetch before acting.
 
 ## GitHub (`github`, github.com/alfishe/unreal-ng)
@@ -31,7 +31,7 @@ unreachable on 2026-10-07, so re-fetch before acting.
 | `uns-snapshots` | `e12204a51` | 2026-09-18 | +28 | - [ ] |
 | `visualizations` | `233ffdaa7` | 2026-09-21 | +36 | - [ ] |
 
-## origin (`origin`, 172.16.21.25/emulators/unreal)
+## origin (`origin`, the owner's server)
 
 | Branch | Tip | Last commit | State | Check |
 |---|---|---|---|---|

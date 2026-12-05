@@ -14,16 +14,16 @@ Abbreviations:
 
 | Short | Path |
 |:--|:--|
-| `NXT` | `/Volumes/TB4-4Tb/Projects/emulators/gitlab/ZX_Spectrum_Next_FPGA/cores/zxnext/` (core 3.02.03) |
-| `ZES` | `/Volumes/TB4-4Tb/Projects/emulators/github/zesarux/src/` |
-| `US` | `/Volumes/TB4-4Tb/Projects/emulators/github/unreal-speccy/` |
-| `EVO-U` | `/Volumes/TB4-4Tb/Projects/emulators/github/zx-evo/pentevo/avr/current/` (tslabs unified AVR firmware) |
-| `EVO-N` | `/Volumes/TB4-4Tb/Projects/emulators/github/pentevo/avr/baseconf/trunk/src/` (NedoPC BaseConf firmware) |
+| `NXT` | `<emulators>/gitlab/ZX_Spectrum_Next_FPGA/cores/zxnext/` (core 3.02.03) |
+| `ZES` | `<emulators>/github/zesarux/src/` |
+| `US` | `<emulators>/github/unreal-speccy/` |
+| `EVO-U` | `<emulators>/github/zx-evo/pentevo/avr/current/` (tslabs unified AVR firmware) |
+| `EVO-N` | `<emulators>/github/pentevo/avr/baseconf/trunk/src/` (NedoPC BaseConf firmware) |
 | `FB` / `FT` | `.../zx-evo/pentevo/fpga/base/` and `.../fpga/current/` (TSConf) |
-| `SPH` | `/Volumes/TB4-4Tb/Projects/emulators/gitlab/sprinter-computer-hard/ACEX/` |
-| `KP` | `/Volumes/TB4-4Tb/Projects/emulators/github/karabas-pro/firmware/src/` |
-| `BC4` | `/Volumes/TB4-4Tb/Projects/emulators/github/zx-evo/pentevo/docs/ZX/zx-ports-full-table.txt` (CP1251) |
-| `REPO` | `/Volumes/TB4-4Tb/Projects/Test/unreal-ng/` |
+| `SPH` | `<emulators>/gitlab/sprinter-computer-hard/ACEX/` |
+| `KP` | `<emulators>/github/karabas-pro/firmware/src/` |
+| `BC4` | `<emulators>/github/zx-evo/pentevo/docs/ZX/zx-ports-full-table.txt` (CP1251) |
+| `REPO` | the repository root |
 
 ## Contents
 
@@ -46,7 +46,7 @@ Abbreviations:
 
    | D0 = **Right**, D1 = Left, D2 = Middle | D0 = **Left**, D1 = Right, D2 = Middle |
    |:--|:--|
-   | Kondratyev's 1994-95 "USSR Kempston mouse" schematic (`/Volumes/TB4-4Tb/Data/zx-spectrum/hardware/KEMPMOUS.LZH`, member `kempmous.txt` ~:103-118: RIGHB→D0, LEFTB→D1, MIDLB→D2) | ZX-Evo AVR (`EVO-U/zx.h:187-196`, `ps2.c:599-632`) |
+   | Kondratyev's 1994-95 "USSR Kempston mouse" schematic (`<zx-data>/hardware/KEMPMOUS.LZH`, member `kempmous.txt` ~:103-118: RIGHB→D0, LEFTB→D1, MIDLB→D2) | ZX-Evo AVR (`EVO-U/zx.h:187-196`, `ps2.c:599-632`) |
    | Next VHDL (`NXT/src/zxnext.vhd:3560`, re-checked: `i_MOUSE_WHEEL & '1' & not BUTTON(2) & not BUTTON(0) & not BUTTON(1)`, PS/2 button 0 = left lands on D1) | Sprinter PLD (`SPH/SP2_ACEX.TDF:1205-1214`) |
    | Karabas-Pro (`KP/fpga/profi/rtl/karabas_pro.vhd:1795`) | Unreal Speccy (`US/input.cpp:302-316`, DirectInput button 0 → bit 0) |
    | ZEsarUX (`ZES/operaciones.c:7192-7195`) | ZX-Poly emulator (`KempstonMouse.java:30-33`) |
@@ -63,7 +63,7 @@ Abbreviations:
    (`portdecoder_next.cpp:604-627`). Missing: Sinclair, Cursor, Fuller, Timex joysticks, AMX mouse, light guns.
 
 4. **The ATM Turbo 2+ has no Kempston joystick or mouse on the board.** Its feature table: "22. Kempston joystick and
-   mouse — Not supported" (`/Volumes/TB4-4Tb/Projects/emulators/svn/atmturbo/doc/ver_7_10/TURBO 2+ Assembly and
+   mouse — Not supported" (`<emulators>/svn/atmturbo/doc/ver_7_10/TURBO 2+ Assembly and
    Configuration Manual.doc`, textutil lines 201-202, 502, 540). Unreal Speccy answers Kempston there anyway
    (`US/io.cpp:959-977`).
 
@@ -80,7 +80,7 @@ Active high, idle 0.
 | Meaning | (Start, MD) | (A, MD) | Fire 2 / C | Fire / B | Up | Down | Left | Right |
 
 - The original interface drives bits 0-4. Bits 5-7 must read 0 for detection; board builders grounded D5-D7
-  (`/Volumes/TB4-4Tb/Data/zx-spectrum/hardware/ZX_EXTEN.LZH`, ZX_EXTEN.TXT:46-80, 346-352).
+  (`<zx-data>/hardware/ZX_EXTEN.LZH`, ZX_EXTEN.TXT:46-80, 346-352).
 - Pin 9 = Fire 2 on some Kempston-compatible interfaces ([forum](https://spectrumcomputing.co.uk/forums/viewtopic.php?p=104164)).
   ZEsarUX treats b5 / b6 / b7 as Fire 2 / 3 / 4 (`ZES/joystick.c:212-213`).
 - The Evo 8-bit layout, re-checked (`EVO-U/joystick.h:11-19`): b4 fire (Sega B), b5 add. fire (Sega C), b6 Sega A, b7
@@ -388,7 +388,7 @@ AVR ATmega128 plus FPGA.
   raw set-2 bytes including E0 / F0 (0 = empty, `#FF` = overflow); type `#0E` = CFGIF (`EVO-U/rtc.c:230-410`,
   `version.c:16-74`, `ps2.c:63-136`).
 - NedoOS uses the log: `OUT(DEF7),F7 / OUT(BEF7),2`, then polls
-  (`/Volumes/TB4-4Tb/Projects/emulators/github/NedoOS/src/kernel/main.asm:287-292`, `kernel/ps2drv.asm:47-80`). Wild
+  (`<emulators>/github/NedoOS/src/kernel/main.asm:287-292`, `kernel/ps2drv.asm:47-80`). Wild
   Commander's local sources do not.
 
 **Hotkeys**: Ctrl+Alt+Del hard reset; Ctrl+Alt+F12 Base / TS bitstream switch; F12 short = reset, long = ATX power off;
@@ -418,9 +418,9 @@ joystick`. MAME adds two Sega-style pads (one multiplexed by SIO DTR, one on PIO
 
 **DSS API**: `RST #10` functions `#30-#37` (WaitKey, ScanKey, ...), returning A = char, D = position code, E = ASCII,
 C = lock flags, B = shift flags
-(`/Volumes/TB4-4Tb/Data/zx-spectrum/sprinter/documentation/bios-dss-api/dss-1.71-functions.asm:365-447`). Mouse: `RST
+(`<zx-data>/sprinter/documentation/bios-dss-api/dss-1.71-functions.asm:365-447`). Mouse: `RST
 #30`, C = 03 read, HL = X, DE = Y, A = buttons D0 L / D1 R / D2 M
-(`/Volumes/TB4-4Tb/Projects/emulators/github/SprinterFirmware/DOS/intmouse.asm:12-105`).
+(`<emulators>/github/SprinterFirmware/DOS/intmouse.asm:12-105`).
 
 **unreal-ng gaps**: the PLD scan-code-to-matrix table is not modelled (`REPO/docs/inprogress/2026-09-28-sprinter/TODO.md:290-293`);
 no Sega pads; the Kempston mouse view exposes a middle button on b2, which the TDF forces to 1.
@@ -429,17 +429,17 @@ no Sega pads; the Kempston mouse view exposes a middle button on b2, which the T
 
 | Machine | Input facts | Source |
 |:--|:--|:--|
-| **ATM Turbo 2+** | `#FE` reads (A0 = 0, A1 = A2 = 1) stall the Z80 with WAIT while an 8031 / AT89S52 answers. Mode 0 emulated matrix ANDed with the native port; 1 CP/M key code; 2 CP/M code, flags or extra register by A15 / A14; 3 raw XT scan code. Scan address `#55` answers `#AA`; the next read's high byte is a command (`#x8` set mode, `#xA` / `#xB` RUS / LAT). `#FF77` D6 = 1 disables the controller. Sinclair joysticks only, through the matrix; **no Kempston** | `/Volumes/TB4-4Tb/Data/zx-spectrum/atm-turbo/keyboard-controller/at-keyboard-v2.2/extracted/atm_xt.txt:1-340`; `at-keyboard-v4.1/extracted/atm_at41.asm:791-836`; `REPO/docs/inprogress/2026-10-01-atm2-keyboard-controller/reference-atm2-kbc.md` |
+| **ATM Turbo 2+** | `#FE` reads (A0 = 0, A1 = A2 = 1) stall the Z80 with WAIT while an 8031 / AT89S52 answers. Mode 0 emulated matrix ANDed with the native port; 1 CP/M key code; 2 CP/M code, flags or extra register by A15 / A14; 3 raw XT scan code. Scan address `#55` answers `#AA`; the next read's high byte is a command (`#x8` set mode, `#xA` / `#xB` RUS / LAT). `#FF77` D6 = 1 disables the controller. Sinclair joysticks only, through the matrix; **no Kempston** | `<zx-data>/atm-turbo/keyboard-controller/at-keyboard-v2.2/extracted/atm_xt.txt:1-340`; `at-keyboard-v4.1/extracted/atm_at41.asm:791-836`; `REPO/docs/inprogress/2026-10-01-atm2-keyboard-controller/reference-atm2-kbc.md` |
 | **Profi** | XT controller (8035 "JV KRAMIS 1.27") as a virtual matrix with WAIT; `#FE` bit 5 = EXT; `#AAFE` / `#55FE` switch modes. Kempston = 8255 port A at `#1F`, outside DOS / CP/M; Kempston mouse with CP/M off | `REPO/docs/inprogress/2026-10-01-profi-v3-v5/research-profi-keyboard.md` |
 | **Karabas-Pro** (Profi clone) | PS/2 through an AVR into the matrix. `#1F`: D5 fire 2, D6 A, D7 B. `JOY_MODE` Kempston / Sinclair 1 / Sinclair 2 / Cursor / QAOP; non-Kempston modes press matrix keys | `KP/fpga/profi/rtl/avr/avr.vhd:58-59, 260-268`; `avr/src/main.cpp:223-251` |
 | **Pentagon 128** | Kempston decode A7 = 0, A6 / A5 optional | |
 | **Pentagon-1024SL** | Kempston A5 = 0, A0 = 1; no built-in mouse. Mouse and PS/2 from cards: Z-Controller; ZXMC-1/2 by **Karimov** (not Kondratyev), PC key data at `#80DF-#87DF` | `BC4:228-254` |
-| **Scorpion ZS-256** | `#FE` decode A1 = A2 = A5 = 1, A0 = 0 outside DOS; b5 RS-232 in, b7 printer BUSY. ProfROM polls `#FF1F` and the mouse ports | `/Volumes/TB4-4Tb/Data/zx-spectrum/scorpion/extracted/SCORPION/scorpion.doc:62-67` |
+| **Scorpion ZS-256** | `#FE` decode A1 = A2 = A5 = 1, A0 = 0 outside DOS; b5 RS-232 in, b7 printer BUSY. ProfROM polls `#FF1F` and the mouse ports | `<zx-data>/scorpion/extracted/SCORPION/scorpion.doc:62-67` |
 | **Kay-1024** | Kempston on every odd port; the passport bit order (D0 L, D1 R, D2 U, D3 D) is not traced **[unc]**. The IBM keyboard needs a NemoBus card | `REPO/docs/inprogress/2026-10-07-kay/requirements.md:30` |
 | **Didaktik D40 / 80** | 8255 port A as Kempston, active high, on `#1F / #3F / #5F / #7F` with A7 = 0; Gama / M / Kompakt wiring **[unc]** | `mame/src/devices/bus/spectrum/d40.cpp:261-285` |
 | **ZX-Poly** | `#FE` / `#1F` need a full low byte in ZX-Poly mode; in 128 mode full `#1F` when the mouse is on, A5 = 0 otherwise | `zxpoly-emul/.../KeyboardKempstonAndTapeIn.java:455-486` |
 | **SAM Coupé** | one joystick port; with a splitter, sticks on keys 6-0 / 1-5; mouse on `IN #FFFE` ([§2.5](#25-sam-coupé-mouse)) | |
-| **Generic XT adapter** (Shepelev 1995) | `IN #BFFD` returns the raw scan code, 0 when nothing is new, bit 7 = release | `/Volumes/TB4-4Tb/Data/zx-spectrum/hardware/XT-KEYB.LZH`, member `xt-keyb.doc:80-98` |
+| **Generic XT adapter** (Shepelev 1995) | `IN #BFFD` returns the raw scan code, 0 when nothing is new, bit 7 = release | `<zx-data>/hardware/XT-KEYB.LZH`, member `xt-keyb.doc:80-98` |
 
 ## 8. Use cases by title
 
@@ -448,7 +448,7 @@ Titles marked **[mem]** need checking per title in ZXDB (Spectrum Computing "Con
 | Area | Software | Needs |
 |:--|:--|:--|
 | Graphics editors | *The Art Studio* (OCP / Rainbird): AMX mouse; a Kempston mouse version came with the Kempston mouse offer and the Datel re-release; joystick options Cursor, Interface 2, Kempston ([Spectrum Computing](https://spectrumcomputing.co.uk/entry/7915/ZX-Spectrum/The_Art_Studio)). *AMX Art* (bundled with the AMX mouse), *Artist II* (AMX / Kempston mouse) **[mem]** | AMX PIO interrupts and the Kempston mouse |
-| Next | NextZXOS `mouse.drv`: Kempston mouse with the wheel in the top nibble, buttons masked `&7` (`/Volumes/TB4-4Tb/Projects/emulators/gitlab/tbblue/src/asm/mouse/mouse.asm:55-56, 393-404`); SprEdit uses `#FADF` (`gitlab/tbblue/src/asm/spredit/SprEdit.asm`); Next games use MD pads (A / C / START, NR #B2 for X Y Z MODE) **[mem: no local title list]** | MD 6-button pad, mouse with wheel |
+| Next | NextZXOS `mouse.drv`: Kempston mouse with the wheel in the top nibble, buttons masked `&7` (`<emulators>/gitlab/tbblue/src/asm/mouse/mouse.asm:55-56, 393-404`); SprEdit uses `#FADF` (`gitlab/tbblue/src/asm/spredit/SprEdit.asm`); Next games use MD pads (A / C / START, NR #B2 for X Y Z MODE) **[mem: no local title list]** | MD 6-button pad, mouse with wheel |
 | NedoOS (Evo / ATM) | PS/2 log for the keyboard; Kempston mouse in apps and games, e.g. worms (`NedoOS/src/games/worms/input.asm:29`), ufo2 (`src/games/ufo2/xmouse.asm`) | Gluk log, Kempston mouse |
 | Desktops | Wild Commander, Sprinter DSS desktop / Flex Navigator: Kempston or DSS mouse **[mem for Flex]** | mouse |
 | Service | Scorpion ProfROM Service Monitor 3.0b and later: joystick and mouse (`scorp.doc:126-128`) | `#FF1F`, mouse |

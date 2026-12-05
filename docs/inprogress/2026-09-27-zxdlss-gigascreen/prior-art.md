@@ -1,7 +1,7 @@
 # GigaScreen De-flicker — Prior Art
 
 **Created:** 2026-09-27
-**Sources:** local emulator collection `/Volumes/TB4-4Tb/Projects/emulators/github`
+**Sources:** local emulator collection `<emulators>/github`
 (paths relative to it). Read-only survey.
 
 ## 1. Summary

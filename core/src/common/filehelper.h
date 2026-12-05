@@ -17,7 +17,7 @@
 /// understand every path shape the host OS does, without ever corrupting it:
 ///   - Windows drive paths          C:\dir\file.ext        C:/dir/file.ext       C:relative
 ///   - Windows rooted (no drive)    \dir\file.ext          /dir/file.ext
-///   - UNC / network shares         \\server\share\file    //server/share/file   //172.16.17.10/Macintosh HD/x
+///   - UNC / network shares         \\server\share\file    //server/share/file   //192.0.2.10/Macintosh HD/x
 ///   - Win32 device / long paths    \\?\C:\dir\file        \\?\UNC\server\share\file
 ///   - POSIX absolute               /opt/dir/file          //host/dir (leading double slash preserved)
 ///   - Relative                     dir/file               ./file    ../file

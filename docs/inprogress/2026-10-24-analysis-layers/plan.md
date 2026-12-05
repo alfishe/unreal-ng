@@ -146,5 +146,5 @@ must produce.
 5. **Games:** Manic Miner for tuning; Jet Set Willy (skoolkid reference) and one 128K game with paging and AY,
    chosen by us, as hold-outs.
 6. **zx-reaper:** its gaps are fixed locally on branch `unreal-ng-fixes` of the clone
-   (`/Volumes/TB4-4Tb/Projects/emulators/github/zx-reaper`, from upstream 379fdf3 of 2026-10-24), with no PR for
+   (`<emulators>/github/zx-reaper`, from upstream 379fdf3 of 2026-10-24), with no PR for
    now; the amount of change decides what to offer upstream at the end.

@@ -88,7 +88,7 @@ key-injection path holds keys long enough.
 
 ---
 
-## 4. Reference-emulator facts (VERIFIED against source at `/Volumes/TB4-4Tb/.../github`)
+## 4. Reference-emulator facts (VERIFIED against source at `<emulators>/github`)
 
 | Mechanism | ZXMAK2 | UnrealSpeccy | This build |
 |---|---|---|---|

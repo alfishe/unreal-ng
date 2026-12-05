@@ -12,7 +12,7 @@ Primary sources for the decode and the button map:
   the per-model table; bootcamp agrees with it character-for-character on the mouse
   patterns.
 
-Emulator reference trees live under `/Volumes/TB4-4Tb/Projects/emulators/github`.
+Emulator reference trees live under `<emulators>/github`.
 
 **Decoding is per-model.** There is no single mask that is correct everywhere — see §2.
 
@@ -216,7 +216,7 @@ orders that real hardware uses:
 
 | D0 = **Right**, D1 = Left, D2 = Middle | D0 = **Left**, D1 = Right, D2 = Middle |
 |:--|:--|
-| Kondratyev's 1994-95 "USSR Kempston mouse" schematic (`/Volumes/TB4-4Tb/Data/zx-spectrum/hardware/KEMPMOUS.LZH`, `kempmous.txt` ~:103-118) | ZX-Evo AVR firmware (`zx-evo/pentevo/avr/current/zx.h:187-196`, `ps2.c:599-632`) |
+| Kondratyev's 1994-95 "USSR Kempston mouse" schematic (`<zx-data>/hardware/KEMPMOUS.LZH`, `kempmous.txt` ~:103-118) | ZX-Evo AVR firmware (`zx-evo/pentevo/avr/current/zx.h:187-196`, `ps2.c:599-632`) |
 | Next VHDL (`zxnext.vhd:3560`: `not BUTTON(2) & not BUTTON(0) & not BUTTON(1)`, PS/2 button 0 = left on D1) | Sprinter PLD (`SP2_ACEX.TDF:1205-1214`) |
 | Karabas-Pro (`karabas_pro.vhd:1795`, "D0=right, D1 = left, D2 = middle") | Unreal Speccy (`input.cpp:302-316`) |
 | ZEsarUX (`operaciones.c:7192-7195`), ZXMAK2 (`KempstonMouseDevice.cs:209-210`), zxsp's header (`KempstonMouse.cpp:13`) | Xpeccy's default (`hardware/common.c:257-258`), zxsp's embedded WoS table (`KempstonMouse.cpp:31`), the WoS peripherals FAQ (254 = left) |

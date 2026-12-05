@@ -5,7 +5,7 @@ mechanics, structures and addresses"); answers the question from the floor about
 [leak-corruption-playbook.md](leak-corruption-playbook.md).
 
 References with paths and line numbers point to the official sources
-`/Volumes/TB4-4Tb/Projects/emulators/gitlab/sprinter-computer-dos` (Estex DSS v1.70 beta,
+`<emulators>/gitlab/sprinter-computer-dos` (Estex DSS v1.70 beta,
 short name **DSS** in [materials.md](../2026-09-28-sprinter/materials.md)). Sources by their
 short names from there: **DSS** (official sources 1.52-1.70), **DSS-162**
 (`github/SprinterFirmware`, reconstructed), **INC** (`zxgit/Shared_Includes`:

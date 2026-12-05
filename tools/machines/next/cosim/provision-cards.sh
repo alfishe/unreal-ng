@@ -8,11 +8,11 @@
 #   [min-card-source]      the card folder our firmware test uses (TBBLUE.FW, machines/next/{config.ini,menu.def,
 #                          enNextZX.rom, enNxtmmc.rom, enNextMf.rom, keymap.bin}); default: the full card's subset
 #
-# Creates $NEXT_COSIM_CARDS/full (default /Volumes/TB4-4Tb/Projects/emulators/cosim-cards/full) and .../min.
+# Creates $NEXT_COSIM_CARDS/full and .../min (NEXT_COSIM_CARDS is required).
 # machines/next/config.ini ("timing=0") is not in the distribution; it is written here.
 set -euo pipefail
 dist=${1:?tbblue distribution folder}
-cards=${NEXT_COSIM_CARDS:-/Volumes/TB4-4Tb/Projects/emulators/cosim-cards}
+cards=${NEXT_COSIM_CARDS:?set NEXT_COSIM_CARDS to the cards folder of provision-cards.sh}
 [ -f "$dist/TBBLUE.FW" ] || { echo "$dist has no TBBLUE.FW" >&2; exit 1; }
 
 mkdir -p "$cards/full"

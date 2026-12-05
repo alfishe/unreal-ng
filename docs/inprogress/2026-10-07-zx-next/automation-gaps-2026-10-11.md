@@ -12,7 +12,7 @@ emulator.
 
 | Source | Read | Not read |
 |:--|:--|:--|
-| jnext 0.99.155 (`/Volumes/TB4-4Tb/Projects/emulators/github/jnext`) | `src/debug/`, `src/debugger/` panels, `cli_options.h`, `log.h`, env-var hooks, `doc/design/SCRIPTABLE-DEBUGGER.md` | the subsystem test-plan docs in detail |
+| jnext 0.99.155 (`<emulators>/github/jnext`) | `src/debug/`, `src/debugger/` panels, `cli_options.h`, `log.h`, env-var hooks, `doc/design/SCRIPTABLE-DEBUGGER.md` | the subsystem test-plan docs in detail |
 | ZEsarUX (`zesarux/src/zrcp/remote.c`, `debug.c`, menus) | the ZRCP help table and the `tbblue-*` handlers, memory zones, expression variables | no ZRCP manual on disk; debug-window bodies |
 | MAME `specnext*` device sources | log flags per device, `state_add` of the MMU | MAME's own debugger docs, `spi_sdcard_device` |
 | CSpect | only the plugin sources (`mikedailly-CSpectPlugins`) and DeZog's notes | CSpect itself and its readme are not on disk: its debugger, magic breakpoints and logging are **unverified** |

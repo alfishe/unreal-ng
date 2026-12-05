@@ -142,8 +142,8 @@ class ExpectedFileTest(unittest.TestCase):
                     self.assertEqual(sum(f['size'] for f in layout['fields']), rec['size'], rec['name'])
 
 
-MM_SKOOL = '/Volumes/TB4-4Tb/Projects/emulators/github/skoolkid-manicminer/sources/mm.skool'
-JSW_SKOOL = '/Volumes/TB4-4Tb/Projects/emulators/github/skoolkid-jetsetwilly/sources/jsw.skool'
+MM_SKOOL = os.environ.get('MM_SKOOL', '')  # skoolkid manicminer: sources/mm.skool
+JSW_SKOOL = os.environ.get('JSW_SKOOL', '')  # skoolkid jetsetwilly: sources/jsw.skool
 
 
 class MacroGeometryTest(unittest.TestCase):

@@ -58,7 +58,7 @@ hardware doesn't scan a side border there at all.
 
 ### What real hardware / reference emulators do
 
-`/Volumes/TB4-4Tb/Projects/emulators/github/ZXMAK2/src/ZXMAK2.Hardware/Atm/`
+`<emulators>/github/ZXMAK2/src/ZXMAK2.Hardware/Atm/`
 has three independent renderer classes for these exact modes, each with an
 explicit, named border-width parameter:
 

@@ -264,7 +264,7 @@ rendered screen (section 1).
 User decision: stub the checks so they pass, modeled on other emulators; full IDE is out
 of scope for now but the detection should pass. Reference implementation: Xpeccy
 (`src/libxpeccy/hdd.c`, functions `ide_smuc_rd`/`ide_smuc_wr`, `nvCreate`/`nvWr`/`nvRd`),
-local copy at `/Volumes/TB4-4Tb/Projects/emulators/github/Xpeccy/`:
+local copy at `<emulators>/github/Xpeccy/`:
 
 * `#FFBA` read returns `nvRd() ? 0xFF : 0xBF` - bit 6 is the open-collector data line,
   everything else reads 1 (matches the idle `0xFF` we already return).

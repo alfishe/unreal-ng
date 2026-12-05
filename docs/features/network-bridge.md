@@ -8,8 +8,8 @@ In **bridge** mode the card's frames go out on one of the host's network adapter
 its address from your real router, and other computers on the LAN can reach it.
 
 Example: the Sprinter RTL8019AS kit's `IFUP` prints `DHCP: lease IP=10.0.2.15 (server 10.0.2.2 ...)` in NAT. In
-bridge mode on a Mac's `en0` it prints `DHCP: lease IP=172.16.30.122 (server 172.16.16.1 ...)`, the office router's
-answer, and `PING 172.16.16.1` gets replies from that router.
+bridge mode on a Mac's `en0` it prints `DHCP: lease IP=192.168.1.122 (server 192.168.1.1 ...)`, the office router's
+answer, and `PING 192.168.1.1` gets replies from that router.
 
 Socket-level adapters (ESP Wi-Fi modules, ZiFi, ZXNETUSB / W5300, the Hayes modem) are not affected: they have no
 frames to bridge and always use the emulator's network.

@@ -670,7 +670,7 @@ Built (2026-10-23, widened 2026-10-24 and 2026-10-26 with Dizzy X), H5: game pro
 Pentagon with TR-DOS (Dizzy X: of the snapshot). Each file is a bundle: one document per address set, each listing the
 hashes of the releases that share it. Every address was checked by play
 through the WebAPI: an exec counter or breakpoint hit at the moment, and the game's state changed as expected. The
-surveys covered every release on disk: the collection in `/Volumes/TB4-4Tb/Data/zx-spectrum/software/games/haptics/`
+surveys covered every release on disk: the collection in `<zx-data>/software/games/haptics/`
 and the vtrd mirror. All of them are TR-DOS images: no tape image of the first three games is on disk. How to find
 and prove a game's triggers: [the game-haptics recipe](../../../.recipe/input/game-haptics.md).
 

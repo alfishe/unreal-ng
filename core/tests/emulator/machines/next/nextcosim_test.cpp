@@ -3,7 +3,7 @@
 //
 // Not a gate. Skipped unless both variables are set:
 //   UNREAL_NEXT_FIRMWARE  a card folder (TBBLUE.FW, machines/next/..., optionally nextzxos/ ...), as in
-//                         nextfirmware_test.cpp; /Volumes/TB4-4Tb/Projects/emulators/cosim-cards/full is the full one
+//                         nextfirmware_test.cpp; <emulators>/cosim-cards/full is the full one
 //   UNREAL_NEXT_COSIM     the output folder: trace.txt, state.txt, screen.png come out in the references' format
 // Optional: UNREAL_NEXT_COSIM_FRAMES (default 1500), and the references' own COSIM_KINDS / COSIM_PCS / COSIM_PCWIN /
 // COSIM_PORT_SKIP (nextcosimtrace.h).

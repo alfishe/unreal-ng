@@ -10,7 +10,7 @@ jnext, ZEsarUX and MAME; then the real programs of the collection through the Ne
 of `testdata/machines/zxnext/card` plus the collection) and the direct loader, with an ESX call trace (`RST #08` + function byte + path), an SD
 read trace and a per-M1 trace of the DivMMC ROM. One emulator is never the only reference: where the RTL and an emulator disagree the RTL wins.
 
-RTL paths: `R/` = `/Volumes/TB4-4Tb/Data/zx-spectrum/zx-next/fpga/ZX_Spectrum_Next_FPGA/cores/zxnext/src/`; `zx` = `R/zxnext.vhd`, `dm` = `R/device/divmmc.vhd`.
+RTL paths: `R/` = `<zx-data>/zx-next/fpga/ZX_Spectrum_Next_FPGA/cores/zxnext/src/`; `zx` = `R/zxnext.vhd`, `dm` = `R/device/divmmc.vhd`.
 
 ## The questions, answered
 

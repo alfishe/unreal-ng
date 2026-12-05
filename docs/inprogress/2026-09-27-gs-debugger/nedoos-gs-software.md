@@ -5,7 +5,7 @@ M1-M8, the F4 anomaly kinds, scenarios V-1..V-6). Read-only research over the Ne
 (2026-09-27).
 
 **NedoOS path prefix.** Every citation written as `N/<path>:<line>` means
-`/Volumes/TB4-4Tb/Projects/emulators/github/NedoOS/src/<path>:<line>`. Release binaries are cited as
+`<emulators>/github/NedoOS/src/<path>:<line>`. Release binaries are cited as
 `N/../release/<path>`.
 
 **Stock firmware prefix.** `FW/<file>` means

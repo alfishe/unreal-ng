@@ -7,7 +7,7 @@ Sources:
 
 | Id | Source | Where |
 |---|---|---|
-| S-MAME | MAME `src/devices/bus/spectrum/mgt.cpp` (TwistedTom; +D and DISCiPLE, written with PAL dumps) | `/Volumes/TB4-4Tb/Projects/emulators/github/mame` (0.289) |
+| S-MAME | MAME `src/devices/bus/spectrum/mgt.cpp` (TwistedTom; +D and DISCiPLE, written with PAL dumps) | `<emulators>/github/mame` (0.289) |
 | S-FUSE | Fuse `peripherals/disk/plusd.c`, `wd_fdc.c`, `z80/z80_ops.c`; libspectrum `szx.c` | `~/Projects/GitHub/fuse-emulator-svn` |
 | S-ROM | G+DOS v1a ROM, `data/rom/gdos-pd.rom` (8192 bytes, SHA-1 `6b841dc5797ef7eb219ad455cd1e434ca3b9d30d`, equal to MAME `plusd_g.rom` and Fuse `plusd.rom`) | repository |
 | S-TAPE | Plus D System Tape v2a (MGT 1988) | TOSEC |

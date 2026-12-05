@@ -6,12 +6,12 @@
 | **Status** | Research |
 | **Feeds** | [architecture.md](architecture.md), [mapping-and-profiles.md](mapping-and-profiles.md), [ui-ux.md](ui-ux.md), [device-database.md](device-database.md) |
 
-This is a read-only survey of the emulator source trees in `/Volumes/TB4-4Tb/Projects/emulators`. Unless a path starts
-with `/`, it is relative to `/Volumes/TB4-4Tb/Projects/emulators/github/`. Line numbers come from grep on the
+This is a read-only survey of the emulator source trees in `<emulators>`. Unless a path starts
+with `/`, it is relative to `<emulators>/github/`. Line numbers come from grep on the
 checkouts as of 2026-10-17. "Missing" means grep found nothing; it does not prove the feature is absent.
 
 **Not available on disk:**
-- **Fuse.** `find /Volumes/TB4-4Tb -maxdepth 4 -iname '*fuse*'` finds only `fuse-utils` (scl2trd), `jnext/test/fuse`
+- **Fuse.** `find <disk> -maxdepth 4 -iname '*fuse*'` finds only `fuse-utils` (scl2trd), `jnext/test/fuse`
   (Z80 test vectors) and unrelated libfuse trees.
 - **eve-emu.** It is an FT812 GPU library with no input code.
 - **CSpectPlugins.** Plugins only stub `iPlugin.KeyPressed(int _id)` (`CSpectPlugins/i2C_Sample/Class1.cs:97`).

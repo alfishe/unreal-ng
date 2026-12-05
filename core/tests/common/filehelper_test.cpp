@@ -220,12 +220,12 @@ TEST_F(FileHelper_Test, NormalizePath)
 TEST_F(FileHelper_Test, AbsolutePath_NonPlatformSpecific)
 {
     std::string testPaths[4] = {
-        "/Users/dev/Projects/Test/unreal-ng/core/tests/cmake-build-debug/bin/../../../tests/loaders/trd/EyeAche.trd",
+        "/Users/me/Projects/unreal-ng/core/tests/cmake-build-debug/bin/../../../tests/loaders/trd/EyeAche.trd",
         "/opt/local/unreal/unreal", "/Volumes/Disk/Applications/Unreal.app/Contents/MacOS/unreal",
         "\\opt\\mixed\\path\\folder\\subfolder"};
 
     std::string reference[4] = {
-        "/Users/dev/Projects/Test/unreal-ng/core/tests/loaders/trd/EyeAche.trd",
+        "/Users/me/Projects/unreal-ng/core/tests/loaders/trd/EyeAche.trd",
         "/opt/local/unreal/unreal",                                     // On Unix/macOS, paths stay Unix-style
         "/Volumes/Disk/Applications/Unreal.app/Contents/MacOS/unreal",  // On Unix/macOS, paths stay Unix-style
         "/opt/mixed/path/folder/subfolder"  // On Unix/macOS, backslashes converted to forward slashes
@@ -368,7 +368,7 @@ TEST_F(FileHelper_Test, AbsolutePath_NonExistentPath)
 
     // Prepare a clean scratch dir via std::filesystem - deliberately NOT a system() shell-out:
     // the repo path contains a space ("Local GitLab"), and an unquoted shell command splits it
-    // into a bogus absolute path ("/Users/dev/Projects/Local") plus a cwd-relative remainder.
+    // into a bogus absolute path ("/Users/me/Projects/Local") plus a cwd-relative remainder.
     // Parallel shards racing on that shared bogus path surfaced as intermittent
     // "mkdir: ...: File exists" shard failures (and the matching unquoted rm -rf would
     // destroy a real directory at the split path, if one existed there).
@@ -544,7 +544,7 @@ TEST_F(FileHelper_Test, AbsolutePath_TildeExpansion)
 /// UNC (Network) Paths:
 ///   - Forward slash UNC:    //server/share/path/file.ext
 ///   - Backslash UNC:        \\server\share\path\file.ext
-///   - IP address UNC:       //172.16.17.10/share/file.ext or \\172.16.17.10\share\file.ext
+///   - IP address UNC:       //192.0.2.10/share/file.ext or \\192.0.2.10\share\file.ext
 ///   - Mixed separators:     //server/share\path/file.ext
 ///   - Spaces in path:       //server/Macintosh HD/Users/file.ext
 ///   - Admin shares:         //localhost/c$/temp/file.txt
@@ -569,20 +569,20 @@ TEST_F(FileHelper_Test, NormalizePath_UNCPaths)
     std::vector<TestCase> cases = {
         // UNC paths with forward slashes (common when paths come from URLs or cross-platform sources)
         {"//server/share/path/file.sna", "\\\\server\\share\\path\\file.sna", "//server/share/path/file.sna", "UNC path with forward slashes"},
-        {"//172.16.17.10/Macintosh HD/Users/dev/file.sna", "\\\\172.16.17.10\\Macintosh HD\\Users\\dev\\file.sna", "//172.16.17.10/Macintosh HD/Users/dev/file.sna", "UNC IP path with forward slashes and spaces"},
+        {"//192.0.2.10/Macintosh HD/Users/me/file.sna", "\\\\192.0.2.10\\Macintosh HD\\Users\\me\\file.sna", "//192.0.2.10/Macintosh HD/Users/me/file.sna", "UNC IP path with forward slashes and spaces"},
         {"//localhost/c$/temp/file.txt", "\\\\localhost\\c$\\temp\\file.txt", "//localhost/c$/temp/file.txt", "UNC localhost admin share"},
 
         // UNC paths with backslashes (native Windows format)
         {"\\\\server\\share\\path\\file.sna", "\\\\server\\share\\path\\file.sna", "//server/share/path/file.sna", "UNC path with backslashes"},
-        {"\\\\172.16.17.10\\share\\file.txt", "\\\\172.16.17.10\\share\\file.txt", "//172.16.17.10/share/file.txt", "UNC IP path with backslashes"},
+        {"\\\\192.0.2.10\\share\\file.txt", "\\\\192.0.2.10\\share\\file.txt", "//192.0.2.10/share/file.txt", "UNC IP path with backslashes"},
 
         // Mixed separators
         {"//server/share\\mixed/path\\file.txt", "\\\\server\\share\\mixed\\path\\file.txt", "//server/share/mixed/path/file.txt", "UNC with mixed separators"},
         {"\\\\server/share/path\\file.txt", "\\\\server\\share\\path\\file.txt", "//server/share/path/file.txt", "UNC starting with backslash but mixed"},
 
         // Local paths (should still work)
-        {"C:/Users/dev/file.sna", "C:\\Users\\dev\\file.sna", "C:/Users/dev/file.sna", "Windows local path with forward slashes"},
-        {"C:\\Users\\dev\\file.sna", "C:\\Users\\dev\\file.sna", "C:/Users/dev/file.sna", "Windows local path with backslashes"},
+        {"C:/Users/me/file.sna", "C:\\Users\\me\\file.sna", "C:/Users/me/file.sna", "Windows local path with forward slashes"},
+        {"C:\\Users\\me\\file.sna", "C:\\Users\\me\\file.sna", "C:/Users/me/file.sna", "Windows local path with backslashes"},
         {"/home/user/file.sna", "\\home\\user\\file.sna", "/home/user/file.sna", "Unix path"},
     };
 
@@ -612,12 +612,12 @@ TEST_F(FileHelper_Test, NormalizePath_UNCPaths)
 ///   5. resolveSymlinks=true and resolveSymlinks=false both work
 ///
 /// Input formats tested:
-///   - //172.16.17.10/share/file.sna     (IP with forward slashes - Samba/macOS Finder style)
+///   - //192.0.2.10/share/file.sna     (IP with forward slashes - Samba/macOS Finder style)
 ///   - //server/share/path/to/file.sna  (hostname with forward slashes)
 ///   - //localhost/c$/temp/file.txt     (localhost admin share)
-///   - \\172.16.17.10\share\file.sna    (IP with backslashes - native Windows Explorer)
+///   - \\192.0.2.10\share\file.sna    (IP with backslashes - native Windows Explorer)
 ///   - \\server\share\path\file.sna     (hostname with backslashes)
-///   - //172.16.17.10/Macintosh HD/path (spaces in share name - common on Samba)
+///   - //192.0.2.10/Macintosh HD/path (spaces in share name - common on Samba)
 ///   - //server/share/../other/file.sna (relative path components)
 ///
 /// Expected behavior:
@@ -638,20 +638,20 @@ TEST_F(FileHelper_Test, AbsolutePath_UNCPaths)
     // On POSIX the same inputs keep their leading "//" and get forward slashes.
     std::vector<TestCase> cases = {
         // The exact path from the bug report (macOS Samba share dropped onto the Windows build)
-        {"//172.16.17.10/Macintosh HD/Users/dev/Projects/Test/unreal-ng/testdata/loaders/sna/earshaver-1.sna",
-         "\\\\172.16.17.10\\Macintosh HD\\Users\\dev\\Projects\\Test\\unreal-ng\\testdata\\loaders\\sna\\earshaver-1.sna",
-         "//172.16.17.10/Macintosh HD/Users/dev/Projects/Test/unreal-ng/testdata/loaders/sna/earshaver-1.sna",
+        {"//192.0.2.10/Macintosh HD/Users/me/Projects/unreal-ng/testdata/loaders/sna/earshaver-1.sna",
+         "\\\\192.0.2.10\\Macintosh HD\\Users\\me\\Projects\\unreal-ng\\testdata\\loaders\\sna\\earshaver-1.sna",
+         "//192.0.2.10/Macintosh HD/Users/me/Projects/unreal-ng/testdata/loaders/sna/earshaver-1.sna",
          "UNC IP with spaces, forward slashes (bug report)"},
 
         // IP address with forward slashes (Samba/macOS Finder drag-drop format)
-        {"//172.16.17.10/share/file.sna", "\\\\172.16.17.10\\share\\file.sna", "//172.16.17.10/share/file.sna", "UNC IP with forward slashes"},
+        {"//192.0.2.10/share/file.sna", "\\\\192.0.2.10\\share\\file.sna", "//192.0.2.10/share/file.sna", "UNC IP with forward slashes"},
 
         // Hostname with forward slashes
         {"//server/share/path/to/file.sna", "\\\\server\\share\\path\\to\\file.sna", "//server/share/path/to/file.sna", "UNC hostname with forward slashes"},
         {"//localhost/c$/temp/file.txt", "\\\\localhost\\c$\\temp\\file.txt", "//localhost/c$/temp/file.txt", "UNC localhost admin share"},
 
         // Native Windows backslash format
-        {"\\\\172.16.17.10\\share\\file.sna", "\\\\172.16.17.10\\share\\file.sna", "//172.16.17.10/share/file.sna", "UNC IP with backslashes"},
+        {"\\\\192.0.2.10\\share\\file.sna", "\\\\192.0.2.10\\share\\file.sna", "//192.0.2.10/share/file.sna", "UNC IP with backslashes"},
         {"\\\\server\\share\\path\\file.sna", "\\\\server\\share\\path\\file.sna", "//server/share/path/file.sna", "UNC hostname with backslashes"},
 
         // Mixed separators
@@ -672,9 +672,9 @@ TEST_F(FileHelper_Test, AbsolutePath_UNCPaths)
         {"\\\\?\\UNC\\server\\share\\a\\..\\b", "\\\\?\\UNC\\server\\share\\b", "//?/UNC/server/share/b", "\\\\?\\UNC\\ prefix"},
 
         // Non-ASCII (UTF-8 bytes must pass through untouched: Cyrillic share/folder, CJK folder, emoji file name)
-        {"//172.16.17.10/\xD0\x9E\xD0\xB1\xD1\x89\xD0\xB0\xD1\x8F/\xE6\x97\xA5\xE6\x9C\xAC/\xF0\x9F\x99\x82.sna",
-         "\\\\172.16.17.10\\\xD0\x9E\xD0\xB1\xD1\x89\xD0\xB0\xD1\x8F\\\xE6\x97\xA5\xE6\x9C\xAC\\\xF0\x9F\x99\x82.sna",
-         "//172.16.17.10/\xD0\x9E\xD0\xB1\xD1\x89\xD0\xB0\xD1\x8F/\xE6\x97\xA5\xE6\x9C\xAC/\xF0\x9F\x99\x82.sna",
+        {"//192.0.2.10/\xD0\x9E\xD0\xB1\xD1\x89\xD0\xB0\xD1\x8F/\xE6\x97\xA5\xE6\x9C\xAC/\xF0\x9F\x99\x82.sna",
+         "\\\\192.0.2.10\\\xD0\x9E\xD0\xB1\xD1\x89\xD0\xB0\xD1\x8F\\\xE6\x97\xA5\xE6\x9C\xAC\\\xF0\x9F\x99\x82.sna",
+         "//192.0.2.10/\xD0\x9E\xD0\xB1\xD1\x89\xD0\xB0\xD1\x8F/\xE6\x97\xA5\xE6\x9C\xAC/\xF0\x9F\x99\x82.sna",
          "UNC with UTF-8 (Cyrillic/CJK/emoji) components"},
 
         // Edge cases
@@ -690,7 +690,7 @@ TEST_F(FileHelper_Test, AbsolutePath_UNCPaths)
         const std::string& expected = test.expectedPosix;
 #endif
         // resolveSymlinks=false: purely lexical (no filesystem / network access), must be exact.
-        // Regression: //172.16.17.10/... used to come back as \172.16.17.10\... (MinGW) or C:\172.16.17.10\...
+        // Regression: //192.0.2.10/... used to come back as \192.0.2.10\... (MinGW) or C:\192.0.2.10\...
         EXPECT_EQ(FileHelper::AbsolutePath(test.input, false), expected) << test.description << " input: " << test.input;
     }
 
@@ -1086,7 +1086,7 @@ namespace
 TEST_F(FileHelper_Test, NormalizePath_RoundTrip)
 {
     std::vector<std::string> inputs = {
-        "//172.16.17.10/Macintosh HD/Users/dev/file.sna",
+        "//192.0.2.10/Macintosh HD/Users/me/file.sna",
         "\\\\server\\share\\dir\\file.sna",
         "\\\\?\\C:\\dir\\file.sna",
         "\\\\?\\UNC\\server\\share\\file.sna",
@@ -1130,7 +1130,7 @@ TEST_F(FileHelper_Test, IsAbsolutePath_IsUNCPath)
     };
 
     std::vector<TestCase> cases = {
-        {"//172.16.17.10/Macintosh HD/Users/dev/file.sna", true, true, true},
+        {"//192.0.2.10/Macintosh HD/Users/me/file.sna", true, true, true},
         {"\\\\server\\share\\file.sna", true, true, true},
         {"//server/share", true, true, true},
         {"\\\\server/share\\mixed", true, true, true},
@@ -1202,7 +1202,7 @@ TEST_F(FileHelper_Test, LexicallyNormalPath)
 
     std::vector<TestCase> cases = {
         // UNC roots
-        {"//172.16.17.10/Macintosh HD/Users/./dev/../dev/file.sna", "\\\\172.16.17.10\\Macintosh HD\\Users\\dev\\file.sna", "//172.16.17.10/Macintosh HD/Users/dev/file.sna"},
+        {"//192.0.2.10/Macintosh HD/Users/./me/../me/file.sna", "\\\\192.0.2.10\\Macintosh HD\\Users\\me\\file.sna", "//192.0.2.10/Macintosh HD/Users/me/file.sna"},
         {"\\\\server\\share\\a\\..\\b", "\\\\server\\share\\b", "//server/share/b"},
         {"//server/share/../x", "\\\\server\\share\\x", "//server/x"},
         {"//server/share//a///b", "\\\\server\\share\\a\\b", "//server/share/a/b"},
@@ -1308,7 +1308,7 @@ TEST_F(FileHelper_Test, PathCombine_AllSeparatorCombinations)
         // UNC paths
         {"\\\\server\\share", "dir\\file.sna", "\\\\server\\share\\dir\\file.sna", "//server/share/dir/file.sna"},
         {"//server/share/", "/file.sna", "\\\\server\\share\\file.sna", "//server/share/file.sna"},
-        {"//172.16.17.10/Macintosh HD", "Users/dev/file.sna", "\\\\172.16.17.10\\Macintosh HD\\Users\\dev\\file.sna", "//172.16.17.10/Macintosh HD/Users/dev/file.sna"},
+        {"//192.0.2.10/Macintosh HD", "Users/me/file.sna", "\\\\192.0.2.10\\Macintosh HD\\Users\\me\\file.sna", "//192.0.2.10/Macintosh HD/Users/me/file.sna"},
         {"\\\\?\\C:\\dir", "file", "\\\\?\\C:\\dir\\file", "//?/C:/dir/file"},
 
         // POSIX / rooted
@@ -1360,7 +1360,7 @@ TEST_F(FileHelper_Test, AbsolutePath_Lexical_AllShapes)
 
     std::vector<TestCase> cases = {
         // Absolute Windows drive paths
-        {"C:/Users/dev/file.sna", "C:\\Users\\dev\\file.sna", cwd + "/C:/Users/dev/file.sna"},  // "C:/..." is relative on POSIX
+        {"C:/Users/me/file.sna", "C:\\Users\\me\\file.sna", cwd + "/C:/Users/me/file.sna"},  // "C:/..." is relative on POSIX
         {"C:\\Temp\\a\\..\\b\\.\\file.txt", "C:\\Temp\\b\\file.txt", cwd + "/C:/Temp/b/file.txt"},
         {"C:\\Temp\\\\double\\\\sep\\file", "C:\\Temp\\double\\sep\\file", cwd + "/C:/Temp/double/sep/file"},
         {"C:\\Temp\\", "C:\\Temp\\", cwd + "/C:/Temp/"},
@@ -1368,14 +1368,14 @@ TEST_F(FileHelper_Test, AbsolutePath_Lexical_AllShapes)
         {"D:\\nonexistent\\file.txt", "D:\\nonexistent\\file.txt", cwd + "/D:/nonexistent/file.txt"},
 
         // UNC - one representative per style (full matrix in AbsolutePath_UNCPaths)
-        {"//172.16.17.10/Macintosh HD/Users/dev/file.sna", "\\\\172.16.17.10\\Macintosh HD\\Users\\dev\\file.sna", "//172.16.17.10/Macintosh HD/Users/dev/file.sna"},
+        {"//192.0.2.10/Macintosh HD/Users/me/file.sna", "\\\\192.0.2.10\\Macintosh HD\\Users\\me\\file.sna", "//192.0.2.10/Macintosh HD/Users/me/file.sna"},
         {"\\\\server\\share\\..\\..\\file", "\\\\server\\share\\file", "//file"},
         {"///triple/slash/file", "\\\\triple\\slash\\file", "/triple/slash/file"},
 
         // POSIX absolute == rooted on the current drive on Windows
         {"/opt/local/unreal/unreal", drive + "\\opt\\local\\unreal\\unreal", "/opt/local/unreal/unreal"},
         {"\\opt\\mixed/path\\folder", drive + "\\opt\\mixed\\path\\folder", "/opt/mixed/path/folder"},
-        {"/Users/dev/cmake-build-debug/bin/../../../tests/loaders/trd/EyeAche.trd", drive + "\\Users\\tests\\loaders\\trd\\EyeAche.trd", "/Users/tests/loaders/trd/EyeAche.trd"},
+        {"/Users/me/cmake-build-debug/bin/../../../tests/loaders/trd/EyeAche.trd", drive + "\\Users\\tests\\loaders\\trd\\EyeAche.trd", "/Users/tests/loaders/trd/EyeAche.trd"},
         {"/a/../../b", drive + "\\b", "/b"},
         {"/", drive + "\\", "/"},
 
@@ -1423,7 +1423,7 @@ TEST_F(FileHelper_Test, AbsolutePath_Lexical_AllShapes)
 /// @brief GetFileExtension must see through every root shape (UNC, \\?\ prefix, mixed separators).
 TEST_F(FileHelper_Test, GetFileExtension_PathShapes)
 {
-    EXPECT_EQ(FileHelper::GetFileExtension("//172.16.17.10/Macintosh HD/Users/dev/earshaver-1.sna"), "sna");
+    EXPECT_EQ(FileHelper::GetFileExtension("//192.0.2.10/Macintosh HD/Users/me/earshaver-1.sna"), "sna");
     EXPECT_EQ(FileHelper::GetFileExtension("\\\\server\\share\\dir.d\\file.Z80"), "Z80");
     EXPECT_EQ(FileHelper::GetFileExtension("\\\\?\\C:\\dir.d\\file.trd"), "trd");
     EXPECT_EQ(FileHelper::GetFileExtension("//server/share/dir.d/noext"), "");

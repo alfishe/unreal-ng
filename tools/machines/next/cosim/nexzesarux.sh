@@ -1,8 +1,8 @@
 #!/bin/bash
 # usage: nexzesarux.sh <file.nex> <frames> <out.png>  - run a NEX on the patched ZEsarUX (tbblue, null video) and keep the screen
 nex="$1"; frames="${2:-250}"; out="$3"
-build=${NEXT_COSIM_BUILD:-/Volumes/TB4-4Tb/Projects/emulators/build}
-img=${NEXT_COSIM_IMG:-/Volumes/TB4-4Tb/Projects/emulators/cosim-cards/full.img}
+build=${NEXT_COSIM_BUILD:?set NEXT_COSIM_BUILD to where build-ref.sh built the emulators}
+img=${NEXT_COSIM_IMG:-${NEXT_COSIM_CARDS:?set NEXT_COSIM_CARDS or NEXT_COSIM_IMG}/full.img}
 w=$(mktemp -d)
 export COSIM_DUMP="$w" COSIM_FRAMES="$frames" COSIM_TRACE="$w/trace.txt" COSIM_KINDS=FRM
 ( cd "$build/zesarux/src" && timeout 300 ./zesarux --noconfigfile --nosplash --nowelcomemessage --disable-all-first-aid \

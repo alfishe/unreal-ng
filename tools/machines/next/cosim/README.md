@@ -16,7 +16,7 @@ from a FAT card) does not reach NextZXOS on our emulator - findings in
 | diff two traces | `diff-traces.py <ref> <ours>` |
 
 Nothing from the Next firmware / OS is in the repository (licence): the cards live outside, under
-`/Volumes/TB4-4Tb/Projects/emulators/cosim-cards/`, and tools take their path from the environment.
+`<emulators>/cosim-cards/`, and tools take their path from the environment.
 
 ## Cards
 
@@ -34,8 +34,8 @@ demand by `run-ref.sh` from the folder when the folder is newer.
 ### Provision the cards
 
 ```bash
-tools/machines/next/cosim/provision-cards.sh /Volumes/TB4-4Tb/Projects/emulators/tbblue-dist \
-    /Volumes/TB4-4Tb/Projects/Test/unreal-ng/scratch/wt-next-p2/scratch/nextcard
+tools/machines/next/cosim/provision-cards.sh <emulators>/tbblue-dist \
+    <worktree>/scratch/nextcard
 ```
 
 `tbblue-dist` is a checkout of `gitlab.com/thesmog358/tbblue` (here a symlink to the clone under
@@ -56,8 +56,8 @@ Host used: macOS 15.8 (Darwin 24.6), arm64, Apple clang 17, CMake 4.0.3, Ninja 1
 tools/machines/next/cosim/build-ref.sh all        # or: jnext | zesarux | mame   (--clean as 2nd arg starts over)
 ```
 
-What the script does: copies the clone (`/Volumes/TB4-4Tb/Projects/emulators/github/<name>`) to
-`/Volumes/TB4-4Tb/Projects/emulators/build/<name>/src` with `rsync` (never touching the clone), applies the patches of
+What the script does: copies the clone (`<emulators>/github/<name>`) to
+`<emulators>/build/<name>/src` with `rsync` (never touching the clone), applies the patches of
 `patches/<name>/`, configures and builds there. Builds go to `build/jnext/bld`, `build/zesarux/src/zesarux`,
 `build/mame/src/specnext`. Variables: `NEXT_COSIM_BUILD`, `NEXT_COSIM_CLONES`, `NEXT_COSIM_CARDS`, `JOBS`.
 
@@ -113,7 +113,7 @@ Ours (a `core-tests` run; build with `tools/build/build.sh core-tests`, run the 
 `tools/build/test.sh --gtest_filter='NextCosim*'`):
 
 ```bash
-UNREAL_NEXT_FIRMWARE=/Volumes/TB4-4Tb/Projects/emulators/cosim-cards/full \
+UNREAL_NEXT_FIRMWARE=<emulators>/cosim-cards/full \
 UNREAL_NEXT_COSIM=/tmp/cosim/ours UNREAL_NEXT_COSIM_FRAMES=1500 \
   tools/build/test.sh --gtest_filter='NextCosim_Test.*'
 ```

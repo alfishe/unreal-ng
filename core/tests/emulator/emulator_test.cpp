@@ -214,8 +214,8 @@ namespace
 /// @brief Emulator::LoadSnapshot must accept every valid spelling of a snapshot path the host OS understands.
 ///
 /// Regression for: a snapshot dropped from a macOS Samba share onto the Windows build arrived as
-/// "//172.16.17.10/Macintosh HD/.../earshaver-1.sna" and was rejected with
-/// "Snapshot file not found: '\172.16.17.10\Macintosh HD\...'" - the UNC prefix was mangled on the way to
+/// "//192.0.2.10/Macintosh HD/.../earshaver-1.sna" and was rejected with
+/// "Snapshot file not found: '\192.0.2.10\Macintosh HD\...'" - the UNC prefix was mangled on the way to
 /// FileExists(). Here the same file is loaded through every alternative spelling of its own path:
 ///   Windows: forward slashes, mixed separators, UNC admin share "//localhost/X$/..." and "\\localhost\X$\..."
 ///            (UNC variants are skipped when the admin share is not reachable, e.g. non-admin CI runner)

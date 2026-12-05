@@ -249,7 +249,7 @@ See `neogs-tdd.md`.
 
 ### NeoGS sources
 - NedoPC SVN `ngs` (`http://nedopc.com/gs/ngs_eng.php`); local git-svn mirror
-  `/Volumes/TB4-4Tb/Projects/emulators/github/neogs`:
+  `<emulators>/github/neogs`:
   - `fpga/current/`: current FPGA;
   - `z80/`: firmware;
   - `cpld/`: CPLD;

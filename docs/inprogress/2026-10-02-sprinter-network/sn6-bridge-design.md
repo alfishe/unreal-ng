@@ -141,7 +141,7 @@ lists the host's adapters is `DISABLED_`: unit tests do not touch the host netwo
 MinGW syntax check of the Windows files.
 
 **Live check (macOS, `en0` wired, `/dev/bpf*` opened with `sudo chmod o+rw /dev/bpf*`):** the RTL8019AS kit on DSS
-1.71 - `IFUP` got a lease from the office router (172.16.30.122 from 172.16.16.1), `PING 172.16.16.1` 3 / 3
+1.71 - `IFUP` got a lease from the office router (192.168.1.122 from 192.168.1.1), `PING 192.168.1.1` 3 / 3
 replies (the router's real MAC through ARP), `NSLOOKUP example.com` answered by the router's DNS. The capture showed
 the LAN's broadcasts arriving (`lan_in`) and the card's frames leaving (`lan_out`).
 
@@ -171,8 +171,8 @@ setting:
 Tests: `MacTranslator_Test.*` (DHCP, ARP and IPv4 both ways, the host's traffic, the capture filter),
 `SprinterNetwork_Test.Bridge_*` (a short frame padded).
 
-**Live check (macOS `en1`, Wi-Fi, 172.16.13.55):** `IFUP` lease 172.16.15.142 from 172.16.0.1, `PING 172.16.0.1`
-3 / 3, `NSLOOKUP example.com` through 172.16.1.1. The first try found the runt problem: the router's 56-byte ARP
+**Live check (macOS `en1`, Wi-Fi, 192.168.0.55):** `IFUP` lease 192.168.0.142 from 192.168.0.1, `PING 192.168.0.1`
+3 / 3, `NSLOOKUP example.com` through 192.168.0.2. The first try found the runt problem: the router's 56-byte ARP
 reply reached the card and was dropped by its receive filter, so PING reported "ARP reply timeout".
 
 Limits: IPv4 only (ARP, DHCP, ICMP, UDP, TCP); a protocol that carries the card's MAC elsewhere in its payload, or a
