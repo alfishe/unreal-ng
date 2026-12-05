@@ -2086,6 +2086,14 @@ f = emu.ttd_explain_frame(1204, sections='time,routines,memory', limit=4)
 #  'routines': [{'pc': 35348, 'calls': 1, 't': 31220, 'own_t': 2110, 'insns': 4812, 'caller': 32771, ...}, ...],
 #  'memory': [{'region': 'screen pixels', 'addr': 18432, 'changed': 1024, 'writers': [...]}, ...], 'ms': ...}
 
+# The recorded input of a frame range: from_frame, to_frame (default the whole history), branch (default the active
+# one), kinds='key,joystick,...', limit=1000, text=False
+inp = emu.ttd_inputs(from_frame=100, to_frame=200, kinds='key')
+# {'branch': 0, 'from_frame': 100, 'to_frame': 200, 'count': 3,
+#  'events': [{'frame': 120, 'tinframe': 300, 'kind': 'key', 'device': 'keyboard', 'pressed': ['Q']}, ...],
+#  'spans': [{'device': 'keyboard', 'control': 'Q', 'from': {'frame': 120, 'tinframe': 300},
+#             'to': {'frame': 131, 'tinframe': 41000}}, ...], 'devices': ['keyboard'], 'ms': ...}
+
 # What differs between two moments: from_frame, keyword from_tinframe, to_frame, to_tinframe (default: the current
 # position), sections='cpu,paging,memory,screen,devices,between' (default all), limit=16, writers=True, text=False
 d = emu.ttd_diff(1201, to_frame=1204, sections='cpu,memory')

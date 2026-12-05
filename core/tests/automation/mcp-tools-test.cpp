@@ -7674,3 +7674,34 @@ TEST_F(McpTools_Test, Jobs_StartPostsTheVerbAndRefusesBadArguments)
     EXPECT_TRUE(result.isError);
     EXPECT_NE(result.text.find("no job 99"), std::string::npos) << result.text;
 }
+
+/// time_travel inputs (TTD Studio G1): the range, the branch and the kinds reach GET /ttd/inputs under the verb's
+/// names, with the text asked for; the answer is that text (an agent may read only it) and the JSON as structured
+/// content; missing options never reach the WebAPI
+TEST_F(McpTools_Test, TimeTravel_InputsForwardsTheRangeAndAnswersTheText)
+{
+    Json::Value body;
+    body["text"] = "Input 10..20 on branch 1: 2 event(s), 1 hold(s)\nholds:\n  keyboard Q  12:300 .. 15:7\n";
+    body["count"] = 2;
+    body["spans"].append(Json::Value(Json::objectValue));
+    const std::string path = "/api/v1/emulator/emu-1/ttd/inputs?text=true&from_frame=10&to_frame=20&limit=50"
+                             "&branch=fork%20a&kinds=key%2Cjoystick";
+    _caller->routes["GET " + path] = {200, body};
+    Json::Value args;
+    args["action"] = "inputs";
+    args["from_frame"] = 10;
+    args["to_frame"] = 20;
+    args["limit"] = 50;
+    args["branch"] = "fork a";
+    args["input_kinds"] = "key,joystick";
+    mcp::ToolResult result = RunTool(*_registry, "time_travel", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    ASSERT_NE(_caller->Last("GET", path), nullptr) << _caller->calls.back().path;
+    EXPECT_NE(result.text.find("keyboard Q  12:300 .. 15:7"), std::string::npos) << result.text;
+
+    Json::Value bare;
+    bare["action"] = "inputs";
+    _caller->routes["GET /api/v1/emulator/emu-1/ttd/inputs?text=true"] = {200, body};
+    ASSERT_FALSE(RunTool(*_registry, "time_travel", bare, *_caller).isError);
+    EXPECT_NE(_caller->Last("GET", "/api/v1/emulator/emu-1/ttd/inputs?text=true"), nullptr);
+}

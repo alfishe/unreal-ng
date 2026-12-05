@@ -1638,6 +1638,55 @@
     }
 
     // =====================================================================
+    // GET /ttd/inputs — the recorded input of a frame range (TTD Studio G1)
+    // =====================================================================
+    {
+        Json::Value& op = paths["/api/v1/emulator/{id}/ttd/inputs"]["get"];
+        op["summary"] = "The recorded input of a frame range: events and holds paired from press to release";
+        op["tags"].append("Time-Travel Debug");
+        op["description"] =
+            "The input journal of a branch's lineage (the active branch by default) between two frames: each event "
+            "with its device and the controls it pressed or released, and the holds as spans from a press to its "
+            "release (a hold that began before the range comes with its real press; one not released by the history's "
+            "end is held). Devices: keyboard (the ZX matrix), pc-keyboard, kempston, mouse, next-pad-left / "
+            "next-pad-right, connector-N, host-keys, panel, gs, net, midi. A whole-state write (a joystick byte, a "
+            "pad, the mouse buttons) gives the bits that changed. Reads the journals only: the machine does not move "
+            "and a live recording goes on. Reply: branch, from_frame, to_frame, count, more_events, events[] {frame, "
+            "tinframe, kind, device, pressed[], released[], state, dx, dy, x, y, steps, value, net_index}, spans[] "
+            "{device, control, from {frame, tinframe}, to {frame, tinframe} | held}, more_spans, devices[], ms, text "
+            "(text=true).";
+        op["parameters"][0]["name"] = "id";
+        op["parameters"][0]["in"] = "path";
+        op["parameters"][0]["required"] = true;
+        op["parameters"][0]["schema"]["type"] = "string";
+        const struct
+        {
+            const char* name;
+            const char* type;
+            const char* description;
+        } query[] = {
+            {"from_frame", "integer", "First frame (default: the history's start)"},
+            {"to_frame", "integer", "Last frame, inclusive (default: the lineage's end)"},
+            {"branch", "string", "The lineage of this branch: an id, a GUID or a name (default: the active branch)"},
+            {"kinds", "string", "Comma list of event kinds (default all): key, pc-key, joystick, mouse-buttons, "
+                                "mouse-move, mouse-wheel, mouse-counters, keyboard-reset, next-pad, connector-state, "
+                                "host-keys, front-panel-switch, gs-command, gs-data, gs-nmi, gs-reset-card, gs-reset, "
+                                "gs-read-data, net-event, net-frame, net-link-reset, midi-panic"},
+            {"limit", "integer", "Events and spans answered, each, 1..100000 (default 1000)"},
+            {"text", "boolean", "Also return the answer as text: the holds, then the events (default false)"},
+        };
+        Json::ArrayIndex i = 1;
+        for (const auto& q : query)
+        {
+            op["parameters"][i]["name"] = q.name;
+            op["parameters"][i]["in"] = "query";
+            op["parameters"][i]["schema"]["type"] = q.type;
+            op["parameters"][i]["description"] = q.description;
+            ++i;
+        }
+    }
+
+    // =====================================================================
     // GET /ttd/replay-check — does the replay reproduce the recording
     // =====================================================================
     {
