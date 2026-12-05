@@ -213,6 +213,8 @@ public:
     void UpdateModelFeatureCache() override;
     /// The 28 MHz system clock since the machine started
     uint64_t Now28() const;
+    /// Now28 read from another thread (the host input stamping a key): the clock read live
+    uint64_t LiveNow28() const;
     Z80NEngine* Engine() { return _engine.get(); }
 
     /// The TTD state of the Next (PeripheralId::NextState, nextstatecodec.h)

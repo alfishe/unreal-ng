@@ -194,6 +194,9 @@ public:
     /// Drop the sealed blocks whose records all lie before `index` (the oldest
     /// checkpoint's cursor). Records at and after it are kept
     void DropBefore(uint64_t index);
+    /// Give back the open block's growth reserve (up to kBlockRecords records, 768 KB): for a journal nothing is
+    /// appended to for now, a loaded session's lines and the line a fork leaves. The next append grows it again
+    void ShrinkOpenBlock() { _open.shrink_to_fit(); }
 
     /// Replay statistics since the last Clear / ResetStatistics.
     /// ValueMismatches: reads the live device answered differently (the CPU got

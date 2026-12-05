@@ -675,8 +675,10 @@ void ExecutionArbiter::AttachMainLoop()
 {
     {
         Lock lock(_mutex);
-        if (!_loopAttached)
-            _loopParked = true;  // not executing until LoopWait lets it
+        // Not parked until LoopWait: the loop's park work comes first (MainLoop::Park settles the device cores and
+        // clears the sound), as on every later park. Counted parked here, a pausing thread would do that work
+        // alongside it (Emulator::OnIntentEdge)
+        _loopParked = false;
         _loopAttached = true;
         _loopThread = std::this_thread::get_id();
         _loopThreadAtomic.store(_loopThread, std::memory_order_release);
@@ -725,6 +727,14 @@ bool ExecutionArbiter::LoopWait()
             {
                 _loopParked = true;
                 _cv.notify_all();
+                // A direct run on another thread (a pacer's step) still drives the Z80: the stop aborted it and it
+                // leaves within an instruction. The frame resumes after it, not alongside it (both would step the
+                // CPU and update the screen)
+                if (_serving && _serving->commandOptions.drivesZ80 && _servingThread != std::thread::id())
+                {
+                    _cv.wait(lock);
+                    continue;
+                }
                 break;
             }
             _loopParked = true;

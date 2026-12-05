@@ -106,7 +106,7 @@ struct WatchInfo
 {
     uint32_t id = 0;
     Spec spec;
-    uint64_t armedFrame = 0;
+    uint64_t armedFrame = 0;  ///< the frame of its baseline (the first frame end after arming); 0 until then
     uint64_t hits = 0;
     Hit lastHit;
     bool hasHit = false;

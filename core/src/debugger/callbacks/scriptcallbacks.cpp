@@ -1,5 +1,7 @@
 #include "scriptcallbacks.h"
 
+#include "sysdefs.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -663,7 +665,8 @@ void ScriptCallbackManager::Account(uint32_t id, uint32_t us, bool failed, const
         const bool over = us > entry.spec.budgetUs;
         if ((!over && !aborted) || entry.state.load() != CallbackState::Active)
             return;
-        const uint64_t frame = _context != nullptr ? _context->emulatorState.frame_counter : 0;
+        // the machine's frame read live: the report comes on the script's thread while the machine runs on
+        const uint64_t frame = _context != nullptr ? LiveRead(_context->emulatorState.frame_counter) : 0;
         if (over)
         {
             stats.overruns++;

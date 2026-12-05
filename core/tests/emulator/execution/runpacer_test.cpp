@@ -77,7 +77,7 @@ protected:
         _pacer = RunPacer::For(_shared);
         ASSERT_NE(_pacer, nullptr);
         _emulator->StartAsync();
-        ASSERT_TRUE(TestWait::For([&]() { return _emulator->GetContext()->emulatorState.frame_counter > 1; }));
+        ASSERT_TRUE(TestWait::For([&]() { return LiveRead(_emulator->GetContext()->emulatorState.frame_counter) > 1; }));
     }
 
     void TearDown() override

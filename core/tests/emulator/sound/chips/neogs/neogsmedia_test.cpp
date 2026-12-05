@@ -252,7 +252,7 @@ TEST_F(NeoGSMedia_Test, EjectAndInsertStormWhileTheCardReadsTheSdCard)
         queued += r == NeoGSMediaResult::Queued ? 1 : 0;
         // Restart the loader so it reads the card again (also on the machine thread)
         _ctx->pTimeTravelController->SubmitMachineTask([this] { card()->resetCard(); });
-        const uint64_t frame = _ctx->emulatorState.frame_counter;
+        const uint64_t frame = LiveRead(_ctx->emulatorState.frame_counter);
         ASSERT_TRUE(TestWait::For([&] { return _ctx->emulatorState.frame_counter > frame; })) << "request " << i;
     }
     ASSERT_TRUE(TestWait::For([this] { return !_ctx->HasStepWork(EmulatorContext::kStepWorkTtdInput); }));

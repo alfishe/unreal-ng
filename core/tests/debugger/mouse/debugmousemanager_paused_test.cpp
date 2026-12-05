@@ -80,7 +80,7 @@ TEST_F(DebugMouseManagerPaused_Test, InputOnAPausedMachineIsVisibleBeforeTheCall
 
     // Resume applies nothing twice: the counters keep their values while the machine runs on
     _emulator->Resume();
-    ASSERT_TRUE(TestWait::For([&]() { return _emulator->GetContext()->emulatorState.frame_counter > frame + 2; }));
+    ASSERT_TRUE(TestWait::For([&]() { return LiveRead(_emulator->GetContext()->emulatorState.frame_counter) > frame + 2; }));
     st = _api->GetState();
     EXPECT_EQ(st.x, 110);
     EXPECT_EQ(st.y, 95);

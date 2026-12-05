@@ -1373,14 +1373,19 @@ struct EmulatorState
     /// grows monotonically through every switch (B4)
     uint32_t TtdUnitsPerTState() const
     {
+        return TtdUnitsPerTState(ttd_clock_units, hw_turbo_ratio_applied, hw_clock_den_applied);
+    }
+    /// The same from the three fields as given (a reader on another thread passes them read live)
+    static uint32_t TtdUnitsPerTState(uint8_t clockUnits, uint8_t ratioApplied, uint8_t denApplied)
+    {
         // Hot path (every journaled write): units is a multiple of every ratio
         // the model selects, so the division is exact. Machines at the base
         // clock (every machine without a turbo) never divide
-        const uint32_t units = ttd_clock_units ? ttd_clock_units : 1;
-        if (hw_turbo_ratio_applied <= 1 && hw_clock_den_applied <= 1) [[likely]]
+        const uint32_t units = clockUnits ? clockUnits : 1;
+        if (ratioApplied <= 1 && denApplied <= 1) [[likely]]
             return units;
-        const uint32_t ratio = hw_turbo_ratio_applied ? hw_turbo_ratio_applied : 1u;
-        const uint32_t perT = units * ClockDen() / ratio;
+        const uint32_t ratio = ratioApplied ? ratioApplied : 1u;
+        const uint32_t perT = units * (denApplied > 1 ? denApplied : 1u) / ratio;
         return perT ? perT : 1;
     }
 

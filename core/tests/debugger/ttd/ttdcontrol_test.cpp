@@ -845,7 +845,7 @@ TEST_F(TTDControl_Test, TheStatusOfARunningRecordingFollowsIt)
     const uint64_t first = _context->emulatorState.frame_counter;
     (void)Run("status");   // a first look publishes early in the recording
     _emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return _context->emulatorState.frame_counter >= first + 15; },
+    ASSERT_TRUE(TestWait::For([&] { return LiveRead(_context->emulatorState.frame_counter) >= first + 15; },
                               std::chrono::milliseconds(5000)));
     const TTDReply status = Run("status");
     const int64_t live = static_cast<int64_t>(_context->emulatorState.frame_counter);

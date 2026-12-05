@@ -219,13 +219,28 @@ TSAN_OPTIONS="halt_on_error=0:suppressions=$PWD/../../tools/sanitize/tsan.supp" 
 ```
 
 `tools/sanitize/tsan.supp` holds the races that are there by design: a tool reading guest memory live
-(`DirectReadFromZ80Memory`), a test reading the machine state live (the access sits in a `*_test.cpp` or
-`testwaithelper.h`), the machine time stamped on a coordinator log entry. The worst case of such a read is a value one
+(`DirectReadFromZ80Memory`), the machine time stamped on a coordinator log entry. The worst case of such a read is a value one
 step older or newer. These entries are `race_top:` (the frame that touches the memory); a `race:` entry matches any
 frame of either stack and would hide real races under `Core::CPUFrameCycle`. The only `race:` entries are anchored on
-the global `std::cout` / `std::cerr`: concurrent output to them is not a race by the standard, TSan sees libc++
-resetting the field width. Containers, pointers to storage that can be freed and read-modify-write are never
+the global `std::cout` / `std::cerr` (concurrent output to them is not a race by the standard, TSan sees libc++
+resetting the field width; `race_top:std::__1::ios_base::width` covers the same when the symbolizer leaves the global
+unnamed) and on `lua_sethook`, the one Lua call made from another thread by design (a stop breaks
+into a running script); it is in one of the two stacks of each such report, so the interpreter's other accesses stay
+reported. The live reads of the memory access counters (`race_top:MemoryCounters::Read`) are allowed like the guest
+memory reads: one thread counts, the reader holds the allocation lock. A scalar read live on purpose elsewhere (a
+status read of a running machine: its frame, its clock multiplier) goes through `LiveRead` (`sysdefs.h`, allowed as
+`race_top:LiveRead`; TTD's `CurrentPosition` is such a poll by contract). Containers, pointers to storage that can be freed and read-modify-write are never
 suppressed: they are bugs.
+
+Tests get no blanket entry: a file-wide `race_top:_test.cpp` once hid production races whose other access sat in a test
+(the GS card's stop count, the input journal growing under a test that read it). A test waiting for the machine reads
+its frame counter or registers through `LiveRead`, reads a container the loop fills (the TTD input journal) under
+`Emulator::CpuHold`, and reads registers after a pause only once `WaitForPauseConfirmation` says the loop is parked.
+
+Symbols: without a dSYM next to the binary, `atos` under 16 shards sometimes fails and a frame prints as `<null>`; such a
+report escapes every suppression. Make the dSYM once per build (`dsymutil core-tests -o core-tests.dSYM`, a few
+minutes) and point TSan at LLVM's symbolizer (`external_symbolizer_path=$(brew --prefix llvm)/bin/llvm-symbolizer` in
+`TSAN_OPTIONS`): every frame gets its file and line.
 
 TSan and ASan cannot share a build. TSan works here, but the tree is not race-free yet: on 2026-10-10
 `EmulatorManager_Test.*:UUID_Test.*:MessageCenter*:ExecutionArbiter*` gave 55 warnings, mostly the emulation

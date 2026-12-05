@@ -70,7 +70,7 @@ ThreadFacts FindThread(const std::string& prefix)
 /// Let the loop run a few frames (counted) so it samples its scheduling request at a frame start
 void LetFramesRun(Emulator* emulator)
 {
-    const uint64_t target = emulator->GetContext()->emulatorState.frame_counter + 3;
+    const uint64_t target = LiveRead(emulator->GetContext()->emulatorState.frame_counter) + 3;
     EXPECT_TRUE(TestWait::For([&] { return emulator->GetContext()->emulatorState.frame_counter >= target; },
                               std::chrono::seconds(5)));
 }

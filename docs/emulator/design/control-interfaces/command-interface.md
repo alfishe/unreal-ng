@@ -366,7 +366,7 @@ machine. No refusal leaves an instance behind or touches an existing one. The ne
 The answer (fields, and `text` for a reader): `id`, `model`, `ram_kb`, `ram`, `cards` (every card in its slot:
 `slot`, `card`, `options`, `asked`), `features` (`asked`: the ones named, as they are now; `not_default`: every
 feature that differs from its default on this machine), `muted`, `paused`, `fast_tape`, `control` (`held`,
-`session`, `surface`, `client`, `lease_seconds`), `position` (`frame`, `t`, `pc`), `replaced` (the ids destroyed), `selected`,
+`session`, `surface`, `client`, `lease_seconds`), `position` (`frame`, `t`, `pc`; a paused machine only), `replaced` (the ids destroyed), `selected`,
 `instances`. All read back from the machine.
 
 ```text

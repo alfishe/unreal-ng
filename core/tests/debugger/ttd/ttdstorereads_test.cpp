@@ -149,7 +149,7 @@ protected:
         const uint64_t from = Frame();
         _emulator->StartAsync();
         const uint64_t& frame = _context->emulatorState.frame_counter;
-        ASSERT_TRUE(TestWait::For([&] { return _emulator->IsRunning() && frame >= from + frames; },
+        ASSERT_TRUE(TestWait::For([&] { return _emulator->IsRunning() && LiveRead(frame) >= from + frames; },
                                   std::chrono::seconds(10)));
     }
     /// The machine went on after a read: not paused, and frames keep ending
@@ -370,7 +370,7 @@ TEST_F(TTDStoreReads_Test, ARunningRecordingMachineRunsAndRecordsOnAfterStoreRea
     EXPECT_EQ(series.body.find("restored_frames")->i, 0);
     ExpectRecording("memory-series");
     ExpectRunsOn("memory-series");
-    const size_t checkpoints = _ttd->GetSessionInfo().checkpointCount;
+    const size_t checkpoints = _ttd->ReadSessionInfo().checkpointCount;  // the machine runs: the published count
 
     const TTDReply inside = Run("memory-at", {{"space", "cpu"}, {"frame", later}, {"tinframe", "30000"},
                                               {"offset", "0x5B00"}, {"length", "2"}});

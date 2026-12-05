@@ -1876,7 +1876,13 @@ bool TTDSessionFile::Load(TimeTravelEngine& e, const ITTDByteSource& source, std
     toTrunk();
     report.lines = 0;
     for (const auto& line : e._lines)
-        report.lines += line != nullptr;
+        if (line)
+        {
+            ++report.lines;
+            // The journals grew by doubling as their records came in: a file of 50 branches kept about 20 MB of
+            // open-block reserve that nothing appends to until a recording resumes on the line
+            TimeTravelEngine::ShrinkJournals(*line);
+        }
 
     report.checkpoints = e.CheckpointCount();
     report.complete = report.partsLoaded == report.partsInFile;

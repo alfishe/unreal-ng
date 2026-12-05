@@ -9,7 +9,9 @@
 /// ttdcheckpoint.cpp) go to the engine's capture (FeedShadow).
 
 #include "emulator/readoutschanged.h"
+
 #include "emulator/jobs/jobregistry.h"
+#include "sysdefs.h"
 #include "timetravelcontroller.h"
 #include "debugger/ttd/engine/ttdbytes.h"
 #include "debugger/ttd/ttdsessionfacts.h"
@@ -577,17 +579,23 @@ void TimeTravelController::InvalidateSession(const char* reason)
 {
     const SessionOperation op{*this, SessionOperation::Kind::Change};
     _startPending.store(false, std::memory_order_release);
-    _stoppedEndValid = false;
     ClearFrameCache();
 
     if (_line->timeline.empty() && _state == TTDSessionState::Idle)
-        return;  // Nothing to invalidate
+    {
+        // Nothing to invalidate. The stopped end is read only with a history (PublishCursor), so clearing it here
+        // races nothing
+        _stoppedEndValid = false;
+        return;
+    }
 
     // A stopped session is idle but not empty: SessionOperation took no hold, and the machine's thread reads the
     // switches cleared below (coverage, port journal hooks) on every M1 and IN/OUT. Free when already held or nested
     std::optional<Emulator::CpuHold> cpuHold;
     if (_context && _context->pEmulator)
         cpuHold.emplace(*_context->pEmulator, "ttd invalidate");
+    // The machine's thread reads it at each frame end while a stopped history stands (PublishCursor): held now
+    _stoppedEndValid = false;
 
     MLOGINFO("TimeTravelController::InvalidateSession — reason='%s', dropping %zu checkpoints",
              reason ? reason : "(null)", _line->timeline.size());
@@ -3423,8 +3431,10 @@ TTDTimePoint TimeTravelController::CurrentPosition() const
     if (!_context)
         return pos;
 
+    // A live poll by contract (status reads, an open segment's end): a running machine's position is read as it
+    // stands (LiveRead), never parking it
     const EmulatorState& st = _context->emulatorState;
-    pos.frame    = st.frame_counter;
+    pos.frame    = LiveRead(st.frame_counter);
     // Intra-frame position comes from the Z80 accumulator, NOT
     // emulatorState.t_states. t_states is only updated at frame boundaries
     // (MainLoop::OnFrameEnd does `t_states += config.frame`), so its modulo
@@ -3439,7 +3449,14 @@ uint32_t TimeTravelController::TInFrameNow() const
     if (!_context)
         return 0;
     const Z80* z80 = _context->pCore ? _context->pCore->GetZ80() : nullptr;
-    return z80 ? _context->emulatorState.TtdTInFrame(z80->t) : 0;
+    if (!z80)
+        return 0;
+    // Read live (a status poll of a running machine): t is the upper 24 bits of tt, a bit-field LiveRead cannot
+    // take; the clock fields change at a frame start
+    const EmulatorState& st = _context->emulatorState;
+    const uint32_t t = LiveRead(z80->tt) >> 8;
+    return t * EmulatorState::TtdUnitsPerTState(LiveRead(st.ttd_clock_units), LiveRead(st.hw_turbo_ratio_applied),
+                                                LiveRead(st.hw_clock_den_applied));
 }
 
 uint32_t TimeTravelController::FrameSpan() const

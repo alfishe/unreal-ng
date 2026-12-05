@@ -2,6 +2,7 @@
 #include "_helpers/testwaithelper.h"
 
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -22,6 +23,7 @@
 #include "emulator/io/keyboard/keyboard.h"
 #include "emulator/io/mouse/mouse.h"
 #include "emulator/memory/memory.h"
+#include "sysdefs.h"
 
 /// TTD input ownership: while the machine executes recorded history - a seek
 /// replay, or running forward after a seek - its keyboard and mouse input come
@@ -177,6 +179,13 @@ protected:
         }
         return entries;
     }
+
+    /// The input journal's length while the machine runs: the loop records into it, so it is read with the CPU held
+    size_t JournalSize() const
+    {
+        Emulator::CpuHold hold(*_emulator, "the test reads the journal");
+        return _ttd->GetInputJournal().Size();
+    }
 };
 
 /// Keys and mouse applied at arbitrary points while recording are replayed by
@@ -275,8 +284,8 @@ TEST_F(TTD_InputPlayback_Test, HostInputFromAnotherThreadReplaysExactly)
 
     const auto waitFrames = [this](uint64_t frames)
     {
-        const uint64_t target = _context->emulatorState.frame_counter + frames;
-        TestWait::For([this, target] { return _context->emulatorState.frame_counter >= target; },
+        const uint64_t target = LiveRead(_context->emulatorState.frame_counter) + frames;
+        TestWait::For([this, target] { return LiveRead(_context->emulatorState.frame_counter) >= target; },
                       std::chrono::seconds(30));
     };
     waitFrames(kBootFrames);
@@ -298,9 +307,9 @@ TEST_F(TTD_InputPlayback_Test, HostInputFromAnotherThreadReplaysExactly)
     // its release in the same frame, and the poller never sees the key
     const auto postApplied = [&](const char* message, ZXKeysEnum key, KeyEventEnum type)
     {
-        const size_t before = _ttd->GetInputJournal().Size();
+        const size_t before = JournalSize();
         messageCenter.Post(message, new KeyboardEvent(key, type, id));
-        TestWait::For([this, before] { return _ttd->GetInputJournal().Size() > before; }, std::chrono::seconds(10));
+        TestWait::For([this, before] { return JournalSize() > before; }, std::chrono::seconds(10));
         waitFrames(2);
     };
     for (ZXKeysEnum key : keys)
@@ -308,8 +317,8 @@ TEST_F(TTD_InputPlayback_Test, HostInputFromAnotherThreadReplaysExactly)
         postApplied(MC_KEY_PRESSED, key, KEY_PRESSED);
         postApplied(MC_KEY_RELEASED, key, KEY_RELEASED);
     }
-    TestWait::For([this] { return _ttd->GetInputJournal().Size() >= 8; }, std::chrono::seconds(10));
-    ASSERT_GE(_ttd->GetInputJournal().Size(), 8u) << "host keystrokes were not applied by the emulator thread";
+    TestWait::For([this] { return JournalSize() >= 8; }, std::chrono::seconds(10));
+    ASSERT_GE(JournalSize(), 8u) << "host keystrokes were not applied by the emulator thread";
     waitFrames(3);
 
     _emulator->Pause();

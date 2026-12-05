@@ -1153,6 +1153,10 @@ BasicEncoder::InjectionResult BasicEncoder::injectCommand(Emulator* emulator, co
         return {false, BasicState::Unknown, "Error: Memory not available"};
     }
 
+    // The CPU held for the state read and the writes (Emulator::CpuHold): a running machine would change the editor
+    // line under them. The pause is left as it was; the 128K path's own hold nests for free
+    Emulator::CpuHold hold(*emulator, "basic injection");
+
     // Detect current BASIC state
     BasicState state = detectState(memory);
 
@@ -1325,7 +1329,9 @@ BasicEncoder::InjectionResult BasicEncoder::injectProgram(Emulator* emulator, co
 
     // Write the tokenized program directly into program memory. This is a
     // deterministic memory write that does not depend on the ROM's editor
-    // processing typed keystrokes.
+    // processing typed keystrokes. The CPU held for it (Emulator::CpuHold): a running machine would move the
+    // program area under the writes
+    Emulator::CpuHold hold(*emulator, "basic program");
     BasicEncoder encoder;
     if (!encoder.loadProgram(memory, program))
     {

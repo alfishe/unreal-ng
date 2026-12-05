@@ -286,10 +286,21 @@ TEST_F(NamedPipe_Test, ManyPipesAtOnce)
         sent[i] = Pattern(kBytes, 10 + static_cast<uint32_t>(i));
     }
     std::atomic<int> readersDone{0};
+    // Unix: the reader's end is taken here, on the writing thread, as the spawner takes it before its child runs; a
+    // reader thread releasing the pipe's copy would race the writer's close of the same pipe. Windows: each reader
+    // opens the pipe by its path
+    bool opened[kPipes] = {};
+#ifndef _WIN32
+    for (int i = 0; i < kPipes; i++)
+        opened[i] = readers[i].open(pipes[i]);
+#endif
     std::vector<std::thread> threads;
     for (int i = 0; i < kPipes; i++)
         threads.emplace_back([&, i] {
-            if (readers[i].open(pipes[i]))
+#ifdef _WIN32
+            opened[i] = readers[i].open(pipes[i]);
+#endif
+            if (opened[i])
                 received[i] = readers[i].readAll();
             readersDone++;
         });

@@ -42,6 +42,18 @@
     #define UNREAL_NOINLINE __attribute__((noinline))
 #endif
 
+#ifdef __cplusplus
+/// A live read of a scalar another thread writes, where a value one step older or newer is fine (a status read of a
+/// running machine: its frame, its clock multiplier). Never for containers or pointers to storage that can be freed;
+/// not for a bit-field either (the argument would be a copy read by the caller: read the word that holds it).
+/// tools/sanitize/tsan.supp allows it as `race_top:LiveRead`
+template <typename T>
+UNREAL_NOINLINE T LiveRead(const T& value)
+{
+    return value;
+}
+#endif
+
 // Cross-compiler version for fastcall (Parameters in registers)
 // See more: https://en.wikipedia.org/wiki/X86_calling_conventions
 #if defined(_MSC_VER)

@@ -151,6 +151,9 @@ TEST_F(SyncControl_Test, TheWatchPublishesTheLabelsAndFollowsAChange)
 {
     // Boot-bound worker: the waits are on its builds (interval 50 ms, no quiet period)
     LoadSession(_context, "tasm412-top");
+    // A paused machine, as a user's: the worker reads it parked, and the edit below holds its CPU against those reads
+    _emulator->StartAsync();
+    _emulator->Pause();
     AsmReply reply = SyncRun(_context, "sync-watch", {{"interval", "50"}, {"quiet", "0"}});
     ASSERT_TRUE(reply.Ok()) << reply.message;
     EXPECT_TRUE(reply.body.find("watching")->b);
@@ -180,7 +183,10 @@ TEST_F(SyncControl_Test, TheWatchPublishesTheLabelsAndFollowsAChange)
 
     // The guest edits: the next look sees the change, the next build follows
     const int64_t before = generation();
-    LoadSession(_context, "tasm412-typing");
+    {
+        Emulator::CpuHold hold(*_emulator, "the guest edits");
+        LoadSession(_context, "tasm412-typing");
+    }
     EXPECT_TRUE(TestWait::For([&] { return generation() > before; })) << "a build after the change";
     reply = SyncRun(_context, "sync-status");
     ASSERT_TRUE(reply.Ok()) << reply.message;

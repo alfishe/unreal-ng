@@ -90,7 +90,7 @@ public:
     };
     Stop LastStop() const { return _lastStop; }
     /// Stops since creation (tests, diagnosis)
-    uint64_t StopCount() const { return _stopCount; }
+    uint64_t StopCount() const { return _stopCount.load(std::memory_order_acquire); }
     /// The card runs its debug loop now
     bool HooksAttached() const { return _attached != nullptr; }
 
@@ -327,7 +327,7 @@ private:
     uint16_t _accessPc = 0;                  // the instruction of the access being resolved (HitClock)
     bool _busMasterAccess = false;           // the access being resolved is a bus master's (no instruction of its own)
     Stop _lastStop;
-    uint64_t _stopCount = 0;
+    std::atomic<uint64_t> _stopCount{0};  ///< read from other threads (a client polling for the next stop)
     // An armed step: set by the caller with the machine paused, read by the emulation thread after the resume
     std::atomic<StepKind> _stepKind{StepKind::None};
     uint32_t _stepSkip = 0;                  // boundaries passed before the step may park (In: count - 1, ...)

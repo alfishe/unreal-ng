@@ -77,7 +77,7 @@ std::string Testdata(const char* relative)
 /// The started machine's frame counter
 uint64_t Frames(Emulator* emulator)
 {
-    return emulator->GetContext()->emulatorState.frame_counter;
+    return LiveRead(emulator->GetContext()->emulatorState.frame_counter);
 }
 }  // namespace
 

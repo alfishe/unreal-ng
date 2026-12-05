@@ -80,6 +80,8 @@ protected:
     std::vector<ttd::TTDInputEvent> JournalOfKind(TTDInputKind kind) const
     {
         std::vector<ttd::TTDInputEvent> result;
+        // the loop records into the journal while the machine runs: read with the CPU held
+        Emulator::CpuHold hold(*_emulator, "the test reads the journal");
         for (const auto& ev : _ttd->GetInputJournal().Events())
             if (ev.kind == kind)
                 result.push_back(ev);
@@ -324,6 +326,11 @@ TEST_F(DebugMouseManager_Test, Recording_JournalsEveryMouseMutationBeforeApplyin
 
 TEST_F(DebugMouseManager_Test, HostMessageCenterInput_JournalledWhileRecording)
 {
+    // The message center delivers on its own thread: a started, paused machine takes the input with the CPU held
+    // (a machine nobody started is driven by its one caller, not by a second thread)
+    _emulator->StartAsync();
+    _emulator->Pause();
+    ASSERT_TRUE(_emulator->WaitForPauseConfirmation(2000));
     ASSERT_TRUE(EnableRecording());
     const std::string id = _emulator->GetId();
 

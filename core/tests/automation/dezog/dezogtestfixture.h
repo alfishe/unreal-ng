@@ -188,7 +188,7 @@ protected:
     }
 
     /// @brief Number of complete frames the emulated machine has run.
-    uint64_t frameCounter() const { return _emulator->GetContext()->emulatorState.frame_counter; }
+    uint64_t frameCounter() const { return LiveRead(_emulator->GetContext()->emulatorState.frame_counter); }
 
     /// @brief Let the machine free-run for `frames` complete frames, then pause.
     ///

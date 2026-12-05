@@ -6650,8 +6650,9 @@ TTDReply TTDControlBackend::MemoryAtCpu(std::optional<uint64_t> frame, uint32_t 
         return Fail(TTDControlError::BadRequest, "space cpu: the bytes end at 0xFFFF (offset + length at most 65536)");
     // The machine now: no frame, or its own frame past the recorded history (a stopped recording the machine
     // ran on from, or none at all). Read as it stands, through its mapping
+    // (both read without parking: the count as published, the end the recording machine noted)
     auto inHistory = [&] {
-        return _manager->GetCheckpointCount() > 0 && frame &&
+        return frame && _manager->ReadSessionInfo().checkpointCount > 0 &&
                !(_manager->SessionEndPosition() < TTDTimePoint{*frame, tin});
     };
     bool recorded = inHistory();
@@ -6662,15 +6663,17 @@ TTDReply TTDControlBackend::MemoryAtCpu(std::optional<uint64_t> frame, uint32_t 
         PauseAndConfirm();
         recorded = inHistory();
     }
-    const TTDTimePoint now = _manager->CurrentPosition();
-    const bool live = !frame || (!recorded && *frame == now.frame);
+    // The position is read from a parked machine only: a recorded frame start is read from the store while the
+    // machine runs on, and its position moves under the read. Not recorded means parked above (no frame: never
+    // recorded)
+    const bool live = !recorded && (!frame || *frame == _manager->CurrentPosition().frame);
     TTDCpuView view;
     if (live)
     {
         Memory* memory = _context ? _context->pMemory : nullptr;
         if (!memory)
             return Fail(TTDControlError::NotAvailable, "space cpu: no memory");
-        view.at = now;
+        view.at = _manager->CurrentPosition();
         view.bytes.resize(static_cast<size_t>(length));
         for (size_t i = 0; i < view.bytes.size(); ++i)
             view.bytes[i] = memory->DirectReadFromZ80Memory(static_cast<uint16_t>(offset + i));
@@ -6692,6 +6695,8 @@ TTDReply TTDControlBackend::MemoryAtCpu(std::optional<uint64_t> frame, uint32_t 
     }
     if (!view.ok)
     {
+        // Parked: either not recorded, or the stored read failed and the replay parked it
+        const TTDTimePoint now = _manager->CurrentPosition();
         const TTDTimePoint end = _manager->SessionEndPosition();
         std::string where = _manager->GetCheckpointCount() == 0
                                 ? std::string(" (no recorded history)")

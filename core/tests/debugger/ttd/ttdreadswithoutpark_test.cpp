@@ -57,7 +57,7 @@ protected:
         ASSERT_TRUE(ttd->AddBookmark(ttd->SessionEndPosition(), "here"));
         _emulator->StartAsync();
         const uint64_t& frame = _emulator->GetContext()->emulatorState.frame_counter;
-        ASSERT_TRUE(TestWait::For([&] { return _emulator->IsRunning() && frame > 3; }, std::chrono::seconds(10)));
+        ASSERT_TRUE(TestWait::For([&] { return _emulator->IsRunning() && LiveRead(frame) > 3; }, std::chrono::seconds(10)));
     }
 
     /// 200 reads of the end and the bookmarks from this thread (not the machine's): no request reaches the arbiter,

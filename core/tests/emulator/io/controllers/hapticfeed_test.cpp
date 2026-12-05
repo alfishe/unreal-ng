@@ -311,7 +311,7 @@ TEST_F(HapticFeed_Test, TapDebugHoldSwitchesWithTheCpuHeld)
     _emulator->EnableTurboMode();
     _emulator->StartAsync();
     const uint64_t& frame = _context->emulatorState.frame_counter;
-    ASSERT_TRUE(TestWait::For([&] { return _emulator->IsRunning() && frame > 1; }, std::chrono::seconds(10)));
+    ASSERT_TRUE(TestWait::For([&] { return _emulator->IsRunning() && LiveRead(frame) > 1; }, std::chrono::seconds(10)));
 
     int held = 0;
     int ran = 0;

@@ -776,15 +776,22 @@ MachinePresetReply MachinePreset::Execute(const StateNode& args, const MachinePr
     body["paused"] = isPaused;
     body["fast_tape"] = tapeFast;
     body["control"] = control;
-    StateNode position = StateNode::Object();
-    const int64_t frame = static_cast<int64_t>(context->emulatorState.frame_counter);
-    const Z80State* z80 = emulator->GetZ80State();
-    const int64_t t = z80 != nullptr ? static_cast<int64_t>(z80->t) : 0;
-    position["frame"] = frame;
-    position["t"] = t;
-    if (z80 != nullptr)
-        position["pc"] = static_cast<int64_t>(z80->pc);
-    body["position"] = std::move(position);
+    // A paused machine's position: a running one moves under the read (another thread runs it), and its position is
+    // stale once read
+    int64_t frame = 0;
+    int64_t t = 0;
+    if (isPaused)
+    {
+        StateNode position = StateNode::Object();
+        frame = static_cast<int64_t>(context->emulatorState.frame_counter);
+        const Z80State* z80 = emulator->GetZ80State();
+        t = z80 != nullptr ? static_cast<int64_t>(z80->t) : 0;
+        position["frame"] = frame;
+        position["t"] = t;
+        if (z80 != nullptr)
+            position["pc"] = static_cast<int64_t>(z80->pc);
+        body["position"] = std::move(position);
+    }
     body["replaced"] = Strings(replaced);
     const bool isSelected = manager.GetSelectedEmulatorId() == id;
     body["selected"] = isSelected;

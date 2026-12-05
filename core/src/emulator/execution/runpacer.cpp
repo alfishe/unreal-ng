@@ -585,7 +585,11 @@ bool RunPacer::Tick()
         case PaceUnit::Full: break;
     }
     if (emulator->LastDirectRunAborted())
-        return end("revoked");
+    {
+        // The instance stopping (it is being removed) aborts the step too: that is the instance going, not the user
+        const bool stopping = emulator->IsDestroying() || emulator->GetArbiter().CurrentPhase() != Phase::Running;
+        return end(stopping ? "gone" : "revoked");
+    }
     const Emulator::BreakpointStop stop = emulator->LastDirectStop();
     {
         std::lock_guard<std::mutex> lock(_mutex);

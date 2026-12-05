@@ -732,7 +732,7 @@ TEST(Emulator_DirectRunBreakpoint_Test, StepFromABreakpointPauseNeverParksTheCal
 
     emulator->StartAsync();
     Z80State* z80 = emulator->GetZ80State();
-    ASSERT_TRUE(TestWait::For([&] { return emulator->IsPaused() && z80->pc == kLdA2; }, std::chrono::seconds(2)));
+    ASSERT_TRUE(TestWait::For([&] { return emulator->IsPaused() && emulator->WaitForPauseConfirmation(50) && z80->pc == kLdA2; }, std::chrono::seconds(2)));
     EXPECT_TRUE(TestWait::For([&] { return pauseCause.load() >= 0; }, std::chrono::milliseconds(500)));
     EXPECT_EQ(pauseCause.load(), static_cast<int>(PauseCause::Breakpoint));
     EXPECT_EQ(pauseAddress.load(), kLdA2);
@@ -1042,7 +1042,7 @@ TEST_F(EmulatorHostAudioResume_Test, StepOverASoundingSubroutineIsSilent)
     const uint64_t audibleBefore = _sink.audible.load();
     _emulator->StepOver();
     EXPECT_TRUE(_sound->isHostOutputHeld()) << "the stepped-over run is not held";
-    ASSERT_TRUE(TestWait::For([&] { return _emulator->IsPaused() && z80->pc == 0x8004; }, std::chrono::seconds(5)))
+    ASSERT_TRUE(TestWait::For([&] { return _emulator->IsPaused() && _emulator->WaitForPauseConfirmation(50) && z80->pc == 0x8004; }, std::chrono::seconds(5)))
         << "the step over did not stop after the CALL, pc " << z80->pc;
     EXPECT_EQ(_sink.audible.load(), audibleBefore) << "the subroutine's beeper reached the speakers during a step";
     EXPECT_FALSE(_sound->isHostOutputHeld()) << "the hold outlived the step";
@@ -1080,7 +1080,7 @@ TEST(EmulatorStepOverObserver_Test, DestroyedEmulatorLeavesNoHandlerBehind)
         emulator->GetZ80State()->sp = 0xFF00;
         emulator->StepOver();
         EXPECT_EQ(center.ObserverCount(NC_EXECUTION_BREAKPOINT), observersBefore) << "a step over registers no handler";
-        ASSERT_TRUE(TestWait::For([&] { return emulator->IsPaused() && emulator->GetZ80State()->pc == 0x8004; },
+        ASSERT_TRUE(TestWait::For([&] { return emulator->IsPaused() && emulator->WaitForPauseConfirmation(50) && emulator->GetZ80State()->pc == 0x8004; },
                                   std::chrono::seconds(5)))
             << "the step over did not stop after the CALL, pc " << emulator->GetZ80State()->pc;
         EXPECT_EQ(breakpoints->GetBreakpointsCount(), breakpointsBefore) << "the temporary breakpoint outlived the step";
@@ -1118,7 +1118,7 @@ TEST(EmulatorStepOverObserver_Test, StepOverKeepsTheUsersBreakpointAfterTheCall)
     emulator->GetZ80State()->pc = 0x8001;  // the CALL
     emulator->GetZ80State()->sp = 0xFF00;
     emulator->StepOver();
-    EXPECT_TRUE(TestWait::For([&] { return emulator->IsPaused() && emulator->GetZ80State()->pc == 0x8004; },
+    EXPECT_TRUE(TestWait::For([&] { return emulator->IsPaused() && emulator->WaitForPauseConfirmation(50) && emulator->GetZ80State()->pc == 0x8004; },
                               std::chrono::seconds(5)))
         << "the step over did not stop after the CALL, pc " << emulator->GetZ80State()->pc;
     EXPECT_EQ(breakpoints->GetBreakpointsCount(), breakpointsBefore) << "the user's breakpoint was removed";

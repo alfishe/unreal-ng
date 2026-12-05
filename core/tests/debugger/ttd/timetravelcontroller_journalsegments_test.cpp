@@ -441,7 +441,7 @@ TEST(TimeTravelController_JournalSegments_Test, SwitchingFromAnotherThreadWhileT
     ASSERT_TRUE(m.ttd->StartRecording());
     m.emulator->StartAsync();
     const uint64_t& frame = m.emulator->GetContext()->emulatorState.frame_counter;
-    ASSERT_TRUE(TestWait::For([&] { return m.emulator->IsRunning() && frame > 3; }, std::chrono::seconds(10)));
+    ASSERT_TRUE(TestWait::For([&] { return m.emulator->IsRunning() && LiveRead(frame) > 3; }, std::chrono::seconds(10)));
 
     // This thread is not the emulation thread: the switch pauses the machine,
     // switches at the instruction it stopped on and resumes it
