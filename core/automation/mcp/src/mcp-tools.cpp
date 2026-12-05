@@ -9977,7 +9977,8 @@ void RegisterRzxPlayback(ToolRegistry& registry)
         "rzx_playback",
         "Play RZX input recordings (RZX Archive game completions and the like): the start snapshot loads, then every "
         "IN and interrupt follows the recording to its end, and the machine runs live from there. Check progress and "
-        "desyncs with 'status'. A recording made on another model switches the model first: the answer's emulator_id "
+        "desyncs with 'status'; 'seek' moves to a frame of the recording (back through keyframes, forward by playing on), "
+        "the way to a start frame instead of running there. A recording made on another model switches the model first: the answer's emulator_id "
         "is the new target. load_software with an .rzx path does the same as 'play'. 'record' makes one from the "
         "machine's state now (every IN and interrupt, so a run with a rare input-dependent bug replays exactly); "
         "'stop', a reset or a snapshot load writes it.",

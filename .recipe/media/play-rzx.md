@@ -29,6 +29,9 @@ rzx_playback  {"action":"stop"}                                   # the machine 
 
 `load_software {"path":"game.rzx"}` does the same as `play`.
 
+To start work at a frame of the recording (a level, a boss), `seek` there instead of running
+`run_frames` in chunks: back goes through keyframes, forward plays on in one call.
+
 `play` takes `switch_model` (default `true`): with `false` a recording for another model is refused
 (model mismatch) instead of switching, and the target id stays.
 
