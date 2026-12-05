@@ -45,6 +45,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -67,27 +68,28 @@ Json::Value Parse(const std::string& text)
     return value;
 }
 
-/// What one client received, parsed, and whether it was closed
+/// What one client received, parsed, and whether it was closed. The callbacks share the store: a hub may call a send
+/// or a close it took before the client went away, after the test that owned this inbox returned
 class Inbox
 {
 public:
     std::function<void(const std::string&)> Sender()
     {
-        return [this](const std::string& text) {
+        return [store = _store](const std::string& text) {
             Json::Value value = Parse(text);
-            std::lock_guard<std::mutex> lock(_mutex);
-            _messages.push_back(value);
-            _count++;
+            std::lock_guard<std::mutex> lock(store->mutex);
+            store->messages.push_back(value);
+            store->count++;
         };
     }
     std::function<void()> Closer()
     {
-        return [this] { _closed = true; };
+        return [store = _store] { store->closed = true; };
     }
     std::vector<Json::Value> Messages()
     {
-        std::lock_guard<std::mutex> lock(_mutex);
-        return _messages;
+        std::lock_guard<std::mutex> lock(_store->mutex);
+        return _store->messages;
     }
     /// The messages of op `op`
     std::vector<Json::Value> Ops(const std::string& op)
@@ -100,23 +102,27 @@ public:
     }
     Json::Value Last()
     {
-        std::lock_guard<std::mutex> lock(_mutex);
-        return _messages.empty() ? Json::Value() : _messages.back();
+        std::lock_guard<std::mutex> lock(_store->mutex);
+        return _store->messages.empty() ? Json::Value() : _store->messages.back();
     }
     void Clear()
     {
-        std::lock_guard<std::mutex> lock(_mutex);
-        _messages.clear();
-        _count = 0;
+        std::lock_guard<std::mutex> lock(_store->mutex);
+        _store->messages.clear();
+        _store->count = 0;
     }
-    std::atomic<int>& Count() { return _count; }
-    bool Closed() const { return _closed; }
+    std::atomic<int>& Count() { return _store->count; }
+    bool Closed() const { return _store->closed; }
 
 private:
-    std::mutex _mutex;
-    std::vector<Json::Value> _messages;
-    std::atomic<int> _count{0};
-    std::atomic<bool> _closed{false};
+    struct Store
+    {
+        std::mutex mutex;
+        std::vector<Json::Value> messages;
+        std::atomic<int> count{0};
+        std::atomic<bool> closed{false};
+    };
+    std::shared_ptr<Store> _store = std::make_shared<Store>();
 };
 
 /// A gate the test opens: an executor that waits on it holds its worker

@@ -124,6 +124,9 @@ TEST(TtdStudioInputs, TheTimelineDrawsARowPerControlAndPointsAtAHold)
 {
     Attached a;
     TimelineView view(a.session);
+    view.SetExpanded(true);  // the input block shows when the timeline is expanded
+    view.SetBlockShown(TimelineView::Block::Input, true);
+    view.SetBlockFolded(TimelineView::Block::Input, false);
     view.resize(1200, 400);
     QSignalSpy changed(&a.session, &Session::changed);
     ASSERT_TRUE(a.connection.Answer(
@@ -133,9 +136,10 @@ TEST(TtdStudioInputs, TheTimelineDrawsARowPerControlAndPointsAtAHold)
     ASSERT_EQ(view.InputTrackRows().size(), 2);
     view.FitAll();
 
-    // Q's row is the first under the title, fire's the second; the track sits above the window's bottom
-    const double top = view.height() - (TimelineView::kInputTitle + 2 * TimelineView::kInputRow + 4);
-    const double qY = top + TimelineView::kInputTitle + TimelineView::kInputRow / 2.0;
+    // Q's row is the first under the block's title, fire's the second
+    const QRectF block = view.BlockRect(TimelineView::Block::Input);
+    ASSERT_FALSE(block.isEmpty());
+    const double qY = block.top() + TimelineView::kBlockTitle + TimelineView::kInputRow / 2.0;
     const double fireY = qY + TimelineView::kInputRow;
     // Each clip's extent, found by pointing (the fit's scale is the view's business)
     auto extent = [&](double y, int hold) {
@@ -158,6 +162,8 @@ TEST(TtdStudioInputs, TheTimelineDrawsARowPerControlAndPointsAtAHold)
     EXPECT_NEAR(ratio, 2.0, 0.15) << "a held button runs to the lineage's end";
     EXPECT_EQ(view.InputHoldText(0), "keyboard Q   100:7 .. 300:9   200 fr");
     EXPECT_EQ(view.InputHoldText(1), "kempston fire   600:7 .. (held)");
+    view.SetExpanded(false);
+    EXPECT_EQ(view.InputHit(QPointF(qLeft + 2, qY)), -1) << "collapsed: no blocks to point at";
 }
 
 }  // namespace studio

@@ -6,6 +6,7 @@
 //
 // Design: docs/inprogress/2026-09-21-profi/technical-design.md sections 4, 5, 10.4
 
+#include <emulator/config.h>
 #include <emulator/emulator.h>
 #include <emulator/emulatorcontext.h>
 #include <emulator/emulatormanager.h>
@@ -57,7 +58,10 @@ protected:
         _manager = EmulatorManager::GetInstance();
         ASSERT_NE(_manager, nullptr);
 
-        _emulator = _manager->CreateEmulatorWithModelAndRAM("profi-boot", "PROFI", 1024, LoggerLevel::LogError);
+        // Zeroed power-on RAM (core/tests/README.md, "Power-on RAM is a hidden global input"): the random fill made
+        // the boots read different garbage on every run
+        _emulator = _manager->CreateEmulatorWithModelAndRAM("profi-boot", "PROFI", 1024, LoggerLevel::LogError, nullptr,
+                                                            Config::RamPowerOnOverride(RamPowerOn::Zero));
         if (!_emulator)
             GTEST_SKIP() << "PROFI is not creatable (missing configs/profi or data/rom/profi.rom)";
     }
@@ -906,7 +910,11 @@ protected:
         ASSERT_NE(_manager, nullptr);
         // BIOS Plus's board test probes the AY: the test build fits none unless asked (software-zoo.md section 10)
         SoundCardScope sound(TestSound::TurboSound);
-        _emulator = _manager->CreateEmulatorWithModel("profi-plus-boot", "PROFI-PLUS", LoggerLevel::LogError);
+        // Zeroed power-on RAM (core/tests/README.md, "Power-on RAM is a hidden global input"): with the random fill
+        // PQ-DOS read different garbage on every run, and its menu timeout started DOS Navigator at a different frame or
+        // not at all
+        _emulator = _manager->CreateEmulatorWithModel("profi-plus-boot", "PROFI-PLUS", LoggerLevel::LogError, nullptr,
+                                                      Config::RamPowerOnOverride(RamPowerOn::Zero));
         if (!_emulator)
             GTEST_SKIP() << "PROFI-PLUS is not creatable (missing configs/profi or data/rom/profi/bios-plus-041h1.rom)";
     }
