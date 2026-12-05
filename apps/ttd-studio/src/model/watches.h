@@ -42,6 +42,19 @@ struct WatchDef
     bool operator==(const WatchDef& other) const;
 };
 
+/// A label of the emulator's symbol table (GET /labels): what the add form completes the address field from
+struct WatchLabel
+{
+    QString name;
+    int address = 0;  // the Z80 address
+};
+/// The labels of a GET /labels answer, by name
+[[nodiscard]] QVector<WatchLabel> ParseLabels(const QJsonValue& body);
+/// The label named so (exactly, else ignoring case), nullptr none
+[[nodiscard]] const WatchLabel* FindLabel(const QVector<WatchLabel>& labels, const QString& name);
+/// The label at the address (the first by name), nullptr none
+[[nodiscard]] const WatchLabel* LabelAt(const QVector<WatchLabel>& labels, int address);
+
 /// The list of an answer ({watches: [...]})
 [[nodiscard]] QVector<WatchDef> ParseWatches(const QJsonValue& body);
 /// The fields an update sends to turn `from` into `to` (PATCH /ttd/watches/{name}): new_name when renamed, the rest
@@ -106,6 +119,14 @@ public:
         return _requests;
     }
 
+    /// The emulator's labels (read by ReadLabels, kept until the next read or a detach)
+    [[nodiscard]] const QVector<WatchLabel>& Labels() const
+    {
+        return _labels;
+    }
+    /// Reads the labels again (GET /labels); labelsChanged when they come
+    void ReadLabels();
+
     // Edits go to the emulator; the list comes back with the answer (and to every other client by the topic)
     void Add(const WatchDef& watch, int position = -1);
     /// Changes the named watch: the fields of `changes` ({new_name, address, space, page, size, signed, format, view})
@@ -120,6 +141,7 @@ public:
 
 signals:
     void changed();
+    void labelsChanged();
 
 private:
     void OnSessionChanged(unsigned changes);
@@ -152,6 +174,8 @@ private:
     QString _askedState;
     int _requests = 0;
     QString _error;
+    QVector<WatchLabel> _labels;
+    bool _labelsInFlight = false;
 };
 
 }  // namespace studio

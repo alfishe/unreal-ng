@@ -102,8 +102,16 @@ public:
     /// A click on a change: the playhead goes to the frame before it and Find *Memory changed* (exact) lands on the
     /// write itself (a cpu watch with a finder); another space: to the frame the value is new in
     void GoToWrite(int watch, int change);
-    /// The add (watch -1) or edit form; the edit goes to the emulator (G5)
-    void EditWatch(int watch, const QString& address = QString());
+    /// The add (watch -1) or edit form; the edit goes to the emulator (G5). Adding: the address (a number) and the
+    /// space ("" cpu) and page the form starts with
+    void EditWatch(int watch, const QString& address = QString(), const QString& space = QString(), int page = -1);
+    /// The Memory block's cell menu (a right click on the grid): *Watch this band…* (its first byte)
+    void MemoryCellMenu(const QPoint& global, int row);
+    /// Dragging a watch's name: the row it would land on (-1: no drag)
+    [[nodiscard]] int WatchDropTarget() const
+    {
+        return _drag == Drag::Watch ? _dropWatch : -1;
+    }
     /// A watch name's menu: edit, the form, remove, move up / down
     void WatchMenu(const QPoint& global, int watch);
     /// Expanded: the blocks show under a smaller filmstrip; collapsed: lanes and a larger filmstrip only (remembered)
@@ -408,7 +416,10 @@ private:
         Scrub,
         Pan,
         Scroll,  // the lanes' scroll bar
+        Watch,   // a watch's name, to another row of the header
     } _drag = Drag::None;
+    int _dragWatch = -1;  // the watch dragged
+    int _dropWatch = -1;  // the row it lands on
     double _dragX = 0;
     QPointF _pressAt;
     bool _panMoved = false;  // a right press that moved pans, one that did not opens the ruler's menu

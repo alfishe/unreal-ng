@@ -2,6 +2,7 @@
 // values from one memory-series call (changes_only, every watch's range, its pages followed), the value at a frame,
 // the edits' calls, and a click on a change landing on the write (a seek to the frame before, Find exact from there).
 #include "fakeconnection.h"
+#include "model/causechain.h"
 #include "model/finder.h"
 #include "model/session.h"
 #include "model/watches.h"
@@ -10,6 +11,8 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCompleter>
+#include <QAbstractItemModel>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLineEdit>
@@ -371,6 +374,123 @@ TEST(TtdStudioWatches, TheFormRefusesABadAddressAndATakenName)
     EXPECT_EQ(w.page, 7);
     EXPECT_EQ(w.address, 0x1800);
     EXPECT_EQ(w.name, "score");
+}
+
+TEST(TtdStudioWatches, TheAddressFieldTakesALabelAndTheNameDefaultsToIt)
+{
+    const QVector<WatchLabel> labels = ParseLabels(QJsonObject{
+        {"labels", QJsonArray{QJsonObject{{"name", "SCORE"}, {"address", 0x8000}},
+                              QJsonObject{{"name", "lives"}, {"address", 0x5C3A}},
+                              QJsonObject{{"address", 1}}}}});  // no name: dropped
+    ASSERT_EQ(labels.size(), 2);
+    EXPECT_EQ(labels[0].name, "lives") << "by name, ignoring case";
+    ASSERT_NE(FindLabel(labels, QStringLiteral("score")), nullptr) << "ignoring case";
+    EXPECT_EQ(FindLabel(labels, QStringLiteral("score"))->address, 0x8000);
+    EXPECT_EQ(FindLabel(labels, QStringLiteral("nope")), nullptr);
+    ASSERT_NE(LabelAt(labels, 0x5C3A), nullptr);
+    EXPECT_EQ(LabelAt(labels, 0x5C3A)->name, "lives");
+
+    WatchDialog form(WatchDef(), {}, true);
+    form.address->setText(QStringLiteral("lives"));
+    EXPECT_FALSE(form.Problem().isEmpty()) << "no labels yet: a name is not an address";
+    form.SetLabels(labels);
+    EXPECT_TRUE(form.Problem().isEmpty()) << form.Problem().toStdString();
+    EXPECT_EQ(form.Result().address, 0x5C3A);
+    EXPECT_EQ(form.name->text(), "lives") << "the default name: the label";
+    ASSERT_NE(form.address->completer(), nullptr);
+    EXPECT_EQ(form.address->completer()->model()->rowCount(), 2);
+
+    // A number at a label's address: the name is the label too; elsewhere where it is
+    form.address->setText(QStringLiteral("#8000"));
+    EXPECT_EQ(form.name->text(), "SCORE");
+    form.address->setText(QStringLiteral("#8001"));
+    EXPECT_EQ(form.name->text(), "#8001");
+
+    // A label names a Z80 address: not an offset in a page
+    form.address->setText(QStringLiteral("SCORE"));
+    form.space->setCurrentIndex(form.space->findData(QStringLiteral("ram")));
+    form.page->setValue(7);
+    EXPECT_FALSE(form.Problem().isEmpty());
+}
+
+TEST(TtdStudioWatches, TheLabelsAreReadWhenAskedAndDroppedOnDetach)
+{
+    Attached a;
+    QSignalSpy came(&a.watches, &Watches::labelsChanged);
+    a.watches.ReadLabels();
+    a.watches.ReadLabels();  // one in flight at a time
+    EXPECT_EQ(a.connection.Pending("/labels").size(), 1);
+    ASSERT_TRUE(a.connection.Answer("/labels", 200,
+                                    QJsonObject{{"labels", QJsonArray{QJsonObject{{"name", "lives"}, {"address", 23610}}}}}));
+    EXPECT_EQ(came.count(), 1);
+    ASSERT_EQ(a.watches.Labels().size(), 1);
+    EXPECT_EQ(a.watches.Labels()[0].address, 23610);
+
+    // No symbols loaded: the list stays as it was, no signal
+    a.watches.ReadLabels();
+    ASSERT_TRUE(a.connection.Answer("/labels", 404, QJsonObject{}));
+    EXPECT_EQ(came.count(), 1);
+}
+
+TEST(TtdStudioWatches, AMemoryLinkOfTheChainNamesItsAddress)
+{
+    WhyLink link;
+    int address = 0;
+    link.name = QStringLiteral("(#5C78 RAM 5)");
+    ASSERT_TRUE(link.Address(address));
+    EXPECT_EQ(address, 0x5C78);
+    link.name = QStringLiteral("(#0038 ROM)");
+    ASSERT_TRUE(link.Address(address));
+    EXPECT_EQ(address, 0x38);
+    link.name = QStringLiteral("A");
+    EXPECT_FALSE(link.Address(address)) << "a register";
+    link.name = QStringLiteral("HL");
+    EXPECT_FALSE(link.Address(address));
+}
+
+TEST(TtdStudioWatches, DraggingANameToAnotherRowMovesTheWatch)
+{
+    Attached a;
+    TimelineView view(a.session);
+    view.SetWatches(&a.watches);
+    view.resize(1200, 600);
+    view.SetExpanded(true);
+    // The Watches block alone (other tests leave other blocks shown in the settings)
+    for (int b = 0; b < TimelineView::kBlockCount; ++b)
+        view.SetBlockShown(static_cast<TimelineView::Block>(b), false);
+    view.SetBlockShown(TimelineView::Block::Watches, true);
+    view.SetBlockFolded(TimelineView::Block::Watches, false);
+    a.TwoWatches();
+    view.FitAll();
+    QApplication::processEvents();
+    const QRectF block = view.BlockRect(TimelineView::Block::Watches);
+    ASSERT_FALSE(block.isEmpty());
+    const int x = static_cast<int>(view.GetHorizontalScroll().header / 2);
+    const int livesY = static_cast<int>(block.top() + TimelineView::kBlockTitle + 2 + TimelineView::kWatchRow / 2.0);
+    const int scoreY = livesY + TimelineView::kWatchRow;
+
+    ASSERT_EQ(view.WatchHit(QPointF(x, livesY)), (QPair<int, int>{0, -1})) << "lives's name";
+    const auto send = [&view](QEvent::Type type, int px, int py, Qt::MouseButtons buttons) {
+        QMouseEvent e(type, QPointF(px, py), view.mapToGlobal(QPointF(px, py)), Qt::LeftButton, buttons,
+                      Qt::NoModifier);
+        QApplication::sendEvent(&view, &e);
+    };
+
+    // A press and a release in place: no move (a click on a name)
+    send(QEvent::MouseButtonPress, x, livesY, Qt::LeftButton);
+    send(QEvent::MouseButtonRelease, x, livesY, Qt::NoButton);
+    EXPECT_TRUE(a.connection.Pending("/move").isEmpty());
+
+    // lives onto score's row: lives goes to position 1
+    send(QEvent::MouseButtonPress, x, livesY, Qt::LeftButton);
+    EXPECT_EQ(view.WatchDropTarget(), 0) << "the press takes lives";
+    send(QEvent::MouseMove, x, scoreY, Qt::LeftButton);
+    EXPECT_EQ(view.WatchDropTarget(), 1);
+    send(QEvent::MouseButtonRelease, x, scoreY, Qt::NoButton);
+    EXPECT_EQ(view.WatchDropTarget(), -1);
+    const QVector<int> moves = a.connection.Pending("ttd/watches/lives/move");
+    ASSERT_EQ(moves.size(), 1);
+    EXPECT_EQ(a.connection.calls[moves.first()].body.toObject().value("position").toInt(), 1);
 }
 
 }  // namespace studio

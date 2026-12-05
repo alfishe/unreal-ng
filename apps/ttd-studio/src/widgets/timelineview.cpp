@@ -99,6 +99,7 @@ TimelineView::TimelineView(Session& session, Thumbnails* thumbnails, Activity* a
     if (_thumbnails != nullptr)
         connect(_thumbnails, &Thumbnails::changed, this, qOverload<>(&QWidget::update));
     LoadBlockSettings();
+    UpdateHeader();  // expanded from the settings: the column is there before the session's next change
     if (_activity != nullptr)
     {
         connect(_activity, &Activity::changed, this, [this] {
@@ -2245,6 +2246,15 @@ void TimelineView::mousePressEvent(QMouseEvent* event)
             SetBlockFolded(b, !BlockFolded(b));
         return;
     }
+    // A watch's name: a drag moves it to another row (a double click edits it)
+    if (at.x() < _header && BlockTitleAt(at) < 0)
+        if (const int watch = WatchHit(at).first; watch >= 0)
+        {
+            _drag = Drag::Watch;
+            _dragWatch = _dropWatch = watch;
+            _pressAt = at;
+            return;
+        }
     if (at.y() >= BlocksTop() && at.x() < _header)
         return;  // the blocks' row names (a watch's name: a double click edits it, the right button its menu)
     // A watch's change: the playhead lands on the write
@@ -2334,6 +2344,22 @@ void TimelineView::mouseMoveEvent(QMouseEvent* event)
         _session.MoveTo(std::llround(FrameAt(std::max<double>(_header, at.x()))));
         return;
     }
+    if (_drag == Drag::Watch)
+    {
+        if (std::abs(at.y() - _pressAt.y()) < 4 && _dropWatch == _dragWatch)
+            return;  // not a drag yet
+        setCursor(Qt::ClosedHandCursor);
+        const QRectF r = BlockRect(Block::Watches);
+        const int count = _watches != nullptr ? static_cast<int>(_watches->List().size()) : 0;
+        const int target = std::clamp(static_cast<int>(std::floor((at.y() - r.top() - kBlockTitle - 2) / kWatchRow)), 0,
+                                      std::max(0, count - 1));
+        if (target != _dropWatch)
+        {
+            _dropWatch = target;
+            update();
+        }
+        return;
+    }
     const int lane = LaneAt(at.y());
     if (lane != _hoverLane)
     {
@@ -2355,6 +2381,18 @@ void TimelineView::mouseMoveEvent(QMouseEvent* event)
 
 void TimelineView::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (_drag == Drag::Watch)
+    {
+        unsetCursor();
+        const int from = _dragWatch;
+        const int to = _dropWatch;
+        _drag = Drag::None;
+        _dragWatch = _dropWatch = -1;
+        if (_watches != nullptr && from >= 0 && from < _watches->List().size() && to != from)
+            _watches->Move(_watches->List()[from].name, to);
+        update();
+        return;
+    }
     const bool click = _drag == Drag::Pan && !_panMoved && event->button() == Qt::RightButton;
     if (_drag == Drag::Pan)
         unsetCursor();
@@ -2376,7 +2414,9 @@ void TimelineView::mouseReleaseEvent(QMouseEvent* event)
         BlockMenu(event->globalPosition().toPoint(), static_cast<Block>(blockAt));
     else if (click && _pressAt.y() >= BlocksTop())
     {
-        // the blocks' tracks: no menu of their own yet
+        // the blocks' tracks: the memory grid's cell menu; the others have none yet
+        if (const int row = MemoryHit(_pressAt).first; row >= 0)
+            MemoryCellMenu(event->globalPosition().toPoint(), row);
     }
     else if (click && _pressAt.x() < _header && _pressAt.y() >= kLanesTop && LaneAt(_pressAt.y()) >= 0)
     {
@@ -2871,7 +2911,11 @@ void TimelineView::mouseDoubleClickEvent(QMouseEvent* event)
         FitAll();
     else if (event->position().x() < _header && BlockTitleAt(event->position()) < 0)
         if (const int watch = WatchHit(event->position()).first; watch >= 0)
+        {
+            _drag = Drag::None;  // the second press began a drag: the form takes the release
+            _dragWatch = _dropWatch = -1;
             EditWatch(watch);
+        }
 }
 
 void TimelineView::leaveEvent(QEvent*)
@@ -3213,6 +3257,8 @@ void TimelineView::PaintWatches(QPainter& p, const QRectF& content)
         const double y = content.top() + 2 + w * kWatchRow;
         if (w % 2 == 1)
             p.fillRect(QRectF(_header, y, width() - _header, kWatchRow), theme::kGrid);
+        if (_drag == Drag::Watch && w == _dragWatch)
+            p.fillRect(QRectF(0, y, _header, kWatchRow), theme::kSelection);
         // The header: the name, the value at the playhead (the frame's start)
         qint64 value = 0;
         const bool known = _watches->ValueAt(w, pos.frame, value);
@@ -3243,6 +3289,12 @@ void TimelineView::PaintWatches(QPainter& p, const QRectF& content)
         else
             PaintWatchValues(p, w, track, end);
         p.restore();
+    }
+    // A drag in the header: where the watch lands, a line on the edge of the row it takes
+    if (_drag == Drag::Watch && _dropWatch >= 0 && _dropWatch != _dragWatch)
+    {
+        const double edge = content.top() + 2 + (_dropWatch + (_dropWatch > _dragWatch ? 1 : 0)) * kWatchRow;
+        p.fillRect(QRectF(6, edge - 1, width() - 6, 2), theme::kAccent);
     }
 }
 
@@ -3422,7 +3474,7 @@ void TimelineView::GoToWrite(int watch, int change)
     _finder->Find(query, Finder::Mode::Next);
 }
 
-void TimelineView::EditWatch(int watch, const QString& address)
+void TimelineView::EditWatch(int watch, const QString& address, const QString& space, int page)
 {
     if (_watches == nullptr || watch >= _watches->List().size())
         return;
@@ -3439,12 +3491,17 @@ void TimelineView::EditWatch(int watch, const QString& address)
         qint64 a = 0;
         if (ParseNumber(address, a))
             def.address = static_cast<int>(a);
+        if (!space.isEmpty())
+        {
+            def.space = space;
+            def.page = page;
+        }
     }
     QStringList taken;
     for (const WatchDef& w : _watches->List())
         if (adding || w.name != def.name)
             taken.append(w.name);
-    if (!WatchDialog::Ask(this, def, taken, adding))
+    if (!WatchDialog::Ask(this, def, taken, adding, _watches))
         return;
     if (adding)
     {
@@ -3455,6 +3512,33 @@ void TimelineView::EditWatch(int watch, const QString& address)
         return;
     }
     _watches->Update(_watches->List()[watch].name, WatchChanges(_watches->List()[watch], def));
+}
+
+void TimelineView::MemoryCellMenu(const QPoint& global, int row)
+{
+    if (_memory == nullptr || _watches == nullptr || row < 0 || row >= _memory->Grid().rows.size())
+        return;
+    const MemoryGrid& grid = _memory->Grid();
+    const MemoryGrid::Row band = grid.rows[row];
+    // The band's first byte: a CPU address; in the physical pages its RAM page and the offset in it (a ROM band: the
+    // CPU address, the ROM sitting at #0000)
+    QString space;
+    int page = -1;
+    if (grid.space == QLatin1String("ram") && band.page >= 0 && band.page != MemoryGrid::kRomPage)
+    {
+        space = QStringLiteral("ram");
+        page = band.page;
+    }
+    const QString address = QStringLiteral("#%1").arg(band.from, 4, 16, QLatin1Char('0')).toUpper();
+    QMenu menu(this);
+    QAction* title = menu.addAction(band.label);
+    title->setEnabled(false);
+    menu.addSeparator();
+    menu.addAction(QStringLiteral("Watch this band…  (%1%2)")
+                       .arg(page >= 0 ? QStringLiteral("RAM %1 ").arg(page) : QString(), address),
+                   this, [this, address, space, page] { EditWatch(-1, address, space, page); })
+        ->setEnabled(_watches->List().size() < Watches::kMaxWatches);
+    menu.exec(global);
 }
 
 void TimelineView::WatchMenu(const QPoint& global, int watch)

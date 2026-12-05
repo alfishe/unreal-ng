@@ -3,6 +3,7 @@
 #include "model/finder.h"
 
 #include <QCheckBox>
+#include <QCompleter>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -10,6 +11,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QStringListModel>
 #include <QVBoxLayout>
 
 namespace studio
@@ -29,7 +31,13 @@ WatchDialog::WatchDialog(const WatchDef& watch, const QStringList& taken, bool a
     setWindowTitle(adding ? QStringLiteral("Add watch") : QStringLiteral("Edit watch"));
     auto* form = new QFormLayout;
     address = new QLineEdit(adding && watch.address == 0 ? QString() : QStringLiteral("#%1").arg(watch.address, 4, 16, QLatin1Char('0')).toUpper(), this);
-    address->setPlaceholderText(QStringLiteral("#5C3A, $5C3A, 0x5C3A or 23610"));
+    address->setPlaceholderText(QStringLiteral("#5C3A, $5C3A, 0x5C3A, 23610 or a label"));
+    _completions = new QStringListModel(this);
+    auto* completer = new QCompleter(_completions, this);
+    completer->setCaseSensitivity(Qt::CaseInsensitive);
+    completer->setFilterMode(Qt::MatchContains);
+    completer->setMaxVisibleItems(12);
+    address->setCompleter(completer);
     form->addRow(QStringLiteral("Address"), address);
 
     space = new QComboBox(this);
@@ -73,7 +81,7 @@ WatchDialog::WatchDialog(const WatchDef& watch, const QStringList& taken, bool a
     form->addRow(QStringLiteral("Name"), name);
     if (adding && watch.name.isEmpty())
     {
-        _defaultName = Result().Where();
+        _defaultName = DefaultName();
         name->setText(address->text().isEmpty() ? QString() : _defaultName);
     }
 
@@ -98,7 +106,7 @@ WatchDialog::WatchDialog(const WatchDef& watch, const QStringList& taken, bool a
             page->setValue(-1);
         if (!_defaultName.isNull() && (name->text().isEmpty() || name->text() == _defaultName))
         {
-            _defaultName = Result().Where();
+            _defaultName = DefaultName();
             name->setText(_defaultName);
         }
         Check();
@@ -117,7 +125,13 @@ WatchDef WatchDialog::Result() const
     WatchDef w;
     w.name = name != nullptr ? name->text().trimmed() : QString();
     qint64 a = 0;
-    w.address = ParseNumber(address->text().trimmed(), a) ? static_cast<int>(a) : -1;
+    const WatchLabel* label = nullptr;
+    if (ParseNumber(address->text().trimmed(), a))
+        w.address = static_cast<int>(a);
+    else if ((label = FindLabel(_labels, address->text())) != nullptr)
+        w.address = label->address;
+    else
+        w.address = -1;
     // A typed space is a memory's name (lower case); a listed one its data
     const bool listed = space->currentIndex() >= 0 && space->currentText() == space->itemText(space->currentIndex());
     w.space = listed ? space->currentData().toString() : space->currentText().trimmed().toLower();
@@ -135,7 +149,12 @@ QString WatchDialog::Problem() const
     if (address->text().trimmed().isEmpty())
         return QStringLiteral("Type an address.");
     if (w.address < 0)
-        return QStringLiteral("The address is a number: decimal, or hex as #.., $.. or 0x...");
+        return _labels.isEmpty() ? QStringLiteral("The address is a number: decimal, or hex as #.., $.. or 0x...")
+                                 : QStringLiteral("The address is a number (decimal, or hex as #.., $.. or 0x..) or a "
+                                                  "label.");
+    qint64 number = 0;
+    if (!ParseNumber(address->text().trimmed(), number) && w.space != QLatin1String("cpu"))
+        return QStringLiteral("A label is a Z80 address: pick the CPU space, or type the offset in the page.");
     if (w.space == QLatin1String("cpu") && w.address + w.size > 0x10000)
         return QStringLiteral("A Z80 address is #0000..#FFFF (the word's second byte too).");
     if (w.address > 0xFFFFFF)
@@ -157,9 +176,47 @@ void WatchDialog::Check()
     _buttons->button(QDialogButtonBox::Ok)->setEnabled(problem.isEmpty());
 }
 
-bool WatchDialog::Ask(QWidget* parent, WatchDef& watch, const QStringList& taken, bool adding)
+void WatchDialog::SetLabels(const QVector<WatchLabel>& labels)
+{
+    _labels = labels;
+    QStringList names;
+    names.reserve(labels.size());
+    for (const WatchLabel& l : labels)
+        names.append(l.name);
+    _completions->setStringList(names);
+    // A label typed before they came now resolves; the default name may become the label
+    if (!_defaultName.isNull() && (name->text().isEmpty() || name->text() == _defaultName))
+    {
+        _defaultName = DefaultName();
+        if (!address->text().isEmpty())
+            name->setText(_defaultName);
+    }
+    Check();
+}
+
+QString WatchDialog::DefaultName() const
+{
+    const WatchDef w = Result();
+    qint64 number = 0;
+    const bool typedNumber = ParseNumber(address->text().trimmed(), number);
+    if (!typedNumber)
+        if (const WatchLabel* l = FindLabel(_labels, address->text()))
+            return l->name;
+    if (typedNumber && w.space == QLatin1String("cpu"))
+        if (const WatchLabel* l = LabelAt(_labels, w.address))
+            return l->name;
+    return w.Where();
+}
+
+bool WatchDialog::Ask(QWidget* parent, WatchDef& watch, const QStringList& taken, bool adding, Watches* source)
 {
     WatchDialog dialog(watch, taken, adding, parent);
+    if (source != nullptr)
+    {
+        dialog.SetLabels(source->Labels());
+        connect(source, &Watches::labelsChanged, &dialog, [&dialog, source] { dialog.SetLabels(source->Labels()); });
+        source->ReadLabels();
+    }
     if (dialog.exec() != QDialog::Accepted || !dialog.Problem().isEmpty())
         return false;
     watch = dialog.Result();

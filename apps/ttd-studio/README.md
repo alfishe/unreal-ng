@@ -91,8 +91,11 @@ fits, a slanted edge at each change, runs too narrow to tell apart hatched) or *
 read). One `ttd/memory-series` call reads every watch (`changes_only`, its pages followed), again on a branch switch,
 a branch-table change, a recording that pauses or ends and every 50 frames while recording; the `ttd.watches`
 topic's revision says when to read the list. Add one with `Ctrl+W`, *Add watch…* in the Tracks menu or the block's
-menu, or *Watch this…* on a Memory hit in the Found tab; a double click on a name edits it, a right click offers
-edit, values / graph, the format, move up / down, remove. A click on a change lands on the write: the playhead goes
+menu, *Watch this…* on a Memory hit in the Found tab or on a memory link in the Why tab, or *Watch this band…* on a
+cell of the Memory block (the band's first byte; in the physical pages its RAM page and offset). The form's address
+field takes a number or a label of the emulator's symbols (`GET /labels`, read as the form opens, completed as you
+type; the name defaults to the label, also for a number at a label's address). A double click on a name edits it, a
+drag moves it to another row, a right click offers edit, values / graph, the format, move up / down, remove. A click on a change lands on the write: the playhead goes
 to the start of the frame before it and Find *Memory changed* (exact) runs from there, the write's T-state, PC and
 instruction in the Found tab (a watch on a memory page: the playhead goes to the frame the value is new in).
 

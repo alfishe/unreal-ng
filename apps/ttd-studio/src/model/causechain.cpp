@@ -68,6 +68,18 @@ QString WhyTarget::Name() const
     return physPage >= 0 ? QStringLiteral("(%1 RAM %2)").arg(a).arg(physPage) : QStringLiteral("(%1)").arg(a);
 }
 
+bool WhyLink::Address(int& address) const
+{
+    if (!name.startsWith(QLatin1String("(#")) || name.size() < 7)
+        return false;
+    bool ok = false;
+    const int value = name.mid(2, 4).toInt(&ok, 16);
+    if (!ok)
+        return false;
+    address = value;
+    return true;
+}
+
 QVector<WhyLink> ParseLinks(const QJsonValue& body)
 {
     QVector<WhyLink> links;

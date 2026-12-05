@@ -42,7 +42,7 @@ public:
 signals:
     /// Shown or hidden content changed (the window shows or hides the panel)
     void contentChanged();
-    /// *Watch this* on a Memory hit: the add-watch form for the searched address
+    /// *Watch this* on a Memory hit or a memory link of the chain: the add-watch form for that address
     void watchRequested(const QString& address);
 
 private:
@@ -50,6 +50,7 @@ private:
     void FillWhy();
     void Restyle();
     void FoundMenu(const QPoint& at);
+    void WhyMenu(const QPoint& at);
 
     Finder& _finder;
     CauseChain& _why;

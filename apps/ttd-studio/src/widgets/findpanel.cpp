@@ -67,6 +67,8 @@ FindPanel::FindPanel(Finder& finder, CauseChain& why, QWidget* parent) : QWidget
             _finder.Select(item->data(0, Qt::UserRole).toInt());
     });
     connect(_found, &QTreeWidget::customContextMenuRequested, this, &FindPanel::FoundMenu);
+    _whyTree->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(_whyTree, &QTreeWidget::customContextMenuRequested, this, &FindPanel::WhyMenu);
     connect(_whyTree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int column) {
         if (_filling)
             return;
@@ -199,6 +201,29 @@ void FindPanel::FoundMenu(const QPoint& at)
                 [this, address = q.addr] { emit watchRequested(address); });
     }
     menu.exec(_found->viewport()->mapToGlobal(at));
+}
+
+void FindPanel::WhyMenu(const QPoint& at)
+{
+    QTreeWidgetItem* item = _whyTree->itemAt(at);
+    if (item == nullptr)
+        return;
+    const int index = item->data(0, Qt::UserRole).toInt();
+    if (index < 0 || index >= _why.Links().size())
+        return;
+    const WhyLink link = _why.Links()[index];
+    QMenu menu(this);
+    if (link.hasMoment)
+        connect(menu.addAction(QStringLiteral("Go there")), &QAction::triggered, this, [this, index] { _why.Select(index); });
+    if (link.CanFollow())
+        connect(menu.addAction(QStringLiteral("Follow")), &QAction::triggered, this, [this, index] { _why.Follow(index); });
+    int address = 0;
+    if (link.Address(address))
+        connect(menu.addAction(QStringLiteral("Watch this…")), &QAction::triggered, this, [this, address] {
+            emit watchRequested(QStringLiteral("#%1").arg(address, 4, 16, QLatin1Char('0')).toUpper());
+        });
+    if (!menu.isEmpty())
+        menu.exec(_whyTree->viewport()->mapToGlobal(at));
 }
 
 }  // namespace studio

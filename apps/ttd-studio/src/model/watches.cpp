@@ -74,6 +74,48 @@ bool WatchDef::operator==(const WatchDef& other) const
            size == other.size && isSigned == other.isSigned && format == other.format && view == other.view;
 }
 
+QVector<WatchLabel> ParseLabels(const QJsonValue& body)
+{
+    QVector<WatchLabel> out;
+    for (const QJsonValue& item : body.toObject().value("labels").toArray())
+    {
+        const QJsonObject o = item.toObject();
+        const QString name = o.value("name").toString();
+        if (name.isEmpty() || !o.value("address").isDouble())
+            continue;
+        out.append({name, o.value("address").toInt() & 0xFFFF});
+    }
+    std::sort(out.begin(), out.end(), [](const WatchLabel& a, const WatchLabel& b) {
+        const int c = a.name.compare(b.name, Qt::CaseInsensitive);
+        return c != 0 ? c < 0 : a.name < b.name;
+    });
+    return out;
+}
+
+const WatchLabel* FindLabel(const QVector<WatchLabel>& labels, const QString& name)
+{
+    const QString n = name.trimmed();
+    if (n.isEmpty())
+        return nullptr;
+    const WatchLabel* folded = nullptr;
+    for (const WatchLabel& l : labels)
+    {
+        if (l.name == n)
+            return &l;
+        if (folded == nullptr && l.name.compare(n, Qt::CaseInsensitive) == 0)
+            folded = &l;
+    }
+    return folded;
+}
+
+const WatchLabel* LabelAt(const QVector<WatchLabel>& labels, int address)
+{
+    for (const WatchLabel& l : labels)
+        if (l.address == address)
+            return &l;
+    return nullptr;
+}
+
 QVector<WatchDef> ParseWatches(const QJsonValue& body)
 {
     QVector<WatchDef> list;
@@ -158,9 +200,29 @@ bool Watches::ValueAt(int i, qint64 frame, qint64& value) const
     return _series[i].At(frame, value);
 }
 
+void Watches::ReadLabels()
+{
+    if (!_session.Attached() || _labelsInFlight)
+        return;
+    _labelsInFlight = true;
+    const quint64 attach = _session.Generation();
+    _connection.Call("GET", _session.Route(QStringLiteral("labels")), QJsonValue(),
+                     [this, attach](int status, const QJsonValue& body) {
+                         if (attach != _session.Generation())
+                             return;
+                         _labelsInFlight = false;
+                         if (!Ok(status))
+                             return;  // no symbols: the address field takes numbers only
+                         _labels = ParseLabels(body);
+                         emit labelsChanged();
+                     });
+}
+
 void Watches::Clear()
 {
     _generation++;
+    _labels.clear();
+    _labelsInFlight = false;
     const bool had = !_list.isEmpty() || !_series.isEmpty();
     _list.clear();
     _series.clear();

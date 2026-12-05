@@ -35,6 +35,9 @@ struct WhyTarget
 
 struct WhyLink
 {
+    /// A memory link's Z80 address: its name is "(#5C78 RAM 5)", "(#0038 ROM)" (a register's "A" is none)
+    [[nodiscard]] bool Address(int& address) const;
+
     int parent = -1;   // index into the links, -1: a root
     int depth = 0;     // from the first root (grafted links continue their parent's depth)
     QString kind;      // store load copy computed constant port block modify return interrupt refresh initial rom device
