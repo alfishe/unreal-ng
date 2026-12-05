@@ -278,6 +278,8 @@ private:
     /// This thread's direct run did not get the CPU (a deadlock, not a wait: 60 s): it does not run at all, rather
     /// than drive the Z80 next to the holder
     static inline thread_local bool t_directRunRefused = false;
+    /// The machine this thread executes in a direct run now (DirectStepScope as a driver; nested runs restore it)
+    static inline thread_local const Emulator* t_drivingEmulator = nullptr;
     /// The last direct run ended because it was aborted (the user took control back from an automation session)
     std::atomic<bool> _lastDirectRunAborted{false};
     /// Marks a direct-stepping call for its duration and holds the host audio output meanwhile (a direct run is
@@ -307,6 +309,8 @@ private:
         bool _lends = false;
         /// It did not get the CPU: the run does not step (t_directRunRefused)
         bool _refused = false;
+        /// The machine this thread drove before this scope (t_drivingEmulator, restored at its end)
+        const Emulator* _prevDriving = nullptr;
         /// The host audio hold this direct run takes (reason DirectRun): it is not paced to real time, so its
         /// frames must not reach the speakers sped up. Taken after the depth marks the run active, released before
         /// it unmarks it, so Resume's reconcile never sees this hold without its run
@@ -1092,6 +1096,9 @@ public:
     bool RunWhileParked(const std::function<void()>& work);
     /// A direct-stepping call is driving the Z80 on some thread right now (see DirectStepScope)
     bool IsDirectStepping() const { return _directStepDepth.load(std::memory_order_acquire) > 0; }
+    /// This thread executes this machine in a direct run now (RunNFrames, a step, a time travel replay): it holds the
+    /// CPU as the main loop's thread does, nothing else drives the machine until the run ends
+    bool DrivesOnThisThread() const { return t_drivingEmulator == this; }
     /// The machine is stopped inside another CPU's run (a General Sound breakpoint or step): the main CPU stands
     /// inside a host port access or inside the frame end (its frame counter already moved, the frame's boundary work
     /// not done). Neither is a moment time travel can capture or restore at: a recording starts at the next frame

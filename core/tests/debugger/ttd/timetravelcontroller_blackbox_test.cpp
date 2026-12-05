@@ -47,7 +47,7 @@ protected:
     bool RunsOn(uint64_t frames)
     {
         const uint64_t from = LiveRead(_context->emulatorState.frame_counter);
-        return TestWait::For([&] { return _context->emulatorState.frame_counter >= from + frames; },
+        return TestWait::For([&] { return LiveRead(_context->emulatorState.frame_counter) >= from + frames; },
                              std::chrono::milliseconds(5000));
     }
 };
