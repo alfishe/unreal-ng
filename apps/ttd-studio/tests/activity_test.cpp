@@ -126,7 +126,8 @@ TEST(TtdStudioActivity, OnlyWhatIsShownIsAskedOncePerLineageAndNeverWhileRecordi
     EXPECT_EQ(a.activity.PhaseAnswer().phases.size(), 1);
     ASSERT_EQ(a.connection.Pending("ttd/timeline?").size(), 1) << "then the buckets";
     const QString buckets = a.connection.calls[a.connection.Pending("ttd/timeline?").first()].path;
-    EXPECT_TRUE(buckets.contains("from_frame=100&to_frame=400&buckets=true&limit=200")) << buckets.toStdString();
+    // The view and the next page (a play's page turn), at the view's resolution
+    EXPECT_TRUE(buckets.contains("from_frame=100&to_frame=701&buckets=true&limit=400")) << buckets.toStdString();
     ASSERT_TRUE(a.connection.Answer("ttd/timeline?", 200, TimelineBody({}, QJsonArray{FactsAt(100, 400, 3, 2, 1)})));
     EXPECT_EQ(a.activity.BucketAnswer().buckets.size(), 1);
 
@@ -147,6 +148,38 @@ TEST(TtdStudioActivity, OnlyWhatIsShownIsAskedOncePerLineageAndNeverWhileRecordi
     a.connection.Push("ttd.position", kId, PositionAt(0, "detached", 1300));
     ASSERT_TRUE(QTest::qWaitFor([&] { return a.TimelineCalls() > calls; }, 1000));
     EXPECT_TRUE(a.activity.PhaseAnswer().phases.isEmpty()) << "the old lineage's phases are dropped";
+
+    // The machine plays: the verb would hold it for the whole call (owner: emulation comes first); read on its pause
+    while (!a.connection.Pending("ttd/timeline").isEmpty())
+        ASSERT_TRUE(a.connection.Answer("ttd/timeline", 200, TimelineBody(QJsonArray{FactsAt(0, 1299, 1, 0, 1)}, {})));
+    a.connection.Push("run.state", kId, QJsonObject{{"state", "running"}});
+    changed.wait(100);
+    const int played = a.TimelineCalls();
+    a.connection.Push("ttd.position", kId, PositionAt(0, "detached", 1400));
+    changed.wait(100);
+    EXPECT_EQ(a.TimelineCalls(), played) << "nothing asked while the machine runs";
+    EXPECT_TRUE(a.activity.Waiting().startsWith("playing")) << a.activity.Waiting().toStdString();
+    a.connection.Push("run.state", kId, QJsonObject{{"state", "paused"}});
+    ASSERT_TRUE(QTest::qWaitFor([&] { return a.TimelineCalls() > played; }, 1000));
+}
+
+TEST(TtdStudioActivity, ACallOfTheOldAttachDoesNotHoldTheNewOneBack)
+{
+    Attached a;
+    a.activity.WantPhases(true);
+    ASSERT_EQ(a.connection.Pending("ttd/timeline").size(), 1);
+    // The emulator restarts with the call out: its answer never comes back to this attach
+    a.connection.SetOpen(false);
+    a.connection.SetOpen(true);
+    a.connection.Answer("/api/v1/emulator$", 200,
+                        QJsonObject{{"emulators", QJsonArray{QJsonObject{{"id", kId}, {"symbolic_id", "zx1"}}}}});
+    a.connection.Answer("ttd/position", 404, QJsonObject{});
+    a.connection.Answer("ttd/branches", 200, QJsonObject{{"branches", QJsonArray{}}});
+    a.connection.Answer("ttd/bookmarks", 200, QJsonObject{{"bookmarks", QJsonArray{}}});
+    const int before = a.TimelineCalls();
+    a.connection.Push("ttd.position", kId, PositionAt(0));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return a.TimelineCalls() > before; }, 1000))
+        << "the new attach's history is read (it hung on \"reading\" after an emulator restart)";
 }
 
 TEST(TtdStudioActivity, CollapsedShowsNoBlocksExpandedAsksForTheVisibleWindow)

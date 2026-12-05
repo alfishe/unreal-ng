@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QTest>
 #include <gtest/gtest.h>
 
 namespace studio
@@ -145,7 +146,7 @@ TEST(TtdStudioFilmstrip, AsksOneFrameAtATimeAndKeepsWhatCame)
     EXPECT_EQ(strip.thumbnails.Requests(), sent);
 }
 
-TEST(TtdStudioFilmstrip, WaitsWhileARecordingRunsButFillsWhileTheMachinePlays)
+TEST(TtdStudioFilmstrip, WaitsWhileARecordingRunsOrTheMachinePlaysAndFillsOnAPause)
 {
     Strip strip;
     strip.connection.Push("ttd.position", kId, PositionValue(500, QStringLiteral("recording")));
@@ -153,9 +154,21 @@ TEST(TtdStudioFilmstrip, WaitsWhileARecordingRunsButFillsWhileTheMachinePlays)
     EXPECT_EQ(strip.thumbnails.Requests(), 0) << "screen-at would pause the recording";
     EXPECT_EQ(strip.thumbnails.Waiting(), "recording");
 
-    // The recording stopped, the machine plays the history: screen-at holds it for the replay only, the strip fills
+    // The recording stopped, the machine plays the history: screen-at would hold it for its replay (a dropped frame)
     strip.connection.Push("ttd.position", kId, PositionValue(500));
     strip.connection.Push("run.state", kId, QJsonObject{{"state", "running"}});
+    strip.Tick();
+    EXPECT_EQ(strip.thumbnails.Requests(), 0) << "the machine comes first";
+    EXPECT_EQ(strip.thumbnails.Waiting(), "playing");
+    // The playhead passes a cell: the Program's live picture (free for the machine) fills it
+    strip.connection.Push("ttd.position", kId, PositionValue(201));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !strip.connection.Pending("capture/screen").isEmpty(); }, 1000));
+    ASSERT_TRUE(strip.connection.Answer("capture/screen", 200, Png()));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !strip.thumbnails.Thumb(200).isNull(); }, 1000)) << "frame 200's picture";
+    EXPECT_TRUE(strip.thumbnails.Thumb(100).isNull()) << "a cell the playhead did not pass waits";
+    EXPECT_EQ(strip.thumbnails.Requests(), 0);
+    // It pauses: the strip fills
+    strip.connection.Push("run.state", kId, QJsonObject{{"state", "paused"}});
     strip.Tick();
     EXPECT_EQ(strip.PendingFrames(), QVector<qint64>({100}));
 }

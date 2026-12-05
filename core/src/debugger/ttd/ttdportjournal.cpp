@@ -296,6 +296,7 @@ TTDPortJournal::Summary TTDPortJournal::Summarize(const std::vector<TTDPortRecor
     size_t runFirst = 0;
     size_t at = SIZE_MAX;   // the tally being counted in the locals
     uint16_t port = 0;
+    bool rom = false;
     uint8_t last = 0;
     uint32_t count = 0, toggles = 0;
     uint64_t frame = UINT64_MAX;
@@ -310,7 +311,7 @@ TTDPortJournal::Summary TTDPortJournal::Summarize(const std::vector<TTDPortRecor
     for (size_t i = 0; i < n; ++i)
     {
         const TTDPortRecord& r = rec[i];
-        if (r.frame == frame && r.port == port && at != SIZE_MAX)
+        if (r.frame == frame && r.port == port && FromRom(r.pc) == rom && at != SIZE_MAX)
         {
             toggles += ((last ^ r.value) & 0x10) != 0;
             last = r.value;
@@ -326,9 +327,10 @@ TTDPortJournal::Summary TTDPortJournal::Summarize(const std::vector<TTDPortRecor
             runFirst = s.tallies.size();
         }
         port = r.port;
+        rom = FromRom(r.pc);
         at = SIZE_MAX;
         for (size_t k = runFirst; k < s.tallies.size(); ++k)
-            if (s.tallies[k].port == port)
+            if (s.tallies[k].port == port && (s.tallies[k].rom != 0) == rom)
             {
                 at = k;
                 break;
@@ -338,7 +340,7 @@ TTDPortJournal::Summary TTDPortJournal::Summarize(const std::vector<TTDPortRecor
             if (s.tallies.size() - runFirst >= kMaxPortsInRun || s.tallies.size() >= limit)
                 return Summary{};
             at = s.tallies.size();
-            s.tallies.push_back({r.port, r.value, r.value, 0, 0});
+            s.tallies.push_back({r.port, r.value, r.value, 0, 0, rom});
         }
         const PortTally& t = s.tallies[at];
         last = t.last;

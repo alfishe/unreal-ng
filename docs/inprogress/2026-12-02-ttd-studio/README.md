@@ -46,11 +46,15 @@ Owner decisions (2026-12-02):
   so an agent can do everything the studio does.
 - R3. Reads never park the machine ([session rules](../../emulator/design/control-interfaces/command-interface.md#ttd-session-rules)): the
   studio may be open while a game runs and records; it reads `position`, `timeline`, `memory-series` and the
-  published branch list, which do not move or pause the machine. `screen-at` holds the CPU for one replay (a few ms)
-  and the machine goes on: a 1x play keeps its frame rate with `screen-at` back to back (measured 2026-12-03, about
-  110 calls/s). It pauses a running recording for browsing (D8), so the filmstrip and its hover card wait while a
-  recording runs or a seek is on its way and show what they have (owner, 2026-12-03: "while recording, just wait");
-  while the history plays they fill.
+  published branch list, which do not move or pause the machine. `screen-at` and `timeline` do hold the CPU for their
+  call: measured 2026-12-04 on a 1x play of a 3,000-frame tape load, one `screen-at` 40-50 ms, `timeline` with buckets
+  over the lineage 265 ms without a new frame (longer on a bigger recording: the play froze for most of a second when
+  the view paged and asked for the new window). The machine comes first (owner, 2026-12-04: "emulation has the
+  highest priority and must not freeze"): `screen-at` and `timeline` are not asked while a recording runs, the
+  machine runs or the history plays (either way), or a seek is on its way. The views keep updating anyway (owner,
+  2026-12-04: nothing may stand still during a play): the filmstrip cells the playhead passes fill from the Program
+  picture (the live `capture/screen`, free for the machine), and while the machine stands the strip and the counters
+  also read the page after the view, the one a play turns to; the rest fills on the pause.
 - R4. Changes are pushed, not polled at a high rate: the `ttd.position` and `ttd.branches` topics drive the
   playhead and the lane tree; a full re-read happens only on a topic event.
 - R5. Reconnect is normal: the emulator may restart, the

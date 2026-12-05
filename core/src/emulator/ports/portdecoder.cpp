@@ -1033,6 +1033,9 @@ std::vector<PortMapEntry> PortDecoder::getPortMapEntries() const
                                : IsProfiModel(model) ? "CF_DOSPORTS (DOS latch or CP/M mode)"
                                : evo                 ? "shadow: TR-DOS active or #BF bit 0"
                                                      : nullptr;
+        // Off the Scorpion, Profi and Evo the FDC is on the bus exactly while TR-DOS is paged in (CF_TRDOS: the
+        // DOS ROM runs, the ROM area): the TTD queries tell its accesses from the other devices on those ports
+        const bool betaTrdos = betaGate == nullptr;
         // Data registers answer through exact registered device keys (IsBeta128Port /
         // TryBeta128MirrorPort switch on the five low bytes), so the rows are exact
         // matches - which also lets the registered-handler dedupe below absorb them.
@@ -1040,15 +1043,15 @@ std::vector<PortMapEntry> PortDecoder::getPortMapEntries() const
         // addresses such as #xxF7 must not reach the FDC (see the Pentagon decode
         // table note on the TR-DOS 5.04T probe reset wedge).
         entries.push_back({0x001F, 0xFFFF, 0x001F, "Beta128 FDC status/command", betaGate,
-                           Tags(PortTag::Storage)});
+                           Tags(PortTag::Storage), PagingLatch::None, betaTrdos});
         entries.push_back({0x003F, 0xFFFF, 0x003F, "Beta128 FDC track", betaGate,
-                           Tags(PortTag::Storage)});
+                           Tags(PortTag::Storage), PagingLatch::None, betaTrdos});
         entries.push_back({0x005F, 0xFFFF, 0x005F, "Beta128 FDC sector", betaGate,
-                           Tags(PortTag::Storage)});
+                           Tags(PortTag::Storage), PagingLatch::None, betaTrdos});
         entries.push_back({0x007F, 0xFFFF, 0x007F, "Beta128 FDC data", betaGate,
-                           Tags(PortTag::Storage)});
+                           Tags(PortTag::Storage), PagingLatch::None, betaTrdos});
         entries.push_back({0x00FF, 0x00FF, 0x00FF, "Beta128 system register", betaGate,
-                           Tags(PortTag::Storage)});
+                           Tags(PortTag::Storage), PagingLatch::None, betaTrdos});
     }
 
     // Explicitly registered peripheral devices (RegisterPortHandler) not already

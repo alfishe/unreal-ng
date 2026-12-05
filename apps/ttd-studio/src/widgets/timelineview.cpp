@@ -19,6 +19,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QSettings>
+#include <QTimer>
 #include <QToolTip>
 #include <QWheelEvent>
 
@@ -358,6 +359,31 @@ void TimelineView::PanBy(double pixels)
 {
     _autoFit = false;
     _viewStart += pixels * _framesPerPx;
+    ClampView();
+    update();
+    emit viewChanged();
+}
+
+TimelineView::HorizontalScroll TimelineView::GetHorizontalScroll() const
+{
+    HorizontalScroll scroll;
+    if (!_session.GetPosition().valid)
+        return scroll;
+    const auto [first, end] = HistorySpan();
+    scroll.visible = TimelineWidth() * _framesPerPx;
+    scroll.lo = first - scroll.visible * kOverscroll;
+    scroll.hi = std::max(scroll.lo, end + scroll.visible * kOverscroll - scroll.visible);
+    scroll.start = _viewStart;
+    scroll.first = first;
+    scroll.end = end;
+    scroll.header = _header;
+    return scroll;
+}
+
+void TimelineView::ScrollToFrame(double start)
+{
+    _autoFit = false;
+    _viewStart = start;
     ClampView();
     update();
     emit viewChanged();
@@ -887,6 +913,9 @@ void TimelineView::PaintFilmstrip(QPainter& p)
     const double slotWidth = SlotWidth();
     const QVector<FilmSlot> cells = FilmSlots(_viewStart, _framesPerPx, TimelineWidth(), slotWidth, first, last);
     const double y = top + (FilmHeight() - ThumbHeight()) / 2.0;
+    // The strip ends where the lineage does, as every track (the last cell is cut there)
+    const double endX = XOf(static_cast<double>(last + 1));
+    p.setClipRect(QRectF(_header, top + 1, std::max(0.0, std::min<double>(width(), endX) - _header), FilmHeight() - 1));
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
     for (const FilmSlot& slot : cells)
     {
@@ -914,7 +943,14 @@ void TimelineView::PaintFilmstrip(QPainter& p)
     p.restore();
     // What the strip shows now is what it asks for: the pointer's neighbourhood first, else the playhead's
     const double focus = _hoverX >= 0 ? _hoverX - _header : XOf(static_cast<double>(_session.GetPosition().frame)) - _header;
-    _thumbnails->Want(FilmOrder(cells, focus));
+    QVector<qint64> want = FilmOrder(cells, focus);
+    // Then the next page's (the one a play pages to): asked while the machine stands, so a page turn during a play
+    // shows them at once; the machine is not held for them while it plays (owner, 2026-12-04)
+    const double width = TimelineWidth();
+    for (const FilmSlot& slot : FilmSlots(_viewStart + width * _framesPerPx, _framesPerPx, width, slotWidth, first, last))
+        if (!want.contains(slot.frame))
+            want.append(slot.frame);
+    _thumbnails->Want(want);
 }
 
 void TimelineView::PaintInputs(QPainter& p, const QRectF& content)
@@ -2293,5 +2329,122 @@ void TimelineView::leaveEvent(QEvent*)
 }
 
 /// endregion </Input>
+
+}  // namespace studio
+
+namespace studio
+{
+
+TimelineScrollBar::TimelineScrollBar(TimelineView& timeline, QWidget* parent) : QWidget(parent), _timeline(timeline)
+{
+    setFixedHeight(kHeight);
+    setVisible(false);
+    // Every repaint of the timeline may have moved its view (a zoom, a pan, a page, the history growing)
+    _timeline.installEventFilter(this);
+}
+
+QSize TimelineScrollBar::sizeHint() const
+{
+    return {100, kHeight};
+}
+
+bool TimelineScrollBar::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == &_timeline && (event->type() == QEvent::Paint || event->type() == QEvent::Resize))
+    {
+        update();
+        // Showing or hiding changes the layout: not from inside the timeline's paint
+        QTimer::singleShot(0, this, &TimelineScrollBar::Sync);
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void TimelineScrollBar::Sync()
+{
+    const bool needed = _timeline.GetHorizontalScroll().Needed();
+    if (needed != isVisible() && !_dragging)
+        setVisible(needed);
+}
+
+QRectF TimelineScrollBar::Track() const
+{
+    const double left = _timeline.GetHorizontalScroll().header + 2;
+    return QRectF(left, 3, std::max(1.0, width() - left - 2), kHeight - 6);
+}
+
+QRectF TimelineScrollBar::Thumb() const
+{
+    const TimelineView::HorizontalScroll s = _timeline.GetHorizontalScroll();
+    if (!s.Needed())
+        return {};
+    const QRectF track = Track();
+    const double range = s.hi - s.lo;
+    const double w = std::clamp(track.width() * s.visible / (range + s.visible), 24.0, track.width());
+    const double x = track.left() + (range > 0 ? (track.width() - w) * (s.start - s.lo) / range : 0);
+    return QRectF(x, track.top(), w, track.height());
+}
+
+void TimelineScrollBar::MoveThumbTo(double thumbLeft)
+{
+    const TimelineView::HorizontalScroll s = _timeline.GetHorizontalScroll();
+    const QRectF track = Track();
+    const double room = std::max(1.0, track.width() - Thumb().width());
+    _timeline.ScrollToFrame(s.lo + (s.hi - s.lo) * (thumbLeft - track.left()) / room);
+}
+
+void TimelineScrollBar::paintEvent(QPaintEvent*)
+{
+    QPainter p(this);
+    p.fillRect(rect(), theme::kBg);
+    const QRectF thumb = Thumb();
+    if (thumb.isEmpty())
+        return;
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(Qt::NoPen);
+    p.setBrush(theme::Alpha(theme::kLine2, 90));
+    p.drawRoundedRect(Track(), 3, 3);
+    p.setBrush(_dragging ? theme::kDim : theme::kLine2);
+    p.drawRoundedRect(thumb, 3, 3);
+}
+
+void TimelineScrollBar::mousePressEvent(QMouseEvent* event)
+{
+    const QRectF thumb = Thumb();
+    if (thumb.isEmpty() || event->button() != Qt::LeftButton)
+        return;
+    const double x = event->position().x();
+    // A press on the track jumps the thumb's middle there, then drags it
+    if (!thumb.contains(QPointF(x, thumb.center().y())))
+        MoveThumbTo(x - thumb.width() / 2);
+    _grab = x - Thumb().left();
+    _dragging = true;
+    update();
+}
+
+void TimelineScrollBar::mouseMoveEvent(QMouseEvent* event)
+{
+    if (_dragging)
+        MoveThumbTo(event->position().x() - _grab);
+}
+
+void TimelineScrollBar::mouseReleaseEvent(QMouseEvent*)
+{
+    _dragging = false;
+    update();
+    Sync();
+}
+
+void TimelineScrollBar::wheelEvent(QWheelEvent* event)
+{
+    // Either wheel axis pans: a plain mouse wheel over the bar scrolls the history sideways
+    const TimelineView::HorizontalScroll s = _timeline.GetHorizontalScroll();
+    const QPoint pixels = event->pixelDelta();
+    const QPoint angle = event->angleDelta();
+    const double d = !pixels.isNull() ? (std::abs(pixels.x()) > std::abs(pixels.y()) ? pixels.x() : pixels.y())
+                                      : (std::abs(angle.x()) > std::abs(angle.y()) ? angle.x() : angle.y()) / 2.0;
+    const double perPx = s.visible / std::max(1.0, width() - s.header);
+    _timeline.ScrollToFrame(s.start - d * perPx);
+    event->accept();
+}
 
 }  // namespace studio

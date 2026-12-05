@@ -30,7 +30,8 @@ the emulator restarts. From this host no token is needed; from another host the 
 
 Timeline: wheel or pinch zooms around the pointer, Shift + wheel or a horizontal swipe pans, a right or middle drag
 pans, a press or drag on the ruler or the active lane scrubs, a press on another branch's lane switches to it at that
-frame, a press on a row of the tree switches to that branch.
+frame, a press on a row of the tree switches to that branch. Under the lanes a scroll bar shows how much of the history is in view while it
+is wider than the view: drag its thumb, press its track, or turn a plain mouse wheel over it to pan.
 
 Collapsed (the default) the timeline shows the branch lanes and a large filmstrip. Expanded (`E`, the *Blocks* button under the
 filmstrip's name, the chevron button on the active branch's row, or the Tracks menu in the column's corner) a smaller filmstrip and the blocks under it: Input,

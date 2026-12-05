@@ -20,6 +20,42 @@ class Activity;
 class Session;
 class Thumbnails;
 
+class TimelineView;
+
+/// The timeline's horizontal scroll bar (under it, across the lanes): how much of the history the view shows and
+/// where; a drag of the thumb or a press on the track moves the view, the wheel pans. Shown only while the history is
+/// wider than the view (owner, 2026-12-04: a mouse without a horizontal wheel could not pan, and nothing told how long
+/// the timeline is)
+class TimelineScrollBar : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit TimelineScrollBar(TimelineView& timeline, QWidget* parent = nullptr);
+    static constexpr int kHeight = 12;
+    /// The thumb's rectangle (empty: no bar)
+    [[nodiscard]] QRectF Thumb() const;
+    /// Shown or hidden as the history fits the view or not
+    void Sync();
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void wheelEvent(QWheelEvent* event) override;
+    [[nodiscard]] QSize sizeHint() const override;
+
+private:
+    [[nodiscard]] QRectF Track() const;
+    void MoveThumbTo(double thumbLeft);
+
+    TimelineView& _timeline;
+    bool _dragging = false;
+    double _grab = 0;  // the press's x within the thumb
+};
+
 class TimelineView : public QWidget
 {
     Q_OBJECT
@@ -139,6 +175,27 @@ public:
     [[nodiscard]] QString PhaseText(int phase) const;
     /// The counter row and bucket under a point of the Counters block ({-1, -1}: none)
     [[nodiscard]] QPair<int, int> CounterHit(const QPointF& at) const;
+
+    /// The horizontal scroll: the frame at the lanes' left edge between lo and hi (the history's span with the
+    /// overscroll), `visible` frames shown of first..end, the lanes from x `header`
+    struct HorizontalScroll
+    {
+        double lo = 0;
+        double hi = 0;
+        double start = 0;
+        double visible = 0;
+        double first = 0;
+        double end = 0;
+        double header = 0;
+        /// The history is wider than the view: a scroll bar has something to move
+        [[nodiscard]] bool Needed() const
+        {
+            return end - first > visible + 0.5;
+        }
+    };
+    [[nodiscard]] HorizontalScroll GetHorizontalScroll() const;
+    /// The frame at the lanes' left edge (a scroll bar's drag): clamped like a pan, ends the auto fit
+    void ScrollToFrame(double start);
 
 signals:
     void viewChanged();

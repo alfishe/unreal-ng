@@ -20,6 +20,7 @@ class Thumbnails;
 class Activity;
 class StudioConnection;
 class TimelineView;
+class TimelineScrollBar;
 
 struct StudioOptions
 {
@@ -69,6 +70,7 @@ private:
     StudioConnection* _connection = nullptr;
     Session* _session = nullptr;
     TimelineView* _timeline = nullptr;
+    TimelineScrollBar* _timelineScroll = nullptr;
     Thumbnails* _thumbnails = nullptr;
     Activity* _activity = nullptr;
     HudOverlay* _hud = nullptr;

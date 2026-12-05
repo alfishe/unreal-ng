@@ -118,6 +118,7 @@ private:
     qint64 _askedTo = -1;
     int _askedColumns = 0;
     bool _inFlight = false;
+    quint64 _generation = 0;  // the session's attach the call in flight belongs to (another attach drops it)
     int _requests = 0;
     QTimer _settle;
 };

@@ -29,9 +29,12 @@ QString Thumbnails::Waiting() const
         return QStringLiteral("no history");
     if (_session.Recording())
         return QStringLiteral("recording");
-    // A running or playing machine is no reason to wait: off a recording, screen-at holds the CPU for its replay only
-    // and the machine goes on (measured: a 1x play keeps its frame rate with screen-at back to back). A seek on its way
-    // (a click's pause, seek and resume included) goes first
+    // The machine running or playing comes first (owner, 2026-12-04): each screen-at holds the CPU for its replay,
+    // 40-50 ms measured, a dropped frame in a 1x play each. Meanwhile the cells the playhead passes fill from the
+    // Program picture (Harvest), the rest once it pauses. A seek on its way (a click's pause, seek and resume
+    // included) goes first too
+    if (_session.MachineRunning() || _session.Playing() || _session.Speed() != 0)
+        return QStringLiteral("playing");
     if (_session.TargetFrame() != pos.frame)
         return QStringLiteral("seeking");
     if (_retry.isActive())
@@ -125,7 +128,33 @@ void Thumbnails::OnSessionChanged(unsigned changes)
     }
     if (changes & Session::kBranchesChange)
         _failed.clear();  // a grown or new branch may hold frames refused before
+    if (changes & Session::kPictureChange)
+        Harvest();
     Pump();
+}
+
+void Thumbnails::Harvest()
+{
+    // The Program picture is a frame's picture too: while the machine plays (screen-at would hold it) the cells the
+    // playhead passes fill from it, for free (the live picture costs the machine nothing)
+    const qint64 frame = _session.PictureFrame();
+    const QImage& picture = _session.Picture();
+    if (frame < 0 || picture.isNull())
+        return;
+    QImage thumb;
+    for (const qint64 f : _wanted)
+    {
+        if (std::abs(f - frame) > kHarvestFrames || !InRange(f))
+            continue;
+        const Key key = KeyOf(f);
+        if (_cache.contains(key))
+            continue;
+        if (thumb.isNull())
+            thumb = picture.scaledToHeight(kHeight, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
+        Store(key, thumb);
+        _failed.remove(key);
+        emit changed();
+    }
 }
 
 bool Thumbnails::Busy() const

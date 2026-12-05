@@ -77,7 +77,15 @@ MainWindow::MainWindow(const StudioOptions& options, QWidget* parent) : QMainWin
     auto* rows = new QSplitter(Qt::Vertical);
     rows->setHandleWidth(1);
     rows->addWidget(upper);
-    rows->addWidget(_timeline);
+    // The timeline and under it its horizontal scroll bar (shown while the history is wider than the view)
+    auto* timelineBox = new QWidget;
+    auto* timelineColumn = new QVBoxLayout(timelineBox);
+    timelineColumn->setContentsMargins(0, 0, 0, 0);
+    timelineColumn->setSpacing(0);
+    timelineColumn->addWidget(_timeline, 1);
+    _timelineScroll = new TimelineScrollBar(*_timeline, timelineBox);
+    timelineColumn->addWidget(_timelineScroll);
+    rows->addWidget(timelineBox);
     rows->setStretchFactor(0, 3);
     rows->setStretchFactor(1, 2);
     _splitters[0] = rows;
@@ -259,7 +267,9 @@ void MainWindow::FitTimelineHeight()
     const int total = sizes[0] + sizes[1];
     if (total <= 0)
         return;
-    const int want = std::clamp(_timeline->sizeHint().height(), _timeline->minimumSizeHint().height(), total * 3 / 5);
+    const int bar = _timelineScroll->isVisible() ? TimelineScrollBar::kHeight : 0;
+    const int want =
+        std::clamp(_timeline->sizeHint().height() + bar, _timeline->minimumSizeHint().height() + bar, total * 3 / 5);
     rows->setSizes({total - want, want});
 }
 

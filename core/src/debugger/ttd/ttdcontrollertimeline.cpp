@@ -338,6 +338,9 @@ TTDTimelineResult TimeTravelController::QueryTimelineOn(const TTDTimelineOptions
 
     PortClassifier ports(options.ports ? machine.ports : nullptr, result.devices);
     const int16_t ula = ports.UlaDevice();
+    auto From = [](const TTDPortJournal::PortTally& t) {
+        return t.rom ? PortClassifier::From::Rom : PortClassifier::From::Ram;
+    };
     for (const std::string& slot : engine.MediaReads().SlotNames())
         result.media.push_back({slot, 0});
     // Device memory: every region but the machine RAM and the engine's device-state blobs (registers, clocks)
@@ -448,7 +451,7 @@ TTDTimelineResult TimeTravelController::QueryTimelineOn(const TTDTimelineOptions
             reads.Tally(cp->busReadCursor, next->busReadCursor, readCache,
                         [&](const TTDPortJournal::PortTally* t, size_t n) {
                             for (size_t k = 0; k < n; ++k)
-                                if (const int16_t d = ports.DeviceOf(t[k].port); d >= 0)
+                                if (const int16_t d = ports.DeviceOf(t[k].port, false, From(t[k])); d >= 0)
                                     in[static_cast<size_t>(d)] += t[k].count;
                             return true;
                         });
@@ -459,12 +462,12 @@ TTDTimelineResult TimeTravelController::QueryTimelineOn(const TTDTimelineOptions
                            // ports is visited record by record
                            size_t ulaPorts = 0;
                            for (size_t k = 0; k < n; ++k)
-                               ulaPorts += ula >= 0 && ports.DeviceOf(t[k].port) == ula;
+                               ulaPorts += ula >= 0 && ports.DeviceOf(t[k].port, true, From(t[k])) == ula;
                            if (ulaPorts > 1)
                                return false;
                            for (size_t k = 0; k < n; ++k)
                            {
-                               const int16_t d = ports.DeviceOf(t[k].port);
+                               const int16_t d = ports.DeviceOf(t[k].port, true, From(t[k]));
                                if (d < 0)
                                    continue;
                                out[static_cast<size_t>(d)] += t[k].count;

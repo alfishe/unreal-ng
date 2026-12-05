@@ -159,8 +159,15 @@ public:
         uint8_t first = 0;
         uint8_t last = 0;
         uint32_t count = 0;
-        uint32_t bit4Toggles = 0;
+        uint32_t bit4Toggles : 31 = 0;
+        /// The accesses ran from the ROM area (PC < #4000): a TR-DOS session's FDC ports are decoded only there (CF_TRDOS
+        /// pages out at the first fetch at #4000 or above), so the same port is another device outside it
+        uint32_t rom : 1 = 0;
     };
+    static bool FromRom(uint16_t pc)
+    {
+        return pc < 0x4000;
+    }
     /// The records [from, to) as per-port tallies, in record order: a sealed block's summary gives a run of records
     /// (a frame's, or the part of it in the block) as one call with its ports in the order they first appear; elsewhere
     /// (the open block, a range that cuts a run, a block without a summary) each record is a call of its own with
@@ -297,7 +304,7 @@ bool TTDPortJournal::Tally(uint64_t from, uint64_t to, ReadCache& cache, Fn&& fn
     auto one = [&](uint64_t k) {
         if (!Get(k, rec, cache))
             return false;
-        const PortTally t{rec.port, rec.value, rec.value, 1, 0};
+        const PortTally t{rec.port, rec.value, rec.value, 1, 0, FromRom(rec.pc)};
         fn(&t, size_t{1});
         return true;
     };
@@ -309,7 +316,7 @@ bool TTDPortJournal::Tally(uint64_t from, uint64_t to, ReadCache& cache, Fn&& fn
             for (; from < to; ++from)
             {
                 const TTDPortRecord& r = _open[static_cast<size_t>(from - _sealedRecords)];
-                const PortTally t{r.port, r.value, r.value, 1, 0};
+                const PortTally t{r.port, r.value, r.value, 1, 0, FromRom(r.pc)};
                 fn(&t, size_t{1});
             }
             break;
