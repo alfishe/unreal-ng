@@ -714,7 +714,7 @@ heavy weapons take `scale` 1.1-2 over the library effects:
 |:--|:--|:--|
 | `builtin/game/doom-vdac4` | DOOM-VDAC4 1.1 | players[0] fields: ammo per type → `shot` / `knock` / `thump`, damagecount → `hit`, bonuscount → `pickup`, killcount → `thump`, playerstate dead → `life-lost` |
 | `builtin/game/metal-slug-vdac4` | the Metal-Slug-VDAC4 port (68k work RAM `s_wram_bss` in .bss) | fire state → `shot`, heavy-weapon ammo → `shot`, bombs → `thump`, the Slug's shells → `explosion`, crates and POWs → `pickup`, lives → `life-lost` |
-| `builtin/game/quake2-vdac4` | the packages of 2026-11-28 (repo ac46d61) and 2026-12-02 (b2a1ef5, core 0.05) | the gun frame per weapon (single shots) and STAT_AMMO (automatic weapons) → `shot` / `knock` / `thump` / `explosion` (BFG), STAT_FLASHES → `hit`, the pickup string → `pickup`, pm_type → `life-lost`, fall events → `knock` / `thump` |
+| `builtin/game/quake2-vdac4`, `quake2-vdac4-2026-12-05` | the packages of 2026-11-28 (repo ac46d61) and 2026-12-02 (b2a1ef5, core 0.05); the 2026-12-05 package (62d2a4b) in a second document, the same rules at addresses 0x2604 higher | the gun frame per weapon (single shots) and STAT_AMMO (automatic weapons) → `shot` / `knock` / `thump` / `explosion` (BFG), STAT_FLASHES → `hit`, the pickup string → `pickup`, pm_type → `life-lost`, fall events → `knock` / `thump` |
 
 R-Type VDAC4 has none: its state is on the heap (above); the addresses found are in the VDAC4 plan's TODO.
 HMM2 (VDAC4) has no profile either: excluded by the owner (2026-12-01).
