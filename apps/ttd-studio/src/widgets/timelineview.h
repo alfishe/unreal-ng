@@ -9,6 +9,7 @@
 #pragma once
 
 #include <QColor>
+#include <QHash>
 #include <QImage>
 #include <QPair>
 #include <QVector>
@@ -414,6 +415,14 @@ private:
     MemoryMap* _memory = nullptr;
     Watches* _watches = nullptr;
     unsigned _memoryKinds = 0x7;
+    struct ScaledThumb
+    {
+        qint64 source = 0;  // the cached picture's QImage::cacheKey
+        QImage image;       // scaled to its cell in device pixels
+    };
+    QHash<qint64, ScaledThumb> _filmScaled;  // the filmstrip's pictures as last drawn, by frame
+    QImage _memoryScaled;              // _memoryImage at the last target's device pixels
+    qint64 _memoryScaledSource = 0;    // the cacheKey of the _memoryImage it was scaled from
     QImage _memoryImage;           // the grid as pixels, a pixel a cell (rebuilt when the grid or the kinds change)
     int _memoryImageAnswers = -1;
     unsigned _memoryImageKinds = 0;

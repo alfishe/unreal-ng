@@ -99,7 +99,8 @@ in another studio shows here and the other way round), a row per variable while 
 name and the value at the playhead's frame start, the row *Values* (a segment per value, the value inside when it
 fits, a slanted edge at each change, runs too narrow to tell apart hatched) or *Graph* (a step line over the values
 read). One `ttd/memory-series` call reads every watch (`changes_only`, its pages followed), again on a branch switch,
-a branch-table change, a recording that pauses or ends and every 50 frames while recording; the `ttd.watches`
+a branch-table change, a recording that pauses or ends and every 50 frames while recording, only while the block is
+open (a collapsed timeline, the block hidden or folded: no reads; a change missed meanwhile is read once on opening); the `ttd.watches`
 topic's revision says when to read the list. Add one with `Ctrl+W`, *Add watch…* in the Tracks menu or the block's
 menu, *Watch this…* on a Memory hit in the Found tab or on a memory link in the Why tab, or *Watch this band…* on a
 cell of the Memory block (the band's first byte; in the physical pages its RAM page and offset). The form's address
@@ -120,6 +121,6 @@ instruction in the Found tab (a watch on a memory page: the playhead goes to the
 | `tests` | `unreal-ttd-studio-tests` (gtest, offscreen): model against a fake connection, the WebSocket client against a local server; `TtdStudioLive*` against a running emulator (skipped unless `UNREAL_STUDIO_LIVE_URL` is set) |
 
 Tests: `tools/build/build.sh unreal-ttd-studio-tests`, then `build/bin/unreal-ttd-studio-tests`; `test-parallel` runs
-them beside `core-tests`. Live acceptance (A6, A7, A9 of the plan) against a real emulator:
+them beside `core-tests`. Live acceptance (A1, A2, A3, A6, A7, A8, A9 of the plan, the R7a repaint measured) against a real emulator:
 [`tools/verification/ttd-studio/live_acceptance.py`](../../tools/verification/ttd-studio/README.md) (needs `unreal-qt`
-built; offscreen, ports of its own, about 5 s).
+built; offscreen, ports of its own, about a minute: the second phase records a 50k-frame trunk with forks).

@@ -1313,8 +1313,9 @@ void Session::RequestPicture()
     };
     // A running machine: its presented frame (cheap, never parks it). Paused in the history: that frame exactly
     // Playing 1x (also between a click's seek and its resume): the live picture too, screen-at would park the machine
-    // just resumed
-    if (_running || _playing || !_position.history || frame < _position.first)
+    // just resumed. Recording: the live picture whatever the run state says (its topic may come after the position
+    // moved; a screen-at would pause the recording, A2)
+    if (_running || _playing || Recording() || !_position.history || frame < _position.first)
     {
         live();
         return;

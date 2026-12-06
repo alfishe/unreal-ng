@@ -79,6 +79,11 @@ public:
     {
         return _buckets;
     }
+    /// DefaultCounters of the bucket answer, worked out once per answer (the timeline asks for it on every paint)
+    [[nodiscard]] const QStringList& DefaultCounterIds() const
+    {
+        return _defaultCounters;
+    }
     /// Why nothing is asked now ("" when calls may go)
     [[nodiscard]] QString Waiting() const;
     /// A call is out or a window waits to settle
@@ -107,6 +112,7 @@ private:
     Connection& _connection;
     TimelineAnswer _phases;
     TimelineAnswer _buckets;
+    QStringList _defaultCounters{DefaultCounters({})};
     QString _phasesKey;   // the lineage the phases belong to ("" none)
     QString _bucketsKey;  // the lineage the buckets belong to
     QString _lineage;     // the lineage now

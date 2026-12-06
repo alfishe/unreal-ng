@@ -521,7 +521,16 @@ void TimelineView::resizeEvent(QResizeEvent* event)
 void TimelineView::paintEvent(QPaintEvent*)
 {
     QPainter p(this);
-    p.fillRect(rect(), theme::kBg);
+    // The filmstrip and the blocks fill their own background: the rest only (a second fill of most of the widget
+    // was a tenth of a repaint, R7a)
+    if (_thumbnails == nullptr)
+        p.fillRect(rect(), theme::kBg);
+    else
+    {
+        p.fillRect(QRectF(0, 0, width(), FilmTop()), theme::kBg);
+        if (!_expanded && BlocksTop() < height())
+            p.fillRect(QRectF(0, BlocksTop(), width(), height() - BlocksTop()), theme::kBg);
+    }
     p.fillRect(QRectF(_header, 0, width() - _header, kRuler), theme::kPanel2);
     p.setPen(QPen(theme::kLine, 1));
     p.drawLine(QPointF(0, kRuler - 0.5), QPointF(width(), kRuler - 0.5));
@@ -930,13 +939,33 @@ void TimelineView::PaintFilmstrip(QPainter& p)
     // The strip ends where the lineage does, as every track (the last cell is cut there)
     const double endX = XOf(static_cast<double>(last + 1));
     p.setClipRect(QRectF(_header, top + 1, std::max(0.0, std::min<double>(width(), endX) - _header), FilmHeight() - 1));
-    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    // Each picture scaled to its cell once and kept while it shows (scaling them all on every paint was a fifth of a
+    // repaint, R7a); drawn on whole device pixels, so the copy is a plain blit
+    const qreal dpr = p.device() != nullptr ? p.device()->devicePixelRatioF() : 1.0;
+    QHash<qint64, ScaledThumb> shown;
     for (const FilmSlot& slot : cells)
     {
         const QRectF cell(_header + slot.x0 + 1, y, slotWidth - 2, ThumbHeight());
         const QImage thumb = _thumbnails->Thumb(slot.frame);
         if (!thumb.isNull())
-            p.drawImage(cell, thumb);
+        {
+            const QSize device(static_cast<int>(std::lround(cell.width() * dpr)),
+                               static_cast<int>(std::lround(cell.height() * dpr)));
+            const auto it = _filmScaled.constFind(slot.frame);
+            ScaledThumb scaled;
+            if (it != _filmScaled.constEnd() && it->source == thumb.cacheKey() && it->image.size() == device &&
+                it->image.devicePixelRatio() == dpr)
+                scaled = *it;
+            else
+            {
+                scaled.source = thumb.cacheKey();
+                scaled.image = thumb.scaled(device, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                                   .convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                scaled.image.setDevicePixelRatio(dpr);
+            }
+            shown.insert(slot.frame, scaled);
+            p.drawImage(QPointF(std::round(cell.left() * dpr) / dpr, std::round(cell.top() * dpr) / dpr), scaled.image);
+        }
         else
             p.fillRect(cell, theme::kSunk);  // not here yet (no text: shaping 40 labels doubled a repaint)
         if (slot.frame == _cardFrame)
@@ -946,6 +975,7 @@ void TimelineView::PaintFilmstrip(QPainter& p)
             p.drawRect(cell.adjusted(0.75, 0.75, -0.75, -0.75));
         }
     }
+    _filmScaled = std::move(shown);
     // The hover position: a quiet line through the lanes and the strip
     if (_hoverX >= 0 && _drag == Drag::None)
     {
@@ -1397,7 +1427,7 @@ QStringList TimelineView::Counters() const
 {
     if (!_counters.isEmpty() || _activity == nullptr)
         return _counters;
-    return DefaultCounters(_activity->BucketAnswer());
+    return _activity->DefaultCounterIds();
 }
 
 bool TimelineView::BlockDrawn(Block block) const
@@ -1547,6 +1577,8 @@ QRectF TimelineView::Disclosure() const
 
 void TimelineView::WantActivity()
 {
+    if (_watches != nullptr)
+        _watches->SetWanted(BlockDrawn(Block::Watches) && !BlockFolded(Block::Watches));
     if (_memory != nullptr)
     {
         if (BlockDrawn(Block::Memory) && !BlockFolded(Block::Memory) && width() > _header)
@@ -1891,6 +1923,9 @@ void TimelineView::PaintCounters(QPainter& p, const QRectF& content)
     const QFont label = theme::Mono(10);
     const QFontMetricsF labelMetrics(label);
     const QString waiting = _activity->Waiting();
+    const qreal dpr = p.device() != nullptr ? p.device()->devicePixelRatioF() : 1.0;
+    std::vector<double> values;
+    QImage bars;
     for (int r = 0; r < ids.size(); ++r)
     {
         const QString& id = ids[r];
@@ -1913,31 +1948,47 @@ void TimelineView::PaintCounters(QPainter& p, const QRectF& content)
             continue;
         }
         // Per frame (a bucket's sum over its frames), scaled to the row's largest in view
+        values.resize(answer.buckets.size());
         double peak = 0;
-        for (const Facts& f : answer.buckets)
+        for (int i = 0; i < answer.buckets.size(); ++i)
         {
+            const Facts& f = answer.buckets[i];
+            values[i] = f.values.value(id) / static_cast<double>(f.to - f.from + 1);
             const double x0 = XOf(static_cast<double>(f.from));
             const double x1 = XOf(static_cast<double>(f.to + 1));
             if (x1 >= _header && x0 <= width())
-                peak = std::max(peak, f.values.value(id) / static_cast<double>(f.to - f.from + 1));
+                peak = std::max(peak, values[i]);
         }
         if (peak <= 0)
             continue;
-        const QColor color = kCounterColors[r % std::size(kCounterColors)];
-        for (const Facts& f : answer.buckets)
+        // The bars written straight into the row's pixels (hundreds of fillRect calls took most of a repaint, R7a)
+        const QSize size(static_cast<int>(std::ceil(track.width() * dpr)), static_cast<int>(std::ceil(track.height() * dpr)));
+        if (bars.size() != size)
+            bars = QImage(size, QImage::Format_ARGB32_Premultiplied);
+        bars.fill(Qt::transparent);
+        const QRgb pixel = theme::Alpha(kCounterColors[r % std::size(kCounterColors)], 210).rgba();
+        const QRgb premultiplied = qPremultiply(pixel);
+        for (int i = 0; i < answer.buckets.size(); ++i)
         {
-            const double v = f.values.value(id) / static_cast<double>(f.to - f.from + 1);
+            const double v = values[i];
             if (v <= 0)
                 continue;
+            const Facts& f = answer.buckets[i];
             const double x0 = std::max(_header, XOf(static_cast<double>(f.from)));
             const double x1 = std::min(static_cast<double>(width()), XOf(static_cast<double>(f.to + 1)));
             if (x1 <= x0)
                 continue;
-            // At least a pixel of height: a counter that moved shows
+            // At least a pixel of height: a counter that moved shows; a gap of a pixel between wide bars
             const double h = std::max(1.0, track.height() * v / peak);
-            p.fillRect(QRectF(x0, track.bottom() - h, std::max(1.0, x1 - x0 - (x1 - x0 > 3 ? 1 : 0)), h),
-                       theme::Alpha(color, 210));
+            const double w = std::max(1.0, x1 - x0 - (x1 - x0 > 3 ? 1 : 0));
+            const int c0 = std::clamp(static_cast<int>(std::lround((x0 - _header) * dpr)), 0, size.width() - 1);
+            const int c1 = std::clamp(static_cast<int>(std::lround((x0 + w - _header) * dpr)), c0 + 1, size.width());
+            const int rows = std::clamp(static_cast<int>(std::lround(h * dpr)), 1, size.height());
+            for (int y = size.height() - rows; y < size.height(); ++y)
+                std::fill_n(reinterpret_cast<QRgb*>(bars.scanLine(y)) + c0, c1 - c0, premultiplied);
         }
+        bars.setDevicePixelRatio(dpr);
+        p.drawImage(track.topLeft(), bars);
     }
 }
 
@@ -2025,8 +2076,28 @@ void TimelineView::PaintMemory(QPainter& p, const QRectF& content)
     p.setClipRect(QRectF(_header, content.top(), std::max(0.0, std::min<double>(width(), lastX) - _header),
                          content.height()),
                   Qt::IntersectClip);
-    p.setRenderHint(QPainter::SmoothPixmapTransform, false);
-    p.drawImage(target, _memoryImage);
+    // Scaled to the target's device pixels once per grid and zoom (a scaling draw on every paint was a tenth of a
+    // repaint, R7a), then a plain copy at a whole device pixel
+    const qreal dpr = p.device() != nullptr ? p.device()->devicePixelRatioF() : 1.0;
+    const QSize device(std::max(1, static_cast<int>(std::lround(target.width() * dpr))),
+                       std::max(1, static_cast<int>(std::lround(target.height() * dpr))));
+    if (device.width() <= 16384)
+    {
+        if (_memoryScaledSource != _memoryImage.cacheKey() || _memoryScaled.size() != device ||
+            _memoryScaled.devicePixelRatio() != dpr)
+        {
+            _memoryScaledSource = _memoryImage.cacheKey();
+            _memoryScaled = _memoryImage.scaled(device, Qt::IgnoreAspectRatio, Qt::FastTransformation);
+            _memoryScaled.setDevicePixelRatio(dpr);
+        }
+        p.drawImage(QPointF(std::round(target.left() * dpr) / dpr, std::round(target.top() * dpr) / dpr), _memoryScaled);
+    }
+    else
+    {
+        // Zoomed in far: the grid's few columns span a huge width; scaled on the fly, clipped to the view
+        p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+        p.drawImage(target, _memoryImage);
+    }
     p.restore();
 
     // The header: the address at each window (cpu) or the page at its first band (ram), a line between them
@@ -3289,7 +3360,9 @@ void TimelineView::SetWatches(Watches* watches)
     _watches = watches;
     if (_watches == nullptr)
         return;
+    WantActivity();
     connect(_watches, &Watches::changed, this, [this] {
+        WantActivity();  // the list became (non-)empty: the block drawn or gone
         updateGeometry();
         ScrollBlocksTo(_blocksScroll);
         update();

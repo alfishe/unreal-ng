@@ -113,6 +113,13 @@ public:
     [[nodiscard]] int Find(const QString& name) const;
     /// The value of watch i at the frame's start (false: not read there)
     [[nodiscard]] bool ValueAt(int i, qint64 frame, qint64& value) const;
+    /// Whether a view shows the values (the timeline's Watches block drawn and open); off: no series reads, the
+    /// reasons kept for when it comes back. On by default (a model without a view reads as before)
+    void SetWanted(bool wanted);
+    [[nodiscard]] bool Wanted() const
+    {
+        return _wanted;
+    }
     /// How many series calls were made (tests)
     [[nodiscard]] int Requests() const
     {
@@ -173,6 +180,8 @@ private:
     int _askedBranchRevision = -1;
     QString _askedState;
     int _requests = 0;
+    bool _wanted = true;
+    bool _stale = false;          // a read was due while unwanted
     QString _error;
     QVector<WatchLabel> _labels;
     bool _labelsInFlight = false;

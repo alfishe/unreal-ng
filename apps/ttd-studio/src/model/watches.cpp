@@ -233,6 +233,7 @@ void Watches::Clear()
     _askedBranchRevision = -1;
     _askedState.clear();
     _cut = false;
+    _stale = false;
     if (had)
         emit changed();
 }
@@ -332,6 +333,12 @@ void Watches::ReadSeries()
     const Position& pos = _session.GetPosition();
     if (!_session.Attached() || !pos.valid || !pos.history || _list.isEmpty())
         return;
+    if (!_wanted)
+    {
+        _stale = true;
+        return;
+    }
+    _stale = false;
     _askedBranch = pos.branchId;
     _askedBranchRevision = _session.BranchRevision();
     _askedState = pos.state;
@@ -344,6 +351,15 @@ void Watches::ReadSeries()
     _seriesInFlight = true;
     _generation++;
     ReadPage(-1, 0);
+}
+
+void Watches::SetWanted(bool wanted)
+{
+    if (wanted == _wanted)
+        return;
+    _wanted = wanted;
+    if (_wanted && _stale)
+        ReadSeries();
 }
 
 void Watches::ReadPage(qint64 from, int page)

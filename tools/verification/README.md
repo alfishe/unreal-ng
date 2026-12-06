@@ -129,7 +129,7 @@ Compares and summarizes TTD benchmark matrix runs (`TTDMatrix/*` in core-benchma
 ### TTD Studio Live Acceptance
 
 #### `ttd-studio/live_acceptance.py`
-Records a scripted program on an offscreen `unreal-qt` and runs the studio's live tests (`TtdStudioLive*`) against it: Find, Why, a watch track and the Memory block compared with the verbs' own answers (plan acceptance A6, A7, A9). See [`ttd-studio/README.md`](ttd-studio/README.md).
+Records a scripted program on an offscreen `unreal-qt` and runs the studio's live tests (`TtdStudioLive*`) against it: Find, Why, a watch track and the Memory block compared with the verbs' own answers (plan acceptance A6, A7, A9); then a 50k-frame trunk with three forks for the lanes, a new window's calls, backward play and skimming while recording (A1, A8, A3, A2) and the timeline's repaint time (R7a). See [`ttd-studio/README.md`](ttd-studio/README.md).
 
 ---
 

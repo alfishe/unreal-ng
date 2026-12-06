@@ -268,6 +268,41 @@ TEST(TtdStudioWatches, AnAnswerForTheOldRangesIsDroppedWhenTheListChanges)
     EXPECT_EQ(a.watches.Series()[0].values, (QVector<qint64>{256}));
 }
 
+TEST(TtdStudioWatches, TheValuesAreReadOnlyWhileTheBlockIsOpen)
+{
+    // A8: a collapsed timeline (or the block hidden, folded) reads the list, never the values
+    Attached a;
+    TimelineView view(a.session);
+    view.SetWatches(&a.watches);
+    view.resize(1200, 600);
+    view.SetBlockShown(TimelineView::Block::Watches, true);
+    view.SetBlockFolded(TimelineView::Block::Watches, false);
+    view.SetExpanded(false);
+    a.TwoWatches();
+    ASSERT_EQ(a.watches.List().size(), 2);
+    EXPECT_FALSE(a.watches.Wanted());
+    EXPECT_EQ(a.connection.Count("ttd/memory-series"), 0) << "collapsed";
+
+    // Another branch meanwhile: still nothing; expanded: one walk for what was missed
+    QSignalSpy changed(&a.session, &Session::changed);
+    a.connection.Push("ttd.position", kId, PositionAt(400, 1000, 3));
+    changed.wait(200);
+    EXPECT_EQ(a.connection.Count("ttd/memory-series"), 0);
+    view.SetExpanded(true);
+    EXPECT_TRUE(a.watches.Wanted());
+    ASSERT_EQ(a.connection.Pending("ttd/memory-series").size(), 1);
+    a.AnswerSeries(Series({Row(0, {QJsonArray{3}, QJsonArray{0, 1}})}, 1000));
+    EXPECT_EQ(a.watches.Series().size(), 2);
+
+    // Folded: off again, the values kept; open with nothing new: no read
+    view.SetBlockFolded(TimelineView::Block::Watches, true);
+    EXPECT_FALSE(a.watches.Wanted());
+    const int before = a.connection.Count("ttd/memory-series");
+    view.SetBlockFolded(TimelineView::Block::Watches, false);
+    EXPECT_EQ(a.connection.Count("ttd/memory-series"), before);
+    EXPECT_EQ(a.watches.Series().size(), 2);
+}
+
 TEST(TtdStudioWatches, EditsGoThroughG5AndTheAnswerIsTheList)
 {
     Attached a;

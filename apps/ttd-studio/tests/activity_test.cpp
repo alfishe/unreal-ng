@@ -163,6 +163,23 @@ TEST(TtdStudioActivity, OnlyWhatIsShownIsAskedOncePerLineageAndNeverWhileRecordi
     ASSERT_TRUE(QTest::qWaitFor([&] { return a.TimelineCalls() > played; }, 1000));
 }
 
+TEST(TtdStudioActivity, AViewWiderThanTheVerbsLimitAsksItsWindowOnce)
+{
+    // 2560 px: about 800 columns wanted, the verb gives at most kMaxBuckets; the answer is the best there is
+    Attached a;
+    a.activity.WantBuckets(0, 999, 800);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return a.connection.Pending("ttd/timeline?").size() == 1; }, 1000));
+    const QString path = a.connection.calls[a.connection.Pending("ttd/timeline?").first()].path;
+    EXPECT_TRUE(path.contains(QStringLiteral("limit=%1").arg(Activity::kMaxBuckets))) << path.toStdString();
+    ASSERT_TRUE(a.connection.Answer("ttd/timeline?", 200, TimelineBody({}, QJsonArray{FactsAt(0, 999, 3, 2, 1)})));
+    QTest::qWait(Activity::kSettleMs + 50);
+    EXPECT_EQ(a.TimelineCalls(), 1) << "asked again after its answer";
+    EXPECT_FALSE(a.activity.Busy());
+    // The default rows worked out with the answer (not on every paint)
+    EXPECT_EQ(a.activity.DefaultCounterIds(), DefaultCounters(a.activity.BucketAnswer()));
+    EXPECT_TRUE(a.activity.DefaultCounterIds().contains("out:AY"));
+}
+
 TEST(TtdStudioActivity, ACallOfTheOldAttachDoesNotHoldTheNewOneBack)
 {
     Attached a;

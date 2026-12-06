@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""TTD Studio live acceptance (A6, A7, A9 of docs/inprogress/2026-12-02-ttd-studio/README.md §10).
+"""TTD Studio live acceptance (A1, A2, A3, A6, A7, A8, A9 and the R7a repaint measurement of
+docs/inprogress/2026-12-02-ttd-studio/README.md §1, §10).
 
 Starts unreal-qt offscreen on ports of its own, records a small program on a Pentagon, stops the recording, then runs
-the studio's live tests (`unreal-ttd-studio-tests --gtest_filter='TtdStudioLive*'`) against it over the WebSocket.
+the studio's live tests (`unreal-ttd-studio-tests --gtest_filter='TtdStudioLive.*'`) against it over the WebSocket.
+Then (unless --skip-session) records a 50k-frame trunk with three forks and runs `TtdStudioLiveSession.*`.
 The tests drive the studio's own models and check each answer against the emulator's verbs asked directly.
 
     tools/verification/ttd-studio/live_acceptance.py \\
@@ -65,6 +67,7 @@ PROLOGUE = bytes([
     0xC3, 0x00, 0x80,        # 7FF1 JP #8000
 ])
 RECORD_FRAMES = 150
+TRUNK_FRAMES = 50000
 
 
 class Rest:
@@ -110,18 +113,58 @@ def record(rest, emulator):
     rest.call('POST', f'{route}/memory/write', {'address': '0x8000', 'data': list(PROGRAM)})
     rest.call('PUT', f'{route}/registers/pc', {'value': PROLOGUE_AT})
     rest.call('POST', f'{route}/ttd/start', {})
-    rest.call('POST', f'{route}/run_frames', {'frames': RECORD_FRAMES})
-    deadline = time.time() + 60
-    while time.time() < deadline:
-        state = rest.call('GET', f'{route}/ttd/position')
-        if state.get('session_end', {}).get('frame', 0) - state.get('session_start', {}).get('frame', 0) >= RECORD_FRAMES - 1:
-            break
-        time.sleep(0.2)
+    rest.call('POST', f'{route}/run_frames', {'frames': RECORD_FRAMES})  # answers once the frames ran, paused
     rest.call('POST', f'{route}/pause')
     rest.call('POST', f'{route}/ttd/stop')
     rest.call('DELETE', f'{route}/control/session')
     rest.session = None
     return rest.call('GET', f'{route}/ttd/position')
+
+
+def trunk_id(rest, route):
+    table = rest.call('GET', f'{route}/ttd/branches?scope=all&limit=1000')
+    for branch in table.get('branches', []):
+        if not isinstance(branch.get('parent'), int) or branch.get('parent') < 0:
+            return branch['id']
+    if not table.get('branches') and isinstance(table.get('active'), int):
+        return table['active']  # no fork yet: the history is the trunk alone
+    raise SystemExit(f'no trunk in the branch table: {json.dumps(table)[:2000]}')
+
+
+def fork(rest, route, frame, name, frames):
+    """A branch at the frame of the active lineage, recorded for that many frames"""
+    rest.call('POST', f'{route}/ttd/seek', {'frame': frame, 'tinframe': 0})
+    rest.call('POST', f'{route}/ttd/branches', {'frame': frame, 'tinframe': 0, 'name': name})
+    rest.call('POST', f'{route}/ttd/resume', {})
+    rest.call('POST', f'{route}/run_frames', {'frames': frames})
+    rest.call('POST', f'{route}/pause')
+
+
+def record_branched(rest, emulator):
+    """A1, A2, A3, A8, R7a: a new history on the same machine (whatever it runs): a trunk of TRUNK_FRAMES, a branch
+    forked from it, one forked from that branch, another from the trunk; the machine paused at the trunk's end, the
+    recording paused (not stopped: A2 records on)"""
+    route = f'/emulator/{emulator}'
+    rest.session = rest.call('POST', f'{route}/control/session', {'name': 'ttd-studio-live'}).get('session')
+    rest.call('POST', f'{route}/pause')
+    rest.call('POST', f'{route}/ttd/stop', {}, ok=False)
+    rest.call('POST', f'{route}/ttd/invalidate', {}, ok=False)
+    rest.call('POST', f'{route}/ttd/start', {})
+    started = time.time()
+    rest.call('POST', f'{route}/run_frames', {'frames': TRUNK_FRAMES})
+    rest.call('POST', f'{route}/pause')
+    print(f'trunk: {TRUNK_FRAMES} frames recorded in {time.time() - started:.1f} s', flush=True)
+    trunk = trunk_id(rest, route)
+    fork(rest, route, 20000, 'a1-left', 2000)
+    fork(rest, route, 21000, 'a1-sub', 500)
+    rest.call('POST', f'{route}/ttd/branches/{trunk}/switch', {})
+    fork(rest, route, 35000, 'a1-right', 1000)
+    rest.call('POST', f'{route}/ttd/branches/{trunk}/switch', {})
+    end = rest.call('GET', f'{route}/ttd/position').get('session_end', {}).get('frame')
+    rest.call('POST', f'{route}/ttd/seek', {'frame': end, 'tinframe': 0}, ok=False)
+    rest.call('DELETE', f'{route}/control/session')
+    rest.session = None
+    return rest.call('GET', f'{route}/ttd/branches?scope=all&limit=1000')
 
 
 def main():
@@ -131,6 +174,8 @@ def main():
     parser.add_argument('--port-base', default='auto', type=mcplib.port_base_arg)
     parser.add_argument('--scratch', default=None,
                         help='a folder for the dump, kept (default: a new one under scratch/, removed at the end)')
+    parser.add_argument('--skip-session', action='store_true',
+                        help='only A6, A7, A9 (no 50k-frame branched session for A1, A2, A3, A8, R7a)')
     parser.add_argument('--keep', action='store_true', help='leave the emulator running (prints its WebAPI port)')
     args = parser.parse_args()
 
@@ -148,7 +193,13 @@ def main():
         env['UNREAL_STUDIO_LIVE_INSTANCE'] = emulator
         env['UNREAL_STUDIO_LIVE_SCRATCH'] = scratch
         env.setdefault('QT_QPA_PLATFORM', 'offscreen')
-        code = subprocess.call([args.studio_tests, '--gtest_filter=TtdStudioLive*'], env=env)
+        code = subprocess.call([args.studio_tests, '--gtest_filter=TtdStudioLive.*'], env=env)
+        if not args.skip_session:
+            branches = record_branched(rest, emulator)
+            print('branches: ' + ', '.join(f"{b.get('id')}:{b.get('name')} parent {b.get('parent')} fork "
+                                           f"{(b.get('fork') or {}).get('frame')} end {(b.get('end') or {}).get('frame')}"
+                                           for b in branches.get('branches', [])), flush=True)
+            code = subprocess.call([args.studio_tests, '--gtest_filter=TtdStudioLiveSession.*'], env=env) or code
         if args.keep:
             print(f"kept: WebAPI port {process.ports['webapi']}, instance {emulator}", flush=True)
             process = None
