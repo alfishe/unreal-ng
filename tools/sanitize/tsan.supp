@@ -15,10 +15,6 @@
 # so a read sees the byte before or after the write
 race_top:Memory::DirectReadFromZ80Memory
 
-# The machine time of a coordinator operation log entry (frame, t-state): an operation that does not hold
-# the CPU is stamped while it runs. The entry is shown by the status calls only
-race_top:CoordinatorPorts::Now
-
 # D. Feature flag caches: a component copies a feature's bool when it changes (on the thread that changed it), the
 # emulation thread reads its copy per instruction or per draw. The worst case is one draw or step with the old value.
 # Pointers are not here: Core::SelectMemoryInterface swaps the memory interface and stays reported

@@ -845,10 +845,12 @@ TEST_F(TTDControl_Test, TheStatusOfARunningRecordingFollowsIt)
     const uint64_t first = _context->emulatorState.frame_counter;
     (void)Run("status");   // a first look publishes early in the recording
     _emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return LiveRead(_context->emulatorState.frame_counter) >= first + 15; },
+    // The frame published at each rollover, not a live read of frame_counter: under TSan a (suppressed) race report
+    // on the emulation thread stalls it on the symbolizer for longer than the status waits for a fresh publish
+    ASSERT_TRUE(TestWait::For([&] { return _context->pCore->BoundaryFrame() >= first + 15; },
                               std::chrono::milliseconds(5000)));
     const TTDReply status = Run("status");
-    const int64_t live = static_cast<int64_t>(_context->emulatorState.frame_counter);
+    const int64_t live = static_cast<int64_t>(_context->pCore->BoundaryFrame());
     EXPECT_GE(Int(status, "current_end_frame"), live - 5) << "within a few frames of the running machine";
     _emulator->Pause();
 }

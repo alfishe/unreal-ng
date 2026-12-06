@@ -219,8 +219,7 @@ TSAN_OPTIONS="halt_on_error=0:suppressions=$PWD/../../tools/sanitize/tsan.supp" 
 ```
 
 `tools/sanitize/tsan.supp` holds the races that are there by design: a tool reading guest memory live
-(`DirectReadFromZ80Memory`), the machine time stamped on a coordinator log entry. The worst case of such a read is a value one
-step older or newer. These entries are `race_top:` (the frame that touches the memory); a `race:` entry matches any
+(`DirectReadFromZ80Memory`). The worst case of such a read is a value one step older or newer. These entries are `race_top:` (the frame that touches the memory); a `race:` entry matches any
 frame of either stack and would hide real races under `Core::CPUFrameCycle`. The only `race:` entries are anchored on
 the global `std::cout` / `std::cerr` (concurrent output to them is not a race by the standard, TSan sees libc++
 resetting the field width; `race_top:std::__1::ios_base::width` covers the same when the symbolizer leaves the global
@@ -233,6 +232,13 @@ status read of a running machine: its frame, its clock multiplier) goes through 
 as well: gcc's IPA-SRA would otherwise pass the reference as a value and move the read into the caller, where no rule
 matches it. Containers, pointers to storage that can be freed and read-modify-write are never
 suppressed: they are bugs.
+
+A suppressed race is not free: TSan symbolizes both stacks to match the rule, and the thread that hit the race waits
+for the symbolizer, seconds to tens of seconds on `core-tests` the first time a stack is seen. A suppressed race on the
+emulation thread stalls the machine that long without a warning in the log, and a test waiting a fixed time for a frame
+boundary fails. So a race in a path the tests drive often is fixed rather than suppressed: the coordinator's log stamp
+(`CoordinatorPorts::Now`) reads the frame published at the last rollover (`Core::BoundaryFrame`) when the caller does
+not hold the CPU, instead of the counters the emulation thread changes.
 
 Tests get no blanket entry: a file-wide `race_top:_test.cpp` once hid production races whose other access sat in a test
 (the GS card's stop count, the input journal growing under a test that read it). A test waiting for the machine reads

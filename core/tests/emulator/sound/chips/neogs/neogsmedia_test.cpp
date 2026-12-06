@@ -40,6 +40,13 @@ namespace
 /// ATM710 fits a General Sound card by default (data/configs/atm710/unreal.ini)
 constexpr const char* kGsCapableModel = "ATM710";
 
+/// A production wait that takes plain milliseconds, scaled like TestWait (UNREAL_TEST_TIME_SCALE): a slow build
+/// (TSan, valgrind) on a loaded host takes longer than a native run to reach a frame boundary
+uint32_t ScaledMs(uint32_t ms)
+{
+    return static_cast<uint32_t>(TestWait::Scaled(std::chrono::milliseconds(ms)).count());
+}
+
 class NeoGSMedia_Test : public ::testing::Test
 {
 protected:
@@ -220,9 +227,9 @@ TEST_F(NeoGSMedia_Test, FromAnotherThreadCarriedOutByTheLoop)
     ASSERT_TRUE(TestWait::For([this] { return _emulator->GetState() == StateRun; }));
 
     EXPECT_EQ(NeoGSRequestSdEject(_ctx), NeoGSMediaResult::Queued);
-    ASSERT_TRUE(_ctx->pMediaManager->WaitApplied(SoundChip_NeoGS::SD_SLOT_ID, 2000));
+    ASSERT_TRUE(_ctx->pMediaManager->WaitApplied(SoundChip_NeoGS::SD_SLOT_ID, ScaledMs(2000)));
     _emulator->Pause();
-    ASSERT_TRUE(_emulator->WaitForPauseConfirmation(2000));
+    ASSERT_TRUE(_emulator->WaitForPauseConfirmation(ScaledMs(2000)));
     EXPECT_FALSE(card()->sdCardPresent());
 
     EXPECT_EQ(NeoGSRequestSdInsert(_ctx, _image->path()), NeoGSMediaResult::Done) << "paused: applied at once";
@@ -256,9 +263,9 @@ TEST_F(NeoGSMedia_Test, EjectAndInsertStormWhileTheCardReadsTheSdCard)
         ASSERT_TRUE(TestWait::For([&] { return LiveRead(_ctx->emulatorState.frame_counter) > frame; })) << "request " << i;
     }
     ASSERT_TRUE(TestWait::For([this] { return !_ctx->HasStepWork(EmulatorContext::kStepWorkTtdInput); }));
-    ASSERT_TRUE(_ctx->pMediaManager->WaitApplied(SoundChip_NeoGS::SD_SLOT_ID, 2000));
+    ASSERT_TRUE(_ctx->pMediaManager->WaitApplied(SoundChip_NeoGS::SD_SLOT_ID, ScaledMs(2000)));
     _emulator->Pause();
-    ASSERT_TRUE(_emulator->WaitForPauseConfirmation(2000));
+    ASSERT_TRUE(_emulator->WaitForPauseConfirmation(ScaledMs(2000)));
     EXPECT_EQ(accepted, requests);
     EXPECT_EQ(queued, requests) << "the loop was running: every request goes through the queue";
     EXPECT_TRUE(card()->sdCardPresent()) << "the last request was an insert";
@@ -311,7 +318,7 @@ TEST_F(NeoGSMedia_Test, SwitchRequestedWhileRunningRenamesTheMixerSource)
     ASSERT_TRUE(sm->requestGeneralSoundCardSwitch(GSTypeKind::NGS));
     ASSERT_TRUE(TestWait::For([sm] { return sm->generalSoundSlot().kind == GSTypeKind::NGS; }));
     _emulator->Pause();
-    ASSERT_TRUE(_emulator->WaitForPauseConfirmation(2000));
+    ASSERT_TRUE(_emulator->WaitForPauseConfirmation(ScaledMs(2000)));
 
     EXPECT_EQ(gsName(), "NeoGS");
     bool mp3 = false;
