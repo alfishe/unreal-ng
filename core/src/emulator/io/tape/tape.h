@@ -379,6 +379,13 @@ public:
     /// region <Tape control methods>
 public:
     void reset();
+
+private:
+    /// reset() without its TTD rewind marker when `markRewind` is false: a media change resets the deck under the
+    /// media manager's lock, where the TTD session must not be entered (the change itself is its session event)
+    void ResetDeck(bool markRewind);
+
+public:
     void startTape();
     void stopTape();
 
@@ -450,6 +457,9 @@ public:
     /// plays `image` from its first block (the medium keeps owning it).
     /// `sourcePath` is mirrored into coreState.tapeFilePath for display
     void AttachImage(const TapeImage* image, const std::string& sourcePath, const std::string& formatId);
+    /// The tape slot's Landed, out of the media manager's lock: a seek and a play asked for while the tape was on its
+    /// way run now (they record TTD markers, which AttachImage, under that lock, must not)
+    void StartQueuedTransport();
     /// The tape slot takes the medium out: the deck stops, the image is gone
     void DetachImage();
     bool HasAttachedImage() const { return _attachedImage != nullptr; }

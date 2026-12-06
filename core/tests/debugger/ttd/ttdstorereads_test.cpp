@@ -157,8 +157,8 @@ protected:
     {
         EXPECT_FALSE(_emulator->IsPaused()) << after;
         const uint64_t& frame = _context->emulatorState.frame_counter;
-        const uint64_t from = frame;
-        EXPECT_TRUE(TestWait::For([&] { return frame > from; }, std::chrono::seconds(10))) << after;
+        const uint64_t from = LiveRead(frame);
+        EXPECT_TRUE(TestWait::For([&] { return LiveRead(frame) > from; }, std::chrono::seconds(10))) << after;
     }
 };
 }  // namespace

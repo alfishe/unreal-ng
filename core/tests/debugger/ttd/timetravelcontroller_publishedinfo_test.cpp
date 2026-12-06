@@ -214,7 +214,7 @@ TEST_F(TimeTravelController_PublishedInfo_Test, AutomationReadsWhileTheLoopRecor
 
     const auto waitFrames = [this](uint64_t frames) {
         const uint64_t target = LiveRead(_context->emulatorState.frame_counter) + frames;
-        return TestWait::For([&] { return _context->emulatorState.frame_counter >= target; },
+        return TestWait::For([&] { return LiveRead(_context->emulatorState.frame_counter) >= target; },
                              std::chrono::milliseconds(5000));
     };
     for (int cycle = 0; cycle < 4; ++cycle)

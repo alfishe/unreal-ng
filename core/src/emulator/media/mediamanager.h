@@ -365,6 +365,7 @@ private:
         std::optional<uint32_t> swapDelayMs;  ///< config override of the slot's default
         bool writeMarkedThisFrame = false;    ///< the medium's version moved for this frame's writes
         bool writeEventThisFrame = false;     ///< a TTD marker already recorded this frame
+        bool landedPending = false;           ///< attached; the slot's Landed is due (ApplyPending, out of the lock)
         uint64_t writtenFrames = 0;           ///< the medium's changes since it came in (its version's count)
         uint32_t lineage = 0;                 ///< this insert of the medium (a version names it: VersionOf)
         MediaUndoLog undo;                    ///< the units before each change while a TTD history exists
