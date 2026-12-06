@@ -260,6 +260,14 @@ private:
         std::unique_ptr<CRTBeamModel> model;  ///< the shader models (crt-lottes, ...)
         QImage frame;
         std::vector<QImage> spares;  ///< frames a recording held: drawn into again once it lets them go
+        /// What `frame` was composed from (CRTRenderer path only): the same picture at the same layout and CRT
+        /// settings composes the same frame, so a still screen or a repaint for the HUD on top skips the work
+        std::vector<uint8_t> composedPicture;
+        QSize composedOut;
+        QRect composedSource;
+        QSize composedFrameSize;
+        uint64_t composedRevision = 0;
+        bool composedValid = false;
     };
     bool composePicture(Composer& composer, const QImage& picture, QSize pixels);
     Composer _windowComposer;
@@ -269,6 +277,7 @@ private:
     std::vector<RecordingPicture> _recordPictures;  ///< painted frames the recorder has not taken yet
     bool _crtEnabled = false;
     CRTProfileParams _crtParams;
+    uint64_t _crtRevision = 0;  ///< bumped on every change of _crtEnabled / _crtParams (Composer reuse)
 
     MouseCaptureController* _mouseCapture = nullptr;  // host mouse capture (owned by DeviceScreenWrapper)
 };
