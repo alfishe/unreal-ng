@@ -296,6 +296,7 @@ void MediaManager::RegisterSlot(IMediaSlot& slot)
         state.attached = std::move(parked->second);
         _parked.erase(parked);
         slot.Attach(*state.attached);
+        state.landedPending = true;
         slot.SetWriteProtectSwitch(state.writeProtect);
         Post(NC_MEDIA_INSERTED, id, state.attached.get());
         return;
@@ -815,6 +816,7 @@ MediaTransferReport MediaManager::AdoptMediaSet(MediaTransfer transfer)
             if (CdImage* cd = state.attached->Cd())
                 cd->BindReadJournal(&_readJournal, entry.slotId);
             state.slot->Attach(*state.attached);
+            state.landedPending = true;
             state.slot->SetWriteProtectSwitch(state.writeProtect);
             state.changedUnits = state.attached->ChangedUnits();
             state.changes = state.attached->DescribeChanges();
@@ -1123,6 +1125,7 @@ void MediaManager::NoteChangeLanded(const std::string& slotId, const std::string
 void MediaManager::ApplyPending()
 {
     std::vector<std::unique_ptr<Medium>> retired;
+    std::vector<IMediaSlot*> landed;
     {
         std::lock_guard<std::recursive_mutex> lock(_mutex);
         const ttd::ITimeTravelHooks* ttd = _context ? _context->pTimeTravelHooks : nullptr;
@@ -1135,8 +1138,19 @@ void MediaManager::ApplyPending()
             if (state.attached)
                 if (SessionWriteMap* session = state.attached->Session())
                     session->Tick();
+            if (state.landedPending)
+            {
+                state.landedPending = false;
+                if (state.attached && state.slot)
+                    landed.push_back(state.slot);
+            }
         }
     }
+    // Out of _mutex: a landed slot may enter the TTD session (a queued tape play records its marker), whose lock is
+    // held while the TTD reads the media versions here - the reverse order. This runs on the emulation thread at the
+    // frame boundary; a slot unregisters with that thread held (its device goes), so the pointers stay valid
+    for (IMediaSlot* slot : landed)
+        slot->Landed();
     for (auto& old : retired)
         Retire(std::move(old));
     _applied.notify_all();
@@ -1659,6 +1673,7 @@ void MediaManager::ApplySlot(const std::string& slotId, SlotState& state, std::v
         if (CdImage* cd = state.attached->Cd())
             cd->BindReadJournal(&_readJournal, slotId);
         state.slot->Attach(*state.attached);
+        state.landedPending = true;
         state.slot->SetWriteProtectSwitch(state.writeProtect);
         state.changedUnits = state.attached->ChangedUnits();
         state.landedFrame = _context ? _context->emulatorState.frame_counter : 0;
@@ -2660,6 +2675,7 @@ void MediaManager::FollowReplay()
         else if (state.attached)
         {
             state.slot->Attach(*state.attached);
+            state.landedPending = true;
             state.slot->SetWriteProtectSwitch(state.writeProtect);
             // Back live before the medium came in (a recording resumed from the past): it is in from here
             if (!inHistory && frame < state.landedFrame)

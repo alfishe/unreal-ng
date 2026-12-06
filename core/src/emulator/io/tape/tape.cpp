@@ -221,13 +221,17 @@ static bool ReadTapeFile(const std::string& path, std::vector<uint8_t>& bytes)
 
 void Tape::AttachImage(const TapeImage* image, const std::string& sourcePath, const std::string& formatId)
 {
-    // A media change: the manager refuses it while a TTD recording runs
-    reset();
+    // A media change (the manager's own session event): no rewind marker, this runs under the media lock
+    ResetDeck(false);
     _attachedImage = image;
     _attachedPath = sourcePath;
     _attachedFormatId = formatId;
     _attachGeneration++;
     _context->coreState.tapeFilePath = sourcePath;
+}
+
+void Tape::StartQueuedTransport()
+{
     // A seek asked for while this tape was on its way: the cursor goes there first
     const size_t seek = _seekWhenAttached;
     _seekWhenAttached = SIZE_MAX;
@@ -245,7 +249,7 @@ void Tape::AttachImage(const TapeImage* image, const std::string& sourcePath, co
 
 void Tape::DetachImage()
 {
-    reset();
+    ResetDeck(false);  // as AttachImage
     _attachedImage = nullptr;
     _attachedPath.clear();
     _attachedFormatId.clear();
@@ -903,6 +907,11 @@ void Tape::ResumePlaybackFromPause()
 
 void Tape::reset()
 {
+    ResetDeck(true);
+}
+
+void Tape::ResetDeck(bool markRewind)
+{
     // Phase 2 Item 6 - distinguish "user-driven rewind" from "system-level
     // reset". The constructor calls reset() before _context is fully wired;
     // CLI/WebAPI rewind calls it after pausing the emulator. Recording is
@@ -930,7 +939,7 @@ void Tape::reset()
     // Phase 2 Item 6 - only record a rewind marker when reset() actually
     // changes tape state mid-session. A no-op reset (constructor, system
     // reset before any session) must not pollute the journal.
-    if (wasStarted && _context && _context->pTimeTravelHooks)
+    if (markRewind && wasStarted && _context && _context->pTimeTravelHooks)
         _context->pTimeTravelHooks->RecordExternalEvent(
             ttd::TTDExternalEventKind::TapeControl, "tape rewind");
 

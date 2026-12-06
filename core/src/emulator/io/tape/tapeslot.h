@@ -31,6 +31,7 @@ public:
     const SlotDescriptor& Descriptor() const override { return _descriptor; }
     void Attach(Medium& medium) override;
     void Detach() override;
+    void Landed() override;
 
 private:
     EmulatorContext* _context = nullptr;
