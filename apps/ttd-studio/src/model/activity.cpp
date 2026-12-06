@@ -231,6 +231,7 @@ void Activity::OnSessionChanged(unsigned changes)
     if (!_bucketsKey.isEmpty() && _bucketsKey != key)
     {
         _buckets = {};
+        _defaultCounters = DefaultCounters(_buckets);
         _bucketsKey.clear();
         _askedFrom = _askedTo = -1;
         _askedColumns = 0;
@@ -309,6 +310,10 @@ void Activity::Pump()
     const qint64 to = std::min(lastFrame, wantTo + (wantTo - wantFrom + 1));
     const auto columns = static_cast<qint64>(std::max(1, _wantColumns)) * (to - from + 1) / (wantTo - wantFrom + 1);
     const int limit = static_cast<int>(std::clamp<qint64>(columns, 1, kMaxBuckets));
+    // The same call answered for this lineage: its answer is the best there is (a view wider than kMaxBuckets * 3 px
+    // stays coarser than wanted; it was asked again on every answer)
+    if (_bucketsKey == key && from == _askedFrom && to == _askedTo && limit == _askedColumns)
+        return;
     _askedFrom = from;
     _askedTo = to;
     _askedColumns = limit;
@@ -329,6 +334,7 @@ void Activity::Pump()
         }
         else
             _buckets = {};
+        _defaultCounters = DefaultCounters(_buckets);
         _bucketsKey = key;
         emit changed();
         Pump();

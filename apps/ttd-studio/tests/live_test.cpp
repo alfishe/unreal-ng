@@ -7,15 +7,14 @@
 //   #9000 "lives" = 5 at the start; in the frame the counter #9002 reaches 100, #8032 LD (#9000),A stores 0 there
 //   (A = (#9001) - 5: a load and a subtraction, so the cause chain has links to follow);
 //   in the frame the counter reaches 60, #8024 LDIR copies #0000-#07FF to #6000-#67FF.
+#include "livesupport.h"
 #include "model/causechain.h"
 #include "model/finder.h"
 #include "model/memorymap.h"
 #include "model/session.h"
 #include "model/watches.h"
-#include "net/connection.h"
 #include "widgets/timelineview.h"
 
-#include <QEventLoop>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -35,77 +34,17 @@ constexpr int kBadWriter = 0x8032;
 constexpr int kCopyFrom = 0x6000;
 constexpr int kCopyTo = 0x67FF;
 constexpr int kLdir = 0x8024;
-constexpr int kWaitMs = 30000;
-
-QString Env(const char* name)
-{
-    return qEnvironmentVariable(name);
-}
+using live::kWaitMs;
+using live::Env;
+using live::Skip;
 
 /// The studio attached to the script's instance, the models it uses
-struct Live
+struct Live : live::LiveBase
 {
-    StudioConnection connection;
-    Session session{connection};
     Finder finder{session, connection};
     CauseChain why{session, connection};
     Watches watches{session, connection};
     MemoryMap memory{session, connection};
-
-    Live()
-    {
-        session.SetPreferredInstance(Env("UNREAL_STUDIO_LIVE_INSTANCE"));
-        connection.Start(Env("UNREAL_STUDIO_LIVE_URL"));
-    }
-
-    /// Attached, the position known (the recording stopped: the history is there)
-    bool Ready()
-    {
-        return QTest::qWaitFor([this] { return session.Attached() && session.GetPosition().valid; }, kWaitMs);
-    }
-
-    /// One verb asked directly (no model): the answer's body, status in `status`
-    QJsonValue Call(const QString& method, const QString& tail, const QJsonValue& body = {}, int* status = nullptr)
-    {
-        QJsonValue answer;
-        int code = -1;
-        connection.Call(method, session.Route(tail), body, [&](int s, const QJsonValue& b) {
-            code = s;
-            answer = b;
-        });
-        if (!QTest::qWaitFor([&] { return code >= 0; }, kWaitMs))
-            code = 0;  // no answer: as not connected
-        if (status != nullptr)
-            *status = code;
-        return answer;
-    }
-
-    /// The playhead there (the machine detached at that moment: at the first instruction boundary from it)
-    bool SeekTo(qint64 frame, qint64 tinframe = 0)
-    {
-        session.SeekExact(frame, tinframe);
-        return QTest::qWaitFor(
-            [&] {
-                const Position& p = session.GetPosition();
-                return p.frame == frame && p.tinframe >= tinframe && p.state == QLatin1String("detached") &&
-                       session.TargetFrame() == frame;
-            },
-            kWaitMs);
-    }
-
-    /// Where the playhead is (a failure's message)
-    std::string Where()
-    {
-        const Position& p = session.GetPosition();
-        return QStringLiteral("at %1:%2 (target %3), %4 .. %5, %6")
-            .arg(p.frame)
-            .arg(p.tinframe)
-            .arg(session.TargetFrame())
-            .arg(p.first)
-            .arg(p.end)
-            .arg(p.state)
-            .toStdString();
-    }
 
     /// A search through the studio's Finder, to its end
     bool Find(const FindQuery& query, Finder::Mode mode)
@@ -124,11 +63,6 @@ struct Live
         return bytes.isEmpty() ? -1 : static_cast<unsigned char>(bytes[0]);
     }
 };
-
-bool Skip()
-{
-    return Env("UNREAL_STUDIO_LIVE_URL").isEmpty();
-}
 
 FindQuery LivesBecomeZero()
 {

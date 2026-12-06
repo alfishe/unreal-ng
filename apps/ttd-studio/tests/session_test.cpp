@@ -313,6 +313,24 @@ TEST(TtdStudioSession, ThePictureIsTheLastFinishedFrame)
     EXPECT_EQ(connection.calls[asked.first()].body.toObject().value("frame").toInteger(), 499);
 }
 
+/// Recording (the position moves, the run state not heard yet): the live picture; a screen-at would pause the
+/// recording (plan A2)
+TEST(TtdStudioSession, ARecordingShowsTheLivePictureNeverAScreenAt)
+{
+    Attached a;
+    const int before = a.connection.Count("ttd/screen-at");
+    QJsonObject recording = PositionValue(600, 0, 600);
+    recording["state"] = "recording";
+    recording["paused"] = false;
+    a.connection.Push("ttd.position", kId, recording);
+    recording["frame"] = 610;
+    recording["end"] = 610;
+    a.connection.Push("ttd.position", kId, recording);
+    ASSERT_FALSE(a.session.MachineRunning()) << "the run state topic not heard";
+    EXPECT_EQ(a.connection.Count("ttd/screen-at"), before);
+    EXPECT_GE(a.connection.Count("capture/screen"), 1);
+}
+
 /// 1x in the history: the machine itself plays (a plain resume, heard), not a train of seeks; a seek while it
 /// plays stops it first
 TEST(TtdStudioSession, OneTimesPlaysTheMachineInRealTime)

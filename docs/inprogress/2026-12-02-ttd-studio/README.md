@@ -62,7 +62,20 @@ Owner decisions (2026-12-02):
 - R6. Machine timing comes from the session (`fps`, T per frame, T per line from `ttd position` / `status`), never a
   hard-coded 48K / Pentagon table.
 - R7a. Native and fast: C++ / Qt Widgets only. The timeline, lanes, filmstrip and monitors are custom widgets painted with `QPainter` (dirty-rect repaints, cached pixmaps per lane, no per-item objects). No QML, no Qt WebEngine / webview, no `QGraphicsScene`. Target: a full timeline repaint under 4 ms at 2560 px width on the build hosts.
-- R7. Zero warnings on gcc / clang / MSVC / MinGW; runs on macOS, Linux, Windows.
+  **Measured (2026-12-05, `TtdStudioLiveSession.R7aRepaintAt2560Px`):** an expanded 2560x900 timeline with every block
+  filled, offscreen, 60 renders. First measurement: median 3.75 ms on macOS and 11-13 ms on the Linux build host at
+  device pixel ratio 1; 41 ms on macOS (spikes to 325 ms) and 28-34 ms on Linux at ratio 2. A profile (perf, then a
+  breakdown with the variants interleaved on one pinned core) found the frame in four places, each fixed: the
+  Counters block drew a `fillRect` per bucket and row (3 ms; the bars are now written into one image per row), the
+  filmstrip scaled every picture smoothly on every paint (the pictures are now scaled to their cell once and kept
+  while shown), the memory grid was scaled on every paint (now once per grid and zoom), and most of the widget was
+  filled twice (the strip and the blocks fill their own background). After: 3.5-3.75 ms on macOS and 4.9-5.7 ms on
+  the Linux host (load average 47-56 during the runs) at ratio 1; 8.2-9.2 ms (max 18 ms) on macOS and 15-16 ms on
+  Linux at ratio 2. On the Linux host one fill of the whole widget costs 1.3 ms, so under 4 ms there needs the
+  unchanged parts cached between paints (open).
+- R7. Zero warnings on gcc / clang / MSVC / MinGW; runs on macOS, Linux, Windows. **Verified (2026-12-05):**
+  `unreal-ttd-studio` and its tests build with zero warnings on MSVC and MinGW (as well as clang on macOS and gcc on
+  Linux), and the offline tests pass on all four.
 
 ### Constraints
 
@@ -74,15 +87,29 @@ Owner decisions (2026-12-02):
 ### Acceptance criteria
 
 - A1. Attach to a running instance with a recording: the lanes show the trunk and every branch with correct fork
-  points and lengths; the playhead follows the machine within one topic event.
+  points and lengths; the playhead follows the machine within one topic event. **Accepted live (2026-12-05)** on a
+  50k-frame trunk with three forks (one of them nested): the table equals `ttd/branches`, a lane per branch from its
+  fork, each direct seek seen within one `ttd.position` event.
 - A2. Skimming the filmstrip while a machine records sends no `screen-at` and does not pause the recording
   (`recording_paused` stays false, the machine's fps and `/ttd/position` latency unchanged; checked over WebAPI).
+  **Accepted live (2026-12-05):** 30 zooms and pointer moves over the filmstrip while recording, no `screen-at`,
+  `recording_paused` false, 48.5-49.1 fps before and 48.3-49.3 during. The first run found a bug: the Program
+  monitor asked `screen-at` when a recording's position came before its `run.state` (the recording parked, 0 fps);
+  the monitor now takes the live picture whenever the position says recording.
 - A3. Scrub and play backward at 1x / 4x / 16x on a 50k-frame session without the studio's UI thread blocking on a
-  call (every call is asynchronous).
+  call (every call is asynchronous). **Accepted live (2026-12-05):** -1x / -4x / -16x from the trunk's end move the
+  playhead back about 146 / 585 / 2340 frames in 3 s; the UI thread's longest stall (a 1 ms timer's worst gap)
+  12-18 ms on the Linux build host, 27-43 ms on macOS before the R7a fixes and 16-18 ms after (painting, no call
+  waited on).
 - A5. Every studio action has a verb an MCP test drives (`tools/verification/mcp/`).
 - A8. A new window shows the lanes and the filmstrip only and makes no calls but the branch table and thumbnails;
   expanding shows the blocks, a hidden block makes no calls; a counter's bars equal the `timeline` bucket values
-  of the same window.
+  of the same window. **Accepted live (2026-12-05):** a new collapsed window asks only what attaching reads
+  (position, branches, bookmarks, input holds, markers, the watch list) and the filmstrip's `screen-at`, no block's
+  verb; expanded, the Counters' buckets equal a direct `timeline` call of the same window; hidden blocks ask nothing.
+  Found on the way and fixed: the Watches block read `memory-series` while collapsed (the values are now read only
+  while the block is open, a missed change read once on opening), and a view wider than 500 x 3 px asked the same
+  `timeline` window again after each answer (the verb's 500-bucket cap never met the wanted resolution).
 - A9. On a recording of a tape load, the memory block lights the loaded range in the frames the loader wrote it
   (checked against `coverage scan --kind written`), and a click on a lit cell lands on a write in that band.
   **Accepted live (2026-12-05)** with a scripted copy (`LDIR` of 2 KB in one frame) in place of a tape loader: the
@@ -95,9 +122,11 @@ Owner decisions (2026-12-02):
   survives `ttd dump` + `ttd load` and an MCP `time_travel watches` sees what the studio added. **Accepted live
   (2026-12-05):** the changes against `memory-at` at every frame start, the list through `GET ttd/watches` (the verb
   MCP forwards to).
-- Live acceptance of A6, A7, A9: `tools/verification/ttd-studio/live_acceptance.py` records a scripted program on a
-  Pentagon (offscreen `unreal-qt`) and runs `unreal-ttd-studio-tests --gtest_filter='TtdStudioLive*'` against it: the
-  studio's models over a real WebSocket, each answer compared with the verb asked directly. The cpu space of the
+- Live acceptance of A1, A2, A3, A6, A7, A8, A9 and the R7a measurement: `tools/verification/ttd-studio/live_acceptance.py`
+  records a scripted program on a Pentagon (offscreen `unreal-qt`) and runs `unreal-ttd-studio-tests
+  --gtest_filter='TtdStudioLive.*'` against it, then records a 50k-frame trunk with three forks and runs
+  `TtdStudioLiveSession.*`: the studio's models over a real WebSocket, each answer compared with the verb asked
+  directly. Green on the Linux build host (three runs) and on macOS. The cpu space of the
   Memory block reads nothing on a session loaded from a file (no CPU mapping kept; *Automatic* shows the pages), so
   A9 runs before A7's load.
 
@@ -424,7 +453,8 @@ Each phase: build, its tests, the live MCP scripts for any new verb; land per ph
 - Core: each new verb's tests on synthetic sessions (`core/tests/_helpers/ttd*`).
 - Live: an MCP script per new verb; one studio smoke run offscreen on the Linux host (attach, read; S8 / S9: a
   recording with a scripted bad value, a search, a Why and a watch, checked against the verbs' own answers):
-  `tools/verification/ttd-studio/live_acceptance.py` (A6, A7, A9; 2026-12-05).
+  `tools/verification/ttd-studio/live_acceptance.py` (A6, A7, A9; A1, A2, A3, A8 and the R7a measurement since
+  2026-12-05).
 - No pixel compares across platforms ([test rules](../../../core/tests/README.md)): count calls, thumbnails, rows.
 
 ## 11. Open questions (for the owner, when the phase comes)
