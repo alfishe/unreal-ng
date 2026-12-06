@@ -665,8 +665,10 @@ void ScriptCallbackManager::Account(uint32_t id, uint32_t us, bool failed, const
         const bool over = us > entry.spec.budgetUs;
         if ((!over && !aborted) || entry.state.load() != CallbackState::Active)
             return;
-        // the machine's frame read live: the report comes on the script's thread while the machine runs on
-        const uint64_t frame = _context != nullptr ? LiveRead(_context->emulatorState.frame_counter) : 0;
+        // The report comes on the script's thread while the machine runs on: the frame its thread published
+        const uint64_t frame = _context == nullptr ? 0
+                               : _context->pCore ? _context->pCore->BoundaryFrame()
+                                                 : _context->emulatorState.frame_counter;
         if (over)
         {
             stats.overruns++;

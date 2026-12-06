@@ -148,17 +148,17 @@ protected:
     {
         const uint64_t from = Frame();
         _emulator->StartAsync();
-        const uint64_t& frame = _context->emulatorState.frame_counter;
-        ASSERT_TRUE(TestWait::For([&] { return _emulator->IsRunning() && LiveRead(frame) >= from + frames; },
+        const auto frame = [&] { return _context->pCore->BoundaryFrame(); };
+        ASSERT_TRUE(TestWait::For([&] { return _emulator->IsRunning() && frame() >= from + frames; },
                                   std::chrono::seconds(10)));
     }
     /// The machine went on after a read: not paused, and frames keep ending
     void ExpectRunsOn(const char* after)
     {
         EXPECT_FALSE(_emulator->IsPaused()) << after;
-        const uint64_t& frame = _context->emulatorState.frame_counter;
-        const uint64_t from = LiveRead(frame);
-        EXPECT_TRUE(TestWait::For([&] { return LiveRead(frame) > from; }, std::chrono::seconds(10))) << after;
+        const auto frame = [&] { return _context->pCore->BoundaryFrame(); };
+        const uint64_t from = frame();
+        EXPECT_TRUE(TestWait::For([&] { return frame() > from; }, std::chrono::seconds(10))) << after;
     }
 };
 }  // namespace
@@ -396,7 +396,7 @@ TEST_F(TTDStoreReads_Test, AMachinePlayingTheHistoryPlaysOnAfterScreenAt)
     ASSERT_TRUE(screen.Ok()) << screen.message;
     ExpectRunsOn("screen-at");
     EXPECT_EQ(_ttd->GetState(), TTDSessionState::Detached) << "still on the history's line";
-    EXPECT_LT(Frame(), first + 30) << "the read did not move the position to its frame";
+    EXPECT_LT(_context->pCore->BoundaryFrame(), first + 30) << "the read did not move the position to its frame";
 }
 
 // Runtime: ~200 ms, boot-bound (the loop at real speed, as above)

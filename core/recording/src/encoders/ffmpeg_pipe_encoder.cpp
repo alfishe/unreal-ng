@@ -74,8 +74,12 @@ void FFmpegPipeEncoder::markWriterStarting()
 bool FFmpegPipeEncoder::createTempDir()
 {
 #ifndef _WIN32
-    // Unix: create temp dir with mkdtemp
-    std::string templatePath = "/tmp/unreal-rec-XXXXXX";
+    // Unix: create temp dir with mkdtemp, in the temp directory of the process (TMPDIR: a test's scratch folder)
+    std::error_code ec;
+    std::filesystem::path base = std::filesystem::temp_directory_path(ec);
+    if (ec || base.empty())
+        base = "/tmp";
+    std::string templatePath = (base / "unreal-rec-XXXXXX").string();
     std::vector<char> tmpl(templatePath.begin(), templatePath.end());
     tmpl.push_back('\0');
 
@@ -1748,6 +1752,9 @@ bool FFmpegPipeEncoder::startSegment(uint32_t width, uint32_t height)
 
     if (_inProcessNvenc)
     {
+        // Starting too: opening an encode session takes seconds while other sessions hold the GPU, and a Stop that
+        // took it for a stuck writer cancelled it after its first frame (the rest of the queue lost, no error)
+        markWriterStarting();
         if (startNvencSegment())
         {
             _segmentWidth = width;

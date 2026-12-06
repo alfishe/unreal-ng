@@ -24,6 +24,7 @@
 #include "emulator/emulatorcontext.h"
 #include "emulator/memory/memory.h"
 #include "sysdefs.h"
+#include "emulator/cpu/core.h"
 
 class TimeTravelController_PublishedInfo_Test : public ::testing::Test
 {
@@ -199,7 +200,7 @@ TEST_F(TimeTravelController_PublishedInfo_Test, AutomationReadsWhileTheLoopRecor
 
             // The list / query endpoints park the machine for their run: at most
             // once per emulated frame, or a client spinning on them would starve it
-            const uint64_t frame = LiveRead(_context->emulatorState.frame_counter);
+            const uint64_t frame = _context->pCore->BoundaryFrame();
             if (frame != lastQueryFrame)
             {
                 lastQueryFrame = frame;
@@ -213,8 +214,8 @@ TEST_F(TimeTravelController_PublishedInfo_Test, AutomationReadsWhileTheLoopRecor
     }, [&] { done = true; });  // an ASSERT below returning early stops and joins it
 
     const auto waitFrames = [this](uint64_t frames) {
-        const uint64_t target = LiveRead(_context->emulatorState.frame_counter) + frames;
-        return TestWait::For([&] { return LiveRead(_context->emulatorState.frame_counter) >= target; },
+        const uint64_t target = _context->pCore->BoundaryFrame() + frames;
+        return TestWait::For([&] { return _context->pCore->BoundaryFrame() >= target; },
                              std::chrono::milliseconds(5000));
     };
     for (int cycle = 0; cycle < 4; ++cycle)

@@ -284,8 +284,8 @@ TEST_F(TTD_InputPlayback_Test, HostInputFromAnotherThreadReplaysExactly)
 
     const auto waitFrames = [this](uint64_t frames)
     {
-        const uint64_t target = LiveRead(_context->emulatorState.frame_counter) + frames;
-        TestWait::For([this, target] { return LiveRead(_context->emulatorState.frame_counter) >= target; },
+        const uint64_t target = _context->pCore->BoundaryFrame() + frames;
+        TestWait::For([this, target] { return _context->pCore->BoundaryFrame() >= target; },
                       std::chrono::seconds(30));
     };
     waitFrames(kBootFrames);

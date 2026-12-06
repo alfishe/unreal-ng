@@ -34,6 +34,7 @@
 #include "emulator/sound/chips/neogs/neogsmedia.h"
 #include "emulator/sound/chips/neogs/soundchip_neogs.h"
 #include "emulator/sound/soundmanager.h"
+#include "emulator/cpu/core.h"
 
 namespace
 {
@@ -259,8 +260,8 @@ TEST_F(NeoGSMedia_Test, EjectAndInsertStormWhileTheCardReadsTheSdCard)
         queued += r == NeoGSMediaResult::Queued ? 1 : 0;
         // Restart the loader so it reads the card again (also on the machine thread)
         _ctx->pTimeTravelController->SubmitMachineTask([this] { card()->resetCard(); });
-        const uint64_t frame = LiveRead(_ctx->emulatorState.frame_counter);
-        ASSERT_TRUE(TestWait::For([&] { return LiveRead(_ctx->emulatorState.frame_counter) > frame; })) << "request " << i;
+        const uint64_t frame = _ctx->pCore->BoundaryFrame();
+        ASSERT_TRUE(TestWait::For([&] { return _ctx->pCore->BoundaryFrame() > frame; })) << "request " << i;
     }
     ASSERT_TRUE(TestWait::For([this] { return !_ctx->HasStepWork(EmulatorContext::kStepWorkTtdInput); }));
     ASSERT_TRUE(_ctx->pMediaManager->WaitApplied(SoundChip_NeoGS::SD_SLOT_ID, ScaledMs(2000)));

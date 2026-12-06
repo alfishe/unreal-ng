@@ -20,6 +20,7 @@
 #include "emulator/emulatorcontext.h"
 #include "emulator/execution/executionarbiter.h"
 #include "emulator/memory/memory.h"
+#include "emulator/cpu/core.h"
 
 namespace
 {
@@ -56,8 +57,8 @@ protected:
         ASSERT_TRUE(ttd->StartRecording());
         ASSERT_TRUE(ttd->AddBookmark(ttd->SessionEndPosition(), "here"));
         _emulator->StartAsync();
-        const uint64_t& frame = _emulator->GetContext()->emulatorState.frame_counter;
-        ASSERT_TRUE(TestWait::For([&] { return _emulator->IsRunning() && LiveRead(frame) > 3; }, std::chrono::seconds(10)));
+        const auto frame = [&] { return _emulator->GetContext()->pCore->BoundaryFrame(); };
+        ASSERT_TRUE(TestWait::For([&] { return _emulator->IsRunning() && frame() > 3; }, std::chrono::seconds(10)));
     }
 
     /// 200 reads of the end and the bookmarks from this thread (not the machine's): no request reaches the arbiter,
@@ -65,14 +66,14 @@ protected:
     template <class TTD>
     void ReadWithoutPark(TTD* ttd)
     {
-        const uint64_t& frame = _emulator->GetContext()->emulatorState.frame_counter;
+        const auto frame = [&] { return _emulator->GetContext()->pCore->BoundaryFrame(); };
         const uint64_t before = Applied();
         uint64_t lastEnd = 0;
         for (int i = 0; i < 200; i++)
         {
             const ttd::TTDTimePoint end = ttd->SessionEndPosition();
             EXPECT_GE(end.frame, lastEnd) << "the end only moves forward";
-            EXPECT_LE(end.frame, frame);
+            EXPECT_LE(end.frame, frame());
             lastEnd = end.frame;
             ttd::TTDBookmark bookmark;
             EXPECT_TRUE(ttd->FindBookmark("here", bookmark));

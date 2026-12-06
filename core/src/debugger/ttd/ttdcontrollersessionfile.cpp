@@ -851,7 +851,7 @@ void TimeTravelController::CommitLoadedBranches(const std::function<void(const s
         _lines.resize(std::max<size_t>(_lines.size(), line + 1));
         _lines[line] = std::make_unique<ControllerLine>();
         _engine->ViewLine(line);
-        _line = _lines[line].get();
+        SetActiveLine(_lines[line].get());
         _viewId = line;
         _tip = line;
         const auto coverage = _loadedBranches.coverage.find(line);
@@ -880,7 +880,7 @@ void TimeTravelController::CommitLoadedBranches(const std::function<void(const s
     _lastVisited.assign(_lines.size(), std::nullopt);
     _branchTrail.clear();
     _engine->ViewLine(tip);
-    _line = _lines[tip].get();
+    SetActiveLine(_lines[tip].get());
     _viewId = tip;
     PublishLineage();
 }

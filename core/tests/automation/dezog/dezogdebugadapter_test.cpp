@@ -1105,13 +1105,13 @@ TEST_F(DezogHistory_test, HistoryStaysCoherentAfterPreSessionFreeRun128K)
     // Pre-session execution: real ROM frames + interrupts on the paged model.
     // Inline instance, so the fixture helper does not apply - same shape.
     {
-        EmulatorState& st = emulator->GetContext()->emulatorState;
-        const uint64_t target = st.frame_counter + 15;
+        const uint64_t target = emulator->GetContext()->pCore->BoundaryFrame() + 15;
         emulator->Resume();
-        const bool reached =
-            TestWait::For([&] { return LiveRead(st.frame_counter) >= target; }, std::chrono::milliseconds(5000));
+        const bool reached = TestWait::For([&] { return emulator->GetContext()->pCore->BoundaryFrame() >= target; },
+                                           std::chrono::milliseconds(5000));
         emulator->Pause();
-        ASSERT_TRUE(reached) << "128K pre-session free run stalled at frame " << st.frame_counter;
+        ASSERT_TRUE(reached) << "128K pre-session free run stalled at frame "
+                             << emulator->GetContext()->pCore->BoundaryFrame();
     }
 
     adapter.onSessionOpened();

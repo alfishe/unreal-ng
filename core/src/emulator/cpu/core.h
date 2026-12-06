@@ -85,8 +85,9 @@ protected:
     SoundManager::HostOutputHold _turboHostHold;
     /// Turbo is switched from the UI / automation threads and by the tape turbo controller on the machine's own
     std::mutex _turboHostHoldMutex;
-    /// frame_counter as of the last rollover (AdjustFrameCounters), published for BoundaryFrame
+    /// frame_counter as of the last frame boundary, published for BoundaryFrame
     std::atomic<uint64_t> _boundaryFrame{0};
+    void PublishBoundaryFrame() { _boundaryFrame.store(_state->frame_counter, std::memory_order_relaxed); }
 #ifdef ENABLE_RECORDING
     RecordingManager* _recordingManager = nullptr;
 #endif
@@ -259,8 +260,11 @@ public:
     void FinishCPUFrame();
     void AdjustFrameCounters();
 
-    /// The frame the emulation thread entered at its last frame rollover, for other threads (the operation log of a
-    /// change that does not hold the CPU). frame_counter itself is the emulation thread's own
+    /// frame_counter as published by the emulation thread at each frame boundary, for other threads: a status read
+    /// or a wait of a running machine (the operation log of a change that does not hold the CPU, a script callback's
+    /// overrun report, tests waiting for frames). frame_counter itself is the emulation thread's own; a read of it
+    /// while the machine runs is a data race. Equal to frame_counter while the machine runs; after a reset, a snapshot
+    /// load or a TTD restore made while the CPU was held it follows at the machine's next frame
     uint64_t BoundaryFrame() const { return _boundaryFrame.load(std::memory_order_relaxed); }
 
     // Event handlers

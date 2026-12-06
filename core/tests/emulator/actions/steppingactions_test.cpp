@@ -24,6 +24,7 @@
 #include "emulator/emulatorcontext.h"
 #include "emulator/execution/runpacer.h"
 #include "emulator/memory/memory.h"
+#include "emulator/cpu/core.h"
 
 using namespace actions;
 
@@ -366,7 +367,7 @@ protected:
         _emulator->EnableTurboMode();  // the frames only have to advance; nothing here looks at pixels
         _registry = std::make_unique<TestRegistry>(_emulator);
         _emulator->StartAsync();
-        ASSERT_TRUE(TestWait::For([&]() { return LiveRead(_emulator->GetContext()->emulatorState.frame_counter) > 1; }));
+        ASSERT_TRUE(TestWait::For([&]() { return _emulator->GetContext()->pCore->BoundaryFrame() > 1; }));
         _emulator->Pause();
         ASSERT_TRUE(TestWait::For([&]() {
             const execution::Snapshot s = _emulator->GetArbiter().GetSnapshot();

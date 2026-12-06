@@ -28,6 +28,7 @@
 #include "emulator/media/mediamanager.h"
 #include "emulator/sound/soundmanager.h"
 #include "pch.h"
+#include "emulator/cpu/core.h"
 
 using namespace actions;
 
@@ -77,7 +78,7 @@ std::string Testdata(const char* relative)
 /// The started machine's frame counter
 uint64_t Frames(Emulator* emulator)
 {
-    return LiveRead(emulator->GetContext()->emulatorState.frame_counter);
+    return emulator->GetContext()->pCore->BoundaryFrame();
 }
 }  // namespace
 

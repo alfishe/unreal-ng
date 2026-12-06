@@ -23,6 +23,7 @@
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/mainloop.h"
+#include "emulator/cpu/core.h"
 
 namespace
 {
@@ -70,8 +71,8 @@ ThreadFacts FindThread(const std::string& prefix)
 /// Let the loop run a few frames (counted) so it samples its scheduling request at a frame start
 void LetFramesRun(Emulator* emulator)
 {
-    const uint64_t target = LiveRead(emulator->GetContext()->emulatorState.frame_counter) + 3;
-    EXPECT_TRUE(TestWait::For([&] { return emulator->GetContext()->emulatorState.frame_counter >= target; },
+    const uint64_t target = emulator->GetContext()->pCore->BoundaryFrame() + 3;
+    EXPECT_TRUE(TestWait::For([&] { return emulator->GetContext()->pCore->BoundaryFrame() >= target; },
                               std::chrono::seconds(5)));
 }
 }  // namespace
