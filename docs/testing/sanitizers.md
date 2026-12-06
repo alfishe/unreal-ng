@@ -264,6 +264,12 @@ the tests under `setarch -R` in a container with `seccomp=unconfined`. Running t
 `docker run --security-opt seccomp=unconfined ... setarch -R ./core-tests`. gcc also warns that TSan does not model
 `atomic_thread_fence` (`-Wtsan`); `cmake/Sanitize.cmake` keeps that a warning.
 
+What TSan cannot run is skipped under it (`TestTier::ThreadSanitizer()`, `core/tests/_helpers/testtier.h`), nothing
+else: NVENC in process on Linux. NVIDIA's `libnvcuvid` starts threads TSan never saw and signals a condition variable
+from one through glibc's old `pthread_cond_signal@GLIBC_2.2.5`, whose `calloc` crashes TSan's allocator (`SEGV` in
+`SizeClassAllocator64LocalCache::Allocate`, "nested bug in the same thread"): the two `FFmpegPipeEncoder_Test`
+hardware-encoder tests.
+
 It does find what it should: a shared `std::mt19937` drawn from two threads is reported as a data race in
 `mersenne_twister_engine::operator()` - the UUID duplicate bug in its pure form.
 

@@ -170,6 +170,10 @@ TEST(FFmpegPipeEncoder_Test, FixedFrame_RecordsOnTheHardwareEncoder)
 {
     if (FFmpegProbe::findFFmpeg().empty())
         GTEST_SKIP() << "ffmpeg not available on this machine";
+#if defined(__linux__)
+    if (TestTier::ThreadSanitizer())  // the probe itself would load the driver
+        GTEST_SKIP() << "NVENC in process under ThreadSanitizer: the driver's threads crash it (TestTier::ThreadSanitizer)";
+#endif
 
     const std::string file = TestPathHelper::GetUniqueTestScratchPath("ffmpeg-segments-hw") + ".mp4";
     EncoderConfig config;
@@ -217,6 +221,8 @@ TEST(FFmpegPipeEncoder_Test, FixedFrame_LinuxNvencEncodesInProcessInOrder)
 #if !defined(__linux__)
     GTEST_SKIP() << "the in-process NVENC stage is Linux's";
 #else
+    if (TestTier::ThreadSanitizer())
+        GTEST_SKIP() << "NVENC in process under ThreadSanitizer: the driver's threads crash it (TestTier::ThreadSanitizer)";
     if (FFmpegProbe::findFFmpeg().empty() || !NvencProbe::isAvailable())
         GTEST_SKIP() << "ffmpeg or an NVIDIA driver not available on this machine";
 
