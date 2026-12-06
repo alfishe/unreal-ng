@@ -292,6 +292,8 @@ void MainWindow::AddShortcuts()
     // The Shift key in the platform's notation, as the keycaps above write it ("⇧" on macOS, "Shift+" elsewhere)
     const QString shift = QKeySequence(Qt::SHIFT | Qt::Key_Left).toString(QKeySequence::NativeText).chopped(
         QKeySequence(Qt::Key_Left).toString(QKeySequence::NativeText).size());
+    const QString ctrl = QKeySequence(Qt::CTRL | Qt::Key_Left).toString(QKeySequence::NativeText).chopped(
+        QKeySequence(Qt::Key_Left).toString(QKeySequence::NativeText).size());
     hints.append({mouse, QStringLiteral("click / drag"), QStringLiteral("Move the playhead (a play goes on)")});
     hints.append({mouse, QStringLiteral("click a lane"), QStringLiteral("Switch to that branch there, select it")});
     hints.append({mouse, QStringLiteral("right-click a name"),
@@ -303,6 +305,8 @@ void MainWindow::AddShortcuts()
     hints.append({mouse, QStringLiteral("wheel on the tree"), QStringLiteral("Scroll the lanes")});
     hints.append({mouse, QStringLiteral("drag a watch's name"), QStringLiteral("Move the watch to another row")});
     hints.append({mouse, QStringLiteral("right-click a memory cell"), QStringLiteral("Watch that band, find a change or code in it")});
+    hints.append({mouse, ctrl + QStringLiteral("wheel on the memory map"), QStringLiteral("More or fewer address bands")});
+    hints.append({mouse, QStringLiteral("right-click a key's hold"), QStringLiteral("When the program read it (Find)")});
     hints.append({mouse, QStringLiteral("click a ruler diamond"), QStringLiteral("Go to that barrier (hover: what it is)")});
     hints.append({mouse, QStringLiteral("double-click ruler"), QStringLiteral("Fit the whole history")});
     hints.append({mouse, QStringLiteral("right-click"), QStringLiteral("Mark and ruler menu")});

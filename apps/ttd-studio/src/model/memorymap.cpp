@@ -146,6 +146,8 @@ void MemoryMap::Reset()
 
 void MemoryMap::SetSpace(const QString& space)
 {
+    if (space != _space && space != QLatin1String("auto"))
+        _answeredSpace = space;
     if (space == _space)
         return;
     _space = space;
@@ -225,6 +227,8 @@ void MemoryMap::Pump()
                          if (status >= 200 && status < 300)
                          {
                              _grid = ParseActivity(body);
+                             if (!_grid.space.isEmpty())
+                                 _answeredSpace = _grid.space;
                              _error.clear();
                          }
                          else

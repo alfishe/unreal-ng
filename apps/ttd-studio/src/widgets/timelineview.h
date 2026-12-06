@@ -108,6 +108,7 @@ public:
     void EditWatch(int watch, const QString& address = QString(), const QString& space = QString(), int page = -1);
     /// The Memory block's cell menu (a right click on the grid): *Watch this band…* (its first byte)
     void MemoryCellMenu(const QPoint& global, int row);
+    void InputHoldMenu(const QPoint& global, const QPointF& at);
     /// Dragging a watch's name: the row it would land on (-1: no drag)
     [[nodiscard]] int WatchDropTarget() const
     {
@@ -229,6 +230,18 @@ public:
     [[nodiscard]] QString InputHoldText(int span) const;
     /// What the hover over the input block says: every hold of the pointed row under the pointer, one per line
     [[nodiscard]] QString InputTextAt(const QPointF& at) const;
+    /// Every hold of the pointed row under a point (indexes into Session::InputSpans)
+    [[nodiscard]] QVector<int> InputHoldsAt(const QPointF& at) const;
+    /// *When was it read?* on a ZX key's hold: the playhead just before the press, Find Key pressed from there (the
+    /// hit says when the program read it), the find bar filled; false for another device's hold
+    bool FindKeyRead(int span);
+    /// Ctrl+wheel over the Memory block: the bands doubled (steps > 0) or halved per step, within the bounds; false
+    /// when nothing changed
+    bool StepMemoryBands(int steps);
+    static constexpr int kMinBands = 16;  // over the CPU's 64 KB
+    static constexpr int kMaxBands = 256;
+    static constexpr int kMinPageBands = 2;  // per 16 KB page
+    static constexpr int kMaxPageBands = 32;
     /// The phase under a point of the Phases block (index into the phases), -1 none
     [[nodiscard]] int PhaseHit(const QPointF& at) const;
     /// What the hover over a phase says
@@ -410,7 +423,8 @@ private:
     Thumbnails* _thumbnails = nullptr;
     double _hoverX = -1;        // the pointer's x over the strip (-1: elsewhere)
     qint64 _cardFrame = -1;     // the hover card's frame (-1: no card)
-    double _header = 0;        // the branch tree's width (0: one branch, no tree)
+    double _header = 0;
+    int _bandWheel = 0;  // Ctrl+wheel over the Memory block: the angle not yet a notch        // the branch tree's width (0: one branch, no tree)
     double _scrollY = 0;       // the lanes scrolled up by this many pixels
     double _viewStart = 0;     // the frame at the left edge of the lanes
     double _framesPerPx = 1;   // zoom

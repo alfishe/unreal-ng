@@ -1064,16 +1064,16 @@ int TimelineView::InputHit(const QPointF& at) const
     return -1;
 }
 
-QString TimelineView::InputTextAt(const QPointF& at) const
+QVector<int> TimelineView::InputHoldsAt(const QPointF& at) const
 {
-    // Every hold of the pointed row under the pointer: a chord names each of its controls
+    // Every hold of the pointed row under the pointer (a chord: each of its controls)
+    QVector<int> holds;
     const int hit = InputHit(at);
     if (hit < 0)
-        return {};
+        return holds;
     const QVector<InputSpan>& spans = _session.InputSpans();
     const double frame = FrameAt(at.x());
     const double slack = 3 * _framesPerPx;
-    QStringList lines;
     for (const InputRow& row : _inputRows)
         if (row.spans.contains(hit))
             for (int index : row.spans)
@@ -1082,9 +1082,55 @@ QString TimelineView::InputTextAt(const QPointF& at) const
                 const double end = s.held ? static_cast<double>(_session.GetPosition().end) : static_cast<double>(s.to);
                 if (frame >= static_cast<double>(s.from) - slack &&
                     frame <= std::max(end, static_cast<double>(s.from)) + slack)
-                    lines.append(InputHoldText(index));
+                    holds.append(index);
             }
+    return holds;
+}
+
+QString TimelineView::InputTextAt(const QPointF& at) const
+{
+    QStringList lines;
+    for (int index : InputHoldsAt(at))
+        lines.append(InputHoldText(index));
     return lines.join(QLatin1Char('\n'));
+}
+
+bool TimelineView::FindKeyRead(int span)
+{
+    const QVector<InputSpan>& spans = _session.InputSpans();
+    if (_finder == nullptr || span < 0 || span >= spans.size() || spans[span].device != QLatin1String("keyboard"))
+        return false;
+    const InputSpan& s = spans[span];
+    // Find answers the first hit after the playhead: from just before the press (the press itself is the hit, with
+    // the moment the program read the key)
+    if (s.fromT > 0)
+        _session.SeekExact(s.from, 0);
+    else
+        _session.SeekExact(std::max<qint64>(0, s.from - 1), 0);
+    FindQuery query;
+    query.kind = QStringLiteral("key");
+    query.key = s.control;
+    query.pressed = true;
+    _finder->Find(query, Finder::Mode::Next);
+    emit findRequested(query);
+    return true;
+}
+
+void TimelineView::InputHoldMenu(const QPoint& global, const QPointF& at)
+{
+    const QVector<InputSpan>& spans = _session.InputSpans();
+    QMenu menu(this);
+    for (int index : InputHoldsAt(at))
+    {
+        const InputSpan& s = spans[index];
+        // find-event's key search reads the ZX keyboard's journal only
+        if (s.device != QLatin1String("keyboard") || _finder == nullptr)
+            continue;
+        menu.addAction(QStringLiteral("When was %1 read?  (pressed in F %2)").arg(s.control).arg(s.from), this,
+                       [this, index] { FindKeyRead(index); });
+    }
+    if (!menu.isEmpty())
+        menu.exec(global);
 }
 
 QString TimelineView::InputHoldText(int span) const
@@ -1628,9 +1674,9 @@ void TimelineView::MemoryMenu(QMenu& menu)
         });
     }
     // The bands of the space drawn: over the CPU's 64 KB, or per page
-    const bool pages = _memory->Grid().space == QLatin1String("ram");
+    const bool pages = _memory->AnsweredSpace() == QLatin1String("ram");
     QMenu* bands = menu.addMenu(pages ? QStringLiteral("Bands per page") : QStringLiteral("Address bands"));
-    for (const int rows : pages ? std::initializer_list<int>{2, 4, 8, 16, 32} : std::initializer_list<int>{16, 32, 64, 128})
+    for (int rows = pages ? kMinPageBands : kMinBands; rows <= (pages ? kMaxPageBands : kMaxBands); rows *= 2)
     {
         QAction* a = bands->addAction(QStringLiteral("%1 (%2 bytes each)").arg(rows).arg((pages ? 0x4000 : 0x10000) / rows));
         a->setCheckable(true);
@@ -2060,6 +2106,19 @@ void TimelineView::wheelEvent(QWheelEvent* event)
     const QPoint angle = event->angleDelta();
     const QPoint pixels = event->pixelDelta();
     const double x = std::max<double>(_header, event->position().x());
+    // Ctrl+wheel over the Memory block: more or fewer address bands (a notch doubles or halves them)
+    if ((event->modifiers() & (Qt::ControlModifier | Qt::MetaModifier)) && _memory != nullptr &&
+        BlockDrawn(Block::Memory) && !BlockFolded(Block::Memory) && event->position().y() >= BlocksTop() &&
+        BlockRect(Block::Memory).contains(event->position()))
+    {
+        _bandWheel += angle.y() != 0 ? angle.y() : (pixels.isNull() ? 0 : pixels.y() * 4);
+        const int steps = _bandWheel / 120;
+        _bandWheel -= steps * 120;
+        if (steps != 0)
+            StepMemoryBands(steps);
+        event->accept();
+        return;
+    }
     // Over the blocks' column: the blocks scroll up and down
     if (event->position().y() >= BlocksTop() && event->position().x() < _header && MaxBlocksScroll() > 0)
     {
@@ -2414,8 +2473,10 @@ void TimelineView::mouseReleaseEvent(QMouseEvent* event)
         BlockMenu(event->globalPosition().toPoint(), static_cast<Block>(blockAt));
     else if (click && _pressAt.y() >= BlocksTop())
     {
-        // the blocks' tracks: the memory grid's cell menu; the others have none yet
-        if (const int row = MemoryHit(_pressAt).first; row >= 0)
+        // the blocks' tracks: a hold's menu on the input track, the memory grid's cell menu; the others have none yet
+        if (InputHit(_pressAt) >= 0)
+            InputHoldMenu(event->globalPosition().toPoint(), _pressAt);
+        else if (const int row = MemoryHit(_pressAt).first; row >= 0)
             MemoryCellMenu(event->globalPosition().toPoint(), row);
     }
     else if (click && _pressAt.x() < _header && _pressAt.y() >= kLanesTop && LaneAt(_pressAt.y()) >= 0)
@@ -3544,6 +3605,29 @@ void TimelineView::MemoryCellMenu(const QPoint& global, int row)
         menu.addAction(text, this, [this, query] { emit findRequested(query); });
     }
     menu.exec(global);
+}
+
+bool TimelineView::StepMemoryBands(int steps)
+{
+    if (_memory == nullptr || steps == 0)
+        return false;
+    // The bands of the space drawn: over the CPU's 64 KB, or per page (the space the last answer has: a step resets
+    // the grid, the next notch comes before the answer)
+    const bool pages = _memory->AnsweredSpace() == QLatin1String("ram");
+    const int now = pages ? _memory->PageRows() : _memory->Rows();
+    const int least = pages ? kMinPageBands : kMinBands;
+    const int most = pages ? kMaxPageBands : kMaxBands;
+    int rows = now;
+    for (int i = 0; i < std::abs(steps); ++i)
+        rows = steps > 0 ? std::min(most, rows * 2) : std::max(least, rows / 2);
+    if (rows == now)
+        return false;
+    QSettings().setValue(pages ? QStringLiteral("timeline/memory/pageRows") : QStringLiteral("timeline/memory/rows"), rows);
+    if (pages)
+        _memory->SetPageRows(rows);
+    else
+        _memory->SetRows(rows);
+    return true;
 }
 
 QVector<FindQuery> TimelineView::BandSearches(int row) const

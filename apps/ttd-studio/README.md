@@ -75,13 +75,16 @@ wrote. Why (`Ctrl+Shift+F`, an address or a register) asks `ttd/cause-chain` at 
 as a tree, the Why row its links as dots joined to the link they explain; *Follow* on a link that stopped for depth or the
 link limit asks on from its inputs and grafts the answers under it. While a recording runs nothing is asked: the bar
 says *pause to search*. Another branch drops the hits and the chain.
+A right click on a ZX key's hold on the Input track offers *When was it read?*: the playhead goes just before the
+press and Find *Key pressed* runs from there, the hit naming when the program read the key (find-event reads the ZX
+keyboard's journal, so other devices' holds have no search).
 
 The Memory block is the address x time map of the visible window (`ttd/activity`, the coverage index): a row per
 address band, a cell lit where its frames wrote (magenta), read (green) or executed (white; dark in the light theme)
 a byte of the band, stronger for more bytes; the hover names the band, the frames and the bytes per kind. Its menu
 picks the address space (*Automatic*: the CPU's 64 KB when the frames carry the CPU's mapping, a live recording; else
 the physical pages, a session loaded from a file keeps no mapping), the bands (over 64 KB, or per page) and the kinds
-drawn. It reads the view and the page after it, not while recording; during a play it goes on (a few ms per call),
+drawn; `Ctrl+wheel` over the map doubles or halves the bands (16 to 256 over 64 KB, 2 to 32 per page; remembered). It reads the view and the page after it, not while recording; during a play it goes on (a few ms per call),
 asking for the page the play turns to before the view gets there.
 A right click on a cell offers *Watch this band…*, *Find when it changes…* (the band's first byte; a RAM page's band in
 that page wherever it is mapped) and *Find code run in it…* (the band's addresses; not for a RAM page's band, code is

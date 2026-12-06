@@ -8,7 +8,9 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QApplication>
 #include <QTest>
+#include <QWheelEvent>
 #include <gtest/gtest.h>
 
 namespace studio
@@ -192,6 +194,44 @@ TEST(TtdStudioMemoryMap, ABandOffersAFindOverIt)
     EXPECT_EQ(rom[0].addrTo, "#1FFF");
     EXPECT_EQ(rom[0].page, "rom");
     EXPECT_TRUE(view.BandSearches(9).isEmpty());
+}
+
+TEST(TtdStudioMemoryMap, CtrlWheelOverTheMapDoublesOrHalvesTheBands)
+{
+    Attached a;
+    TimelineView view(a.session);
+    view.resize(1200, 700);
+    view.SetMemoryMap(&a.memory);
+    view.SetExpanded(true);
+    view.SetBlockShown(TimelineView::Block::Memory, true);
+    view.SetBlockFolded(TimelineView::Block::Memory, false);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !a.Calls().isEmpty(); }, 1000));
+    ASSERT_TRUE(a.connection.Answer("ttd/activity", 200, GridBody()));  // the space ram: bands per page
+    const QRectF block = view.BlockRect(TimelineView::Block::Memory);
+    ASSERT_FALSE(block.isEmpty());
+    a.memory.SetPageRows(8);
+    const QPointF at(600, block.top() + TimelineView::kBlockTitle + 6);
+    const auto wheel = [&](int angle, Qt::KeyboardModifiers modifiers) {
+        QWheelEvent e(at, view.mapToGlobal(at), QPoint(), QPoint(0, angle), Qt::NoButton, modifiers, Qt::NoScrollPhase,
+                      false);
+        QApplication::sendEvent(&view, &e);
+    };
+    wheel(120, Qt::ControlModifier);
+    EXPECT_EQ(a.memory.PageRows(), 16);
+    wheel(60, Qt::ControlModifier);
+    EXPECT_EQ(a.memory.PageRows(), 16) << "half a notch: not yet";
+    wheel(60, Qt::ControlModifier);
+    EXPECT_EQ(a.memory.PageRows(), 32);
+    wheel(120, Qt::ControlModifier);
+    EXPECT_EQ(a.memory.PageRows(), TimelineView::kMaxPageBands) << "at most";
+    wheel(-240, Qt::ControlModifier);
+    EXPECT_EQ(a.memory.PageRows(), 8);
+    const int rows = a.memory.Rows();
+    wheel(120, Qt::NoModifier);
+    EXPECT_EQ(a.memory.PageRows(), 8) << "the wheel alone zooms the time";
+    EXPECT_EQ(a.memory.Rows(), rows) << "the CPU's bands stay";
+    EXPECT_TRUE(view.StepMemoryBands(-10));
+    EXPECT_EQ(a.memory.PageRows(), TimelineView::kMinPageBands);
 }
 
 }  // namespace studio

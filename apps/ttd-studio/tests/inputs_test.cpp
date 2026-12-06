@@ -1,4 +1,6 @@
 #include "fakeconnection.h"
+#include "model/causechain.h"
+#include "model/finder.h"
 #include "model/inputs.h"
 #include "model/session.h"
 #include "widgets/timelineview.h"
@@ -6,6 +8,9 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QTest>
+#include <QUrl>
+#include <QUrlQuery>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -180,6 +185,33 @@ TEST(TtdStudioInputs, TheTimelineDrawsARowPerDeviceAndPointsAtAHold)
     EXPECT_EQ(view.InputHoldText(1), "kempston fire   600:7 .. (held)");
     view.SetExpanded(false);
     EXPECT_EQ(view.InputHit(QPointF(qLeft + 2, qY)), -1) << "collapsed: no blocks to point at";
+}
+
+TEST(TtdStudioInputs, AKeysHoldFindsWhenTheProgramReadIt)
+{
+    Attached a;
+    Finder finder(a.session, a.connection);
+    CauseChain why(a.session, a.connection);
+    TimelineView view(a.session);
+    view.SetFind(&finder, &why);
+    QSignalSpy filled(&view, &TimelineView::findRequested);
+    QSignalSpy changed(&a.session, &Session::changed);
+    ASSERT_TRUE(a.connection.Answer(
+        "ttd/inputs?", 200,
+        QJsonObject{{"spans", QJsonArray{Span("keyboard", "SYMBOL", 100, 300), Span("kempston", "fire", 600, -1)}}}));
+    ASSERT_TRUE(changed.wait(1000));
+    ASSERT_EQ(a.session.InputSpans().size(), 2);
+
+    EXPECT_FALSE(view.FindKeyRead(1)) << "find-event's key search reads the ZX keyboard only";
+    ASSERT_TRUE(view.FindKeyRead(0));
+    EXPECT_EQ(a.session.TargetFrame(), 100) << "pressed at 100:7: from that frame's start";
+    ASSERT_EQ(filled.count(), 1);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !a.connection.Pending("ttd/find-event").isEmpty(); }, 1000));
+    const QUrlQuery sent(QUrl(a.connection.calls[a.connection.Pending("ttd/find-event").first()].path).query());
+    EXPECT_EQ(sent.queryItemValue("kind"), "key");
+    EXPECT_EQ(sent.queryItemValue("key"), "SYMBOL");
+    EXPECT_NE(sent.queryItemValue("pressed"), "false") << "pressed (the verb's default)";
+    EXPECT_EQ(sent.queryItemValue("from_frame"), "100");
 }
 
 }  // namespace studio

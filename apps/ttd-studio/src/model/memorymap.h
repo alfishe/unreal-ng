@@ -74,6 +74,12 @@ public:
     {
         return _space;
     }
+    /// The space the bands apply to: the last answer's ("cpu" or "ram"), kept while another grid is asked ("" none
+    /// yet); a space picked other than auto counts at once
+    [[nodiscard]] QString AnsweredSpace() const
+    {
+        return _answeredSpace;
+    }
     /// Address bands, a power of two: over 64 KB in the space cpu, per 16 KB page in the space ram
     void SetRows(int rows);
     [[nodiscard]] int Rows() const
@@ -126,6 +132,7 @@ private:
     MemoryGrid _grid;
     QString _gridKey;  // the lineage and choices the grid belongs to ("" none)
     QString _space = QStringLiteral("auto");
+    QString _answeredSpace;
     int _rows = 32;
     int _pageRows = 8;
     qint64 _wantFrom = -1;
