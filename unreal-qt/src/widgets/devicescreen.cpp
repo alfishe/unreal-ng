@@ -14,6 +14,7 @@
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
@@ -442,6 +443,17 @@ bool DeviceScreen::composePicture(Composer& composer, const QImage& picture, QSi
     if (layout.source.isEmpty())
         return false;
 
+    const size_t pictureBytes = static_cast<size_t>(picture.bytesPerLine()) * static_cast<size_t>(picture.height());
+    const QSize out(layout.outWidth, layout.outHeight);
+    const QSize frameSize(layout.frameWidth, layout.frameHeight);
+    if (!model && composer.composedValid && composer.composedRevision == _crtRevision &&
+        composer.composedOut == out && composer.composedSource == layout.source &&
+        composer.composedFrameSize == frameSize && composer.frame.size() == out &&
+        composer.composedPicture.size() == pictureBytes &&
+        std::memcmp(composer.composedPicture.data(), picture.constBits(), pictureBytes) == 0)
+        return true;  // the frame composed last time is this one (a still screen, a repaint for the HUD)
+    composer.composedValid = false;
+
     if (model)
     {
         composer.model->setLayout(layout, params.profile);
@@ -476,7 +488,15 @@ bool DeviceScreen::composePicture(Composer& composer, const QImage& picture, QSi
     if (model)
         composer.model->compose(frame.bits(), static_cast<int>(frame.bytesPerLine()), kBgra);
     else
+    {
         composer.renderer->compose(frame.bits(), static_cast<int>(frame.bytesPerLine()), kBgra);
+        composer.composedPicture.assign(picture.constBits(), picture.constBits() + pictureBytes);
+        composer.composedOut = out;
+        composer.composedSource = layout.source;
+        composer.composedFrameSize = frameSize;
+        composer.composedRevision = _crtRevision;
+        composer.composedValid = true;
+    }
     return true;
 }
 
@@ -609,6 +629,7 @@ void DeviceScreen::setTemporalDecay(float decay)
 void DeviceScreen::setCRTEffectsEnabled(bool enabled)
 {
     _crtEnabled = enabled;
+    ++_crtRevision;
 
     // Don't auto-select profile - respect current profile selection
     // If profile is None, no effects will be applied even if enabled
@@ -620,6 +641,7 @@ void DeviceScreen::setCRTProfile(CRTProfile profile)
 {
     _crtParams = CRTProfileParams::FromProfile(profile);
     _crtEnabled = (profile != CRTProfile::None);
+    ++_crtRevision;
 
     update();
 }
@@ -627,6 +649,7 @@ void DeviceScreen::setCRTProfile(CRTProfile profile)
 void DeviceScreen::setCRTParams(const CRTProfileParams& params)
 {
     _crtParams = params;
+    ++_crtRevision;
     update();
 }
 
@@ -634,6 +657,7 @@ void DeviceScreen::setCRTProfile(const CRTProfileParams& params)
 {
     _crtParams = params;
     _crtEnabled = (params.profile != CRTProfile::None);
+    ++_crtRevision;
 
     update();
 }
