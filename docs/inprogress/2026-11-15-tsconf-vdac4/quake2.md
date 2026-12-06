@@ -1,7 +1,7 @@
 # Quake II for ZX Evolution VDAC4 on TSL-VDAC4
 
-Status 2026-12-02: on master (`e2e5c17a5`; the 2026-11-28 package `0e308ca84`, §8.2; the USB drive `921f738a9`,
-§8.3; core 0.05 and the 2026-12-02 package, §8.5). The demo runs on `TSL-VDAC4`. This document
+Status 2026-12-05: on master (`e2e5c17a5`; the 2026-11-28 package `0e308ca84`, §8.2; the USB drive `921f738a9`,
+§8.3; core 0.05 and the 2026-12-02 package `1a179acce`, §8.5; the 2026-12-05 package, §8.6). The demo runs on `TSL-VDAC4`. This document
 started as the research of what `TSL-VDAC4` lacked to run the game `Quake-II-for-ZX-Evolution-VDAC4` (release
 folder `QUAKE2`: `_Q2.SPG`, `Q2.ELF`, `Q2.BIN`, `PAK0.PAK`..`PAK2.PAK`); §1-§6 are that research.
 
@@ -581,4 +581,43 @@ fire the blaster's gun-frame events five times each.
 Open: the draw cost (§8.4) was fitted to core 0.04's testbench, which had no scan-out on the SDRAM arbiter; 0.05's
 `tb_gpu` adds `bz_scan` there. A refit on the new testbench would show whether the scan-out's SDRAM reads change the
 cost per frame.
+
+### 8.6 The 2026-12-05 package (game repo `62d2a4b`)
+
+The author's fix for "reached the third level and it does not load further": the maps did not fit in the ESP's
+PSRAM. The saves (`.sav` / `.sv2` / `.ssv`) go as compressed keep blocks into the core's SDRAM, the map's lightmaps
+and visibility rows into the SDRAM too (read through 16 KB caches), a reload of the same map (loading a save on it)
+reads only its entity string, `msurface_t` 52 -> 40 bytes, the map lumps through windows. Reads of the SDRAM from
+both ESP cores go under one mutex; saves carry a build id (`Q2_SAVE_ID`) and a save of another build is refused.
+Core unchanged (0.05). `dist/Q2`: `_Q2.SPG` `5406feda...`, `Q2.ELF` `232201ef...` (as the repo's `SHA256.txt`).
+
+| Game side | Emulator |
+|-----------|----------|
+| SDRAM reads under `mutex_create` / `mutex_lock` (firmware: a plain FreeRTOS mutex, `module_app.cpp` `coreMutexCreate`) | present: `ZmMutexCreate` / `ZmMutexLock` of `EspAppHost`, the same non-recursive semantics. No change |
+| New ELF: `.bss` starts 0x2500 later | the haptic profile has a second document, `builtin/game/quake2-vdac4-2026-12-05`, matched by the new SPG, with every address 0x2604 higher: the relocated pointers of both ELFs align over all of `.bss` with the same gaps between neighbors (the client structures did not change). Checked live: `cl.attractloop` 1 in the demo and 0 in a game, fov 90.0 at `playerstate + 112`, the weapon byte 1 (blaster) |
+
+Checked on .20 (headless, muted, WebAPI, the PAKs of the old release on the USB drive, the rest on the Evo card):
+the demo after 3 750 machine frames, `haptics_reason` names the new profile by the SPG's hash; Esc -> Game -> easy
+starts base1; then from the console `map base2`, `map base3`, `save s1`, `load s1` (base3), `map base2`, `map train`,
+`save s2`. Each map loads with no game error, no bad core words, no queue overflows and no failed data reads; the
+game logs its saved levels as keep blocks (`map: saved files 7: PSRAM 4 KB, SDRAM 82 KB (keep 557 KB)` after the
+load on base3). The picture after the load on base3 and on train is clean.
+
+Profile (the game's own 5-second report; core busy and swap wait over 2 000 machine frames from `vdac4/state`):
+
+| Where | fps | Core busy / swap wait | Queue full per frame | SDRAM store (keep), textures | Light cache misses per frame |
+|---|---|---|---|---|---|
+| demo (base1 attract) | 35.8 | 67 % / 34 % | 6.0 ms | 3 074 KB (392), 2 565 KB | 16 (up to 77) |
+| base1 | 30.7 | 64 % / 38 % | | | |
+| base2 | 30.7 | 69 % / 33 % | 7.1 ms | 3 546 KB (376), 2 764 KB | 2.0-2.5 |
+| base3, also after `load s1` | 30.7 | 52 % / 50 % | 10.1 ms | 4 017-4 109 KB (473-557), 2 129 KB | 0 |
+| train | 30.7 | 58 % / 44 % | 6.8 ms | 3 026 KB (349), 2 764 KB | 0 |
+
+A game holds 30 fps on every map (1 229 core frames per 2 000 machine frames each time: a cap, which the demo does not hit); no texture evictions anywhere (the
+author saw textures re-sent every frame on base3 of the board before the fix). The light cache misses in the demo's
+camera flights (up to 77 per frame, 2.7 KB of SDRAM reads per frame), almost none while standing in a game.
+
+Driving note: a console command that writes the Evo card (`save`) holds the Z80 for about 0.4 s; a key tapped in that
+time (the `` ` `` that closes the console) was lost to the game, so a script waits about 4 s after Enter and reads the
+console state from the game's `state: ... dest N` line (1 = console) before it toggles the console.
 

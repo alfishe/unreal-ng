@@ -1103,7 +1103,19 @@ TimeTravelController::SessionOperation::SessionOperation(const TimeTravelControl
 {
     if (_manager.OnMachineThread())
         return;  // the owner: nothing runs beside it
-    _manager._controlMutex.lock();
+    // A direct run on this thread (RunNFrames, a step) holds the CPU as the loop's thread does: a control operation
+    // of another thread waits for the CPU before it touches the session. Its frame boundaries reach here under the
+    // devices' locks (the media manager's: a tape that starts records its marker), and another thread's operation
+    // holds the control lock while it reads the media versions (StartRecording): waiting for the lock here is the
+    // reverse order, a deadlock. The lock is taken only when free or already this thread's (a seek's replay)
+    Emulator* driven = _manager._context ? _manager._context->pEmulator : nullptr;
+    if (driven && driven->DrivesOnThisThread())
+    {
+        if (!_manager._controlMutex.try_lock())
+            return;
+    }
+    else
+        _manager._controlMutex.lock();
     _locked = true;
     ++_manager._operationDepth;
 

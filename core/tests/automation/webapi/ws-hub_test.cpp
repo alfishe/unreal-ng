@@ -1240,7 +1240,7 @@ TEST_F(WsHub_Test, ReadTopicsNeedNoTokenFromThisHostOnly)
     std::vector<std::string> topics;
     for (const Json::Value& name : ack["topics"])
         topics.push_back(name.asString());
-    for (const char* name : {"run.state", "ttd.branches", "ttd.bookmarks", "ttd.position", "ttd.status", "video.viewport"})
+    for (const char* name : {"run.state", "ttd.branches", "ttd.bookmarks", "ttd.watches", "ttd.position", "ttd.status", "video.viewport"})
         EXPECT_NE(std::find(topics.begin(), topics.end(), name), topics.end()) << name;
     EXPECT_TRUE(local.Ops("error").empty());
 

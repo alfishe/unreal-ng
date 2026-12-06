@@ -3798,6 +3798,8 @@ Emulator::DirectStepScope::DirectStepScope(Emulator& emulator, const char* tag) 
     {
         _emulator.DriverEnter();
         _emulator._lastDirectRunAborted = false;
+        _prevDriving = t_drivingEmulator;
+        t_drivingEmulator = &_emulator;
     }
 
     const bool firstIn = _emulator._directStepDepth.fetch_add(1, std::memory_order_acq_rel) == 0;
@@ -3844,6 +3846,7 @@ Emulator::DirectStepScope::~DirectStepScope()
             }
             if (scope._driver)
             {
+                t_drivingEmulator = scope._prevDriving;
                 // Observers after a direct run read the device cores in step with the CPU (still the driver here)
                 if (scope._emulator._context && scope._emulator._context->pSoundManager)
                     scope._emulator._context->pSoundManager->catchUpDeferredCores();

@@ -453,6 +453,98 @@ void EmulatorAPI::deleteTTDBookmark(const HttpRequestPtr& req,
 }
 
 // -------------------------------------------------------------------------
+// TTD Studio G5: the session's watch list (docs/inprogress/2026-12-02-ttd-studio/README.md §7.4): at most 16 memory
+// variables, kept with the recording (appended next to it at each edit, written into a saved file). Every answer is
+// the list: {watches: [{name, space, address, page, size, signed, format, view, range}], count, max, revision, text};
+// the ttd.watches topic's revision says when to read it again. Every route is a WebSocket `call` as well.
+// -------------------------------------------------------------------------
+
+/// @brief GET /api/v1/emulator/{id}/ttd/watches
+void EmulatorAPI::getTTDWatches(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                                const std::string& id) const
+{
+    (void)req;
+    RespondTTD(id, "watches", {{"action", "list"}}, callback);
+}
+
+/// @brief PUT /api/v1/emulator/{id}/ttd/watches
+///
+/// Body: {"watches": [{"name": "lives", "address": "0x5C3A"}, {"name": "score", "space": "ram7", "address": 6144,
+/// "size": 2, "format": "hex", "view": "graph"}, ...]}: the whole list, in its order (an empty list clears it). 400
+/// for a broken entry, two of one name or more than 16
+void EmulatorAPI::putTTDWatches(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                                const std::string& id) const
+{
+    const auto json = req->getJsonObject();
+    if (!json || !json->isObject() || !(*json)["watches"].isArray())
+    {
+        Json::Value error;
+        error["error"] = "Bad Request";
+        error["message"] = "the body is {\"watches\": [{name, space, address, page, size, signed, format, view}, ...]}";
+        auto resp = HttpResponse::newHttpJsonResponse(error);
+        resp->setStatusCode(HttpStatusCode::k400BadRequest);
+        addCorsHeaders(resp);
+        callback(resp);
+        return;
+    }
+    Json::StreamWriterBuilder writer;
+    writer["indentation"] = "";
+    RespondTTD(id, "watches", {{"action", "set"}, {"list", Json::writeString(writer, (*json)["watches"])}}, callback);
+}
+
+/// @brief POST /api/v1/emulator/{id}/ttd/watches
+///
+/// Body: {"name": "lives", "address": "0x5C3A", "space": "cpu" | "ram7" | ..., "page": P, "size": 1 | 2, "signed":
+/// false, "format": "dec" | "hex" | "bin", "view": "values" | "graph", "position": P (0 is the first; default: the
+/// last)}. 201 with the list, 400 for a broken field, 409 for a name taken or a full list
+void EmulatorAPI::postTTDWatch(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                               const std::string& id) const
+{
+    std::map<std::string, std::string> options;
+    if (!OptionsFromJson(req, options, callback))
+        return;
+    options["action"] = "add";
+    RespondTTD(id, "watches", std::move(options), callback);
+}
+
+/// @brief PATCH /api/v1/emulator/{id}/ttd/watches/{name}
+///
+/// Body: the fields to change ({"new_name", "address", "space", "page", "size", "signed", "format", "view"}). 404 for
+/// an unknown name, 409 for a new name another watch has
+void EmulatorAPI::patchTTDWatch(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                                const std::string& id, const std::string& name) const
+{
+    std::map<std::string, std::string> options;
+    if (!OptionsFromJson(req, options, callback))
+        return;
+    options["action"] = "update";
+    options["name"] = name;
+    RespondTTD(id, "watches", std::move(options), callback);
+}
+
+/// @brief DELETE /api/v1/emulator/{id}/ttd/watches/{name}
+void EmulatorAPI::deleteTTDWatch(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                                 const std::string& id, const std::string& name) const
+{
+    (void)req;
+    RespondTTD(id, "watches", {{"action", "remove"}, {"name", name}}, callback);
+}
+
+/// @brief POST /api/v1/emulator/{id}/ttd/watches/{name}/move
+///
+/// Body: {"position": P} (0 is the first; past the end: the last)
+void EmulatorAPI::moveTTDWatch(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                               const std::string& id, const std::string& name) const
+{
+    std::map<std::string, std::string> options;
+    if (!OptionsFromJson(req, options, callback))
+        return;
+    options["action"] = "move";
+    options["name"] = name;
+    RespondTTD(id, "watches", std::move(options), callback);
+}
+
+// -------------------------------------------------------------------------
 // TTD branches: a resume in the past keeps the old future as a branch. {branch} names one by its id, its GUID or its
 // name; the trunk is id 0. Every route is a WebSocket `call` as well.
 // -------------------------------------------------------------------------

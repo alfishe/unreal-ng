@@ -185,6 +185,8 @@ void Session::Detach()
     _inputsCut = _inputsInFlight = _inputsAgain = false;
     _inputsEnd = -1;
     _inputsBranch = -2;
+    _barriers.clear();
+    _barriersInFlight = _barriersAgain = false;
     _seekInFlight = _pauseInFlight = _playAfterSeek = _playing = _resumeSent = _resumeSeen = _resumeAnswered = false;
     _seekTarget = _seekSent = -1;
     _pictureInFlight = _pictureAgain = false;
@@ -203,6 +205,7 @@ void Session::Detach()
         Mark(kRunStateChange);
         Mark(kMarksChange);
         Mark(kInputsChange);
+        Mark(kBarriersChange);
     }
 }
 
@@ -244,7 +247,10 @@ void Session::OnTopic(const QString& topic, const QString& instance, const QJson
             _branchRevision = revision;
             RefreshBranches();
             if (_position.valid && _position.history)
+            {
                 RefreshInputs();  // a branch made with its input, a lineage cut back
+                RefreshBarriers();
+            }
         }
     }
     else if (topic == kBookmarks)
@@ -365,11 +371,20 @@ void Session::ApplyPosition(const QJsonValue& value)
             _inputsCut = false;
             Mark(kInputsChange);
         }
+        if (!_barriers.isEmpty())
+        {
+            _barriers.clear();
+            Mark(kBarriersChange);
+        }
         _inputsBranch = -2;
     }
     else if (_position.branchId != _inputsBranch || stateChanged ||
              (Recording() && _position.end >= _inputsEnd + kInputsEveryFrames))
+    {
+        // The barriers follow the lineage the same way (a tape started, a disk written while it recorded)
         RefreshInputs();
+        RefreshBarriers();
+    }
     Mark(kPositionChange);
     if (moved || _picture.isNull())
         RequestPicture();
@@ -476,9 +491,15 @@ qint64 Session::TargetFrame() const
 
 void Session::Seek(qint64 frame)
 {
+    SeekExact(frame, 0);
+}
+
+void Session::SeekExact(qint64 frame, qint64 tinframe)
+{
     if (!Attached() || !_position.valid)
         return;
     frame = std::clamp(frame, _position.first, std::max(_position.first, _position.end));
+    tinframe = std::max<qint64>(0, tinframe);
     // The machine going (1x play, or run by someone else): it stops first, the seek goes once the pause is answered.
     // Sent together, the pause could land after the seek and after the resume a play on asks for: it then stood still
     if (MachineGoing())
@@ -494,16 +515,20 @@ void Session::Seek(qint64 frame)
     if (_pauseInFlight)
     {
         _seekTarget = frame;
+        _seekTargetTin = tinframe;
         return;
     }
     if (_seekInFlight)
     {
-        _seekTarget = frame == _seekSent ? -1 : frame;
+        const bool same = frame == _seekSent && tinframe == _seekSentTin;
+        _seekTarget = same ? -1 : frame;
+        _seekTargetTin = tinframe;
         return;
     }
-    if (frame == _position.frame && _position.state == QLatin1String("detached"))
+    if (frame == _position.frame && tinframe == _position.tinframe && _position.state == QLatin1String("detached"))
         return;
     _seekTarget = frame;
+    _seekTargetTin = tinframe;
     SendSeek();
 }
 
@@ -534,13 +559,16 @@ void Session::MoveTo(qint64 frame)
 void Session::SendSeek()
 {
     const qint64 frame = _seekTarget;
+    const qint64 tinframe = _seekTargetTin;
     _seekTarget = -1;
+    _seekTargetTin = 0;
     _seekInFlight = true;
     _seekSent = frame;
+    _seekSentTin = tinframe;
     const quint64 generation = _generation;
     // Frame F's start, the point the emulator names F (F - 1's end): the picture there is F - 1's, the cursor F,
-    // as the position topic says after any run
-    _connection.Call("POST", Route("ttd/seek"), QJsonObject{{"frame", frame}, {"tinframe", 0}},
+    // as the position topic says after any run. A hit or a link names a T-state inside the frame
+    _connection.Call("POST", Route("ttd/seek"), QJsonObject{{"frame", frame}, {"tinframe", tinframe}},
                      [this, generation, frame](int status, const QJsonValue& body) {
                          if (generation != _generation)
                              return;
@@ -936,6 +964,112 @@ void Session::DeleteBranch(int branchId)
         remove();
 }
 
+void Session::CreateBranchHere(const QString& name)
+{
+    if (!Attached() || !_position.valid || !_position.history)
+        return;
+    StopPlaying();
+    QJsonObject body{{"frame", _position.frame},
+                     {"tinframe", _position.tinframe},
+                     {"created_by", QStringLiteral("ttd-studio")},
+                     {"reason", QStringLiteral("TTD Studio: new branch at the playhead")}};
+    if (!name.trimmed().isEmpty())
+        body.insert("name", name.trimmed());
+    const quint64 generation = _generation;
+    auto send = [this, generation, body] {
+        if (generation != _generation)
+            return;
+        _connection.Call("POST", Route("ttd/branches"), body, [this, generation](int status, const QJsonValue& answer) {
+            if (generation != _generation)
+                return;
+            const QJsonObject o = answer.toObject();
+            if (!Ok(status))
+                SetError(ErrorText(status, answer));
+            else if (o.value("needs_decision").toBool())
+                SetError(QStringLiteral("A medium changed since this moment: create the branch from the emulator, "
+                                        "where it asks what to do with it"));
+            else
+                SetError(QString());
+            RefreshBranches();
+            RequestPicture();
+        });
+    };
+    if (MachineGoing() && !_pauseInFlight)
+        HaltThen(send);
+    else
+        send();
+}
+
+void Session::SwitchBack()
+{
+    if (!Attached() || !_position.valid || !_position.history)
+        return;
+    StopPlaying();
+    const quint64 generation = _generation;
+    auto send = [this, generation] {
+        if (generation != _generation)
+            return;
+        _connection.Call("POST", Route("ttd/branches/switch"), QJsonObject{{"to", QStringLiteral("previous")}},
+                         [this, generation](int status, const QJsonValue& answer) {
+                             if (generation != _generation)
+                                 return;
+                             SetError(Ok(status) ? QString() : ErrorText(status, answer));
+                             const QJsonObject at = answer.toObject().value("arrived_at").toObject();
+                             if (Ok(status) && at.contains("frame") && _position.valid)
+                             {
+                                 _position.frame = at.value("frame").toInteger();
+                                 Mark(kPositionChange);
+                             }
+                             RefreshBranches();
+                             RequestPicture();
+                         });
+    };
+    if (MachineGoing() && !_pauseInFlight)
+        HaltThen(send);
+    else
+        send();
+}
+
+void Session::PruneBranches(const QJsonObject& filter, bool dryRun, std::function<void(bool, const QJsonObject&)> done)
+{
+    if (!Attached())
+        return;
+    QJsonObject body = filter;
+    body.insert("dry_run", dryRun);
+    const quint64 generation = _generation;
+    _connection.Call("POST", Route("ttd/branches/prune"), body,
+                     [this, generation, dryRun, done = std::move(done)](int status, const QJsonValue& answer) {
+                         if (generation != _generation)
+                             return;
+                         const bool ok = Ok(status);
+                         SetError(ok ? QString() : ErrorText(status, answer));
+                         if (ok && !dryRun)
+                         {
+                             RefreshBranches();
+                             RefreshMarks();
+                         }
+                         if (done)
+                             done(ok, answer.toObject());
+                     });
+}
+
+void Session::SaveHistory(const QString& path, bool lineage, std::function<void(bool, const QString&)> done)
+{
+    if (!Attached() || path.isEmpty())
+        return;
+    const quint64 generation = _generation;
+    _connection.Call("POST", Route("ttd/dump"), QJsonObject{{"path", path}, {"lineage", lineage}},
+                     [this, generation, done = std::move(done)](int status, const QJsonValue& answer) {
+                         if (generation != _generation)
+                             return;
+                         const bool ok = Ok(status);
+                         if (!done)
+                             return;
+                         done(ok, ok ? QString::number(answer.toObject().value("bytes").toInteger())
+                                     : ErrorText(status, answer));
+                     });
+}
+
 /// endregion </Actions>
 
 /// region <Marks>
@@ -1004,6 +1138,46 @@ void Session::RefreshInputs()
         {
             _inputsAgain = false;
             RefreshInputs();
+        }
+    });
+}
+
+void Session::RefreshBarriers()
+{
+    if (!Attached())
+        return;
+    if (_barriersInFlight)
+    {
+        _barriersAgain = true;
+        return;
+    }
+    _barriersInFlight = true;
+    const quint64 generation = _generation;
+    _connection.Call("GET", Route("ttd/markers"), QJsonValue(), [this, generation](int status, const QJsonValue& body) {
+        if (generation != _generation)
+            return;
+        _barriersInFlight = false;
+        if (Ok(status))
+        {
+            QVector<Barrier> list = ParseBarriers(body);
+            if (list.size() != _barriers.size() ||
+                !std::equal(list.begin(), list.end(), _barriers.begin(), [](const Barrier& a, const Barrier& b) {
+                    return a.frame == b.frame && a.tinframe == b.tinframe && a.kind == b.kind && a.reason == b.reason;
+                }))
+            {
+                _barriers = std::move(list);
+                Mark(kBarriersChange);
+            }
+        }
+        else if (status == 404 && !_barriers.isEmpty())
+        {
+            _barriers.clear();  // no history (any more)
+            Mark(kBarriersChange);
+        }
+        if (_barriersAgain)
+        {
+            _barriersAgain = false;
+            RefreshBarriers();
         }
     });
 }

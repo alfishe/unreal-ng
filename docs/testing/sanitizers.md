@@ -440,3 +440,6 @@ What these instruments found (the bug entries are in the git history of
 | TSan on Linux (2026-10-11) | ZX-Poly status read the members' registers while they ran | `a5aa1b910` |
 | TSan on Linux (2026-10-11) | two overscan switches at once both saw the old video mode | `c13e28bb0` |
 | TSan, `core-tests` (2026-10-24) | a snapshot load zeroed the memory-tracking counters while another thread's feature change freed them (SIGSEGV in `MemoryAccessTracker::ResetCounters`) | `MemoryAccessTracker_Test.ResetWhileAnotherThreadTogglesTracking` |
+| TSan lock-order, TTD tests on Linux (2026-12-05) | `MediaManager` called the TTD session (the commit point, `NoteWrite`'s marker) under its lock while `StartRecording` reads the media versions under the session's | `e9d82e608` |
+| TSan data race, TTD tests on Linux (2026-12-05) | the black box test waited for frames reading the running machine's frame counter plainly: `LiveRead` | this change |
+| TSan lock-order, TTD tests on Linux (2026-12-05) | a direct run (`RunNFrames`, a step) waited for the TTD control lock at its frame boundary under the media lock (a tape that starts records its marker): the driving thread now owns the session like the loop's thread (`Emulator::DrivesOnThisThread`, the lock only when free or its own) | this change |
