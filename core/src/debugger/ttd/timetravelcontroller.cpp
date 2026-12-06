@@ -1076,7 +1076,9 @@ bool TimeTravelController::SwitchWriteJournal(bool enable)
     Emulator* emu = _context ? _context->pEmulator : nullptr;
     // The CPU held while the session changes (Emulator::CpuHold): invisible, the pause is left as it was. Paused is
     // not idle - a direct run (run_frames on a paused machine) records too: the hold waits for it; on the machine's
-    // own thread it is free (nested)
+    // own thread it is free (nested). The control lock first, the order of every session operation (a search that
+    // holds the lock and steps a frame waits for the CPU: held first, this would wait for the lock meanwhile)
+    const SessionOperation op{*this, SessionOperation::Kind::Change};
     std::optional<Emulator::CpuHold> cpuHold;
     if (emu)
         cpuHold.emplace(*emu, "ttd");

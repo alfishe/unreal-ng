@@ -63,9 +63,12 @@ public:
         const QVector<int> pending = Pending(pathPart);
         if (pending.isEmpty())
             return false;
+        // The reply out of the list first: it may make calls, and the list growing would free it while it runs (ASan,
+        // as StudioConnection takes its pending reply out before calling it)
         auto& call = calls[pending.first()];
         call.answered = true;
-        call.reply(status, body);
+        const Reply reply = std::move(call.reply);
+        reply(status, body);
         return true;
     }
     int Count(const QString& pathPart) const

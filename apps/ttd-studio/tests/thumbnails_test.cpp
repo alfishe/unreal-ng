@@ -77,7 +77,8 @@ struct Strip
             if (call.body.toObject().value("frame").toInteger() != frame)
                 continue;
             call.answered = true;
-            call.reply(status, body);
+            const Reply reply = std::move(call.reply);  // it may call again: the list grows
+            reply(status, body);
             return true;
         }
         return false;

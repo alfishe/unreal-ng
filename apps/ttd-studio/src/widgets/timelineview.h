@@ -119,6 +119,11 @@ public:
     void WatchMenu(const QPoint& global, int watch);
     /// Expanded: the blocks show under a smaller filmstrip; collapsed: lanes and a larger filmstrip only (remembered)
     void SetExpanded(bool expanded);
+    /// The blocks drawn again at the next repaint (their pictures are kept between repaints): after a theme change
+    void InvalidateBlocks()
+    {
+        BlocksChanged();
+    }
     [[nodiscard]] bool Expanded() const
     {
         return _expanded;
@@ -367,6 +372,16 @@ private:
     void PaintToggle(QPainter& p, const QRectF& r, bool open);
     void NoteBlocksHeight();
     void PaintBlocks(QPainter& p);
+    /// One block: its title and content from the block's layer, redrawn into the layer when the block's key changed
+    void PaintBlockLayer(QPainter& p, Block block, const QRectF& r);
+    /// One block drawn straight: its title, then its content unless folded
+    void PaintBlock(QPainter& p, Block block, const QRectF& r);
+    /// Something the blocks draw changed (a model's answer, a setting, the session): every layer is drawn again
+    void BlocksChanged()
+    {
+        ++_blocksRevision;
+        update();
+    }
     void PaintBlockTitle(QPainter& p, Block block, const QRectF& row);
     void PaintBlockNote(QPainter& p, const QRectF& content, const QString& text);
     void PaintInputs(QPainter& p, const QRectF& content);
@@ -427,6 +442,38 @@ private:
     int _memoryImageAnswers = -1;
     unsigned _memoryImageKinds = 0;
     bool _memoryImageDark = false;
+    /// What a block's picture was drawn from (R7a: a repaint draws the blocks again only when this changes). The
+    /// models' answers, the settings and the session's lists are in `revision` (BlocksChanged); the view's geometry
+    /// and the few things that change on every frame or pointer move (the playhead under the Watches block, the
+    /// history's end, the hold under the pointer, a watch dragged) are fields of their own
+    struct BlockKey
+    {
+        quint64 revision = 0;
+        int width = 0;
+        qreal dpr = 0;
+        double height = 0;
+        double header = 0;
+        double viewStart = 0;
+        double framesPerPx = 0;
+        bool dark = false;
+        bool folded = false;
+        qint64 first = 0;
+        qint64 end = 0;
+        quint64 values = 0;  // the Watches header's values at the playhead (not the frame: a play redraws on a change)
+        bool history = false;
+        int hover = 0;
+        int drag = 0;
+        int dragFrom = 0;
+        int dragTo = 0;
+        bool operator==(const BlockKey&) const = default;
+    };
+    struct BlockLayer
+    {
+        BlockKey key;
+        QImage image;  // the block's rectangle in device pixels; null: not drawn yet
+    };
+    BlockLayer _blockLayers[kBlockCount];
+    quint64 _blocksRevision = 1;
     QStringList _counters;      // chosen ids; empty: the default set
     double _blocksScroll = 0;
     int _blocksHeightNoted = -1;  // the content height heightWanted last told
