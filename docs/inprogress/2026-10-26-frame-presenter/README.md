@@ -815,6 +815,47 @@ Owner: blend, interpolation and the cadence modes run on the GPU and on the CPU,
   dispatch per refresh. As built, `LayerFlow` costs more and runs on a CPU pool or on the GPU (phase 5b, steps 2
   and 4).
 
+### 6.6 Repeated frames: a static picture is not presented again
+
+A static picture (a menu, a paused game, a still title) is latched 50 times a second, byte for byte the same.
+Before 2026-12, the GPU screen uploaded, drew and presented each one: about 10 % of a core on an M1 Ultra Mac (the
+emulator under 2 %, the rest the window and the system's compositor), against under 1 % with the machine paused.
+
+- **Core.** `Screen::LatchFramebuffer` (and `LatchExternalFrame` without a fill callback) copies the frame into its
+  slot with `VideoUtils::CopyFrameBufferCompare`: the same single pass also XORs every 64 bytes with the slot
+  latched before. Equal bytes keep that slot's content version (`PresentFrameInfo::content`) instead of a new one.
+  The serial is new as always: frame pacing, the machine's rate and the smooth motion feed see every frame. A
+  version still names exactly one set of pixels (each other write into a slot makes a new one), so any reader that
+  holds it already skips the copy (`CopyFrameAt`).
+- **The compare.** One pass, 4 x 128-bit loads, stores and XOR-ORs per 64 bytes (SSE2 / NEON), the accumulator tested
+  every 1 KB; after the first difference the rest is a plain copy. The scalar fallback XORs 64-bit words. Measured
+  per latch on a 396 KB frame (8-slot ring, hot loop):
+
+  | Host | copy (before) | copy + compare, equal | difference at the start | memcmp + copy, equal |
+  |---|---|---|---|---|
+  | Apple M3 Ultra, NEON | 8.0 µs | 12.0 µs | 8.1 µs | 16.2 µs |
+  | Xeon E5-2696 v4 (Broadwell), SSE2 | 40 µs | 55 µs | 40 µs | 71 µs |
+  | Broadwell, AVX2 (2 x 256-bit) | 38 µs | 81 µs | 80 µs | 64 µs |
+
+  At 50 frames a second that is under 0.1 % of a core. AVX2 came out slower than SSE2 there and would need a runtime
+  dispatch: not used. The scalar loop that the compiler vectorizes matches the SIMD one; kept scalar, it costs half
+  as much again (18.8 µs on the M3 Ultra).
+- **GPU screen.** `DeviceScreenGLWindow::updateTexture` remembers the version and geometry of the frame in its texture
+  (`_uploadedContent`, `_uploadedGeometry`). A new frame of the same version and geometry (all but the frame
+  number) is not uploaded, its serial is taken, and nothing new is presented: the screen keeps the picture. The same
+  holds with smooth motion on, when its plan is the frame due as it is. Not skipped: the temporal blend (it keeps a
+  history of every frame), recording from the window (one picture per presented frame), a forced repaint (HUD,
+  overlay, settings: `update()` presents at once as before). `refresh()` no longer forces an upload per latch for a
+  frame source (its serials and versions decide); the legacy buffer still uploads on every latch.
+- **Measured (2026-12-05, M1 Ultra, 60 Hz display, auto smooth motion on the GPU, 10 s per run, interleaved).**
+  The 128K menu (static): 10.3-11.4 % of a core before, 5.0-5.5 % after; 48.8 presents a second before, none after
+  (`repeated` 48.8 a second). Pictures that change every frame, no change: TSFM `tech_support.sna` 36.1-38.1 %
+  before, 36.5-37.2 % after; `action.sna` 38.2 % before, 36.4-38.2 % after (about one repeated frame a second).
+- **Report.** `present.repeated` in `GET /video/window`: the new frames not presented because they repeated the
+  picture.
+- **Software screen.** Not changed: its paint composes the whole widget, and the decision would have to come before
+  `update()`. It runs `interpolate-lite` for auto smooth motion and the row pool (2026-12-05) instead.
+
 ## 7. Cost
 
 Measured in POC 037 unless marked. The POC's frames are 384x288x4 bytes, a little larger than the emulator's

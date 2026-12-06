@@ -70,6 +70,18 @@ protected:
         _frames++;
     }
 
+    /// Latch a frame whose pixels are all `value` (a picture that may repeat the one before), stamped
+    void LatchPictureAndStamp(uint8_t value, size_t changedByte = SIZE_MAX)
+    {
+        FramebufferDescriptor& fb = _screen->GetFramebufferDescriptor();
+        memset(fb.memoryBuffer, value, fb.memoryBufferSize);
+        if (changedByte < fb.memoryBufferSize)
+            fb.memoryBuffer[changedByte] ^= 0x01;
+        _screen->LatchFramebuffer();
+        _frames++;
+        _screen->StampPresentTiming(EmulatedStamp());
+    }
+
     /// The frame end of the last latched frame on the emulated clock: frame k ends at kBase + k periods
     FrameStampInput EmulatedStamp() const
     {
@@ -805,4 +817,52 @@ TEST_F(FramesByTime_Test, FrameHeldAlreadyIsNotCopiedAgain)
     EXPECT_TRUE(next.copied);
     EXPECT_NE(next.content, content);
     EXPECT_EQ(out[0], Marker(3));
+}
+
+/// A latch whose pixels repeat the frame before byte for byte (a static picture) keeps that frame's version: a reader
+/// holding it neither copies nor shows it again, though the serial is new. One byte changed, even the last, makes a
+/// new version; so does every frame of a picture that changes, all around the slot ring
+TEST_F(FramesByTime_Test, RepeatedPictureKeepsItsVersion)
+{
+    LatchPictureAndStamp(0x40);
+    std::vector<uint8_t> out(_size);
+    PresentFrameInfo first;
+    ASSERT_TRUE(_screen->CopyFrameAt(Target(0), out.data(), out.size(), &first));
+    ASSERT_TRUE(first.copied);
+    ASSERT_NE(first.content, 0u);
+
+    // The same picture for longer than the ring of slots
+    for (int k = 1; k <= 14; k++)
+    {
+        LatchPictureAndStamp(0x40);
+        PresentFrameInfo info;
+        info.content = first.content;
+        ASSERT_TRUE(_screen->CopyFrameAt(Target(k), out.data(), out.size(), &info));
+        EXPECT_GT(info.serial, first.serial);
+        EXPECT_EQ(info.content, first.content) << "frame " << k;
+        EXPECT_FALSE(info.copied) << "frame " << k;
+    }
+
+    // The last byte differs: a new version, copied
+    LatchPictureAndStamp(0x40, _size - 1);
+    PresentFrameInfo changed;
+    changed.content = first.content;
+    ASSERT_TRUE(_screen->CopyFrameAt(Target(15), out.data(), out.size(), &changed));
+    EXPECT_NE(changed.content, first.content);
+    EXPECT_TRUE(changed.copied);
+    EXPECT_EQ(out[_size - 1], 0x41);
+
+    // A picture that changes every frame: a version each
+    uint64_t before = changed.content;
+    for (int k = 16; k < 30; k++)
+    {
+        LatchPictureAndStamp(static_cast<uint8_t>(k));
+        PresentFrameInfo info;
+        info.content = before;
+        ASSERT_TRUE(_screen->CopyFrameAt(Target(k), out.data(), out.size(), &info));
+        EXPECT_NE(info.content, before) << "frame " << k;
+        EXPECT_TRUE(info.copied);
+        EXPECT_EQ(out[0], static_cast<uint8_t>(k));
+        before = info.content;
+    }
 }
