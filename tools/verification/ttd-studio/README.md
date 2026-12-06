@@ -26,7 +26,9 @@ What it does:
    host) and forks three branches from it: `a1-left` at frame 20 000 (2 000 frames), `a1-sub` from it at 21 000 (500),
    `a1-right` from the trunk at 35 000 (1 000); back on the trunk, prints the branch table and runs
    `--gtest_filter='TtdStudioLiveSession.*'`.
-5. Stops the emulator and removes the folder (kept with `--scratch <dir>`; `--keep` leaves the emulator running).
+5. Phase 3 (only with `--soak SECONDS`): runs `--gtest_filter='TtdStudioLiveSoak.*'` with `UNREAL_STUDIO_SOAK_S`
+   on the 50 000-frame session (see *Soak* below).
+6. Stops the emulator and removes the folder (kept with `--scratch <dir>`; `--keep` leaves the emulator running).
 
 The tests (`apps/ttd-studio/tests/live_test.cpp`) drive the studio's own models (`Session`, `Finder`, `CauseChain`,
 `Watches`, `MemoryMap`, `TimelineView::BandSearches`) over a real `StudioConnection` and compare each answer with the
@@ -48,6 +50,17 @@ Phase 2's tests (`apps/ttd-studio/tests/live_session_test.cpp`) build a window's
 | R7a | Prints the full repaint of an expanded 2560x900 timeline with every block filled (60 renders at device pixel ratio 1 and 2: median, p90, max); a measurement, no time asserted |
 | A3 | Playing backward at 1x, 4x, 16x from the trunk's end moves the playhead; prints the frames moved and the UI thread's longest stall (a 1 ms timer) |
 | A2 | With the machine recording at the trunk's live end, 30 zooms and pointer moves over the filmstrip ask no `screen-at`; `recording_paused` stays false, the machine's fps before and during is printed |
+
+Phase 3, the soak (`apps/ttd-studio/tests/live_soak_test.cpp`): a whole `MainWindow` (2560x1400, expanded, every
+block shown and open) worked for the given seconds in random cycles: a seek to a random frame or (every fifth cycle)
+a switch to a random branch, a play at 1x / 4x / 16x forward or backward for 300 ms, a zoom (a fit every fourth), a
+fold, the expanded state, a watch added and removed, a Find *All* and a Why, a repaint. Every 10 s it prints the
+process's resident memory, the heap in use (glibc `mallinfo2`, macOS `mstats`, under ASan the sanitizer's allocated
+bytes), the thumbnails kept, the last repaint and the cycles done; at the end the slowest seek or switch and the
+memory after the window closed. It fails when a seek or switch never arrives (30 s) or when the heap's low point in
+the last quarter is more than 25% + 16 MB above the second quarter's (a leak that grows with the work). Run it
+under ASan with an ASan build of `unreal-ttd-studio-tests` (`tools/sanitize/configure.sh`; on Linux under
+`setarch -R`) and a release `unreal-qt`.
 
 A9 runs before A7: after A7's load the cpu space of the Memory block reads nothing (a session loaded from a file keeps
 no CPU mapping).

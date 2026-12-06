@@ -205,6 +205,8 @@ void MainWindow::Restyle()
     for (QWidget* splitter : _splitters)
         if (splitter != nullptr)
             splitter->setStyleSheet(handle);
+    if (_timeline != nullptr)
+        _timeline->InvalidateBlocks();  // its blocks' pictures are in the old tokens
     for (QWidget* widget : findChildren<QWidget*>())
         widget->update();
     update();

@@ -11,8 +11,10 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <optional>
 #include <unordered_map>
 
+#include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/jobs/jobregistry.h"
 #include "emulator/memory/memory.h"
@@ -614,8 +616,15 @@ TTDScreenAtResult TimeTravelController::ReadScreenAt(uint64_t frame)
     const SessionOperation op{*this, SessionOperation::Kind::Change};
     TTDScreenAtResult result;
     result.frame = frame;
+    // Off a recording the CPU is held for the replay only and the machine goes on (a filmstrip fills while the
+    // history plays); a recording pauses for it (D8). The hold comes after the control lock, the order of every
+    // session operation: held first, a search that holds the lock and steps a frame (find-event) waited for the CPU
+    // while this waited for the lock (a deadlock until the search gave up, minutes on a long history)
+    std::optional<Emulator::CpuHold> hold;
     if (_state == TTDSessionState::Recording)
         PauseRecordingForBrowsing();
+    else if (_context && _context->pEmulator && !OnMachineThread())
+        hold.emplace(*_context->pEmulator, "ttd screen-at");
     Memory* memory = _context ? _context->pMemory : nullptr;
     Screen* screen = _context ? _context->pScreen : nullptr;
     if (_line->timeline.empty() || !memory || !screen || !_context->pEmulator || !_context->pCore)

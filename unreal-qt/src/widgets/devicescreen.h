@@ -3,6 +3,7 @@
 
 #include <QImage>
 #include <QWidget>
+#include <array>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -215,6 +216,29 @@ private:
     FrameRateMeter _frameRate;   // the machine's rate from the shown frames' targets
     FrameClockSource _shownClock = FrameClockSource::None;  // the clock that timed the frame drawn last
     uint64_t _preparedSerial = 0;   // the frame preparePicture() took last (0: none, the legacy buffer)
+    /// The version of the pixels preparePicture() returned (0: none known: an interpolated picture, the temporal
+    /// blend, the legacy buffer) and their geometry
+    uint64_t _preparedContent = 0;
+    PictureGeometry _preparedGeometry;
+    /// ... of the picture the last paint of the whole widget left on it: a frame of the same version and geometry
+    /// repeats it (frameRepeatsPicture)
+    uint64_t _paintedContent = 0;
+    PictureGeometry _paintedGeometry;
+    uint64_t _latchedContent = 0;   // the version of the pixels in _latchedFrame (0: none known)
+    struct PushedContent
+    {
+        uint64_t serial = 0;
+        uint64_t content = 0;
+    };
+    std::array<PushedContent, 16> _smoothPushed{};  // the versions of the frames pushed into _smooth (a ring)
+    size_t _smoothNextPushed = 0;
+    uint64_t pushedContent(uint64_t serial) const;
+    /// Under _frameSourceMutex: the frame due at `now` into _latchedFrame, metered for the machine's rate, smooth
+    /// motion fed, the next paint scheduled. false: no frame (no source, none due yet)
+    bool takeFrameLocked(int64_t now, PresentFrameInfo& info);
+    /// A frame came, or a frame's time is here: a paint, unless the frame due repeats the picture on screen
+    void frameDue();
+    bool frameRepeatsPicture();
     uint64_t _preparedFrame = 0;    // its emulated frame number (0: not known)
     int64_t _preparedTargetNs = 0;  // its target: paintEvent times its paint against it
     PaintTiming _paintTiming;   // the new frames' paint times: the report's numbers (no screen times here)

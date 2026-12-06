@@ -4,7 +4,8 @@ docs/inprogress/2026-12-02-ttd-studio/README.md §1, §10).
 
 Starts unreal-qt offscreen on ports of its own, records a small program on a Pentagon, stops the recording, then runs
 the studio's live tests (`unreal-ttd-studio-tests --gtest_filter='TtdStudioLive.*'`) against it over the WebSocket.
-Then (unless --skip-session) records a 50k-frame trunk with three forks and runs `TtdStudioLiveSession.*`.
+Then (unless --skip-session) records a 50k-frame trunk with three forks and runs `TtdStudioLiveSession.*`; with
+--soak SECONDS then `TtdStudioLiveSoak.*` (the whole window driven that long, memory and repaint time over time).
 The tests drive the studio's own models and check each answer against the emulator's verbs asked directly.
 
     tools/verification/ttd-studio/live_acceptance.py \\
@@ -176,6 +177,9 @@ def main():
                         help='a folder for the dump, kept (default: a new one under scratch/, removed at the end)')
     parser.add_argument('--skip-session', action='store_true',
                         help='only A6, A7, A9 (no 50k-frame branched session for A1, A2, A3, A8, R7a)')
+    parser.add_argument('--soak', type=int, default=0, metavar='SECONDS',
+                        help='then the soak (TtdStudioLiveSoak.*): the whole window driven that long over the branched '
+                             'session, memory and repaint time printed every 10 s (implies the session)')
     parser.add_argument('--keep', action='store_true', help='leave the emulator running (prints its WebAPI port)')
     args = parser.parse_args()
 
@@ -200,6 +204,9 @@ def main():
                                            f"{(b.get('fork') or {}).get('frame')} end {(b.get('end') or {}).get('frame')}"
                                            for b in branches.get('branches', [])), flush=True)
             code = subprocess.call([args.studio_tests, '--gtest_filter=TtdStudioLiveSession.*'], env=env) or code
+            if args.soak > 0:
+                env['UNREAL_STUDIO_SOAK_S'] = str(args.soak)
+                code = subprocess.call([args.studio_tests, '--gtest_filter=TtdStudioLiveSoak.*'], env=env) or code
         if args.keep:
             print(f"kept: WebAPI port {process.ports['webapi']}, instance {emulator}", flush=True)
             process = None
