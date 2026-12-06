@@ -126,6 +126,13 @@ Compares and summarizes TTD benchmark matrix runs (`TTDMatrix/*` in core-benchma
 
 ---
 
+### TTD Studio Live Acceptance
+
+#### `ttd-studio/live_acceptance.py`
+Records a scripted program on an offscreen `unreal-qt` and runs the studio's live tests (`TtdStudioLive*`) against it: Find, Why, a watch track and the Memory block compared with the verbs' own answers (plan acceptance A6, A7, A9). See [`ttd-studio/README.md`](ttd-studio/README.md).
+
+---
+
 ### Tape Fixture Vetting
 
 Tools live in per-format subfolders — `tape/tzx/` and `tape/tap/` (CSW joins when P3 lands).

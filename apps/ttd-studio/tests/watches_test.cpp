@@ -474,6 +474,25 @@ TEST(TtdStudioWatches, TheFindBarCompletesAndResolvesLabels)
     EXPECT_EQ(sent.queryItemValue("addr"), QString::number(0x5C3A));
 }
 
+TEST(TtdStudioWatches, WhyOnAWatchAsksTheChainOfItsByteAtThePlayhead)
+{
+    Attached a;
+    Finder finder(a.session, a.connection);
+    CauseChain why(a.session, a.connection);
+    TimelineView view(a.session);
+    view.SetWatches(&a.watches);
+    view.SetFind(&finder, &why);
+    a.TwoWatches();
+
+    EXPECT_FALSE(view.AskWhyWatch(1)) << "score is a memory page's watch: the chain names CPU addresses";
+    EXPECT_FALSE(view.AskWhyWatch(0, 1)) << "lives is one byte";
+    ASSERT_TRUE(view.AskWhyWatch(0));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !a.connection.Pending("ttd/cause-chain").isEmpty(); }, 1000));
+    const QUrlQuery sent(QUrl(a.connection.calls[a.connection.Pending("ttd/cause-chain").first()].path).query());
+    EXPECT_EQ(sent.queryItemValue("addr"), QString::number(0x5C3A));
+    EXPECT_FALSE(sent.hasQueryItem("phys_page")) << "the page mapped at the moment";
+}
+
 TEST(TtdStudioWatches, AMemoryLinkOfTheChainNamesItsAddress)
 {
     WhyLink link;

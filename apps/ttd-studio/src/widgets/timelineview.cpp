@@ -3640,8 +3640,8 @@ QVector<FindQuery> TimelineView::BandSearches(int row) const
     const bool ram = grid.space == QLatin1String("ram") && band.page >= 0 && band.page != MemoryGrid::kRomPage;
     const bool rom = grid.space == QLatin1String("ram") && band.page == MemoryGrid::kRomPage;
     const auto hex = [](quint32 v) { return QStringLiteral("#%1").arg(v, 4, 16, QLatin1Char('0')).toUpper(); };
-    // Its first byte changing (ROM does not change): a page's band in that page wherever it is mapped (the offset is
-    // the address in its 16 KB)
+    // Its first byte changing (ROM does not change), every write (exact: the hit is the write, with its instruction):
+    // a page's band in that page wherever it is mapped (the offset is the address in its 16 KB)
     if (!rom)
     {
         FindQuery changed;
@@ -3649,6 +3649,7 @@ QVector<FindQuery> TimelineView::BandSearches(int row) const
         changed.addr = hex(band.from);
         changed.page = ram ? QString::number(band.page) : QString();
         changed.cond = QStringLiteral("changed");
+        changed.exact = true;
         searches.append(changed);
     }
     // Code run in it, found by the CPU address: a RAM page's band has none (where the page sits differs by machine and
@@ -3665,6 +3666,20 @@ QVector<FindQuery> TimelineView::BandSearches(int row) const
     return searches;
 }
 
+bool TimelineView::AskWhyWatch(int watch, int byte)
+{
+    if (_why == nullptr || _watches == nullptr || watch < 0 || watch >= _watches->List().size())
+        return false;
+    const WatchDef& def = _watches->List()[watch];
+    if (def.space != QLatin1String("cpu") || byte < 0 || byte >= def.size)
+        return false;
+    WhyTarget target;
+    target.memory = true;
+    target.addr = (def.address + byte) & 0xFFFF;
+    _why->Ask(target);  // at the playhead
+    return true;
+}
+
 void TimelineView::WatchMenu(const QPoint& global, int watch)
 {
     if (_watches == nullptr || watch < 0 || watch >= _watches->List().size())
@@ -3675,6 +3690,29 @@ void TimelineView::WatchMenu(const QPoint& global, int watch)
     QAction* title = menu.addAction(QStringLiteral("%1 · %2").arg(def.name, def.Where()));
     title->setEnabled(false);
     menu.addSeparator();
+    // Why: the cause chain of the value at the playhead (a word: one byte per call). A memory page's watch has none:
+    // the chain names a byte by its CPU address
+    if (_why != nullptr)
+    {
+        qint64 value = 0;
+        const QString shown = _watches->ValueAt(watch, _session.GetPosition().frame, value)
+                                  ? QStringLiteral(" = %1").arg(def.Text(value))
+                                  : QString();
+        const bool cpu = def.space == QLatin1String("cpu");
+        for (int byte = 0; byte < (cpu ? def.size : 1); ++byte)
+        {
+            const QString part = def.size == 2 && cpu ? (byte == 0 ? QStringLiteral("  (low byte)") : QStringLiteral("  (high byte)"))
+                                                      : QString();
+            QAction* why = menu.addAction(QStringLiteral("Why is %1%2 here?%3").arg(def.name, shown, part), this,
+                                          [this, watch, byte] { AskWhyWatch(watch, byte); });
+            if (!cpu)
+            {
+                why->setText(QStringLiteral("Why is %1%2 here?  (CPU watches only)").arg(def.name, shown));
+                why->setEnabled(false);
+            }
+        }
+        menu.addSeparator();
+    }
     menu.addAction(QStringLiteral("Edit…"), this, [this, watch] { EditWatch(watch); });
     const bool graph = def.view == QLatin1String("graph");
     menu.addAction(graph ? QStringLiteral("Show as values") : QStringLiteral("Show as graph"), this, [this, def, graph] {

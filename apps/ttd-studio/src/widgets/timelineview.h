@@ -235,6 +235,9 @@ public:
     /// *When was it read?* on a ZX key's hold: the playhead just before the press, Find Key pressed from there (the
     /// hit says when the program read it), the find bar filled; false for another device's hold
     bool FindKeyRead(int span);
+    /// *Why is lives = 0 here?* on a watch: the cause chain of its byte (0 low, 1 high) at the playhead; false for a
+    /// memory page's watch (the chain names a byte by its CPU address) or no Why
+    bool AskWhyWatch(int watch, int byte = 0);
     /// Ctrl+wheel over the Memory block: the bands doubled (steps > 0) or halved per step, within the bounds; false
     /// when nothing changed
     bool StepMemoryBands(int steps);

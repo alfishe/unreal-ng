@@ -193,9 +193,11 @@ protected:
             lock->unlock();  // still the old drive's lock after a swap: the FDD keeps one mutex for every disk
             writes++;
             // The emulation between two layout changes (a few microseconds even in the densest WRITE TRACK loop):
-            // a writer with no gap at all would keep a reader out, as it goes ahead of readers by design
-            for (const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(5);
-                 std::chrono::steady_clock::now() < until;)
+            // a writer with no gap at all would keep a reader out, as it goes ahead of readers by design. Its share
+            // done, it goes on with a longer gap while the readers catch up (a slow host, a sanitizer build: a few
+            // microseconds let a reader in only now and then): every read then still overlaps writes
+            const auto gap = std::chrono::microseconds(writes.load() >= writerOps ? 200 : 5);
+            for (const auto until = std::chrono::steady_clock::now() + gap; std::chrono::steady_clock::now() < until;)
             {
             }
         }

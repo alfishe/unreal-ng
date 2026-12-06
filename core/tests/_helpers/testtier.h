@@ -42,6 +42,24 @@ inline bool Functional()
     return on;
 }
 
+/// @brief true in a ThreadSanitizer build (tools/sanitize/configure.sh tsan). Only for code TSan cannot run: a
+/// library whose own threads it never saw start (NVIDIA's libnvcuvid signals a condition variable through glibc's old
+/// symbol from such a thread, and TSan's allocator crashes on its missing thread state)
+constexpr bool ThreadSanitizer()
+{
+#if defined(__SANITIZE_THREAD__)
+    return true;
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+    return true;
+#else
+    return false;
+#endif
+#else
+    return false;
+#endif
+}
+
 /// @brief `full` in the long tier, `quick` otherwise
 template <typename T>
 T Pick(T quick, T full)
