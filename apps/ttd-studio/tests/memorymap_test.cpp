@@ -186,6 +186,7 @@ TEST(TtdStudioMemoryMap, ABandOffersAFindOverIt)
     EXPECT_EQ(page[0].addr, "#2000");
     EXPECT_EQ(page[0].page, "5");
     EXPECT_EQ(page[0].cond, "changed");
+    EXPECT_TRUE(page[0].exact) << "the write itself, with its instruction";
     // A ROM band: code run in it, no change
     const QVector<FindQuery> rom = view.BandSearches(2);
     ASSERT_EQ(rom.size(), 1);
