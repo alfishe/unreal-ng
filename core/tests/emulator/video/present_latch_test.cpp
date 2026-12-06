@@ -66,6 +66,37 @@ TEST_F(VideoUtilsCopy_Test, ExactCopy_FramebufferSize)
     verifyCopy(352 * 288 * 4 - 4);
 }
 
+/// A copy that tells whether the source equals the frame before: exact copy, no overrun, and a difference in any
+/// byte (each 1 KB block's first and last, the SIMD tail, the scalar tail) is seen
+TEST_F(VideoUtilsCopy_Test, CopyCompare_SeesADifferenceInAnyByte)
+{
+    constexpr uint8_t guard = 0xA5;
+    auto check = [&](size_t bytes, size_t at) {
+        std::vector<uint8_t> src(bytes);
+        for (size_t i = 0; i < bytes; i++)
+            src[i] = static_cast<uint8_t>((i * 31 + 7) & 0xFF);
+        std::vector<uint8_t> previous = src;
+        if (at < bytes)
+            previous[at] ^= 0x01;
+        std::vector<uint8_t> dst(bytes + 64, guard);
+        const bool same = VideoUtils::CopyFrameBufferCompare(dst.data(), src.data(), previous.data(), bytes);
+        EXPECT_EQ(same, at >= bytes) << "size " << bytes << ", difference at " << at;
+        ASSERT_EQ(memcmp(dst.data(), src.data(), bytes), 0) << "copy mismatch, size " << bytes << ", at " << at;
+        for (size_t i = bytes; i < bytes + 64; i++)
+            ASSERT_EQ(dst[i], guard) << "overrun, size " << bytes << ", at " << at;
+    };
+    for (size_t bytes : {size_t(0), size_t(1), size_t(7), size_t(63), size_t(64), size_t(65), size_t(191), size_t(1087)})
+    {
+        check(bytes, SIZE_MAX);
+        for (size_t at = 0; at < bytes; at++)
+            check(bytes, at);
+    }
+    const size_t frame = 352 * 288 * 4;
+    for (size_t bytes : {frame, frame - 4})
+        for (size_t at : {SIZE_MAX, size_t(0), size_t(1023), size_t(1024), bytes / 2, bytes - 65, bytes - 1})
+            check(bytes, at);
+}
+
 /// endregion </VideoUtils::CopyFrameBuffer>
 
 /// region <Screen presentation latch>

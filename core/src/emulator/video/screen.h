@@ -335,6 +335,7 @@ struct PictureRect
     uint16_t y = 0;
     uint16_t width = 0;
     uint16_t height = 0;
+    bool operator==(const PictureRect&) const = default;
 };
 
 /// Where a frame comes from
@@ -396,8 +397,10 @@ struct PresentFrameInfo
     int64_t nextTargetNs = 0;
     float blend = 0.0f;
     /// The version of the frame's pixels: every write into its slot (the latch, the temporal effect's output) makes
-    /// another one, unique across screens. CopyFrameAt takes it on the way in as the version the caller's buffer
-    /// holds, and copies only another one
+    /// another one, unique across screens, except a latch whose pixels equal the frame latched before byte for byte
+    /// (a static picture): it keeps that frame's version. Equal versions are equal pixels, so a window holding it
+    /// neither uploads nor presents the frame again (the geometry comes with each frame and is compared apart).
+    /// CopyFrameAt takes it on the way in as the version the caller's buffer holds, and copies only another one
     uint64_t content = 0;
     bool copied = false;  ///< the pixels were copied (CopyFrameAt: not when the caller held the version already)
 };
@@ -1084,6 +1087,11 @@ protected:
     // Per slot: the version of its pixels (PresentFrameInfo::content), new with every write into it
     uint64_t _presentSlotContent[PRESENT_SLOTS] = {};
     void NewSlotContentLocked(size_t index);
+    /// A latch's pixels into slot `index`, compared on the way with the slot latched before: true when they are the
+    /// same bytes (a static picture). Their version then stays (LatchedContentLocked), so readers holding it neither
+    /// copy nor draw the frame again
+    bool LatchPixelsLocked(size_t index, const uint8_t* pixels);
+    void LatchedContentLocked(size_t index, bool repeated);
     mutable bool _presentSlotShown[PRESENT_SLOTS] = {};
     mutable std::atomic<bool> _showingProcessed{false};  // the slot readers get now holds processed output
     zxdlss::FrameReport _presentSlotReport[PRESENT_SLOTS];   // what the effect did to each slot's frame

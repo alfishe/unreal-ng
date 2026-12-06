@@ -1436,15 +1436,14 @@ bool Screen::LatchExternalFrame(ExternalFill fill, void* context, const External
     const size_t index = _presentLatchCounter % PRESENT_SLOTS;
     if (fill)
         fill(context, _presentSlots[index], _presentBufferSize);
-    else
-        VideoUtils::CopyFrameBuffer(_presentSlots[index], _external.memoryBuffer, _presentBufferSize);
+    const bool repeated = !fill && LatchPixelsLocked(index, _external.memoryBuffer);
     _presentPlaneB[index].clear();  // plane B belongs to the ZX raster
     _presentSlotWindow[index] = TemporalWindow{};  // no temporal output for an external frame
     _presentSlotGeometry[index] = stamp ? DescribeExternalFrame(stamp->frameNumber) : DescribeExternalFrame();
     _presentSlotSerial[index] = ++_presentSerial;
     _presentSlotProcessed[index] = false;
     _presentSlotQueuedIn[index] = 0;
-    NewSlotContentLocked(index);
+    LatchedContentLocked(index, repeated);
     _presentSlotShown[index] = false;
     _presentSlotReport[index] = zxdlss::FrameReport{};
     _presentLatchCounter++;
@@ -1480,7 +1479,7 @@ void Screen::LatchFramebuffer()
     if (_presentSlots[0] && _presentBufferSize == _framebuffer.memoryBufferSize)
     {
         const size_t index = _presentLatchCounter % PRESENT_SLOTS;
-        VideoUtils::CopyFrameBuffer(_presentSlots[index], _framebuffer.memoryBuffer, _presentBufferSize);
+        const bool repeated = LatchPixelsLocked(index, _framebuffer.memoryBuffer);
         // SIMD-CANDIDATE(O-13): 200 KB copy per frame, only while zxdlss is on
         if (_planeBEnabled)
             _presentPlaneB[index].assign(_planeB.begin(), _planeB.end());
@@ -1490,7 +1489,7 @@ void Screen::LatchFramebuffer()
         _presentSlotSerial[index] = ++_presentSerial;
         _presentSlotProcessed[index] = false;
         _presentSlotQueuedIn[index] = 0;
-        NewSlotContentLocked(index);
+        LatchedContentLocked(index, repeated);
         _presentSlotShown[index] = false;
         _presentSlotReport[index] = zxdlss::FrameReport{};
         _presentLatchCounter++;
@@ -1725,6 +1724,30 @@ void Screen::NewSlotContentLocked(size_t index)
     // Unique across screens: a window that switches to another instance's screen never takes its frame for its own
     static std::atomic<uint64_t> nextContent{0};
     _presentSlotContent[index] = nextContent.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
+bool Screen::LatchPixelsLocked(size_t index, const uint8_t* pixels)
+{
+    // The slot latched before holds the bytes of its version (every write into a slot makes a new one): equal bytes
+    // here are that version's picture. A slot cleared or reallocated since holds its own version too, so any slot
+    // compares truthfully; the one before is the frame a static picture repeats
+    const size_t before = (index + PRESENT_SLOTS - 1) % PRESENT_SLOTS;
+    if (_presentSlots[before] == nullptr || _presentSlotContent[before] == 0)
+    {
+        VideoUtils::CopyFrameBuffer(_presentSlots[index], pixels, _presentBufferSize);
+        return false;
+    }
+    return VideoUtils::CopyFrameBufferCompare(_presentSlots[index], pixels, _presentSlots[before], _presentBufferSize);
+}
+
+void Screen::LatchedContentLocked(size_t index, bool repeated)
+{
+    if (!repeated)
+    {
+        NewSlotContentLocked(index);
+        return;
+    }
+    _presentSlotContent[index] = _presentSlotContent[(index + PRESENT_SLOTS - 1) % PRESENT_SLOTS];
 }
 
 bool Screen::SlotAwaitsOutputLocked(size_t index) const

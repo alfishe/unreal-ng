@@ -77,6 +77,9 @@ struct WindowPresentStats
     uint64_t presented = 0;  ///< as NativePresenter::Stats (timedAt "paint": the new frames painted)
     uint64_t shown = 0;
     uint64_t dropped = 0;
+    /// New frames whose pixels and geometry repeated the picture on screen (a static picture): neither uploaded nor
+    /// presented, the screen keeps showing it (Screen keeps their content version)
+    uint64_t repeated = 0;
     uint64_t late = 0;        ///< shown more than a refresh after their time
     /// Back-pressure of a presenter that queues every present (Metal, Vulkan FIFO; PresentSlot): new frames held for a
     /// refresh another present already took or for its pool full (Metal: every drawable waiting for the screen), of

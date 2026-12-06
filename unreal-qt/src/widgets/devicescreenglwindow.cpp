@@ -370,6 +370,7 @@ bool DeviceScreenGLWindow::recreateLostContext()
     _glSize = QSize();
     _smoothShown = {};
     _uploadedSerial = 0;
+    _uploadedContent = 0;
     for (CrtTables& tables : _crtTables)
         tables.Invalidate();
     return true;
@@ -1045,6 +1046,7 @@ WindowPresentStats DeviceScreenGLWindow::presentStats() const
         out.presented = s.presented;
         out.shown = s.shown;
         out.dropped = s.dropped;
+        out.repeated = _repeatedFrames;
         out.late = s.late;
         out.held = _presentSlot.Held();
         out.heldForPool = _presentSlot.HeldForPool();
@@ -1354,6 +1356,7 @@ void DeviceScreenGLWindow::setFrameSource(ScreenFrames source)
     _smooth.SetLite(false);
     _smoothGuard.StartOver(_presenter ? _presenter->SteppedPresents() : 0);
     _uploadedSerial = 0;
+    _uploadedContent = 0;
     updateDisplayRate();
     updateVideoSync();
     if (syncWatched())
@@ -1709,8 +1712,8 @@ void DeviceScreenGLWindow::refresh()
     if (_isShuttingDown)
         return;
 
-    // A source without serials (the legacy buffer, a ZX-Poly display) has a new frame now
-    _textureNeedsUpdate = true;
+    // A source without serials (the legacy buffer) has a new frame now; a frame source's serials tell its own
+    _sourceLatched = true;
     _idleRefreshes = 0;
     if (syncWatched() && !_syncTimer->isActive() && isExposed())
         _syncTimer->start();
@@ -2716,8 +2719,9 @@ void DeviceScreenGLWindow::updateTexture(int64_t hostNs, bool atRefresh)
     // came. Selection under the frame-source mutex (see clearFrameSource): the legacy fallback deep-copies so
     // post-lock texture upload only touches owned memory.
     const bool forced = _textureNeedsUpdate.exchange(false, std::memory_order_relaxed);
+    const bool sourceLatched = _sourceLatched.exchange(false, std::memory_order_relaxed);
     QImage* sourceImage = nullptr;
-    bool newFrame = forced;
+    bool newFrame = forced || sourceLatched;
     PictureGeometry geometry;
     {
         std::lock_guard<std::mutex> lock(_frameSourceMutex);
@@ -2786,7 +2790,7 @@ void DeviceScreenGLWindow::updateTexture(int64_t hostNs, bool atRefresh)
         // before the queued re-attach runs - a null or dangling image would be uploaded to the GPU.
         else if (!_frameSource && _devicePixels != nullptr)
         {
-            if (!forced && _texture)
+            if (!forced && !sourceLatched && _texture)
             {
                 _idleRefreshes++;
                 return;
@@ -2869,7 +2873,15 @@ void DeviceScreenGLWindow::updateTexture(int64_t hostNs, bool atRefresh)
                 const bool latched = plan.kind == smoothmotion::SmoothMotion::Kind::Frame &&
                                      plan.serial == _shownInfo.serial && _shownInfo.content != 0 &&
                                      pushedContent(plan.serial) == _shownInfo.content && !_smoothTrace.Active();
-                if (latched)
+                if (latched && _smoothShownLatched && !forced && repeatsShownPicture())
+                {
+                    // The frame due repeats the picture in the texture (a static picture): kept, not presented again
+                    _smoothShown = plan;
+                    _uploadedSerial = _shownInfo.serial;
+                    _repeatedFrames++;
+                    kept = true;
+                }
+                else if (latched)
                 {
                     _smoothChanged = !(plan == _smoothShown);
                     _smoothShown = plan;
@@ -2931,9 +2943,20 @@ void DeviceScreenGLWindow::updateTexture(int64_t hostNs, bool atRefresh)
     {
         _smoothGpu.ReleaseBuffers();  // smooth motion off: its textures back to 1 x 1
     }
-    // The frame is in the texture already (a viewport change forces the upload, it does not repeat the frame)
-    if (!smoothImage && !newFrame && !forced && _texture)
+    // The frame is in the texture already (a viewport change forces the upload, it does not repeat the frame). Its
+    // pixels written again (the temporal effect's output after the frame was shown): uploaded, presented with the next
+    const bool rewritten =
+        sourceImage == &_latchedFrame && _uploadedContent != 0 && _shownInfo.content != _uploadedContent;
+    if (!smoothImage && !newFrame && !forced && !rewritten && _texture)
         return;
+    // A new frame that repeats the picture in the texture (a static picture): neither uploaded nor presented. Its
+    // serial is taken, so the frame after it is new again
+    if (!smoothImage && newFrame && !forced && sourceImage == &_latchedFrame && repeatsShownPicture())
+    {
+        _uploadedSerial = _shownInfo.serial;
+        _repeatedFrames++;
+        return;
+    }
 
     QImage* uploadImage = smoothImage ? smoothImage : sourceImage;
 
@@ -2971,6 +2994,23 @@ void DeviceScreenGLWindow::updateTexture(int64_t hostNs, bool atRefresh)
     _shownFrame = uploadImage;
     ++_frameSerial;
     _uploadedSerial = sourceImage == &_latchedFrame ? _shownInfo.serial : 0;
+    _uploadedContent = uploadImage == &_latchedFrame ? _shownInfo.content : 0;
+    _uploadedGeometry = _shownInfo.geometry;
+}
+
+bool DeviceScreenGLWindow::repeatsShownPicture() const
+{
+    // Equal versions are equal pixels (Screen keeps a repeated latch's version). The geometry is the frame's own: the
+    // same size and windows draw the same picture (the frame number differs by nature). Not while the temporal blend
+    // keeps a history of every frame, nor while recording (the recorder takes a picture per presented frame)
+    if (!_texture || _shownInfo.serial == 0 || _shownInfo.content == 0 || _shownInfo.content != _uploadedContent ||
+        _temporalEnabled || _recordCapture)
+        return false;
+    const PictureGeometry& a = _shownInfo.geometry;
+    const PictureGeometry& b = _uploadedGeometry;
+    return a.width == b.width && a.height == b.height && a.stride == b.stride && a.screenWindow == b.screenWindow &&
+           a.contentWindow == b.contentWindow && a.videoMode == b.videoMode && a.source == b.source &&
+           a.partial == b.partial && a.beamLine == b.beamLine && a.beamTstate == b.beamTstate;
 }
 
 namespace
@@ -3234,6 +3274,7 @@ void DeviceScreenGLWindow::dropVulkan(const std::string& why)
     _glSize = QSize();
     _smoothShown = {};
     _uploadedSerial = 0;
+    _uploadedContent = 0;
     for (CrtTables& tables : _crtTables)
         tables.Invalidate();
     update();
