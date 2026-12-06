@@ -853,8 +853,23 @@ emulator under 2 %, the rest the window and the system's compositor), against un
   before, 36.5-37.2 % after; `action.sna` 38.2 % before, 36.4-38.2 % after (about one repeated frame a second).
 - **Report.** `present.repeated` in `GET /video/window`: the new frames not presented because they repeated the
   picture.
-- **Software screen.** Not changed: its paint composes the whole widget, and the decision would have to come before
-  `update()`. It runs `interpolate-lite` for auto smooth motion and the row pool (2026-12-05) instead.
+- **Software screen.** `DeviceScreen` decides before `update()`: a latch (`refresh()`) and the paint pacer's timer
+  both go through `frameDue()`, which takes the frame due under the lock and skips the paint when its version and
+  geometry (`SamePicture`) are those of the picture painted last (`_paintedContent`, `_paintedGeometry`). With smooth
+  motion on, the plan's frame as it is counts by the version pushed with that serial; a blend, an interpolation or a
+  carry paints. The painted state is recorded only by a paint that covered the whole picture: a partial paint (a
+  sibling widget's damage) may take a newer frame. Not skipped: the temporal blend, recording from the window, and
+  every other `update()` (resize, HUD, settings, overlays). The paint timing counts the skipped frames as `repeated`,
+  not as dropped.
+- **Measured, software screen (2026-12-05, M1 Ultra, 60 Hz display, auto smooth motion = `interpolate-lite`, 8 s
+  per run, interleaved, runs with the window hidden left out).** The 128K menu: 15.9-17.3 % of a core and 48.7 paints
+  a second before, 4.6-4.8 % and none after (`repeated` 48.7 a second). `action.sna`: 20-25 % of a core and 48.6-49.0
+  paints a second, before and after. A key on the menu (the paint log of instrumented builds): the first paint of the
+  moved cursor 63-84 ms after the tap before, 61-83 ms after (smooth motion off: 72-99 ms and 76-95 ms), the same
+  pictures per key, none coming back, nothing dropped. The window recording (100 stepped frames) is bit for bit the
+  same; the audio DRC (trim, ring, trough, no underruns or overruns) the same.
+- **The beat.** A skipped frame was on screen all along, so the beat pattern (`present.beat`) numbers pictures, not
+  presents: the GPU screen subtracts the frames it left out as repeats from the serial it traces.
 
 ## 7. Cost
 

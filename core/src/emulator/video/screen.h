@@ -369,6 +369,15 @@ struct PictureGeometry
     int32_t beamTstate = -1;   ///< frame T-state of the beam, -1 when not known
 };
 
+/// The same picture from the same pixels: every field but the frame number (which differs from frame to frame by
+/// nature). A window keeps the picture on screen for a new frame of the same content version and geometry
+inline bool SamePicture(const PictureGeometry& a, const PictureGeometry& b)
+{
+    return a.width == b.width && a.height == b.height && a.stride == b.stride && a.screenWindow == b.screenWindow &&
+           a.contentWindow == b.contentWindow && a.videoMode == b.videoMode && a.source == b.source &&
+           a.partial == b.partial && a.beamLine == b.beamLine && a.beamTstate == b.beamTstate;
+}
+
 /// One presented frame: pixels and geometry taken together, under one lock
 struct FrameSnapshot
 {

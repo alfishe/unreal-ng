@@ -336,6 +336,7 @@ private:
     uint64_t _uploadedContent = 0;
     PictureGeometry _uploadedGeometry;
     uint64_t _repeatedFrames = 0;          ///< WindowPresentStats::repeated
+    uint64_t _beatRepeats = 0;             ///< ... of them without smooth motion: the beat's picture numbers skip them
     int _idleRefreshes = 0;                ///< refreshes in a row with no new frame and none pending
 
     bool _vulkan;  ///< the Vulkan renderer (UNREAL_RENDERER=vulkan): its device, its presenter; false again on a failure

@@ -765,8 +765,10 @@ void DeviceScreenGLWindow::renderNative(bool force)
             int64_t at = newFrame && frameTargetNs > 0 ? frameTargetNs : 0;
             // The picture and its time on the frame clock, for the beat and the screen-to-sound offset: the frame, or
             // smooth motion's picture for its refresh
+            // The beat numbers the pictures: the frames left out as repeats were on screen (the picture before), not
+            // missed, so they take no numbers
             NativePresenter::TraceInfo trace{_shownInfo.serial, _shownInfo.latchNs, _presentPlannedNs, now,
-                                             _shownInfo.serial, at};
+                                             _shownInfo.serial - _beatRepeats, at};
             if (newFrame && pacedRefreshNs != 0)
                 at = pacedRefreshNs - _linkPeriodNs / 2;  // shown at the first refresh after it: that one
             // Low-latency video: the newest frame at once, at the first refresh it can make (a refresh asked for a
@@ -2955,6 +2957,7 @@ void DeviceScreenGLWindow::updateTexture(int64_t hostNs, bool atRefresh)
     {
         _uploadedSerial = _shownInfo.serial;
         _repeatedFrames++;
+        _beatRepeats++;
         return;
     }
 
@@ -3006,11 +3009,7 @@ bool DeviceScreenGLWindow::repeatsShownPicture() const
     if (!_texture || _shownInfo.serial == 0 || _shownInfo.content == 0 || _shownInfo.content != _uploadedContent ||
         _temporalEnabled || _recordCapture)
         return false;
-    const PictureGeometry& a = _shownInfo.geometry;
-    const PictureGeometry& b = _uploadedGeometry;
-    return a.width == b.width && a.height == b.height && a.stride == b.stride && a.screenWindow == b.screenWindow &&
-           a.contentWindow == b.contentWindow && a.videoMode == b.videoMode && a.source == b.source &&
-           a.partial == b.partial && a.beamLine == b.beamLine && a.beamTstate == b.beamTstate;
+    return SamePicture(_shownInfo.geometry, _uploadedGeometry);
 }
 
 namespace
