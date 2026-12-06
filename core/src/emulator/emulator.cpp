@@ -149,9 +149,18 @@ public:
         coordinator::MachineTime time;
         if (EmulatorContext* context = _emulator._context)
         {
-            time.frame = context->emulatorState.frame_counter;
-            if (Z80* cpu = context->pCore ? context->pCore->GetZ80() : nullptr)
-                time.tInFrame = static_cast<uint32_t>(cpu->t);
+            if (OnMachineThread() || _emulator.CanMutateNow())
+            {
+                time.frame = context->emulatorState.frame_counter;
+                if (Z80* cpu = context->pCore ? context->pCore->GetZ80() : nullptr)
+                    time.tInFrame = static_cast<uint32_t>(cpu->t);
+            }
+            else if (context->pCore)
+            {
+                // The machine runs on: an operation that does not hold the CPU is stamped with the last frame
+                // boundary (tInFrame 0), not with counters the emulation thread is changing
+                time.frame = context->pCore->BoundaryFrame();
+            }
         }
         time.wallMs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                 std::chrono::system_clock::now().time_since_epoch())

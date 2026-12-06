@@ -189,6 +189,14 @@ case: the WebAPI thread removed an instance under `_emulatorsMutex`, and `Releas
 The rule that fell out: never stop / release an instance (or remove an observer) while holding a lock a message
 handler may take.
 
+One side of the pair can be the execution arbiter, the CPU itself: a thread holds it (`Emulator::CpuHold`,
+`BeginHold`) and waits for a lock, the lock's holder waits for the CPU (`BeginHold` in its stack, the emulation thread
+in `ExecutionArbiter::LoopWait`). The CLI still answers when the WebAPI threads are stuck: `state execution` on the
+CLI port (WebAPI + 100) names the holder (`serving`: its tag and age) and the queue. The 2026-12-06 case (TTD
+Studio's soak): `screen-at` held the CPU and waited for the TTD control lock, `find-event` held the lock and stepped a
+frame (`RunToTInFrame` -> `BeginHold`), each try timing out Busy, for minutes. The rule: the TTD control lock first,
+then the CPU (`SessionOperation` does it in that order).
+
 A deadlock test cannot fail politely - both threads are stuck. Make it deterministic with gates (a context lease to
 hold the removal at a known point, an atomic "entered" flag in the handler), wait with `TestWait::For` and a budget,
 and on timeout print the cause and `std::abort()` (see `EmulatorManager_Test.RemovalDoesNotHoldTheLockAHandlerWaitsFor`).
@@ -219,8 +227,7 @@ TSAN_OPTIONS="halt_on_error=0:suppressions=$PWD/../../tools/sanitize/tsan.supp" 
 ```
 
 `tools/sanitize/tsan.supp` holds the races that are there by design: a tool reading guest memory live
-(`DirectReadFromZ80Memory`), the machine time stamped on a coordinator log entry. The worst case of such a read is a value one
-step older or newer. These entries are `race_top:` (the frame that touches the memory); a `race:` entry matches any
+(`DirectReadFromZ80Memory`). The worst case of such a read is a value one step older or newer. These entries are `race_top:` (the frame that touches the memory); a `race:` entry matches any
 frame of either stack and would hide real races under `Core::CPUFrameCycle`. The only `race:` entries are anchored on
 the global `std::cout` / `std::cerr` (concurrent output to them is not a race by the standard, TSan sees libc++
 resetting the field width; `race_top:std::__1::ios_base::width` covers the same when the symbolizer leaves the global
@@ -233,6 +240,13 @@ status read of a running machine: its frame, its clock multiplier) goes through 
 as well: gcc's IPA-SRA would otherwise pass the reference as a value and move the read into the caller, where no rule
 matches it. Containers, pointers to storage that can be freed and read-modify-write are never
 suppressed: they are bugs.
+
+A suppressed race is not free: TSan symbolizes both stacks to match the rule, and the thread that hit the race waits
+for the symbolizer, seconds to tens of seconds on `core-tests` the first time a stack is seen. A suppressed race on the
+emulation thread stalls the machine that long without a warning in the log, and a test waiting a fixed time for a frame
+boundary fails. So a race in a path the tests drive often is fixed rather than suppressed: the coordinator's log stamp
+(`CoordinatorPorts::Now`) reads the frame published at the last rollover (`Core::BoundaryFrame`) when the caller does
+not hold the CPU, instead of the counters the emulation thread changes.
 
 Tests get no blanket entry: a file-wide `race_top:_test.cpp` once hid production races whose other access sat in a test
 (the GS card's stop count, the input journal growing under a test that read it). A test waiting for the machine reads
@@ -418,6 +432,10 @@ chains, the DSD bit byte, the duplicate-breakpoint leak and the test fixtures' l
   up in `~/Library/Logs/DiagnosticReports`. Delete yours (by pid, `ips_stacks.py --list`), keep reports you did not
   produce.
 - **Temporary diagnostics** (§7) never go into a commit: `git diff` before `git add`.
+- **TTD Studio under TSan**: Qt is not instrumented, so painting reports races between the main thread and Qt's
+  pooled raster threads (`QThreadPool`, `QImage` fills) inside `libQt6*` frames. They are not the studio's; count
+  the `SUMMARY` lines without a `libQt6` frame. The studio's sanitizer and soak runs:
+  [`tools/verification/ttd-studio/README.md`](../../tools/verification/ttd-studio/README.md) (`--soak`).
 
 ## 13. Findings log
 
@@ -449,3 +467,6 @@ What these instruments found (the bug entries are in the git history of
 | TSan lock-order, TTD tests on Linux (2026-12-05) | `MediaManager` called the TTD session (the commit point, `NoteWrite`'s marker) under its lock while `StartRecording` reads the media versions under the session's | `e9d82e608` |
 | TSan data race, TTD tests on Linux (2026-12-05) | the black box test waited for frames reading the running machine's frame counter plainly: `LiveRead` | this change |
 | TSan lock-order, TTD tests on Linux (2026-12-05) | a direct run (`RunNFrames`, a step) waited for the TTD control lock at its frame boundary under the media lock (a tape that starts records its marker): the driving thread now owns the session like the loop's thread (`Emulator::DrivesOnThisThread`, the lock only when free or its own) | this change |
+| ASan, `unreal-ttd-studio-tests` on Linux (2026-12-05) | the tests' fake connection called a reply from inside its list of calls; the reply asked again, the list grew and freed the reply being run (use-after-free in `Session`); the fake now moves the reply out first, as `StudioConnection` does | this change |
+| ASan, the studio's live soak (2026-12-05) | the soak test picked a random branch while the branch table was being read again (empty for a moment): division by zero | this change |
+| TTD Studio live soak + `sample` + CLI `state execution` (2026-12-06) | `screen-at` (and `SwitchWriteJournal`) took the CPU before the TTD control lock; `find-event` holds the lock and steps frames: a deadlock until the search gave up, minutes on a 50k-frame history (the studio dropped its connection, 30 s without a pong) | this change |

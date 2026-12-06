@@ -1195,6 +1195,7 @@ void Core::AdjustFrameCounters()
 
     // Update frame stats
     _state->frame_counter++;
+    _boundaryFrame.store(_state->frame_counter, std::memory_order_relaxed);
 
     // Re-adjust Core frame t-state counter and interrupt position
     _z80->t -= scaledFrame;

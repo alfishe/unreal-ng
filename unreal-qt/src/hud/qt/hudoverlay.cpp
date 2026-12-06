@@ -1,3 +1,4 @@
+#include <cstring>
 #include "hudoverlay.h"
 
 #include <QEvent>
@@ -412,6 +413,58 @@ bool HudOverlay::MovesWithTime(const HudSnapshot& snap)
     return false;
 }
 
+bool HudOverlay::HasPictureElements(const HudSnapshot& snap)
+{
+    for (const auto& el : snap.elements)
+        if (el.kind != HudKind::Indicator && el.kind != HudKind::Toast)
+            return true;
+    return false;
+}
+
+QRect HudOverlay::DevicePixels(const QRect& logical, float dpr)
+{
+    if (logical.isEmpty())
+        return QRect();
+    // Antialiased edges may reach a pixel past the scaled rectangle
+    constexpr int kEdge = 1;
+    const int left = static_cast<int>(std::floor(logical.left() * dpr)) - kEdge;
+    const int top = static_cast<int>(std::floor(logical.top() * dpr)) - kEdge;
+    const int right = static_cast<int>(std::ceil((logical.right() + 1) * dpr)) + kEdge;
+    const int bottom = static_cast<int>(std::ceil((logical.bottom() + 1) * dpr)) + kEdge;
+    return QRect(QPoint(left, top), QPoint(right - 1, bottom - 1));
+}
+
+QRect HudOverlay::AlphaBounds(const QImage& image, const QRect& area)
+{
+    int left = area.right() + 1, top = area.bottom() + 1, right = -1, bottom = -1;
+    for (int y = area.top(); y <= area.bottom(); ++y)
+    {
+        const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        int first = area.left();
+        while (first <= area.right() && qAlpha(row[first]) == 0)
+            ++first;
+        if (first > area.right())
+            continue;
+        int last = area.right();
+        while (qAlpha(row[last]) == 0)
+            --last;
+        left = std::min(left, first);
+        right = std::max(right, last);
+        top = std::min(top, y);
+        bottom = y;
+    }
+    return right < 0 ? QRect() : QRect(QPoint(left, top), QPoint(right, bottom));
+}
+
+void HudOverlay::ClearPixels(QImage& image, const QRect& area)
+{
+    if (area.isEmpty())
+        return;
+    const size_t bytes = static_cast<size_t>(area.width()) * sizeof(QRgb);
+    for (int y = area.top(); y <= area.bottom(); ++y)
+        std::memset(reinterpret_cast<QRgb*>(image.scanLine(y)) + area.left(), 0, bytes);  // premultiplied: 0 = clear
+}
+
 bool HudOverlay::prepareLayer(int width, int height, float dpr)
 {
     const std::shared_ptr<const HudSnapshot> snap = _model ? _model->snapshot() : nullptr;
@@ -422,6 +475,7 @@ bool HudOverlay::prepareLayer(int width, int height, float dpr)
         {
             _layerSnapshot.reset();
             _layer = QImage();
+            _canvas = QImage();
             _layerRect = QRect();
             ++_layerSerial;
         }
@@ -434,36 +488,29 @@ bool HudOverlay::prepareLayer(int width, int height, float dpr)
     if (snap == _layerSnapshot && key == _layerKey)
         return true;
 
-    // Drawn at the surface's size, then cut to the pixels drawn: a paint blends only those
+    // Drawn at the surface's size, then cut to the pixels drawn: a paint blends only those. The canvas stays between
+    // builds, transparent outside what is being drawn: a change costs the elements' area, not the surface's
     const int pixelWidth = std::max(1, static_cast<int>(std::ceil(width * dpr)));
     const int pixelHeight = std::max(1, static_cast<int>(std::ceil(height * dpr)));
-    QImage full(pixelWidth, pixelHeight, QImage::Format_ARGB32_Premultiplied);
-    full.fill(Qt::transparent);
-    full.setDevicePixelRatio(dpr);
+    if (_canvas.width() != pixelWidth || _canvas.height() != pixelHeight)
     {
-        QPainter painter(&full);
+        _canvas = QImage(pixelWidth, pixelHeight, QImage::Format_ARGB32_Premultiplied);
+        _canvas.fill(Qt::transparent);
+    }
+    _canvas.setDevicePixelRatio(dpr);
+    {
+        QPainter painter(&_canvas);
         drawElements(painter, *snap, width, height, dpr);
     }
-    int left = pixelWidth, top = pixelHeight, right = -1, bottom = -1;
-    for (int y = 0; y < pixelHeight; ++y)
-    {
-        const auto* row = reinterpret_cast<const QRgb*>(full.constScanLine(y));
-        int first = 0;
-        while (first < pixelWidth && qAlpha(row[first]) == 0)
-            ++first;
-        if (first == pixelWidth)
-            continue;
-        int last = pixelWidth - 1;
-        while (qAlpha(row[last]) == 0)
-            --last;
-        left = std::min(left, first);
-        right = std::max(right, last);
-        top = std::min(top, y);
-        bottom = y;
-    }
-    _layerRect = right < 0 ? QRect() : QRect(QPoint(left, top), QPoint(right, bottom));
-    _layer = _layerRect.isEmpty() ? QImage() : full.copy(_layerRect);
+    // Tiles draw within their bounds (frame shadow included, tileDirtyBounds); a picture element anywhere
+    const QRect surface(0, 0, pixelWidth, pixelHeight);
+    const QRect drawn = HasPictureElements(*snap)
+                            ? surface
+                            : DevicePixels(_lastIndicatorBounds.united(_lastToastBounds), dpr).intersected(surface);
+    _layerRect = AlphaBounds(_canvas, drawn);
+    _layer = _layerRect.isEmpty() ? QImage() : _canvas.copy(_layerRect);
     _layer.setDevicePixelRatio(dpr);
+    ClearPixels(_canvas, drawn);
     _layerSnapshot = snap;
     _layerKey = key;
     ++_layerSerial;

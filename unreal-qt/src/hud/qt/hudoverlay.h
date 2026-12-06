@@ -89,6 +89,14 @@ private:
     void drawElements(QPainter& painter, const HudSnapshot& snap, int width, int height, float dpr);
     /// Toasts (enter / exit animations) and blinking recording indicators change with time alone
     static bool MovesWithTime(const HudSnapshot& snap);
+    /// A picture element (tile, image, text on the picture) may draw anywhere; indicators and toasts within their bounds
+    static bool HasPictureElements(const HudSnapshot& snap);
+    /// @p logical (widget coordinates) in the device pixels at @p dpr, one pixel wider on each side for antialiasing
+    static QRect DevicePixels(const QRect& logical, float dpr);
+    /// The smallest rectangle within @p area holding every pixel of @p image that is not transparent
+    static QRect AlphaBounds(const QImage& image, const QRect& area);
+    /// Makes @p area of @p image (ARGB32 premultiplied) transparent
+    static void ClearPixels(QImage& image, const QRect& area);
     static QRect tileDirtyBounds(const QRect& rect, float uiScale);
     void drawWholeTileFrame(QPainter& painter, const QRect& rect, const HudTileFrameStyle& frame, float uiScale);
     void drawAugmentation(QPainter& painter, const HudElement& el, const HudSurface& surface, const HudTheme& theme, float uiScale);
@@ -144,6 +152,7 @@ private:
     LayerKey _layerKey;
     QImage _layer;
     QRect _layerRect;
+    QImage _canvas;  // the surface-sized drawing canvas of the layer: transparent between builds
     quint64 _layerSerial = 0;
 
     // Dirty region tracking - last known bounds of rendered elements

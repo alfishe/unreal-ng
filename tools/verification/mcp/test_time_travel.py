@@ -3,8 +3,11 @@
 port events with their context, reverse-continue first per PC, memory-at the machine now, probe frames, the
 timeline, the cause chain, find event, explain frame, diff of two moments, the replay check and the seek check,
 bookmarks with notes and export, branches: list, rename and pin, switch, delete, create with a run, info, prune;
-the recorded input of a lineage; the memory activity grid; the session's watch list"""
+the recorded input of a lineage; the memory activity grid; the session's watch list; the verbs TTD Studio uses
+that the rest leave out (its plan's A5): the replay markers, a step forward by an instruction, a bookmark renamed and
+coloured, the lineage dump loaded back"""
 
+import os
 import re
 import sys
 
@@ -520,6 +523,59 @@ def test_watches_keep_an_ordered_list(s):
     expect(not r.is_error, 'memory_series reads the watched ranges', r.text)
     r = s.call('time_travel', {'action': 'watches', 'watch_op': 'clear'})
     expect(not r.is_error and r.structured.get('count') == 0, 'cleared', r.text)
+
+
+def test_the_studio_verbs_markers_step_forward_bookmark_rename_lineage_dump(s):
+    # TTD Studio (apps/ttd-studio) reads the markers as its replay barriers, steps forward by an instruction for the
+    # cause chain's "after", renames and colours a mark, saves a lineage; every studio action has a verb tested here
+    s.call('time_travel', {'action': 'start'})
+    s.call('control_execution', {'action': 'run_frames', 'frames': 3})
+    s.call('memory_access', {'action': 'write', 'address': '0x9000', 'hex': '01'})
+    s.call('control_execution', {'action': 'run_frames', 'frames': 3})
+    s.call('time_travel', {'action': 'stop'})
+    r = s.call('time_travel', {'action': 'markers'})
+    kinds = [m.get('kind') for m in r.structured.get('markers', [])]
+    expect(not r.is_error and 'debugger_edit' in kinds and 'debugger_edit' in r.text,
+           'a write by a tool while recording is a marker, named in the text', r.text)
+    expect(re.search(r'^\d+ marker\(s\)', r.text) and int(r.text.split()[0]) == r.structured.get('count'),
+           'the count first', r.text)
+
+    first = int(re.search(r'frames (\d+)\.\.', s.call('time_travel', {'action': 'status'}).text).group(1))
+    s.call('time_travel', {'action': 'seek', 'frame': first + 2, 'tinframe': 0})
+    r = s.call('time_travel', {'action': 'step_forward_instruction'})
+    at = r.structured
+    expect(not r.is_error and 'Stepped one instruction forward' in r.text and at.get('frame') == first + 2 and
+           at.get('tinframe', 0) > 0, 'one instruction later in the same frame', r.text)
+    r = s.call('time_travel', {'action': 'step_back_instruction'})
+    expect(not r.is_error and r.structured.get('frame') == first + 2 and
+           r.structured.get('tinframe', 0) < at.get('tinframe', 0), 'and back before that instruction', r.text)
+
+    s.call('time_travel', {'action': 'bookmark_add', 'label': 'mcp-studio', 'frame': first + 2})
+    r = s.call('time_travel', {'action': 'bookmark_note', 'label': 'mcp-studio', 'rename': 'mcp-studio-2', 'color': 3})
+    b = r.structured.get('bookmark', {})
+    expect(not r.is_error and b.get('label') == 'mcp-studio-2' and b.get('color') == 3 and 'mcp-studio-2' in r.text,
+           'renamed and coloured, the new label in the text', r.text)
+    r = s.call('time_travel', {'action': 'bookmark_delete', 'label': 'mcp-studio-2'})
+    expect(not r.is_error, 'removed by the new label', r.text)
+
+    scratch = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'scratch',
+                                            'mcp-time-travel'))
+    os.makedirs(scratch, exist_ok=True)
+    path = os.path.join(scratch, 'lineage.ttd')
+    if os.path.exists(path):
+        os.remove(path)
+    branches = len(s.call('time_travel', {'action': 'branch_list'}).structured.get('branches', []))
+    r = s.call('time_travel', {'action': 'dump', 'path': path, 'lineage': True})
+    expect(not r.is_error and 'lineage' in r.text and os.path.getsize(path) > 0, 'the lineage written', r.text)
+    r = s.call('time_travel', {'action': 'load', 'path': path})
+    expect(not r.is_error, 'loaded back', r.text)
+    loaded = s.call('time_travel', {'action': 'branch_list'})
+    count = len(loaded.structured.get('branches', [])) or 1
+    expect(count <= max(branches, 1), 'the lineage only: no more branches than were there', loaded.text)
+    r = s.call('time_travel', {'action': 'status'})
+    expect(re.search(r'frames \d+\.\.\d+', r.text), 'a history to seek in after the load', r.text)
+    os.remove(path)
+
 
 if __name__ == '__main__':
     sys.exit(main(globals()))

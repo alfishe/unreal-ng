@@ -85,6 +85,8 @@ protected:
     SoundManager::HostOutputHold _turboHostHold;
     /// Turbo is switched from the UI / automation threads and by the tape turbo controller on the machine's own
     std::mutex _turboHostHoldMutex;
+    /// frame_counter as of the last rollover (AdjustFrameCounters), published for BoundaryFrame
+    std::atomic<uint64_t> _boundaryFrame{0};
 #ifdef ENABLE_RECORDING
     RecordingManager* _recordingManager = nullptr;
 #endif
@@ -256,6 +258,10 @@ public:
     /// the lifecycle hooks follow in MainLoop::CompleteFrame
     void FinishCPUFrame();
     void AdjustFrameCounters();
+
+    /// The frame the emulation thread entered at its last frame rollover, for other threads (the operation log of a
+    /// change that does not hold the CPU). frame_counter itself is the emulation thread's own
+    uint64_t BoundaryFrame() const { return _boundaryFrame.load(std::memory_order_relaxed); }
 
     // Event handlers
 public:

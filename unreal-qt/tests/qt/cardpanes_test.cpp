@@ -1333,11 +1333,12 @@ TEST_F(CardPanes_Test, TheMonitorFollowsTheLogWhileRunning)
         monitor->refresh(lease.get(), true);
     };
     QScrollBar* bar = monitor->table()->verticalScrollBar();
-    // Sends until the log is taller than its view, the view at its end. The loops end at their condition; the 5 s
-    // bound only covers a loaded host
+    // Sends until the log is taller than its view, the view at its end. The loops end at their condition; the bound
+    // only covers a loaded host (5 s saw 2 rows on the Linux build host under test.sh's shards)
+    const qint64 boundMs = TestWait::Scaled(std::chrono::seconds(30)).count();
     QElapsedTimer clock;
     clock.start();
-    while ((monitor->table()->rowCount() < 40 || bar->maximum() == 0) && clock.elapsed() < 5000)
+    while ((monitor->table()->rowCount() < 40 || bar->maximum() == 0) && clock.elapsed() < boundMs)
     {
         GSSendRequest send;
         send.command = 0x23;
@@ -1355,7 +1356,7 @@ TEST_F(CardPanes_Test, TheMonitorFollowsTheLogWhileRunning)
     EXPECT_FALSE(monitor->followButton()->isChecked());
     const int rows = monitor->table()->rowCount();
     clock.restart();
-    while (monitor->table()->rowCount() == rows && clock.elapsed() < 5000)
+    while (monitor->table()->rowCount() == rows && clock.elapsed() < boundMs)
     {
         GSSendRequest send;
         send.command = 0x23;

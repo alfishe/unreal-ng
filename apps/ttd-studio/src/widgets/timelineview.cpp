@@ -105,7 +105,7 @@ TimelineView::TimelineView(Session& session, Thumbnails* thumbnails, Activity* a
         connect(_activity, &Activity::changed, this, [this] {
             updateGeometry();
             ScrollBlocksTo(_blocksScroll);
-            update();
+            BlocksChanged();
             NoteBlocksHeight();
         });
         // The counters follow the window: a zoom or a pan asks for its buckets once it settles
@@ -155,7 +155,7 @@ TimelineView::TimelineView(Session& session, Thumbnails* thumbnails, Activity* a
         {
             _autoFit = true;
             updateGeometry();
-            update();
+            BlocksChanged();
         }
         if (changes & Session::kBranchesChange)
             OnBranches();
@@ -174,7 +174,7 @@ TimelineView::TimelineView(Session& session, Thumbnails* thumbnails, Activity* a
                 updateGeometry();
                 NoteBlocksHeight();
             }
-            update();
+            BlocksChanged();
         }
         if (changes & (Session::kPositionChange | Session::kAttachedChange))
             OnPosition();
@@ -501,7 +501,7 @@ void TimelineView::OnBranches()
     if (_autoFit)
         Refit();
     updateGeometry();
-    update();
+    BlocksChanged();
 }
 
 void TimelineView::resizeEvent(QResizeEvent* event)
@@ -1321,7 +1321,7 @@ void TimelineView::SetMemoryMap(MemoryMap* memory)
     connect(_memory, &MemoryMap::changed, this, [this] {
         updateGeometry();
         ScrollBlocksTo(_blocksScroll);
-        update();
+        BlocksChanged();
         NoteBlocksHeight();
     });
     connect(this, &TimelineView::viewChanged, this, &TimelineView::WantActivity);
@@ -1332,7 +1332,7 @@ void TimelineView::SetMemoryKinds(unsigned kinds)
 {
     _memoryKinds = kinds & 0x7;
     QSettings().setValue(QStringLiteral("timeline/memory/kinds"), _memoryKinds);
-    update();
+    BlocksChanged();
 }
 
 void TimelineView::LoadBlockSettings()
@@ -1372,7 +1372,7 @@ void TimelineView::SetExpanded(bool expanded)
     RevealActiveLane();
     WantActivity();
     updateGeometry();
-    update();
+    BlocksChanged();
     emit heightWanted();
 }
 
@@ -1397,7 +1397,7 @@ void TimelineView::SetBlockShown(Block block, bool shown)
     WantActivity();
     updateGeometry();
     emit heightWanted();
-    update();
+    BlocksChanged();
 }
 
 void TimelineView::SetBlockFolded(Block block, bool folded)
@@ -1411,7 +1411,7 @@ void TimelineView::SetBlockFolded(Block block, bool folded)
     WantActivity();
     updateGeometry();
     emit heightWanted();
-    update();
+    BlocksChanged();
 }
 
 void TimelineView::SetCounters(const QStringList& ids)
@@ -1420,7 +1420,7 @@ void TimelineView::SetCounters(const QStringList& ids)
     QSettings().setValue(QStringLiteral("timeline/counters"), ids);
     ScrollBlocksTo(_blocksScroll);
     updateGeometry();
-    update();
+    BlocksChanged();
 }
 
 QStringList TimelineView::Counters() const
@@ -1751,34 +1751,7 @@ void TimelineView::PaintBlocks(QPainter& p)
         const QRectF r = BlockRect(b);
         if (r.isEmpty() || r.bottom() < top || r.top() > height())
             continue;
-        PaintBlockTitle(p, b, QRectF(0, r.top(), width(), kBlockTitle));
-        if (BlockFolded(b))
-            continue;
-        const QRectF content(0, r.top() + kBlockTitle, width(), r.height() - kBlockTitle);
-        switch (b)
-        {
-            case Block::Input:
-                if (_inputRows.isEmpty())
-                    PaintBlockNote(p, content, QStringLiteral("no key or button held on this lineage"));
-                else
-                    PaintInputs(p, content);
-                break;
-            case Block::Phases:
-                PaintPhases(p, QRectF(0, r.top(), width(), kPhaseRow));
-                break;
-            case Block::Find:
-                PaintFind(p, content);
-                break;
-            case Block::Watches:
-                PaintWatches(p, content);
-                break;
-            case Block::Counters:
-                PaintCounters(p, content);
-                break;
-            case Block::Memory:
-                PaintMemory(p, content);
-                break;
-        }
+        PaintBlockLayer(p, b, r);
     }
     if (_header > 0)
     {
@@ -1786,6 +1759,107 @@ void TimelineView::PaintBlocks(QPainter& p)
         p.drawLine(QPointF(_header - 0.5, top), QPointF(_header - 0.5, height()));
     }
     p.restore();
+}
+
+void TimelineView::PaintBlockLayer(QPainter& p, Block block, const QRectF& r)
+{
+    // The layer is blitted pixel for pixel: the block's rectangle on whole device pixels, the painter only scaling
+    // and moving (a rotated or sheared render, or a fractional place, draws straight)
+    const QTransform& device = p.deviceTransform();
+    const qreal dpr = p.device()->devicePixelRatioF();
+    const QPointF at = device.map(r.topLeft());
+    const QSize size(static_cast<int>(std::lround(width() * dpr)), static_cast<int>(std::lround(r.height() * dpr)));
+    const auto whole = [](double v) { return std::abs(v - std::round(v)) < 1e-6; };
+    if (device.type() > QTransform::TxScale || !qFuzzyCompare(device.m11(), dpr) || !qFuzzyCompare(device.m22(), dpr) ||
+        !whole(at.x()) || !whole(at.y()) || !whole(r.height() * dpr) || size.isEmpty() || size.width() > 16384 ||
+        size.height() > 16384)
+    {
+        PaintBlock(p, block, r);
+        return;
+    }
+    const Position& pos = _session.GetPosition();
+    BlockKey key;
+    key.revision = _blocksRevision;
+    key.width = width();
+    key.dpr = dpr;
+    key.height = r.height();
+    key.header = _header;
+    key.viewStart = _viewStart;
+    key.framesPerPx = _framesPerPx;
+    key.dark = theme::IsDark();
+    key.folded = BlockFolded(block);
+    key.first = pos.first;
+    key.end = pos.end;
+    key.history = pos.history;
+    if (block == Block::Input)
+        key.hover = _inputHover;
+    if (block == Block::Watches && _watches != nullptr)
+    {
+        // The values the header shows at the playhead: a play moves the frame every paint, the values seldom change
+        quint64 values = 1469598103934665603ull;
+        for (int w = 0; w < _watches->List().size(); ++w)
+        {
+            qint64 value = 0;
+            const bool known = _watches->ValueAt(w, pos.frame, value);
+            values = (values ^ (known ? static_cast<quint64>(value) : 0x5A5A5A5A5A5A5A5Aull)) * 1099511628211ull;
+        }
+        key.values = values;
+        key.drag = static_cast<int>(_drag);
+        key.dragFrom = _dragWatch;
+        key.dragTo = _dropWatch;
+    }
+    BlockLayer& layer = _blockLayers[static_cast<int>(block)];
+    if (layer.image.isNull() || !(layer.key == key))
+    {
+        if (layer.image.size() != size)
+            layer.image = QImage(size, QImage::Format_RGB32);
+        layer.image.setDevicePixelRatio(dpr);
+        QPainter lp(&layer.image);
+        lp.setFont(p.font());  // what the widget's painter starts the block with
+        lp.setPen(p.pen());
+        lp.setBrush(p.brush());
+        lp.setRenderHints(p.renderHints());
+        lp.translate(0, -r.top());
+        // What PaintBlocks fills under every block
+        lp.fillRect(QRectF(_header, r.top(), width() - _header, r.height()), theme::kBg);
+        if (_header > 0)
+            lp.fillRect(QRectF(0, r.top(), _header, r.height()), theme::kPanel);
+        PaintBlock(lp, block, r);
+        layer.key = key;
+    }
+    p.drawImage(QPointF(0, r.top()), layer.image);
+}
+
+void TimelineView::PaintBlock(QPainter& p, Block block, const QRectF& r)
+{
+    PaintBlockTitle(p, block, QRectF(0, r.top(), width(), kBlockTitle));
+    if (BlockFolded(block))
+        return;
+    const QRectF content(0, r.top() + kBlockTitle, width(), r.height() - kBlockTitle);
+    switch (block)
+    {
+        case Block::Input:
+            if (_inputRows.isEmpty())
+                PaintBlockNote(p, content, QStringLiteral("no key or button held on this lineage"));
+            else
+                PaintInputs(p, content);
+            break;
+        case Block::Phases:
+            PaintPhases(p, QRectF(0, r.top(), width(), kPhaseRow));
+            break;
+        case Block::Find:
+            PaintFind(p, content);
+            break;
+        case Block::Watches:
+            PaintWatches(p, content);
+            break;
+        case Block::Counters:
+            PaintCounters(p, content);
+            break;
+        case Block::Memory:
+            PaintMemory(p, content);
+            break;
+    }
 }
 
 void TimelineView::PaintBlockTitle(QPainter& p, Block block, const QRectF& row)
@@ -3189,7 +3263,7 @@ void TimelineView::SetFind(Finder* finder, CauseChain* why)
     const auto refresh = [this] {
         updateGeometry();
         ScrollBlocksTo(_blocksScroll);
-        update();
+        BlocksChanged();
         NoteBlocksHeight();
     };
     if (_finder != nullptr)
@@ -3365,7 +3439,7 @@ void TimelineView::SetWatches(Watches* watches)
         WantActivity();  // the list became (non-)empty: the block drawn or gone
         updateGeometry();
         ScrollBlocksTo(_blocksScroll);
-        update();
+        BlocksChanged();
         NoteBlocksHeight();
     });
 }

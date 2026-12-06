@@ -7430,15 +7430,10 @@ TTDReply TTDControlBackend::ScreenAt(const TTDRequest& request)
     if (TTDReply refusal; RefuseWhileRecording(refusal, true))
         return refusal;
     // The replay puts the machine back exactly where it stood. A recording pauses for it (D8), so its machine stays
-    // parked; otherwise (a machine playing the history, running after a stopped recording) the CPU is held for the
-    // replay only and the machine goes on: a filmstrip fills while the history plays
-    std::optional<Emulator::CpuHold> hold;
+    // parked; otherwise ReadScreenAt holds the CPU for the replay only, after the session's lock
     if (_manager->GetState() == TTDSessionState::Recording)
         PauseAndConfirm();
-    else if (Emulator* emulator = _context ? _context->pEmulator : nullptr; emulator && !OnMachineThread())
-        hold.emplace(*emulator, "ttd screen-at");
     const TTDScreenAtResult r = _manager->ReadScreenAt(frame);
-    hold.reset();
     if (!r.ok)
     {
         const bool asking = r.error.find("no recorded") != std::string::npos ||

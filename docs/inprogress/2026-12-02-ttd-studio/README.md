@@ -72,7 +72,16 @@ Owner decisions (2026-12-02):
   filled twice (the strip and the blocks fill their own background). After: 3.5-3.75 ms on macOS and 4.9-5.7 ms on
   the Linux host (load average 47-56 during the runs) at ratio 1; 8.2-9.2 ms (max 18 ms) on macOS and 15-16 ms on
   Linux at ratio 2. On the Linux host one fill of the whole widget costs 1.3 ms, so under 4 ms there needs the
-  unchanged parts cached between paints (open).
+  unchanged parts cached between paints.
+  **Block cache (2026-12-06):** each block of the expanded timeline is kept as a picture in device pixels and blitted
+  while nothing it shows changed (the models' answers, the geometry and zoom, theme, fold, the history's ends, the
+  Input hover, the Watches drag and the values its header shows at the playhead, not the playhead's frame: a play
+  redraws the block only when a value changes); a rotated, sheared or fractionally placed render draws straight.
+  `TtdStudioTimelineBlocks` checks that after each kind of change the kept picture equals the blocks drawn again,
+  pixel for pixel. macOS: median 0.99 ms at ratio 1 (was 3.5-3.75) and 3.25-4.03 ms at ratio 2 (was 8.2-9.2; 7.2 ms in one run started right after the MCP scripts). Linux
+  build host, five pairs interleaved on one pinned core: 2.94-3.07 ms with the cache against 3.81-5.88 ms without at
+  ratio 1 (the target met); at ratio 2 no difference (10.4-14.9 against 10.7-14.5 ms: the time there is outside the
+  blocks, open).
 - R7. Zero warnings on gcc / clang / MSVC / MinGW; runs on macOS, Linux, Windows. **Verified (2026-12-05):**
   `unreal-ttd-studio` and its tests build with zero warnings on MSVC and MinGW (as well as clang on macOS and gcc on
   Linux), and the offline tests pass on all four.
@@ -101,7 +110,25 @@ Owner decisions (2026-12-02):
   playhead back about 146 / 585 / 2340 frames in 3 s; the UI thread's longest stall (a 1 ms timer's worst gap)
   12-18 ms on the Linux build host, 27-43 ms on macOS before the R7a fixes and 16-18 ms after (painting, no call
   waited on).
-- A5. Every studio action has a verb an MCP test drives (`tools/verification/mcp/`).
+- A5. Every studio action has a verb an MCP test drives (`tools/verification/mcp/`). **Accepted (2026-12-06):** the
+  studio's calls against `time_travel` actions: position, branches (list, info, switch, switch back, create, update,
+  delete, prune) -> `branch_*`, seek, cause-chain, activity, timeline, pause / resume -> `control_execution`, start /
+  stop / resume / invalidate, bookmarks (add, note with rename and color, delete), inputs, watches, memory-series,
+  find-event, screen-at (`test_ttd_past_reads`), labels (`manage_symbols`, `test_symbols`), the live picture
+  (`capture_media`). The four the scripts did not drive yet are in
+  `test_time_travel.test_the_studio_verbs_markers_step_forward_bookmark_rename_lineage_dump`: `markers`,
+  `step_forward_instruction`, a bookmark's rename and color, `dump` with `lineage` and its `load`.
+- Soak (2026-12-06, `live_acceptance.py --soak 600`, `TtdStudioLiveSoak`): a whole window at 2560x1400 worked for 10
+  minutes on the 50k-frame session (seeks, branch switches, plays at +-1/4/16x, zooms, folds, watches, Find All, Why,
+  about 850 cycles). macOS release: no move waited (the slowest seek or switch 391 ms), the heap grew with the
+  thumbnail cache (674 of its 1200 kept, 36 -> 107 MB; RGB32 at 96 px high, about 45 KB of pixels each) and fell to
+  25 MB when the window closed, the resident memory peaked at 185 MB; a repaint 1-5 ms. The first runs found a deadlock
+  in the core, not the studio: `screen-at` took the CPU before the TTD control lock while `find-event` held the lock
+  and stepped frames; both waited for minutes and the studio dropped its connection (no pong in 30 s) and re-attached.
+  Fixed (the lock first, then the CPU; `SwitchWriteJournal` had the same order). Sanitizers on the Linux build host:
+  the offline tests under ASan + LSan and valgrind memcheck clean, under TSan only races inside uninstrumented Qt's
+  raster threads; the live soak under ASan (release emulator) found two bugs of the tests (the fake connection
+  freed the reply it was running; a random pick from a branch table being read again) and none of the studio.
 - A8. A new window shows the lanes and the filmstrip only and makes no calls but the branch table and thumbnails;
   expanding shows the blocks, a hidden block makes no calls; a counter's bars equal the `timeline` bucket values
   of the same window. **Accepted live (2026-12-05):** a new collapsed window asks only what attaching reads
@@ -454,7 +481,7 @@ Each phase: build, its tests, the live MCP scripts for any new verb; land per ph
 - Live: an MCP script per new verb; one studio smoke run offscreen on the Linux host (attach, read; S8 / S9: a
   recording with a scripted bad value, a search, a Why and a watch, checked against the verbs' own answers):
   `tools/verification/ttd-studio/live_acceptance.py` (A6, A7, A9; A1, A2, A3, A8 and the R7a measurement since
-  2026-12-05).
+  2026-12-05; `--soak SECONDS`: memory, speed and stalls of a whole window over a long session, since 2026-12-06).
 - No pixel compares across platforms ([test rules](../../../core/tests/README.md)): count calls, thumbnails, rows.
 
 ## 11. Open questions (for the owner, when the phase comes)
