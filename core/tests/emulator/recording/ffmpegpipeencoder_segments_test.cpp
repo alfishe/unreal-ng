@@ -82,6 +82,15 @@ uint8_t LumaAt(const std::string& frames, size_t frame, uint32_t x, uint32_t y)
     const size_t frameBytes = static_cast<size_t>(kFrameWidth) * kFrameHeight * 3 / 2;
     return static_cast<uint8_t>(frames[frame * frameBytes + static_cast<size_t>(y) * kFrameWidth + x]);
 }
+
+/// The GPU refused an encode session to both the in-process NVENC and ffmpeg's: a GeForce takes a few sessions at
+/// once, and other programs (or test processes running in parallel) can hold them all. The encoder reports it as an
+/// error, as it should; the machine has no encoder to test here
+bool EncodeSessionsTaken(FFmpegPipeEncoder& encoder)
+{
+    return !encoder.GetLastError().empty() &&
+           encoder.getDiagnostics().find("OpenEncodeSessionEx failed") != std::string::npos;
+}
 }  // namespace
 
 /// A fixed frame from source pictures of changing size, both ways: built as NV12 by the encoder (one segment), and
@@ -196,11 +205,14 @@ TEST(FFmpegPipeEncoder_Test, FixedFrame_RecordsOnTheHardwareEncoder)
     for (int i = 0; i < 4; i++)
         SendPicture(encoder, fine, 128, 96);
     encoder.Stop();
+    if (EncodeSessionsTaken(encoder))
+        GTEST_SKIP() << "the GPU has no free encode session: " << encoder.getDiagnostics();
     ASSERT_TRUE(encoder.GetLastError().empty()) << encoder.GetLastError() << "\n" << encoder.getDiagnostics();
 
     const std::string luma = RunFFmpeg({"-v", "error", "-i", file, "-map", "0:v", "-fps_mode", "passthrough", "-f",
                                         "rawvideo", "-pix_fmt", "yuv420p", "-"});
-    ASSERT_EQ(luma.size(), static_cast<size_t>(8) * kFrameWidth * kFrameHeight * 3 / 2);
+    ASSERT_EQ(luma.size(), static_cast<size_t>(8) * kFrameWidth * kFrameHeight * 3 / 2)
+        << encoder.getDiagnostics();
     for (size_t frame : {0u, 3u, 4u, 7u})
     {
         // 480x360 at x 80: white in the middle, black bars left and right
@@ -249,13 +261,16 @@ TEST(FFmpegPipeEncoder_Test, FixedFrame_LinuxNvencEncodesInProcessInOrder)
         SendPicture(encoder, gray, 64, 48);
     }
     encoder.Stop();
+    if (EncodeSessionsTaken(encoder))
+        GTEST_SKIP() << "the GPU has no free encode session: " << encoder.getDiagnostics();
     ASSERT_TRUE(encoder.GetLastError().empty()) << encoder.GetLastError() << "\n" << encoder.getDiagnostics();
     if (encoder.getDiagnostics().find("NVENC in process: on") == std::string::npos)
         GTEST_SKIP() << "ffmpeg resolved no NVENC encoder here: " << encoder.getDiagnostics();
 
     const std::string luma = RunFFmpeg({"-v", "error", "-i", file, "-map", "0:v", "-fps_mode", "passthrough", "-f",
                                         "rawvideo", "-pix_fmt", "yuv420p", "-"});
-    ASSERT_EQ(luma.size(), static_cast<size_t>(kFrames) * kFrameWidth * kFrameHeight * 3 / 2);
+    ASSERT_EQ(luma.size(), static_cast<size_t>(kFrames) * kFrameWidth * kFrameHeight * 3 / 2)
+        << encoder.getDiagnostics();
     int previous = -1;
     for (int frame = 0; frame < kFrames; frame++)
     {

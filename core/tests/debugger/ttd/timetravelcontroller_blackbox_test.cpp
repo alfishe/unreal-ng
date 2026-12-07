@@ -18,6 +18,7 @@
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/memory/memory.h"
+#include "emulator/cpu/core.h"
 
 class TimeTravelController_BlackBox_Test : public ::testing::Test
 {
@@ -46,8 +47,8 @@ protected:
 
     bool RunsOn(uint64_t frames)
     {
-        const uint64_t from = LiveRead(_context->emulatorState.frame_counter);
-        return TestWait::For([&] { return LiveRead(_context->emulatorState.frame_counter) >= from + frames; },
+        const uint64_t from = _context->pCore->BoundaryFrame();
+        return TestWait::For([&] { return _context->pCore->BoundaryFrame() >= from + frames; },
                              std::chrono::milliseconds(5000));
     }
 };

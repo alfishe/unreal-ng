@@ -61,9 +61,9 @@ What `cmake/Sanitize.cmake` adds per compiler, besides the sanitizer flags:
   its runtime to `link.exe` (`/INFERASANLIBS`), `lld-link` ends in undefined `__asan_load*`. The configure log says
   `Linker: link.exe (SANITIZE=address)`. Configure from a VS developer shell (`vcvars64.bat`): its `PATH` also holds
   the ASan runtime DLL the tests load.
-- **gcc**: `-Wno-error=maybe-uninitialized` (false reports inside libstdc++ `<regex>`) and `-Wno-error=array-bounds`
-  (gcc 13 reports a false out-of-bounds `memmove` in libstdc++'s `vector = {x}` once ASan instruments it:
-  `memorycounters.cpp`, `breakpointmanager.cpp`). They stay warnings.
+- **gcc**: `-Wno-maybe-uninitialized -Wno-array-bounds -Wno-stringop-overflow` (false reports inside libstdc++ once
+  the sanitizers instrument it: `<regex>`, a vector's copy, `std::optional`). The normal build keeps these warnings,
+  so a sanitizer build stays free of warnings and a real one is still caught by the normal build.
 
 Run one suite while working, everything before calling a run clean (shards in parallel; each shard stops at its first
 finding, so a finding can hide the next one in the same shard - rerun after each fix):
@@ -235,7 +235,7 @@ unnamed) and on `lua_sethook`, the one Lua call made from another thread by desi
 into a running script); it is in one of the two stacks of each such report, so the interpreter's other accesses stay
 reported. The live reads of the memory access counters (`MemoryCounters::Read`) go through `LiveRead`: one thread counts, the
 reader holds the allocation lock. A scalar read live on purpose elsewhere (a
-status read of a running machine: its frame, its clock multiplier) goes through `LiveRead` (`sysdefs.h`, allowed as
+status read of a running machine: its clock multiplier, its position inside a frame) goes through `LiveRead` (`sysdefs.h`, allowed as
 `race_top:LiveRead`; TTD's `CurrentPosition` is such a poll by contract). `LiveRead` is `noinline` and, on gcc, `noipa`
 as well: gcc's IPA-SRA would otherwise pass the reference as a value and move the read into the caller, where no rule
 matches it. Containers, pointers to storage that can be freed and read-modify-write are never
@@ -245,13 +245,19 @@ A suppressed race is not free: TSan symbolizes both stacks to match the rule, an
 for the symbolizer, seconds to tens of seconds on `core-tests` the first time a stack is seen. A suppressed race on the
 emulation thread stalls the machine that long without a warning in the log, and a test waiting a fixed time for a frame
 boundary fails. So a race in a path the tests drive often is fixed rather than suppressed: the coordinator's log stamp
-(`CoordinatorPorts::Now`) reads the frame published at the last rollover (`Core::BoundaryFrame`) when the caller does
-not hold the CPU, instead of the counters the emulation thread changes.
+(`CoordinatorPorts::Now`) reads the frame published at the last frame boundary (`Core::BoundaryFrame`) when the caller
+does not hold the CPU, instead of the counters the emulation thread changes. The same holds for every frame number read
+off the emulation thread: a script callback's overrun report and every test waiting for frames read
+`Core::BoundaryFrame`, not `frame_counter` through `LiveRead` (the mouse's "polled lately" stays on `LiveRead`: its
+tests move `frame_counter` of a stopped machine by hand).
 
 Tests get no blanket entry: a file-wide `race_top:_test.cpp` once hid production races whose other access sat in a test
 (the GS card's stop count, the input journal growing under a test that read it). A test waiting for the machine reads
-its frame counter or registers through `LiveRead`, reads a container the loop fills (the TTD input journal) under
-`Emulator::CpuHold`, and reads registers after a pause only once `WaitForPauseConfirmation` says the loop is parked.
+its frame number through `Core::BoundaryFrame` (no race, so no stall on the symbolizer), other live scalars through
+`LiveRead`, reads a container the loop fills (the TTD input journal) under `Emulator::CpuHold`, and reads registers
+after a pause only once `WaitForPauseConfirmation` says the loop is parked. TSan reports a race once per address: a
+suppressed `LiveRead` of a field hides every plain read of the same field later in the process, so a plain read next to
+a `LiveRead` shows up only once the `LiveRead` goes.
 
 Symbols: without a dSYM next to the binary, `atos` under 16 shards sometimes fails and a frame prints as `<null>`; such a
 report escapes every suppression. Make the dSYM once per build (`dsymutil core-tests -o core-tests.dSYM`, a few
@@ -276,7 +282,9 @@ gcc's TSan keeps a fixed shadow layout that a kernel with high `mmap_rnd_bits` (
 (`FATAL: ThreadSanitizer: unexpected memory mapping`): the script runs the build (gtest discovery starts the binary) and
 the tests under `setarch -R` in a container with `seccomp=unconfined`. Running the binary by hand needs the same:
 `docker run --security-opt seccomp=unconfined ... setarch -R ./core-tests`. gcc also warns that TSan does not model
-`atomic_thread_fence` (`-Wtsan`); `cmake/Sanitize.cmake` keeps that a warning.
+`atomic_thread_fence` (`-Wtsan`); `cmake/Sanitize.cmake` turns it off: every fence of the tree orders `std::atomic`
+fields (the seqlocks of `EmulationStats`, `AudioClock`, `TTDCursorCell`, the profile ring) or sits under a mutex TSan
+sees, so TSan cannot report a race there; it only sees less order. A fence over plain fields would be a bug of its own.
 
 What TSan cannot run is skipped under it (`TestTier::ThreadSanitizer()`, `core/tests/_helpers/testtier.h`), nothing
 else: NVENC in process on Linux. NVIDIA's `libnvcuvid` starts threads TSan never saw and signals a condition variable

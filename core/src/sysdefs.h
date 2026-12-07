@@ -52,7 +52,8 @@
 
 #ifdef __cplusplus
 /// A live read of a scalar another thread writes, where a value one step older or newer is fine (a status read of a
-/// running machine: its frame, its clock multiplier). Never for containers or pointers to storage that can be freed;
+/// running machine: its clock multiplier, its position inside a frame). The frame number is not read this way:
+/// Core::BoundaryFrame publishes it without a race. Never for containers or pointers to storage that can be freed;
 /// not for a bit-field either (the argument would be a copy read by the caller: read the word that holds it).
 /// tools/sanitize/tsan.supp allows it as `race_top:LiveRead`
 template <typename T>

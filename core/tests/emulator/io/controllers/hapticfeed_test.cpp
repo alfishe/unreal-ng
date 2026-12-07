@@ -310,19 +310,19 @@ TEST_F(HapticFeed_Test, TapDebugHoldSwitchesWithTheCpuHeld)
     FeatureManager* features = _emulator->GetFeatureManager();
     _emulator->EnableTurboMode();
     _emulator->StartAsync();
-    const uint64_t& frame = _context->emulatorState.frame_counter;
-    ASSERT_TRUE(TestWait::For([&] { return _emulator->IsRunning() && LiveRead(frame) > 1; }, std::chrono::seconds(10)));
+    const auto frame = [&] { return _context->pCore->BoundaryFrame(); };
+    ASSERT_TRUE(TestWait::For([&] { return _emulator->IsRunning() && frame() > 1; }, std::chrono::seconds(10)));
 
     int held = 0;
     int ran = 0;
     for (int i = 0; i < 6; i++)
     {
         const uint64_t applied = _emulator->GetArbiter().GetSnapshot().applied;
-        const uint64_t before = frame;
+        const uint64_t before = frame();
         features->setTapDebugHold(i % 2 == 0);
         held += _emulator->GetArbiter().GetSnapshot().applied > applied ? 1 : 0;
         EXPECT_EQ(_context->pCore->GetZ80()->isDebugMode, features->debugModeInEffect());
-        ran += TestWait::For([&] { return frame > before; }) ? 1 : 0;
+        ran += TestWait::For([&] { return frame() > before; }) ? 1 : 0;
     }
     _emulator->Stop();
     EXPECT_EQ(held, 6) << "every switch went through the arbiter";

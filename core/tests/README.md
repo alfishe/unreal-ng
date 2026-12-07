@@ -586,6 +586,11 @@ first store, and every assertion about the race is vacuous.
 - **Run it under load before landing**: `tools/build/test.sh` while a build runs,
   or `--gtest_repeat=200` beside `stress`; a test that only passes on an idle
   machine is not done.
+- **Wait for frames of a running machine through `Core::BoundaryFrame()`**
+  (`_context->pCore->BoundaryFrame() >= from + 3`), not `frame_counter`: that
+  is the emulation thread's own, and a read of it is a data race. A suppressed
+  race still stops the thread that hit it while TSan symbolizes it, for up to
+  tens of seconds ([sanitizers](../../docs/testing/sanitizers.md)).
 
 Real case: `TTDCursorCell_Test.ReadersNeverSeeATornCursorWhileItIsWritten` ran a
 fixed 200000 reads; under a full test run its writer never got a core

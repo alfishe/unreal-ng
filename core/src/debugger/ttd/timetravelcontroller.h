@@ -983,7 +983,10 @@ public:
 
     /// @brief Read-only access to the marker journal. Used by tests, the UI,
     /// and automation surfaces that surface the marker list.
-    inline const TTDExternalEventJournal& GetExternalEvents() const { return _line->externalEvents; }
+    inline const TTDExternalEventJournal& GetExternalEvents() const
+    {
+        return _readLine.load(std::memory_order_acquire)->externalEvents;  // any thread: the journal locks itself
+    }
 
     // -----------------------------------------------------------------------
     // Seek engine — barrier-aware overload (Phase 2 Item 6)
@@ -2371,6 +2374,15 @@ private:
     /// Every line by branch id (the trunk first) and the one read and written now
     std::vector<std::unique_ptr<ControllerLine>> _lines = MakeTrunkLine();
     ControllerLine* _line = _lines.front().get();
+    /// _line for the reads made from other threads without the CPU (the marker list): set with _line by
+    /// SetActiveLine. A view or a branch switch changes _line while such a read runs; the line itself stays (the active
+    /// line is never the one a reset or a branch deletion frees)
+    std::atomic<ControllerLine*> _readLine{_line};
+    void SetActiveLine(ControllerLine* line)
+    {
+        _line = line;
+        _readLine.store(line, std::memory_order_release);
+    }
 
     bool _recordingPaused = false;   ///< D8: the recording is paused for browsing
     /// The boundary at the start of @p frame is a cut (a snapshot load recorded by an older build): its checkpoint holds the loaded state

@@ -134,7 +134,7 @@ TEST(TTDControl_CardPark_Test, AStopCancelsTheStartThatWaitsForTheBoundary)
     breakpoints->RemoveBreakpointByID(id);
     const uint64_t from = context->emulatorState.frame_counter;
     emulator->Resume();
-    ASSERT_TRUE(TestWait::For([&] { return LiveRead(context->emulatorState.frame_counter) >= from + 2; },
+    ASSERT_TRUE(TestWait::For([&] { return context->pCore->BoundaryFrame() >= from + 2; },
                               std::chrono::milliseconds(5000)));
     EXPECT_FALSE(context->pTimeTravelController->IsRecording()) << "nothing records unless asked";
 

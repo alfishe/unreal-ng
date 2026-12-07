@@ -27,6 +27,7 @@
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/memory/memory.h"
+#include "emulator/cpu/core.h"
 
 namespace
 {
@@ -440,14 +441,14 @@ TEST(TimeTravelController_JournalSegments_Test, SwitchingFromAnotherThreadWhileT
     ASSERT_NE(m.ttd, nullptr);
     ASSERT_TRUE(m.ttd->StartRecording());
     m.emulator->StartAsync();
-    const uint64_t& frame = m.emulator->GetContext()->emulatorState.frame_counter;
-    ASSERT_TRUE(TestWait::For([&] { return m.emulator->IsRunning() && LiveRead(frame) > 3; }, std::chrono::seconds(10)));
+    const auto frame = [&] { return m.emulator->GetContext()->pCore->BoundaryFrame(); };
+    ASSERT_TRUE(TestWait::For([&] { return m.emulator->IsRunning() && frame() > 3; }, std::chrono::seconds(10)));
 
     // This thread is not the emulation thread: the switch pauses the machine,
     // switches at the instruction it stopped on and resumes it
     ASSERT_TRUE(m.ttd->SwitchWriteJournal(true));
-    const uint64_t on = frame;
-    ASSERT_TRUE(TestWait::For([&] { return frame > on + 3; }, std::chrono::seconds(10)));
+    const uint64_t on = frame();
+    ASSERT_TRUE(TestWait::For([&] { return frame() > on + 3; }, std::chrono::seconds(10)));
     ASSERT_TRUE(m.ttd->SwitchWriteJournal(false));
     m.emulator->Stop();
     m.ttd->StopRecording();

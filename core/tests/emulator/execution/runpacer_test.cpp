@@ -17,6 +17,7 @@
 #include "emulator/emulatormanager.h"
 #include "emulator/execution/runpacer.h"
 #include "emulator/memory/memory.h"
+#include "emulator/cpu/core.h"
 
 using execution::PaceState;
 using execution::PaceUnit;
@@ -77,7 +78,7 @@ protected:
         _pacer = RunPacer::For(_shared);
         ASSERT_NE(_pacer, nullptr);
         _emulator->StartAsync();
-        ASSERT_TRUE(TestWait::For([&]() { return LiveRead(_emulator->GetContext()->emulatorState.frame_counter) > 1; }));
+        ASSERT_TRUE(TestWait::For([&]() { return _emulator->GetContext()->pCore->BoundaryFrame() > 1; }));
     }
 
     void TearDown() override
