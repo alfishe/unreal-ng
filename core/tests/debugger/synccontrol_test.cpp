@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -49,6 +50,11 @@ void LoadSession(EmulatorContext* context, const std::string& folder)
     }
     memory->SetRAMPageToBank3(6);
 }
+
+/// The bound of a wait for a worker's build (the failure case only: a green run returns at the build). A build
+/// assembles the whole text on the worker's thread, about 0.2 s on an idle build host; with the host 2x oversubscribed
+/// (a full sharded run beside other jobs) it took 2.0-3.3 s, past TestWait's default 2 s
+constexpr std::chrono::milliseconds kBuildTimeout{10000};
 
 AsmReply SyncRun(EmulatorContext* context, const std::string& verb, std::map<std::string, std::string> options = {})
 {
@@ -164,7 +170,7 @@ TEST_F(SyncControl_Test, TheWatchPublishesTheLabelsAndFollowsAChange)
         const AsmReply hints = SyncRun(_context, "sync-hints");
         return hints.Ok() ? hints.body.find("generation")->i : 0;
     };
-    ASSERT_TRUE(TestWait::For([&] { return generation() >= 1; })) << "the first build";
+    ASSERT_TRUE(TestWait::For([&] { return generation() >= 1; }, kBuildTimeout)) << "the first build";
     reply = SyncRun(_context, "sync-hints");
     EXPECT_EQ(reply.body.find("assembler")->s, "tasm-4.12");
     EXPECT_EQ(reply.body.find("set")->s, "live:sync:tasm-4.12");
@@ -187,7 +193,7 @@ TEST_F(SyncControl_Test, TheWatchPublishesTheLabelsAndFollowsAChange)
         Emulator::CpuHold hold(*_emulator, "the guest edits");
         LoadSession(_context, "tasm412-typing");
     }
-    EXPECT_TRUE(TestWait::For([&] { return generation() > before; })) << "a build after the change";
+    EXPECT_TRUE(TestWait::For([&] { return generation() > before; }, kBuildTimeout)) << "a build after the change";
     reply = SyncRun(_context, "sync-status");
     ASSERT_TRUE(reply.Ok()) << reply.message;
     EXPECT_TRUE(reply.body.find("watch")->find("watching")->b);
@@ -287,7 +293,7 @@ TEST_F(SyncControl_Test, TheWatchTakesTheProjectFromAHostFolder)
         const AsmReply hints = SyncRun(_context, "sync-hints");
         return hints.Ok() ? hints.body.find("generation")->i : 0;
     };
-    ASSERT_TRUE(TestWait::For([&] { return generation() >= 1; })) << "the first build";
+    ASSERT_TRUE(TestWait::For([&] { return generation() >= 1; }, kBuildTimeout)) << "the first build";
     reply = SyncRun(_context, "sync-hints");
     ASSERT_NE(reply.body.find("project"), nullptr);
     EXPECT_EQ(reply.body.find("project")->i, 1) << "lib.asm; font.bin is a size for INCBIN only";

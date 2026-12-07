@@ -9,6 +9,7 @@
 #include <QTextBlock>
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -71,7 +72,8 @@ protected:
 TEST_F(LiveSourceWindow_Test, TheWindowShowsTheBuiltTextAndTheCursorLine)
 {
     // A watch already running (interval 50 ms, no quiet period): the window shows it and leaves it on when closed.
-    // Waits on the worker's first build (two looks of 50 ms)
+    // Waits on the worker's first build (two looks of 50 ms and an assembly: ~0.2 s idle, past 2 s on a loaded host,
+    // hence the 10 s bound of the failure case)
     AsmSyncService::WatchOptions options;
     options.intervalMs = 50;
     options.quietMs = 0;
@@ -84,7 +86,7 @@ TEST_F(LiveSourceWindow_Test, TheWindowShowsTheBuiltTextAndTheCursorLine)
             QApplication::processEvents();
             window.refresh();
             return text->document()->blockCount() > 100;
-        })) << "the first build's text";
+        }, std::chrono::milliseconds(10000))) << "the first build's text";
         EXPECT_EQ(text->document()->blockCount(), 104);
 
         // The guest's cursor (TASM's editor, line 26) highlighted
