@@ -6,6 +6,7 @@
 // context, debugger, contention and frame-loop concerns.
 
 #include "z80cpu-internal.h"
+#include "sysdefs.h"
 
 #include <cstring>
 #include "z80cpu-dispatch.h"
@@ -146,11 +147,13 @@ int Z80CpuIntPossible(const Z80CPU* cpu)
     return (cpu->opword == kOpwordIntShadow || Z80CpuPrefixPending(cpu)) ? 0 : 1;
 }
 
+// Only the register readers below call it (tools, a running card): the reads are live ones
 static Z80CpuBoundary Z80CpuGetBoundary(const Z80CPU* cpu)
 {
-    if (Z80CpuPrefixPending(cpu))
-        return cpu->opword == 0x00DD ? Z80CpuBoundaryPrefixDd : Z80CpuBoundaryPrefixFd;
-    switch (cpu->opword)
+    const uint16_t opword = LiveRead(cpu->opword);
+    if ((LiveRead(Z80R(cpu).halted) & Z80_PENDING_PREFIX) != 0)
+        return opword == 0x00DD ? Z80CpuBoundaryPrefixDd : Z80CpuBoundaryPrefixFd;
+    switch (opword)
     {
         case kOpwordIntShadow: return Z80CpuBoundaryIntShadow;
         case 0xED57:
@@ -350,7 +353,10 @@ int Z80CpuInt(Z80CPU* cpu)
     return duration;
 }
 
-uint16_t Z80CpuGetReg(const Z80CPU* cpu, Z80CpuReg reg)
+// The register readers serve the tools (debugger panes, the TTD positions, the device reports), which read a running
+// card on purpose: a register one instruction older or newer is fine. TSan does not see their reads (UNREAL_NO_TSAN,
+// LiveRead in sysdefs.h); the core's own accesses stay reported
+UNREAL_NO_TSAN uint16_t Z80CpuGetReg(const Z80CPU* cpu, Z80CpuReg reg)
 {
     switch (reg)
     {
@@ -417,7 +423,7 @@ void Z80CpuSetReg(Z80CPU* cpu, Z80CpuReg reg, uint16_t value)
     }
 }
 
-void Z80CpuGetRegisters(const Z80CPU* cpu, Z80CpuRegisters* regs)
+UNREAL_NO_TSAN void Z80CpuGetRegisters(const Z80CPU* cpu, Z80CpuRegisters* regs)
 {
     regs->af = Z80R(cpu).af;
     regs->bc = Z80R(cpu).bc;

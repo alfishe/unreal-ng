@@ -61,7 +61,7 @@ What `cmake/Sanitize.cmake` adds per compiler, besides the sanitizer flags:
   its runtime to `link.exe` (`/INFERASANLIBS`), `lld-link` ends in undefined `__asan_load*`. The configure log says
   `Linker: link.exe (SANITIZE=address)`. Configure from a VS developer shell (`vcvars64.bat`): its `PATH` also holds
   the ASan runtime DLL the tests load.
-- **gcc**: `-Wno-maybe-uninitialized -Wno-array-bounds -Wno-stringop-overflow` (false reports inside libstdc++ once
+- **gcc**: `-Wno-maybe-uninitialized -Wno-array-bounds -Wno-stringop-overflow -Wno-stringop-overread` (false reports inside libstdc++ once
   the sanitizers instrument it: `<regex>`, a vector's copy, `std::optional`). The normal build keeps these warnings,
   so a sanitizer build stays free of warnings and a real one is still caught by the normal build.
 
@@ -97,7 +97,12 @@ ASAN_OPTIONS=halt_on_error=1:detect_leaks=0 ./unreal-asm-tests        # the asse
   |--:|:--|:--|
   | ~45 | `core/tests/...` | test-only: `*_CUT` downcasts of objects that are not CUTs, misaligned loads from test data |
 
-  New `runtime error` lines outside `core/tests/` are yours.
+  `tools/sanitize/ubsan.supp` keeps these two patterns out of the reports, for files under `core/tests/` and
+  `unreal-qt/tests/` only (`full_run.py asan` passes it; by hand `UBSAN_OPTIONS=suppressions=$PWD/tools/sanitize/ubsan.supp`).
+  New `runtime error` lines are yours. The 2026-12 full runs of both binaries fixed the last ones outside the tests:
+  a packed register bound to a reference (`debuggercpu.cpp`), -1 converted to an unsigned revision
+  (`twintimelineview.cpp`), and QHexView's slot called while the view was being destroyed (its document, a child,
+  emits as `~QWidget` deletes it).
 - A sanitizer report aborts with SIGABRT: macOS writes a crash report for it to `~/Library/Logs/DiagnosticReports`.
   It is the sanitizer stopping the process on purpose, not a second bug; delete your own when done (§12).
 
@@ -282,6 +287,13 @@ settings below (suppressions, the matched ones printed, `halt_on_error=0`, the d
 `setarch -R` on Linux, `UNREAL_TEST_TIME_SCALE=5`) and prints one summary: shard exit codes, failed tests, every report
 site with its count, and which suppressions matched how often (an entry that never matches over full runs on both hosts
 is stale). Logs and `summary.txt` in `scratch/sanitize/tsan-full/`; exit status 0 only when clean.
+`--binary unreal-qt-tests` runs the Qt front end's tests the same way (offscreen, `scratch/sanitize/<san>-qt/`). Qt's
+libraries are not instrumented: a queued call's hand-over between threads (`QMetaObject::invokeMethod` with
+`Qt::QueuedConnection`) is invisible to TSan, and `tsan.supp` H anchors those reports on the helper that builds the
+call. Panes that read a running machine on purpose (the card strip, the on-screen keyboard, the TTD card positions)
+read through `LiveRead` / `UNREAL_NO_TSAN` accessors, as the tools of `core/` do. The NeoGS state report
+(`SoundChip_NeoGS::neogsState`, about 60 fields of a running card) is one function that only reads, so `tsan.supp` I
+anchors on it instead of 60 field reads.
 
 By hand: a full run on 16 shards (as in §3, `TSAN_OPTIONS` instead of `ASAN_OPTIONS`) needs `UNREAL_TEST_TIME_SCALE=5`: the
 Dezog and ZEsarUX tests wait at most 5 s for their free runs, and under TSan with 16 shards at once they miss it
@@ -342,7 +354,8 @@ grep -A12 "^Direct leak\|^Indirect leak" scratch/lsan.log | grep "/src/core/src/
 
 Natively on a Linux build host (no Docker there): its gcc build links `core-tests` with `-DSANITIZE=address`;
 `address,undefined` makes the program's code larger than the 2 GB a default x86-64 binary may span (`ld.lld: relocation
-R_X86_64_PC32 out of range` from `crtbeginS.o`, 2026-12-05), so UBSan runs on macOS or in a build of its own. Run under
+R_X86_64_PC32 out of range` from `crtbeginS.o`, 2026-12-05), so UBSan runs on macOS or in a build of its own
+(`configure.sh asan` configures `address` alone on Linux). Run under
 `setarch -R` (the kernel's high `mmap_rnd_bits` collides with the sanitizer shadow) and with the repo's suppressions:
 
 ```bash

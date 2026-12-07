@@ -1,0 +1,14 @@
+# UndefinedBehaviorSanitizer suppressions: test-code patterns the project keeps on purpose.
+# Use: UBSAN_OPTIONS="suppressions=$PWD/tools/sanitize/ubsan.supp" (full_run.py passes it; docs/testing/sanitizers.md).
+# An entry is <check>:<pattern>, the pattern matched against the source file of the report (also the function or the
+# module). Only test sources: the same report in the engine or an app is a bug to fix (debuggercpu.cpp was one).
+
+# Packed fields (Z80 registers, TR-DOS catalog entries, sector headers: on-disk and snapshot layouts) compared with
+# EXPECT_EQ, which takes its arguments by const reference: a reference to a field at an odd address. Which lines report
+# depends on where the allocator put the object, so fixing the lines seen leaves the next run its own set
+alignment:*core/tests/*
+alignment:*unreal-qt/tests/*
+# CUT classes (core/tests/README.md): a test casts the engine's object to a subclass that only opens its protected
+# members (MainLoop_CUT, KeyboardCUT, TapeCUT, MemoryAccessTrackerCUT), the object never being of that type
+vptr:*core/tests/*
+vptr:*unreal-qt/tests/*

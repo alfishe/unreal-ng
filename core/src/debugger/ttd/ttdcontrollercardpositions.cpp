@@ -69,7 +69,7 @@ TTDCardPosition CardReadout(EmulatorContext* context, DebugCpuId cpu, const TTDT
     p.cardTime = card->cardTime();
     p.mainBoundary = mainAt;
     const Z80* z80 = context->pCore ? context->pCore->GetZ80() : nullptr;
-    p.mainPc = z80 ? z80->pc : 0;
+    p.mainPc = z80 ? LiveRead(z80->pc) : 0;  // the published positions are read while the machine runs
     return p;
 }
 

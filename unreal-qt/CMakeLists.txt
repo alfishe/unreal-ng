@@ -1099,6 +1099,8 @@ if (TESTS)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/vulkandevice.h")
     endif()
     add_executable(unreal-qt-tests ${UNREAL_QT_TEST_SOURCES})
+    # The tests boot machines from bin/configs and bin/rom: built alone (a sanitizer run) nothing else copies them
+    add_dependencies(unreal-qt-tests runtime-data)
     set_target_properties(unreal-qt-tests PROPERTIES
         AUTOMOC ON
         AUTOUIC OFF

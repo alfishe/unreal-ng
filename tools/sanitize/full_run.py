@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""A full sanitizer run of core-tests: build, shards in parallel, one summary.
+"""A full sanitizer run of a test binary (core-tests, unreal-qt-tests): build, shards in parallel, one summary.
 
     tools/sanitize/full_run.py tsan                  # configure (once), build, run, summary
     tools/sanitize/full_run.py asan --shards 16
     tools/sanitize/full_run.py tsan --no-build --filter 'Emulator*'
+    tools/sanitize/full_run.py tsan --binary unreal-qt-tests   # the Qt front end's tests, offscreen
 
 The build directory is cmake-build-<san> of this checkout (tools/sanitize/configure.sh makes it the first time), built
-with tools/build/build.sh core-tests. The shards run through the machine's test pool (tools/build/slot.sh test, which
+with tools/build/build.sh <binary>. The shards run through the machine's test pool (tools/build/slot.sh test, which
 lowers their priority), each with its own log in the output folder (default scratch/sanitize/<san>-full/, emptied
-first).
+first; scratch/sanitize/<san>-qt/ for unreal-qt-tests, run with QT_QPA_PLATFORM=offscreen).
 The summary goes to the terminal and to summary.txt there:
 
 - the exit status of each shard, the tests passed, the tests failed;
@@ -21,7 +22,8 @@ Exit status 0: every shard passed and nothing was reported. A run takes tens of 
 Defaults per sanitizer (TSAN_OPTIONS / ASAN_OPTIONS / UBSAN_OPTIONS of the caller come after them and win):
 TSan halt_on_error=0 (every report, not the first), the repo's suppressions, the matched ones printed; macOS also a
 dSYM next to the binary and LLVM's llvm-symbolizer when Homebrew has it (atos under many shards leaves frames <null>,
-which escape the suppressions). ASan halt_on_error=1, detect_leaks=0 (leaks: docs/testing/sanitizers.md section 9).
+which escape the suppressions). ASan halt_on_error=1, detect_leaks=0 (leaks: docs/testing/sanitizers.md section 9);
+UBSan print_stacktrace=1 and tools/sanitize/ubsan.supp (test-code patterns only).
 UNREAL_TEST_TIME_SCALE=5 unless set: the tests' waits stretch under the sanitizer's slowdown with many shards at once.
 Linux: the build and the tests under setarch -R (TSan's fixed shadow layout and the kernel's high mmap_rnd_bits).
 Guide: docs/testing/sanitizers.md
@@ -47,6 +49,7 @@ def parse():
     p.add_argument('sanitizer', choices=['tsan', 'asan'])
     p.add_argument('--shards', type=int, default=min(24, max(2, cores // 2)),
                    help='shards at once (default: half the cores, at most 24)')
+    p.add_argument('--binary', choices=['core-tests', 'unreal-qt-tests'], default='core-tests')
     p.add_argument('--build-dir', help='default: cmake-build-<sanitizer> of this checkout')
     p.add_argument('--no-build', action='store_true', help='run the binary as it is')
     p.add_argument('--filter', help='--gtest_filter for every shard')
@@ -68,9 +71,9 @@ def build(args, build_dir):
         print('== configure: tools/sanitize/configure.sh %s' % args.sanitizer, flush=True)
         if subprocess.call([os.path.join(ROOT, 'tools', 'sanitize', 'configure.sh'), args.sanitizer], cwd=ROOT):
             sys.exit('full_run: configure failed')
-    print('== build: core-tests in %s' % build_dir, flush=True)
+    print('== build: %s in %s' % (args.binary, build_dir), flush=True)
     env = dict(os.environ, BUILD_DIR=build_dir)
-    rc = subprocess.call(setarch() + [os.path.join(ROOT, 'tools', 'build', 'build.sh'), 'core-tests'], cwd=ROOT,
+    rc = subprocess.call(setarch() + [os.path.join(ROOT, 'tools', 'build', 'build.sh'), args.binary], cwd=ROOT,
                          env=env)
     if rc:
         sys.exit('full_run: the build failed (%d)' % rc)
@@ -96,13 +99,17 @@ def options(args, binary):
     else:
         asan = ['halt_on_error=1', 'detect_leaks=0']
         env['ASAN_OPTIONS'] = ':'.join(asan + [os.environ.get('ASAN_OPTIONS', '')]).rstrip(':')
+        ubsan = ['print_stacktrace=1', 'suppressions=' + os.path.join(ROOT, 'tools', 'sanitize', 'ubsan.supp')]
+        env['UBSAN_OPTIONS'] = ':'.join(ubsan + [os.environ.get('UBSAN_OPTIONS', '')]).rstrip(':')
     env['UNREAL_TEST_TIME_SCALE'] = os.environ.get('UNREAL_TEST_TIME_SCALE', '5')
+    if args.binary == 'unreal-qt-tests':
+        env['QT_QPA_PLATFORM'] = os.environ.get('QT_QPA_PLATFORM', 'offscreen')
     return env
 
 
 def run_shards(args, binary, out):
     if MACOS and args.sanitizer == 'tsan':
-        print('== dsymutil core-tests', flush=True)
+        print('== dsymutil %s' % args.binary, flush=True)
         subprocess.call(['dsymutil', binary, '-o', binary + '.dSYM'], stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL)
     env = dict(os.environ, **options(args, binary))
@@ -190,7 +197,7 @@ def summarize(args, results, seconds, out):
     for rc in results.values():
         codes[rc] = codes.get(rc, 0) + 1
     rev = subprocess.run(['git', '-C', ROOT, 'log', '--oneline', '-1'], capture_output=True, text=True).stdout.strip()
-    lines = ['%s full run of core-tests: %s' % (args.sanitizer, rev),
+    lines = ['%s full run of %s: %s' % (args.sanitizer, args.binary, rev),
              'shards: %d, %d min; exit status: %s' % (len(results), round(seconds / 60),
                                                     ', '.join('%s x%d' % (rc, n) for rc, n in sorted(
                                                         codes.items(), key=lambda kv: str(kv[0])))),
@@ -216,7 +223,8 @@ def summarize(args, results, seconds, out):
 def main():
     args = parse()
     build_dir = os.path.abspath(args.build_dir or os.path.join(ROOT, 'cmake-build-' + args.sanitizer))
-    out = os.path.abspath(args.out or os.path.join(ROOT, 'scratch', 'sanitize', args.sanitizer + '-full'))
+    folder = args.sanitizer + ('-full' if args.binary == 'core-tests' else '-qt')
+    out = os.path.abspath(args.out or os.path.join(ROOT, 'scratch', 'sanitize', folder))
     if not args.in_slot:
         if not args.no_build:
             build(args, build_dir)
@@ -225,7 +233,7 @@ def main():
                ['--no-build', '--in-slot', '--build-dir', build_dir, '--out', out]
         os.execv(os.path.join(ROOT, 'tools', 'build', 'slot.sh'),
                  [os.path.join(ROOT, 'tools', 'build', 'slot.sh'), 'test', '--'] + argv)
-    binary = os.path.join(build_dir, 'bin', 'core-tests')
+    binary = os.path.join(build_dir, 'bin', args.binary)
     if not os.path.exists(binary):
         sys.exit('full_run: no %s' % binary)
     if os.path.isdir(out):

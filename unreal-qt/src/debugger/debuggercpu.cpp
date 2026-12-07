@@ -129,7 +129,7 @@ void CardSource::MarksOf(uint16_t from, uint16_t to, disasm::Marks& out) const
         return;
     const auto inStretch = [&](uint32_t address) { return address >= from && address <= to; };
     if (_hasRegisters && inStretch(_registers.pc))
-        out.anchors.push_back(_registers.pc);
+        out.anchors.push_back(uint16_t{_registers.pc});  // a copy: the packed field binds no reference
     if (LabelManager* labels = _debug->GetLabelManager(_cpu))
         for (const auto& label : labels->GetLabelsInRange(from, to))
             if (label && label->type != "data" && label->type != "const" &&

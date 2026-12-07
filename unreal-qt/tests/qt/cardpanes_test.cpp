@@ -943,7 +943,7 @@ TEST_F(CardPanes_Test, TheCardLineIsLiveWhileTheMachineRuns)
 
     _emulator->EnableTurboMode();
     _emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return _context->emulatorState.frame_counter > 2; }));
+    ASSERT_TRUE(TestWait::For([&] { return _context->pCore->BoundaryFrame() > 2; }));
     // Two reads that differ (the card's cycle moves on)
     EXPECT_TRUE(PumpUntil([&] { return seen.size() >= 2 && seen.back() != seen.front(); })) << seen.join(" | ").toStdString();
     EXPECT_TRUE(strip.isVisibleTo(&window));
@@ -1325,7 +1325,7 @@ TEST_F(CardPanes_Test, TheMonitorFollowsTheLogWhileRunning)
     ASSERT_TRUE(monitor->turnOn(_context));
     _emulator->EnableTurboMode();
     _emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return _context->emulatorState.frame_counter > 2; }));
+    ASSERT_TRUE(TestWait::For([&] { return _context->pCore->BoundaryFrame() > 2; }));
 
     const auto refresh = [&]() {
         Emulator::ContextLease lease = _emulator->LeaseContext();

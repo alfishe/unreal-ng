@@ -20,10 +20,10 @@ if (SANITIZE)
         add_compile_options(-fsanitize=${SANITIZE} -fno-omit-frame-pointer)
         add_link_options(-fsanitize=${SANITIZE})
         if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-            # gcc reports false maybe-uninitialized, array-bounds and stringop-overflow inside libstdc++ (<regex>,
-            # vector copies, std::optional) once the sanitizers instrument it. The normal build keeps these warnings,
+            # gcc reports false maybe-uninitialized, array-bounds, stringop-overflow and stringop-overread inside
+            # libstdc++ (<regex>, vector copies and initializer-list assignments, std::optional) once the sanitizers instrument it. The normal build keeps these warnings,
             # so a real one is still caught there; here they would only bury the sanitizer's own output
-            add_compile_options(-Wno-maybe-uninitialized -Wno-array-bounds -Wno-stringop-overflow)
+            add_compile_options(-Wno-maybe-uninitialized -Wno-array-bounds -Wno-stringop-overflow -Wno-stringop-overread)
             if (SANITIZE MATCHES "thread")
                 # -Wtsan: TSan does not model atomic_thread_fence. Every fence of the tree orders atomics only (the
                 # seqlocks of EmulationStats, AudioClock, TTDCursorCell and the profile ring: their fields are

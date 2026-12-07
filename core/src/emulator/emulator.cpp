@@ -3426,6 +3426,7 @@ bool Emulator::OnBreakpointHit(uint16_t breakpointId, uint16_t address, Breakpoi
 
     auto* payload = new BreakpointTriggeredPayload(GetId(), breakpointId, address, hidden);
     payload->kind = kind;
+    payload->stopSerial = LastStop().serial;  // the stop Pause() recorded: this thread keeps the machine still
     MessageCenter::DefaultMessageCenter().Post(NC_EXECUTION_BREAKPOINT, payload);
     if (stepOverDone)
         MessageCenter::DefaultMessageCenter().Post(NC_EXECUTION_CPU_STEP);   // the debugger's "step completed"

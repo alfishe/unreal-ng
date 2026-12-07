@@ -462,7 +462,7 @@ TEST_F(TwinTimelineView_Test, ARefreshAtAHeldStopKeepsThePictureAndTriesAgain)
     ASSERT_NO_FATAL_FAILURE(Enable());
     view.follow(_emulator, DebugCpuId::GS);
     _emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return _context->emulatorState.frame_counter > 1; }));
+    ASSERT_TRUE(TestWait::For([&] { return _context->pCore->BoundaryFrame() > 1; }));
     _emulator->Pause();
     ASSERT_TRUE(TestWait::For([&] { return _emulator->IsPaused() && _emulator->IsEmulationParked(); }));
     Z80* z80 = _context->pCore->GetZ80();

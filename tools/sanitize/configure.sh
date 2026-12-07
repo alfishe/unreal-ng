@@ -2,7 +2,7 @@
 # Configure a sanitizer build directory once; build into it with tools/build/build.sh afterwards.
 #
 # Usage: tools/sanitize/configure.sh <kind>
-#   asan    AddressSanitizer + UndefinedBehaviorSanitizer   -> cmake-build-asan
+#   asan    AddressSanitizer + UndefinedBehaviorSanitizer   -> cmake-build-asan (Linux: AddressSanitizer alone)
 #   tsan    ThreadSanitizer                                 -> cmake-build-tsan
 # Then:  BUILD_DIR=$PWD/cmake-build-asan tools/build/build.sh core-tests   (or unreal-qt)
 # Guide: docs/testing/sanitizers.md
@@ -10,10 +10,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 case "${1:-}" in
-  asan) DIR=cmake-build-asan; SAN="address,undefined" ;;
+  # Linux: AddressSanitizer alone. With UBSan gcc's code of core-tests outgrows the 2 GB a default x86-64 binary
+  # may span (ld.lld: relocation R_X86_64_PC32 out of range); UBSan runs on macOS
+  asan) DIR=cmake-build-asan; SAN="address,undefined"; [ "$(uname -s)" = Linux ] && SAN="address" ;;
   tsan) DIR=cmake-build-tsan; SAN="thread" ;;
   *) sed -n '2,9p' "${BASH_SOURCE[0]}"; exit 2 ;;
 esac
+# A new worktree has no submodules (lib/googletest...) until build.sh fetches them: configure needs them first
+tools/build/submodules.sh || echo "configure.sh: submodules.sh failed, configuring anyway" >&2
 OPENSSL=()
 # A fresh configure picks Homebrew's openssl@4 when present; the tree builds against openssl@3
 [ -d /opt/homebrew/opt/openssl@3 ] && OPENSSL=(-U 'OPENSSL*' -DOPENSSL_ROOT_DIR=/opt/homebrew/opt/openssl@3)
