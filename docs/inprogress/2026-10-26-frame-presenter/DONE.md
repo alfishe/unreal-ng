@@ -42,8 +42,9 @@ The agent's shell has no window server on these hosts, and windows are not opene
 
 ## Deferred (README section 8 item 9 and section 9)
 
-- [ ] A Vulkan / Wayland presenter (`VK_KHR_present_wait`, `wp_presentation`, `wp_commit_timing`): screen times,
-  the refresh grid and a VRR query on Wayland
+- [x] A Vulkan / Wayland presenter: screen times and the refresh grid on X11 and Wayland (2026-11-24,
+  [Vulkan renderer](../2026-11-19-vulkan-renderer/README.md): `VK_KHR_present_wait`, on Wayland `VK_EXT_present_timing` or MAILBOX on the grid)
+- [ ] A VRR query for a Wayland client (presenter stabilization V7; gamescope answered through its root atoms)
 - [ ] The iOS host on `FrameClock` and the Metal presenter
 - [ ] Late input sampling in `c-vrr` (input-latency doc, option B)
 - [ ] A hint naming the driver setting when G-Sync stays off in a window (the fallback to `b-vsync` is built)

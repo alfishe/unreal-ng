@@ -535,8 +535,8 @@ classDiagram
 
   Every effect works under VRR at once, with one renderer to keep. A full Metal / D3D11 renderer is not ported now;
   once GL plus native works, how much more a native renderer would gain is measured, then decided.
-- The GL path stays as the fallback (`UNREAL_PRESENTER=gl`, Linux until a Vulkan presenter exists) and runs the
-  `b-vsync` pick.
+- The GL path stays as the fallback (`UNREAL_PRESENTER=gl`; on Linux the default renderer, the Vulkan one is chosen
+  in View > Renderer: [Vulkan renderer](../2026-11-19-vulkan-renderer/README.md)) and runs the `b-vsync` pick.
 - **Recovery and fallback** (`platform/presenterrecovery.h`, tested without a GPU):
   - A presenter that cannot be made is tried again 20 times, 500 ms apart; on Windows the window gets a new native
     handle after the 2nd failure (a removed device keeps the old swap chain).
@@ -667,9 +667,12 @@ classDiagram
     --qt-gl` (Xvfb: Qt's offscreen platform has GL only through GLX; EGL surfaceless gives it none). Plain
     `--test` skips them, as CI does. A container check of the whole window: `UNREAL_GPU_ALLOW_SOFTWARE=1` takes
     llvmpipe as a GPU.
-  - Not built: a Vulkan presenter (`VK_KHR_present_wait`, `VK_GOOGLE_display_timing`, `wp_presentation` /
-    `wp_fifo` / `wp_commit_timing` on Wayland) is the next stage; it would give Wayland screen times and present-at
-    without a timed thread. The Steam Deck client has its own presenter (rendering.md) and shares `FrameClock`.
+  - Built later (2026-11-24, [Vulkan renderer](../2026-11-19-vulkan-renderer/README.md)): the Vulkan renderer and its presenter `gpu::VulkanPresenter`, built by
+    default on Linux (View > Renderer picks it; GL is the default), on X11 and Wayland. Screen times from `VK_KHR_present_wait`; on Wayland `VK_EXT_present_timing`
+    (Mesa 26.1+: each present carries its frame's time, mutter's commit timer, screen times from
+    `vkGetPastPresentationTimingEXT`), without it MAILBOX on the refresh grid of the last screen time. GL stays the
+    fallback (a device or presenter that fails). The Steam Deck and the release images stay on GL (presenter
+    stabilization §1.15). The Steam Deck client has its own presenter (rendering.md) and shares `FrameClock`.
 
 ### 6.3 Timing feedback per OS
 
@@ -771,7 +774,8 @@ Owner: blend, interpolation and the cadence modes run on the GPU and on the CPU,
 - **One definition, two implementations.** The CPU path is the reference: plain C++ in `core/` (no platform API),
   integer arithmetic only (the blend's weight in 1/256 steps, the warp in whole pixels), so it is bit-exact on
   clang, gcc, MSVC and MinGW. The GPU path implements the same steps per presenter: Metal compute (macOS, iOS), D3D11
-  compute (Windows), GL fragment passes (the GL fallback, Linux), later Vulkan. A test renders the POC 049 sequences
+  compute (Windows), GL fragment passes (the GL fallback, Linux), Vulkan (the same passes on the GPU layer,
+  2026-11-24). A test renders the POC 049 sequences
   on both and requires identical output.
 - **As built (phase 5).** The GL renders on every platform (section 6.2), so there is one GPU implementation:
   `SmoothMotionGPU` (`unreal-qt/src/widgets/smoothmotiongpu.cpp`), GL 3.3 core fragment passes over integer textures
@@ -1087,7 +1091,8 @@ Each phase lands on its own with tests and docs.
    rate, else interpolation; `smooth_motion = auto`), `present.sync` on every plane, Tools > Video Synchronization
    live; `PickVideoSync` unit tests. To check by the owner: the window on a G-Sync monitor (.101) and on the Mac.
 9. Later:
-   - a Vulkan / Wayland presenter;
+   - a Vulkan / Wayland presenter: done 2026-11-24 ([Vulkan renderer](../2026-11-19-vulkan-renderer/README.md)); the VRR query of a Wayland client stays open
+     (presenter stabilization V7);
    - the iOS host (section 9) moves to `FrameClock` and the Metal presenter;
    - late input sampling in `c-vrr` (input-latency doc option B, nearly free once frames have target times).
 
@@ -1135,6 +1140,8 @@ Each phase lands on its own with tests and docs.
   from 86 us at 10 s to 21 us at 120 s. Such a start is a clock step the presenter carries and pays back
   (`timing.carried`), so the fit stays as it is. The Steam Deck (PipeWire) was not measured (offline that day); its
   present errors (section 4.7) bound the clock's from above.
-- **Linux, level 1 limits.** No Vulkan presenter yet, so Wayland has no screen times (the beat counts stay 0) and no
-  refresh grid for smooth motion on the timed swap; no client query for VRR there (`vrr_support` unknown); no mode
-  switch on Wayland / XWayland (the compositor owns it). X11 VRR needs the window flipped, so it is fullscreen only.
+- **Linux, level 1 limits.** The renderer `gl` on Wayland has no screen times (the beat counts stay 0) and no
+  refresh grid for smooth motion on the timed swap; the renderer `vulkan` (since 2026-11-24, built by default on Linux, chosen in View > Renderer; GL is the default,
+  [Vulkan renderer](../2026-11-19-vulkan-renderer/README.md)) has both. Still open: no client query for VRR on Wayland (`vrr_support` unknown; gamescope answers through its
+  root atoms, presenter stabilization V7); no mode switch on Wayland / XWayland (the compositor owns it). X11 VRR
+  needs the window flipped, so it is fullscreen only.
