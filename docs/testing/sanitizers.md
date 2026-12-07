@@ -226,8 +226,10 @@ cd cmake-build-tsan/bin
 TSAN_OPTIONS="halt_on_error=0:suppressions=$PWD/../../tools/sanitize/tsan.supp" ./core-tests --gtest_filter='UUID_Test.*:EmulatorManager_Test.*'
 ```
 
-`tools/sanitize/tsan.supp` holds the races that are there by design: a tool reading guest memory live
-(`DirectReadFromZ80Memory`). The worst case of such a read is a value one step older or newer. These entries are `race_top:` (the frame that touches the memory); a `race:` entry matches any
+`tools/sanitize/tsan.supp` holds the races that are there by design and cannot be kept from TSan's view; the worst case
+of such a read is a value one step older or newer. A tool reading guest memory live (`DirectReadFromZ80Memory`) is not
+among them since 2026-12: the function is `UNREAL_NO_TSAN` like `LiveRead` below (it is not inlined, so other builds do
+not change), and the feature flag caches it listed are refreshed under `Emulator::CpuHold`. The entries are `race_top:` (the frame that touches the memory); a `race:` entry matches any
 frame of either stack and would hide real races under `Core::CPUFrameCycle`. The only `race:` entries are anchored on
 the global `std::cout` / `std::cerr` (concurrent output to them is not a race by the standard, TSan sees libc++
 resetting the field width; `race_top:std::__1::ios_base::width` covers the same when the symbolizer leaves the global
@@ -274,7 +276,14 @@ and after, and compare the `SUMMARY:` lines (`grep "^SUMMARY: ThreadSanitizer" |
 whenever it reported anything (`ThreadSanitizer: reported N warnings`); `MessageCenterVariants_Test.FastCenter_ThroughputSanity`
 misses its time budget under TSan (expected).
 
-A full run on 16 shards (as in §3, `TSAN_OPTIONS` instead of `ASAN_OPTIONS`) needs `UNREAL_TEST_TIME_SCALE=5`: the
+**A full run: `tools/sanitize/full_run.py tsan`** (or `asan`; start it detached with `nohup`). It configures and builds
+the sanitizer tree, runs `core-tests` in shards at once in the machine's test pool (half the cores, at most 24) with the
+settings below (suppressions, the matched ones printed, `halt_on_error=0`, the dSYM and `llvm-symbolizer` on macOS,
+`setarch -R` on Linux, `UNREAL_TEST_TIME_SCALE=5`) and prints one summary: shard exit codes, failed tests, every report
+site with its count, and which suppressions matched how often (an entry that never matches over full runs on both hosts
+is stale). Logs and `summary.txt` in `scratch/sanitize/tsan-full/`; exit status 0 only when clean.
+
+By hand: a full run on 16 shards (as in §3, `TSAN_OPTIONS` instead of `ASAN_OPTIONS`) needs `UNREAL_TEST_TIME_SCALE=5`: the
 Dezog and ZEsarUX tests wait at most 5 s for their free runs, and under TSan with 16 shards at once they miss it
 (they pass alone and with the scale). Since `c9e59f6ca` (2026-10-23, was 25 warnings) such a run reports none; under
 TSan only memory budgets fail (`MediaMemory_Test.ResidentGrowthPerMode` with the shadow memory), as expected. New `SUMMARY:` sites are yours.

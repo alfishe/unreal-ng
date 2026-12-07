@@ -382,21 +382,25 @@ TEST_F(TTDStoreReads_Test, ARunningRecordingMachineRunsAndRecordsOnAfterStoreRea
 
 // Runtime: ~200 ms, boot-bound (the loop at real speed, as above)
 /// The machine playing the history (detached, resumed after a seek, as TTD Studio's 1x play): screen-at of another
-/// frame leaves it playing on its line, the position not moved by the read
+/// frame leaves it playing on its line, the position not moved by the read. The read is of an earlier frame: the
+/// position only moves on while the machine plays, however long the read takes under load, and a read that moved it to
+/// its own frame would put it behind where it was
 TEST_F(TTDStoreReads_Test, AMachinePlayingTheHistoryPlaysOnAfterScreenAt)
 {
     ASSERT_TRUE(Run("start").Ok());
     const uint64_t first = Frame();
     _emulator->RunNFrames(40, /*skipBreakpoints=*/true);
     ASSERT_TRUE(Run("stop").Ok());
-    ASSERT_TRUE(Run("seek", {{"frame", std::to_string(first + 1)}, {"tinframe", "0"}}).Ok());
+    ASSERT_TRUE(Run("seek", {{"frame", std::to_string(first + 20)}, {"tinframe", "0"}}).Ok());
     ASSERT_EQ(_ttd->GetState(), TTDSessionState::Detached);
     _emulator->StartAsync();
-    const TTDReply screen = Run("screen-at", {{"frame", std::to_string(first + 35)}});
+    const uint64_t before = _context->pCore->BoundaryFrame();
+    ASSERT_GT(before, first + 5) << "the seek put the position past the frame read";
+    const TTDReply screen = Run("screen-at", {{"frame", std::to_string(first + 5)}});
     ASSERT_TRUE(screen.Ok()) << screen.message;
+    EXPECT_GE(_context->pCore->BoundaryFrame(), before) << "the read did not move the position to its frame";
     ExpectRunsOn("screen-at");
     EXPECT_EQ(_ttd->GetState(), TTDSessionState::Detached) << "still on the history's line";
-    EXPECT_LT(_context->pCore->BoundaryFrame(), first + 30) << "the read did not move the position to its frame";
 }
 
 // Runtime: ~200 ms, boot-bound (the loop at real speed, as above)
