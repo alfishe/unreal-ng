@@ -83,13 +83,16 @@ uint8_t LumaAt(const std::string& frames, size_t frame, uint32_t x, uint32_t y)
     return static_cast<uint8_t>(frames[frame * frameBytes + static_cast<size_t>(y) * kFrameWidth + x]);
 }
 
-/// The GPU refused an encode session to both the in-process NVENC and ffmpeg's: a GeForce takes a few sessions at
-/// once, and other programs (or test processes running in parallel) can hold them all. The encoder reports it as an
-/// error, as it should; the machine has no encoder to test here
+/// The GPU refused its encoder to both the in-process NVENC and ffmpeg's: a GeForce takes a few encode sessions at
+/// once, and other programs (or test processes running in parallel) can hold them all, or fill the GPU's memory so no
+/// CUDA context fits. The encoder reports it as an error, as it should; the machine has no encoder to test here
 bool EncodeSessionsTaken(FFmpegPipeEncoder& encoder)
 {
-    return !encoder.GetLastError().empty() &&
-           encoder.getDiagnostics().find("OpenEncodeSessionEx failed") != std::string::npos;
+    if (encoder.GetLastError().empty())
+        return false;
+    const std::string diagnostics = encoder.getDiagnostics();
+    return diagnostics.find("OpenEncodeSessionEx failed") != std::string::npos ||
+           diagnostics.find("CUDA_ERROR_OUT_OF_MEMORY") != std::string::npos;
 }
 }  // namespace
 
@@ -206,7 +209,7 @@ TEST(FFmpegPipeEncoder_Test, FixedFrame_RecordsOnTheHardwareEncoder)
         SendPicture(encoder, fine, 128, 96);
     encoder.Stop();
     if (EncodeSessionsTaken(encoder))
-        GTEST_SKIP() << "the GPU has no free encode session: " << encoder.getDiagnostics();
+        GTEST_SKIP() << "the GPU has no encoder free: " << encoder.getDiagnostics();
     ASSERT_TRUE(encoder.GetLastError().empty()) << encoder.GetLastError() << "\n" << encoder.getDiagnostics();
 
     const std::string luma = RunFFmpeg({"-v", "error", "-i", file, "-map", "0:v", "-fps_mode", "passthrough", "-f",
@@ -262,7 +265,7 @@ TEST(FFmpegPipeEncoder_Test, FixedFrame_LinuxNvencEncodesInProcessInOrder)
     }
     encoder.Stop();
     if (EncodeSessionsTaken(encoder))
-        GTEST_SKIP() << "the GPU has no free encode session: " << encoder.getDiagnostics();
+        GTEST_SKIP() << "the GPU has no encoder free: " << encoder.getDiagnostics();
     ASSERT_TRUE(encoder.GetLastError().empty()) << encoder.GetLastError() << "\n" << encoder.getDiagnostics();
     if (encoder.getDiagnostics().find("NVENC in process: on") == std::string::npos)
         GTEST_SKIP() << "ffmpeg resolved no NVENC encoder here: " << encoder.getDiagnostics();
