@@ -25,6 +25,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "sysdefs.h"  // LiveRead
+
 #include "emulator/io/flash/flash29f040b.h"
 
 class NeoGSMemory
@@ -51,6 +53,8 @@ public:
     void writePage(int window, uint8_t value);
     uint8_t page(int window) const { return _pg[window & 3]; }
     uint8_t lastMpag() const { return _mpag; }
+    /// The same, read by a tool from another thread while the card runs (LiveRead: a value one step older is fine)
+    uint8_t lastMpagLive() const { return LiveRead(_mpag); }
     /// The last MPAGEX (#10) write made while EXPAG was on (a write in normal paging changes nothing); 0 after power-on
     uint8_t lastMpagEx() const { return _mpagex; }
     bool extendedPaging() const { return (_cfg & CFG_EXPAG) != 0; }

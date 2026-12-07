@@ -143,7 +143,7 @@ public:
     uint8_t getCommandFromHost() const override { return _mb.commandFromHost; }
     size_t getCommandQueueCount() const override { return (_mb.status & 0x01) ? 1 : 0; }
     size_t getDataQueueCount() const override { return (_mb.status & 0x80) ? 1 : 0; }
-    uint8_t getMPAG() const override { return _mpag; }
+    uint8_t getMPAG() const override { return LiveRead(_mpag); }  // tools, live
     bool isReadyForCommands() const override { return _activityCounters.volumeLatchWrites >= 4; }
     bool peekCardMemory(uint16_t addr, uint8_t& out) const override
     {

@@ -35,8 +35,9 @@ race:^std::cerr$
 # Qt::QueuedConnection) and the GUI thread runs it. The hand-over goes through Qt's event queue, whose locks are in the
 # uninstrumented Qt libraries: TSan sees the functor's captures written on one thread and read on another with nothing
 # between (CompanionController's observer, StudioLauncher::Probe, StreamDeckDialog::loadPacks, 2026-12). Anchored on
-# the helper that builds the functor, in the writer's stack of every such report
-race:QMetaObject::invokeMethodCallableHelper
+# the helper that builds the functor, in the writer's stack of every such report (without its class: gcc names the
+# inlined frame invokeMethodCallableHelper<...>, clang QMetaObject::invokeMethodCallableHelper<...>)
+race:invokeMethodCallableHelper
 # I. The NeoGS state report (SoundChip_NeoGS::neogsState): the card panes, the ZX-DMA banner and the device report
 # read a running card on purpose, about 60 fields of it (paging, DAC levels, interrupts, SPI, DMA, SD, MP3), each a
 # byte or an aligned scalar whose worst case is a value one step older or newer. Anchored on the report, which only

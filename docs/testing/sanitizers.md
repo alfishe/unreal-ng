@@ -293,7 +293,9 @@ libraries are not instrumented: a queued call's hand-over between threads (`QMet
 call. Panes that read a running machine on purpose (the card strip, the on-screen keyboard, the TTD card positions)
 read through `LiveRead` / `UNREAL_NO_TSAN` accessors, as the tools of `core/` do. The NeoGS state report
 (`SoundChip_NeoGS::neogsState`, about 60 fields of a running card) is one function that only reads, so `tsan.supp` I
-anchors on it instead of 60 field reads.
+anchors on it instead of 60 field reads. On Linux the run adds `ignore_noninstrumented_modules=1` to `TSAN_OPTIONS` (macOS's
+default: Qt's pool threads hand work over through futexes, and the new / delete Qt calls between them read as races)
+and points Vulkan at Mesa's lavapipe when it is installed (the NVIDIA driver crashes under TSan).
 
 By hand: a full run on 16 shards (as in §3, `TSAN_OPTIONS` instead of `ASAN_OPTIONS`) needs `UNREAL_TEST_TIME_SCALE=5`: the
 Dezog and ZEsarUX tests wait at most 5 s for their free runs, and under TSan with 16 shards at once they miss it

@@ -1903,7 +1903,8 @@ const uint8_t* SoundChip_NeoGS::firmwarePage(uint32_t page) const
 {
     if (!_cpu || page > 1)
         return nullptr;
-    if (_mainRomStartTicks >= 0)
+    // The firmware identity of the reports, read live while the card runs (its start copies the firmware to RAM)
+    if (LiveRead(_mainRomStartTicks) >= 0)
         return _mem.ram() + static_cast<size_t>(page) * NeoGSMemory::PAGE_SIZE;
     return _flash.data() + FLASH_MAIN_ROM + static_cast<size_t>(page) * NeoGSMemory::PAGE_SIZE;
 }

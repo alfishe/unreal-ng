@@ -95,6 +95,11 @@ def options(args, binary):
                     llvm = None
             if llvm and os.path.exists(llvm):
                 tsan.append('external_symbolizer_path=' + llvm)
+        if args.binary == 'unreal-qt-tests' and not MACOS:
+            # Qt's libraries are not instrumented and hand work between their pool threads through futexes TSan
+            # cannot see: the new / delete / malloc they call would be reported as races between Qt's own threads.
+            # macOS ignores the interceptors called from non-instrumented modules by default; Linux the same here
+            tsan.append('ignore_noninstrumented_modules=1')
         env['TSAN_OPTIONS'] = ':'.join(tsan + [os.environ.get('TSAN_OPTIONS', '')]).rstrip(':')
     else:
         asan = ['halt_on_error=1', 'detect_leaks=0']
@@ -104,6 +109,12 @@ def options(args, binary):
     env['UNREAL_TEST_TIME_SCALE'] = os.environ.get('UNREAL_TEST_TIME_SCALE', '5')
     if args.binary == 'unreal-qt-tests':
         env['QT_QPA_PLATFORM'] = os.environ.get('QT_QPA_PLATFORM', 'offscreen')
+        lavapipe = '/usr/share/vulkan/icd.d/lvp_icd.json'
+        if args.sanitizer == 'tsan' and not MACOS and os.path.exists(lavapipe) and 'VK_DRIVER_FILES' not in os.environ:
+            # The GPU driver (NVIDIA's) crashes under TSan (a SEGV in the driver's own threads): the Vulkan tests run
+            # on Mesa's software rasterizer, which also leaves a shared GPU alone
+            env['VK_DRIVER_FILES'] = lavapipe
+            env['VK_ICD_FILENAMES'] = lavapipe
     return env
 
 

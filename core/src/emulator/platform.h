@@ -1342,6 +1342,14 @@ struct EmulatorState
             return current_z80_frequency_multiplier;
         return static_cast<uint8_t>(current_z80_frequency_multiplier / hw_turbo_ratio_applied);
     }
+    /// The same, read by a tool from another thread while the machine runs (LiveRead: the frame start may change
+    /// it under the reader, which then sees the old or the new multiplier)
+    uint8_t HostSpeedMultiplierLive() const
+    {
+        const uint8_t multiplier = LiveRead(current_z80_frequency_multiplier);
+        const uint8_t ratio = LiveRead(hw_turbo_ratio_applied);
+        return ratio <= 1 ? multiplier : static_cast<uint8_t>(multiplier / ratio);
+    }
 
     /// Descale a CPU T-state position into the audio time base: under a
     /// hardware turbo the CPU counts N x T-states per real-time frame, so the

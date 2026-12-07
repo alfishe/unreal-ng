@@ -140,7 +140,7 @@ public:
     uint8_t getCommandFromHost() const override { return _mb.commandFromHost; }
     size_t getCommandQueueCount() const override { return (_mb.status & 0x01) ? 1 : 0; }
     size_t getDataQueueCount() const override { return (_mb.status & 0x80) ? 1 : 0; }
-    uint8_t getMPAG() const override { return _mem.lastMpag(); }
+    uint8_t getMPAG() const override { return _mem.lastMpagLive(); }  // tools, live
     uint8_t getChannelSample(int channel) const override { return _snd.sampleLive(channel); }  // tools, live
     uint8_t getChannelVolume(int channel) const override { return _snd.volume(channel); }
     bool isROMLoaded() const override { return _flashLoaded; }
