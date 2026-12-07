@@ -836,6 +836,13 @@ constexpr int kCoverMasksReads = 2 * LayerFlow::kSupportRadius;
 constexpr int kOwnReads = 2 * kBlockPixels * 6;
 constexpr int kBlockColoursReads = 5 * kBlockPixels;
 constexpr int kContinuesReads = 4 * kBlockPixels;
+
+/// ": <the device's last failed call>" for a refusal in the log (a full GPU memory reads as such); empty: none known
+QString Why(const gpu::Device& device)
+{
+    const std::string failure = device.LastFailure();
+    return failure.empty() ? QString() : QStringLiteral(": ") + QString::fromStdString(failure);
+}
 }  // namespace
 
 SmoothMotionGPU::~SmoothMotionGPU() = default;
@@ -949,7 +956,9 @@ void SmoothMotionGPU::ReleaseBuffers()
         Allocate(static_cast<Texture>(t), 1, 1, zero);
         if (!_textures[t])
         {
-            _log = QStringLiteral("a 1 x 1 %1 texture refused").arg(gpu::FormatName(FormatOf(static_cast<Texture>(t))));
+            _log =
+                QStringLiteral("a 1 x 1 %1 texture refused").arg(gpu::FormatName(FormatOf(static_cast<Texture>(t)))) +
+                Why(*_device);
             Destroy();
             return;
         }
@@ -1104,7 +1113,8 @@ bool SmoothMotionGPU::DrawInto(gpu::Program* program, Texture target, int width,
 {
     if (!_textures[target] || _device->Lost())
     {
-        _log = _device->Lost() ? "the GPU device is lost" : "a texture refused";
+        _log = _device->Lost() ? QStringLiteral("the GPU device is lost")
+                               : QStringLiteral("a texture refused") + Why(*_device);
         return false;
     }
     GpuBegin();

@@ -1,0 +1,9 @@
+# Warnings that come from the host, not from the project: tools/build/listwarnings.py (build.sh, docker/linux/build.sh)
+# does not list a warning line one of these Python regular expressions matches. One pattern per line; # starts a
+# comment. Only host noise goes here: a warning of the project's own code or CMake is fixed instead.
+
+# macOS: Homebrew's libraries (openssl@3, c-ares, any of them) are built for the macOS that runs them, newer than the
+# project's deployment target, and Apple ld says so for each, e.g.
+#   ld: warning: object file (/opt/homebrew/.../libcrypto.a[2](x.o)) was built for newer 'macOS' version (15.0) than being linked (12.0)
+#   ld: warning: building for macOS-12.0, but linking with dylib '/opt/homebrew/.../libcares.2.dylib' which was built for newer version 15.0
+^ld: warning: .*(/opt/homebrew/|/usr/local/).*built for newer

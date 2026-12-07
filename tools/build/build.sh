@@ -16,6 +16,9 @@
 # second: a failure is printed before the build and does not stop it, so it is seen before the commit, not an hour later
 # in CI. UNREAL_NO_LINT=1 skips them.
 #
+# The warnings the build printed are listed at the end, each once (tools/build/listwarnings.py); host noise such as
+# Homebrew's "built for newer macOS" is in tools/build/warnings-ignore.txt. They do not change the exit status.
+#
 # Run it in the foreground and wait for it to end; if both slots are busy it queues
 # (and prints that it does). Details: tools/build/README.md
 set -u
@@ -77,5 +80,15 @@ if [ "${UNREAL_NO_LINT:-0}" != 1 ] && [ -x "$ROOT/tools/verification/gui-instanc
   fi
 fi
 
-export ROOT BUILD_DIR JOBS
-exec "$HERE/slot.sh" build -- bash -c "$CONFIGURE && exec ninja -C \"\$BUILD_DIR\" -j \"\$JOBS\" \"\$@\"" build.sh "$@"
+# The build's output goes through listwarnings.py: it passes everything on and lists the warnings at the end, each once,
+# without the host noise in warnings-ignore.txt (Homebrew's "built for newer macOS"). The exit status stays ninja's.
+# The Python slot.sh finds (Windows may name it python); none: the output as it is
+WARNINGS=cat
+for py in python3 python; do
+  if command -v "$py" >/dev/null 2>&1 && "$py" -c 'import sys; sys.exit(sys.version_info < (3, 6))' 2>/dev/null; then
+    WARNINGS="$py \"\$HERE/listwarnings.py\""
+    break
+  fi
+done
+export ROOT BUILD_DIR JOBS HERE
+exec "$HERE/slot.sh" build -- bash -c "$CONFIGURE && { ninja -C \"\$BUILD_DIR\" -j \"\$JOBS\" \"\$@\" 2>&1 | $WARNINGS; exit \${PIPESTATUS[0]}; }" build.sh "$@"
