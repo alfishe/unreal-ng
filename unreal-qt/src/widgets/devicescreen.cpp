@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "common/video/videoutils.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/io/mouse/mouse.h"
@@ -517,7 +518,7 @@ bool DeviceScreen::composePicture(Composer& composer, const QImage& picture, QSi
         composer.composedOut == out && composer.composedSource == layout.source &&
         composer.composedFrameSize == frameSize && composer.frame.size() == out &&
         composer.composedPicture.size() == pictureBytes &&
-        std::memcmp(composer.composedPicture.data(), picture.constBits(), pictureBytes) == 0)
+        VideoUtils::FrameBuffersEqual(composer.composedPicture.data(), picture.constBits(), pictureBytes))
         return true;  // the frame composed last time is this one (a still screen, a repaint for the HUD)
     composer.composedValid = false;
 

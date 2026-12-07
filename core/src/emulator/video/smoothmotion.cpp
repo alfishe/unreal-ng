@@ -16,6 +16,7 @@
 #include <thread>
 
 #include "common/threadpool.h"
+#include "common/video/videoutils.h"
 
 namespace smoothmotion
 {
@@ -643,9 +644,13 @@ size_t SmoothMotion::FindFlicker(const Stored& x, const Stored& y, const Stored&
         const size_t rowBytes = static_cast<size_t>(_width) * sizeof(uint32_t);
         // A row the same in A and B (most of a picture): nothing changes in it, so nothing alternates; only Z against
         // B is counted, a whole row at once when it is the same there too
-        if (std::memcmp(pa, pb, rowBytes) == 0)
+        const auto rowsEqual = [rowBytes](const uint32_t* p, const uint32_t* q) {
+            return VideoUtils::FrameBuffersEqual(reinterpret_cast<const uint8_t*>(p),
+                                                 reinterpret_cast<const uint8_t*>(q), rowBytes);
+        };
+        if (rowsEqual(pa, pb))
         {
-            const bool sameAsZ = std::memcmp(pz, pb, rowBytes) == 0;
+            const bool sameAsZ = rowsEqual(pz, pb);
             for (int bi = 0; bi < blocksWide; bi++)
             {
                 const int from = bi * block, to = std::min(from + block, _width);

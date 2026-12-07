@@ -72,6 +72,35 @@ def test_a_jobs_wait_holds_nobody_back(s):
     expect(pairs >= ENOUGH, 'quick calls were answered during the wait', pairs)
 
 
+def test_short_verbs_waiting_behind_a_search_hold_nobody_back(s):
+    # A third client's short verbs take the session's control lock the search holds: each waits for the search. On an
+    # HTTP worker (before the per-emulator strands) the waiting verb stalled every request handed to that worker, and
+    # with both workers waiting the API stopped answering (TTD Studio dropped and could not reconnect)
+    stop = threading.Event()
+    waiters = []
+
+    def short_verbs(index):
+        third = Session(s.url, s.model)
+        third.next_id = 2000000 + index * 100000
+        while not stop.is_set():
+            third.call('time_travel', {'action': 'bookmark_list'})
+
+    def search(other):
+        for index in range(2):  # two at once: one per HTTP worker
+            waiters.append(threading.Thread(target=short_verbs, args=(index,), daemon=True))
+            waiters[-1].start()
+        return other.call('time_travel', NEVER)
+
+    try:
+        pairs, result = answered_while(s, search)
+    finally:
+        stop.set()
+        for waiter in waiters:
+            waiter.join(timeout=300)
+    expect(result.structured['count'] == 0, 'the search answered', result.text)
+    expect(pairs >= ENOUGH, 'quick calls were answered while short verbs waited behind the search', pairs)
+
+
 def test_a_long_verb_logs_mcp_as_its_source(s):
     with tempfile.TemporaryDirectory() as folder:
         path = folder + '/parallel.ttd'
