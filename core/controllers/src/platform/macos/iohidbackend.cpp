@@ -40,6 +40,7 @@
 #include "hid/hidpad.h"
 #include "joyconpairing.h"
 #include "hid/reporttap.h"
+#include "gcnames.h"
 #include "platform/macos/gccompanion.h"
 
 namespace controllers
@@ -171,22 +172,6 @@ std::unique_ptr<PadPump> MakePump(IOHIDDeviceRef ref, std::unique_ptr<IPadProtoc
             return IOHIDDeviceSetReport(device->ref, kIOHIDReportTypeFeature, report[0], data, size) ==
                    kIOReturnSuccess;
         });
-}
-
-/// `gc:<vendor name>#<n>` (architecture.md §5): the name in lower case, every run of other characters one '-'
-std::string GcSlug(const std::string& vendorName)
-{
-    std::string slug;
-    for (unsigned char c : vendorName)
-    {
-        if (std::isalnum(c))
-            slug.push_back(static_cast<char>(std::tolower(c)));
-        else if (!slug.empty() && slug.back() != '-')
-            slug.push_back('-');
-    }
-    while (!slug.empty() && slug.back() == '-')
-        slug.pop_back();
-    return slug.empty() ? "pad" : slug;
 }
 
 uint64_t SteadyNowMs()
@@ -855,10 +840,8 @@ private:
                 const auto pad = _companionPads.find(key);
                 if (pad == _companionPads.end())
                     continue;
-                const std::string base = "gc:" + GcSlug(pad->second.vendorName) + "#";
-                std::string id;
-                for (int n = 1; id.empty() || _gcKeys.count(id) != 0; ++n)
-                    id = base + std::to_string(n);
+                const std::string id = GcDeviceId(pad->second.vendorName,
+                                                  [this](const std::string& name) { return _gcKeys.count(name) != 0; });
                 DeviceIdentity identity;
                 identity.name = pad->second.vendorName;
                 identity.backend = Name();

@@ -5,6 +5,8 @@ add_library(unrealng_embed STATIC
     src/embed_api.cpp
     src/embed_audio.cpp
     src/embed_audio.h
+    src/embed_controllers.cpp
+    src/embed_controllers.h
     include/unrealng_embed.h
 )
 
@@ -18,6 +20,11 @@ target_include_directories(unrealng_embed
 )
 
 target_link_libraries(unrealng_embed PRIVATE unrealng::core)
+
+# The signature hook of the game profiles (core/swsignature: the loaded program's keys)
+if (TARGET unrealng::swsignature)
+    target_link_libraries(unrealng_embed PRIVATE unrealng::swsignature)
+endif ()
 
 if (ENABLE_AUTOMATION)
     target_compile_definitions(unrealng_embed PRIVATE ENABLE_AUTOMATION)

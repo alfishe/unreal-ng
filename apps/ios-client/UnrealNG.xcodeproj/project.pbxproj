@@ -18,6 +18,8 @@
 		110000012C99000100000009 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 210000032C99000100000003 /* AVFoundation.framework */; };
 		110000012C9900010000000A /* AudioToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 210000032C99000100000004 /* AudioToolbox.framework */; };
 		110000012C9900010000000B /* build/UnrealNGCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 210000032C99000100000005 /* build/UnrealNGCore.xcframework */; };
+		110000012C9900010000000E /* GameController.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 210000032C99000100000006 /* GameController.framework */; };
+		110000012C9900010000000F /* CoreHaptics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 210000032C99000100000007 /* CoreHaptics.framework */; };
 		110000012C9900010000000C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 210000022C9900010000000A /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -38,6 +40,8 @@
 		210000032C99000100000003 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
 		210000032C99000100000004 /* AudioToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AudioToolbox.framework; path = System/Library/Frameworks/AudioToolbox.framework; sourceTree = SDKROOT; };
 		210000032C99000100000005 /* build/UnrealNGCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = build/UnrealNGCore.xcframework; sourceTree = "<group>"; };
+		210000032C99000100000006 /* GameController.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = GameController.framework; path = System/Library/Frameworks/GameController.framework; sourceTree = SDKROOT; };
+		210000032C99000100000007 /* CoreHaptics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreHaptics.framework; path = System/Library/Frameworks/CoreHaptics.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -50,6 +54,8 @@
 				110000012C99000100000009 /* AVFoundation.framework in Frameworks */,
 				110000012C9900010000000A /* AudioToolbox.framework in Frameworks */,
 				110000012C9900010000000B /* build/UnrealNGCore.xcframework in Frameworks */,
+				110000012C9900010000000E /* GameController.framework in Frameworks */,
+				110000012C9900010000000F /* CoreHaptics.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -113,6 +119,8 @@
 				210000032C99000100000002 /* MetalKit.framework */,
 				210000032C99000100000003 /* AVFoundation.framework */,
 				210000032C99000100000004 /* AudioToolbox.framework */,
+				210000032C99000100000006 /* GameController.framework */,
+				210000032C99000100000007 /* CoreHaptics.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";

@@ -54,6 +54,13 @@ static uint16_t EnvPort(const char* name, uint16_t fallback) {
     return [NSString stringWithUTF8String:app_version()];
 }
 
+- (NSArray<NSString *> *)controllers {
+    char names[1024];
+    if (app_controllers(names, sizeof(names)) <= 0)
+        return @[];
+    return [[NSString stringWithUTF8String:names] componentsSeparatedByString:@"\n"];
+}
+
 - (NSString *)localIPAddress {
     NSString *address = @"127.0.0.1";
     struct ifaddrs *interfaces = NULL;
@@ -166,6 +173,10 @@ static uint16_t EnvPort(const char* name, uint16_t fallback) {
     if (_currentEmulator) {
         app_audio_set_active(_currentEmulator, active ? 1 : 0);
     }
+}
+
+- (void)setControllersActive:(BOOL)active {
+    app_controllers_set_active(active ? 1 : 0);
 }
 
 - (BOOL)pressKey:(NSString *)keyName {

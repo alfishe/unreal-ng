@@ -1,6 +1,12 @@
 #include "usbpresence.h"
 
 #if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+// No I/O registry for iOS apps: CountUsbDevices cannot tell
+#elif defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <IOKit/hid/IOHIDKeys.h>
@@ -31,7 +37,10 @@ namespace controllers
 
 int CountUsbDevices(uint16_t vendorId)
 {
-#if defined(__APPLE__)
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    (void)vendorId;
+    return -1;
+#elif defined(__APPLE__)
     // The HID interfaces of the vendor in the I/O registry (a Stream Deck has one): matched, not opened
     CFMutableDictionaryRef matching = IOServiceMatching(kIOHIDDeviceKey);
     if (!matching)

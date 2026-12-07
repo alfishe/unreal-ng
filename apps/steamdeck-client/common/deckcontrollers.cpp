@@ -265,7 +265,7 @@ private:
         Reapply();
     }
 
-    /// retro-devices.md §4, the machine default (HostControllers::assignPlayers): the n-th pad takes the n-th of
+    /// retro-devices.md §4, the machine default (HostInputSession::assignPlayers): the n-th pad takes the n-th of
     /// next.left, next.right, kempston, sinclair-1, sinclair-2 the machine has with a device; none of them: a cursor
     /// joystick on a free keyboard socket
     void AssignPlayers(const std::vector<HostDeviceInfo>& devices)
@@ -411,7 +411,7 @@ private:
         if (connector.empty())
         {
             // The machine's connector for the reads the decision rests on: `kempston` on a Pentagon, `next.left` on
-            // a Next (as unreal-qt's HostControllers::checkAuto)
+            // a Next (as the core's HostInputSession::checkAuto)
             if (const int found = manager->FindForInput(decision.input, decision.source); found >= 0)
                 connector = manager->At(static_cast<size_t>(found)).id;
         }

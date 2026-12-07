@@ -160,7 +160,7 @@ combo (only what the connector accepts; off for a connector that is part of the 
 (§4), the host devices plugged into it as chips ("drop a device" when none), and the held controls in words.
 - A host device row (`DeviceDragList`, mime `application/x-unreal-host-device`) dropped on a card plugs it: an empty
   connector first gets the first retro device it accepts (the ControllerControl `plug` verb), then the device's
-  player connector is chosen there (`HostControllers::ChoosePlayerConnector`, the `player` host verb every plane
+  player connector is chosen there (`HostInputSession::ChoosePlayerConnector`, the `player` host verb every plane
   has). The choice wins over the machine's order and a profile's pin and lasts the session.
 - While a device hovers, a card that cannot take it shows why in red and refuses the drop (the forbidden cursor):
   the keyboard, the mouse and devices that are not players ("… does not plug: its bindings name their targets"), a

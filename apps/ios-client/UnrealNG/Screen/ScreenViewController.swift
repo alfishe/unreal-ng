@@ -72,6 +72,9 @@ final class ScreenViewController: UIViewController {
     private let ipLabel = UILabel()
     private let portsLabel = UILabel()
     private let helpLabel = UILabel()
+    private let controllersLabel = UILabel()
+    private var controllersShown: [String]? = nil
+    private var ticks = 0
 
     var isHUDEnabled: Bool = true {
         didSet {
@@ -251,6 +254,10 @@ final class ScreenViewController: UIViewController {
 
     @objc private func onDisplayTick() {
         let bridge = UNGBridge.shared()
+        ticks += 1
+        if ticks % 30 == 0 {
+            updateControllersText(bridge.controllers)
+        }
         var w: UInt16 = 0
         var h: UInt16 = 0
         var ts: UInt64 = 0
@@ -350,9 +357,14 @@ final class ScreenViewController: UIViewController {
         helpLabel.font = .systemFont(ofSize: 11, weight: .regular)
         helpLabel.text = "Double-tap: HUD | Triple-tap: CRT"
 
+        controllersLabel.textColor = .lightGray
+        controllersLabel.font = .systemFont(ofSize: 12, weight: .regular)
+        controllersLabel.numberOfLines = 0
+
         stack.addArrangedSubview(statusLabel)
         stack.addArrangedSubview(ipLabel)
         stack.addArrangedSubview(portsLabel)
+        stack.addArrangedSubview(controllersLabel)
         stack.addArrangedSubview(helpLabel)
 
         hudOverlayView.addSubview(stack)
@@ -379,6 +391,16 @@ final class ScreenViewController: UIViewController {
         statusLabel.text = "● Unreal-NG Headless Core"
         ipLabel.text = "IP: \(ip)"
         portsLabel.text = "WebAPI: http://\(ip):\(webPort)/\nCLI Port: \(cliPort)"
+        updateControllersText(bridge.controllers)
+    }
+
+    /// The pads the core sees (GameController); they drive the machine's joystick by the built-in profiles
+    private func updateControllersText(_ pads: [String]) {
+        if pads == controllersShown {
+            return
+        }
+        controllersShown = pads
+        controllersLabel.text = pads.isEmpty ? "Controllers: none" : "Controllers: " + pads.joined(separator: ", ")
     }
 
     private func setupGestures() {

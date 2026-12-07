@@ -61,6 +61,19 @@ change that breaks it shows up without Xcode.
 | `app_frame_info` / `app_copy_frame` | the presented frame (`Screen::SnapshotPresented`: pixels and geometry together, A/V synced), packed RGBA8 |
 | `app_audio_attach_pull` / `app_audio_pull_f32` / `app_audio_set_active` | the core's audio callback fills a ring the render callback drains without locks; the ring's fill paces the machine (DRC) |
 | `app_keyboard_press` / `_release` / `_release_all` | ZX keys by the WebAPI key names, posted to the instance through the MessageCenter |
+| `app_controllers` | the connected game controllers (the service starts with `app_init`, binds the instance of `app_create`) |
+| `app_controllers_set_active` | the app's foreground state: the game haptics play only in the foreground |
+
+## Game controllers
+
+Pads connected to the device (Bluetooth, MFi) go through GameController.framework: the controllers library's
+`gamecontroller` backend (`core/controllers/src/platform/macos/gcbackend.cpp`) reports each as a `gc:<vendor>#<n>`
+device, and the embed layer (`embed/src/embed_controllers.*`) runs its `HostInputService` and the core's
+`HostInputSession` (the same one unreal-qt drives) for the instance `app_create` made last: a pad drives the machine's
+Kempston / Sinclair / cursor joystick as in unreal-qt, a loaded program's game profile applies (its signatures, its
+haptics), the port reads choose the joystick, and the `controllers` verbs answer on the WebAPI / CLI / MCP
+(`GET /api/v1/controllers/devices`). The HUD lists the pads (`app_controllers`). The simulator forwards the pads
+connected to the Mac. Design and phases: [`ios-gamecontroller-design.md`](../../docs/inprogress/2026-09-19-ios-integration/ios-gamecontroller-design.md).
 
 ## Remote control
 
@@ -86,8 +99,8 @@ iOS asks once for local network access (`NSLocalNetworkUsageDescription`).
 
 - iOS forbids `system()`: Lua is built with `LUA_USE_IOS` (`core/automation/lua/lib/lua/CMakeLists.txt`).
 - iOS apps may not map executable memory: the Xtensa (ESP32) core runs its interpreter there, not its JIT
-  (`UNREAL_XTENSA_JIT 0` in `xtensa-cpu.h`); same results, slower. Host game controllers (IOKit) are off
-  (`ENABLE_CONTROLLERS=OFF`); a custom serial baud rate is refused (no serial devices for apps).
+  (`UNREAL_XTENSA_JIT 0` in `xtensa-cpu.h`); same results, slower. A custom serial baud rate is refused (no serial
+  devices for apps).
 - The merged library is one relocatable object (`ld -r`), not an archive of the build's archives: those hold
   members with the same name (`machines.cpp.o` of the core and of Lua).
 - The app writes only below Application Support (`writable_root`); the bundle is read-only.
