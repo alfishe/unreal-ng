@@ -46,9 +46,12 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
+#include <set>
 #include <string>
 
 #include "../common/longcallpool.h"
+#include "../common/serialstrands.h"
 #include "../common/statenode_json.h"
 #include "../emulator_api.h"
 #include "debugger/ttd/ttdcontrol.h"
@@ -103,24 +106,36 @@ static void RunTTD(const std::string& id, const std::string& verb, std::map<std:
     callback(resp);
 }
 
-/// A long verb (TTDControl::AsyncVerbs) called synchronously walks or replays for seconds: it answers from the
-/// long-call pool, the HTTP workers stay free for other clients. With async given the verb only queues a job.
-/// `activity` reads the coverage index for up to a second over a long history (no job form): from the pool too, or
-/// the socket topics of every client on its worker (a play's position, TTD Studio's) would wait for it
+/// No verb runs on drogon's two HTTP workers but the ones that never wait for the session's control lock: a verb
+/// waiting there behind another client's find-event (seconds) stalled every request and socket on its worker, and
+/// with both workers waiting the whole API stopped answering (TTD Studio dropped and could not reconnect).
+/// - A long verb (TTDControl::AsyncVerbs) called synchronously walks or replays for seconds: the long-call pool.
+///   `activity` reads the coverage index for up to a second over a long history (no job form): the pool too.
+/// - Every other verb: the emulator's serial strand (SerialStrands), so one client's calls keep their order and
+///   another emulator's run beside them.
+/// - Inline: the reads that never take the lock (position: the published cursor; status: a try-lock, else the
+///   published info; journal-build-cancel: an atomic, it must pass a strand waiting behind the build), a job queued
+///   with async, and an unknown emulator (RunTTD answers 404 at once).
 static void RespondTTD(const std::string& id, const std::string& verb, std::map<std::string, std::string> options,
                        std::function<void(const HttpResponsePtr&)>& callback)
 {
+    static const std::set<std::string> lockFree = {"position", "status", "journal-build-cancel"};
     const auto& longVerbs = ttd::TTDControl::AsyncVerbs();
     const bool pooled = verb == "activity" || std::find(longVerbs.begin(), longVerbs.end(), verb) != longVerbs.end();
-    if (!pooled || options.count("async") != 0)
+    const std::shared_ptr<Emulator> emulator = lockFree.count(verb) != 0 ? nullptr : getEmulatorByIdOrIndex(id);
+    if (!emulator || options.count("async") != 0)
     {
         RunTTD(id, verb, std::move(options), callback);
         return;
     }
     auto answer = std::make_shared<std::function<void(const HttpResponsePtr&)>>(std::move(callback));
-    LongCallPool::Instance().Run([id, verb, options = std::move(options), answer]() mutable {
+    auto work = [id, verb, options = std::move(options), answer]() mutable {
         RunTTD(id, verb, std::move(options), *answer);
-    });
+    };
+    if (pooled)
+        LongCallPool::Instance().Run(std::move(work));
+    else
+        SerialStrands::Instance().Run(emulator->GetId(), std::move(work));
 }
 
 /// A GET route's query parameters as TTDControl options: only the names the verb

@@ -129,6 +129,11 @@ Owner decisions (2026-12-02):
   the offline tests under ASan + LSan and valgrind memcheck clean, under TSan only races inside uninstrumented Qt's
   raster threads; the live soak under ASan (release emulator) found two bugs of the tests (the fake connection
   freed the reply it was running; a random pick from a branch table being read again) and none of the studio.
+  Why the drop could not reconnect: the short TTD verbs ran on the WebAPI's two HTTP workers, so a verb waiting for
+  the control lock behind a search held its worker, and with both held nothing answered (no ping, no upgrade of the
+  studio's new socket). Since 2026-12-06 they run on a serial queue per emulator off the workers; only the lock-free
+  reads (`position`, `status`, the journal build's cancel) answer on a worker
+  ([WebAPI TTD rules](../../emulator/design/control-interfaces/webapi-interface.md#time-travel-debugging)).
 - A8. A new window shows the lanes and the filmstrip only and makes no calls but the branch table and thumbnails;
   expanding shows the blocks, a hidden block makes no calls; a counter's bars equal the `timeline` bucket values
   of the same window. **Accepted live (2026-12-05):** a new collapsed window asks only what attaching reads
