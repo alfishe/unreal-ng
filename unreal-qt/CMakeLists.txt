@@ -508,8 +508,10 @@ if (UNREAL_VULKAN_FOUND)
     endif ()
 endif ()
 
-# The media signatures (core/swsignature): the controller manager's signature hook (hostcontrollers.cpp)
-if (TARGET unrealng::swsignature)
+# The media signatures (core/swsignature): the controller manager's signature hook (hostcontrollers.cpp). With automation
+# they come through unrealng::automation (PUBLIC), placed after the automation libraries that need them; linked here as
+# well, they stood on the link line twice ("ld: warning: ignoring duplicate libraries")
+if (TARGET unrealng::swsignature AND NOT INCLUDE_AUTOMATION)
     target_link_libraries(${PROJECT_NAME} PRIVATE unrealng::swsignature)
 endif ()
 

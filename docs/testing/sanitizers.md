@@ -235,11 +235,13 @@ unnamed) and on `lua_sethook`, the one Lua call made from another thread by desi
 into a running script); it is in one of the two stacks of each such report, so the interpreter's other accesses stay
 reported. The live reads of the memory access counters (`MemoryCounters::Read`) go through `LiveRead`: one thread counts, the
 reader holds the allocation lock. A scalar read live on purpose elsewhere (a
-status read of a running machine: its clock multiplier, its position inside a frame) goes through `LiveRead` (`sysdefs.h`, allowed as
-`race_top:LiveRead`; TTD's `CurrentPosition` is such a poll by contract). `LiveRead` is `noinline` and, on gcc, `noipa`
-as well: gcc's IPA-SRA would otherwise pass the reference as a value and move the read into the caller, where no rule
-matches it. Containers, pointers to storage that can be freed and read-modify-write are never
-suppressed: they are bugs.
+status read of a running machine: its clock multiplier, its position inside a frame) goes through `LiveRead` (`sysdefs.h`;
+TTD's `CurrentPosition` is such a poll by contract). TSan does not instrument `LiveRead` (`no_sanitize("thread")`,
+`UNREAL_NO_TSAN`): it never sees the read, so there is no report to suppress and no wait on the symbolizer (a
+`race_top:LiveRead` entry did that until 2026-12: 88 suppressed reports per full run on Linux, 298 on macOS). `LiveRead`
+is `noinline` and, on gcc, `noipa` as well: gcc's IPA-SRA would otherwise pass the reference as a value and move the read
+into the caller, where it is instrumented again. Containers, pointers to storage that can be freed and read-modify-write
+are never suppressed: they are bugs.
 
 A suppressed race is not free: TSan symbolizes both stacks to match the rule, and the thread that hit the race waits
 for the symbolizer, seconds to tens of seconds on `core-tests` the first time a stack is seen. A suppressed race on the
@@ -255,9 +257,9 @@ Tests get no blanket entry: a file-wide `race_top:_test.cpp` once hid production
 (the GS card's stop count, the input journal growing under a test that read it). A test waiting for the machine reads
 its frame number through `Core::BoundaryFrame` (no race, so no stall on the symbolizer), other live scalars through
 `LiveRead`, reads a container the loop fills (the TTD input journal) under `Emulator::CpuHold`, and reads registers
-after a pause only once `WaitForPauseConfirmation` says the loop is parked. TSan reports a race once per address: a
-suppressed `LiveRead` of a field hides every plain read of the same field later in the process, so a plain read next to
-a `LiveRead` shows up only once the `LiveRead` goes.
+after a pause only once `WaitForPauseConfirmation` says the loop is parked. TSan reports a race once per address, and a
+suppressed report counts: a suppressed race on a field hid every plain read of the same field later in the process. A
+`LiveRead` TSan does not see hides nothing, so a plain read next to it is reported.
 
 Symbols: without a dSYM next to the binary, `atos` under 16 shards sometimes fails and a frame prints as `<null>`; such a
 report escapes every suppression. Make the dSYM once per build (`dsymutil core-tests -o core-tests.dSYM`, a few

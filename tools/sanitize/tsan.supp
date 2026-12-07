@@ -27,10 +27,8 @@ race_top:FeatureManager::onFeatureChanged
 # call". Anchored on the setter, which is in one of the two stacks of every such report: the interpreter's other
 # accesses stay reported
 race:lua_sethook
-# G. A scalar read live on purpose, marked by LiveRead (sysdefs.h): a status read of a running machine (its frame, its
-# T state, its clock multiplier), TTD's CurrentPosition poll, the memory access counters (MemoryCounters::Read: one
-# thread counts, the reader holds the tracker's allocation lock, so the buffers are never freed under it)
-race_top:LiveRead
+# G. A scalar read live on purpose goes through LiveRead (sysdefs.h), which TSan does not instrument: it needs no entry
+# here (an entry made every such read wait for the symbolizer)
 # Not a race: concurrent output to the synchronized standard streams is allowed ([iostream.objects]);
 # TSan sees libc++ resetting the field width inside the stream. Anchored on the global (atos names it) and on the
 # field's accessor (llvm-symbolizer leaves a global of the system libc++ unnamed: '??'), which only streams call

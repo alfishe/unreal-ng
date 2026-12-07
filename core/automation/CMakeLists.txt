@@ -194,6 +194,12 @@ else ()
             $<$<BOOL:${ENABLE_MCP_AUTOMATION}>:${AUTOMATION_MCP_TARGET}>
             unrealng::core
     )
+    # The media signatures: the automation libraries link them, and an app gets their define and headers from here. An
+    # app that named them itself put them on its link line before the automation libraries and again after them
+    # ("ld: warning: ignoring duplicate libraries")
+    if (TARGET unrealng::swsignature)
+        target_link_libraries(${PROJECT_NAME} PUBLIC unrealng::swsignature)
+    endif ()
 endif ()
 
 target_include_directories(${PROJECT_NAME} PUBLIC

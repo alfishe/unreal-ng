@@ -6,14 +6,19 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 #include <set>
+#include <thread>
 #include <utility>
 #include <string>
 #include <vector>
 
 #include "_helpers/emulatortesthelper.h"
+#include "_helpers/testwaithelper.h"
 #include "debugger/breakpoints/breakpointmanager.h"
 #include "debugger/callbacks/scripthookhost.h"
 #include "debugger/callbacks/scriptcallbacks.h"
@@ -235,6 +240,88 @@ TEST_F(ScriptCallbacks_Test, AFullRingDropsAndNeverWaits)
     EXPECT_GT(info.stats.dropped, 0u);
     std::vector<CallbackHit> hits;
     EXPECT_EQ(_callbacks->Drain(id, hits, 100), 16u) << "the oldest kept";
+}
+
+/// The script's thread takes a deferred ring only when woken (the ring went from empty to not empty) while the
+/// emulation thread keeps adding hits. A hit that came while a drain was between its read of head and its store of tail
+/// saw the ring not empty and woke nobody; the drain left it there, the ring never went from empty again and every
+/// later hit waited too (the Lua callback test timed out on a loaded machine). Every hit is taken or dropped, each
+/// with a wake after it
+TEST_F(ScriptCallbacks_Test, EveryHitIsAnnouncedWhileTheScriptDrains)
+{
+    const uint32_t id = WriteTap("", CallbackPolicy::Suspend, 64);
+    std::mutex mutex;
+    std::condition_variable woken;
+    bool pending = false;
+    _callbacks->SetWake("test", [&]() {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            pending = true;
+        }
+        woken.notify_one();
+    });
+    BreakpointTapHit tap;
+    tap.cookie = 0;  // the first slot
+    tap.address = kByte;
+    tap.kind = BRK_TAP_WRITE;
+    std::atomic<uint64_t> pushed{0};
+    std::atomic<bool> stop{false};
+    std::thread emulation([&]() {
+        while (!stop.load())
+        {
+            _callbacks->OnTap(tap);
+            pushed.fetch_add(1);
+        }
+    });
+
+    // The script's thread, as AutomationLua's loop: a wake, then the ring taken in batches
+    constexpr uint64_t kDrainsBesideHits = 100;
+    const auto deadline = std::chrono::steady_clock::now() + TestWait::Scaled(TestWait::kDefaultTimeout);
+    uint64_t taken = 0;
+    uint64_t drainsBesideHits = 0;
+    std::vector<CallbackHit> hits;
+    auto accounted = [&]() {
+        CallbackInfo info;
+        return _callbacks->Get(id, info) ? taken + info.stats.dropped : 0;
+    };
+    bool unannounced = false;
+    while (true)
+    {
+        {
+            std::unique_lock<std::mutex> lock(mutex);
+            if (!woken.wait_until(lock, deadline, [&]() { return pending; }))
+            {
+                unannounced = true;
+                break;
+            }
+            pending = false;
+        }
+        const bool beside = !stop.load();
+        size_t batch = 0;
+        do
+        {
+            hits.clear();
+            batch = _callbacks->Drain(id, hits);
+            taken += batch;
+        } while (batch == 64);
+        // Bounded by both sides: the emulation thread runs until this side has drained beside it often enough
+        if (beside && ++drainsBesideHits == kDrainsBesideHits)
+        {
+            stop = true;
+            emulation.join();
+        }
+        if (stop.load() && !emulation.joinable() && accounted() == pushed.load())
+            break;
+    }
+    stop = true;
+    if (emulation.joinable())
+        emulation.join();
+    _callbacks->SetWake("test", nullptr);
+
+    EXPECT_FALSE(unannounced) << "hits waited with nobody woken: " << accounted() << " of " << pushed.load()
+                              << " taken or dropped, " << drainsBesideHits << " drains beside the hits";
+    EXPECT_EQ(drainsBesideHits, kDrainsBesideHits) << "the drains ran while the hits came";
+    EXPECT_EQ(accounted(), pushed.load());
 }
 
 TEST_F(ScriptCallbacks_Test, OverrunsSuspendDisableOrCount)

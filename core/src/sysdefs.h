@@ -50,14 +50,23 @@
     #define UNREAL_NOIPA
 #endif
 
+// A function ThreadSanitizer does not instrument: its own memory accesses are invisible to it (the callers' are not).
+// Nothing in a build without TSan
+#if defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 8)
+    #define UNREAL_NO_TSAN __attribute__((no_sanitize("thread")))
+#else
+    #define UNREAL_NO_TSAN
+#endif
+
 #ifdef __cplusplus
 /// A live read of a scalar another thread writes, where a value one step older or newer is fine (a status read of a
 /// running machine: its clock multiplier, its position inside a frame). The frame number is not read this way:
 /// Core::BoundaryFrame publishes it without a race. Never for containers or pointers to storage that can be freed;
 /// not for a bit-field either (the argument would be a copy read by the caller: read the word that holds it).
-/// tools/sanitize/tsan.supp allows it as `race_top:LiveRead`
+/// ThreadSanitizer does not see the read (UNREAL_NO_TSAN): no report, no suppression, so no wait on the symbolizer,
+/// and a plain read of the same field elsewhere is still reported
 template <typename T>
-UNREAL_NOINLINE UNREAL_NOIPA T LiveRead(const T& value)
+UNREAL_NOINLINE UNREAL_NOIPA UNREAL_NO_TSAN T LiveRead(const T& value)
 {
     return value;
 }

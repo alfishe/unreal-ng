@@ -607,16 +607,21 @@ size_t ScriptCallbackManager::Drain(uint32_t id, std::vector<CallbackHit>& out, 
     if (!entry)
         return 0;
     uint32_t tail = entry->tail.load(std::memory_order_relaxed);
-    const uint32_t head = entry->head.load(std::memory_order_acquire);
     size_t taken = 0;
-    while (tail != head && taken < max)
+    while (true)
     {
-        out.push_back(entry->ring[tail & entry->mask]);
-        tail++;
-        taken++;
+        const uint32_t head = entry->head.load(std::memory_order_seq_cst);
+        while (tail != head && taken < max)
+        {
+            out.push_back(entry->ring[tail & entry->mask]);
+            tail++;
+            taken++;
+        }
+        // seq_cst, then head again: a hit Push stored meanwhile saw the ring not empty and woke nobody (see Push)
+        entry->tail.store(tail, std::memory_order_seq_cst);
+        if (taken >= max || entry->head.load(std::memory_order_seq_cst) == tail)
+            return taken;
     }
-    entry->tail.store(tail, std::memory_order_release);
-    return taken;
 }
 
 std::vector<uint32_t> ScriptCallbackManager::Pending(const std::string& owner) const
@@ -978,12 +983,18 @@ void ScriptCallbackManager::Push(Entry& entry, CallbackHit& hit)
         return;
     }
     entry.ring[head & entry.mask] = hit;
-    entry.head.store(head + 1, std::memory_order_release);
+    // seq_cst: the hit is out before tail is read again below (Drain stores tail, then reads head again)
+    entry.head.store(head + 1, std::memory_order_seq_cst);
     entry.hits.fetch_add(1, std::memory_order_relaxed);
     // A frame callback's ring waits for the frame end, on this thread
-    if (head != tail || entry.spec.mode != CallbackMode::Deferred)
+    if (entry.spec.mode != CallbackMode::Deferred)
         return;
-    // Empty to not empty: the script's thread may be waiting
+    // Empty to not empty: the script's thread may be waiting. tail read after the hit is out, not the one read before:
+    // a drain that had read head before this hit stored its tail after this read (it reads head again and takes the
+    // hit) or before it (this sees the ring empty up to the hit and wakes). With the earlier tail, a drain between the
+    // two left the hit unannounced: the ring never went from empty again and its hits waited for good
+    if (entry.tail.load(std::memory_order_seq_cst) != head)
+        return;
     std::function<void()> wake;
     {
         std::lock_guard<std::mutex> lock(_mutex);
