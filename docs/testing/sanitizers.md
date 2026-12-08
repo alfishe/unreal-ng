@@ -84,9 +84,9 @@ ASAN_OPTIONS=halt_on_error=1:detect_leaks=0 ./unreal-asm-tests        # the asse
 - `detect_leaks=0` on macOS: LeakSanitizer is not supported there ("detect_leaks is not supported on this platform");
   leaks are §9.
 - `halt_on_error=1`: stop at the first error; the report is complete and nothing runs on damaged memory.
-- Expected failures under the sanitizers, not bugs: `MediaMemory_Test.ResidentGrowthPerMode` (measures resident
-  memory, which ASan's shadow and quarantine inflate). Everything
-  else passes on a clean tree (2026-10-10: ~8600 tests, 0 ASan errors).
+- No expected failures: `MediaMemory_Test.ResidentGrowthPerMode` (long tier) measures resident memory, which the
+  sanitizers' shadow and quarantine inflate, and skips itself in a sanitizer build (`TestTier::Sanitizer()`).
+  Everything passes on a clean tree (2026-10-10: ~8600 tests, 0 ASan errors).
 - UBSan prints `runtime error:` lines and lets the test continue: collect them with
   `grep -h "runtime error" ... | sort | uniq -c`. `UBSAN_OPTIONS=print_stacktrace=1` adds the stack;
   `halt_on_error=1` makes the first one fatal. Outside `core/tests/` the tree is UB-clean (2026-10-23, a full
@@ -297,10 +297,16 @@ anchors on it instead of 60 field reads. On Linux the run adds `ignore_noninstru
 default: Qt's pool threads hand work over through futexes, and the new / delete Qt calls between them read as races)
 and points Vulkan at Mesa's lavapipe when it is installed (the NVIDIA driver crashes under TSan).
 
+**A flaky test: `--copies M --repeat N`** with `--filter`. Instead of shards, M copies of the filtered tests run at
+once (the load a flake usually needs), each N times (`--gtest_repeat`); the summary adds each test's passes and
+failures over the M x N runs, logs in `scratch/sanitize/<san>-repeat/`. A fix of a flake that failed 1 run in K is
+shown by several times K runs without a failure: `full_run.py tsan --binary unreal-qt-tests --filter 'CardPanes_Test.*'
+--copies 8 --repeat 125` is 1000 runs of each test in a few minutes.
+
 By hand: a full run on 16 shards (as in §3, `TSAN_OPTIONS` instead of `ASAN_OPTIONS`) needs `UNREAL_TEST_TIME_SCALE=5`: the
 Dezog and ZEsarUX tests wait at most 5 s for their free runs, and under TSan with 16 shards at once they miss it
-(they pass alone and with the scale). Since `c9e59f6ca` (2026-10-23, was 25 warnings) such a run reports none; under
-TSan only memory budgets fail (`MediaMemory_Test.ResidentGrowthPerMode` with the shadow memory), as expected. New `SUMMARY:` sites are yours.
+(they pass alone and with the scale). Since `c9e59f6ca` (2026-10-23, was 25 warnings) such a run reports none and
+nothing fails. New `SUMMARY:` sites are yours.
 
 On Linux, `docker/linux/build.sh --tsan [--test]` builds with gcc 14 in the CI image (`scratch/linux-amd64-<type>-san-thread`).
 gcc's TSan keeps a fixed shadow layout that a kernel with high `mmap_rnd_bits` (Ubuntu 24.04 on 6.6+) breaks
@@ -316,6 +322,13 @@ else: NVENC in process on Linux. NVIDIA's `libnvcuvid` starts threads TSan never
 from one through glibc's old `pthread_cond_signal@GLIBC_2.2.5`, whose `calloc` crashes TSan's allocator (`SEGV` in
 `SizeClassAllocator64LocalCache::Allocate`, "nested bug in the same thread"): the two `FFmpegPipeEncoder_Test`
 hardware-encoder tests.
+
+What a sanitizer only makes meaningless is dropped from the test, nothing more (`TestTier::Sanitizer()`, ASan or
+TSan): `MediaMemory_Test.ResidentGrowthPerMode` (a resident-size budget, all it checks) skips itself, the wall-clock ratios of
+`TTDSeekScaling_Folder_Test.LongSession` (a pause of 6.5 -> 8 ms at 4x the history grows to
+84 -> 222 ms under TSan; the scenario runs, the ratios are not checked), and the long-tier WD1793 fuzz runs 15 seeds
+under TSan instead of 200 (single-threaded, 2.5 hours for 200, the longest shard of the run). The long tier
+(`UNREAL_LONG_TESTS=1`) passes through `full_run.py` like any variable.
 
 It does find what it should: a shared `std::mt19937` drawn from two threads is reported as a data race in
 `mersenne_twister_engine::operator()` - the UUID duplicate bug in its pure form.

@@ -60,6 +60,25 @@ constexpr bool ThreadSanitizer()
 #endif
 }
 
+/// @brief true in an AddressSanitizer or ThreadSanitizer build (tools/sanitize/configure.sh). Only for what a
+/// sanitizer makes meaningless, not for code that fails under it: a ratio of two wall-clock timings (the instrumentation
+/// slows memory work several times over, and not evenly), the resident size of the process (shadow memory,
+/// quarantine), the length of a single-threaded fuzz run under TSan
+constexpr bool Sanitizer()
+{
+#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
+    return true;
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
+    return true;
+#else
+    return false;
+#endif
+#else
+    return false;
+#endif
+}
+
 /// @brief `full` in the long tier, `quick` otherwise
 template <typename T>
 T Pick(T quick, T full)

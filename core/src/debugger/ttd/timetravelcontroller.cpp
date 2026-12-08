@@ -32,6 +32,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -2505,12 +2506,28 @@ bool TimeTravelController::SubmitLiveInputImpl(const TTDInputEvent& ev, const TT
         // Paused and parked: nobody else drives the machine until Resume (which waits for this), so the input is
         // applied - and journaled - now, after whatever was queued before it. The API's "applied before the
         // response" then holds on a paused machine too (pause -> mouse/keyboard -> read state)
-        if (_context->pEmulator->RunWhileParked([&]() {
+        const auto applyParked = [&]() {
+            return _context->pEmulator->RunWhileParked([&]() {
                 DrainPendingLiveInput();
                 ApplyLiveInput(ev, net, payload, payload ? length : 0);
                 UpdateInputWorkFlag();
-            }))
+            });
+        };
+        if (applyParked())
             return true;
+        // Paused, but another thread's command holds the CPU for a moment (a TTD read, a status snapshot): wait for
+        // it, as RunAtCoherentMoment does. Queued, the input would wait for the resume: the machine stays paused, the
+        // caller sees nothing change (host mouse buttons lost on a paused machine, 1 in thousands under load)
+        if (_context->pEmulator->IsPaused())
+        {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kParkedInputWaitMs);
+            while (_context->pEmulator->IsPaused() && std::chrono::steady_clock::now() < deadline)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                if (applyParked())
+                    return true;
+            }
+        }
 
         {
             std::lock_guard<std::mutex> lock(_pendingInputMutex);

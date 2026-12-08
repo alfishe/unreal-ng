@@ -137,12 +137,12 @@ public:
     void portDeviceOutMethod(uint16_t port, uint8_t value) override;
 
     // Read-only introspection (automation, HUD, tests) - no flush side effects
-    uint8_t getStatusRaw() const override { return _mb.status; }
-    uint8_t getDataFromHost() const override { return _mb.dataFromHost; }
-    uint8_t getDataToHost() const override { return _mb.dataToHost; }
-    uint8_t getCommandFromHost() const override { return _mb.commandFromHost; }
-    size_t getCommandQueueCount() const override { return (_mb.status & 0x01) ? 1 : 0; }
-    size_t getDataQueueCount() const override { return (_mb.status & 0x80) ? 1 : 0; }
+    uint8_t getStatusRaw() const override { return LiveRead(_mb.status); }  // tools, live
+    uint8_t getDataFromHost() const override { return LiveRead(_mb.dataFromHost); }
+    uint8_t getDataToHost() const override { return LiveRead(_mb.dataToHost); }
+    uint8_t getCommandFromHost() const override { return LiveRead(_mb.commandFromHost); }
+    size_t getCommandQueueCount() const override { return (LiveRead(_mb.status) & 0x01) ? 1 : 0; }
+    size_t getDataQueueCount() const override { return (LiveRead(_mb.status) & 0x80) ? 1 : 0; }
     uint8_t getMPAG() const override { return LiveRead(_mpag); }  // tools, live
     bool isReadyForCommands() const override { return _activityCounters.volumeLatchWrites >= 4; }
     bool peekCardMemory(uint16_t addr, uint8_t& out) const override

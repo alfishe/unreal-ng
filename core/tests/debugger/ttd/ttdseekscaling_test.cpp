@@ -600,12 +600,19 @@ TEST_F(TTDSeekScaling_Folder_Test, LongSession)
     measure(500, pause1, seek1);
     measure(1500, pause4, seek4);   // 2,000 frames: 4x
     std::printf("[ scaling  ] pause (least of 3) %.2f -> %.2f ms, seek (median of 40) %.3f -> %.3f ms\n", pause1, pause4, seek1, seek4);
-    EXPECT_LT(pause4, pause1 * 2.0 + 20.0) << "the pause follows the history";
-    EXPECT_LT(seek4, seek1 * 1.5 + 0.5) << "the seek follows the history";
+    // Under a sanitizer the ratios mean nothing: a pause of 6.5 -> 8 ms grows to 84 -> 222 ms under TSan (the
+    // instrumentation slows the pause's memory work far more than the rest); the scenario itself still runs there
+    const bool timed = !TestTier::Sanitizer();
+    if (timed)
+    {
+        EXPECT_LT(pause4, pause1 * 2.0 + 20.0) << "the pause follows the history";
+        EXPECT_LT(seek4, seek1 * 1.5 + 0.5) << "the seek follows the history";
+    }
     const Clock::time_point t0 = Clock::now();
     const ttd::TTDTimelineResult timeline = _ttd->QueryTimeline(ttd::TTDTimelineOptions{});
     EXPECT_TRUE(timeline.error.empty()) << timeline.error;
-    EXPECT_LT(Ms(t0, Clock::now()), 1000.0) << "the whole session's timeline";
+    if (timed)
+        EXPECT_LT(Ms(t0, Clock::now()), 1000.0) << "the whole session's timeline";
     _ttd->StopRecording();
 }
 

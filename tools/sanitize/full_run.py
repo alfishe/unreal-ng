@@ -5,6 +5,7 @@
     tools/sanitize/full_run.py asan --shards 16
     tools/sanitize/full_run.py tsan --no-build --filter 'Emulator*'
     tools/sanitize/full_run.py tsan --binary unreal-qt-tests   # the Qt front end's tests, offscreen
+    tools/sanitize/full_run.py tsan --filter 'Dezog*' --copies 8 --repeat 50   # a flake: 400 runs of each test
 
 The build directory is cmake-build-<san> of this checkout (tools/sanitize/configure.sh makes it the first time), built
 with tools/build/build.sh <binary>. The shards run through the machine's test pool (tools/build/slot.sh test, which
@@ -16,13 +17,18 @@ The summary goes to the terminal and to summary.txt there:
 - the sanitizer reports (SUMMARY lines, each site once with its count), UBSan's runtime errors;
 - TSan: which suppressions of tools/sanitize/tsan.supp matched and how often (an entry that never matches is stale).
 
+A flaky test: --copies M runs M copies of the filtered tests at once instead of shards (the load a flake needs),
+--repeat N runs them N times in each process (--gtest_repeat); the summary adds a line per test with its passes and
+failures over the M x N runs. Logs in scratch/sanitize/<san>-repeat/ by default.
+
 Exit status 0: every shard passed and nothing was reported. A run takes tens of minutes: start it detached
 (nohup / setsid nohup); a background shell command killed at its time limit takes the shards with it.
 
 Defaults per sanitizer (TSAN_OPTIONS / ASAN_OPTIONS / UBSAN_OPTIONS of the caller come after them and win):
 TSan halt_on_error=0 (every report, not the first), the repo's suppressions, the matched ones printed; macOS also a
 dSYM next to the binary and LLVM's llvm-symbolizer when Homebrew has it (atos under many shards leaves frames <null>,
-which escape the suppressions). ASan halt_on_error=1, detect_leaks=0 (leaks: docs/testing/sanitizers.md section 9);
+which escape the suppressions), abort_on_error=0 (exit code 66, not abort() and a crash report). ASan
+halt_on_error=1, detect_leaks=0 (abort_on_error=0 on macOS too) (leaks: docs/testing/sanitizers.md section 9);
 UBSan print_stacktrace=1 and tools/sanitize/ubsan.supp (test-code patterns only).
 UNREAL_TEST_TIME_SCALE=5 unless set: the tests' waits stretch under the sanitizer's slowdown with many shards at once.
 Linux: the build and the tests under setarch -R (TSan's fixed shadow layout and the kernel's high mmap_rnd_bits).
@@ -53,10 +59,18 @@ def parse():
     p.add_argument('--build-dir', help='default: cmake-build-<sanitizer> of this checkout')
     p.add_argument('--no-build', action='store_true', help='run the binary as it is')
     p.add_argument('--filter', help='--gtest_filter for every shard')
-    p.add_argument('--out', help='default: scratch/sanitize/<sanitizer>-full')
+    p.add_argument('--out', help='default: scratch/sanitize/<sanitizer>-full (-qt, -repeat)')
+    p.add_argument('--copies', type=int, default=0,
+                   help='run this many copies of the --filter tests at once instead of shards (a flake hunt)')
+    p.add_argument('--repeat', type=int, default=1, help='--gtest_repeat of each shard or copy (default 1)')
     p.add_argument('--shard-timeout', type=int, default=5400, help='seconds before a shard is killed (default 5400)')
     p.add_argument('--in-slot', action='store_true', help=argparse.SUPPRESS)
-    return p.parse_args()
+    args = p.parse_args()
+    if args.copies and not args.filter:
+        p.error('--copies repeats the --filter tests: give --filter')
+    if args.copies < 0 or args.repeat < 1:
+        p.error('--copies >= 0, --repeat >= 1')
+    return args
 
 
 def setarch():
@@ -100,9 +114,15 @@ def options(args, binary):
             # cannot see: the new / delete / malloc they call would be reported as races between Qt's own threads.
             # macOS ignores the interceptors called from non-instrumented modules by default; Linux the same here
             tsan.append('ignore_noninstrumented_modules=1')
+        if MACOS:
+            # macOS defaults to abort_on_error=1: a run with reports ends in abort() (exit -6 and a crash report in
+            # DiagnosticReports) instead of TSan's exit code 66 as on Linux
+            tsan.append('abort_on_error=0')
         env['TSAN_OPTIONS'] = ':'.join(tsan + [os.environ.get('TSAN_OPTIONS', '')]).rstrip(':')
     else:
         asan = ['halt_on_error=1', 'detect_leaks=0']
+        if MACOS:
+            asan.append('abort_on_error=0')  # exit code 1 as on Linux, not abort() and a crash report
         env['ASAN_OPTIONS'] = ':'.join(asan + [os.environ.get('ASAN_OPTIONS', '')]).rstrip(':')
         ubsan = ['print_stacktrace=1', 'suppressions=' + os.path.join(ROOT, 'tools', 'sanitize', 'ubsan.supp')]
         env['UBSAN_OPTIONS'] = ':'.join(ubsan + [os.environ.get('UBSAN_OPTIONS', '')]).rstrip(':')
@@ -124,14 +144,19 @@ def run_shards(args, binary, out):
         subprocess.call(['dsymutil', binary, '-o', binary + '.dSYM'], stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL)
     env = dict(os.environ, **options(args, binary))
-    env['GTEST_TOTAL_SHARDS'] = str(args.shards)
+    # Copies: every process runs all the filtered tests (no sharding); shards: gtest splits the tests between them
+    processes = args.copies or args.shards
+    if not args.copies:
+        env['GTEST_TOTAL_SHARDS'] = str(args.shards)
     extra = ['--gtest_filter=' + args.filter] if args.filter else []
-    print('== %d shards, logs in %s' % (args.shards, out), flush=True)
+    if args.repeat > 1:
+        extra.append('--gtest_repeat=%d' % args.repeat)
+    print('== %d %s, logs in %s' % (processes, 'copies' if args.copies else 'shards', out), flush=True)
     started = time.time()
     shards = []
-    for k in range(args.shards):
+    for k in range(processes):
         log = open(os.path.join(out, 's%02d.log' % k), 'w')
-        shard_env = dict(env, GTEST_SHARD_INDEX=str(k))
+        shard_env = dict(env) if args.copies else dict(env, GTEST_SHARD_INDEX=str(k))
         # Each shard in its own process group: a timeout kills the shard and what it started
         proc = subprocess.Popen(setarch() + [binary, '--gtest_color=no'] + extra,
                                 cwd=os.path.dirname(binary), env=shard_env, stdin=subprocess.DEVNULL, stdout=log,
@@ -173,12 +198,16 @@ def summarize(args, results, seconds, out):
     sites = {}
     suppressions = {}
     runtime_errors = {}
+    runs = {}  # test -> [passed, failed], from the per-test result lines (one per run)
     for k in sorted(results):
         # TSan prints its matched suppressions at exit, the same block twice: the last block of each process counts
         blocks = {}
         with open(os.path.join(out, 's%02d.log' % k), encoding='utf-8', errors='replace') as f:
             matched = None
             for line in f:
+                m = re.match(r'^\[ +(OK|FAILED) +\] ([A-Za-z_][\w/.]*\.[\w/]+)(?:, where .*)? \(\d+ ms\)$', line)
+                if m:
+                    runs.setdefault(m.group(2), [0, 0])[m.group(1) == 'FAILED'] += 1
                 m = re.match(r'^\[  PASSED  \] (\d+) test', line)
                 if m:
                     passed += int(m.group(1))
@@ -208,12 +237,19 @@ def summarize(args, results, seconds, out):
     for rc in results.values():
         codes[rc] = codes.get(rc, 0) + 1
     rev = subprocess.run(['git', '-C', ROOT, 'log', '--oneline', '-1'], capture_output=True, text=True).stdout.strip()
-    lines = ['%s full run of %s: %s' % (args.sanitizer, args.binary, rev),
-             'shards: %d, %d min; exit status: %s' % (len(results), round(seconds / 60),
+    kind = 'copies' if args.copies else 'shards'
+    lines = ['%s %s of %s: %s' % (args.sanitizer, 'repeat run' if args.copies or args.repeat > 1 else 'full run',
+                                  args.binary, rev),
+             '%s: %d%s, %d min; exit status: %s' % (kind, len(results),
+                                                  ' x %d repeats' % args.repeat if args.repeat > 1 else '',
+                                                  round(seconds / 60),
                                                     ', '.join('%s x%d' % (rc, n) for rc, n in sorted(
                                                         codes.items(), key=lambda kv: str(kv[0])))),
              'tests passed: %d, failed: %d' % (passed, len(failed))]
     lines += ['  FAILED %s' % name for name in sorted(failed)]
+    if args.copies or args.repeat > 1:
+        lines.append('runs per test (passed / failed):')
+        lines += ['  %6d / %-4d %s' % (ok, bad, name) for name, (ok, bad) in sorted(runs.items())]
     lines.append('sanitizer reports: %d' % sum(sites.values()))
     lines += ['  %4d  %s' % (n, s) for s, n in sorted(sites.items(), key=lambda kv: -kv[1])]
     if runtime_errors:
@@ -234,7 +270,8 @@ def summarize(args, results, seconds, out):
 def main():
     args = parse()
     build_dir = os.path.abspath(args.build_dir or os.path.join(ROOT, 'cmake-build-' + args.sanitizer))
-    folder = args.sanitizer + ('-full' if args.binary == 'core-tests' else '-qt')
+    folder = args.sanitizer + ('-repeat' if args.copies or args.repeat > 1 else
+                               '-full' if args.binary == 'core-tests' else '-qt')
     out = os.path.abspath(args.out or os.path.join(ROOT, 'scratch', 'sanitize', folder))
     if not args.in_slot:
         if not args.no_build:

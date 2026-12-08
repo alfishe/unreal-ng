@@ -231,6 +231,9 @@ public:
     TTDSessionInfo GetPublishedSessionInfo() const override;
     static constexpr uint32_t kPublishIntervalMs = 100;
     static constexpr uint32_t kFreshPublishWaitMs = 250;
+    /// Live input on a paused machine whose CPU another command holds for a moment: how long it waits to be applied
+    /// (then it is queued for the resume)
+    static constexpr uint32_t kParkedInputWaitMs = 500;
 
     /// @brief The session summary for automation status reads, from any thread.
     ///

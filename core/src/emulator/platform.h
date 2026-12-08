@@ -1315,6 +1315,17 @@ struct EmulatorState
             return baseT * multiplier;
         return static_cast<uint32_t>(static_cast<uint64_t>(baseT) * multiplier / hw_clock_den_applied);
     }
+    /// The same, read by a tool from another thread while the machine runs (LiveRead: a frame start may apply a queued
+    /// clock change under the reader, which then sees the old or the new clock)
+    uint32_t BaseToCpuTLive(uint32_t baseT) const
+    {
+        const uint8_t live = LiveRead(current_z80_frequency_multiplier);
+        const uint32_t multiplier = live ? live : 1u;
+        const uint8_t den = LiveRead(hw_clock_den_applied);
+        if (den <= 1)
+            return baseT * multiplier;
+        return static_cast<uint32_t>(static_cast<uint64_t>(baseT) * multiplier / den);
+    }
 
     /// Base (raster) T-state of the in-frame CPU position `t`: what the ULA / video and the frame counters see
     uint32_t CpuToBaseT(uint32_t t) const
