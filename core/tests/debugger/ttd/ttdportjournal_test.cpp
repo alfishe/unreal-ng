@@ -267,6 +267,23 @@ TEST(TTDPortJournal, APollingLoopCompressesToAlmostNothing)
     EXPECT_LT(j.SerializedBytes(), raw / 100) << "raw " << raw << " B, stored " << j.SerializedBytes() << " B";
 }
 
+/// The size asked after every record (a session publish at each park of a port-heavy loop): the open block is
+/// compressed again only once it has doubled, not per ask, and the scaled size stays near the exact one
+TEST(TTDPortJournal, SerializedBytesMeasuresAGrowingOpenBlockOncePerDoubling)
+{
+    TTDPortJournal j;
+    for (uint64_t i = 0; i + 1 < kBlock; i++)
+    {
+        Record(j, i, 1);
+        j.SerializedBytes();
+    }
+    EXPECT_LE(j.OpenBlockMeasures(), 17u) << "one per doubling of up to 32768 records";
+    TTDPortJournal fresh;
+    Record(fresh, 0, kBlock - 1);
+    const double exact = static_cast<double>(fresh.SerializedBytes());
+    EXPECT_NEAR(static_cast<double>(j.SerializedBytes()), exact, exact / 4) << "scaled from the last measure";
+}
+
 /// The open block's size is compressed once per change: a cut and as many other records again give the size of a
 /// journal recorded that way, not the one before the cut
 TEST(TTDPortJournal, SerializedBytesFollowsACutOpenBlock)

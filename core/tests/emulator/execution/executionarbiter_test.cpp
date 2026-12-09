@@ -425,6 +425,31 @@ TEST(ExecutionArbiter_Test, HoldEndedByAnotherThreadAndAbortedByStop)
     EXPECT_EQ(arbiter.Execute(kApi, "after", [](CommandContext&) {}).outcome, Outcome::Applied);
 }
 
+// A stop between StartAsync (ExpectMainLoop) and the thread's attach: the stop refused the start's Run intent, and
+// the attach used to set the phase back to Running, so the loop parked for good instead of leaving
+TEST(ExecutionArbiter_Test, AStopBeforeTheLoopAttachesEndsItsFirstPark)
+{
+    ExecutionArbiter arbiter;
+    arbiter.ExpectMainLoop();
+    arbiter.SubmitIntent(Intent::Run, Requester{Origin::Lifecycle, {}});
+    arbiter.BeginStop();
+    std::atomic<bool> left{false};
+    std::atomic<bool> ran{false};
+    std::thread loop([&]() {
+        arbiter.AttachMainLoop();
+        ran = arbiter.LoopWait();
+        left = true;
+    });
+    const bool leftByItself = TestWait::For([&]() { return left.load(); });
+    if (!leftByItself)
+        arbiter.BeginStop();  // releases the parked loop (phase Running again) so the thread can be joined
+    loop.join();
+    EXPECT_TRUE(leftByItself) << "the loop parked for good: the stop was lost at the attach";
+    EXPECT_FALSE(ran.load()) << "the first park reports the stop";
+    arbiter.DetachMainLoop();
+    EXPECT_EQ(arbiter.CurrentPhase(), Phase::Stopped);
+}
+
 TEST(ExecutionArbiter_Test, AnExpectedLoopCountsAsParkedUntilItRuns)
 {
     ExecutionArbiter arbiter;

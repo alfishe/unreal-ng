@@ -682,7 +682,11 @@ void ExecutionArbiter::AttachMainLoop()
         _loopAttached = true;
         _loopThread = std::this_thread::get_id();
         _loopThreadAtomic.store(_loopThread, std::memory_order_release);
-        _phase = Phase::Running;
+        // A stop that came while the thread was starting (after ExpectMainLoop) stands: Running here lost it, and
+        // with the start's Run intent refused by that stop the loop parked for good (the stop's bounded wait gave
+        // up, the process hung at exit destroying the instance under the parked thread, 2026-12)
+        if (_phase != Phase::Stopping)
+            _phase = Phase::Running;
         RecomputeLocked();
         PumpLocked(lock);
     }

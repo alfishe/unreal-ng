@@ -179,6 +179,8 @@ public:
     bool Tally(uint64_t from, uint64_t to, ReadCache& cache, Fn&& fn) const;
     /// Blocks Tally decoded since the journal was made (tests)
     uint64_t BlocksDecoded() const { return _blocksDecoded; }
+    /// Times SerializedBytes compressed the open block to measure it (tests)
+    uint64_t OpenBlockMeasures() const { return _openMeasures; }
 
     /// Index of the first record at or after `time` (Size() when none)
     uint64_t LowerBound(const TTDTimePoint& time, ReadCache& cache) const;
@@ -216,7 +218,9 @@ public:
     /// Part of HeapBytes() allocated but not holding data: unused capacity of
     /// the compressed blocks
     size_t CompressedSlackBytes() const;
-    /// Bytes the records take in a .ttd file (the open block compressed)
+    /// Bytes the records take in a .ttd file. The open block is compressed again only after an edit other than an
+    /// append or once it has doubled since it was last compressed; in between its size is scaled from that measure
+    /// (a session publish at every park compressed up to 32768 records each time)
     size_t SerializedBytes() const;
 
     /// Section body (ttd.ksy port journal). Cursors: one per checkpoint, in
@@ -280,11 +284,12 @@ private:
     uint64_t _sealedRecords = 0;     ///< records in sealed blocks, dropped ones included (absolute)
     std::vector<TTDPortRecord> _open;
     /// Counts the open block's edits other than an append (a seal, a cut, a clear): with its size it names the
-    /// block's records, so SerializedBytes compresses the open block once for a session publish after another
+    /// block's records, so SerializedBytes compresses the open block again only after such an edit or a doubling
     uint64_t _openEdits = 0;
     mutable uint64_t _openBytesEdits = UINT64_MAX;
     mutable size_t _openBytesRecords = 0;
     mutable size_t _openBytes = 0;
+    mutable uint64_t _openMeasures = 0;
 
     // Decoded copy of one sealed block (playback reads sequentially)
     mutable ReadCache _cache;

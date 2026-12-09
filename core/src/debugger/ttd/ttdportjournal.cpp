@@ -448,13 +448,18 @@ size_t TTDPortJournal::SerializedBytes() const
     size_t bytes = 16 + _blocksSerialized;  // count, block_records, block_count; the sealed blocks
     if (!_open.empty())
     {
-        if (_openBytesEdits != _openEdits || _openBytesRecords != _open.size())
+        // Appends only since the last measure: scaled from it until the block has doubled, so compressing the open
+        // block costs at most twice a block's compression over its life (it cost one per park: a port-heavy loop
+        // took 2 s per breakpoint stop under TSan, past a removal's 5 s stop wait on a loaded host, 2026-12)
+        const bool appendsOnly = _openBytesEdits == _openEdits && _open.size() >= _openBytesRecords;
+        if (!appendsOnly || _open.size() >= 2 * _openBytesRecords)
         {
             _openBytes = MakeBlock(_open).compressed.size();
+            ++_openMeasures;
             _openBytesEdits = _openEdits;
             _openBytesRecords = _open.size();
         }
-        bytes += _openBytes + kBlockHeader;
+        bytes += _openBytes * _open.size() / _openBytesRecords + kBlockHeader;
     }
     return bytes;
 }

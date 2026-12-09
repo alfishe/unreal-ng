@@ -328,7 +328,8 @@ public:
     /// A main loop is about to start (StartAsync, before its thread exists): phase Running, the loop counted as
     /// parked until its first LoopWait lets it run
     void ExpectMainLoop();
-    /// The calling thread becomes the main loop: phase Running. Its first LoopWait decides whether it may run.
+    /// The calling thread becomes the main loop: phase Running, unless a stop began after ExpectMainLoop (then its
+    /// first LoopWait returns false). Its first LoopWait decides whether it may run.
     void AttachMainLoop();
     /// The loop has exited (or never started): phase Stopped. Idempotent, any thread.
     void DetachMainLoop();
