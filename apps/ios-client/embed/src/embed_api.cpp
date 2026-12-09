@@ -6,12 +6,14 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "3rdparty/message-center/messagecenter.h"
 #include "common/filehelper.h"
 #include "common/logger.h"
 #include "debugger/keyboard/debugkeyboardmanager.h"
 #include "embed_audio.h"
+#include "embed_controllers.h"
 #include "emulator/buildinfo.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
@@ -83,6 +85,9 @@ app_result app_init(const app_init_params* params)
         g_automation = true;   // stopped at shutdown even when a module failed
     }
 #endif
+    // The host's game controllers (GameController on iOS) drive the instance app_create binds
+    EmbedControllers::Instance().Start(FileHelper::GetResourcesPath(),
+                                       params->writable_root ? params->writable_root : "");
     g_initialized = true;
     return APP_OK;
 }
@@ -96,6 +101,7 @@ void app_shutdown(void)
         Automation::GetInstance().stop();
 #endif
     g_automation = false;
+    EmbedControllers::Instance().Stop();
     EmulatorManager::GetInstance()->ShutdownAllEmulators();
     g_initialized = false;
 }
@@ -117,6 +123,7 @@ app_result app_create(const char* model, const char* symbolic_id, app_emulator**
         LOGERROR("app_create - model %s: %s", modelName.c_str(), error.c_str());
         return APP_ERR_INTERNAL;
     }
+    EmbedControllers::Instance().Bind(emulator);
     auto* wrapper = new app_emulator();
     wrapper->emulator = std::move(emulator);
     *out = wrapper;
@@ -146,7 +153,10 @@ void app_destroy(app_emulator* emu)
         emulator = std::move(emu->emulator);
     }
     if (emulator)
+    {
+        EmbedControllers::Instance().Unbind(emulator.get());
         EmulatorManager::GetInstance()->RemoveEmulator(emulator->GetId());
+    }
     delete emu;
 }
 
@@ -246,6 +256,24 @@ app_result app_keyboard_release_all(app_emulator* emu)
         if (DebugKeyboardManager::ResolveKeyName(name) != ZXKEY_NONE)
             PostKey(emu, name.c_str(), false);
     return APP_OK;
+}
+
+int app_controllers(char* names, size_t size)
+{
+    const std::vector<std::string> pads = EmbedControllers::Instance().DeviceNames();
+    if (names && size > 0)
+    {
+        std::string joined;
+        for (const std::string& name : pads)
+            joined += (joined.empty() ? "" : "\n") + name;
+        std::snprintf(names, size, "%s", joined.c_str());
+    }
+    return static_cast<int>(pads.size());
+}
+
+void app_controllers_set_active(int active)
+{
+    EmbedControllers::Instance().SetActive(active != 0);
 }
 
 const char* app_version(void)

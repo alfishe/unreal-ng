@@ -9,6 +9,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) uint16_t webApiPort;
 @property (nonatomic, readonly) uint16_t cliPort;
 @property (nonatomic, readonly) NSString *coreVersion;
+/// The connected game controllers' names (app_controllers), in connection order
+@property (nonatomic, readonly) NSArray<NSString *> *controllers;
 
 + (instancetype)sharedBridge;
 
@@ -29,6 +31,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)attachAudioPullWithSampleRate:(uint32_t)sampleRate;
 - (size_t)pullAudioF32:(float *)buffer frames:(size_t)frames;
 - (void)setAudioActive:(BOOL)active;
+/// The scene is active: the game controllers' haptics play only then
+- (void)setControllersActive:(BOOL)active;
 
 - (BOOL)pressKey:(NSString *)keyName;
 - (BOOL)releaseKey:(NSString *)keyName;

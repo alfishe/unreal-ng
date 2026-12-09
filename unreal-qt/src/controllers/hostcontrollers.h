@@ -23,6 +23,7 @@
 #include "debugger/markup/markupcontrol.h"
 #include "emulator/io/controllers/ihapticfeed.h"
 #include "devicesfeed.h"
+#include "emulator/io/controllers/hostinputsession.h"
 #include "hostinputcontrol.h"
 #include "hostinputservice.h"
 #include "profiles/autodecision.h"
@@ -76,12 +77,17 @@ public:
     }
     const controllers::ResolvedProfiles& Resolved() const
     {
-        return _resolved;
+        return _session->Resolved();
     }
     /// What the last Reapply resolved for
     const controllers::ProfileContext& Context() const
     {
-        return _context;
+        return _session->Context();
+    }
+    /// The bound emulator's player connectors, profiles, haptics and auto decision (shared with the iOS client)
+    controllers::HostInputSession& Session()
+    {
+        return *_session;
     }
     /// The user profiles' directory (`<user config>/unreal-ng/controllers/profiles`, architecture.md §12)
     static QString UserProfileDir();
@@ -117,11 +123,11 @@ public:
     std::string SetHapticsTrial(const controllers::JsonValue& overlay, std::string& message);
     const controllers::JsonValue& HapticsTrial() const
     {
-        return _trial;
+        return _session->HapticsTrial();
     }
     const controllers::JsonValue& HapticsUnderTrial() const
     {
-        return _hapticsUnderTrial;
+        return _session->HapticsUnderTrial();
     }
 #endif
     /// Advanced > Debug layer (debug-and-ttd.md §1.6): the debug profiles take part; kept in the settings
@@ -253,28 +259,6 @@ private:
 #ifdef ENABLE_CONTROLLERS
     /// The `controllers.devices` value (monitoring::HostDevices), at every poll: DevicesFeed says when it changed
     void publishDevices();
-    void assignPlayers(const std::vector<controllers::HostDeviceInfo>& devices);
-    /// Plug what the resolved profiles' connectors name, where the machine holds something else
-    void applyConnectorPlans();
-    void onFileLoaded(const QString& emulatorId, const QString& path);
-    void onGuestProgram(const QString& emulatorId, const QString& path, const QByteArray& data);
-    void onMachineReset();
-    void checkAuto();
-    void applyAuto(const controllers::AutoDecision& decision);
-    bool saveUserProfile(controllers::Profile profile, QString& error);
-    /// H-5: the game's haptics play only while the bound machine runs live at 1x and the application has focus
-    void updateHapticsGate();
-    /// debug-and-ttd.md §7: a breakpoint hit is one short pulse on every pad with motors (debug layer on)
-    void onBreakpointHit(const QString& emulatorId);
-    /// The feed for the resolved profiles: a game profile's haptics, else the sound filters when on, else none
-    void attachHaptics();
-    /// The strongest game match's `memory` section over the attached machine (the markup's profile layer, the label
-    /// set profile:<id>); another match, or none, takes the previous one back
-    void applyMemoryProfile();
-    /// markup `save` (markupcontrol.h, every plane), on the GUI thread: the user layer and the analysis claims chosen
-    /// into the memory section of the profile named, else the applied one, else a new user game profile keyed by the
-    /// loaded program (as KeepAutoDecision keys it); then the profile lies over the machine again
-    markup::Reply saveMarkup(Emulator& emulator, const markup::SaveRequest& request);
     /// surface-dial.md §4.1: while a wheel device (the Surface Dial) is connected, the main and debugger windows hold
     /// the system wheel (Windows: no built-in tools, no wheel menu); released when the last one goes and at the end
     void updateWheelMenu();
@@ -301,55 +285,18 @@ private:
     controllers::WheelClaim _wheelClaim;
     std::map<controllers::WheelClaim::Window, void*> _wheelHolds;  ///< WheelMenuWindows::Take's holds by window
     bool _wheelConnected = false;
-    std::shared_ptr<controllers::IHapticFeed> _hapticFeed;
-    std::string _hapticsKey;  ///< what _hapticFeed was made from: a re-resolve to the same keeps its state
-    std::string _videoKey;    ///< the profile and `video:` gameVideoChanged told last
-    uint64_t _fileObserver = 0;
-    uint64_t _guestObserver = 0;
-    uint64_t _resetObserver = 0;
     uint64_t _contextObserver = 0;
-    uint64_t _breakpointObserver = 0;
-    /// The signatures, file hash and TR-DOS file set of the program loaded last into the bound emulator (only those
-    /// fields are used)
-    controllers::ProfileContext _program;
-    QString _fileName;
-    /// Latched: the port reads decided the joystick (or a kept game profile holds the connectors) for this program, the
-    /// watch is off. A program that reads the whole keyboard (a menu) decides nothing: the watch goes on until it
-    /// reads a joystick
-    bool _autoDone = false;
-    bool _keyboardNoticed = false;
-    /// The watch's frame where the key scan last stopped while the menu keys were on (-1: it has not): they go off
-    /// only after a whole window without it (a menu's scan skips a moment after a reset)
-    int64_t _keyScanLostAt = -1;
-    uint64_t _keyBufferReads = 0;  ///< the PS/2 controller's key-buffer reads at the last poll
-    bool _cardNoticed = false;  ///< the card a program's board reads want, said once
-    std::string _autoConnector;  ///< the connector the decision chose: the first pad drives it
-    controllers::AutoDecision _decision;
-    /// For the bindings report: why the menu keys / mouse buttons are as they are, and the last auto decision
-    std::string _menuKeysRule = "off: no whole-keyboard scan seen";
-    std::string _mouseButtonsRule = "off: no mouse decided";
-    controllers::JsonValue _autoReport;
     std::unique_ptr<controllers::HostInputService> _service;
     controllers::ProfileStore _profiles;
-    controllers::ResolvedProfiles _resolved;
-    /// The haptics trial (haptics.md §11): an overlay for the program of _trialSha, in memory only; the game haptics
-    /// the profiles resolve under it
-    controllers::JsonValue _trial;
-    std::string _trialSha;
-    std::string _trialError;  ///< why the last Reapply dropped the trial
-    controllers::JsonValue _hapticsUnderTrial;
-    controllers::ProfileContext _context;
+    std::unique_ptr<controllers::HostInputSession> _session;  ///< after _profiles: it holds them
     /// HostInputControl's owner (the WebAPI / MCP / CLI / Python host verbs run on the GUI thread through it)
     std::unique_ptr<controllers::IHostInputOwner> _controlOwner;
     controllers::DevicesFeed _devicesFeed;
     std::vector<controllers::HostDeviceId> _known;
     std::map<controllers::HostDeviceId, std::pair<std::string, bool>> _knownNames;  ///< name, a player, by id
-    std::map<controllers::HostDeviceId, std::string> _playerChoice;  ///< the user's connector per device
-    std::map<std::string, std::string> _memoryProfiles;  ///< the profile whose memory section lies over, by emulator id
 #endif
     bool _pauseOnDisconnect = false;
     EmulatorBinding* _binding = nullptr;
-    std::shared_ptr<Emulator> _attached;  ///< the emulator whose ControllerManager samples the service
     /// The 250 ms poll (ui-ux.md §7), owned by this object: it lives on this object's thread and goes with it
     QTimer _timer{this};
     uint64_t _revision = ~0ull;

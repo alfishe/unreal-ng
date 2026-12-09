@@ -68,6 +68,13 @@ APP_EXPORT app_result app_keyboard_press(app_emulator* emu, const char* key_name
 APP_EXPORT app_result app_keyboard_release(app_emulator* emu, const char* key_name);
 APP_EXPORT app_result app_keyboard_release_all(app_emulator* emu);
 
+/// Host game controllers (GameController on iOS): they start with app_init and drive the instance app_create made
+/// last (its joystick connector by the built-in profiles). Returns how many pads are connected; their names, one per
+/// line, into names when it is not NULL
+APP_EXPORT int app_controllers(char* names, size_t size);
+/// The app is in the foreground (1) or not (0): the game haptics play only in the foreground
+APP_EXPORT void app_controllers_set_active(int active);
+
 /// "<version> (<branch>@<commit>)"
 APP_EXPORT const char* app_version(void);
 

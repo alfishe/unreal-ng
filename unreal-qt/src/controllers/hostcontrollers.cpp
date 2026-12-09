@@ -57,7 +57,7 @@
 #include "debugger/debugmanager.h"
 #include "router/inputrouter.h"
 #ifdef ENABLE_SWSIGNATURE
-#include "swsignature.h"
+#include "profilesigner.h"
 #endif
 
 using namespace controllers;
@@ -66,137 +66,39 @@ namespace
 {
 constexpr const char* kKeyboard = "kbd:system";
 
-/// The signature hook (C6, D7): the program's signatures (exact, tape content / TR-DOS file set / memory) and its
-/// TR-DOS file set into @p context; without the signature library the file's SHA-256 alone
-bool ProgramSignatures(const uint8_t* data, size_t size, const std::string& name, ProfileContext& context,
-                       std::string& error)
+/// The signature hook (C6, D7): the signature library's, else the file's SHA-256 alone
+ProgramSigner MakeSigner()
 {
-    context.signatures.clear();
-    context.fileSha256.clear();
-    context.fileSet.clear();
 #ifdef ENABLE_SWSIGNATURE
-    unrealng::swsignature::Signatures signatures;
-    if (!unrealng::swsignature::Compute(data, size, name, signatures, error))
-        return false;
-    context.signatures = signatures.Keys();
-    context.fileSha256 = {signatures.sha256};
-    context.fileSet = signatures.FileSet();
-    return true;
+    return unrealng::swsignature::ProfileSigner();
 #else
-    (void)name;
-    (void)error;
-    QCryptographicHash hash(QCryptographicHash::Sha256);
-    hash.addData(QByteArrayView(reinterpret_cast<const char*>(data), static_cast<qsizetype>(size)));
-    context.fileSha256 = {hash.result().toHex().toStdString()};
-    return true;
+    ProgramSigner signer;
+    signer.bytes = [](const uint8_t* data, size_t size, const std::string&, ProfileContext& context, std::string&) {
+        context.signatures.clear();
+        context.fileSet.clear();
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        hash.addData(QByteArrayView(reinterpret_cast<const char*>(data), static_cast<qsizetype>(size)));
+        context.fileSha256 = {hash.result().toHex().toStdString()};
+        return true;
+    };
+    signer.file = [](const std::string& path, ProfileContext& context, std::string& error) {
+        context.signatures.clear();
+        context.fileSha256.clear();
+        context.fileSet.clear();
+        QFile file(QString::fromStdString(path));
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly) || !hash.addData(&file))
+        {
+            error = "cannot read '" + path + "'";
+            return false;
+        }
+        context.fileSha256 = {hash.result().toHex().toStdString()};
+        return true;
+    };
+    return signer;
 #endif
 }
 
-bool ProgramSignatures(const std::string& path, ProfileContext& context, std::string& error)
-{
-#ifdef ENABLE_SWSIGNATURE
-    context.signatures.clear();
-    context.fileSha256.clear();
-    context.fileSet.clear();
-    unrealng::swsignature::Signatures signatures;
-    if (!unrealng::swsignature::ComputeFile(path, signatures, error))
-        return false;
-    context.signatures = signatures.Keys();
-    context.fileSha256 = {signatures.sha256};
-    context.fileSet = signatures.FileSet();
-    return true;
-#else
-    context.signatures.clear();
-    context.fileSha256.clear();
-    context.fileSet.clear();
-    QFile file(QString::fromStdString(path));
-    QCryptographicHash hash(QCryptographicHash::Sha256);
-    if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly) || !hash.addData(&file))
-    {
-        error = "cannot read '" + path + "'";
-        return false;
-    }
-    context.fileSha256 = {hash.result().toHex().toStdString()};
-    return true;
-#endif
-}
-
-/// HostInputControl's view of the Qt client's host input
-class ControlOwner : public IHostInputOwner
-{
-public:
-    explicit ControlOwner(HostControllers& host) : _host(host)
-    {
-    }
-    ProfileStore& Profiles() override
-    {
-        return _host.Profiles();
-    }
-    ProfileContext Context() const override
-    {
-        return _host.Context();
-    }
-    const ResolvedProfiles& Resolved() const override
-    {
-        return _host.Resolved();
-    }
-    std::string UserProfileDir() const override
-    {
-        return HostControllers::UserProfileDir().toStdString();
-    }
-    std::string UserControllersDir() const override
-    {
-        return HostControllers::UserControllersDir().toStdString();
-    }
-    std::string ManualProfile() const override
-    {
-        return _host.ManualProfile();
-    }
-    void SetManualProfile(const std::string& id) override
-    {
-        _host.SetManualProfile(id);
-    }
-    void Reapply() override
-    {
-        _host.Reapply();
-    }
-    HostInputService* Input() override
-    {
-        return &_host.Service();
-    }
-    std::string ChoosePlayerConnector(const std::string& device, const std::string& connector,
-                                      std::string& message) override
-    {
-        return _host.ChoosePlayerConnector(device, connector, message);
-    }
-    std::string PlayerChoice(const std::string& device) const override
-    {
-        return _host.PlayerChoice(device);
-    }
-    std::string SetHapticsTrial(const JsonValue& overlay, std::string& message) override
-    {
-        return _host.SetHapticsTrial(overlay, message);
-    }
-    JsonValue HapticsTrial() const override
-    {
-        return _host.HapticsTrial();
-    }
-    JsonValue HapticsUnderTrial() const override
-    {
-        return _host.HapticsUnderTrial();
-    }
-    JsonValue MachineInputs() const override
-    {
-        return _host.MachineInputs();
-    }
-    bool SignaturesOf(const std::string& path, ProfileContext& context, std::string& error) override
-    {
-        return ProgramSignatures(path, context, error);
-    }
-
-private:
-    HostControllers& _host;
-};
 }  // namespace
 #endif
 
@@ -232,6 +134,23 @@ HostControllers::HostControllers(EmulatorBinding* binding, QObject* parent) : QO
     _profiles.OpenGames(FileHelper::GetResourcesPath() + "/software", errors);
     for (const std::string& error : errors)
         qWarning("controllers: %s", error.c_str());
+    HostInputSessionEvents events;
+    events.notice = [this](const std::string& text) { emit notice(QString::fromStdString(text)); };
+    events.autoDecided = [this](const std::string& text) { emit autoDecided(QString::fromStdString(text)); };
+    events.menuKeysChanged = [this](bool on) { emit menuKeysChanged(on); };
+    events.resolved = [this] { emit changed(); };
+    events.gameVideoChanged = [this] { emit gameVideoChanged(); };
+    events.warning = [](const std::string& text) { qWarning("controllers: %s", text.c_str()); };
+    _session = std::make_unique<HostInputSession>(*_service, _profiles, MakeSigner(), std::move(events));
+    _session->SetUserProfileDir(UserProfileDir().toStdString());
+    _session->SetDebugLayer(_debugLayer);
+    _session->SetSoundHaptics(_soundHaptics);
+    _session->SetSoundHapticsDsp(_soundHapticsDsp);
+    _session->SetDriveHaptics(_driveHaptics);
+    // Program loads, resets and breakpoints: handled on the GUI thread
+    _session->StartObserving([this](std::function<void()> task) {
+        QMetaObject::invokeMethod(this, std::move(task), Qt::QueuedConnection);
+    });
     _service->Router().SetActionSink([this](const ActionEvent& event) {
         HostActionEvent out;
         out.action = QString::fromStdString(event.action);
@@ -279,7 +198,11 @@ HostControllers::HostControllers(EmulatorBinding* binding, QObject* parent) : QO
 #endif
     }
     // The host verbs of the automation surfaces run here, on the GUI thread
-    _controlOwner = std::make_unique<ControlOwner>(*this);
+    HostInputSessionOwner::Hooks hooks;
+    hooks.setManualProfile = [this](const std::string& id) { SetManualProfile(id); };
+    hooks.reapply = [this] { Reapply(); };
+    _controlOwner = std::make_unique<HostInputSessionOwner>(*_session, UserControllersDir().toStdString(),
+                                                            std::move(hooks));
     HostInputControl::SetOwner(_controlOwner.get(), [](const std::function<void()>& task) {
         QCoreApplication* app = QCoreApplication::instance();
         if (app == nullptr || QThread::currentThread() == app->thread())
@@ -292,52 +215,17 @@ HostControllers::HostControllers(EmulatorBinding* binding, QObject* parent) : QO
         markup::Reply reply;
         QCoreApplication* app = QCoreApplication::instance();
         if (app == nullptr || QThread::currentThread() == app->thread())
-            reply = saveMarkup(emulator, request);
+            reply = _session->SaveMarkup(emulator, request);
         else
             QMetaObject::invokeMethod(
-                this, [this, &emulator, &request, &reply] { reply = saveMarkup(emulator, request); },
+                this, [this, &emulator, &request, &reply] { reply = _session->SaveMarkup(emulator, request); },
                 Qt::BlockingQueuedConnection);
         return reply;
-    });
-    // The program loaded: its file's hash keys the game profiles, and the auto decision starts again
-    _fileObserver = MessageCenter::DefaultMessageCenter().AddObserver(NC_FILE_LOADED, [this](int, Message* message) {
-        auto* payload = message != nullptr ? dynamic_cast<FileLoadedPayload*>(message->obj) : nullptr;
-        if (payload == nullptr || !payload->ok)
-            return;
-        const QString id = QString::fromStdString(payload->emulatorId.toString());
-        const QString path = QString::fromStdString(payload->path);
-        QMetaObject::invokeMethod(this, [this, id, path] { onFileLoaded(id, path); }, Qt::QueuedConnection);
-    });
-    // A program the guest read from a block medium (a NEX started from NextZXOS's Browser): the machine loaded it,
-    // not this client, so the bytes the core read give the same keys
-    _guestObserver = MessageCenter::DefaultMessageCenter().AddObserver(NC_GUEST_PROGRAM, [this](int, Message* message) {
-        auto* payload = message != nullptr ? dynamic_cast<GuestProgramPayload*>(message->obj) : nullptr;
-        if (payload == nullptr || payload->data.empty())
-            return;
-        const QString id = QString::fromStdString(payload->emulatorId.toString());
-        const QString path = QString::fromStdString(payload->path);
-        const QByteArray bytes(reinterpret_cast<const char*>(payload->data.data()),
-                               static_cast<qsizetype>(payload->data.size()));
-        QMetaObject::invokeMethod(this, [this, id, path, bytes] { onGuestProgram(id, path, bytes); },
-                                  Qt::QueuedConnection);
-    });
-    // The machine reset: its ROM runs as a new program (the ZX-Evo service menu reads the mouse, a game before it
-    // the joystick), so the auto decision starts again with the program's profile kept
-    _resetObserver = MessageCenter::DefaultMessageCenter().AddObserver(NC_SYSTEM_RESET, [this](int, Message*) {
-        QMetaObject::invokeMethod(this, [this] { onMachineReset(); }, Qt::QueuedConnection);
     });
     // The context of an instance changed (ctx.set on any plane, the GUI's own panes): the router follows it
     _contextObserver = MessageCenter::DefaultMessageCenter().AddObserver(NC_SURFACE_CONTEXT, [this](int, Message*) {
         QMetaObject::invokeMethod(this, [this] { followContext(); }, Qt::QueuedConnection);
     });
-    _breakpointObserver =
-        MessageCenter::DefaultMessageCenter().AddObserver(NC_EXECUTION_BREAKPOINT, [this](int, Message* message) {
-            auto* payload = message != nullptr ? dynamic_cast<BreakpointTriggeredPayload*>(message->obj) : nullptr;
-            if (payload == nullptr || payload->hidden)
-                return;
-            const QString id = QString::fromStdString(payload->emulatorId.toString());
-            QMetaObject::invokeMethod(this, [this, id] { onBreakpointHit(id); }, Qt::QueuedConnection);
-        });
 #endif
     connect(_binding, &EmulatorBinding::bound, this, &HostControllers::onBound);
     connect(_binding, &EmulatorBinding::unbound, this, &HostControllers::onUnbound);
@@ -358,12 +246,9 @@ HostControllers::~HostControllers()
     HostInputControl::SetOwner(nullptr);
     markup::SetProfileSaver({});
     monitoring::HostDevices::Instance().Withdraw();
-    MessageCenter::DefaultMessageCenter().RemoveObserverById(NC_FILE_LOADED, _fileObserver);
-    MessageCenter::DefaultMessageCenter().RemoveObserverById(NC_GUEST_PROGRAM, _guestObserver);
-    MessageCenter::DefaultMessageCenter().RemoveObserverById(NC_SYSTEM_RESET, _resetObserver);
     MessageCenter::DefaultMessageCenter().RemoveObserverById(NC_SURFACE_CONTEXT, _contextObserver);
-    MessageCenter::DefaultMessageCenter().RemoveObserverById(NC_EXECUTION_BREAKPOINT, _breakpointObserver);
     releaseWheelMenu();
+    _session.reset();
     _service->Router().SetActionSink(nullptr);
     _service->Router().SetLayerSink(nullptr);
     _service->Stop();
@@ -378,9 +263,7 @@ void HostControllers::SetSoundHapticsDsp(bool on)
     _soundHapticsDsp = on;
     QSettings().setValue("Controllers/SoundHapticsDsp", on);
 #ifdef ENABLE_CONTROLLERS
-    _service->SetHapticsDspDefaults(on);
-    if (_attached)
-        attachHaptics();  // the key below names the filters: the sound feed is made again
+    _session->SetSoundHapticsDsp(on);
 #endif
 }
 
@@ -391,8 +274,7 @@ void HostControllers::SetDriveHaptics(bool on)
     _driveHaptics = on;
     QSettings().setValue("Controllers/DriveHaptics", on);
 #ifdef ENABLE_CONTROLLERS
-    if (_attached)
-        attachHaptics();
+    _session->SetDriveHaptics(on);
 #endif
 }
 
@@ -402,8 +284,7 @@ void HostControllers::SetDriveHapticsAllowed(bool allowed)
         return;
     _driveHapticsAllowed = allowed;
 #ifdef ENABLE_CONTROLLERS
-    if (_attached)
-        attachHaptics();
+    _session->SetDriveHapticsAllowed(allowed);
 #endif
 }
 
@@ -414,8 +295,7 @@ void HostControllers::SetSoundHaptics(bool on)
     _soundHaptics = on;
     QSettings().setValue("Controllers/SoundHaptics", on);
 #ifdef ENABLE_CONTROLLERS
-    if (_attached)
-        attachHaptics();
+    _session->SetSoundHaptics(on);
 #endif
 }
 
@@ -755,12 +635,9 @@ void HostControllers::onBound()
 #ifdef ENABLE_CONTROLLERS
     onUnbound();
     std::shared_ptr<Emulator> emulator = _binding->emulatorShared();
-    EmulatorContext* context = _binding->context();
-    if (!emulator || context == nullptr || context->pControllerManager == nullptr)
+    _session->Attach(emulator);
+    if (_session->Attached() == nullptr)
         return;
-    _attached = emulator;
-    context->pControllerManager->SetHostInputSource(_service->SourceFor(emulator->GetId()));
-    _service->Router().SetFocus(emulator->GetId());
     followContext();
     Reapply();
 #endif
@@ -769,18 +646,8 @@ void HostControllers::onBound()
 void HostControllers::onUnbound()
 {
 #ifdef ENABLE_CONTROLLERS
-    if (!_attached)
-        return;
-    EmulatorContext* context = _attached->GetContext();  // lifetime-ok: _attached holds the emulator
-    if (context != nullptr && context->pControllerManager != nullptr)
-    {
-        context->pControllerManager->SetHostInputSource(nullptr);
-        context->pControllerManager->SetHapticFeed(nullptr);
-    }
-    _hapticFeed.reset();
-    _hapticsKey.clear();
-    _attached.reset();
-    _service->Router().SetFocus({});  // a following device drives no machine now: its actions say so
+    if (_session)
+        _session->Detach();
 #endif
 }
 
@@ -902,8 +769,7 @@ void HostControllers::poll()
         if (context->pControllerManager != nullptr)
             machine = context->pControllerManager->Revision();
     updateOwner();
-    checkAuto();
-    updateHapticsGate();
+    _session->Poll(QGuiApplication::applicationState() == Qt::ApplicationActive);
     followContext();
     updateWheelMenu();  // a window may have got its native handle
     if (_service->Revision() == _revision && machine == _machineRevision)
@@ -1104,62 +970,10 @@ bool HostControllers::DebugLayerHeld() const
 void HostControllers::Reapply()
 {
 #ifdef ENABLE_CONTROLLERS
-    ProfileContext context;
-    context.devices = _service->Router().Devices();
-    if (EmulatorContext* ctx = _binding->context())
-        if (const TMemModel* model = Config::FindModelByEnum(ctx->config.mem_model))
-            context.machine = model->ShortName ? model->ShortName : "";
-    std::transform(context.machine.begin(), context.machine.end(), context.machine.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    context.signatures = _program.signatures;
-    context.fileSha256 = _program.fileSha256;
-    context.fileSet = _program.fileSet;
-    if (!_manualProfile.empty())
-        context.manual = {_manualProfile};
-    context.debugLayer = _debugLayer || _playersFollow;
-    assignPlayers(context.devices);
-    _resolved = _profiles.Apply(_service->Router(), context);
-    // The session trial lies over the game haptics of its own program only: another one drops it
-    _hapticsUnderTrial = _resolved.haptics;
-    const std::string sha = context.fileSha256.empty() ? std::string() : context.fileSha256.front();
-    if (!_trial.IsNull() && sha != _trialSha)
-        _trial = JsonValue();
-    if (!_trial.IsNull())
-    {
-        JsonValue haptics = OverlayHaptics(_resolved.haptics, _trial);
-        HapticProfile check;
-        std::string error;
-        if (ParseHapticProfile(haptics, check, error))
-        {
-            _resolved.haptics = std::move(haptics);
-            _resolved.hapticsProfile = _resolved.hapticsProfile.empty() ? std::string("session/trial")
-                                                                        : _resolved.hapticsProfile + "+trial";
-            _resolved.hapticsReason += (_resolved.hapticsReason.empty() ? "" : "; ") + std::string("session trial");
-        }
-        else
-        {
-            _trialError = error;
-            _trial = JsonValue();
-        }
-    }
-    // The user's drag and drop (the player verb) wins over the machine default and a profile's pin
-    for (const HostDeviceInfo& device : context.devices)
-        if (const auto choice = _playerChoice.find(device.id); choice != _playerChoice.end())
-            _service->Router().SetPlayerConnector(device.id, choice->second);
-    _context = context;
-    applyConnectorPlans();
-    attachHaptics();
-    const std::string videoKey = _resolved.video.IsNull() ? std::string()
-                                                          : _resolved.videoProfile + ":" + _resolved.video.Dump();
-    if (videoKey != _videoKey)
-    {
-        _videoKey = videoKey;
-        emit gameVideoChanged();
-    }
-    applyMemoryProfile();
-    for (const std::string& warning : _resolved.warnings)
-        qWarning("controllers: %s", warning.c_str());
-    emit changed();
+    _session->SetDebugLayer(_debugLayer);
+    _session->SetPlayersFollow(_playersFollow);
+    _session->SetManualProfile(_manualProfile);
+    _session->Reapply();  // its `resolved` event says changed()
 #endif
 }
 
@@ -1192,175 +1006,10 @@ void HostControllers::releaseWheelMenu()
     _wheelHolds.clear();
 }
 
-void HostControllers::applyMemoryProfile()
-{
-    if (!_attached)
-        return;
-    EmulatorContext* context = _attached->GetContext();  // lifetime-ok: _attached holds the emulator
-    DebugManager* debug = context ? context->pDebugManager : nullptr;
-    markup::MemoryMarkup* markup = debug ? debug->GetMemoryMarkup() : nullptr;
-    if (markup == nullptr)
-        return;
-    const std::string id = _resolved.gameMatches.empty() ? std::string() : _resolved.gameMatches.front().first;
-    std::string& applied = _memoryProfiles[_attached->GetId()];
-    if (id == applied)
-        return;
-    if (!applied.empty())
-        ClearMemoryProfile(applied, *markup, debug->GetLabelManager());
-    applied = id;
-    const Profile* profile = id.empty() ? nullptr : _profiles.Find(id);
-    if (profile == nullptr || profile->memory.IsNull())
-        return;
-    MemoryProfile memory;
-    std::string error;
-    if (!ParseMemoryProfile(profile->memory, memory, error))
-    {
-        qWarning("controllers: %s: %s", id.c_str(), error.c_str());
-        return;
-    }
-    std::vector<std::string> warnings;
-    const std::string folder = std::filesystem::path(profile->path).parent_path().string();
-    ApplyMemoryProfile(memory, id, profile->label, folder, *markup, debug->GetLabelManager(), warnings);
-    for (const std::string& warning : warnings)
-        qWarning("controllers: %s", warning.c_str());
-}
-
-markup::Reply HostControllers::saveMarkup(Emulator& emulator, const markup::SaveRequest& request)
-{
-    markup::Reply reply;
-    auto refuse = [&reply](markup::Error error, const std::string& message) {
-        reply.error = error;
-        reply.message = message;
-        return reply;
-    };
-    if (!_attached || _attached.get() != &emulator)
-        return refuse(markup::Error::Conflict, "the software profiles follow the machine the window shows; this one "
-                                               "is not it (select it in the window first)");
-    std::string id = request.profile;
-    if (id.empty())
-        id = _memoryProfiles[emulator.GetId()];
-    Profile profile;
-    bool created = false;
-    if (!id.empty())
-    {
-        if (_profiles.Find(id) == nullptr)
-        {
-            // A shipped game profile is parsed when something names it
-            ProfileContext named;
-            named.manual = {id};
-            std::vector<std::string> errors;
-            _profiles.LoadGamesFor(named, errors);
-        }
-        const Profile* found = _profiles.Find(id);
-        if (found == nullptr)
-            return refuse(markup::Error::NotFound, "no software profile '" + id + "'");
-        profile = *found;
-    }
-    else
-    {
-        if (_program.fileSha256.empty())
-            return refuse(markup::Error::Conflict, "no profile matches and no program was loaded from a file to key a "
-                                                   "new one: name a profile (profile=<id>)");
-        // Keyed as KeepAutoDecision keys a kept choice: the content signature, else the file hash
-        std::string content;
-        for (const std::string& signature : _program.signatures)
-            if (signature.rfind("file:", 0) != 0)
-                content = signature;
-        const std::string& sha = _program.fileSha256.front();
-        const std::string key = content.empty() ? sha : content.substr(content.rfind(':') + 1);
-        id = "user/game-" + key.substr(0, 16);
-        if (const Profile* found = _profiles.Find(id))
-            profile = *found;
-        else
-        {
-            profile.kind = ProfileKind::Play;
-            profile.id = id;
-            profile.label = _fileName.toStdString();
-            profile.fileSha256 = {sha};
-            if (!content.empty())
-                profile.signatures = {content};
-            profile.fileSet = _program.fileSet;
-            profile.options = JsonValue::Object();
-            created = true;
-        }
-    }
-    MemoryProfile memory;
-    std::string error;
-    if (!profile.memory.IsNull() && !ParseMemoryProfile(profile.memory, memory, error))
-        return refuse(markup::Error::Conflict, id + ": its memory section does not read (" + error + "): fix the "
-                                               "file first");
-    const MemoryProfileMerge merge = MergeIntoMemoryProfile(request.user, request.analysis, memory);
-    profile.memory = MemoryProfileToJson(memory);
-    profile.scope = ProfileScope::User;
-    // Laid over again from the file written, even when the same profile was the applied one
-    _memoryProfiles[emulator.GetId()].clear();
-    if (EmulatorContext* context = emulator.GetContext())  // lifetime-ok: _attached holds the emulator
-        if (DebugManager* debug = context->pDebugManager)
-            if (markup::MemoryMarkup* markup = debug->GetMemoryMarkup())
-                markup->ClearLayer(markup::Layer::Profile);
-    QString why;
-    if (!saveUserProfile(profile, why))
-        return refuse(markup::Error::Conflict, id + ": " + why.toStdString());
-    const Profile* saved = _profiles.Find(id);
-    reply.body["profile"] = id;
-    const std::string path =
-        saved != nullptr && !saved->path.empty() ? saved->path : ProfileStore::SavePath(profile, UserProfileDir().toStdString());
-    reply.body["path"] = path;
-    reply.body["created"] = created;
-    reply.body["regions"] = static_cast<uint64_t>(memory.regions.size());
-    reply.body["comments"] = static_cast<uint64_t>(memory.comments.size());
-    reply.body["added_regions"] = static_cast<uint64_t>(merge.regions);
-    reply.body["added_comments"] = static_cast<uint64_t>(merge.comments);
-    reply.body["skipped"] = static_cast<uint64_t>(merge.skipped);
-    reply.body["applied"] = _memoryProfiles[emulator.GetId()] == id;
-    std::string text = (created ? "Created " : "Saved to ") + id + " (" + path + "): " +
-                       std::to_string(merge.regions) + " region(s), " + std::to_string(merge.comments) +
-                       " comment(s) added; the section holds " + std::to_string(memory.regions.size()) +
-                       " region(s), " + std::to_string(memory.comments.size()) + " comment(s)";
-    if (merge.skipped > 0)
-        text += "; " + std::to_string(merge.skipped) + " on a cache page skipped (a profile names RAM, ROM or the CPU)";
-    if (_memoryProfiles[emulator.GetId()] != id)
-        text += "; another profile matches this program more strongly, so " + id + " does not lie over the machine";
-    reply.text = text;
-    return reply;
-}
-
-void HostControllers::attachHaptics()
-{
-    if (!_attached)
-        return;
-    EmulatorContext* context = _attached->GetContext();  // lifetime-ok: _attached holds the emulator
-    if (context == nullptr || context->pControllerManager == nullptr)
-        return;
-    HapticProfile profile;
-    std::string error;
-    const bool game = !_resolved.haptics.IsNull() && ParseHapticProfile(_resolved.haptics, profile, error);
-    if (!error.empty())
-        qWarning("controllers: %s: %s", _resolved.hapticsProfile.c_str(), error.c_str());
-    const bool drive = _driveHaptics && _driveHapticsAllowed;
-    const std::string key = (game ? "profile:" + _resolved.hapticsProfile + ":" + _resolved.haptics.Dump()
-                                  : (_soundHaptics ? std::string(_soundHapticsDsp ? "sound+dsp" : "sound")
-                                                   : std::string())) +
-                            (drive ? "+drive" : "");
-    if (key == _hapticsKey && (key.empty() || _hapticFeed))
-        return;
-    _hapticsKey = key;
-    if (game)
-        _hapticFeed = _service->HapticFeedFor(_attached->GetId(), profile, _resolved.hapticsProfile);
-    else if (_soundHaptics)
-        _hapticFeed = _service->HapticFeedFor(_attached->GetId());
-    else
-        _hapticFeed.reset();
-    // The floppy drive over whichever feed plays the game (or alone)
-    if (drive)
-        _hapticFeed = _service->DriveHapticFeedFor(_attached->GetId(), _hapticFeed);
-    context->pControllerManager->SetHapticFeed(_hapticFeed);
-}
-
 QString HostControllers::HapticsStatus(const std::string& device) const
 {
     QString text;
-    if (auto* game = dynamic_cast<const ProfileHaptics*>(_hapticFeed.get()))
+    if (auto* game = dynamic_cast<const ProfileHaptics*>(_session->HapticFeed().get()))
     {
         text = tr("Profile %1").arg(QString::fromStdString(game->Name()));
         QStringList sources;
@@ -1369,7 +1018,7 @@ QString HostControllers::HapticsStatus(const std::string& device) const
         if (!sources.isEmpty())
             text += "\n" + tr("Sources: %1").arg(sources.join(", "));
     }
-    else if (_hapticFeed)
+    else if (_session->HapticFeed())
         text = tr("From the sound (AY noise / envelope, beeper)");
     else
         text = tr("Off");
@@ -1399,121 +1048,20 @@ QString HostControllers::UserProfileDir()
         .filePath("unreal-ng/controllers/profiles");
 }
 
-/// retro-devices.md §4, the machine default: the n-th pad takes the n-th of next.left, next.right, kempston,
-/// sinclair-1, sinclair-2 the machine has with a device; none of them: a cursor joystick on a free keyboard socket
-void HostControllers::assignPlayers(const std::vector<HostDeviceInfo>& devices)
-{
-    EmulatorContext* context = _binding->context();
-    ControllerManager* manager = context != nullptr ? context->pControllerManager : nullptr;
-    if (manager == nullptr)
-        return;
-    std::vector<std::string> order;
-    if (!_autoConnector.empty() && manager->Find(_autoConnector) >= 0)
-        order.push_back(_autoConnector);  // the program's choice (port reads) before the machine default
-    const std::vector<Connector> connectors = manager->Connectors();
-    for (const char* id : {"next.left", "next.right", "kempston", "sinclair-1", "sinclair-2"})
-        for (const Connector& connector : connectors)
-            if (connector.id == id && connector.device != RetroDeviceKind::None &&
-                std::find(order.begin(), order.end(), connector.id) == order.end())
-                order.push_back(connector.id);
-    for (const Connector& connector : connectors)
-        if (connector.kind == ConnectorKind::KeyboardJoystick && connector.device != RetroDeviceKind::None &&
-            std::find(order.begin(), order.end(), connector.id) == order.end())
-            order.push_back(connector.id);
-
-    // A keyboard, a mouse and a control surface (the Surface Dial, `"player": false` in the device database) take
-    // no player connector
-    const auto player = [](const HostDeviceInfo& device) {
-        return device.family != "keyboard" && device.family != "mouse" &&
-               DeviceDatabase::Active()->ForFamily(device.family, device.layout).player;
-    };
-    const size_t pads = static_cast<size_t>(std::count_if(devices.begin(), devices.end(), player));
-    if (order.empty() && pads > 0)
-    {
-        ControllerControl control(context);
-        ControllerRequest request{"plug", "auto", "cursor-joystick", {{"async", ""}}};
-        const ControllerReply reply = control.Execute(request);
-        if (reply.result.Ok())
-            order.push_back(reply.connector);
-    }
-    size_t n = 0;
-    for (const HostDeviceInfo& device : devices)
-    {
-        // A control surface starts as a debugger remote by its family's role (HostInputService, the device
-        // database's `role`): its debug profile acts with no layer key
-        if (!player(device))
-            continue;
-        _service->Router().SetPlayerConnector(device.id, n < order.size() ? order[n] : std::string{});
-        ++n;
-    }
-}
-
 std::string HostControllers::ChoosePlayerConnector(const std::string& device, const std::string& connector,
                                                    std::string& message)
 {
-    const std::vector<HostDeviceInfo> devices = _service->Router().Devices();
-    const auto info = std::find_if(devices.begin(), devices.end(),
-                                   [&device](const HostDeviceInfo& known) { return known.id == device; });
-    if (info == devices.end())
-    {
-        message = "no connected host device '" + device + "' (devices lists them)";
-        return "unknown-device";
-    }
-    if (info->family == "keyboard" || info->family == "mouse" ||
-        !DeviceDatabase::Active()->ForFamily(info->family, info->layout).player)
-    {
-        message = info->name + " takes no player connector: its bindings name their targets";
-        return "bad-request";
-    }
-    if (connector.empty())
-    {
-        _playerChoice.erase(device);
-        Reapply();
-        return {};
-    }
-    if (connector == "none")
-    {
-        // Unplugged by hand (a cord dragged off its connector): the device drives no player connector
-        _playerChoice[device].clear();
-        Reapply();
-        return {};
-    }
-    EmulatorContext* context = _binding->context();
-    ControllerManager* manager = context != nullptr ? context->pControllerManager : nullptr;
-    if (manager == nullptr)
-    {
-        message = "no machine is bound: start one first";
-        return "unavailable";
-    }
-    const int index = manager->Find(connector);
-    if (index < 0)
-    {
-        message = "no connector '" + connector + "' on this machine (list names them)";
-        return "bad-request";
-    }
-    const Connector found = manager->At(static_cast<size_t>(index));
-    if (found.device == RetroDeviceKind::None)
-    {
-        message = found.id + " holds no device: plug one first (plug " + found.id + " kempston-joystick)";
-        return "bad-request";
-    }
-    _playerChoice[device] = found.id;
-    Reapply();
-    return {};
+    return _session->ChoosePlayerConnector(device, connector, message);
 }
 
 void HostControllers::ResetPlayerChoices()
 {
-    _playerChoice.clear();
-    Reapply();
+    _session->ResetPlayerChoices();
 }
 
 std::string HostControllers::PlayerChoice(const std::string& device) const
 {
-    const auto it = _playerChoice.find(device);
-    if (it == _playerChoice.end())
-        return {};
-    return it->second.empty() ? std::string("none") : it->second;
+    return _session->PlayerChoice(device);
 }
 
 HostReply HostControllers::Host(const HostRequest& request)
@@ -1521,417 +1069,25 @@ HostReply HostControllers::Host(const HostRequest& request)
     return HostInputControl(*_controlOwner).Execute(request);
 }
 
-bool HostControllers::saveUserProfile(Profile profile, QString& error)
-{
-    // Validate through the same reader the files go through
-    Profile checked;
-    std::string why;
-    const std::string text = ProfileStore::Dump(profile);
-    if (!ParseProfile(text, checked, why) || !ProfileStore::Save(checked, UserProfileDir().toStdString(), why))
-    {
-        error = QString::fromStdString(why);
-        return false;
-    }
-    checked.scope = ProfileScope::User;
-    if (!_profiles.Add(checked, why))
-    {
-        error = QString::fromStdString(why);
-        return false;
-    }
-    Reapply();
-    return true;
-}
-
 bool HostControllers::KeepAutoDecision(QString& error)
 {
-    if (_program.fileSha256.empty() || _autoConnector.empty())
-    {
-        error = tr("Nothing to keep: no program loaded from a file, or no automatic choice");
-        return false;
-    }
-    // Keyed by the signatures (D7): the content one finds the program re-packed or renamed, the file set after saves,
-    // the file hash as before (and as the profiles of older versions did)
-    std::string content;
-    for (const std::string& signature : _program.signatures)
-        if (signature.rfind("file:", 0) != 0)
-            content = signature;
-    const std::string& sha = _program.fileSha256.front();
-    const std::string key = content.empty() ? sha : content.substr(content.rfind(':') + 1);
-    Profile profile;
-    profile.kind = ProfileKind::Play;
-    profile.scope = ProfileScope::User;
-    profile.id = "user/game-" + key.substr(0, 16);
-    profile.label = _fileName.toStdString();
-    profile.fileSha256 = {sha};
-    if (!content.empty())
-        profile.signatures = {content};
-    profile.fileSet = _program.fileSet;
-    profile.options = JsonValue::Object();
-    ConnectorPlan plan;
-    plan.device = _decision.device;
-    plan.options = JsonValue::Object();
-    if (!_decision.option.empty())
-        plan.options.Set(_decision.option, JsonValue::String(_decision.optionValue));
-    profile.connectors[_autoConnector] = plan;
-    profile.players = {{"auto:1", _autoConnector}};
-    return saveUserProfile(std::move(profile), error);
+    std::string why;
+    if (_session->KeepAutoDecision(why))
+        return true;
+    error = QString::fromStdString(why);
+    return false;
 }
 
 std::string HostControllers::SetHapticsTrial(const JsonValue& overlay, std::string& message)
 {
-    if (!_attached)
-    {
-        message = "no emulator instance to try the haptics on";
-        return "unavailable";
-    }
-    const JsonValue previous = _trial;
-    const std::string previousSha = _trialSha;
-    _trial = overlay;
-    _trialSha = _program.fileSha256.empty() ? std::string() : _program.fileSha256.front();
-    _trialError.clear();
-    Reapply();
-    if (_trialError.empty())
-        return {};
-    message = _trialError;
-    _trial = previous;
-    _trialSha = previousSha;
-    Reapply();
-    return "bad-request";
-}
-
-void HostControllers::updateHapticsGate()
-{
-    Emulator* emulator = _binding->emulator();
-    EmulatorContext* context = _binding->context();
-    bool open = emulator != nullptr && context != nullptr && emulator->IsRunning() && !emulator->IsPaused() &&
-                !emulator->IsTurboMode() && QGuiApplication::applicationState() == Qt::ApplicationActive;
-    if (open && (context->rzxPlayer != nullptr ||
-                 (context->pTimeTravelHooks != nullptr && context->pTimeTravelHooks->OwnsInput())))
-        open = false;  // history and RZX replay what was, the haptics stay quiet
-    _service->SetHapticsGate(open);
-}
-
-void HostControllers::onBreakpointHit(const QString& emulatorId)
-{
-    Emulator* emulator = _binding->emulator();
-    if (!_debugLayer || emulator == nullptr || QString::fromStdString(emulator->GetId()) != emulatorId)
-        return;
-    constexpr uint32_t kPulseMs = 80;
-    for (const HostDeviceInfo& device : _service->Router().Devices())
-        if (_service->HasRumble(device.id))
-            _service->PlayEffect(device.id, {{0.5f, 0.5f, 0.0f, 0.0f}, kPulseMs, true});
-}
-
-void HostControllers::onFileLoaded(const QString& emulatorId, const QString& path)
-{
-    Emulator* emulator = _binding->emulator();
-    if (emulator == nullptr || QString::fromStdString(emulator->GetId()) != emulatorId)
-        return;
-    _fileName = QFileInfo(path).fileName();
-    std::string error;
-    if (!ProgramSignatures(path.toStdString(), _program, error))
-        qWarning("controllers: signatures of %s: %s", qUtf8Printable(path), error.c_str());
-    _autoDone = false;
-    _keyboardNoticed = false;
-    _cardNoticed = false;
-    _autoConnector.clear();
-    _decision = {};
-    _service->Router().SetMouseButtons(emulator->GetId(), false);  // the new program decides again
-    _mouseButtonsRule = "off: the program decides again";
-    _autoReport = {};
-    Reapply();
-}
-
-void HostControllers::onGuestProgram(const QString& emulatorId, const QString& path, const QByteArray& data)
-{
-    Emulator* emulator = _binding->emulator();
-    if (emulator == nullptr || QString::fromStdString(emulator->GetId()) != emulatorId)
-        return;
-    _fileName = QFileInfo(path).fileName();
-    std::string error;
-    if (!ProgramSignatures(reinterpret_cast<const uint8_t*>(data.constData()), static_cast<size_t>(data.size()),
-                           _fileName.toStdString(), _program, error))
-        qWarning("controllers: signatures of %s (read by the guest): %s", qUtf8Printable(path), error.c_str());
-    _autoDone = false;
-    _keyboardNoticed = false;
-    _cardNoticed = false;
-    _autoConnector.clear();
-    _decision = {};
-    _service->Router().SetMouseButtons(emulator->GetId(), false);  // the new program decides again
-    _mouseButtonsRule = "off: the program decides again";
-    _autoReport = {};
-    Reapply();
-}
-
-void HostControllers::onMachineReset()
-{
-    // The reset carries no instance: the bound one's reset armed its port watch again (Emulator::Reset), another
-    // instance's leaves it as it was
-    EmulatorContext* context = _binding->context();
-    Emulator* emulator = _binding->emulator();
-    if (context == nullptr || context->pControllerManager == nullptr || emulator == nullptr ||
-        !context->pControllerManager->PortReads().active || !_autoDone)
-        return;
-    _autoDone = false;
-    _keyboardNoticed = false;
-    _cardNoticed = false;
-    _autoConnector.clear();
-    _decision = {};
-    _service->Router().SetMouseButtons(emulator->GetId(), false);  // the ROM decides again
-    _mouseButtonsRule = "off: the program decides again";
-    _autoReport = {};
-    Reapply();
-}
-
-void HostControllers::applyConnectorPlans()
-{
-    EmulatorContext* context = _binding->context();
-    if (context == nullptr || context->pControllerManager == nullptr || _resolved.connectors.empty())
-        return;
-    ControllerManager* manager = context->pControllerManager;
-    for (const auto& [id, plan] : _resolved.connectors)
-    {
-        const int index = manager->Find(id);
-        if (index < 0)
-            continue;
-        if (RetroDeviceKindName(manager->At(static_cast<size_t>(index)).device) != plan.device)
-        {
-            ControllerRequest request{"plug", id, plan.device, {{"async", ""}}};
-            for (const auto& [name, value] : plan.options.GetMembers())
-                request.options[name] = value.IsString() ? value.AsString()
-                                        : value.IsBool() ? std::string(value.AsBool() ? "true" : "false")
-                                                         : std::to_string(static_cast<long long>(value.AsNumber()));
-            const ControllerReply reply = ControllerControl(context).Execute(request);
-            if (!reply.result.Ok())
-                qWarning("controllers: %s: %s", id.c_str(), reply.result.message.c_str());
-        }
-    }
-    // A kept game profile holds the connectors: the port reads decide nothing more for this program
-    if (!_autoDone)
-    {
-        _autoDone = true;
-        manager->WatchPortReads(false);
-        _autoReport = JsonValue::Object({{"device", JsonValue()},
-                                         {"reason", JsonValue::String("the game profile holds the connectors")}});
-    }
+    return _session->SetHapticsTrial(overlay, message);
 }
 
 JsonValue HostControllers::MachineInputs() const
 {
-    EmulatorContext* context = _binding->context();
-    Emulator* emulator = _binding->emulator();
-    if (context == nullptr || context->pControllerManager == nullptr || emulator == nullptr)
-        return {};
-    const ControllerManager* manager = context->pControllerManager;
-    const std::string instance = emulator->GetId();
-    const InputRouter& router = _service->Router();
-    static const std::pair<const char*, uint16_t> kControls[] = {
-        {"right", kRight}, {"left", kLeft}, {"down", kDown}, {"up", kUp},
-        {"fire", kFire},   {"fire2", kFire2}, {"fire3", kFire3}, {"fire4", kFire4}};
-    std::vector<JsonValue> connectors;
-    for (size_t index = 0; index < manager->Count(); index++)
-    {
-        const Connector connector = manager->At(index);
-        if (connector.id.empty())
-            continue;
-        JsonValue value = JsonValue::Object(
-            {{"id", JsonValue::String(connector.id)},
-             {"device", connector.device == RetroDeviceKind::None
-                            ? JsonValue()
-                            : JsonValue::String(RetroDeviceKindName(connector.device))},
-             {"fixed", JsonValue::Bool(connector.fixed)}});
-        if (connector.kind == ConnectorKind::KeyboardJoystick && connector.device != RetroDeviceKind::None)
-        {
-            JsonValue keys = JsonValue::Object();
-            for (const auto& [name, bit] : kControls)
-            {
-                std::vector<uint8_t> chord;
-                for (ZXKeysEnum key : ControllerManager::WiredKeys(connector, bit))
-                    chord.push_back(static_cast<uint8_t>(key));
-                if (!chord.empty())
-                    keys.Set(name, JsonValue::String(ZxChordName(chord)));
-            }
-            value.Set("keys", std::move(keys));
-        }
-        connectors.push_back(std::move(value));
-    }
-    // The recorded reason when it agrees with the router's state (another path may have switched it)
-    auto ruleOf = [](bool on, const std::string& rule) {
-        return rule.rfind(on ? "on" : "off", 0) == 0 ? rule : std::string(on ? "on" : "off");
-    };
-    const bool menuKeys = router.MenuKeys(instance);
-    const bool mouseButtons = router.MouseButtons(instance);
-    return JsonValue::Object(
-        {{"instance", JsonValue::String(instance)},
-         {"machine", JsonValue::String(Context().machine)},
-         {"ps2", JsonValue::Bool(manager->HostKeysReachPs2())},
-         {"auto", _autoReport},
-         {"menu_keys", JsonValue::Object({{"on", JsonValue::Bool(menuKeys)},
-                                          {"rule", JsonValue::String(ruleOf(menuKeys, _menuKeysRule))}})},
-         {"mouse_buttons", JsonValue::Object({{"on", JsonValue::Bool(mouseButtons)},
-                                              {"rule", JsonValue::String(ruleOf(mouseButtons, _mouseButtonsRule))}})},
-         {"connectors", JsonValue::Array(std::move(connectors))}});
+    return _session->MachineInputs();
 }
 
-void HostControllers::checkAuto()
-{
-    EmulatorContext* context = _binding->context();
-    Emulator* emulator = _binding->emulator();
-    if (context == nullptr || context->pControllerManager == nullptr || emulator == nullptr)
-        return;
-    ControllerManager* manager = context->pControllerManager;
-    const DeviceAccessEvidence evidence = manager->PortReads();
-    const std::string instance = emulator->GetId();
-    InputRouter& router = _service->Router();
-    if (!evidence.active)
-    {
-        // Menu keys keep the watch on: a program started from the menu (TR-DOS, the 128K menu's Tape Loader) turns
-        // them off once it stops reading the whole keyboard. A new window decides nothing for its first frames
-        if (router.MenuKeys(instance))
-            manager->WatchPortReads(true);
-        return;
-    }
-    const AutoDecision decision = DecideAuto(evidence);
-    // A program that takes the PC keys from the machine's PS/2 controller (Wild Commander pops the ZX-Evo AVR's log
-    // through #BFF7) reads the keyboard too, though no half-row: read since the last poll, with no joystick decided
-    bool keyBuffer = false;
-    if (IPs2KeySink* sink = context->pKeyboard != nullptr ? context->pKeyboard->GetPs2Sink() : nullptr)
-    {
-        const uint64_t reads = sink->KeyBufferReads();
-        keyBuffer = reads != _keyBufferReads && _keyBufferReads != 0 && !decision.decisive;
-        _keyBufferReads = reads;
-    }
-    // A pointer menu reads the mouse and the whole keyboard (the ZX-Evo service ROM): the mouse decides, the pad's
-    // directions still move its cursor (decision.keyboardScan)
-    const bool keyScan = decision.keyboard || decision.keyboardScan || keyBuffer;
-    // The pad drives a menu with the cursor keys while the program reads the whole keyboard (the 128K menu, BASIC, a
-    // text prompt), over the rolling window, whatever the auto plug decided before. On at once; off only after a whole
-    // window without the key scan, and until then no joystick is plugged (a reset's first moments look like one)
-    if (evidence.window >= DeviceAccessWatch::kWindow)
-    {
-        const bool menuKeys = router.MenuKeys(instance);
-        const auto frame = static_cast<int64_t>(evidence.framesObserved);
-        if (keyScan)
-        {
-            _keyScanLostAt = -1;
-            _menuKeysRule = decision.keyboard       ? "on: the program scans the whole keyboard"
-                            : decision.keyboardScan ? "on: a pointer menu scans the whole keyboard beside the " +
-                                                          decision.label
-                                                    : "on: the program reads the PS/2 controller's keys";
-            if (!menuKeys)
-            {
-                router.SetMenuKeys(instance, true);
-                emit menuKeysChanged(true);
-            }
-        }
-        else if (menuKeys)
-        {
-            if (_keyScanLostAt < 0 || frame < _keyScanLostAt)  // a new watch counts from 0 again
-                _keyScanLostAt = frame;
-            if (frame - _keyScanLostAt < static_cast<int64_t>(DeviceAccessWatch::kWindow))
-                return;
-            _keyScanLostAt = -1;
-            _menuKeysRule = "off: the program stopped scanning the whole keyboard";
-            router.SetMenuKeys(instance, false);
-            emit menuKeysChanged(false);
-        }
-    }
-    if (_autoDone)
-        return;
-    if (decision.keyboard)
-    {
-        // A menu or a text prompt reads every key: say so once and keep watching, the joystick comes later
-        if (!_keyboardNoticed)
-        {
-            _keyboardNoticed = true;
-            emit notice(tr("This program reads the whole keyboard"));
-        }
-        return;
-    }
-    if (!decision.decisive)
-    {
-        // Reads of a port nothing on the machine answers (#1F on a bare 48K): name the card once, fit nothing (a
-        // card restarts the machine) and keep watching
-        if (!decision.card.empty() && !_cardNoticed)
-        {
-            _cardNoticed = true;
-            emit notice(QString::fromStdString(decision.hint));
-        }
-        return;
-    }
-    applyAuto(decision);
-}
-
-void HostControllers::applyAuto(const AutoDecision& chosen)
-{
-    EmulatorContext* context = _binding->context();
-    ControllerManager* manager = context != nullptr ? context->pControllerManager : nullptr;
-    if (manager == nullptr)
-        return;
-    AutoDecision decision = chosen;
-    // The game's profile knows the keys of its QAOP-style joystick (its fire key may be M)
-    if (decision.device == "keys-joystick" && !_resolved.joystickKeys.empty())
-        decision.optionValue = _resolved.joystickKeys;
-    _autoDone = true;
-    manager->WatchPortReads(false);
-    if (decision.device == "kempston-mouse" || decision.device == "amx-mouse")
-    {
-        // The pad's fire buttons click: the pointer moves with the trackpad or the stick already
-        if (Emulator* emulator = _binding->emulator())
-            _service->Router().SetMouseButtons(emulator->GetId(), true);
-        _mouseButtonsRule = "on: the auto decision " + decision.label + " (" + decision.reason + ")";
-        _autoReport = JsonValue::Object({{"device", JsonValue::String(decision.device)},
-                                         {"label", JsonValue::String(decision.label)},
-                                         {"connector", JsonValue()},
-                                         {"reason", JsonValue::String(decision.reason)}});
-        emit notice(tr("This program reads the %1 (%2)")
-                        .arg(QString::fromStdString(decision.label), QString::fromStdString(decision.reason)));
-        return;
-    }
-    std::string connector = decision.connector;
-    if (connector.empty())
-    {
-        // The machine's connector for the reads the decision rests on: `kempston` on a Pentagon, `next.left` on a
-        // Next; a fixed one carries the board's device (the Next's MD pad), which the profile then binds
-        if (const int found = manager->FindForInput(decision.input, decision.source); found >= 0)
-        {
-            const Connector fitted = manager->At(static_cast<size_t>(found));
-            connector = fitted.id;
-            if (fitted.fixed)
-                decision.device = RetroDeviceKindName(fitted.device);
-        }
-    }
-    else if (manager->Find(connector) < 0)
-    {
-        return;  // the machine has no such connector: the default stays
-    }
-    if (connector.empty())
-    {
-        // No connector of the machine answers those reads: plug the device where one takes it (the refusal names
-        // what is missing, such as a Kempston card on a bare 48K)
-        ControllerRequest request{"plug", "auto", decision.device, {{"async", ""}}};
-        if (!decision.option.empty())
-            request.options[decision.option] = decision.optionValue;
-        const ControllerReply reply = ControllerControl(context).Execute(request);
-        if (!reply.result.Ok())
-        {
-            emit notice(tr("%1: %2").arg(QString::fromStdString(decision.label),
-                                          QString::fromStdString(reply.result.message)));
-            return;
-        }
-        connector = reply.connector;
-    }
-    _decision = decision;
-    _autoConnector = connector;
-    _autoReport = JsonValue::Object({{"device", JsonValue::String(decision.device)},
-                                     {"label", JsonValue::String(decision.label)},
-                                     {"connector", JsonValue::String(connector)},
-                                     {"reason", JsonValue::String(decision.reason)}});
-    Reapply();
-    emit autoDecided(tr("%1 on %2 (port reads: %3)")
-                         .arg(QString::fromStdString(decision.label), QString::fromStdString(connector),
-                              QString::fromStdString(decision.reason)));
-}
 #endif
 
 #include "moc_hostcontrollers.cpp"

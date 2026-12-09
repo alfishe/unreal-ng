@@ -43,6 +43,11 @@ endif()
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     EXCLUDE_FILES_FROM_DIR_IN_LIST("${CPP_FILES}" "/platform/linux/" FALSE OUTVAR CPP_FILES)
 endif()
+# iOS: no IOHID for apps; GameController is the only backend (platform/macos/gcbackend.cpp,
+# docs/inprogress/2026-09-19-ios-integration/ios-gamecontroller-design.md)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    list(FILTER CPP_FILES EXCLUDE REGEX "/platform/macos/iohidbackend\\.cpp$")
+endif()
 
 # The device database (device-database.md §2) is compiled in, so a headless build needs no data folder
 set(DEVICES_JSON_FILE ${ROOT_DIR}/data/controllers/devices.json)
@@ -118,7 +123,11 @@ if(NOT TARGET rapidyaml)
 endif()
 target_link_libraries(${PROJECT_NAME} PRIVATE rapidyaml)
 
-if(APPLE)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    # Both present on every iOS the client supports (16+)
+    target_link_libraries(${PROJECT_NAME} PUBLIC "-framework Foundation" "-framework GameController"
+                          "-framework CoreHaptics")
+elseif(APPLE)
     target_link_libraries(${PROJECT_NAME} PUBLIC "-framework IOKit" "-framework CoreFoundation" "-framework Foundation"
                           "-weak_framework GameController" "-weak_framework CoreHaptics")
 elseif(WIN32)

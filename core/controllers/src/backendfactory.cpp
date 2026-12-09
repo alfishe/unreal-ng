@@ -3,7 +3,12 @@
 #include <atomic>
 
 #if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#include "platform/macos/gcbackend.h"
+#else
 #include "platform/macos/iohidbackend.h"
+#endif
 #elif defined(_WIN32)
 #include "platform/windows/gameinputbackend.h"
 #include "platform/windows/rawinputbackend.h"
@@ -19,7 +24,10 @@ namespace controllers
 std::vector<std::unique_ptr<IBackend>> BackendFactory::CreateNative()
 {
     std::vector<std::unique_ptr<IBackend>> backends;
-#if defined(__APPLE__)
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    // No IOHID for iOS apps: GameController alone, every pad a `gc:` device (gcbackend.h)
+    backends.push_back(CreateGameControllerBackend());
+#elif defined(__APPLE__)
     backends.push_back(CreateIoHidBackend());
 #elif defined(_WIN32)
     // Started in this order (HostInputService::StartNative): GameInput takes the Xbox pads when its runtime loads, Raw
