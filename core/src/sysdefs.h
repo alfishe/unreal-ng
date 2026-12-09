@@ -72,6 +72,39 @@ UNREAL_NOINLINE UNREAL_NOIPA UNREAL_NO_TSAN T LiveRead(const T& value)
 }
 #endif
 
+// A ThreadSanitizer build (tools/sanitize/configure.sh tsan)
+#if defined(__SANITIZE_THREAD__)
+    #define UNREAL_TSAN 1
+#elif defined(__has_feature)
+    #if __has_feature(thread_sanitizer)
+        #define UNREAL_TSAN 1
+    #endif
+#endif
+
+#ifdef __cplusplus
+#ifdef UNREAL_TSAN
+// The dynamic annotations of the TSan runtime (gcc's libtsan and clang's alike)
+extern "C" void AnnotateIgnoreReadsBegin(const char* file, int line);
+extern "C" void AnnotateIgnoreReadsEnd(const char* file, int line);
+#endif
+/// LiveRead for a whole report: while it lives, ThreadSanitizer does not see this thread's memory accesses, the
+/// callees' included (a device's state report that reads dozens of fields of a running device through its accessors,
+/// each a byte or an aligned scalar where a value one step older or newer is fine). Only for code that reads the
+/// running device: its writes go to the report alone. Nothing in a build without TSan
+class LiveReadScope
+{
+public:
+#ifdef UNREAL_TSAN
+    LiveReadScope() { AnnotateIgnoreReadsBegin(__FILE__, __LINE__); }
+    ~LiveReadScope() { AnnotateIgnoreReadsEnd(__FILE__, __LINE__); }
+#else
+    LiveReadScope() {}  // user-provided: a scope variable is not "unused"
+#endif
+    LiveReadScope(const LiveReadScope&) = delete;
+    LiveReadScope& operator=(const LiveReadScope&) = delete;
+};
+#endif
+
 // Cross-compiler version for fastcall (Parameters in registers)
 // See more: https://en.wikipedia.org/wiki/X86_calling_conventions
 #if defined(_MSC_VER)

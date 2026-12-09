@@ -247,7 +247,10 @@ TTD's `CurrentPosition` is such a poll by contract). TSan does not instrument `L
 `UNREAL_NO_TSAN`): it never sees the read, so there is no report to suppress and no wait on the symbolizer (a
 `race_top:LiveRead` entry did that until 2026-12: 88 suppressed reports per full run on Linux, 298 on macOS). `LiveRead`
 is `noinline` and, on gcc, `noipa` as well: gcc's IPA-SRA would otherwise pass the reference as a value and move the read
-into the caller, where it is instrumented again. Containers, pointers to storage that can be freed and read-modify-write
+into the caller, where it is instrumented again. A report that reads dozens of fields of a running device through its
+accessors (`SoundChip_NeoGS::neogsState`: the card panes, the ZX-DMA banner, the device report) opens a `LiveReadScope`
+instead (`sysdefs.h`, TSan's `AnnotateIgnoreReadsBegin` / `End`): the thread's accesses inside it, the callees' included,
+are not seen (a `race:SoundChip_NeoGS::neogsState` entry did that until 2026-12). Containers, pointers to storage that can be freed and read-modify-write
 are never suppressed: they are bugs.
 
 A suppressed race is not free: TSan symbolizes both stacks to match the rule, and the thread that hit the race waits

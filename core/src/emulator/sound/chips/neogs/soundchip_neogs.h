@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -332,7 +333,12 @@ public:
     /// The inserted image or folder (the medium's source), empty = none
     std::string sdCardImage() const override
     {
-        return !sdCardPresent() ? std::string() : _sdSlotRegistered ? _sdSource : _sd->path();
+        if (!sdCardPresent())
+            return std::string();
+        if (!_sdSlotRegistered)
+            return _sd->path();
+        std::lock_guard<std::mutex> lock(_sdSourceMutex);
+        return _sdSource;
     }
     bool neogsState(NeoGSStateInfo& out) const override;
     void collectStats(GSStatsWriter& sections) const override;
@@ -624,6 +630,7 @@ private:
     bool _sdSlotRegistered = false;
     bool _sdWriteProtect = false; // the slot's write-protect switch (SSTAT bit 2)
     std::string _sdSource;        // the attached medium's source path
+    mutable std::mutex _sdSourceMutex; // _sdSource: a mount writes it with the CPU held, a tool may read it then
     std::unique_ptr<Vs10xxDecoder> _mp3; // absent with MP3Support=none
     /// The MP3 decoder's SCI register writes, `<slot>.mp3` (with the decoder only)
     struct Mp3Record

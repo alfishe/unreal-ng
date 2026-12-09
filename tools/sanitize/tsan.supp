@@ -36,11 +36,10 @@ race:^std::cerr$
 # uninstrumented Qt libraries: TSan sees the functor's captures written on one thread and read on another with nothing
 # between (CompanionController's observer, StudioLauncher::Probe, StreamDeckDialog::loadPacks, 2026-12). Anchored on
 # the helper that builds the functor, in the writer's stack of every such report (without its class: gcc names the
-# inlined frame invokeMethodCallableHelper<...>, clang QMetaObject::invokeMethodCallableHelper<...>)
+# inlined frame invokeMethodCallableHelper<...>, clang QMetaObject::invokeMethodCallableHelper<...>). No annotation of
+# ours fixes it: the race is on Qt's own callable object (QCallableObject, its captures and QSlotObjectBase's fields),
+# built inside invokeMethod, between nothing we can mark; avoiding it would take a hand-over of our own (a mutex-guarded
+# queue, a slot queued by name) at every such call, for no bug. Without the entry
+# (2026-12-08): 17 reports on Linux, 43 on macOS, every one of this shape (StudioLauncher, CompanionController,
+# StreamDeckDialog); an instrumented Qt build would see the hand-over
 race:invokeMethodCallableHelper
-# I. The NeoGS state report (SoundChip_NeoGS::neogsState): the card panes, the ZX-DMA banner and the device report
-# read a running card on purpose, about 60 fields of it (paging, DAC levels, interrupts, SPI, DMA, SD, MP3), each a
-# byte or an aligned scalar whose worst case is a value one step older or newer. Anchored on the report, which only
-# reads: the card's own accesses stay reported. The few accessors other tools also call live read through LiveRead
-# (cardTime, cardFrameTime, cardClockHz, the register readers)
-race:SoundChip_NeoGS::neogsState

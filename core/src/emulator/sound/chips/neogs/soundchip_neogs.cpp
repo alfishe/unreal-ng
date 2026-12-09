@@ -251,7 +251,10 @@ void SoundChip_NeoGS::SdSlot::Attach(Medium& medium)
 {
     _owner._sd->attach(*medium.Block(), _owner.sdType());
     _owner._counters.sdInserts++;
-    _owner._sdSource = medium.Source().path;
+    {
+        std::lock_guard<std::mutex> lock(_owner._sdSourceMutex);
+        _owner._sdSource = medium.Source().path;
+    }
     _owner.reselectSd();
 }
 
@@ -259,6 +262,7 @@ void SoundChip_NeoGS::SdSlot::Detach()
 {
     _owner._sd->detach();
     _owner._counters.sdEjects++;
+    std::lock_guard<std::mutex> lock(_owner._sdSourceMutex);
     _owner._sdSource.clear();
 }
 
@@ -274,6 +278,7 @@ void SoundChip_NeoGS::SdSlot::SetWriteProtectSwitch(bool on)
 
 void SoundChip_NeoGS::SdSlot::SourceChanged(Medium& medium)
 {
+    std::lock_guard<std::mutex> lock(_owner._sdSourceMutex);
     _owner._sdSource = medium.Source().path;
 }
 
@@ -630,6 +635,11 @@ void SoundChip_NeoGS::loadROM(const std::string& flashPath)
 
 bool SoundChip_NeoGS::neogsState(NeoGSStateInfo& out) const
 {
+    // The card panes, the ZX-DMA banner and the device report read a running card on purpose, about 60 fields of it
+    // (paging, DAC levels, interrupts, SPI, DMA, SD, MP3), each a byte or an aligned scalar whose worst case is a value
+    // one step older or newer. The SD / MP3 objects live as long as the card, the flash strings are set when it is made,
+    // the SD path is copied under its mutex (sdCardImage)
+    const LiveReadScope live;
     static const char* const kWriteModes[] = {"session", "persist", "off"};
     out = NeoGSStateInfo{};
     out.flashTitle = _flashTitle;
