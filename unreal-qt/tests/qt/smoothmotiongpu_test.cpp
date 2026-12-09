@@ -86,6 +86,19 @@ long FirstDifference(const std::vector<uint32_t>& a, const std::vector<uint32_t>
             return static_cast<long>(i);
     return a.size() == b.size() ? -1 : static_cast<long>(std::min(a.size(), b.size()));
 }
+/// A pass on the GPU that has to succeed. Skipped when it failed for a full GPU memory: another process (an LLM server
+/// on a shared GPU) holds it, the machine's state and not a bug; any other failure fails with the reason
+#define ASSERT_GPU(call)                                                                 \
+    do                                                                                   \
+    {                                                                                    \
+        if (!(call))                                                                     \
+        {                                                                                \
+            if (GpuMemoryFull())                                                         \
+                GTEST_SKIP() << "the GPU's memory is full: " << gpu.Log().toStdString(); \
+            FAIL() << #call << ": " << gpu.Log().toStdString();                          \
+        }                                                                                \
+    } while (0)
+
 /// A device of the backend the test runs on, the passes created on it
 class SmoothMotionGPU_Test : public ::testing::TestWithParam<gpu::Device::Backend>
 {
@@ -120,7 +133,7 @@ protected:
 #endif
         }
         ASSERT_TRUE(_device);
-        ASSERT_TRUE(gpu.Create(_device)) << gpu.Log().toStdString();
+        ASSERT_GPU(gpu.Create(_device));
     }
 
     void TearDown() override
@@ -133,6 +146,13 @@ protected:
     }
 
     SmoothMotionGPU gpu;
+
+    /// The pass that just failed did for lack of GPU memory: the device's last failed call ran out of it, and the pass
+    /// reports that call (the device is the run's: an earlier test's failure must not excuse this one)
+    bool GpuMemoryFull() const
+    {
+        return _device && _device->OutOfMemory() && gpu.Log().endsWith(QString::fromStdString(_device->LastFailure()));
+    }
 
 private:
     QOpenGLContext _context;
@@ -168,7 +188,7 @@ TEST_P(SmoothMotionGPU_Test, TheGpuStepsAreTheCpuSteps)
 
         MotionField cpuField, gpuField;
         cpuField.Estimate(a.View(), b.View(), c.range);
-        ASSERT_TRUE(gpu.Estimate(a.View(), b.View(), c.range, gpuField)) << gpu.Log().toStdString();
+        ASSERT_GPU(gpu.Estimate(a.View(), b.View(), c.range, gpuField));
         ASSERT_EQ(gpuField.BlocksWide(), cpuField.BlocksWide());
         ASSERT_EQ(gpuField.BlocksHigh(), cpuField.BlocksHigh());
         for (int j = 0; j < cpuField.BlocksHigh(); j++)
@@ -187,11 +207,11 @@ TEST_P(SmoothMotionGPU_Test, TheGpuStepsAreTheCpuSteps)
             if (w <= kOne)
             {
                 Blend(a.View(), b.View(), w, cpu.pixels.data());
-                ASSERT_TRUE(gpu.Blend(a.View(), b.View(), w, out.pixels.data()));
+                ASSERT_GPU(gpu.Blend(a.View(), b.View(), w, out.pixels.data()));
                 EXPECT_EQ(FirstDifference(out.pixels, cpu.pixels), -1) << "blend at " << w;
             }
             cpuField.Compose(a.View(), b.View(), w, cpu.pixels.data());
-            ASSERT_TRUE(gpu.Compose(cpuField, a.View(), b.View(), w, out.pixels.data(), nullptr));
+            ASSERT_GPU(gpu.Compose(cpuField, a.View(), b.View(), w, out.pixels.data(), nullptr));
             EXPECT_EQ(FirstDifference(out.pixels, cpu.pixels), -1) << "compose at " << w;
 
             std::vector<uint8_t> mask(cpu.pixels.size(), 0);
@@ -201,7 +221,7 @@ TEST_P(SmoothMotionGPU_Test, TheGpuStepsAreTheCpuSteps)
             cpu.pixels = a.pixels;
             out.pixels = a.pixels;
             cpuField.Compose(a.View(), b.View(), w, cpu.pixels.data(), mask.data());
-            ASSERT_TRUE(gpu.Compose(cpuField, a.View(), b.View(), w, out.pixels.data(), mask.data()));
+            ASSERT_GPU(gpu.Compose(cpuField, a.View(), b.View(), w, out.pixels.data(), mask.data()));
             EXPECT_EQ(FirstDifference(out.pixels, cpu.pixels), -1) << "masked compose at " << w;
         }
     }
@@ -226,13 +246,12 @@ TEST_P(SmoothMotionGPU_Test, LayerFlowOnTheGpuIsTheCpus)
             {
                 Image expected(width, height), out(width, height);
                 cpu.Compose(p.View(), a.View(), b.View(), prev, next, w, expected.pixels.data());
-                ASSERT_TRUE(gpu.ComposeLayers(p.View(), a.View(), b.View(), prev, next, w, out.pixels.data()))
-                    << gpu.Log().toStdString();
+                ASSERT_GPU(gpu.ComposeLayers(p.View(), a.View(), b.View(), prev, next, w, out.pixels.data()));
                 EXPECT_EQ(FirstDifference(out.pixels, expected.pixels), -1) << "w " << w;
                 asks += gpu.LastLayerCounts().ownAsks;
                 edges += gpu.LastLayerCounts().edges;
                 cpu.Compose(a.View(), a.View(), b.View(), prev, next, w, expected.pixels.data());
-                ASSERT_TRUE(gpu.ComposeLayers(a.View(), a.View(), b.View(), prev, next, w, out.pixels.data()));
+                ASSERT_GPU(gpu.ComposeLayers(a.View(), a.View(), b.View(), prev, next, w, out.pixels.data()));
                 EXPECT_EQ(FirstDifference(out.pixels, expected.pixels), -1) << "p = a, w " << w;
             }
         }
@@ -261,8 +280,7 @@ TEST_P(SmoothMotionGPU_Test, BorderEffectsOnTheGpuAreTheCpus)
             {
                 Image expected(kWidth, kHeight), out(kWidth, kHeight);
                 cpu.Compose(p.View(), a.View(), b.View(), prev, next, w, expected.pixels.data());
-                ASSERT_TRUE(gpu.ComposeLayers(p.View(), a.View(), b.View(), prev, next, w, out.pixels.data()))
-                    << gpu.Log().toStdString();
+                ASSERT_GPU(gpu.ComposeLayers(p.View(), a.View(), b.View(), prev, next, w, out.pixels.data()));
                 EXPECT_EQ(FirstDifference(out.pixels, expected.pixels), -1) << "w " << w;
             }
         }
@@ -295,8 +313,7 @@ TEST_P(SmoothMotionGPU_Test, LayerFlowAtTheEndWeightsIsTheCpus)
         {
             Image expected(a.width, a.height), out(a.width, a.height);
             cpu.Compose(p.View(), a.View(), b.View(), prev, next, w, expected.pixels.data());
-            ASSERT_TRUE(gpu.ComposeLayers(p.View(), a.View(), b.View(), prev, next, w, out.pixels.data()))
-                << gpu.Log().toStdString();
+            ASSERT_GPU(gpu.ComposeLayers(p.View(), a.View(), b.View(), prev, next, w, out.pixels.data()));
             EXPECT_EQ(FirstDifference(out.pixels, expected.pixels), -1) << "w " << w;
         }
     }
@@ -323,8 +340,7 @@ TEST_P(SmoothMotionGPU_Test, LayerFlowOnAPageFlipIsTheCpus)
     {
         Image expected(a.width, a.height), out(a.width, a.height);
         cpu.Compose(p.View(), a.View(), b.View(), prev, next, w, expected.pixels.data());
-        ASSERT_TRUE(gpu.ComposeLayers(p.View(), a.View(), b.View(), prev, next, w, out.pixels.data()))
-            << gpu.Log().toStdString();
+        ASSERT_GPU(gpu.ComposeLayers(p.View(), a.View(), b.View(), prev, next, w, out.pixels.data()));
         EXPECT_EQ(FirstDifference(out.pixels, expected.pixels), -1) << "w " << w;
     }
 }
@@ -353,8 +369,7 @@ TEST_P(SmoothMotionGPU_Test, LayerFlowScrollingByTheWholeRangeIsTheCpus)
         {
             Image expected(kWidth, kHeight), out(kWidth, kHeight);
             cpu.Compose(p.View(), a.View(), b.View(), prev, next, w, expected.pixels.data());
-            ASSERT_TRUE(gpu.ComposeLayers(p.View(), a.View(), b.View(), prev, next, w, out.pixels.data()))
-                << gpu.Log().toStdString();
+            ASSERT_GPU(gpu.ComposeLayers(p.View(), a.View(), b.View(), prev, next, w, out.pixels.data()));
             EXPECT_EQ(FirstDifference(out.pixels, expected.pixels), -1) << "w " << w;
         }
     }
@@ -420,8 +435,7 @@ TEST_P(SmoothMotionGPU_Test, TheWorstContentIsTheCpusBits)
         {
             Image expected(width, height), out(width, height);
             cpu.Compose(p.View(), a.View(), b.View(), prev, next, w, expected.pixels.data());
-            ASSERT_TRUE(gpu.ComposeLayers(p.View(), a.View(), b.View(), prev, next, w, out.pixels.data()))
-                << gpu.Log().toStdString();
+            ASSERT_GPU(gpu.ComposeLayers(p.View(), a.View(), b.View(), prev, next, w, out.pixels.data()));
             EXPECT_EQ(FirstDifference(out.pixels, expected.pixels), -1) << "w " << w;
             EXPECT_EQ(gpu.LastLayerCounts().vectors, static_cast<int>(layers.all.size()));
         }
@@ -457,8 +471,8 @@ TEST_P(SmoothMotionGPU_Test, FramesAreKnownByTheirIds)
             const auto view = [&](const Image& img, int index) {
                 return base == 0 ? img.View() : withId(img, base + static_cast<uint64_t>(index));
             };
-            ASSERT_TRUE(gpu.ComposeLayers(view(p, k - 1), view(a, k), view(b, k + 1), prev, next, 128,
-                                          out.pixels.data()));
+            ASSERT_GPU(
+                gpu.ComposeLayers(view(p, k - 1), view(a, k), view(b, k + 1), prev, next, 128, out.pixels.data()));
             EXPECT_EQ(FirstDifference(out.pixels, expected.pixels), -1) << "k " << k;
         }
         if (round == 1)

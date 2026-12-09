@@ -1,0 +1,8 @@
+# LeakSanitizer suppressions (Linux): LSAN_OPTIONS=suppressions=$PWD/tools/sanitize/lsan.supp
+# Guide: docs/testing/sanitizers.md. Only leaks outside our code, each with the test that shows it.
+
+# The NVIDIA driver (libcuda / libnvidia-encode, dlopen'd by the hardware encoder tests, FFmpegPipeEncoder_Test.
+# FixedFrame_RecordsOnTheHardwareEncoder) calls glibc's 2.2.5-ABI pthread_cond_broadcast, whose compat shim callocs a
+# 48-byte condition nobody frees. The driver is unloaded before the report: its frame shows as <unknown module>,
+# so the shim is the frame to match
+leak:__pthread_cond_broadcast_2_0

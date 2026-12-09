@@ -283,8 +283,9 @@ TEST_F(EmulatorLifetime_Test, StuckEmulationThreadIsNeverFreed)
 
     // Returning at all is the proof: the removal gave up after its (30 ms) timeout instead of waiting forever
     ASSERT_TRUE(_manager->RemoveEmulator(emulator->GetId()));
-    EXPECT_TRUE(hook->inHook.load());
     EXPECT_TRUE(emulator->IsRetired());
+    // The thread may reach the hook after the timeout (a slow host, a sanitizer build): it stops there either way
+    EXPECT_TRUE(TestWait::For([&] { return hook->inHook.load(); }));
 
     const std::weak_ptr<Emulator> watch = emulator;
     emulator.reset();

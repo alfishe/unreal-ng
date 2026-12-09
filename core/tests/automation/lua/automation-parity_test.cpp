@@ -31,6 +31,7 @@
 #include "emulator/lua_emulator.h"
 #include "emulator/sound/soundmanager.h"
 #include "emulator/state/statenodejson.h"
+#include "emulator/cpu/core.h"
 
 namespace
 {
@@ -179,7 +180,7 @@ TEST(AutomationParity_Test, ACardStopStepsAndReadsAgreeOnTheLuaAndCorePlanes)
     emulator->GetFeatureManager()->setFeature(Features::kDebugMode, true);
     emulator->EnableTurboMode();
     emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return context->emulatorState.frame_counter > 2; }));
+    ASSERT_TRUE(TestWait::For([&] { return context->pCore->BoundaryFrame() > 2; }));
     emulator->Pause();
     ASSERT_TRUE(TestWait::For([&] { return emulator->IsEmulationParked(); }));
     GeneralSoundCard* card = context->pSoundManager->getGeneralSound();

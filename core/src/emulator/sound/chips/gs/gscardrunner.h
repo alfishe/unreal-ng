@@ -56,6 +56,7 @@
 ///   bool     sleepQuietEventsBefore(int64_t end); // run every quiet event due before `end` at once and leave
 ///                                                 // nextEvent >= end; false: not now (the runner steps one)
 
+#include "sysdefs.h"  // LiveRead
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -79,6 +80,8 @@ public:
 
     /// Card time now, in the card's unit
     int64_t now() const { return _now; }
+    /// The same, read by a tool from another thread while the card runs (LiveRead: a value one step older is fine)
+    int64_t nowLive() const { return LiveRead(_now); }
     void setNow(int64_t now)
     {
         _now = now;

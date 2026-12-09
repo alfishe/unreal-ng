@@ -987,6 +987,8 @@ private:
     static void UncountCheckpoints(BranchLine& line, size_t from, size_t to);
     /// The active line's journal modes pass to @p to: recording stays recording (ForkAt, SwitchLine)
     void HandOverJournals(BranchLine& from, BranchLine& to);
+    /// The bus journals' open blocks without their growth reserve (a line nothing records on for now)
+    static void ShrinkJournals(BranchLine& line);
     /// The fork checkpoint's tables for @p line from the active line's checkpoint @p index (ForkAt, ImportForkLine)
     void ForkCheckpointTables(size_t index, BranchLine& line, TTDEngineCheckpoint& cp);
     /// An imported branch's fork: @p parent's checkpoint @p index of frame @p forkFrame, the id @p wanted free

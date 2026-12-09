@@ -226,7 +226,7 @@ TEST_F(DebuggerCpuTabs_Test, ACardStopBringsItsTabOnceAndATimeMoveDoesNot)
     ASSERT_TRUE(controller->StartRecording());
     machine->EnableTurboMode();
     machine->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return context->emulatorState.frame_counter > 3; }));
+    ASSERT_TRUE(TestWait::For([&] { return context->pCore->BoundaryFrame() > 3; }));
     machine->Pause();
     ASSERT_TRUE(TestWait::For([&] { return machine->IsEmulationParked(); }));
     EXPECT_FALSE(tabs.followStop()) << "a pause names no CPU";
@@ -278,7 +278,7 @@ TEST_F(DebuggerCpuTabs_Test, AnotherFrontEndsCardStaysInFrontThroughMainSteps)
 
     machine->EnableTurboMode();
     machine->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return context->emulatorState.frame_counter > 2; }));
+    ASSERT_TRUE(TestWait::For([&] { return context->pCore->BoundaryFrame() > 2; }));
     machine->Pause();
     ASSERT_TRUE(TestWait::For([&] { return machine->IsEmulationParked(); }));
 

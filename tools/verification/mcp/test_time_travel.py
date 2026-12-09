@@ -3,8 +3,11 @@
 port events with their context, reverse-continue first per PC, memory-at the machine now, probe frames, the
 timeline, the cause chain, find event, explain frame, diff of two moments, the replay check and the seek check,
 bookmarks with notes and export, branches: list, rename and pin, switch, delete, create with a run, info, prune;
-the recorded input of a lineage"""
+the recorded input of a lineage; the memory activity grid; the session's watch list; the verbs TTD Studio uses
+that the rest leave out (its plan's A5): the replay markers, a step forward by an instruction, a bookmark renamed and
+coloured, the lineage dump loaded back"""
 
+import os
 import re
 import sys
 
@@ -472,6 +475,107 @@ def test_inputs_pairs_the_holds_of_a_lineage(s):
     expect(r.is_error and 'kind' in r.text, 'an unknown kind named', r.text)
     r = s.call('time_travel', {'action': 'branch_delete', 'branch': 'mcp-inputs'})
     expect(not r.is_error, 'the probe deleted', r.text)
+
+def test_activity_grids_the_history(s):
+    # The history of test_record_stop_seek, live (the CPU's mapping kept): the CPU view and the page view
+    r = s.call('time_travel', {'action': 'activity', 'columns': 20, 'rows': 16})
+    v = r.structured
+    expect(not r.is_error and v.get('space') == 'cpu' and len(v.get('rows', [])) == 16, 'the CPU view, 16 bands', r.text)
+    expect(v.get('covered') and v.get('columns', 0) >= 1, 'the index covers the history', v)
+    executed = v.get('grid', {}).get('executed', [])
+    expect(len(executed) == 16 and any(executed), 'some band executed', v)
+    expect('Memory activity' in r.text and 'executed:' in r.text, 'the busiest bands in the text', r.text)
+    r = s.call('time_travel', {'action': 'activity', 'space': 'ram', 'page_rows': 4, 'activity_kinds': 'written'})
+    v = r.structured
+    expect(not r.is_error and v.get('space') == 'ram' and set(v.get('grid', {})) == {'written'},
+           'the page view, written only', r.text)
+    expect(len(v.get('rows', [])) % 4 == 0 and all('page' in x for x in v['rows']), 'four bands per page', v)
+    r = s.call('time_travel', {'action': 'activity', 'rows': 12}, ok=False)
+    expect(r.is_error and 'power of two' in r.text, 'bands: a power of two', r.text)
+
+def test_watches_keep_an_ordered_list(s):
+    s.call('time_travel', {'action': 'watches', 'watch_op': 'clear'})
+    r = s.call('time_travel', {'action': 'watches', 'watch_op': 'add', 'name': 'mcp-lives', 'addr': '0x5C3A'})
+    expect(not r.is_error and [w['name'] for w in r.structured.get('watches', [])] == ['mcp-lives'], 'added', r.text)
+    expect(r.structured['watches'][0].get('range') == 'cpu:0x5C3A:1', 'its memory_series range', r.structured)
+    r = s.call('time_travel', {'action': 'watches', 'watch_op': 'add', 'name': 'mcp-score', 'addr': 0x1800,
+                               'space': 'ram7', 'size': 2, 'watch_format': 'hex', 'position': 0})
+    v = r.structured
+    expect(not r.is_error and [w['name'] for w in v.get('watches', [])] == ['mcp-score', 'mcp-lives'],
+           'the second first', r.text)
+    expect(v['watches'][0].get('page') == 7 and v['watches'][0].get('range') == 'ram7:0x1800:2', 'ram7 split', v)
+    revision = v.get('revision', 0)
+    r = s.call('time_travel', {'action': 'watches', 'watch_op': 'move', 'name': 'mcp-score', 'position': 5})
+    expect([w['name'] for w in r.structured.get('watches', [])] == ['mcp-lives', 'mcp-score'], 'moved last', r.text)
+    expect(r.structured.get('revision', 0) > revision, 'the revision moved', r.structured)
+    r = s.call('time_travel', {'action': 'watches', 'watch_op': 'update', 'name': 'mcp-lives', 'rename': 'mcp-hearts',
+                               'watch_view': 'graph'})
+    expect(r.structured['watches'][0].get('name') == 'mcp-hearts' and r.structured['watches'][0].get('view') == 'graph',
+           'renamed, a graph', r.structured)
+    expect('mcp-hearts' in r.text, 'the list in the text', r.text)
+    r = s.call('time_travel', {'action': 'watches', 'watch_op': 'add', 'name': 'mcp-score', 'addr': 1}, ok=False)
+    expect(r.is_error and 'mcp-score' in r.text, 'a name taken is refused', r.text)
+    r = s.call('time_travel', {'action': 'watches', 'watch_op': 'remove', 'name': 'nope'}, ok=False)
+    expect(r.is_error, 'an unknown name is refused', r.text)
+    # The ranges the answer names read with one memory_series
+    ranges = ', '.join(w['range'] for w in s.call('time_travel', {'action': 'watches'}).structured['watches'])
+    r = s.call('time_travel', {'action': 'memory_series', 'memory_ranges': ranges, 'changes_only': True, 'limit': 10})
+    expect(not r.is_error, 'memory_series reads the watched ranges', r.text)
+    r = s.call('time_travel', {'action': 'watches', 'watch_op': 'clear'})
+    expect(not r.is_error and r.structured.get('count') == 0, 'cleared', r.text)
+
+
+def test_the_studio_verbs_markers_step_forward_bookmark_rename_lineage_dump(s):
+    # TTD Studio (apps/ttd-studio) reads the markers as its replay barriers, steps forward by an instruction for the
+    # cause chain's "after", renames and colours a mark, saves a lineage; every studio action has a verb tested here
+    s.call('time_travel', {'action': 'start'})
+    s.call('control_execution', {'action': 'run_frames', 'frames': 3})
+    s.call('memory_access', {'action': 'write', 'address': '0x9000', 'hex': '01'})
+    s.call('control_execution', {'action': 'run_frames', 'frames': 3})
+    s.call('time_travel', {'action': 'stop'})
+    r = s.call('time_travel', {'action': 'markers'})
+    kinds = [m.get('kind') for m in r.structured.get('markers', [])]
+    expect(not r.is_error and 'debugger_edit' in kinds and 'debugger_edit' in r.text,
+           'a write by a tool while recording is a marker, named in the text', r.text)
+    expect(re.search(r'^\d+ marker\(s\)', r.text) and int(r.text.split()[0]) == r.structured.get('count'),
+           'the count first', r.text)
+
+    first = int(re.search(r'frames (\d+)\.\.', s.call('time_travel', {'action': 'status'}).text).group(1))
+    s.call('time_travel', {'action': 'seek', 'frame': first + 2, 'tinframe': 0})
+    r = s.call('time_travel', {'action': 'step_forward_instruction'})
+    at = r.structured
+    expect(not r.is_error and 'Stepped one instruction forward' in r.text and at.get('frame') == first + 2 and
+           at.get('tinframe', 0) > 0, 'one instruction later in the same frame', r.text)
+    r = s.call('time_travel', {'action': 'step_back_instruction'})
+    expect(not r.is_error and r.structured.get('frame') == first + 2 and
+           r.structured.get('tinframe', 0) < at.get('tinframe', 0), 'and back before that instruction', r.text)
+
+    s.call('time_travel', {'action': 'bookmark_add', 'label': 'mcp-studio', 'frame': first + 2})
+    r = s.call('time_travel', {'action': 'bookmark_note', 'label': 'mcp-studio', 'rename': 'mcp-studio-2', 'color': 3})
+    b = r.structured.get('bookmark', {})
+    expect(not r.is_error and b.get('label') == 'mcp-studio-2' and b.get('color') == 3 and 'mcp-studio-2' in r.text,
+           'renamed and coloured, the new label in the text', r.text)
+    r = s.call('time_travel', {'action': 'bookmark_delete', 'label': 'mcp-studio-2'})
+    expect(not r.is_error, 'removed by the new label', r.text)
+
+    scratch = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'scratch',
+                                            'mcp-time-travel'))
+    os.makedirs(scratch, exist_ok=True)
+    path = os.path.join(scratch, 'lineage.ttd')
+    if os.path.exists(path):
+        os.remove(path)
+    branches = len(s.call('time_travel', {'action': 'branch_list'}).structured.get('branches', []))
+    r = s.call('time_travel', {'action': 'dump', 'path': path, 'lineage': True})
+    expect(not r.is_error and 'lineage' in r.text and os.path.getsize(path) > 0, 'the lineage written', r.text)
+    r = s.call('time_travel', {'action': 'load', 'path': path})
+    expect(not r.is_error, 'loaded back', r.text)
+    loaded = s.call('time_travel', {'action': 'branch_list'})
+    count = len(loaded.structured.get('branches', [])) or 1
+    expect(count <= max(branches, 1), 'the lineage only: no more branches than were there', loaded.text)
+    r = s.call('time_travel', {'action': 'status'})
+    expect(re.search(r'frames \d+\.\.\d+', r.text), 'a history to seek in after the load', r.text)
+    os.remove(path)
+
 
 if __name__ == '__main__':
     sys.exit(main(globals()))

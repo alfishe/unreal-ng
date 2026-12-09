@@ -320,7 +320,9 @@ function(unrealasm_add_tests)
         ${UNREAL_ASM_DIR}/tests/compress_test.cpp
         ${UNREAL_ASM_DIR}/tests/testpaths.cpp
     )
-    target_link_libraries(unreal-asm-tests PRIVATE unreal-asm unreal-asm-tools-common gtest)
+    # unreal-asm-tools-common brings unreal-asm after itself: named here too, it stood twice on the link line
+    # ("ld: warning: ignoring duplicate libraries")
+    target_link_libraries(unreal-asm-tests PRIVATE unreal-asm-tools-common gtest)
     target_include_directories(unreal-asm-tests PRIVATE ${UNREAL_ASM_DIR}/src ${UNREAL_ASM_DIR}/tests)
     # The repository's disk images (testdata/loaders/...) when embedded in unreal-ng; the tests needing them skip outside
     get_filename_component(UNREAL_ASM_REPO_TESTDATA ${UNREAL_ASM_DIR}/../../../../testdata ABSOLUTE)

@@ -2034,7 +2034,12 @@ MemoryBankModeEnum Memory::GetMemoryBankMode(uint8_t bank)
 /// Note: Direct access method. Not shown in any traces, memory counters are not incremented
 /// \param address - Z80 space address
 /// \return 8-bit value from memory on specified address
-uint8_t Memory::DirectReadFromZ80Memory(uint16_t address)
+/// Tools read guest memory live (debugger views, WebAPI, Lua/Python) while the CPU writes it: the worst case is the
+/// byte one write older or newer, the pages live as long as the instance. TSan does not instrument it (UNREAL_NO_TSAN,
+/// as LiveRead): such a read is no report and no wait on the symbolizer, and costs nothing in other builds (the function
+/// is not inlined either way). The emulation thread's own reads through it (screen, ULA fetches) are unseen as well,
+/// as the race_top entry it replaces left them
+UNREAL_NO_TSAN uint8_t Memory::DirectReadFromZ80Memory(uint16_t address)
 {
     uint8_t result = 0x00;
 

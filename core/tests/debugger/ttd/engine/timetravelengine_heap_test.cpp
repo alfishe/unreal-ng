@@ -18,6 +18,7 @@
 
 #include "_helpers/heapcounter.h"
 #include "debugger/ttd/timetravelengine.h"
+#include "debugger/ttd/ttdportjournal.h"
 
 /// A session of a realistic size: 64 pieces (256 KB), 16 of them changing a
 /// few bytes each frame, 2,000 frames, bus reads and markers. The engine's
@@ -129,6 +130,80 @@ TEST(TimeTravelEngineHeap_Test, SmallSessionsToo)
         std::printf("[ heap     ] small: measured %.0f, reported %.0f (%+.1f%%)\n", measured, reported,
                     100.0 * (reported - measured) / measured);
         EXPECT_NEAR(reported, measured, measured * 0.05);
+    }
+}
+
+/// A session with branches: every line's checkpoints, frame table and journals are in the report, not just the active
+/// line's (a loaded file of 50 branches held 40 MB the report left out, 2026-12-05). A line left by a fork gives back
+/// its bus journals' growth reserve: a branch of 24,000 reads held a 768 KB open block for 576 KB of records
+TEST(TimeTravelEngineHeap_Test, EveryBranchIsCounted)
+{
+    if (!HeapCounter::Available())
+        GTEST_SKIP() << "no allocator block sizes on this platform";
+    constexpr uint32_t kPieces = 16;
+    constexpr uint64_t kFramesPerLine = 60;
+    constexpr uint32_t kReadsPerFrame = 400;
+    constexpr int kBranches = 10;
+    for (int pass = 0; pass < 2; ++pass)   // the first pass warms the allocator's own tables
+    {
+        std::vector<uint8_t> mem(size_t(kPieces) * ttd::kTTDPieceSize, 5);
+        struct Counting
+        {
+            Counting() { HeapCounter::Start(); }
+            ~Counting() { HeapCounter::Stop(); }
+        } counting;
+        auto engine = std::make_unique<ttd::TimeTravelEngine>();
+        engine->SetHistoryPolicy({ttd::TTDHistoryMode::Growable, 0, 0});
+        ttd::TTDRegionDesc ram;
+        ram.name = "ram";
+        ram.pieces = kPieces;
+        ram.bytes = kPieces * ttd::kTTDPieceSize;
+        std::string error;
+        ASSERT_TRUE(engine->BeginSession({ram}, {}, error)) << error;
+        uint64_t reads = 0;
+        auto capture = [&](uint64_t f) {
+            ttd::TTDFrameInput in;
+            in.position.frame = f;
+            in.start = f * 69888;
+            const uint32_t piece = static_cast<uint32_t>(f % kPieces);
+            mem[size_t(piece) * ttd::kTTDPieceSize + f % 97]++;
+            in.changed.push_back({0, piece, mem.data() + size_t(piece) * ttd::kTTDPieceSize});
+            if (f == 0)
+                for (uint32_t k = 1; k < kPieces; ++k)
+                    in.changed.push_back({0, k, mem.data() + size_t(k) * ttd::kTTDPieceSize});
+            ASSERT_TRUE(engine->CaptureFrame(in, error)) << error;
+            for (uint32_t k = 0; k < kReadsPerFrame; ++k)
+                engine->AppendBusRead({f, 100 + k * 150, 0xFE, 0x8000, static_cast<uint8_t>(f + k)});
+            reads += kReadsPerFrame;
+        };
+        engine->BusReadsMutable().StartRecording();
+        uint64_t frame = 0;
+        for (; frame < kFramesPerLine; ++frame)
+            capture(frame);
+        // Each branch forks from the line before it, ten frames back, and records on
+        for (int b = 0; b < kBranches; ++b)
+        {
+            const size_t at = engine->CheckpointCount() - 10;
+            const uint64_t forkFrame = engine->Checkpoint(at)->position.frame;
+            uint32_t line = 0;
+            ASSERT_TRUE(engine->ForkAt(at, {0, forkFrame, 0}, line, error)) << error;
+            reads += kReadsPerFrame;   // the fork frame's records, copied
+            for (frame = forkFrame + 1; frame <= forkFrame + kFramesPerLine; ++frame)
+                capture(frame);
+        }
+        HeapCounter::Stop();
+        const double measured = static_cast<double>(HeapCounter::Net());
+        const ttd::TTDEngineHeapBreakdown h = engine->HeapBreakdown();
+        const double reported = static_cast<double>(h.Total() + sizeof(ttd::TimeTravelEngine));
+        if (pass == 0)
+            continue;
+        std::printf("[ heap     ] branches: measured %.0f, reported %.0f (%+.1f%%)\n", measured, reported,
+                    100.0 * (reported - measured) / measured);
+        EXPECT_NEAR(reported, measured, measured * 0.05) << "every line's parts must be in the report";
+        // The records themselves, plus at most one open block's reserve (the active line's)
+        const size_t bound = static_cast<size_t>(reads) * sizeof(ttd::TTDPortRecord) +
+                             ttd::TTDPortJournal::kBlockRecords * sizeof(ttd::TTDPortRecord);
+        EXPECT_LE(h.portReads, bound) << "the lines a fork left keep their open blocks' growth reserve";
     }
 }
 

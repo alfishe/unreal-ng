@@ -41,6 +41,12 @@ void TapeSlot::Attach(Medium& medium)
     tape->AttachImage(medium.Tape(), path, medium.Tape()->formatId);
 }
 
+void TapeSlot::Landed()
+{
+    if (Tape* tape = _context ? _context->pTape : nullptr)
+        tape->StartQueuedTransport();
+}
+
 void TapeSlot::Detach()
 {
     if (Tape* tape = _context ? _context->pTape : nullptr)

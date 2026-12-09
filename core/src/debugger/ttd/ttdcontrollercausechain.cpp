@@ -332,10 +332,10 @@ TTDCauseResult TimeTravelController::QueryCauseChain(const TTDCauseQuery& query)
 
     std::vector<TTDTimelineDevice> devices;
     std::unique_ptr<PortClassifier> ports;
-    auto portText = [&](uint16_t port) {
+    auto portText = [&](uint16_t port, uint16_t pc) {  // a read (IN) by the instruction at pc
         if (!ports)
             ports = std::make_unique<PortClassifier>(_context->pPortDecoder, devices);
-        const int16_t d = ports->DeviceOf(port);
+        const int16_t d = ports->DeviceOf(port, false, PortClassifier::FromPc(pc));
         std::string text = "port " + Hex4(port);
         if (d >= 0 && !devices[size_t(d)].name.empty())
             text += " (" + devices[size_t(d)].name + ")";
@@ -530,7 +530,7 @@ TTDCauseResult TimeTravelController::QueryCauseChain(const TTDCauseQuery& query)
         switch (p.output.kind)
         {
             case TTDCauseKind::Port:
-                link.detail = portText(p.output.port) + " read " + Hex2(value);
+                link.detail = portText(p.output.port, in.pc) + " read " + Hex2(value);
                 break;
             case TTDCauseKind::Return:
                 link.detail = "return address " + Hex4(p.output.leafValue);

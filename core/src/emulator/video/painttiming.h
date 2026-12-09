@@ -40,22 +40,39 @@ public:
         _next = (_next + 1) % kWindow;
     }
 
+    /// The frame `serial` repeated the picture on screen and was not painted (the screen keeps showing it): neither
+    /// painted nor dropped. Frames between it and the last one, neither painted nor repeated, were dropped
+    void Repeated(uint64_t serial)
+    {
+        if (serial == 0)
+            return;
+        std::lock_guard<std::mutex> lock(_mutex);
+        if (serial <= _lastSerial)
+            return;
+        if (_lastSerial != 0)
+            _dropped += serial - _lastSerial - 1;
+        _lastSerial = serial;
+        _repeated++;
+    }
+
     void Reset()
     {
         std::lock_guard<std::mutex> lock(_mutex);
         _lastSerial = 0;
         _painted = 0;
         _dropped = 0;
+        _repeated = 0;
         _errors.clear();
         _next = 0;
     }
 
-    /// presented, shown, dropped, error p50 / p99 / max and timedAt "paint" (nothing while no frame was painted)
+    /// repeated, presented, shown, dropped, error p50 / p99 / max and timedAt "paint" (nothing while no frame was painted)
     void Fill(WindowPresentStats& out) const
     {
         std::vector<double> errors;
         {
             std::lock_guard<std::mutex> lock(_mutex);
+            out.repeated = _repeated;
             if (_painted == 0)
                 return;
             out.presented = out.shown = _painted;
@@ -78,6 +95,7 @@ private:
     uint64_t _lastSerial = 0;
     uint64_t _painted = 0;
     uint64_t _dropped = 0;
+    uint64_t _repeated = 0;
     std::vector<double> _errors;  ///< ms, the last kWindow paints
     size_t _next = 0;
 };

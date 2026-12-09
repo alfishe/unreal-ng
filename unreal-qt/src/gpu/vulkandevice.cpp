@@ -223,6 +223,7 @@ struct VulkanDevice::Impl
     {
         if (result == VK_SUCCESS)
             return true;
+        owner->NoteFailure(where, result);
         if (result == VK_ERROR_DEVICE_LOST)
             owner->MarkLost(where, result);
         return false;
@@ -1198,6 +1199,63 @@ bool VulkanDevice::Enabled(const char* extension) const
 void VulkanDevice::MarkLost(const char* /*where*/, VkResult /*result*/)
 {
     _lost = true;
+}
+
+void VulkanDevice::NoteFailure(const char* where, VkResult result)
+{
+    _failedResult.store(static_cast<int32_t>(result), std::memory_order_relaxed);
+    _failedCall.store(where, std::memory_order_release);
+}
+
+bool VulkanDevice::OutOfMemory() const
+{
+    return _failedCall.load(std::memory_order_acquire) &&
+           _failedResult.load(std::memory_order_relaxed) == VK_ERROR_OUT_OF_DEVICE_MEMORY;
+}
+
+std::string VulkanDevice::LastFailure() const
+{
+    const char* call = _failedCall.load(std::memory_order_acquire);
+    if (!call)
+        return {};
+    const auto result = static_cast<VkResult>(_failedResult.load(std::memory_order_relaxed));
+    const char* name = nullptr;
+    switch (result)
+    {
+        case VK_ERROR_OUT_OF_HOST_MEMORY:
+            name = "VK_ERROR_OUT_OF_HOST_MEMORY";
+            break;
+        case VK_ERROR_OUT_OF_DEVICE_MEMORY:
+            name = "VK_ERROR_OUT_OF_DEVICE_MEMORY";
+            break;
+        case VK_ERROR_INITIALIZATION_FAILED:
+            name = "VK_ERROR_INITIALIZATION_FAILED";
+            break;
+        case VK_ERROR_DEVICE_LOST:
+            name = "VK_ERROR_DEVICE_LOST";
+            break;
+        case VK_ERROR_MEMORY_MAP_FAILED:
+            name = "VK_ERROR_MEMORY_MAP_FAILED";
+            break;
+        case VK_ERROR_FORMAT_NOT_SUPPORTED:
+            name = "VK_ERROR_FORMAT_NOT_SUPPORTED";
+            break;
+        case VK_ERROR_TOO_MANY_OBJECTS:
+            name = "VK_ERROR_TOO_MANY_OBJECTS";
+            break;
+        case VK_ERROR_OUT_OF_POOL_MEMORY:
+            name = "VK_ERROR_OUT_OF_POOL_MEMORY";
+            break;
+        case VK_ERROR_SURFACE_LOST_KHR:
+            name = "VK_ERROR_SURFACE_LOST_KHR";
+            break;
+        case VK_ERROR_OUT_OF_DATE_KHR:
+            name = "VK_ERROR_OUT_OF_DATE_KHR";
+            break;
+        default:
+            break;
+    }
+    return std::string(call) + ": " + (name ? std::string(name) : "VkResult " + std::to_string(result));
 }
 
 std::unique_ptr<Texture> VulkanDevice::CreateTexture(int width, int height, Format format, int mipLevels)

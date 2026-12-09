@@ -21,6 +21,7 @@
 #include "emulator/cpu/z80.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
+#include "emulator/execution/executionarbiter.h"
 #include "emulator/io/keyboard/keyboard.h"
 #include "emulator/io/mouse/mouse.h"
 #include "emulator/memory/memory.h"
@@ -80,6 +81,8 @@ protected:
     std::vector<ttd::TTDInputEvent> JournalOfKind(TTDInputKind kind) const
     {
         std::vector<ttd::TTDInputEvent> result;
+        // the loop records into the journal while the machine runs: read with the CPU held
+        Emulator::CpuHold hold(*_emulator, "the test reads the journal");
         for (const auto& ev : _ttd->GetInputJournal().Events())
             if (ev.kind == kind)
                 result.push_back(ev);
@@ -324,6 +327,11 @@ TEST_F(DebugMouseManager_Test, Recording_JournalsEveryMouseMutationBeforeApplyin
 
 TEST_F(DebugMouseManager_Test, HostMessageCenterInput_JournalledWhileRecording)
 {
+    // The message center delivers on its own thread: a started, paused machine takes the input with the CPU held
+    // (a machine nobody started is driven by its one caller, not by a second thread)
+    _emulator->StartAsync();
+    _emulator->Pause();
+    ASSERT_TRUE(_emulator->WaitForPauseConfirmation(2000));
     ASSERT_TRUE(EnableRecording());
     const std::string id = _emulator->GetId();
 
@@ -336,6 +344,38 @@ TEST_F(DebugMouseManager_Test, HostMessageCenterInput_JournalledWhileRecording)
     ASSERT_EQ(moves.size(), 1u) << "host input goes through the funnel and is journalled";
     EXPECT_EQ(moves[0].dx, 4);
     EXPECT_EQ(JournalOfKind(TTDInputKind::MouseButtons).size(), 1u);
+}
+
+TEST_F(DebugMouseManager_Test, HostInputOnAPausedMachineWaitsOutAnotherCommand)
+{
+    // Another thread's command holds the CPU of the paused machine (a TTD read): the host's button is applied once it
+    // ends, with the machine still paused, not queued for a resume that never comes (lost under load, 1 in thousands)
+    _emulator->StartAsync();
+    _emulator->Pause();
+    ASSERT_TRUE(_emulator->WaitForPauseConfirmation(2000));
+    ASSERT_TRUE(EnableRecording());
+    execution::HoldToken hold = _emulator->GetArbiter().BeginHold(
+        execution::Requester{execution::Origin::Internal, {}}, "test hold",
+        execution::Clock::now() + TestWait::Scaled(std::chrono::milliseconds(2000)));
+    ASSERT_TRUE(hold.Valid());
+
+    std::atomic<bool> started{false};
+    std::atomic<bool> returned{false};
+    std::thread host([&] {
+        started = true;
+        _manager->ApplyHostButtons(0xFE);
+        returned = true;
+    });
+    EXPECT_TRUE(TestWait::For([&] { return started.load(); }));  // not ASSERT: the thread is joined below
+    // The race happened: the input met the held CPU and waits for it (it returned at once when it queued)
+    const bool returnedWhileHeld = TestWait::For([&] { return returned.load(); }, std::chrono::milliseconds(50));
+    EXPECT_EQ(_mouse->GetButtons(), 0xFF) << "nothing applied while the CPU is held";
+    _emulator->GetArbiter().EndHold(hold);
+    host.join();
+    EXPECT_FALSE(returnedWhileHeld) << "the input waits for the held CPU";
+    EXPECT_TRUE(_emulator->IsPaused());
+    EXPECT_EQ(_mouse->GetButtons(), 0xFE) << "applied on the paused machine";
+    EXPECT_EQ(JournalOfKind(TTDInputKind::MouseButtons).size(), 1u) << "and journalled";
 }
 
 /// endregion </Replay guard and journal>

@@ -153,6 +153,13 @@ struct TTDBookmarksPublished
     uint64_t revision = 0;
 };
 
+/// The watch list as the ttd.watches topic shows it (TTD Studio G5)
+struct TTDWatchesPublished
+{
+    uint64_t count = 0;
+    uint64_t revision = 0;
+};
+
 class ITimeTravelHooks
 {
 public:
@@ -266,6 +273,9 @@ public:
     /// The bookmarks' count and revision (every add, edit, removal moves it): no lock the machine holds, so the
     /// ttd.bookmarks topic reads it at any rate; the list itself is GET .../ttd/bookmarks
     virtual TTDBookmarksPublished PublishedBookmarks() const = 0;
+    /// The watch list's count and revision (every edit, a load moves it): an atomic read, so the ttd.watches topic
+    /// reads it at any rate; the list itself is GET .../ttd/watches
+    virtual TTDWatchesPublished PublishedWatches() const = 0;
     /// Empty when @p action may run now; otherwise one sentence saying why not
     virtual std::string RecordingGuard(TTDGuardedAction action) const = 0;
     /// Time travel is not available for this instance (a ZX-Poly member); empty: available

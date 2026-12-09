@@ -128,7 +128,7 @@ TEST(PcHistoryPane_Test, ARefreshNeverWaitsForABusyMachine)
     ASSERT_NE(emulator, nullptr);
     EmulatorContext* context = emulator->GetContext();
     emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return context->emulatorState.frame_counter > 1; }));
+    ASSERT_TRUE(TestWait::For([&] { return context->pCore->BoundaryFrame() > 1; }));
     emulator->Pause();
     ASSERT_TRUE(TestWait::For([&] { return emulator->IsPaused() && emulator->IsEmulationParked(); }));
     for (uint16_t a = 0x8000; a < 0x8010; ++a)

@@ -72,6 +72,16 @@ the profile, about 20 % less frame time. Local and agent builds stay without it;
 holding up the Linux build and tests, but an agent sees it before the commit rather than an hour later. A count below
 its baseline prints a reminder to lower the baseline in the same change. `UNREAL_NO_LINT=1` skips the checks.
 
+`build.sh` **lists the warnings of the build at the end** ([`listwarnings.py`](listwarnings.py)): the output goes on as it
+comes, then `== N warnings` with each compiler or linker warning once (gcc, clang, Apple ld, lld, MSVC). The project
+builds with zero warnings, so a listed one is fixed before the commit; the exit status stays ninja's. Host noise that is
+not the project's, such as Apple ld's "built for newer macOS" on every Homebrew library (openssl@3, c-ares), is in
+[`warnings-ignore.txt`](warnings-ignore.txt) (Python regular expressions, one a line) and is not listed: add a pattern
+there only for what comes from the host, never for the project's code or CMake. `docker/linux/build.sh` lists them the
+same way. Only what this run compiled or linked prints a warning (a ccache hit replays it, an object ninja skipped
+does not): a full build of a new worktree or directory shows them all. On a terminal ninja's progress lines overwrite
+each other, as ninja's own do.
+
 ### How an agent should call them
 
 Run the command and **wait for it to finish** - the slot is held exactly as long as the
@@ -174,7 +184,8 @@ gcc and clang off Apple link with **lld** when it is installed (`cmake/Linker.cm
 log says `Linker: lld`): Linux (`apt install lld`) and MinGW (MSYS2's `mingw64/bin/ld.lld`). MSVC links with
 **lld-link** when CMake is 3.29+ and LLVM is installed (`C:/Program Files/LLVM/bin`, or Visual Studio's clang tools; the
 log says `Linker: lld-link (<path>)`). Left alone: macOS (`ld64.lld` was no faster than Apple's `ld`) and LTO builds
-(gcc's LTO needs GNU ld's plugin, MSVC's `/GL` needs `link.exe`; the release packages keep their linker).
+(gcc's LTO needs GNU ld's plugin, MSVC's `/GL` needs `link.exe`; the release packages keep their linker), and MSVC
+sanitizer builds (`-DSANITIZE=address`: cl leaves the ASan runtime to `link.exe`, `lld-link` does not find it).
 `-DUNREAL_LLD=OFF` keeps the system's linker.
 
 `core-tests` lists its tests for ctest only when ctest runs (`gtest_discover_tests(... DISCOVERY_MODE PRE_TEST)`): as a

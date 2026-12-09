@@ -1,5 +1,7 @@
 #include "mouse.h"
 
+#include "sysdefs.h"
+
 #include <cstring>
 #include <type_traits>
 
@@ -60,7 +62,7 @@ bool Mouse::IsMouseInUse() const
         return false;
     // Nobody reads it, or not lately (the 128K ROM, a menu without a mouse driver, TR-DOS)
     const uint64_t last = _lastPollFrame.load(std::memory_order_relaxed);
-    const uint64_t frame = _context->emulatorState.frame_counter;
+    const uint64_t frame = LiveRead(_context->emulatorState.frame_counter);  // a status read of a running machine
     return last != kNeverPolled && frame >= last && frame - last <= kPolledWithinFrames;
 }
 

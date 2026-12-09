@@ -20,6 +20,8 @@
 
 #include <cstdint>
 
+#include "sysdefs.h"  // LiveRead
+
 #include "emulator/sound/mixerchannel.h"
 
 class NeoGSSound
@@ -53,6 +55,8 @@ public:
     void setVolume(int channel, uint8_t value) { _volume[channel & 7] = static_cast<uint8_t>(value & 0x3F); }
     uint8_t volume(int channel) const { return _volume[channel & 7]; }
     uint8_t sample(int channel) const { return _sample[channel & 7]; }
+    /// The same, read by a tool from another thread while the card runs (LiveRead: a value one step older is fine)
+    uint8_t sampleLive(int channel) const { return LiveRead(_sample[channel & 7]); }
     void setSampleRaw(int channel, uint8_t value) { _sample[channel & 7] = value; }
 
     /// One side of the mix as the FPGA computes it (16-bit two's complement)

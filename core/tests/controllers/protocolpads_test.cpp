@@ -98,7 +98,9 @@ std::vector<uint8_t> SwitchReport(uint8_t id)
 
 /// A Switch pad that answers its setup as SDL expects (SwitchProtocol): the USB commands with 0x81, the device info
 /// with its type, an SPI read with its address and unset flash, vibration and the input mode with an acknowledgement.
-/// The answers go back through ProtocolPads::Input, as the backend's reading thread passes them
+/// The answers go back through ProtocolPads::Input on the test's thread (Deliver), which plays the backend's reading
+/// thread: Input, Add, Remove and Clear share that one thread (protocolpads.h). An answer given from the pump's
+/// writing thread would let Clear free a device that Input is still reading
 class FakeSwitch
 {
 public:
@@ -128,8 +130,27 @@ public:
     }
     bool HasRumble(const std::array<uint8_t, 8>& rumble)
     {
+        Deliver();
         const auto all = Rumbles();
         return std::find(all.begin(), all.end(), rumble) != all.end();
+    }
+
+    /// The answers so far passed to ProtocolPads::Input, as the reading thread would
+    void Deliver()
+    {
+        std::vector<std::vector<uint8_t>> replies;
+        {
+            std::lock_guard<std::mutex> lock(_mutex);
+            replies.swap(_replies);
+        }
+        for (const std::vector<uint8_t>& reply : replies)
+            _pads.Input(_key, reply.data(), reply.size());
+    }
+    /// The setup is through: the answers delivered so far took the pump to its last command (for TestWait::For)
+    bool SetUp()
+    {
+        Deliver();
+        return setUp.load();
     }
 
     std::atomic<bool> setUp{false};
@@ -169,7 +190,10 @@ private:
                 reply.clear();  // the player lights: no answer needed
         }
         if (!reply.empty())
-            _pads.Input(_key, reply.data(), reply.size());
+        {
+            std::lock_guard<std::mutex> lock(_mutex);
+            _replies.push_back(std::move(reply));
+        }
         if (report[0] == 0x01 && report[10] == 0x03)
             setUp = true;
         return true;
@@ -180,6 +204,7 @@ private:
     uint8_t _type;
     std::mutex _mutex;
     std::vector<std::vector<uint8_t>> _writes;
+    std::vector<std::vector<uint8_t>> _replies;  ///< answered on the pump's thread, delivered on the test's
 };
 
 /// Declared after the fakes: the pads go (their pumps' final writes) before the fakes do, even when an ASSERT returns
@@ -353,7 +378,7 @@ TEST(ProtocolPads_Test, JoyConsPairAndRumbleWithTheirSidesHdFrequencies)
     left.Give(first);
     ASSERT_TRUE(pads.Add(std::move(first)));
     EXPECT_EQ(sink.Events(), (std::vector<std::string>{"+bt:057e:2006:l"}));
-    ASSERT_TRUE(TestWait::For([&] { return left.setUp.load(); }));
+    ASSERT_TRUE(TestWait::For([&] { return left.SetUp(); }));
 
     ProtocolPads::Endpoint second = MakeEndpoint("R", "bt:057e:2007:r", 0x2007, true);
     right.Give(second);
@@ -365,7 +390,7 @@ TEST(ProtocolPads_Test, JoyConsPairAndRumbleWithTheirSidesHdFrequencies)
     EXPECT_TRUE(pads.Has(pair));
     EXPECT_FALSE(pads.Has("bt:057e:2006:l"));
     EXPECT_EQ(pads.Player(pair), 1);
-    ASSERT_TRUE(TestWait::For([&] { return right.setUp.load(); }));
+    ASSERT_TRUE(TestWait::For([&] { return right.SetUp(); }));
 
     // The left half's buttons go out under the pair's id, as the Pro layout's left side (its setup's replies, 0x21
     // reports with the sticks, went out under its own id while it was alone)
@@ -422,14 +447,14 @@ TEST(ProtocolPads_Test, ChargingGripHalvesBecomeAPairByTheirDeviceInfo)
     pads.Input("1", report.data(), report.size());
     EXPECT_TRUE(sink.controls.empty()) << "its input is dropped while its side is unknown";
     left.hold = false;
-    ASSERT_TRUE(TestWait::For([&] { return left.setUp.load(); }));
+    ASSERT_TRUE(TestWait::For([&] { return left.SetUp(); }));
     EXPECT_EQ(sink.Events(), (std::vector<std::string>{"+usb:057e:200e:0100:g"}));
     EXPECT_EQ(sink.names["usb:057e:200e:0100:g"], "Joy-Con (L)");
 
     ProtocolPads::Endpoint second = MakeEndpoint("2", "usb:057e:200e:0100:g#2", 0x200E, false);
     right.Give(second);
     ASSERT_TRUE(pads.Add(std::move(second)));
-    ASSERT_TRUE(TestWait::For([&] { return right.setUp.load(); }));
+    ASSERT_TRUE(TestWait::For([&] { return right.SetUp(); }));
     const std::string pair = "usb:057e:200e:0100:g+usb:057e:200e:0100:g#2";
     EXPECT_EQ(sink.Events(), (std::vector<std::string>{"-usb:057e:200e:0100:g", "+" + pair}));
     EXPECT_EQ(pads.DeviceCount(), 1u);

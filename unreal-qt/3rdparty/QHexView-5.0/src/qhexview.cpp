@@ -137,6 +137,15 @@ void QHexView::setDelegate(QHexDelegate* rd) {
     this->checkAndUpdate();
 }
 
+// unreal-ng: ~QWidget deletes the children (the document when the view owns it, the metadata, the cursor) after this
+// view's own part is gone; the document emits modifiedChanged as its undo stack clears, and the slot ran on that
+// half-destroyed view (UBSan: member call on an object of type QWidget). Only children: a document owned elsewhere
+// may be gone already, and it is not deleted inside ~QWidget
+QHexView::~QHexView() {
+    for(QObject* child : this->children())
+        QObject::disconnect(child, nullptr, this, nullptr);
+}
+
 void QHexView::setDocument(QHexDocument* doc) {
     if(!doc)
         doc = QHexDocument::fromMemory<QMemoryBuffer>(QByteArray(), this);

@@ -18,7 +18,7 @@
 ///   per-channel factor (scanline, rounded corners, vignette; 128 = 1.0). Built once per output size
 ///   and profile, with whatever float math; the result is integers both backends read.
 /// An output pixel is min(255, graded * factor / 128) per channel: compose() on the CPU, the shader kCompositionShader
-/// on the GPU. CRTProfile::None is the plain picture (a nearest scale, factor 1.0) through the same tables. Every value in that product is an integer below 2^24, exact in a float, so the GPU cannot round
+/// on the GPU. CRTProfile::None is the plain picture (a nearest scale, factor 1.0) through the same tables (the CPU reads their column and row maps). Every value in that product is an integer below 2^24, exact in a float, so the GPU cannot round
 /// differently.
 class CRTRenderer
 {
@@ -79,6 +79,10 @@ private:
 
     std::vector<uint8_t> _index;
     std::vector<uint8_t> _factor;
+    // The plain picture's nearest scale, the same pixels as _index: its source column per output column and its
+    // source row per output row (composePlain reads these, not 4 bytes of _index per pixel)
+    std::vector<uint16_t> _plainColumns;
+    std::vector<uint16_t> _plainRows;
     std::vector<uint8_t> _graded;
 
     // Grading, rebuilt with the profile: per-value tables and the integer constants

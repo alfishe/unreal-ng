@@ -67,6 +67,11 @@ public:
     /// The medium goes out; drop every pointer to it
     virtual void Detach() = 0;
 
+    /// After Attach, at the frame boundary that applied it, out of the manager's lock: what waited for the medium
+    /// acts now (a queued tape play). Attach runs under that lock, and the TTD session (its lock, then the media
+    /// versions) must not be entered from there
+    virtual void Landed() {}
+
     /// A transfer is in flight (a multi-block read, a sector write): a swap
     /// waits for the next frame
     virtual bool IsBusy() const { return false; }

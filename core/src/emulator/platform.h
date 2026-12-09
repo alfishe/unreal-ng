@@ -1315,6 +1315,17 @@ struct EmulatorState
             return baseT * multiplier;
         return static_cast<uint32_t>(static_cast<uint64_t>(baseT) * multiplier / hw_clock_den_applied);
     }
+    /// The same, read by a tool from another thread while the machine runs (LiveRead: a frame start may apply a queued
+    /// clock change under the reader, which then sees the old or the new clock)
+    uint32_t BaseToCpuTLive(uint32_t baseT) const
+    {
+        const uint8_t live = LiveRead(current_z80_frequency_multiplier);
+        const uint32_t multiplier = live ? live : 1u;
+        const uint8_t den = LiveRead(hw_clock_den_applied);
+        if (den <= 1)
+            return baseT * multiplier;
+        return static_cast<uint32_t>(static_cast<uint64_t>(baseT) * multiplier / den);
+    }
 
     /// Base (raster) T-state of the in-frame CPU position `t`: what the ULA / video and the frame counters see
     uint32_t CpuToBaseT(uint32_t t) const
@@ -1341,6 +1352,14 @@ struct EmulatorState
         if (hw_turbo_ratio_applied <= 1) [[likely]]
             return current_z80_frequency_multiplier;
         return static_cast<uint8_t>(current_z80_frequency_multiplier / hw_turbo_ratio_applied);
+    }
+    /// The same, read by a tool from another thread while the machine runs (LiveRead: the frame start may change
+    /// it under the reader, which then sees the old or the new multiplier)
+    uint8_t HostSpeedMultiplierLive() const
+    {
+        const uint8_t multiplier = LiveRead(current_z80_frequency_multiplier);
+        const uint8_t ratio = LiveRead(hw_turbo_ratio_applied);
+        return ratio <= 1 ? multiplier : static_cast<uint8_t>(multiplier / ratio);
     }
 
     /// Descale a CPU T-state position into the audio time base: under a
@@ -1373,14 +1392,19 @@ struct EmulatorState
     /// grows monotonically through every switch (B4)
     uint32_t TtdUnitsPerTState() const
     {
+        return TtdUnitsPerTState(ttd_clock_units, hw_turbo_ratio_applied, hw_clock_den_applied);
+    }
+    /// The same from the three fields as given (a reader on another thread passes them read live)
+    static uint32_t TtdUnitsPerTState(uint8_t clockUnits, uint8_t ratioApplied, uint8_t denApplied)
+    {
         // Hot path (every journaled write): units is a multiple of every ratio
         // the model selects, so the division is exact. Machines at the base
         // clock (every machine without a turbo) never divide
-        const uint32_t units = ttd_clock_units ? ttd_clock_units : 1;
-        if (hw_turbo_ratio_applied <= 1 && hw_clock_den_applied <= 1) [[likely]]
+        const uint32_t units = clockUnits ? clockUnits : 1;
+        if (ratioApplied <= 1 && denApplied <= 1) [[likely]]
             return units;
-        const uint32_t ratio = hw_turbo_ratio_applied ? hw_turbo_ratio_applied : 1u;
-        const uint32_t perT = units * ClockDen() / ratio;
+        const uint32_t ratio = ratioApplied ? ratioApplied : 1u;
+        const uint32_t perT = units * (denApplied > 1 ? denApplied : 1u) / ratio;
         return perT ? perT : 1;
     }
 

@@ -524,6 +524,7 @@ inline StateNode PresentReport(const WindowPresentStats& p)
     node["presented"] = p.presented;
     node["shown"] = p.shown;
     node["dropped"] = p.dropped;
+    node["repeated"] = p.repeated;
     node["late"] = p.late;
     StateNode slot = StateNode::Object();
     slot["held"] = p.held;

@@ -66,20 +66,35 @@ void MouseManager::AddSink(IMouseSink* sink)
 
 void MouseManager::RemoveSink(IMouseSink* sink)
 {
-    std::lock_guard<std::mutex> lock(_mutex);
+    std::unique_lock<std::mutex> lock(_mutex);
     _sinks.erase(std::remove(_sinks.begin(), _sinks.end(), sink), _sinks.end());
+    // A dispatch that copied the list before the erase may still call the sink: its owner frees it once this returns
+    _dispatchDone.wait(lock, [this] { return _dispatching == 0; });
 }
 
-std::vector<IMouseSink*> MouseManager::Sinks() const
+MouseManager::SinkList::SinkList(const MouseManager& owner) : _owner(owner)
 {
-    std::lock_guard<std::mutex> lock(_mutex);
-    return _sinks;
+    std::lock_guard<std::mutex> lock(_owner._mutex);
+    _sinks = _owner._sinks;
+    _owner._dispatching++;
+}
+
+MouseManager::SinkList::~SinkList()
+{
+    std::lock_guard<std::mutex> lock(_owner._mutex);
+    if (--_owner._dispatching == 0)
+        _owner._dispatchDone.notify_all();
+}
+
+MouseManager::SinkList MouseManager::Sinks() const
+{
+    return SinkList(*this);
 }
 
 bool MouseManager::HasMouseDevice() const
 {
     // Out of the lock: a sink asks the port decoder (IsMouseWired)
-    const std::vector<IMouseSink*> sinks = Sinks();
+    const SinkList sinks = Sinks();
     return std::any_of(sinks.begin(), sinks.end(),
                        [](const IMouseSink* sink) { return sink->IsMouseWired() && sink->IsMouseFitted(); });
 }
@@ -111,7 +126,7 @@ std::optional<MouseDeviceStatus> MouseManager::DescribeDevice(const std::string&
 
 bool MouseManager::HasUnreadMotion() const
 {
-    const std::vector<IMouseSink*> sinks = Sinks();
+    const SinkList sinks = Sinks();
     return std::any_of(sinks.begin(), sinks.end(), [](const IMouseSink* sink) {
         return sink->IsMouseWired() && sink->IsMouseFitted() && sink->IsMouseInUse() && sink->HasUnreadMotion();
     });
@@ -129,11 +144,7 @@ int MouseManager::MotionStepLimit() const
 bool MouseManager::IsMouseInUse() const
 {
     // The sinks are copied out of the lock: a sink asks the port decoder, which may ask back
-    std::vector<IMouseSink*> sinks;
-    {
-        std::lock_guard<std::mutex> lock(_mutex);
-        sinks = _sinks;
-    }
+    const SinkList sinks = Sinks();
     return std::any_of(sinks.begin(), sinks.end(), [](const IMouseSink* sink) { return sink->IsMouseInUse(); });
 }
 
@@ -146,45 +157,25 @@ bool MouseManager::IsMouseInUse() const
 
 void MouseManager::ApplyMotion(int dx, int dy)
 {
-    std::vector<IMouseSink*> sinks;
-    {
-        std::lock_guard<std::mutex> lock(_mutex);
-        sinks = _sinks;
-    }
-    for (IMouseSink* sink : sinks)
+    for (IMouseSink* sink : Sinks())
         sink->OnMouseMotion(dx, dy);
 }
 
 void MouseManager::ApplyButtons(uint8_t activeLowMask)
 {
-    std::vector<IMouseSink*> sinks;
-    {
-        std::lock_guard<std::mutex> lock(_mutex);
-        sinks = _sinks;
-    }
-    for (IMouseSink* sink : sinks)
+    for (IMouseSink* sink : Sinks())
         sink->OnMouseButtons(activeLowMask);
 }
 
 void MouseManager::ApplyWheel(int steps)
 {
-    std::vector<IMouseSink*> sinks;
-    {
-        std::lock_guard<std::mutex> lock(_mutex);
-        sinks = _sinks;
-    }
-    for (IMouseSink* sink : sinks)
+    for (IMouseSink* sink : Sinks())
         sink->OnMouseWheel(steps);
 }
 
 void MouseManager::ApplyCounters(uint8_t x, uint8_t y)
 {
-    std::vector<IMouseSink*> sinks;
-    {
-        std::lock_guard<std::mutex> lock(_mutex);
-        sinks = _sinks;
-    }
-    for (IMouseSink* sink : sinks)
+    for (IMouseSink* sink : Sinks())
         sink->OnMouseCounters(x, y);
 }
 

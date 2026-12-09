@@ -66,7 +66,130 @@ TEST_F(VideoUtilsCopy_Test, ExactCopy_FramebufferSize)
     verifyCopy(352 * 288 * 4 - 4);
 }
 
+/// A copy that tells whether the source equals the frame before: exact copy, no overrun, and a difference in any
+/// byte (each 1 KB block's first and last, the SIMD tail, the scalar tail) is seen
+TEST_F(VideoUtilsCopy_Test, CopyCompare_SeesADifferenceInAnyByte)
+{
+    constexpr uint8_t guard = 0xA5;
+    auto check = [&](size_t bytes, size_t at) {
+        std::vector<uint8_t> src(bytes);
+        for (size_t i = 0; i < bytes; i++)
+            src[i] = static_cast<uint8_t>((i * 31 + 7) & 0xFF);
+        std::vector<uint8_t> previous = src;
+        if (at < bytes)
+            previous[at] ^= 0x01;
+        std::vector<uint8_t> dst(bytes + 64, guard);
+        const bool same = VideoUtils::CopyFrameBufferCompare(dst.data(), src.data(), previous.data(), bytes);
+        EXPECT_EQ(same, at >= bytes) << "size " << bytes << ", difference at " << at;
+        ASSERT_EQ(memcmp(dst.data(), src.data(), bytes), 0) << "copy mismatch, size " << bytes << ", at " << at;
+        for (size_t i = bytes; i < bytes + 64; i++)
+            ASSERT_EQ(dst[i], guard) << "overrun, size " << bytes << ", at " << at;
+    };
+    for (size_t bytes : {size_t(0), size_t(1), size_t(7), size_t(63), size_t(64), size_t(65), size_t(191), size_t(1087)})
+    {
+        check(bytes, SIZE_MAX);
+        for (size_t at = 0; at < bytes; at++)
+            check(bytes, at);
+    }
+    const size_t frame = 352 * 288 * 4;
+    for (size_t bytes : {frame, frame - 4})
+        for (size_t at : {SIZE_MAX, size_t(0), size_t(1023), size_t(1024), bytes / 2, bytes - 65, bytes - 1})
+            check(bytes, at);
+}
+
 /// endregion </VideoUtils::CopyFrameBuffer>
+
+/// region <VideoUtils::FrameBuffersEqual>
+
+namespace
+{
+using EqualFn = bool (*)(const uint8_t*, const uint8_t*, size_t);
+
+constexpr size_t kSimdBlock = VideoUtils::kEqualBlock;
+constexpr size_t kByteTail = sizeof(uint64_t) - 1;
+constexpr size_t kMaxSize = 3 * kSimdBlock + 2 * sizeof(uint64_t) + kByteTail;  // blocks, words and a byte tail
+constexpr size_t kMaxOffset = 15;       // start offsets up to one 16-byte lane
+constexpr int kBitsPerByte = 8;
+constexpr size_t kFrameBytes = 352 * 288 * sizeof(uint32_t);  // a full ZX framebuffer, RGBA
+
+uint8_t patternByte(size_t i)
+{
+    constexpr size_t kMul = 37, kAdd = 11;
+    return static_cast<uint8_t>(i * kMul + kAdd);
+}
+
+// Every size up to kMaxSize at every start offset: equal buffers compare equal, and a single flipped bit at any
+// position (SIMD body, 8-byte words, byte tail) and any bit compares unequal
+void checkEveryPosition(EqualFn equal)
+{
+    constexpr size_t kPastEnd = 1;  // the byte past the end, changed to show it is not read
+    std::vector<uint8_t> a(kMaxSize + kMaxOffset + kPastEnd), b(a.size());
+    for (size_t i = 0; i < a.size(); i++)
+        a[i] = b[i] = patternByte(i);
+
+    for (size_t offset = 0; offset <= kMaxOffset; offset++)
+    {
+        for (size_t size = 0; size <= kMaxSize; size++)
+        {
+            const uint8_t* pa = a.data() + offset;
+            uint8_t* pb = b.data() + offset;
+            ASSERT_TRUE(equal(pa, pb, size)) << "offset " << offset << " size " << size;
+            for (size_t at = 0; at < size; at++)
+            {
+                for (int bit = 0; bit < kBitsPerByte; bit++)
+                {
+                    pb[at] ^= static_cast<uint8_t>(1u << bit);
+                    const bool same = equal(pa, pb, size);
+                    pb[at] ^= static_cast<uint8_t>(1u << bit);
+                    ASSERT_FALSE(same) << "offset " << offset << " size " << size << " at " << at << " bit " << bit;
+                }
+            }
+            // A difference just past the end is not looked at
+            pb[size] ^= 1;
+            ASSERT_TRUE(equal(pa, pb, size)) << "offset " << offset << " size " << size << " (byte past the end)";
+            pb[size] ^= 1;
+        }
+    }
+}
+}  // namespace
+
+TEST(VideoUtilsEqual_Test, EveryPositionAndSize)
+{
+    checkEveryPosition(&VideoUtils::FrameBuffersEqual);
+}
+
+TEST(VideoUtilsEqual_Test, ScalarFallbackEveryPositionAndSize)
+{
+    checkEveryPosition(&VideoUtils::FrameBuffersEqualScalar);
+}
+
+#if defined(USE_SSE2) || defined(USE_NEON)
+TEST(VideoUtilsEqual_Test, BaselineSimdEveryPositionAndSize)
+{
+    checkEveryPosition(&VideoUtils::FrameBuffersEqualSimd);
+}
+#endif
+
+
+TEST(VideoUtilsEqual_Test, FullFrameMatchesMemcmp)
+{
+    std::vector<uint8_t> a(kFrameBytes), b(kFrameBytes);
+    for (size_t i = 0; i < a.size(); i++)
+        a[i] = b[i] = patternByte(i);
+    EXPECT_TRUE(VideoUtils::FrameBuffersEqual(a.data(), b.data(), kFrameBytes));
+    EXPECT_TRUE(VideoUtils::FrameBuffersEqual(a.data(), a.data(), kFrameBytes));  // same buffer
+
+    for (const size_t at : {size_t{0}, kFrameBytes / 2, kFrameBytes - 1})
+    {
+        b[at] ^= 0x80;
+        EXPECT_FALSE(VideoUtils::FrameBuffersEqual(a.data(), b.data(), kFrameBytes)) << "at " << at;
+        EXPECT_FALSE(VideoUtils::FrameBuffersEqualScalar(a.data(), b.data(), kFrameBytes)) << "at " << at;
+        EXPECT_NE(std::memcmp(a.data(), b.data(), kFrameBytes), 0);
+        b[at] ^= 0x80;
+    }
+}
+
+/// endregion </VideoUtils::FrameBuffersEqual>
 
 /// region <Screen presentation latch>
 

@@ -87,6 +87,11 @@ measuring, done and left): [xtensa-jit-guide.md](xtensa-jit-guide.md).
   it in the window.
 - [x] Quake II core 0.05 and the 2026-12-02 package (game repo `b2a1ef5`): `kVersion` `0x51010005`, the haptic
   profile matches the new SPG ([quake2.md](quake2.md) §8.5).
+- [x] Quake II, the 2026-12-05 package (game repo `62d2a4b`: maps in the core's SDRAM): a second haptic profile
+  document with the addresses 0x2604 higher; base1 -> base2 -> base3, save / load on base3, base2, train with no
+  error, 30 fps ([quake2.md](quake2.md) §8.6).
+- [ ] Quake II input: a key tapped while the launcher writes the Evo card (`save`, about 0.4 s) did not reach the game;
+  check whether the board's PS/2 queue keeps it ([quake2.md](quake2.md) §8.6).
 - [ ] Quake II draw cost: refit on core 0.05's `tb_gpu`, which puts the scan-out on the SDRAM arbiter
   ([quake2.md](quake2.md) §8.4, §8.5).
 - [x] Quake II game package of 2026-11-28 (game repo `ac46d61`, core 0.04, `Q2HOT.ELF` through `code_ram`, own

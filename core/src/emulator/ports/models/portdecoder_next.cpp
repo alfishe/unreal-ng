@@ -42,6 +42,11 @@ PortDecoder_Next::PortDecoder_Next(EmulatorContext* context) : PortDecoder_Spect
     }
     _extendedInput.SetCancelMatrixEntries([this]() { return (_board->Stored(0x68) & 0x10) != 0; });
     _extendedInput.SetClock([this]() { return Now28(); });
+    _extendedInput.SetLiveClock([this]() { return LiveNow28(); });
+    _extendedInput.SetOnMachineThread([this]() {
+        Emulator* emulator = _context->pEmulator;
+        return emulator == nullptr || emulator->GetArbiter().IsLoopThread() || emulator->GetArbiter().HoldsCpu();
+    });
     // the picture follows the beam: a video register written by the program applies from the line the beam is on
     // (the copper first: its MOVEs that are due come before the program's write, as the bus gives the copper the clock it asks for)
     _board->SetBeforeCpuWrite([this]() {
@@ -1763,6 +1768,19 @@ uint64_t PortDecoder_Next::Now28() const
         return static_cast<uint64_t>(_state->t_states) * 8 + cpu;
     }
     return static_cast<uint64_t>(Now() * 8.0);
+}
+
+uint64_t PortDecoder_Next::LiveNow28() const
+{
+    // Now28 from another thread: the machine's clock read live (LiveRead), the same value as Now28 gives at that moment
+    const uint8_t stored = LiveRead(_state->current_z80_frequency_multiplier);
+    const uint32_t multiplier = stored ? stored : 1u;
+    const Z80* z80 = _context->pCore ? _context->pCore->GetZ80() : nullptr;
+    const uint64_t frameStart = LiveRead(_state->t_states);
+    const uint32_t t = z80 ? LiveRead(z80->tt) >> 8 : 0;
+    if ((multiplier & (multiplier - 1)) == 0)
+        return frameStart * 8 + ((static_cast<uint64_t>(t) << 3) >> std::countr_zero(multiplier));
+    return static_cast<uint64_t>((static_cast<double>(frameStart) + static_cast<double>(t) / multiplier) * 8.0);
 }
 
 double PortDecoder_Next::Now() const

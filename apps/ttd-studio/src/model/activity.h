@@ -79,6 +79,11 @@ public:
     {
         return _buckets;
     }
+    /// DefaultCounters of the bucket answer, worked out once per answer (the timeline asks for it on every paint)
+    [[nodiscard]] const QStringList& DefaultCounterIds() const
+    {
+        return _defaultCounters;
+    }
     /// Why nothing is asked now ("" when calls may go)
     [[nodiscard]] QString Waiting() const;
     /// A call is out or a window waits to settle
@@ -107,6 +112,7 @@ private:
     Connection& _connection;
     TimelineAnswer _phases;
     TimelineAnswer _buckets;
+    QStringList _defaultCounters{DefaultCounters({})};
     QString _phasesKey;   // the lineage the phases belong to ("" none)
     QString _bucketsKey;  // the lineage the buckets belong to
     QString _lineage;     // the lineage now
@@ -118,6 +124,7 @@ private:
     qint64 _askedTo = -1;
     int _askedColumns = 0;
     bool _inFlight = false;
+    quint64 _generation = 0;  // the session's attach the call in flight belongs to (another attach drops it)
     int _requests = 0;
     QTimer _settle;
 };

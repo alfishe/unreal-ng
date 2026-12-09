@@ -202,6 +202,11 @@ public:
     virtual void Finish() = 0;
     /// The device failed for good (lost): every call does nothing from here on
     virtual bool Lost() const { return false; }
+    /// The last call that failed did for lack of GPU memory (a texture, a buffer): the machine's state (another
+    /// process holds the memory), not a fault of the caller
+    virtual bool OutOfMemory() const { return false; }
+    /// The last call that failed and why, for the log ("vkAllocateMemory: VK_ERROR_OUT_OF_DEVICE_MEMORY"); empty: none
+    virtual std::string LastFailure() const { return {}; }
 
     /// GPU timestamps (the window's pass times): `count` queries made once. False: none here (no timer queries, or a
     /// clock that reads 0 as Apple's GL over Metal does); then the other calls do nothing

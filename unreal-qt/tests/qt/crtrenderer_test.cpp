@@ -212,6 +212,33 @@ TEST(CRTRenderer_Test, BgraIsTheSamePictureSwapped)
     }
 }
 
+TEST(CRTRenderer_Test, PlainPictureIsTheIndexTablesPicture)
+{
+    // The software screen composes the plain picture from its column and row maps; the GPU draws it through the index
+    // table: the same source pixel everywhere, also at a fractional scale and with a crop
+    const std::vector<uint8_t> frame = MakeFrame();
+    CRTRenderer::Layout fractional = MakeLayout(1);
+    fractional.outWidth = 937;
+    fractional.outHeight = 611;
+    CRTRenderer::Layout cropped = MakeLayout(2);
+    cropped.source = QRect(32, 24, 288, 240);
+    cropped.outWidth = 1000;
+    for (const CRTRenderer::Layout& layout : {fractional, cropped})
+    {
+        CRTRenderer renderer;
+        const std::vector<uint8_t> out = Render(renderer, layout, CRTProfileParams::None(), frame);
+        const std::vector<uint8_t>& index = renderer.indexTable();
+        for (size_t i = 0; i < out.size(); i += 4)
+        {
+            const int sx = index[i] | (index[i + 1] << 8);
+            const int sy = index[i + 2] | (index[i + 3] << 8);
+            const uint8_t* source = frame.data() + (static_cast<size_t>(sy) * kFrameWidth + sx) * 4;
+            ASSERT_EQ(0, std::memcmp(source, out.data() + i, 3)) << layout.outWidth << "x" << layout.outHeight << " " << i;
+            ASSERT_EQ(255, out[i + 3]) << i;
+        }
+    }
+}
+
 TEST(CRTRenderer_Test, TheSameBitsOnEveryCompiler)
 {
     // The tables come from float math (crtmath.h, no contraction): every compiler, C library and CPU must build the

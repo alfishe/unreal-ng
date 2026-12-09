@@ -269,6 +269,10 @@ what it built.
    tap, a breakpoint callback hears the stop, a game event callback the frame's fired events; an SPSC ring per
    callback (16..4096, a full one drops and counts), a register snapshot per hit, a wake on the empty-to-not-empty
    step; the script's thread drains and reports each call's time; `suspend` / `disable` / `ignore` with the §5 rule.
+   Fixed 2026-12-06: a hit that came while a drain was between its read of the head and its store of the tail woke
+   nobody and was left in the ring, and the ring never went empty again (its hits waited for good). The push reads
+   the tail after storing the head, the drain reads the head again after storing the tail, both `seq_cst`
+   (`ScriptCallbacks_Test.EveryHitIsAnnouncedWhileTheScriptDrains`).
    Lua and Python `on_tap`, `on_breakpoint`, `on_game_event`, `callbacks`, `callback_resume` / `_remove` /
    `_policy`, `callbacks_run`. Public page: [script-callbacks.md](../../features/script-callbacks.md).
 4. **The Lua hook state:** frame and sync modes, the instruction budget, and `unpaced` pacing.

@@ -2,6 +2,7 @@
 
 #include <vulkan/vulkan.h>
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -57,6 +58,8 @@ public:
     void Flush() override;
     void Finish() override;
     bool Lost() const override { return _lost; }
+    bool OutOfMemory() const override;
+    std::string LastFailure() const override;
     bool CreateTimestamps(int count) override;
     void DestroyTimestamps(bool lost) override;
     void WriteTimestamp(int index) override;
@@ -78,6 +81,8 @@ public:
     void Submit(VkSemaphore wait, VkSemaphore signal);
     /// A failed call made the device lost (VK_ERROR_DEVICE_LOST): from here on nothing is recorded
     void MarkLost(const char* where, VkResult result);
+    /// A call failed: LastFailure and OutOfMemory tell it (any thread: the presenter's calls fail here too)
+    void NoteFailure(const char* where, VkResult result);
 
     struct Impl;
 
@@ -91,6 +96,8 @@ private:
     VkQueue _queue = VK_NULL_HANDLE;
     uint32_t _family = 0;
     bool _lost = false;
+    std::atomic<const char*> _failedCall{nullptr};  ///< the last failed call's name (a literal); null: none
+    std::atomic<int32_t> _failedResult{0};          ///< its VkResult
     std::mutex _queueMutex;
     std::unique_ptr<Impl> _impl;
 };

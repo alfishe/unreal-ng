@@ -59,7 +59,7 @@ bool PumpUntil(const std::function<bool()>& done, int timeoutMs = 1000)
     clock.start();
     while (!done())
     {
-        if (clock.elapsed() > timeoutMs)
+        if (clock.elapsed() > TestWait::Scaled(std::chrono::milliseconds(timeoutMs)).count())  // UNREAL_TEST_TIME_SCALE
             return false;
         QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
     }
@@ -294,19 +294,27 @@ TEST_F(TwinTimelineView_Test, ACardStopSplitsMainsInstructionInBusCycles)
     const uint16_t id = breakpoints->AddExecutionBreakpoint(regs.pc);
     ASSERT_NE(id, BRK_INVALID);
     _emulator->EnableTurboMode();
+    // Counted before the start: the first stop can come before the loop below reads the count
+    GSCardTarget* target = _context->pDebugManager->GetGSTarget();
+    uint64_t stops = target->StopCount();
     _emulator->StartAsync();
     // The first stop can come at the card's first instruction of a frame, before main's first one: the next stops
     // come inside main's instructions
-    GSCardTarget* target = _context->pDebugManager->GetGSTarget();
     // (such a stop parks outside main's run: waiting for "parked inside" there never ends, so it is passed over)
     for (int stop = 0; stop < 10; stop++)
     {
-        const uint64_t stops = target->StopCount();
         if (stop)
+        {
+            stops = target->StopCount();
             _emulator->Resume();
+        }
         // 10 s, not the default 2: beside 70 test processes on a loaded Windows host the stop came later than 2 s
         ASSERT_TRUE(TestWait::For([&] { return target->StopCount() > stops && _emulator->IsPaused(); },
-                                  std::chrono::seconds(10)));
+                                  std::chrono::seconds(10)))
+            << "stop " << stop << ": stops " << stops << " -> " << target->StopCount() << ", paused "
+            << _emulator->IsPaused() << ", parked " << _emulator->IsEmulationParked() << ", inside card run "
+            << _emulator->IsParkedInsideCardRun() << ", last stop serial " << _emulator->LastStop().serial
+            << ", frame " << _context->pCore->BoundaryFrame();
         if (!TestWait::For([&] { return _emulator->IsParkedInsideCardRun(); }, std::chrono::milliseconds(50)))
             continue;
         view.refresh();
@@ -462,7 +470,7 @@ TEST_F(TwinTimelineView_Test, ARefreshAtAHeldStopKeepsThePictureAndTriesAgain)
     ASSERT_NO_FATAL_FAILURE(Enable());
     view.follow(_emulator, DebugCpuId::GS);
     _emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return _context->emulatorState.frame_counter > 1; }));
+    ASSERT_TRUE(TestWait::For([&] { return _context->pCore->BoundaryFrame() > 1; }));
     _emulator->Pause();
     ASSERT_TRUE(TestWait::For([&] { return _emulator->IsPaused() && _emulator->IsEmulationParked(); }));
     Z80* z80 = _context->pCore->GetZ80();

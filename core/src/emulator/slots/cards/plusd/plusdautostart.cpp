@@ -322,7 +322,7 @@ void PlusDAutostart::Finish(bool ok, const std::string& message)
 
 void PlusDAutostart::OnFrame()
 {
-    std::lock_guard<std::mutex> lock(_mutex);
+    std::unique_lock<std::mutex> lock(_mutex);
     if (_stage == Stage::Idle || _stage == Stage::Done)
         return;
     CommandTyper* typer = _context->pDebugManager ? _context->pDebugManager->GetCommandTyper() : nullptr;
@@ -408,7 +408,14 @@ void PlusDAutostart::OnFrame()
             InsertOptions options;
             options.disposition = Disposition::Discard;
             options.ttdReason = "plusd-autostart";
-            const MediaResult inserted = _context->pMediaManager->Insert(card->DriveSlotId(0), source, options);
+            const std::string slotId = card->DriveSlotId(0);
+            // Not under _mutex: the insert goes through the coordinator, and a reset through it disarms this (Disarm
+            // takes _mutex), the reverse order
+            lock.unlock();
+            const MediaResult inserted = _context->pMediaManager->Insert(slotId, source, options);
+            lock.lock();
+            if (_stage != Stage::Swap)
+                break;  // disarmed meanwhile
             if (!inserted.Ok())
                 Finish(false, "the work's disk did not go back into drive 1: " + inserted.message);
             else

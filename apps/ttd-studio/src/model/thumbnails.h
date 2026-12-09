@@ -1,9 +1,9 @@
 // Past frames' pictures for the filmstrip (its hover card enlarges them): POST /ttd/screen-at, one call in flight, the
 // frames the strip wants in the order it asks (coarse first, nearest the pointer first). A bounded cache keyed by the branch that holds the frame (siblings share the frames before their fork).
 //
-// screen-at replays the frame: it parks the machine for a few ms and would pause a recording. So it is asked only while
-// the machine stands still in its history and no recording runs; while one runs (or the machine plays, or a seek is on
-// its way) the strip waits and shows what it has (owner, 2026-12-03: "while recording, just wait").
+// screen-at replays the frame: it holds the machine 40-50 ms and would pause a recording. So it is asked only while the
+// machine stands still in its history and no recording runs (owner, 2026-12-03 and 2026-12-04: the machine first);
+// meanwhile the cells the playhead passes fill from the Program picture, the next page is asked ahead while it stands.
 #pragma once
 
 #include <QHash>
@@ -50,6 +50,9 @@ public:
     static constexpr int kCapacity = 1200;
     /// A refusal of the moment (run control held by another client, the link down): calls wait this long
     static constexpr int kRetryMs = 1000;
+    /// The Program picture fills a wanted cell this many frames away at most (a live picture lands a frame or two
+    /// off the cell's own)
+    static constexpr qint64 kHarvestFrames = 2;
 
     /// The frames the strip shows, the most wanted first; replaces the last list (frames already cached are skipped)
     void Want(const QVector<qint64>& frames);
@@ -90,6 +93,7 @@ private:
     [[nodiscard]] Key KeyOf(qint64 frame) const;
     [[nodiscard]] bool InRange(qint64 frame) const;
     void Pump();
+    void Harvest();
     void Store(const Key& key, const QImage& thumb);
     void Clear();
     /// Follows the session's attach: true when it changed (everything dropped)

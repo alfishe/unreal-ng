@@ -17,7 +17,7 @@ double GSHostClock::unitsPerZxTact(const EmulatorContext* context, double unitsP
         return unitsPerSecond / static_cast<double>(CPU_CLOCK_RATE);
 
     const double zxBaseHz = static_cast<double>(config.frame) / (static_cast<double>(config.frame_duration_us) * 1e-6);
-    const double hostMultiplier = static_cast<double>(context->emulatorState.HostSpeedMultiplier());
+    const double hostMultiplier = static_cast<double>(context->emulatorState.HostSpeedMultiplierLive());  // the timelines read it live
     return unitsPerSecond / (zxBaseHz * hostMultiplier);
 }
 

@@ -323,8 +323,10 @@ void TwinTimelineView::read(bool live)
     }
     _retry->stop();
     // A running read whose density did not move: nothing to draw again
-    const quint64 revision = static_cast<quint64>(Num(&reply.body, "revision", -1));
-    if (live && _running && Str(&reply.body, "state") == QLatin1String("running") && revision == _revision)
+    // Compared as a double: a reply without a revision (-1) converted to quint64 is undefined behavior
+    const double revision = Num(&reply.body, "revision", -1);
+    if (live && _running && Str(&reply.body, "state") == QLatin1String("running") &&
+        revision == static_cast<double>(_revision))
         return;
     take(reply.body);
     if (!_running)

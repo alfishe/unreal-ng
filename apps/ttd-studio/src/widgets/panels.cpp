@@ -119,14 +119,14 @@ void Monitor::paintEvent(QPaintEvent*)
     if (!image.isNull() && _session.Attached())
     {
         // The shape the emulator's window draws the picture in: the CRT's 352:288 frame (352x304 of an overscan
-        // viewport -> 372x304), then an integer scale when it fits, else the largest fit; nearest neighbour
+        // viewport -> 372x304), scaled to the largest that fits the panel, the aspect kept (owner, 2026-12-04: the whole
+        // container, not the largest integer scale); nearest neighbour
         const DisplayGeometry::Size shape = DisplayGeometry::DisplayFrame(static_cast<uint16_t>(image.width()),
                                                                           static_cast<uint16_t>(image.height()));
         const double w = shape.width > 0 ? shape.width : image.width();
         const double h = shape.height > 0 ? shape.height : image.height();
         const double fit = std::min(area.width() / w, area.height() / h);
-        const double scale = fit >= 1.0 ? std::floor(fit) : fit;
-        const QSizeF size(w * scale, h * scale);
+        const QSizeF size(w * fit, h * fit);
         const QRectF target(std::round(area.center().x() - size.width() / 2),
                             std::round(area.center().y() - size.height() / 2), size.width(), size.height());
         p.setRenderHint(QPainter::SmoothPixmapTransform, false);

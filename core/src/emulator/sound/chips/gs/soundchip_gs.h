@@ -137,20 +137,20 @@ public:
     void portDeviceOutMethod(uint16_t port, uint8_t value) override;
 
     // Read-only introspection (automation, HUD, tests) - no flush side effects
-    uint8_t getStatusRaw() const override { return _mb.status; }
-    uint8_t getDataFromHost() const override { return _mb.dataFromHost; }
-    uint8_t getDataToHost() const override { return _mb.dataToHost; }
-    uint8_t getCommandFromHost() const override { return _mb.commandFromHost; }
-    size_t getCommandQueueCount() const override { return (_mb.status & 0x01) ? 1 : 0; }
-    size_t getDataQueueCount() const override { return (_mb.status & 0x80) ? 1 : 0; }
-    uint8_t getMPAG() const override { return _mpag; }
+    uint8_t getStatusRaw() const override { return LiveRead(_mb.status); }  // tools, live
+    uint8_t getDataFromHost() const override { return LiveRead(_mb.dataFromHost); }
+    uint8_t getDataToHost() const override { return LiveRead(_mb.dataToHost); }
+    uint8_t getCommandFromHost() const override { return LiveRead(_mb.commandFromHost); }
+    size_t getCommandQueueCount() const override { return (LiveRead(_mb.status) & 0x01) ? 1 : 0; }
+    size_t getDataQueueCount() const override { return (LiveRead(_mb.status) & 0x80) ? 1 : 0; }
+    uint8_t getMPAG() const override { return LiveRead(_mpag); }  // tools, live
     bool isReadyForCommands() const override { return _activityCounters.volumeLatchWrites >= 4; }
     bool peekCardMemory(uint16_t addr, uint8_t& out) const override
     {
         out = _bankR[(addr >> 14) & 3][addr & (PAGE_SIZE - 1)];
         return true;
     }
-    uint8_t getChannelSample(int channel) const override { return _channelData[channel & 3]; }
+    uint8_t getChannelSample(int channel) const override { return LiveRead(_channelData[channel & 3]); }  // tools, live
     uint8_t getChannelVolume(int channel) const override { return _channelVol[channel & 3]; }
     bool isROMLoaded() const override { return _romLoaded; }
     size_t getRamSizeKB() const override { return _ram.size() / 1024; }
@@ -164,12 +164,12 @@ public:
     const uint8_t* cardRomPage(uint32_t page) const override;
     const uint8_t* cardRamPage(uint32_t page) const override;
     bool cardRegisters(Z80CpuRegisters& out) const override;
-    int64_t cardTime() const override { return totalGsCycles(); }
+    int64_t cardTime() const override { return _runner.nowLive(); }  // tools, live
     void catchUpToHost() override;
     int64_t hostLead() const override;
     double cardUnitsPerSecond() const override { return _unitsPerSecond; }
     uint32_t cardCpuClockHz() const override { return _profile.cpuClockHz; }
-    int64_t cardFrameTime() const override { return totalGsCycles() - _frameStartGsCycles; }
+    int64_t cardFrameTime() const override { return _runner.nowLive() - LiveRead(_frameStartGsCycles); }  // tools, live
     int64_t cardFrameLength() const override { return _frameGsCycles; }
     bool inFrameEndCatchUp() const override { return _frameEndCatchUp; }
     bool pokeCardMemory(uint16_t addr, uint8_t value) override;
@@ -192,8 +192,9 @@ public:
     }
     bool cardInstructionCount(uint64_t& count) const override
     {
-        count = _activityCounters.cpuSteps + static_cast<uint64_t>(_instructionCountOffset);
-        return _instructionCountKnown;
+        // Read live by the tools (the TTD card positions) while the card runs
+        count = LiveRead(_activityCounters.cpuSteps) + static_cast<uint64_t>(LiveRead(_instructionCountOffset));
+        return LiveRead(_instructionCountKnown);
     }
 
     /// Structured event trace (host ports, GS-side ports, DAC fetches,

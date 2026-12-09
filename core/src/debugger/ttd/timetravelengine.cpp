@@ -1244,6 +1244,13 @@ void TimeTravelEngine::HandOverJournals(BranchLine& from, BranchLine& to)
     from.mediaReads.Stop();
 }
 
+void TimeTravelEngine::ShrinkJournals(BranchLine& line)
+{
+    line.busReads.ShrinkOpenBlock();
+    line.busWrites.ShrinkOpenBlock();
+    line.busVectors.ShrinkOpenBlock();
+}
+
 void TimeTravelEngine::ForkCheckpointTables(size_t index, BranchLine& line, TTDEngineCheckpoint& cp)
 {
     // Every region's full table (the checkpoint's own, else the last one derived with the changes since: blocks
@@ -1528,6 +1535,7 @@ bool TimeTravelEngine::ForkAt(size_t index, const TTDPosition& cut, uint32_t& li
     line->checkpoints.push_back(std::move(cp));
 
     HandOverJournals(*_line, *line);
+    ShrinkJournals(*_line);
     lineId = static_cast<uint32_t>(_lines.size());
     _lines.push_back(std::move(line));
     _line = _lines.back().get();
@@ -1549,7 +1557,10 @@ bool TimeTravelEngine::SwitchLine(uint32_t lineId, size_t index, std::string& er
         return false;
     }
     if (&target != _line)
+    {
         HandOverJournals(*_line, target);
+        ShrinkJournals(*_line);
+    }
     _line = &target;
     _lineId = lineId;
     return RebuildHeadFrom(index, error);
@@ -2422,41 +2433,57 @@ TTDEngineHeapBreakdown TimeTravelEngine::HeapBreakdown() const
     h.deltaBase = _deltaBase.HeapBytes() + _anchorBase.HeapBytes();
     for (const std::vector<TTDPieceId>& anchors : _anchorId)
         h.deltaBase += anchors.capacity() * sizeof(TTDPieceId);
-    h.referenceTables = _tables->HeapBytes() + _line->changes.capacity() * sizeof(PieceChange);
+    h.referenceTables = _tables->HeapBytes();
     for (size_t r = 0; r < _live.size(); ++r)
         h.referenceTables += _live[r].capacity() * sizeof(TTDPieceId) + _sinceSnapshot[r].capacity() * sizeof(uint32_t) +
                              _sinceSnapshotFlag[r].capacity();
-#ifdef _LIBCPP_VERSION
-    // libc++ keeps a deque of elements over 256 bytes in blocks of 16, one
-    // block ahead of the last element
-    h.checkpoints = (_line->checkpoints.size() / 16 + 1) * 16 * sizeof(TTDEngineCheckpoint);
-#else
-    h.checkpoints = _line->checkpoints.size() * sizeof(TTDEngineCheckpoint);
-#endif
-    // The checkpoints appended since the last breakdown join the sums (a seek publishes one: walking the whole
-    // history there grew with the session, 5 ms at 240,000 frames in the P1.S10 soak)
-    for (size_t i = _line->heapCounted; i < _line->checkpoints.size(); ++i)
-    {
-        _line->heapRegions += RegionHeap(_line->checkpoints[i]);
-        _line->heapDevices += DeviceHeap(_line->checkpoints[i]);
-    }
-    _line->heapCounted = _line->checkpoints.size();
-    h.checkpoints += _line->heapRegions;
-    h.deviceBlobs += _line->heapDevices;
-    h.frameTable = _line->frames.HeapBytes();
-    h.eventLog = _line->events.Events().capacity() * sizeof(TTDEvent) + _payloads.HeapBytes() +
-                 _line->rzxFrames.capacity() * sizeof(_line->rzxFrames[0]);
-    h.portReads = _line->busReads.HeapBytes() - _line->busReads.CompressedSlackBytes();
-    h.portWrites = _line->busWrites.HeapBytes() - _line->busWrites.CompressedSlackBytes();
-    h.portJournalSlack = _line->busReads.CompressedSlackBytes() + _line->busWrites.CompressedSlackBytes();
-    h.mediaReads = _line->mediaReads.HeapBytes();
-    h.busVectors = _line->busVectors.HeapBytes();
-    h.writeJournal = _line->writes.HeapBytes();
-    for (const auto& [stream, copies] : _line->streamCopies)
-        for (const FrameStreamCopy_& c : copies)
-            h.frameStreams += c.bytes.capacity() + sizeof(c);
-
+    h.eventLog = _payloads.HeapBytes();
     size_t& b = h.bookkeeping;
+    // Every line's own parts, not just the viewed one's: a loaded file of 50 branches held 40 MB in the others
+    for (const std::unique_ptr<BranchLine>& held : _lines)
+    {
+        if (!held)
+            continue;   // a released line keeps its slot, empty
+        const BranchLine& line = *held;
+        h.referenceTables += line.changes.capacity() * sizeof(PieceChange);
+#ifdef _LIBCPP_VERSION
+        // libc++ keeps a deque of elements over 256 bytes in blocks of 16, one
+        // block ahead of the last element
+        h.checkpoints += (line.checkpoints.size() / 16 + 1) * 16 * sizeof(TTDEngineCheckpoint);
+#else
+        h.checkpoints += line.checkpoints.size() * sizeof(TTDEngineCheckpoint);
+#endif
+        // The checkpoints appended since the last breakdown join the sums (a seek publishes one: walking the whole
+        // history there grew with the session, 5 ms at 240,000 frames in the P1.S10 soak)
+        for (size_t i = line.heapCounted; i < line.checkpoints.size(); ++i)
+        {
+            line.heapRegions += RegionHeap(line.checkpoints[i]);
+            line.heapDevices += DeviceHeap(line.checkpoints[i]);
+        }
+        line.heapCounted = line.checkpoints.size();
+        h.checkpoints += line.heapRegions;
+        h.deviceBlobs += line.heapDevices;
+        h.frameTable += line.frames.HeapBytes();
+        h.eventLog +=
+            line.events.Events().capacity() * sizeof(TTDEvent) + line.rzxFrames.capacity() * sizeof(line.rzxFrames[0]);
+        h.portReads += line.busReads.HeapBytes() - line.busReads.CompressedSlackBytes();
+        h.portWrites += line.busWrites.HeapBytes() - line.busWrites.CompressedSlackBytes();
+        h.portJournalSlack += line.busReads.CompressedSlackBytes() + line.busWrites.CompressedSlackBytes();
+        h.mediaReads += line.mediaReads.HeapBytes();
+        h.busVectors += line.busVectors.HeapBytes();
+        h.writeJournal += line.writes.HeapBytes();
+        for (const auto& [stream, copies] : line.streamCopies)
+            for (const FrameStreamCopy_& c : copies)
+                h.frameStreams += c.bytes.capacity() + sizeof(c);
+        for (const TTDConfigEntry& e : line.configs)
+            for (const TTDConfigField& f : e.fingerprint.fields)
+                b += sizeof(f) + f.name.capacity();
+        b += line.configs.capacity() * sizeof(TTDConfigEntry);
+        for (const TTDMediaSlot& m : line.mediaSlots)
+            b += sizeof(m) + m.slot.capacity() + m.format.capacity() + m.changes.capacity() * sizeof(m.changes[0]);
+        b += line.segments.size() * sizeof(TTDSegmentInfo);
+    }
+
     b += _regions.capacity() * sizeof(TTDRegionDesc);
     for (const TTDRegionDesc& r : _regions)
         b += r.name.capacity() + r.ownerInstance.capacity();
@@ -2478,13 +2505,7 @@ TTDEngineHeapBreakdown TimeTravelEngine::HeapBreakdown() const
     b += _timeLines.capacity() * sizeof(_timeLines[0]) + _timeFields.capacity() * sizeof(_timeFields[0]);
     b += (_regionPayload.capacity() + _regionVersions.capacity()) * sizeof(uint64_t) +
          _lastSnapshot.capacity() * sizeof(void*) + _offeredByRegion.capacity() * sizeof(uint32_t);
-    for (const TTDConfigEntry& e : _line->configs)
-        for (const TTDConfigField& f : e.fingerprint.fields)
-            b += sizeof(f) + f.name.capacity();
-    b += _line->configs.capacity() * sizeof(TTDConfigEntry);
-    for (const TTDMediaSlot& m : _line->mediaSlots)
-        b += sizeof(m) + m.slot.capacity() + m.format.capacity() + m.changes.capacity() * sizeof(m.changes[0]);
-    b += _line->segments.size() * sizeof(TTDSegmentInfo) + _syncMisses.capacity() * sizeof(TTDSyncMiss);
+    b += _syncMisses.capacity() * sizeof(TTDSyncMiss);
     return h;
 }
 

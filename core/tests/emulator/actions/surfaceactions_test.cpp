@@ -28,6 +28,7 @@
 #include "emulator/memory/memory.h"
 #include "emulator/notifications.h"
 #include "emulator/platform.h"
+#include "emulator/cpu/core.h"
 
 using namespace actions;
 
@@ -457,7 +458,7 @@ protected:
         _emulator->EnableTurboMode();  // the frames only have to advance; nothing here looks at pixels
         _registry = std::make_unique<TestRegistry>(_emulator);
         _emulator->StartAsync();
-        ASSERT_TRUE(TestWait::For([&]() { return _emulator->GetContext()->emulatorState.frame_counter > 1; }));
+        ASSERT_TRUE(TestWait::For([&]() { return _emulator->GetContext()->pCore->BoundaryFrame() > 1; }));
     }
 
     void TearDown() override

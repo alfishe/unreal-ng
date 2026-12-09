@@ -34,7 +34,7 @@ void TimeTravelController::ResetBranches()
     if (_viewId != 0 && _viewId < _lines.size() && _lines[_viewId])
         std::swap(_lines[0], _lines[_viewId]);
     _lines.resize(1);
-    _line = _lines.front().get();
+    SetActiveLine(_lines.front().get());
     _branches.Reset(TTDNewGuid());
     _tip = 0;
     _viewId = 0;
@@ -276,7 +276,7 @@ void TimeTravelController::ViewBranch(uint32_t id)
     if (id == _viewId || id >= _lines.size() || !_lines[id])
         return;
     _engine->ViewLine(id);
-    _line = _lines[id].get();
+    SetActiveLine(_lines[id].get());
     _viewId = id;
     // Every record up to a line's end is in its engine line already: the shadow cursors stand at the ends
     _shadowEvents.input = _line->inputJournal.Size();
@@ -413,7 +413,7 @@ bool TimeTravelController::ForkBranchAt(const TTDTimePoint& from, const TTDTimeP
     _lines[line] = std::move(fresh);
     _lastVisited.resize(_lines.size());
     _lastVisited[parent] = from;
-    _line = _lines[line].get();
+    SetActiveLine(_lines[line].get());
     _viewId = line;
     LeaveBranch(_tip);
     _tip = line;

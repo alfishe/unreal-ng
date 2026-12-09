@@ -535,8 +535,8 @@ classDiagram
 
   Every effect works under VRR at once, with one renderer to keep. A full Metal / D3D11 renderer is not ported now;
   once GL plus native works, how much more a native renderer would gain is measured, then decided.
-- The GL path stays as the fallback (`UNREAL_PRESENTER=gl`, Linux until a Vulkan presenter exists) and runs the
-  `b-vsync` pick.
+- The GL path stays as the fallback (`UNREAL_PRESENTER=gl`; on Linux the default renderer, the Vulkan one is chosen
+  in View > Renderer: [Vulkan renderer](../2026-11-19-vulkan-renderer/README.md)) and runs the `b-vsync` pick.
 - **Recovery and fallback** (`platform/presenterrecovery.h`, tested without a GPU):
   - A presenter that cannot be made is tried again 20 times, 500 ms apart; on Windows the window gets a new native
     handle after the 2nd failure (a removed device keeps the old swap chain).
@@ -667,9 +667,12 @@ classDiagram
     --qt-gl` (Xvfb: Qt's offscreen platform has GL only through GLX; EGL surfaceless gives it none). Plain
     `--test` skips them, as CI does. A container check of the whole window: `UNREAL_GPU_ALLOW_SOFTWARE=1` takes
     llvmpipe as a GPU.
-  - Not built: a Vulkan presenter (`VK_KHR_present_wait`, `VK_GOOGLE_display_timing`, `wp_presentation` /
-    `wp_fifo` / `wp_commit_timing` on Wayland) is the next stage; it would give Wayland screen times and present-at
-    without a timed thread. The Steam Deck client has its own presenter (rendering.md) and shares `FrameClock`.
+  - Built later (2026-11-24, [Vulkan renderer](../2026-11-19-vulkan-renderer/README.md)): the Vulkan renderer and its presenter `gpu::VulkanPresenter`, built by
+    default on Linux (View > Renderer picks it; GL is the default), on X11 and Wayland. Screen times from `VK_KHR_present_wait`; on Wayland `VK_EXT_present_timing`
+    (Mesa 26.1+: each present carries its frame's time, mutter's commit timer, screen times from
+    `vkGetPastPresentationTimingEXT`), without it MAILBOX on the refresh grid of the last screen time. GL stays the
+    fallback (a device or presenter that fails). The Steam Deck and the release images stay on GL (presenter
+    stabilization §1.15). The Steam Deck client has its own presenter (rendering.md) and shares `FrameClock`.
 
 ### 6.3 Timing feedback per OS
 
@@ -704,7 +707,8 @@ directly: the screen time minus the frame's target.
   `smooth_motion` etc.) stay. `UNREAL_QT_VIEW_SETTINGS=off` leaves the instances' `[VIDEO]` values alone. The
   report's `present.sync` {mode: off / vrr / display_rate / interpolate, reason} names the step in effect and why the
   ones before it are not; the software screen has neither VRR nor a switch, so it interpolates unless the display's
-  own rate fits. **Tools > Video Synchronization** shows it live (four times a second, as the audio settings show the
+  own rate fits, with the cheap interpolation (`interpolate-lite`: the full one on the CPU cost about a third of a core
+  on a moving picture; `smooth_motion` = `interpolate` set outright still draws the full one there). **Tools > Video Synchronization** shows it live (four times a second, as the audio settings show the
   dynamic rate control): the step and the reason, the display's range, the switch, the machine's rate, the
   presenter's shown / dropped / late and timing error, and while interpolating the interpolation's work per second
   (frames in, pictures drawn, interpolated, blended, motion fields, flicker held).
@@ -770,7 +774,8 @@ Owner: blend, interpolation and the cadence modes run on the GPU and on the CPU,
 - **One definition, two implementations.** The CPU path is the reference: plain C++ in `core/` (no platform API),
   integer arithmetic only (the blend's weight in 1/256 steps, the warp in whole pixels), so it is bit-exact on
   clang, gcc, MSVC and MinGW. The GPU path implements the same steps per presenter: Metal compute (macOS, iOS), D3D11
-  compute (Windows), GL fragment passes (the GL fallback, Linux), later Vulkan. A test renders the POC 049 sequences
+  compute (Windows), GL fragment passes (the GL fallback, Linux), Vulkan (the same passes on the GPU layer,
+  2026-11-24). A test renders the POC 049 sequences
   on both and requires identical output.
 - **As built (phase 5).** The GL renders on every platform (section 6.2), so there is one GPU implementation:
   `SmoothMotionGPU` (`unreal-qt/src/widgets/smoothmotiongpu.cpp`), GL 3.3 core fragment passes over integer textures
@@ -813,6 +818,62 @@ Owner: blend, interpolation and the cadence modes run on the GPU and on the CPU,
   SIMD (NEON / SSE2, with a scalar fallback) brings it under 1 ms. GPU: the search is per block and independent, one
   dispatch per refresh. As built, `LayerFlow` costs more and runs on a CPU pool or on the GPU (phase 5b, steps 2
   and 4).
+
+### 6.6 Repeated frames: a static picture is not presented again
+
+A static picture (a menu, a paused game, a still title) is latched 50 times a second, byte for byte the same.
+Before 2026-12, the GPU screen uploaded, drew and presented each one: about 10 % of a core on an M1 Ultra Mac (the
+emulator under 2 %, the rest the window and the system's compositor), against under 1 % with the machine paused.
+
+- **Core.** `Screen::LatchFramebuffer` (and `LatchExternalFrame` without a fill callback) copies the frame into its
+  slot with `VideoUtils::CopyFrameBufferCompare`: the same single pass also XORs every 64 bytes with the slot
+  latched before. Equal bytes keep that slot's content version (`PresentFrameInfo::content`) instead of a new one.
+  The serial is new as always: frame pacing, the machine's rate and the smooth motion feed see every frame. A
+  version still names exactly one set of pixels (each other write into a slot makes a new one), so any reader that
+  holds it already skips the copy (`CopyFrameAt`).
+- **The compare.** One pass, 4 x 128-bit loads, stores and XOR-ORs per 64 bytes (SSE2 / NEON), the accumulator tested
+  every 1 KB; after the first difference the rest is a plain copy. The scalar fallback XORs 64-bit words. Measured
+  per latch on a 396 KB frame (8-slot ring, hot loop):
+
+  | Host | copy (before) | copy + compare, equal | difference at the start | memcmp + copy, equal |
+  |---|---|---|---|---|
+  | Apple M3 Ultra, NEON | 8.0 µs | 12.0 µs | 8.1 µs | 16.2 µs |
+  | Xeon E5-2696 v4 (Broadwell), SSE2 | 40 µs | 55 µs | 40 µs | 71 µs |
+  | Broadwell, AVX2 (2 x 256-bit) | 38 µs | 81 µs | 80 µs | 64 µs |
+
+  At 50 frames a second that is under 0.1 % of a core. AVX2 came out slower than SSE2 there and would need a runtime
+  dispatch: not used. The scalar loop that the compiler vectorizes matches the SIMD one; kept scalar, it costs half
+  as much again (18.8 µs on the M3 Ultra).
+- **GPU screen.** `DeviceScreenGLWindow::updateTexture` remembers the version and geometry of the frame in its texture
+  (`_uploadedContent`, `_uploadedGeometry`). A new frame of the same version and geometry (all but the frame
+  number) is not uploaded, its serial is taken, and nothing new is presented: the screen keeps the picture. The same
+  holds with smooth motion on, when its plan is the frame due as it is. Not skipped: the temporal blend (it keeps a
+  history of every frame), recording from the window (one picture per presented frame), a forced repaint (HUD,
+  overlay, settings: `update()` presents at once as before). `refresh()` no longer forces an upload per latch for a
+  frame source (its serials and versions decide); the legacy buffer still uploads on every latch.
+- **Measured (2026-12-05, M1 Ultra, 60 Hz display, auto smooth motion on the GPU, 10 s per run, interleaved).**
+  The 128K menu (static): 10.3-11.4 % of a core before, 5.0-5.5 % after; 48.8 presents a second before, none after
+  (`repeated` 48.8 a second). Pictures that change every frame, no change: TSFM `tech_support.sna` 36.1-38.1 %
+  before, 36.5-37.2 % after; `action.sna` 38.2 % before, 36.4-38.2 % after (about one repeated frame a second).
+- **Report.** `present.repeated` in `GET /video/window`: the new frames not presented because they repeated the
+  picture.
+- **Software screen.** `DeviceScreen` decides before `update()`: a latch (`refresh()`) and the paint pacer's timer
+  both go through `frameDue()`, which takes the frame due under the lock and skips the paint when its version and
+  geometry (`SamePicture`) are those of the picture painted last (`_paintedContent`, `_paintedGeometry`). With smooth
+  motion on, the plan's frame as it is counts by the version pushed with that serial; a blend, an interpolation or a
+  carry paints. The painted state is recorded only by a paint that covered the whole picture: a partial paint (a
+  sibling widget's damage) may take a newer frame. Not skipped: the temporal blend, recording from the window, and
+  every other `update()` (resize, HUD, settings, overlays). The paint timing counts the skipped frames as `repeated`,
+  not as dropped.
+- **Measured, software screen (2026-12-05, M1 Ultra, 60 Hz display, auto smooth motion = `interpolate-lite`, 8 s
+  per run, interleaved, runs with the window hidden left out).** The 128K menu: 15.9-17.3 % of a core and 48.7 paints
+  a second before, 4.6-4.8 % and none after (`repeated` 48.7 a second). `action.sna`: 20-25 % of a core and 48.6-49.0
+  paints a second, before and after. A key on the menu (the paint log of instrumented builds): the first paint of the
+  moved cursor 63-84 ms after the tap before, 61-83 ms after (smooth motion off: 72-99 ms and 76-95 ms), the same
+  pictures per key, none coming back, nothing dropped. The window recording (100 stepped frames) is bit for bit the
+  same; the audio DRC (trim, ring, trough, no underruns or overruns) the same.
+- **The beat.** A skipped frame was on screen all along, so the beat pattern (`present.beat`) numbers pictures, not
+  presents: the GPU screen subtracts the frames it left out as repeats from the serial it traces.
 
 ## 7. Cost
 
@@ -1030,7 +1091,8 @@ Each phase lands on its own with tests and docs.
    rate, else interpolation; `smooth_motion = auto`), `present.sync` on every plane, Tools > Video Synchronization
    live; `PickVideoSync` unit tests. To check by the owner: the window on a G-Sync monitor (.101) and on the Mac.
 9. Later:
-   - a Vulkan / Wayland presenter;
+   - a Vulkan / Wayland presenter: done 2026-11-24 ([Vulkan renderer](../2026-11-19-vulkan-renderer/README.md)); the VRR query of a Wayland client stays open
+     (presenter stabilization V7);
    - the iOS host (section 9) moves to `FrameClock` and the Metal presenter;
    - late input sampling in `c-vrr` (input-latency doc option B, nearly free once frames have target times).
 
@@ -1078,6 +1140,8 @@ Each phase lands on its own with tests and docs.
   from 86 us at 10 s to 21 us at 120 s. Such a start is a clock step the presenter carries and pays back
   (`timing.carried`), so the fit stays as it is. The Steam Deck (PipeWire) was not measured (offline that day); its
   present errors (section 4.7) bound the clock's from above.
-- **Linux, level 1 limits.** No Vulkan presenter yet, so Wayland has no screen times (the beat counts stay 0) and no
-  refresh grid for smooth motion on the timed swap; no client query for VRR there (`vrr_support` unknown); no mode
-  switch on Wayland / XWayland (the compositor owns it). X11 VRR needs the window flipped, so it is fullscreen only.
+- **Linux, level 1 limits.** The renderer `gl` on Wayland has no screen times (the beat counts stay 0) and no
+  refresh grid for smooth motion on the timed swap; the renderer `vulkan` (since 2026-11-24, built by default on Linux, chosen in View > Renderer; GL is the default,
+  [Vulkan renderer](../2026-11-19-vulkan-renderer/README.md)) has both. Still open: no client query for VRR on Wayland (`vrr_support` unknown; gamescope answers through its
+  root atoms, presenter stabilization V7); no mode switch on Wayland / XWayland (the compositor owns it). X11 VRR
+  needs the window flipped, so it is fullscreen only.

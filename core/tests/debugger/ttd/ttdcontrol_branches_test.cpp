@@ -359,7 +359,7 @@ TEST_F(TTDControl_Branches_Test, ContinueAtTheEndWhileTheMachineRunsAnswers)
     RecordTrunk();
     const uint64_t end = _context->emulatorState.frame_counter;
     _emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return _context->emulatorState.frame_counter >= end + 5; },
+    ASSERT_TRUE(TestWait::For([&] { return _context->pCore->BoundaryFrame() >= end + 5; },
                               std::chrono::milliseconds(5000)));
     const ttd::TTDReply past = Run("resume", {{"media", "ask"}});
     EXPECT_FALSE(past.Ok() && past.body.find("resumed")->b) << "no gap: past the end the session cannot go on";

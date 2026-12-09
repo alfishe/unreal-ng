@@ -42,6 +42,69 @@
     #define UNREAL_NOINLINE __attribute__((noinline))
 #endif
 
+// gcc's interprocedural passes see through noinline (IPA-SRA turns a const reference into a value, moving the load into
+// the caller): a function that must do its own memory access takes noipa there too. clang has no such pass
+#if defined(__GNUC__) && !defined(__clang__)
+    #define UNREAL_NOIPA __attribute__((noipa))
+#else
+    #define UNREAL_NOIPA
+#endif
+
+// A function ThreadSanitizer does not instrument: its own memory accesses are invisible to it (the callers' are not).
+// Nothing in a build without TSan
+#if defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 8)
+    #define UNREAL_NO_TSAN __attribute__((no_sanitize("thread")))
+#else
+    #define UNREAL_NO_TSAN
+#endif
+
+#ifdef __cplusplus
+/// A live read of a scalar another thread writes, where a value one step older or newer is fine (a status read of a
+/// running machine: its clock multiplier, its position inside a frame). The frame number is not read this way:
+/// Core::BoundaryFrame publishes it without a race. Never for containers or pointers to storage that can be freed;
+/// not for a bit-field either (the argument would be a copy read by the caller: read the word that holds it).
+/// ThreadSanitizer does not see the read (UNREAL_NO_TSAN): no report, no suppression, so no wait on the symbolizer,
+/// and a plain read of the same field elsewhere is still reported
+template <typename T>
+UNREAL_NOINLINE UNREAL_NOIPA UNREAL_NO_TSAN T LiveRead(const T& value)
+{
+    return value;
+}
+#endif
+
+// A ThreadSanitizer build (tools/sanitize/configure.sh tsan)
+#if defined(__SANITIZE_THREAD__)
+    #define UNREAL_TSAN 1
+#elif defined(__has_feature)
+    #if __has_feature(thread_sanitizer)
+        #define UNREAL_TSAN 1
+    #endif
+#endif
+
+#ifdef __cplusplus
+#ifdef UNREAL_TSAN
+// The dynamic annotations of the TSan runtime (gcc's libtsan and clang's alike)
+extern "C" void AnnotateIgnoreReadsBegin(const char* file, int line);
+extern "C" void AnnotateIgnoreReadsEnd(const char* file, int line);
+#endif
+/// LiveRead for a whole report: while it lives, ThreadSanitizer does not see this thread's memory accesses, the
+/// callees' included (a device's state report that reads dozens of fields of a running device through its accessors,
+/// each a byte or an aligned scalar where a value one step older or newer is fine). Only for code that reads the
+/// running device: its writes go to the report alone. Nothing in a build without TSan
+class LiveReadScope
+{
+public:
+#ifdef UNREAL_TSAN
+    LiveReadScope() { AnnotateIgnoreReadsBegin(__FILE__, __LINE__); }
+    ~LiveReadScope() { AnnotateIgnoreReadsEnd(__FILE__, __LINE__); }
+#else
+    LiveReadScope() {}  // user-provided: a scope variable is not "unused"
+#endif
+    LiveReadScope(const LiveReadScope&) = delete;
+    LiveReadScope& operator=(const LiveReadScope&) = delete;
+};
+#endif
+
 // Cross-compiler version for fastcall (Parameters in registers)
 // See more: https://en.wikipedia.org/wiki/X86_calling_conventions
 #if defined(_MSC_VER)

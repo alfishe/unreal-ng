@@ -63,14 +63,16 @@ TEST(TTDBranchTable_Test, LookupsAndUniqueNames)
     EXPECT_EQ(t.table.FindName("nothing"), nullptr);
 
     std::string error;
+    const TTDGuid oneGuid = one->guid;   // a Create may move the branches: `one` dangles after it
     const uint32_t clash = t.table.Create(kTTDTrunk, At(10), TTDNewGuid(), Named("resume 1"), error).value();
+    one = t.table.Get(t.one);
     EXPECT_EQ(t.table.Get(clash)->meta.name, "resume 1 (2)");
     EXPECT_FALSE(t.table.Rename(clash, "resume 1", error)) << "a name is unique";
     EXPECT_TRUE(t.table.Rename(clash, "boss", error)) << error;
     EXPECT_EQ(t.table.FindName("boss")->id, clash);
     EXPECT_EQ(t.table.FindName("resume 1 (2)"), nullptr) << "the old name is free again";
 
-    EXPECT_FALSE(t.table.Create(kTTDTrunk, At(5), one->guid, Named("x"), error)) << "a GUID is unique";
+    EXPECT_FALSE(t.table.Create(kTTDTrunk, At(5), oneGuid, Named("x"), error)) << "a GUID is unique";
 
     TTDGuid parsed{};
     ASSERT_TRUE(TTDGuidFromString(TTDGuidToString(one->guid), parsed));

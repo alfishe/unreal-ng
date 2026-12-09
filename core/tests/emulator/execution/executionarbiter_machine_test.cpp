@@ -31,7 +31,7 @@ namespace
 
 uint64_t Frame(Emulator* emulator)
 {
-    return emulator->GetContext()->emulatorState.frame_counter;
+    return emulator->GetContext()->pCore->BoundaryFrame();
 }
 
 /// Pause() waits briefly (500 ms) for the pause to apply; on a starved machine (a test run under heavy load) it can

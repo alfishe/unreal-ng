@@ -800,7 +800,7 @@ bool PumpUntil(Predicate done, int timeoutMs = 1000)
     clock.start();
     while (!done())
     {
-        if (clock.elapsed() > timeoutMs)
+        if (clock.elapsed() > TestWait::Scaled(std::chrono::milliseconds(timeoutMs)).count())  // UNREAL_TEST_TIME_SCALE
             return false;
         QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
     }
@@ -943,9 +943,14 @@ TEST_F(CardPanes_Test, TheCardLineIsLiveWhileTheMachineRuns)
 
     _emulator->EnableTurboMode();
     _emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return _context->emulatorState.frame_counter > 2; }));
+    ASSERT_TRUE(TestWait::For([&] { return _context->pCore->BoundaryFrame() > 2; }));
     // Two reads that differ (the card's cycle moves on)
-    EXPECT_TRUE(PumpUntil([&] { return seen.size() >= 2 && seen.back() != seen.front(); })) << seen.join(" | ").toStdString();
+    // Bounded by the reads, not by the clock: on a starved host (TSan, a full test pool) the process can stand still
+    // for seconds, the line then reads nothing and fails nothing; ten reads that never changed are the failure
+    const auto differ = [&] { return seen.size() >= 2 && seen.back() != seen.front(); };
+    PumpUntil([&] { return differ() || live.reads() >= 10; }, 30000);
+    EXPECT_TRUE(differ()) << seen.join(" | ").toStdString() << "\nreads " << live.reads() << ", running "
+                          << _emulator->IsRunning() << ", paused " << _emulator->IsPaused();
     EXPECT_TRUE(strip.isVisibleTo(&window));
     EXPECT_TRUE(strip.text().contains("PC #")) << strip.text().toStdString();
 
@@ -1325,7 +1330,7 @@ TEST_F(CardPanes_Test, TheMonitorFollowsTheLogWhileRunning)
     ASSERT_TRUE(monitor->turnOn(_context));
     _emulator->EnableTurboMode();
     _emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return _context->emulatorState.frame_counter > 2; }));
+    ASSERT_TRUE(TestWait::For([&] { return _context->pCore->BoundaryFrame() > 2; }));
 
     const auto refresh = [&]() {
         Emulator::ContextLease lease = _emulator->LeaseContext();
@@ -1333,11 +1338,12 @@ TEST_F(CardPanes_Test, TheMonitorFollowsTheLogWhileRunning)
         monitor->refresh(lease.get(), true);
     };
     QScrollBar* bar = monitor->table()->verticalScrollBar();
-    // Sends until the log is taller than its view, the view at its end. The loops end at their condition; the 5 s
-    // bound only covers a loaded host
+    // Sends until the log is taller than its view, the view at its end. The loops end at their condition; the bound
+    // only covers a loaded host (5 s saw 2 rows on the Linux build host under test.sh's shards)
+    const qint64 boundMs = TestWait::Scaled(std::chrono::seconds(30)).count();
     QElapsedTimer clock;
     clock.start();
-    while ((monitor->table()->rowCount() < 40 || bar->maximum() == 0) && clock.elapsed() < 5000)
+    while ((monitor->table()->rowCount() < 40 || bar->maximum() == 0) && clock.elapsed() < boundMs)
     {
         GSSendRequest send;
         send.command = 0x23;
@@ -1355,7 +1361,7 @@ TEST_F(CardPanes_Test, TheMonitorFollowsTheLogWhileRunning)
     EXPECT_FALSE(monitor->followButton()->isChecked());
     const int rows = monitor->table()->rowCount();
     clock.restart();
-    while (monitor->table()->rowCount() == rows && clock.elapsed() < 5000)
+    while (monitor->table()->rowCount() == rows && clock.elapsed() < boundMs)
     {
         GSSendRequest send;
         send.command = 0x23;

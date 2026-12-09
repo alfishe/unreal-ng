@@ -14,7 +14,9 @@
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
+#include "common/video/videoutils.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/io/mouse/mouse.h"
@@ -71,6 +73,8 @@ void DeviceScreen::init(uint16_t width, uint16_t height, void* buffer, float asp
     // Owned backing store for the tear-free path (filled via _frameSource)
     _latchedFrame = QImage(width, height, QImage::Format_RGBX8888);
     _latchedFrame.fill(Qt::black);
+    _latchedContent = 0;
+    _paintedContent = 0;
 
     // Fit the widget into its parent with the new aspect ratio (grow-capable:
     // fixes the 1:1-stuck image after model switch - init() runs outside
@@ -91,6 +95,8 @@ void DeviceScreen::detach()
         _nextFrameSource = nullptr;
     }
     _latchedFrame = QImage();
+    _latchedContent = 0;
+    _paintedContent = 0;
 
     // Clear temporal history
     _frameHistory.clear();
@@ -115,12 +121,17 @@ void DeviceScreen::setFrameSource(ScreenFrames source)
         std::lock_guard<std::mutex> lock(_frameSourceMutex);
         _frameSource = std::move(source.at);
         _nextFrameSource = std::move(source.next);
+        _latchedContent = 0;
     }
+    _paintedContent = 0;
+    _smoothPushed = {};  // the serials of another source
     _smoothAuto = mode == smoothmotion::Mode::Auto;
     _sync = VideoSync::Off;
     _syncReason.clear();
     _smooth.Reset();
-    _smooth.SetMode(mode);
+    // Auto on the software screen interpolates with the cheap interpolation: LayerFlow on the CPU cost about a third
+    // of a core on a moving picture. `interpolate` set outright stays the full one
+    _smooth.SetMode(_smoothAuto ? smoothmotion::Mode::InterpolateLite : mode);
     _smooth.SetLite(false);
     _smoothGuard.StartOver();
     _smoothSteppedDown = _smoothTooSlow = false;
@@ -208,7 +219,7 @@ void DeviceScreen::refresh()
     // paint now would show the frame on screen again). Smooth motion paints now all the same (PaintPacer)
     if (!_paintPacer.PaintNow())
         return;
-    update();  // Schedule paint event - Qt will read fresh buffer data in paintEvent
+    frameDue();
 }
 
 void DeviceScreen::handleExternalKeyPress(QKeyEvent* event)
@@ -219,6 +230,113 @@ void DeviceScreen::handleExternalKeyPress(QKeyEvent* event)
 void DeviceScreen::handleExternalKeyRelease(QKeyEvent* event)
 {
     keyReleaseEvent(event);
+}
+
+bool DeviceScreen::takeFrameLocked(int64_t now, PresentFrameInfo& info)
+{
+    // Tear-free path: the frame due now into our owned backing image (SIMD copy under the screen's present mutex,
+    // ~40us), not copied again when the image holds its version already (a repaint, a repeated picture)
+    info = PresentFrameInfo{};
+    info.content = _latchedContent;
+    if (!_frameSource || _latchedFrame.isNull() ||
+        !_frameSource(now, _latchedFrame.bits(), static_cast<size_t>(_latchedFrame.sizeInBytes()), &info))
+        return false;
+    _latchedContent = info.content;
+    _shownClock = info.source;
+    _shownAtOnce = info.atOnce;
+    if (_smoothAuto)
+    {
+        if (info.serial != 0 && info.serial != _meteredSerial && info.targetNs > 0)
+        {
+            _meteredSerial = info.serial;
+            // A turbo frame (timed by its latch) says nothing about the machine's rate; a low-latency one is
+            // latched at the machine's own pace
+            if (info.source == FrameClockSource::Latch && !info.atOnce)
+                _frameRate.PushUnpaced();
+            else
+                _frameRate.Push(info.targetNs, info.periodNs);
+        }
+        updateVideoSync();
+    }
+    const bool smooth = smoothActive();
+    if (smooth)
+    {
+        // Each frame once, in order (the screen holds a few)
+        if (_nextFrame.size() != _latchedFrame.size())
+            _nextFrame = QImage(_latchedFrame.size(), QImage::Format_RGBX8888);
+        for (size_t k = 0; k < smoothmotion::SmoothMotion::kFrames; k++)
+        {
+            PresentFrameInfo next;
+            if (!_nextFrameSource(_smooth.LastSerial(), _nextFrame.bits(),
+                                  static_cast<size_t>(_nextFrame.sizeInBytes()), &next) ||
+                next.serial == 0)
+                break;
+            _smooth.Push(next.serial, next.targetNs, reinterpret_cast<const uint32_t*>(_nextFrame.constBits()),
+                         _nextFrame.width(), _nextFrame.height());
+            _smoothPushed[_smoothNextPushed] = {next.serial, next.content};
+            _smoothNextPushed = (_smoothNextPushed + 1) % _smoothPushed.size();
+        }
+    }
+    // The next frame is due later than this paint: a repaint at its time (frames by time, no vsync here).
+    // Smooth motion: a repaint a refresh on, the picture moves in between (PaintPacer)
+    if (info.nextSerial != 0 && !_paintPacer.Scheduled())
+    {
+        const QScreen* display = screen();
+        const double hz = display && display->refreshRate() >= 20.0 ? display->refreshRate() : 60.0;
+        const int64_t waitMs = _paintPacer.Schedule(now, smooth, static_cast<int64_t>(1e9 / hz), info.nextTargetNs);
+        QTimer::singleShot(static_cast<int>(waitMs), smooth ? Qt::CoarseTimer : Qt::PreciseTimer, this, [this] {
+            _paintPacer.Fired();
+            if (!_isShuttingDown)
+                frameDue();
+        });
+    }
+    return true;
+}
+
+uint64_t DeviceScreen::pushedContent(uint64_t serial) const
+{
+    for (const PushedContent& pushed : _smoothPushed)
+        if (pushed.serial == serial)
+            return pushed.content;
+    return 0;
+}
+
+void DeviceScreen::frameDue()
+{
+    // A frame came or a frame's time is here: painted, unless it repeats the picture on screen
+    if (frameRepeatsPicture())
+        return;
+    update();  // Schedule paint event - Qt will read fresh buffer data in paintEvent
+}
+
+bool DeviceScreen::frameRepeatsPicture()
+{
+    // A static picture: the frame due is the version the last whole paint drew (Screen keeps a repeated latch's
+    // version), with the same geometry. The widget keeps that picture, nothing is composed or flushed. Never while
+    // the temporal blend keeps a history of every frame, nor while recording (a picture per painted frame)
+    if (_paintedContent == 0 || _temporalEnabled || _recordCapture)
+        return false;
+    std::lock_guard<std::mutex> lock(_frameSourceMutex);
+    const int64_t now = SteadyNowNs();
+    PresentFrameInfo info;
+    if (!takeFrameLocked(now, info))
+        return false;
+    // What preparePicture would draw: the frame due, or smooth motion's picture for now
+    uint64_t content = info.content;
+    if (smoothActive() && _smooth.Width() == _latchedFrame.width() && _smooth.Height() == _latchedFrame.height())
+    {
+        using Kind = smoothmotion::SmoothMotion::Kind;
+        const smoothmotion::SmoothMotion::Result plan = _smooth.Plan(now);
+        const bool interpolates = plan.kind == Kind::Interpolate || plan.kind == Kind::Cadence || plan.kind == Kind::Carry;
+        if (plan.kind == Kind::Frame || (_smoothTooSlow && interpolates && plan.kind != Kind::Interpolate))
+            content = pushedContent(plan.serial);
+        else if (plan.kind != Kind::None)
+            return false;  // a picture between two frames
+    }
+    if (content == 0 || content != _paintedContent || !SamePicture(info.geometry, _paintedGeometry))
+        return false;
+    _paintTiming.Repeated(info.serial);
+    return true;
 }
 
 const QImage* DeviceScreen::preparePicture(QImage& legacyCopy)
@@ -234,74 +352,23 @@ const QImage* DeviceScreen::preparePicture(QImage& legacyCopy)
     _preparedSerial = 0;
     _preparedFrame = 0;
     _preparedTargetNs = 0;
+    _preparedContent = 0;
     {
         std::lock_guard<std::mutex> lock(_frameSourceMutex);
 
-        // Tear-free path: pull the latched full-frame snapshot into our owned
-        // backing image (SIMD copy under the screen's present mutex, ~40us),
-        // then draw without holding any lock. The legacy path below reads the
-        // emulator's live framebuffer and can show a mid-frame seam.
         // Draw into the widget's FULL rect - QPainter clips to event->rect()
         // automatically. Targeting event->rect() squeezed the whole framebuffer
         // into partial dirty rects (move/scroll damage), stretching the image.
-        const int64_t now = SteadyNowNs();
         PresentFrameInfo info;
-        if (_frameSource && !_latchedFrame.isNull() &&
-            _frameSource(now, _latchedFrame.bits(), static_cast<size_t>(_latchedFrame.sizeInBytes()), &info))
+        if (takeFrameLocked(SteadyNowNs(), info))
         {
             drawImage = &_latchedFrame;
             geometry = info.geometry;  // the geometry latched with the frame: the picture view cuts by it
             serial = info.serial;
-            _shownClock = info.source;
-            _shownAtOnce = info.atOnce;
             _preparedSerial = info.serial;
             _preparedFrame = info.serial != 0 ? info.geometry.frameNumber : 0;
             _preparedTargetNs = info.targetNs;
-            if (_smoothAuto)
-            {
-                if (info.serial != 0 && info.serial != _meteredSerial && info.targetNs > 0)
-                {
-                    _meteredSerial = info.serial;
-                    // A turbo frame (timed by its latch) says nothing about the machine's rate; a low-latency one is
-                    // latched at the machine's own pace
-                    if (info.source == FrameClockSource::Latch && !info.atOnce)
-                        _frameRate.PushUnpaced();
-                    else
-                        _frameRate.Push(info.targetNs, info.periodNs);
-                }
-                updateVideoSync();
-            }
-            const bool smooth = smoothActive();
-            if (smooth)
-            {
-                // Each frame once, in order (the screen holds a few)
-                if (_nextFrame.size() != _latchedFrame.size())
-                    _nextFrame = QImage(_latchedFrame.size(), QImage::Format_RGBX8888);
-                for (size_t k = 0; k < smoothmotion::SmoothMotion::kFrames; k++)
-                {
-                    PresentFrameInfo next;
-                    if (!_nextFrameSource(_smooth.LastSerial(), _nextFrame.bits(),
-                                          static_cast<size_t>(_nextFrame.sizeInBytes()), &next) ||
-                        next.serial == 0)
-                        break;
-                    _smooth.Push(next.serial, next.targetNs, reinterpret_cast<const uint32_t*>(_nextFrame.constBits()),
-                                 _nextFrame.width(), _nextFrame.height());
-                }
-            }
-            // The next frame is due later than this paint: a repaint at its time (frames by time, no vsync here).
-            // Smooth motion: a repaint a refresh on, the picture moves in between (PaintPacer)
-            if (info.nextSerial != 0 && !_paintPacer.Scheduled())
-            {
-                const QScreen* display = screen();
-                const double hz = display && display->refreshRate() >= 20.0 ? display->refreshRate() : 60.0;
-                const int64_t waitMs =
-                    _paintPacer.Schedule(now, smooth, static_cast<int64_t>(1e9 / hz), info.nextTargetNs);
-                QTimer::singleShot(static_cast<int>(waitMs), smooth ? Qt::CoarseTimer : Qt::PreciseTimer, this, [this] {
-                    _paintPacer.Fired();
-                    if (!_isShuttingDown)
-                        update();
-                });
-            }
+            _preparedContent = info.content;
         }
         // A frame source is installed: never fall back to devicePixels. It wraps the emulator's framebuffer, which is
         // freed and reallocated when the guest switches video mode (Profi 352x288 <-> 512x240 hi-res, ATM, AlCo)
@@ -312,6 +379,7 @@ const QImage* DeviceScreen::preparePicture(QImage& legacyCopy)
             drawImage = &legacyCopy;
         }
     }
+    _preparedGeometry = geometry;
 
     if (!drawImage || drawImage->isNull())
         return nullptr;
@@ -383,6 +451,8 @@ const QImage* DeviceScreen::preparePicture(QImage& legacyCopy)
         {
             _smoothShown = plan;
             drawImage = &_smoothFrame;
+            // The frame as it is: its version; a picture between two frames has none
+            _preparedContent = plan.kind == Kind::Frame ? pushedContent(plan.serial) : 0;
         }
     }
     if (_pictureView != PictureView::Mode::Full)
@@ -416,6 +486,7 @@ const QImage* DeviceScreen::preparePicture(QImage& legacyCopy)
             _frameHistory.getBlendedFrame(_blendedFrame.bits(), _blendedFrame.sizeInBytes());
             drawImage = &_blendedFrame;
         }
+        _preparedContent = 0;  // the blend of a history: no frame's version
     }
 
     return drawImage;
@@ -439,6 +510,17 @@ bool DeviceScreen::composePicture(Composer& composer, const QImage& picture, QSi
     layout.frameHeight = picture.height();
     if (layout.source.isEmpty())
         return false;
+
+    const size_t pictureBytes = static_cast<size_t>(picture.bytesPerLine()) * static_cast<size_t>(picture.height());
+    const QSize out(layout.outWidth, layout.outHeight);
+    const QSize frameSize(layout.frameWidth, layout.frameHeight);
+    if (!model && composer.composedValid && composer.composedRevision == _crtRevision &&
+        composer.composedOut == out && composer.composedSource == layout.source &&
+        composer.composedFrameSize == frameSize && composer.frame.size() == out &&
+        composer.composedPicture.size() == pictureBytes &&
+        VideoUtils::FrameBuffersEqual(composer.composedPicture.data(), picture.constBits(), pictureBytes))
+        return true;  // the frame composed last time is this one (a still screen, a repaint for the HUD)
+    composer.composedValid = false;
 
     if (model)
     {
@@ -474,7 +556,15 @@ bool DeviceScreen::composePicture(Composer& composer, const QImage& picture, QSi
     if (model)
         composer.model->compose(frame.bits(), static_cast<int>(frame.bytesPerLine()), kBgra);
     else
+    {
         composer.renderer->compose(frame.bits(), static_cast<int>(frame.bytesPerLine()), kBgra);
+        composer.composedPicture.assign(picture.constBits(), picture.constBits() + pictureBytes);
+        composer.composedOut = out;
+        composer.composedSource = layout.source;
+        composer.composedFrameSize = frameSize;
+        composer.composedRevision = _crtRevision;
+        composer.composedValid = true;
+    }
     return true;
 }
 
@@ -491,6 +581,9 @@ void DeviceScreen::paintEvent(QPaintEvent* event)
         const int64_t& targetNs;
         ~PaintDone() { timing.Painted(serial, targetNs, SteadyNowNs()); }
     } paintDone{_paintTiming, paintedSerial, paintedTargetNs};
+
+    // The picture this paint leaves on the whole widget (frameRepeatsPicture): known only when it covers it all
+    _paintedContent = 0;
 
     QPainter painter = QPainter(this);
 
@@ -525,6 +618,12 @@ void DeviceScreen::paintEvent(QPaintEvent* event)
         painter.fillRect(QRectF(drawn.width(), 0.0, destRect.width() - drawn.width(), destRect.height()), Qt::black);
     if (drawn.height() < destRect.height())
         painter.fillRect(QRectF(0.0, drawn.height(), drawn.width(), destRect.height() - drawn.height()), Qt::black);
+    // A partial paint (a sibling's damage) may have taken a newer frame than the rest of the widget shows
+    if (event->region().contains(destRect))
+    {
+        _paintedContent = _preparedContent;
+        _paintedGeometry = _preparedGeometry;
+    }
     if (_recordCapture && paintedSerial != 0 && paintedSerial != _capturedSerial)
     {
         // A new frame (a repaint of the same one is none): the recording takes this very image
@@ -607,6 +706,7 @@ void DeviceScreen::setTemporalDecay(float decay)
 void DeviceScreen::setCRTEffectsEnabled(bool enabled)
 {
     _crtEnabled = enabled;
+    ++_crtRevision;
 
     // Don't auto-select profile - respect current profile selection
     // If profile is None, no effects will be applied even if enabled
@@ -618,6 +718,7 @@ void DeviceScreen::setCRTProfile(CRTProfile profile)
 {
     _crtParams = CRTProfileParams::FromProfile(profile);
     _crtEnabled = (profile != CRTProfile::None);
+    ++_crtRevision;
 
     update();
 }
@@ -625,6 +726,7 @@ void DeviceScreen::setCRTProfile(CRTProfile profile)
 void DeviceScreen::setCRTParams(const CRTProfileParams& params)
 {
     _crtParams = params;
+    ++_crtRevision;
     update();
 }
 
@@ -632,6 +734,7 @@ void DeviceScreen::setCRTProfile(const CRTProfileParams& params)
 {
     _crtParams = params;
     _crtEnabled = (params.profile != CRTProfile::None);
+    ++_crtRevision;
 
     update();
 }

@@ -113,3 +113,80 @@ haptics:
     - { on: gibbed, play: life-lost, if: { source: demo, equals: 0 } }
     - { on: landed, play: knock, target: handle.low, scale: 0.7, if: { source: demo, equals: 0 } }
     - { on: fell, play: thump, scale: 1.1, if: { source: demo, equals: 0 } }
+---
+# The 2026-12-05 package (game repo 62d2a4b: the map's lightmaps, visibility and saves in the core's SDRAM, a 40-byte
+# msurface_t): SPG 5406feda... with Q2.ELF 232201ef.... Its .bss starts 0x2500 later and every address of the client
+# state above lies 0x2604 higher (cl, cl_entities: the relocated pointers of both ELFs align over all of .bss with the
+# same gaps, so the structures did not change). Bindings, events and rules as above.
+schema: 1
+kind: play
+id: builtin/game/quake2-vdac4-2026-12-05
+label: Quake II (VDAC4, 2026-12-05)
+match:
+  machines: [TSL]
+  file_sha256:
+    - "5406feda342f510122da83204091f04353d7cdf9d5e06ebe2fdc7155fefa619a"   # 2026-12-05
+layers:
+  play:
+    "dpad.*":     { none: true }
+    dpad.up:      { key: UP, label: Forward / menu up }
+    dpad.down:    { key: DOWN, label: Back / menu down }
+    dpad.left:    { key: LEFT, label: Turn left }
+    dpad.right:   { key: RIGHT, label: Turn right }
+    lstick:       { none: true }
+    lstick.up:    { key: W, label: Forward }
+    lstick.down:  { key: S, label: Back }
+    lstick.left:  { key: A, label: Strafe left }
+    lstick.right: { key: D, label: Strafe right }
+    rstick.x:     { mouse: dx, label: Turn }
+    rstick.y:     { mouse: dy, label: Look up / down }
+    rt.click:     { key: SYM, label: Fire }
+    lt.click:     { key: CAPS, label: Run }
+    south:        { key: SPACE, label: Jump / swim up }
+    east:         { key: C, label: Crouch }
+    north:        { key: ENTER, label: Use item / select }
+    west:         { key: G, label: Hand grenades }
+    lb:           { mouse: wheel, scale: 1, label: Previous weapon }
+    rb:           { mouse: wheel, scale: -1, label: Next weapon }
+    lstick.click: { key: pc.end, label: Centre view }
+    rstick.click: { key: pc.tab, label: Inventory }
+    view:         { key: pc.f1, label: Mission computer }
+    paddle.p1:    { key: pc.f6, label: Quick save }
+    paddle.p2:    { key: pc.f9, label: Quick load }
+    menu:         { key: pc.escape, label: Menu }
+events:
+  demo:     { probe: value, cpu: esp, address: "0x120244" }
+  weapon:   { probe: value, cpu: esp, address: "0xd916d" }
+  fire5:    { probe: write, cpu: esp, address: "0x11e72c", when: "==", value: 5 }
+  fire6:    { probe: write, cpu: esp, address: "0x11e72c", when: "==", value: 6 }
+  fire7:    { probe: write, cpu: esp, address: "0x11e72c", when: "==", value: 7 }
+  fire8:    { probe: write, cpu: esp, address: "0x11e72c", when: "==", value: 8 }
+  fire9:    { probe: write, cpu: esp, address: "0x11e72c", when: "==", value: 9 }
+  fire13:   { probe: write, cpu: esp, address: "0x11e72c", when: "==", value: 13 }
+  fire18:   { probe: write, cpu: esp, address: "0x11e72c", when: "==", value: 18 }
+  ammo:     { probe: write, cpu: esp, address: "0x11e74e", when: decreased }
+  hurt:     { probe: write, cpu: esp, address: "0x11e766", when: "!=", value: 0 }
+  pickup:   { probe: write, cpu: esp, address: "0x11e758", when: "!=", value: 0 }
+  died:     { probe: write, cpu: esp, address: "0x11e6d0", when: "==", value: 2 }
+  gibbed:   { probe: write, cpu: esp, address: "0x11e6d0", when: "==", value: 3 }
+  landed:   { probe: write, cpu: esp, address: "0xd9180", when: "==", value: 3 }
+  fell:     { probe: write, cpu: esp, address: "0xd9180", when: ">", value: 3 }
+haptics:
+  rules:
+    - { on: fire6, play: shot, target: trigger.right|handle.high, if: { source: weapon, equals: 1 } }
+    - { on: fire9, play: knock, target: trigger.right|handle.low, scale: 1.5, if: { source: weapon, equals: 2 } }
+    - { on: fire8, play: knock, target: trigger.right|handle.low, scale: 2, if: { source: weapon, equals: 3 } }
+    - { on: ammo, play: shot, target: trigger.right|handle.high, scale: 1.1, if: { source: weapon, equals: 4 } }
+    - { on: ammo, play: shot, target: trigger.right|handle.high, scale: 1.2, if: { source: weapon, equals: 5 } }
+    - { on: fire13, play: knock, scale: 1.2, if: { source: weapon, equals: 6 } }
+    - { on: fire7, play: thump, scale: 1.1, if: { source: weapon, equals: 7 } }
+    - { on: fire6, play: thump, scale: 1.25, if: { source: weapon, equals: 8 } }
+    - { on: ammo, play: shot, target: trigger.right|handle.high, if: { source: weapon, equals: 9 } }
+    - { on: fire5, play: thump, scale: 1.4, if: { source: weapon, equals: 10 } }
+    - { on: fire18, play: explosion, if: { source: weapon, equals: 11 } }
+    - { on: hurt, play: hit, scale: 1.25, if: { source: demo, equals: 0 } }
+    - { on: pickup, play: pickup, if: { source: demo, equals: 0 } }
+    - { on: died, play: life-lost, if: { source: demo, equals: 0 } }
+    - { on: gibbed, play: life-lost, if: { source: demo, equals: 0 } }
+    - { on: landed, play: knock, target: handle.low, scale: 0.7, if: { source: demo, equals: 0 } }
+    - { on: fell, play: thump, scale: 1.1, if: { source: demo, equals: 0 } }

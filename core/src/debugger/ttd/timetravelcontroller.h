@@ -83,6 +83,7 @@
 #include "engine/ttdwriteindex.h"
 #include "engine/ttdrecordingwriter.h"
 #include "ttdrecordingfolders.h"
+#include "ttdwatches.h"
 #include "emulator/media/mediareadjournal.h"
 #include "ttdwritejournal.h"
 #include "ttdprobe.h"
@@ -230,6 +231,9 @@ public:
     TTDSessionInfo GetPublishedSessionInfo() const override;
     static constexpr uint32_t kPublishIntervalMs = 100;
     static constexpr uint32_t kFreshPublishWaitMs = 250;
+    /// Live input on a paused machine whose CPU another command holds for a moment: how long it waits to be applied
+    /// (then it is queued for the resume)
+    static constexpr uint32_t kParkedInputWaitMs = 500;
 
     /// @brief The session summary for automation status reads, from any thread.
     ///
@@ -465,6 +469,10 @@ private:
         std::vector<uint8_t> state;
     };
     LoadedBranches _loadedBranches;
+    /// A loaded file's watch list (its holder stream; nullopt: none saved): CommitLoadedSession makes it the list
+    std::optional<std::vector<TTDWatch>> _loadedWatches;
+    /// Make @p list the watch list without keeping it anywhere (a load, the meta records): ttd.watches moves
+    void ReplaceWatches(std::vector<TTDWatch> list);
     /// What a timeline is read against: the port map, the frame rate, the model (QueryTimeline: this machine's;
     /// QueryTimelineInFile: the recorded model's). @p portsMissing: why there is no port map (`missing` names it)
     struct TimelineMachine
@@ -978,7 +986,10 @@ public:
 
     /// @brief Read-only access to the marker journal. Used by tests, the UI,
     /// and automation surfaces that surface the marker list.
-    inline const TTDExternalEventJournal& GetExternalEvents() const { return _line->externalEvents; }
+    inline const TTDExternalEventJournal& GetExternalEvents() const
+    {
+        return _readLine.load(std::memory_order_acquire)->externalEvents;  // any thread: the journal locks itself
+    }
 
     // -----------------------------------------------------------------------
     // Seek engine — barrier-aware overload (Phase 2 Item 6)
@@ -1211,6 +1222,16 @@ public:
     {
         return {static_cast<uint64_t>(_bookmarks.Size()), _bookmarks.Revision()};
     }
+
+    /// region <Watches> (TTD Studio G5, ttdwatches.h)
+    /// The session's watch list, in its order (a copy; any thread)
+    std::vector<TTDWatch> Watches() const;
+    TTDWatchesPublished PublishedWatches() const override;
+    /// Replace the list (checked whole: ValidateTTDWatches). Kept at once next to the recording (the recording
+    /// folder's index, a loaded file's sidecar or folder) and written into the next save; ttd.watches moves. A list
+    /// equal to the kept one changes nothing. Any session state, recording too
+    bool SetWatches(std::vector<TTDWatch> list, std::string& error);
+    /// endregion </Watches>
 
     /// endregion </Branches>
     /// The media a recording continued from @p from could not set back there (M5, F11): another medium in the
@@ -1528,6 +1549,11 @@ public:
     /// the border, the keys and the markers - from one replay of the frame with the instruction and bus hooks. The
     /// machine is put back where it stood; a live recording pauses for browsing
     TTDExplainFrameResult QueryExplainFrame(const TTDExplainFrameQuery& query);
+
+    /// @brief Memory activity as an address x time grid (TTD Studio G4): per cell the distinct addresses written, read
+    /// and executed, from the coverage index of the active lineage. Reads the index only: nothing moves, a live
+    /// recording is held for the read
+    TTDActivityResult QueryActivity(const TTDActivityQuery& query) const;
 
     /// @brief The recorded input of a frame range on a branch's lineage (TTD Studio G1, ttdinputs.h): the events with
     /// the controls they pressed and released, and the holds paired into spans. Reads the journals only: the machine
@@ -2351,6 +2377,15 @@ private:
     /// Every line by branch id (the trunk first) and the one read and written now
     std::vector<std::unique_ptr<ControllerLine>> _lines = MakeTrunkLine();
     ControllerLine* _line = _lines.front().get();
+    /// _line for the reads made from other threads without the CPU (the marker list): set with _line by
+    /// SetActiveLine. A view or a branch switch changes _line while such a read runs; the line itself stays (the active
+    /// line is never the one a reset or a branch deletion frees)
+    std::atomic<ControllerLine*> _readLine{_line};
+    void SetActiveLine(ControllerLine* line)
+    {
+        _line = line;
+        _readLine.store(line, std::memory_order_release);
+    }
 
     bool _recordingPaused = false;   ///< D8: the recording is paused for browsing
     /// The boundary at the start of @p frame is a cut (a snapshot load recorded by an older build): its checkpoint holds the loaded state
@@ -2629,6 +2664,10 @@ private:
     /// Where a loaded session's branch edits go (BindBranchMetaStore): a file's sidecar, or the folder it came from
     std::unique_ptr<TTDBranchMetaFile> _metaFile;
     std::unique_ptr<TTDRecordingFolder> _metaFolder;
+    /// The watch list (G5): its own lock, never held with the session's; the revision moves with every change
+    mutable std::mutex _watchesMutex;
+    std::vector<TTDWatch> _watches;
+    std::atomic<uint64_t> _watchesRevision{0};
     std::unique_ptr<TTDRecordingWriter> _shadowWriter;
     /// A pause's file still being written (FinishQueue done, FinishWait not yet): the pause does not wait for the
     /// disk (a loaded host's writer backlog: 2-92 ms of a 6-118 ms pause, 2026-11-24). Closed when written (a seek
@@ -2683,6 +2722,11 @@ private:
     /// The branch's metadata appended where the session keeps edits (the recording folder, the loaded file's
     /// sidecar or folder); a failed write only logs
     void PersistBranchMeta(uint32_t id);
+    /// A meta record appended where the session's edits are kept (PersistBranchMeta's places); @p what names it in
+    /// a log line when a place refuses it
+    void PersistMetaRecord(const std::vector<uint8_t>& record, const std::string& what);
+    /// The watch list as a meta record (kWatchesMeta) appended next to the recording
+    void PersistWatches();
     /// The shadow session's files: finished (stop, a new session) or deleted (invalidated)
     void FinishShadowFiles();
     void DiscardShadowFiles();

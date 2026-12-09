@@ -156,7 +156,16 @@ docker run --rm --platform "linux/$PLATFORM" --cpus "$CPUS" \
     # TARGET may name several targets (the --streamdeck default): word splitting intended
     KEEP=()
     KEEP=(-- -k 0)   # every failing file at once: a gcc check should list all errors, not the first one
-    ${RUN[@]+"${RUN[@]}"} cmake --build "$BUILDDIR" --target $TARGET -j "$JOBS" ${KEEP[@]+"${KEEP[@]}"}
+    # The warnings listed at the end, each once, without host noise (tools/build/listwarnings.py, as build.sh does);
+    # pipefail keeps the build'"'"'s exit status. An image without Python builds without the list
+    if command -v python3 > /dev/null; then
+      set -o pipefail
+      ${RUN[@]+"${RUN[@]}"} cmake --build "$BUILDDIR" --target $TARGET -j "$JOBS" ${KEEP[@]+"${KEEP[@]}"} 2>&1 \
+        | python3 /src/tools/build/listwarnings.py
+      set +o pipefail
+    else
+      ${RUN[@]+"${RUN[@]}"} cmake --build "$BUILDDIR" --target $TARGET -j "$JOBS" ${KEEP[@]+"${KEEP[@]}"}
+    fi
     if [ "$RUNTESTS" = 1 ] && [ "$STREAMDECK" = 1 ]; then
       cd "$BUILDDIR/bin"
       ${RUN[@]+"${RUN[@]}"} ./streamdeck-tests

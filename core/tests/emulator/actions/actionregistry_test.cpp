@@ -22,6 +22,7 @@
 #include "emulator/emulatormanager.h"
 #include "emulator/execution/automationgate.h"
 #include "emulator/execution/companionregistry.h"
+#include "emulator/cpu/core.h"
 
 using namespace actions;
 
@@ -447,7 +448,7 @@ TEST(ActionRegistryBuiltins_Test, StepInStepsAPausedMachineAndAShortResetDoesNot
     ASSERT_NE(emulator, nullptr);
     emulator->EnableTurboMode();
     emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return emulator->GetContext()->emulatorState.frame_counter > 1; }));
+    ASSERT_TRUE(TestWait::For([&] { return emulator->GetContext()->pCore->BoundaryFrame() > 1; }));
     ActionRegistry& registry = ActionRegistry::Instance();
     const std::string id = emulator->GetId();
     const ActionOrigin hands = Origin(execution::Origin::HostDevice, "pad-1");

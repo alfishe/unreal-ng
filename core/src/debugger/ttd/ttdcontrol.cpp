@@ -400,6 +400,8 @@ private:
     TTDReply ExplainFrame(const TTDRequest& request);
     /// inputs (TTD Studio G1): the recorded input of a frame range on a lineage, events and paired holds
     TTDReply Inputs(const TTDRequest& request);
+    /// activity (TTD Studio G4): memory activity as an address x time grid from the coverage index
+    TTDReply Activity(const TTDRequest& request);
     TTDReply DiffMoments(const TTDRequest& request);
     TTDReply ReplayCheck(const TTDRequest& request);
     TTDReply SeekCheck(const TTDRequest& request);
@@ -415,6 +417,8 @@ private:
     TTDReply BranchInfo(const TTDRequest& request);
     TTDReply BranchCreate(const TTDRequest& request);
     TTDReply BranchPrune(const TTDRequest& request);
+    /// watches (TTD Studio G5): the session's watch list - list, set, add, update, remove, move, clear
+    TTDReply Watches(const TTDRequest& request);
     /// The branch `branch` names (an id, a GUID or a name); empty: all good, otherwise the reply to send
     std::optional<TTDReply> ResolveBranch(const TTDRequest& request, uint32_t& id) const;
     TTDReply BookmarkExport(const TTDRequest& request);
@@ -521,8 +525,9 @@ const std::vector<std::string>& TTDControl::Verbs()
         "position", "seek", "step-back", "step-forward", "resume", "step-instruction", "reverse-step", "reverse-step-over",
         "markers", "bookmarks", "bookmark-add", "bookmark-note", "bookmark-delete", "bookmark-export",
         "port-events", "find-last", "reverse-continue", "probe-frames", "coverage-probe", "coverage-scan", "coverage-rare", "coverage-summary",
-        "timeline", "cause-chain", "backtrace", "find-event", "explain-frame", "inputs", "diff", "replay-check", "seek-check", "memory-at", "memory-series", "memory-diff", "screen-at", "file-info", "dump", "load", "export-clip",
-        "branches", "branch-info", "branch-create", "branch-switch", "branch-update", "branch-delete", "branch-prune"};
+        "timeline", "cause-chain", "backtrace", "find-event", "explain-frame", "inputs", "activity", "diff", "replay-check", "seek-check", "memory-at", "memory-series", "memory-diff", "screen-at", "file-info", "dump", "load", "export-clip",
+        "branches", "branch-info", "branch-create", "branch-switch", "branch-update", "branch-delete", "branch-prune",
+        "watches"};
     return verbs;
 }
 
@@ -571,6 +576,7 @@ const std::vector<std::string>& TTDControl::OptionsFor(const std::string& verb)
                         "limit", "max_frames", "text"}},
         {"explain-frame", {"frame", "sections", "limit", "text"}},
         {"inputs", {"from_frame", "to_frame", "branch", "kinds", "limit", "text"}},
+        {"activity", {"from_frame", "to_frame", "columns", "rows", "page_rows", "space", "kinds", "text"}},
         {"diff", {"from_frame", "from_tinframe", "to_frame", "to_tinframe", "sections", "limit", "writers", "text"}},
         {"replay-check", {"from_frame", "to_frame", "stride", "limit", "text"}},
         {"seek-check", {"enabled"}},
@@ -586,6 +592,8 @@ const std::vector<std::string>& TTDControl::OptionsFor(const std::string& verb)
         {"branch-switch", {"branch", "frame", "tinframe", "to"}},
         {"branch-update", {"branch", "name", "note", "tags", "add_tags", "remove_tags", "pinned", "color"}},
         {"branch-delete", {"branch", "force"}},
+        {"watches", {"action", "name", "new_name", "space", "address", "page", "size", "signed", "format", "view",
+                     "position", "list", "text"}},
         {"load", {"path"}},
         {"export-clip", {"from", "to", "path", "chunk", "codec", "scale"}},
     };
@@ -847,6 +855,8 @@ TTDReply TTDControlBackend::Run(const std::string& verb, const TTDRequest& reque
         return ExplainFrame(request);
     if (verb == "inputs")
         return Inputs(request);
+    if (verb == "activity")
+        return Activity(request);
     if (verb == "diff")
         return DiffMoments(request);
     if (verb == "replay-check")
@@ -901,6 +911,8 @@ TTDReply TTDControlBackend::Run(const std::string& verb, const TTDRequest& reque
         return BranchCreate(request);
     if (verb == "branch-prune")
         return BranchPrune(request);
+    if (verb == "watches")
+        return Watches(request);
     return Fail(TTDControlError::Internal, "verb '" + verb + "' has no implementation");
 }
 
@@ -5332,6 +5344,200 @@ TTDReply TTDControlBackend::Inputs(const TTDRequest& request)
     return reply;
 }
 
+namespace
+{
+const char* const kActivityKinds[] = {"executed", "written", "read"};
+
+std::string HexAddress(uint32_t value)
+{
+    char text[8];
+    std::snprintf(text, sizeof(text), "#%04X", value);
+    return text;
+}
+
+/// A row's name: its band of CPU addresses, or its page and the offsets in it
+std::string ActivityRowLabel(const TTDActivityResult& r, const TTDActivityRow& row)
+{
+    if (r.space == TTDActivitySpace::Cpu)
+        return HexAddress(row.from) + "-" + HexAddress(row.to);
+    const std::string page = row.pageField == kCoverageNoPageField ? std::string("ROM") : "RAM " + std::to_string(row.pageField);
+    return page + " +" + HexAddress(row.from) + "-" + HexAddress(row.to);
+}
+
+/// activity as text (an agent may read only this): per kind the busiest bands, with when they were active
+std::string ActivityText(const TTDActivityResult& r)
+{
+    constexpr size_t kBands = 8;
+    const size_t cols = r.columnCount;
+    std::string text = "Memory activity " + std::to_string(r.fromFrame) + ".." + std::to_string(r.toFrame) + ", space " +
+                       (r.space == TTDActivitySpace::Cpu ? "cpu" : "ram") + ": " + std::to_string(r.rows.size()) +
+                       " band(s) x " + std::to_string(cols) + " column(s) of " + std::to_string(r.bucketSize) +
+                       " frame(s)\n";
+    if (!r.covered)
+        return text + "the coverage index holds none of these frames\n";
+    if (r.coveredFrom > r.fromFrame || r.coveredTo < r.toFrame)
+        text += "indexed: frames " + std::to_string(r.coveredFrom) + ".." + std::to_string(r.coveredTo) + "\n";
+    if (r.unmappedFrames > 0)
+        text += std::to_string(r.unmappedFrames) + " frame(s) without the CPU's mapping skipped\n";
+    for (int k = 0; k < 3; ++k)
+    {
+        if (r.cells[k].empty())
+            continue;
+        struct Band
+        {
+            size_t row;
+            uint64_t total;
+            size_t first, last;
+        };
+        std::vector<Band> bands;
+        for (size_t row = 0; row < r.rows.size(); ++row)
+        {
+            Band b{row, 0, cols, 0};
+            for (size_t c = 0; c < cols; ++c)
+                if (const uint32_t n = r.cells[k][row * cols + c]; n > 0)
+                {
+                    b.total += n;
+                    b.first = std::min(b.first, c);
+                    b.last = c;
+                }
+            if (b.total > 0)
+                bands.push_back(b);
+        }
+        text += std::string(kActivityKinds[k]) + ": " + std::to_string(bands.size()) + " band(s) active\n";
+        std::stable_sort(bands.begin(), bands.end(), [](const Band& a, const Band& b) { return a.total > b.total; });
+        for (size_t i = 0; i < bands.size() && i < kBands; ++i)
+        {
+            const Band& b = bands[i];
+            const uint64_t from = r.fromFrame + b.first * r.bucketSize;
+            const uint64_t to = std::min(r.fromFrame + (b.last + 1) * r.bucketSize - 1, r.toFrame);
+            text += "  " + ActivityRowLabel(r, r.rows[b.row]) + "  " + std::to_string(b.total) + " in frames " +
+                    std::to_string(from) + ".." + std::to_string(to) + "\n";
+        }
+    }
+    return text;
+}
+}  // namespace
+
+TTDReply TTDControlBackend::Activity(const TTDRequest& request)
+{
+    TTDActivityQuery q;
+    if (const std::string* t = Option(request, "from_frame"); t && !ParseU64(*t, q.fromFrame))
+        return Fail(TTDControlError::BadRequest, "Invalid from_frame: '" + *t + "' (expected unsigned integer)");
+    if (const std::string* t = Option(request, "to_frame"); t && !ParseU64(*t, q.toFrame))
+        return Fail(TTDControlError::BadRequest, "Invalid to_frame: '" + *t + "' (expected unsigned integer)");
+    if (q.toFrame < q.fromFrame)
+        return Fail(TTDControlError::BadRequest, "to_frame is before from_frame");
+    uint64_t n = 0;
+    if (const std::string* t = Option(request, "columns"))
+    {
+        if (!ParseUpTo(*t, TTDActivityQuery::kMaxColumns, n) || n == 0)
+            return Fail(TTDControlError::BadRequest, "Invalid columns: '" + *t + "' (expected 1.." +
+                                                         std::to_string(TTDActivityQuery::kMaxColumns) + ")");
+        q.columns = static_cast<uint32_t>(n);
+    }
+    for (const char* name : {"rows", "page_rows"})
+        if (const std::string* t = Option(request, name))
+        {
+            if (!ParseUpTo(*t, TTDActivityQuery::kMaxRows, n) || n == 0 || (n & (n - 1)) != 0)
+                return Fail(TTDControlError::BadRequest, std::string("Invalid ") + name + ": '" + *t +
+                                                             "' (expected a power of two, 1.." +
+                                                             std::to_string(TTDActivityQuery::kMaxRows) + ")");
+            (std::string(name) == "rows" ? q.rows : q.pageRows) = static_cast<uint32_t>(n);
+        }
+    if (const std::string* t = Option(request, "space"))
+    {
+        if (*t == "auto")
+            q.space = TTDActivitySpace::Auto;
+        else if (*t == "cpu")
+            q.space = TTDActivitySpace::Cpu;
+        else if (*t == "ram")
+            q.space = TTDActivitySpace::Ram;
+        else
+            return Fail(TTDControlError::BadRequest, "Invalid space: '" + *t + "' (expected auto, cpu or ram)");
+    }
+    if (const std::string* t = Option(request, "kinds"))
+    {
+        q.kinds = 0;
+        for (const std::string& name : SplitList(*t))
+        {
+            int k = 0;
+            while (k < 3 && name != kActivityKinds[k])
+                ++k;
+            if (k == 3)
+                return Fail(TTDControlError::BadRequest,
+                            "Invalid kind: '" + name + "' (kinds: executed written read)");
+            q.kinds |= static_cast<uint8_t>(1u << k);
+        }
+        if (q.kinds == 0)
+            return Fail(TTDControlError::BadRequest, "Invalid kinds: empty list (kinds: executed written read)");
+    }
+    bool text = false;
+    if (std::string flag = FlagOption(request, "text", text); !flag.empty())
+        return Fail(TTDControlError::BadRequest, flag);
+
+    const TTDActivityResult res = _manager->QueryActivity(q);
+    if (!res.error.empty())
+        return Fail(TTDControlError::NotAvailable, res.error);
+
+    TTDReply reply;
+    StateNode& b = reply.body;
+    b["from_frame"] = res.fromFrame;
+    b["to_frame"] = res.toFrame;
+    b["bucket_size"] = res.bucketSize;
+    b["columns"] = static_cast<uint64_t>(res.columnCount);
+    b["space"] = std::string(res.space == TTDActivitySpace::Cpu ? "cpu" : "ram");
+    b["covered"] = res.covered;
+    if (res.covered)
+    {
+        b["covered_from"] = res.coveredFrom;
+        b["covered_to"] = res.coveredTo;
+    }
+    b["unmapped_frames"] = res.unmappedFrames;
+    StateNode rows = StateNode::Array();
+    for (const TTDActivityRow& row : res.rows)
+    {
+        StateNode node = StateNode::Object();
+        if (res.space == TTDActivitySpace::Ram)
+        {
+            if (row.pageField == kCoverageNoPageField)
+                node["page"] = std::string("rom");
+            else
+                node["page"] = static_cast<uint64_t>(row.pageField);
+        }
+        node["from"] = static_cast<uint64_t>(row.from);
+        node["to"] = static_cast<uint64_t>(row.to);
+        node["label"] = ActivityRowLabel(res, row);
+        rows.push(node);
+    }
+    b["rows"] = rows;
+    // Per kind answered, a list per row of its counts per column; a row with nothing is an empty list
+    StateNode grid = StateNode::Object();
+    StateNode max = StateNode::Object();
+    for (int k = 0; k < 3; ++k)
+    {
+        if (res.cells[k].empty())
+            continue;
+        StateNode perRow = StateNode::Array();
+        for (size_t row = 0; row < res.rows.size(); ++row)
+        {
+            StateNode counts = StateNode::Array();
+            const uint32_t* cells = res.cells[k].data() + row * res.columnCount;
+            if (std::any_of(cells, cells + res.columnCount, [](uint32_t c) { return c != 0; }))
+                for (size_t c = 0; c < res.columnCount; ++c)
+                    counts.push(static_cast<uint64_t>(cells[c]));
+            perRow.push(counts);
+        }
+        grid[kActivityKinds[k]] = perRow;
+        max[kActivityKinds[k]] = static_cast<uint64_t>(res.max[k]);
+    }
+    b["grid"] = grid;
+    b["max"] = max;
+    b["ms"] = res.ms;
+    if (text)
+        b["text"] = ActivityText(res);
+    return reply;
+}
+
 TTDReply TTDControlBackend::ExplainFrame(const TTDRequest& request)
 {
     TTDExplainFrameQuery q;
@@ -6451,8 +6657,9 @@ TTDReply TTDControlBackend::MemoryAtCpu(std::optional<uint64_t> frame, uint32_t 
         return Fail(TTDControlError::BadRequest, "space cpu: the bytes end at 0xFFFF (offset + length at most 65536)");
     // The machine now: no frame, or its own frame past the recorded history (a stopped recording the machine
     // ran on from, or none at all). Read as it stands, through its mapping
+    // (both read without parking: the count as published, the end the recording machine noted)
     auto inHistory = [&] {
-        return _manager->GetCheckpointCount() > 0 && frame &&
+        return frame && _manager->ReadSessionInfo().checkpointCount > 0 &&
                !(_manager->SessionEndPosition() < TTDTimePoint{*frame, tin});
     };
     bool recorded = inHistory();
@@ -6463,15 +6670,17 @@ TTDReply TTDControlBackend::MemoryAtCpu(std::optional<uint64_t> frame, uint32_t 
         PauseAndConfirm();
         recorded = inHistory();
     }
-    const TTDTimePoint now = _manager->CurrentPosition();
-    const bool live = !frame || (!recorded && *frame == now.frame);
+    // The position is read from a parked machine only: a recorded frame start is read from the store while the
+    // machine runs on, and its position moves under the read. Not recorded means parked above (no frame: never
+    // recorded)
+    const bool live = !recorded && (!frame || *frame == _manager->CurrentPosition().frame);
     TTDCpuView view;
     if (live)
     {
         Memory* memory = _context ? _context->pMemory : nullptr;
         if (!memory)
             return Fail(TTDControlError::NotAvailable, "space cpu: no memory");
-        view.at = now;
+        view.at = _manager->CurrentPosition();
         view.bytes.resize(static_cast<size_t>(length));
         for (size_t i = 0; i < view.bytes.size(); ++i)
             view.bytes[i] = memory->DirectReadFromZ80Memory(static_cast<uint16_t>(offset + i));
@@ -6493,6 +6702,8 @@ TTDReply TTDControlBackend::MemoryAtCpu(std::optional<uint64_t> frame, uint32_t 
     }
     if (!view.ok)
     {
+        // Parked: either not recorded, or the stored read failed and the replay parked it
+        const TTDTimePoint now = _manager->CurrentPosition();
         const TTDTimePoint end = _manager->SessionEndPosition();
         std::string where = _manager->GetCheckpointCount() == 0
                                 ? std::string(" (no recorded history)")
@@ -6935,6 +7146,249 @@ TTDReply TTDControlBackend::MemorySeries(const TTDRequest& request)
     return reply;
 }
 
+namespace
+{
+StateNode WatchNode(const TTDWatch& w)
+{
+    StateNode node = StateNode::Object();
+    node["name"] = w.name;
+    node["space"] = w.space;
+    node["address"] = static_cast<uint64_t>(w.address);
+    node["page"] = w.page >= 0 ? StateNode(static_cast<int64_t>(w.page)) : StateNode();
+    node["size"] = static_cast<uint64_t>(w.size);
+    node["signed"] = w.isSigned;
+    node["format"] = TTDWatchFormatName(w.format);
+    node["view"] = TTDWatchViewName(w.view);
+    node["range"] = w.SeriesRange();
+    return node;
+}
+
+/// The fields of a watch from @p field (a name -> its text or nullptr), over @p watch: only those given change.
+/// Empty: all good; otherwise the 400 text
+template <typename Field>
+std::string WatchFromFields(Field field, TTDWatch& watch)
+{
+    if (const std::string* t = field("space"))
+    {
+        std::string space = *t;
+        std::transform(space.begin(), space.end(), space.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        // "ram7": the memory and its page in one word
+        size_t digits = space.size();
+        while (digits > 0 && std::isdigit(static_cast<unsigned char>(space[digits - 1])))
+            --digits;
+        if (digits > 0 && digits < space.size() && space != "cpu")
+        {
+            uint64_t page = 0;
+            if (!ParseUpTo(space.substr(digits), 255, page))
+                return "Invalid space: '" + *t + "' (cpu, or a memory's name with its page: ram7)";
+            watch.page = static_cast<int>(page);
+            space.resize(digits);
+        }
+        else if (space == "cpu")
+            watch.page = -1;
+        watch.space = space;
+    }
+    for (const char* name : {"address", "offset"})
+        if (const std::string* t = field(name))
+        {
+            uint64_t address = 0;
+            if (!ParseUpTo(*t, 0xFFFFFF, address))
+                return std::string("Invalid ") + name + ": '" + *t + "' (decimal, or hex as 0x.., #.. or $..)";
+            watch.address = static_cast<uint32_t>(address);
+        }
+    if (const std::string* t = field("page"))
+    {
+        uint64_t page = 0;
+        if (t->empty() || *t == "none" || *t == "-1")
+            watch.page = -1;
+        else if (!ParseUpTo(*t, 255, page))
+            return "Invalid page: '" + *t + "' (0..255, or none)";
+        else
+            watch.page = static_cast<int>(page);
+    }
+    if (const std::string* t = field("size"))
+    {
+        uint64_t size = 0;
+        if (!ParseUpTo(*t, 2, size) || size == 0)
+            return "Invalid size: '" + *t + "' (1: a byte, 2: a word)";
+        watch.size = static_cast<uint8_t>(size);
+    }
+    if (const std::string* t = field("signed"); t && !ParseBool(*t, watch.isSigned))
+        return "signed must be true or false";
+    if (const std::string* t = field("format"); t && !ParseTTDWatchFormat(*t, watch.format))
+        return "Invalid format: '" + *t + "' (dec, hex or bin)";
+    if (const std::string* t = field("view"); t && !ParseTTDWatchView(*t, watch.view))
+        return "Invalid view: '" + *t + "' (values or graph)";
+    return {};
+}
+
+/// `list`: a JSON array of watch objects {name, space, address | offset, page, size, signed, format, view}
+std::string WatchesFromJson(const std::string& text, std::vector<TTDWatch>& out)
+{
+    StateNode list;
+    std::string error;
+    if (!StateNodeFromJsonText(text, list, &error) || !list.isArray())
+        return "Invalid list: expected a JSON array of watch objects" + (error.empty() ? std::string() : " (" + error + ")");
+    for (const StateNode& item : list.items)
+    {
+        const std::string where = "list[" + std::to_string(out.size()) + "]: ";
+        if (!item.isObject())
+            return where + "every entry is an object such as {\"name\": \"lives\", \"address\": \"0x5C3A\"}";
+        std::deque<std::string> texts;
+        auto field = [&](const char* name) -> const std::string* {
+            const StateNode* n = item.find(name);
+            if (!n || n->kind == StateNode::Kind::Null)
+                return nullptr;
+            texts.push_back(n->kind == StateNode::Kind::String ? n->s
+                            : n->kind == StateNode::Kind::Int  ? std::to_string(n->i)
+                            : n->kind == StateNode::Kind::Bool ? std::string(n->b ? "true" : "false")
+                                                               : std::to_string(static_cast<int64_t>(n->d)));
+            return &texts.back();
+        };
+        TTDWatch watch;
+        const std::string* name = field("name");
+        if (!name || (!field("address") && !field("offset")))
+            return where + "a watch needs name and address";
+        watch.name = *name;
+        if (std::string err = WatchFromFields(field, watch); !err.empty())
+            return where + err;
+        out.push_back(std::move(watch));
+    }
+    return {};
+}
+}  // namespace
+
+TTDReply TTDControlBackend::Watches(const TTDRequest& request)
+{
+    std::string action = "list";
+    if (const std::string* a = Option(request, "action"))
+    {
+        action = *a;
+        std::transform(action.begin(), action.end(), action.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    }
+    static const std::set<std::string> actions = {"list", "set", "add", "update", "remove", "move", "clear"};
+    if (!actions.count(action))
+        return Fail(TTDControlError::BadRequest,
+                    "Invalid action: '" + action + "' (list, set, add, update, remove, move or clear)");
+    auto field = [&](const char* name) { return Option(request, name); };
+    std::vector<TTDWatch> list = _manager->Watches();
+    const std::string* name = Option(request, "name");
+    std::optional<size_t> at;
+    if (action == "update" || action == "remove" || action == "move")
+    {
+        if (!name)
+            return Fail(TTDControlError::BadRequest, "watches " + action + " needs name");
+        at = FindTTDWatch(list, *name);
+        if (!at)
+            return Fail(TTDControlError::NotFound, "no watch is named '" + *name + "'");
+    }
+    // Where an added or moved watch goes: 0 is the first; absent or past the end: the last
+    size_t position = list.size();
+    if (const std::string* p = Option(request, "position"))
+    {
+        uint64_t value = 0;
+        if (!ParseU64(*p, value))
+            return Fail(TTDControlError::BadRequest, "Invalid position: '" + *p + "' (0 is the first)");
+        position = static_cast<size_t>(std::min<uint64_t>(value, list.size()));
+    }
+    else if (action == "move")
+        return Fail(TTDControlError::BadRequest, "watches move needs position (0 is the first)");
+
+    std::string done;
+    if (action == "set")
+    {
+        const std::string* text = Option(request, "list");
+        if (!text)
+            return Fail(TTDControlError::BadRequest,
+                        "watches set needs list: a JSON array of {name, space, address, page, size, signed, format, "
+                        "view}");
+        std::vector<TTDWatch> replaced;
+        if (std::string err = WatchesFromJson(*text, replaced); !err.empty())
+            return Fail(TTDControlError::BadRequest, err);
+        list = std::move(replaced);
+        done = "set";
+    }
+    else if (action == "clear")
+    {
+        list.clear();
+        done = "cleared";
+    }
+    else if (action == "add")
+    {
+        if (!name || (!Option(request, "address") && !Option(request, "space")))
+            return Fail(TTDControlError::BadRequest,
+                        "watches add needs name and address (space cpu, size 1, unsigned, dec, values by default)");
+        if (FindTTDWatch(list, *name))
+            return Fail(TTDControlError::Conflict, "a watch is already named '" + *name + "'");
+        if (list.size() >= kTTDMaxWatches)
+            return Fail(TTDControlError::Conflict, "at most " + std::to_string(kTTDMaxWatches) +
+                                                       " watches (one memory-series call reads them all): remove one");
+        TTDWatch watch;
+        watch.name = *name;
+        if (std::string err = WatchFromFields(field, watch); !err.empty())
+            return Fail(TTDControlError::BadRequest, err);
+        list.insert(list.begin() + static_cast<std::ptrdiff_t>(position), std::move(watch));
+        done = "added '" + *name + "'";
+    }
+    else if (action == "update")
+    {
+        TTDWatch& watch = list[*at];
+        if (const std::string* renamed = Option(request, "new_name"))
+        {
+            if (*renamed != watch.name && FindTTDWatch(list, *renamed))
+                return Fail(TTDControlError::Conflict, "a watch is already named '" + *renamed + "'");
+            watch.name = *renamed;
+        }
+        if (std::string err = WatchFromFields(field, watch); !err.empty())
+            return Fail(TTDControlError::BadRequest, err);
+        done = "updated '" + watch.name + "'";
+    }
+    else if (action == "remove")
+    {
+        list.erase(list.begin() + static_cast<std::ptrdiff_t>(*at));
+        done = "removed '" + *name + "'";
+    }
+    else if (action == "move")
+    {
+        TTDWatch moved = list[*at];
+        list.erase(list.begin() + static_cast<std::ptrdiff_t>(*at));
+        position = std::min(position, list.size());
+        list.insert(list.begin() + static_cast<std::ptrdiff_t>(position), std::move(moved));
+        done = "moved '" + *name + "' to " + std::to_string(position);
+    }
+    if (action != "list")
+    {
+        std::string error;
+        if (!_manager->SetWatches(list, error))
+            return Fail(TTDControlError::BadRequest, error);
+        list = _manager->Watches();
+    }
+
+    TTDReply reply;
+    StateNode nodes = StateNode::Array();
+    std::string text;
+    for (size_t i = 0; i < list.size(); ++i)
+    {
+        const TTDWatch& w = list[i];
+        nodes.push(WatchNode(w));
+        text += std::to_string(i) + ". " + w.name + "  " + w.SeriesRange() + (w.isSigned ? " signed" : "") + " " +
+                TTDWatchFormatName(w.format) + " " + TTDWatchViewName(w.view) + "\n";
+    }
+    if (list.empty())
+        text = "No watches\n";
+    if (!done.empty())
+        text = "Watches " + done + "\n" + text;
+    reply.body["watches"] = nodes;
+    reply.body["count"] = static_cast<uint64_t>(list.size());
+    reply.body["max"] = static_cast<uint64_t>(kTTDMaxWatches);
+    reply.body["revision"] = _manager->PublishedWatches().revision;
+    reply.body["text"] = text;
+    reply.created = action == "add";
+    return reply;
+}
+
 TTDReply TTDControlBackend::ScreenAt(const TTDRequest& request)
 {
     const std::string* frameText = Option(request, "frame");
@@ -6976,15 +7430,10 @@ TTDReply TTDControlBackend::ScreenAt(const TTDRequest& request)
     if (TTDReply refusal; RefuseWhileRecording(refusal, true))
         return refusal;
     // The replay puts the machine back exactly where it stood. A recording pauses for it (D8), so its machine stays
-    // parked; otherwise (a machine playing the history, running after a stopped recording) the CPU is held for the
-    // replay only and the machine goes on: a filmstrip fills while the history plays
-    std::optional<Emulator::CpuHold> hold;
+    // parked; otherwise ReadScreenAt holds the CPU for the replay only, after the session's lock
     if (_manager->GetState() == TTDSessionState::Recording)
         PauseAndConfirm();
-    else if (Emulator* emulator = _context ? _context->pEmulator : nullptr; emulator && !OnMachineThread())
-        hold.emplace(*emulator, "ttd screen-at");
     const TTDScreenAtResult r = _manager->ReadScreenAt(frame);
-    hold.reset();
     if (!r.ok)
     {
         const bool asking = r.error.find("no recorded") != std::string::npos ||

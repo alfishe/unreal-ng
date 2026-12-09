@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -134,14 +135,14 @@ public:
     void sendData(uint8_t data) override;
     void triggerNMI() override;
 
-    uint8_t getStatusRaw() const override { return _mb.status; }
-    uint8_t getDataFromHost() const override { return _mb.dataFromHost; }
-    uint8_t getDataToHost() const override { return _mb.dataToHost; }
-    uint8_t getCommandFromHost() const override { return _mb.commandFromHost; }
-    size_t getCommandQueueCount() const override { return (_mb.status & 0x01) ? 1 : 0; }
-    size_t getDataQueueCount() const override { return (_mb.status & 0x80) ? 1 : 0; }
-    uint8_t getMPAG() const override { return _mem.lastMpag(); }
-    uint8_t getChannelSample(int channel) const override { return _snd.sample(channel); }
+    uint8_t getStatusRaw() const override { return LiveRead(_mb.status); }  // tools, live
+    uint8_t getDataFromHost() const override { return LiveRead(_mb.dataFromHost); }
+    uint8_t getDataToHost() const override { return LiveRead(_mb.dataToHost); }
+    uint8_t getCommandFromHost() const override { return LiveRead(_mb.commandFromHost); }
+    size_t getCommandQueueCount() const override { return (LiveRead(_mb.status) & 0x01) ? 1 : 0; }
+    size_t getDataQueueCount() const override { return (LiveRead(_mb.status) & 0x80) ? 1 : 0; }
+    uint8_t getMPAG() const override { return _mem.lastMpagLive(); }  // tools, live
+    uint8_t getChannelSample(int channel) const override { return _snd.sampleLive(channel); }  // tools, live
     uint8_t getChannelVolume(int channel) const override { return _snd.volume(channel); }
     bool isROMLoaded() const override { return _flashLoaded; }
     size_t getRamSizeKB() const override { return _mem.ramSize() / 1024; }
@@ -168,10 +169,10 @@ public:
     /// without it (before the start, a state loaded from elsewhere) the flash copy at FLASH_MAIN_ROM
     const uint8_t* firmwareBaselinePage(uint32_t page) const override;
     bool cardRegisters(Z80CpuRegisters& out) const override;
-    int64_t cardTime() const override { return _runner.now(); }
+    int64_t cardTime() const override { return _runner.nowLive(); }  // tools, live
     void catchUpToHost() override;
     int64_t hostLead() const override;
-    int64_t cardFrameTime() const override { return _runner.now() - _frameStartTicks; }
+    int64_t cardFrameTime() const override { return _runner.nowLive() - LiveRead(_frameStartTicks); }  // tools, live
     int64_t cardFrameLength() const override { return _frameTicks; }
     bool inFrameEndCatchUp() const override { return _frameEndCatchUp; }
     bool pokeCardMemory(uint16_t addr, uint8_t value) override { return _cpu && _mem.writeRam(addr, value); }
@@ -189,8 +190,9 @@ public:
     }
     bool cardInstructionCount(uint64_t& count) const override
     {
-        count = _activityCounters.cpuSteps + static_cast<uint64_t>(_instructionCountOffset);
-        return _instructionCountKnown;
+        // Read live by the tools (the TTD card positions) while the card runs
+        count = LiveRead(_activityCounters.cpuSteps) + static_cast<uint64_t>(LiveRead(_instructionCountOffset));
+        return LiveRead(_instructionCountKnown);
     }
 
     void attachPortTrace(GSHistory* history) override { _portTrace.attach(history, _context); }
@@ -281,7 +283,8 @@ public:
     uint8_t pageRegister(int window) const { return _mem.page(window); }
     bool windowIsFlash(int window) const { return _mem.isFlash(window); }
     bool ledOn() const { return (_led & 1) == 0; } // #01 d0: 0 = on
-    uint32_t cardClockHz() const { return static_cast<uint32_t>(TICKS_PER_SECOND / static_cast<double>(ticksPerCycleFor(_gscfg0))); }
+    // Tools only (the reports, the timeline): read live while the card runs
+    uint32_t cardClockHz() const { return static_cast<uint32_t>(TICKS_PER_SECOND / static_cast<double>(ticksPerCycleFor(LiveRead(_gscfg0)))); }
     int64_t cardTicks() const { return _runner.now(); }
     const NeoGSInterrupts& interrupts() const { return _irq; }
     const NeoGSSpi& spi() const { return _spi; }
@@ -330,7 +333,12 @@ public:
     /// The inserted image or folder (the medium's source), empty = none
     std::string sdCardImage() const override
     {
-        return !sdCardPresent() ? std::string() : _sdSlotRegistered ? _sdSource : _sd->path();
+        if (!sdCardPresent())
+            return std::string();
+        if (!_sdSlotRegistered)
+            return _sd->path();
+        std::lock_guard<std::mutex> lock(_sdSourceMutex);
+        return _sdSource;
     }
     bool neogsState(NeoGSStateInfo& out) const override;
     void collectStats(GSStatsWriter& sections) const override;
@@ -622,6 +630,7 @@ private:
     bool _sdSlotRegistered = false;
     bool _sdWriteProtect = false; // the slot's write-protect switch (SSTAT bit 2)
     std::string _sdSource;        // the attached medium's source path
+    mutable std::mutex _sdSourceMutex; // _sdSource: a mount writes it with the CPU held, a tool may read it then
     std::unique_ptr<Vs10xxDecoder> _mp3; // absent with MP3Support=none
     /// The MP3 decoder's SCI register writes, `<slot>.mp3` (with the decoder only)
     struct Mp3Record

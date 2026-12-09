@@ -24,6 +24,7 @@
 #include <vector>
 
 #include <functional>
+#include <mutex>
 
 #include "emulator/io/keyboard/keyboard.h"
 #include "emulator/io/keyboard/pckey.h"
@@ -62,13 +63,28 @@ public:
     void SetCancelMatrixEntries(std::function<bool()> cancel) { _cancel = std::move(cancel); }
     /// The machine's CLK_28 count (the port decoder): it paces the membrane scan. Unset, every read is a scan of its own
     void SetClock(std::function<uint64_t()> now28) { _now28 = std::move(now28); }
+    /// The calling thread runs the machine (its loop, or a thread holding its CPU). A key from another thread (the
+    /// host input, automation) is queued for the machine's next scan; unset, every caller counts as the machine's
+    void SetOnMachineThread(std::function<bool()> onMachineThread) { _onMachineThread = std::move(onMachineThread); }
+    /// The same CLK_28 count read from another thread (a live read): it stamps a queued key with its scan. Unset, the
+    /// machine's clock above is asked
+    void SetLiveClock(std::function<uint64_t()> liveNow28) { _liveNow28 = std::move(liveNow28); }
 
     /// region <The membrane scan>
     static constexpr uint64_t kScanClocks = 9 * 512;  ///< one scan of the 8 rows: 9 steps of CLK_28_MEMBRANE_EN
     static constexpr unsigned kScanDepth = 4;         ///< the scans a matrix read looks at: the current one and three before
     /// The membrane keys held in a scan, newest first (bits = Key), and the scan they were last brought up to
-    uint16_t ScanKeys(unsigned age) const { return age < kScanDepth ? _scans[age] : 0; }
-    uint64_t ScanIndex() const { return _scan; }
+    /// (the machine's thread; the keys queued from other threads are taken in first)
+    uint16_t ScanKeys(unsigned age) const
+    {
+        TakeChanges();
+        return age < kScanDepth ? _scans[age] : 0;
+    }
+    uint64_t ScanIndex() const
+    {
+        TakeChanges();
+        return _scan;
+    }
     void SetScan(uint64_t index, const std::array<uint16_t, kScanDepth>& keys)
     {
         _scan = index;
@@ -87,7 +103,12 @@ public:
     uint16_t PcKeys() const { return _keys.load(std::memory_order_relaxed); }
     void SetPcKeys(uint16_t keys) { _keys.store(keys, std::memory_order_relaxed); }
     uint16_t MembraneKeys() const { return _membrane.load(std::memory_order_relaxed); }
-    void SetMembraneKeys(uint16_t keys) { _membrane.store(keys, std::memory_order_relaxed); }
+    /// A state load (the machine's thread): the scan history goes on with these keys held
+    void SetMembraneKeys(uint16_t keys)
+    {
+        _membrane.store(keys, std::memory_order_relaxed);
+        _scanHeld = keys;
+    }
     /// The extra buttons of a side (kPad* bits)
     uint8_t Pad(bool left) const
     {
@@ -132,11 +153,42 @@ private:
     std::atomic<uint16_t> _membrane{0};  ///< from the ZX extended keys (IExtendedKeySink): these press matrix keys
     std::function<bool()> _cancel;
     std::function<uint64_t()> _now28;
+    std::function<bool()> _onMachineThread;
+    std::function<uint64_t()> _liveNow28;
     /// The membrane keys seen in the latest scans (index 0 = scan _scan); the machine's thread only
     mutable std::array<uint16_t, kScanDepth> _scans{};
     mutable uint64_t _scan = 0;
+    /// The membrane keys held as the history has them (the machine's thread): the registers' _membrane changes at once
+    /// on the input thread, the history takes the change in its scan
+    mutable uint16_t _scanHeld = 0;
 
+    /// A key change from another thread, stamped with the machine's scan when it happened
+    struct KeyChange
+    {
+        enum Kind : uint8_t
+        {
+            Press,
+            Release,
+            ReleaseAll
+        };
+        uint64_t scan = 0;
+        uint16_t bit = 0;
+        Kind kind = Press;
+    };
+    static constexpr uint64_t kUnstamped = ~uint64_t(0);  ///< no clock: taken in the next scan
+    mutable std::mutex _changesMutex;
+    mutable std::vector<KeyChange> _changes;
+    mutable std::atomic<bool> _hasChanges{false};
+
+    /// A key change: applied now on the machine's thread, queued from another
+    void Change(KeyChange change);
+    /// The queued changes taken in, each at its scan (the machine's thread)
+    void TakeChanges() const;
+    void ApplyChange(const KeyChange& change) const;
+    uint64_t NowScan() const;
+    /// The changes taken in, then the history brought up to now
     void AdvanceScan() const;
+    void AdvanceScanTo(uint64_t scan) const;
     std::atomic<uint8_t> _padLeft{0};
     std::atomic<uint16_t> _right{0};  ///< the whole right pad; its extras are bits 11..8
     std::array<std::atomic<uint8_t>, kPadButtons> _padKeys{};  ///< index = the button's bit number; a PcKey, 0 unbound

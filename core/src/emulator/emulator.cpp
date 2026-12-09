@@ -149,9 +149,18 @@ public:
         coordinator::MachineTime time;
         if (EmulatorContext* context = _emulator._context)
         {
-            time.frame = context->emulatorState.frame_counter;
-            if (Z80* cpu = context->pCore ? context->pCore->GetZ80() : nullptr)
-                time.tInFrame = static_cast<uint32_t>(cpu->t);
+            if (OnMachineThread() || _emulator.CanMutateNow())
+            {
+                time.frame = context->emulatorState.frame_counter;
+                if (Z80* cpu = context->pCore ? context->pCore->GetZ80() : nullptr)
+                    time.tInFrame = static_cast<uint32_t>(cpu->t);
+            }
+            else if (context->pCore)
+            {
+                // The machine runs on: an operation that does not hold the CPU is stamped with the last frame
+                // boundary (tInFrame 0), not with counters the emulation thread is changing
+                time.frame = context->pCore->BoundaryFrame();
+            }
         }
         time.wallMs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                 std::chrono::system_clock::now().time_since_epoch())
@@ -3417,6 +3426,7 @@ bool Emulator::OnBreakpointHit(uint16_t breakpointId, uint16_t address, Breakpoi
 
     auto* payload = new BreakpointTriggeredPayload(GetId(), breakpointId, address, hidden);
     payload->kind = kind;
+    payload->stopSerial = LastStop().serial;  // the stop Pause() recorded: this thread keeps the machine still
     MessageCenter::DefaultMessageCenter().Post(NC_EXECUTION_BREAKPOINT, payload);
     if (stepOverDone)
         MessageCenter::DefaultMessageCenter().Post(NC_EXECUTION_CPU_STEP);   // the debugger's "step completed"
@@ -3798,6 +3808,8 @@ Emulator::DirectStepScope::DirectStepScope(Emulator& emulator, const char* tag) 
     {
         _emulator.DriverEnter();
         _emulator._lastDirectRunAborted = false;
+        _prevDriving = t_drivingEmulator;
+        t_drivingEmulator = &_emulator;
     }
 
     const bool firstIn = _emulator._directStepDepth.fetch_add(1, std::memory_order_acq_rel) == 0;
@@ -3844,6 +3856,7 @@ Emulator::DirectStepScope::~DirectStepScope()
             }
             if (scope._driver)
             {
+                t_drivingEmulator = scope._prevDriving;
                 // Observers after a direct run read the device cores in step with the CPU (still the driver here)
                 if (scope._emulator._context && scope._emulator._context->pSoundManager)
                     scope._emulator._context->pSoundManager->catchUpDeferredCores();

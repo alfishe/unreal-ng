@@ -4,8 +4,14 @@
 #include "guicontrol/windowbinding.h"
 #include "model/session.h"
 #include "model/activity.h"
+#include "model/causechain.h"
+#include "model/finder.h"
+#include "model/memorymap.h"
 #include "model/thumbnails.h"
+#include "model/watches.h"
 #include "net/connection.h"
+#include "widgets/findbar.h"
+#include "widgets/findpanel.h"
 #include "widgets/hudoverlay.h"
 #include "widgets/panels.h"
 #include "widgets/theme.h"
@@ -54,42 +60,94 @@ MainWindow::MainWindow(const StudioOptions& options, QWidget* parent) : QMainWin
     _thumbnails = new Thumbnails(*_session, *_connection, this);
     _activity = new Activity(*_session, *_connection, this);
     _timeline = new TimelineView(*_session, _thumbnails, _activity);
+    _memoryMap = new MemoryMap(*_session, *_connection, this);
+    _timeline->SetMemoryMap(_memoryMap);
+    _finder = new Finder(*_session, *_connection, this);
+    _why = new CauseChain(*_session, *_connection, this);
+    _timeline->SetFind(_finder, _why);
+    _watches = new Watches(*_session, *_connection, this);
+    _timeline->SetWatches(_watches);
     auto* monitors = new QSplitter(Qt::Horizontal);
-    monitors->setHandleWidth(1);
+    monitors->setHandleWidth(kSplitterHandle);
     monitors->addWidget(new Monitor(*_session));
     auto* inspector = new Inspector(*_session);
     monitors->addWidget(inspector);
     connect(inspector, &Inspector::branchMenuRequested, this,
             [this](int branchId, const QPoint& global) { _timeline->BranchMenu(global, branchId); });
+    // Found and Why: beside the inspector while a search or a chain is open
+    _findPanel = new FindPanel(*_finder, *_why);
+    connect(_findPanel, &FindPanel::watchRequested, this, [this](const QString& address) { _timeline->EditWatch(-1, address); });
+    _findPanel->hide();
+    monitors->addWidget(_findPanel);
+    connect(_findPanel, &FindPanel::contentChanged, this, [this] {
+        const bool open = _findPanel->HasContent();
+        _findPanel->setVisible(open);
+        if (open && !_findOpen)
+            _timeline->SetExpanded(true);  // the Find block's rows under the filmstrip
+        _findOpen = open;
+    });
     monitors->setStretchFactor(0, 3);
     monitors->setStretchFactor(1, 2);
+    monitors->setStretchFactor(2, 3);
     // Neither side drags away to nothing: the inspector folds with its own tab instead
     monitors->setCollapsible(0, false);
     monitors->setCollapsible(1, false);
+    monitors->setCollapsible(2, false);
 
     auto* upper = new QWidget;
     auto* upperColumn = new QVBoxLayout(upper);
     upperColumn->setContentsMargins(0, 0, 0, 0);
     upperColumn->setSpacing(0);
     upperColumn->addWidget(monitors, 1);
-    upperColumn->addWidget(new TransportBar(*_session, *_timeline));
 
+    // Two parts the person sizes with the handle between them (owner, 2026-12-04): above the Program monitor and the
+    // inspector, below the transport and the timeline. The height dragged is kept (per collapsed / expanded timeline,
+    // across runs) and a window resize goes to the upper part
     auto* rows = new QSplitter(Qt::Vertical);
-    rows->setHandleWidth(1);
+    rows->setHandleWidth(kSplitterHandle);
+    rows->setChildrenCollapsible(false);
     rows->addWidget(upper);
-    rows->addWidget(_timeline);
-    rows->setStretchFactor(0, 3);
-    rows->setStretchFactor(1, 2);
+    // The transport, the timeline and under it its horizontal scroll bar (shown while the history is wider than the view)
+    auto* timelineBox = new QWidget;
+    auto* timelineColumn = new QVBoxLayout(timelineBox);
+    timelineColumn->setContentsMargins(0, 0, 0, 0);
+    timelineColumn->setSpacing(0);
+    _transport = new TransportBar(*_session, *_timeline);
+    timelineColumn->addWidget(_transport);
+    _findBar = new FindBar(*_finder, *_why);
+    _findBar->SetLabelSource(_watches);
+    timelineColumn->addWidget(_findBar);
+    connect(_timeline, &TimelineView::findRequested, this, [this](const FindQuery& query) {
+        _findBar->SetQuery(query);
+        _findBar->OpenFind();
+    });
+    connect(_why, &CauseChain::changed, this, [this] {
+        if (_why->HasChain())
+            _findPanel->ShowWhy();
+    });
+    connect(_finder, &Finder::changed, this, [this] {
+        if (_finder->Busy())
+            _findPanel->ShowFound();
+    });
+    timelineColumn->addWidget(_timeline, 1);
+    _timelineScroll = new TimelineScrollBar(*_timeline, timelineBox);
+    timelineColumn->addWidget(_timelineScroll);
+    rows->addWidget(timelineBox);
+    rows->setStretchFactor(0, 1);
+    rows->setStretchFactor(1, 0);
     _splitters[0] = rows;
     connect(_timeline, &TimelineView::heightWanted, this, &MainWindow::FitTimelineHeight);
-    // A height the person dragged stays (until the timeline is expanded or collapsed again)
-    connect(rows, &QSplitter::splitterMoved, this, [this] { _timelineSized = true; });
+    connect(rows, &QSplitter::splitterMoved, this, [this, rows] {
+        _timelineSized = true;
+        QSettings().setValue(LowerHeightKey(_timeline->Expanded()), rows->sizes().value(1));
+    });
     _splitters[1] = monitors;
     column->addWidget(rows, 1);
     column->addWidget(new StatusLine(*_session, *_connection, central));
     setCentralWidget(central);
     _hud = new HudOverlay(central);
     resize(1600, 1000);
+    QTimer::singleShot(0, this, &MainWindow::FitTimelineHeight);  // the remembered split once the window has a size
 
     Restyle();
     // System mode follows the OS switching light / dark while the studio runs
@@ -138,10 +196,17 @@ void MainWindow::Restyle()
     setPalette(palette);
     QToolTip::setPalette(palette);
     QToolTip::setFont(theme::Ui(12));
-    const QString handle = QStringLiteral("QSplitter::handle { background: %1; }").arg(theme::kLine.name());
+    // A handle wide enough to grab, drawn as a line (brighter under the pointer)
+    const QString handle = QStringLiteral("QSplitter::handle { background: %1; }"
+                                          "QSplitter::handle:vertical { margin: 2px 0px; }"
+                                          "QSplitter::handle:horizontal { margin: 0px 2px; }"
+                                          "QSplitter::handle:hover { background: %2; }")
+                               .arg(theme::kLine.name(), theme::kAccent.name());
     for (QWidget* splitter : _splitters)
         if (splitter != nullptr)
             splitter->setStyleSheet(handle);
+    if (_timeline != nullptr)
+        _timeline->InvalidateBlocks();  // its blocks' pictures are in the old tokens
     for (QWidget* widget : findChildren<QWidget*>())
         widget->update();
     update();
@@ -197,6 +262,29 @@ void MainWindow::AddShortcuts()
     add(timeline, QStringLiteral("Zoom in"),
         {{Qt::Key_Plus, [this] { _timeline->ZoomBy(1.5); }}, {Qt::Key_Equal, [this] { _timeline->ZoomBy(1.5); }}});
     add(timeline, QStringLiteral("Zoom out"), {{Qt::Key_Minus, [this] { _timeline->ZoomBy(1 / 1.5); }}});
+    const QString find = QStringLiteral("Find");
+    add(find, QStringLiteral("Find: when did it happen"),
+        {{QKeySequence(Qt::CTRL | Qt::Key_F), [this] { _findBar->OpenFind(); }},
+         {Qt::Key_Slash, [this] { _findBar->OpenFind(); }}});
+    add(find, QStringLiteral("The next / previous hit from the playhead"),
+        {{Qt::Key_F3, [this] { _findBar->Run(Finder::Mode::Next); }},
+         {QKeySequence(Qt::SHIFT | Qt::Key_F3), [this] { _findBar->Run(Finder::Mode::Previous); }}});
+    add(find, QStringLiteral("Why: where a value came from"),
+        {{QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F), [this] { _findBar->OpenWhy(); }}});
+    add(find, QStringLiteral("Add a watch track (a variable over time)"),
+        {{QKeySequence(Qt::CTRL | Qt::Key_W), [this] { _timeline->EditWatch(-1); }}});
+    add(find, QStringLiteral("Stop the search, close the bar"),
+        {{Qt::Key_Escape, [this] {
+            if (_findBar->isVisible())
+                _findBar->Escape();
+        }}});
+    add(navigate, QStringLiteral("Previous / next barrier (where a replay stops)"),
+        {{Qt::Key_BracketLeft, [this] { _timeline->GoToBarrier(false); }},
+         {Qt::Key_BracketRight, [this] { _timeline->GoToBarrier(true); }}});
+    add(timeline, QStringLiteral("New branch at the playhead (asks a name)"),
+        {{Qt::Key_B, [this] { _timeline->NewBranchHere(); }}});
+    add(timeline, QStringLiteral("Switch back to the branch left last"),
+        {{QKeySequence(Qt::SHIFT | Qt::Key_B), [this] { _session->SwitchBack(); }}});
     add(timeline, QStringLiteral("Delete the selected branch (asks first)"),
         {{Qt::Key_Delete, [this] { _timeline->DeleteSelectedBranch(); }},
          {Qt::Key_Backspace, [this] { _timeline->DeleteSelectedBranch(); }}});
@@ -206,14 +294,22 @@ void MainWindow::AddShortcuts()
     // The Shift key in the platform's notation, as the keycaps above write it ("⇧" on macOS, "Shift+" elsewhere)
     const QString shift = QKeySequence(Qt::SHIFT | Qt::Key_Left).toString(QKeySequence::NativeText).chopped(
         QKeySequence(Qt::Key_Left).toString(QKeySequence::NativeText).size());
+    const QString ctrl = QKeySequence(Qt::CTRL | Qt::Key_Left).toString(QKeySequence::NativeText).chopped(
+        QKeySequence(Qt::Key_Left).toString(QKeySequence::NativeText).size());
     hints.append({mouse, QStringLiteral("click / drag"), QStringLiteral("Move the playhead (a play goes on)")});
     hints.append({mouse, QStringLiteral("click a lane"), QStringLiteral("Switch to that branch there, select it")});
     hints.append({mouse, QStringLiteral("right-click a name"),
-                  QStringLiteral("Branch menu: switch, rename, tags, note, color, pin, delete (also on the inspector)")});
+                  QStringLiteral("Branch menu: switch, new branch, rename, tags, note, color, pin, save, prune, delete "
+                                 "(also on the inspector)")});
     hints.append({mouse, QStringLiteral("wheel / pinch"), QStringLiteral("Zoom about the pointer")});
     hints.append({mouse, shift + QStringLiteral("wheel / swipe"), QStringLiteral("Pan")});
     hints.append({mouse, QStringLiteral("right / middle drag"), QStringLiteral("Pan")});
     hints.append({mouse, QStringLiteral("wheel on the tree"), QStringLiteral("Scroll the lanes")});
+    hints.append({mouse, QStringLiteral("drag a watch's name"), QStringLiteral("Move the watch to another row")});
+    hints.append({mouse, QStringLiteral("right-click a memory cell"), QStringLiteral("Watch that band, find a change or code in it")});
+    hints.append({mouse, ctrl + QStringLiteral("wheel on the memory map"), QStringLiteral("More or fewer address bands")});
+    hints.append({mouse, QStringLiteral("right-click a key's hold"), QStringLiteral("When the program read it (Find)")});
+    hints.append({mouse, QStringLiteral("click a ruler diamond"), QStringLiteral("Go to that barrier (hover: what it is)")});
     hints.append({mouse, QStringLiteral("double-click ruler"), QStringLiteral("Fit the whole history")});
     hints.append({mouse, QStringLiteral("right-click"), QStringLiteral("Mark and ruler menu")});
 
@@ -248,18 +344,31 @@ void MainWindow::FitTimelineHeight()
     auto* rows = qobject_cast<QSplitter*>(_splitters[0]);
     if (rows == nullptr || rows->count() != 2)
         return;
-    if (_timeline->Expanded() != _timelineSizedExpanded)
-    {
-        _timelineSizedExpanded = _timeline->Expanded();
-        _timelineSized = false;
-    }
-    if (_timelineSized)
-        return;
     const QList<int> sizes = rows->sizes();
     const int total = sizes[0] + sizes[1];
     if (total <= 0)
         return;
-    const int want = std::clamp(_timeline->sizeHint().height(), _timeline->minimumSizeHint().height(), total * 3 / 5);
+    const bool expanded = _timeline->Expanded();
+    if (expanded != _timelineSizedExpanded || !_timelineFitOnce)
+    {
+        // Expanded or collapsed (or the first fit): the height the person last dragged for that view, else a fit
+        _timelineSizedExpanded = expanded;
+        _timelineFitOnce = true;
+        const int saved = QSettings().value(LowerHeightKey(expanded), 0).toInt();
+        _timelineSized = saved > 0;
+        if (_timelineSized)
+        {
+            const int want = std::clamp(saved, _transport->sizeHint().height() + 60, std::max(120, total - 120));
+            rows->setSizes({total - want, want});
+            return;
+        }
+    }
+    if (_timelineSized)
+        return;
+    const int bar = _timelineScroll->isVisible() ? TimelineScrollBar::kHeight : 0;
+    const int extra = _transport->sizeHint().height() + bar;
+    const int want = std::clamp(_timeline->sizeHint().height() + extra, _timeline->minimumSizeHint().height() + extra,
+                                total * 3 / 5);
     rows->setSizes({total - want, want});
 }
 

@@ -512,6 +512,7 @@ TEST_F(TTD_InputJournalGS_Test, SubmitLiveInput_FromAnotherThreadIsAppliedByTheL
     const uint64_t writesBefore = Card()->getActivityCounters().hostDataWritten;
     ASSERT_TRUE(_ttd->SubmitLiveInput(GS(ttd::TTDInputKind::GSData, 0x6B)));
     ASSERT_TRUE(TestWait::For([this, writesBefore] {
+        Emulator::CpuHold hold(*_emulator, "the test reads the card");  // the loop writes the counters
         return Card()->getActivityCounters().hostDataWritten == writesBefore + 1;
     })) << "the loop thread applied the queued stimulus";
 

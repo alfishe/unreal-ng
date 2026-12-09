@@ -2094,6 +2094,22 @@ inp = emu.ttd_inputs(from_frame=100, to_frame=200, kinds='key')
 #  'spans': [{'device': 'keyboard', 'control': 'Q', 'from': {'frame': 120, 'tinframe': 300},
 #             'to': {'frame': 131, 'tinframe': 41000}}, ...], 'devices': ['keyboard'], 'ms': ...}
 
+# Memory activity as an address x time grid (the coverage index): from_frame, to_frame (default the whole history),
+# columns=200, rows=32 (cpu bands over 64 KB), page_rows=8 (ram bands per page), space='auto'|'cpu'|'ram',
+# kinds='executed,written,read', text=False
+act = emu.ttd_activity(from_frame=0, to_frame=749, columns=250, space='ram')
+# {'space': 'ram', 'from_frame': 0, 'to_frame': 749, 'bucket_size': 3, 'columns': 250, 'covered': True,
+#  'rows': [{'page': 0, 'from': 0, 'to': 2047, 'label': 'RAM 0 +#0000-#07FF'}, ..., {'page': 'rom', ...}],
+#  'grid': {'written': [[0, 12, 3, ...], [], ...], 'read': [...], 'executed': [...]},
+#  'max': {'written': 2048, 'read': 1907, 'executed': 412}, 'unmapped_frames': 0, 'ms': ...}
+
+# The session's watch list (TTD Studio's watch tracks, at most 16, kept with the recording): action='list' (default),
+# 'add', 'update', 'remove', 'move', 'set', 'clear'; name, new_name, space='cpu' | 'ram7' | ..., address, page, size,
+# signed, format='dec' | 'hex' | 'bin', view='values' | 'graph', position, list (set: a JSON array as text)
+w = emu.ttd_watches(action='add', name='score', space='ram7', address=0x1800, size=2, format='hex')
+# {'watches': [{'name': 'score', 'space': 'ram', 'address': 6144, 'page': 7, 'size': 2, 'signed': False,
+#   'format': 'hex', 'view': 'values', 'range': 'ram7:0x1800:2'}], 'count': 1, 'max': 16, 'revision': 1, 'text': ...}
+
 # What differs between two moments: from_frame, keyword from_tinframe, to_frame, to_tinframe (default: the current
 # position), sections='cpu,paging,memory,screen,devices,between' (default all), limit=16, writers=True, text=False
 d = emu.ttd_diff(1201, to_frame=1204, sections='cpu,memory')

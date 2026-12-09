@@ -681,7 +681,7 @@ StateNode BuildNow(Emulator& emulator, const Query& query)
     node["state"] = std::string(running ? "running" : emulator.IsPaused() ? "paused" : "stopped");
     node["armed"] = timeline && timeline->Armed();
     node["cpu"] = hasCard ? std::string(DebugCpuName(cpu)) : std::string();
-    const uint32_t frameLength = context->GetFrameTStates();
+    const uint32_t frameLength = context->emulatorState.BaseToCpuTLive(context->config.frame);  // live: running
     const double mainHz = context->config.frame_duration_us
                               ? static_cast<double>(frameLength) * 1e6 / context->config.frame_duration_us
                               : 0.0;

@@ -309,7 +309,6 @@ uint32_t Manager::Add(const Spec& spec, std::string& error)
         auto armed = std::make_unique<Entry>();
         armed->info.id = _nextId++;
         armed->info.spec = spec;
-        armed->info.armedFrame = _context->emulatorState.frame_counter;
         armed->probe = std::move(probe);
         info = armed->info;
         _watches.push_back(std::move(armed));
@@ -385,7 +384,6 @@ void Manager::Publish(const WatchInfo& info, bool paused, bool removed) const
 
 void Manager::OnFrameEnd(uint64_t frame)
 {
-    (void)frame;
     std::vector<std::pair<WatchInfo, bool>> events;  // the info, removed
     bool pause = false;
     {
@@ -395,8 +393,10 @@ void Manager::OnFrameEnd(uint64_t frame)
             Entry& w = **it;
             if (!w.probe->Primed())
             {
-                // The first frame end after arming: the baseline (the screen, the event's fires), no check yet
+                // The first frame end after arming: the baseline (the screen, the event's fires), no check yet. The
+                // armed frame is taken here, on the emulation thread: Add may run beside it
                 w.probe->Prime();
+                w.info.armedFrame = frame;
                 ++it;
                 continue;
             }

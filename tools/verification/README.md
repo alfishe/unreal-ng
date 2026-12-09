@@ -18,6 +18,21 @@ Tests multiple CMake build combinations for the `unreal-qt` project to ensure th
 
 ---
 
+### WebAPI under time-travel load (`webapi_ttd_under_load.py`)
+
+Records a session, then cycles of load: clients run a search over the whole history (`reverse-continue` to a condition
+that never holds; it holds the session's control lock) and short verbs that take the lock (`screen-at`, `memory-at`, bookmarks). Meanwhile it times the calls
+that never wait for the lock (`GET /emulator/models`, `ttd/position` over REST and over a WebSocket `call`). After each
+cycle it checks on Linux that no thread name has more threads than after the first cycle (Qt's own pool, whose threads
+end after 30 s idle, is not counted; elsewhere the count is printed only) and prints the
+resident size. Fails on a probe over `--max-probe-ms` (1000), a timed-out probe, a failed load call, a cycle without a finished search or a leftover thread.
+
+```bash
+tools/verification/webapi_ttd_under_load.py --qt <unreal-qt binary> [--cycles 3] [--seconds 20]
+```
+
+---
+
 ### unreal-asm
 
 [`unreal-asm/`](unreal-asm/README.md): the assembler source library's conversions against the original assemblers
@@ -123,6 +138,13 @@ Performs the full workflow: creating the RAM disk, copying the project, building
 
 #### `ttd-bench/ttd_bench_compare.py`
 Compares and summarizes TTD benchmark matrix runs (`TTDMatrix/*` in core-benchmarks) and exports the stored baselines, including the byte baseline for the core-tests CI gate. A byte difference fails the comparison; a timing change is reported as a percent. See [`ttd-bench/README.md`](ttd-bench/README.md).
+
+---
+
+### TTD Studio Live Acceptance
+
+#### `ttd-studio/live_acceptance.py`
+Records a scripted program on an offscreen `unreal-qt` and runs the studio's live tests (`TtdStudioLive*`) against it: Find, Why, a watch track and the Memory block compared with the verbs' own answers (plan acceptance A6, A7, A9); then a 50k-frame trunk with three forks for the lanes, a new window's calls, backward play and skimming while recording (A1, A8, A3, A2) and the timeline's repaint time (R7a). See [`ttd-studio/README.md`](ttd-studio/README.md).
 
 ---
 

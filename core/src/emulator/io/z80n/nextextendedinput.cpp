@@ -107,32 +107,100 @@ void NextExtendedInput::OnExtendedKey(ZXKeysEnum key, bool pressed)
     if (!m)
         return;
     const uint16_t bit = static_cast<uint16_t>(1u << m->bit);
-    AdvanceScan();
+    // The registers (NR #B0 / #B1) see the key at once, on any thread
     if (pressed)
-    {
         _membrane.fetch_or(bit, std::memory_order_relaxed);
-        _scans[0] = static_cast<uint16_t>(_scans[0] | bit);
-    }
     else
-    {
-        // a key released mid-scan was still seen by this scan
         _membrane.fetch_and(static_cast<uint16_t>(~bit), std::memory_order_relaxed);
-    }
+    Change({0, bit, pressed ? KeyChange::Press : KeyChange::Release});
 }
 
 void NextExtendedInput::ReleaseExtendedKeys()
 {
     _membrane.store(0, std::memory_order_relaxed);
-    _scans = {};
+    Change({0, 0, KeyChange::ReleaseAll});
+}
+
+void NextExtendedInput::Change(KeyChange change)
+{
+    if (!_onMachineThread || _onMachineThread())
+    {
+        // The machine's thread (a replayed input, a key its own run applies): the history goes up to now and takes
+        // the change at once
+        TakeChanges();
+        AdvanceScanTo(NowScan());
+        ApplyChange(change);
+        return;
+    }
+    // Another thread (the host input, automation): the history is the machine's. The change is stamped with the scan
+    // it happened in (the machine's time read live, as a recorded input is) and taken in there at the next read
+    if (_liveNow28)
+        change.scan = _liveNow28() / kScanClocks;
+    else
+        change.scan = _now28 ? _now28() / kScanClocks : kUnstamped;
+    std::lock_guard<std::mutex> lock(_changesMutex);
+    _changes.push_back(change);
+    _hasChanges.store(true, std::memory_order_release);
+}
+
+void NextExtendedInput::TakeChanges() const
+{
+    if (!_hasChanges.load(std::memory_order_acquire))
+        return;
+    std::vector<KeyChange> changes;
+    {
+        std::lock_guard<std::mutex> lock(_changesMutex);
+        changes.swap(_changes);
+        _hasChanges.store(false, std::memory_order_relaxed);
+    }
+    for (const KeyChange& change : changes)
+    {
+        // Each in its own scan, as if taken when it happened. A stamp behind the history (the machine read on before
+        // the change came in) is taken in the latest scan; one past now (a state load since) in the current one
+        uint64_t scan = _scan + 1;
+        if (change.scan != kUnstamped)
+            scan = std::min(std::max(change.scan, _scan), std::max(NowScan(), _scan));
+        AdvanceScanTo(scan);
+        ApplyChange(change);
+    }
+}
+
+void NextExtendedInput::ApplyChange(const KeyChange& change) const
+{
+    switch (change.kind)
+    {
+        case KeyChange::Press:
+            _scanHeld = static_cast<uint16_t>(_scanHeld | change.bit);
+            _scans[0] = static_cast<uint16_t>(_scans[0] | change.bit);
+            break;
+        case KeyChange::Release:
+            // a key released mid-scan was still seen by this scan
+            _scanHeld = static_cast<uint16_t>(_scanHeld & ~change.bit);
+            break;
+        case KeyChange::ReleaseAll:
+            _scanHeld = 0;
+            _scans = {};
+            break;
+    }
+}
+
+uint64_t NextExtendedInput::NowScan() const
+{
+    // every read is a scan of its own without a clock
+    return _now28 ? _now28() / kScanClocks : _scan + 1;
 }
 
 void NextExtendedInput::AdvanceScan() const
 {
-    // every read is a scan of its own without a clock
-    const uint64_t scan = _now28 ? _now28() / kScanClocks : _scan + 1;
+    TakeChanges();
+    AdvanceScanTo(NowScan());
+}
+
+void NextExtendedInput::AdvanceScanTo(uint64_t scan) const
+{
     if (scan == _scan)
         return;
-    const uint16_t held = MembraneKeys();
+    const uint16_t held = _scanHeld;
     if (scan < _scan)
     {
         // the clock went back (a state load without the scan): start the history over
@@ -155,13 +223,15 @@ void NextExtendedInput::AdvanceScan() const
 
 uint8_t NextExtendedInput::ExtendedMatrixRow(uint8_t row) const
 {
-    if (MembraneKeys() == 0 && (_scans[0] | _scans[1] | _scans[2] | _scans[3]) == 0)
+    if (MembraneKeys() == 0 && !_hasChanges.load(std::memory_order_relaxed) &&
+        (_scans[0] | _scans[1] | _scans[2] | _scans[3]) == 0)
         return 0xFF;
     if (_cancel && _cancel())
     {
         // i_cancel_extended_entries clears the ex registers
+        TakeChanges();
         _scans = {};
-        _scans[0] = MembraneKeys();
+        _scans[0] = _scanHeld;
         return 0xFF;
     }
     AdvanceScan();

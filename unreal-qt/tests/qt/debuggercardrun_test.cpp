@@ -84,7 +84,7 @@ protected:
         EmulatorContext* context = _machine->GetContext();
         _machine->EnableTurboMode();
         _machine->StartAsync();
-        ASSERT_TRUE(TestWait::For([&] { return context->emulatorState.frame_counter > 3; }));
+        ASSERT_TRUE(TestWait::For([&] { return context->pCore->BoundaryFrame() > 3; }));
         _machine->Pause();
         ASSERT_TRUE(TestWait::For([&] { return _machine->IsEmulationParked(); }));
     }

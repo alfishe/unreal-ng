@@ -131,11 +131,29 @@ void CRTRenderer::buildGeometry(const CRTProfileParams& params)
     const size_t pixels = static_cast<size_t>(std::max(width, 0)) * static_cast<size_t>(std::max(height, 0));
     _index.assign(pixels * 4, 0);
     _factor.assign(pixels * 4, 0);  // outside the tube: factor 0, black
+    _plainColumns.clear();
+    _plainRows.clear();
     if (pixels == 0 || source.isEmpty())
         return;
 
     // No profile: the plain picture, a nearest scale - drawn by the same tables, so the backends agree on it too
     const bool plain = params.profile == CRTProfile::None;
+    if (plain)
+    {
+        // The table's own arithmetic: a column's source depends on x alone, a row's on y alone
+        _plainColumns.resize(static_cast<size_t>(width));
+        _plainRows.resize(static_cast<size_t>(height));
+        for (int x = 0; x < width; ++x)
+        {
+            const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(width);
+            _plainColumns[x] = static_cast<uint16_t>(source.x() + std::min(static_cast<int>(u * source.width()), source.width() - 1));
+        }
+        for (int y = 0; y < height; ++y)
+        {
+            const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height);
+            _plainRows[y] = static_cast<uint16_t>(source.y() + std::min(static_cast<int>(v * source.height()), source.height() - 1));
+        }
+    }
 
     ForRows(height, [&](int firstRow, int endRow) {
         for (int y = firstRow; y < endRow; ++y)
@@ -310,18 +328,19 @@ void CRTRenderer::compose(uint8_t* out, int stride, bool bgra) const
 
 void CRTRenderer::composePlain(uint8_t* out, int stride, bool bgra) const
 {
-    const int red = bgra ? 2 : 0;
-    const int blue = bgra ? 0 : 2;
-    // The same values as compose() with factor 128 (c * 128 >> 7 = c): every row maps x alike, so a row showing the
-    // source row of the one above is a copy of it
+    // The same values as compose() with factor 128 (c * 128 >> 7 = c), from the column and row maps: a row showing the
+    // source row of the one above is a copy of it; else each source pixel once as an output word, then the columns
     const int width = _layout.outWidth;
     const int frameWidth = _layout.frameWidth;
+    if (_plainColumns.size() != static_cast<size_t>(width) || _plainRows.size() != static_cast<size_t>(_layout.outHeight))
+        return;
     ForRows(_layout.outHeight, [&](int firstRow, int endRow) {
+        thread_local std::vector<uint32_t> words;  // a source row as output words, kept per thread between frames
+        words.resize(static_cast<size_t>(frameWidth));
         int shownRow = -1;
         for (int y = firstRow; y < endRow; ++y)
         {
-            const uint8_t* index = _index.data() + static_cast<size_t>(y) * width * 4;
-            const int sy = index[2] | (index[3] << 8);
+            const int sy = _plainRows[y];
             uint8_t* o = out + static_cast<size_t>(y) * stride;
             if (sy == shownRow)
             {
@@ -330,14 +349,14 @@ void CRTRenderer::composePlain(uint8_t* out, int stride, bool bgra) const
             }
             shownRow = sy;
             const uint8_t* row = _graded.data() + static_cast<size_t>(sy) * frameWidth * 4;
-            for (int x = 0; x < width; ++x, index += 4, o += 4)
+            for (int x = 0; x < frameWidth; ++x, row += 4)
             {
-                const uint8_t* c = row + static_cast<size_t>(index[0] | (index[1] << 8)) * 4;
-                o[red] = c[0];
-                o[1] = c[1];
-                o[blue] = c[2];
-                o[3] = 255;
+                const uint8_t pixel[4] = {bgra ? row[2] : row[0], row[1], bgra ? row[0] : row[2], 255};
+                std::memcpy(&words[x], pixel, 4);  // the output's byte order, whatever the host's
             }
+            uint32_t* line = reinterpret_cast<uint32_t*>(o);
+            for (int x = 0; x < width; ++x)
+                line[x] = words[_plainColumns[x]];
         }
     });
 }

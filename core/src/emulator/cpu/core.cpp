@@ -938,6 +938,7 @@ void Core::Reset(ROMModeEnum mode)
     // model-specific defaults without stale values interfering
     _state->t_states = 0;       // Cumulative T-State counter (used for tape/peripheral timing)
     _state->frame_counter = 0;  // Frame counter
+    PublishBoundaryFrame();
     _state->flags = 0x00;       // Execution flags (CF_TRDOS, CF_DOSPORTS, CF_LEAVEDOSRAM, etc.)
     _state->border_attr = 0x07; // Default border color (white)
     _state->active_ay = 0;      // Default AY chip (first)
@@ -1167,6 +1168,7 @@ void Core::CPUFrameCycle()
     // Debug (instrumented) or fast memory access, contended or not, with the
     // bus overlay or not - see SelectMemoryInterface
     SelectMemoryInterface();
+    PublishBoundaryFrame();  // a reset, a snapshot or a TTD restore set frame_counter while the CPU was held
     if (_z80->isDebugMode && _ulaContention)
         _ulaContention->OnFrameStart();  // contention statistics are per frame (debugger only)
     _z80->Z80FrameCycle();
@@ -1177,6 +1179,7 @@ void Core::CPUFrameCycle()
 void Core::FinishCPUFrame()
 {
     AdjustFrameCounters();
+    PublishBoundaryFrame();  // the direct runs (steps, run-to) close frames here, not in CPUFrameCycle
 
     // Sync memory content to disk (if shared memory mapping is enabled)
     _memory->SyncToDisk();
@@ -1195,6 +1198,7 @@ void Core::AdjustFrameCounters()
 
     // Update frame stats
     _state->frame_counter++;
+    PublishBoundaryFrame();
 
     // Re-adjust Core frame t-state counter and interrupt position
     _z80->t -= scaledFrame;

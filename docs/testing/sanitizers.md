@@ -54,6 +54,17 @@ tools/sanitize/configure.sh asan                                   # -> cmake-bu
 BUILD_DIR=$PWD/cmake-build-asan tools/build/build.sh core-tests    # or unreal-qt, unreal-asm-tests
 ```
 
+What `cmake/Sanitize.cmake` adds per compiler, besides the sanitizer flags:
+
+- **MSVC**: `/bigobj` (the instrumentation multiplies an object's sections; `mcp-tools.cpp` stops at the COFF limit,
+  `C1128`, without it), and `cmake/Linker.cmake` keeps `link.exe` instead of `lld-link`: cl's `/fsanitize=address` leaves
+  its runtime to `link.exe` (`/INFERASANLIBS`), `lld-link` ends in undefined `__asan_load*`. The configure log says
+  `Linker: link.exe (SANITIZE=address)`. Configure from a VS developer shell (`vcvars64.bat`): its `PATH` also holds
+  the ASan runtime DLL the tests load.
+- **gcc**: `-Wno-maybe-uninitialized -Wno-array-bounds -Wno-stringop-overflow -Wno-stringop-overread` (false reports inside libstdc++ once
+  the sanitizers instrument it: `<regex>`, a vector's copy, `std::optional`). The normal build keeps these warnings,
+  so a sanitizer build stays free of warnings and a real one is still caught by the normal build.
+
 Run one suite while working, everything before calling a run clean (shards in parallel; each shard stops at its first
 finding, so a finding can hide the next one in the same shard - rerun after each fix):
 
@@ -73,9 +84,9 @@ ASAN_OPTIONS=halt_on_error=1:detect_leaks=0 ./unreal-asm-tests        # the asse
 - `detect_leaks=0` on macOS: LeakSanitizer is not supported there ("detect_leaks is not supported on this platform");
   leaks are §9.
 - `halt_on_error=1`: stop at the first error; the report is complete and nothing runs on damaged memory.
-- Expected failures under the sanitizers, not bugs: `MediaMemory_Test.ResidentGrowthPerMode` (measures resident
-  memory, which ASan's shadow and quarantine inflate). Everything
-  else passes on a clean tree (2026-10-10: ~8600 tests, 0 ASan errors).
+- No expected failures: `MediaMemory_Test.ResidentGrowthPerMode` (long tier) measures resident memory, which the
+  sanitizers' shadow and quarantine inflate, and skips itself in a sanitizer build (`TestTier::Sanitizer()`).
+  Everything passes on a clean tree (2026-10-10: ~8600 tests, 0 ASan errors).
 - UBSan prints `runtime error:` lines and lets the test continue: collect them with
   `grep -h "runtime error" ... | sort | uniq -c`. `UBSAN_OPTIONS=print_stacktrace=1` adds the stack;
   `halt_on_error=1` makes the first one fatal. Outside `core/tests/` the tree is UB-clean (2026-10-23, a full
@@ -86,7 +97,12 @@ ASAN_OPTIONS=halt_on_error=1:detect_leaks=0 ./unreal-asm-tests        # the asse
   |--:|:--|:--|
   | ~45 | `core/tests/...` | test-only: `*_CUT` downcasts of objects that are not CUTs, misaligned loads from test data |
 
-  New `runtime error` lines outside `core/tests/` are yours.
+  `tools/sanitize/ubsan.supp` keeps these two patterns out of the reports, for files under `core/tests/` and
+  `unreal-qt/tests/` only (`full_run.py asan` passes it; by hand `UBSAN_OPTIONS=suppressions=$PWD/tools/sanitize/ubsan.supp`).
+  New `runtime error` lines are yours. The 2026-12 full runs of both binaries fixed the last ones outside the tests:
+  a packed register bound to a reference (`debuggercpu.cpp`), -1 converted to an unsigned revision
+  (`twintimelineview.cpp`), and QHexView's slot called while the view was being destroyed (its document, a child,
+  emits as `~QWidget` deletes it).
 - A sanitizer report aborts with SIGABRT: macOS writes a crash report for it to `~/Library/Logs/DiagnosticReports`.
   It is the sanitizer stopping the process on purpose, not a second bug; delete your own when done (§12).
 
@@ -178,6 +194,14 @@ case: the WebAPI thread removed an instance under `_emulatorsMutex`, and `Releas
 The rule that fell out: never stop / release an instance (or remove an observer) while holding a lock a message
 handler may take.
 
+One side of the pair can be the execution arbiter, the CPU itself: a thread holds it (`Emulator::CpuHold`,
+`BeginHold`) and waits for a lock, the lock's holder waits for the CPU (`BeginHold` in its stack, the emulation thread
+in `ExecutionArbiter::LoopWait`). The CLI still answers when the WebAPI threads are stuck: `state execution` on the
+CLI port (WebAPI + 100) names the holder (`serving`: its tag and age) and the queue. The 2026-12-06 case (TTD
+Studio's soak): `screen-at` held the CPU and waited for the TTD control lock, `find-event` held the lock and stepped a
+frame (`RunToTInFrame` -> `BeginHold`), each try timing out Busy, for minutes. The rule: the TTD control lock first,
+then the CPU (`SessionOperation` does it in that order).
+
 A deadlock test cannot fail politely - both threads are stuck. Make it deterministic with gates (a context lease to
 hold the removal at a known point, an atomic "entered" flag in the handler), wait with `TestWait::For` and a budget,
 and on timeout print the cause and `std::abort()` (see `EmulatorManager_Test.RemovalDoesNotHoldTheLockAHandlerWaitsFor`).
@@ -207,14 +231,50 @@ cd cmake-build-tsan/bin
 TSAN_OPTIONS="halt_on_error=0:suppressions=$PWD/../../tools/sanitize/tsan.supp" ./core-tests --gtest_filter='UUID_Test.*:EmulatorManager_Test.*'
 ```
 
-`tools/sanitize/tsan.supp` holds the races that are there by design: a tool reading guest memory live
-(`DirectReadFromZ80Memory`), a test reading the machine state live (the access sits in a `*_test.cpp` or
-`testwaithelper.h`), the machine time stamped on a coordinator log entry. The worst case of such a read is a value one
-step older or newer. These entries are `race_top:` (the frame that touches the memory); a `race:` entry matches any
+`tools/sanitize/tsan.supp` holds the races that are there by design and cannot be kept from TSan's view; the worst case
+of such a read is a value one step older or newer. A tool reading guest memory live (`DirectReadFromZ80Memory`) is not
+among them since 2026-12: the function is `UNREAL_NO_TSAN` like `LiveRead` below (it is not inlined, so other builds do
+not change), and the feature flag caches it listed are refreshed under `Emulator::CpuHold`. The entries are `race_top:` (the frame that touches the memory); a `race:` entry matches any
 frame of either stack and would hide real races under `Core::CPUFrameCycle`. The only `race:` entries are anchored on
-the global `std::cout` / `std::cerr`: concurrent output to them is not a race by the standard, TSan sees libc++
-resetting the field width. Containers, pointers to storage that can be freed and read-modify-write are never
-suppressed: they are bugs.
+the global `std::cout` / `std::cerr` (concurrent output to them is not a race by the standard, TSan sees libc++
+resetting the field width; `race_top:std::__1::ios_base::width` covers the same when the symbolizer leaves the global
+unnamed) and on `lua_sethook`, the one Lua call made from another thread by design (a stop breaks
+into a running script); it is in one of the two stacks of each such report, so the interpreter's other accesses stay
+reported. The live reads of the memory access counters (`MemoryCounters::Read`) go through `LiveRead`: one thread counts, the
+reader holds the allocation lock. A scalar read live on purpose elsewhere (a
+status read of a running machine: its clock multiplier, its position inside a frame) goes through `LiveRead` (`sysdefs.h`;
+TTD's `CurrentPosition` is such a poll by contract). TSan does not instrument `LiveRead` (`no_sanitize("thread")`,
+`UNREAL_NO_TSAN`): it never sees the read, so there is no report to suppress and no wait on the symbolizer (a
+`race_top:LiveRead` entry did that until 2026-12: 88 suppressed reports per full run on Linux, 298 on macOS). `LiveRead`
+is `noinline` and, on gcc, `noipa` as well: gcc's IPA-SRA would otherwise pass the reference as a value and move the read
+into the caller, where it is instrumented again. A report that reads dozens of fields of a running device through its
+accessors (`SoundChip_NeoGS::neogsState`: the card panes, the ZX-DMA banner, the device report) opens a `LiveReadScope`
+instead (`sysdefs.h`, TSan's `AnnotateIgnoreReadsBegin` / `End`): the thread's accesses inside it, the callees' included,
+are not seen (a `race:SoundChip_NeoGS::neogsState` entry did that until 2026-12). Containers, pointers to storage that can be freed and read-modify-write
+are never suppressed: they are bugs.
+
+A suppressed race is not free: TSan symbolizes both stacks to match the rule, and the thread that hit the race waits
+for the symbolizer, seconds to tens of seconds on `core-tests` the first time a stack is seen. A suppressed race on the
+emulation thread stalls the machine that long without a warning in the log, and a test waiting a fixed time for a frame
+boundary fails. So a race in a path the tests drive often is fixed rather than suppressed: the coordinator's log stamp
+(`CoordinatorPorts::Now`) reads the frame published at the last frame boundary (`Core::BoundaryFrame`) when the caller
+does not hold the CPU, instead of the counters the emulation thread changes. The same holds for every frame number read
+off the emulation thread: a script callback's overrun report and every test waiting for frames read
+`Core::BoundaryFrame`, not `frame_counter` through `LiveRead` (the mouse's "polled lately" stays on `LiveRead`: its
+tests move `frame_counter` of a stopped machine by hand).
+
+Tests get no blanket entry: a file-wide `race_top:_test.cpp` once hid production races whose other access sat in a test
+(the GS card's stop count, the input journal growing under a test that read it). A test waiting for the machine reads
+its frame number through `Core::BoundaryFrame` (no race, so no stall on the symbolizer), other live scalars through
+`LiveRead`, reads a container the loop fills (the TTD input journal) under `Emulator::CpuHold`, and reads registers
+after a pause only once `WaitForPauseConfirmation` says the loop is parked. TSan reports a race once per address, and a
+suppressed report counts: a suppressed race on a field hid every plain read of the same field later in the process. A
+`LiveRead` TSan does not see hides nothing, so a plain read next to it is reported.
+
+Symbols: without a dSYM next to the binary, `atos` under 16 shards sometimes fails and a frame prints as `<null>`; such a
+report escapes every suppression. Make the dSYM once per build (`dsymutil core-tests -o core-tests.dSYM`, a few
+minutes) and point TSan at LLVM's symbolizer (`external_symbolizer_path=$(brew --prefix llvm)/bin/llvm-symbolizer` in
+`TSAN_OPTIONS`): every frame gets its file and line.
 
 TSan and ASan cannot share a build. TSan works here, but the tree is not race-free yet: on 2026-10-10
 `EmulatorManager_Test.*:UUID_Test.*:MessageCenter*:ExecutionArbiter*` gave 55 warnings, mostly the emulation
@@ -224,17 +284,54 @@ and after, and compare the `SUMMARY:` lines (`grep "^SUMMARY: ThreadSanitizer" |
 whenever it reported anything (`ThreadSanitizer: reported N warnings`); `MessageCenterVariants_Test.FastCenter_ThroughputSanity`
 misses its time budget under TSan (expected).
 
-A full run on 16 shards (as in §3, `TSAN_OPTIONS` instead of `ASAN_OPTIONS`) needs `UNREAL_TEST_TIME_SCALE=5`: the
+**A full run: `tools/sanitize/full_run.py tsan`** (or `asan`; start it detached with `nohup`). It configures and builds
+the sanitizer tree, runs `core-tests` in shards at once in the machine's test pool (half the cores, at most 24) with the
+settings below (suppressions, the matched ones printed, `halt_on_error=0`, the dSYM and `llvm-symbolizer` on macOS,
+`setarch -R` on Linux, `UNREAL_TEST_TIME_SCALE=5`) and prints one summary: shard exit codes, failed tests, every report
+site with its count, and which suppressions matched how often (an entry that never matches over full runs on both hosts
+is stale). Logs and `summary.txt` in `scratch/sanitize/tsan-full/`; exit status 0 only when clean.
+`--binary unreal-qt-tests` runs the Qt front end's tests the same way (offscreen, `scratch/sanitize/<san>-qt/`). Qt's
+libraries are not instrumented: a queued call's hand-over between threads (`QMetaObject::invokeMethod` with
+`Qt::QueuedConnection`) is invisible to TSan, and `tsan.supp` H anchors those reports on the helper that builds the
+call. Panes that read a running machine on purpose (the card strip, the on-screen keyboard, the TTD card positions)
+read through `LiveRead` / `UNREAL_NO_TSAN` accessors, as the tools of `core/` do. The NeoGS state report
+(`SoundChip_NeoGS::neogsState`, about 60 fields of a running card) is one function that only reads, so `tsan.supp` I
+anchors on it instead of 60 field reads. On Linux the run adds `ignore_noninstrumented_modules=1` to `TSAN_OPTIONS` (macOS's
+default: Qt's pool threads hand work over through futexes, and the new / delete Qt calls between them read as races)
+and points Vulkan at Mesa's lavapipe when it is installed (the NVIDIA driver crashes under TSan).
+
+**A flaky test: `--copies M --repeat N`** with `--filter`. Instead of shards, M copies of the filtered tests run at
+once (the load a flake usually needs), each N times (`--gtest_repeat`); the summary adds each test's passes and
+failures over the M x N runs, logs in `scratch/sanitize/<san>-repeat/`. A fix of a flake that failed 1 run in K is
+shown by several times K runs without a failure: `full_run.py tsan --binary unreal-qt-tests --filter 'CardPanes_Test.*'
+--copies 8 --repeat 125` is 1000 runs of each test in a few minutes.
+
+By hand: a full run on 16 shards (as in §3, `TSAN_OPTIONS` instead of `ASAN_OPTIONS`) needs `UNREAL_TEST_TIME_SCALE=5`: the
 Dezog and ZEsarUX tests wait at most 5 s for their free runs, and under TSan with 16 shards at once they miss it
-(they pass alone and with the scale). Since `c9e59f6ca` (2026-10-23, was 25 warnings) such a run reports none; under
-TSan only memory budgets fail (`MediaMemory_Test.ResidentGrowthPerMode` with the shadow memory), as expected. New `SUMMARY:` sites are yours.
+(they pass alone and with the scale). Since `c9e59f6ca` (2026-10-23, was 25 warnings) such a run reports none and
+nothing fails. New `SUMMARY:` sites are yours.
 
 On Linux, `docker/linux/build.sh --tsan [--test]` builds with gcc 14 in the CI image (`scratch/linux-amd64-<type>-san-thread`).
 gcc's TSan keeps a fixed shadow layout that a kernel with high `mmap_rnd_bits` (Ubuntu 24.04 on 6.6+) breaks
 (`FATAL: ThreadSanitizer: unexpected memory mapping`): the script runs the build (gtest discovery starts the binary) and
 the tests under `setarch -R` in a container with `seccomp=unconfined`. Running the binary by hand needs the same:
 `docker run --security-opt seccomp=unconfined ... setarch -R ./core-tests`. gcc also warns that TSan does not model
-`atomic_thread_fence` (`-Wtsan`); `cmake/Sanitize.cmake` keeps that a warning.
+`atomic_thread_fence` (`-Wtsan`); `cmake/Sanitize.cmake` turns it off: every fence of the tree orders `std::atomic`
+fields (the seqlocks of `EmulationStats`, `AudioClock`, `TTDCursorCell`, the profile ring) or sits under a mutex TSan
+sees, so TSan cannot report a race there; it only sees less order. A fence over plain fields would be a bug of its own.
+
+What TSan cannot run is skipped under it (`TestTier::ThreadSanitizer()`, `core/tests/_helpers/testtier.h`), nothing
+else: NVENC in process on Linux. NVIDIA's `libnvcuvid` starts threads TSan never saw and signals a condition variable
+from one through glibc's old `pthread_cond_signal@GLIBC_2.2.5`, whose `calloc` crashes TSan's allocator (`SEGV` in
+`SizeClassAllocator64LocalCache::Allocate`, "nested bug in the same thread"): the two `FFmpegPipeEncoder_Test`
+hardware-encoder tests.
+
+What a sanitizer only makes meaningless is dropped from the test, nothing more (`TestTier::Sanitizer()`, ASan or
+TSan): `MediaMemory_Test.ResidentGrowthPerMode` (a resident-size budget, all it checks) skips itself, the wall-clock ratios of
+`TTDSeekScaling_Folder_Test.LongSession` (a pause of 6.5 -> 8 ms at 4x the history grows to
+84 -> 222 ms under TSan; the scenario runs, the ratios are not checked), and the long-tier WD1793 fuzz runs 15 seeds
+under TSan instead of 200 (single-threaded, 2.5 hours for 200, the longest shard of the run). The long tier
+(`UNREAL_LONG_TESTS=1`) passes through `full_run.py` like any variable.
 
 It does find what it should: a shared `std::mt19937` drawn from two threads is reported as a data race in
 `mersenne_twister_engine::operator()` - the UUID duplicate bug in its pure form.
@@ -273,12 +370,30 @@ ASAN_OPTIONS=detect_leaks=1 docker/linux/build.sh --sanitize address,undefined -
 grep -A12 "^Direct leak\|^Indirect leak" scratch/lsan.log | grep "/src/core/src/" | head -20
 ```
 
+Natively on a Linux build host (no Docker there): its gcc build links `core-tests` with `-DSANITIZE=address`;
+`address,undefined` makes the program's code larger than the 2 GB a default x86-64 binary may span (`ld.lld: relocation
+R_X86_64_PC32 out of range` from `crtbeginS.o`, 2026-12-05), so UBSan runs on macOS or in a build of its own
+(`configure.sh asan` configures `address` alone on Linux). Run under
+`setarch -R` (the kernel's high `mmap_rnd_bits` collides with the sanitizer shadow) and with the repo's suppressions:
+
+```bash
+cmake -S . -B cmake-build-asan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DTESTS=ON -DSANITIZE=address
+BUILD_DIR=$PWD/cmake-build-asan setarch -R tools/build/build.sh core-tests
+cd cmake-build-asan/bin && ASAN_OPTIONS=detect_leaks=1 \
+    LSAN_OPTIONS=suppressions=$PWD/../../tools/sanitize/lsan.supp setarch -R ./core-tests
+```
+
+`tools/sanitize/lsan.supp` holds the leaks outside our code, each with the test that shows it (the NVIDIA driver's 48
+bytes from the hardware encoder test). A leak at exit names no test: run the shard's tests in chunks
+(`--gtest_filter` of each chunk, in parallel) until the chunk is a few tests long.
+
 What both tools found on 2026-10-10 (`EmulatorManager_Test.CreateEmulatorWith*`, `Z80_Test.*` ...):
 
 | Size | Site | Meaning |
 |--:|:--|:--|
 | ~700 KB | `Emulator::Emulator` / `Emulator::Init` from `CreateEmulatorWithModel` | a create that fails (unknown model, unsupported RAM) leaks the half-built instance: `Config`, `EmulatorContext`, loggers (BUGS.md) |
 | 16 KB | `WD1793::WD1793` creating the four `FDD`s | test-only: the drives are freed by `Emulator::ReleaseNoGuard`, so tests that build a bare `Core` (`Z80_Test`) leak them |
+| ~1.2 MB per archive | `LoaderSCL::loadData` (2026-12-05, `swsignature` over disk images) | an SCL archive refused after the blank disk was formatted kept the disk: fixed, the loader frees it |
 
 ## 10. Crash reports from the field
 
@@ -367,6 +482,10 @@ chains, the DSD bit byte, the duplicate-breakpoint leak and the test fixtures' l
   up in `~/Library/Logs/DiagnosticReports`. Delete yours (by pid, `ips_stacks.py --list`), keep reports you did not
   produce.
 - **Temporary diagnostics** (§7) never go into a commit: `git diff` before `git add`.
+- **TTD Studio under TSan**: Qt is not instrumented, so painting reports races between the main thread and Qt's
+  pooled raster threads (`QThreadPool`, `QImage` fills) inside `libQt6*` frames. They are not the studio's; count
+  the `SUMMARY` lines without a `libQt6` frame. The studio's sanitizer and soak runs:
+  [`tools/verification/ttd-studio/README.md`](../../tools/verification/ttd-studio/README.md) (`--soak`).
 
 ## 13. Findings log
 
@@ -395,3 +514,9 @@ What these instruments found (the bug entries are in the git history of
 | TSan on Linux (2026-10-11) | ZX-Poly status read the members' registers while they ran | `a5aa1b910` |
 | TSan on Linux (2026-10-11) | two overscan switches at once both saw the old video mode | `c13e28bb0` |
 | TSan, `core-tests` (2026-10-24) | a snapshot load zeroed the memory-tracking counters while another thread's feature change freed them (SIGSEGV in `MemoryAccessTracker::ResetCounters`) | `MemoryAccessTracker_Test.ResetWhileAnotherThreadTogglesTracking` |
+| TSan lock-order, TTD tests on Linux (2026-12-05) | `MediaManager` called the TTD session (the commit point, `NoteWrite`'s marker) under its lock while `StartRecording` reads the media versions under the session's | `e9d82e608` |
+| TSan data race, TTD tests on Linux (2026-12-05) | the black box test waited for frames reading the running machine's frame counter plainly: `LiveRead` | this change |
+| TSan lock-order, TTD tests on Linux (2026-12-05) | a direct run (`RunNFrames`, a step) waited for the TTD control lock at its frame boundary under the media lock (a tape that starts records its marker): the driving thread now owns the session like the loop's thread (`Emulator::DrivesOnThisThread`, the lock only when free or its own) | this change |
+| ASan, `unreal-ttd-studio-tests` on Linux (2026-12-05) | the tests' fake connection called a reply from inside its list of calls; the reply asked again, the list grew and freed the reply being run (use-after-free in `Session`); the fake now moves the reply out first, as `StudioConnection` does | this change |
+| ASan, the studio's live soak (2026-12-05) | the soak test picked a random branch while the branch table was being read again (empty for a moment): division by zero | this change |
+| TTD Studio live soak + `sample` + CLI `state execution` (2026-12-06) | `screen-at` (and `SwitchWriteJournal`) took the CPU before the TTD control lock; `find-event` holds the lock and steps frames: a deadlock until the search gave up, minutes on a 50k-frame history (the studio dropped its connection, 30 s without a pong) | this change |

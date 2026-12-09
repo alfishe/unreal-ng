@@ -770,8 +770,9 @@ TTDExplainFrameResult TimeTravelController::QueryExplainFrame(const TTDExplainFr
     std::vector<TTDTimelineDevice> devices;
     PortClassifier classifier(_context->pPortDecoder, devices);
     const int16_t ula = classifier.UlaDevice();
-    auto isUla = [&](uint16_t port) {
-        return ula != PortClassifier::kNone ? classifier.DeviceOf(port) == ula : HasUlaScreen(model) && (port & 1) == 0;
+    auto isUla = [&](uint16_t port, bool out, uint16_t pc) {
+        return ula != PortClassifier::kNone ? classifier.DeviceOf(port, out, PortClassifier::FromPc(pc)) == ula
+                                            : HasUlaScreen(model) && (port & 1) == 0;
     };
     if (sections & (kExplainPorts | kExplainScreen))
     {
@@ -785,7 +786,7 @@ TTDExplainFrameResult TimeTravelController::QueryExplainFrame(const TTDExplainFr
                     continue;
                 const bool out = ev.type == 'O';
                 const uint16_t port = ev.address;
-                if (out && (sections & kExplainScreen) && isUla(port))
+                if (out && (sections & kExplainScreen) && isUla(port, true, insns[k].pc))
                 {
                     const uint8_t colour = ev.value & 0x07;
                     if (!result.border.empty() && result.border.back().colour == colour)
@@ -795,7 +796,7 @@ TTDExplainFrameResult TimeTravelController::QueryExplainFrame(const TTDExplainFr
                 }
                 if (!(sections & kExplainPorts))
                     continue;
-                const int16_t d = classifier.DeviceOf(port);
+                const int16_t d = classifier.DeviceOf(port, out, PortClassifier::FromPc(insns[k].pc));
                 const std::pair<bool, int32_t> key{out, d >= 0 ? d : -1 - static_cast<int32_t>(port)};
                 auto it = portIndex.find(key);
                 if (it == portIndex.end())
@@ -820,7 +821,7 @@ TTDExplainFrameResult TimeTravelController::QueryExplainFrame(const TTDExplainFr
                     else
                         p.moreValues = true;
                 }
-                if (!out && isUla(port))
+                if (!out && isUla(port, false, insns[k].pc))
                 {
                     p.rows |= KeyboardRowsRead(port);
                     for (const std::string& key2 : KeysSeenDown(port, ev.value))

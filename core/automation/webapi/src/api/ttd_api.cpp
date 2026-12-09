@@ -46,9 +46,12 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
+#include <set>
 #include <string>
 
 #include "../common/longcallpool.h"
+#include "../common/serialstrands.h"
 #include "../common/statenode_json.h"
 #include "../emulator_api.h"
 #include "debugger/ttd/ttdcontrol.h"
@@ -103,21 +106,36 @@ static void RunTTD(const std::string& id, const std::string& verb, std::map<std:
     callback(resp);
 }
 
-/// A long verb (TTDControl::AsyncVerbs) called synchronously walks or replays for seconds: it answers from the
-/// long-call pool, the HTTP workers stay free for other clients. With async given the verb only queues a job
+/// No verb runs on drogon's two HTTP workers but the ones that never wait for the session's control lock: a verb
+/// waiting there behind another client's find-event (seconds) stalled every request and socket on its worker, and
+/// with both workers waiting the whole API stopped answering (TTD Studio dropped and could not reconnect).
+/// - A long verb (TTDControl::AsyncVerbs) called synchronously walks or replays for seconds: the long-call pool.
+///   `activity` reads the coverage index for up to a second over a long history (no job form): the pool too.
+/// - Every other verb: the emulator's serial strand (SerialStrands), so one client's calls keep their order and
+///   another emulator's run beside them.
+/// - Inline: the reads that never take the lock (position: the published cursor; status: a try-lock, else the
+///   published info; journal-build-cancel: an atomic, it must pass a strand waiting behind the build), a job queued
+///   with async, and an unknown emulator (RunTTD answers 404 at once).
 static void RespondTTD(const std::string& id, const std::string& verb, std::map<std::string, std::string> options,
                        std::function<void(const HttpResponsePtr&)>& callback)
 {
+    static const std::set<std::string> lockFree = {"position", "status", "journal-build-cancel"};
     const auto& longVerbs = ttd::TTDControl::AsyncVerbs();
-    if (std::find(longVerbs.begin(), longVerbs.end(), verb) == longVerbs.end() || options.count("async") != 0)
+    const bool pooled = verb == "activity" || std::find(longVerbs.begin(), longVerbs.end(), verb) != longVerbs.end();
+    const std::shared_ptr<Emulator> emulator = lockFree.count(verb) != 0 ? nullptr : getEmulatorByIdOrIndex(id);
+    if (!emulator || options.count("async") != 0)
     {
         RunTTD(id, verb, std::move(options), callback);
         return;
     }
     auto answer = std::make_shared<std::function<void(const HttpResponsePtr&)>>(std::move(callback));
-    LongCallPool::Instance().Run([id, verb, options = std::move(options), answer]() mutable {
+    auto work = [id, verb, options = std::move(options), answer]() mutable {
         RunTTD(id, verb, std::move(options), *answer);
-    });
+    };
+    if (pooled)
+        LongCallPool::Instance().Run(std::move(work));
+    else
+        SerialStrands::Instance().Run(emulator->GetId(), std::move(work));
 }
 
 /// A GET route's query parameters as TTDControl options: only the names the verb
@@ -447,6 +465,98 @@ void EmulatorAPI::deleteTTDBookmark(const HttpRequestPtr& req,
 {
     (void)req;
     RespondTTD(id, "bookmark-delete", {{"label", label}}, callback);
+}
+
+// -------------------------------------------------------------------------
+// TTD Studio G5: the session's watch list (docs/inprogress/2026-12-02-ttd-studio/README.md §7.4): at most 16 memory
+// variables, kept with the recording (appended next to it at each edit, written into a saved file). Every answer is
+// the list: {watches: [{name, space, address, page, size, signed, format, view, range}], count, max, revision, text};
+// the ttd.watches topic's revision says when to read it again. Every route is a WebSocket `call` as well.
+// -------------------------------------------------------------------------
+
+/// @brief GET /api/v1/emulator/{id}/ttd/watches
+void EmulatorAPI::getTTDWatches(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                                const std::string& id) const
+{
+    (void)req;
+    RespondTTD(id, "watches", {{"action", "list"}}, callback);
+}
+
+/// @brief PUT /api/v1/emulator/{id}/ttd/watches
+///
+/// Body: {"watches": [{"name": "lives", "address": "0x5C3A"}, {"name": "score", "space": "ram7", "address": 6144,
+/// "size": 2, "format": "hex", "view": "graph"}, ...]}: the whole list, in its order (an empty list clears it). 400
+/// for a broken entry, two of one name or more than 16
+void EmulatorAPI::putTTDWatches(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                                const std::string& id) const
+{
+    const auto json = req->getJsonObject();
+    if (!json || !json->isObject() || !(*json)["watches"].isArray())
+    {
+        Json::Value error;
+        error["error"] = "Bad Request";
+        error["message"] = "the body is {\"watches\": [{name, space, address, page, size, signed, format, view}, ...]}";
+        auto resp = HttpResponse::newHttpJsonResponse(error);
+        resp->setStatusCode(HttpStatusCode::k400BadRequest);
+        addCorsHeaders(resp);
+        callback(resp);
+        return;
+    }
+    Json::StreamWriterBuilder writer;
+    writer["indentation"] = "";
+    RespondTTD(id, "watches", {{"action", "set"}, {"list", Json::writeString(writer, (*json)["watches"])}}, callback);
+}
+
+/// @brief POST /api/v1/emulator/{id}/ttd/watches
+///
+/// Body: {"name": "lives", "address": "0x5C3A", "space": "cpu" | "ram7" | ..., "page": P, "size": 1 | 2, "signed":
+/// false, "format": "dec" | "hex" | "bin", "view": "values" | "graph", "position": P (0 is the first; default: the
+/// last)}. 201 with the list, 400 for a broken field, 409 for a name taken or a full list
+void EmulatorAPI::postTTDWatch(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                               const std::string& id) const
+{
+    std::map<std::string, std::string> options;
+    if (!OptionsFromJson(req, options, callback))
+        return;
+    options["action"] = "add";
+    RespondTTD(id, "watches", std::move(options), callback);
+}
+
+/// @brief PATCH /api/v1/emulator/{id}/ttd/watches/{name}
+///
+/// Body: the fields to change ({"new_name", "address", "space", "page", "size", "signed", "format", "view"}). 404 for
+/// an unknown name, 409 for a new name another watch has
+void EmulatorAPI::patchTTDWatch(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                                const std::string& id, const std::string& name) const
+{
+    std::map<std::string, std::string> options;
+    if (!OptionsFromJson(req, options, callback))
+        return;
+    options["action"] = "update";
+    options["name"] = name;
+    RespondTTD(id, "watches", std::move(options), callback);
+}
+
+/// @brief DELETE /api/v1/emulator/{id}/ttd/watches/{name}
+void EmulatorAPI::deleteTTDWatch(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                                 const std::string& id, const std::string& name) const
+{
+    (void)req;
+    RespondTTD(id, "watches", {{"action", "remove"}, {"name", name}}, callback);
+}
+
+/// @brief POST /api/v1/emulator/{id}/ttd/watches/{name}/move
+///
+/// Body: {"position": P} (0 is the first; past the end: the last)
+void EmulatorAPI::moveTTDWatch(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                               const std::string& id, const std::string& name) const
+{
+    std::map<std::string, std::string> options;
+    if (!OptionsFromJson(req, options, callback))
+        return;
+    options["action"] = "move";
+    options["name"] = name;
+    RespondTTD(id, "watches", std::move(options), callback);
 }
 
 // -------------------------------------------------------------------------
@@ -1003,6 +1113,14 @@ void EmulatorAPI::getTTDInputs(const HttpRequestPtr& req, std::function<void(con
                                const std::string& id) const
 {
     RespondTTD(id, "inputs", OptionsFromQuery(req, "inputs"), callback);
+}
+
+/// @brief GET /api/v1/emulator/{id}/ttd/activity
+/// Memory activity as an address x time grid from the coverage index (TTD Studio G4)
+void EmulatorAPI::getTTDActivity(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                                 const std::string& id) const
+{
+    RespondTTD(id, "activity", OptionsFromQuery(req, "activity"), callback);
 }
 
 /// @brief GET /api/v1/emulator/{id}/ttd/diff

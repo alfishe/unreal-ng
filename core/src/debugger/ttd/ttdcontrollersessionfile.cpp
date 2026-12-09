@@ -30,6 +30,7 @@
 #include "debugger/ttd/ttdsessionfacts.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
+#include "emulator/readoutschanged.h"
 #include "emulator/slots/slotmanager.h"
 #include "platform/processinfo.h"
 
@@ -200,6 +201,9 @@ std::vector<TTDHolderStream> TimeTravelController::SessionHolderStreams(bool dec
     if (!coverageBytes.empty() || declareAll)
         streams.push_back({holderstream::kCoverage, "coverage", std::move(coverageBytes)});
     streams.push_back({holderstream::kBookmarks, "bookmarks", EncodeBookmarks(_bookmarks)});
+    // The watch list goes into a saved file (a recording folder's parts keep it in their index's meta records)
+    if (const std::vector<TTDWatch> watches = Watches(); !declareAll && !watches.empty())
+        streams.push_back({holderstream::kWatches, "watches", EncodeTTDWatches(watches)});
     return streams;
 }
 
@@ -561,6 +565,15 @@ std::unique_ptr<TimeTravelEngine> TimeTravelController::LoadEngineSession(const 
     // Branches: built into the tree by CommitLoadedSession
     _loadedBranches = {};
     _loadedBranches.records = std::move(report.lineMeta);
+    _loadedWatches.reset();
+    if (const auto it = report.holderStreams.find(holderstream::kWatches); it != report.holderStreams.end())
+    {
+        std::vector<TTDWatch> watches;
+        if (DecodeTTDWatches(it->second.data(), it->second.size(), watches))
+            _loadedWatches = std::move(watches);
+        else
+            MLOGWARNING("TimeTravelController::DeserializeSession — the watch list could not be read; loaded without");
+    }
     for (auto& [line, streams] : report.lineHolderStreams)
     {
         if (const auto it = streams.find(holderstream::kCoverage); it != streams.end())
@@ -590,7 +603,10 @@ std::unique_ptr<TimeTravelEngine> TimeTravelController::LoadEngineSession(const 
 void TimeTravelController::CommitLoadedSession(std::unique_ptr<TimeTravelEngine> loaded, const TTDSessionFacts& facts,
                                                const std::vector<uint8_t>& coverage, TTDBookmarkJournal& bookmarks)
 {
-    // The old session goes, with its files and its engine
+    // The old session goes, with its files and its engine; the watch list is the file's (none saved: empty, another
+    // program's variables mean nothing here)
+    ReplaceWatches(_loadedWatches.value_or(std::vector<TTDWatch>{}));
+    _loadedWatches.reset();
     _stoppedEndValid = false;
     ResetShadow();
     _line->timeline.clear();
@@ -835,7 +851,7 @@ void TimeTravelController::CommitLoadedBranches(const std::function<void(const s
         _lines.resize(std::max<size_t>(_lines.size(), line + 1));
         _lines[line] = std::make_unique<ControllerLine>();
         _engine->ViewLine(line);
-        _line = _lines[line].get();
+        SetActiveLine(_lines[line].get());
         _viewId = line;
         _tip = line;
         const auto coverage = _loadedBranches.coverage.find(line);
@@ -864,7 +880,7 @@ void TimeTravelController::CommitLoadedBranches(const std::function<void(const s
     _lastVisited.assign(_lines.size(), std::nullopt);
     _branchTrail.clear();
     _engine->ViewLine(tip);
-    _line = _lines[tip].get();
+    SetActiveLine(_lines[tip].get());
     _viewId = tip;
     PublishLineage();
 }
@@ -1055,19 +1071,68 @@ void TimeTravelController::PersistBranchMeta(uint32_t id)
     // branches.tdx, the loaded file's sidecar or the loaded folder's branches.tdx. A write that fails leaves the edit
     // in memory (Save As keeps it): a log line, never a failed edit
     const std::vector<uint8_t> record = BranchMetaRecord(id);
-    if (record.empty())
-        return;
+    if (!record.empty())
+        PersistMetaRecord(record, "branch " + std::to_string(id) + "'s edit");
+}
+
+void TimeTravelController::PersistMetaRecord(const std::vector<uint8_t>& record, const std::string& what)
+{
     std::string error;
     if (_shadowFolder && !_shadowFilesStopped && !_shadowFolder->HasBranchIndex())
         WaitFinishingFiles();   // the index is made from the files (the trunk alone): they are whole first
     if (_shadowFolder && !_shadowFilesStopped && !_shadowFolder->NoteBranchMeta(record, &error))
-        MLOGWARNING("TimeTravelController: branch %u's edit is not kept in the recording folder: %s", id,
-                    error.c_str());
+        MLOGWARNING("TimeTravelController: %s is not kept in the recording folder: %s", what.c_str(), error.c_str());
     if (_metaFile && !_metaFile->Append(record, &error))
-        MLOGWARNING("TimeTravelController: branch %u's edit is not kept next to the file: %s", id, error.c_str());
+        MLOGWARNING("TimeTravelController: %s is not kept next to the file: %s", what.c_str(), error.c_str());
     if (_metaFolder && !_metaFolder->NoteBranchMeta(record, &error))
-        MLOGWARNING("TimeTravelController: branch %u's edit is not kept in %s: %s", id, _metaFolder->Path().c_str(),
+        MLOGWARNING("TimeTravelController: %s is not kept in %s: %s", what.c_str(), _metaFolder->Path().c_str(),
                     error.c_str());
+}
+
+void TimeTravelController::PersistWatches()
+{
+    TTDByteWriter w;
+    w.U8(kWatchesMeta);
+    w.U8(0);
+    const std::vector<uint8_t> list = EncodeTTDWatches(Watches());
+    w.Bytes(list.data(), list.size());
+    PersistMetaRecord(w.bytes, "the watch list");
+}
+
+std::vector<TTDWatch> TimeTravelController::Watches() const
+{
+    std::lock_guard lock(_watchesMutex);
+    return _watches;
+}
+
+TTDWatchesPublished TimeTravelController::PublishedWatches() const
+{
+    std::lock_guard lock(_watchesMutex);
+    return {static_cast<uint64_t>(_watches.size()), _watchesRevision.load(std::memory_order_relaxed)};
+}
+
+void TimeTravelController::ReplaceWatches(std::vector<TTDWatch> list)
+{
+    {
+        std::lock_guard lock(_watchesMutex);
+        if (list == _watches)
+            return;
+        _watches = std::move(list);
+        _watchesRevision.fetch_add(1, std::memory_order_relaxed);
+    }
+    NotifyReadoutsChanged(_context, "ttd.watches");
+}
+
+bool TimeTravelController::SetWatches(std::vector<TTDWatch> list, std::string& error)
+{
+    if (error = ValidateTTDWatches(list); !error.empty())
+        return false;
+    const SessionOperation op{*this, SessionOperation::Kind::Change};
+    if (list == Watches())
+        return true;
+    ReplaceWatches(std::move(list));
+    PersistWatches();
+    return true;
 }
 
 namespace
@@ -1131,6 +1196,16 @@ void TimeTravelController::BindBranchMetaStore(const std::string& path)
 
 void TimeTravelController::ApplyBranchMeta(const std::vector<std::vector<uint8_t>>& records)
 {
+    // The watch list: the last record that reads wins (a damaged one is skipped)
+    for (auto it = records.rbegin(); it != records.rend(); ++it)
+    {
+        std::vector<TTDWatch> watches;
+        if (it->size() >= 2 && (*it)[0] == kWatchesMeta && DecodeTTDWatches(it->data() + 2, it->size() - 2, watches))
+        {
+            ReplaceWatches(std::move(watches));
+            break;
+        }
+    }
     for (const std::vector<uint8_t>& record : CompactBranchMeta(records))
     {
         TTDByteReader r(record.data() + 2, record.size() - 2);

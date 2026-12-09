@@ -239,15 +239,22 @@ bool FeatureManager::ttdLocksFastLoader(const std::string& id) const
 
 void FeatureManager::onTtdRecordingStarted()
 {
-    std::lock_guard<std::recursive_mutex> lock(_mutex);
-    _ttdShortcutOverrideActive = true;
+    {
+        std::lock_guard<std::recursive_mutex> lock(_mutex);
+        _ttdShortcutOverrideActive = true;
+    }
+    // Notify outside the lock (see setFeature): the caches it refreshes take the CPU and their own locks, which
+    // ask this manager back (PortDecoder::UpdateFeatureCache -> isEnabled): a lock-order inversion under it
     onFeatureChanged(Features::kTimeTravel);
 }
 
 void FeatureManager::onTtdRecordingStopped()
 {
-    std::lock_guard<std::recursive_mutex> lock(_mutex);
-    _ttdShortcutOverrideActive = false;
+    {
+        std::lock_guard<std::recursive_mutex> lock(_mutex);
+        _ttdShortcutOverrideActive = false;
+    }
+    // Notify outside the lock (see onTtdRecordingStarted)
     onFeatureChanged(Features::kTimeTravel);
 }
 

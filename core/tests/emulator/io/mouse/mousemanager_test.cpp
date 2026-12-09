@@ -1,6 +1,8 @@
 #include "stdafx.h"
 #include "gtest/gtest.h"
 
+#include <atomic>
+
 #include "_helpers/testwaithelper.h"
 #include "debugger/debugmanager.h"
 #include "debugger/mouse/debugmousemanager.h"
@@ -38,13 +40,14 @@ public:
     }
 
     bool fitted;
-    int sumX = 0;
-    int sumY = 0;
-    int motions = 0;
-    uint8_t buttons = 0xFF;
-    int wheel = 0;
-    int counterX = -1;
-    int counterY = -1;
+    // atomics: the message center delivers the host events on its own thread while the test reads them
+    std::atomic<int> sumX{0};
+    std::atomic<int> sumY{0};
+    std::atomic<int> motions{0};
+    std::atomic<uint8_t> buttons{0xFF};
+    std::atomic<int> wheel{0};
+    std::atomic<int> counterX{-1};
+    std::atomic<int> counterY{-1};
 };
 }  // namespace
 

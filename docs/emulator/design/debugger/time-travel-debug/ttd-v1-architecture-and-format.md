@@ -331,7 +331,10 @@ Before the instruction: `ServiceInput` if the `kStepWorkTtdInput` bit of `stepWo
 (`z80.cpp:596`). At M1: the "executed" coverage key and the execute probe
 (`z80.cpp:782-803`). The coverage `Record` is inline and uses a 16 KB
 direct-mapped "recent" filter plus a 1 MB membership bitmap per kind, so a
-repeated address costs one table compare (`ttdcoverageindex.h:141-173`).
+repeated address costs one table compare (`TTDCoverageIndex::Record`). The
+bitmaps belong to the recording: allocated at the first key recorded, freed
+when the session stops recording (`ReleaseRecordBuffers`), so the indexes of
+branches that do not record hold none.
 
 ### 3.5 What happens at the frame boundary
 

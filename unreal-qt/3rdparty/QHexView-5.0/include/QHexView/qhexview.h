@@ -32,6 +32,7 @@ public:
 
 public:
     explicit QHexView(QWidget* parent = nullptr);
+    ~QHexView() override;  // unreal-ng: the children's signals stop reaching the view before ~QWidget deletes them
     QRectF headerRect() const;
     QRectF addressRect() const;
     QRectF hexRect() const;

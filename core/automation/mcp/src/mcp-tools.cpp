@@ -7271,7 +7271,7 @@ const std::vector<std::string>& TimeTravelActions()
                                "bookmark_add", "bookmark_list", "bookmark_note", "bookmark_export",
                                "bookmark_delete", "seek_bookmark", "branch_list", "branch_info", "branch_create",
                                "branch_switch", "branch_update", "branch_delete", "branch_prune", "coverage_probe", "coverage_scan", "coverage_rare", "coverage_summary", "timeline",
-                               "cause_chain", "backtrace", "find_event", "explain_frame", "inputs", "diff", "replay_check", "seek_check_on", "seek_check_off", "history_limit", "journal_on", "journal_off", "journal_build", "journal_build_cancel",
+                               "cause_chain", "backtrace", "find_event", "explain_frame", "inputs", "activity", "watches", "diff", "replay_check", "seek_check_on", "seek_check_off", "history_limit", "journal_on", "journal_off", "journal_build", "journal_build_cancel",
                                "export_clip",
                                "memory_at", "memory_series", "memory_diff", "screen_at", "card_seek", "card_step", "card_reverse_continue",
                                "card_reverse_step_over", "card_step_over", "card_step_out", "card_run_to_cursor",
@@ -7398,6 +7398,19 @@ void RegisterTimeTravel(ToolRegistry& registry)
         "buttons, panel switches; held = not released by the end - and the events with the controls each pressed or "
         "released; input_kinds picks event kinds ('key,joystick'), limit events and spans each (default 1000); reads "
         "the journals only: nothing moves, a recording goes on). "
+        "'watches' (the session's watch list, at most 16 memory variables kept with the recording - TTD Studio draws "
+        "each as a track, memory_series ranges reads them: watch_op list (default) | add (name, addr, space cpu or "
+        "ramN, size 1|2, watch_signed, watch_format dec|hex|bin, watch_view values|graph, position) | update (name, "
+        "rename and the fields to change) | remove (name) | move (name, position; 0 is the first) | set (watches: the "
+        "whole list as objects {name, space, address, page, size, signed, format, view}) | clear; every answer is the "
+        "list with its revision). "
+        "'activity' (memory activity as an address x time grid from the coverage index: from_frame..to_frame, default "
+        "the whole history, in columns time buckets (default 200) and address bands (rows over 64 KB for space cpu, "
+        "default 32; page_rows per page for space ram, default 8), "
+        "per cell the distinct addresses written / read / executed; space cpu = the 64 KB as the CPU saw it, ram = per "
+        "physical page touched, omitted = cpu when the frames carry the CPU's mapping (a live recording) else ram; "
+        "activity_kinds picks kinds ('written,read'); the text names the busiest bands per kind and their frames; "
+        "reads the index only). "
         "'diff' (what differs between two moments: one call instead of seek + registers + memory reads at each end "
         "+ memory_diff + find_last per range; from_frame (from_tinframe) and to_frame (to_tinframe; default: the "
         "current position), any T inside a frame; the answer: the registers, latches and 8K slot mapping that "
@@ -7753,7 +7766,8 @@ void RegisterTimeTravel(ToolRegistry& registry)
         "N x 0x4000 - on a 48K machine Z80 0xC000 is page 0), ramN, or any memory the session records by name or alias "
         "(sprinter.vram / vram, cache, neogs.ram, gs.ram, moonsound.wave, evo.flash ...). memory_at space cpu: Z80 "
         "addresses as the CPU saw them at frame / tinframe, with the four windows' ROM / RAM pages; without frame (or at "
-        "the machine's own frame past the history) the machine as it stands now - no recording needed";
+        "the machine's own frame past the history) the machine as it stands now - no recording needed. activity: cpu or ram "
+        "(omitted: cpu when mapped, else ram)";
     schema["properties"]["offset"]["type"] = "string";
     schema["properties"]["offset"]["description"] =
         "memory_at: byte offset in the space (number, '0x..', '#..'), default 0; space cpu: the Z80 address. "
@@ -7867,6 +7881,34 @@ void RegisterTimeTravel(ToolRegistry& registry)
     schema["properties"]["chunk"]["description"] = "export_clip: frames per zstd chunk (default 500)";
     schema["properties"]["kind"]["type"] = "string";
     schema["properties"]["kind"]["description"] = "Coverage kind: 'executed', 'written', or 'read'";
+    schema["properties"]["activity_kinds"]["type"] = "string";
+    schema["properties"]["activity_kinds"]["description"] = "activity: comma list of executed, written, read (default all)";
+    schema["properties"]["columns"]["type"] = "integer";
+    schema["properties"]["columns"]["description"] = "activity: time buckets, 1..2000 (default 200)";
+    schema["properties"]["rows"]["type"] = "integer";
+    schema["properties"]["rows"]["description"] = "activity: bands over 64 KB for space cpu, a power of two 1..1024 (default 32)";
+    schema["properties"]["page_rows"]["type"] = "integer";
+    schema["properties"]["page_rows"]["description"] =
+        "activity: bands per 16 KB page for space ram, a power of two 1..1024 (default 8)";
+    schema["properties"]["watch_op"]["type"] = "string";
+    schema["properties"]["watch_op"]["enum"] = Json::Value(Json::arrayValue);
+    for (const char* op : {"list", "add", "update", "remove", "move", "set", "clear"})
+        schema["properties"]["watch_op"]["enum"].append(op);
+    schema["properties"]["watch_op"]["description"] = "watches: what to do with the list (default list)";
+    schema["properties"]["watch_page"]["type"] = "integer";
+    schema["properties"]["watch_page"]["description"] = "watches: the page of a paged memory (or space 'ram7')";
+    schema["properties"]["watch_signed"]["type"] = "boolean";
+    schema["properties"]["watch_signed"]["description"] = "watches: the value is signed (default false)";
+    schema["properties"]["watch_format"]["type"] = "string";
+    schema["properties"]["watch_format"]["description"] = "watches: dec (default), hex or bin";
+    schema["properties"]["watch_view"]["type"] = "string";
+    schema["properties"]["watch_view"]["description"] = "watches: values (default, a bus view) or graph (a step line)";
+    schema["properties"]["position"]["type"] = "integer";
+    schema["properties"]["position"]["description"] = "watches add / move: the place in the list, 0 is the first";
+    schema["properties"]["watches"]["type"] = "array";
+    schema["properties"]["watches"]["items"]["type"] = "object";
+    schema["properties"]["watches"]["description"] =
+        "watches set: the whole list, objects {name, space, address, page, size, signed, format, view}";
     schema["properties"]["input_kinds"]["type"] = "string";
     schema["properties"]["input_kinds"]["description"] =
         "inputs: comma list of event kinds (default all): key, pc-key, joystick, mouse-buttons, mouse-move, "
@@ -9478,6 +9520,96 @@ void RegisterTimeTravel(ToolRegistry& registry)
                             return;
                         }
                         // The holds, then the events: an agent may read only this
+                        std::string out = body["text"].asString();
+                        body.removeMember("text");
+                        done(ToolResult::Ok(out, std::move(body)));
+                    });
+                }
+                else if (action == "watches")
+                {
+                    const std::string op = args.isMember("watch_op") ? args["watch_op"].asString() : "list";
+                    const std::string name = args["name"].asString();
+                    if ((op == "add" || op == "update" || op == "remove" || op == "move") && name.empty())
+                    {
+                        done(ToolResult::Error("watches " + op + " requires 'name'"));
+                        return;
+                    }
+                    Json::Value body(Json::objectValue);
+                    if (args.isMember("addr"))
+                        body["address"] = args["addr"];
+                    for (const auto& [from, to] : std::vector<std::pair<const char*, const char*>>{
+                             {"space", "space"}, {"size", "size"}, {"watch_page", "page"}, {"watch_signed", "signed"},
+                             {"watch_format", "format"}, {"watch_view", "view"}, {"position", "position"}})
+                        if (args.isMember(from))
+                            body[to] = args[from];
+                    std::string method = "GET";
+                    std::string path = "/ttd/watches";
+                    const std::string named = "/ttd/watches/" + UrlEncodeSegment(name);
+                    if (op == "add")
+                    {
+                        method = "POST";
+                        body["name"] = name;
+                    }
+                    else if (op == "update")
+                    {
+                        method = "PATCH";
+                        path = named;
+                        if (args.isMember("rename"))
+                            body["new_name"] = args["rename"];
+                    }
+                    else if (op == "remove")
+                    {
+                        method = "DELETE";
+                        path = named;
+                    }
+                    else if (op == "move")
+                    {
+                        method = "POST";
+                        path = named + "/move";
+                    }
+                    else if (op == "set" || op == "clear")
+                    {
+                        method = "PUT";
+                        body = Json::Value(Json::objectValue);
+                        body["watches"] = op == "set" && args["watches"].isArray() ? args["watches"]
+                                                                                   : Json::Value(Json::arrayValue);
+                    }
+                    else if (op != "list")
+                    {
+                        done(ToolResult::Error("watch_op is list, add, update, remove, move, set or clear"));
+                        return;
+                    }
+                    const bool sendsBody = method != "GET" && method != "DELETE";
+                    caller.Call(method, Endpoint(id, path), sendsBody ? &body : nullptr,
+                                [done](int status, Json::Value reply) {
+                                    if (status != 200 && status != 201)
+                                    {
+                                        done(ToolResult::Error("HTTP " + std::to_string(status) + ": " +
+                                                               DescribeErrorBody(reply)));
+                                        return;
+                                    }
+                                    std::string out = reply["text"].asString();
+                                    reply.removeMember("text");
+                                    done(ToolResult::Ok(out, std::move(reply)));
+                                });
+                }
+                else if (action == "activity")
+                {
+                    std::string query = "/ttd/activity?text=true";
+                    for (const char* field : {"from_frame", "to_frame", "columns", "rows", "page_rows"})
+                        if (args.isMember(field))
+                            query += std::string("&") + field + "=" + std::to_string(args[field].asUInt64());
+                    if (args.isMember("space"))
+                        query += "&space=" + UrlEncodeSegment(args["space"].asString());
+                    if (args.isMember("activity_kinds"))
+                        query += "&kinds=" + UrlEncodeSegment(args["activity_kinds"].asString());
+                    caller.Call("GET", Endpoint(id, query), nullptr, [done](int status, Json::Value body) {
+                        if (status != 200)
+                        {
+                            done(ToolResult::Error("HTTP " + std::to_string(status) + ": " + DescribeErrorBody(body)));
+                            return;
+                        }
+                        // The busiest bands per kind: an agent may read only this
                         std::string out = body["text"].asString();
                         body.removeMember("text");
                         done(ToolResult::Ok(out, std::move(body)));

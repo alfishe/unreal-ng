@@ -90,3 +90,28 @@ TEST(PaintTiming_Test, ThePercentilesCoverTheLastWindowOfPaints)
     EXPECT_DOUBLE_EQ(out.errorMaxMs, 2.0);
     EXPECT_DOUBLE_EQ(out.errorP99Ms, 2.0);
 }
+
+/// A static picture: frames that repeat the picture on screen are not painted (Repeated). They are neither painted
+/// nor dropped; a frame neither painted nor repeated still is dropped
+TEST(PaintTiming_Test, RepeatedFramesAreNeitherPaintedNorDropped)
+{
+    PaintTiming timing;
+    timing.Painted(1, 20 * kMs, 22 * kMs);
+    for (uint64_t serial = 2; serial <= 5; serial++)
+        timing.Repeated(serial);
+    timing.Repeated(4);  // an older one again: nothing
+    timing.Painted(6, 120 * kMs, 123 * kMs);
+    timing.Repeated(8);  // 7 neither painted nor repeated
+    WindowPresentStats out;
+    timing.Fill(out);
+    EXPECT_EQ(out.presented, 2u);
+    EXPECT_EQ(out.repeated, 5u);
+    EXPECT_EQ(out.dropped, 1u);
+    EXPECT_DOUBLE_EQ(out.errorMaxMs, 3.0) << "a repeated frame has no paint time";
+
+    timing.Reset();
+    timing.Repeated(3);
+    timing.Fill(out = WindowPresentStats{});
+    EXPECT_EQ(out.repeated, 1u) << "counted before the first paint too";
+    EXPECT_EQ(out.presented, 0u);
+}

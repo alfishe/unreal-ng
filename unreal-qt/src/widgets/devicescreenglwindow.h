@@ -270,6 +270,8 @@ private:
     /// The frame due at `hostNs` into _texture, if it is not there yet. Smooth motion: the picture for `hostNs` when
     /// `atRefresh` (a refresh of a fixed display), else for the due frame's own target (VRR: each frame at its time)
     void updateTexture(int64_t hostNs, bool atRefresh = true);
+    /// The frame in _latchedFrame (_shownInfo) is the picture _texture holds: the same version and geometry
+    bool repeatsShownPicture() const;
     /// Smooth motion on: a mode set, the frames in order, no temporal blending
     bool smoothActive() const;
     /// Under _frameSourceMutex: the frames latched since the last one copied out (_smoothFeed)
@@ -328,6 +330,13 @@ private:
     PresentFrameInfo _shownInfo;           ///< the frame in _latchedFrame
     uint64_t _latchedContent = 0;          ///< the version of the pixels in _latchedFrame (0: none known)
     uint64_t _uploadedSerial = 0;          ///< its serial in _texture (0: none, or a source without serials)
+    /// The version of the pixels in _texture when it holds _latchedFrame as it is (0: none known, or another picture:
+    /// smooth motion's, the temporal blend's, the legacy buffer's), and their geometry: a new frame of the same
+    /// version and geometry repeats the picture on screen (repeatsShownPicture)
+    uint64_t _uploadedContent = 0;
+    PictureGeometry _uploadedGeometry;
+    uint64_t _repeatedFrames = 0;          ///< WindowPresentStats::repeated
+    uint64_t _beatRepeats = 0;             ///< ... of them without smooth motion: the beat's picture numbers skip them
     int _idleRefreshes = 0;                ///< refreshes in a row with no new frame and none pending
 
     bool _vulkan;  ///< the Vulkan renderer (UNREAL_RENDERER=vulkan): its device, its presenter; false again on a failure
@@ -406,6 +415,9 @@ private:
 
     std::unique_ptr<gpu::Texture> _texture;  ///< the frame shown (RGBA8, its rows top first)
     std::atomic<bool> _textureNeedsUpdate{true};
+    /// refresh(): a latch came. The legacy buffer (no serials) has a new frame; a frame source tells by its serials and
+    /// versions, so the frame on screen is not uploaded again for it
+    std::atomic<bool> _sourceLatched{false};
 
     const QImage* _shownFrame = nullptr;  ///< the frame in _texture: _latchedFrame, _blendedFrame or _legacyFrame
     QImage _legacyFrame;

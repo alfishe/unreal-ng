@@ -659,6 +659,8 @@ TEST_F(WsHub_Test, ActivityIsTheOtherSurfacesActionsOnTheBoundInstanceAtMostTwen
     Advance(1000);
     ActionOrigin gui;
     _registry->Submit("test.rewind", ActionValue{}, _id, gui, [&](ActionResult) { done++; });
+    // its answer too: the worker's callback writes this frame's counter
+    ASSERT_TRUE(TestWait::ForExactly(done, 26));
     ASSERT_TRUE(TestWait::For([&] { return watcher.Ops("activity").size() >= 21; }));
     EXPECT_EQ(watcher.Ops("activity").back()["dropped"].asInt(), 5);
     _hub->Stop();
@@ -1238,7 +1240,7 @@ TEST_F(WsHub_Test, ReadTopicsNeedNoTokenFromThisHostOnly)
     std::vector<std::string> topics;
     for (const Json::Value& name : ack["topics"])
         topics.push_back(name.asString());
-    for (const char* name : {"run.state", "ttd.branches", "ttd.bookmarks", "ttd.position", "ttd.status", "video.viewport"})
+    for (const char* name : {"run.state", "ttd.branches", "ttd.bookmarks", "ttd.watches", "ttd.position", "ttd.status", "video.viewport"})
         EXPECT_NE(std::find(topics.begin(), topics.end(), name), topics.end()) << name;
     EXPECT_TRUE(local.Ops("error").empty());
 

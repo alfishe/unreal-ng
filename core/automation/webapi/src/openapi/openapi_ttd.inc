@@ -1687,6 +1687,134 @@
     }
 
     // =====================================================================
+    // GET /ttd/activity — memory activity as an address x time grid (TTD Studio G4)
+    // =====================================================================
+    {
+        Json::Value& op = paths["/api/v1/emulator/{id}/ttd/activity"]["get"];
+        op["summary"] = "Memory activity as an address x time grid: distinct addresses written, read, executed per cell";
+        op["tags"].append("Time-Travel Debug");
+        op["description"] =
+            "From the coverage index of the active lineage: the frames from_frame..to_frame split into columns, the "
+            "addresses into bands (rows), and per cell the count of distinct addresses of the band its frames wrote, "
+            "read or executed. Space cpu: the 64 KB the CPU addressed (a page goes to the window that showed it at the "
+            "frame's start; frames without the mapping are skipped and counted). Space ram: per physical page touched "
+            "in the range (RAM pages in order, then rom: ROM and cache share it) page_rows bands of its 16 KB. Auto: cpu "
+            "when the frames carry the mapping (a live recording), ram otherwise (a session loaded from a file). Reads "
+            "the index only: the machine does not move. Reply: from_frame, to_frame, bucket_size, columns, space, "
+            "covered, covered_from, covered_to, unmapped_frames, rows[] {page (ram: a number or rom), from, to, "
+            "label}, grid {executed, written, read: per row a list of counts per column, empty when all zero}, max "
+            "{per kind}, ms, text (text=true).";
+        op["parameters"][0]["name"] = "id";
+        op["parameters"][0]["in"] = "path";
+        op["parameters"][0]["required"] = true;
+        op["parameters"][0]["schema"]["type"] = "string";
+        const struct
+        {
+            const char* name;
+            const char* type;
+            const char* description;
+        } query[] = {
+            {"from_frame", "integer", "First frame (default: the history's start)"},
+            {"to_frame", "integer", "Last frame, inclusive (default: the lineage's end)"},
+            {"columns", "integer", "Time buckets, 1..2000 (default 200; fewer when the range has fewer frames)"},
+            {"rows", "integer", "Space cpu: bands over 64 KB, a power of two 1..1024 (default 32)"},
+            {"page_rows", "integer", "Space ram: bands per 16 KB page, a power of two 1..1024 (default 8)"},
+            {"space", "string", "auto (default), cpu or ram"},
+            {"kinds", "string", "Comma list of executed, written, read (default all)"},
+            {"text", "boolean", "Also return the busiest bands per kind as text (default false)"},
+        };
+        Json::ArrayIndex i = 1;
+        for (const auto& q : query)
+        {
+            op["parameters"][i]["name"] = q.name;
+            op["parameters"][i]["in"] = "query";
+            op["parameters"][i]["schema"]["type"] = q.type;
+            op["parameters"][i]["description"] = q.description;
+            ++i;
+        }
+    }
+
+    // =====================================================================
+    // /ttd/watches — the session's watch list (TTD Studio G5)
+    // =====================================================================
+    {
+        const char* const listPath = "/api/v1/emulator/{id}/ttd/watches";
+        const char* const onePath = "/api/v1/emulator/{id}/ttd/watches/{name}";
+        const char* const movePath = "/api/v1/emulator/{id}/ttd/watches/{name}/move";
+        const char* const answer =
+            "The list: watches[] {name, space (cpu or a memory's name), address (cpu: the Z80 address; a memory: the "
+            "offset), page (a paged memory's page, null none), size (1 or 2, little endian), signed, format (dec, hex, "
+            "bin), view (values, graph), range (the memory-series range: cpu:0x5C3A:1, ram7:0x1800:2)}, count, max "
+            "(16), revision (the ttd.watches topic's), text.";
+        const struct
+        {
+            const char* path;
+            const char* method;
+            const char* summary;
+            const char* description;
+            const char* bodyNote;  // nullptr: no body
+            const char* status;    // the success status
+            const char* errors;    // the failure statuses, "code:text|code:text"
+        } ops[] = {
+            {listPath, "get", "The session's watch list",
+             "The memory variables followed over the history (at most 16, in their order), session metadata like the "
+             "branch names: appended next to the recording at each edit, written into a saved .ttd, read back by a "
+             "load (a file without one: empty); an invalidate or a new recording keeps it.",
+             nullptr, "200", "404:Emulator instance not found"},
+            {listPath, "put", "Replace the whole watch list",
+             "The list in its order; an empty list clears it.",
+             "{\"watches\": [{name, space, address | offset, page, size, signed, format, view}, ...]}", "200",
+             "400:A broken entry, two of one name or more than 16|404:Emulator instance not found"},
+            {listPath, "post", "Add a watch",
+             "space cpu (default) or a memory's name, ram7 naming its page too; position: the place (0 the first, "
+             "default the last).",
+             "{name, address, space, page, size, signed, format, view, position}", "201",
+             "400:A bad field|404:Emulator instance not found|409:The name is taken, or the list is full"},
+            {onePath, "patch", "Change a watch", "Only the fields given change; new_name renames it.",
+             "{new_name, address, space, page, size, signed, format, view}", "200",
+             "400:A bad field|404:Unknown watch|409:The new name is another watch's"},
+            {onePath, "delete", "Remove a watch", "", nullptr, "200", "404:Unknown watch"},
+            {movePath, "post", "Move a watch in the list", "position: 0 is the first; past the end: the last.",
+             "{position}", "200", "400:No position|404:Unknown watch"},
+        };
+        for (const auto& o : ops)
+        {
+            Json::Value& op = paths[o.path][o.method];
+            op["summary"] = o.summary;
+            op["tags"].append("Time-Travel Debug");
+            op["description"] = std::string(o.description) + (o.description[0] ? " " : "") + answer;
+            op["parameters"][0]["name"] = "id";
+            op["parameters"][0]["in"] = "path";
+            op["parameters"][0]["required"] = true;
+            op["parameters"][0]["schema"]["type"] = "string";
+            if (std::string(o.path) != listPath)
+            {
+                op["parameters"][1]["name"] = "name";
+                op["parameters"][1]["in"] = "path";
+                op["parameters"][1]["required"] = true;
+                op["parameters"][1]["schema"]["type"] = "string";
+            }
+            if (o.bodyNote != nullptr)
+            {
+                op["requestBody"]["content"]["application/json"]["schema"]["type"] = "object";
+                op["requestBody"]["description"] = o.bodyNote;
+            }
+            op["responses"][o.status]["description"] = "The list";
+            std::string errors = o.errors;
+            for (size_t start = 0; start < errors.size();)
+            {
+                size_t end = errors.find('|', start);
+                if (end == std::string::npos)
+                    end = errors.size();
+                const std::string item = errors.substr(start, end - start);
+                const size_t colon = item.find(':');
+                op["responses"][item.substr(0, colon)]["description"] = item.substr(colon + 1);
+                start = end + 1;
+            }
+        }
+    }
+
+    // =====================================================================
     // GET /ttd/replay-check — does the replay reproduce the recording
     // =====================================================================
     {

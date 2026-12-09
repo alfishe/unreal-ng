@@ -508,8 +508,10 @@ if (UNREAL_VULKAN_FOUND)
     endif ()
 endif ()
 
-# The media signatures (core/swsignature): the controller manager's signature hook (hostcontrollers.cpp)
-if (TARGET unrealng::swsignature)
+# The media signatures (core/swsignature): the controller manager's signature hook (hostcontrollers.cpp). With automation
+# they come through unrealng::automation (PUBLIC), placed after the automation libraries that need them; linked here as
+# well, they stood on the link line twice ("ld: warning: ignoring duplicate libraries")
+if (TARGET unrealng::swsignature AND NOT INCLUDE_AUTOMATION)
     target_link_libraries(${PROJECT_NAME} PRIVATE unrealng::swsignature)
 endif ()
 
@@ -1097,6 +1099,8 @@ if (TESTS)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/vulkandevice.h")
     endif()
     add_executable(unreal-qt-tests ${UNREAL_QT_TEST_SOURCES})
+    # The tests boot machines from bin/configs and bin/rom: built alone (a sanitizer run) nothing else copies them
+    add_dependencies(unreal-qt-tests runtime-data)
     set_target_properties(unreal-qt-tests PROPERTIES
         AUTOMOC ON
         AUTOUIC OFF
@@ -1145,9 +1149,11 @@ if (TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/crtprofiles.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/crtbeammodel.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/crtbeamshapes.cpp"
+        "${ROOT_DIR}/core/src/common/threadpool.cpp"  # ForRows' workers (crtrows.h)
+        "${ROOT_DIR}/core/src/common/threadhelper.cpp"
     )
     set_target_properties(crt-render PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
-    target_include_directories(crt-render PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_include_directories(crt-render PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${ROOT_DIR}/core/src")
     target_link_libraries(crt-render PRIVATE Qt6::Gui)
 endif()
 

@@ -296,6 +296,7 @@ void MediaManager::RegisterSlot(IMediaSlot& slot)
         state.attached = std::move(parked->second);
         _parked.erase(parked);
         slot.Attach(*state.attached);
+        state.landedPending = true;
         slot.SetWriteProtectSwitch(state.writeProtect);
         Post(NC_MEDIA_INSERTED, id, state.attached.get());
         return;
@@ -645,13 +646,22 @@ bool MediaManager::CommitMediaOp(MediaRequest& request, coordinator::OpStage& st
         return true;
     }
     SlotState& state = _slots.find(slotId)->second;
+    // The commit point applies the session effect: a TTD session ends there under its own lock, and the TTD reads the
+    // media versions (CurrentVersions) while it holds that lock. Holding _mutex across it is the reverse order, a
+    // deadlock with a recording started on another thread (TSan, TimeTravelController_Test). Nothing changed since
+    // Prepare, the coordinator serializes the operations and parks the machine: let go for the call
+    auto commitPoint = [&]() {
+        request.lock.unlock();
+        stage.CommitPoint();
+        request.lock.lock();
+    };
     switch (request.kind)
     {
         case MediaRequest::Kind::Insert:
         {
             const InsertOptions& options = *request.insert;
             // The change goes ahead: the TTD session the old media described ends here
-            stage.CommitPoint();
+            commitPoint();
             std::unique_ptr<Medium> medium = std::move(request.medium);
             request.result.report.insert(request.result.report.end(), medium->Report().begin(), medium->Report().end());
 
@@ -679,7 +689,7 @@ bool MediaManager::CommitMediaOp(MediaRequest& request, coordinator::OpStage& st
         }
         case MediaRequest::Kind::Eject:
         {
-            stage.CommitPoint();
+            commitPoint();
             if (state.incoming)
                 Retire(std::move(state.incoming));
             state.ejectRequested = state.attached != nullptr;
@@ -713,7 +723,7 @@ bool MediaManager::CommitMediaOp(MediaRequest& request, coordinator::OpStage& st
                 stage.NoChange();
                 return request.result.Ok();
             }
-            stage.CommitPoint();
+            commitPoint();
             state.discardRequested = true;
             if (CanApplyNow() && !stage.AtFrameBoundary())
             {
@@ -806,6 +816,7 @@ MediaTransferReport MediaManager::AdoptMediaSet(MediaTransfer transfer)
             if (CdImage* cd = state.attached->Cd())
                 cd->BindReadJournal(&_readJournal, entry.slotId);
             state.slot->Attach(*state.attached);
+            state.landedPending = true;
             state.slot->SetWriteProtectSwitch(state.writeProtect);
             state.changedUnits = state.attached->ChangedUnits();
             state.changes = state.attached->DescribeChanges();
@@ -947,7 +958,7 @@ MediaResult MediaManager::SetWriteProtect(const std::string& slotId, bool on)
 
 MediaResult MediaManager::Rescan(const std::string& slotId, const RescanOptions& options)
 {
-    std::lock_guard<std::recursive_mutex> lock(_mutex);
+    std::unique_lock<std::recursive_mutex> lock(_mutex);
     auto it = _slots.find(slotId);
     if (it == _slots.end())
         return MediaResult::Fail(MediaError::UnknownSlot, "no slot '" + slotId + "' on this machine");
@@ -1010,6 +1021,9 @@ MediaResult MediaManager::Rescan(const std::string& slotId, const RescanOptions&
         again.disposition = Disposition::Discard;  // decided above
     }
 
+    // The insert goes through the coordinator, which takes its lock and the CPU before this manager's (PrepareMediaOp):
+    // holding _mutex into it is the reverse order, a cycle with any other media operation. Insert checks the slot again
+    lock.unlock();
     MediaResult inserted = Insert(slotId, std::move(fresh), again);
     inserted.report.insert(inserted.report.begin(), opened.report.begin(), opened.report.end());
     return inserted;
@@ -1111,6 +1125,7 @@ void MediaManager::NoteChangeLanded(const std::string& slotId, const std::string
 void MediaManager::ApplyPending()
 {
     std::vector<std::unique_ptr<Medium>> retired;
+    std::vector<IMediaSlot*> landed;
     {
         std::lock_guard<std::recursive_mutex> lock(_mutex);
         const ttd::ITimeTravelHooks* ttd = _context ? _context->pTimeTravelHooks : nullptr;
@@ -1123,8 +1138,19 @@ void MediaManager::ApplyPending()
             if (state.attached)
                 if (SessionWriteMap* session = state.attached->Session())
                     session->Tick();
+            if (state.landedPending)
+            {
+                state.landedPending = false;
+                if (state.attached && state.slot)
+                    landed.push_back(state.slot);
+            }
         }
     }
+    // Out of _mutex: a landed slot may enter the TTD session (a queued tape play records its marker), whose lock is
+    // held while the TTD reads the media versions here - the reverse order. This runs on the emulation thread at the
+    // frame boundary; a slot unregisters with that thread held (its device goes), so the pointers stay valid
+    for (IMediaSlot* slot : landed)
+        slot->Landed();
     for (auto& old : retired)
         Retire(std::move(old));
     _applied.notify_all();
@@ -1360,18 +1386,22 @@ void MediaManager::ForgetVersions(SlotState& state)
 
 void MediaManager::NoteWrite(const std::string& slotId, const char* detail)
 {
-    std::lock_guard<std::recursive_mutex> lock(_mutex);
-    auto it = _slots.find(slotId);
-    if (it == _slots.end())
-        return;
-    SlotState& state = it->second;
-    _guestProgramWatch.Forget(slotId);  // the card's files may be new after a write
-    MarkWrite(state);
-    // A replay records nothing: the writes are the recording's
-    if ((_context && _context->ttdReplayActive) || state.writeEventThisFrame)
-        return;
-    state.writeEventThisFrame = true;
+    {
+        std::lock_guard<std::recursive_mutex> lock(_mutex);
+        auto it = _slots.find(slotId);
+        if (it == _slots.end())
+            return;
+        SlotState& state = it->second;
+        _guestProgramWatch.Forget(slotId);  // the card's files may be new after a write
+        MarkWrite(state);
+        // A replay records nothing: the writes are the recording's
+        if ((_context && _context->ttdReplayActive) || state.writeEventThisFrame)
+            return;
+        state.writeEventThisFrame = true;
+    }
 
+    // The marker goes in without _mutex: RecordExternalEvent takes the TTD session's lock, under which the TTD reads
+    // the media versions (CurrentVersions) - the reverse order, a deadlock with a recording started on another thread
     ttd::ITimeTravelHooks* ttd = _context ? _context->pTimeTravelHooks : nullptr;
     if (ttd && ttd->IsRecording())
     {
@@ -1643,6 +1673,7 @@ void MediaManager::ApplySlot(const std::string& slotId, SlotState& state, std::v
         if (CdImage* cd = state.attached->Cd())
             cd->BindReadJournal(&_readJournal, slotId);
         state.slot->Attach(*state.attached);
+        state.landedPending = true;
         state.slot->SetWriteProtectSwitch(state.writeProtect);
         state.changedUnits = state.attached->ChangedUnits();
         state.landedFrame = _context ? _context->emulatorState.frame_counter : 0;
@@ -2644,6 +2675,7 @@ void MediaManager::FollowReplay()
         else if (state.attached)
         {
             state.slot->Attach(*state.attached);
+            state.landedPending = true;
             state.slot->SetWriteProtectSwitch(state.writeProtect);
             // Back live before the medium came in (a recording resumed from the past): it is in from here
             if (!inHistory && frame < state.landedFrame)

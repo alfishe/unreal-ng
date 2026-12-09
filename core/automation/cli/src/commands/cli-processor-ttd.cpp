@@ -363,6 +363,14 @@ void CLIProcessor::HandleTTD(const ClientSession& session, const std::vector<std
     {
         HandleTTDInputs(session, context, args);
     }
+    else if (subcommand == "activity" || subcommand == "act")
+    {
+        HandleTTDActivity(session, context, args);
+    }
+    else if (subcommand == "watches" || subcommand == "watch")
+    {
+        HandleTTDWatches(session, context, args);
+    }
     else if (subcommand == "diff")
     {
         HandleTTDDiffMoments(session, context, args);
@@ -545,6 +553,14 @@ void CLIProcessor::ShowTTDHelp(const ClientSession& session)
     ss << "      routines by time, interrupt, paging, ports, memory changed with its writers, screen, keys (one replay)" << NEWLINE;
     ss << "  ttd inputs [--from F] [--to G] [--branch B] [--kinds k,..] [--limit N]   (alias: in)   The recorded input" << NEWLINE;
     ss << "      of frames F..G on B's lineage (default: the active branch): events, holds from press to release" << NEWLINE;
+    ss << "  ttd activity [--from F] [--to G] [--columns N] [--rows R] [--page-rows P] [--space auto|cpu|ram] [--kinds k,..]"
+       << NEWLINE;
+    ss << "      (alias: act)" << NEWLINE;
+    ss << "      Memory activity as an address x time grid from the coverage index: the busiest bands written, read," << NEWLINE;
+    ss << "      executed and when (cpu: 64 KB as the CPU saw it; ram: per physical page; auto: cpu when mapped)" << NEWLINE;
+    ss << "  ttd watches [list | add NAME ADDR [--space S] [--size 1|2] [--signed] [--format dec|hex|bin]" << NEWLINE;
+    ss << "      [--view values|graph] [--position P] | update NAME [--name NEW] [fields] | remove NAME | move NAME POS" << NEWLINE;
+    ss << "      | set JSON | clear]   The session's watch list (at most 16 variables, kept with the recording)" << NEWLINE;
     ss << "  ttd diff F[+T] [G[+T]] [--sections a,b,...] [--limit N] [--no-writers]   What differs between moment F+T" << NEWLINE;
     ss << "      and G+T (default: the current position): registers, latches, mapping, memory with the last write, screen," << NEWLINE;
     ss << "      devices, the time, keys and markers in between" << NEWLINE;
@@ -552,7 +568,7 @@ void CLIProcessor::ShowTTDHelp(const ClientSession& session)
     ss << "      and compare each with the next checkpoint: what diverged (cpu, chipset, ram, device, region)" << NEWLINE;
     ss << "  ttd seek-check [on|off]   Every seek also replay-checks the frame it lands in (off by default); the counts" << NEWLINE;
     ss << "  Aliases: rs=reverse-step, rso=reverse-step-over, rc=reverse-continue, pf=probe-frames, tl=timeline, cause-chain=cause, "
-          "backtrace=bt, find-event=event, explain-frame=explain, inputs=in" << NEWLINE;
+          "backtrace=bt, find-event=event, explain-frame=explain, inputs=in, activity=act" << NEWLINE;
     ss << NEWLINE;
     ss << "Notes:" << NEWLINE;
     ss << "  - Seek/step/resume require the emulator to be paused." << NEWLINE;
@@ -2376,6 +2392,116 @@ void CLIProcessor::HandleTTDInputs(const ClientSession& session, EmulatorContext
     std::string text = reply.body.find("text")->s;
     std::string out;
     for (char c : text)
+        out += c == '\n' ? std::string(NEWLINE) : std::string(1, c);
+    session.SendResponse(out);
+}
+
+/// `ttd watches [list | add NAME ADDR [flags] | update NAME [--name NEW] [flags] | remove NAME | move NAME POS |
+/// set JSON | clear]`: the session's watch list (TTD Studio G5)
+void CLIProcessor::HandleTTDWatches(const ClientSession& session, EmulatorContext* context,
+                                    const std::vector<std::string>& args)
+{
+    const std::string usage =
+        std::string("Usage: ttd watches [list | add NAME ADDR [--space cpu|ram7|...] [--size 1|2] [--signed] "
+                    "[--format dec|hex|bin] [--view values|graph] [--position P] | update NAME [--name NEW] [--address A] "
+                    "[same flags] | remove NAME | move NAME POS | set JSON | clear]") +
+        NEWLINE;
+    std::map<std::string, std::string> options = {{"text", "true"}};
+    const std::string action = args.size() > 1 ? args[1] : "list";
+    options["action"] = action;
+    size_t next = 2;
+    auto take = [&](const char* key) {
+        if (next >= args.size())
+            return false;
+        options[key] = args[next++];
+        return true;
+    };
+    bool ok = true;
+    if (action == "set")
+    {
+        // The JSON may hold spaces: the rest of the line
+        std::string json;
+        for (; next < args.size(); ++next)
+            json += (json.empty() ? "" : " ") + args[next];
+        options["list"] = json;
+        ok = !json.empty();
+    }
+    else if (action == "add")
+        ok = take("name") && take("address");
+    else if (action == "update" || action == "remove")
+        ok = take("name");
+    else if (action == "move")
+        ok = take("name") && take("position");
+    else if (action != "list" && action != "clear")
+        ok = false;
+    static const std::map<std::string, std::string> flags = {
+        {"--space", "space"},   {"--size", "size"},       {"--format", "format"},   {"--view", "view"},
+        {"--position", "position"}, {"--name", "new_name"}, {"--address", "address"}, {"--page", "page"}};
+    while (ok && next < args.size())
+    {
+        if (args[next] == "--signed")
+        {
+            options["signed"] = "true";
+            ++next;
+            continue;
+        }
+        const auto it = flags.find(args[next]);
+        if (it == flags.end() || next + 1 >= args.size())
+        {
+            ok = false;
+            break;
+        }
+        options[it->second] = args[next + 1];
+        next += 2;
+    }
+    if (!ok)
+    {
+        session.SendResponse(usage);
+        return;
+    }
+    const ttd::TTDReply reply = ttd::TTDControl(context).Execute({"watches", options});
+    if (!reply.Ok())
+    {
+        session.SendResponse("Error: " + reply.message + NEWLINE);
+        return;
+    }
+    std::string out;
+    for (char c : reply.body.find("text")->s)
+        out += c == '\n' ? std::string(NEWLINE) : std::string(1, c);
+    session.SendResponse(out);
+}
+
+/// `ttd activity [--from F] [--to G] [--columns N] [--rows R] [--page-rows P] [--space auto|cpu|ram] [--kinds k,..]`:
+/// memory activity
+/// as an address x time grid, as text (TTD Studio G4)
+void CLIProcessor::HandleTTDActivity(const ClientSession& session, EmulatorContext* context,
+                                     const std::vector<std::string>& args)
+{
+    const std::string usage = std::string("Usage: ttd activity [--from F] [--to G] [--columns N] [--rows R] "
+                                          "[--page-rows P] [--space auto|cpu|ram] [--kinds executed,written,read]") +
+                              NEWLINE;
+    static const std::map<std::string, std::string> flags = {
+        {"--from", "from_frame"}, {"--to", "to_frame"}, {"--columns", "columns"},
+        {"--rows", "rows"},       {"--page-rows", "page_rows"}, {"--space", "space"}, {"--kinds", "kinds"}};
+    std::map<std::string, std::string> options = {{"text", "true"}};
+    for (size_t i = 1; i < args.size(); ++i)
+    {
+        const auto it = flags.find(args[i]);
+        if (it == flags.end() || i + 1 >= args.size())
+        {
+            session.SendResponse(usage);
+            return;
+        }
+        options[it->second] = args[++i];
+    }
+    const ttd::TTDReply reply = ttd::TTDControl(context).Execute({"activity", options});
+    if (!reply.Ok())
+    {
+        session.SendResponse("Error: " + reply.message + NEWLINE);
+        return;
+    }
+    std::string out;
+    for (char c : reply.body.find("text")->s)
         out += c == '\n' ? std::string(NEWLINE) : std::string(1, c);
     session.SendResponse(out);
 }

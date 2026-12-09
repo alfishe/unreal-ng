@@ -202,6 +202,10 @@ TEST(SparseMemory_Test, HoldsWrittenChunksAndItsTable)
 TEST(MediaMemory_Test, ResidentGrowthPerMode)
 {
     SKIP_UNLESS_LONG();
+    // A sanitizer's own memory follows the heap: TSan's shadow of the freed arenas stays resident (85 MiB after the
+    // discard on macOS), ASan holds freed blocks in its quarantine. The resident size says nothing there
+    if (TestTier::Sanitizer())
+        GTEST_SKIP() << "the resident size under a sanitizer includes its shadow memory and quarantine";
     ScratchFolder folder("media-memory");
     SpillHere here(folder.Path());
     constexpr uint64_t kSectors = 64 * kMiB / 512;

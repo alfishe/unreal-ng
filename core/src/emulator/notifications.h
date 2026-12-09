@@ -448,6 +448,10 @@ public:
     /// the instruction at `cpuPc` and is reported at the next card instruction boundary (gs-debugger design §4.1)
     std::string cpu{"main"};
     uint16_t cpuPc{0};
+    /// The emulator's stop this hit made (Emulator::LastStop().serial) when it paused the machine's own run; 0 when
+    /// not known (a direct run records its stop when it ends). A listener whose delivery comes after a later stop
+    /// (the machine resumed and paused again meanwhile) tells by it that the hit is no longer the current stop
+    uint64_t stopSerial{0};
 
     BreakpointTriggeredPayload(const unreal::UUID& id, uint32_t breakpointId, uint16_t addr, bool isHidden = false)
         : SimpleNumberPayload(breakpointId), emulatorId(id), address(addr), hidden(isHidden) {}

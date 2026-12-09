@@ -192,19 +192,34 @@ QString Activity::Waiting() const
         return QStringLiteral("no history");
     if (_session.Recording())
         return QStringLiteral("recording: read after a pause");
+    // The machine first (owner, 2026-12-04): the verb holds it for the whole call (a lineage's buckets: hundreds of ms,
+    // the play frozen that long)
+    if (_session.MachineRunning() || _session.Playing() || _session.Speed() != 0)
+        return QStringLiteral("playing: read after a pause");
     return {};
 }
 
 void Activity::OnSessionChanged(unsigned changes)
 {
-    if (!(changes & (Session::kPositionChange | Session::kBranchesChange | Session::kAttachedChange)))
+    if (_session.Generation() != _generation)
+    {
+        // Another attach (the emulator restarted, the link dropped and came back): a call of the old one never
+        // answers here (its reply is dropped), so it no longer holds the next ones back
+        _generation = _session.Generation();
+        _inFlight = false;
+    }
+    if (!(changes & (Session::kPositionChange | Session::kBranchesChange | Session::kAttachedChange |
+                     Session::kRunStateChange | Session::kSpeedChange)))
         return;
     // While recording the end grows every frame: the lineage is the one that stops growing
     if (_session.Recording())
         return;
     const QString key = LineageKey();
     if (key == _lineage)
+    {
+        Pump();  // a pause: what waited for it goes now (Pump asks only for what is missing)
         return;
+    }
     _lineage = key;
     bool dropped = false;
     if (!_phasesKey.isEmpty() && _phasesKey != key)
@@ -216,6 +231,7 @@ void Activity::OnSessionChanged(unsigned changes)
     if (!_bucketsKey.isEmpty() && _bucketsKey != key)
     {
         _buckets = {};
+        _defaultCounters = DefaultCounters(_buckets);
         _bucketsKey.clear();
         _askedFrom = _askedTo = -1;
         _askedColumns = 0;
@@ -275,11 +291,27 @@ void Activity::Pump()
     if (_wantColumns <= 0 || _settle.isActive())
         return;
     const Position& pos = _session.GetPosition();
-    const qint64 from = std::max(_wantFrom, pos.first);
-    const qint64 to = std::min(_wantTo, std::max(pos.first, pos.end - 1));
-    if (to < from)
+    const qint64 lastFrame = std::max(pos.first, pos.end - 1);
+    const qint64 wantFrom = std::max(_wantFrom, pos.first);
+    const qint64 wantTo = std::min(_wantTo, lastFrame);
+    if (wantTo < wantFrom)
         return;
-    const int limit = std::clamp(_wantColumns, 1, kMaxBuckets);
+    // A window already answered at about this resolution covers it: nothing to ask (a pan inside it, a play's page)
+    const double wanted = static_cast<double>(wantTo - wantFrom + 1) / std::max(1, _wantColumns);
+    if (_bucketsKey == key && _askedColumns > 0 && _askedFrom <= wantFrom && _askedTo >= wantTo)
+    {
+        const double asked = static_cast<double>(_askedTo - _askedFrom + 1) / _askedColumns;
+        if (asked <= wanted * 1.5 && asked >= wanted / 1.5)
+            return;
+    }
+    // The view and the page after it (the one a play turns to), at the view's resolution: asked while the machine
+    // stands, so a page turn during a play has its counters (the machine is not held while it plays)
+    const qint64 from = wantFrom;
+    const qint64 to = std::min(lastFrame, wantTo + (wantTo - wantFrom + 1));
+    const auto columns = static_cast<qint64>(std::max(1, _wantColumns)) * (to - from + 1) / (wantTo - wantFrom + 1);
+    const int limit = static_cast<int>(std::clamp<qint64>(columns, 1, kMaxBuckets));
+    // The same call answered for this lineage: its answer is the best there is (a view wider than kMaxBuckets * 3 px
+    // stays coarser than wanted; it was asked again on every answer)
     if (_bucketsKey == key && from == _askedFrom && to == _askedTo && limit == _askedColumns)
         return;
     _askedFrom = from;
@@ -302,6 +334,7 @@ void Activity::Pump()
         }
         else
             _buckets = {};
+        _defaultCounters = DefaultCounters(_buckets);
         _bucketsKey = key;
         emit changed();
         Pump();

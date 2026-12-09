@@ -79,7 +79,7 @@ Verb `timeline` (CLI `ttd timeline`, `GET /api/v1/emulator/{id}/ttd/timeline`, L
 | `buckets` | false | add an overview of `limit` buckets; the phases are always there and never depend on it |
 | `limit` | 20 (1..500) | at most this many overview buckets (same rule as `coverage-summary`) |
 | `bucket_size` | automatic: ceil(frames / `limit`) | frames per overview bucket; an explicit size cuts the window at `limit` |
-| `ports` | true | classify the port journals (tier 2); false keeps the call O(frames) |
+| `ports` | true | classify the port journals (tier 2); false keeps the call O(frames). A port goes to the port map row with the most decoded bits that fits the access: a Kempston joystick or mouse is only read, a Covox / SounDrive DAC only written, and a Beta-128 register (`trdosGated`: off the Scorpion, Profi and Evo) answers by its low byte from code in the ROM area only (CF_TRDOS), so TR-DOS's `OUT (#1F)` is the FDC and a program's the SounDrive (2026-12-04: a disk load drew as DAC and mouse traffic) |
 | `min_phase_ms` | 200 | the shortest phase in machine time, and the window a frame's tags are measured over (§4) |
 
 `TimeTravelController::QueryTimeline(window, options)` builds the result under `SessionOperation{Read}` (a live

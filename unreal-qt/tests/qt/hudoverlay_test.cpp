@@ -147,3 +147,33 @@ TEST_F(HudOverlay_Test, EmptyHudDrawsNothing)
     plain.fill(kBackground);
     EXPECT_EQ(Paint(1.0), plain);
 }
+
+// The layer's canvas stays between changes: a shorter indicator after a longer one, and one indicator after two, must
+// leave nothing of the earlier drawing - each paint equals a fresh overlay's for the same HUD (at 1x and 2x)
+TEST_F(HudOverlay_Test, AChangeLeavesNothingOfTheEarlierLayer)
+{
+    // A fresh overlay on its own model (an overlay subscribes to its model) holding the final HUD
+    const auto fresh = [](qreal dpr)
+    {
+        auto model = std::make_shared<HudModel>();
+        model->setIndicator("remote", HudState::Active, "MCP", {}, "remote");
+        HudOverlay overlay;
+        overlay.setModel(model);
+        QImage image(static_cast<int>(std::ceil(kWidth * dpr)), static_cast<int>(std::ceil(kHeight * dpr)),
+                     QImage::Format_ARGB32_Premultiplied);
+        image.fill(kBackground);
+        image.setDevicePixelRatio(dpr);
+        QPainter painter(&image);
+        overlay.renderHUD(painter, kWidth, kHeight, static_cast<float>(dpr));
+        return image;
+    };
+    for (const qreal dpr : {1.0, 2.0})
+    {
+        _model->setIndicator("remote", HudState::Active, "a long client name over the WebAPI", {}, "remote");
+        _model->setIndicator("disk", HudState::Active, "drive A", {}, "fdd");
+        Paint(dpr);
+        _model->clearIndicator("disk");
+        _model->setIndicator("remote", HudState::Active, "MCP", {}, "remote");
+        EXPECT_EQ(Paint(dpr), fresh(dpr)) << "a pixel of the earlier layer stayed at " << dpr << "x";
+    }
+}

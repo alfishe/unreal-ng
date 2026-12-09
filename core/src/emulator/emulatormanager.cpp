@@ -1,5 +1,7 @@
 #include "emulatormanager.h"
 
+#include "sysdefs.h"
+
 #include <algorithm>
 
 #include "emulator/actions/actionregistry.h"
@@ -600,8 +602,11 @@ MachineIdentity EmulatorManager::GetMachineIdentity(Emulator& emulator)
         identity.HasVideoMode = true;
     }
     // CPU T per base T: the multiplier over the clock denominator (the Profi in hi-res runs 10/7 of 3.5 MHz)
-    identity.SpeedMultiplier = static_cast<double>(context->emulatorState.current_z80_frequency_multiplier) /
-                               static_cast<double>(context->emulatorState.ClockDen());
+    // (read live: the multiplier and the denominator of a running machine are the emulation thread's, taken over at
+    // each frame start)
+    const uint32_t den = LiveRead(context->emulatorState.hw_clock_den_applied);
+    identity.SpeedMultiplier = static_cast<double>(LiveRead(context->emulatorState.current_z80_frequency_multiplier)) /
+                               static_cast<double>(den > 1 ? den : 1u);
     identity.ConfigFolder = Config::GetConfigFolderForModel(config.mem_model, config.ramsize);
     identity.RamPowerOn = Config::RamPowerOnName(config.ramPowerOn);
 

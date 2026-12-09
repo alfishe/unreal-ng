@@ -1,4 +1,6 @@
 #include "fakeconnection.h"
+#include "model/causechain.h"
+#include "model/finder.h"
 #include "model/inputs.h"
 #include "model/session.h"
 #include "widgets/timelineview.h"
@@ -6,6 +8,9 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QTest>
+#include <QUrl>
+#include <QUrlQuery>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -67,24 +72,40 @@ TEST(TtdStudioInputs, SpansParseTimeSortedAndHeldOnesHaveNoEnd)
     EXPECT_TRUE(spans[1].held);
 }
 
-TEST(TtdStudioInputs, OneRowPerControlTheZxKeysFirstAndTheRestShareTheLastRow)
+TEST(TtdStudioInputs, OneRowPerDeviceTheZxKeyboardFirstAndTheRestShareTheLastRow)
 {
     QJsonArray list{Span("kempston", "fire", 1, 5), Span("keyboard", "Q", 2, 3), Span("keyboard", "SPACE", 4, 6),
                     Span("keyboard", "Q", 8, 9),    Span("mouse", "left", 10, 11)};
     const QVector<InputSpan> spans = ParseInputSpans(QJsonObject{{"spans", list}});
     const QVector<InputRow> rows = InputRows(spans, 8);
-    ASSERT_EQ(rows.size(), 4);
-    EXPECT_EQ(rows[0].label, "Q");
-    EXPECT_EQ(rows[0].spans, (QVector<int>{1, 3})) << "both holds of Q on its row";
-    EXPECT_EQ(rows[1].label, "SPACE");
-    EXPECT_EQ(rows[2].label, "kempston fire");
-    EXPECT_EQ(rows[3].label, "mouse left");
+    ASSERT_EQ(rows.size(), 3);
+    EXPECT_EQ(rows[0].label, "keyboard");
+    EXPECT_EQ(rows[0].spans, (QVector<int>{1, 2, 3})) << "every key of the keyboard on its row";
+    EXPECT_EQ(rows[1].label, "kempston");
+    EXPECT_EQ(rows[2].label, "mouse");
 
-    const QVector<InputRow> cut = InputRows(spans, 3);
-    ASSERT_EQ(cut.size(), 3);
-    EXPECT_TRUE(cut[2].others);
-    EXPECT_EQ(cut[2].label, "+2 more");
-    EXPECT_EQ(cut[2].spans, (QVector<int>{0, 4})) << "kempston fire and mouse left, time-sorted";
+    const QVector<InputRow> cut = InputRows(spans, 2);
+    ASSERT_EQ(cut.size(), 2);
+    EXPECT_TRUE(cut[1].others);
+    EXPECT_EQ(cut[1].label, "+2 more");
+    EXPECT_EQ(cut[1].spans, (QVector<int>{0, 4})) << "kempston fire and mouse left, time-sorted";
+}
+
+TEST(TtdStudioInputs, OverlappingHoldsOfARowAreOneClipNamingItsControls)
+{
+    // CAPS held while L is pressed (a chord), then O alone; the last key still held runs to the end
+    QJsonArray list{Span("keyboard", "CAPS", 10, 30), Span("keyboard", "L", 20, 25), Span("keyboard", "CAPS", 22, 28),
+                    Span("keyboard", "O", 40, 45), Span("keyboard", "D", 60, -1)};
+    const QVector<InputSpan> spans = ParseInputSpans(QJsonObject{{"spans", list}});
+    const QVector<InputRow> rows = InputRows(spans, 8);
+    ASSERT_EQ(rows.size(), 1);
+    const QVector<InputRun> runs = InputRuns(spans, rows[0], 100);
+    ASSERT_EQ(runs.size(), 3);
+    EXPECT_EQ(runs[0].from, 10);
+    EXPECT_EQ(runs[0].to, 30);
+    EXPECT_EQ(InputRunLabel(spans, runs[0], false), "CAPS L") << "each control once, in the order of press";
+    EXPECT_EQ(InputRunLabel(spans, runs[1], true), "keyboard O");
+    EXPECT_EQ(runs[2].to, 100) << "a hold still down runs to the end";
 }
 
 TEST(TtdStudioInputs, TheTrackIsReadForTheLineageAgainOnASwitchAStopAndWhileRecordingGrows)
@@ -120,7 +141,7 @@ TEST(TtdStudioInputs, TheTrackIsReadForTheLineageAgainOnASwitchAStopAndWhileReco
     EXPECT_EQ(a.connection.Count("ttd/inputs?"), recording + 1);
 }
 
-TEST(TtdStudioInputs, TheTimelineDrawsARowPerControlAndPointsAtAHold)
+TEST(TtdStudioInputs, TheTimelineDrawsARowPerDeviceAndPointsAtAHold)
 {
     Attached a;
     TimelineView view(a.session);
@@ -156,7 +177,7 @@ TEST(TtdStudioInputs, TheTimelineDrawsARowPerControlAndPointsAtAHold)
     const auto [fireLeft, fireRight] = extent(fireY, 1);
     ASSERT_GT(qLeft, 0) << "Q's clip is there to point at";
     ASSERT_GT(fireLeft, qRight) << "fire is pressed after Q's release";
-    EXPECT_EQ(extent(fireY, 0).first, -1) << "a row holds its own control's clips";
+    EXPECT_EQ(extent(fireY, 0).first, -1) << "a row holds its own device's clips";
     // Q is held 200 frames, fire from 600 to the history's end 1000: twice as long (the pointing slack aside)
     const double ratio = static_cast<double>(fireRight - fireLeft) / std::max(1, qRight - qLeft);
     EXPECT_NEAR(ratio, 2.0, 0.15) << "a held button runs to the lineage's end";
@@ -164,6 +185,33 @@ TEST(TtdStudioInputs, TheTimelineDrawsARowPerControlAndPointsAtAHold)
     EXPECT_EQ(view.InputHoldText(1), "kempston fire   600:7 .. (held)");
     view.SetExpanded(false);
     EXPECT_EQ(view.InputHit(QPointF(qLeft + 2, qY)), -1) << "collapsed: no blocks to point at";
+}
+
+TEST(TtdStudioInputs, AKeysHoldFindsWhenTheProgramReadIt)
+{
+    Attached a;
+    Finder finder(a.session, a.connection);
+    CauseChain why(a.session, a.connection);
+    TimelineView view(a.session);
+    view.SetFind(&finder, &why);
+    QSignalSpy filled(&view, &TimelineView::findRequested);
+    QSignalSpy changed(&a.session, &Session::changed);
+    ASSERT_TRUE(a.connection.Answer(
+        "ttd/inputs?", 200,
+        QJsonObject{{"spans", QJsonArray{Span("keyboard", "SYMBOL", 100, 300), Span("kempston", "fire", 600, -1)}}}));
+    ASSERT_TRUE(changed.wait(1000));
+    ASSERT_EQ(a.session.InputSpans().size(), 2);
+
+    EXPECT_FALSE(view.FindKeyRead(1)) << "find-event's key search reads the ZX keyboard only";
+    ASSERT_TRUE(view.FindKeyRead(0));
+    EXPECT_EQ(a.session.TargetFrame(), 100) << "pressed at 100:7: from that frame's start";
+    ASSERT_EQ(filled.count(), 1);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !a.connection.Pending("ttd/find-event").isEmpty(); }, 1000));
+    const QUrlQuery sent(QUrl(a.connection.calls[a.connection.Pending("ttd/find-event").first()].path).query());
+    EXPECT_EQ(sent.queryItemValue("kind"), "key");
+    EXPECT_EQ(sent.queryItemValue("key"), "SYMBOL");
+    EXPECT_NE(sent.queryItemValue("pressed"), "false") << "pressed (the verb's default)";
+    EXPECT_EQ(sent.queryItemValue("from_frame"), "100");
 }
 
 }  // namespace studio

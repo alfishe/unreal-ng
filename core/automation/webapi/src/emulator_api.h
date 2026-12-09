@@ -824,6 +824,13 @@ public:
     ADD_METHOD_TO(EmulatorAPI::exportTTDBookmarks, "/api/v1/emulator/{id}/ttd/export-bookmarks", drogon::Get, drogon::Post);
     ADD_METHOD_TO(EmulatorAPI::deleteTTDBookmark, "/api/v1/emulator/{id}/ttd/bookmarks/{label}", drogon::Delete);
     ADD_METHOD_TO(EmulatorAPI::putTTDBookmark, "/api/v1/emulator/{id}/ttd/bookmarks/{label}", drogon::Put);
+    // TTD Studio G5: the session's watch list
+    ADD_METHOD_TO(EmulatorAPI::getTTDWatches, "/api/v1/emulator/{id}/ttd/watches", drogon::Get);
+    ADD_METHOD_TO(EmulatorAPI::putTTDWatches, "/api/v1/emulator/{id}/ttd/watches", drogon::Put);
+    ADD_METHOD_TO(EmulatorAPI::postTTDWatch, "/api/v1/emulator/{id}/ttd/watches", drogon::Post);
+    ADD_METHOD_TO(EmulatorAPI::patchTTDWatch, "/api/v1/emulator/{id}/ttd/watches/{name}", drogon::Patch);
+    ADD_METHOD_TO(EmulatorAPI::deleteTTDWatch, "/api/v1/emulator/{id}/ttd/watches/{name}", drogon::Delete);
+    ADD_METHOD_TO(EmulatorAPI::moveTTDWatch, "/api/v1/emulator/{id}/ttd/watches/{name}/move", drogon::Post);
     // TTD branches: a resume in the past keeps the old future as a branch; {branch} is an id, a GUID or a name
     ADD_METHOD_TO(EmulatorAPI::getTTDBranches, "/api/v1/emulator/{id}/ttd/branches", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::createTTDBranch, "/api/v1/emulator/{id}/ttd/branches", drogon::Post);
@@ -844,6 +851,7 @@ public:
     ADD_METHOD_TO(EmulatorAPI::getTTDFindEvent, "/api/v1/emulator/{id}/ttd/find-event", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::getTTDExplainFrame, "/api/v1/emulator/{id}/ttd/explain-frame", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::getTTDInputs, "/api/v1/emulator/{id}/ttd/inputs", drogon::Get);
+    ADD_METHOD_TO(EmulatorAPI::getTTDActivity, "/api/v1/emulator/{id}/ttd/activity", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::getTTDDiffMoments, "/api/v1/emulator/{id}/ttd/diff", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::getTTDReplayCheck, "/api/v1/emulator/{id}/ttd/replay-check", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::seekCheckTTD, "/api/v1/emulator/{id}/ttd/seek-check", drogon::Get, drogon::Post);
@@ -2643,6 +2651,22 @@ void findMemory(const drogon::HttpRequestPtr& req, std::function<void(const drog
     void deleteTTDBookmark(const drogon::HttpRequestPtr& req,
                            std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id,
                            const std::string& label) const;
+    // TTD Studio G5: the session's watch list
+    void getTTDWatches(const drogon::HttpRequestPtr& req,
+                       std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
+    void putTTDWatches(const drogon::HttpRequestPtr& req,
+                       std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
+    void postTTDWatch(const drogon::HttpRequestPtr& req,
+                      std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
+    void patchTTDWatch(const drogon::HttpRequestPtr& req,
+                       std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id,
+                       const std::string& name) const;
+    void deleteTTDWatch(const drogon::HttpRequestPtr& req,
+                        std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id,
+                        const std::string& name) const;
+    void moveTTDWatch(const drogon::HttpRequestPtr& req,
+                      std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id,
+                      const std::string& name) const;
     // TTD branches (a resume in the past keeps the old future as a branch)
     void getTTDBranches(const drogon::HttpRequestPtr& req,
                         std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
@@ -2686,6 +2710,8 @@ void findMemory(const drogon::HttpRequestPtr& req, std::function<void(const drog
                             std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
     void getTTDInputs(const drogon::HttpRequestPtr& req,
                       std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
+    void getTTDActivity(const drogon::HttpRequestPtr& req,
+                        std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
     void getTTDDiffMoments(const drogon::HttpRequestPtr& req,
                            std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
     void getTTDReplayCheck(const drogon::HttpRequestPtr& req,

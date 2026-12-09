@@ -13,6 +13,7 @@
 #include <QTimer>
 #include <QVector>
 
+#include "model/barriers.h"
 #include "model/branches.h"
 #include "model/inputs.h"
 #include "model/marks.h"
@@ -91,6 +92,11 @@ public:
     {
         return _inputsCut;
     }
+    /// The replay barriers of the active lineage (GET /ttd/markers), time-sorted; read again with the input track
+    [[nodiscard]] const QVector<Barrier>& Barriers() const
+    {
+        return _barriers;
+    }
     static constexpr qint64 kInputsEveryFrames = 50;
     static constexpr int kInputsLimit = 100000;
     /// The branch of the viewed lineage that holds the frame (the branch a mark there goes on)
@@ -153,6 +159,8 @@ public:
 
     // Actions
     void Seek(qint64 frame);
+    /// Seek to a moment inside a frame (a Found hit, a Why link): the frame and its T-state
+    void SeekExact(qint64 frame, qint64 tinframe);
     /// The playhead to the frame, the mode kept (a click or a drag on the timeline): paused stays paused, playing
     /// plays on from there at the same speed (1x: the machine resumes once the seek lands)
     void MoveTo(qint64 frame);
@@ -161,6 +169,7 @@ public:
     void ToEnd();
     /// Plays the history at the speed (0 stops); at a live, paused end, a forward play resumes the machine
     void SetSpeed(int speed);
+    /// Space / the play button: playing forward, pause; else play forward (never backward)
     void TogglePlay();
     void Pause();
     /// Records: a paused recording continues from the cursor (POST /ttd/resume; in the past that forks), without one
@@ -186,6 +195,17 @@ public:
     /// the machine's lineage the machine first goes to the parent at the fork. The trunk (no parent) clears the whole
     /// history instead: the recording stops, POST /ttd/invalidate, and Record starts a new one
     void DeleteBranch(int branchId);
+    /// A new branch at the playhead on the active lineage (POST /ttd/branches with frame and tinframe): the machine
+    /// stands on it, empty until it records; an empty name lets the emulator pick one
+    void CreateBranchHere(const QString& name);
+    /// Back to the branch left last (POST /ttd/branches/switch {to: previous}); again walks the trail further back
+    void SwitchBack();
+    /// Prunes branches by a filter (POST /ttd/branches/prune: created_by, tag, name_prefix, max_length, pinned...):
+    /// dryRun asks what would go. done(ok, answer) with the answer's body (would_delete / deleted, kept, text)
+    void PruneBranches(const QJsonObject& filter, bool dryRun, std::function<void(bool, const QJsonObject&)> done);
+    /// Writes the history to a .ttd file on the emulator's machine (POST /ttd/dump): lineage the active branch's
+    /// lineage as one linear history, else every branch. done(ok, the error's text or the bytes written)
+    void SaveHistory(const QString& path, bool lineage, std::function<void(bool, const QString&)> done);
 
     // Marks: a mark at the playhead goes on the branch holding that frame
     /// Adds a mark at the playhead, or removes the one there (the hotkey)
@@ -211,6 +231,7 @@ public:
         kConnectionChange = 1u << 7,  // the socket opened or closed
         kMarksChange = 1u << 8,
         kInputsChange = 1u << 9,
+        kBarriersChange = 1u << 10,
     };
     /// The UI clock: at most one `changed` per tick
     static constexpr int kCommitMs = 16;
@@ -230,6 +251,7 @@ private:
     void ReadTrunkAlone();
     void RefreshMarks();
     void RefreshInputs();
+    void RefreshBarriers();
     void EditMark(const QString& label, const QJsonObject& body);
     /// Notes a change for the next UI tick
     void Mark(unsigned changes);
@@ -267,6 +289,9 @@ private:
     bool _inputsAgain = false;
     qint64 _inputsEnd = -1;      // the session end the track was last asked at
     int _inputsBranch = -2;      // the active branch it was asked for (-2: never)
+    QVector<Barrier> _barriers;
+    bool _barriersInFlight = false;
+    bool _barriersAgain = false;
 
     // Seek: one in flight, the newest target queued
     bool _seekInFlight = false;
@@ -276,8 +301,10 @@ private:
     bool _resumeAnswered = false;  // that resume answered: the topic's next "running" is its own
     bool _resumeSeen = false;  // run.state said "running" since that resume: a later "paused" is a real stop  // a 1x play stopping for a seek: the seek goes when the pause is answered
     qint64 _seekTarget = -1;   // queued, -1 none
+    qint64 _seekTargetTin = 0; // its T-state in the frame
     bool _playAfterSeek = false;  // 1x play asked off the history's line: the machine resumes once the seek lands
     qint64 _seekSent = -1;
+    qint64 _seekSentTin = 0;
 
     // Shuttle
     int _speed = 0;

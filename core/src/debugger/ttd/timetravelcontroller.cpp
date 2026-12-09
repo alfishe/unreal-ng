@@ -9,7 +9,9 @@
 /// ttdcheckpoint.cpp) go to the engine's capture (FeedShadow).
 
 #include "emulator/readoutschanged.h"
+
 #include "emulator/jobs/jobregistry.h"
+#include "sysdefs.h"
 #include "timetravelcontroller.h"
 #include "debugger/ttd/engine/ttdbytes.h"
 #include "debugger/ttd/ttdsessionfacts.h"
@@ -30,6 +32,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -577,17 +580,23 @@ void TimeTravelController::InvalidateSession(const char* reason)
 {
     const SessionOperation op{*this, SessionOperation::Kind::Change};
     _startPending.store(false, std::memory_order_release);
-    _stoppedEndValid = false;
     ClearFrameCache();
 
     if (_line->timeline.empty() && _state == TTDSessionState::Idle)
-        return;  // Nothing to invalidate
+    {
+        // Nothing to invalidate. The stopped end is read only with a history (PublishCursor), so clearing it here
+        // races nothing
+        _stoppedEndValid = false;
+        return;
+    }
 
     // A stopped session is idle but not empty: SessionOperation took no hold, and the machine's thread reads the
     // switches cleared below (coverage, port journal hooks) on every M1 and IN/OUT. Free when already held or nested
     std::optional<Emulator::CpuHold> cpuHold;
     if (_context && _context->pEmulator)
         cpuHold.emplace(*_context->pEmulator, "ttd invalidate");
+    // The machine's thread reads it at each frame end while a stopped history stands (PublishCursor): held now
+    _stoppedEndValid = false;
 
     MLOGINFO("TimeTravelController::InvalidateSession — reason='%s', dropping %zu checkpoints",
              reason ? reason : "(null)", _line->timeline.size());
@@ -1068,7 +1077,9 @@ bool TimeTravelController::SwitchWriteJournal(bool enable)
     Emulator* emu = _context ? _context->pEmulator : nullptr;
     // The CPU held while the session changes (Emulator::CpuHold): invisible, the pause is left as it was. Paused is
     // not idle - a direct run (run_frames on a paused machine) records too: the hold waits for it; on the machine's
-    // own thread it is free (nested)
+    // own thread it is free (nested). The control lock first, the order of every session operation (a search that
+    // holds the lock and steps a frame waits for the CPU: held first, this would wait for the lock meanwhile)
+    const SessionOperation op{*this, SessionOperation::Kind::Change};
     std::optional<Emulator::CpuHold> cpuHold;
     if (emu)
         cpuHold.emplace(*emu, "ttd");
@@ -1095,7 +1106,19 @@ TimeTravelController::SessionOperation::SessionOperation(const TimeTravelControl
 {
     if (_manager.OnMachineThread())
         return;  // the owner: nothing runs beside it
-    _manager._controlMutex.lock();
+    // A direct run on this thread (RunNFrames, a step) holds the CPU as the loop's thread does: a control operation
+    // of another thread waits for the CPU before it touches the session. Its frame boundaries reach here under the
+    // devices' locks (the media manager's: a tape that starts records its marker), and another thread's operation
+    // holds the control lock while it reads the media versions (StartRecording): waiting for the lock here is the
+    // reverse order, a deadlock. The lock is taken only when free or already this thread's (a seek's replay)
+    Emulator* driven = _manager._context ? _manager._context->pEmulator : nullptr;
+    if (driven && driven->DrivesOnThisThread())
+    {
+        if (!_manager._controlMutex.try_lock())
+            return;
+    }
+    else
+        _manager._controlMutex.lock();
     _locked = true;
     ++_manager._operationDepth;
 
@@ -1298,7 +1321,19 @@ TTDHeapBreakdown TimeTravelController::GetHeapBreakdown() const
     h.pageStoreTable = e.pieceVersions + e.referenceTables + e.deltaBase + e.bookkeeping;
     h.ramPayload = e.piecePayload;
     h.ramPayloadSlack = e.arenaSlack;
-    h.checkpoints = e.checkpoints + e.frameTable + _line->timeline.capacity() * sizeof(TTDCheckpoint);
+    // Every branch's own parts, not just the active one's: a file with 50 branches held most of its memory in the
+    // others, and the status showed none of it
+    size_t timelines = 0;
+    size_t journals = 0;
+    for (const std::unique_ptr<ControllerLine>& line : _lines)
+    {
+        if (!line)
+            continue;   // a deleted branch keeps its slot, empty
+        timelines += line->timeline.capacity() * sizeof(TTDCheckpoint);
+        journals += line->inputJournal.Events().capacity() * sizeof(TTDInputEvent) +
+                    line->externalEvents.Events().capacity() * sizeof(TTDExternalEvent);
+    }
+    h.checkpoints = e.checkpoints + e.frameTable + timelines;
     // The checkpoints' own device blobs are kept summed (_blobBytes): a walk over the timeline here ran at every
     // published seek and grew with the session (P1.S10 soak)
     h.deviceBlobs = e.deviceBlobs + e.frameStreams + static_cast<size_t>(_blobBytes);
@@ -1306,24 +1341,28 @@ TTDHeapBreakdown TimeTravelController::GetHeapBreakdown() const
     // Input journal + external-event journal — same pattern: capacity is
     // what's allocated, size is what's logically used. Plus the session-scope
     // dirty-page scratch buffer (reused every frame, counted once).
-    h.inputJournals = _line->inputJournal.Events().capacity() * sizeof(TTDInputEvent) +
-                      _line->externalEvents.Events().capacity() * sizeof(TTDExternalEvent) +
-                      _dirtyScratch.capacity() * sizeof(uint16_t) + e.eventLog;
+    h.inputJournals = journals + _dirtyScratch.capacity() * sizeof(uint16_t) + e.eventLog;
 
     // Write journal (committed ring chunks, not the nominal 64 MB), coverage
     // index and the decoded-frame cache hold the session's data; without a
     // session what they keep reserved is not the session's (zero, as before)
     if (!_line->timeline.empty())
     {
-        if (_line->writeJournal)
+        for (const std::unique_ptr<ControllerLine>& line : _lines)
         {
-            h.writeJournal = _line->writeJournal->HeapBytes();
-            const size_t used = _line->writeJournal->Size() * sizeof(TTDWriteRecord);
-            h.writeJournalSlack = h.writeJournal > used ? h.writeJournal - used : 0;
+            if (!line)
+                continue;
+            if (line->writeJournal)
+            {
+                const size_t held = line->writeJournal->HeapBytes();
+                const size_t used = line->writeJournal->Size() * sizeof(TTDWriteRecord);
+                h.writeJournal += held;
+                h.writeJournalSlack += held > used ? held - used : 0;
+            }
+            h.coverage += line->coverageIndex.HeapBytes();
+            h.coverageSlack += line->coverageIndex.CompressedSlackBytes();
         }
         h.writeJournal += e.writeJournal;
-        h.coverage = _line->coverageIndex.HeapBytes();
-        h.coverageSlack = _line->coverageIndex.CompressedSlackBytes();
         h.portReads = e.portReads + e.busVectors + e.mediaReads;
         h.portWrites = e.portWrites;
         h.portJournalSlack = e.portJournalSlack;
@@ -2467,12 +2506,28 @@ bool TimeTravelController::SubmitLiveInputImpl(const TTDInputEvent& ev, const TT
         // Paused and parked: nobody else drives the machine until Resume (which waits for this), so the input is
         // applied - and journaled - now, after whatever was queued before it. The API's "applied before the
         // response" then holds on a paused machine too (pause -> mouse/keyboard -> read state)
-        if (_context->pEmulator->RunWhileParked([&]() {
+        const auto applyParked = [&]() {
+            return _context->pEmulator->RunWhileParked([&]() {
                 DrainPendingLiveInput();
                 ApplyLiveInput(ev, net, payload, payload ? length : 0);
                 UpdateInputWorkFlag();
-            }))
+            });
+        };
+        if (applyParked())
             return true;
+        // Paused, but another thread's command holds the CPU for a moment (a TTD read, a status snapshot): wait for
+        // it, as RunAtCoherentMoment does. Queued, the input would wait for the resume: the machine stays paused, the
+        // caller sees nothing change (host mouse buttons lost on a paused machine, 1 in thousands under load)
+        if (_context->pEmulator->IsPaused())
+        {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kParkedInputWaitMs);
+            while (_context->pEmulator->IsPaused() && std::chrono::steady_clock::now() < deadline)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                if (applyParked())
+                    return true;
+            }
+        }
 
         {
             std::lock_guard<std::mutex> lock(_pendingInputMutex);
@@ -3407,8 +3462,10 @@ TTDTimePoint TimeTravelController::CurrentPosition() const
     if (!_context)
         return pos;
 
+    // A live poll by contract (status reads, an open segment's end): a running machine's position is read as it
+    // stands (LiveRead), never parking it
     const EmulatorState& st = _context->emulatorState;
-    pos.frame    = st.frame_counter;
+    pos.frame    = LiveRead(st.frame_counter);
     // Intra-frame position comes from the Z80 accumulator, NOT
     // emulatorState.t_states. t_states is only updated at frame boundaries
     // (MainLoop::OnFrameEnd does `t_states += config.frame`), so its modulo
@@ -3423,7 +3480,14 @@ uint32_t TimeTravelController::TInFrameNow() const
     if (!_context)
         return 0;
     const Z80* z80 = _context->pCore ? _context->pCore->GetZ80() : nullptr;
-    return z80 ? _context->emulatorState.TtdTInFrame(z80->t) : 0;
+    if (!z80)
+        return 0;
+    // Read live (a status poll of a running machine): t is the upper 24 bits of tt, a bit-field LiveRead cannot
+    // take; the clock fields change at a frame start
+    const EmulatorState& st = _context->emulatorState;
+    const uint32_t t = LiveRead(z80->tt) >> 8;
+    return t * EmulatorState::TtdUnitsPerTState(LiveRead(st.ttd_clock_units), LiveRead(st.hw_turbo_ratio_applied),
+                                                LiveRead(st.hw_clock_den_applied));
 }
 
 uint32_t TimeTravelController::FrameSpan() const
@@ -6054,6 +6118,11 @@ void TimeTravelController::SyncCoverageSink()
         _context->ttdCoverage = &_line->coverageIndex;
     else if (_context->ttdCoverage == &_line->coverageIndex)
         _context->ttdCoverage = nullptr;
+    // Off the recording, no index takes keys: their membership bitmaps (3 MB each) go until the next recording
+    if (_state != TTDSessionState::Recording)
+        for (const std::unique_ptr<ControllerLine>& line : _lines)
+            if (line)   // a deleted branch keeps its slot, empty
+                line->coverageIndex.ReleaseRecordBuffers();
 }
 
 void TimeTravelController::CoverageOffsets(const TTDSearchQuery& q, TTDCoverageOffsetSet& out) const

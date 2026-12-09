@@ -296,6 +296,8 @@ struct PortMapEntry
                                         // registered-peripheral row (untagged)
     PagingLatch latch = PagingLatch::None;  // live-value binding; None for
                                             // non-latch registers
+    bool trdosGated = false;            // a Beta-128 register: decoded by the low byte, only while the
+                                        // TR-DOS ROM is paged in (CF_TRDOS: code running in the ROM area)
 };
 
 

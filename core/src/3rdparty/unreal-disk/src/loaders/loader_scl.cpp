@@ -254,7 +254,12 @@ bool LoaderSCL::loadData(const uint8_t* data, size_t len)
         return false;
     }
     _diskImage = diskImage;
-    return loadSCLData(data, len);
+    if (loadSCLData(data, len))
+        return true;
+    // A refused archive leaves no image behind: the loader does not own one it hands out, so nobody else frees it
+    delete _diskImage;
+    _diskImage = nullptr;
+    return false;
 }
 
 bool LoaderSCL::loadSCLData(const uint8_t* data, size_t len)

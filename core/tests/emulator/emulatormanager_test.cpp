@@ -22,6 +22,7 @@
 #include "_helpers/testwaithelper.h"
 #include "pch.h"
 #include "stdafx.h"
+#include "emulator/cpu/core.h"
 
 class EmulatorManager_Test : public ::testing::Test
 {
@@ -744,7 +745,7 @@ TEST_F(EmulatorManager_Test, EveryModelCanBeRemovedWhileRunning)
         emulator->EnableTurboMode();
         emulator->StartAsync();
         EmulatorContext* context = emulator->GetContext();
-        EXPECT_TRUE(TestWait::For([&] { return context->emulatorState.frame_counter >= 3; }));
+        EXPECT_TRUE(TestWait::For([&] { return context->pCore->BoundaryFrame() >= 3; }));
         EXPECT_TRUE(_manager->RemoveEmulator(id));
         EXPECT_FALSE(_manager->HasEmulator(id));
     }
