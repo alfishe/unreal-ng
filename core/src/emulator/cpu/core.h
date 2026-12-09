@@ -87,7 +87,6 @@ protected:
     std::mutex _turboHostHoldMutex;
     /// frame_counter as of the last frame boundary, published for BoundaryFrame
     std::atomic<uint64_t> _boundaryFrame{0};
-    void PublishBoundaryFrame() { _boundaryFrame.store(_state->frame_counter, std::memory_order_relaxed); }
 #ifdef ENABLE_RECORDING
     RecordingManager* _recordingManager = nullptr;
 #endif
@@ -266,6 +265,9 @@ public:
     /// while the machine runs is a data race. Equal to frame_counter while the machine runs; after a reset, a snapshot
     /// load or a TTD restore made while the CPU was held it follows at the machine's next frame
     uint64_t BoundaryFrame() const { return _boundaryFrame.load(std::memory_order_relaxed); }
+    /// Publish frame_counter for BoundaryFrame: the emulation thread at its frame boundaries, and the thread holding
+    /// the CPU that put the machine back where it stood (a TTD read replays frames, which publish theirs on its thread)
+    void PublishBoundaryFrame() { _boundaryFrame.store(_state->frame_counter, std::memory_order_relaxed); }
 
     // Event handlers
 public:

@@ -2499,7 +2499,11 @@ bool TimeTravelController::SubmitLiveInputImpl(const TTDInputEvent& ev, const TT
     // boundary. Applied at once when the caller IS that thread (automation
     // sequences advanced at the frame boundary) or in synchronous mode (loop
     // not running: the caller is the only thread driving the machine).
-    const bool loopRunning = _context->pEmulator && _context->pEmulator->IsRunning();
+    // A stop clears IsRunning() before the loop leaves its frame, which may still drain this queue: until it has
+    // left, the input goes through the queue too (applied here, it raced the drain: TSan, a key release beside the
+    // loop's press of the same key, 2026-12)
+    const bool emulatorRunning = _context->pEmulator && _context->pEmulator->IsRunning();
+    const bool loopRunning = emulatorRunning || (_context->pMainLoop && _context->pMainLoop->IsInRun());
     const bool onLoopThread = _context->pMainLoop && _context->pMainLoop->IsRunThread();
     if (loopRunning && !onLoopThread)
     {
@@ -2518,7 +2522,7 @@ bool TimeTravelController::SubmitLiveInputImpl(const TTDInputEvent& ev, const TT
         // Paused, but another thread's command holds the CPU for a moment (a TTD read, a status snapshot): wait for
         // it, as RunAtCoherentMoment does. Queued, the input would wait for the resume: the machine stays paused, the
         // caller sees nothing change (host mouse buttons lost on a paused machine, 1 in thousands under load)
-        if (_context->pEmulator->IsPaused())
+        if (emulatorRunning && _context->pEmulator->IsPaused())
         {
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kParkedInputWaitMs);
             while (_context->pEmulator->IsPaused() && std::chrono::steady_clock::now() < deadline)
@@ -2547,6 +2551,12 @@ bool TimeTravelController::SubmitLiveInputImpl(const TTDInputEvent& ev, const TT
         return true;
     }
 
+    // What a stopping loop left queued goes first, in order
+    if (_pendingQueued.load())
+    {
+        DrainPendingLiveInput();
+        UpdateInputWorkFlag();
+    }
     ApplyLiveInput(ev, net, payload, payload ? length : 0);
     return true;
 }
@@ -2557,7 +2567,8 @@ TimeTravelController::MachineTaskResult TimeTravelController::SubmitMachineTask(
         return MachineTaskResult::Refused;
 
     // The same hand-off as SubmitLiveInput
-    const bool loopRunning = _context->pEmulator && _context->pEmulator->IsRunning();
+    const bool loopRunning = (_context->pEmulator && _context->pEmulator->IsRunning()) ||
+                             (_context->pMainLoop && _context->pMainLoop->IsInRun());
     const bool onLoopThread = _context->pMainLoop && _context->pMainLoop->IsRunThread();
     if (loopRunning && !onLoopThread)
     {
@@ -8786,6 +8797,10 @@ void TimeTravelController::RestoreLiveState(const LiveStateSnapshot& snap)
     _cardStand = snap.cardStand;
     ReapplyCardStand();
     UpdateInputWorkFlag();
+    // The frames replayed in between published theirs (a read of frame 5 left 6 while the machine stood at 20, until
+    // its next frame): the position the machine is back at, at once
+    if (_context->pCore)
+        _context->pCore->PublishBoundaryFrame();
     if (_replayEngine)
     {
         // The engine's journals where the caller had them (a machine on the recorded history keeps playing them)

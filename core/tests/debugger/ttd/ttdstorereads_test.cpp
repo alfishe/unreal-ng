@@ -403,6 +403,23 @@ TEST_F(TTDStoreReads_Test, AMachinePlayingTheHistoryPlaysOnAfterScreenAt)
     EXPECT_EQ(_ttd->GetState(), TTDSessionState::Detached) << "still on the history's line";
 }
 
+/// A read that replays an earlier frame leaves the published frame (BoundaryFrame) where the machine stands: the
+/// replayed frames published theirs on the reading thread, and a machine that runs no frame of its own kept showing
+/// the replayed one (a read of frame 5 left 6 while the machine stood at 20)
+TEST_F(TTDStoreReads_Test, AReadOfAnEarlierFrameLeavesThePublishedFrameWhereTheMachineStands)
+{
+    ASSERT_TRUE(Run("start").Ok());
+    const uint64_t first = Frame();
+    _emulator->RunNFrames(20, /*skipBreakpoints=*/true);
+    ASSERT_TRUE(Run("stop").Ok());
+    const uint64_t standing = Frame();
+    ASSERT_EQ(_context->pCore->BoundaryFrame(), standing);
+    const TTDReply screen = Run("screen-at", {{"frame", std::to_string(first + 5)}});
+    ASSERT_TRUE(screen.Ok()) << screen.message;
+    EXPECT_EQ(Frame(), standing) << "the machine is back where it stood";
+    EXPECT_EQ(_context->pCore->BoundaryFrame(), standing) << "the published frame is the replayed one";
+}
+
 // Runtime: ~200 ms, boot-bound (the loop at real speed, as above)
 /// A stopped recording whose machine runs on: the store reads leave it running; the machine now and a point inside
 /// a frame park it, as before

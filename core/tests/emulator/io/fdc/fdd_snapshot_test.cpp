@@ -336,9 +336,13 @@ TEST_F(FDD_Snapshot_Test, LongReadersBesideTrackRewritesAndDiskSwaps)
     if (!TestTier::Long())
         GTEST_SKIP() << "long tier (UNREAL_LONG_TESTS=1)";
 
-    const Waits withSwaps = Stress(20000, 300, true);
-    const Waits layoutOnly = Stress(20000, 300, false);
-    const Waits noReader = Stress(20000, 300, false, false);
+    // A tenth under TSan: there every layout change and snapshot is tens of times slower, 20000 took the writer past
+    // its 10-minute deadline on a loaded host; 2000 still overlap the reader hundreds of times
+    const int ops = TestTier::ThreadSanitizer() ? 2000 : 20000;
+    const int reads = TestTier::ThreadSanitizer() ? 30 : 300;
+    const Waits withSwaps = Stress(ops, reads, true);
+    const Waits layoutOnly = Stress(ops, reads, false);
+    const Waits noReader = Stress(ops, reads, false, false);
     std::fprintf(stderr, "the same lock with no reader at all: longest %lld us, %d of %d over 1 ms\n",
                  static_cast<long long>(noReader.longest.count()), noReader.overOneMs, noReader.ops);
     std::fprintf(stderr,

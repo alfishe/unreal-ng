@@ -224,6 +224,10 @@ public:
     /// work never runs
     bool RunAtFrameBoundary(const std::function<void()>& work, uint32_t timeoutMs);
 
+    /// @brief The loop's thread is inside Run(), a stop included: Emulator::IsRunning() turns false as a Stop() begins,
+    /// while the loop still finishes its frame (and the input queued for it); this only once it has left
+    bool IsInRun() const { return _isRunning.load(std::memory_order_acquire); }
+
     bool IsRunThread() const
     {
         return _runThreadId.load(std::memory_order_acquire) == std::this_thread::get_id();
