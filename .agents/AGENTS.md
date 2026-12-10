@@ -17,6 +17,7 @@
 |--------------|-----------------|
 | `core/` (engine, automation, tests) | `tools/build/build.sh` (zero warnings) + `tools/build/test.sh` |
 | `core/automation/mcp/` (or a WebAPI endpoint an MCP tool forwards to) | the above + `tools/verification/mcp/run_all.py --launch <unreal-qt>` ([MCP testing](docs/guidelines/mcp-testing-guidelines.md)) |
+| `core/src/3rdparty/unreal-disk/` or `tools/diskconverter/` (its Python mirror) | the `core/` checks (for unreal-disk) + `python3 -m pytest tools/diskconverter/tests` + `python3 tools/verification/disk/parity.py --zxdisk <bin>/zxdisk` (all identical): CI's `disk-parity`, which a `tools/`-only push does not start |
 | Only Qt apps (`unreal-qt/`, `unreal-*-viewer/`, `unreal-videowall/`, `apps/ttd-studio/`) | `tools/build/build.sh` (zero warnings). No `core-tests` needed. |
 | Documentation only (`docs/`, `.recipe/`, `*.md`) | `python3 tools/fix-absolute-paths.py --path <files>` (no build) |
 | Only `tools/` scripts | Run the script itself (its tests or a dry run) |

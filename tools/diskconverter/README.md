@@ -110,7 +110,9 @@ testdata/loaders/td0/trdos-sample.td0     -> fdi -> udi -> trd            (reads
 
 Since the port to the unreal-disk model, the reference is `zxdisk` itself:
 `python3 tools/verification/disk/parity.py` compares dumps and conversions to every format
-for every fixture under `testdata/` (and any other images given).
+for every fixture under `testdata/` (and any other images given). A change to the track layout on either side
+(`DiskImage` in unreal-disk or `disk_image.py` here) lands with both sides changed and `parity.py` all identical: CI's
+`disk-parity` job checks it, but a push touching only `tools/` does not start CI.
 
 To compare an image with a reference dump track by track, see [`tools/diskcompare`](../diskcompare/README.md).
 

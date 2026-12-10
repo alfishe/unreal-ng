@@ -67,3 +67,7 @@ cmake -S . -B build -G Ninja -DUNREAL_DISK_TESTS=ON && ninja -C build && ./build
 ```
 
 The tests read the disk images of the repository's `testdata/loaders/`.
+
+`tools/diskconverter` is a Python mirror of this library: a change to what an image holds or writes (a track layout,
+an ID field, a converter) changes it too, and `tools/verification/disk/parity.py` must report every image identical
+(CI's `disk-parity` job; see the [diskconverter README](../../../../tools/diskconverter/README.md)).
