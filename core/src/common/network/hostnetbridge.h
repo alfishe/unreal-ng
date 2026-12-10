@@ -8,9 +8,11 @@
 /// into HostNetEvents. A second worker resolves names (getaddrinfo blocks). The
 /// emulation thread never waits for the host.
 ///
-/// Naive first (project rule): mutex-guarded queues and a 10 ms poll timeout.
-/// Optimisation candidates (a wake-up socket instead of the timeout, lock-free
-/// rings) wait for measurements.
+/// Mutex-guarded queues. A command wakes the worker at once through a loopback
+/// datagram to itself (before, every guest send waited for the end of a 10 ms
+/// poll). With no socket open the worker sleeps until a command comes (it looks
+/// on its own once a second at most); with sockets the poll keeps a 10 ms bound
+/// for the connect deadlines and the guest's backpressure.
 
 #include <atomic>
 #include <condition_variable>
@@ -97,6 +99,10 @@ private:
         std::vector<uint8_t> query;
     };
 
+    /// Queue a command for the worker and wake it (emulation thread)
+    void Push(Command cmd);
+    /// End the worker's poll now: one loopback datagram until the worker takes it
+    void Wake();
     void Run();
     void RunResolver();
     void RunPinger();
@@ -117,6 +123,12 @@ private:
 
     std::mutex _commandMutex;
     std::vector<Command> _commands;
+
+    // The worker's wake-up socket (UDP on the loopback, sent to itself); kInvalid when the host refused it, then the
+    // worker polls every 10 ms as before
+    netsock::Handle _wake = netsock::kInvalid;
+    uint16_t _wakePort = 0;
+    std::atomic<bool> _wakePending{false};
 
     mutable std::mutex _eventMutex;
     std::deque<HostNetEvent> _events;

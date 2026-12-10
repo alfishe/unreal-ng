@@ -205,19 +205,11 @@ bool LoaderTRD::writeImage(const std::string& path)
     /// endregion </Get preferred interleave pattern from config>
 
     // Initialize all tracks: low-level format with the selected interleave (physical sector order),
-    // valid ID / data CRCs, zero-filled data, clock marks on every A1 sync byte
-    for (uint8_t cylinder = 0; cylinder < cylinders; cylinder++)
-    {
-        for (uint8_t side = 0; side < sides; side++)
-        {
-            DiskImage::Track& track = *diskImage->getTrackForCylinderAndSide(cylinder, side);
-
-            track.formatTrack(cylinder, side,
-                              DiskImage::TrackFormatSpec::trdos(INTERLEAVE_PATTERNS[interleavePatternIndex], TRD_SECTORS_PER_TRACK));
-
-            result = true;
-        }
-    }
+    // valid ID / data CRCs, zero-filled data, clock marks on every A1 sync byte. One track is formatted, the others are
+    // stamped from it: a TRD / SCL / Hobeta load formatted all 160 tracks byte by byte before
+    diskImage->formatTracks(
+        DiskImage::TrackFormatSpec::trdos(INTERLEAVE_PATTERNS[interleavePatternIndex], TRD_SECTORS_PER_TRACK));
+    result = true;
 
     // Step 4: write volume information with correct disk type
     populateEmptyVolumeInfo(diskImage, diskType);

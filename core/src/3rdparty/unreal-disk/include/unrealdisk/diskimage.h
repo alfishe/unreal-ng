@@ -1348,14 +1348,31 @@ public:
     /// The image-level dirty flag alone (the tracks' own flags stay): an undo sets it back to what it was
     void setImageDirty(bool dirty) { _dirty = dirty; }
 
+    /// Low-level format of every track with the given layout (data cleared, dirty flags left as they are). The first
+    /// track is formatted for real, the others are stamped from it (Track::restampFrom: byte-identical, a fraction of
+    /// the cost) unless the spec names its own cylinder / head per sector
+    void formatTracks(const TrackFormatSpec& spec)
+    {
+        const bool stamp = spec.sectorCylinders.empty() && spec.sectorHeads.empty();
+        const Track* formatted = nullptr;
+        for (Track& track : _tracks)
+        {
+            if (stamp && formatted)
+                track.restampFrom(*formatted, track._cylinder, track._side);
+            else
+            {
+                track.formatTrack(track._cylinder, track._side, spec);
+                formatted = &track;
+            }
+        }
+    }
+
     /// Low-level format of every track with the given layout (data cleared, dirty flags cleared)
     void formatAll(const TrackFormatSpec& spec)
     {
+        formatTracks(spec);
         for (Track& track : _tracks)
-        {
-            track.formatTrack(track._cylinder, track._side, spec);
             track.markClean();
-        }
         _dirty = false;
     }
 

@@ -13,6 +13,15 @@ HostNetBridge::HostNetBridge(const Options& options) : _options(options)
 {
     netsock::Startup();
     _resolver = [](const std::string& name, std::vector<uint32_t>& out) { return netsock::ResolveIpv4(name, out); };
+    // The worker's wake-up: a datagram to itself on the loopback ends its poll at once
+    _wake = netsock::OpenUdp();
+    if (_wake != netsock::kInvalid && netsock::Bind(_wake, NetIp(127, 0, 0, 1), 0, false) == netsock::Result::Ok)
+        _wakePort = netsock::LocalPort(_wake);
+    if (_wakePort == 0 && _wake != netsock::kInvalid)
+    {
+        netsock::Close(_wake);
+        _wake = netsock::kInvalid;
+    }
     _worker = std::thread(&HostNetBridge::Run, this);
     _resolverThread = std::thread(&HostNetBridge::RunResolver, this);
     _pingThread = std::thread(&HostNetBridge::RunPinger, this);
@@ -22,6 +31,12 @@ HostNetBridge::~HostNetBridge()
 {
     CloseAllSerial();
     _stop = true;
+    // The stop must reach a worker that blocks without a timeout: a datagram of its own, whatever the flag says
+    if (_wake != netsock::kInvalid)
+    {
+        const uint8_t byte = 0;
+        netsock::SendTo(_wake, {NetIp(127, 0, 0, 1), _wakePort}, &byte, 1);
+    }
     _dnsCv.notify_all();
     _pingCv.notify_all();
     if (_worker.joinable())
@@ -32,6 +47,8 @@ HostNetBridge::~HostNetBridge()
         _pingThread.join();
     for (auto& [id, s] : _sockets)
         netsock::Close(s.handle);
+    if (_wake != netsock::kInvalid)
+        netsock::Close(_wake);
 }
 
 uint64_t HostNetBridge::NowMs()
@@ -45,16 +62,35 @@ uint64_t HostNetBridge::NowMs()
 // Commands (emulation thread)
 // ---------------------------------------------------------------------------
 
+void HostNetBridge::Push(Command cmd)
+{
+    {
+        std::lock_guard<std::mutex> lock(_commandMutex);
+        _commands.push_back(std::move(cmd));
+    }
+    Wake();
+}
+
+void HostNetBridge::Wake()
+{
+    // One datagram until the worker takes it: a burst of commands costs one send. A send the host refused (no
+    // buffers) leaves the flag clear, so the next command tries again
+    if (_wake != netsock::kInvalid && !_wakePending.exchange(true))
+    {
+        const uint8_t byte = 0;
+        if (netsock::SendTo(_wake, {NetIp(127, 0, 0, 1), _wakePort}, &byte, 1) != netsock::Result::Ok)
+            _wakePending = false;
+    }
+}
+
 void HostNetBridge::TcpConnect(uint16_t socket, const NetEndpoint& to)
 {
-    std::lock_guard<std::mutex> lock(_commandMutex);
-    _commands.push_back({CommandType::Connect, socket, to, {}});
+    Push({CommandType::Connect, socket, to, {}});
 }
 
 void HostNetBridge::TcpConnectTls(uint16_t socket, const NetEndpoint& to, const std::string& serverName)
 {
-    std::lock_guard<std::mutex> lock(_commandMutex);
-    _commands.push_back({CommandType::ConnectTls, socket, to, std::vector<uint8_t>(serverName.begin(), serverName.end())});
+    Push({CommandType::ConnectTls, socket, to, std::vector<uint8_t>(serverName.begin(), serverName.end())});
 }
 
 void HostNetBridge::TcpSend(uint16_t socket, const uint8_t* data, uint32_t length)
@@ -63,29 +99,25 @@ void HostNetBridge::TcpSend(uint16_t socket, const uint8_t* data, uint32_t lengt
         return;
     if (SerialSend(socket, data, length))
         return;
-    std::lock_guard<std::mutex> lock(_commandMutex);
-    _commands.push_back({CommandType::Send, socket, {}, std::vector<uint8_t>(data, data + length)});
+    Push({CommandType::Send, socket, {}, std::vector<uint8_t>(data, data + length)});
 }
 
 void HostNetBridge::TcpShutdownWrite(uint16_t socket)
 {
-    std::lock_guard<std::mutex> lock(_commandMutex);
-    _commands.push_back({CommandType::ShutdownWrite, socket, {}, {}});
+    Push({CommandType::ShutdownWrite, socket, {}, {}});
 }
 
 void HostNetBridge::TcpListen(uint16_t socket, const NetEndpoint& local)
 {
-    std::lock_guard<std::mutex> lock(_commandMutex);
-    _commands.push_back({CommandType::Listen, socket, local, {}});
+    Push({CommandType::Listen, socket, local, {}});
 }
 
 void HostNetBridge::UdpSend(uint16_t socket, const NetEndpoint& to, const uint8_t* data, uint32_t length)
 {
-    std::lock_guard<std::mutex> lock(_commandMutex);
     Command cmd{CommandType::UdpSend, socket, to, {}};
     if (data && length)
         cmd.data.assign(data, data + length);
-    _commands.push_back(std::move(cmd));
+    Push(std::move(cmd));
 }
 
 void HostNetBridge::DnsQuery(uint16_t socket, const NetEndpoint& server, const uint8_t* query, uint32_t length)
@@ -115,17 +147,13 @@ void HostNetBridge::IcmpEcho(uint16_t socket, const NetEndpoint& to, const uint8
 void HostNetBridge::Close(uint16_t socket)
 {
     CloseSerial(socket);
-    std::lock_guard<std::mutex> lock(_commandMutex);
-    _commands.push_back({CommandType::Close, socket, {}, {}});
+    Push({CommandType::Close, socket, {}, {}});
 }
 
 void HostNetBridge::CloseAll()
 {
     CloseAllSerial();
-    {
-        std::lock_guard<std::mutex> lock(_commandMutex);
-        _commands.push_back({CommandType::CloseAll, 0, {}, {}});
-    }
+    Push({CommandType::CloseAll, 0, {}, {}});
     {
         std::lock_guard<std::mutex> lock(_dnsMutex);
         _dnsJobs.clear();
@@ -349,6 +377,22 @@ void HostNetBridge::Run()
 
     while (!_stop)
     {
+        // Drain the wake-ups, then clear the flag, then look at the stop and the commands - in this order. A command
+        // pushed after the clear sends a datagram (or finds one sent after the clear still unread), so the poll below
+        // returns; clearing first would let a datagram be drained while its sender's flag hides the next command
+        if (_wake != netsock::kInvalid)
+        {
+            uint8_t drain[16];
+            size_t got = 0;
+            NetEndpoint from;
+            while (netsock::RecvFrom(_wake, drain, sizeof(drain), got, from) == netsock::Result::Ok)
+            {
+            }
+            _wakePending = false;
+            if (_stop)
+                break;
+        }
+
         std::vector<Command> commands;
         {
             std::lock_guard<std::mutex> lock(_commandMutex);
@@ -396,14 +440,31 @@ void HostNetBridge::Run()
                 ++it;
         }
 
-        if (items.empty())
+        if (_wake == netsock::kInvalid && items.empty())
         {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             continue;
         }
 
-        if (netsock::Poll(items, 10) <= 0)
+        // A command ends the wait at once (Wake). With no socket nothing else can happen until one comes (the 1 s
+        // bound only covers a wake-up the host refused to send); with sockets the 10 ms bound keeps the connect
+        // deadlines and the guest's backpressure moving
+        const int timeoutMs = items.empty() ? 1000 : 10;
+        if (_wake != netsock::kInvalid)
+        {
+            netsock::PollItem wake;
+            wake.handle = _wake;
+            wake.wantRead = true;
+            items.push_back(wake);
+            ids.push_back(0);
+        }
+        if (netsock::Poll(items, timeoutMs) <= 0)
             continue;
+        if (_wake != netsock::kInvalid)
+        {
+            items.pop_back();
+            ids.pop_back();
+        }
 
         for (size_t i = 0; i < items.size(); ++i)
         {

@@ -274,8 +274,7 @@ TEST_F(WD1793_Fuzz_Test, PortTrafficKeepsImagesConsistent)
         GTEST_SKIP() << "long tier: set UNREAL_LONG_TESTS=1";
 
     const char* seedsEnv = std::getenv("UNREAL_FDC_FUZZ_SEEDS");
-    // The fuzz is single-threaded: TSan has no race to find in it and runs 200 seeds for 2.5 hours, the longest shard
-    // of a long-tier TSan run by far. 15 seeds there still run the code instrumented
+    // The fuzz is single-threaded: TSan has no race to find in it, 15 seeds there still run the code instrumented
     const uint32_t seeds = seedsEnv ? static_cast<uint32_t>(std::strtoul(seedsEnv, nullptr, 10))
                                     : (TestTier::ThreadSanitizer() ? 15 : 200);
     // UNREAL_FDC_FUZZ_FIRST: the first seed (replay one: FIRST=n, SEEDS=n)
