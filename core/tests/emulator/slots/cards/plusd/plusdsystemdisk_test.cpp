@@ -16,10 +16,13 @@
 
 #include "_helpers/romeditortesthelper.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/trackcompare.h"
 #include "_helpers/testtier.h"
 #include "base/featuremanager.h"
 #include "debugger/analyzers/basic-lang/commandtyper.h"
 #include "debugger/ttd/timetravelcontroller.h"
+#include "emulator/io/fdc/diskimage.h"
+#include "emulator/io/fdc/fdd.h"
 #include "emulator/io/fdc/wd1793.h"
 #include "emulator/media/mediamanager.h"
 #include "emulator/slots/cards/plusd/plusdcard.h"
@@ -152,6 +155,56 @@ TEST_F(PlusDSystemDisk_Test, CatListsDisk)
     ASSERT_TRUE(RunUntil([&] { return ScreenHas("CONFIG3_C"); }, 500)) << "no catalogue:\n" << Screen();
     for (const char* name : { "+SYS 2a", "CONFIG", "CONFIG1_C", "CONFIG2_C" })
         EXPECT_TRUE(ScreenHas(name)) << name << " is not listed:\n" << Screen();
+}
+
+/// G+DOS 2a's FORMAT d2 on an unformatted disk writes, byte for byte, the tracks a .mgt load lays out
+/// (TrackFormatSpec::plusD: no index mark, 60 bytes of gap at the index, gap 3 #18, the sector order skewed by two per
+/// cylinder). Default run: cylinders 0-4 (one period of the skew); long tier: the whole disk
+TEST_F(PlusDSystemDisk_Test, FormatWritesTheMgtLayout)
+{
+    Boot("48K-PLUSD", RM_SOS, "1982 Sinclair");
+    ASSERT_FALSE(HasFatalFailure());
+    _typer = _context->pDebugManager->GetCommandTyper();
+    ASSERT_NE(_typer, nullptr);
+    MediaSource system;
+    system.path = (TestPathHelper::FindProjectRoot() / kSystemDisk).string();
+    InsertOptions options;
+    options.writeProtect = true;
+    ASSERT_TRUE(_context->pMediaManager->Insert("fdd.plusd1", system, options).Ok());
+    PlusDCard* card = PlusDCard::Find(_context);
+    ASSERT_NE(card, nullptr);
+    MediaSource blank;
+    blank.path = BlankMgt("format-target.mgt");
+    ASSERT_TRUE(_context->pMediaManager->Insert("fdd.plusd2", blank, InsertOptions{}).Ok());
+    DiskImage* target = card->Drive(1)->getDiskImage();
+    ASSERT_NE(target, nullptr);
+    target->eraseAll();  // no address marks: every track with sectors is one the FORMAT wrote
+
+    Type("RUN");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(RunUntil([&] { return ScreenHas("G+DOS2a"); }, 500)) << Screen();
+    Type("FORMAT d2");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(RunUntil([&] { return ScreenHas("Are you SURE"); }, 500)) << Screen();
+    RunFrames(50);  // the DOS waits for the ENTER of the command to be released before it reads the answer
+    _keys->TapKey(ZXKEY_Y);
+
+    const uint8_t cylinders = TestTier::Long() ? 80 : 5;
+    const uint8_t lastCylinder = cylinders == 80 ? 79 : cylinders;  // the default run stops once cylinder 5 is written
+    ASSERT_TRUE(RunUntil([&] { return target->getTrackForCylinderAndSide(lastCylinder, 1)->sectorCount() == 10; }, 4000))
+        << "FORMAT never reached cylinder " << int(lastCylinder) << ":\n" << Screen();
+
+    for (uint8_t cylinder = 0; cylinder < cylinders; cylinder++)
+        for (uint8_t side = 0; side < 2; side++)
+        {
+            const std::string where = "cyl " + std::to_string(cylinder) + " side " + std::to_string(side);
+            DiskImage::Track reference;
+            reference.formatTrack(cylinder, side, DiskImage::TrackFormatSpec::plusD(cylinder));
+            const DiskImage::Track* written = target->getTrackForCylinderAndSide(cylinder, side);
+            ASSERT_NE(written, nullptr) << where;
+            ASSERT_EQ(written->sectorCount(), 10u) << where;
+            EXPECT_EQ(TrackCompare::FirstDifference(*written, reference, cylinder == 0), "") << where;
+        }
 }
 
 /// The snapshot button on a 48K (long tier, ~2 s): NMI, G+DOS pages in at #0066 and waits on its menu; 4 saves a 48K

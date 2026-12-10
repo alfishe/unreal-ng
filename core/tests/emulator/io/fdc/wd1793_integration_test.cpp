@@ -11,6 +11,7 @@
 #include "_helpers/testpathhelper.h"
 #include "_helpers/testtier.h"
 #include "_helpers/testtiminghelper.h"
+#include "_helpers/trackcompare.h"
 #include "_helpers/trdostesthelper.h"
 #include "common/dumphelper.h"
 #include "common/filehelper.h"
@@ -29,6 +30,7 @@
 #include "emulator/mainloop.h"
 #include "emulator/memory/memory.h"
 #include "emulator/spectrumconstants.h"
+#include "loaders/disk/diskloaderoptions.h"
 #include "loaders/disk/loader_trd.h"
 
 /// WD1793 Integration Tests
@@ -397,33 +399,27 @@ TEST_F(WD1793_Integration_Test, TRDOS_FORMAT_FullOperation)
     {
         FAIL() << "FORMAT failed: " << failureReason << "\nScreen:\n" << finalScreen;
     }
-    // The ID fields TR-DOS' own FORMAT wrote are the ones a TRD / SCL / Hobeta load makes for the same position:
-    // sectors 1..16 of 256 bytes, C = the cylinder, H = 0 on both sides (TR-DOS writes head 0 on the second side too),
-    // valid CRCs. Compared per sector number: the interleave is a setting of the loader
+    // Every track TR-DOS' own FORMAT wrote is, byte for byte, the track a TRD / SCL / Hobeta load makes for the same
+    // position: gaps, syncs, clock marks, ID fields (C = the cylinder, H = 0 on both sides), data, CRCs, the length of
+    // one revolution. The load takes the interleave of the sector table the FORMAT ran with ($1FB9: 1, 9, 2, 10, ...,
+    // the loader's pattern 1). Cylinder 0 side 0 holds the catalog and the disk info both wrote their own way: there
+    // the data fields are left out
+    unrealdisk::LoaderOptions options = DiskLoaderOptions(_context);
+    options.trdosInterleave = 1;
     DiskImage loaded(80, 2);
-    LoaderTRDCUT loaderTrd(_context, TestPathHelper::GetTestScratchPath("format-ids.trd"));
+    LoaderTRDCUT loaderTrd(options, TestPathHelper::GetTestScratchPath("format-tracks.trd"));
     ASSERT_TRUE(loaderTrd.format(&loaded));
-    const uint8_t idCylinders = wholeFormat ? 80 : kQuickCylinders;
-    for (uint8_t cylinder = 0; cylinder < idCylinders && (formatProgressing || formatDone); cylinder++)
+    const uint8_t comparedCylinders = wholeFormat ? 80 : kQuickCylinders;
+    for (uint8_t cylinder = 0; cylinder < comparedCylinders && (formatProgressing || formatDone); cylinder++)
         for (uint8_t side = 0; side < 2; side++)
         {
-            DiskImage::Track* written = diskImage->getTrackForCylinderAndSide(cylinder, side);
-            DiskImage::Track* expected = loaded.getTrackForCylinderAndSide(cylinder, side);
-            ASSERT_NE(written, nullptr);
-            ASSERT_NE(expected, nullptr);
-            ASSERT_EQ(written->sectorCount(), 16u) << "cyl " << int(cylinder) << " side " << int(side);
-            ASSERT_EQ(expected->sectorCount(), 16u) << "cyl " << int(cylinder) << " side " << int(side);
-            for (DiskImage::Sector& sector : written->sectors())
-            {
-                const std::string where = StringHelper::Format("cyl %d side %d sector %d", cylinder, side,
-                                                               sector.number());
-                const DiskImage::Sector* reference = expected->findSector(sector.number());
-                ASSERT_NE(reference, nullptr) << where;
-                EXPECT_EQ(sector.cylinder(), reference->cylinder()) << where;
-                EXPECT_EQ(sector.head(), reference->head()) << where;
-                EXPECT_EQ(sector.sizeCode(), reference->sizeCode()) << where;
-                EXPECT_TRUE(sector.isIDCRCValid()) << where;
-            }
+            const std::string where = StringHelper::Format("cyl %d side %d", cylinder, side);
+            const DiskImage::Track* written = diskImage->getTrackForCylinderAndSide(cylinder, side);
+            const DiskImage::Track* expected = loaded.getTrackForCylinderAndSide(cylinder, side);
+            ASSERT_NE(written, nullptr) << where;
+            ASSERT_NE(expected, nullptr) << where;
+            ASSERT_EQ(written->sectorCount(), 16u) << where;
+            EXPECT_EQ(TrackCompare::FirstDifference(*written, *expected, cylinder == 0 && side == 0), "") << where;
         }
 
     if (!wholeFormat)

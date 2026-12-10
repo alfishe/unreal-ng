@@ -45,9 +45,15 @@ def order_for_extension(extension_or_path: str) -> str:
     return SIDE_MAJOR if _normalize_extension(extension_or_path) == "img" else CYLINDER_MAJOR
 
 
-def plus_d_spec() -> TrackFormatSpec:
-    """TrackFormatSpec::plusD: 10 x 512, sectors 1..10, GAP#3 0x18, filler 0"""
-    return TrackFormatSpec.ibm(10, 2, 1, 0x18, 0x00)
+def plus_d_spec(cylinder: int = 0) -> TrackFormatSpec:
+    """TrackFormatSpec::plusD(cylinder), as G+DOS / GDOS 3 FORMAT write the track: no index mark, 60 bytes of gap,
+    10 x 512 with GAP#3 0x18 and filler 0, the sector order skewed by two per cylinder (1.., 9.., 7.., period 5)"""
+    spec = TrackFormatSpec.ibm(10, 2, 1, 0x18, 0x00)
+    spec.index_mark = False
+    spec.gap_start = 60
+    first = (10 - (2 * cylinder) % 10) % 10
+    spec.sector_numbers = [(first + i) % 10 + 1 for i in range(10)]
+    return spec
 
 
 def plus_d_geometry(disk: DiskImage) -> str:
@@ -89,12 +95,11 @@ def parse(data: bytes, order: str = CYLINDER_MAJOR) -> DiskImage:
     if cylinders == 0:
         message = f"MGT: file size {len(data)} is neither 819200 (80 cylinders) nor 409600 (40 cylinders)"
         raise DiskConversionError(message, [message])
-    spec = plus_d_spec()
     disk = DiskImage(cylinders, SIDES)
     for cylinder in range(cylinders):
         for side in range(SIDES):
             track = disk.get_track(cylinder, side)
-            track.format_track(cylinder, side, spec)
+            track.format_track(cylinder, side, plus_d_spec(cylinder))
             src = _track_offset(cylinders, cylinder, side, order)
             for number in range(1, SECTORS_PER_TRACK + 1):
                 sector = track.find_index(number)

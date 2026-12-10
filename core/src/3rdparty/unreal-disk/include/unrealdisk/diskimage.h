@@ -135,6 +135,8 @@ public:
         std::vector<uint16_t> sectorDataLengths;     // Optional per-sector data field length in the stream (0 = the
                                                      // size code's 128 << (N & 3)). Holds a uPD765 N >= 4 sector as
                                                      // dumped (EDSK stored length); the sector keeps its N
+        uint8_t gapStart = 0;                        // Gap fill at the index, before everything else (a track
+                                                     // without index mark: the gap before the first sector)
         bool indexMark = false;                      // Write C2 C2 C2 FC (MFM) / FC (FM) at the index
         uint8_t gapIndex = 80;                       // Gap 4a before the index mark (only when indexMark)
         uint8_t gapPostIndex = 50;                   // Gap 1 after the index mark (only when indexMark)
@@ -182,11 +184,23 @@ public:
             return spec;
         }
 
-        /// ZX Spectrum +3 / +3DOS: 9 x 512, sectors 1..9, gap3 42, filler E5
-        static TrackFormatSpec plus3() { return ibm(9, SectorSizeEnum::SECTOR_SIZE_512, 1, 0x2A, 0xE5); }
+        /// ZX Spectrum +3 / +3DOS as its FORMAT writes it: 9 x 512, sectors 1..9, gap3 #52 (the disk specification's
+        /// format gap; #2A is its read / write gap, the GPL of READ and WRITE DATA), filler E5
+        static TrackFormatSpec plus3() { return ibm(9, SectorSizeEnum::SECTOR_SIZE_512, 1, 0x52, 0xE5); }
 
-        /// DISCiPLE / +D (MGT): 10 x 512, sectors 1..10
-        static TrackFormatSpec plusD() { return ibm(10, SectorSizeEnum::SECTOR_SIZE_512, 1, 0x18, 0x00); }
+        /// DISCiPLE / +D (MGT) as G+DOS and GDOS 3 FORMAT write it: no index mark, 60 bytes of gap, then 10 x 512 with
+        /// gap 3 #18 and filler 0. The sector order is skewed by two per cylinder (the head steps while the disk turns
+        /// on): cylinder 0 starts with sector 1, cylinder 1 with 9, cylinder 2 with 7, ... (period 5)
+        static TrackFormatSpec plusD(uint8_t cylinder = 0)
+        {
+            TrackFormatSpec spec = ibm(10, SectorSizeEnum::SECTOR_SIZE_512, 1, 0x18, 0x00);
+            spec.indexMark = false;
+            spec.gapStart = 60;
+            const size_t first = (10 - (2 * cylinder) % 10) % 10;
+            for (size_t i = 0; i < 10; i++)
+                spec.sectorNumbers[i] = static_cast<uint8_t>((first + i) % 10 + 1);
+            return spec;
+        }
 
         /// IBM 3740 style single density for 5.25"/3.5" drives at 125 Kbps: 16 x 128, FM, 3125 bytes
         static TrackFormatSpec ibm3740()
@@ -233,9 +247,9 @@ public:
 
         size_t indexMarkBytes() const
         {
-            if (!indexMark) return 0;
+            if (!indexMark) return gapStart;
             const size_t marks = (encoding == Encoding::MFM) ? 3 : 0;
-            return gapIndex + syncLength + marks + 1 + gapPostIndex;
+            return gapStart + gapIndex + syncLength + marks + 1 + gapPostIndex;
         }
 
         size_t totalBytes() const
@@ -862,6 +876,7 @@ public:
                 }
             };
 
+            fill(spec.gapStart, spec.gapFill);
             if (spec.indexMark)
             {
                 fill(spec.gapIndex, spec.gapFill);

@@ -22,7 +22,8 @@ namespace unrealdisk
 ///   .img  side-major:                         c0/s0, c1/s0, ... c79/s0, c0/s1, ... c79/s1
 /// The order is taken from the file extension; setTrackOrder() overrides it for callers without one.
 ///
-/// Every track is formatted with TrackFormatSpec::plusD() (10 x 512, gap3 = 0x18) and the sector data is copied in.
+/// Every track is laid out as G+DOS / GDOS 3 FORMAT writes it, TrackFormatSpec::plusD(cylinder) (no index mark, 10 x
+/// 512, gap3 = 0x18, the sector order skewed by two per cylinder), and the sector data is copied in.
 /// Saving is strict: the image must carry exactly sectors 1..10 with 512-byte data fields on every track, otherwise
 /// the save is refused with a warning (use UDI to save such an image).
 ///
