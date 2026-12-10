@@ -130,7 +130,7 @@ code is worth a look in the timing model, not only in the guest.
 | Machine class | First version | Later |
 |:--|:--|:--|
 | ULA pulse machines (48K, 128K, +2/+2A/+3, Pentagon, Scorpion, Profi, ATM / ZX-Evo BaseConf in ULA mode, GMX, Kay, Quorum…) | full counters and events | |
-| `IInterruptSource` machines (TS-Conf, Sprinter, Next when its controller owns INT) | `tracking: "none"` in the report | optional `IInterruptSource::PulseStats()` per source: frame / line / DMA sources each expose raised / accepted / missed. The Next's latched IM2 vectoring never expires; its "missed" means "superseded before acknowledge", and the Next interrupt journal (`nextintjournal.h`) already records the acknowledges |
+| `IInterruptSource` machines (TS-Conf, Sprinter, Next when its controller owns INT) | `tracking: "source"` in the report | optional `IInterruptSource::PulseStats()` per source: frame / line / DMA sources each expose raised / accepted / missed. The Next's latched IM2 vectoring never expires; its "missed" means "superseded before acknowledge", and the Next interrupt journal (`nextintjournal.h`) already records the acknowledges |
 | Device lines (`SetDeviceIntLine`) | level, not a pulse: not counted | |
 | NMI | not a pulse; existing journal / events | |
 
@@ -195,13 +195,69 @@ beside it, results here. If B shows a cost, the fallback is to move the edge tes
 | Daisy chain | an IM2 device acknowledged while the ULA line is down: not counted as a ULA acceptance |
 | Local INT / device line | a board-level local INT held past `int_end`: no ULA miss counted |
 | ZX-Poly masked slave | `masked` grows once per frame, `missed` does not |
-| Source machines | TS-Conf report says `tracking: "none"` (until the source implements stats) |
+| Source machines | TS-Conf report says `tracking: "source"` (until the source implements stats) |
 | Capture | ring bounds and `omitted_events`; guard busy recorded with the right value; bucket sort; symbolization at read time only (no `LabelManager` call during the run: counted through a fake label provider) |
 | Planes | each plane's `irq` verb; MCP script |
 | Real program (`UNREAL_LONG_TESTS`) | ATE on Pentagon 60 s: missed > 0 and stable across two runs (deterministic) |
 | Cross-check (one-off) | ATE in Inspeccy (213 missed in 240 s) and here: counts compared, differences explained (pulse length, contention, TR-DOS loader time; Inspeccy never retriggers a pulse after an acceptance, it moves the deadline by a period) |
 
-## 7. Review notes
+## 7. Implementation (step 1)
+
+Where the design above changed while it was built:
+
+- **The acceptance hook** sits in `ProcessInterruptsImpl`'s maskable branch, before `HandleINT`, not in
+  `NoteInterruptAccepted`: `if (cpu.int_pending && _pulse != Idle) [[unlikely]] PulseAccepted();`. `int_pending` is
+  the "ULA level up" test (a daisy-chain or device line alone does not set it). Source machines (and their engine
+  acknowledge path) are not counted at all, so no hook is needed there.
+- **No pulse starts in the previous frame.** On a wrapping window the raise branch never runs (`int_occurred` is
+  `_intWraps`); `BeginFrame` raises the whole pulse at T 0 of the next frame. The start is therefore frame-relative
+  (`_pulseStartT`, 0 for a wrapping window); no absolute clock is needed.
+- **Restore without a hook.** Restore paths (snapshot load, TTD restore and seek, RZX install) do not call
+  `ClearIntFrames`, so they cannot reset `_pulse`. Instead `PulseEdge` stamps the frame (`_pulseFrame`); `PulseMissed`
+  and `PulseAccepted` drop a pulse whose stamp is not the current frame. `NotePulseRollover` runs before the frame
+  counter moves, so the stamp still matches there. `Reset` and `BeginFrame` set `Idle`.
+- **The counters survive `Reset`** (statistics since the CPU was made); `irq reset` (step 2) clears them.
+- **Report**: `DeviceState::Interrupts` (catalog id `interrupts`), on every plane: CLI `state interrupts`, REST
+  `GET /state/interrupts`, Lua / Python `interrupts_state()`, MCP `inspect_state` aspect `interrupts`. `tracking` is
+  `ula`, `source` or `rzx`; `accepted_total` is `interruptsAccepted`.
+
+Tests (`core/tests/emulator/cpu/int_pulsestats_test.cpp`, `McpTools_Test.InspectState_InterruptsAspect`): EI + HALT,
+the Pentagon retrigger, the ATM3 acknowledge clear, DI + HALT, DI busy loop, DI then EI, a wrapping window, NMI, a
+masked frame, a replay pass, a restored pulse of another frame (the stamp guard), a source machine, the state
+report; the DI + HALT case runs through the halted-idle fast path (`haltedIdleInOneGo` is on by default). Not yet
+covered from §6: a real snapshot / TTD seek mid-pulse, RZX playback, daisy chain, local INT, the Insult-megademo
+frame-edge case, ATE (step 9).
+
+### 7.1 Cost of step 1 (measured 2026-12-10)
+
+A = `b08cd70de` (master), B = A + step 1; gcc 13, Release, LTO, `core-benchmarks`, the Linux build host
+(2 x Xeon E5-2696 v4), shared with other jobs.
+
+**Time** (20 rounds A, B, A2 interleaved, rounds 11-20 reversed; load 71 at the start, 100 at the end): not
+resolvable on that host that day. The A/A pair (the same binary run twice) differed by up to 17 % on `BM_Prof_*` and
+3-12 % on `BM_HostFrame_*`; B - A stayed inside that and kept no sign (4-6 of 10 rounds positive in each order on most
+rows; TS-Conf, which the change does not reach, read +3 %).
+
+**Instructions** (`perf stat -e instructions:u`, the whole benchmark process including the machine's creation, 3 runs
+per side, median; the spread between runs of one side was 0.000-0.001 %, ATM3 0.07 %):
+
+| Benchmark | A | B | B - A |
+|:--|--:|--:|--:|
+| `BM_HostFrame_48K_Fast` | 9,103.3 M | 9,103.4 M | +0.002 % |
+| `BM_HostFrame_48K_Debug` | 10,539.9 M | 10,540.1 M | +0.002 % |
+| `BM_HostFrame_Pentagon_Fast` | 9,068.9 M | 9,069.3 M | +0.004 % |
+| `BM_HostFrame_Pentagon_Debug` | 10,030.5 M | 10,030.9 M | +0.004 % |
+| `BM_HostFrame_Scorpion_Fast` | 13,475.2 M | 13,475.4 M | +0.001 % |
+| `BM_HostFrame_Scorpion_Debug` | 15,235.6 M | 15,235.8 M | +0.001 % |
+| `BM_HostFrame_ATM3_Fast` | 6,268.7 M | 6,269.5 M | +0.012 % (inside its run spread) |
+| `BM_HostFrame_Profi_Fast` | 20,730.0 M | 20,730.2 M | +0.001 % |
+| `BM_HostFrame_TSConf_Fast` | 65,892.7 M | 65,894.4 M | +0.003 % |
+
+About 400 instructions a frame on the Pentagon (the compares at the boundaries inside the window, `BeginFrame` and
+the out-of-line work once a frame), against about 9 M a frame of emulation: within the "zero cost" budget. The
+fallback of §5 (moving the edge test into `BeginFrame`) is not needed.
+
+## 8. Review notes
 
 The first draft of §3.1 assumed that the raise branch ran once per frame. A code review against `z80.cpp`
 (2026-12-10) showed that it is a level, re-raised at every boundary inside the window and again after each

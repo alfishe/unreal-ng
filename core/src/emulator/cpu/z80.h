@@ -1120,6 +1120,44 @@ public:
         lastAcknowledgeT = t - start;
     }
 
+    /// region <Frame INT pulse statistics>
+    /// The machine's own frame INT pulse (the ULA window [intstart, intstart + intlen)), as an edge per frame: was it
+    /// taken, taken again, or did it end untaken, and why (inspeccy-borrowings F4, 04-interrupt-diagnostics.md).
+    /// `int_pending` is a level that ProcessInterruptsImpl raises again at every boundary inside the window (a handler
+    /// shorter than the pulse is taken twice, as on the real machine); the latch below turns it into one pulse a
+    /// frame. Machines whose INT is decided by an IInterruptSource are not counted here. Statistics only: not machine
+    /// state, not in snapshots or TTD checkpoints, not counted during a TTD replay pass
+    struct IntPulseStats
+    {
+        uint64_t raised = 0;          ///< frames whose pulse rose
+        uint64_t accepted = 0;        ///< ... of them, taken at least once inside the window
+        uint64_t retriggered = 0;     ///< extra acceptances of a pulse already taken (a handler shorter than the pulse)
+        uint64_t missed = 0;          ///< pulses that ended never taken: the sum of the reasons below
+        uint64_t missedDi = 0;        ///< IFF1 = 0 when the window ended, not halted
+        uint64_t missedDiHalt = 0;    ///< halted with IFF1 = 0
+        uint64_t missedEiShadow = 0;  ///< the window ended on an EI shadow or a pending prefix
+        uint64_t missedIff1Set = 0;   ///< IFF1 = 1 at the end: no boundary inside the window allowed an acceptance
+        uint64_t missedNmi = 0;       ///< an NMI acceptance dropped the pending pulse
+        uint64_t masked = 0;          ///< frames whose pulse was masked (frameIntMasked: ZX-Poly slaves, RZX playback)
+        uint64_t latencyMin = UINT64_MAX;  ///< T-states from the pulse's rise to its first acknowledge
+        uint64_t latencyMax = 0;
+        uint64_t latencySum = 0;      ///< over `accepted` pulses
+    };
+    enum class PulseReason : uint8_t
+    {
+        Window,  ///< the window ended (or the frame ended with the pulse open)
+        Nmi      ///< an NMI acceptance cleared it
+    };
+    const IntPulseStats& PulseStats() const { return _pulseStats; }
+    void ResetPulseStats() { _pulseStats = IntPulseStats{}; }
+    /// Core::AdjustFrameCounters, before the frame counter moves: a pulse still open at the frame end ended untaken
+    void NotePulseRollover()
+    {
+        if (_pulse == PulseState::Open) [[unlikely]]
+            PulseMissed(PulseReason::Window);
+    }
+    /// endregion </Frame INT pulse statistics>
+
     /// region <Control-flow events>
     /// A stack-moving transfer of control, as the CPU time profile's call stack (ProfileAnalyzer) follows it
     enum class FlowEvent : uint8_t
@@ -1178,4 +1216,26 @@ private:
     void ReportInterruptAccepted(uint8_t kind);
     void NoteFlowWatched(FlowEvent event, uint16_t target, uint16_t slot, uint16_t ret);
     /// endregion </Interrupt events>
+
+    /// region <Frame INT pulse statistics>
+    /// Idle: not risen this frame (BeginFrame resets it); Open: risen, not taken; Taken: taken at least once; Ended:
+    /// the window ended untaken. Only the out-of-line functions below change it past Idle
+    enum class PulseState : uint8_t
+    {
+        Idle,
+        Open,
+        Taken,
+        Ended
+    };
+    PulseState _pulse = PulseState::Idle;
+    uint32_t _pulseStartT = 0;    ///< where the pulse rose (frame T): the window's start, 0 for a wrapping window
+    uint64_t _pulseFrame = 0;     ///< the frame it rose in: a state restored in between (TTD, snapshot) drops it
+    IntPulseStats _pulseStats{};
+    /// The pulse rose (the raise branch, or BeginFrame for a wrapping window); once a frame
+    void PulseEdge(uint32_t startT);
+    /// An open pulse ended untaken: classify it
+    void PulseMissed(PulseReason reason);
+    /// An acknowledge while the machine's own pulse was up (not only a device line)
+    void PulseAccepted();
+    /// endregion </Frame INT pulse statistics>
 };

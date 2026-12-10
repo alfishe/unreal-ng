@@ -270,6 +270,10 @@ void LuaEmulator::RegisterNetworkAndGs(sol::state& lua)
         EmulatorContext* ctx = _emulator ? _emulator->GetContext() : nullptr;
         return StateNodeToLua(s, DeviceState::Contention(ctx));
     });
+    lua.set_function("interrupts_state", [this](sol::this_state s) -> sol::object {
+        EmulatorContext* ctx = _emulator ? _emulator->GetContext() : nullptr;
+        return StateNodeToLua(s, DeviceState::Interrupts(ctx));
+    });
 
     // Audio state
     lua.set_function("audio_is_muted", [this]() -> bool {

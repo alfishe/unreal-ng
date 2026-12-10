@@ -30,3 +30,35 @@
         paths[kActive]["get"]["responses"]["400"]["description"] = "Several emulators running: use the {id} form";
         paths[kActive]["get"]["responses"]["404"]["description"] = "No emulator";
     }
+
+    // Frame INT pulse statistics (docs/inprogress/2026-12-10-inspeccy-borrowings/04-interrupt-diagnostics.md) -
+    // DeviceState::Interrupts: the same report CLI `state interrupts`, Lua / Python interrupts_state() and the MCP
+    // aspect `interrupts` use
+    {
+        const char* kReport = "/api/v1/emulator/{id}/state/interrupts";
+        paths[kReport]["get"]["summary"] = "Get frame interrupt statistics";
+        paths[kReport]["get"]["tags"].append("Execution");
+        paths[kReport]["get"]["description"] =
+            "The main CPU's frame INT pulse, one per frame: tracking (ula: counted; source: the machine's own "
+            "interrupt logic decides INT, not counted; rzx: an RZX recording forces the acceptances); accepted_total "
+            "(every maskable acknowledge); raised (frames whose pulse rose); accepted (taken at least once inside the "
+            "window); retriggered (extra acceptances of a pulse already taken: a handler shorter than the pulse); "
+            "missed (ended never taken) and missed_by_reason {di, di_halt, ei_shadow, iff1_set, nmi}; masked (frames "
+            "whose pulse was masked); latency {min, max, mean} in T-states from the rise to the first acknowledge, or "
+            "null. Statistics only, not counted during a TTD replay pass. Peeked: reading changes nothing.";
+        paths[kReport]["get"]["parameters"][0]["name"] = "id";
+        paths[kReport]["get"]["parameters"][0]["in"] = "path";
+        paths[kReport]["get"]["parameters"][0]["required"] = true;
+        paths[kReport]["get"]["parameters"][0]["schema"]["type"] = "string";
+        paths[kReport]["get"]["responses"]["200"]["description"] = "Frame interrupt statistics";
+        paths[kReport]["get"]["responses"]["404"]["description"] = "Emulator not found";
+
+        const char* kActive = "/api/v1/emulator/state/interrupts";
+        paths[kActive]["get"]["summary"] = "Get frame interrupt statistics (active emulator)";
+        paths[kActive]["get"]["tags"].append("Execution");
+        paths[kActive]["get"]["description"] =
+            "Same as /api/v1/emulator/{id}/state/interrupts for the only or selected emulator.";
+        paths[kActive]["get"]["responses"]["200"]["description"] = "Frame interrupt statistics";
+        paths[kActive]["get"]["responses"]["400"]["description"] = "Several emulators running: use the {id} form";
+        paths[kActive]["get"]["responses"]["404"]["description"] = "No emulator";
+    }

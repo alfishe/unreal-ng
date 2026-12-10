@@ -5913,6 +5913,9 @@ namespace PythonBindings
             .def("contention_state", [](Emulator& self) -> py::object {
                 return StateNodeToPy(DeviceState::Contention(self.GetContext()));
             }, "Memory contention report: rule, switch, interface, contended slots, per-kind waits while debugging")
+            .def("interrupts_state", [](Emulator& self) -> py::object {
+                return StateNodeToPy(DeviceState::Interrupts(self.GetContext()));
+            }, "Frame INT pulse statistics: raised, accepted, retriggered, missed by reason, masked, latency, tracking")
 
             // General Sound card (GS design §11.6). All actions mirror the
             // host-port semantics - each flushes the coprocessor to the

@@ -5,7 +5,7 @@ table in the feature document. State: `todo` / `in progress` / `done`.
 
 | Step | Feature | What | Depends on | Hot path | State |
 |:--|:--|:--|:--|:--|:--|
-| 1 | F4 | Counters: `IntPulseStats`, the per-frame pulse latch (`_pulse`), edge / expiry / accept (`NoteInterruptAccepted`) / NMI / rollover / `BeginFrame` for wrapping windows / reset on restore; TTD replay excluded; state report field | — | yes: A/B `BM_HostFrame_*`, `BM_Prof_*` | todo |
+| 1 | F4 | Counters: `IntPulseStats`, the per-frame pulse latch (`_pulse`), edge / expiry / accept (`NoteInterruptAccepted`) / NMI / rollover / `BeginFrame` for wrapping windows / reset on restore; TTD replay excluded; state report field | — | yes: A/B `BM_HostFrame_*`, `BM_Prof_*` | done (instructions +0.001-0.004 %, [04 §7.1](04-interrupt-diagnostics.md#71-cost-of-step-1-measured-2026-12-10)) |
 | 2 | F4 | `IntDiagnostics`: events ring, guards, buckets, `late`; `irq` verb on all planes | 1 | capture only | todo |
 | 3 | F3 | Section timer: accumulated clock (survives a speed change), percentiles at read time, budget, `over_budget`, period sections, `max_tstate_abs`; Inspeccy spans file import (re-entry and page differences reported) | — | per pass + one add per frame: `BM_Prof_*` with timer on | todo |
 | 4 | F2 | Shared check evaluator (`debugger/checks/`), L3 experiment moved onto it, L3 tests unchanged | — | no | todo |

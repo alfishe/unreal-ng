@@ -609,6 +609,11 @@ def gui_call(method: str, target: str = "", **params) -> dict:
     def history_clear(self, device: str) -> dict: ...
     def history_pause(self, device: str, paused: bool = True) -> dict: ...  # hold / go on
 
+    def interrupts_state(self) -> dict:
+        """Frame INT pulse statistics: tracking (ula/source/rzx), accepted_total, raised, accepted,
+        retriggered, missed, missed_by_reason {di, di_halt, ei_shadow, iff1_set, nmi}, masked,
+        latency {min, max, mean} T-states or None"""
+
     def contention_state(self) -> dict:
         """Memory contention report: rule (none/ula48/ula128/gatearray), applicable, switch,
         effective, memory_interface, io_rule, slots[4] (mapping, contended), the +2A/+3

@@ -746,6 +746,7 @@ GET  /api/v1/emulator/{id}/network/frames      The Ethernet gateway's frame capt
 POST /api/v1/emulator/{id}/network/frame       {"link": "isa2.eth", "hex": "..."} - a frame towards a card at the next frame boundary (a tool edit while TTD records)
 POST /api/v1/emulator/{id}/control/isa         {"action": "io_read|io_write|io_peek|mem_read|mem_write|mem_peek|reset|latch|journal_clear|journal_on|journal_off", "slot": 1|2, "address": "#30A", "value": n} - one ISA cycle at a 20-bit address (an empty slot reads #FF), a RESET DRV pulse or a latch write; a tool edit while TTD records
 GET  /api/v1/emulator/{id}/state/contention    Memory contention: rule, switch, effective, interface, I/O rule, contended slots, per-kind waits (debug mode)
+GET  /api/v1/emulator/{id}/state/interrupts    Frame INT pulses: tracking, raised, accepted, retriggered, missed by reason, masked, latency
 ```
 
 The ZX DLSS de-flicker blends frames that flicker between two pictures (a

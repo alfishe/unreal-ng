@@ -571,6 +571,8 @@ public:
     // Memory contention (implementation: api/state_device_api.cpp, core DeviceState::Contention)
     ADD_METHOD_TO(EmulatorAPI::getStateContention, "/api/v1/emulator/{id}/state/contention", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::getStateContentionActive, "/api/v1/emulator/state/contention", drogon::Get);
+    ADD_METHOD_TO(EmulatorAPI::getStateInterrupts, "/api/v1/emulator/{id}/state/interrupts", drogon::Get);
+    ADD_METHOD_TO(EmulatorAPI::getStateInterruptsActive, "/api/v1/emulator/state/interrupts", drogon::Get);
     // endregion Audio State
 
     // region Debug Commands (implementation: api/debug_api.cpp)
@@ -2017,6 +2019,10 @@ void findMemory(const drogon::HttpRequestPtr& req, std::function<void(const drog
     void getStateContention(const drogon::HttpRequestPtr& req,
                             std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
     void getStateContentionActive(const drogon::HttpRequestPtr& req,
+                                  std::function<void(const drogon::HttpResponsePtr&)>&& callback) const;
+    void getStateInterrupts(const drogon::HttpRequestPtr& req,
+                            std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
+    void getStateInterruptsActive(const drogon::HttpRequestPtr& req,
                                   std::function<void(const drogon::HttpResponsePtr&)>&& callback) const;
 
     void getStateAudioAYActive(const drogon::HttpRequestPtr& req,

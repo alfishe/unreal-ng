@@ -1266,6 +1266,7 @@ emulator instance, which the WebSocket `instances` topic announces, so the catal
 | Ethernet frames (capture / inject) | `network frames [link] [file.pcap]`, `network frame <link> <hex>` | `GET /network/frames`, `POST /network/frame` | `network_frames(link, n)`, `network_inject_frame(link, hex)` | `network_frames(link, last)`, `network_frames_pcap()`, `network_inject_frame()` | `invoke_api` |
 | ISA cycle / RESET pulse / latch | `isa io\|mem <slot> <addr> [v]`, `isa peek`, `isa reset`, `isa latch <v>` | `POST /control/isa` | `isa_io_read(slot, addr)` .. `isa_reset()` | `isa_io_read(slot, addr)` .. `isa_reset()` | `invoke_api` POST `/control/isa` |
 | Memory contention | `state contention` | `GET /state/contention` | `contention_state()` | `contention_state()` | `contention` |
+| Frame interrupts | `state interrupts` | `GET /state/interrupts` | `interrupts_state()` | `interrupts_state()` | `interrupts` |
 | Static port map & routing | `ports` | `GET /ports` | `ports_map()` | `ports_map()` | `ports` |
 | Paging latches + bank table (the Sprinter: a `sprinter` block with the four windows; its fast RAM reads as page type `cache`) | `paging` | `GET /state/paging` | `paging_state()` | `paging_state()` | `paging` |
 
@@ -1330,6 +1331,18 @@ slot; `off`: 3.5 MHz; `contention_off`: turbo with the `contention` feature off)
 `total`, each with `fetch` / `read` / `write` / `io` (`accesses`,
 `wait_t`) and their sums. Without debug mode `statistics` is a string
 saying so - the fast interfaces count nothing.
+
+**Frame interrupts report** (`state interrupts`; whether the program takes the frame INT): the machine's INT is a
+level raised again at every instruction boundary inside its window, so a handler shorter than the pulse is taken twice
+(as on a real Pentagon); the report counts one pulse a frame. `tracking` (`ula`: counted; `source`: the machine's own
+interrupt logic decides INT - TS-Conf, Next, Sprinter... - and nothing is counted; `rzx`: an RZX recording forces the
+acceptances), `accepted_total` (every maskable acknowledge), `raised` (frames whose pulse rose), `accepted` (taken at
+least once), `retriggered` (taken again inside the same window), `missed` (the window ended untaken) with
+`missed_by_reason`: `di` (interrupts off), `di_halt` (off while halted), `ei_shadow` (the window ended right after EI
+or a DD / FD prefix), `iff1_set` (interrupts on yet not taken), `nmi` (an NMI dropped the pending pulse); `masked`
+(frames whose INT was masked: a ZX-Poly slave), `latency` (`min` / `max` / `mean` T-states from the rise to the first
+acknowledge, null before one). Counted since power-on (a reset does not clear them); a TTD replay pass counts nothing,
+and a restored state does not report a false miss for the frame it left.
 
 Examples:
 

@@ -352,6 +352,15 @@ std::string ExecutionSummary(const StateNode& report)
     return Text(report, "phase") + ", " + Text(report, "intent");
 }
 
+std::string InterruptsSummary(const StateNode& report)
+{
+    auto count = [&report](const char* key) {
+        const StateNode* v = report.find(key);
+        return v != nullptr && v->kind == StateNode::Kind::Int ? std::to_string(v->i) : std::string("0");
+    };
+    return Text(report, "tracking") + ", " + count("missed") + " missed of " + count("raised");
+}
+
 std::string ContentionSummary(const StateNode& report)
 {
     return "rule " + Text(report, "rule") + ", " + Text(report, "memory_interface");
@@ -394,6 +403,7 @@ const std::vector<ReportEntry>& CatalogEntries()
         {"execution", "Execution arbiter", "state/execution", "state execution", "execution_state", "execution", &Execution, nullptr, &ExecutionSummary},
         {"screen", "Screen", "state/screen", "state screen", "screen_state", "screen", &BuildScreen, nullptr, nullptr},
         {"contention", "Memory contention", "state/contention", "state contention", "contention_state", "contention", &Contention, nullptr, &ContentionSummary},
+        {"interrupts", "Frame interrupts", "state/interrupts", "state interrupts", "interrupts_state", "interrupts", &Interrupts, nullptr, &InterruptsSummary},
         {"slots", "ZX-bus slots", "slots", "slots", "slots_state", "slots", &Slots, nullptr, nullptr},
         {"ay", "AY sound chips", "state/audio/ay", "state audio ay", "audio_ay_state", "audio_ay", &Ay, &HasAyChip, nullptr},
         {"fm", "TurboSound FM", "state/audio/fm", "state audio fm", "audio_fm_state", "audio_fm", &Fm, nullptr, nullptr},

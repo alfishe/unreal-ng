@@ -3,7 +3,7 @@
 Design: [README.md](README.md). Steps, dependencies and states: [plan.md](plan.md) (the step table there is the
 source; this list follows it).
 
-- [ ] 1. F4 interrupt counters: the per-frame pulse latch, edge / expiry / accept / NMI / rollover / wrapping windows
+- [x] 1. F4 interrupt counters: the per-frame pulse latch, edge / expiry / accept / NMI / rollover / wrapping windows
 - [ ] 2. F4 event capture, guards, `irq` verb
 - [ ] 3. F3 section timer: accumulated clock, percentiles, budgets, period sections
 - [ ] 4. F2 shared check evaluator (L3 experiments moved onto it)

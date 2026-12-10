@@ -1196,6 +1196,9 @@ void Core::AdjustFrameCounters()
         return;
     /// endregion </Input parameters validation>
 
+    // A frame INT pulse still open at the frame end ended untaken (an instruction carried t past both ends)
+    _z80->NotePulseRollover();
+
     // Update frame stats
     _state->frame_counter++;
     PublishBoundaryFrame();

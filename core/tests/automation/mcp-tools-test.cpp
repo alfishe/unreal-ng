@@ -2298,6 +2298,40 @@ TEST_F(McpTools_Test, InspectState_ContentionAspect)
     EXPECT_NE(result.text.find("last frame 1200 contended accesses, 3400 T waited"), std::string::npos) << result.text;
 }
 
+TEST_F(McpTools_Test, InspectState_InterruptsAspect)
+{
+    Json::Value report;
+    report["available"] = true;
+    report["tracking"] = "ula";
+    report["raised"] = 50;
+    report["accepted"] = 48;
+    report["retriggered"] = 3;
+    report["missed"] = 2;
+    report["missed_by_reason"]["di"] = 1;
+    report["missed_by_reason"]["di_halt"] = 0;
+    report["missed_by_reason"]["ei_shadow"] = 0;
+    report["missed_by_reason"]["iff1_set"] = 0;
+    report["missed_by_reason"]["nmi"] = 1;
+    report["masked"] = 0;
+    report["latency"]["min"] = 1;
+    report["latency"]["max"] = 23;
+    _caller->routes["GET /api/v1/emulator/emu-1/state/interrupts"] = {200, report};
+
+    Json::Value args;
+    Json::Value aspects(Json::arrayValue);
+    aspects.append("interrupts");
+    args["aspects"] = aspects;
+    mcp::ToolResult result = RunTool(*_registry, "inspect_state", args, *_caller);
+
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_TRUE(_caller->Saw("GET", "/api/v1/emulator/emu-1/state/interrupts"));
+    EXPECT_EQ(result.structured["interrupts"]["missed"].asUInt(), 2u);
+    EXPECT_NE(result.text.find("[interrupts] ula: raised 50, accepted 48, retriggered 3, missed 2 (di 1, di_halt 0, "
+                               "ei_shadow 0, iff1_set 0, nmi 1), masked 0, latency 1..23 T"),
+              std::string::npos)
+        << result.text;
+}
+
 TEST_F(McpTools_Test, InspectState_DeviceAspect_UnavailableIsReportedNotFatal)
 {
     Json::Value err;

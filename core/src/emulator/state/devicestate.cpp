@@ -2090,6 +2090,42 @@ StateNode CountersNode(const ContentionCounters& c)
 }
 }  // namespace
 
+StateNode Interrupts(EmulatorContext* context)
+{
+    const Z80* z80 = context && context->pCore ? context->pCore->GetZ80() : nullptr;
+    if (!z80)
+        return Unavailable("no emulator");
+    const Z80::IntPulseStats& s = z80->PulseStats();
+    StateNode ret = StateNode::Object();
+    ret["available"] = true;
+    const char* tracking = context->HasStepWork(EmulatorContext::kStepWorkRzx)               ? "rzx"
+                           : context->HasStepWork(EmulatorContext::kStepWorkInterruptSource) ? "source"
+                                                                                               : "ula";
+    ret["tracking"] = tracking;
+    ret["accepted_total"] = z80->interruptsAccepted;
+    ret["raised"] = s.raised;
+    ret["accepted"] = s.accepted;
+    ret["retriggered"] = s.retriggered;
+    ret["missed"] = s.missed;
+    StateNode& reasons = ret["missed_by_reason"] = StateNode::Object();
+    reasons["di"] = s.missedDi;
+    reasons["di_halt"] = s.missedDiHalt;
+    reasons["ei_shadow"] = s.missedEiShadow;
+    reasons["iff1_set"] = s.missedIff1Set;
+    reasons["nmi"] = s.missedNmi;
+    ret["masked"] = s.masked;
+    if (s.accepted)
+    {
+        StateNode& latency = ret["latency"] = StateNode::Object();
+        latency["min"] = s.latencyMin;
+        latency["max"] = s.latencyMax;
+        latency["mean"] = static_cast<double>(s.latencySum) / static_cast<double>(s.accepted);
+    }
+    else
+        ret["latency"] = StateNode();
+    return ret;
+}
+
 StateNode Contention(EmulatorContext* context)
 {
     UlaContention* ula = context ? context->pUlaContention : nullptr;
