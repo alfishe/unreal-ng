@@ -11,6 +11,8 @@ The build directory is cmake-build-<san> of this checkout (tools/sanitize/config
 with tools/build/build.sh <binary>. The shards run through the machine's test pool (tools/build/slot.sh test, which
 lowers their priority), each with its own log in the output folder (default scratch/sanitize/<san>-full/, emptied
 first; scratch/sanitize/<san>-qt/ for unreal-qt-tests, run with QT_QPA_PLATFORM=offscreen).
+The core-tests shards are dealt by the times of the previous full run of the same build and tier (bin/test-times or
+bin/test-times-long; round-robin the first time, with --filter or --copies).
 The summary goes to the terminal and to summary.txt there:
 
 - the exit status of each shard, the tests passed, the tests failed;
@@ -35,6 +37,7 @@ Linux: the build and the tests under setarch -R (TSan's fixed shadow layout and 
 Guide: docs/testing/sanitizers.md
 """
 import argparse
+import glob
 import os
 import platform
 import re
@@ -148,6 +151,16 @@ def run_shards(args, binary, out):
     processes = args.copies or args.shards
     if not args.copies:
         env['GTEST_TOTAL_SHARDS'] = str(args.shards)
+    # core-tests deals its shards by the times of the previous run of the same binary and tier (TestSchedule, as
+    # test.sh does): dealt round-robin, the TSan long tier's 24 shards ended between 17.7 and 61.4 min, dealt by the
+    # times between 35.6 and 39.9 (Linux build host, 2026-12-09)
+    times = scheduled_times(args, binary)
+    dealt_by_times = bool(times) and bool(glob.glob(os.path.join(times, 'current', '*.txt')))
+    if times:
+        env['UNREAL_TEST_TIMES'] = times
+        shutil.rmtree(os.path.join(times, 'next'), ignore_errors=True)
+    else:
+        env.pop('UNREAL_TEST_TIMES', None)
     extra = ['--gtest_filter=' + args.filter] if args.filter else []
     if args.repeat > 1:
         extra.append('--gtest_repeat=%d' % args.repeat)
@@ -174,17 +187,42 @@ def run_shards(args, binary, out):
 
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, stop)
+    # Polled, not waited in order: each shard's own end time goes into the summary
     results = {}
+    durations = {}
     deadline = started + args.shard_timeout
-    for k, proc, log in shards:
-        try:
-            results[k] = proc.wait(timeout=max(1, deadline - time.time()))
-        except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, 9)
-            proc.wait()
-            results[k] = 'timeout'
-        log.close()
-    return results, time.time() - started
+    running = list(shards)
+    while running:
+        for item in list(running):
+            k, proc, log = item
+            rc = proc.poll()
+            if rc is None and time.time() >= deadline:
+                os.killpg(proc.pid, 9)
+                proc.wait()
+                rc = 'timeout'
+            if rc is not None:
+                results[k] = rc
+                durations[k] = time.time() - started
+                log.close()
+                running.remove(item)
+        if running:
+            time.sleep(1)
+    # This run's times become the next run's deal once every shard wrote its file (a crashed shard writes none)
+    if times:
+        written = glob.glob(os.path.join(times, 'next', 'shard-*.txt'))
+        if len(written) == processes:  # a report's exit status (66) still wrote its times
+            shutil.rmtree(os.path.join(times, 'current'), ignore_errors=True)
+            os.rename(os.path.join(times, 'next'), os.path.join(times, 'current'))
+    return results, time.time() - started, durations, dealt_by_times
+
+
+def scheduled_times(args, binary):
+    """The times folder of a scheduled run (None: GoogleTest's own sharding): core-tests shards, no filter (the
+    binary ignores the times under an explicit filter), one per sanitizer build and tier"""
+    if args.copies or args.filter or args.binary != 'core-tests':
+        return None
+    long_tier = os.environ.get('UNREAL_LONG_TESTS') == '1'
+    return os.path.join(os.path.dirname(binary), 'test-times' + ('-long' if long_tier else ''))
 
 
 def short_site(line):
@@ -192,7 +230,7 @@ def short_site(line):
     return re.sub(r'\S*/((?:core|lib|unreal-qt|apps|debuggers)/)', r'\1', line.strip())
 
 
-def summarize(args, results, seconds, out):
+def summarize(args, results, seconds, out, durations=None, dealt_by_times=False):
     passed = 0
     failed = {}
     sites = {}
@@ -246,6 +284,11 @@ def summarize(args, results, seconds, out):
                                                     ', '.join('%s x%d' % (rc, n) for rc, n in sorted(
                                                         codes.items(), key=lambda kv: str(kv[0])))),
              'tests passed: %d, failed: %d' % (passed, len(failed))]
+    if durations and not args.copies:
+        ends = sorted(durations.values())
+        dealt = 'by the previous run\'s times' if dealt_by_times else 'round-robin (GoogleTest)'
+        lines.insert(2, 'shard ends: first %.1f, median %.1f, last %.1f min; dealt %s' % (
+            ends[0] / 60, ends[len(ends) // 2] / 60, ends[-1] / 60, dealt))
     lines += ['  FAILED %s' % name for name in sorted(failed)]
     if args.copies or args.repeat > 1:
         lines.append('runs per test (passed / failed):')
@@ -287,8 +330,8 @@ def main():
     if os.path.isdir(out):
         shutil.rmtree(out)
     os.makedirs(out)
-    results, seconds = run_shards(args, binary, out)
-    return summarize(args, results, seconds, out)
+    results, seconds, durations, dealt_by_times = run_shards(args, binary, out)
+    return summarize(args, results, seconds, out, durations, dealt_by_times)
 
 
 if __name__ == '__main__':

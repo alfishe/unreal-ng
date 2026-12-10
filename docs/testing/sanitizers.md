@@ -290,6 +290,11 @@ settings below (suppressions, the matched ones printed, `halt_on_error=0`, the d
 `setarch -R` on Linux, `UNREAL_TEST_TIME_SCALE=5`) and prints one summary: shard exit codes, failed tests, every report
 site with its count, and which suppressions matched how often (an entry that never matches over full runs on both hosts
 is stale). Logs and `summary.txt` in `scratch/sanitize/tsan-full/`; exit status 0 only when clean.
+The `core-tests` shards are dealt by the times of the previous full run of the same build and tier (as `test.sh`
+deals them: `UNREAL_TEST_TIMES` = `bin/test-times` or `bin/test-times-long` of the sanitizer build; the first run, a
+`--filter` or `--copies` deal round-robin), and the summary gives when the first, the median and the last shard ended.
+TSan long tier on the Linux build host, 24 shards, 2026-12-09: round-robin 61 min (shards ended 17.7 to 61.4 min),
+dealt by times 40 min (35.6 to 39.9 min).
 `--binary unreal-qt-tests` runs the Qt front end's tests the same way (offscreen, `scratch/sanitize/<san>-qt/`). Qt's
 libraries are not instrumented: a queued call's hand-over between threads (`QMetaObject::invokeMethod` with
 `Qt::QueuedConnection`) is invisible to TSan, and `tsan.supp` H anchors those reports on the helper that builds the
