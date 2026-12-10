@@ -173,9 +173,9 @@ private:
     DivergenceFrame CaptureCurrentFrame();
 
     // -------------------------------------------------------------
-    // RAM digest — hashes every RAM page the model has. Matches the
-    // Sprint 0 benchmark's HashRAM pattern so divergence numbers are
-    // directly comparable.
+    // RAM digest — hashes every RAM page the model has, page by page as
+    // ExtractHashesFromTimeline does with a checkpoint's RAM (the harness's
+    // own bulk digest: compared with those only, not with engine hashes).
     // -------------------------------------------------------------
     uint64_t HashRamInUse() const;
 
