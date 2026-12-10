@@ -1,0 +1,41 @@
+# Inspeccy borrowings: plan
+
+Design: [README.md](README.md). Every step lands with its tests, its plane docs and, for hot-path steps, its A/B
+table in the feature document. State: `todo` / `in progress` / `done`.
+
+| Step | Feature | What | Depends on | Hot path | State |
+|:--|:--|:--|:--|:--|:--|
+| 1 | F4 | Counters: `IntPulseStats`, the per-frame pulse latch (`_pulse`), edge / expiry / accept (`NoteInterruptAccepted`) / NMI / rollover / `BeginFrame` for wrapping windows / reset on restore; TTD replay excluded; state report field | — | yes: A/B `BM_HostFrame_*`, `BM_Prof_*` | todo |
+| 2 | F4 | `IntDiagnostics`: events ring, guards, buckets, `late`; `irq` verb on all planes | 1 | capture only | todo |
+| 3 | F3 | Section timer: accumulated clock (survives a speed change), percentiles at read time, budget, `over_budget`, period sections, `max_tstate_abs`; Inspeccy spans file import (re-entry and page differences reported) | — | per pass + one add per frame: `BM_Prof_*` with timer on | todo |
+| 4 | F2 | Shared check evaluator (`debugger/checks/`), L3 experiment moved onto it, L3 tests unchanged | — | no | todo |
+| 5a | F2 | `BreakpointManager`: the `stopsDirectRun` tap flag and the direct-run stop request (a sink-owned tap may end a direct run that skips breakpoints); `BreakpointTapStop_Test` | — | tap resolve only: `BM_HostFrame_*_Debug` A/B with one tap armed | todo |
+| 5 | F2 | Plan engine: parser, validator, executor (taps for `until_pc` / `call`), report; `plan` verb on all planes | 4, 5a (1, 3 for their metrics) | no: A/B with the module linked, no plan | todo |
+| 6 | F2 | `unreal-qt --headless --plan plan.json [--plan-out]` (exit 0 / 9); the plan's artifact path policy (never beside an input, no aliases) | 5 | no | todo |
+| 7 | F2 | Headless plan cases in `tools/verification/headless/test_headless_runner.py`; determinism (two runs, identical report and artifacts) and split-run equivalence through `checkpoint` | 6 | no | todo |
+| 8 | F7 | Compare library + `unreal-ssim`, `unreal-wavcmp` (port with notice); plan `expect_screen {similar}` | — (5 for the plan op) | no | todo |
+| 9 | F2 | Acceptance: ATE 60 s through `--headless --plan` (capture at fixed frames, `missed_interrupts` recorded); one-off Inspeccy cross-check by SSIM recorded | 6, 8 | no | todo |
+| 10 | F3 | Profile: path trie (`paths`), `folded` / `speedscope` exports | — | profile-on only: `BM_Prof_*` paths off / on | todo |
+| 11 | F6 | Invariants: rule loader, taps / subscriber, write-before-read bitmap, records ring, `invariants` verb; `fail` fails a running plan | 5a | no (existing taps) | todo |
+| 12 | F5 | Peephole analyzer: classifier, sites, pairs, report, replay mode | — | analyzer-on only | todo |
+| 13 | F8 | Skill package + installer + link test; agent A/B (POC 057 harness) | 5, 3, 2 | no | todo |
+| 14 | F9 | Deferred: decide when a project asks for it | — | no | todo |
+| 15 | F1 | Deferred: Qt-free `unreal-run`, when CI without Qt, mass runs or port-free runs need it ([01 §0](01-headless-runner.md#0-why-deferred-and-what-is-done-instead)) | 5 | no | deferred |
+
+## Order
+
+1. **Quick wins first.** Steps 1 and 3 are small, self-contained and immediately useful in the GUI and on the
+   planes. Step 1 is the most delicate hot-path change of the set: the INT pulse is a level re-raised at every
+   boundary inside the window ([F4 §2](04-interrupt-diagnostics.md#2-the-classic-interrupt-path-today)), so its
+   tests (retrigger, wrapping window, NMI, restore, RZX) come with the code, not after.
+2. **The runner chain**: 4 → 5a → 5 → 6 → 7, then 9 once 8 is in.
+3. **The rest** as independent work: 10, 11, 12, then 13.
+
+## Per-step checks (from AGENTS.md)
+
+- `core/` changes: `tools/build/build.sh` with zero warnings and `tools/build/test.sh`. MCP changes: also
+  `tools/verification/mcp/run_all.py --launch …`. Before landing: the gcc Linux check `docker/linux/build.sh --test`.
+- Docs: `command-interface.md` row, module doc, plane docs in the same change; `python3 tools/fix-absolute-paths.py
+  --path <files>`.
+- Hot path (steps 1, 3, 5a, 10, 12): the A/B table in the feature document, 20 rounds, interleaved and reversed, with
+  an A/A beside it and the load recorded.

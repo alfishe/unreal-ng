@@ -1,0 +1,97 @@
+# F5. Peephole hints from executed code
+
+Part of [Inspeccy borrowings](README.md). Priority P2. An analyzer with a CPU-step subscriber: free when off
+through the existing gate.
+
+## 1. Goal
+
+Point at instructions that, **on every execution observed**, did work the code did not need:
+- loaded a value a register already held;
+- loaded a value another register held;
+- loaded old ± 1 / 2 (could be INC / DEC);
+- `ld b,n : ld c,m` (could be `ld bc,nm`);
+- `or a` / `and a` with carry already clear;
+- `call X : ret` (could be `jp X`);
+- `ld de,nn` where only one half changes;
+- `inc de` where the carry into the high byte never happens.
+
+A static pass cannot decide most of these; the executed values can. Findings are ranked by the T-states they would
+save (executions × saving), so the report starts with what matters.
+
+Inspeccy's `peephole.cpp` does this over its trace stream. We do it live (or during a TTD replay pass) as an
+analyzer.
+
+## 2. Design
+
+`PeepholeAnalyzer` (`core/src/debugger/analyzers/peephole/`), analyzer id `peephole`, off by default.
+- **Hook**: `AnalyzerManager::subscribeCPUStep` (raw function pointer, called per instruction start with `pc`),
+  subscribed **idle-tolerant**: a subscriber that needs a step per halted idle fetch turns off the HALT fast path
+  (`hasIdleStepSubscribers`). With no subscriber the CPU's existing `hasCPUStepSubscribers()` gate keeps the step
+  free.
+- **Interrupts break pairs.** The acknowledge is not a CPU step, so the handler's first instruction would look like
+  the successor of the interrupted one. The analyzer reads `interruptsAccepted` (and the NMI count) at each step.
+  When either moved, the pair link is cut and the next instruction starts fresh.
+- **What it keeps per step**: the previous instruction's address, page, opcode bytes (up to 4, peeked without side
+  effects) and the registers before and after it. The "after" values come from the next step's entry: the
+  analyzer evaluates instruction N when the step for N+1 arrives, so no post-step hook is needed.
+- **Decode**: a small table-driven classifier for the opcodes the rules care about (LD r,n; LD r,r'; LD rr,nn;
+  INC / DEC rr; OR A / AND A; CALL / RET). Everything else is skipped after one table lookup. The disassembler is
+  not used on the hot path.
+- **Sites**: an open-addressed table keyed by (page, address), preallocated (`max_sites`, default 65,536). For each
+  rule it counts executions and how many times the pattern held. A full table counts `dropped_sites` and adds no
+  new sites.
+- **Linking pairs**: as in Inspeccy, a pair rule records `adj` (the first fell through into the second) or
+  `path/N`, where N is the number of distinct predecessors of the second instruction seen in the run. `path/1`
+  means a single caller and is nearly as good as `adj`.
+- **Consistency**: by default the report shows only findings that held on every execution (`min_ratio` 1.0).
+- **Read time**: symbolize, compute savings with the model's own T-state table (contention excluded, which is
+  stated in the report), sort, filter by `profile` (`speed`, `size`, `both`), JSON and text.
+
+What a finding does not prove (stated in the report):
+- the instruction may matter on a path that did not execute;
+- its flags may matter;
+- it may be data for self-modifying code;
+- its timing may matter (raster code, a delay loop).
+
+**Self-modifying code.** A site whose bytes are written during the run is flagged `smc` and excluded by default.
+The memory tracker's facts would tell this, but only at tracker level `facts` (the debug memory path plus 16 bytes
+per byte of memory), which is far too heavy for this analyzer. Instead:
+- each candidate site keeps the opcode bytes it was classified with;
+- at read time (and at most once per frame for the candidates), the bytes are re-peeked;
+- a site whose bytes differ, or whose bytes were seen differently on two executions, is flagged.
+
+This catches code patched between executions, which is the case that matters for a hint. It does not catch a write
+that restores the same bytes.
+
+## 3. Offline mode
+
+The analyzer also runs during a TTD replay pass: analyzers are told about replay passes and check
+`ttdReplayActive` themselves. A user can record once and then ask for peephole hints over the whole recording,
+with no live cost. This is the same pattern the access trace uses.
+
+## 4. Cost
+
+| State | Cost |
+|:--|:--|
+| Off | nothing: no subscriber |
+| On | the subscriber call (raw pointer, ~2-3 ns) + a register copy (~30 bytes) + one table lookup; the classified opcodes add a site lookup and a few compares. Expected 5-15 ns per instruction (measured, reported, not gated: a diagnostic mode) |
+| Memory | `max_sites` × about 64 bytes (4 MiB by default), allocated at start |
+
+Proof: `BM_Prof_*` with the analyzer on, recorded in this document.
+
+## 5. Planes
+
+`peephole start [profile=] [min_ratio=] [max_sites=]`, `peephole stop`, `peephole report [top=] [profile=]`,
+`peephole reset` on every plane; MCP `peephole` {action}; REST `/peephole/...`; WebSocket calls.
+Headless: the same verbs in Lua.
+
+## 6. Tests
+
+| Test | What |
+|:--|:--|
+| `PeepholeRules_Test` (ROM-free, in-RAM code) | one routine per rule, executed 100 times: each rule fires with the expected saving; a variant where the pattern holds 99 of 100 times does not show at `min_ratio` 1.0 and does at 0.9 |
+| Pairs | `adj` vs `path/1` vs `path/3` with a jump table feeding the second instruction |
+| SMC | a site rewritten as data is flagged and excluded |
+| Replay | the same findings from a live run and from a TTD replay of it |
+| Off | no subscriber registered after stop (the gate returns to zero) |
+| Cross-check (one-off) | the same 48K program in Inspeccy `--optimize-out` and here: the same sites for the rules both have |
