@@ -96,6 +96,7 @@ class TrackFormatSpec:
     sector_size_codes: list[int] = field(default_factory=list)
     sector_cylinders: list[int] = field(default_factory=list)
     sector_heads: list[int] = field(default_factory=list)
+    head: int | None = None  # H of every ID field without a per-sector override (None: the physical side)
     id_only: list[int] = field(default_factory=list)
     sector_data_lengths: list[int] = field(default_factory=list)
     index_mark: bool = False
@@ -111,8 +112,9 @@ class TrackFormatSpec:
 
     @classmethod
     def trdos(cls, order: list[int] | None = None, count: int = 16) -> "TrackFormatSpec":
-        """The legacy TR-DOS layout: 16 x 388 bytes + 42 bytes end gap = 6250"""
-        return cls(sector_numbers=[order[i] if order else i + 1 for i in range(count)])
+        """The legacy TR-DOS layout: 16 x 388 bytes + 42 bytes end gap = 6250. H = 0 on both sides: TR-DOS' FORMAT
+        writes head 0 on the second side too"""
+        return cls(sector_numbers=[order[i] if order else i + 1 for i in range(count)], head=0)
 
     @classmethod
     def ibm(cls, sectors: int, size_code: int, first_sector: int = 1, gap3: int = 0x2A,
@@ -512,7 +514,7 @@ class Track:
 
         for i, number in enumerate(spec.sector_numbers):
             c = spec.sector_cylinders[i] if i < len(spec.sector_cylinders) else cylinder
-            h = spec.sector_heads[i] if i < len(spec.sector_heads) else side
+            h = spec.sector_heads[i] if i < len(spec.sector_heads) else (side if spec.head is None else spec.head)
             put(gap * spec.gap_pre_id)
             sync_and_mark(IDAM)
             id_start = pos - 1
