@@ -1176,6 +1176,11 @@ times. Run one after the other before the shards, they took 9 s on macOS, 30 s o
 than the core-tests shards themselves there. On Windows every process writes a GoogleTest XML report to
 `test-results/` beside the binary (unless `GTEST_OUTPUT` is set), and the runner ends with the failed tests of each
 failed process, or "no report" for a crash; the processes' own output reaches a redirected log (it was lost before).
+**A hung test fails the run instead of holding it.** A process still running after `UNREAL_TEST_TIMEOUT` seconds
+(default 900, 3600 with `UNREAL_LONG_TESTS=1`) is killed and named "timed out"; on macOS and Linux the runner prints
+its threads' stacks first (`sample`, `gdb`), so the report shows where it hung (a hang held a build host's test slot
+for 18 minutes before, 2026-12-09).
+
 `test.sh` / `test-parallel`, warm runs, 2026-11-29:
 
 | Host | Serial before the shards | Beside the shards |

@@ -23,6 +23,9 @@
 # Windows (NUMBER_OF_PROCESSORS). Overshooting slightly is harmless - the OS
 # timeslices the extra shards - so no efficiency-class weighting is applied.
 #
+# A process still running after UNREAL_TEST_TIMEOUT seconds (default 900; 3600 with UNREAL_LONG_TESTS=1) is killed
+# and the run fails naming it "timed out" (the bash runner also prints its threads' stacks; Windows has no stock tool).
+#
 # Requirements:
 #   - Tests must be isolated (no shared global state between tests)
 #   - Tests must not write to fixed temp file paths
@@ -148,11 +151,28 @@ for ($i = 0; $i -lt $Shards; $i++) {
     $shardInfo += New-Object PSObject -Property @{ Index = $i; Proc = $proc }
 }
 
+# A hung test held the run until somebody killed it: past UNREAL_TEST_TIMEOUT seconds every process still running is
+# killed and the run fails naming it (2026-12-09, a machine parked for good after a lost stop)
+$timeout = if ($env:UNREAL_TEST_TIMEOUT) { [int]$env:UNREAL_TEST_TIMEOUT } elseif ($env:UNREAL_LONG_TESTS -eq '1') { 3600 } else { 900 }
+$deadline = (Get-Date).AddSeconds($timeout)
+
 # Wait for every shard and track its exit code (nonzero = failed or crashed)
 $failedShards = @()
 $failedLines = @()
 foreach ($shard in $shardInfo) {
-    $shard.Proc.WaitForExit()
+    $left = [int][Math]::Max(0, ($deadline - (Get-Date)).TotalMilliseconds)
+    if (-not $shard.Proc.WaitForExit($left)) {
+        $name = if ($shard.Index -is [int]) { "core-tests shard $($shard.Index)" } else { $shard.Index }
+        Write-Host "$name still running after $timeout s: killed"
+        # The process and what it started (taskkill /T: Process.Kill(true) needs .NET Core, not Windows PowerShell)
+        & taskkill.exe /F /T /PID $shard.Proc.Id | Out-Null
+        $shard.Proc.WaitForExit()
+        $failedShards += $shard.Index
+        $failedLines += "${name}: timed out after $timeout s"
+        $shard.Proc.Dispose()
+        continue
+    }
+    $shard.Proc.WaitForExit()  # the output streams too (the timed wait returns at the exit)
     if ($shard.Proc.ExitCode -ne 0) {
         $failedShards += $shard.Index
         $name = if ($shard.Index -is [int]) { "core-tests shard $($shard.Index)" } else { $shard.Index }

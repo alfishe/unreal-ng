@@ -30,6 +30,9 @@
 # comment above DetectShardCount to switch back to Apple Silicon P/E
 # weighted detection.
 #
+# A process still running after UNREAL_TEST_TIMEOUT seconds (default 900; 3600 with UNREAL_LONG_TESTS=1) has its
+# threads' stacks printed (sample on macOS, gdb on Linux) and is killed; the run fails naming it "timed out".
+#
 # Requirements:
 #   - Tests must be isolated (no shared global state between tests)
 #   - Tests must not write to fixed temp file paths
@@ -164,16 +167,81 @@ for i in $(seq 0 $((SHARDS-1))); do
     names+=("shard $i"); pids+=($!)
 done
 
+# A hung test held the run and the build host's test slot until somebody killed it (18 minutes before anyone looked,
+# 2026-12-09: a stop lost at the loop's attach parked the machine for good). Past UNREAL_TEST_TIMEOUT seconds
+# (default 900, 3600 with UNREAL_LONG_TESTS=1) every process still running has its threads' stacks printed and is
+# killed: the run fails with the place it hung
+TIMEOUT="${UNREAL_TEST_TIMEOUT:-$([ "${UNREAL_LONG_TESTS:-0}" = "1" ] && echo 3600 || echo 900)}"
+if ! [ "$TIMEOUT" -ge 1 ] 2>/dev/null; then
+    echo "Error: invalid UNREAL_TEST_TIMEOUT: $TIMEOUT"
+    exit 1
+fi
+TIMED_OUT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/unreal-test-timeouts.XXXXXX")
+
+# The threads' stacks of a hung process: sample on macOS, gdb on Linux (sudo -n when ptrace of a sibling is not allowed)
+DumpStacks() {
+    local pid=$1
+    case "$(uname -s)" in
+        Darwin)
+            sample "$pid" 2 2>/dev/null | sed -n '/^Call graph:/,/^Total number in stack/p' ;;
+        Linux)
+            if command -v gdb > /dev/null 2>&1; then
+                local args=(-p "$pid" -batch -nx -ex 'set pagination off' -ex 'thread apply all bt 40')
+                gdb "${args[@]}" 2>/dev/null | grep -E '^(Thread|#)' > "$TIMED_OUT_DIR/stacks" || true
+                [ -s "$TIMED_OUT_DIR/stacks" ] || sudo -n gdb "${args[@]}" 2>/dev/null | grep -E '^(Thread|#)' \
+                    > "$TIMED_OUT_DIR/stacks" || true
+                if [ -s "$TIMED_OUT_DIR/stacks" ]; then cat "$TIMED_OUT_DIR/stacks"; else echo "(gdb could not attach)"; fi
+            else
+                echo "(no gdb: no stacks)"
+            fi ;;
+        *)
+            echo "(no stack dump on this platform)" ;;
+    esac
+}
+
+Watchdog() {
+    local deadline=$((SECONDS + TIMEOUT)) k
+    while [ $SECONDS -lt $deadline ]; do
+        sleep 2
+        for k in "${!pids[@]}"; do kill -0 "${pids[$k]}" 2> /dev/null && continue 2; done
+        return 0  # everything finished
+    done
+    for k in "${!pids[@]}"; do
+        kill -0 "${pids[$k]}" 2> /dev/null || continue
+        touch "$TIMED_OUT_DIR/$k"
+        echo "=========================================="
+        echo "${names[$k]} (pid ${pids[$k]}) still running after ${TIMEOUT} s: its threads, then killed"
+        DumpStacks "${pids[$k]}"
+        echo "=========================================="
+        # The process first (it would go on to its exit once a child it waits for died), then what it had started
+        local children
+        children=$(pgrep -P "${pids[$k]}" 2> /dev/null || true)
+        kill -KILL "${pids[$k]}" 2> /dev/null || true
+        [ -z "$children" ] || kill -KILL $children 2> /dev/null || true
+    done
+}
+Watchdog &
+watchdog=$!
+
 # Wait for every process and track failures (a bare `wait` would return 0 even
 # when children failed, silently masking red test runs)
 failedShards=""
 for k in "${!pids[@]}"; do
-    if ! wait "${pids[$k]}"; then
+    status=0
+    wait "${pids[$k]}" || status=$?
+    # Timed out fails whatever the exit status (a killed child can let its parent still exit 0)
+    if [ -e "$TIMED_OUT_DIR/$k" ]; then
+        failedShards="$failedShards, ${names[$k]} (timed out)"
+        echo "${names[$k]} TIMED OUT"
+    elif [ "$status" -ne 0 ]; then
         failedShards="$failedShards, ${names[$k]}"
         echo "${names[$k]} FAILED"
     fi
 done
 failedShards="${failedShards#, }"
+kill "$watchdog" 2> /dev/null || true
+wait "$watchdog" 2> /dev/null || true
+rm -rf "$TIMED_OUT_DIR"
 
 # A shard that crashed wrote no times: keep the previous ones
 if [ "$TIMES" != "off" ] && [ -d "$TIMES/next" ] \
