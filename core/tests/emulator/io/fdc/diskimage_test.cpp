@@ -162,7 +162,7 @@ TEST_F(DiskImage_Test, TrdosFormat_SectorIndex)
         EXPECT_EQ(sector->dataOffset, i * LEGACY_SECTOR_BYTES + 70);
         EXPECT_EQ(sector->dataSize, 256);
         EXPECT_EQ(sector->cylinder(), 5);
-        EXPECT_EQ(sector->head(), 1);
+        EXPECT_EQ(sector->head(), 0) << "TR-DOS writes head 0 on the second side too";
         EXPECT_EQ(sector->number(), i + 1);
         EXPECT_EQ(sector->sizeCode(), 1);
         EXPECT_TRUE(sector->hasData);
@@ -220,7 +220,7 @@ TEST_F(DiskImage_Test, Interleave_Patterns)
             ASSERT_NE(byPosition, nullptr);
             EXPECT_EQ(byPosition->number(), number);
             EXPECT_EQ(byPosition->cylinder(), 1);
-            EXPECT_EQ(byPosition->head(), 1);
+            EXPECT_EQ(byPosition->head(), 0) << "TR-DOS writes head 0 on the second side too";
             EXPECT_EQ(byNumber, byPosition) << "logical lookup must resolve to the physical slot of the interleave";
             EXPECT_TRUE(byPosition->isIDCRCValid());
         }
@@ -766,7 +766,7 @@ TEST_F(DiskImage_Test, DirtyTracking_InitialState)
         EXPECT_EQ(track->side(), i % 2);
         EXPECT_EQ(track->sectorCount(), 16u);
         EXPECT_EQ(track->getRawSector(0)->cylinder(), i / 2) << "blank track carries its own cylinder in the IDs";
-        EXPECT_EQ(track->getRawSector(0)->head(), i % 2);
+        EXPECT_EQ(track->getRawSector(0)->head(), 0) << "a blank TR-DOS track: head 0 on both sides";
     }
 }
 

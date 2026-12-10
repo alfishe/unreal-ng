@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -128,6 +129,8 @@ public:
         std::vector<uint8_t> sectorSizeCodes;        // Optional per-sector N override (mixed sizes)
         std::vector<uint8_t> sectorCylinders;        // Optional per-sector C override (copy protection)
         std::vector<uint8_t> sectorHeads;            // Optional per-sector H override
+        std::optional<uint8_t> head;                 // H of every ID field without a per-sector override (unset:
+                                                     // the physical side)
         std::vector<uint8_t> idOnly;                 // Optional per-sector flag: 1 => ID field without data field
         std::vector<uint16_t> sectorDataLengths;     // Optional per-sector data field length in the stream (0 = the
                                                      // size code's 128 << (N & 3)). Holds a uPD765 N >= 4 sector as
@@ -143,7 +146,9 @@ public:
         uint8_t dataFill = 0x00;
         uint8_t dataMark = 0xFB;
 
-        /// Exact legacy TR-DOS layout: 16 x (10+12+3+7+22+12+3+1+256+2+60 = 388) = 6208 + 42 bytes end gap = 6250
+        /// Exact legacy TR-DOS layout: 16 x (10+12+3+7+22+12+3+1+256+2+60 = 388) = 6208 + 42 bytes end gap = 6250.
+        /// H = 0 on both sides: TR-DOS' FORMAT writes head 0 on the second side too (side 1 is only the drive's side
+        /// line, TR-DOS never compares the head field; disk dumps show it, TRDOS_FORMAT_FullOperation checks it)
         /// @param order Sector numbers in physical order (1-based, e.g. TR-DOS 1:2 interleave). nullptr => 1..16
         /// @param count Number of entries in order
         static TrackFormatSpec trdos(const uint8_t* order = nullptr, size_t count = 16)
@@ -154,6 +159,7 @@ public:
             {
                 spec.sectorNumbers[i] = order ? order[i] : static_cast<uint8_t>(i + 1);
             }
+            spec.head = 0;
             return spec;
         }
 
@@ -589,12 +595,13 @@ public:
 
     public:
         /// Take the stream of an already formatted track and re-stamp it for the given physical position: the
-        /// raw bytes, clock/weak bitmaps and encoding are copied, every ID field gets the new cylinder/head with a
-        /// fresh ID CRC, and the sector index is rebased onto this track's buffer instead of rescanning the stream.
+        /// raw bytes, clock/weak bitmaps and encoding are copied, every ID field gets the new cylinder and the given
+        /// head (the spec's head, else the side) with a fresh ID CRC, and the sector index is rebased onto this
+        /// track's buffer instead of rescanning the stream.
         /// Byte-identical to formatting this track with the same spec (the ID fields are the only bytes that depend
         /// on the track position), at a fraction of the cost - DiskImage::allocateMemory uses it to stamp out the
         /// blank tracks of a new image from one formatted template.
-        void restampFrom(const Track& tmpl, uint8_t cylinder, uint8_t side)
+        void restampFrom(const Track& tmpl, uint8_t cylinder, uint8_t head)
         {
             LayoutLock lock(_diskImage);
             _raw = tmpl._raw;
@@ -609,7 +616,7 @@ public:
             {
                 sector.id = reinterpret_cast<AddressMarkRecord*>(&_raw[sector.idamOffset]);
                 sector.id->cylinder = cylinder;
-                sector.id->head = side;
+                sector.id->head = head;
                 if (mfm)
                     sector.id->recalculateCRC();
                 else
@@ -875,7 +882,7 @@ public:
             {
                 const uint8_t sizeCode = spec.sizeCodeFor(i);
                 const uint8_t c = (i < spec.sectorCylinders.size()) ? spec.sectorCylinders[i] : cylinder;
-                const uint8_t h = (i < spec.sectorHeads.size()) ? spec.sectorHeads[i] : side;
+                const uint8_t h = (i < spec.sectorHeads.size()) ? spec.sectorHeads[i] : spec.head.value_or(side);
 
                 fill(spec.gapPreID, spec.gapFill);
                 putSyncAndMarks(0xFE);
@@ -1358,7 +1365,7 @@ public:
         for (Track& track : _tracks)
         {
             if (stamp && formatted)
-                track.restampFrom(*formatted, track._cylinder, track._side);
+                track.restampFrom(*formatted, track._cylinder, spec.head.value_or(track._side));
             else
             {
                 track.formatTrack(track._cylinder, track._side, spec);

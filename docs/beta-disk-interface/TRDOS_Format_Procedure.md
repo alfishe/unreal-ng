@@ -119,7 +119,7 @@ PROCEDURE FORMAT_TRACK(track, side):
         WRITE_BYTES($F5, 3)    ; 3x A1 (for IDAM)
         WRITE_BYTE($FE)        ; ID Address Mark
         WRITE_BYTE(track)      ; Track number
-        WRITE_BYTE(side)       ; Side number (0 or 1)
+        WRITE_BYTE($00)        ; Head field: 0 on both sides (side 1 is the drive's side line only)
         WRITE_BYTE(sector_id)  ; Sector number (1-16)
         WRITE_BYTE($01)        ; Sector size code (256 bytes)
         WRITE_BYTE($F7)        ; Generate CRC (FDC writes 2 bytes)
@@ -214,7 +214,7 @@ Physical order on disk: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16
 ║                                                                           ║
 ║ Each [SECTOR] contains:                                                   ║
 ║ ┌─────────────────────────────────────────────────────────────────────┐   ║
-║ │ SYNC │ IDAM │ Track │ Side │ Sector │ Size │ CRC │ GAP2 │           │   ║
+║ │ SYNC │ IDAM │ Track │ Head=0 │ Sector │ Size │ CRC │ GAP2 │         │   ║
 ║ │ SYNC │ DAM  │ ──────────── 256 Data Bytes ───────────── │ CRC │     │   ║
 ║ └─────────────────────────────────────────────────────────────────────┘   ║
 ╚═══════════════════════════════════════════════════════════════════════════╝

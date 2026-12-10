@@ -4072,11 +4072,11 @@ TEST_F(WD1793_Test, Integration_AllTracksPopulated)
             int validSectors = 0;
             for (int s = 0; s < 16; s++)
             {
-                // Check sector has valid ID (cylinder and side match)
+                // Check sector has valid ID (the cylinder matches, head 0 on both sides as TR-DOS formats it)
                 DiskImage::AddressMarkRecord& id = *track->getRawSector(s)->id;
                 EXPECT_EQ(id.cylinder, cylinder)
                     << "Sector cylinder mismatch at C" << (int)cylinder << "S" << (int)side;
-                EXPECT_EQ(id.head, side) << "Sector side mismatch at C" << (int)cylinder << "S" << (int)side;
+                EXPECT_EQ(id.head, 0) << "Sector head field mismatch at C" << (int)cylinder << "S" << (int)side;
                 EXPECT_EQ(id.sector_size, 0x01)  // 256 bytes
                     << "Sector size should be 256 bytes (0x01)";
 

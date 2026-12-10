@@ -38,7 +38,7 @@ TEST_F(MFMParser_Test, ParseTrack_Trdos_MatchesTrackIndex)
         EXPECT_EQ(parsed.idamOffset, indexed->idamOffset);
         EXPECT_EQ(parsed.dataOffset, indexed->dataOffset);
         EXPECT_EQ(parsed.cylinder, 3);
-        EXPECT_EQ(parsed.head, 1);
+        EXPECT_EQ(parsed.head, indexed->head());
         EXPECT_EQ(parsed.sectorNo, i + 1);
         EXPECT_EQ(parsed.getSectorSize(), 256u);
         EXPECT_TRUE(parsed.idamCrcValid);

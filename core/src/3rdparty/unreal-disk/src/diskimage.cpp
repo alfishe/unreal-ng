@@ -22,6 +22,7 @@ bool DiskImage::allocateMemory(uint8_t cylinders, uint8_t sides)
         _tracks.reserve(static_cast<size_t>(MAX_CYLINDERS) * sides);  // growCylinders() never moves the tracks
         _tracks.resize(trackNumber);
 
+        const TrackFormatSpec blank = TrackFormatSpec::trdos();
         for (size_t i = 0; i < trackNumber; i++)
         {
             Track& track = _tracks[i];
@@ -33,9 +34,9 @@ bool DiskImage::allocateMemory(uint8_t cylinders, uint8_t sides)
             // The first track is formatted for real; the others are stamped from it (same stream, ID fields
             // re-addressed) - formatting and re-indexing 160 tracks byte by byte dominated image creation
             if (i == 0)
-                track.formatTrack(track._cylinder, track._side);
+                track.formatTrack(track._cylinder, track._side, blank);
             else
-                track.restampFrom(_tracks[0], track._cylinder, track._side);
+                track.restampFrom(_tracks[0], track._cylinder, blank.head.value_or(track._side));
             track.markClean();
         }
         /// endregion </Allocate objects for new disk>

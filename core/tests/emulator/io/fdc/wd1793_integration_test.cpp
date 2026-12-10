@@ -238,6 +238,8 @@ TEST_F(WD1793_Integration_Test, TRDOS_FORMAT_FullOperation)
 
     DiskImage* diskImage = new DiskImage(80, 2);
     ASSERT_NE(diskImage, nullptr) << "Failed to create disk image";
+    // +3 layout (9 x 512) on every track: a track TR-DOS has written is told apart by its 16 x 256 sectors
+    diskImage->formatAll(DiskImage::TrackFormatSpec::plus3());
 
     fdd->insertDisk(diskImage);
     std::cout << "[STEP 1] ✓ Empty disk inserted (80T, 2 sides)\n";
@@ -395,6 +397,35 @@ TEST_F(WD1793_Integration_Test, TRDOS_FORMAT_FullOperation)
     {
         FAIL() << "FORMAT failed: " << failureReason << "\nScreen:\n" << finalScreen;
     }
+    // The ID fields TR-DOS' own FORMAT wrote are the ones a TRD / SCL / Hobeta load makes for the same position:
+    // sectors 1..16 of 256 bytes, C = the cylinder, H = 0 on both sides (TR-DOS writes head 0 on the second side too),
+    // valid CRCs. Compared per sector number: the interleave is a setting of the loader
+    DiskImage loaded(80, 2);
+    LoaderTRDCUT loaderTrd(_context, TestPathHelper::GetTestScratchPath("format-ids.trd"));
+    ASSERT_TRUE(loaderTrd.format(&loaded));
+    const uint8_t idCylinders = wholeFormat ? 80 : kQuickCylinders;
+    for (uint8_t cylinder = 0; cylinder < idCylinders && (formatProgressing || formatDone); cylinder++)
+        for (uint8_t side = 0; side < 2; side++)
+        {
+            DiskImage::Track* written = diskImage->getTrackForCylinderAndSide(cylinder, side);
+            DiskImage::Track* expected = loaded.getTrackForCylinderAndSide(cylinder, side);
+            ASSERT_NE(written, nullptr);
+            ASSERT_NE(expected, nullptr);
+            ASSERT_EQ(written->sectorCount(), 16u) << "cyl " << int(cylinder) << " side " << int(side);
+            ASSERT_EQ(expected->sectorCount(), 16u) << "cyl " << int(cylinder) << " side " << int(side);
+            for (DiskImage::Sector& sector : written->sectors())
+            {
+                const std::string where = StringHelper::Format("cyl %d side %d sector %d", cylinder, side,
+                                                               sector.number());
+                const DiskImage::Sector* reference = expected->findSector(sector.number());
+                ASSERT_NE(reference, nullptr) << where;
+                EXPECT_EQ(sector.cylinder(), reference->cylinder()) << where;
+                EXPECT_EQ(sector.head(), reference->head()) << where;
+                EXPECT_EQ(sector.sizeCode(), reference->sizeCode()) << where;
+                EXPECT_TRUE(sector.isIDCRCValid()) << where;
+            }
+        }
+
     if (!wholeFormat)
     {
         ASSERT_TRUE(formatProgressing || formatDone)
