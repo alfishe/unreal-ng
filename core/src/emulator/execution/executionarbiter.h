@@ -347,6 +347,9 @@ public:
     Intent CurrentIntent() const;
     /// Lock-free read of the intent in force (for hot status reads)
     Intent IntentRelaxed() const { return _intentAtomic.load(std::memory_order_relaxed); }
+    /// The sequence number of the request that set the intent in force. It changes only on an edge (a pause asked for
+    /// while paused keeps it), so two equal reads around a stretch of time mean the intent never left its value
+    uint64_t IntentSeq() const;
     Phase CurrentPhase() const;
     /// Nothing executes right now, and that is confirmed (no loop, or the loop parked; no driving command)
     bool IsParked() const;

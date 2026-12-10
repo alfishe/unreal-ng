@@ -574,7 +574,10 @@ bool RunPacer::Tick()
         return end("full");
     if (RunControl::HeldByOther(emulator->GetContext(), requester))
         return end("held");
-    // Somebody continued the machine (the toolbar, a client): the pace gives way
+    // Somebody continued the machine (the toolbar, a client): the pace gives way. A resume queued behind a command
+    // that holds the CPU is applied just before the step's own hold, which pauses again: no state shows it after the
+    // step, only the intent's sequence number moving (it stays put while the machine is paused throughout)
+    const uint64_t intentSeq = emulator->GetArbiter().IntentSeq();
     if (emulator->IsRunning() && !emulator->IsPaused())
         return end("resumed");
     switch (chosen.unit)
@@ -597,6 +600,8 @@ bool RunPacer::Tick()
     }
     if (stop.hit)
         return end("breakpoint", &stop);
+    if (emulator->GetArbiter().IntentSeq() != intentSeq)
+        return end("resumed");
     return true;
 }
 
