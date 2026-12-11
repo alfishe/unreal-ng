@@ -2711,7 +2711,8 @@ bool BreakpointManager::Silenced()
     return !_replayWalk;
 }
 
-uint16_t BreakpointManager::ResolveMemory(int kind, uint16_t address, int value)
+template <bool Tapped>
+uint16_t BreakpointManager::ResolveMemoryAt(int kind, uint16_t address, int value)
 {
     if (Silenced())
         return BRK_INVALID;
@@ -2745,9 +2746,18 @@ uint16_t BreakpointManager::ResolveMemory(int kind, uint16_t address, int value)
     }
 
     if (result != BRK_INVALID)
+    {
         _lastTriggeredBreakpointID.store(result, std::memory_order_relaxed);  // Track for automation API queries
+        if constexpr (Tapped)
+            if (IsTapStop(result) && _context && _context->pEmulator)
+                _context->pEmulator->OnBreakpointHit(result, address,
+                                                     kind == BRK_KIND_WRITE ? BreakpointHitKind::MemoryWrite
+                                                                            : BreakpointHitKind::MemoryRead);
+    }
     return result;
 }
+template uint16_t BreakpointManager::ResolveMemoryAt<false>(int, uint16_t, int);
+template uint16_t BreakpointManager::ResolveMemoryAt<true>(int, uint16_t, int);
 
 uint16_t BreakpointManager::ResolvePage(int kind, MemoryBankModeEnum mode, uint8_t page, uint16_t offset, int value)
 {

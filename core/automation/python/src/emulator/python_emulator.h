@@ -31,6 +31,7 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 #include <debugger/plan/plancontrol.h>
+#include <debugger/invariants/invariantcontrol.h>
 #include <emulator/emulator.h>
 #include <emulator/state/statenodejson.h>
 #include <emulator/io/ide/cdaudiocontrol.h>
@@ -4330,6 +4331,29 @@ namespace PythonBindings
                "top=8) | export (format='kit' | 'json' | 'entries' | 'sym' | 'ann' | 'folded' | 'speedscope', path=, since=). The reply's fields "
                "plus text; a refusal: ok = False, error = why",
                py::arg("op") = "status")
+            .def("invariants", [](Emulator& self, const std::string& op, const py::kwargs& kwargs) -> py::object {
+                invariants::Options options;
+                for (const auto& [key, value] : kwargs)
+                {
+                    const std::string name = py::str(key).cast<std::string>();
+                    // rules= a dict is the rule document itself
+                    options[name] = name == "rules" && !py::isinstance<py::str>(value)
+                                        ? StateNodeToJsonText(PyToStateNode(value))
+                                        : TtdOptionTextPy(value);
+                }
+                const invariants::Reply reply = invariants::Execute(self, op, options);
+                StateNode value = reply.ToValue();
+                if (!reply.Ok())
+                {
+                    value = StateNode::Object();
+                    value["ok"] = false;
+                    value["error"] = reply.message;
+                }
+                return StateNodeToPy(value);
+            }, "Live invariants (invariantcontrol.h): op load (file='rules.json' | rules=dict or text: readonly, "
+               "exec_only_in, sp_within, write_before_read rules; Inspeccy .inv accepted) | list | clear | violations "
+               "(since=0, limit=100). The reply's fields plus text; a refusal: ok = False, error = why",
+               py::arg("op") = "list")
             .def("jobs", [](Emulator& self, const std::string& action, const py::kwargs& kwargs) -> py::object {
                 jobs::Options options;
                 for (const auto& [key, value] : kwargs)

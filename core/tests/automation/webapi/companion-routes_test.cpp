@@ -87,6 +87,7 @@ const std::set<std::string> kDebugRoutes = {
     "POST /control/audio/midi",
     "POST /control/isa",
     "POST /cpuprofile/{op}",
+    "POST /invariants/{op}",
     "POST /debug/boards/{board}/actions/{action}",
     "POST /history/{device}/clear",
     "POST /history/{device}/config",

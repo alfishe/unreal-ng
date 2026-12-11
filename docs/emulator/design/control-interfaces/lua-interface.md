@@ -1674,6 +1674,10 @@ run_until{["if"] = "M(#5C3A)==1", screen = "stable", stable_frames = 50, match =
 local r = plan_run({version = 1, steps = {{op = "call", pc = "$8000", return_pc = "$7000", tstates = 1000}}})
 print(r.ok, r.completed_steps, r.failure and r.failure.message)
 plan_validate("tests/lives.json")             -- {ok, valid, steps, expanded_steps}
+-- Live invariants (command-interface.md, "Live invariants"): rules checked as the program runs
+invariants("load", {version = 1, rules = {{name = "stack", kind = "sp_within", lo = "$FE00", hi = "$FFFF"}}})
+local v = invariants("violations", {since = 0})   -- {violations = {...}, next, records = {{rule, bug, address, pc, ...}}}
+invariants("clear")
 watch_add{text = "GAME OVER", label = "over"}  -- {id, watch, text}; a hit pauses at that frame end
 watches()                                       -- {count, watches = {...}, text}
 watch_remove(1)                                 -- or watch_remove("all")

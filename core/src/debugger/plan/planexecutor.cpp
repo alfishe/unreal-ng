@@ -18,6 +18,8 @@
 #include "debugger/analyzers/sectiontimer/sectiontimeranalyzer.h"
 #include "debugger/breakpoints/breakpointmanager.h"
 #include "debugger/debugmanager.h"
+#include "debugger/invariants/invariantcontrol.h"
+#include "debugger/invariants/invariants.h"
 #include "debugger/keyboard/debugkeyboardmanager.h"
 #include "debugger/labels/labelmanager.h"
 #include "debugger/ports/portwrite.h"
@@ -478,6 +480,9 @@ public:
         _startInterrupts = _z80->interruptsAccepted;
         _startMissed = _z80->PulseStats().missed;
         _screenBase = framewatch::ScreenDigestNow(_context);
+        _invariants = _context->pDebugManager ? _context->pDebugManager->GetInvariants() : nullptr;
+        _startViolations = _invariants ? _invariants->GetCounts().total : 0;
+        _startFailures = _invariants ? _invariants->Failures() : 0;
         // The plan's runs count from where the machine stands, not from an earlier run's target
         _emulator.EndRunTimeline();
     }
@@ -508,7 +513,14 @@ private:
                 }
                 continue;
             }
-            if (!One(s))
+            const bool ok = One(s);
+            // A fail invariant broken during the step fails it, whatever the step's own verdict
+            if (_invariants && _invariants->Failures() != _startFailures) [[unlikely]]
+            {
+                Fail(s, "invariant " + InvariantText(true));
+                return false;
+            }
+            if (!ok)
                 return false;
             ++_index;
             ++_report.completedSteps;
@@ -728,6 +740,29 @@ private:
     }
     /// endregion </Operands>
 
+    /// The first violation since the plan began (of a fail rule only, or any): "'name' (bug): address $X at PC $Y, frame N"
+    std::string InvariantText(bool failOnly) const
+    {
+        invariants::Violation v;
+        bool found = false;
+        if (failOnly)
+            found = _invariants->FirstFailure(_startViolations, v);
+        else if (const auto records = _invariants->Violations(_startViolations, 1); !records.empty())
+        {
+            v = records.front();
+            found = true;
+        }
+        if (!found)
+            return "violated (the record was past max_violations)";
+        const invariants::RuleSet set = _invariants->Rules();
+        if (v.rule >= set.rules.size())
+            return "violated";
+        const invariants::Rule& rule = set.rules[v.rule];
+        return "'" + rule.name + "' (" + invariants::BugName(rule.kind) + "): " +
+               (rule.kind == invariants::Kind::SpWithin ? "SP " : "address ") + Hex4(v.address) + " at PC " + Hex4(v.pc) +
+               ", frame " + std::to_string(v.frame - _startFrame) + " of the plan";
+    }
+
     /// region <Runs>
     /// After a run: a user breakpoint (breakpoints: true) that ended it is a failure
     bool UserStop(const Step& s, const StopTap* tap)
@@ -735,6 +770,11 @@ private:
         const Emulator::BreakpointStop& stop = _emulator.LastDirectStop();
         if (!stop.hit || (tap && stop.breakpointId == tap->Id()))
             return false;
+        if (_invariants && _invariants->GetCounts().total != _startViolations)
+        {
+            Fail(s, "stopped by invariant " + InvariantText(false));
+            return true;
+        }
         Fail(s, "stopped at breakpoint #" + std::to_string(stop.breakpointId) + " (" + Hex4(stop.address) + ")");
         return true;
     }
@@ -1039,6 +1079,9 @@ private:
     Memory* _memory = nullptr;
     uint64_t _startT = 0;
     uint64_t _startFrame = 0;
+    invariants::Engine* _invariants = nullptr;  ///< the instance's invariants: a fail rule broken in a step fails it
+    uint64_t _startViolations = 0;
+    uint64_t _startFailures = 0;
     uint64_t _startInterrupts = 0;
     uint64_t _startMissed = 0;
     uint64_t _lastT = 0;
@@ -1099,6 +1142,30 @@ bool Validate(Plan& plan, Emulator& emulator, std::string& error, const std::vec
         }
         v.inputs.push_back(plan.startSnapshot);
     }
+    if (!plan.invariantsText.empty() || !plan.invariantsFile.empty())
+    {
+        // The rules parse now: a bad rule refuses the plan before anything runs
+        std::string text = plan.invariantsText;
+        if (!plan.invariantsFile.empty())
+        {
+            std::vector<uint8_t> bytes;
+            if (ReadFile(plan.invariantsFile, bytes))
+                text.assign(bytes.begin(), bytes.end());
+            else
+            {
+                error = "plan invariants: cannot read '" + plan.invariantsFile + "'";
+                return false;
+            }
+            v.inputs.push_back(plan.invariantsFile);
+        }
+        invariants::RuleSet set;
+        std::string why;
+        if (!invariants::ParseRules(text, set, why))
+        {
+            error = "plan invariants: " + why;
+            return false;
+        }
+    }
     CollectReferences(plan.steps, v.inputs);
     for (const std::string& out : outputs)
         if (!v.Artifact(out, 1, "plan out"))
@@ -1123,8 +1190,25 @@ Report Execute(const Plan& plan, Emulator& emulator)
                        emulator.LastSnapshotReport().reason;
         return report;
     }
+    const bool rules = !plan.invariantsText.empty() || !plan.invariantsFile.empty();
+    if (rules)
+    {
+        invariants::Options options;
+        if (!plan.invariantsFile.empty())
+            options["file"] = plan.invariantsFile;
+        else
+            options["rules"] = plan.invariantsText;
+        const invariants::Reply loaded = invariants::Execute(emulator, "load", options);
+        if (!loaded.Ok())
+        {
+            report.error = "plan invariants: " + loaded.message;
+            return report;
+        }
+    }
     Executor executor(emulator, report);
     executor.Run(plan);
+    if (rules)
+        report.invariants = invariants::Execute(emulator, "violations", {{"limit", "20"}}).body;
     return report;
 }
 

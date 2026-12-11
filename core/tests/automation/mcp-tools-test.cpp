@@ -2375,6 +2375,52 @@ TEST_F(McpTools_Test, Plan_RunForwardsThePlanAndAnswersTheReportText)
     EXPECT_EQ(_caller->calls.size(), before) << "refused before any call";
 }
 
+TEST_F(McpTools_Test, Invariants_LoadPostsTheRulesAndViolationsPolls)
+{
+    Json::Value loaded;
+    loaded["armed"] = true;
+    loaded["text"] = "Invariants loaded. Invariants from inline: 1 rule(s), 0 violation(s)";
+    _caller->routes["POST /api/v1/emulator/emu-1/invariants/load"] = {200, loaded};
+    Json::Value args;
+    args["action"] = "load";
+    args["rules"]["version"] = 1;
+    args["rules"]["rules"][0]["kind"] = "readonly";
+    args["rules"]["rules"][0]["ranges"][0] = "$8000-$9FFF";
+    mcp::ToolResult result = RunTool(*_registry, "invariants", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_EQ(result.text, loaded["text"].asString());
+    ASSERT_FALSE(_caller->calls.empty());
+    EXPECT_EQ(_caller->calls.back().path, "/api/v1/emulator/emu-1/invariants/load");
+    EXPECT_EQ(_caller->calls.back().body["rules"]["rules"][0]["kind"].asString(), "readonly");
+
+    Json::Value records;
+    records["next"] = 3;
+    records["text"] = "3 violation(s):";
+    _caller->routes["GET /api/v1/emulator/emu-1/invariants/violations?since=1&limit=2"] = {200, records};
+    Json::Value poll;
+    poll["action"] = "violations";
+    poll["since"] = 1;
+    poll["limit"] = 2;
+    result = RunTool(*_registry, "invariants", poll, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_EQ(result.structured["next"].asInt(), 3);
+
+    Json::Value refused;
+    refused["error"] = "Bad Request";
+    refused["message"] = "inline: rules[0]: kind must be readonly, exec_only_in, sp_within or write_before_read";
+    _caller->routes["POST /api/v1/emulator/emu-1/invariants/load"] = {400, refused};
+    result = RunTool(*_registry, "invariants", args, *_caller);
+    EXPECT_TRUE(result.isError);
+    EXPECT_NE(result.text.find("kind must be"), std::string::npos) << result.text;
+
+    Json::Value neither;
+    neither["action"] = "load";
+    const size_t before = _caller->calls.size();
+    result = RunTool(*_registry, "invariants", neither, *_caller);
+    EXPECT_TRUE(result.isError) << "load needs rules or file";
+    EXPECT_EQ(_caller->calls.size(), before) << "refused before any call";
+}
+
 TEST_F(McpTools_Test, InspectState_DeviceAspect_UnavailableIsReportedNotFatal)
 {
     Json::Value err;

@@ -47,6 +47,8 @@ StateNode ReportNode(const Report& report)
         artifacts.items.push_back(std::move(item));
     }
     node["artifacts"] = std::move(artifacts);
+    if (report.invariants.kind != StateNode::Kind::Null)
+        node["invariants"] = report.invariants;
     if (report.failure.failed)
     {
         const Report::Failure& f = report.failure;
@@ -123,6 +125,9 @@ std::string ReportText(const Report& report, size_t maxLines)
     }
     for (const Artifact& a : report.artifacts)
         out << "\n  " << a.kind << " " << a.path;
+    if (const StateNode* v = report.invariants.find("violations"))
+        if (const StateNode* total = v->find("total"))
+            out << "\n  invariants: " << total->i << " violation(s)";
     return out.str();
 }
 

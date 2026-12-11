@@ -2,6 +2,9 @@
 // One group of registerType (lua_emulator.h): each group in a file of its own, so they compile in parallel
 #include "emulator/lua_emulator.h"
 
+#include "debugger/invariants/invariantcontrol.h"
+#include "emulator/state/statenodejson.h"
+
 void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
 {
     lua.set_function("window_record_frames", [this](sol::this_state s, int frames) -> sol::object {
@@ -213,6 +216,45 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
                                                                  : verb == "export" ? "format"
                                                                                     : "")
                                           : profile::Options{});
+        StateNode value = reply.ToValue();
+        if (!reply.Ok())
+        {
+            value = StateNode::Object();
+            value["ok"] = false;
+            value["error"] = reply.message;
+        }
+        return StateNodeToLua(ts, value);
+    });
+    // Live invariants through invariants::Execute (invariantcontrol.h): invariants(op, opts) with op load | list |
+    // clear | violations; for load a path, a table {file=} / {rules="text"}, or the rule document itself as a table
+    // ({version = 1, rules = {...}}); for violations {since=, limit=}. The answer: the reply's fields plus text; a
+    // refusal: ok = false, error = why
+    lua.set_function("invariants", [this](sol::this_state ts, sol::optional<std::string> op,
+                                          sol::optional<sol::object> opts) -> sol::object {
+        const std::string verb = op.value_or("list");
+        Emulator* emulator = effectiveEmulator();
+        invariants::Reply reply;
+        if (!emulator)
+            reply.error = invariants::Error::NotAvailable, reply.message = "no emulator";
+        else
+        {
+            invariants::Options options;
+            if (opts && verb == "load" && opts->get_type() == sol::type::table)
+            {
+                const sol::table t = opts->as<sol::table>();
+                const sol::object file = t["file"];
+                const sol::object rules = t["rules"];
+                if (file.valid() && file.get_type() == sol::type::string)
+                    options["file"] = file.as<std::string>();
+                else if (rules.valid() && rules.get_type() == sol::type::string)
+                    options["rules"] = rules.as<std::string>();
+                else
+                    options["rules"] = StateNodeToJsonText(LuaToStateNode(*opts));  // the rule document
+            }
+            else if (opts)
+                options = SymbolOptions(*opts, verb == "load" ? "file" : "");
+            reply = invariants::Execute(*emulator, verb, options);
+        }
         StateNode value = reply.ToValue();
         if (!reply.Ok())
         {

@@ -2161,6 +2161,10 @@ r = emu.plan_run({"version": 1, "steps": [
     {"op": "call", "pc": "$8000", "return_pc": "$7000", "tstates": 1000},
     {"op": "expect", "left": {"metric": "last_tstates"}, "right": 31}]})  # {'ok', 'completed_steps', 'tstates', ..., 'failure'?}
 emu.plan_validate("tests/lives.json")                                    # {'ok', 'valid', 'steps', 'expanded_steps'}
+# Live invariants (command-interface.md, "Live invariants"): rules checked as the program runs
+emu.invariants("load", rules={"version": 1, "rules": [{"name": "code", "kind": "readonly", "ranges": ["$8000-$9FFF"]}]})
+emu.invariants("violations", since=0)    # {'violations': {...}, 'next', 'records': [{'rule', 'bug', 'address', 'pc', ...}]}
+emu.invariants("clear")
 emu.watch_add(text="GAME OVER", label="over")  # {'id', 'watch', 'text'}; a hit pauses at that frame end
 emu.watches()                                  # {'count', 'watches', 'text'}
 emu.watch_remove(1)                            # or "all"

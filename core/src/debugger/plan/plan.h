@@ -176,6 +176,10 @@ struct Plan
     /// `start: {snapshot: path}`: loaded before the first step, and the plan's counters start after it (a fixed start
     /// state: two runs from it give the same report). Empty: the machine as it stands
     std::string startSnapshot;
+    /// `invariants`: live rules (docs/emulator/analysis/invariants.md) loaded after the start and before the first step,
+    /// replacing the loaded ones (they stay loaded after the plan): the rule document (kept as JSON text) or a rule file
+    std::string invariantsText;
+    std::string invariantsFile;
     std::vector<Step> steps;
     size_t expandedSteps = 0;  ///< steps the repeats expand to (at most kMaxExpandedSteps)
 };
@@ -219,6 +223,9 @@ struct Report
     std::vector<Observation> observations;
     std::vector<Artifact> artifacts;
     bool truncated = false;     ///< observations stopped at kMaxObservationBytes
+    /// With `invariants`: the violations during the plan ({violations {total, recorded, dropped, failures}, records}:
+    /// the first 20, as the invariants verb answers them); Null without
+    StateNode invariants;
 
     struct Failure
     {

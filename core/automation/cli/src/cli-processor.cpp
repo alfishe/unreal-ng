@@ -196,6 +196,7 @@ CLIProcessor::CLIProcessor() : _emulator(nullptr), _isFirstCommand(true)
                         {"jobs", &CLIProcessor::HandleJobs},                  // Long verbs as jobs: list/status/wait/cancel/start
                         {"markup", &CLIProcessor::HandleMarkup},              // Memory markup: show/layers/mark/unmark/save
                         {"cpuprofile", &CLIProcessor::HandleCpuProfile},      // CPU time profile: start/stop/report/frames/export
+                        {"invariants", &CLIProcessor::HandleInvariants},      // Live invariants: load/list/clear/violations
                         {"aylog", &CLIProcessor::HandleAyLog},                // AY register-write logging
                         {"audiocapture", &CLIProcessor::HandleAudioCapture},  // Buffered stereo capture
                         {"sectiontimer", &CLIProcessor::HandleSectionTimer},  // Section timing (entry / exit markers)
@@ -875,6 +876,7 @@ void CLIProcessor::HandleHelp(const ClientSession& session, const std::vector<st
     oss << "  frame_cost             - Halt/active cost of the last frame + averages" << NEWLINE;
     oss << "  coverage start|stop|clear|status|gaps [args] - Code coverage" << NEWLINE;
     oss << "  cpuprofile start|stop|reset|mark|status|report|frames|export - CPU time per routine" << NEWLINE;
+    oss << "  invariants load <file|json>|list|clear|violations [since] [limit=N] - Live rules: readonly, exec_only_in, sp_within, write_before_read" << NEWLINE;
     oss << "  coverage export [<path>] [--start A] [--end B] [--merge] - SkoolKit code execution map ($HHHH lines)" << NEWLINE;
     oss << "  analysis start [facts|counters] [z80|physical]|stop|status - Analysis layers: L0 access facts" << NEWLINE;
     oss << "  analysis explain <addr> [page] [--json] - What L0 knows of a byte: kinds, last reader/writer, frames, values" << NEWLINE;

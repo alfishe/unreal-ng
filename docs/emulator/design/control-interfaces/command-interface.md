@@ -758,8 +758,14 @@ last `run` / `call` / `run_frames` / `run_until`; a call's body and its RET), `t
 - **A fixed start**: the root `"start": {"snapshot": "file.szx"}` loads that snapshot (on this machine, no model
   switch) before the first step, and the counters start after it: two runs from one start give the same report and
   the same files.
+- **Its own invariants**: the root `"invariants"` (the rule document, or a rule file) loads
+  [live invariants](#live-invariants-invariants) after the start and before the first step, replacing the loaded
+  rules (they stay loaded after the plan). A `fail` rule broken in a step fails that step ("invariant 'name'
+  (bug): address $X at PC $Y, frame N of the plan"), a `stop` rule ends the run ("stopped by invariant ..."); the
+  report's `invariants` has the violations (`violations {total, recorded, dropped, failures}`, the first 20
+  `records`). Rules loaded before the plan (`invariants load`) act the same way.
 - **Validated first**: fields (an unknown one is an error), ranges, the nesting, symbols, pages, the model, the
-  start snapshot, the artifact folders and paths written twice. An invalid plan changes nothing (400 with the first
+  start snapshot, the invariants' rules, the artifact folders and paths written twice. An invalid plan changes nothing (400 with the first
   error).
 - **No output overwrites an input**: an artifact or the `out` report on the plan file, the start snapshot, the
   machine's snapshot file or a medium's source (by path, symlink or hard link) is refused at validation.
@@ -784,6 +790,28 @@ last `run` / `call` / `run_frames` / `run_until`; a call's body and its RET), `t
 WebSocket: the routes as `call`s. Headless: `unreal-qt --headless --plan plan.json [--plan-out report.json]` runs the
 plan on the instance's machine (paused first), prints the report's text and quits: exit 0 passed, 9 a step failed,
 2 the plan did not run (invalid, its start did not load). `--plan` and `--script` do not go together.
+
+#### Live invariants (`invariants`)
+
+Rules a program must keep while it runs, checked by breakpoint taps as it runs, with a record per violation, an
+optional stop and a failed test plan ([reference](../../analysis/invariants.md),
+[design](../../../inprogress/2026-12-10-inspeccy-borrowings/06-live-invariants.md), `core/src/debugger/invariants/`).
+Kinds: `readonly` (ranges never written), `exec_only_in` (code only executed in the ranges), `sp_within` (SP between
+`lo` and `hi`), `write_before_read` (no byte read before it was written). Ranges: `$8000-$9FFF`, `ram2:$0000-$1FFF`,
+`rom1`. `on_violation`: `record` (default), `stop`, `fail`. Inspeccy's `.inv` text (`readonly8k` / `readonly16k`) is
+accepted as a rule file. Nothing is armed while no rule is loaded.
+
+| Verb | CLI | WebAPI | MCP `invariants` | Python | Lua |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| load rules (replaces the rules and the violations) | `invariants load <file\|json>` | `POST /invariants/load` `{file \| rules}` | `action: load`, `rules` or `file` | `emu.invariants("load", file=... \| rules=dict\|text)` | `invariants("load", path \| table)` |
+| the rules and counts | `invariants list` | `GET /invariants/list` | `action: list` | `emu.invariants("list")` | `invariants("list")` |
+| remove them | `invariants clear` | `POST /invariants/clear` | `action: clear` | `emu.invariants("clear")` | `invariants("clear")` |
+| the records | `invariants violations [since] [limit=N]` | `GET /invariants/violations?since=&limit=` | `action: violations`, `since?`, `limit?` | `emu.invariants("violations", since=0, limit=100)` | `invariants("violations", {since=, limit=})` |
+
+A record: `index, rule, kind, bug` (`code_overwritten`, `exec_outside`, `stack_out_of_bounds`, `read_unwritten`),
+`address`, `page` / `page_name`, `value`, `pc`, `sp`, `frame`, `t`. WebSocket: the routes as `call`s, topic
+`debug.invariants` (`{available, armed, rules, total, recorded, dropped, failures, recent}`, the newest 8 records).
+Headless: the plan's root `invariants` (a `fail` rule broken gives exit 9).
 
 #### Picture and sound comparison (`unreal-ssim`, `unreal-wavcmp`)
 

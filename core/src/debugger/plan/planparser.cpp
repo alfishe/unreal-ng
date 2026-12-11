@@ -846,6 +846,18 @@ bool Parse(const StateNode& root, Plan& plan, std::string& error)
             return false;
         plan.startSnapshot = snapshot->s;
     }
+    if (const StateNode* rules = f.Get("invariants"))
+    {
+        if (rules->isObject())
+            plan.invariantsText = StateNodeToJsonText(*rules);
+        else if (rules->kind == StateNode::Kind::String && !rules->s.empty())
+            plan.invariantsFile = rules->s;
+        else
+        {
+            error = "plan invariants: the rule document {\"version\": 1, \"rules\": [...]} or a rule file name";
+            return false;
+        }
+    }
     const StateNode* steps = f.Get("steps");
     if (!steps || !steps->isArray() || steps->items.empty())
     {

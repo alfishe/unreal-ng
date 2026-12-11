@@ -29,6 +29,7 @@
 #include "debugger/timeline/twintimeline.h"
 #include "debugger/watch/framewatch.h"
 #include "debugger/markup/memorymarkup.h"
+#include "debugger/invariants/invariants.h"
 
 /// region <Constructors / Destructors>
 
@@ -48,6 +49,7 @@ DebugManager::DebugManager(EmulatorContext* context)
     _frameWatches = std::make_unique<framewatch::Manager>(_context);
     _timeline = std::make_unique<timeline::Timeline>(_context);
     _markup = std::make_unique<markup::MemoryMarkup>(_context);
+    _invariants = std::make_unique<invariants::Engine>(_context);
     _gsTarget = std::make_unique<GSCardTarget>(_context);
     _msTarget = std::make_unique<GSCardTarget>(_context, DebugCpuId::MultiSoundGS, [context]() -> GeneralSoundCard* {
         SlotManager* slots = context->pSlotManager;
@@ -248,6 +250,7 @@ DebugManager::~DebugManager()
     // (as a unique_ptr member it would otherwise be destroyed after this body has run).
     _asmSync.reset();   // its worker publishes into _labels: stopped first
     _scriptCallbacks.reset();  // its taps go before the breakpoints
+    _invariants.reset();       // so do the invariants' taps
     _frameWatches.reset();
     _timeline.reset();
     _shuttingDown = true;      // the targets' breakpoints going away leave the features as they are

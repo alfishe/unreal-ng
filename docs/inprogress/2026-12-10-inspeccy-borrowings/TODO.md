@@ -13,7 +13,7 @@ source; this list follows it).
 - [x] 8. F7 SSIM / WAV comparison library and tools
 - [x] 9. Acceptance on Across the Edge
 - [x] 10. F3 profile path trie and folded export
-- [ ] 11. F6 live invariants
+- [x] 11. F6 live invariants
 - [ ] 12. F5 peephole analyzer
 - [ ] 13. F8 agent skill package
 - Deferred: 14 (F9 asm layout), 15 (F1 Qt-free `unreal-run`)

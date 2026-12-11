@@ -17,6 +17,7 @@
 #include <debugger/analyzers/coverage/coverageanalyzer.h>
 #include <debugger/analyzers/coverage/coverageexport.h>
 #include <debugger/analyzers/profile/profilecontrol.h>
+#include <debugger/invariants/invariantcontrol.h>
 #include <debugger/analyzers/sectiontimer/sectiontimeranalyzer.h>
 #include <debugger/debugmanager.h>
 #include <debugger/memory/memoryread.h>
@@ -823,6 +824,67 @@ void CLIProcessor::HandleCpuProfile(const ClientSession& session, const std::vec
         return;
     }
     const profile::Reply reply = profile::Execute(*emulator, op, options);
+    if (json)
+    {
+        session.SendResponse(StateNodeToJsonText(reply.ToValue()) + NEWLINE);
+        return;
+    }
+    session.SendResponse((reply.Ok() ? reply.text : "Error: " + reply.message) + NEWLINE);
+}
+
+// HandleInvariants - live invariants through invariants::Execute (invariantcontrol.h): load <file|json> (the rest
+// of the line: inline JSON keeps its blanks; text starting with '{' or holding '=' is a rule file's text, else a
+// path), list, clear, violations [since] [since=N] [limit=N]; --json answers the reply as JSON
+void CLIProcessor::HandleInvariants(const ClientSession& session, const std::vector<std::string>& args)
+{
+    static const char* kUsage = "Usage: invariants load <file|json> | list | clear | violations [since] [limit=N] [--json]";
+    auto emulator = GetSelectedEmulator(session);
+    if (!emulator)
+    {
+        session.SendResponse("No emulator selected.");
+        return;
+    }
+    std::vector<std::string> words;
+    bool json = false;
+    for (const std::string& w : args)
+        if (w == "--json")
+            json = true;
+        else
+            words.push_back(w);
+    const std::string op = words.empty() ? "list" : words[0];
+    if (op == "help")
+    {
+        session.SendResponse(std::string(kUsage) + NEWLINE);
+        return;
+    }
+    invariants::Options options;
+    if (op == "load")
+    {
+        std::string text;
+        for (size_t i = 1; i < words.size(); ++i)
+            text += (text.empty() ? "" : " ") + words[i];
+        if (text.empty())
+        {
+            session.SendResponse(std::string("Error: invariants load needs a file or the rules") + NEWLINE + kUsage + NEWLINE);
+            return;
+        }
+        options[text[0] == '{' || text.find('=') != std::string::npos ? "rules" : "file"] = text;
+    }
+    else
+        for (size_t i = 1; i < words.size(); ++i)
+        {
+            const size_t eq = words[i].find('=');
+            if (eq != std::string::npos && eq > 0)
+                options[words[i].substr(0, eq)] = words[i].substr(eq + 1);
+            else if (op == "violations" && !options.count("since"))
+                options["since"] = words[i];
+            else
+            {
+                session.SendResponse("Error: unexpected word '" + words[i] + "'" + NEWLINE + kUsage + NEWLINE);
+                return;
+            }
+        }
+    const invariants::Reply reply = invariants::Execute(*emulator, op, options);
     if (json)
     {
         session.SendResponse(StateNodeToJsonText(reply.ToValue()) + NEWLINE);

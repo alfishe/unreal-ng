@@ -16,6 +16,7 @@
 #include "debugger/analyzers/aylog/ayloganalyzer.h"
 #include "debugger/analyzers/coverage/coverageanalyzer.h"
 #include "debugger/analyzers/profile/profileanalyzer.h"
+#include "debugger/invariants/invariants.h"
 #include "debugger/breakpoints/breakpointmanager.h"
 #include "debugger/debugmanager.h"
 #include "debugger/labels/symbolcontrol.h"
@@ -706,6 +707,40 @@ StateNode CpuProfile(Emulator& emulator)
     return node;
 }
 
+// The live invariants: the counts and the newest records (at most 8; `dropped` counts those past max_violations)
+StateNode Invariants(Emulator& emulator)
+{
+    EmulatorContext* context = emulator.GetContext();
+    invariants::Engine* engine = context->pDebugManager ? context->pDebugManager->GetInvariants() : nullptr;
+    StateNode node = StateNode::Object();
+    node["available"] = engine != nullptr;
+    if (engine == nullptr)
+        return node;
+    const invariants::Counts counts = engine->GetCounts();
+    const invariants::RuleSet set = engine->Rules();
+    node["armed"] = engine->Armed();
+    node["rules"] = static_cast<unsigned>(set.rules.size());
+    node["total"] = counts.total;
+    node["recorded"] = counts.recorded;
+    node["dropped"] = counts.dropped;
+    node["failures"] = counts.failures;
+    StateNode recent = StateNode::Array();
+    const uint64_t from = counts.recorded > 8 ? counts.recorded - 8 : 0;
+    for (const invariants::Violation& v : engine->Violations(from, 8))
+    {
+        StateNode r = StateNode::Object();
+        r["index"] = v.index;
+        r["rule"] = v.rule < set.rules.size() ? set.rules[v.rule].name : std::string("?");
+        r["bug"] = v.rule < set.rules.size() ? invariants::BugName(set.rules[v.rule].kind) : "?";
+        r["address"] = static_cast<unsigned>(v.address);
+        r["pc"] = static_cast<unsigned>(v.pc);
+        r["frame"] = v.frame;
+        recent.push(std::move(r));
+    }
+    node["recent"] = std::move(recent);
+    return node;
+}
+
 // One trace buffer: {used, capacity} in slots and the same in bytes (slot size x count)
 StateNode BufferFill(size_t used, size_t capacity, size_t slotBytes)
 {
@@ -1035,7 +1070,7 @@ const std::vector<std::string>& InstanceNames()
                                                    "game.events",     "debug.watches",     "analysis.progress",
                                                    "analysis.ready",  "devices.access",    "debug.markup",
                                                    "debug.cpuprofile", "jobs.progress",    "jobs.done",
-                                                   "debug.timeline"};
+                                                   "debug.timeline",  "debug.invariants"};
     return names;
 }
 
@@ -1097,6 +1132,8 @@ StateNode ReadInstance(const std::string& name, Emulator& emulator)
         return Markup(emulator);
     if (name == "debug.cpuprofile")
         return CpuProfile(emulator);
+    if (name == "debug.invariants")
+        return Invariants(emulator);
     if (name == "debug.timeline")
         return TwinTimeline(emulator);
     if (name == "analysis.progress")

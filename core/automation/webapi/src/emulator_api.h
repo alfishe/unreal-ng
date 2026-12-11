@@ -305,6 +305,8 @@ public:
     ADD_METHOD_TO(EmulatorAPI::markupSaveProfile, "/api/v1/emulator/{id}/markup/save-profile", drogon::Post);
     // The CPU time profile through profile::Execute (implementation: api/cpuprofile_api.cpp)
     ADD_METHOD_TO(EmulatorAPI::cpuProfile, "/api/v1/emulator/{id}/cpuprofile/{op}", drogon::Get, drogon::Post);
+    // Live invariants through invariants::Execute (implementation: api/invariants_api.cpp)
+    ADD_METHOD_TO(EmulatorAPI::invariantsOp, "/api/v1/emulator/{id}/invariants/{op}", drogon::Get, drogon::Post);
 
     // AY register-write log (MCP automation)
     ADD_METHOD_TO(EmulatorAPI::ayLog, "/api/v1/emulator/{id}/ay/log", drogon::Post);
@@ -1380,6 +1382,10 @@ public:
     // frames - one profile::Execute operation per route
     void cpuProfile(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
                     const std::string& id, const std::string& op) const;
+    // Live invariants (api/invariants_api.cpp): POST load / clear, GET list / violations - one invariants::Execute
+    // operation per route
+    void invariantsOp(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+                      const std::string& id, const std::string& op) const;
 
     // Memory markup (api/markup_api.cpp): GET / PUT / DELETE markup (show, mark, unmark), GET / DELETE markup/layers
     // (layers, clear), PUT markup/comment, POST markup/save-profile

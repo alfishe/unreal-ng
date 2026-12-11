@@ -246,7 +246,7 @@ uint8_t Memory::MemoryReadTapped(uint16_t addr, bool isExecution)
     const uint8_t value = (this->*_readTapInner->MemoryRead)(addr, isExecution);
     if (_tapFilter->MemoryBit(BRK_KIND_READ, addr)) [[unlikely]]
         if (_context->pDebugManager != nullptr)
-            (void)_context->pDebugManager->GetBreakpointsManager()->HandleMemoryRead(addr, value);
+            _context->pDebugManager->GetBreakpointsManager()->HandleTappedMemoryRead(addr, value);
     return value;
 }
 
@@ -256,7 +256,7 @@ uint8_t Memory::MemoryReadM1Tapped(uint16_t addr, bool isExecution)
     const uint8_t value = (this->*_readTapInner->MemoryReadM1)(addr, isExecution);
     if (_tapFilter->MemoryBit(BRK_KIND_READ, addr)) [[unlikely]]
         if (_context->pDebugManager != nullptr)
-            (void)_context->pDebugManager->GetBreakpointsManager()->HandleMemoryRead(addr, value);
+            _context->pDebugManager->GetBreakpointsManager()->HandleTappedMemoryRead(addr, value);
     return value;
 }
 
@@ -490,7 +490,7 @@ void Memory::MemoryWriteFast(uint16_t addr, uint8_t value)
 void Memory::MemoryWriteTapped(uint16_t addr, uint8_t value)
 {
     if (_context->pDebugManager != nullptr)
-        (void)_context->pDebugManager->GetBreakpointsManager()->HandleMemoryWrite(addr, value);
+        _context->pDebugManager->GetBreakpointsManager()->HandleTappedMemoryWrite(addr, value);
 }
 
 void Memory::SetWriteTapDemand(bool on, const BreakpointHotState* filter)

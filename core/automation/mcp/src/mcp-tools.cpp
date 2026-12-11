@@ -35,6 +35,7 @@
 #include "mcp-asm.h"
 #include "mcp-signature.h"
 #include "mcp-plan.h"
+#include "mcp-invariants.h"
 #include "mcp-vdac4.h"
 #include "mcp-tool-utils.h"
 
@@ -10424,6 +10425,8 @@ std::unique_ptr<ToolRegistry> BuildFullRegistry(IApiCaller::Ptr caller)
     RegisterSignatureInfo(*registry);
     // plan: test plans (docs/inprogress/2026-12-10-inspeccy-borrowings/02-test-plans.md)
     RegisterPlan(*registry);
+    // invariants: live rules (docs/emulator/analysis/invariants.md)
+    RegisterInvariants(*registry);
     RegisterDebugCode(*registry);
     RegisterAnalyzePerformance(*registry);
     // analysis: the analysis layers (docs/emulator/analysis/analysis-layers.md), calls counted per action

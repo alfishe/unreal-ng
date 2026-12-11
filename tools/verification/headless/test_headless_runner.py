@@ -113,6 +113,23 @@ class PlanCases:
             {'op': 'checkpoint', 'path': self.path('start.szx')}]})
         return self.expect(code, output, 2, 'is an input')
 
+    def invariant_fail_is_9(self):
+        """A fail invariant (the plan's own rules) broken during a run fails the plan: exit 9, the rule named, the
+        violations in the report"""
+        code, output, report = self.run('invariant', {'version': 1,
+            'invariants': {'version': 1, 'rules': [{'name': 'tables', 'kind': 'readonly', 'ranges': ['$9000-$90FF'],
+                                                    'on_violation': 'fail'}]},
+            'steps': [{'op': 'write', 'addr': '$8000', 'hex': 'F33E55321090 18FE'.replace(' ', '')},
+                      {'op': 'set', 'registers': {'PC': '$8000', 'SP': '$FF00'}},
+                      {'op': 'run', 'tstates': 1000}]}, out='invariant-report.json')
+        problem = self.expect(code, output, 9, "invariant 'tables' (code_overwritten)")
+        if problem:
+            return problem
+        violations = (report or {}).get('invariants', {}).get('violations', {})
+        if violations.get('failures') != 1:
+            return f'report invariants {report.get("invariants") if report else None!r}'
+        return None
+
     @staticmethod
     def stable(report):
         """The report without the artifact paths (two runs write different files)"""
@@ -176,6 +193,7 @@ PLAN_CASES = [
     ('an output never overwrites an input', PlanCases.output_never_overwrites_an_input),
     ('two runs from one start: the same report and files', PlanCases.determinism),
     ('50, checkpoint, 50 = 50 from the checkpoint', PlanCases.split_run),
+    ('a fail invariant broken in a run is 9 with the rule', PlanCases.invariant_fail_is_9),
 ]
 
 

@@ -814,6 +814,13 @@ public:
     /// at its instruction start, a memory or port tap's after the access). A walk that only tells the taps (a run
     /// that skips breakpoints) and a TTD replay's never stop
     void StopAtThisTap() { _tapStop = true; }
+    /// The id a walk returned is a sink's tap that asked for a stop (StopAtThisTap), not a stopping breakpoint
+    bool IsTapStop(uint16_t breakpointID) const
+    {
+        const auto it = _breakpointMapByID.find(breakpointID);
+        return it != _breakpointMapByID.end() && it->second && it->second->tapSink != BRK_NO_TAP &&
+               it->second->tapSink != BRK_COUNT_TAP;
+    }
     /// Inside OnTap: whether StopAtThisTap would stop the machine here (false in a TTD replay's walk, and in a
     /// taps-only walk unless the tap was made with stopsDirectRun)
     bool TapStopsHere() const { return !_replayWalk && (!_tapsOnlyWalk || _walkTapStopsDirectRun); }
@@ -913,6 +920,19 @@ public:
         if (!_hotState.hasWrite || !_hotState.MemoryBit(BRK_KIND_WRITE, writeAddress))
             return BRK_INVALID;
         return ResolveMemory(BRK_KIND_WRITE, writeAddress, value);
+    }
+    /// The fast paths' tapped accesses (Memory::MemoryWriteTapped / MemoryReadTapped): the taps are told, and a stop
+    /// a sink asks for (StopAtThisTap) stops the machine as on the debug path (Emulator::OnBreakpointHit); a stopping
+    /// breakpoint stays counted only there. One call, as the plain walk: the caller keeps nothing live across it
+    void HandleTappedMemoryRead(uint16_t readAddress, int value)
+    {
+        if (_hotState.hasRead && _hotState.MemoryBit(BRK_KIND_READ, readAddress))
+            (void)ResolveMemoryAt<true>(BRK_KIND_READ, readAddress, value);
+    }
+    void HandleTappedMemoryWrite(uint16_t writeAddress, int value)
+    {
+        if (_hotState.hasWrite && _hotState.MemoryBit(BRK_KIND_WRITE, writeAddress))
+            (void)ResolveMemoryAt<true>(BRK_KIND_WRITE, writeAddress, value);
     }
     uint16_t HandlePortIn(uint16_t portAddress)
     {
@@ -1023,7 +1043,15 @@ protected:
     /// A TTD replay or a tool's access: true when nothing may fire (the resolve answers BRK_INVALID at once); a
     /// replay with its own sink set answers false and walks that sink's taps only (_replayWalk)
     bool Silenced();
-    uint16_t ResolveMemory(int kind, uint16_t address, int value = -1);
+    /// The out-of-line walk. `Tapped`: the fast paths' tapped access (HandleTappedMemoryRead / Write), where a
+    /// sink's stop request (StopAtThisTap) stops the machine here (Emulator::OnBreakpointHit) and a stopping
+    /// breakpoint stays counted only; otherwise the caller stops on the id returned
+    template <bool Tapped>
+    uint16_t ResolveMemoryAt(int kind, uint16_t address, int value);
+    uint16_t ResolveMemory(int kind, uint16_t address, int value = -1)
+    {
+        return ResolveMemoryAt<false>(kind, address, value);
+    }
     /// The opcode taps at an instruction start (HandlePCChange / HandlePCTaps): the stop the sink asked for, or
     /// BRK_INVALID
     uint16_t ResolveOpcode(uint16_t pc);

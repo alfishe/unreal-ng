@@ -1198,3 +1198,34 @@ TEST_F(AutomationLua_Test, PlanRunTakesATableAndAnswersTheReport)
         << message;
     EXPECT_EQ(output.rfind("false\tplan steps[0]: unknown op 'fly'", 0), 0u) << output;
 }
+
+/// invariants(op, opts) (docs/emulator/analysis/invariants.md): the rule document as a Lua table, list, violations,
+/// and a refusal as ok false with the error
+TEST_F(AutomationLua_Test, InvariantsTakeATableDocument)
+{
+    EmulatorManager* manager = EmulatorManager::GetInstance();
+    struct RemoveAll
+    {
+        EmulatorManager* manager;
+        ~RemoveAll()
+        {
+            for (const auto& emulatorId : manager->GetEmulatorIds())
+                manager->RemoveEmulator(emulatorId);
+        }
+    } removeAll{manager};
+    auto emulator = manager->CreateEmulatorWithModelAndRAM("lua-invariants", "PENTAGON", 128, LoggerLevel::LogError);
+    ASSERT_TRUE(emulator);
+    manager->SetSelectedEmulatorId(emulator->GetId());
+
+    std::string message;
+    std::string output;
+    ASSERT_TRUE(_lua.executeCode(
+        "local r = invariants('load', {version = 1, rules = {{name = 'code', kind = 'readonly', ranges = {'$8000-$80FF'}}}}); "
+        "print(r.armed, #r.rules, r.rules[1].name); "
+        "local v = invariants('violations', {since = 0}); print(v.next, v.violations.total); "
+        "local bad = invariants('load', {rules = '{\"rules\": []}'}); print(bad.ok, bad.error ~= nil); "
+        "print(invariants('clear').armed)",
+        message, output))
+        << message;
+    EXPECT_EQ(output, "true\t1\tcode\n0\t0\nfalse\ttrue\nfalse\n");
+}
