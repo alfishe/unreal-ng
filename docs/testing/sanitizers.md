@@ -294,7 +294,9 @@ The `core-tests` shards are dealt by the times of the previous full run of the s
 deals them: `UNREAL_TEST_TIMES` = `bin/test-times` or `bin/test-times-long` of the sanitizer build; the first run, a
 `--filter` or `--copies` deal round-robin), and the summary gives when the first, the median and the last shard ended.
 TSan long tier on the Linux build host, 24 shards, 2026-12-09: round-robin 61 min (shards ended 17.7 to 61.4 min),
-dealt by times 40 min (35.6 to 39.9 min).
+dealt by times 40 min (35.6 to 39.9 min). 2026-12-10/11: round-robin 85 min (40.2 to 84.6 min, a loaded host); with
+eve-emu's chip memory zeroed by one memset (its value-initialization was a byte loop TSan checked byte by byte: half of
+each chip's creation) dealt by times 50 min (25.0 to 49.7 min), 867 CPU-minutes instead of 1320.
 `--binary unreal-qt-tests` runs the Qt front end's tests the same way (offscreen, `scratch/sanitize/<san>-qt/`). Qt's
 libraries are not instrumented: a queued call's hand-over between threads (`QMetaObject::invokeMethod` with
 `Qt::QueuedConnection`) is invisible to TSan, and `tsan.supp` H anchors those reports on the helper that builds the
@@ -335,7 +337,11 @@ What a sanitizer only makes meaningless is dropped from the test, nothing more (
 TSan): `MediaMemory_Test.ResidentGrowthPerMode` (a resident-size budget, all it checks) skips itself, the wall-clock ratios of
 `TTDSeekScaling_Folder_Test.LongSession` (a pause of 6.5 -> 8 ms at 4x the history grows to
 84 -> 222 ms under TSan; the scenario runs, the ratios are not checked), and the long-tier WD1793 fuzz runs 15 seeds
-under TSan instead of 200 (single-threaded, 2.5 hours for 200, the longest shard of the run). The long tier
+under TSan instead of 200 (single-threaded, 2.5 hours for 200, the longest shard of the run). The long-tier EVE drawing
+fuzz runs 1000 scenes per variant under TSan instead of 3000: a coverage build showed the 1000 cover the same lines of
+eve-emu as the 3000 (and more than 3000 did before its scene generator asked for its two rarest set-ups itself). A cut
+like these is measured, not guessed: the lines a gcov build executes at the full and at the reduced count must be the
+same; the TTD replay sweep and the Next boot's seeks lose lines at any shorter length and run in full. The long tier
 (`UNREAL_LONG_TESTS=1`) passes through `full_run.py` like any variable.
 
 It does find what it should: a shared `std::mt19937` drawn from two threads is reported as a data race in
