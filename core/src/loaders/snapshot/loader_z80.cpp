@@ -1138,6 +1138,14 @@ bool LoaderZ80::validateHeaderSanity(Z80SnapshotVersion version)
                         _path.c_str(), extLen);
             return false;
         }
+        // The header it declares is all there: loadZ80v3 reads its fields up to byte 30 + 2 + extLen (a v3 file
+        // shorter than that was read past its end; ASan, found by the libFuzzer target unreal-core-fuzz-z80)
+        if (_data.size() < sizeof(Z80Header_v1) + 2 + extLen)
+        {
+            MLOGWARNING("Z80 file '%s' ends inside its extended header (%zu bytes, the header needs %zu)",
+                        _path.c_str(), _data.size(), sizeof(Z80Header_v1) + 2 + static_cast<size_t>(extLen));
+            return false;
+        }
 
         // Validate model number is in valid range (0-13 per Z80 format spec)
         if (headerV2.model > 13)

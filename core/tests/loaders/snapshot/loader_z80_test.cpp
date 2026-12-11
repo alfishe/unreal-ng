@@ -265,6 +265,21 @@ TEST_F(LoaderZ80_Test, aPageNamedTwiceTakesTheLaterBlock)
     EXPECT_EQ(loader._stagingRAMPages[5][0x3FFF], 0x22);
 }
 
+// A v3 file that ends inside the extended header it declares is refused: the loader read the header's last byte (#1FFD)
+// past the end of the file (ASan, found by the libFuzzer target unreal-core-fuzz-z80; core/fuzz/README.md)
+TEST_F(LoaderZ80_Test, rejectV3EndingInsideItsHeader)
+{
+    std::vector<uint8_t> file(30 + 2 + 54, 0);  // 86 bytes: room for a 54-byte extended header
+    file[30] = 55;                              // but it declares 55 (with the #1FFD byte)
+
+    LoaderZ80CUT loader(_context, file, "short.z80");
+    EXPECT_FALSE(loader.validate());
+
+    file.push_back(0);  // the 87th byte: the whole header
+    LoaderZ80CUT whole(_context, file, "whole.z80");
+    EXPECT_TRUE(whole.validate());
+}
+
 TEST_F(LoaderZ80_Test, rejectMarkdownFile)
 {
     // Synthetic markdown file disguised as .z80
