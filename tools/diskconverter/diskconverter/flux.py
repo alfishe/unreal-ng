@@ -105,11 +105,6 @@ def _round_div(numerator: int, denominator: int) -> int:
     return (2 * numerator + denominator) // (2 * denominator)
 
 
-def _i32(value: int) -> int:
-    value &= 0xFFFFFFFF
-    return value - 0x100000000 if value & 0x80000000 else value
-
-
 def _tdiv(numerator: int, denominator: int) -> int:
     """C++ integer division (truncation toward zero)"""
     q = abs(numerator) // abs(denominator)
@@ -145,12 +140,13 @@ class FluxPll:
     def _step(self, cell: int, interval_ns: int) -> tuple[str, int]:
         cells = _round_div(interval_ns, cell)
         cells = min(max(cells, 1), MAX_CELLS_PER_INTERVAL)
-        expected = _i32(cells * cell)
-        error = _i32(_i32(interval_ns) - expected)
-        adjustment = _tdiv(_i32(error * self.gain_percent), 100)
+        # Exact, as the C++ PLL computes in 64 bits (an interval of seconds in a damaged stream overflowed 32)
+        expected = cells * cell
+        error = interval_ns - expected
+        adjustment = _tdiv(error * self.gain_percent, 100)
         min_cell = (self.nominal_cell_ns * MIN_CELL_PERCENT) // 100
         max_cell = (self.nominal_cell_ns * MAX_CELL_PERCENT) // 100
-        new_cell = min(max(_i32(cell + adjustment), min_cell), max_cell)
+        new_cell = min(max(cell + adjustment, min_cell), max_cell)
         # An interval runs from one transition to the next: the cells before it, then the cell of the transition
         return "0" * (cells - 1) + "1", new_cell
 

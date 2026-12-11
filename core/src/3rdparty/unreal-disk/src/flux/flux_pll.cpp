@@ -56,17 +56,17 @@ void FluxPll::processInterval(uint32_t intervalNs)
     }
     _bitCells.push_back(1);
 
-    int32_t expectedNs = cellsInInterval * static_cast<int32_t>(_currentCellNs);
-    int32_t errorNs = static_cast<int32_t>(intervalNs) - expectedNs;
-    int32_t adjustment = (errorNs * _gainPercent) / 100;
+    // In 64 bits: a damaged flux stream (a SCP or HFE file) may hold an interval of seconds, whose error times the gain
+    // overflowed 32 bits (found by the libFuzzer target unreal-disk-fuzz-scp). Within 32 bits the values are the same
+    const int64_t expectedNs = static_cast<int64_t>(cellsInInterval) * _currentCellNs;
+    const int64_t errorNs = static_cast<int64_t>(intervalNs) - expectedNs;
+    const int64_t adjustment = (errorNs * _gainPercent) / 100;
 
-    uint32_t minCellNs = (_nominalCellNs * MIN_CELL_PERCENT) / 100;
-    uint32_t maxCellNs = (_nominalCellNs * MAX_CELL_PERCENT) / 100;
+    const int64_t minCellNs = (static_cast<int64_t>(_nominalCellNs) * MIN_CELL_PERCENT) / 100;
+    const int64_t maxCellNs = (static_cast<int64_t>(_nominalCellNs) * MAX_CELL_PERCENT) / 100;
 
-    int32_t newCellNs = static_cast<int32_t>(_currentCellNs) + adjustment;
-    _currentCellNs = static_cast<uint32_t>(std::clamp(newCellNs,
-                                                       static_cast<int32_t>(minCellNs),
-                                                       static_cast<int32_t>(maxCellNs)));
+    const int64_t newCellNs = static_cast<int64_t>(_currentCellNs) + adjustment;
+    _currentCellNs = static_cast<uint32_t>(std::clamp(newCellNs, minCellNs, maxCellNs));
 }
 
 /// Double density at 300 rpm: MFM's 2 us cells give flux intervals of 4, 6 and 8 us (2, 3, 4 cells); FM's 4 us cells
