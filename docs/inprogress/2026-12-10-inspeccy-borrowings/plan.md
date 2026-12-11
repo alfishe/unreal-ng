@@ -18,7 +18,7 @@ table in the feature document. State: `todo` / `in progress` / `done`.
 | 10 | F3 | Profile: path trie (`paths`), `folded` / `speedscope` exports | — | profile-on only: `BM_Prof_*` paths off / on | done (paths off: 0; on: +0.05-0.31 % of a profiled frame; no path repairs needed, [03 §6.1](03-span-statistics.md#61-implementation-step-10-2026-12-11)) |
 | 11 | F6 | Invariants: rule loader, taps / subscriber, write-before-read bitmap, records ring, `invariants` verb; `fail` fails a running plan | 5a | no (existing taps) | done (no rule: +0.002 %; tapped stack writes -0.05 %; a plan's own `invariants`; [06 §7](06-live-invariants.md#7-implementation-step-11-2026-12-11)) |
 | 12 | F5 | Peephole analyzer: classifier, sites, pairs, report, replay mode | — | analyzer-on only | done (off: no subscriber; on: +8 % host instructions a frame; [05 §7](05-peephole-hints.md#7-implementation-step-12-2026-12-11)) |
-| 13 | F8 | Skill package + installer + link test; agent A/B (POC 057 harness) | 5, 3, 2 | no | todo |
+| 13 | F8 | Skill package + installer + link test; agent A/B (POC 057 harness) | 5, 3, 2 | no | done except the A/B run ([08 §4](08-agent-skills.md#4-implementation-step-13-2026-12-11)) |
 | 14 | F9 | Deferred: decide when a project asks for it | — | no | todo |
 | 15 | F1 | Deferred: Qt-free `unreal-run`, when CI without Qt, mass runs or port-free runs need it ([01 §0](01-headless-runner.md#0-why-deferred-and-what-is-done-instead)) | 5 | no | deferred |
 

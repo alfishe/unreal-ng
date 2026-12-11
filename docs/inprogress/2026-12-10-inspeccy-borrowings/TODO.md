@@ -15,5 +15,5 @@ source; this list follows it).
 - [x] 10. F3 profile path trie and folded export
 - [x] 11. F6 live invariants
 - [x] 12. F5 peephole analyzer
-- [ ] 13. F8 agent skill package
+- [x] 13. F8 agent skill package (package, installer, link test, the agent A/B contender `skills`; the A/B run itself waits for the owner: it costs model use)
 - Deferred: 14 (F9 asm layout), 15 (F1 Qt-free `unreal-run`)

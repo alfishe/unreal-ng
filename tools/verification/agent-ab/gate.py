@@ -95,7 +95,7 @@ def main():
     parser.add_argument('--baseline', help='an earlier gate tag shown beside this one')
     parser.add_argument('--report', metavar='TAG', help='only print the table of an earlier gate run')
     parser.add_argument('--model', default='opus')
-    parser.add_argument('--contender', choices=['full', 'minimal'], default='full',
+    parser.add_argument('--contender', choices=['full', 'skills', 'minimal'], default='full',
                         help='minimal: the acts against a typical plugin\'s primitives (a comparison, not a gate)')
     args = parser.parse_args()
 

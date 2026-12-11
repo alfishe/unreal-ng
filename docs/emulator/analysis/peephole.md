@@ -105,6 +105,23 @@ classified opcodes add a site lookup, a 4-byte peek and a few compares. A diagno
 The frame time grows by about 10 %. The bytes are read through the slot's page pointer (`Memory::ExecPhysOffset`,
 `PhysByte`), not `DirectReadFromZ80Memory`: that call per instruction cost 16 % more.
 
+Off, nothing: the analyzer is not subscribed and `AnalyzerManager` walks active analyzers only. A/B of the tree
+without the analyzer against the tree with it (host instructions, LTO, `-flto-partition=one`, 2 runs each):
+
+| Benchmark | Without | With | Difference |
+|:--|:--|:--|:--|
+| `BM_HostFrame_48K_Fast` | 8942.66M | 8942.71M | +0.0006 % |
+| `BM_HostFrame_Pentagon_Fast` | 8936.64M | 8936.72M | +0.0009 % |
+| `BM_HostFrame_TSConf_Fast` | 64903.32M | 64903.19M | -0.0002 % |
+| `BM_HostFrame_48K_Debug` | 10379.46M | 10379.49M | +0.0003 % |
+| `BM_HostFrame_Pentagon_Debug` | 9881.21M | 9881.31M | +0.001 % |
+
+The remaining 0.03-0.1M is the process start (registering the analyzer), the same in every benchmark. With the
+default LTO partitioning the debug-mode frames measured +0.19 %: the new files moved
+`MemoryAccessTracker::TrackMemoryExecute` / `TrackMemoryRead` and `Memory::WriteDebugEffects` into another
+partition than their callers, which gave each an `endbr64` and an alignment `nop` (callgrind: the whole difference
+in those three functions, 1-2 instructions a call). That is layout, not this code: any added file can move it.
+
 Memory: `max_sites` x 72 bytes plus a table of 2 x `max_sites` slots (about 5 MiB by default), allocated at the
 first start.
 

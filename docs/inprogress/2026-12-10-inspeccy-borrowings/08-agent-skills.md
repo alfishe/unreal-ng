@@ -37,3 +37,23 @@ Rules:
 |:--|:--|
 | `tools/verification/skills/test_skills.py` | manifests valid; every `SKILL.md` link resolves; front matter has `name` and `description`; size limit |
 | Agent A/B (POC 057 harness, one-off, recorded) | the Act 1 / Act 2 tasks with MCP + `.recipe/` vs MCP + skills: calls, cost, time, score. The skills are kept only if they do not make the agent worse; the agent-efficiency post-mortem showed that more surface can cost more |
+
+## 4. Implementation (step 13, 2026-12-11)
+
+| Part | Where |
+|:--|:--|
+| Package | `plugins/unreal-ng-skills/`: `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, [README](../../../plugins/unreal-ng-skills/README.md), five skills (`unreal-debug`, `unreal-speed`, `unreal-reverse`, `unreal-media`, `unreal-regression`), 39-60 lines each |
+| Installer | `tools/install_agent_skills.py` (Inspeccy's, BSD-2 notice kept): rewrites the skills' relative links (`../../../../` = the checkout) to the checkout's absolute path in the installed copy; `--root` for another checkout |
+| Check | `tools/verification/skills/test_skills.py`: manifests, front matter, 80-line limit, every link and anchor resolving, install / repeat / local edit / foreign file |
+| A/B | `tools/verification/agent-ab/run.py` / `gate.py` `--contender skills`: the `full` contender plus the skills as the run folder's project skills (links into the run folder, the docs files they name copied in) and the `Skill` tool |
+
+Differences from §2:
+- The skills link into `docs/` as well as `.recipe/`: the analysis references (CPU profile, invariants, peephole,
+  test plans) have no recipe of their own yet. The A/B contender copies those files into the run folder.
+- Preconditions are capability checks (`plan validate`, the tools' `status`), not version numbers: the instance
+  reports no plan or analyzer version.
+- `unreal-debug` names the interrupt counters of step 1 (`inspect_state` aspect `interrupts`, the plan metric
+  `missed_interrupts`); the `irq` verb of step 2 is added there when step 2 lands.
+- The agent A/B is ready but not run: it costs model use (about $13 and 20 minutes for the gate), so it waits for
+  the owner's go. Until then the skills are unmeasured, and §3's rule stands: they are kept only if they do not make
+  the agent worse.

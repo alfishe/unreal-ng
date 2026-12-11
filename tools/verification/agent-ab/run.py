@@ -5,6 +5,7 @@ summary (tool calls by tool, tokens by kind, cost, time, whether the report has 
   run.py --qt <unreal-qt> --task src|bin|crash|basic|tape|disk|ay --out <new run folder> [--contender full|minimal]
 
 full     unreal-ng's own MCP (http) + the recipe library (.recipe/), as an agent gets them
+skills   full + the agent skills (plugins/unreal-ng-skills) as project skills, with the docs they link to
 minimal  the same emulator behind minimal_plugin.py: the primitives a typical emulator plugin offers (the acts only)
 
 Needs `claude` on the PATH (logged in) and, for the acts, sjasmplus ($SJASMPLUS, else on the PATH).
@@ -71,15 +72,35 @@ def launch_unreal(qt):
     return process, mcplib.mcp_url(process)
 
 
+def install_skills(run_dir):
+    """The skill package as the run folder's project skills (.claude/skills), its links pointing into the run folder,
+    and the docs files they link to (the recipes are there already)"""
+    from pathlib import Path
+    sys.path.insert(0, os.path.join(REPO, 'tools'))
+    import install_agent_skills  # noqa: E402
+    package = Path(REPO) / 'plugins' / install_agent_skills.PACKAGE
+    install_agent_skills.install(package, [Path(run_dir) / '.claude' / 'skills'], root=Path(run_dir))
+    for skill_md in sorted((package / 'skills').glob('*/SKILL.md')):
+        for link in re.findall(r'\]\(([^)#\s]+)', skill_md.read_text(encoding='utf-8')):
+            target = (skill_md.parent / link).resolve()
+            relative = target.relative_to(REPO)
+            if relative.parts[0] != '.recipe' and not os.path.exists(os.path.join(run_dir, relative)):
+                os.makedirs(os.path.join(run_dir, relative.parent), exist_ok=True)
+                shutil.copy(target, os.path.join(run_dir, relative))
+
+
 def prepare(contender, run_dir, mcp_url, task, recipes):
     """The run folder's files; returns (mcp config, prompt, allowed tools)"""
     subprocess.run(['git', 'init', '-q'], cwd=run_dir, check=True)
-    if contender == 'full':
+    if contender in ('full', 'skills'):
         shutil.copytree(recipes, os.path.join(run_dir, '.recipe'))
         with open(os.path.join(run_dir, 'CLAUDE.md'), 'w') as f:
             f.write(FULL_CLAUDE_MD)
         mcp = {'mcpServers': {'unreal': {'type': 'http', 'url': mcp_url}}}
         allowed = ['mcp__unreal']
+        if contender == 'skills':
+            install_skills(run_dir)
+            allowed.append('Skill')
     else:
         if task not in ('src', *tasks.BINARY_TASKS):
             raise SystemExit('the minimal contender runs the acts only')
@@ -178,7 +199,7 @@ def main():
     parser.add_argument('--qt', required=True, help='unreal-qt binary')
     parser.add_argument('--task', choices=tasks.TASKS, required=True)
     parser.add_argument('--out', required=True, help='the run folder (must not exist)')
-    parser.add_argument('--contender', choices=['full', 'minimal'], default='full')
+    parser.add_argument('--contender', choices=['full', 'skills', 'minimal'], default='full')
     parser.add_argument('--model', default='opus')
     parser.add_argument('--budget', default='15', help='USD cap of the run (claude --max-budget-usd)')
     parser.add_argument('--recipes', default=os.path.join(REPO, '.recipe'), help='.recipe folder (default: this tree)')

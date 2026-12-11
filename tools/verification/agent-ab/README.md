@@ -62,7 +62,9 @@ Runs land in `scratch/agent-ab/<tag>/<task>-<round>/`: the agent's folder as it 
 stream-json transcript), `.ab-summary.json` (calls by tool, model requests, tokens by kind, cost, time, `ok`). An
 interrupted gate run again with the same tag keeps the finished runs. One run alone: `run.py --qt $QT --task bin
 --out <folder>`; `--contender minimal` (also on `gate.py`) gives the acts the primitives of a typical emulator plugin
-([`minimal_plugin.py`](minimal_plugin.py)) against the same emulator.
+([`minimal_plugin.py`](minimal_plugin.py)) against the same emulator; `--contender skills` adds the agent skills
+([`plugins/unreal-ng-skills`](../../../plugins/unreal-ng-skills/README.md)) as the run folder's project skills, with
+the docs files they link to, and allows the `Skill` tool: the A/B of skills against recipes alone.
 
 Each run is isolated: a fresh folder with its own git, the recipes copied in, a two-line `CLAUDE.md` pointing at
 them, only the `unreal` MCP server (`--strict-mcp-config`), the repository's `CLAUDE.md` / `AGENTS.md` excluded, no
