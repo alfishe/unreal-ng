@@ -214,6 +214,8 @@ else()
 endif()
 
 set (SOURCES "${CORE_CPP_FILES};${TEST_CPP_FILES};${GOOGLETEST_FILES}")
+# The loaders' libFuzzer entry (core/fuzz): loaders/fuzzreplay_test.cpp runs the targets' saved inputs through it
+list(APPEND SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../fuzz/fuzzone.cpp)
 message("TESTS:${TEST_CPP_FILES}")
 message("SOURCES:${SOURCES}")
 
