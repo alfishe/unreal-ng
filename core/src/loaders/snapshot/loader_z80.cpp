@@ -921,9 +921,13 @@ bool LoaderZ80::loadZ80v2()
             switch (targetPageDescriptor.mode)
             {
                 case BANK_ROM:
+                    // A page named twice: the later block wins, the earlier buffer goes (it leaked; found by the
+                    // libFuzzer target unreal-core-fuzz-z80)
+                    delete[] _stagingROMPages[targetPageDescriptor.page];
                     _stagingROMPages[targetPageDescriptor.page] = pageBuffer;
                     break;
                 case BANK_RAM:
+                    delete[] _stagingRAMPages[targetPageDescriptor.page];  // a page named twice: the later block wins
                     _stagingRAMPages[targetPageDescriptor.page] = pageBuffer;
                     break;
                 default:
@@ -1055,9 +1059,13 @@ bool LoaderZ80::loadZ80v3()
             switch (targetPageDescriptor.mode)
             {
                 case BANK_ROM:
+                    // A page named twice: the later block wins, the earlier buffer goes (it leaked; found by the
+                    // libFuzzer target unreal-core-fuzz-z80)
+                    delete[] _stagingROMPages[targetPageDescriptor.page];
                     _stagingROMPages[targetPageDescriptor.page] = pageBuffer;
                     break;
                 case BANK_RAM:
+                    delete[] _stagingRAMPages[targetPageDescriptor.page];  // a page named twice: the later block wins
                     _stagingRAMPages[targetPageDescriptor.page] = pageBuffer;
                     break;
                 default:

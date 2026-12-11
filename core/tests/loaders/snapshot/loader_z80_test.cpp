@@ -237,6 +237,34 @@ TEST_F(LoaderZ80_Test, handleTruncatedV2Snapshot)
     }
 }
 
+// A v3 file that names a page twice: the later block is the page, the earlier one is freed. The earlier buffer leaked
+// (LeakSanitizer, found by the libFuzzer target unreal-core-fuzz-z80; core/fuzz/README.md)
+TEST_F(LoaderZ80_Test, aPageNamedTwiceTakesTheLaterBlock)
+{
+    std::vector<uint8_t> file(30 + 2 + 54, 0);
+    file[12] = 0x0E;  // border 7, not compressed (v1 field)
+    file[30] = 54;    // v3: the extra header's length; PC (bytes 6-7) stays 0
+    file[34] = 0;     // hardware mode: 48K
+    auto block = [&file](uint8_t page, uint8_t fill)
+    {
+        file.push_back(0xFF);  // length 0xFFFF: 16384 bytes, not compressed
+        file.push_back(0xFF);
+        file.push_back(page);
+        file.insert(file.end(), 0x4000, fill);
+    };
+    block(8, 0x11);  // 48K page 8: #4000, bank 5
+    block(4, 0x00);  // bank 2
+    block(5, 0x00);  // bank 0
+    block(8, 0x22);  // page 8 again
+
+    LoaderZ80CUT loader(_context, file, "twice.z80");
+    ASSERT_TRUE(loader.validate());
+    ASSERT_TRUE(loader.stageLoad());
+    ASSERT_NE(loader._stagingRAMPages[5], nullptr);
+    EXPECT_EQ(loader._stagingRAMPages[5][0], 0x22);
+    EXPECT_EQ(loader._stagingRAMPages[5][0x3FFF], 0x22);
+}
+
 TEST_F(LoaderZ80_Test, rejectMarkdownFile)
 {
     // Synthetic markdown file disguised as .z80
