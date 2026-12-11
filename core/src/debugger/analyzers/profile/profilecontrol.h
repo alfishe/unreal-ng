@@ -7,11 +7,12 @@
 /// (the analysiscontrol.h pattern).
 ///
 /// Operations:
-///   start  [stack beam frames ring_kib stream reset]  switch the profile on (the CPU held for the switch); a first
+///   start  [stack beam frames paths ring_kib stream reset]  switch the profile on (the CPU held for the switch); a first
 ///                          start, reset=true or other stack setting starts a fresh window, otherwise the window goes
 ///                          on. stack (true): routines found at run time with self / inclusive; beam (false): self
 ///                          per 1/64 of the frame; frames (true): the per-frame series ring of ring_kib (4096) KiB;
-///                          stream: a JSONL file the series is appended to
+///                          stream: a JSONL file the series is appended to; paths (false): self T-states per call
+///                          path (the folded / speedscope exports)
 ///   stop                   switch it off; the counters stay readable until the next fresh start
 ///   reset                  zero everything: a fresh window from now (marks dropped)
 ///   mark   name [drop]     copy the counters as the baseline `name` (since=name reads the time after it); drop=true
@@ -23,7 +24,9 @@
 ///   frames [last top]      the per-frame series: the last (50) frames, the top (8) routines of each by self
 ///   export format [path since]  kit (the L1 subset kit/fig_budget.py reads), json (the full profile), entries (the
 ///                          routine entries found: JSON), sym (label = $ADDR lines), ann (an .ann seed:
-///                          "$ADDR c sub_ADDR"); written to path, or answered in "content"
+///                          "$ADDR c sub_ADDR"), folded (paths=true: Brendan Gregg's collapsed stacks, "a;b;c T"
+///                          per call path), speedscope (the same as a speedscope sampled profile, weights in T-states);
+///                          written to path, or answered in "content"
 ///
 /// @code
 ///   profile::Reply reply = profile::Execute(emulator, "report", {{"top", "10"}});

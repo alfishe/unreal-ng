@@ -194,7 +194,7 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
         return StateNodeToLua(ts, value);
     });
     // The CPU time profile through profile::Execute (profilecontrol.h): cpuprofile(op, opts) with op start | stop |
-    // reset | mark | status | report | frames | export; opts a table ({stack=, beam=, frames=, ring_kib=, stream=,
+    // reset | mark | status | report | frames | export; opts a table ({stack=, beam=, frames=, paths=, ring_kib=, stream=,
     // reset=} / {name=, drop=} / {since=, top=, sort=, callers=, beam=} / {last=, top=} / {format=, path=,
     // since=}) or, for mark the name, for report the top, for frames the last, for export the format. The answer:
     // the reply's fields plus text; a refusal: ok = false, error = why

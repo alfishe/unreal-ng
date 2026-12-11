@@ -12,7 +12,7 @@ source; this list follows it).
 - [x] 6-7. `unreal-qt --headless --plan`, headless plan cases, determinism
 - [x] 8. F7 SSIM / WAV comparison library and tools
 - [x] 9. Acceptance on Across the Edge
-- [ ] 10. F3 profile path trie and folded export
+- [x] 10. F3 profile path trie and folded export
 - [ ] 11. F6 live invariants
 - [ ] 12. F5 peephole analyzer
 - [ ] 13. F8 agent skill package

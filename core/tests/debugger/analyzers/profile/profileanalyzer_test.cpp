@@ -570,3 +570,226 @@ TEST_F(ProfileAnalyzer_Test, CliWordsBecomeOptions)
     EXPECT_TRUE(json);
     EXPECT_FALSE(CliCpuProfile::ParseArgs({"stop", "now"}, op, options, json, error));
 }
+
+namespace
+{
+
+/// Call paths (paths=true): the folded / speedscope exports and the path trie behind them
+class ProfilePaths_Test : public ProfileAnalyzer_Test
+{
+protected:
+    void StartPaths() { Start({{"frames", "false"}, {"paths", "true"}}); }
+    /// The folded export as path -> T-states
+    std::map<std::string, uint64_t> Folded(const profile::Options& extra = {})
+    {
+        profile::Options options = extra;
+        options["format"] = "folded";
+        const profile::Reply reply = Op("export", options);
+        EXPECT_TRUE(reply.Ok()) << reply.message;
+        std::map<std::string, uint64_t> lines;
+        const StateNode* content = reply.body.find("content");
+        if (!content)
+            return lines;
+        size_t pos = 0;
+        while (pos < content->s.size())
+        {
+            const size_t end = content->s.find('\n', pos);
+            const std::string line = content->s.substr(pos, end - pos);
+            const size_t space = line.rfind(' ');
+            EXPECT_NE(space, std::string::npos) << line;
+            EXPECT_EQ(lines.count(line.substr(0, space)), 0u) << "one line per path: " << line;
+            lines[line.substr(0, space)] = std::stoull(line.substr(space + 1));
+            pos = end == std::string::npos ? content->s.size() : end + 1;
+        }
+        return lines;
+    }
+    /// Every T-state in exactly one path, and a routine's paths add up to its self
+    void ExpectPathsAddUp()
+    {
+        const profile::Snapshot s = _analyzer->Read("", false, true);
+        ASSERT_GE(s.paths.size(), 2u);
+        uint64_t total = 0;
+        std::map<uint32_t, uint64_t> perRoutine;
+        for (size_t i = 0; i < s.paths.size(); ++i)
+        {
+            total += s.paths[i].self;
+            if (s.paths[i].routine != profile::kOverflowRoutine)
+                perRoutine[i == profile::kPathRoot ? 0 : s.paths[i].routine] += s.paths[i].self;
+        }
+        EXPECT_EQ(total, s.totals.tstates) << "every T-state in exactly one path";
+        if (s.totals.pathOverflows == 0)
+            for (const profile::RoutineView& r : s.routines)
+                EXPECT_EQ(perRoutine[r.id], r.self) << "routine " << r.id;
+    }
+};
+
+}  // namespace
+
+/// A -> B -> C, A -> C and C from the root: each call path is its own line with its self time
+TEST_F(ProfilePaths_Test, CallPathsFoldWithExactTotals)
+{
+    Origin();
+    Poke(0x8004, {0xCD, 0x00, 0x81, 0xCD, 0x00, 0x83, 0x18, 0xF8});  // loop: CALL A; CALL C; JR loop
+    Poke(0x8100, {0xCD, 0x00, 0x82, 0xCD, 0x00, 0x83, 0xC9});        // A: CALL B; CALL C; RET
+    Poke(0x8200, {0xCD, 0x00, 0x83, 0xC9});                          // B: CALL C; RET
+    Poke(0x8300, {0x00, 0xC9});                                      // C: NOP; RET
+    StartPaths();
+    constexpr int n = 25;
+    Steps(2 + 14 * n);  // ends after the JR
+
+    const auto lines = Folded();
+    const std::map<std::string, uint64_t> expected = {
+        {"(outside any call)", 14 + 46 * n},  // DI, LD SP; CALL 17 + CALL 17 + JR 12
+        {"sub_8100", 44 * n},                 // CALL 17 + CALL 17 + RET 10
+        {"sub_8100;sub_8200", 27 * n},        // CALL 17 + RET 10
+        {"sub_8100;sub_8200;sub_8300", 14 * n},
+        {"sub_8100;sub_8300", 14 * n},
+        {"sub_8300", 14 * n},
+    };
+    EXPECT_EQ(lines, expected);
+    ExpectPathsAddUp();
+    const profile::Totals t = _analyzer->ReadTotals();
+    EXPECT_EQ(t.pathNodes, 2u + 5u) << "root, [overflow] and the five call paths";
+    EXPECT_EQ(t.pathOverflows, 0u);
+
+    // speedscope: the same paths as samples with T-states as weights
+    const profile::Reply speedscope = Op("export", {{"format", "speedscope"}});
+    ASSERT_TRUE(speedscope.Ok()) << speedscope.message;
+    const StateNode* content = speedscope.body.find("content");
+    ASSERT_NE(content, nullptr);
+    Json::Value doc;
+    Json::CharReaderBuilder builder;
+    std::string errors;
+    std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
+    ASSERT_TRUE(reader->parse(content->s.data(), content->s.data() + content->s.size(), &doc, &errors)) << errors;
+    EXPECT_EQ(doc["$schema"].asString(), "https://www.speedscope.app/file-format-schema.json");
+    const Json::Value& frames = doc["shared"]["frames"];
+    const Json::Value& profileNode = doc["profiles"][0];
+    EXPECT_EQ(profileNode["type"].asString(), "sampled");
+    ASSERT_EQ(profileNode["samples"].size(), expected.size());
+    ASSERT_EQ(profileNode["weights"].size(), expected.size());
+    std::map<std::string, uint64_t> fromSpeedscope;
+    uint64_t total = 0;
+    for (Json::ArrayIndex i = 0; i < profileNode["samples"].size(); ++i)
+    {
+        std::string path;
+        for (const Json::Value& f : profileNode["samples"][i])
+            path += (path.empty() ? "" : ";") + frames[f.asUInt()]["name"].asString();
+        fromSpeedscope[path] = profileNode["weights"][i].asUInt64();
+        total += profileNode["weights"][i].asUInt64();
+    }
+    EXPECT_EQ(fromSpeedscope, expected);
+    EXPECT_EQ(profileNode["endValue"].asUInt64(), total);
+}
+
+/// Recursion D -> D to depth 5: one node per depth, the innermost takes the exit
+TEST_F(ProfilePaths_Test, RecursionIsOneNodePerDepth)
+{
+    Origin();
+    Poke(0x8004, {0x06, 0x05, 0xCD, 0x00, 0x84, 0x18, 0xF9});  // loop: LD B,5; CALL D; JR loop
+    Poke(0x8400, {0x05, 0x28, 0x03, 0xCD, 0x00, 0x84, 0xC9});  // D: DEC B; JR Z,ret; CALL D; ret: RET
+    StartPaths();
+    constexpr int n = 20;
+    Steps(2 + 22 * n);
+
+    const auto lines = Folded();
+    std::map<std::string, uint64_t> expected = {{"(outside any call)", 14 + 36 * n}};  // LD B 7 + CALL 17 + JR 12
+    std::string path;
+    for (int depth = 1; depth <= 5; ++depth)
+    {
+        path += (path.empty() ? "" : ";") + std::string("sub_8400");
+        expected[path] = depth < 5 ? 38 * n : 26 * n;  // DEC 4 + JR 7 + CALL 17 + RET 10; the exit DEC 4 + JR 12 + RET 10
+    }
+    EXPECT_EQ(lines, expected);
+    ExpectPathsAddUp();
+    EXPECT_EQ(_analyzer->ReadTotals().pathNodes, 2u + 5u);
+}
+
+/// An interrupt inside a called routine: the handler's path is under the routine it interrupted
+TEST_F(ProfilePaths_Test, InterruptHandlerSitsUnderTheInterruptedRoutine)
+{
+    Origin();
+    // LD A,$90; LD I,A; IM 2; EI; loop: CALL $8100; JR loop
+    Poke(0x8004, {0x3E, 0x90, 0xED, 0x47, 0xED, 0x5E, 0xFB, 0xCD, 0x00, 0x81, 0x18, 0xFB});
+    Poke(0x8100, {0x76, 0xC9});  // HALT; RET
+    for (uint32_t a = 0x9000; a <= 0x9100; ++a)
+        _context->pMemory->DirectWriteToZ80Memory(static_cast<uint16_t>(a), 0x92);
+    Poke(0x9292, {0xFB, 0xC9});  // EI; RET
+    StartPaths();
+    _emulator->RunNFrames(4, true);
+
+    const auto lines = Folded();
+    ASSERT_TRUE(lines.count("sub_8100;sub_9292")) << "the handler under the halted routine";
+    EXPECT_FALSE(lines.count("sub_9292")) << "the CPU only halts inside sub_8100";
+    EXPECT_GT(lines.at("sub_8100"), lines.at("sub_8100;sub_9292")) << "the HALT's idle time is the routine's";
+    ExpectPathsAddUp();
+}
+
+/// A routine that drops its return address: the abandoned frame leaves before the next push, so no path grows
+TEST_F(ProfilePaths_Test, AbandonedFramesDoNotDeepenThePath)
+{
+    Origin();
+    Poke(0x8004, {0xCD, 0x00, 0x81});        // CALL $8100
+    Poke(0x8100, {0xE1, 0xC3, 0x04, 0x80});  // POP HL; JP $8004
+    StartPaths();
+    Steps(2 + 3 * 30 + 2);
+    const auto lines = Folded();
+    EXPECT_EQ(lines.size(), 2u) << "(outside any call) and sub_8100";
+    EXPECT_TRUE(lines.count("sub_8100"));
+    ExpectPathsAddUp();
+}
+
+/// A full trie books new paths to [overflow] (counted); a stack past kMaxDepth drops its oldest frame and the frames
+/// above keep their paths
+TEST_F(ProfilePaths_Test, OverflowAndDeepStacks)
+{
+    Origin();
+    Poke(0x8004, {0xCD, 0x00, 0x81});  // CALL $8100
+    Poke(0x8100, {0xCD, 0x00, 0x81});  // CALL $8100 (forever deeper)
+    _analyzer->SetPathCapacityForTest(10);
+    StartPaths();
+    const int calls = static_cast<int>(profile::kMaxDepth) + 6;
+    Steps(2 + calls);
+
+    const profile::Totals t = _analyzer->ReadTotals();
+    EXPECT_EQ(t.pathNodes, 10u);
+    EXPECT_EQ(t.pathOverflows, uint64_t(calls - 8)) << "8 paths fit beside the root and [overflow]";
+    EXPECT_EQ(t.stackOverflows, 6u);
+    EXPECT_EQ(t.depth, profile::kMaxDepth);
+    const auto lines = Folded();
+    ASSERT_TRUE(lines.count("[overflow]"));
+    EXPECT_EQ(lines.at("[overflow]"), uint64_t(17 * (calls - 9)))
+        << "a CALL is its caller's time: the CALLs made from [overflow] frames, the 10th on";
+    EXPECT_EQ(lines.size(), 1u + 8u + 1u);
+    ExpectPathsAddUp();
+
+    const profile::Reply status = Op("status");
+    ASSERT_TRUE(status.Ok());
+    EXPECT_NE(status.body.find("path_overflows"), nullptr);
+}
+
+/// paths needs the stack; the flame exports need paths; marks cover the paths; the CLI word
+TEST_F(ProfilePaths_Test, ChecksMarksAndCliWord)
+{
+    EXPECT_EQ(Op("start", {{"stack", "false"}, {"paths", "true"}}).error, profile::Error::BadRequest);
+    Origin();
+    Poke(0x8004, {0xCD, 0x00, 0x81, 0x18, 0xFB});  // loop: CALL $8100; JR loop
+    Poke(0x8100, {0x00, 0xC9});
+    Start();
+    Steps(10);
+    EXPECT_EQ(Op("export", {{"format", "folded"}}).error, profile::Error::Conflict) << "paths off";
+
+    StartPaths();
+    Steps(2 + 4 * 10);
+    ASSERT_TRUE(Op("mark", {{"name", "m"}}).Ok());
+    Steps(4 * 5);
+    const auto since = Folded({{"since", "m"}});
+    EXPECT_EQ(since.at("sub_8100"), uint64_t(14 * 5));
+    EXPECT_EQ(since.at("(outside any call)"), uint64_t(29 * 5));
+
+    std::string op, error;
+    std::map<std::string, std::string> options;
+    bool json = false;
+    ASSERT_TRUE(CliCpuProfile::ParseArgs({"start", "paths"}, op, options, json, error));
+    EXPECT_EQ(options["paths"], "true");
+}

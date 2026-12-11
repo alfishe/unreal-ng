@@ -13,7 +13,12 @@
 ///     tail calls, PUSH + RET dispatch, discarded return addresses and patched returns are counted, not hidden;
 ///   - beam bins (beam=true): a routine's self T-states per 1/64 of the frame (where in the frame it runs);
 ///   - the per-frame series (frames=true, the default): every frame's self / inclusive per active routine, in a ring
-///     (the last few thousand frames) and optionally streamed to a JSONL file by a writer thread.
+///     (the last few thousand frames) and optionally streamed to a JSONL file by a writer thread;
+///   - call paths (paths=true): self T-states per call path, in a trie of (parent path, routine) nodes preallocated
+///     at the start (kMaxPathNodes; past it the [overflow] node), for flame graphs (export folded / speedscope).
+///     Each frame keeps its node; CloseSelf books the top frame's node with the routine's self. Frames leave the
+///     shadow stack from the top only (or the oldest at kMaxDepth, whose remaining frames keep their full paths), so
+///     no frame ever needs a new node.
 /// The interrupt acknowledge is booked to the handler's first instruction (and so to the interrupt's routine); a halted
 /// CPU's idle stretch to its HALT, which lets the CPU run the stretch in one go. The frame end and the end of a run
 /// (onFrameEnd, onRunStop) book the last instruction and the frame end it crossed at once (CatchUp), so a report read
@@ -24,6 +29,7 @@
 /// sees a torn value (a report is a few instructions skewed at most). Activation, reset and settings changes need the
 /// CPU held (ProfileControl pauses the instance for them); marks and reads do not.
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -56,6 +62,7 @@ struct Settings
     std::string stream;        ///< a JSONL file the series is appended to while the profile runs (empty: none)
     bool countReplay = false;  ///< book TTD replay passes too: the profile of a recording on an analysis clone
                                ///< (analysis::ReplayWindow); a live instance skips them (not the CPU's time now)
+    bool paths = false;        ///< self T-states per call path (needs stack): the flame graph exports
 };
 
 constexpr uint32_t kBeamBins = 64;
@@ -63,6 +70,18 @@ constexpr uint32_t kMaxRoutines = 65536;
 constexpr uint32_t kCallerSlots = 8;
 constexpr uint32_t kMaxMarks = 8;
 constexpr uint32_t kMaxDepth = 1024;  ///< shadow stack frames kept (deeper: the oldest is dropped and counted)
+constexpr uint32_t kMaxPathNodes = 262144;  ///< call path trie nodes (paths=true): 4 MiB, plus a 2 MiB lookup table
+constexpr uint32_t kPathRoot = 0;           ///< the path of code outside any call
+constexpr uint32_t kPathOverflow = 1;       ///< where new paths go once the trie is full
+constexpr uint32_t kOverflowRoutine = 0xFFFFFFFFu;
+
+/// One call path node as a reader sees it: the path is the parent's plus `routine`
+struct PathView
+{
+    uint32_t parent = 0;
+    uint32_t routine = 0;  ///< the routine id; kOverflowRoutine for the [overflow] node
+    uint64_t self = 0;     ///< T-states with this path on the stack's top
+};
 
 /// How a routine was entered (Routine::entries)
 enum EntryKind : uint8_t
@@ -115,6 +134,8 @@ struct Totals
     uint64_t framesKept = 0;      ///< frames in the series ring now
     uint64_t framesLost = 0;      ///< series frames the stream could not keep up with
     uint64_t streamed = 0;        ///< series frames written to the stream
+    uint32_t pathNodes = 0;       ///< call path nodes used (paths=true; root and [overflow] included)
+    uint64_t pathOverflows = 0;   ///< pushes booked to [overflow] (the trie was full)
 };
 
 /// One executed byte's counters
@@ -142,6 +163,7 @@ struct Snapshot
     uint64_t sinceFrames = 0, sinceT = 0, sinceInstructions = 0, sinceAcknowledges = 0, sinceAcknowledgeT = 0;
     std::vector<RoutineView> routines;  ///< index = id; [0] is the root (code outside any routine found)
     std::vector<CellView> cells;        ///< only when asked for
+    std::vector<PathView> paths;        ///< only when asked for (paths=true): index = node id
 };
 
 }  // namespace profile
@@ -184,7 +206,9 @@ public:
 
     profile::Totals ReadTotals() const;
     /// The counters, minus the baseline of @p since when it names a mark. @p cells: the executed bytes too
-    profile::Snapshot Read(const std::string& since, bool cells) const;
+    profile::Snapshot Read(const std::string& since, bool cells, bool paths = false) const;
+    /// Tests: fewer call path nodes than kMaxPathNodes, to reach [overflow] in a short run
+    void SetPathCapacityForTest(uint32_t nodes) { _pathCapacity = std::min(std::max(nodes, 2u), profile::kMaxPathNodes); }
     /// The last @p last frames of the series (oldest first), at most what the ring holds
     std::vector<profile::FrameView> ReadFrames(uint32_t last) const;
     /// The first byte of an executed instruction (the export's code column): the memory now
@@ -228,12 +252,20 @@ private:
         uint16_t slot;
         uint16_t ret;
         uint8_t kind;  ///< profile::EntryKind: how the routine was entered
+        uint32_t node = 0;  ///< the call path node (paths=true)
+    };
+    struct PathNode
+    {
+        uint32_t parent = 0;
+        uint32_t routine = 0;
+        std::atomic<uint64_t> self{0};
     };
     struct Baseline
     {
         uint64_t frames = 0, t = 0, instructions = 0, acknowledges = 0, acknowledgeT = 0;
         std::map<uint32_t, std::vector<std::pair<uint64_t, uint64_t>>> pages;  ///< page -> count, t per byte
         std::vector<std::array<uint64_t, 2 + profile::EntryKinds>> routines;   ///< self, inclusive, entries
+        std::vector<uint64_t> paths;                                          ///< self per path node
     };
 
     using StepFn = void (*)(void*, Z80*, uint16_t);
@@ -256,6 +288,11 @@ private:
     }
     uint32_t RoutineAt(uint32_t phys, uint16_t pc);
     uint32_t Top() const { return _stack.empty() ? 0 : _stack.back().rid; }
+    uint32_t TopNode() const { return _stack.empty() ? profile::kPathRoot : _stack.back().node; }
+    /// The node of path parent + routine, made on first use ([overflow] when the trie is full)
+    uint32_t PathChild(uint32_t parent, uint32_t routine);
+    void ResetPaths();
+    uint64_t PathSelfNow(uint32_t node, uint64_t now) const;
     void CloseSelf();
     void PublishTop();
     uint64_t SelfNow(uint32_t id, const Routine& r, uint64_t now) const;
@@ -312,6 +349,16 @@ private:
     uint64_t _arrivedAt = ~uint64_t(0);  ///< _instructions when the last flow event moved the stack
     Z80* _hookedCpu = nullptr;            ///< the CPU whose flow hook is ours
     std::vector<std::array<uint32_t, 3>> _flushScratch;
+
+    // call paths (paths=true): allocated at the first start that asks for them, kept until destruction
+    static constexpr uint32_t kPathTableSize = profile::kMaxPathNodes * 2;  ///< a power of two, at most half full
+    std::unique_ptr<PathNode[]> _paths;
+    std::unique_ptr<uint32_t[]> _pathTable;  ///< node id + 1, 0: empty
+    bool _pathsOn = false;                   ///< this activation books paths
+    uint32_t _pathCapacity = profile::kMaxPathNodes;
+    std::atomic<uint32_t> _pathCount{0};
+    std::atomic<uint64_t> _pathOverflows{0};
+    std::atomic<uint32_t> _topNode{0};       ///< the top frame's node (readers add its open stretch)
 
     // totals
     std::atomic<uint64_t> _now{0};

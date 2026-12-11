@@ -699,10 +699,11 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
         "length, or name + port + mask?, callers?, values?), remove (name), clear, list (default). "
         "cpuprofile is the CPU time per routine, with no map or labels needed (routines found from CALL / RST / "
         "interrupt entries, named by labels, else sub_XXXX): op start (stack?, beam?, series? = the per-frame ring, "
-        "ring_kib?, stream? = a JSONL file, reset?), stop, reset, mark (name: a baseline; drop?), status, report "
+        "paths? = self per call path, ring_kib?, stream? = a JSONL file, reset?), stop, reset, mark (name: a baseline; drop?), status, report "
         "(since? = a mark, top?, sort? self | inclusive | calls, callers?, beam?: self / inclusive T-states, permille, "
         "callers, JP entries / dispatches / abandoned frames said per routine), frames (last?, top?: the per-frame "
-        "series), export (format kit | json | entries | sym | ann, path?, since?). "
+        "series), export (format kit | json | entries | sym | ann | folded | speedscope (flame graphs, paths=true), "
+        "path?, since?). "
         "section_timer times code sections between markers at full speed (exec taps, no stop per marker; "
         "interrupts accounted exactly, net = gross minus the interrupts inside). It needs the feature sectiontimer "
         "(emulator_control action feature, name sectiontimer, enabled true: starts the timer with the default "
@@ -834,8 +835,10 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
     schema["properties"]["measure_always"]["type"] = "boolean";
     schema["properties"]["measure_always"]["description"] =
         "vdac2_line_budget_set: draw and measure every FT812 frame, also while the monitor shows the Evo or turbo skips";
-    for (const char* name : {"stack", "beam", "series", "reset", "drop"})
+    for (const char* name : {"stack", "beam", "series", "paths", "reset", "drop"})
         schema["properties"][name]["type"] = "boolean";
+    schema["properties"]["paths"]["description"] =
+        "cpuprofile start: self T-states per call path, for export format folded / speedscope (default false)";
     schema["properties"]["stack"]["description"] =
         "cpuprofile start: routines with self / inclusive time (default true); section_timer start: keep the top 8 "
         "stack words of each pass (default false)";
@@ -1414,7 +1417,7 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
                 // the porttrace frame count here)
                 const std::string op = args.get("op", "status").asString();
                 Json::Value body(Json::objectValue);
-                for (const char* name : {"stack", "beam", "ring_kib", "stream", "reset", "name", "drop", "since", "top",
+                for (const char* name : {"stack", "beam", "paths", "ring_kib", "stream", "reset", "name", "drop", "since", "top",
                                          "sort", "callers", "last", "format", "path"})
                     if (args.isMember(name) && !args[name].isNull())
                         body[name] = args[name];

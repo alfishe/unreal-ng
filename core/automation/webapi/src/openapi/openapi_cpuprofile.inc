@@ -41,6 +41,9 @@
             schema["properties"]["beam"]["description"] = "Self time per 1/64 of the frame (default false)";
             schema["properties"]["frames"]["type"] = "boolean";
             schema["properties"]["frames"]["description"] = "The per-frame series ring (default true)";
+            schema["properties"]["paths"]["type"] = "boolean";
+            schema["properties"]["paths"]["description"] =
+                "Self T-states per call path, for export format folded / speedscope (default false)";
             schema["properties"]["ring_kib"]["type"] = "integer";
             schema["properties"]["ring_kib"]["description"] = "The series ring's size in KiB (default 4096)";
             schema["properties"]["stream"]["type"] = "string";
@@ -123,7 +126,7 @@
             Json::Value& schema = exportOp["requestBody"]["content"]["application/json"]["schema"];
             schema["type"] = "object";
             schema["properties"]["format"]["type"] = "string";
-            for (const char* format : {"kit", "json", "entries", "sym", "ann"})
+            for (const char* format : {"kit", "json", "entries", "sym", "ann", "folded", "speedscope"})
                 schema["properties"]["format"]["enum"].append(format);
             schema["properties"]["path"]["type"] = "string";
             schema["properties"]["since"]["type"] = "string";

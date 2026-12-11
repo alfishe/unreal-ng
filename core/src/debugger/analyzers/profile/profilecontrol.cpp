@@ -79,7 +79,7 @@ const std::vector<std::string>& Operations()
 const std::vector<std::string>& OptionsFor(const std::string& op)
 {
     static const std::map<std::string, std::vector<std::string>> kOptions = {
-        {"start", {"stack", "beam", "frames", "ring_kib", "stream", "reset"}},
+        {"start", {"stack", "beam", "frames", "paths", "ring_kib", "stream", "reset"}},
         {"stop", {}},
         {"reset", {}},
         {"mark", {"name", "drop"}},
@@ -259,6 +259,7 @@ StateNode TotalsNode(const Totals& t)
     set["stack"] = t.settings.stack;
     set["beam"] = t.settings.beam;
     set["frames"] = t.settings.frames;
+    set["paths"] = t.settings.paths;
     set["ring_kib"] = static_cast<unsigned>(t.settings.ringKiB);
     set["stream"] = t.settings.stream;
     n["start_frame"] = t.startFrame;
@@ -277,6 +278,11 @@ StateNode TotalsNode(const Totals& t)
     n["frames_kept"] = t.framesKept;
     n["frames_streamed"] = t.streamed;
     n["frames_lost"] = t.framesLost;
+    if (t.settings.paths)
+    {
+        n["path_nodes"] = static_cast<unsigned>(t.pathNodes);
+        n["path_overflows"] = t.pathOverflows;
+    }
     return n;
 }
 
@@ -314,11 +320,15 @@ Reply Start(Emulator& emulator, AnalyzerManager& manager, ProfileAnalyzer& analy
     for (const auto& [name, value] : options)
     {
         bool flag = false;
-        if (name == "stack" || name == "beam" || name == "frames" || name == "reset")
+        if (name == "stack" || name == "beam" || name == "frames" || name == "paths" || name == "reset")
         {
             if (!ParseBool(value, flag))
                 return Refuse(Error::BadRequest, "'" + name + "' must be true or false");
-            (name == "stack" ? settings.stack : name == "beam" ? settings.beam : name == "frames" ? settings.frames : reset) = flag;
+            (name == "stack"    ? settings.stack
+             : name == "beam"   ? settings.beam
+             : name == "frames" ? settings.frames
+             : name == "paths"  ? settings.paths
+                                : reset) = flag;
         }
         else if (name == "ring_kib")
         {
@@ -334,6 +344,8 @@ Reply Start(Emulator& emulator, AnalyzerManager& manager, ProfileAnalyzer& analy
         settings.beam = false;
     if (!settings.stack && !options.count("frames"))
         settings.frames = false;
+    if (!settings.stack && !options.count("paths"))
+        settings.paths = false;
     std::string error;
     if (!ProfileAnalyzer::Validate(settings, error))
         return Refuse(Error::BadRequest, error);  // before the switch: a running profile goes on
@@ -351,6 +363,7 @@ Reply Start(Emulator& emulator, AnalyzerManager& manager, ProfileAnalyzer& analy
     Reply reply = Status(analyzer);
     reply.text = "CPU profile started (stack " + std::string(settings.stack ? "on" : "off") + ", beam " +
                  (settings.beam ? "on" : "off") + ", frames " + (settings.frames ? "on" : "off") +
+                 (settings.paths ? ", paths on" : "") +
                  (settings.stream.empty() ? "" : ", streaming to " + settings.stream) +
                  "). Run the program, then read the report.\n" + reply.text;
     return reply;
@@ -555,12 +568,107 @@ std::string CodeAt(Emulator& emulator, ProfileAnalyzer& analyzer, const CellView
     return hex;
 }
 
+/// The call paths as flame graph input. A node's path is its parent's plus its routine (parents are made before
+/// their children, so one pass in id order names them all). folded: "a;b;c T" lines sorted (flamegraph.pl,
+/// speedscope, Perfetto, TTD Studio read them); speedscope: the file format's sampled profile, one sample per path
+/// with its T-states as the weight
+std::string FlameExport(const Snapshot& s, const Namer& namer, bool speedscope, const std::string& since)
+{
+    auto routineName = [&](uint32_t routine) -> std::string {
+        if (routine == kOverflowRoutine)
+            return "[overflow]";
+        return routine < s.routines.size() ? namer.Name(s.routines[routine]) : "sub_?";
+    };
+    if (!speedscope)
+    {
+        std::vector<std::string> paths(s.paths.size());
+        std::vector<std::string> lines;
+        for (size_t i = 0; i < s.paths.size(); ++i)
+        {
+            const PathView& p = s.paths[i];
+            if (i == kPathRoot)
+                paths[i] = "(outside any call)";
+            else if (p.parent == kPathRoot)
+                paths[i] = routineName(p.routine);
+            else
+                paths[i] = paths[p.parent] + ";" + routineName(p.routine);
+            if (p.self)
+                lines.push_back(paths[i] + " " + std::to_string(p.self));
+        }
+        std::sort(lines.begin(), lines.end());
+        std::string out;
+        for (const std::string& line : lines)
+            out += line + "\n";
+        return out;
+    }
+    // speedscope: frames are the routines (and the root / [overflow] pseudo-frames); a sample is a path's frames
+    std::map<uint32_t, unsigned> frameOf;
+    StateNode frames = StateNode::Array();
+    auto frameIndex = [&](uint32_t routine, const std::string& name) {
+        auto [it, added] = frameOf.emplace(routine, static_cast<unsigned>(frameOf.size()));
+        if (added)
+        {
+            StateNode f = StateNode::Object();
+            f["name"] = name;
+            frames.push(std::move(f));
+        }
+        return it->second;
+    };
+    std::vector<std::vector<unsigned>> stacks(s.paths.size());
+    StateNode samples = StateNode::Array();
+    StateNode weights = StateNode::Array();
+    uint64_t total = 0;
+    for (size_t i = 0; i < s.paths.size(); ++i)
+    {
+        const PathView& p = s.paths[i];
+        if (i == kPathRoot)
+            stacks[i] = {frameIndex(0, "(outside any call)")};
+        else
+        {
+            if (p.parent != kPathRoot)
+                stacks[i] = stacks[p.parent];
+            stacks[i].push_back(frameIndex(p.routine, routineName(p.routine)));
+        }
+        if (!p.self)
+            continue;
+        StateNode sample = StateNode::Array();
+        for (unsigned f : stacks[i])
+            sample.push(f);
+        samples.push(std::move(sample));
+        weights.push(p.self);
+        total += p.self;
+    }
+    StateNode profileNode = StateNode::Object();
+    profileNode["type"] = "sampled";
+    profileNode["name"] = "CPU T-states" + (since.empty() ? std::string() : " since " + since);
+    profileNode["unit"] = "none";
+    profileNode["startValue"] = 0;
+    profileNode["endValue"] = total;
+    profileNode["samples"] = std::move(samples);
+    profileNode["weights"] = std::move(weights);
+    StateNode doc = StateNode::Object();
+    doc["$schema"] = "https://www.speedscope.app/file-format-schema.json";
+    doc["exporter"] = "unreal-ng cpuprofile";
+    doc["name"] = "unreal-ng CPU profile";
+    StateNode shared = StateNode::Object();
+    shared["frames"] = std::move(frames);
+    doc["shared"] = std::move(shared);
+    StateNode profiles = StateNode::Array();
+    profiles.push(std::move(profileNode));
+    doc["profiles"] = std::move(profiles);
+    doc["activeProfileIndex"] = 0;
+    return StateNodeToJsonText(doc);
+}
+
 Reply Export(Emulator& emulator, ProfileAnalyzer& analyzer, const Options& options)
 {
     const auto formatIt = options.find("format");
     const std::string format = formatIt == options.end() ? "kit" : formatIt->second;
-    if (format != "kit" && format != "json" && format != "entries" && format != "sym" && format != "ann")
-        return Refuse(Error::BadRequest, "format must be kit, json, entries, sym or ann");
+    const bool flame = format == "folded" || format == "speedscope";
+    if (format != "kit" && format != "json" && format != "entries" && format != "sym" && format != "ann" && !flame)
+        return Refuse(Error::BadRequest, "format must be kit, json, entries, sym, ann, folded or speedscope");
+    if (flame && !analyzer.ReadTotals().settings.paths)
+        return Refuse(Error::Conflict, "the call paths are off: start with paths=true (and stack=true)");
     std::string since;
     if (auto it = options.find("since"); it != options.end() && it->second != "start")
     {
@@ -569,7 +677,7 @@ Reply Export(Emulator& emulator, ProfileAnalyzer& analyzer, const Options& optio
             return Refuse(Error::NotFound, "no mark '" + since + "'");
     }
     const bool cells = format == "kit" || format == "json";
-    const Snapshot s = analyzer.Read(since, cells);
+    const Snapshot s = analyzer.Read(since, cells, flame);
     const Namer namer(emulator, s);
     std::string content;
     if (format == "kit" || format == "json")
@@ -646,6 +754,8 @@ Reply Export(Emulator& emulator, ProfileAnalyzer& analyzer, const Options& optio
         doc["instructions"] = std::move(rows);
         content = StateNodeToJsonText(doc);
     }
+    else if (flame)
+        content = FlameExport(s, namer, format == "speedscope", since);
     else if (format == "entries")
     {
         StateNode list = StateNode::Array();
@@ -708,6 +818,8 @@ Reply Export(Emulator& emulator, ProfileAnalyzer& analyzer, const Options& optio
     reply.body["format"] = format;
     reply.body["routines"] = static_cast<unsigned>(s.routines.empty() ? 0 : s.routines.size() - 1);
     reply.body["instructions"] = static_cast<uint64_t>(s.cells.size());
+    if (flame)
+        reply.body["paths"] = static_cast<uint64_t>(s.paths.size());
     reply.body["bytes"] = static_cast<uint64_t>(content.size());
     if (auto it = options.find("path"); it != options.end() && !it->second.empty())
     {
@@ -725,7 +837,7 @@ Reply Export(Emulator& emulator, ProfileAnalyzer& analyzer, const Options& optio
     else
     {
         reply.body["content"] = content;
-        reply.text = format == "sym" || format == "ann" ? content
+        reply.text = format == "sym" || format == "ann" || format == "folded" ? content
                                                         : "CPU profile export (" + format + ", " +
                                                               std::to_string(content.size()) + " bytes) in \"content\"\n";
     }
