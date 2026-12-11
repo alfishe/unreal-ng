@@ -103,10 +103,14 @@ bool InitRegions(EveChip& chip)
         bytes += RegionSize(chip, i);
         words += DirtyWords(RegionSize(chip, i));
     }
-    chip.memory.reset(new (std::nothrow) uint8_t[bytes]());
-    chip.dirtyBits.reset(new (std::nothrow) uint64_t[words]());
+    // Zeroed with memset, not value-initialized (new T[n]()): a sanitizer build may zero those megabytes byte by byte
+    // with a check on each (ThreadSanitizer: half of a chip's creation), memset is one range
+    chip.memory.reset(new (std::nothrow) uint8_t[bytes]);
+    chip.dirtyBits.reset(new (std::nothrow) uint64_t[words]);
     if (!chip.memory || !chip.dirtyBits)
         return false;
+    std::memset(chip.memory.get(), 0, bytes);
+    std::memset(chip.dirtyBits.get(), 0, words * sizeof(uint64_t));
     uint8_t* base = chip.memory.get();
     uint64_t* dirty = chip.dirtyBits.get();
     for (size_t i = 0; i < chip.regionCount; ++i)
