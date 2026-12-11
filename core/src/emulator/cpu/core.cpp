@@ -1201,6 +1201,7 @@ void Core::AdjustFrameCounters()
 
     // Update frame stats
     _state->frame_counter++;
+    _state->cpu_t_states += scaledFrame;
     PublishBoundaryFrame();
 
     // Re-adjust Core frame t-state counter and interrupt position

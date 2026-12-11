@@ -4,7 +4,11 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdio>
+#include <fstream>
+#include <mutex>
 #include <optional>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 
 #include "3rdparty/message-center/messagecenter.h"
@@ -22,6 +26,7 @@
 #include "emulator/platform.h"
 #include "emulator/ports/portdecoder.h"
 #include "emulator/sound/chips/gs/gsdebughooks.h"
+#include "3rdparty/rapidyaml/ryml_all.hpp"
 
 namespace
 {
@@ -293,8 +298,26 @@ bool SectionTimerAnalyzer::ResolveAddress(const std::string& text, uint16_t& add
 
 bool SectionTimerAnalyzer::ParseAddressSection(const std::string& raw, Section& section, std::string& error) const
 {
-    const std::string text = Trim(raw);
+    std::string text = Trim(raw);
     section = Section{};
+    // "...@BUDGET": T-states, or "frame" (the default)
+    const size_t at = text.rfind('@');
+    if (at != std::string::npos)
+    {
+        const std::string budget = Lower(Trim(text.substr(at + 1)));
+        uint32_t value = 0;
+        if (budget == "frame")
+            section.budget = 0;
+        else if (MemoryRead::ParseNumber(budget, value) && value > 0)
+            section.budget = value;
+        else
+        {
+            error = "a budget is @T-STATES or @frame: " + text;
+            return false;
+        }
+        text = Trim(text.substr(0, at));
+    }
+    const uint64_t budget = section.budget;
     const size_t equals = text.find('=');
     if (equals == std::string::npos)
     {
@@ -304,6 +327,7 @@ bool SectionTimerAnalyzer::ParseAddressSection(const std::string& raw, Section& 
         if (!ResolveAddress(text, section.entry, error) || !ResolveAddress(text + ".End", exit, error))
             return false;
         section.exits.push_back(exit);
+        section.budget = budget;
         return true;
     }
     section.name = Trim(text.substr(0, equals));
@@ -316,7 +340,9 @@ bool SectionTimerAnalyzer::ParseAddressSection(const std::string& raw, Section& 
     }
     if (!ResolveAddress(range.substr(0, colon), section.entry, error))
         return false;
-    const std::string exits = range.substr(colon + 1);
+    const std::string exits = Trim(range.substr(colon + 1));
+    if (exits.empty())
+        return true;  // a period section: no exit
     size_t start = 0;
     while (start <= exits.size())
     {
@@ -425,6 +451,67 @@ bool SectionTimerAnalyzer::Admissible(const std::vector<Section>& sections, cons
     return true;
 }
 
+namespace
+{
+[[noreturn]] void ThrowOnRymlError(const char* message, size_t length, ryml::Location, void*)
+{
+    throw std::runtime_error(std::string(message, length));
+}
+
+std::string RymlText(ryml::csubstr s)
+{
+    return std::string(s.data(), s.size());
+}
+}  // namespace
+
+bool SectionTimerAnalyzer::SectionsFromInspeccySpans(const std::string& json, std::vector<std::string>& sections,
+                                                     std::string& error)
+{
+    static std::once_flag once;
+    std::call_once(once, [] { ryml::set_callbacks(ryml::Callbacks(nullptr, nullptr, nullptr, &ThrowOnRymlError)); });
+    try
+    {
+        const ryml::Tree tree = ryml::parse_json_in_arena(ryml::to_csubstr(json));
+        ryml::ConstNodeRef root = tree.crootref();
+        if (!root.is_map() || !root.has_child("version") || RymlText(root["version"].val()) != "1")
+            throw std::runtime_error("an Inspeccy spans file is {\"version\":1,\"spans\":[...]}");
+        if (!root.has_child("spans") || !root["spans"].is_seq() || root["spans"].num_children() == 0)
+            throw std::runtime_error("spans must be a non-empty array");
+        auto location = [](ryml::ConstNodeRef node, const std::string& span) {
+            if (!node.is_map())
+                throw std::runtime_error(span + ": a location is {\"pc\": N} or {\"symbol\": NAME}");
+            if (node.has_child("page"))
+                throw std::runtime_error(span + ": a page-qualified location is not supported (Z80 addresses only)");
+            if (node.has_child("symbol"))
+                return RymlText(node["symbol"].val());
+            if (!node.has_child("pc"))
+                throw std::runtime_error(span + ": a location is {\"pc\": N} or {\"symbol\": NAME}");
+            const std::string pc = RymlText(node["pc"].val());
+            return !pc.empty() && pc[0] == '$' ? "#" + pc.substr(1) : pc;
+        };
+        std::vector<std::string> out;
+        for (ryml::ConstNodeRef span : root["spans"].children())
+        {
+            if (!span.is_map() || !span.has_child("name") || !span.has_child("start"))
+                throw std::runtime_error("a span needs name and start");
+            const std::string name = RymlText(span["name"].val());
+            std::string text = name + "=" + location(span["start"], name) + ":";
+            if (span.has_child("end"))
+                text += location(span["end"], name);
+            if (span.has_child("budget_cycles"))
+                text += "@" + RymlText(span["budget_cycles"].val());
+            out.push_back(std::move(text));
+        }
+        sections.insert(sections.end(), out.begin(), out.end());
+        return true;
+    }
+    catch (const std::exception& e)
+    {
+        error = std::string("Inspeccy spans file: ") + e.what();
+        return false;
+    }
+}
+
 bool SectionTimerAnalyzer::Resolve(const Spec& spec, Config& config, std::string& error) const
 {
     config = Config{};
@@ -433,7 +520,25 @@ bool SectionTimerAnalyzer::Resolve(const Spec& spec, Config& config, std::string
     config.capacity = std::min(spec.capacity, kMaxCapacity);
     config.stack = spec.stack;
 
-    for (const std::string& raw : spec.sections)
+    std::vector<std::string> sectionTexts = spec.sections;
+    if (!spec.spansFile.empty())
+    {
+        std::ifstream in(spec.spansFile, std::ios::binary);
+        if (!in)
+        {
+            error = "cannot read the spans file " + spec.spansFile;
+            return false;
+        }
+        std::ostringstream text;
+        text << in.rdbuf();
+        if (!SectionsFromInspeccySpans(text.str(), sectionTexts, error))
+            return false;
+        if (!spec.recursive)
+            config.notes = "imported from Inspeccy: a second visit to a span's start while it is open restarts the pass "
+                           "here (counted in dropped); Inspeccy keeps it open (reentered)";
+    }
+
+    for (const std::string& raw : sectionTexts)
     {
         Section section;
         if (!ParseAddressSection(raw, section, error) || !Admissible(config.sections, section, SIZE_MAX, error))
@@ -442,7 +547,7 @@ bool SectionTimerAnalyzer::Resolve(const Spec& spec, Config& config, std::string
     }
 
     // No section given: every label X that has an X.End
-    if (spec.sections.empty())
+    if (sectionTexts.empty())
     {
         LabelManager* labels =
             _context && _context->pDebugManager ? _context->pDebugManager->GetLabelManager() : nullptr;
@@ -1012,7 +1117,10 @@ void SectionTimerAnalyzer::DropSection(size_t s, bool remove)
 uint64_t SectionTimerAnalyzer::Now() const
 {
     const Z80* z80 = _context->pCore->GetZ80();
-    return _context->emulatorState.frame_counter * _frameT + z80->t;
+    // An explicit frame length keeps the old clock (frame * frame_t + t); else the accumulated one
+    if (_config.frameT != 0) [[unlikely]]
+        return _context->emulatorState.frame_counter * _frameT + z80->t;
+    return _context->emulatorState.cpu_t_states + z80->t;
 }
 
 void SectionTimerAnalyzer::OnTap(const BreakpointTapHit& hit)
@@ -1104,6 +1212,14 @@ void SectionTimerAnalyzer::ApplyInOrder(std::vector<int32_t>& actions, uint16_t 
 
 void SectionTimerAnalyzer::Entry(uint16_t section, uint16_t pc)
 {
+    // A period section: this visit ends the previous turn (an open pass of it) and starts the next
+    if (_config.sections[section].IsPeriod())
+        for (size_t i = _open.size(); i-- > 0;)
+            if (_open[i].section == section)
+            {
+                Exit(section);
+                break;
+            }
     // Entered again while open: the open pass left without its exit (recursive code nests instead)
     if (!_config.recursive)
     {
@@ -1188,11 +1304,19 @@ void SectionTimerAnalyzer::Exit(uint16_t section)
             x.min = x.max = elapsed;
             x.netMin = x.netMax = net;
             x.maxFrame = o.frame;
+            x.maxStart = o.start;
             x.maxT = o.t;
             x.maxTinframe = o.tinframe;
             x.maxPc = o.pc;
         }
         x.count++;
+        // The budget: the section's, else the frame as the machine runs it now (a turbo change is followed)
+        const uint64_t budget = _config.sections[section].budget != 0
+                                    ? _config.sections[section].budget
+                                    : _context->emulatorState.BaseToCpuT(_context->config.frame);
+        x.budgetT = budget;
+        if (elapsed > budget)
+            x.overBudget++;
         // Where the passes start: the last one first (one place is the rule), then the few kept
         if (x.startCount == 0 || x.starts[x.startCount - 1] != o.pc) [[unlikely]]
         {
@@ -1212,6 +1336,7 @@ void SectionTimerAnalyzer::Exit(uint16_t section)
         {
             x.max = elapsed;
             x.maxFrame = o.frame;
+            x.maxStart = o.start;
             x.maxT = o.t;
             x.maxTinframe = o.tinframe;
             x.maxPc = o.pc;
@@ -1275,45 +1400,98 @@ void SectionTimerAnalyzer::Return()
             o.interruptT += cost;
 }
 
-SectionTimerAnalyzer::Result SectionTimerAnalyzer::GetResult(size_t offset, size_t limit) const
+namespace
+{
+/// The value at `fraction` of the sorted values (nearest rank: the median of 4 is the 2nd, the p95 of 20 the 19th)
+uint64_t Rank(std::vector<uint64_t>& values, double fraction)
+{
+    if (values.empty())
+        return 0;
+    size_t k = static_cast<size_t>(fraction * static_cast<double>(values.size()) + 0.999999);
+    k = std::clamp<size_t>(k, 1, values.size()) - 1;
+    std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(k), values.end());
+    return values[k];
+}
+}  // namespace
+
+SectionTimerAnalyzer::Result SectionTimerAnalyzer::GetResult(size_t offset, size_t limit, bool withPercentiles) const
 {
     Result r;
     r.feature = FeatureOn();
-    std::lock_guard<std::mutex> lock(_lock);
-    r.active = _active;
-    r.frameT = _frameT;
-    r.capacity = _config.capacity;
-    r.stack = _config.stack;
-    r.sections = _config.sections;
-    r.stats = _stats;
-    const size_t kept = _passes.size();
-    if (offset < kept)
+    // Every kept pass's section and times, copied under the lock and sorted out of it
+    struct Times
     {
-        const size_t count = std::min(limit, kept - offset);
-        r.passes.reserve(count);
-        for (size_t i = offset; i < offset + count; i++)
+        uint16_t section;
+        uint64_t elapsed;
+        uint64_t net;
+    };
+    std::vector<Times> times;
+    {
+        std::lock_guard<std::mutex> lock(_lock);
+        if (withPercentiles)
         {
-            const size_t at = KeptIndex(i);
-            r.passes.push_back(_passes[at]);
-            if (_config.stack && at < _stacks.size())
-                r.stacks.push_back(_stacks[at]);
+            times.reserve(_passes.size());
+            for (const Pass& p : _passes)
+                times.push_back({p.section, p.elapsed, p.net});
+        }
+        r.active = _active;
+        r.frameT = _frameT;
+        r.capacity = _config.capacity;
+        r.stack = _config.stack;
+        r.sections = _config.sections;
+        r.stats = _stats;
+        const size_t kept = _passes.size();
+        if (offset < kept)
+        {
+            const size_t count = std::min(limit, kept - offset);
+            r.passes.reserve(count);
+            for (size_t i = offset; i < offset + count; i++)
+            {
+                const size_t at = KeptIndex(i);
+                r.passes.push_back(_passes[at]);
+                if (_config.stack && at < _stacks.size())
+                    r.stacks.push_back(_stacks[at]);
+            }
+        }
+        r.passesTotal = _passesTotal;
+        r.passesKept = kept;
+        r.overwritten = _passesTotal - std::min<uint64_t>(_passesTotal, kept);
+        r.first = r.overwritten + offset;
+        r.hits = _hits;
+        r.orphans = _orphans;
+        r.dropped = _dropped;
+        r.open = _open.size();
+        r.stop = _stop;
+        r.notes = _config.notes;
+        r.opcodeMarkers = OpcodeMarkersLocked();
+        if (!r.feature)
+        {
+            r.opcodeMarkers.enabled = false;
+            r.opcodeMarkers.reason = "the feature 'sectiontimer' is off";
+            r.opcodeMarkers.text = "opcode markers off: " + r.opcodeMarkers.reason;
         }
     }
-    r.passesTotal = _passesTotal;
-    r.passesKept = kept;
-    r.overwritten = _passesTotal - std::min<uint64_t>(_passesTotal, kept);
-    r.first = r.overwritten + offset;
-    r.hits = _hits;
-    r.orphans = _orphans;
-    r.dropped = _dropped;
-    r.open = _open.size();
-    r.stop = _stop;
-    r.opcodeMarkers = OpcodeMarkersLocked();
-    if (!r.feature)
+    if (withPercentiles)
     {
-        r.opcodeMarkers.enabled = false;
-        r.opcodeMarkers.reason = "the feature 'sectiontimer' is off";
-        r.opcodeMarkers.text = "opcode markers off: " + r.opcodeMarkers.reason;
+        const size_t sections = r.sections.size();
+        std::vector<std::vector<uint64_t>> gross(sections), net(sections);
+        for (const Times& t : times)
+            if (t.section < sections)
+            {
+                gross[t.section].push_back(t.elapsed);
+                net[t.section].push_back(t.net);
+            }
+        r.percentiles.resize(sections);
+        for (size_t s = 0; s < sections; s++)
+        {
+            Percentiles& p = r.percentiles[s];
+            p.passes = gross[s].size();
+            p.all = s < r.stats.size() && r.stats[s].count == p.passes;
+            p.median = Rank(gross[s], 0.5);
+            p.p95 = Rank(gross[s], 0.95);
+            p.netMedian = Rank(net[s], 0.5);
+            p.netP95 = Rank(net[s], 0.95);
+        }
     }
     return r;
 }
@@ -1325,6 +1503,8 @@ std::string SectionTimerAnalyzer::PairText(const Section& section)
     std::string text = section.name + "=" + Hex(section.entry) + ":";
     for (size_t e = 0; e < section.exits.size(); e++)
         text += (e ? "," : "") + Hex(section.exits[e]);
+    if (section.budget != 0)
+        text += "@" + std::to_string(section.budget);
     return text;
 }
 
@@ -1347,8 +1527,9 @@ std::string SectionFieldsJson(const SectionTimerAnalyzer::Section& section)
         out += ",\"entry\":" + std::to_string(section.entry) + ",\"exits\":[";
         for (size_t e = 0; e < section.exits.size(); e++)
             out += (e ? "," : "") + std::to_string(section.exits[e]);
-        out += "]";
+        out += std::string("],\"period\":") + (section.IsPeriod() ? "true" : "false");
     }
+    out += ",\"budget\":" + (section.budget != 0 ? std::to_string(section.budget) : std::string("\"frame\""));
     return out + ",\"text\":" + JsonString(SectionTimerAnalyzer::PairText(section));
 }
 }  // namespace
@@ -1389,6 +1570,23 @@ std::string SectionTimerAnalyzer::ToJson(const Result& r)
         if (s)
             out += ',';
         out += "{" + SectionFieldsJson(r.sections[s]);
+        if (s < r.percentiles.size())
+        {
+            const Percentiles& p = r.percentiles[s];
+            const double budget = static_cast<double>(x.budgetT);
+            auto pct = [&](uint64_t v) {
+                char buffer[32];
+                std::snprintf(buffer, sizeof(buffer), "%.2f", budget > 0 ? 100.0 * static_cast<double>(v) / budget : 0.0);
+                return std::string(buffer);
+            };
+            out += ",\"median\":" + std::to_string(p.median) + ",\"p95\":" + std::to_string(p.p95) +
+                   ",\"net_median\":" + std::to_string(p.netMedian) + ",\"net_p95\":" + std::to_string(p.netP95) +
+                   ",\"percentiles\":{\"basis\":\"" + (p.all ? "all" : "last") + "\",\"passes\":" +
+                   std::to_string(p.passes) + "}" + ",\"max_pct\":" + pct(x.max) + ",\"median_pct\":" +
+                   pct(p.median) + ",\"p95_pct\":" + pct(p.p95);
+        }
+        out += ",\"budget_t\":" + std::to_string(x.budgetT) + ",\"over_budget\":" + std::to_string(x.overBudget) +
+               ",\"max_tstate_abs\":" + std::to_string(x.maxStart);
         out += ",\"count\":" + std::to_string(x.count) + ",\"min\":" + std::to_string(x.min) +
                ",\"max\":" + std::to_string(x.max) + ",\"avg\":" + std::to_string(x.count ? x.sum / x.count : 0) +
                ",\"net_min\":" + std::to_string(x.netMin) + ",\"net_max\":" + std::to_string(x.netMax) +
@@ -1435,7 +1633,8 @@ std::string SectionTimerAnalyzer::ToJson(const Result& r)
     }
     else
         out += "null";
-    return out + ",\"opcode_markers\":" + OpcodeMarkersJson(r.opcodeMarkers) + "}";
+    return out + ",\"opcode_markers\":" + OpcodeMarkersJson(r.opcodeMarkers) + ",\"notes\":" + JsonString(r.notes) +
+           "}";
 }
 
 std::string SectionTimerAnalyzer::ToText(const Result& r)
@@ -1445,8 +1644,8 @@ std::string SectionTimerAnalyzer::ToText(const Result& r)
                       " passes, " + std::to_string(r.hits) + " marker hits, frame " + std::to_string(r.frameT) +
                       " T\n" + r.opcodeMarkers.text + "\n";
     char line[256];
-    std::snprintf(line, sizeof(line), "%-16s %-13s %8s %8s %8s %8s %8s %6s\n", "section", "entry..exit", "count", "min",
-                  "avg", "max", "net max", "int");
+    std::snprintf(line, sizeof(line), "%-16s %-13s %8s %8s %8s %8s %8s %8s %8s %6s %7s %8s\n", "section", "entry..exit",
+                  "count", "min", "median", "p95", "avg", "max", "net max", "int", "max %", "over");
     out += line;
     for (size_t s = 0; s < r.sections.size(); s++)
     {
@@ -1455,14 +1654,32 @@ std::string SectionTimerAnalyzer::ToText(const Result& r)
         const std::string range =
             section.kind == Kind::Opcode
                 ? Hex8(section.startOpcode) + ".." + Hex8(section.endOpcode) + " op"
-                : Hex(section.entry) + ".." + (section.exits.empty() ? std::string("?") : Hex(section.exits[0])) +
+                : Hex(section.entry) + ".." + (section.exits.empty() ? std::string("loop") : Hex(section.exits[0])) +
                       (section.exits.size() > 1 ? "+" : "");
-        std::snprintf(line, sizeof(line), "%-16s %-13s %8llu %8llu %8llu %8llu %8llu %6llu\n", section.name.c_str(),
-                      range.c_str(), static_cast<unsigned long long>(x.count), static_cast<unsigned long long>(x.min),
+        const Percentiles p = s < r.percentiles.size() ? r.percentiles[s] : Percentiles{};
+        const double maxPct = x.budgetT ? 100.0 * static_cast<double>(x.max) / static_cast<double>(x.budgetT) : 0.0;
+        std::snprintf(line, sizeof(line), "%-16s %-13s %8llu %8llu %8llu %8llu %8llu %8llu %8llu %6llu %6.1f%% %8llu\n",
+                      section.name.c_str(), range.c_str(), static_cast<unsigned long long>(x.count),
+                      static_cast<unsigned long long>(x.min), static_cast<unsigned long long>(p.median),
+                      static_cast<unsigned long long>(p.p95),
                       static_cast<unsigned long long>(x.count ? x.sum / x.count : 0),
                       static_cast<unsigned long long>(x.max), static_cast<unsigned long long>(x.netMax),
-                      static_cast<unsigned long long>(x.interrupted));
+                      static_cast<unsigned long long>(x.interrupted), maxPct,
+                      static_cast<unsigned long long>(x.overBudget));
         out += line;
+    }
+    // The budgets and what the percentiles cover, once (a section's own budget or the frame)
+    for (size_t s = 0; s < r.sections.size(); s++)
+    {
+        const Stats x = s < r.stats.size() ? r.stats[s] : Stats{};
+        const Percentiles p = s < r.percentiles.size() ? r.percentiles[s] : Percentiles{};
+        if (x.count == 0)
+            continue;
+        out += r.sections[s].name + ": budget " + std::to_string(x.budgetT) + " T" +
+               (r.sections[s].budget ? "" : " (the frame)") + ", " + std::to_string(x.overBudget) + " over" +
+               (s < r.percentiles.size() && !p.all ? ", median / p95 of the last " + std::to_string(p.passes) + " passes"
+                                                   : std::string()) +
+               "\n";
     }
     if (r.orphans || r.dropped || r.open)
         out += "unpaired: " + std::to_string(r.orphans) + " exits with no entry, " + std::to_string(r.dropped) +

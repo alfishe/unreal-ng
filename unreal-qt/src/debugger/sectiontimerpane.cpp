@@ -641,7 +641,7 @@ void SectionTimerPane::refresh(EmulatorContext* context, bool live)
         {
             const uint64_t end = _firstAbs - over;  // the offset of the oldest row shown
             const uint64_t start = end > kPageRows ? end - kPageRows : 0;
-            const SectionTimerAnalyzer::Result page = timer->GetResult(static_cast<size_t>(start), static_cast<size_t>(end - start));
+            const SectionTimerAnalyzer::Result page = timer->GetResult(static_cast<size_t>(start), static_cast<size_t>(end - start), false);
             _lastPage = page.passes.size();
             std::deque<PassRow> older = toRows(page);
             // Only the ones before the oldest shown (the ring may have turned meanwhile)
@@ -669,7 +669,7 @@ void SectionTimerPane::refresh(EmulatorContext* context, bool live)
         if (head.passesTotal > 0 && (_rows.empty() || head.passesTotal != _firstAbs + _rows.size() ||
                                      _rows.size() < std::min<uint64_t>(kPageRows, head.passesKept)))
         {
-            const SectionTimerAnalyzer::Result page = timer->GetResult(start, kPageRows);
+            const SectionTimerAnalyzer::Result page = timer->GetResult(start, kPageRows, false);
             _lastPage = page.passes.size();
             _rows = toRows(page);
             _firstAbs = page.first;

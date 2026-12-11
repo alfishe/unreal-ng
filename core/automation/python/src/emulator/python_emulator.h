@@ -9358,7 +9358,8 @@ namespace PythonBindings
         .def("section_timer_start", [](Emulator& self, const std::vector<std::string>& sections,
                                        const std::vector<std::string>& breakIf, const std::vector<std::string>& extra,
                                        bool recursive, uint32_t frameT, size_t capacity, bool stack,
-                                       py::object opcodes, const std::vector<std::string>& opcodePairs) -> py::object {
+                                       py::object opcodes, const std::vector<std::string>& opcodePairs,
+                                       const std::string& spansFile) -> py::object {
             SectionTimerAnalyzer* timer = SectionTimerAnalyzer::Find(self.GetContext());
             if (!timer)
                 throw std::runtime_error("section timer not available");
@@ -9373,19 +9374,22 @@ namespace PythonBindings
             if (!opcodes.is_none())
                 spec.opcodes = opcodes.cast<bool>() ? SectionTimerAnalyzer::Opcodes::On : SectionTimerAnalyzer::Opcodes::Off;
             spec.opcodePairs = opcodePairs;
+            spec.spansFile = spansFile;
             std::string error;
             if (!timer->Start(spec, error))
                 throw py::value_error(error);
             return py::module_::import("json").attr("loads")(SectionTimerAnalyzer::ToJson(timer->GetResult(0, 0)));
         }, "Start the section timer: sections = NAME (labels NAME, NAME.End) or 'name=ENTRY:EXIT[,EXIT]' (none: every "
-           "X with an X.End); break_if = '[net:]NAME<op>T' pauses at that pass's exit; stack = keep the top 8 stack "
+           "X with an X.End), 'name=ENTRY:' a period section, a trailing '@T' a budget (default: the frame); spans_file = "
+           "an Inspeccy span statistics file; break_if = '[net:]NAME<op>T' pauses at that pass's exit; stack = keep the top 8 stack "
            "words a pass; opcodes = False: no opcode markers (default op1 = LD B,B / LD C,C, op2 = LD D,D / LD E,E, "
            "not on Sprinter or Next); opcode_pairs = '[name=]START:END'. Returns the results without passes "
            "(opcode_markers.text says which opcode markers are on). ValueError when the feature is off",
            py::arg("sections") = std::vector<std::string>{}, py::arg("break_if") = std::vector<std::string>{},
            py::arg("extra") = std::vector<std::string>{}, py::arg("recursive") = false, py::arg("frame_t") = 0u,
            py::arg("capacity") = SectionTimerAnalyzer::kDefaultCapacity, py::arg("stack") = false,
-           py::arg("opcodes") = py::none(), py::arg("opcode_pairs") = std::vector<std::string>{})
+           py::arg("opcodes") = py::none(), py::arg("opcode_pairs") = std::vector<std::string>{},
+           py::arg("spans_file") = std::string())
         .def("section_timer_markers", [](Emulator& self) -> py::object {
             SectionTimerAnalyzer* timer = SectionTimerAnalyzer::Find(self.GetContext());
             if (!timer)

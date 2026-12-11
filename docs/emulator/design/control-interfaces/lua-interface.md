@@ -652,9 +652,11 @@ r = audio_capture_start(600, "", "out.wav")       -- a WAV file written while th
 r, err = section_timer_start{sections = {"Plasma", "spark=#8000:#8010,#8020"}, break_if = {"net:Plasma>53400"}}
                                                   -- section timing at full speed (command-interface 5.5c): the results
                                                   -- without the passes, or nil and the reason; extra, recursive,
-                                                  -- frame_t, capacity too; no sections = every X with an X.End
-r = section_timer_result()                        -- active, sections {name, entry, exits, count, min, max, avg, net_*,
-                                                  -- interrupted, last, max_frame, max_t}, passes {name, frame, t,
+                                                  -- frame_t, capacity, spans_file (Inspeccy) too; no sections = every
+                                                  -- X with an X.End; "name=ENTRY:" a period, "...@T" a budget
+r = section_timer_result()                        -- active, sections {name, entry, exits, period, budget, count, min,
+                                                  -- median, p95, max, avg, net_*, percentiles, budget_t, over_budget,
+                                                  -- max_tstate_abs, interrupted, last, max_frame, max_t}, notes, passes {name, frame, t,
                                                   -- elapsed, net, interrupts}, hits, orphan, dropped, open, stopped
 print(section_timer_text())                       -- the table; section_timer_json([offset [, limit]]) the JSON
 section_timer_stop()                              -- results stay; section_timer_clear() drops them

@@ -2039,9 +2039,16 @@ since, top, sort, callers, last, format, path}. Lua `cpuprofile(op, opts)`, Pyth
 
 How long a piece of code takes, every pass, while the machine runs at full speed: an entry marker and one or more
 exit markers per section, exec taps on them (the machine never stops for a marker), the CPU's `int_accept` /
-`int_return` events for the interrupts. A pass's gross time is exit minus entry in global T-states (frame x frame
-length + T in the frame, so a pass may cross frames, contention and waits included); net is the gross minus the
-interrupts that ran inside it (from the acknowledge to the end of the return). One core class
+`int_return` events for the interrupts. A pass's gross time is exit minus entry in global CPU T-states (the closed
+frames, each at the length it ran at, + T in the frame: a pass may cross frames and a speed change, contention and
+waits included; `frame-t T` brings back the old frame x T + T-in-frame clock); net is the gross minus the
+interrupts that ran inside it (from the acknowledge to the end of the return). A section with no exit
+(`name=ENTRY:`) is a **period**: each visit of its entry closes the previous turn and opens the next (one turn of a
+main loop, interrupts included). Each section has a **budget**: `@T` after it (`Work=#8001:#8005@20000`), or the
+frame as the machine runs it when the pass closes (turbo followed); `over_budget` counts the passes longer than it.
+The **median and p95** (gross and net) are computed when the results are read, from the kept passes:
+`percentiles.basis` is `all` while the ring holds every pass of the section, `last` (with `passes`) once it dropped
+some. One core class
 (`SectionTimerAnalyzer`, `core/src/debugger/analyzers/sectiontimer/sectiontimeranalyzer.h`) serves every plane;
 the module doc is [Section timing](../debugger/breakpoints-and-traces.md#10-section-timing), the agent recipe
 [`.recipe/analysis/section-timer-markers.md`](../../../../.recipe/analysis/section-timer-markers.md).
@@ -2060,10 +2067,10 @@ address pairs still work there. Address pairs and opcode markers time side by si
 
 | Command | Arguments | Description |
 | :--- | :--- | :--- |
-| `sectiontimer start` | `[SECTION ...] [break-if [net:]NAME<op>T] [extra A,B] [recursive] [frame-t T] [capacity N] [stack] [no-opcodes \| opcodes PAIR[,PAIR]]` | Arm the markers; a timer already running is replaced and the results start afresh. The answer's last line says which opcode markers are on. `stack` keeps the top 8 stack words at each pass's start. `SECTION` = `NAME` (the labels `NAME` and `NAME.End`) or `name=ENTRY:EXIT[,EXIT]` (labels or numbers `#8000`, `$8000`, `0x8000`, `32768`); none = every label `X` that has an `X.End`. `break-if` (repeatable) pauses at the exit of a pass that meets it (op `>` `<` `>=` `<=` `==` `!=`, `net:` compares the net time). `extra` = taps with no action; `recursive` nests an entry of an open section instead of dropping the open pass; `frame-t` = T-states a frame for the clock (default the machine's); `capacity` = passes kept one by one (default 100000; the statistics count them all). A spec that does not resolve leaves a running timer as it was. |
+| `sectiontimer start` | `[SECTION ...] [break-if [net:]NAME<op>T] [extra A,B] [recursive] [frame-t T] [capacity N] [stack] [no-opcodes \| opcodes PAIR[,PAIR]] [spans FILE]` | Arm the markers; a timer already running is replaced and the results start afresh. The answer's last line says which opcode markers are on. `stack` keeps the top 8 stack words at each pass's start. `SECTION` = `NAME` (the labels `NAME` and `NAME.End`), `name=ENTRY:EXIT[,EXIT]` (labels or numbers `#8000`, `$8000`, `0x8000`, `32768`) or `name=ENTRY:` (a period), each optionally `@T` (a budget; default the frame); none = every label `X` that has an `X.End`. `spans FILE` adds the spans of an Inspeccy span statistics file (`{"version":1,"spans":[{name, start, end?, budget_cycles?}]}`, a location `{"pc": N \| "$hex"}` or `{"symbol": NAME}`; no `end` = a period; a `page` is refused); `notes` in the result says what differs: a second visit to a span's start while it is open restarts the pass here (counted in `dropped`), Inspeccy keeps it open. `break-if` (repeatable) pauses at the exit of a pass that meets it (op `>` `<` `>=` `<=` `==` `!=`, `net:` compares the net time). `extra` = taps with no action; `recursive` nests an entry of an open section instead of dropping the open pass; `frame-t` = T-states a frame for the clock (default the machine's); `capacity` = passes kept one by one (default 100000; the statistics count them all). A spec that does not resolve leaves a running timer as it was. |
 | `sectiontimer stop` | | Disarm the markers; the results stay. |
 | `sectiontimer clear` | | Drop the results; a running timer goes on measuring. |
-| `sectiontimer status` | | A line per section: entry..exit, count, min, avg, max, net max, interrupted passes; the unpaired markers (exits with no entry, passes left without their exit, open now) and the pass a break condition stopped at. Any time, running or paused. |
+| `sectiontimer status` | | A line per section: entry..exit (`loop` for a period), count, min, median, p95, avg, max, net max, interrupted passes, the max as % of the budget, the passes over it; then a line per section with its budget (and what the percentiles cover when the ring dropped passes); the unpaired markers (exits with no entry, passes left without their exit, open now) and the pass a break condition stopped at. Any time, running or paused. |
 | `sectiontimer result` | `[offset] [limit]` | The same as JSON with the kept passes `[name, frame, t, elapsed, net, interrupts, sp, pc, tinframe(, [8 stack words])]` (`pc` the start marker's address, `tinframe` t in TTD time: `ttd seek <frame> <tinframe>` lands at the pass's start), oldest first, from `offset` (at most `limit`, default 1000, at most 10000 a call); `passes_total`, `passes_kept` (the ring of the last `capacity`), `passes_overwritten`, `first`, `opcode_markers`. |
 | `sectiontimer markers` | | The marker pairs now, address and opcode, with their names, and the opcode markers' line. |
 | `sectiontimer add` | `name=ENTRY:EXIT[,EXIT]` | Add an address pair, also while the timer runs. |
@@ -2086,29 +2093,31 @@ interrupts} at a stop, before its `paused`.
 REST / WebSocket `call`: `PUT /api/v1/emulator/{id}/feature/sectiontimer {enabled}` (the answer adds `detail`, the
 opcode markers' line also in `message`, and `active`, `pairs[]`, `opcode_markers` {enabled, allowed, reason, pairs,
 text}); `POST /api/v1/emulator/{id}/section-timer` `{action: start|stop|clear, sections?, break_if?, extra?,
-recursive?, frame_t?, capacity?, stack?, opcodes?, opcode_pairs?}` or a live edit `{action: add, kind:
+recursive?, frame_t?, capacity?, stack?, opcodes?, opcode_pairs?, spans_file?}` or a live edit `{action: add, kind:
 address|opcode, pair}`, `{action: update, name, pair}`, `{action: remove, name}`, `{action: opcodes, enabled}` (409
 while the feature is off, 400 with the reason when the spec or the edit does not resolve; answers the results
 without the passes and `text`: on start the opcode markers' line first, on an edit the pairs), `GET
 .../section-timer?offset=&limit=&text=` (`feature`, `active`, `frame_t`, `capacity`, `stack`, `sections[]` {name,
-kind, text, entry + exits or start_opcode + end_opcode, count, min, max, avg, net_min, net_max, net_avg,
-interrupted, last, max_frame, max_t, max_tinframe, max_pc, starts (the first 8 distinct addresses its passes started
-at)}, `passes[]` oldest first, `first`, `limit` (at most 10000), `passes_total`,
+kind, text, entry + exits + period or start_opcode + end_opcode, budget (T or "frame"), median, p95, net_median,
+net_p95, percentiles {basis: all | last, passes}, max_pct, median_pct, p95_pct (of budget_t), budget_t (the budget
+the last pass was checked against), over_budget, max_tstate_abs (the worst pass's start on the timer's clock), count,
+min, max, avg, net_min, net_max, net_avg, interrupted, last, max_frame, max_t, max_tinframe, max_pc, starts (the
+first 8 distinct addresses its passes started at)}, `passes[]` oldest first, `first`, `limit` (at most 10000), `passes_total`,
 `passes_kept`, `passes_overwritten`, `hits`, `orphan`, `dropped`, `open`, `stopped` {condition, section, frame, t,
-elapsed, net, interrupts, sp, pc, tinframe} or null, `opcode_markers`), `GET .../section-timer/markers` (`feature`, `active`,
+elapsed, net, interrupts, sp, pc, tinframe} or null, `opcode_markers`, `notes`), `GET .../section-timer/markers` (`feature`, `active`,
 `pairs[]`, `opcode_markers`, `text`). MCP: `emulator_manage` action `feature` {name: sectiontimer, enabled} (the
 text adds the opcode markers' line); `analyze_performance` action `section_timer` {op: start / stop / clear / status
 / markers / add / update / remove / opcodes, sections, break_if, extra, recursive, frame_t, capacity, stack, opcodes,
-opcode_pairs, kind, pair, name, offset, limit}; status answers the table, offset / limit add the passes; op opcodes
+opcode_pairs, spans_file, kind, pair, name, offset, limit}; status answers the table, offset / limit add the passes; op opcodes
 takes `opcodes: true|false`. Lua `feature_set("sectiontimer", true)` (true and the opcode markers' line),
 `feature_detail(name)`, `section_timer_start{sections = {...}, break_if = {...}, stack = true, opcodes = false,
-opcode_pairs = {...}, ...}` (the results, or nil and the reason), `section_timer_stop()`, `section_timer_clear()`,
+opcode_pairs = {...}, spans_file = "...", ...}` (the results, or nil and the reason), `section_timer_stop()`, `section_timer_clear()`,
 `section_timer_result([offset [, limit]])`, `section_timer_text()`, `section_timer_json([offset [, limit]])`,
 `section_timer_markers()`, `section_timer_add("address"|"opcode", PAIR)`, `section_timer_update(NAME, PAIR)`,
 `section_timer_remove(NAME)`, `section_timer_opcodes(on)` (true, or nil and the reason). Python
 `emu.feature_set("sectiontimer", True)`, `emu.feature_detail("sectiontimer")`,
 `emu.section_timer_start(sections=[...], break_if=[...], extra=[...], recursive=False, frame_t=0, capacity=100000,
-stack=False, opcodes=None, opcode_pairs=[])` (ValueError with the reason), `emu.section_timer_stop()`,
+stack=False, opcodes=None, opcode_pairs=[], spans_file="")` (ValueError with the reason), `emu.section_timer_stop()`,
 `emu.section_timer_clear()`, `emu.section_timer_result(offset=0, limit=1000, text=False)`,
 `emu.section_timer_markers()`, `emu.section_timer_add(kind, pair)`, `emu.section_timer_update(name, pair)`,
 `emu.section_timer_remove(name)`, `emu.section_timer_opcodes(enabled)` (ValueError with the reason).

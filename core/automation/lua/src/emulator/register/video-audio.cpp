@@ -540,6 +540,7 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
         t["capacity"] = r.capacity;
         t["stack"] = r.stack;
         t["opcode_markers"] = opcodeMarkersTable(view, r.opcodeMarkers);
+        t["notes"] = r.notes;
         sol::table sections = view.create_table();
         for (size_t i = 0; i < r.sections.size(); i++)
         {
@@ -561,6 +562,23 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
                 for (size_t e = 0; e < section.exits.size(); e++)
                     exits[e + 1] = section.exits[e];
                 one["exits"] = exits;
+                one["period"] = section.IsPeriod();
+            }
+            if (section.budget != 0)
+                one["budget"] = section.budget;
+            else
+                one["budget"] = "frame";
+            one["budget_t"] = x.budgetT;
+            one["over_budget"] = x.overBudget;
+            one["max_tstate_abs"] = x.maxStart;
+            if (i < r.percentiles.size())
+            {
+                const auto& p = r.percentiles[i];
+                one["median"] = p.median;
+                one["p95"] = p.p95;
+                one["net_median"] = p.netMedian;
+                one["net_p95"] = p.netP95;
+                one["percentiles"] = view.create_table_with("basis", p.all ? "all" : "last", "passes", p.passes);
             }
             one["count"] = x.count;
             one["min"] = x.min;
@@ -662,6 +680,7 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
             if (opcodes.is<bool>())
                 spec.opcodes = opcodes.as<bool>() ? SectionTimerAnalyzer::Opcodes::On : SectionTimerAnalyzer::Opcodes::Off;
             spec.opcodePairs = strings(t, "opcode_pairs");
+            spec.spansFile = t.get_or("spans_file", std::string());
         }
         std::string error;
         if (!timer->Start(spec, error))

@@ -17,7 +17,11 @@ class EmulatorContext;
 /// another closes it: the code under test marks itself, BreakpointManager::SetOpcodeTaps). The CPU's int_accept /
 /// int_return events give the interrupts: a pass's gross time is exit minus entry, its net time the gross minus the
 /// interrupts that ran inside it (acknowledge to the return's end, contention and waits included). Time is global:
-/// frame * frame length + T in the frame, so a pass may cross frames.
+/// the CPU T-states of the closed frames (EmulatorState::cpu_t_states, each frame at its own scaled length, so a speed
+/// change mid-run keeps the lengths right) + T in the frame, so a pass may cross frames. A section with no exit is a
+/// period: each visit of its entry closes the previous pass and opens the next (one turn of a main loop). Each section
+/// has a budget (T-states, the frame by default): the passes over it are counted; the median and p95 are computed when
+/// the results are read, from the kept passes.
 ///
 /// The feature 'sectiontimer' (off by default) gates all of it: off, Start and the edits are refused and the timer
 /// holds no memory and no tap; switching it on starts the timer with the default markers (the opcode pairs where the
@@ -59,6 +63,9 @@ public:
         std::vector<uint16_t> exits;
         uint8_t startOpcode = 0;  ///< Kind::Opcode
         uint8_t endOpcode = 0;
+        uint64_t budget = 0;      ///< T-states a pass may take; 0: the machine's frame (scaled) when the pass closes
+        /// Kind::Address with no exit: a period section
+        bool IsPeriod() const { return kind == Kind::Address && exits.empty(); }
     };
     struct OpcodePair
     {
@@ -100,12 +107,14 @@ public:
         uint32_t frameT = 0;          ///< T-states a frame for the global clock; 0: the machine's
         size_t capacity = kDefaultCapacity;  ///< the ring: the last passes kept one by one; the statistics count all
         bool stack = false;           ///< each pass keeps the top kStackWords words of the stack at its start
+        std::string notes;            ///< what an imported spec does differently here (an Inspeccy spans file)
     };
     /// The text form every automation plane takes (labels from the loaded symbols, or numbers: #8000, $8000,
     /// 0x8000, 8000h, 32768)
     struct Spec
     {
-        /// "NAME" (the labels NAME and NAME.End) or "name=ENTRY:EXIT[,EXIT...]"; none: every label X with an X.End
+        /// "NAME" (the labels NAME and NAME.End), "name=ENTRY:EXIT[,EXIT...]" or "name=ENTRY:" (a period section), each
+        /// optionally followed by "@BUDGET" (T-states, or "frame": the default); none: every label X with an X.End
         std::vector<std::string> sections;
         std::vector<std::string> extra;
         /// "[net:]NAME<op>T", op one of > < >= <= == !=
@@ -118,6 +127,10 @@ public:
         /// "name=START:END" or "START:END" (named opN): START / END an LD r,r of one register by its opcode (#40,
         /// $49, 0x52) or its register (b c d e h l a); none: DefaultOpcodePairs
         std::vector<std::string> opcodePairs;
+        /// An Inspeccy span statistics file (`{"version":1,"spans":[{name, start, end?, budget_cycles?}]}`, a location
+        /// `{"pc": N | "$hex"}` or `{"symbol": NAME}`): its spans join `sections` (no `end`: a period section). A
+        /// page-qualified location is refused; the re-entry difference goes into the result's notes
+        std::string spansFile;
     };
     struct Pass
     {
@@ -143,6 +156,9 @@ public:
         uint64_t interrupted = 0;  ///< passes an interrupt ran inside
         uint64_t last = 0;
         uint64_t maxFrame = 0;     ///< where the longest pass started
+        uint64_t maxStart = 0;     ///< ... on the timer's clock (EmulatorState::cpu_t_states + T): max_tstate_abs
+        uint64_t overBudget = 0;   ///< passes longer than the budget
+        uint64_t budgetT = 0;      ///< the budget the last pass was checked against (T-states)
         uint32_t maxT = 0;
         uint32_t maxTinframe = 0;  ///< maxT in TTD time
         uint16_t maxPc = 0;
@@ -165,6 +181,16 @@ public:
         std::vector<OpcodePair> pairs;  ///< on: the armed pairs; off: the pairs SetOpcodeMarkers(true) arms
         std::string text;       ///< one line for a person or an agent
     };
+    /// The median and p95 of a section's kept passes (gross and net), computed at read time
+    struct Percentiles
+    {
+        uint64_t passes = 0;  ///< the kept passes they cover
+        bool all = false;     ///< they cover every pass of the section (the ring dropped none of it)
+        uint64_t median = 0;
+        uint64_t p95 = 0;
+        uint64_t netMedian = 0;
+        uint64_t netP95 = 0;
+    };
     /// A copy of the results, taken under the lock
     struct Result
     {
@@ -175,6 +201,7 @@ public:
         bool stack = false;
         std::vector<Section> sections;
         std::vector<Stats> stats;
+        std::vector<Percentiles> percentiles;  ///< parallel to sections; empty when not asked for
         std::vector<Pass> passes;        ///< [offset, offset + limit) of the kept ones, oldest first
         std::vector<StackWords> stacks;  ///< the passes' stack words (with `stack`), parallel to passes
         uint64_t first = 0;              ///< the number of passes[0] counted from the timer's first pass
@@ -187,6 +214,7 @@ public:
         uint64_t open = 0;  ///< passes entered and not closed yet
         BreakStop stop;
         OpcodeMarkers opcodeMarkers;
+        std::string notes;  ///< Config::notes
     };
 
     explicit SectionTimerAnalyzer(EmulatorContext* context);
@@ -239,17 +267,24 @@ public:
     bool SetOpcodeMarkers(bool on, std::string& error);
     OpcodeMarkers GetOpcodeMarkers() const;
 
+    /// The sections of an Inspeccy span statistics file as section texts ("name=START:END@BUDGET"); false with the
+    /// reason (unreadable, not version 1, a page-qualified location)
+    static bool SectionsFromInspeccySpans(const std::string& json, std::vector<std::string>& sections,
+                                          std::string& error);
     /// Resolve a text spec to a config: false with the reason (an unknown label, no section, a bad condition)
     bool Resolve(const Spec& spec, Config& config, std::string& error) const;
     /// Set while deactivated (activate arms the taps); clears the results
     void configure(const Config& config);
     const Config& config() const { return _config; }
 
-    /// The results now: the statistics, the kept passes from `offset` (at most `limit`), the counters
-    Result GetResult(size_t offset = 0, size_t limit = SIZE_MAX) const;
+    /// The results now: the statistics, the kept passes from `offset` (at most `limit`), the counters; with
+    /// `withPercentiles` the median and p95 per section (a copy of every kept pass's times under the lock, sorted out
+    /// of it: O(capacity))
+    Result GetResult(size_t offset = 0, size_t limit = SIZE_MAX, bool withPercentiles = true) const;
     /// GetResult as JSON: {"feature", "active", "frame_t", "capacity", "stack", "sections": [{name, kind, entry, exits
-    /// | start_opcode, end_opcode, count, min, max, avg, net_min, net_max, net_avg, interrupted, last, max_frame,
-    /// max_t}], "passes": [[name, frame, t, elapsed, net, interrupts, sp(, [8 stack words])]], "first",
+    /// | start_opcode, end_opcode, period, budget, count, min, max, avg, median, p95, net_min, net_max, net_avg,
+    /// net_median, net_p95, percentiles {basis: all | last, passes}, budget_t, over_budget, max_pct, median_pct,
+    /// p95_pct, interrupted, last, max_frame, max_t, max_tstate_abs}], "passes": [[name, frame, t, elapsed, net, interrupts, sp(, [8 stack words])]], "first",
     /// "passes_total", "passes_kept", "passes_overwritten", "hits", "orphan", "dropped", "open", "stopped": {...} or
     /// null, "opcode_markers": {...}}
     static std::string ToJson(const Result& result);

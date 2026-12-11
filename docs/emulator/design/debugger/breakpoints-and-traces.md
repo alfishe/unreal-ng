@@ -651,11 +651,24 @@ demo is `data/examples/01-section-timing` (`profile_sections.py --native`); the 
   statistics and passes; a changed or removed one loses them. Switching the opcode markers off keeps their pairs for
   switching them on again.
 
-- **Time.** Global T-states: frame x frame length + T in the frame, read at the start of the marker's instruction, so
-  a pass may cross frames. Gross = exit minus entry; net = gross minus the interrupts accepted inside the pass, each
+- **Time.** Global CPU T-states: `EmulatorState::cpu_t_states` (the closed frames, each at the scaled length it ran
+  at; `Core::AdjustFrameCounters` adds one frame at a time) + T in the frame, read at the start of the marker's
+  instruction, so a pass may cross frames and a speed change (a turbo or host speed change kept the frame count x the
+  frame length at start of the old clock wrong; `frame_t` brings that clock back). The counter is monotonic: a reset
+  or a TTD restore does not move it back. Gross = exit minus entry; net = gross minus the interrupts accepted inside the pass, each
   from the start of its acknowledge to the end of the return that pops its slot (the acknowledge, a `JP` in the
   vector table, the handler, its `RETI`, contention and waits). An interrupt is charged to every pass open at its
   acceptance that is still open at its return.
+- **Periods, budgets, percentiles** (inspeccy-borrowings F3). A section with no exit (`name=ENTRY:`) is a period:
+  each visit of its entry closes the previous turn and opens the next. Each section has a budget (`@T` in its text,
+  else the frame as the machine runs it when the pass closes); `over_budget` counts the passes over it (one compare
+  per pass), `budget_t` is the budget the last pass met. The median and p95 (gross and net, nearest rank) are
+  computed when the results are read: every kept pass's times are copied under the lock and ranked out of it with
+  `std::nth_element` (O(capacity); the Qt pane's page reads skip it). `percentiles.basis` is `all` while the ring
+  holds every pass of the section, else `last`. `max_tstate_abs` is the worst pass's start on the timer's clock. An
+  Inspeccy span statistics file (`spans_file`) is translated into section texts (`SectionsFromInspeccySpans`); a
+  page-qualified location is refused, and the result's `notes` says that a second visit to a span's start restarts
+  the pass here where Inspeccy keeps it open.
 - **Pairing.** An entry pushes a pass. An entry of a section still open drops the open pass and the passes above it
   (it left without its exit); `recursive` nests instead. An exit closes the innermost open pass of its section and
   drops the passes above it; an exit with no open pass is an orphan once the section was entered. An address that

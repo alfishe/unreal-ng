@@ -5,7 +5,7 @@ source; this list follows it).
 
 - [x] 1. F4 interrupt counters: the per-frame pulse latch, edge / expiry / accept / NMI / rollover / wrapping windows
 - [ ] 2. F4 event capture, guards, `irq` verb
-- [ ] 3. F3 section timer: accumulated clock, percentiles, budgets, period sections
+- [x] 3. F3 section timer: accumulated clock, percentiles, budgets, period sections
 - [ ] 4. F2 shared check evaluator (L3 experiments moved onto it)
 - [ ] 5a. `BreakpointManager`: `stopsDirectRun` taps
 - [ ] 5. F2 plan engine and the `plan` verb on every plane

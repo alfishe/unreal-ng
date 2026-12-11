@@ -424,9 +424,11 @@ class Emulator:
     # neogs_stereo, covox_dc_removal, fir_filter ("unavailable" where the machine has no such part)
     # audio_capture_start(seconds=1.0, source="", file="") records one mixer device's own buffer; file="out.wav"
     # writes the WAV while the samples come (seconds up to 86400, closes at the target; status: file_closed)
-    # section_timer_start(sections=[], break_if=[], extra=[], recursive=False, frame_t=0, capacity=100000):
-    # section timing at full speed (command-interface 5.5c); sections "NAME" (labels NAME, NAME.End) or
-    # "name=ENTRY:EXIT[,EXIT]", none = every X with an X.End; break_if "[net:]NAME<op>T" pauses at that pass's exit;
+    # section_timer_start(sections=[], break_if=[], extra=[], recursive=False, frame_t=0, capacity=100000,
+    # spans_file=""): section timing at full speed (command-interface 5.5c); sections "NAME" (labels NAME, NAME.End),
+    # "name=ENTRY:EXIT[,EXIT]" or "name=ENTRY:" (a period), each with an optional "@T" budget (default the frame), none
+    # = every X with an X.End; spans_file = an Inspeccy span statistics file; the result has median, p95,
+    # over_budget, max_tstate_abs per section; break_if "[net:]NAME<op>T" pauses at that pass's exit;
     # ValueError with the reason. section_timer_result(offset=0, limit=1000, text=False) -> dict (or the table),
     # section_timer_stop() (results stay), section_timer_clear()
 

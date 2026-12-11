@@ -123,3 +123,55 @@ Headless: the profile's existing Lua verbs, with `export` format `folded`.
 | `ProfilePaths_Test` | a hand-built call tree (A→B→C, A→C, recursion D→D up to depth 5, an interrupt handler): folded lines and totals exact; self T-states sum equals the profile's total; trie overflow counted; a stack deeper than `kMaxDepth` gives `[truncated]` lines; an SP resync re-parents frames (`path_repairs`) |
 | Existing section timer and profile tests | unchanged results with the new options off |
 | Cross-check (one-off) | the same 48K program in Inspeccy `--span-stats` and here: same count; min / median / max within the models' timing difference (expected equal on uncontended code) |
+
+## 8. Implementation (step 3, section timer)
+
+Where the build differs from §3-§5:
+
+- **The clock** is a core counter, not the timer's own: `EmulatorState::cpu_t_states`, the CPU T-states of the
+  closed frames, each at its scaled length, added in `Core::AdjustFrameCounters` (one add per frame on every machine).
+  The analyzer's `onFrameEnd` was not used: it does not run during TTD replay passes, and the main loop's
+  `t_states` counts base T (`+= config.frame`), not CPU T. The counter is not machine state (not in snapshots, TTD
+  checkpoints or the state hash) and is monotonic: a reset or a TTD restore does not move it back, which also
+  removes the old clock's jump backwards on a restore. `frame_t` set explicitly keeps the old clock.
+- **Budgets and periods are part of the section text**, so every plane and the live edits (`add`, `update`) take them
+  with no new parameter: `name=ENTRY:EXIT@T`, `NAME@frame`, `name=ENTRY:` (period). `PairText` writes the budget back.
+  JSON: `budget` (T or `"frame"`), `period`, and per section `budget_t`, `over_budget`, `max_pct`, `median_pct`,
+  `p95_pct`.
+- **Percentiles**: nearest rank, gross and net, from the kept passes at read time; `GetResult(offset, limit,
+  withPercentiles = true)`. The Qt pane's page reads pass `false`. The histogram option is not built (no case needs
+  passes beyond the ring yet).
+- **`max_tstate_abs`** is the worst pass's start on the timer's clock (`cpu_t_states` + T): CPU T-states since the
+  emulator was created, the same clock on both runs of a plan that starts from the same state.
+- **Inspeccy import**: `Spec::spansFile` (CLI `spans FILE`, Lua `spans_file`, Python `spans_file=`, REST / MCP
+  `spans_file`); `SectionsFromInspeccySpans` turns the file into section texts. `page` is refused; the result's
+  `notes` names the re-entry difference. Inspeccy's `max_samples` is ignored (the ring's `capacity` plays its role).
+- **Text table** gained median, p95, max % of the budget and the passes over it, then one line per section with its
+  budget and, when the ring dropped passes, what the percentiles cover.
+
+Tests: `core/tests/debugger/analyzers/sectiontimer/sectiontimer_stats_test.cpp` (percentiles exact against the kept
+passes, a wrapped ring, read without percentiles, budgets in T and the frame, a bad budget, a period, a host speed
+change x1 → x2 read right by the new clock, `max_tstate_abs` on the clock, the import and an imported period run).
+The existing section timer, Qt pane and plane tests pass unchanged.
+
+### 8.1 Cost of step 3 (measured 2026-12-10)
+
+A = step 1 (`56423546c`), B = A + step 3; gcc 13, Release, LTO, the Linux build host. Instructions of the whole
+benchmark process (`perf stat -e instructions:u`, 3 runs a side, median; time is not resolvable on that shared host,
+see [04 §7.1](04-interrupt-diagnostics.md#71-cost-of-step-1-measured-2026-12-10)). New benchmark
+`BM_SectionTimerFrame_Pentagon` (`core/benchmarks/debugger/sectiontimer_frame_benchmark.cpp`): a Pentagon in a tight
+loop, 1000 frames, about 84 passes a frame.
+
+| Benchmark | A | B | B - A |
+|:--|--:|--:|--:|
+| `BM_SectionTimerFrame_Pentagon/0` (timer off) | 8,646.3 M | 8,646.3 M | -4 k (run spread 14 k) |
+| `BM_SectionTimerFrame_Pentagon/1` (one section, 84 passes a frame) | 8,901.4 M | 8,904.6 M | +3.2 M: about 38 instructions a pass |
+| `BM_SectionTimerFrame_Pentagon/2` (+ a period section; B only) | | 8,918.7 M | |
+| `BM_HostFrame_Pentagon_Fast` (the `cpu_t_states` add) | 9,069.1 M | 9,069.2 M | +0.002 % |
+| `BM_HostFrame_48K_Fast` | 9,103.4 M | 9,103.4 M | -0.000 % |
+
+A pass costs about 3,000 instructions of the timer already (two taps, the lock, the ring); the budget compare, the
+frame budget (`BaseToCpuT`), the period test and `maxStart` add about 38 (1.3 % of the timer, 0.036 % of the frame in
+this worst case). Off, nothing. A first count with the benchmark reading the results at the end showed +15 M: the
+read-time percentiles over the 84,000 kept passes, outside the timed loop; the benchmark no longer reads them.
+

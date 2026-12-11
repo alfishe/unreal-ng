@@ -1323,10 +1323,13 @@ void CLIProcessor::HandleSectionTimer(const ClientSession& session, const std::v
 {
     static const char* usage =
         "Usage: sectiontimer start [SECTION ...] [extra A,B] [break-if [net:]NAME<op>T] [recursive] [frame-t T] "
-        "[capacity N] [stack] [no-opcodes | opcodes PAIR[,PAIR]] | stop | clear | status | result [offset] [limit]\n"
+        "[capacity N] [stack] [no-opcodes | opcodes PAIR[,PAIR]] [spans FILE] | stop | clear | status | result [offset] [limit]\n"
         "       sectiontimer markers | add name=ENTRY:EXIT[,EXIT] | add-op [name=]START:END | update NAME PAIR | "
         "remove NAME | opcodes on|off\n"
-        "  SECTION = NAME (labels NAME and NAME.End) or name=ENTRY:EXIT[,EXIT]; none = every label X with an X.End\n"
+        "  SECTION = NAME (labels NAME and NAME.End) or name=ENTRY:EXIT[,EXIT]; none = every label X with an X.End;\n"
+        "  name=ENTRY: (no exit) = a period section (one turn of a loop); SECTION@T = a budget of T (default: the "
+        "frame)\n"
+        "  spans FILE = the spans of an Inspeccy span statistics file\n"
         "  Opcode markers (default op1 = LD B,B / LD C,C, op2 = LD D,D / LD E,E; not on Sprinter or Next): PAIR = "
         "[name=]START:END of #40 #49 #52 #5B #64 #6D #7F or b c d e h l a\n"
         "  Needs the feature: 'feature sectiontimer on' (off frees all memory). result reads at most 10000 passes";
@@ -1378,7 +1381,8 @@ void CLIProcessor::HandleSectionTimer(const ClientSession& session, const std::v
                 spec.stack = true;
             else if (a == "no-opcodes" || a == "--no-opcodes")
                 spec.opcodes = SectionTimerAnalyzer::Opcodes::Off;
-            else if ((a == "extra" || a == "break-if" || a == "frame-t" || a == "capacity" || a == "opcodes") &&
+            else if ((a == "extra" || a == "break-if" || a == "frame-t" || a == "capacity" || a == "opcodes" ||
+                      a == "spans") &&
                      !hasValue)
             {
                 session.SendResponse(usage);
@@ -1393,6 +1397,8 @@ void CLIProcessor::HandleSectionTimer(const ClientSession& session, const std::v
             }
             else if (a == "break-if")
                 spec.breakIf.push_back(args[++i]);
+            else if (a == "spans")
+                spec.spansFile = args[++i];
             else if (a == "frame-t" || a == "capacity")
             {
                 uint32_t value = 0;
