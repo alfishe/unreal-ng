@@ -23,6 +23,11 @@ namespace rzx { class RzxPlayer; class RzxRecorder; }
 // CPU-LIBRARY-MIGRATION(register-file): attached as the engine's register file (pc .. nmi_in_progress, the
 // Z80CpuRegisterFile layout of unreal-z80 / Z84CpuRegisterFile of z84c15); the layout becomes a compile-time
 // contract checked on both sides
+namespace interrupts
+{
+class IntDiagnostics;
+}
+
 struct Z80Registers
 {
     union
@@ -1150,6 +1155,10 @@ public:
     };
     const IntPulseStats& PulseStats() const { return _pulseStats; }
     void ResetPulseStats() { _pulseStats = IntPulseStats{}; }
+    /// The optional event capture (debugger/interrupts/intdiagnostics.h): told by the out-of-line pulse functions
+    /// only (a pulse ended untaken, an acknowledge of the frame pulse). Null = off. Set with the CPU held
+    void SetIntDiagnostics(interrupts::IntDiagnostics* diagnostics) { _intDiag = diagnostics; }
+    interrupts::IntDiagnostics* IntDiagnosticsInstalled() const { return _intDiag; }
     /// Core::AdjustFrameCounters, before the frame counter moves: a pulse still open at the frame end ended untaken
     void NotePulseRollover()
     {
@@ -1231,6 +1240,7 @@ private:
     uint32_t _pulseStartT = 0;    ///< where the pulse rose (frame T): the window's start, 0 for a wrapping window
     uint64_t _pulseFrame = 0;     ///< the frame it rose in: a state restored in between (TTD, snapshot) drops it
     IntPulseStats _pulseStats{};
+    interrupts::IntDiagnostics* _intDiag = nullptr;
     /// The pulse rose (the raise branch, or BeginFrame for a wrapping window); once a frame
     void PulseEdge(uint32_t startT);
     /// An open pulse ended untaken: classify it

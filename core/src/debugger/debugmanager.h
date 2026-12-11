@@ -18,6 +18,7 @@ namespace framewatch { class Manager; }
 namespace timeline { class Timeline; }
 namespace markup { class MemoryMarkup; }
 namespace invariants { class Engine; }
+namespace interrupts { class IntDiagnostics; }
 
 class DebugManager
 {
@@ -57,6 +58,7 @@ protected:
     std::unique_ptr<timeline::Timeline> _timeline;
     std::unique_ptr<markup::MemoryMarkup> _markup;
     std::unique_ptr<invariants::Engine> _invariants;  ///< live invariants (invariants.h): taps only while loaded
+    std::unique_ptr<interrupts::IntDiagnostics> _intDiagnostics;  ///< frame INT event capture (intdiagnostics.h): in the CPU only while started
     // The card CPU in the General Sound slot (gs-debugger design §3.2): its breakpoints and hooks
     std::unique_ptr<class GSCardTarget> _gsTarget;
     // The General Sound of a MultiSound slot card (the `ms` CPU)
@@ -108,6 +110,7 @@ public:
     /// What the main CPU's memory holds, layered (debugger/markup/memorymarkup.h): regions, entries, comments
     markup::MemoryMarkup* GetMemoryMarkup() { return _markup.get(); }
     invariants::Engine* GetInvariants() { return _invariants.get(); }
+    interrupts::IntDiagnostics* GetIntDiagnostics() { return _intDiagnostics.get(); }
     /// The General Sound slot's card CPU (exists for the machine's lifetime; Available() while a card with a CPU is
     /// fitted)
     GSCardTarget* GetGSTarget() { return _gsTarget.get(); }

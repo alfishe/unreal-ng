@@ -257,6 +257,57 @@ About 400 instructions a frame on the Pentagon (the compares at the boundaries i
 the out-of-line work once a frame), against about 9 M a frame of emulation: within the "zero cost" budget. The
 fallback of §5 (moving the edge test into `BeginFrame`) is not needed.
 
+### 7.2 Implementation (step 2, 2026-12-11)
+
+| Part | Where |
+|:--|:--|
+| Capture | `core/src/debugger/interrupts/intdiagnostics.h` (`interrupts::IntDiagnostics`, owned by `DebugManager`, `GetIntDiagnostics`): configuration parser, guard resolution (`at` through `invariants::ParseRange`, `symbol` through the label manager), the ring, the 256 (page, PC) buckets, `Snapshot` copies for readers |
+| CPU hooks | `Z80::SetIntDiagnostics`; `PulseMissed` / `PulseAccepted` (out of line, once a frame at most) call `OnMissed(kind)` / `OnAccepted(latency, first)` when a capture is installed |
+| Verb | `irqcontrol.h` (`irq::Execute`: start, stop, reset, status, report) on CLI `irq`, Lua `irq`, Python `irq`, REST `/irq/{op}` (+ OpenAPI), MCP tool `irq`, WebSocket calls and topic `debug.irq` (`irq::MonitorNode`) |
+| Plans | metrics `irq:<field>` (`interrupts::MetricField` / `MetricValue`), deltas from the plan's start |
+| Reference | [docs/emulator/analysis/interrupts.md](../../emulator/analysis/interrupts.md) |
+
+Where it differs from §3.3 and §4:
+- **The ring keeps the newest records** (`omitted` counts the overwritten ones); a lost pulse is still counted per
+  kind and per place when the ring is full or `missed` is off.
+- **A mutex** guards the capture's state: the hooks run at most a few times a frame, and readers (the report, the
+  monitor topic) are on other threads. The configuration changes only in `Start`, with the CPU held.
+- **Guards are read at every acknowledge of the frame pulse**, retriggers included, and with every record; `late` looks
+  at the first acknowledge only.
+- **`late_t` without `events`** turns `late` on (`irq start late_t=100`).
+- The runner flags (`--irq`, `--irq-out`) are not built: the Qt-free runner is deferred (step 15); the headless
+  `unreal-qt` reaches the verb through `--script` (Lua) or the planes, and plans through `irq:<field>`.
+- The GUI counter in the debugger's CPU pane is not built (§4 "later").
+
+Tests: `IntDiagnostics_Test` (8: installed only between start and stop, DI + HALT records with the CPU state and one
+place, a DI busy loop, the ring's bounds and reset, three guards (Z80 address, physical u16le, idle), `late`
+classification, plan metrics from the plan's start, the verb's refusals), `McpTools_Test.Irq_*`,
+`AutomationLua_Test.IrqTakesTheConfigurationAsATable`, the MCP tool count and the debug route list.
+
+**Across the Edge** (Pentagon, the TRD booted, 3000 frames, `events missed,late`, `late_t 100`): 2998 raised, 2907
+accepted, 83 retriggered, 91 missed (DI 90, IFF1 set 1), latency 1..21 T; the places: the ROM's IM 1 handler
+`MASK-INT` (58), `FP-CALC+7` (13), the TR-DOS ROM's `CHAR_NOT_SPACE` (11), the demo's IM 2 code at `$803C` (2).
+Step 9 counted 92 in its 60 s (the same 3000 frames, a plan's start one frame later). The `iff1_set` miss at
+`SEARCHING_FOR_ERROR_MARKER` (frame 336, T 71677, the last T-states of a 71680 T frame) is §3.1's model check: IFF1 was
+set and no boundary inside the window allowed an acceptance. Not investigated yet; the place (the frame end) suggests
+one instruction across the window's end.
+
+**Cost** (A = `37701f751`, B = A + step 2; gcc 13, Release, LTO with one partition, `perf stat -e instructions:u`,
+the whole benchmark process, 2 runs each; the capture not started):
+
+| Benchmark | A | B | B - A |
+|:--|--:|--:|--:|
+| `BM_HostFrame_48K_Fast` | 8,942.73 M | 8,942.72 M | -0.0001 % |
+| `BM_HostFrame_Pentagon_Fast` | 8,936.74 M | 8,936.35 M | -0.004 % |
+| `BM_HostFrame_Scorpion_Fast` | 13,276.66 M | 13,276.32 M | -0.003 % |
+| `BM_HostFrame_TSConf_Fast` | 64,903.53 M | 64,902.26 M | -0.002 % |
+| `BM_HostFrame_48K_Debug` | 10,379.49 M | 10,379.48 M | -0.0001 % |
+| `BM_HostFrame_Pentagon_Debug` | 9,881.31 M | 9,880.92 M | -0.004 % |
+
+No row grows: the per-instruction paths are untouched, and the pulse functions (once a frame) gained one pointer test
+while `PulseAccepted` computes the latency once, before its branches. The negative rows are layout: TS-Conf never
+reaches the pulse functions.
+
 ## 8. Review notes
 
 The first draft of §3.1 assumed that the raise branch ran once per frame. A code review against `z80.cpp`

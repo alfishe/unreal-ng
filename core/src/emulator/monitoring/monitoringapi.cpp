@@ -16,6 +16,7 @@
 #include "debugger/analyzers/aylog/ayloganalyzer.h"
 #include "debugger/analyzers/coverage/coverageanalyzer.h"
 #include "debugger/analyzers/profile/profileanalyzer.h"
+#include "debugger/interrupts/irqcontrol.h"
 #include "debugger/invariants/invariants.h"
 #include "debugger/breakpoints/breakpointmanager.h"
 #include "debugger/debugmanager.h"
@@ -1070,7 +1071,7 @@ const std::vector<std::string>& InstanceNames()
                                                    "game.events",     "debug.watches",     "analysis.progress",
                                                    "analysis.ready",  "devices.access",    "debug.markup",
                                                    "debug.cpuprofile", "jobs.progress",    "jobs.done",
-                                                   "debug.timeline",  "debug.invariants"};
+                                                   "debug.timeline",  "debug.invariants", "debug.irq"};
     return names;
 }
 
@@ -1134,6 +1135,8 @@ StateNode ReadInstance(const std::string& name, Emulator& emulator)
         return CpuProfile(emulator);
     if (name == "debug.invariants")
         return Invariants(emulator);
+    if (name == "debug.irq")
+        return irq::MonitorNode(emulator);
     if (name == "debug.timeline")
         return TwinTimeline(emulator);
     if (name == "analysis.progress")

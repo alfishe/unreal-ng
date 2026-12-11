@@ -32,6 +32,7 @@
 #include <pybind11/stl.h>
 #include <debugger/plan/plancontrol.h>
 #include <debugger/analyzers/peephole/peepholecontrol.h>
+#include <debugger/interrupts/irqcontrol.h>
 #include <debugger/invariants/invariantcontrol.h>
 #include <emulator/emulator.h>
 #include <emulator/state/statenodejson.h>
@@ -4371,6 +4372,29 @@ namespace PythonBindings
             }, "Peephole hints from executed code (peepholecontrol.h): op start (max_sites=65536, replay=False, "
                "reset=False, profile='both', min_ratio=1.0) | stop | reset | status | report (top=20, profile='speed' | "
                "'size' | 'both', min_ratio=, smc=False). The reply's fields plus text; a refusal: ok = False, error = why",
+               py::arg("op") = "status")
+            .def("irq", [](Emulator& self, const std::string& op, const py::kwargs& kwargs) -> py::object {
+                irq::Options options;
+                for (const auto& [key, value] : kwargs)
+                {
+                    const std::string name = py::str(key).cast<std::string>();
+                    if (name == "config" && py::isinstance<py::dict>(value))
+                        options[name] = StateNodeToJsonText(PyToStateNode(value));  // the configuration as a dict
+                    else
+                        options[name] = TtdOptionTextPy(value);
+                }
+                const irq::Reply reply = irq::Execute(self, op, options);
+                StateNode value = reply.ToValue();
+                if (!reply.Ok())
+                {
+                    value = StateNode::Object();
+                    value["ok"] = false;
+                    value["error"] = reply.message;
+                }
+                return StateNodeToPy(value);
+            }, "Frame INT diagnostics (irqcontrol.h): op start (file='path' | config=dict or JSON, events='missed,"
+               "guard_busy,late', max_events=256, late_t=200) | stop | reset (the counters too) | status | report "
+               "(top=20). The reply's fields plus text; a refusal: ok = False, error = why",
                py::arg("op") = "status")
             .def("jobs", [](Emulator& self, const std::string& action, const py::kwargs& kwargs) -> py::object {
                 jobs::Options options;

@@ -10,6 +10,7 @@
 #include "common/modulelogger.h"
 #include "common/stringhelper.h"
 #include "common/timehelper.h"
+#include "debugger/interrupts/intdiagnostics.h"
 #include "debugger/pchistory/pchistory.h"
 #include "debugger/targets/gscardtarget.h"
 #include "debugger/analyzers/analyzermanager.h"
@@ -1193,15 +1194,21 @@ void Z80::PulseMissed(PulseReason reason)
     _pulse = PulseState::Ended;
     IntPulseStats& s = _pulseStats;
     s.missed++;
+    interrupts::EventKind kind;
     if (reason == PulseReason::Nmi)
-        s.missedNmi++;
+        s.missedNmi++, kind = interrupts::EventKind::MissedNmi;
     else if (!iff1)
+    {
         (halted ? s.missedDiHalt : s.missedDi)++;
+        kind = halted ? interrupts::EventKind::MissedDiHalt : interrupts::EventKind::MissedDi;
+    }
     else if (boundary == Z80_BOUNDARY_INT_SHADOW || boundary == Z80_BOUNDARY_PREFIX_DD ||
              boundary == Z80_BOUNDARY_PREFIX_FD)
-        s.missedEiShadow++;
+        s.missedEiShadow++, kind = interrupts::EventKind::MissedEiShadow;
     else
-        s.missedIff1Set++;
+        s.missedIff1Set++, kind = interrupts::EventKind::MissedIff1Set;
+    if (_intDiag) [[unlikely]]
+        _intDiag->OnMissed(*this, kind);
 }
 
 void Z80::PulseAccepted()
@@ -1212,11 +1219,12 @@ void Z80::PulseAccepted()
         return;
     }
     IntPulseStats& s = _pulseStats;
-    if (_pulse == PulseState::Open)
+    const uint64_t latency = t >= _pulseStartT ? t - _pulseStartT : 0;
+    const bool first = _pulse == PulseState::Open;
+    if (first)
     {
         _pulse = PulseState::Taken;
         s.accepted++;
-        const uint64_t latency = t >= _pulseStartT ? t - _pulseStartT : 0;
         s.latencySum += latency;
         if (latency < s.latencyMin)
             s.latencyMin = latency;
@@ -1225,6 +1233,10 @@ void Z80::PulseAccepted()
     }
     else if (_pulse == PulseState::Taken)
         s.retriggered++;
+    else
+        return;
+    if (_intDiag) [[unlikely]]
+        _intDiag->OnAccepted(*this, latency, first);
 }
 
 /// endregion </Frame INT pulse statistics>

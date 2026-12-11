@@ -2469,6 +2469,58 @@ TEST_F(McpTools_Test, Peephole_StartPostsTheSettingsAndReportQueries)
     EXPECT_EQ(_caller->calls.size(), before) << "refused before any call";
 }
 
+TEST_F(McpTools_Test, Irq_StartPostsTheConfigurationAndReportQueries)
+{
+    Json::Value started;
+    started["capture"]["active"] = true;
+    started["text"] = "Interrupt event capture started.";
+    _caller->routes["POST /api/v1/emulator/emu-1/irq/start"] = {200, started};
+    Json::Value args;
+    args["action"] = "start";
+    args["events"].append("missed");
+    args["events"].append("late");
+    args["late_t"] = 150;
+    Json::Value guard;
+    guard["name"] = "busy";
+    guard["at"] = "$5C78";
+    args["guards"].append(guard);
+    mcp::ToolResult result = RunTool(*_registry, "irq", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_EQ(result.text, started["text"].asString());
+    const auto& call = _caller->calls.back();
+    EXPECT_EQ(call.path, "/api/v1/emulator/emu-1/irq/start");
+    EXPECT_EQ(call.body["events"].size(), 2u);
+    EXPECT_EQ(call.body["late_t"].asInt(), 150);
+    EXPECT_EQ(call.body["config"]["version"].asInt(), 1);
+    EXPECT_EQ(call.body["config"]["guards"][0]["at"].asString(), "$5C78");
+
+    Json::Value report;
+    report["missed"] = 3;
+    report["text"] = "Frame INT (ula): 50 raised";
+    _caller->routes["GET /api/v1/emulator/emu-1/irq/report?top=5"] = {200, report};
+    Json::Value read;
+    read["action"] = "report";
+    read["top"] = 5;
+    result = RunTool(*_registry, "irq", read, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_EQ(result.structured["missed"].asInt(), 3);
+
+    Json::Value refused;
+    refused["error"] = "Bad Request";
+    refused["message"] = "guard 'busy': unknown symbol 'X'";
+    _caller->routes["POST /api/v1/emulator/emu-1/irq/start"] = {400, refused};
+    result = RunTool(*_registry, "irq", args, *_caller);
+    EXPECT_TRUE(result.isError);
+    EXPECT_NE(result.text.find("unknown symbol"), std::string::npos) << result.text;
+
+    Json::Value unknown;
+    unknown["action"] = "fly";
+    const size_t before = _caller->calls.size();
+    result = RunTool(*_registry, "irq", unknown, *_caller);
+    EXPECT_TRUE(result.isError);
+    EXPECT_EQ(_caller->calls.size(), before) << "refused before any call";
+}
+
 TEST_F(McpTools_Test, InspectState_DeviceAspect_UnavailableIsReportedNotFatal)
 {
     Json::Value err;

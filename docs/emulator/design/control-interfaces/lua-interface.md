@@ -1682,6 +1682,10 @@ invariants("clear")
 peephole("start")
 local h = peephole("report", {top = 10})          -- {findings = {{rule, address, instruction, suggestion, saved_t, ...}}, ...}
 peephole("stop")
+-- Frame INT diagnostics (command-interface.md, "Frame INT diagnostics"): missed pulses, why, where
+irq("start", {version = 1, events = {"missed", "late"}, late_t = 100, guards = {{name = "busy", at = "$5C78"}}})
+local q = irq("report", {top = 10})               -- {missed, missed_by_reason, events = {{kind, pc, frame, ...}}, locations, ...}
+irq("stop")
 watch_add{text = "GAME OVER", label = "over"}  -- {id, watch, text}; a hit pauses at that frame end
 watches()                                       -- {count, watches = {...}, text}
 watch_remove(1)                                 -- or watch_remove("all")

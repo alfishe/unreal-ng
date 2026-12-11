@@ -3,6 +3,7 @@
 #include "emulator/lua_emulator.h"
 
 #include "debugger/analyzers/peephole/peepholecontrol.h"
+#include "debugger/interrupts/irqcontrol.h"
 #include "debugger/invariants/invariantcontrol.h"
 #include "emulator/state/statenodejson.h"
 
@@ -277,6 +278,45 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
             reply.error = peephole::Error::NotAvailable, reply.message = "no emulator";
         else
             reply = peephole::Execute(*emulator, verb, opts ? SymbolOptions(*opts, "") : peephole::Options{});
+        StateNode value = reply.ToValue();
+        if (!reply.Ok())
+        {
+            value = StateNode::Object();
+            value["ok"] = false;
+            value["error"] = reply.message;
+        }
+        return StateNodeToLua(ts, value);
+    });
+    // Frame INT diagnostics through irq::Execute (irqcontrol.h): irq(op, opts) with op start | stop | reset | status |
+    // report. start takes a path, {file=}, {config="json"}, or the configuration itself as a table ({events =
+    // {"missed", "late"}, late_t = 100, guards = {...}}); report {top=}. The answer: the reply's fields plus text; a
+    // refusal: ok = false, error = why
+    lua.set_function("irq", [this](sol::this_state ts, sol::optional<std::string> op,
+                                   sol::optional<sol::object> opts) -> sol::object {
+        const std::string verb = op.value_or("status");
+        Emulator* emulator = effectiveEmulator();
+        irq::Reply reply;
+        if (!emulator)
+            reply.error = irq::Error::NotAvailable, reply.message = "no emulator";
+        else
+        {
+            irq::Options options;
+            if (opts && verb == "start" && opts->get_type() == sol::type::table)
+            {
+                const sol::table t = opts->as<sol::table>();
+                const sol::object file = t["file"];
+                const sol::object config = t["config"];
+                if (file.valid() && file.get_type() == sol::type::string)
+                    options["file"] = file.as<std::string>();
+                else if (config.valid() && config.get_type() == sol::type::string)
+                    options["config"] = config.as<std::string>();
+                else
+                    options["config"] = StateNodeToJsonText(LuaToStateNode(*opts));  // the configuration
+            }
+            else if (opts)
+                options = SymbolOptions(*opts, verb == "start" ? "file" : "");
+            reply = irq::Execute(*emulator, verb, options);
+        }
         StateNode value = reply.ToValue();
         if (!reply.Ok())
         {

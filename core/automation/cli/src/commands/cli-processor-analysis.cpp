@@ -18,6 +18,7 @@
 #include <debugger/analyzers/coverage/coverageexport.h>
 #include <debugger/analyzers/profile/profilecontrol.h>
 #include <debugger/analyzers/peephole/peepholecontrol.h>
+#include <debugger/interrupts/irqcontrol.h>
 #include <debugger/invariants/invariantcontrol.h>
 #include <debugger/analyzers/sectiontimer/sectiontimeranalyzer.h>
 #include <debugger/debugmanager.h>
@@ -932,6 +933,58 @@ void CLIProcessor::HandlePeephole(const ClientSession& session, const std::vecto
         options[words[i].substr(0, eq)] = words[i].substr(eq + 1);
     }
     const peephole::Reply reply = peephole::Execute(*emulator, op, options);
+    if (json)
+    {
+        session.SendResponse(StateNodeToJsonText(reply.ToValue()) + NEWLINE);
+        return;
+    }
+    session.SendResponse((reply.Ok() ? reply.text : "Error: " + reply.message) + NEWLINE);
+}
+
+// HandleIrq - frame INT diagnostics through irq::Execute (irqcontrol.h): start / stop / reset / status / report with
+// name=value options (start file=<path> or config=<json>; a bare word after start is the file); --json answers the
+// reply
+void CLIProcessor::HandleIrq(const ClientSession& session, const std::vector<std::string>& args)
+{
+    static const char* kUsage =
+        "Usage: irq start [<file>|file=<path>|config=<json>] [events=missed,guard_busy,late max_events=N late_t=T] | "
+        "stop | reset | status | report [top=N] [--json]";
+    auto emulator = GetSelectedEmulator(session);
+    if (!emulator)
+    {
+        session.SendResponse("No emulator selected.");
+        return;
+    }
+    std::vector<std::string> words;
+    bool json = false;
+    for (const std::string& w : args)
+        if (w == "--json")
+            json = true;
+        else
+            words.push_back(w);
+    const std::string op = words.empty() ? "status" : words[0];
+    if (op == "help")
+    {
+        session.SendResponse(std::string(kUsage) + NEWLINE);
+        return;
+    }
+    irq::Options options;
+    for (size_t i = 1; i < words.size(); ++i)
+    {
+        const size_t eq = words[i].find('=');
+        if (op == "start" && i == 1 && (eq == std::string::npos || words[i][0] == '{'))
+        {
+            options[words[i][0] == '{' ? "config" : "file"] = words[i];
+            continue;
+        }
+        if (eq == std::string::npos || eq == 0)
+        {
+            session.SendResponse("Error: unexpected word '" + words[i] + "'" + NEWLINE + kUsage + NEWLINE);
+            return;
+        }
+        options[words[i].substr(0, eq)] = words[i].substr(eq + 1);
+    }
+    const irq::Reply reply = irq::Execute(*emulator, op, options);
     if (json)
     {
         session.SendResponse(StateNodeToJsonText(reply.ToValue()) + NEWLINE);

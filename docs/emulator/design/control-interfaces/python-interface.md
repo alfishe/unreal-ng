@@ -2169,6 +2169,10 @@ emu.invariants("clear")
 emu.peephole("start")                    # run the program meanwhile
 emu.peephole("report", top=10)           # {'findings': [{'rule', 'address', 'instruction', 'suggestion', 'saved_t', ...}], ...}
 emu.peephole("stop")
+# Frame INT diagnostics (command-interface.md, "Frame INT diagnostics"): missed pulses, why, where
+emu.irq("start", config={"version": 1, "guards": [{"name": "busy", "at": "$5C78"}]}, late_t=100)
+emu.irq("report", top=10)                # {'missed', 'missed_by_reason', 'events': [{'kind', 'pc', 'frame', ...}], 'locations', ...}
+emu.irq("stop")
 emu.watch_add(text="GAME OVER", label="over")  # {'id', 'watch', 'text'}; a hit pauses at that frame end
 emu.watches()                                  # {'count', 'watches', 'text'}
 emu.watch_remove(1)                            # or "all"

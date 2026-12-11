@@ -37,6 +37,7 @@
 #include "mcp-plan.h"
 #include "mcp-invariants.h"
 #include "mcp-peephole.h"
+#include "mcp-irq.h"
 #include "mcp-vdac4.h"
 #include "mcp-tool-utils.h"
 
@@ -10430,6 +10431,8 @@ std::unique_ptr<ToolRegistry> BuildFullRegistry(IApiCaller::Ptr caller)
     RegisterInvariants(*registry);
     // peephole: hints from executed code (docs/emulator/analysis/peephole.md)
     RegisterPeephole(*registry);
+    // irq: frame INT diagnostics (docs/emulator/analysis/interrupts.md)
+    RegisterIrq(*registry);
     RegisterDebugCode(*registry);
     RegisterAnalyzePerformance(*registry);
     // analysis: the analysis layers (docs/emulator/analysis/analysis-layers.md), calls counted per action

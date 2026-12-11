@@ -198,6 +198,7 @@ CLIProcessor::CLIProcessor() : _emulator(nullptr), _isFirstCommand(true)
                         {"cpuprofile", &CLIProcessor::HandleCpuProfile},      // CPU time profile: start/stop/report/frames/export
                         {"invariants", &CLIProcessor::HandleInvariants},      // Live invariants: load/list/clear/violations
                         {"peephole", &CLIProcessor::HandlePeephole},          // Peephole hints: start/stop/reset/status/report
+                        {"irq", &CLIProcessor::HandleIrq},                    // Frame INT diagnostics: start/stop/reset/status/report
                         {"aylog", &CLIProcessor::HandleAyLog},                // AY register-write logging
                         {"audiocapture", &CLIProcessor::HandleAudioCapture},  // Buffered stereo capture
                         {"sectiontimer", &CLIProcessor::HandleSectionTimer},  // Section timing (entry / exit markers)
@@ -879,6 +880,7 @@ void CLIProcessor::HandleHelp(const ClientSession& session, const std::vector<st
     oss << "  cpuprofile start|stop|reset|mark|status|report|frames|export - CPU time per routine" << NEWLINE;
     oss << "  invariants load <file|json>|list|clear|violations [since] [limit=N] - Live rules: readonly, exec_only_in, sp_within, write_before_read" << NEWLINE;
     oss << "  peephole start [max_sites= replay= reset= profile= min_ratio=]|stop|reset|status|report [top= profile=speed|size|both min_ratio= smc=] - Peephole hints from executed code" << NEWLINE;
+    oss << "  irq start [file=|config=] [events=missed,guard_busy,late max_events= late_t=]|stop|reset|status|report [top=] - Frame INT: missed pulses, why, where; guards, late acceptances" << NEWLINE;
     oss << "  coverage export [<path>] [--start A] [--end B] [--merge] - SkoolKit code execution map ($HHHH lines)" << NEWLINE;
     oss << "  analysis start [facts|counters] [z80|physical]|stop|status - Analysis layers: L0 access facts" << NEWLINE;
     oss << "  analysis explain <addr> [page] [--json] - What L0 knows of a byte: kinds, last reader/writer, frames, values" << NEWLINE;

@@ -14,6 +14,7 @@
 #include "3rdparty/lodepng/lodepng.h"
 #include "common/compare/ssim.h"
 #include "common/utf8util.h"
+#include "debugger/interrupts/intdiagnostics.h"
 #include "debugger/analyzers/rom-print/screenocr.h"
 #include "debugger/analyzers/sectiontimer/sectiontimeranalyzer.h"
 #include "debugger/breakpoints/breakpointmanager.h"
@@ -479,6 +480,9 @@ public:
         _startFrame = _context->emulatorState.frame_counter;
         _startInterrupts = _z80->interruptsAccepted;
         _startMissed = _z80->PulseStats().missed;
+        _intDiag = _context->pDebugManager ? _context->pDebugManager->GetIntDiagnostics() : nullptr;
+        for (int f = 0; f < kIrqFields; ++f)
+            _startIrq[f] = interrupts::MetricValue(f, *_z80, _intDiag);
         _screenBase = framewatch::ScreenDigestNow(_context);
         _invariants = _context->pDebugManager ? _context->pDebugManager->GetInvariants() : nullptr;
         _startViolations = _invariants ? _invariants->GetCounts().total : 0;
@@ -666,6 +670,12 @@ private:
             out = static_cast<int64_t>(_z80->interruptsAccepted - _startInterrupts);
         else if (name == "missed_interrupts")
             out = static_cast<int64_t>(_z80->PulseStats().missed - _startMissed);
+        else if (name.rfind("irq:", 0) == 0)
+        {
+            const int field = interrupts::MetricField(name.substr(4));
+            out = static_cast<int64_t>(interrupts::MetricValue(field, *_z80, _intDiag)) -
+                  static_cast<int64_t>(_startIrq[field]);
+        }
         else
         {
             // span:<section>.<field>
@@ -1084,6 +1094,9 @@ private:
     uint64_t _startFailures = 0;
     uint64_t _startInterrupts = 0;
     uint64_t _startMissed = 0;
+    static constexpr int kIrqFields = 12;  ///< interrupts::MetricField's fields
+    interrupts::IntDiagnostics* _intDiag = nullptr;
+    uint64_t _startIrq[kIrqFields]{};
     uint64_t _lastT = 0;
     uint64_t _screenBase = 0;
     size_t _index = 0;

@@ -309,6 +309,8 @@ public:
     ADD_METHOD_TO(EmulatorAPI::invariantsOp, "/api/v1/emulator/{id}/invariants/{op}", drogon::Get, drogon::Post);
     // Peephole hints through peephole::Execute (implementation: api/peephole_api.cpp)
     ADD_METHOD_TO(EmulatorAPI::peepholeOp, "/api/v1/emulator/{id}/peephole/{op}", drogon::Get, drogon::Post);
+    // Frame INT diagnostics through irq::Execute (implementation: api/irq_api.cpp)
+    ADD_METHOD_TO(EmulatorAPI::irqOp, "/api/v1/emulator/{id}/irq/{op}", drogon::Get, drogon::Post);
 
     // AY register-write log (MCP automation)
     ADD_METHOD_TO(EmulatorAPI::ayLog, "/api/v1/emulator/{id}/ay/log", drogon::Post);
@@ -1392,6 +1394,10 @@ public:
     // operation per route
     void peepholeOp(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
                     const std::string& id, const std::string& op) const;
+    // Frame INT diagnostics (api/irq_api.cpp): POST start / stop / reset, GET status / report - one irq::Execute
+    // operation per route
+    void irqOp(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+               const std::string& id, const std::string& op) const;
 
     // Memory markup (api/markup_api.cpp): GET / PUT / DELETE markup (show, mark, unmark), GET / DELETE markup/layers
     // (layers, clear), PUT markup/comment, POST markup/save-profile

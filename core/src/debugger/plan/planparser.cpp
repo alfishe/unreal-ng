@@ -5,6 +5,7 @@
 #include <cctype>
 #include <set>
 
+#include "debugger/interrupts/intdiagnostics.h"
 #include "emulator/state/statenodejson.h"
 
 namespace plan
@@ -263,6 +264,8 @@ bool KnownMetric(const std::string& name)
     if (name == "last_tstates" || name == "tstates" || name == "frames" || name == "interrupts" ||
         name == "missed_interrupts")
         return true;
+    if (name.rfind("irq:", 0) == 0)
+        return interrupts::MetricField(name.substr(4)) >= 0;
     if (name.rfind("span:", 0) != 0)
         return false;
     const size_t dot = name.rfind('.');
@@ -340,7 +343,8 @@ bool ParseOperand(const StateNode& node, const std::string& where, const std::se
         {
             error = where + ": unknown metric '" + metric +
                     "' (last_tstates, tstates, frames, interrupts, missed_interrupts, "
-                    "span:<name>.<count|max|median|p95|over_budget>)";
+                    "span:<name>.<count|max|median|p95|over_budget>, irq:<raised|accepted|retriggered|missed|"
+                    "missed_di|missed_di_halt|missed_ei_shadow|missed_iff1_set|missed_nmi|masked|guard_busy|late>)";
             return false;
         }
         op.kind = Operand::Kind::Metric;

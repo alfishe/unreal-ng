@@ -42,9 +42,11 @@ session (exit 0 passed, 9 failed, 2 did not run). Put plans, reports and capture
 
 ## Interrupts
 
-`inspect_state {"aspects":["interrupts"]}`: frame INT pulses raised, accepted, missed (DI or a long instruction over
-the pulse), the PCs that held them off. A plan's `missed_interrupts` metric turns that into a check. A missed pulse
-is not yet proof the guest skipped an update: confirm with the write history of the value it updates.
+`irq` `{"action":"status"}`: frame INT pulses raised, accepted, missed and why (DI, DI+HALT, EI shadow, ...).
+`start` (with `guards` for the program's busy flags, `late_t` for slow acceptances), run, `report`: each lost pulse
+with PC / page / SP / IFF, and the places pulses were lost
+([interrupts](../../../../docs/emulator/analysis/interrupts.md)). A plan's `irq:missed` metric turns that into a check.
+A missed pulse is not yet proof the guest skipped an update: confirm with the write history of the value it updates.
 
 ## Waiting, breakpoints, conditions
 

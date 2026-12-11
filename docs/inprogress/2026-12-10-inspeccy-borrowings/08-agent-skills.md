@@ -52,8 +52,7 @@ Differences from §2:
   test plans) have no recipe of their own yet. The A/B contender copies those files into the run folder.
 - Preconditions are capability checks (`plan validate`, the tools' `status`), not version numbers: the instance
   reports no plan or analyzer version.
-- `unreal-debug` names the interrupt counters of step 1 (`inspect_state` aspect `interrupts`, the plan metric
-  `missed_interrupts`); the `irq` verb of step 2 is added there when step 2 lands.
+- `unreal-debug` names the `irq` tool of step 2 (status, capture, report, the plan metrics `irq:<field>`).
 - The agent A/B is ready but not run: it costs model use (about $13 and 20 minutes for the gate), so it waits for
   the owner's go. Until then the skills are unmeasured, and §3's rule stands: they are kept only if they do not make
   the agent worse.

@@ -1259,3 +1259,34 @@ TEST_F(AutomationLua_Test, PeepholeTakesATableOfOptions)
         << message;
     EXPECT_EQ(output, "true\t1024\tspeed\n0\t0\nfalse\ttop must be 1..1000\nfalse\n");
 }
+
+/// irq(op, opts) (docs/emulator/analysis/interrupts.md): start with the configuration as a table, the status as a
+/// table, a refusal as ok false with the error
+TEST_F(AutomationLua_Test, IrqTakesTheConfigurationAsATable)
+{
+    EmulatorManager* manager = EmulatorManager::GetInstance();
+    struct RemoveAll
+    {
+        EmulatorManager* manager;
+        ~RemoveAll()
+        {
+            for (const auto& emulatorId : manager->GetEmulatorIds())
+                manager->RemoveEmulator(emulatorId);
+        }
+    } removeAll{manager};
+    auto emulator = manager->CreateEmulatorWithModelAndRAM("lua-irq", "PENTAGON", 128, LoggerLevel::LogError);
+    ASSERT_TRUE(emulator);
+    manager->SetSelectedEmulatorId(emulator->GetId());
+
+    std::string message;
+    std::string output;
+    ASSERT_TRUE(_lua.executeCode(
+        "local s = irq('start', {version = 1, events = {'missed', 'late'}, max_events = 8, "
+        "guards = {{name = 'g', at = '$9000'}}}); "
+        "print(s.capture.active, s.capture.max_events, s.capture.guards[1].where, s.tracking); "
+        "local bad = irq('report', {top = 0}); print(bad.ok, bad.error); "
+        "print(irq('stop').capture.active)",
+        message, output))
+        << message;
+    EXPECT_EQ(output, "true\t8\t$9000\tula\nfalse\ttop must be 1..1000\nfalse\n");
+}

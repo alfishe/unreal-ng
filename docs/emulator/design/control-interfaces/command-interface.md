@@ -752,7 +752,8 @@ Operands: a number (JSON or text in any notation: `$8000`, `#8000`, `0x8000`, `8
 `u16be`; a `symbol` without `type` is the symbol's value), `{"saved": "name"}`, `{"metric": ...}`; objects take
 `mask` and `add` (an overflow fails, never wraps). Metrics, all counted from the plan's start: `last_tstates` (the
 last `run` / `call` / `run_frames` / `run_until`; a call's body and its RET), `tstates`, `frames`, `interrupts`
-(accepted), `missed_interrupts` (as `state interrupts` counts them), `span:<section>.<count|max|median|p95|over_budget>`
+(accepted), `missed_interrupts` (as `state interrupts` counts them), `irq:<field>` ([frame INT
+diagnostics](#frame-int-diagnostics-irq): `raised`, `missed_di`, `guard_busy`, ...), `span:<section>.<count|max|median|p95|over_budget>`
 (the section timer). Every step takes a `name`, which labels its observation and its failure.
 
 - **A fixed start**: the root `"start": {"snapshot": "file.szx"}` loads that snapshot (on this machine, no model
@@ -833,6 +834,34 @@ A finding: `rule, address, page, page_name, label?, instruction, suggestion, why
 saved_t, saved_bytes, link?` (pairs: `adj` or `path/N`), `smc?`. `min_ratio` (1.0) is the share of executions a rule
 must hold on; sites whose bytes changed between executions (self-modifying code) are left out unless `smc=true`.
 `replay=true` counts TTD replay passes too (a recording analysed offline). WebSocket: the routes as `call`s.
+
+#### Frame INT diagnostics (`irq`)
+
+The frame interrupt counters of `state interrupts` (always on) plus an optional event capture: each pulse that ended
+untaken with the CPU state, the places pulses were lost, acceptances while a guard flag was busy, late acceptances
+([reference](../../analysis/interrupts.md),
+[design](../../../inprogress/2026-12-10-inspeccy-borrowings/04-interrupt-diagnostics.md),
+`core/src/debugger/interrupts/`). The capture is told by the CPU only when a pulse ends untaken or is acknowledged:
+nothing per instruction, nothing at all until started.
+
+| Verb | CLI | WebAPI | MCP `irq` | Python | Lua |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| start the capture | `irq start [<file>\|config=<json>] [events=missed,guard_busy,late max_events=N late_t=T]` | `POST /irq/start` `{config? \| file?, events?, max_events?, late_t?}` | `action: start`, `events?`, `max_events?`, `late_t?`, `guards?`, `file?` | `emu.irq("start", config={...})` | `irq("start", {version = 1, guards = {...}})` |
+| stop it (the events stay) | `irq stop` | `POST /irq/stop` | `action: stop` | `emu.irq("stop")` | `irq("stop")` |
+| zero the counters, forget the events | `irq reset` | `POST /irq/reset` | `action: reset` | `emu.irq("reset")` | `irq("reset")` |
+| the counters and the capture's state | `irq status` | `GET /irq/status` | `action: status` | `emu.irq("status")` | `irq("status")` |
+| the newest events and where pulses were lost | `irq report [top=N]` | `GET /irq/report?top=` | `action: report`, `top?` | `emu.irq("report", top=10)` | `irq("report", {top = 10})` |
+
+Configuration: `{"version": 1, "events": ["missed", "guard_busy", "late"], "max_events": 256, "late_t": 200,
+"guards": [{"name", "at": "$5C78" | "ram2:$0100", or "symbol", "type": "u8" | "u16le", "idle": 0}]}` (events default
+missed + guard_busy; `late_t` without `events` turns late on; at most 16 guards, read with the debugger's
+side-effect-free reads at each acknowledge and with each record). An event: `index, kind` (`missed_di`,
+`missed_di_halt`, `missed_ei_shadow`, `missed_iff1_set`, `missed_nmi`, `guard_busy`, `late`)`, frame, t, pc, page,
+page_name, label?, sp, iff1, iff2, im, halted, latency?, guards? {name: value}`; the ring keeps the newest
+`max_events` (`omitted` counts the rest), the places 256 (page, PC) buckets (`bucket_overflow`). Test plans read the
+same counters as metrics `irq:<field>` (`raised`, `accepted`, `retriggered`, `missed`, `missed_di`, `missed_di_halt`,
+`missed_ei_shadow`, `missed_iff1_set`, `missed_nmi`, `masked`, `guard_busy`, `late`), counted from the plan's start.
+WebSocket: the routes as `call`s, topic `debug.irq`.
 
 #### Picture and sound comparison (`unreal-ssim`, `unreal-wavcmp`)
 
@@ -1477,8 +1506,9 @@ least once), `retriggered` (taken again inside the same window), `missed` (the w
 `missed_by_reason`: `di` (interrupts off), `di_halt` (off while halted), `ei_shadow` (the window ended right after EI
 or a DD / FD prefix), `iff1_set` (interrupts on yet not taken), `nmi` (an NMI dropped the pending pulse); `masked`
 (frames whose INT was masked: a ZX-Poly slave), `latency` (`min` / `max` / `mean` T-states from the rise to the first
-acknowledge, null before one). Counted since power-on (a reset does not clear them); a TTD replay pass counts nothing,
-and a restored state does not report a false miss for the frame it left.
+acknowledge, null before one). Counted since power-on (a reset does not clear them; `irq reset` does); a TTD replay
+pass counts nothing, and a restored state does not report a false miss for the frame it left. Each event with the CPU
+state, the places and guards: [frame INT diagnostics](#frame-int-diagnostics-irq).
 
 Examples:
 
