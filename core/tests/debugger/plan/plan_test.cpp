@@ -340,6 +340,58 @@ TEST_F(Plan_Test, ACheckpointSplitsARunWithoutChangingIt)
     }
 }
 
+/// expect_screen similar: the live frame against a PNG by greyscale SSIM; the same frame scores 1, a changed one fails
+/// with the score as `actual`
+TEST_F(Plan_Test, ExpectScreenSimilarComparesWithAReference)
+{
+    Create("48K");
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "plan-test-similar";
+    std::filesystem::create_directories(dir);
+    struct Clean
+    {
+        std::filesystem::path dir;
+        ~Clean()
+        {
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+    } clean{dir};
+    // A routine that only loops (JR $): frames run, the screen stays as written
+    Poke(0x8000, {0x18, 0xFE});
+    const std::string reference = utf8::utf8::encode((dir / "reference.png").wstring());
+    // The reference comes from an earlier run: within one plan it is an input, which no capture may write
+    ASSERT_TRUE(Ok(Run(R"({"steps": [
+        {"op": "fill", "addr": "$4000", "length": 6144, "value": "$55"},
+        {"op": "run_frames", "frames": 1},
+        {"op": "capture", "path": ")" + reference + R"("}]})")));
+    const plan::ControlOutcome same = Run(R"({"steps": [
+        {"op": "run_frames", "frames": 1},
+        {"op": "expect_screen", "similar": {"reference": ")" + reference + R"(", "min_ssim": 0.999}}]})");
+    ASSERT_TRUE(Ok(same)) << same.text;
+    const StateNode* observations = same.body.find("observations");
+    ASSERT_TRUE(observations && observations->items.size() == 1);
+    EXPECT_DOUBLE_EQ(observations->items[0].find("ssim")->d, 1.0);
+
+    const plan::ControlOutcome changed = Run(R"({"steps": [
+        {"op": "fill", "addr": "$4000", "length": 3072, "value": "$FF"},
+        {"op": "run_frames", "frames": 1},
+        {"op": "expect_screen", "similar": {"reference": ")" + reference + R"(", "min_ssim": 0.99}}]})");
+    EXPECT_FALSE(Ok(changed));
+    const StateNode* failure = changed.body.find("failure");
+    ASSERT_NE(failure, nullptr) << changed.text;
+    EXPECT_LT(failure->find("actual")->d, 0.99);
+
+    EXPECT_NE(Message(Run(R"({"steps": [{"op": "expect_screen", "similar": {"reference": "/no/such.png", "min_ssim": 0.9}}]})"))
+                  .find("not a readable PNG"),
+              std::string::npos);
+    EXPECT_NE(Message(Run(R"({"steps": [{"op": "capture", "path": ")" + reference +
+                          R"("}, {"op": "expect_screen", "similar": {"reference": ")" + reference +
+                          R"(", "min_ssim": 0.9}}]})"))
+                  .find("is an input"),
+              std::string::npos)
+        << "a capture never overwrites a reference";
+}
+
 TEST_F(Plan_Test, NoEmulatorIsNotFound)
 {
     EXPECT_EQ(plan::Control(nullptr, R"({"steps": [{"op": "read_regs"}]})", false).status, 404);

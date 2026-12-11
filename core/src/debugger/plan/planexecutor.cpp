@@ -5,10 +5,14 @@
 
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <filesystem>
 #include <map>
 #include <set>
 
+#include "3rdparty/lodepng/lodepng.h"
+#include "common/compare/ssim.h"
 #include "common/utf8util.h"
 #include "debugger/analyzers/rom-print/screenocr.h"
 #include "debugger/analyzers/sectiontimer/sectiontimeranalyzer.h"
@@ -33,6 +37,30 @@ namespace plan
 
 namespace
 {
+
+/// A PNG file to greyscale (expect_screen similar's reference, the live frame's encoded bytes)
+bool LoadPngGrey(const std::vector<uint8_t>& bytes, compare::GreyImage& out, std::string& error)
+{
+    std::vector<unsigned char> rgba;
+    unsigned w = 0, h = 0;
+    if (const unsigned code = lodepng::decode(rgba, w, h, bytes, LCT_RGBA, 8))
+    {
+        error = lodepng_error_text(code);
+        return false;
+    }
+    out = compare::GreyFromRgba(rgba.data(), static_cast<int>(w), static_cast<int>(h));
+    return true;
+}
+
+bool ReadFile(const std::string& path, std::vector<uint8_t>& bytes)
+{
+    utf8::ifstream in(path, std::ios::binary);
+    if (!in)
+        return false;
+    bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return !bytes.empty();
+}
+
 
 constexpr const char* kSource = "plan";
 
@@ -295,6 +323,25 @@ struct Validator
                 case Op::Expect:
                     if (!OperandOk(s.left, w + " left") || !OperandOk(s.right, w + " right"))
                         return false;
+                    break;
+                case Op::ExpectScreen:
+                    if (s.screenRule == "similar")
+                    {
+                        std::vector<uint8_t> bytes;
+                        compare::GreyImage reference;
+                        std::string why;
+                        if (!context->pScreen)
+                        {
+                            error = w + ": this machine has no screen";
+                            return false;
+                        }
+                        if (!ReadFile(s.reference, bytes) || !LoadPngGrey(bytes, reference, why))
+                        {
+                            error = w + ": the reference '" + s.reference + "' is not a readable PNG" +
+                                    (why.empty() ? "" : ": " + why);
+                            return false;
+                        }
+                    }
                     break;
                 case Op::Capture:
                     if (!context->pScreen)
@@ -867,6 +914,39 @@ private:
                     actual = StateNode(static_cast<uint64_t>(digest));
                     expected = StateNode(static_cast<uint64_t>(s.digest));
                 }
+                else if (s.screenRule == "similar")
+                {
+                    // The live frame as `capture` writes it, against the reference: mean greyscale SSIM
+                    ScreenshotOptions options;
+                    options.source = ScreenshotSource::Live;
+                    const ScreenshotResult shot =
+                        Screenshotter::TakeFrom(*_context->pScreen, options, _emulator.IsEmulationParked());
+                    std::vector<uint8_t> bytes;
+                    compare::GreyImage frame, reference;
+                    std::string why;
+                    if (!shot.ok || !LoadPngGrey(shot.bytes, frame, why))
+                        return Fail(s, "expect_screen similar: no frame: " + (shot.ok ? why : shot.errorMessage));
+                    if (!ReadFile(s.reference, bytes) || !LoadPngGrey(bytes, reference, why))
+                        return Fail(s, "expect_screen similar: the reference '" + s.reference + "' did not load");
+                    if (frame.width != reference.width || frame.height != reference.height)
+                    {
+                        Fail(s, "expect_screen similar: the frame is " + std::to_string(frame.width) + "x" +
+                                    std::to_string(frame.height) + ", the reference " +
+                                    std::to_string(reference.width) + "x" + std::to_string(reference.height));
+                        return false;
+                    }
+                    compare::SsimWorkspace work;
+                    const double ssim = compare::Ssim(frame, reference, s.ssimWindow, work);
+                    ok = ssim >= s.minSsim;
+                    actual = StateNode(ssim);
+                    expected = StateNode(s.minSsim);
+                    if (ok)
+                    {
+                        StateNode data = StateNode::Object();
+                        data["ssim"] = ssim;
+                        Observe(s, std::move(data));
+                    }
+                }
                 else if (s.screenRule == "text")
                 {
                     const std::string screen = ScreenOCR::ocrScreen(&_emulator);
@@ -971,6 +1051,18 @@ private:
 
 }  // namespace
 
+/// expect_screen similar's references: inputs of the run (no output may overwrite one)
+void CollectReferences(const std::vector<Step>& steps, std::vector<std::string>& out)
+{
+    for (const Step& s : steps)
+    {
+        if (s.op == Op::ExpectScreen && s.screenRule == "similar")
+            out.push_back(s.reference);
+        if (s.op == Op::Repeat)
+            CollectReferences(s.steps, out);
+    }
+}
+
 bool Validate(Plan& plan, Emulator& emulator, std::string& error, const std::vector<std::string>& inputs,
               const std::vector<std::string>& outputs)
 {
@@ -1005,6 +1097,7 @@ bool Validate(Plan& plan, Emulator& emulator, std::string& error, const std::vec
         }
         v.inputs.push_back(plan.startSnapshot);
     }
+    CollectReferences(plan.steps, v.inputs);
     for (const std::string& out : outputs)
         if (!v.Artifact(out, 1, "plan out"))
         {

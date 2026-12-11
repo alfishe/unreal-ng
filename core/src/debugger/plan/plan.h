@@ -159,6 +159,9 @@ struct Step
     checks::Compare compare = checks::Compare::Eq;
     // expect_screen: one of digest / unchanged / changed / text
     std::string screenRule;
+    std::string reference;   ///< expect_screen similar: the reference image (PNG)
+    double minSsim = 0.0;    ///< its threshold (mean greyscale SSIM, 8 x 8 windows unless `ssimWindow`)
+    int ssimWindow = 8;
     uint64_t digest = 0;
     std::string text;
     // capture / checkpoint

@@ -682,14 +682,40 @@ bool ParseStep(const StateNode& node, const std::string& where, unsigned depth, 
                 step.screenRule = "text";
                 ++rules;
             }
-            if (g.Has("similar"))
+            if (const StateNode* similar = g.Get("similar"))
             {
-                error = w + ": 'similar' needs the compare tools (not available yet)";
-                return false;
+                // {reference: file.png, min_ssim: 0..1, window?: 1..64}: the live frame against a PNG, greyscale SSIM
+                Fields sf(*similar, w + " similar");
+                if (!similar->isObject() || !sf.Check(error))
+                {
+                    if (error.empty())
+                        error = w + ": 'similar' takes {\"reference\": \"file.png\", \"min_ssim\": 0.98}";
+                    return false;
+                }
+                if (!StringField(sf, "reference", true, step.reference, error))
+                    return false;
+                const StateNode* min = sf.Get("min_ssim");
+                const bool number = min && (min->kind == StateNode::Kind::Double || min->kind == StateNode::Kind::Int);
+                const double value = !number ? 0.0 : min->kind == StateNode::Kind::Double ? min->d : double(min->i);
+                if (!number || !(value >= -1.0 && value <= 1.0))
+                {
+                    error = w + " similar: 'min_ssim' takes a number in -1..1";
+                    return false;
+                }
+                step.minSsim = value;
+                int64_t window = 8;
+                bool hasWindow = false;
+                if (!NumberField(sf, "window", 1, 64, false, window, hasWindow, error))
+                    return false;
+                step.ssimWindow = static_cast<int>(window);
+                if (!sf.NoOthers(error))
+                    return false;
+                step.screenRule = "similar";
+                ++rules;
             }
             if (rules != 1)
             {
-                error = w + ": give one of 'digest', 'unchanged': true, 'changed': true or 'text'";
+                error = w + ": give one of 'digest', 'unchanged': true, 'changed': true, 'text' or 'similar'";
                 return false;
             }
             break;

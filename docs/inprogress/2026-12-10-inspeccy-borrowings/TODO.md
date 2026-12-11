@@ -10,7 +10,7 @@ source; this list follows it).
 - [x] 5a. `BreakpointManager`: `stopsDirectRun` taps
 - [x] 5. F2 plan engine and the `plan` verb on every plane
 - [x] 6-7. `unreal-qt --headless --plan`, headless plan cases, determinism
-- [ ] 8. F7 SSIM / WAV comparison library and tools
+- [x] 8. F7 SSIM / WAV comparison library and tools
 - [ ] 9. Acceptance on Across the Edge
 - [ ] 10. F3 profile path trie and folded export
 - [ ] 11. F6 live invariants

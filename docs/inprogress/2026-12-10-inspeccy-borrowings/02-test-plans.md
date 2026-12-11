@@ -146,7 +146,7 @@ check, the run-control claim, `out`). Where it differs from the sections above:
 - Metrics count from the plan's start (`interrupts`, `missed_interrupts` too). `last_tstates` is set by `run`,
   `run_frames`, `run_until` and `call`.
 - A key given twice in JSON text keeps its last value (the JSON reader's rule); unknown keys are refused.
-- Not yet: `symbol_slots`, `build` / `expect_build`, `similar`, `spans_reset` / `profile_mark`, `async` jobs and
+- Not yet: `symbol_slots`, `build` / `expect_build`, `spans_reset` / `profile_mark`, `async` jobs and
   the `plan.progress` topic, a Python unit test (the binding is a few lines over `plan::Control`, as Lua's, which has
   one).
 

@@ -742,7 +742,7 @@ call.
 | `let` | `name`, `value` (operand) | a saved baseline |
 | `expect` | `left`, `right` (operands), `compare` (`eq` default, `ne`, `lt`, `le`, `gt`, `ge`) | |
 | `expect_regs` | `registers` | exact |
-| `expect_screen` | `digest` / `changed: true` / `unchanged: true` / `text` | the frame-watch digest (changed against the plan's start or the last screen check), ROM-font OCR |
+| `expect_screen` | `digest` / `changed: true` / `unchanged: true` / `text` / `similar: {reference, min_ssim, window?}` | the frame-watch digest (changed against the plan's start or the last screen check), ROM-font OCR; `similar`: the live frame (as `capture` writes it) against a PNG by mean greyscale SSIM (8 x 8 windows by default, [compare tools](#picture-and-sound-comparison-unreal-ssim-unreal-wavcmp)), the score as an observation, or as `actual` on failure; the reference is an input no output may overwrite |
 | `read_regs`, `read_state` | | observations: the registers; pc, sp, the page at pc, the registers, 8 stack words |
 | `capture` | `path`, `mode` (`live` default, `completed`) | a PNG |
 | `checkpoint` | `path` (no extension: the best format the machine has) | a snapshot |
@@ -772,7 +772,7 @@ last `run` / `call` / `run_frames` / `run_until`; a call's body and its RET), `t
   `observations` (`let`, `read*`), `artifacts`, and on failure `failed_step` (the expanded index) and `failure`
   (`op`, `name`, `repeat_path`, `message`, `comparison`, `actual`, `expected`, `detail`, `state`). The text form is
   one summary line and one line per observation.
-- Not yet: `symbol_slots`, build identity (`build` / `expect_build`), `expect_screen` `similar`, `spans_reset` /
+- Not yet: `symbol_slots`, build identity (`build` / `expect_build`), `spans_reset` /
   `profile_mark`, the `plan.progress` topic and `async` jobs.
 
 | Verb | CLI | WebAPI | MCP `plan` | Python | Lua |
@@ -783,6 +783,19 @@ last `run` / `call` / `run_frames` / `run_until`; a call's body and its RET), `t
 WebSocket: the routes as `call`s. Headless: `unreal-qt --headless --plan plan.json [--plan-out report.json]` runs the
 plan on the instance's machine (paused first), prints the report's text and quits: exit 0 passed, 9 a step failed,
 2 the plan did not run (invalid, its start did not load). `--plan` and `--script` do not go together.
+
+#### Picture and sound comparison (`unreal-ssim`, `unreal-wavcmp`)
+
+Offline tools beside the emulator binaries ([design](../../../inprogress/2026-12-10-inspeccy-borrowings/07-compare-tools.md)),
+ported from Inspeccy's companions (BSD 2-Clause, `tools/compare/LICENSE-inspeccy`); the library is
+`core/src/common/compare/` (`ssim.h`, `audiosimilarity.h`), used by the plan's `expect_screen` `similar`. The options
+and printed lines are Inspeccy's, so its scripts work with the binary name changed. Exit codes: 0 pass, 1 below the
+threshold, 2 bad input. Scores are diagnostics, not proof: SSIM is greyscale, the sound metrics are heuristic.
+
+| Tool | Arguments | What |
+| :--- | :--- | :--- |
+| `unreal-ssim A B` | two folders of numbered `.bmp` / `.png` frames (name order) or two images; `--offset N`, `--search [--search-range N --search-step N --sample N]`, `--windows N` (per-window alignment: drift), `--window N` (SSIM window, 8), `--worst N`, `--min-ssim X` | mean / median / min / max SSIM of the frame pairs, the shares above 0.9 / 0.7 and below 0.5, the worst pairs |
+| `unreal-wavcmp REF TEST` | integer PCM WAV (8 / 16 / 32-bit, any rate, downmixed, resampled to 11025 Hz); `--skip-s S`, `--max-shift-s S` (alignment search, 5), `--min-spec X` (0.75), `--min-env X` (0.6), `--verbose` (per-window drift) | the alignment, spectral / envelope / raw-wave correlation, RMS levels, the drift in ms/s; the envelope is not enforced on material without dynamics |
 
 ### 3. State Inspection
 
