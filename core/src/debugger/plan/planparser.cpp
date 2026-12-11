@@ -783,6 +783,25 @@ bool Parse(const StateNode& root, Plan& plan, std::string& error)
         error = "plan: 'symbol_slots' and 'build' are not supported yet";
         return false;
     }
+    if (const StateNode* start = f.Get("start"))
+    {
+        Fields s(*start, "plan start");
+        if (!start->isObject() || !s.Check(error))
+        {
+            if (error.empty())
+                error = "plan start: an object {\"snapshot\": \"file\"}";
+            return false;
+        }
+        const StateNode* snapshot = s.Get("snapshot");
+        if (!snapshot || snapshot->kind != StateNode::Kind::String || snapshot->s.empty())
+        {
+            error = "plan start: 'snapshot' takes a file name";
+            return false;
+        }
+        if (!s.NoOthers(error))
+            return false;
+        plan.startSnapshot = snapshot->s;
+    }
     const StateNode* steps = f.Get("steps");
     if (!steps || !steps->isArray() || steps->items.empty())
     {

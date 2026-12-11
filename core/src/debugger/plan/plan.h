@@ -169,6 +169,9 @@ struct Step
 struct Plan
 {
     int version = 1;
+    /// `start: {snapshot: path}`: loaded before the first step, and the plan's counters start after it (a fixed start
+    /// state: two runs from it give the same report). Empty: the machine as it stands
+    std::string startSnapshot;
     std::vector<Step> steps;
     size_t expandedSteps = 0;  ///< steps the repeats expand to (at most kMaxExpandedSteps)
 };
@@ -180,9 +183,12 @@ bool Parse(const StateNode& root, Plan& plan, std::string& error);
 /// JSON text (at most kMaxPlanBytes)
 bool ParseText(const std::string& json, Plan& plan, std::string& error);
 
-/// Against the machine: symbols (LabelManager), pages, the model (nextreg needs the Next), artifact paths (their
-/// folder exists, no two writes to one path), a snapshot format for checkpoints. Resolves symbols in place
-bool Validate(Plan& plan, Emulator& emulator, std::string& error);
+/// Against the machine: symbols (LabelManager), pages, the model (nextreg needs the Next), artifact paths, a snapshot
+/// format for checkpoints. Resolves symbols in place. The output policy: every artifact's folder exists, no two
+/// outputs share a path, and no output is an input - the machine's snapshot file and its media sources, plus
+/// `inputs` (the plan file) - by path, symlink or hard link. `outputs`: other files the caller writes (the report)
+bool Validate(Plan& plan, Emulator& emulator, std::string& error, const std::vector<std::string>& inputs = {},
+              const std::vector<std::string>& outputs = {});
 
 struct Observation
 {

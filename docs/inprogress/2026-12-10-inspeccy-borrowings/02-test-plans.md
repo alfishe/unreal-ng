@@ -157,6 +157,25 @@ metrics, the failure report), `McpTools_Test.Plan_RunForwardsThePlanAndAnswersTh
 Cost: nothing on any path while no plan runs - the module is called only by the verb; `framewatch::Probe::Digest`
 became a call of the shared `ScreenDigestNow` body (the same code, once per frame only while a screen rule is armed).
 
+### 5.2 Headless and determinism (steps 6-7, 2026-12-10)
+
+- `unreal-qt --headless --plan plan.json [--plan-out report.json]` (`HeadlessScriptRunner` in plan mode): pauses the
+  instance's machine, runs `plan::Control`, prints the text, exit 0 / 9 / 2 (passed / a step failed / not run).
+- Root `start: {snapshot}`: a fixed start state. Without it a headless plan starts wherever the instance's first
+  frames left the machine, so determinism needs it; `symbol_slots` / `build` are still to come.
+- Output policy (from [01 §5](01-headless-runner.md#5-output-policy)): every artifact and the `out` report are checked
+  at validation against the run's inputs - the plan file, the start snapshot, the machine's snapshot file, the
+  media sources - by normalised path and by file identity (symlinks, hard links). Nothing is written by default.
+- The direct-run timeline (`RunNFrames` carries the T-states the last instruction ran past its target into the next
+  run) is not in any snapshot: a run from a loaded checkpoint started without the carry and drifted a few T a frame
+  from the run that went on (found by the split case: the ROM's key scan diverged in frame 3-4). `EndRunTimeline()`
+  at the plan's start and after each `checkpoint` makes both sides count from where the machine stands. `read_state`
+  / the failure state's `frame` counts from the plan's start (the absolute counter included the instance's boot).
+- `tools/verification/headless/test_headless_runner.py`: the exit codes, `--plan-out`, the output policy,
+  determinism (two processes from one start: the same report without artifact paths, byte-identical PNG and SZX) and
+  split-run equivalence (100 frames = 50, checkpoint, 50 from the checkpoint: the same registers and PNG).
+  `Plan_Test.AStartSnapshotFixesTheStateAndTheCounters`, `Plan_Test.AnOutputNeverOverwritesAnInput` in core.
+
 ## 6. The report
 
 ```json

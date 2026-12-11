@@ -22,6 +22,7 @@
 #include "emulator/cpu/z80.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
+#include "emulator/media/mediamanager.h"
 #include "emulator/memory/memory.h"
 #include "emulator/state/statenodejson.h"
 #include "emulator/video/screenshotter.h"
@@ -84,7 +85,27 @@ struct Validator
     LabelManager* labels;
     Z80* z80;
     std::map<std::string, size_t> paths;  ///< artifact path -> times written
+    std::vector<std::string> inputs;      ///< files the run reads: no output may be one of them
     std::string error;
+
+    /// The output `path` is one of the inputs: the same normalised path, or the same file (a symlink, a hard link)
+    bool IsInput(const std::filesystem::path& path) const
+    {
+        std::error_code ec;
+        const std::filesystem::path out = std::filesystem::weakly_canonical(path, ec);
+        for (const std::string& input : inputs)
+        {
+            const std::filesystem::path in = utf8::utf8::path(input);
+            std::error_code ec2;
+            if (std::filesystem::exists(in, ec2) && std::filesystem::exists(path, ec2) &&
+                std::filesystem::equivalent(in, path, ec2))
+                return true;
+            std::error_code ec3;
+            if (!ec && out == std::filesystem::weakly_canonical(in, ec3) && !ec3)
+                return true;
+        }
+        return false;
+    }
 
     bool Pages(const Location& loc, size_t length, const std::string& where)
     {
@@ -185,6 +206,12 @@ struct Validator
         if (!std::filesystem::is_directory(folder, ec))
         {
             error = where + ": no folder '" + Utf8(folder) + "' for '" + path + "'";
+            return false;
+        }
+        if (IsInput(p))
+        {
+            error = where + ": '" + path + "' is an input of this run (the plan, the snapshot or a medium): an "
+                    "output never overwrites one";
             return false;
         }
         const std::string key = Utf8(std::filesystem::absolute(p, ec).lexically_normal());
@@ -404,6 +431,8 @@ public:
         _startInterrupts = _z80->interruptsAccepted;
         _startMissed = _z80->PulseStats().missed;
         _screenBase = framewatch::ScreenDigestNow(_context);
+        // The plan's runs count from where the machine stands, not from an earlier run's target
+        _emulator.EndRunTimeline();
     }
 
     void Run(const Plan& plan)
@@ -497,7 +526,7 @@ private:
         const char* kind = page.mode == BANK_ROM ? "ROM" : page.mode == BANK_RAM ? "RAM" : page.mode == BANK_CACHE ? "cache" : "?";
         state["page"] = std::string(kind) + " " + std::to_string(page.page);
         state["halted"] = _z80->halted != 0;
-        state["frame"] = static_cast<uint64_t>(_context->emulatorState.frame_counter);
+        state["frame"] = static_cast<uint64_t>(_context->emulatorState.frame_counter - _startFrame);  // since the plan started
         state["t"] = static_cast<uint64_t>(_z80->t);
         state["registers"] = Registers();
         StateNode stack = StateNode::Array();
@@ -910,6 +939,9 @@ private:
                 if (!_emulator.SaveSnapshot(path))
                     return Fail(s, "checkpoint: " + _emulator.LastSaveResult().reason);
                 _report.artifacts.push_back(Artifact{"checkpoint", path, _index});
+                // A run from the file starts without the timeline's carry (the snapshot does not hold it): so does
+                // the rest of this plan, and a run split here ends where the whole run ends
+                _emulator.EndRunTimeline();
                 return true;
             }
             case Op::Repeat:
@@ -939,7 +971,8 @@ private:
 
 }  // namespace
 
-bool Validate(Plan& plan, Emulator& emulator, std::string& error)
+bool Validate(Plan& plan, Emulator& emulator, std::string& error, const std::vector<std::string>& inputs,
+              const std::vector<std::string>& outputs)
 {
     EmulatorContext* context = emulator.GetContext();
     if (!context || !context->pCore || !context->pMemory)
@@ -949,7 +982,35 @@ bool Validate(Plan& plan, Emulator& emulator, std::string& error)
     }
     Validator v{emulator, context,
                 context->pDebugManager ? context->pDebugManager->GetLabelManager() : nullptr,
-                context->pCore->GetZ80(), {}, {}};
+                context->pCore->GetZ80(), {}, inputs, {}};
+    const std::string snapshot = emulator.SnapshotFilePath();
+    if (!snapshot.empty())
+        v.inputs.push_back(snapshot);
+    if (context->pMediaManager)
+        for (const SlotInfo& slot : context->pMediaManager->List())
+            if (!slot.source.empty())
+                v.inputs.push_back(slot.source);
+    if (!plan.startSnapshot.empty())
+    {
+        // A file this machine loads as it is (no model switch): checked by the snapshot pipeline's dry plan
+        snapshot::Image image;
+        snapshot::Report dry;
+        bool proceeds = false;
+        std::string why;
+        if (!emulator.PlanSnapshot(plan.startSnapshot, snapshot::Options{}, image, dry, proceeds, why) || !proceeds)
+        {
+            error = "plan start: cannot load '" + plan.startSnapshot + "' on this machine" +
+                    (why.empty() ? std::string() : ": " + why) + (dry.reason.empty() ? "" : ": " + dry.reason);
+            return false;
+        }
+        v.inputs.push_back(plan.startSnapshot);
+    }
+    for (const std::string& out : outputs)
+        if (!v.Artifact(out, 1, "plan out"))
+        {
+            error = v.error;
+            return false;
+        }
     if (!v.Steps(plan.steps, 1, "plan"))
     {
         error = v.error;
@@ -961,6 +1022,12 @@ bool Validate(Plan& plan, Emulator& emulator, std::string& error)
 Report Execute(const Plan& plan, Emulator& emulator)
 {
     Report report;
+    if (!plan.startSnapshot.empty() && !emulator.LoadSnapshot(plan.startSnapshot))
+    {
+        report.error = "plan start: the snapshot '" + plan.startSnapshot + "' did not load: " +
+                       emulator.LastSnapshotReport().reason;
+        return report;
+    }
     Executor executor(emulator, report);
     executor.Run(plan);
     return report;

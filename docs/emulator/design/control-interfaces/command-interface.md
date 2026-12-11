@@ -755,8 +755,17 @@ last `run` / `call` / `run_frames` / `run_until`; a call's body and its RET), `t
 (accepted), `missed_interrupts` (as `state interrupts` counts them), `span:<section>.<count|max|median|p95|over_budget>`
 (the section timer). Every step takes a `name`, which labels its observation and its failure.
 
+- **A fixed start**: the root `"start": {"snapshot": "file.szx"}` loads that snapshot (on this machine, no model
+  switch) before the first step, and the counters start after it: two runs from one start give the same report and
+  the same files.
 - **Validated first**: fields (an unknown one is an error), ranges, the nesting, symbols, pages, the model, the
-  artifact folders and paths written twice. An invalid plan changes nothing (400 with the first error).
+  start snapshot, the artifact folders and paths written twice. An invalid plan changes nothing (400 with the first
+  error).
+- **No output overwrites an input**: an artifact or the `out` report on the plan file, the start snapshot, the
+  machine's snapshot file or a medium's source (by path, symlink or hard link) is refused at validation.
+- **Runs count from where the machine stands**: the plan starts its own run timeline, and a `checkpoint` ends it
+  (a snapshot does not hold the carry of the last run past its target), so 100 frames = 50 frames, a checkpoint, and
+  50 frames from that checkpoint. `read_state`'s `frame` counts from the plan's start.
 - **The machine must be paused** (or never started): a plan on a running machine is refused (409), as is one while
   another surface holds run control.
 - **The first failing step ends the plan.** The report: `ok`, `completed_steps`, `tstates`, `frames`,
@@ -771,7 +780,9 @@ last `run` / `call` / `run_frames` / `run_until`; a call's body and its RET), `t
 | run a plan | `plan run <file\|json> [out=<file>]` | `POST /plan/run` `{plan \| path, out?}` | `action: run`, `plan` or `path`, `out?` | `emu.plan_run(dict\|json\|path, out="")` | `plan_run(table\|json\|path [, out])` |
 | validate a plan | `plan validate <file\|json>` | `POST /plan/validate` `{plan \| path}` | `action: validate` | `emu.plan_validate(...)` | `plan_validate(...)` |
 
-WebSocket: the routes as `call`s.
+WebSocket: the routes as `call`s. Headless: `unreal-qt --headless --plan plan.json [--plan-out report.json]` runs the
+plan on the instance's machine (paused first), prints the report's text and quits: exit 0 passed, 9 a step failed,
+2 the plan did not run (invalid, its start did not load). `--plan` and `--script` do not go together.
 
 ### 3. State Inspection
 

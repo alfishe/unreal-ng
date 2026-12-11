@@ -5,8 +5,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -199,6 +201,143 @@ TEST_F(Plan_Test, ValidationRefusesWhatTheMachineCannotDo)
               std::string::npos);
     EXPECT_NE(Message(Run(R"({"steps": [{"op": "capture", "path": "/no/such/folder/x.png"}]})")).find("no folder"),
               std::string::npos);
+}
+
+/// The output policy: no artifact or report overwrites an input of the run - the plan file, the start snapshot -
+/// by its path or through a symlink
+TEST_F(Plan_Test, AnOutputNeverOverwritesAnInput)
+{
+    Create("48K");
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "plan-test-inputs";
+    std::filesystem::create_directories(dir);
+    struct Clean
+    {
+        std::filesystem::path dir;
+        ~Clean()
+        {
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+    } clean{dir};
+    const std::string start = utf8::utf8::encode((dir / "start.szx").wstring());
+    ASSERT_TRUE(Ok(Run(R"({"steps": [{"op": "checkpoint", "path": ")" + start + R"("}]})")));
+
+    const std::filesystem::path planPath = dir / "plan.json";
+    const std::string planFile = utf8::utf8::encode(planPath.wstring());
+    {
+        std::ofstream f(planPath);
+        f << R"({"steps": [{"op": "capture", "path": ")" << planFile << R"("}]})";
+    }
+    EXPECT_NE(Message(Run(planFile)).find("is an input"), std::string::npos) << Message(Run(planFile));
+    EXPECT_NE(Message(Run(R"({"start": {"snapshot": ")" + start + R"("}, "steps": [{"op": "checkpoint", "path": ")" +
+                          start + R"("}]})"))
+                  .find("is an input"),
+              std::string::npos);
+    {
+        std::ofstream f(planPath);
+        f << R"({"steps": [{"op": "read_regs"}]})";
+    }
+    EXPECT_EQ(plan::Control(_emulator, planFile, false, planFile).status, 400) << "the report onto the plan file";
+    std::error_code ec;
+    std::filesystem::create_symlink(planPath, dir / "alias.json", ec);
+    if (!ec)
+        EXPECT_NE(Message(plan::Control(_emulator, planFile, false, utf8::utf8::encode((dir / "alias.json").wstring())))
+                      .find("is an input"),
+                  std::string::npos)
+            << "a symlink to the plan is the plan";
+}
+
+/// start {snapshot}: the state and the counters come from the file, so two runs from it give the same report
+TEST_F(Plan_Test, AStartSnapshotFixesTheStateAndTheCounters)
+{
+    Create("48K");
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "plan-test-start";
+    std::filesystem::create_directories(dir);
+    struct Clean
+    {
+        std::filesystem::path dir;
+        ~Clean()
+        {
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+    } clean{dir};
+    // A loop at $8000 counting into $9000: INC (HL); JR $8000 with HL = $9000
+    Poke(0x8000, {0x34, 0x18, 0xFD});
+    Poke(0x9000, {0x11});
+    _z80->hl = 0x9000;
+    const std::string start = utf8::utf8::encode((dir / "start.szx").wstring());
+    ASSERT_TRUE(Ok(Run(R"({"steps": [{"op": "checkpoint", "path": ")" + start + R"("}]})")));
+
+    Poke(0x9000, {0x55});
+    _z80->pc = 0x1234;
+    const std::string plan = R"({"start": {"snapshot": ")" + start + R"("}, "steps": [
+        {"op": "expect", "left": {"metric": "tstates"}, "right": 0},
+        {"op": "expect", "left": {"register": "PC"}, "right": "$8000"},
+        {"op": "expect_memory", "addr": "$9000", "hex": "11"},
+        {"op": "run", "tstates": 1000},
+        {"op": "read", "addr": "$9000", "length": 1, "name": "count"},
+        {"op": "read_regs"}]})";
+    const plan::ControlOutcome first = Run(plan);
+    ASSERT_TRUE(Ok(first)) << first.text;
+    const plan::ControlOutcome second = Run(plan);
+    ASSERT_TRUE(Ok(second)) << second.text;
+    EXPECT_EQ(first.text, second.text) << "the same start, the same report";
+    EXPECT_NE(_memory->DirectReadFromZ80Memory(0x9000), 0x11) << "the loop ran";
+
+    EXPECT_NE(Message(Run(R"({"start": {"snapshot": "/no/such/start.szx"}, "steps": [{"op": "read_regs"}]})"))
+                  .find("plan start"),
+              std::string::npos);
+}
+
+/// Split-run equivalence: 100 frames from a start = 50 frames, a checkpoint, 50 frames from the checkpoint (the
+/// SZX keeps everything the next frames depend on)
+TEST_F(Plan_Test, ACheckpointSplitsARunWithoutChangingIt)
+{
+    for (const char* model : {"48K", "PENTAGON", "128K"})
+    {
+        SCOPED_TRACE(model);
+        Create(model);
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "plan-test-split";
+        std::filesystem::create_directories(dir);
+        struct Clean
+        {
+            std::filesystem::path dir;
+            ~Clean()
+            {
+                std::error_code ec;
+                std::filesystem::remove_all(dir, ec);
+            }
+        } clean{dir};
+        _z80->pc = 0;  // the ROM's own start: interrupts, the keyboard scan
+        const std::string start = utf8::utf8::encode((dir / "start.szx").wstring());
+        const std::string half = utf8::utf8::encode((dir / "half.szx").wstring());
+        ASSERT_TRUE(Ok(Run(R"({"steps": [{"op": "run_frames", "frames": 60},
+            {"op": "checkpoint", "path": ")" + start + R"("}]})")));
+        const plan::ControlOutcome whole = Run(R"({"start": {"snapshot": ")" + start + R"("}, "steps": [
+            {"op": "run_frames", "frames": 50}, {"op": "checkpoint", "path": ")" + half + R"("},
+            {"op": "run_frames", "frames": 50}, {"op": "read_regs"}, {"op": "read_state"}]})");
+        ASSERT_TRUE(Ok(whole)) << whole.text;
+        const plan::ControlOutcome second = Run(R"({"start": {"snapshot": ")" + half + R"("}, "steps": [
+            {"op": "run_frames", "frames": 50}, {"op": "read_regs"}, {"op": "read_state"}]})");
+        ASSERT_TRUE(Ok(second)) << second.text;
+        const StateNode* a = whole.body.find("observations");
+        const StateNode* b = second.body.find("observations");
+        ASSERT_TRUE(a && b && a->items.size() == 2 && b->items.size() == 2);
+        for (size_t i = 0; i < 2; ++i)
+        {
+            StateNode x = a->items[i], y = b->items[i];
+            x.members.erase(std::remove_if(x.members.begin(), x.members.end(),
+                                           [](const auto& m) { return m.first == "step" || m.first == "frame"; }),
+                            x.members.end());
+            y.members.erase(std::remove_if(y.members.begin(), y.members.end(),
+                                           [](const auto& m) { return m.first == "step" || m.first == "frame"; }),
+                            y.members.end());
+            EXPECT_EQ(StateNodeToJsonText(x), StateNodeToJsonText(y));
+        }
+        EmulatorTestHelper::CleanupEmulator(_emulator);
+        _emulator = nullptr;
+    }
 }
 
 TEST_F(Plan_Test, NoEmulatorIsNotFound)

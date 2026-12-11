@@ -8,8 +8,10 @@
 #include <vector>
 
 #include "automation/automation.h"
+#include "debugger/plan/plancontrol.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatormanager.h"
+#include "emulator/execution/executionarbiter.h"
 #include "emulator/sound/audiomixer.h"
 
 namespace
@@ -59,7 +61,9 @@ void HeadlessScriptRunner::Start()
     if (!QFileInfo::exists(_path))
     {
         // After app.exec() starts: an exit before it is lost
-        QTimer::singleShot(0, this, [this]() { Finish(1, QStringLiteral("no script file: %1").arg(_path)); });
+        QTimer::singleShot(0, this, [this]() {
+            Finish(_plan ? 2 : 1, QStringLiteral("no %1 file: %2").arg(_plan ? "plan" : "script", _path));
+        });
         return;
     }
     _pollsLeft = kPollTimeoutMs / kPollIntervalMs;
@@ -98,6 +102,27 @@ void HeadlessScriptRunner::Poll()
     }
 
     const std::string path = QFileInfo(_path).absoluteFilePath().toStdString();
+    if (_plan)
+    {
+        const std::string out = _planOut.isEmpty() ? std::string() : QFileInfo(_planOut).absoluteFilePath().toStdString();
+        _worker = std::thread([this, path, out, emulator]() {
+            // The plan drives the machine itself: it stands paused first (as Lua's plan_run expects)
+            emulator->Pause(execution::Requester{execution::Origin::Lua, {}}, "plan");
+            const plan::ControlOutcome outcome = plan::Control(emulator, path, false, out);
+            std::cout << outcome.text << std::endl;
+            int code = 2;
+            if (outcome.status == 200)
+            {
+                // A step failed: 9; the plan stopped before its first step (the start snapshot did not load): 2
+                const StateNode* ok = outcome.body.find("ok");
+                code = ok && ok->b ? 0 : outcome.body.find("failure") ? 9 : 2;
+            }
+            const std::string error = outcome.status == 200 ? std::string() : outcome.text;
+            QMetaObject::invokeMethod(this, [this, code, error]() { Finish(code, QString::fromStdString(error)); },
+                                      Qt::QueuedConnection);
+        });
+        return;
+    }
     _worker = std::thread([this, path]() {
         std::string error;
         const int code = Automation::GetInstance().RunLuaFile(path, error);
@@ -110,7 +135,7 @@ void HeadlessScriptRunner::Finish(int code, const QString& error)
 {
     if (!error.isEmpty())
         std::cerr << "script: " << error.toStdString() << std::endl;
-    std::cout << "script exit code " << code << std::endl;
+    std::cout << (_plan ? "plan exit code " : "script exit code ") << code << std::endl;
     _finished = true;
     _exitCode = code;
     if (!_exitOnScript)

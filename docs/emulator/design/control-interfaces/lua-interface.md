@@ -105,6 +105,8 @@ echo $?    # the script's exit code
   the message on stderr. Return the code; `os.exit` ends the process without the emulator's shutdown.
 - `--headless` uses the offscreen platform (no windows; an explicit `QT_QPA_PLATFORM` wins) and mutes the emulator
   (the mixer's master) before the script runs.
+- `--plan <plan.json> [--plan-out report.json]` instead of `--script` runs a [test plan](command-interface.md#test-plans-plan)
+  the same way (as `return plan_run(path).ok and 0 or 9`) and quits: 0 passed, 9 a step failed, 2 not run.
 
 ```lua
 -- check.lua: all four DAC channels of the General Sound play within 100 frames

@@ -3,6 +3,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "common/utf8util.h"
 #include "debugger/plan/plan.h"
 #include "emulator/emulator.h"
 #include "emulator/execution/runcontrol.h"
@@ -25,7 +26,8 @@ ControlOutcome Refuse(int status, const char* code, const std::string& message)
     return outcome;
 }
 
-bool LoadPlan(const std::string& planOrPath, std::string& json, std::string& error)
+/// `file`: the plan's path when it came from one (an input no output may overwrite)
+bool LoadPlan(const std::string& planOrPath, std::string& json, std::string& file, std::string& error)
 {
     const size_t first = planOrPath.find_first_not_of(" \t\r\n");
     if (first != std::string::npos && planOrPath[first] == '{')
@@ -33,7 +35,8 @@ bool LoadPlan(const std::string& planOrPath, std::string& json, std::string& err
         json = planOrPath;
         return true;
     }
-    std::ifstream in(planOrPath, std::ios::binary);
+    file = planOrPath;
+    utf8::ifstream in(planOrPath, std::ios::binary);
     if (!in)
     {
         error = "no plan file '" + planOrPath + "'";
@@ -64,11 +67,16 @@ ControlOutcome Control(Emulator* emulator, const std::string& planText, bool val
         return Refuse(409, "run_control_held", "Run-control held by another surface");
     if (emulator->IsRunning() && !emulator->IsPaused())
         return Refuse(409, "conflict", "the machine is running: pause it first (a plan drives the machine itself)");
-    std::string json, error;
-    if (!LoadPlan(planText, json, error))
+    std::string json, file, error;
+    if (!LoadPlan(planText, json, file, error))
         return Refuse(400, "invalid_argument", error);
     Plan plan;
-    if (!ParseText(json, plan, error) || !Validate(plan, *emulator, error))
+    std::vector<std::string> inputs, outputs;
+    if (!file.empty())
+        inputs.push_back(file);
+    if (!outPath.empty() && !validateOnly)
+        outputs.push_back(outPath);
+    if (!ParseText(json, plan, error) || !Validate(plan, *emulator, error, inputs, outputs))
         return Refuse(400, "invalid_argument", error);
 
     ControlOutcome outcome;
@@ -87,7 +95,7 @@ ControlOutcome Control(Emulator* emulator, const std::string& planText, bool val
     outcome.text = ReportText(report);
     if (!outPath.empty())
     {
-        std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
+        utf8::ofstream out(outPath, std::ios::binary | std::ios::trunc);
         if (out)
             out << StateNodeToJsonText(outcome.body);
         if (!out)
