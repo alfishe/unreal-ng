@@ -162,6 +162,7 @@ struct Step
     std::string reference;   ///< expect_screen similar: the reference image (PNG)
     double minSsim = 0.0;    ///< its threshold (mean greyscale SSIM, 8 x 8 windows unless `ssimWindow`)
     int ssimWindow = 8;
+    bool screenArea = false;  ///< capture / similar: the working picture (area "screen") instead of the whole frame
     uint64_t digest = 0;
     std::string text;
     // capture / checkpoint

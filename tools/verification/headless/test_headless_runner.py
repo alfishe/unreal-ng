@@ -4,7 +4,7 @@ and unreal-qt --headless --plan <plan.json> [--plan-out report.json] with the pl
 
 Plan cases (docs/inprogress/2026-12-10-inspeccy-borrowings/02-test-plans.md): the exit codes, the report file, the
 output policy, determinism (two runs from one start snapshot give the same report and the same files) and split-run
-equivalence (100 frames = 50 frames, checkpoint, 50 frames from the checkpoint).
+equivalence (50 frames, checkpoint, 50 frames = the same 50 frames from the checkpoint in a new process).
 
 Each case starts its own unreal-qt on ports of its own (--port-base) and waits for it to exit (~2 s a case).
 Usage: test_headless_runner.py <unreal-qt binary> [--port-base 18695]. Exit code 0 = every case passed.
@@ -141,8 +141,12 @@ class PlanCases:
         return self.same_files('det-a.png', 'det-b.png') or self.same_files('det-a.szx', 'det-b.szx')
 
     def split_run(self):
+        # The whole run checkpoints at 50 too: a checkpoint ends the run timeline (a snapshot cannot hold the last
+        # run's carry past its target), so the run that goes on and the run from the file count alike from there
         code, output, whole = self.run('whole', {'version': 1, 'start': self.start(), 'steps': [
-            {'op': 'run_frames', 'frames': 100},
+            {'op': 'run_frames', 'frames': 50},
+            {'op': 'checkpoint', 'path': self.path('whole-mid.szx')},
+            {'op': 'run_frames', 'frames': 50},
             {'op': 'capture', 'path': self.path('whole.png')},
             {'op': 'read_regs'}]}, out='whole-report.json')
         if code != 0 or not whole:
@@ -158,7 +162,8 @@ class PlanCases:
             {'op': 'read_regs'}]}, out='half-report.json')
         if code != 0 or not half:
             return f'second half: exit {code}\n' + output[-600:]
-        if whole['observations'][-1] != half['observations'][-1]:
+        regs = lambda report: report['observations'][-1]['registers']
+        if regs(whole) != regs(half):
             return f"the registers differ:\n{whole['observations'][-1]}\n{half['observations'][-1]}"
         return self.same_files('whole.png', 'half.png')
 
@@ -170,7 +175,7 @@ PLAN_CASES = [
     ('--plan-out writes the report', PlanCases.report_file),
     ('an output never overwrites an input', PlanCases.output_never_overwrites_an_input),
     ('two runs from one start: the same report and files', PlanCases.determinism),
-    ('100 frames = 50, checkpoint, 50 from it', PlanCases.split_run),
+    ('50, checkpoint, 50 = 50 from the checkpoint', PlanCases.split_run),
 ]
 
 

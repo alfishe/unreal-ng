@@ -290,8 +290,8 @@ TEST_F(Plan_Test, AStartSnapshotFixesTheStateAndTheCounters)
               std::string::npos);
 }
 
-/// Split-run equivalence: 100 frames from a start = 50 frames, a checkpoint, 50 frames from the checkpoint (the
-/// SZX keeps everything the next frames depend on)
+/// Split-run equivalence: 50 frames, a checkpoint, 50 more = 50 frames from that checkpoint (the SZX keeps everything
+/// the next frames depend on; the checkpoint ends the run timeline on both sides)
 TEST_F(Plan_Test, ACheckpointSplitsARunWithoutChangingIt)
 {
     for (const char* model : {"48K", "PENTAGON", "128K"})
@@ -377,6 +377,15 @@ TEST_F(Plan_Test, ExpectScreenSimilarComparesWithAReference)
         {"op": "run_frames", "frames": 1},
         {"op": "expect_screen", "similar": {"reference": ")" + reference + R"(", "min_ssim": 0.99}}]})");
     EXPECT_FALSE(Ok(changed));
+    // area screen: the working picture only (256 x 192 on the 48K), against a full-frame reference a size mismatch
+    const std::string paper = utf8::utf8::encode((dir / "paper.png").wstring());
+    ASSERT_TRUE(Ok(Run(R"({"steps": [{"op": "capture", "path": ")" + paper + R"(", "area": "screen"}]})")));
+    EXPECT_TRUE(Ok(Run(R"({"steps": [{"op": "expect_screen", "similar": {"reference": ")" + paper +
+                       R"(", "min_ssim": 1, "area": "screen"}}]})")));
+    EXPECT_NE(Message(Run(R"({"steps": [{"op": "expect_screen", "similar": {"reference": ")" + paper +
+                          R"(", "min_ssim": 0.5}}]})"))
+                  .find("the reference 256x192"),
+              std::string::npos);
     const StateNode* failure = changed.body.find("failure");
     ASSERT_NE(failure, nullptr) << changed.text;
     EXPECT_LT(failure->find("actual")->d, 0.99);

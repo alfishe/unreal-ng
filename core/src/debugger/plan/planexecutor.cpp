@@ -919,6 +919,7 @@ private:
                     // The live frame as `capture` writes it, against the reference: mean greyscale SSIM
                     ScreenshotOptions options;
                     options.source = ScreenshotSource::Live;
+                    options.area = s.screenArea ? ScreenshotArea::Screen : ScreenshotArea::Full;
                     const ScreenshotResult shot =
                         Screenshotter::TakeFrom(*_context->pScreen, options, _emulator.IsEmulationParked());
                     std::vector<uint8_t> bytes;
@@ -994,6 +995,7 @@ private:
             {
                 ScreenshotOptions options;
                 options.source = s.completedFrame ? ScreenshotSource::Presented : ScreenshotSource::Live;
+                options.area = s.screenArea ? ScreenshotArea::Screen : ScreenshotArea::Full;
                 options.saveTo = s.path;
                 const ScreenshotResult r = Screenshotter::TakeFrom(*_context->pScreen, options, _emulator.IsEmulationParked());
                 if (!r.ok)

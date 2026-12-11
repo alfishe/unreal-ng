@@ -742,9 +742,9 @@ call.
 | `let` | `name`, `value` (operand) | a saved baseline |
 | `expect` | `left`, `right` (operands), `compare` (`eq` default, `ne`, `lt`, `le`, `gt`, `ge`) | |
 | `expect_regs` | `registers` | exact |
-| `expect_screen` | `digest` / `changed: true` / `unchanged: true` / `text` / `similar: {reference, min_ssim, window?}` | the frame-watch digest (changed against the plan's start or the last screen check), ROM-font OCR; `similar`: the live frame (as `capture` writes it) against a PNG by mean greyscale SSIM (8 x 8 windows by default, [compare tools](#picture-and-sound-comparison-unreal-ssim-unreal-wavcmp)), the score as an observation, or as `actual` on failure; the reference is an input no output may overwrite |
+| `expect_screen` | `digest` / `changed: true` / `unchanged: true` / `text` / `similar: {reference, min_ssim, window?, area?}` | the frame-watch digest (changed against the plan's start or the last screen check), ROM-font OCR; `similar`: the live frame (as `capture` writes it) against a PNG by mean greyscale SSIM (8 x 8 windows by default, [compare tools](#picture-and-sound-comparison-unreal-ssim-unreal-wavcmp)), the score as an observation, or as `actual` on failure; the reference is an input no output may overwrite |
 | `read_regs`, `read_state` | | observations: the registers; pc, sp, the page at pc, the registers, 8 stack words |
-| `capture` | `path`, `mode` (`live` default, `completed`) | a PNG |
+| `capture` | `path`, `mode` (`live` default, `completed`), `area` (`full` default, `screen`: the working picture) | a PNG |
 | `checkpoint` | `path` (no extension: the best format the machine has) | a snapshot |
 
 Operands: a number (JSON or text in any notation: `$8000`, `#8000`, `0x8000`, `8000h`), `{"register": "A"}`,
@@ -764,8 +764,9 @@ last `run` / `call` / `run_frames` / `run_until`; a call's body and its RET), `t
 - **No output overwrites an input**: an artifact or the `out` report on the plan file, the start snapshot, the
   machine's snapshot file or a medium's source (by path, symlink or hard link) is refused at validation.
 - **Runs count from where the machine stands**: the plan starts its own run timeline, and a `checkpoint` ends it
-  (a snapshot does not hold the carry of the last run past its target), so 100 frames = 50 frames, a checkpoint, and
-  50 frames from that checkpoint. `read_state`'s `frame` counts from the plan's start.
+  (a snapshot does not hold the carry of the last run past its target), so a plan that runs 50 frames, checkpoints and
+  runs 50 more ends exactly where 50 frames from that checkpoint end. One `run_frames 100` with no checkpoint may end
+  one instruction away from both (the carry). `read_state`'s `frame` counts from the plan's start.
 - **The machine must be paused** (or never started): a plan on a running machine is refused (409), as is one while
   another surface holds run control.
 - **The first failing step ends the plan.** The report: `ok`, `completed_steps`, `tstates`, `frames`,

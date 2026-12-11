@@ -173,8 +173,38 @@ became a call of the shared `ScreenDigestNow` body (the same code, once per fram
   / the failure state's `frame` counts from the plan's start (the absolute counter included the instance's boot).
 - `tools/verification/headless/test_headless_runner.py`: the exit codes, `--plan-out`, the output policy,
   determinism (two processes from one start: the same report without artifact paths, byte-identical PNG and SZX) and
-  split-run equivalence (100 frames = 50, checkpoint, 50 from the checkpoint: the same registers and PNG).
+  split-run equivalence (50 frames, checkpoint, 50 frames = 50 frames from that checkpoint in a new process: the
+  same registers and PNG; a single 100-frame run without the checkpoint may end one instruction away, the carry).
   `Plan_Test.AStartSnapshotFixesTheStateAndTheCounters`, `Plan_Test.AnOutputNeverOverwritesAnInput` in core.
+
+### 5.3 Acceptance on Across the Edge (step 9, 2026-12-10)
+
+`tools/verification/headless/ate_acceptance.py <unreal-qt> <bin>`: `unreal-qt --headless --plan ate.json
+--plan-out report.json across_the_edge_by_demarche.trd` (the instance boots the TRD; the plan pauses it, 3000
+frames, a capture of the working picture (`area: screen`, 256 x 192) every 50 frames, then the interrupt metrics and
+`read_state`). Build host, Pentagon:
+
+| Figure | Value |
+|:--|:--|
+| exit / steps | 0 / 123 |
+| frames, T-states | 3000, 215,040,010 (71,680 T a frame: the Pentagon's) |
+| captures, consecutive pairs that differ | 60, 41 of 59 (the demo moves) |
+| interrupts accepted / missed (since the plan's start) | 2989 / 92 |
+| end | PC $625C in RAM 5, SP $BFB1 |
+
+One-off cross-check with Inspeccy 1.1.0 (`--trd-run ACROSS --machine pentagon --seconds 60`, every 50th frame of its
+`--video-out`, cropped from 352 x 288 to the 256 x 192 picture; its `--video-fps 1` was ignored, as noted in
+[README](README.md), it wrote all 2929 frames), `unreal-ssim --search --windows 3`:
+
+| Figure | Value |
+|:--|:--|
+| best offset | +10 captures: Inspeccy reaches the same picture 500 frames (10 s) later (its boot runs the BASIC loader; unreal-qt's disk autostart is faster) |
+| at that offset, 48 pairs | mean 0.844, **median 0.997**, max 0.999; 69 % of the pairs above 0.9 |
+| windows | captures 0-20 and 20-40: 0.946 / 0.944 at +10; 40-60: no counterpart (Inspeccy's 58 frames end) |
+| Inspeccy's interrupt counters | 2773 accepted / 156 missed over its 60 s from power-on (not the same window as ours) |
+
+The pictures agree where both runs show the same part of the demo; the low pairs are the loading screen against a
+demo frame (capture 0) and two captures at a scene change, where a few frames of timing decide the picture.
 
 ## 6. The report
 

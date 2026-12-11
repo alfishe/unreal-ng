@@ -708,6 +708,15 @@ bool ParseStep(const StateNode& node, const std::string& where, unsigned depth, 
                 if (!NumberField(sf, "window", 1, 64, false, window, hasWindow, error))
                     return false;
                 step.ssimWindow = static_cast<int>(window);
+                std::string area;
+                if (!StringField(sf, "area", false, area, error))
+                    return false;
+                if (!area.empty() && area != "full" && area != "screen")
+                {
+                    error = w + " similar: 'area' is full or screen";
+                    return false;
+                }
+                step.screenArea = area == "screen";
                 if (!sf.NoOthers(error))
                     return false;
                 step.screenRule = "similar";
@@ -736,6 +745,15 @@ bool ParseStep(const StateNode& node, const std::string& where, unsigned depth, 
                 return false;
             }
             step.completedFrame = mode == "completed";
+            std::string area;
+            if (!StringField(g, "area", false, area, error))
+                return false;
+            if (!area.empty() && area != "full" && area != "screen")
+            {
+                error = w + ": 'area' is full or screen";
+                return false;
+            }
+            step.screenArea = area == "screen";
             if (++ctx.artifacts > kMaxArtifacts)
             {
                 error = w + ": at most " + std::to_string(kMaxArtifacts) + " artifacts";
