@@ -17,6 +17,7 @@
 #include <debugger/analyzers/coverage/coverageanalyzer.h>
 #include <debugger/analyzers/coverage/coverageexport.h>
 #include <debugger/analyzers/profile/profilecontrol.h>
+#include <debugger/analyzers/peephole/peepholecontrol.h>
 #include <debugger/invariants/invariantcontrol.h>
 #include <debugger/analyzers/sectiontimer/sectiontimeranalyzer.h>
 #include <debugger/debugmanager.h>
@@ -885,6 +886,52 @@ void CLIProcessor::HandleInvariants(const ClientSession& session, const std::vec
             }
         }
     const invariants::Reply reply = invariants::Execute(*emulator, op, options);
+    if (json)
+    {
+        session.SendResponse(StateNodeToJsonText(reply.ToValue()) + NEWLINE);
+        return;
+    }
+    session.SendResponse((reply.Ok() ? reply.text : "Error: " + reply.message) + NEWLINE);
+}
+
+// HandlePeephole - peephole hints through peephole::Execute (peepholecontrol.h): start / stop / reset / status /
+// report with name=value options; --json answers the reply
+void CLIProcessor::HandlePeephole(const ClientSession& session, const std::vector<std::string>& args)
+{
+    static const char* kUsage =
+        "Usage: peephole start [max_sites=N replay=true reset=true profile=speed|size|both min_ratio=X] | stop | reset | "
+        "status | report [top=N profile= min_ratio= smc=true] [--json]";
+    auto emulator = GetSelectedEmulator(session);
+    if (!emulator)
+    {
+        session.SendResponse("No emulator selected.");
+        return;
+    }
+    std::vector<std::string> words;
+    bool json = false;
+    for (const std::string& w : args)
+        if (w == "--json")
+            json = true;
+        else
+            words.push_back(w);
+    const std::string op = words.empty() ? "status" : words[0];
+    if (op == "help")
+    {
+        session.SendResponse(std::string(kUsage) + NEWLINE);
+        return;
+    }
+    peephole::Options options;
+    for (size_t i = 1; i < words.size(); ++i)
+    {
+        const size_t eq = words[i].find('=');
+        if (eq == std::string::npos || eq == 0)
+        {
+            session.SendResponse("Error: unexpected word '" + words[i] + "'" + NEWLINE + kUsage + NEWLINE);
+            return;
+        }
+        options[words[i].substr(0, eq)] = words[i].substr(eq + 1);
+    }
+    const peephole::Reply reply = peephole::Execute(*emulator, op, options);
     if (json)
     {
         session.SendResponse(StateNodeToJsonText(reply.ToValue()) + NEWLINE);

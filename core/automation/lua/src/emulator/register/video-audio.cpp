@@ -2,6 +2,7 @@
 // One group of registerType (lua_emulator.h): each group in a file of its own, so they compile in parallel
 #include "emulator/lua_emulator.h"
 
+#include "debugger/analyzers/peephole/peepholecontrol.h"
 #include "debugger/invariants/invariantcontrol.h"
 #include "emulator/state/statenodejson.h"
 
@@ -255,6 +256,27 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
                 options = SymbolOptions(*opts, verb == "load" ? "file" : "");
             reply = invariants::Execute(*emulator, verb, options);
         }
+        StateNode value = reply.ToValue();
+        if (!reply.Ok())
+        {
+            value = StateNode::Object();
+            value["ok"] = false;
+            value["error"] = reply.message;
+        }
+        return StateNodeToLua(ts, value);
+    });
+    // Peephole hints through peephole::Execute (peepholecontrol.h): peephole(op, opts) with op start | stop | reset |
+    // status | report and the options as a table ({top = 10, profile = "speed"}). The answer: the reply's fields plus
+    // text; a refusal: ok = false, error = why
+    lua.set_function("peephole", [this](sol::this_state ts, sol::optional<std::string> op,
+                                        sol::optional<sol::object> opts) -> sol::object {
+        const std::string verb = op.value_or("status");
+        Emulator* emulator = effectiveEmulator();
+        peephole::Reply reply;
+        if (!emulator)
+            reply.error = peephole::Error::NotAvailable, reply.message = "no emulator";
+        else
+            reply = peephole::Execute(*emulator, verb, opts ? SymbolOptions(*opts, "") : peephole::Options{});
         StateNode value = reply.ToValue();
         if (!reply.Ok())
         {

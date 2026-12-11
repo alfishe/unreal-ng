@@ -2421,6 +2421,54 @@ TEST_F(McpTools_Test, Invariants_LoadPostsTheRulesAndViolationsPolls)
     EXPECT_EQ(_caller->calls.size(), before) << "refused before any call";
 }
 
+TEST_F(McpTools_Test, Peephole_StartPostsTheSettingsAndReportQueries)
+{
+    Json::Value started;
+    started["active"] = true;
+    started["text"] = "Peephole analyzer started.";
+    _caller->routes["POST /api/v1/emulator/emu-1/peephole/start"] = {200, started};
+    Json::Value args;
+    args["action"] = "start";
+    args["max_sites"] = 4096;
+    args["replay"] = true;
+    args["profile"] = "speed";
+    mcp::ToolResult result = RunTool(*_registry, "peephole", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_EQ(result.text, started["text"].asString());
+    const auto& call = _caller->calls.back();
+    EXPECT_EQ(call.path, "/api/v1/emulator/emu-1/peephole/start");
+    EXPECT_EQ(call.body["max_sites"].asInt(), 4096);
+    EXPECT_TRUE(call.body["replay"].asBool());
+    EXPECT_EQ(call.body["profile"].asString(), "speed");
+
+    Json::Value report;
+    report["total_findings"] = 2;
+    report["text"] = "Peephole hints: 2 finding(s)";
+    _caller->routes["GET /api/v1/emulator/emu-1/peephole/report?top=5&smc=true"] = {200, report};
+    Json::Value read;
+    read["action"] = "report";
+    read["top"] = 5;
+    read["smc"] = true;
+    result = RunTool(*_registry, "peephole", read, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_EQ(result.structured["total_findings"].asInt(), 2);
+
+    Json::Value refused;
+    refused["error"] = "Bad Request";
+    refused["message"] = "max_sites must be 256..1048576";
+    _caller->routes["POST /api/v1/emulator/emu-1/peephole/start"] = {400, refused};
+    result = RunTool(*_registry, "peephole", args, *_caller);
+    EXPECT_TRUE(result.isError);
+    EXPECT_NE(result.text.find("max_sites must be"), std::string::npos) << result.text;
+
+    Json::Value unknown;
+    unknown["action"] = "fly";
+    const size_t before = _caller->calls.size();
+    result = RunTool(*_registry, "peephole", unknown, *_caller);
+    EXPECT_TRUE(result.isError);
+    EXPECT_EQ(_caller->calls.size(), before) << "refused before any call";
+}
+
 TEST_F(McpTools_Test, InspectState_DeviceAspect_UnavailableIsReportedNotFatal)
 {
     Json::Value err;

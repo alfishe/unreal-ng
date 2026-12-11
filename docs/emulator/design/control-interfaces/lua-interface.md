@@ -1678,6 +1678,10 @@ plan_validate("tests/lives.json")             -- {ok, valid, steps, expanded_ste
 invariants("load", {version = 1, rules = {{name = "stack", kind = "sp_within", lo = "$FE00", hi = "$FFFF"}}})
 local v = invariants("violations", {since = 0})   -- {violations = {...}, next, records = {{rule, bug, address, pc, ...}}}
 invariants("clear")
+-- Peephole hints (command-interface.md, "Peephole hints"): what executed code did not need to do
+peephole("start")
+local h = peephole("report", {top = 10})          -- {findings = {{rule, address, instruction, suggestion, saved_t, ...}}, ...}
+peephole("stop")
 watch_add{text = "GAME OVER", label = "over"}  -- {id, watch, text}; a hit pauses at that frame end
 watches()                                       -- {count, watches = {...}, text}
 watch_remove(1)                                 -- or watch_remove("all")

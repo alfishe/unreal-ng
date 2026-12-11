@@ -488,6 +488,10 @@ POST /api/v1/emulator/{id}/invariants/load    Live invariants (body: {"file": "r
 GET  /api/v1/emulator/{id}/invariants/list    The rules with their counts: {armed, source, max_violations, violations {total, recorded, dropped, failures}, rules, text}
 POST /api/v1/emulator/{id}/invariants/clear   Remove the rules, their taps and the violations
 GET  /api/v1/emulator/{id}/invariants/violations?since=&limit=  The records {violations, since, next, records [{index, rule, kind, bug, address, page?, value?, pc, sp, frame, t}], text}
+POST /api/v1/emulator/{id}/peephole/start      Peephole hints from executed code (body: {max_sites?, replay?, reset?, profile?: speed|size|both, min_ratio?}): a CPU-step subscriber from now; 400 a value out of range
+POST /api/v1/emulator/{id}/peephole/stop       Switch it off (the sites stay readable); /peephole/reset forgets them
+GET  /api/v1/emulator/{id}/peephole/status     {active, max_sites, replay, profile, min_ratio, instructions, sites, dropped_sites, text}
+GET  /api/v1/emulator/{id}/peephole/report?top=&profile=&min_ratio=&smc=  The findings ranked by T-states saved: {..., smc_sites, total_findings, saved_tstates, findings [{rule, address, page, page_name, label?, instruction, suggestion, why, executions, held, saved_t_each, saved_t, saved_bytes, link?, smc?}], notes, text}
 GET  /api/v1/emulator/{id}/watches           Armed frame watches: {count, watches: [{id, label?, spec, then, once, armed_frame, hits, last_hit?, error?}], text}; armed_frame = the frame of the watch's baseline (the first frame end after arming), 0 before it
 POST /api/v1/emulator/{id}/watches           Arm a frame watch (the run_until rules plus "label"?, "then"?: "pause"|"notify", "once"?: true): 201 {id, watch, text}; 400 a bad spec or 16 armed. A hit: watch_hit on debug.events, debug/wait wakes, then=pause pauses (stop reason "watch")
 DELETE /api/v1/emulator/{id}/watches/{watch} One watch by id, or "all": {removed: [ids], text}; 404 unknown

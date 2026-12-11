@@ -18,6 +18,7 @@
 #include "debugger/analyzers/basic-lang/editormonitor.h"
 #include "debugger/analyzers/aylog/ayloganalyzer.h"
 #include "debugger/analyzers/coverage/coverageanalyzer.h"
+#include "debugger/analyzers/peephole/peepholeanalyzer.h"
 #include "debugger/analyzers/profile/profileanalyzer.h"
 #include "debugger/analyzers/dss/dssanalyzer.h"
 #include "debugger/analyzers/sectiontimer/sectiontimeranalyzer.h"
@@ -77,6 +78,7 @@ DebugManager::DebugManager(EmulatorContext* context)
     _analyzerManager->registerAnalyzer("trdos", std::make_unique<TRDOSAnalyzer>(_context));
     _analyzerManager->registerAnalyzer("coverage", std::make_unique<CoverageAnalyzer>());
     _analyzerManager->registerAnalyzer(ProfileAnalyzer::kId, std::make_unique<ProfileAnalyzer>(_context));
+    _analyzerManager->registerAnalyzer(peephole::PeepholeAnalyzer::kId, std::make_unique<peephole::PeepholeAnalyzer>(_context));
     _analyzerManager->registerAnalyzer("aylog", std::make_unique<AYLogAnalyzer>(_context));
     _analyzerManager->registerAnalyzer("audiocapture", std::make_unique<AudioCaptureAnalyzer>(_context));
     _analyzerManager->registerAnalyzer("nedoos", std::make_unique<NedoOsAnalyzer>(_context));

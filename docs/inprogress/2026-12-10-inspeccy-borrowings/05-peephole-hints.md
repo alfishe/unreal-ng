@@ -95,3 +95,35 @@ Headless: the same verbs in Lua.
 | Replay | the same findings from a live run and from a TTD replay of it |
 | Off | no subscriber registered after stop (the gate returns to zero) |
 | Cross-check (one-off) | the same 48K program in Inspeccy `--optimize-out` and here: the same sites for the rules both have |
+
+## 7. Implementation (step 12, 2026-12-11)
+
+Reference: [docs/emulator/analysis/peephole.md](../../emulator/analysis/peephole.md).
+
+- `core/src/debugger/analyzers/peephole/`: `PeepholeAnalyzer` (registered as `peephole` by `DebugManager`) and
+  `peepholecontrol.h` (the `peephole` verb: `start`, `stop`, `reset`, `status`, `report`).
+- **Hook**: `subscribeCPUStep`, idle-tolerant (a halted CPU's idle fetches are skipped, so the HALT fast path stays).
+- **No "after" registers needed.** Every single-instruction rule compares the instruction's operand or effect with the
+  registers *before* it (the step is called at the instruction start), so each instruction is judged at its own step
+  and nothing waits for the next one. The design's next-step evaluation is not used.
+- **Pairs are patterns plus a predecessor set.** `LD b,n : LD c,m` and `CALL X : RET` are recognised from the bytes;
+  what the run decides is how the second instruction is reached. Each site keeps up to 4 distinct predecessors (the
+  instruction started just before it; an acknowledge between the two cuts the link and flags the site
+  `+int`): `adj` = only the first, else `path/N`. For `call_ret` N counts the returns into the RET.
+- **Sites**: `max_sites` (65,536) records of 72 bytes plus an open-addressed table of 2 x `max_sites` slots keyed
+  by the physical offset, preallocated at the first start; a full table counts `dropped_sites`.
+- **SMC**: each execution of a classified site compares its bytes (the instruction, and for a CALL the byte after it)
+  with the first execution's; a difference flags `smc`. The design's per-frame re-peek is not needed: the step
+  already reads the bytes.
+- **Replay**: `replay=true` counts TTD replay passes (`ttdReplayActive`), off by default.
+- **Report**: the CPU held only for the copy of the sites; savings from fixed Z80 timings (contention excluded);
+  labels at or up to 255 bytes before the address.
+- **Not done**: the one-off cross-check against Inspeccy `--optimize-out` on a shared 48K program; `ld_half` for
+  IX / IY (undocumented halves); rules beyond the design's list.
+
+Tests: `Peephole_Test` (8: no subscriber off / after stop; each rule with its saving and the ranking by speed and
+size; `min_ratio` 99 of 100; `adj` vs `path/2`; a self-modified site left out and listed with `smc=true`; replay
+passes skipped by default and equal to the live run with `replay=true`; a full table; the verb's checks), MCP
+`McpTools_Test.Peephole_StartPostsTheSettingsAndReportQueries`, Lua `AutomationLua_Test.PeepholeTakesATableOfOptions`,
+the MCP tool list and the debug route list. Cost: `BM_PeepholeFrame_*` ([peephole.md](../../emulator/analysis/peephole.md#cost)).
+

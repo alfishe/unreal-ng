@@ -231,6 +231,7 @@ private:
     void HandleMarkup(const ClientSession& session, const std::vector<std::string>& args);    // memory markup
     void HandleCpuProfile(const ClientSession& session, const std::vector<std::string>& args);  // CPU time profile (profilecontrol.h)
     void HandleInvariants(const ClientSession& session, const std::vector<std::string>& args);  // live invariants (invariantcontrol.h)
+    void HandlePeephole(const ClientSession& session, const std::vector<std::string>& args);    // peephole hints (peepholecontrol.h)
     void HandleAyLog(const ClientSession& session, const std::vector<std::string>& args);
     void HandleAudioCapture(const ClientSession& session, const std::vector<std::string>& args);
     void HandleSectionTimer(const ClientSession& session, const std::vector<std::string>& args);  // section timing (sectiontimeranalyzer.h)

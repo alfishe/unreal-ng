@@ -1229,3 +1229,33 @@ TEST_F(AutomationLua_Test, InvariantsTakeATableDocument)
         << message;
     EXPECT_EQ(output, "true\t1\tcode\n0\t0\nfalse\ttrue\nfalse\n");
 }
+
+/// peephole(op, opts) (docs/emulator/analysis/peephole.md): start with a table of options, the report as a table, a
+/// refusal as ok false with the error
+TEST_F(AutomationLua_Test, PeepholeTakesATableOfOptions)
+{
+    EmulatorManager* manager = EmulatorManager::GetInstance();
+    struct RemoveAll
+    {
+        EmulatorManager* manager;
+        ~RemoveAll()
+        {
+            for (const auto& emulatorId : manager->GetEmulatorIds())
+                manager->RemoveEmulator(emulatorId);
+        }
+    } removeAll{manager};
+    auto emulator = manager->CreateEmulatorWithModelAndRAM("lua-peephole", "PENTAGON", 128, LoggerLevel::LogError);
+    ASSERT_TRUE(emulator);
+    manager->SetSelectedEmulatorId(emulator->GetId());
+
+    std::string message;
+    std::string output;
+    ASSERT_TRUE(_lua.executeCode(
+        "local s = peephole('start', {max_sites = 1024, profile = 'speed'}); print(s.active, s.max_sites, s.profile); "
+        "local r = peephole('report', {top = 5}); print(r.total_findings, #r.findings); "
+        "local bad = peephole('report', {top = 0}); print(bad.ok, bad.error); "
+        "print(peephole('stop').active)",
+        message, output))
+        << message;
+    EXPECT_EQ(output, "true\t1024\tspeed\n0\t0\nfalse\ttop must be 1..1000\nfalse\n");
+}

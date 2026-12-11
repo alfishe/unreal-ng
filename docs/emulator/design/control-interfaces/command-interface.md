@@ -813,6 +813,27 @@ A record: `index, rule, kind, bug` (`code_overwritten`, `exec_outside`, `stack_o
 `debug.invariants` (`{available, armed, rules, total, recorded, dropped, failures, recent}`, the newest 8 records).
 Headless: the plan's root `invariants` (a `fail` rule broken gives exit 9).
 
+#### Peephole hints (`peephole`)
+
+Instructions that, on every execution seen, did work the code did not need, ranked by the T-states they would save
+over the run ([reference](../../analysis/peephole.md),
+[design](../../../inprogress/2026-12-10-inspeccy-borrowings/05-peephole-hints.md),
+`core/src/debugger/analyzers/peephole/`). Rules: `redundant_load`, `load_from_register`, `inc_dec`, `ld_half`,
+`ld_pair`, `rr_no_carry`, `carry_already_clear`, `call_ret`. A CPU-step subscriber while on; nothing while off.
+
+| Verb | CLI | WebAPI | MCP `peephole` | Python | Lua |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| switch on | `peephole start [max_sites=N replay= reset= profile= min_ratio=]` | `POST /peephole/start` `{...}` | `action: start` | `emu.peephole("start", ...)` | `peephole("start", {...})` |
+| switch off (the sites stay) | `peephole stop` | `POST /peephole/stop` | `action: stop` | `emu.peephole("stop")` | `peephole("stop")` |
+| forget the sites | `peephole reset` | `POST /peephole/reset` | `action: reset` | `emu.peephole("reset")` | `peephole("reset")` |
+| the totals | `peephole status` | `GET /peephole/status` | `action: status` | `emu.peephole("status")` | `peephole("status")` |
+| the findings | `peephole report [top=N profile=speed\|size\|both min_ratio=X smc=true]` | `GET /peephole/report?...` | `action: report`, `top?`, `profile?`, `min_ratio?`, `smc?` | `emu.peephole("report", top=10)` | `peephole("report", {top = 10})` |
+
+A finding: `rule, address, page, page_name, label?, instruction, suggestion, why, executions, held, saved_t_each,
+saved_t, saved_bytes, link?` (pairs: `adj` or `path/N`), `smc?`. `min_ratio` (1.0) is the share of executions a rule
+must hold on; sites whose bytes changed between executions (self-modifying code) are left out unless `smc=true`.
+`replay=true` counts TTD replay passes too (a recording analysed offline). WebSocket: the routes as `call`s.
+
 #### Picture and sound comparison (`unreal-ssim`, `unreal-wavcmp`)
 
 Offline tools beside the emulator binaries ([design](../../../inprogress/2026-12-10-inspeccy-borrowings/07-compare-tools.md)),

@@ -2165,6 +2165,10 @@ emu.plan_validate("tests/lives.json")                                    # {'ok'
 emu.invariants("load", rules={"version": 1, "rules": [{"name": "code", "kind": "readonly", "ranges": ["$8000-$9FFF"]}]})
 emu.invariants("violations", since=0)    # {'violations': {...}, 'next', 'records': [{'rule', 'bug', 'address', 'pc', ...}]}
 emu.invariants("clear")
+# Peephole hints (command-interface.md, "Peephole hints"): what executed code did not need to do
+emu.peephole("start")                    # run the program meanwhile
+emu.peephole("report", top=10)           # {'findings': [{'rule', 'address', 'instruction', 'suggestion', 'saved_t', ...}], ...}
+emu.peephole("stop")
 emu.watch_add(text="GAME OVER", label="over")  # {'id', 'watch', 'text'}; a hit pauses at that frame end
 emu.watches()                                  # {'count', 'watches', 'text'}
 emu.watch_remove(1)                            # or "all"

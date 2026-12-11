@@ -71,6 +71,7 @@ void buildPaths(Json::Value& paths)
 #include "openapi/openapi_analysislayers.inc"
 #include "openapi/openapi_cpuprofile.inc"
 #include "openapi/openapi_invariants.inc"
+#include "openapi/openapi_peephole.inc"
 #include "openapi/openapi_video.inc"
 #include "openapi/openapi_temporal.inc"
 #include "openapi/openapi_window.inc"

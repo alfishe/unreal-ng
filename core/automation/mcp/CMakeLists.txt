@@ -33,6 +33,8 @@ add_library(automation_mcp_core STATIC
     src/mcp-plan.cpp
     src/mcp-invariants.h
     src/mcp-invariants.cpp
+    src/mcp-peephole.h
+    src/mcp-peephole.cpp
     src/mcp-analysis.h
     src/mcp-analysis.cpp
     src/mcp-media.h
