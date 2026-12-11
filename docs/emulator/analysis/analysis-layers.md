@@ -649,7 +649,9 @@ into the draft export like a resolve's label and title.
   machine. Every analysis instance is muted, sound off, logging off.
 - Pokes and registers go in once the state is copied; input events (keys, Kempston directions, release all) at their
   frame; watches count executions (pc), writes and reads. Checks: a watch reached / not reached / a count; a byte's
-  value or change; the screen changed; instructions L1 never saw run.
+  value or change; the screen changed; instructions L1 never saw run. Counts and bytes take a value alone (equal) or
+  `==`, `!=`, `<`, `<=`, `>`, `>=` before it; the comparisons are the check evaluator test plans share
+  (`core/src/debugger/checks/checks.h`).
 - A result is `observed` (every check held), `refuted` (one did not) or `error`; with `finding` it marks that
   finding, without it adds an `experiment` finding.
 - **Kept as a TTD branch** (`l3experimentbranch.h`, [TTD branches surfaces.md §5.3](../../inprogress/2026-11-08-ttd-branches/surfaces.md#53-the-analyzer-uc-5)):

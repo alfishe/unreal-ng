@@ -219,6 +219,8 @@ struct BreakpointDescriptor
     // the client's own index. BRK_NO_TAP: a breakpoint that stops
     uint8_t tapSink = 0;
     uint32_t tapCookie = 0;
+    // A sink's execution tap that may end a direct run that skips breakpoints (BreakpointSpec::stopsDirectRun)
+    bool stopsDirectRun = false;
 
     std::string owner =
         "interactive";  // Owner: "interactive" for user/CLI, or "analyzer_manager" if set by analyzer manager
@@ -382,6 +384,10 @@ struct BreakpointSpec
     bool hidden = false;               // internal: not in the lists, no breakpoints_changed
     uint8_t tapSink = BRK_NO_TAP;      // memory and port: a tap of this sink (RegisterTapSink), never stops
     uint32_t tapCookie = 0;
+    // A sink's execution tap only: in a direct run that skips breakpoints (RunTStates / RunNFrames by default), a
+    // hit whose sink calls StopAtThisTap ends the run before the instruction (LastDirectStop names the tap). A plain
+    // tap cannot stop such a run, and user breakpoints still do not (test plans' until_pc / call, F6 stop rules)
+    bool stopsDirectRun = false;
     // False: the breakpoint only counts its hits and never stops (BRK_COUNT_TAP); the kinds a tap watches
     bool stop = true;
     // stop false only: the hits its per-hit record keeps (frame, T, PC, address, value; PLAN #122 V4), 0 for none,
@@ -497,6 +503,7 @@ protected:
     bool _replayWalk = false;          // the resolve under way is a TTD replay's: only _replaySink's taps are told
     bool _tapsOnlyWalk = false;        // the resolve under way is HandlePCTaps': taps only, no breakpoint counted
     bool _tapStop = false;             // StopAtThisTap: the sink being told asked for a stop
+    bool _walkTapStopsDirectRun = false;  // the tap being told was made with stopsDirectRun
     bool _replayEvaluate = false;      // BeginReplayEvaluate: a replay's resolve walks the breakpoints, no taps
     // Opcode taps (SetOpcodeTaps): the opcodes at an instruction start that tell _opcodeTapSink, the cookie its hits
     // carry, the breakpoint a stop it asks for reports
@@ -807,8 +814,9 @@ public:
     /// at its instruction start, a memory or port tap's after the access). A walk that only tells the taps (a run
     /// that skips breakpoints) and a TTD replay's never stop
     void StopAtThisTap() { _tapStop = true; }
-    /// Inside OnTap: whether StopAtThisTap would stop the machine here (false in a taps-only walk or a TTD replay's)
-    bool TapStopsHere() const { return !_replayWalk && !_tapsOnlyWalk; }
+    /// Inside OnTap: whether StopAtThisTap would stop the machine here (false in a TTD replay's walk, and in a
+    /// taps-only walk unless the tap was made with stopsDirectRun)
+    bool TapStopsHere() const { return !_replayWalk && (!_tapsOnlyWalk || _walkTapStopsDirectRun); }
     /// What the armed taps need of the machine now
     BreakpointTapDemand GetTapDemand() const { return _tapDemand; }
     /// The TTD replay's own sink (a replay query such as TimeTravelController::ProbeFrames): while set, a TTD replay
@@ -848,20 +856,22 @@ public:
         return opcodeStop != BRK_INVALID ? opcodeStop : id;
     }
     /// An instruction start in a run that skips breakpoints (RunNFrames and the other direct runs by default): the
-    /// taps still hear it (haptic probes, analyzers, script callbacks never stop), no breakpoint is counted or stops
-    void HandlePCTaps(uint16_t pc)
+    /// taps still hear it (haptic probes, analyzers, script callbacks never stop), no breakpoint is counted or stops.
+    /// Returns the stopsDirectRun tap whose sink asked for a stop (it ends the run before this instruction), else
+    /// BRK_INVALID
+    uint16_t HandlePCTaps(uint16_t pc)
     {
         if (!_hotState.hasExec)
-            return;
+            return BRK_INVALID;
         const bool address = _hotState.MemoryBit(BRK_KIND_EXEC, pc);
         if (!address && !(_hotState.hasExec & BreakpointHotState::kExecOpcodeTaps))
-            return;
+            return BRK_INVALID;
         _tapsOnlyWalk = true;
         if (_hotState.hasExec & BreakpointHotState::kExecOpcodeTaps) [[unlikely]]
             (void)ResolveOpcode(pc);
-        if (address)
-            (void)ResolveMemory(BRK_KIND_EXEC, pc);
+        const uint16_t stop = address ? ResolveMemory(BRK_KIND_EXEC, pc) : BRK_INVALID;
         _tapsOnlyWalk = false;
+        return stop;
     }
     /// A halted CPU's repeated idle fetch (Z80::RunHaltedIdle): no breakpoint or tap is told of an instruction start
     /// at `pc` / of a read at `fetch`, so fetches run as time are not missed by one

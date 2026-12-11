@@ -19,6 +19,8 @@
 ///   /0  the feature off (nothing armed)
 ///   /1  on, one address section Work=#8001:#8005 (84 passes a frame: the worst case of a section inside an inner loop)
 ///   /2  on, Work and a period section Turn=#8001: (two passes per turn)
+///   /3  as /1, but each frame a direct run that skips breakpoints (Emulator::RunNFrames): the taps-only walk
+///       (BreakpointManager::HandlePCTaps), the path a test plan's tap stops
 namespace
 {
 void RunSectionTimerFrame(benchmark::State& state)
@@ -80,17 +82,24 @@ void RunSectionTimerFrame(benchmark::State& state)
         }
     }
 
-    for (auto _ : state)
-        mainLoop->RunFramePublic();
+    if (mode == 3)
+        for (auto _ : state)
+            emulator->RunNFrames(1);
+    else
+        for (auto _ : state)
+            mainLoop->RunFramePublic();
 
     // No read of the results here: an instruction count of the process (perf stat) would include the read
     if (mode > 0)
         timer->Stop();
-    state.SetLabel(mode == 0 ? "timer off" : mode == 1 ? "Work section" : "Work + period Turn");
+    state.SetLabel(mode == 0   ? "timer off"
+                   : mode == 1 ? "Work section"
+                   : mode == 2 ? "Work + period Turn"
+                               : "Work section, direct run");
     state.SetItemsProcessed(state.iterations());
     manager->RemoveEmulator(emulator->GetUUID());
 }
 }  // namespace
 
 static void BM_SectionTimerFrame_Pentagon(benchmark::State& state) { RunSectionTimerFrame(state); }
-BENCHMARK(BM_SectionTimerFrame_Pentagon)->Arg(0)->Arg(1)->Arg(2)->Iterations(1000)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_SectionTimerFrame_Pentagon)->Arg(0)->Arg(1)->Arg(2)->Arg(3)->Iterations(1000)->Unit(benchmark::kMicrosecond);

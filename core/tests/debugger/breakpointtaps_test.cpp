@@ -403,3 +403,100 @@ TEST_F(BreakpointTaps_Test, CountOnlyIdIsNoSinks)
         if (id != BRK_NO_TAP)
             _breakpoints->UnregisterTapSink(id);
 }
+
+namespace
+{
+/// Asks for a stop at every hit, as a test plan's until_pc sink does, and notes whether the stop would take effect
+class StoppingSink : public IBreakpointTapSink
+{
+public:
+    explicit StoppingSink(BreakpointManager& manager) : _manager(manager) {}
+    std::vector<bool> stopsHere;
+    void OnTap(const BreakpointTapHit&) override
+    {
+        stopsHere.push_back(_manager.TapStopsHere());
+        _manager.StopAtThisTap();
+    }
+
+private:
+    BreakpointManager& _manager;
+};
+}  // namespace
+
+/// The stopsDirectRun flag (docs/inprogress/2026-12-10-inspeccy-borrowings/02-test-plans.md §5): a sink's execution
+/// tap that ends a direct run skipping breakpoints
+class BreakpointTapStop_Test : public BreakpointTaps_Test
+{
+protected:
+    uint16_t AddStoppingTap(uint8_t sink, uint16_t address, bool stopsDirectRun, std::string* error = nullptr)
+    {
+        BreakpointSpec spec;
+        spec.type = BRK_MEMORY;
+        spec.access = BRK_MEM_EXECUTE;
+        spec.address = address;
+        spec.hidden = true;
+        spec.owner = "taps-test";
+        spec.tapSink = sink;
+        spec.stopsDirectRun = stopsDirectRun;
+        std::string ignored;
+        return _breakpoints->AddBreakpoint(spec, error ? *error : ignored);
+    }
+};
+
+TEST_F(BreakpointTapStop_Test, EndsARunThatSkipsBreakpointsBeforeItsInstruction)
+{
+    StoppingSink sink(*_breakpoints);
+    const uint8_t id = _breakpoints->RegisterTapSink(&sink);
+    const uint16_t tap = AddStoppingTap(id, 0x8005, true);
+    ASSERT_NE(tap, BRK_INVALID);
+    const uint16_t user = _breakpoints->AddExecutionBreakpoint(0x8002);
+    ASSERT_NE(user, BRK_INVALID);
+
+    EXPECT_EQ(_emulator->RunNCPUCycles(3 * kLoopInstructions, true), 2u) << "LD A,5 and LD (#9000),A ran";
+    EXPECT_EQ(_z80->pc, 0x8005) << "stopped before the tap's instruction";
+    ASSERT_TRUE(_emulator->LastDirectStop().hit);
+    EXPECT_EQ(_emulator->LastDirectStop().breakpointId, tap) << "the stop names the tap";
+    ASSERT_EQ(sink.stopsHere.size(), 1u);
+    EXPECT_TRUE(sink.stopsHere[0]) << "TapStopsHere is true for such a tap in a taps-only walk";
+    EXPECT_EQ(_breakpoints->GetBreakpointById(user)->hitCount, 0u) << "the user breakpoint still does not stop";
+
+    // Going on from the stop runs the tap's instruction; the next pass stops there again
+    EXPECT_EQ(_emulator->RunNCPUCycles(3 * kLoopInstructions, true), kLoopInstructions);
+    EXPECT_EQ(_z80->pc, 0x8005);
+
+    _breakpoints->RemoveBreakpointByID(user);
+    _breakpoints->UnregisterTapSink(id);
+}
+
+TEST_F(BreakpointTapStop_Test, APlainTapStillCannotStopIt)
+{
+    StoppingSink sink(*_breakpoints);
+    const uint8_t id = _breakpoints->RegisterTapSink(&sink);
+    ASSERT_NE(AddStoppingTap(id, 0x8005, false), BRK_INVALID);
+
+    EXPECT_EQ(_emulator->RunNCPUCycles(3 * kLoopInstructions, true), 3 * kLoopInstructions);
+    EXPECT_FALSE(_emulator->LastDirectStop().hit);
+    ASSERT_EQ(sink.stopsHere.size(), 3u);
+    EXPECT_FALSE(sink.stopsHere[0]);
+    _breakpoints->UnregisterTapSink(id);
+}
+
+TEST_F(BreakpointTapStop_Test, OnlyASinksExecutionTapMayHaveIt)
+{
+    StoppingSink sink(*_breakpoints);
+    const uint8_t id = _breakpoints->RegisterTapSink(&sink);
+    std::string error;
+    EXPECT_EQ(AddStoppingTap(BRK_NO_TAP, 0x8005, true, &error), BRK_INVALID) << "a breakpoint, not a tap";
+    EXPECT_NE(error.find("execution tap"), std::string::npos) << error;
+
+    BreakpointSpec write;
+    write.type = BRK_MEMORY;
+    write.access = BRK_MEM_WRITE;
+    write.address = 0x9000;
+    write.tapSink = id;
+    write.stopsDirectRun = true;
+    error.clear();
+    EXPECT_EQ(_breakpoints->AddBreakpoint(write, error), BRK_INVALID) << "a write tap";
+    EXPECT_FALSE(error.empty());
+    _breakpoints->UnregisterTapSink(id);
+}

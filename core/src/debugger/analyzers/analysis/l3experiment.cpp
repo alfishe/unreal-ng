@@ -97,34 +97,8 @@ bool ParseExpect(const std::string& key, const StateNode& node, const std::vecto
     }
     out.text = text;
     const auto numeric = [&](uint64_t limit) {
-        std::string rest = text;
-        out.op = ExperimentExpect::Op::Equal;
-        if (rest.rfind(">=", 0) == 0)
-        {
-            out.op = ExperimentExpect::Op::AtLeast;
-            rest = rest.substr(2);
-        }
-        else if (rest.rfind("<=", 0) == 0)
-        {
-            out.op = ExperimentExpect::Op::AtMost;
-            rest = rest.substr(2);
-        }
-        else if (rest.rfind("!=", 0) == 0)
-        {
-            out.op = ExperimentExpect::Op::NotEqual;
-            rest = rest.substr(2);
-        }
-        else if (rest.rfind("==", 0) == 0)
-            rest = rest.substr(2);
-        else if (rest.rfind(">", 0) == 0)
-        {
-            uint64_t v = 0;
-            if (!TextNumber(rest.substr(1), limit, v))
-                return false;
-            out.op = ExperimentExpect::Op::AtLeast;
-            out.value = v + 1;
-            return true;
-        }
+        out.op = ExperimentExpect::Op::Compare;
+        const std::string rest = checks::SplitComparison(text, out.compare);
         return TextNumber(rest, limit, out.value);
     };
 
@@ -602,25 +576,17 @@ void RunOne(const ExperimentSpec& spec, AnalysisInstance& machine, const L1Resul
         }
         if (numeric)
         {
+            // The shared evaluator: reached / not_reached are a count > 0 / == 0
             switch (e.op)
             {
                 case ExperimentExpect::Op::Reached:
-                    check.pass = actual > 0;
+                    check.pass = checks::Holds<uint64_t>(actual, checks::Compare::Gt, 0);
                     break;
                 case ExperimentExpect::Op::NotReached:
-                    check.pass = actual == 0;
+                    check.pass = checks::Holds<uint64_t>(actual, checks::Compare::Eq, 0);
                     break;
-                case ExperimentExpect::Op::Equal:
-                    check.pass = actual == e.value;
-                    break;
-                case ExperimentExpect::Op::NotEqual:
-                    check.pass = actual != e.value;
-                    break;
-                case ExperimentExpect::Op::AtLeast:
-                    check.pass = actual >= e.value;
-                    break;
-                case ExperimentExpect::Op::AtMost:
-                    check.pass = actual <= e.value;
+                case ExperimentExpect::Op::Compare:
+                    check.pass = checks::Holds(actual, e.compare, e.value);
                     break;
                 case ExperimentExpect::Op::Changed:
                 case ExperimentExpect::Op::Unchanged:

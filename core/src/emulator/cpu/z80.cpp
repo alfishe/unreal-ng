@@ -279,8 +279,19 @@ __forceinline bool Z80::RunInstructionStartHooks(bool skipBreakpoints)
         BreakpointManager& brk = *_context->pDebugManager->GetBreakpointsManager();
         if (skipBreakpoints)
         {
+            // A sink's stopsDirectRun tap (a test plan's until_pc / call) may end a direct run here, before the
+            // instruction; every other tap only hears it
             if (cpu.execTapHold)
-                brk.HandlePCTaps(pc);
+            {
+                const uint16_t tapStop = brk.HandlePCTaps(pc);
+                if (tapStop != BRK_INVALID) [[unlikely]]
+                {
+                    Emulator* emulator = _context->pEmulator;
+                    if (emulator && emulator->IsDirectStepping() &&
+                        emulator->OnBreakpointHit(tapStop, pc, BreakpointHitKind::Execute))
+                        return true;
+                }
+            }
         }
         else if (cpu.isDebugMode || cpu.execTapHold)  // tight mode alone: no breakpoint work
         {

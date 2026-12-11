@@ -187,6 +187,16 @@ The L3 experiment runner and the plan both compare memory, the screen and watch 
 The experiment keeps its spec syntax; only the implementation is shared. A refactor step, covered by the existing
 L3 tests before the plan uses it.
 
+**Implementation (step 4).** `core/src/debugger/checks/checks.h`, no emulator state:
+- `Compare` (eq, ne, lt, le, gt, ge), `SplitComparison` (the experiment's text prefixes), `ParseCompareName` (the
+  plan's `compare` field), `Holds`;
+- `ValueType` (§4's types), `DecodeValue`, `ApplyMaskAdd`, `CheckedAdd` / `CheckedSub` (overflow refused, never a
+  wrap).
+
+The experiment's `ExperimentExpect::Op` is now `Reached`, `NotReached`, `Compare` (+ `checks::Compare`), `Changed`,
+`Unchanged`: the same verdicts as before. The prefix parser also takes `<N` now (`>N` it took as `>=N+1`). Tests:
+`Checks_Test` (5) and the unchanged L3 experiment tests.
+
 ## 10. Cost
 
 | State | Cost |
@@ -197,6 +207,20 @@ L3 tests before the plan uses it.
 
 Proof: `BM_HostFrame_*` A/B with the plan module linked and no plan (expect noise). `BM_HostFrame_*_Debug` with one
 plan tap armed against one user breakpoint armed (same path, expect equal).
+
+**Measured, step 5a (the `stopsDirectRun` flag, 2026-12-10).** A = steps 1-4, B = A + 5a; gcc 13, Release, LTO, the
+Linux build host; instructions of the whole process (`perf stat -e instructions:u`, 3 runs a side, median).
+`BM_SectionTimerFrame_Pentagon` arms two exec taps hit about 168 times a frame; /3 runs the frames as direct runs
+(`RunNFrames`), so its hits go through the taps-only walk (`HandlePCTaps`).
+
+| Benchmark (1000 frames) | A | B | B - A |
+|:--|--:|--:|--:|
+| `BM_SectionTimerFrame_Pentagon/1` (taps, the main loop's walk) | 8,904.5 M | 8,904.9 M | +374 k: about 2 a tap hit |
+| `BM_SectionTimerFrame_Pentagon/3` (taps, the taps-only walk) | 9,365.5 M | 9,366.0 M | +513 k: about 3 a tap hit |
+| `BM_HostFrame_Pentagon_Debug` (no tap) | 10,013.8 M | 10,013.7 M | -138 k (run spread 23 k) |
+| `BM_HostFrame_48K_Fast` | 9,103.4 M | 9,103.4 M | -28 k (run spread 42 k) |
+
+The added work is the flag's store around the sink's call and the return of the walk's stop: only where a tap is hit.
 
 ## 11. Tests
 

@@ -22,9 +22,9 @@
 /// @endcode
 /// keep_branch: once run, the experiment is replayed in the source instance's TTD session as a branch a human can
 /// open (l3experimentbranch.h); without it the source stays untouched.
-/// Watch checks: reached, not_reached, >=N, <=N, ==N (N alone: ==N). Memory: N, ==N, !=N, >=N, <=N, changed,
-/// unchanged (against the value once the pokes are in). Screen ($4000-$5AFF): changed, unchanged. new_code
-/// (instructions L1 never saw run): >0, 0, >=N.
+/// Watch checks: reached, not_reached, >=N, <=N, ==N, !=N, >N, <N (N alone: ==N). Memory: the same comparisons on
+/// a byte, changed, unchanged (against the value once the pokes are in). Screen ($4000-$5AFF): changed, unchanged.
+/// new_code (instructions L1 never saw run): >0, 0, >=N. The comparisons are the shared evaluator's (checks.h).
 
 #include <cstdint>
 #include <functional>
@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "debugger/analyzers/analysis/l1model.h"
+#include "debugger/checks/checks.h"
 #include "emulator/state/statenode.h"
 
 namespace analysis
@@ -74,12 +75,9 @@ struct ExperimentExpect
     };
     enum class Op : uint8_t
     {
-        Reached,
-        NotReached,
-        Equal,
-        NotEqual,
-        AtLeast,
-        AtMost,
+        Reached,     ///< a watch count > 0
+        NotReached,  ///< a watch count == 0
+        Compare,     ///< the value `compare` `value` (checks.h, the evaluator test plans share)
         Changed,
         Unchanged,
     };
@@ -87,6 +85,7 @@ struct ExperimentExpect
     std::string text;  ///< the expectation as written
     Subject subject = Subject::Watch;
     Op op = Op::Reached;
+    checks::Compare compare = checks::Compare::Eq;  ///< Op::Compare
     uint64_t value = 0;
     uint16_t address = 0;
     std::string watch;
