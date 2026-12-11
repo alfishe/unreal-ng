@@ -3,6 +3,7 @@
 #include "screennext.h"
 
 #include <algorithm>
+#include <iterator>
 #include <cstring>
 
 #include "emulator/cpu/core.h"
@@ -886,7 +887,28 @@ void ScreenNext::RenderFrameBatch()
 
 void ScreenNext::RenderOnlyMainScreen()
 {
+    // A static decode of the state as it is (a state load, the base TTD paints under the beam): every line drawn now, and
+    // the beam keeps its place, as Screen's other pictures have it (ScreenZX paints without moving its tracker), so what it
+    // draws from here on is still drawn. With the beam moved to the frame's end a replayed frame drew nothing after the
+    // decode: TTD's picture of a frame was its checkpoint's static decode, not what the beam drew (the Next firmware's text,
+    // printed while the frame runs, differed in a few rows)
+    const unsigned line = _nextLine;
+    const unsigned x = _nextX;
+    const uint8_t border = _border;
+    PendingBorder pending[kPendingBorders];
+    std::copy(std::begin(_pendingBorder), std::end(_pendingBorder), std::begin(pending));
+    const unsigned pendingHead = _pendingBorderHead;
+    const unsigned pendingCount = _pendingBorderCount;
+    const bool recording = _layerRecording;
+    _layerRecording = false;  // the layer record is the beam's: a decode would close its frame early
     RenderLinesUpTo(NextVideoRenderer::kHeight);
+    _layerRecording = recording;
+    _nextLine = line;
+    _nextX = x;
+    _border = border;
+    std::copy(std::begin(pending), std::end(pending), std::begin(_pendingBorder));
+    _pendingBorderHead = pendingHead;
+    _pendingBorderCount = pendingCount;
 }
 
 int64_t ScreenNext::BorderEffectHalfPixel(int64_t clocks, bool pentagon, unsigned cpuHalfClock)

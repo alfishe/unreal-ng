@@ -232,8 +232,10 @@ TEST_F(NextFirmware_Test, SeeksOverTheBootGiveTheLiveRunsState)
     // what was drawn before the first checkpoint, which no replay has. Its state is still compared
     live.frames.front().framebufferDigest = 0;
 
-    // Newest first: a seek that restored nothing would keep the end state and fail the older frames
-    std::vector<size_t> samples = harness.PickSampleFrames(frames, TestTier::Long() ? 100 : 20);
+    // Newest first: a seek that restored nothing would keep the end state and fail the older frames. Every 10th frame in
+    // the long tier: the seeks cost about a second over the 1800 frames' live run, and every 100th missed frames 250 and
+    // 350, whose pictures a replay drew wrong until 2026-12-11 (the static decode under the beam moved it to the frame's end)
+    std::vector<size_t> samples = harness.PickSampleFrames(frames, TestTier::Long() ? 10 : 20);
     std::reverse(samples.begin(), samples.end());
     for (size_t i : samples)
     {

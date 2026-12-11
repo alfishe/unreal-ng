@@ -112,6 +112,30 @@ TEST_F(NextBorderMachine_Test, AWriteInsideTheRightBorderSplitsTheLineAtItsCell)
     EXPECT_EQ(Pixel(kLine + 1, 600), red);
 }
 
+// A static decode (a state load, the base TTD paints under the beam before it replays a frame) draws every line and
+// leaves the beam where it was: what the beam draws after it still shows. Until 2026-12-11 the decode moved the beam to
+// the frame's end, so a replayed frame drew nothing after it and TTD's picture of a Next frame was the checkpoint's
+// decode (NextFirmware_Test's seeks at frames 250 and 350 of the boot showed text the firmware had not printed yet)
+TEST_F(NextBorderMachine_Test, AStaticDecodeLeavesTheBeamWhereItWas)
+{
+    _screen->InitFrame();
+    At(PaperT(0) - 200);
+    Border(1);
+    At(PaperT(50));
+    _screen->UpdateScreen();         // the beam has drawn the lines before line 50
+    _screen->RenderOnlyMainScreen();  // every line in blue, the beam still at line 50
+    At(PaperT(80));
+    Border(2);
+    At(_screen->LineEndT(NextVideoRenderer::kHeight - 1) + 1);
+    _screen->UpdateScreen();         // the beam draws the rest of the frame
+
+    const uint32_t blue = Pixel(20, 4);
+    const uint32_t red = Pixel(120, 4);
+    EXPECT_NE(blue, red) << "the lines after the write were drawn by the beam, not left as the decode painted them";
+    EXPECT_EQ(Pixel(60, 4), blue) << "before the write";
+    EXPECT_EQ(Pixel(NextVideoRenderer::kHeight - 1, 4), red);
+}
+
 TEST_F(NextBorderMachine_Test, AWriteJustBeforeALinesPaperSplitsItsLeftBorder)
 {
     constexpr unsigned kLine = 120;
