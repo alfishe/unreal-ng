@@ -1,18 +1,80 @@
 #include "fuzzone.h"
 
+#include "emulator/emulator.h"
+#include "emulator/emulatormanager.h"
 #include "loaders/nex/loadernex.h"
 #include "loaders/rzx/rzxreader.h"
 #include "loaders/rzx/rzxwriter.h"
 #include "loaders/snapshot/loaderspg.h"
 #include "loaders/snapshot/loaderzxp.h"
+#include "loaders/snapshot/szx/loaderszx.h"
+#include "loaders/snapshot/szx/szxreader.h"
 #include "loaders/tape/loader_tap.h"
 #include "loaders/tape/loader_tzx.h"
 
+#include <map>
+#include <memory>
 #include <span>
 #include <vector>
 
 namespace corefuzz
 {
+namespace
+{
+/// The machines of the machine targets, one per model, made on first use and kept for the process (a machine per
+/// input would cost a boot each): an input loads over what the last one left, as a user's next file does
+std::map<std::string, std::shared_ptr<Emulator>>& Machines()
+{
+    static std::map<std::string, std::shared_ptr<Emulator>> machines;
+    return machines;
+}
+
+Emulator* Machine(const std::string& model)
+{
+    auto& machines = Machines();
+    auto it = machines.find(model);
+    if (it == machines.end())
+    {
+        // The bare Next (no boot ROM, no SD card), as the tests have it
+        auto overrides = [](CONFIG& config)
+        {
+            config.next_boot_rom_path[0] = '\0';
+            config.next_sd_path[0] = '\0';
+        };
+        it = machines.emplace(model, EmulatorManager::GetInstance()->CreateEmulatorWithModel(
+                                         "fuzz-" + model, model, LoggerLevel::LogError, nullptr, overrides))
+                 .first;
+    }
+    return it->second.get();
+}
+
+/// The snapshot models: a file a model cannot hold is refused by the plan on it and committed on another
+constexpr const char* kSnapshotModels[] = {"48K", "128K", "PENTAGON", "PLUS3", "SCORPION"};
+
+void ApplyOnEveryModel(const uint8_t* data, size_t size, const char* extension)
+{
+    const std::vector<uint8_t> bytes(data, data + size);
+    for (const char* model : kSnapshotModels)
+    {
+        if (Emulator* machine = Machine(model))
+        {
+            std::string error;
+            machine->ApplySnapshotData(bytes, extension, error);
+        }
+    }
+}
+}  // namespace
+
+void Release()
+{
+    for (auto& [model, machine] : Machines())
+    {
+        if (machine)
+            EmulatorManager::GetInstance()->RemoveEmulator(machine->GetUUID());
+    }
+    Machines().clear();
+}
+
 const char* Name(Target target)
 {
     switch (target)
@@ -84,6 +146,35 @@ void One(Target target, const uint8_t* data, size_t size)
         LoaderNex loader(nullptr);
         NexHeader header;
         loader.Parse(std::vector<uint8_t>(data, data + size), header);
+        break;
+    }
+    case Target::szx:
+    {
+        szx::Stage stage;
+        std::string error;
+        if (SzxReader::Parse(data, size, stage, error))
+            LoaderSZX::BuildImage(stage, "fuzz.szx");
+        break;
+    }
+    case Target::sna: ApplyOnEveryModel(data, size, "sna"); break;
+    case Target::z80: ApplyOnEveryModel(data, size, "z80"); break;
+    case Target::szxload: ApplyOnEveryModel(data, size, "szx"); break;
+    case Target::nexload:
+        if (Emulator* next = Machine("NEXT"))
+        {
+            LoaderNex loader(next->GetContext());
+            loader.Load(std::vector<uint8_t>(data, data + size));
+        }
+        break;
+    case Target::spgload:
+    {
+        LoaderSPG::Image image;
+        std::string error;
+        if (LoaderSPG::Parse(std::vector<uint8_t>(data, data + size), image, error))
+        {
+            if (Emulator* tsl = Machine(LoaderSPG::kModel))
+                LoaderSPG::Commit(tsl->GetContext(), image, error);
+        }
         break;
     }
     }

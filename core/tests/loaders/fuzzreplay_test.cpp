@@ -35,5 +35,6 @@ TEST(LoaderFuzzReplay_Test, SavedInputsRunThroughTheirTargets)
             ++inputs;
         }
     }
+    corefuzz::Release();  // the machines the machine targets made
     EXPECT_GT(inputs, 0u);
 }

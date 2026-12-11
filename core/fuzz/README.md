@@ -7,14 +7,18 @@ hang, leak or read out of bounds (ASan and UBSan watch every run).
 | Targets | Entry | Executables |
 |---------|-------|-------------|
 | `trd scl hobeta fdi udi td0 dsk mgt img rawpc pro mb02 mdos hfe scp hdd` | [`unreal-disk/fuzz/fuzzone.h`](../src/3rdparty/unreal-disk/fuzz/fuzzone.h) | `unreal-disk-fuzz-<target>` |
-| `tap tzx rzx spg zxp nex` | [`fuzzone.h`](fuzzone.h) | `unreal-core-fuzz-<target>` |
+| `tap tzx rzx spg zxp nex szx`, into machines `sna z80 szxload nexload spgload` | [`fuzzone.h`](fuzzone.h) | `unreal-core-fuzz-<target>` |
 
 A disk target parses the input with its format driver, writes the image back where the driver writes in memory,
 mounts every volume DiskFs finds on it, lists each one whole, reads its files (the first 256) and, on a volume that takes
 one, writes and deletes a file. `hdd` takes the input as a hard disk or card (MBR, FAT, the hard disk file systems).
-A core target parses (`tap`, `tzx`: `LoaderTapeBase::Load`; `rzx`: `RzxReader::Parse`, then `RzxWriter::Write`;
-`spg`: `LoaderSPG::Parse` and `BuildSnapshotImage`; `zxp`: `LoaderZXP::ParseBuffer`; `nex`: the header).
-Not here yet: the loaders that need a machine to load into (`.sna`, `.z80`, `.szx`, a NEX's banks).
+A core target without a machine parses (`tap`, `tzx`: `LoaderTapeBase::Load`; `rzx`: `RzxReader::Parse`, then
+`RzxWriter::Write`; `spg`: `LoaderSPG::Parse` and `BuildSnapshotImage`; `zxp`: `LoaderZXP::ParseBuffer`; `nex`: the
+header; `szx`: `SzxReader::Parse` and `LoaderSZX::BuildImage`). The machine targets load into machines made once per
+process and kept (an input loads over what the last one left, as a user's next file does): `sna`, `z80`, `szxload`
+through `Emulator::ApplySnapshotData` on a 48K, a 128K, a Pentagon, a +3 and a Scorpion (the plan refuses what a model
+cannot hold, another commits it), `nexload` through `LoaderNex::Load` on a Next, `spgload` through `LoaderSPG::Commit`
+on a TS-Conf. `corefuzz::Release()` removes them (the replay test does: core-tests checks for leaked emulators).
 
 ## Running
 
@@ -37,7 +41,7 @@ input over 10 s, under the 20 s limit) is listed, not counted as a failure: the 
 slower. 2026-12-11: 4-9 s under ASan for 1-2 MB images, the same inputs through the same entry without sanitizers at
 most 2.1 s (`hdd`; `rawpc` 0.5 s, `hfe` 0.3 s). The `hdd` and `rawpc` ones are FAT volumes whose directories span the
 image: `FatVolumeReader::Find` reads a directory's whole cluster chain on every lookup, and the entry looks up each
-of 256 files twice. Bounded by the image's size, not a hang; open (below).
+of 256 files twice. Bounded by the image's size, not a hang.
 
 ## A finding
 
@@ -55,10 +59,6 @@ of 256 files twice. Bounded by the image's size, not a hang; open (below).
 |------|--------|-------|-------|
 | 2026-12-11 | `tzx` | Hardware type block (#33): a type past the last group walked off the end of the name table (ASan global-buffer-overflow) | `testdata/fuzz/core/tzx/hardware-type-past-table` |
 | 2026-12-11 | `scp` | a flux interval of seconds: the PLL's error times its gain overflowed 32 bits (UBSan) | `testdata/fuzz/unreal-disk/scp/flux-interval-overflow` |
+| 2026-12-11 | `z80` | a v2 / v3 file naming a page twice: the earlier block's staging buffer leaked (LSan) | `testdata/fuzz/core/z80/page-named-twice` |
+| 2026-12-11 | `z80` | a v3 file ending inside the extended header it declares: the #1FFD byte read past the end (ASan heap-buffer-overflow) | `testdata/fuzz/core/z80/v3-header-past-end` |
 
-## Open
-
-- `hdd`, `rawpc`: a FAT directory read whole on every path lookup (`FatVolumeReader::Find`): a hostile image of 1-2 MB
-  costs up to 2.1 s for 256 files read through `DiskFs` (2026-12-11). A cache of the directories read would make it
-  linear; worth it only with an A/B on real images.
-- The loaders that need a machine (`.sna`, `.z80`, `.szx`, a NEX's banks) have no target yet.

@@ -6,7 +6,8 @@
     tools/fuzz/run.py --no-build --replay      # the saved inputs of testdata/fuzz/ through the fuzz build, then stop
 
 Targets: the disk formats of unreal-disk (unreal-disk-fuzz-<target>: trd scl hobeta fdi udi td0 dsk mgt img rawpc pro
-mb02 mdos hfe scp hdd) and the core's loaders (unreal-core-fuzz-<target>: tap tzx rzx spg zxp nex). The entries:
+mb02 mdos hfe scp hdd) and the core's loaders (unreal-core-fuzz-<target>: tap tzx rzx spg zxp nex szx without a
+machine; sna z80 szxload nexload spgload into machines made once per process). The entries:
 core/src/3rdparty/unreal-disk/fuzz/fuzzone.h, core/fuzz/fuzzone.h. Guide: core/fuzz/README.md.
 
 The build directory is cmake-build-fuzz of this checkout: clang, -DSANITIZE=address,undefined,fuzzer-no-link,
@@ -41,7 +42,7 @@ OUT = os.path.join(ROOT, 'scratch', 'fuzz')
 
 DISK = ['trd', 'scl', 'hobeta', 'fdi', 'udi', 'td0', 'dsk', 'mgt', 'img', 'rawpc', 'pro', 'mb02', 'mdos', 'hfe', 'scp',
         'hdd']
-CORE = ['tap', 'tzx', 'rzx', 'spg', 'zxp', 'nex']
+CORE = ['tap', 'tzx', 'rzx', 'spg', 'zxp', 'nex', 'szx', 'sna', 'z80', 'szxload', 'nexload', 'spgload']
 
 # The seeds of each target: file name patterns under testdata/ (fnmatch, case-insensitive), or the files themselves
 SEEDS = {
@@ -50,6 +51,8 @@ SEEDS = {
     'mdos': ['*.d80', '*.md3'], 'rawpc': ['machines/sprinter/*.img'],
     'hdd': ['loaders/isdos/*.img', 'media/chd/*.img', 'loaders/mdos/*.img'],
     'tap': ['*.tap'], 'tzx': ['*.tzx'], 'rzx': ['*.rzx'], 'spg': ['*.spg'], 'zxp': ['*.zxp'], 'nex': ['*.nex'],
+    'szx': ['*.szx'], 'sna': ['*.sna'], 'z80': ['*.z80'], 'szxload': ['*.szx'], 'nexload': ['*.nex'],
+    'spgload': ['*.spg'],
 }
 FLUX = ['hfe', 'scp']  # no files of these in testdata/: TRD seeds converted by zxdisk
 MAX_SEEDS = 60
