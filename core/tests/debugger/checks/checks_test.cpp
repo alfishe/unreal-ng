@@ -98,3 +98,22 @@ TEST(Checks_Test, MaskAndAddAreCheckedNotWrapped)
     ASSERT_TRUE(checks::CheckedSub(5, 7, out));
     EXPECT_EQ(out, -2);
 }
+
+TEST(Checks_Test, NumbersInEveryNotation)
+{
+    int64_t v = 0;
+    for (const char* text : {"$8000", "#8000", "0x8000", "8000h", "32768"})
+    {
+        ASSERT_TRUE(checks::ParseNumber(text, v)) << text;
+        EXPECT_EQ(v, 0x8000) << text;
+    }
+    ASSERT_TRUE(checks::ParseNumber("-5", v));
+    EXPECT_EQ(v, -5);
+    ASSERT_TRUE(checks::ParseNumber("-9223372036854775808", v));
+    EXPECT_EQ(v, std::numeric_limits<int64_t>::min());
+    EXPECT_FALSE(checks::ParseNumber("9223372036854775808", v)) << "outside int64";
+    EXPECT_FALSE(checks::ParseNumber("", v));
+    EXPECT_FALSE(checks::ParseNumber("$", v));
+    EXPECT_FALSE(checks::ParseNumber("12x", v));
+    EXPECT_FALSE(checks::ParseNumber("#GG", v));
+}

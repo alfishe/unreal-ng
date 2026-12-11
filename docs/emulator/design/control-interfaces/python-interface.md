@@ -2156,6 +2156,11 @@ emu.skip_until(0x4010, cpu="gs")     # the sound card CPU to the cursor (a break
 # condition= is the `if` rule (a keyword in Python); the GIL is released while the machine runs
 emu.run_until(text="PRESS", max_frames=500)    # {'met', 'outcome', 'frames', 'frame', 'pc', 'ms', 'hit', 'text'}
 emu.run_until(condition="M(#5C3A)==1", screen="stable", stable_frames=50, match="all")
+# Test plans (command-interface.md, "Test plans"): one report for a whole list of steps; the GIL is free meanwhile
+r = emu.plan_run({"version": 1, "steps": [
+    {"op": "call", "pc": "$8000", "return_pc": "$7000", "tstates": 1000},
+    {"op": "expect", "left": {"metric": "last_tstates"}, "right": 31}]})  # {'ok', 'completed_steps', 'tstates', ..., 'failure'?}
+emu.plan_validate("tests/lives.json")                                    # {'ok', 'valid', 'steps', 'expanded_steps'}
 emu.watch_add(text="GAME OVER", label="over")  # {'id', 'watch', 'text'}; a hit pauses at that frame end
 emu.watches()                                  # {'count', 'watches', 'text'}
 emu.watch_remove(1)                            # or "all"

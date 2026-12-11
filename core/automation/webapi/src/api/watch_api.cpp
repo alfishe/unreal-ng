@@ -9,7 +9,9 @@
 #include "../common/statenode_json.h"
 #include "../emulator_api.h"
 
+#include <debugger/plan/plancontrol.h>
 #include <debugger/watch/framewatch.h>
+#include <emulator/state/statenodejson.h>
 #include <emulator/emulator.h>
 #include <emulator/emulatorcontext.h>
 #include <emulator/emulatormanager.h>
@@ -144,6 +146,75 @@ void EmulatorAPI::runUntil(const HttpRequestPtr& req, std::function<void(const H
         }
         Reply(*answer, body, reply.HttpStatus());
     });
+}
+
+namespace
+{
+/// POST /plan/run and /plan/validate: body {plan: {...}} or {path: "plan.json"}, out? (run: the report's JSON is
+/// also written there). The plan runs on a long-call worker; the answer is the report (plan.h)
+void PlanCall(const HttpRequestPtr& req, std::shared_ptr<std::function<void(const HttpResponsePtr&)>> answer,
+              const std::string& id, bool validateOnly)
+{
+    LongCallPool::Instance().Run([req, answer, id, validateOnly]() {
+        std::shared_ptr<Emulator> emulator = EmulatorOrError(id, *answer);
+        if (!emulator)
+            return;
+        auto json = req->getJsonObject();
+        if (!json || !json->isObject() || (json->isMember("plan") == json->isMember("path")))
+        {
+            BadRequest(*answer, "Body: {\"plan\": {\"version\": 1, \"steps\": [...]}} or {\"path\": \"plan.json\"}");
+            return;
+        }
+        std::string text;
+        if (json->isMember("plan"))
+        {
+            if (!(*json)["plan"].isObject())
+            {
+                BadRequest(*answer, "'plan': a JSON object {\"version\": 1, \"steps\": [...]}");
+                return;
+            }
+            text = StateNodeToJsonText(JsonToStateNode((*json)["plan"]));
+        }
+        else
+        {
+            if (!(*json)["path"].isString())
+            {
+                BadRequest(*answer, "'path': a file path");
+                return;
+            }
+            text = (*json)["path"].asString();
+            // A path that starts with '{' would read as JSON: say it is a file
+            if (!text.empty() && text[0] == '{')
+                text = "./" + text;
+        }
+        const std::string out = json->isMember("out") && (*json)["out"].isString() ? (*json)["out"].asString() : "";
+        const execution::Requester requester = webapi_session::RequesterOf(req, emulator->GetContext());
+        const plan::ControlOutcome outcome = plan::Control(emulator.get(), text, validateOnly, out, &requester);
+        Json::Value body = StateNodeToJson(outcome.body);
+        body["text"] = outcome.text;
+        if (outcome.status != 200)
+            body["code"] = outcome.code;
+        Reply(*answer, body, outcome.status);
+    });
+}
+}  // namespace
+
+/// @brief POST /api/v1/emulator/{id}/plan/run - body {plan: {version, steps} | path, out?}: runs the test plan on the
+/// paused machine (docs/inprogress/2026-12-10-inspeccy-borrowings/02-test-plans.md): 200 with the report {ok,
+/// completed_steps, tstates, frames, observations, artifacts, failed_step?, failure?, text}; 400 an invalid plan
+/// (nothing ran), 404, 409 running or run control held
+void EmulatorAPI::planRun(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                          const std::string& id) const
+{
+    PlanCall(req, std::make_shared<std::function<void(const HttpResponsePtr&)>>(std::move(callback)), id, false);
+}
+
+/// @brief POST /api/v1/emulator/{id}/plan/validate - body as plan/run: parses and checks the plan against the
+/// machine, runs nothing: 200 {ok, valid, steps, expanded_steps, text}; 400 with the first error
+void EmulatorAPI::planValidate(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+                               const std::string& id) const
+{
+    PlanCall(req, std::make_shared<std::function<void(const HttpResponsePtr&)>>(std::move(callback)), id, true);
 }
 
 /// @brief GET /api/v1/emulator/{id}/watches - {count, watches: [{id, label?, spec, then, once, armed_frame, hits,

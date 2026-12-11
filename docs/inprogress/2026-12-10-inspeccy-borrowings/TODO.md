@@ -8,7 +8,7 @@ source; this list follows it).
 - [x] 3. F3 section timer: accumulated clock, percentiles, budgets, period sections
 - [x] 4. F2 shared check evaluator (L3 experiments moved onto it)
 - [x] 5a. `BreakpointManager`: `stopsDirectRun` taps
-- [ ] 5. F2 plan engine and the `plan` verb on every plane
+- [x] 5. F2 plan engine and the `plan` verb on every plane
 - [ ] 6-7. `unreal-qt --headless --plan`, headless plan cases, determinism
 - [ ] 8. F7 SSIM / WAV comparison library and tools
 - [ ] 9. Acceptance on Across the Edge

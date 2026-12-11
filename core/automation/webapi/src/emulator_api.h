@@ -624,6 +624,8 @@ public:
     // Frame watches (docs/inprogress/2026-11-03-run-until-watches, watch_api.cpp): run until a frame-end rule holds,
     // and the armed watches of a running machine
     ADD_METHOD_TO(EmulatorAPI::runUntil, "/api/v1/emulator/{id}/run_until", drogon::Post);
+    ADD_METHOD_TO(EmulatorAPI::planRun, "/api/v1/emulator/{id}/plan/run", drogon::Post);
+    ADD_METHOD_TO(EmulatorAPI::planValidate, "/api/v1/emulator/{id}/plan/validate", drogon::Post);
     ADD_METHOD_TO(EmulatorAPI::getWatches, "/api/v1/emulator/{id}/watches", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::addWatch, "/api/v1/emulator/{id}/watches", drogon::Post);
     ADD_METHOD_TO(EmulatorAPI::removeWatch, "/api/v1/emulator/{id}/watches/{watch}", drogon::Delete);
@@ -2161,6 +2163,11 @@ void findMemory(const drogon::HttpRequestPtr& req, std::function<void(const drog
                   const std::string& id) const;
     void getWatches(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
                     const std::string& id) const;
+    // Test plans (watch_api.cpp)
+    void planRun(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+                 const std::string& id) const;
+    void planValidate(const drogon::HttpRequestPtr& req,
+                      std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
     void addWatch(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
                   const std::string& id) const;
     void removeWatch(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,

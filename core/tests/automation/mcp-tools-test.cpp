@@ -2332,6 +2332,49 @@ TEST_F(McpTools_Test, InspectState_InterruptsAspect)
         << result.text;
 }
 
+TEST_F(McpTools_Test, Plan_RunForwardsThePlanAndAnswersTheReportText)
+{
+    Json::Value report;
+    report["ok"] = false;
+    report["failed_step"] = 2;
+    report["text"] = "plan failed at step 2 (expect): 3 < 3 does not hold";
+    _caller->routes["POST /api/v1/emulator/emu-1/plan/run"] = {200, report};
+
+    Json::Value args;
+    args["action"] = "run";
+    args["plan"]["version"] = 1;
+    args["plan"]["steps"][0]["op"] = "read_regs";
+    args["out"] = "/tmp/r.json";
+    mcp::ToolResult result = RunTool(*_registry, "plan", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text << " (a failed plan is a report, not a tool error)";
+    EXPECT_EQ(result.text, report["text"].asString());
+    EXPECT_EQ(result.structured["failed_step"].asInt(), 2);
+    ASSERT_FALSE(_caller->calls.empty());
+    const auto& call = _caller->calls.back();
+    EXPECT_EQ(call.path, "/api/v1/emulator/emu-1/plan/run");
+    EXPECT_EQ(call.body["plan"]["steps"][0]["op"].asString(), "read_regs");
+    EXPECT_EQ(call.body["out"].asString(), "/tmp/r.json");
+
+    Json::Value refused;
+    refused["ok"] = false;
+    refused["text"] = "plan not run: unknown symbol 'X'";
+    _caller->routes["POST /api/v1/emulator/emu-1/plan/validate"] = {400, refused};
+    Json::Value validate;
+    validate["action"] = "validate";
+    validate["path"] = "plan.json";
+    result = RunTool(*_registry, "plan", validate, *_caller);
+    EXPECT_TRUE(result.isError);
+    EXPECT_NE(result.text.find("unknown symbol"), std::string::npos) << result.text;
+    EXPECT_FALSE(_caller->calls.back().body.isMember("out"));
+
+    Json::Value both = validate;
+    both["plan"]["steps"][0]["op"] = "read_regs";
+    const size_t before = _caller->calls.size();
+    result = RunTool(*_registry, "plan", both, *_caller);
+    EXPECT_TRUE(result.isError) << "plan and path together";
+    EXPECT_EQ(_caller->calls.size(), before) << "refused before any call";
+}
+
 TEST_F(McpTools_Test, InspectState_DeviceAspect_UnavailableIsReportedNotFatal)
 {
     Json::Value err;

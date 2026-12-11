@@ -33,6 +33,10 @@ const char* CompareName(Compare compare);
 /// "==" "!=" "<" "<=" ">" ">="
 const char* CompareSymbol(Compare compare);
 
+/// A number as every surface writes it: decimal (an optional '-'), "$8000", "#8000", "0x8000", "8000h"; false for
+/// anything else or a value outside int64
+bool ParseNumber(const std::string& text, int64_t& value);
+
 /// Whether @p actual compares to @p expected as @p compare says
 template <typename T>
 constexpr bool Holds(T actual, Compare compare, T expected)

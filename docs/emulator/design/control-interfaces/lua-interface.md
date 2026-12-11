@@ -1668,6 +1668,10 @@ emu.skip_until(0x4010, "gs")         -- the sound card CPU to the cursor (a brea
 -- Frame watches (command-interface.md, "Run until, and frame watches"): rules checked at every frame end
 run_until{text = "PRESS", max_frames = 500}   -- {met, outcome, frames, frame, pc, ms, hit = {reasons, text_line}, text}
 run_until{["if"] = "M(#5C3A)==1", screen = "stable", stable_frames = 50, match = "all"}
+-- Test plans (command-interface.md, "Test plans"): a table, JSON text or a file; the report as a table
+local r = plan_run({version = 1, steps = {{op = "call", pc = "$8000", return_pc = "$7000", tstates = 1000}}})
+print(r.ok, r.completed_steps, r.failure and r.failure.message)
+plan_validate("tests/lives.json")             -- {ok, valid, steps, expanded_steps}
 watch_add{text = "GAME OVER", label = "over"}  -- {id, watch, text}; a hit pauses at that frame end
 watches()                                       -- {count, watches = {...}, text}
 watch_remove(1)                                 -- or watch_remove("all")

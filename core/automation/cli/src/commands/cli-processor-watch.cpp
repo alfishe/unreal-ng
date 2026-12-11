@@ -3,6 +3,7 @@
 
 #include "cli-processor.h"
 
+#include <debugger/plan/plancontrol.h>
 #include <debugger/watch/framewatch.h>
 #include <emulator/emulator.h>
 #include <emulator/emulatorcontext.h>
@@ -132,3 +133,60 @@ void CLIProcessor::HandleWatch(const ClientSession& session, const std::vector<s
     }
     session.SendResponse((outcome.status >= 400 ? "Error: " : "") + outcome.text + NEWLINE);
 }
+
+namespace
+{
+const char* kPlanUsage =
+    "plan run <file|json> [out=<file>]   - run a test plan on the paused machine, one report\n"
+    "plan validate <file|json>           - parse and check it against the machine, run nothing\n"
+    "\n"
+    "A plan is JSON: {\"version\": 1, \"steps\": [...]}. Operations: set, write, fill, port, nextreg, input,\n"
+    "run (tstates, until_pc, until_page), run_frames, run_until, call (pc / symbol, return_pc, tstates), repeat,\n"
+    "let, expect (left, right, compare), expect_regs, expect_memory, expect_screen, read, read_regs, read_state,\n"
+    "capture, checkpoint. The first failing step ends the plan; its report names the step, the repeat path, the\n"
+    "values and the CPU state. Reference: docs/emulator/design/control-interfaces/command-interface.md (plan).\n"
+    "Examples:\n"
+    "  plan run tests/lives.json out=/tmp/report.json\n"
+    "  plan run {\"steps\": [{\"op\": \"call\", \"pc\": \"$8000\", \"return_pc\": \"$7000\", \"tstates\": 9000}]}\n";
+}  // namespace
+
+void CLIProcessor::HandlePlan(const ClientSession& session, const std::vector<std::string>& args)
+{
+    if (args.empty() || args[0] == "help" || args[0] == "-h" || args[0] == "--help")
+    {
+        session.SendResponse(ClientSession::FormatForTerminal(kPlanUsage));
+        return;
+    }
+    const std::string verb = args[0];
+    if (verb != "run" && verb != "validate")
+    {
+        session.SendResponse("Error: plan run|validate <file|json> (see 'plan help')" + std::string(NEWLINE));
+        return;
+    }
+    auto emulator = GetSelectedEmulator(session);
+    if (!emulator)
+    {
+        session.SendResponse("No emulator selected. Use 'select <id>' or 'status' to see available emulators.");
+        return;
+    }
+    // The plan is the rest of the line (inline JSON keeps its blanks); a last out=<file> writes the report
+    std::vector<std::string> words(args.begin() + 1, args.end());
+    std::string out;
+    if (!words.empty() && words.back().rfind("out=", 0) == 0)
+    {
+        out = words.back().substr(4);
+        words.pop_back();
+    }
+    std::string text;
+    for (const std::string& w : words)
+        text += (text.empty() ? "" : " ") + w;
+    if (text.empty())
+    {
+        session.SendResponse("Error: plan " + verb + " needs a file or JSON" + std::string(NEWLINE));
+        return;
+    }
+    const execution::Requester requester = CliRequester(emulator->GetContext());
+    const plan::ControlOutcome outcome = plan::Control(emulator.get(), text, verb == "validate", out, &requester);
+    session.SendResponse((outcome.status == 200 ? "" : "Error: ") + outcome.text + NEWLINE);
+}
+

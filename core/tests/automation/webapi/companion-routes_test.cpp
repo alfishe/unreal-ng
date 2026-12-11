@@ -104,6 +104,8 @@ const std::set<std::string> kDebugRoutes = {
     "POST /network/frame",
     "POST /next/magic-port",
     "POST /next/nextreg",
+    "POST /plan/run",
+    "POST /plan/validate",
     "POST /ports/out",
     "POST /rtc/cells",
     "POST /run_frame",

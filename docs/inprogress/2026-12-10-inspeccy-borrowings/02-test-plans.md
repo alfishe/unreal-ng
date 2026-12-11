@@ -130,6 +130,33 @@ or execution error, never a wrap.
   - The report carries `failed_step` (the expanded index), the path of repeat indices, the step name, the
     expected and actual values, and a bounded `read_state`.
 
+### 5.1 Implementation (step 5, 2026-12-10)
+
+`core/src/debugger/plan/`: `plan.h` (the model, limits, Parse / Validate / Execute / ReportNode / ReportText),
+`planparser.cpp`, `planexecutor.cpp`, `planreport.cpp`, `plancontrol.h/.cpp` (the verb: JSON or a file, the paused
+check, the run-control claim, `out`). Where it differs from the sections above:
+- The plan does not hold the CPU across steps: each run is a direct run of its own and the host-side edits go
+  through the planes' paths (`PortWrite::Write`, `Emulator::EditMemoryFromTool`, `SetRegisterFromTool`), which find
+  the machine paused between them. The paused check comes first, so nothing else drives the machine.
+- `until_pc` / `call` use the `stopsDirectRun` tap (step 5a); the instruction the run starts at is not a stop
+  (`until_pc` equal to PC runs on to the next arrival). `until_page` is a RAM page.
+- `input` takes `{frame, key, hold}` and queues a key schedule (`up` is refused: give `hold`).
+- `expect_screen`: `digest` is `framewatch::ScreenDigestNow` (the run_until digest), `changed` / `unchanged` compare
+  against the plan's start or the previous screen check, `text` is ROM-font OCR.
+- Metrics count from the plan's start (`interrupts`, `missed_interrupts` too). `last_tstates` is set by `run`,
+  `run_frames`, `run_until` and `call`.
+- A key given twice in JSON text keeps its last value (the JSON reader's rule); unknown keys are refused.
+- Not yet: `symbol_slots`, `build` / `expect_build`, `similar`, `spans_reset` / `profile_mark`, `async` jobs and
+  the `plan.progress` topic, a Python unit test (the binding is a few lines over `plan::Control`, as Lua's, which has
+  one).
+
+Tests: `PlanParser_Test` (3), `Plan_Test` (10: validation, execution on in-RAM routines on the Pentagon and the 48K,
+metrics, the failure report), `McpTools_Test.Plan_RunForwardsThePlanAndAnswersTheReportText`,
+`AutomationLua_Test.PlanRunTakesATableAndAnswersTheReport`.
+
+Cost: nothing on any path while no plan runs - the module is called only by the verb; `framewatch::Probe::Digest`
+became a call of the shared `ScreenDigestNow` body (the same code, once per frame only while a screen rule is armed).
+
 ## 6. The report
 
 ```json

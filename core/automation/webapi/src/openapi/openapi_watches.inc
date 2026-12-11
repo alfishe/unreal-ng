@@ -93,4 +93,45 @@
         remove["parameters"][1]["description"] = "The watch id, or all";
         remove["responses"]["200"]["description"] = "{removed: [ids], text}";
         remove["responses"]["404"]["description"] = "No such emulator or watch";
+    
+        // Test plans (docs/inprogress/2026-12-10-inspeccy-borrowings/02-test-plans.md, watch_api.cpp)
+        auto planBody = [](Json::Value& o) {
+            Json::Value& schema = o["requestBody"]["content"]["application/json"]["schema"];
+            schema["type"] = "object";
+            schema["properties"]["plan"]["type"] = "object";
+            schema["properties"]["plan"]["description"] =
+                "The plan: {version: 1, steps: [...]}. Operations: set, write, fill, port, nextreg, input, run "
+                "(tstates, until_pc, until_page), run_frames, run_until, call (pc / symbol, return_pc, tstates), repeat, "
+                "let, expect (left, right, compare eq|ne|lt|le|gt|ge), expect_regs, expect_memory, expect_screen, read, "
+                "read_regs, read_state, capture, checkpoint. Operands: numbers, {register}, {addr|page+offset|symbol, "
+                "type, mask, add}, {saved}, {metric: last_tstates|tstates|frames|interrupts|missed_interrupts|"
+                "span:<name>.<count|max|median|p95|over_budget>}";
+            schema["properties"]["path"]["type"] = "string";
+            schema["properties"]["path"]["description"] = "A plan file on the emulator's host instead of plan";
+        };
+        Json::Value& planRun = op("/api/v1/emulator/{id}/plan/run", "post");
+        planRun["summary"] = "Run a test plan on the paused machine, one report";
+        planRun["description"] =
+            "Ordered steps against one paused machine: host-side edits (no guest T-states), direct runs with a T-state "
+            "budget, routine calls that stop at their return (return_pc with SP back), repeats, comparisons. The whole "
+            "plan is validated first; an invalid plan changes nothing. The first failing step ends the plan: the "
+            "report names it (failed_step, repeat_path, the values, the CPU state). A long call: it runs on the "
+            "long-call pool.";
+        planBody(planRun);
+        planRun["requestBody"]["content"]["application/json"]["schema"]["properties"]["out"]["type"] = "string";
+        planRun["requestBody"]["content"]["application/json"]["schema"]["properties"]["out"]["description"] =
+            "Also write the report's JSON to this file";
+        planRun["responses"]["200"]["description"] =
+            "{ok, completed_steps, tstates, frames, observations, artifacts, failed_step?, failure?: {op, name?, "
+            "repeat_path, message, comparison?, actual?, expected?, detail?, state}, text}";
+        planRun["responses"]["400"]["description"] = "An invalid plan (nothing ran): {ok: false, error, code, text}";
+        planRun["responses"]["409"]["description"] = "The machine is running, or run control is held by another surface";
+
+        Json::Value& planValidate = op("/api/v1/emulator/{id}/plan/validate", "post");
+        planValidate["summary"] = "Check a test plan against the machine, run nothing";
+        planValidate["description"] = "Parses the plan and checks symbols, pages, the model, artifact paths and the "
+                                      "snapshot format, as plan/run does before its first step";
+        planBody(planValidate);
+        planValidate["responses"]["200"]["description"] = "{ok, valid, steps, expanded_steps, text}";
+        planValidate["responses"]["400"]["description"] = "The first error: {ok: false, error, code, text}";
     }

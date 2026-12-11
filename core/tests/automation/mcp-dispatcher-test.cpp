@@ -261,11 +261,11 @@ TEST_F(McpDispatcher_Test, ToolsList_ContainsAllTwentySixTools)
 
     const Json::Value& tools = response["result"]["tools"];
     ASSERT_TRUE(tools.isArray());
-    EXPECT_EQ(tools.size(), 31u);
+    EXPECT_EQ(tools.size(), 32u);
 
     const char* expected[] = {"emulator_manage",  "load_software",     "control_execution", "inspect_state",
                               "type_input",       "mouse_input",       "joystick_input",    "time_travel",       "manage_symbols",    "asm_source",
-                              "signature_info",
+                              "signature_info",   "plan",
                               "debug_code",       "analyze_performance", "capture_media",  "search_api",
                               "invoke_api",       "media",             "rzx_playback",      "memory_access",     "bus_analyzer",
                               "device_history",   "jobs",

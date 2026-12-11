@@ -1,5 +1,6 @@
 #include "checks.h"
 
+#include <cctype>
 #include <limits>
 
 namespace checks
@@ -24,6 +25,53 @@ std::string SplitComparison(const std::string& text, Compare& compare)
     }
     compare = Compare::Eq;
     return text;
+}
+
+bool ParseNumber(const std::string& text, int64_t& value)
+{
+    std::string digits = text;
+    bool negative = false;
+    int base = 10;
+    if (!digits.empty() && digits[0] == '-')
+    {
+        negative = true;
+        digits.erase(0, 1);
+    }
+    if (!digits.empty() && (digits[0] == '$' || digits[0] == '#'))
+    {
+        digits.erase(0, 1);
+        base = 16;
+    }
+    else if (digits.size() > 2 && digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X'))
+    {
+        digits.erase(0, 2);
+        base = 16;
+    }
+    else if (digits.size() > 1 && (digits.back() == 'h' || digits.back() == 'H'))
+    {
+        digits.pop_back();
+        base = 16;
+    }
+    if (digits.empty() || digits.size() > 19)
+        return false;
+    uint64_t magnitude = 0;
+    for (const char c : digits)
+    {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if (base == 16 ? !std::isxdigit(u) : !std::isdigit(u))
+            return false;
+        const uint64_t digit = std::isdigit(u) ? u - '0' : (std::tolower(u) - 'a' + 10);
+        if (magnitude > (std::numeric_limits<uint64_t>::max() - digit) / base)
+            return false;
+        magnitude = magnitude * base + digit;
+    }
+    const uint64_t limit = negative ? uint64_t(std::numeric_limits<int64_t>::max()) + 1
+                                    : uint64_t(std::numeric_limits<int64_t>::max());
+    if (magnitude > limit)
+        return false;
+    value = negative ? (magnitude == limit ? std::numeric_limits<int64_t>::min() : -static_cast<int64_t>(magnitude))
+                     : static_cast<int64_t>(magnitude);
+    return true;
 }
 
 bool ParseCompareName(const std::string& name, Compare& compare)

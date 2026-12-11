@@ -2,6 +2,9 @@
 // One group of registerType (lua_emulator.h): each group in a file of its own, so they compile in parallel
 #include "emulator/lua_emulator.h"
 
+#include "debugger/plan/plancontrol.h"
+#include "emulator/state/statenodejson.h"
+
 void LuaEmulator::RegisterDiskAndTape(sol::state& lua)
 {
     lua.set_function("disk_get_path", [this](int drive) -> std::string {
@@ -262,6 +265,26 @@ void LuaEmulator::RegisterDiskAndTape(sol::state& lua)
     // "notify"} -> {ok, id, watch}; watches() -> {count, watches}; watch_remove(id | "all")
     lua.set_function("run_until", [this](sol::this_state ts, sol::optional<sol::table> opts) {
         return RunUntil(sol::state_view(ts), opts);
+    });
+    // Test plans (docs/inprogress/2026-12-10-inspeccy-borrowings/02-test-plans.md): plan_run(table | json | path
+    // [, out]) -> the report table {ok, completed_steps, tstates, frames, observations, artifacts, failed_step?,
+    // failure?} or {ok = false, error}; plan_validate(...) parses and checks it, runs nothing
+    const auto planCall = [this](sol::this_state ts, const sol::object& planArg, const sol::optional<std::string>& out,
+                                 bool validateOnly) -> sol::object {
+        Emulator* emulator = effectiveEmulator();
+        std::string text;
+        if (planArg.get_type() == sol::type::table)
+            text = StateNodeToJsonText(LuaToStateNode(planArg));
+        else if (planArg.get_type() == sol::type::string)
+            text = planArg.as<std::string>();
+        const plan::ControlOutcome outcome = plan::Control(emulator, text, validateOnly, out.value_or(""));
+        return StateNodeToLua(ts, outcome.body);
+    };
+    lua.set_function("plan_run", [planCall](sol::this_state ts, sol::object planArg, sol::optional<std::string> out) {
+        return planCall(ts, planArg, out, false);
+    });
+    lua.set_function("plan_validate", [planCall](sol::this_state ts, sol::object planArg) {
+        return planCall(ts, planArg, sol::nullopt, true);
     });
     lua.set_function("watch_add", [this](sol::this_state ts, sol::optional<sol::table> opts) {
         Emulator* emulator = effectiveEmulator();

@@ -30,7 +30,9 @@
 #include <optional>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
+#include <debugger/plan/plancontrol.h>
 #include <emulator/emulator.h>
+#include <emulator/state/statenodejson.h>
 #include <emulator/io/ide/cdaudiocontrol.h>
 #include <emulator/io/controllers/controllercontrol.h>
 #include <emulator/actions/actionregistry.h>
@@ -3614,6 +3616,28 @@ namespace PythonBindings
             .def("run_until", [](Emulator& self, py::kwargs kwargs) { return PythonRunUntil(self, kwargs); },
                  "Run whole frames until the rules hold at a frame end: condition / text / screen / stable_frames / "
                  "event / match / max_frames / breakpoints; dict with met, outcome, frames, frame, hit, text")
+            // Test plans (docs/inprogress/2026-12-10-inspeccy-borrowings/02-test-plans.md): plan_run(dict | json |
+            // path, out="") -> the report dict; plan_validate(...) parses and checks it, runs nothing. The GIL is free
+            // while the plan runs
+            .def("plan_run", [](Emulator& self, py::object planArg, const std::string& out) {
+                execution::script::Check(self, execution::Origin::Python);
+                const std::string text = py::isinstance<py::str>(planArg) ? planArg.cast<std::string>()
+                                                                           : StateNodeToJsonText(PyToStateNode(planArg));
+                plan::ControlOutcome outcome;
+                {
+                    py::gil_scoped_release release;
+                    outcome = plan::Control(&self, text, false, out);
+                }
+                return StateNodeToPy(outcome.body);
+            }, "Run a test plan (a dict, JSON text or a file path) on the paused machine: dict with ok, completed_steps, "
+               "tstates, frames, observations, artifacts, failed_step and failure on a failure, or ok False and error",
+               py::arg("plan"), py::arg("out") = "")
+            .def("plan_validate", [](Emulator& self, py::object planArg) {
+                const std::string text = py::isinstance<py::str>(planArg) ? planArg.cast<std::string>()
+                                                                           : StateNodeToJsonText(PyToStateNode(planArg));
+                return StateNodeToPy(plan::Control(&self, text, true).body);
+            }, "Parse a test plan and check it against the machine; runs nothing: dict with ok, valid, steps, "
+               "expanded_steps, or ok False and error", py::arg("plan"))
             .def("watch_add", [](Emulator& self, py::kwargs kwargs) {
                 return WatchOutcomePy(framewatch::AddWatch(self.GetContext(), WatchKwargsPy(kwargs)));
             }, "Arm a frame watch on the running machine (the run_until rules plus label, then=pause|notify, once)")

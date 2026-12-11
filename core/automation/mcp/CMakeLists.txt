@@ -29,6 +29,8 @@ add_library(automation_mcp_core STATIC
     src/mcp-asm.cpp
     src/mcp-signature.h
     src/mcp-signature.cpp
+    src/mcp-plan.h
+    src/mcp-plan.cpp
     src/mcp-analysis.h
     src/mcp-analysis.cpp
     src/mcp-media.h

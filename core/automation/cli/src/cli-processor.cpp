@@ -101,6 +101,7 @@ CLIProcessor::CLIProcessor() : _emulator(nullptr), _isFirstCommand(true)
                         {"skip_until", &CLIProcessor::HandleSkipUntil},  // Fast-forward until PC reaches target
                         {"card_run_to", &CLIProcessor::HandleCardRunTo},  // A card CPU to a cycle, INT, command, main T
                         {"run_until", &CLIProcessor::HandleRunUntil},    // Whole frames until a frame watch's rules hold
+                        {"plan", &CLIProcessor::HandlePlan},             // Test plans: run / validate a JSON plan
                         {"watch", &CLIProcessor::HandleWatch},           // Armed frame watches: add, list, del
                         {"watches", &CLIProcessor::HandleWatch},         // Alias for watch (list by default)
                         {"run_tstates", &CLIProcessor::HandleRunTStates},        // Run N t-states
@@ -722,6 +723,7 @@ void CLIProcessor::HandleHelp(const ClientSession& session, const std::vector<st
     oss << "  card_run_to <cycle N|int|command|main_t N> [--cpu gs|ms] - Run the sound card CPU to card cycle N of the" << NEWLINE;
     oss << "                                  frame, its next interrupt, the host's next command, or main T N" << NEWLINE;
     oss << "  run_until key=value ...       - Frames until if= / text= / screen= / event= holds ('run_until help')" << NEWLINE;
+    oss << "  plan run|validate <file|json> - A test plan: steps, runs, checks, one report ('plan help')" << NEWLINE;
     oss << "  watch add|list|del            - Armed frame watches: a hit pauses and is pushed as watch_hit" << NEWLINE;
     oss << "  pace [show|presets|set <preset> [ms]|interval <ms>|next|prev|start|stop|toggle|step] - Run at a pace (25 / 5 / 1 fps, a frame, lines, an instruction per interval); stops at a breakpoint" << NEWLINE;
     oss << "  memory <addr> - View memory at address" << NEWLINE;

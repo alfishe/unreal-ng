@@ -1161,3 +1161,40 @@ TEST(AutomationLuaCardPositions_Test, CardMovesAnswerTheirReplies)
         lua.stop();
     }
 }
+
+/// plan_run / plan_validate (docs/inprogress/2026-12-10-inspeccy-borrowings/02-test-plans.md): a Lua table runs as a
+/// plan, the report comes back as a table; an invalid plan answers ok false with the error
+TEST_F(AutomationLua_Test, PlanRunTakesATableAndAnswersTheReport)
+{
+    EmulatorManager* manager = EmulatorManager::GetInstance();
+    struct RemoveAll
+    {
+        EmulatorManager* manager;
+        ~RemoveAll()
+        {
+            for (const auto& emulatorId : manager->GetEmulatorIds())
+                manager->RemoveEmulator(emulatorId);
+        }
+    } removeAll{manager};
+    auto emulator = manager->CreateEmulatorWithModelAndRAM("lua-plan", "PENTAGON", 128, LoggerLevel::LogError);
+    ASSERT_TRUE(emulator);
+    manager->SetSelectedEmulatorId(emulator->GetId());
+
+    std::string message;
+    std::string output;
+    ASSERT_TRUE(_lua.executeCode(
+        "local r = plan_run({version = 1, steps = {"
+        "  {op = 'write', addr = '$9000', hex = '2A'},"
+        "  {op = 'let', name = 'v', value = {addr = '$9000'}},"
+        "  {op = 'expect', left = {saved = 'v'}, right = 42}}}); "
+        "print(r.ok, r.completed_steps, r.observations[1].value)",
+        message, output))
+        << message;
+    EXPECT_EQ(output, "true\t3\t42\n");
+
+    output.clear();
+    ASSERT_TRUE(_lua.executeCode("local r = plan_validate('{\"steps\": [{\"op\": \"fly\"}]}'); print(r.ok, r.error)",
+                                 message, output))
+        << message;
+    EXPECT_EQ(output.rfind("false\tplan steps[0]: unknown op 'fly'", 0), 0u) << output;
+}

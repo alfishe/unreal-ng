@@ -711,6 +711,68 @@ by default, `all`: every rule at the same frame end).
 Python takes `condition=` for `if` (a keyword); MCP takes `condition` too and sends it as `if`. CLI values with spaces
 are quoted (`text="GAME OVER"`); a bare number is `max_frames`.
 
+#### Test plans (`plan`)
+
+A plan is a JSON list of steps run in one go against one paused machine, answered by one report
+([design](../../../inprogress/2026-12-10-inspeccy-borrowings/02-test-plans.md), `core/src/debugger/plan/`). It
+replaces the round trips of poke, run, read, compare: a routine called 60 times with its T-states checked is one
+call.
+
+```json
+{"version": 1, "steps": [
+  {"op": "write", "addr": "$9000", "hex": "00"},
+  {"op": "repeat", "count": 60, "steps": [{"op": "call", "pc": "$8000", "return_pc": "$7000", "tstates": 1000}]},
+  {"op": "expect", "name": "counter", "left": {"addr": "$9000"}, "right": 60},
+  {"op": "expect", "left": {"metric": "last_tstates"}, "right": 31, "compare": "le"}]}
+```
+
+| Operation | Fields | Meaning |
+| :--- | :--- | :--- |
+| `set` | `registers {name: value}` | registers in the given order (names as the debugger's: pairs, bytes, shadows `AF'`, `I`, `R`, `IM`, `IFF1`, `IFF2`) |
+| `write`, `expect_memory` | `addr`, or `page` + `offset` (`kind` `ram` / `rom`), or `symbol`; `hex` | a tool edit (no guest T-states; recorded by TTD) / an exact compare, the failure shows 32 bytes from the first mismatch |
+| `fill`, `read` | as `write`, `length` (+ `value` for `fill`) | |
+| `port` | `port`, `value` | an OUT through the machine's decoder with its side effects (paging, AY, border), no guest T-states |
+| `nextreg` | `index`, `value` | the Next only |
+| `input` | `events [{frame, key, hold?}]` | queued as a key schedule the next runs play |
+| `run` | `tstates`, `until_pc?`, `until_page?` (RAM page), `breakpoints?` | a direct run; `until_pc` stops before that instruction (a tap that ends a direct run, not a breakpoint); not reached in the budget fails |
+| `run_frames` | `frames`, `breakpoints?` | whole frames |
+| `run_until` | the frame-watch rules (`if`, `text`, `screen`, `stable_frames`, `event`, `match`), `max_frames?` | as `run_until`; not met fails |
+| `call` | `pc` or `symbol`, `return_pc`, `tstates`, `breakpoints?` | pushes `return_pc`, sets PC, runs until PC = `return_pc` with SP back where it was (a deeper pass goes on); out of budget fails |
+| `repeat` | `count`, `steps` | nested, at most 8 levels; at most 100,000 expanded steps |
+| `let` | `name`, `value` (operand) | a saved baseline |
+| `expect` | `left`, `right` (operands), `compare` (`eq` default, `ne`, `lt`, `le`, `gt`, `ge`) | |
+| `expect_regs` | `registers` | exact |
+| `expect_screen` | `digest` / `changed: true` / `unchanged: true` / `text` | the frame-watch digest (changed against the plan's start or the last screen check), ROM-font OCR |
+| `read_regs`, `read_state` | | observations: the registers; pc, sp, the page at pc, the registers, 8 stack words |
+| `capture` | `path`, `mode` (`live` default, `completed`) | a PNG |
+| `checkpoint` | `path` (no extension: the best format the machine has) | a snapshot |
+
+Operands: a number (JSON or text in any notation: `$8000`, `#8000`, `0x8000`, `8000h`), `{"register": "A"}`,
+`{"addr" | "page"+"offset" | "symbol", "type"}` (memory as `u8` (default), `u16le`, `u32le`, `i8`, `i16le`, `i32le`,
+`u16be`; a `symbol` without `type` is the symbol's value), `{"saved": "name"}`, `{"metric": ...}`; objects take
+`mask` and `add` (an overflow fails, never wraps). Metrics, all counted from the plan's start: `last_tstates` (the
+last `run` / `call` / `run_frames` / `run_until`; a call's body and its RET), `tstates`, `frames`, `interrupts`
+(accepted), `missed_interrupts` (as `state interrupts` counts them), `span:<section>.<count|max|median|p95|over_budget>`
+(the section timer). Every step takes a `name`, which labels its observation and its failure.
+
+- **Validated first**: fields (an unknown one is an error), ranges, the nesting, symbols, pages, the model, the
+  artifact folders and paths written twice. An invalid plan changes nothing (400 with the first error).
+- **The machine must be paused** (or never started): a plan on a running machine is refused (409), as is one while
+  another surface holds run control.
+- **The first failing step ends the plan.** The report: `ok`, `completed_steps`, `tstates`, `frames`,
+  `observations` (`let`, `read*`), `artifacts`, and on failure `failed_step` (the expanded index) and `failure`
+  (`op`, `name`, `repeat_path`, `message`, `comparison`, `actual`, `expected`, `detail`, `state`). The text form is
+  one summary line and one line per observation.
+- Not yet: `symbol_slots`, build identity (`build` / `expect_build`), `expect_screen` `similar`, `spans_reset` /
+  `profile_mark`, the `plan.progress` topic and `async` jobs.
+
+| Verb | CLI | WebAPI | MCP `plan` | Python | Lua |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| run a plan | `plan run <file\|json> [out=<file>]` | `POST /plan/run` `{plan \| path, out?}` | `action: run`, `plan` or `path`, `out?` | `emu.plan_run(dict\|json\|path, out="")` | `plan_run(table\|json\|path [, out])` |
+| validate a plan | `plan validate <file\|json>` | `POST /plan/validate` `{plan \| path}` | `action: validate` | `emu.plan_validate(...)` | `plan_validate(...)` |
+
+WebSocket: the routes as `call`s.
+
 ### 3. State Inspection
 
 Commands to view and analyze the internal state of the selected emulator instance. Essential for debugging, reverse engineering, and understanding program behavior.
