@@ -12,8 +12,9 @@ file(STRINGS fuzzone.h UNREAL_CORE_FUZZ_LINE REGEX "^    X\\(")
 string(REGEX MATCHALL "X\\(([a-z0-9]+)\\)" UNREAL_CORE_FUZZ_ITEMS "${UNREAL_CORE_FUZZ_LINE}")
 foreach (item ${UNREAL_CORE_FUZZ_ITEMS})
     string(REGEX REPLACE "X\\(([a-z0-9]+)\\)" "\\1" target "${item}")
-    add_executable(unreal-core-fuzz-${target} fuzzer.cpp fuzzone.cpp)
-    target_compile_definitions(unreal-core-fuzz-${target} PRIVATE UNREAL_CORE_FUZZ_TARGET=${target})
+    add_executable(unreal-core-fuzz-${target} fuzzer.cpp fuzzone.cpp fdcfuzz.cpp)
+    # _CODE_UNDER_TEST: the controller targets drive WD1793 / uPD765 through their CUT wrappers, as core-tests does
+    target_compile_definitions(unreal-core-fuzz-${target} PRIVATE UNREAL_CORE_FUZZ_TARGET=${target} _CODE_UNDER_TEST)
     target_link_libraries(unreal-core-fuzz-${target} PRIVATE core)
     target_link_options(unreal-core-fuzz-${target} PRIVATE -fsanitize=fuzzer)
     add_dependencies(unreal-core-fuzz-${target} runtime-data)  # the machine targets' ROMs and configs, as core-tests

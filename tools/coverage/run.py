@@ -128,7 +128,7 @@ def fuzz(minutes, jobs):
         os.makedirs(corpus, exist_ok=True)
         seeds = fuzzrun.seed(t)
         cmd = [fuzz_binary(t), corpus, seeds, '-max_total_time=%d' % (minutes * 60), '-timeout=20',
-               '-rss_limit_mb=4096', '-max_len=%d' % fuzzrun.max_len(seeds), '-print_final_stats=0',
+               '-rss_limit_mb=4096', '-max_len=%d' % fuzzrun.max_len(t, seeds), '-print_final_stats=0',
             '-artifact_prefix=' + os.path.join(OUT, 'fuzz-artifacts', t) + '-']
         os.makedirs(os.path.join(OUT, 'fuzz-artifacts'), exist_ok=True)
         while len(running) >= jobs:

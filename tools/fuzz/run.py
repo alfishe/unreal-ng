@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""libFuzzer runs of the loaders: build, seed, fuzz every target at once, one summary.
+"""libFuzzer runs of the loaders and the floppy controllers: build, seed, fuzz every target at once, one summary.
 
     tools/fuzz/run.py                          # configure (once), build, 10 minutes on every target
     tools/fuzz/run.py --minutes 60 --fork 2 tzx scp
@@ -7,7 +7,8 @@
 
 Targets: the disk formats of unreal-disk (unreal-disk-fuzz-<target>: trd scl hobeta fdi udi td0 dsk mgt img rawpc pro
 mb02 mdos hfe scp hdd) and the core's loaders (unreal-core-fuzz-<target>: tap tzx rzx spg zxp nex szx without a
-machine; sna z80 szxload nexload spgload into machines made once per process). The entries:
+machine; sna z80 szxload nexload spgload into machines made once per process; wd1793 upd765: port traffic into the
+floppy controllers, no seed files, inputs up to 4 KB). The entries:
 core/src/3rdparty/unreal-disk/fuzz/fuzzone.h, core/fuzz/fuzzone.h. Guide: core/fuzz/README.md.
 
 The build directory is cmake-build-fuzz of this checkout: clang, -DSANITIZE=address,undefined,fuzzer-no-link,
@@ -42,7 +43,8 @@ OUT = os.path.join(ROOT, 'scratch', 'fuzz')
 
 DISK = ['trd', 'scl', 'hobeta', 'fdi', 'udi', 'td0', 'dsk', 'mgt', 'img', 'rawpc', 'pro', 'mb02', 'mdos', 'hfe', 'scp',
         'hdd']
-CORE = ['tap', 'tzx', 'rzx', 'spg', 'zxp', 'nex', 'szx', 'sna', 'z80', 'szxload', 'nexload', 'spgload']
+CORE = ['tap', 'tzx', 'rzx', 'spg', 'zxp', 'nex', 'szx', 'sna', 'z80', 'szxload', 'nexload', 'spgload', 'wd1793',
+        'upd765']
 
 # The seeds of each target: file name patterns under testdata/ (fnmatch, case-insensitive), or the files themselves
 SEEDS = {
@@ -53,7 +55,10 @@ SEEDS = {
     'tap': ['*.tap'], 'tzx': ['*.tzx'], 'rzx': ['*.rzx'], 'spg': ['*.spg'], 'zxp': ['*.zxp'], 'nex': ['*.nex'],
     'szx': ['*.szx'], 'sna': ['*.sna'], 'z80': ['*.z80'], 'szxload': ['*.szx'], 'nexload': ['*.nex'],
     'spgload': ['*.spg'],
+    'wd1793': [], 'upd765': [],  # the input is port traffic (core/fuzz/fdcfuzz.h): libFuzzer starts from nothing
 }
+# The input length of the targets whose input is not a file: a step takes a few bytes, 4 KB is a run of ~1000 steps
+STREAM_LEN = {'wd1793': 4096, 'upd765': 4096}
 FLUX = ['hfe', 'scp']  # no files of these in testdata/: TRD seeds converted by zxdisk
 MAX_SEEDS = 60
 MAX_SEED_BYTES = 4 << 20
@@ -114,6 +119,8 @@ def seed(target):
     os.makedirs(folder, exist_ok=True)
     testdata = os.path.join(ROOT, 'testdata')
     patterns = SEEDS['trd'] if target in FLUX else SEEDS[target]
+    if not patterns:
+        return folder
     files = []
     for path in sorted(glob.glob(os.path.join(testdata, '**', '*'), recursive=True)):
         rel = os.path.relpath(path, testdata).lower()
@@ -130,7 +137,9 @@ def seed(target):
     return folder
 
 
-def max_len(seeds):
+def max_len(target, seeds):
+    if target in STREAM_LEN:
+        return STREAM_LEN[target]
     sizes = [os.path.getsize(p) for p in glob.glob(os.path.join(seeds, '*'))]
     return min(max(sizes + [1 << 20]), MAX_SEED_BYTES)
 
@@ -181,7 +190,7 @@ def main():
         for sub in ('corpus', 'artifacts'):
             os.makedirs(os.path.join(base, sub), exist_ok=True)
         cmd = ['nice', '-n', '10', binary(t), os.path.join(base, 'corpus'), seeds,
-               '-artifact_prefix=' + os.path.join(base, 'artifacts') + '/', '-max_len=%d' % max_len(seeds),
+               '-artifact_prefix=' + os.path.join(base, 'artifacts') + '/', '-max_len=%d' % max_len(t, seeds),
                '-max_total_time=%d' % int(args.minutes * 60), '-timeout=20', '-rss_limit_mb=4096',
                '-print_final_stats=1']
         if args.fork > 1:

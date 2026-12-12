@@ -1,5 +1,7 @@
 #include "fuzzone.h"
 
+#include "fdcfuzz.h"
+
 #include "emulator/emulator.h"
 #include "emulator/emulatormanager.h"
 #include "loaders/nex/loadernex.h"
@@ -12,6 +14,8 @@
 #include "loaders/tape/loader_tap.h"
 #include "loaders/tape/loader_tzx.h"
 
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <span>
@@ -62,6 +66,18 @@ void ApplyOnEveryModel(const uint8_t* data, size_t size, const char* extension)
             machine->ApplySnapshotData(bytes, extension, error);
         }
     }
+}
+
+/// The step limit of a controller input: libFuzzer's inputs (up to 4 KB) end before it, a longer saved one is cut
+constexpr size_t kControllerSteps = 8192;
+
+/// A controller run that left an image inconsistent: abort, as a sanitizer does, with what broke
+void AbortOn(const char* target, const std::string& error)
+{
+    if (error.empty())
+        return;
+    fprintf(stderr, "%s: %s\n", target, error.c_str());
+    std::abort();
 }
 }  // namespace
 
@@ -175,6 +191,18 @@ void One(Target target, const uint8_t* data, size_t size)
             if (Emulator* tsl = Machine(LoaderSPG::kModel))
                 LoaderSPG::Commit(tsl->GetContext(), image, error);
         }
+        break;
+    }
+    case Target::wd1793:
+    {
+        fdcfuzz::BytesSource source(data, size);
+        AbortOn("wd1793", fdcfuzz::RunWD1793(source, kControllerSteps));
+        break;
+    }
+    case Target::upd765:
+    {
+        fdcfuzz::BytesSource source(data, size);
+        AbortOn("upd765", fdcfuzz::RunUPD765(source, kControllerSteps));
         break;
     }
     }

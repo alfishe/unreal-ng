@@ -214,8 +214,9 @@ else()
 endif()
 
 set (SOURCES "${CORE_CPP_FILES};${TEST_CPP_FILES};${GOOGLETEST_FILES}")
-# The loaders' libFuzzer entry (core/fuzz): loaders/fuzzreplay_test.cpp runs the targets' saved inputs through it
-list(APPEND SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../fuzz/fuzzone.cpp)
+# The libFuzzer entry (core/fuzz): loaders/fuzzreplay_test.cpp runs the targets' saved inputs through it; its floppy
+# controller driver (fdcfuzz.cpp) also runs the long-tier WD1793 / uPD765 fuzzes from seeds
+list(APPEND SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../fuzz/fuzzone.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../fuzz/fdcfuzz.cpp)
 message("TESTS:${TEST_CPP_FILES}")
 message("SOURCES:${SOURCES}")
 

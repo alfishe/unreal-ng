@@ -52,7 +52,15 @@ extra copies of functions llvm-cov reads through another record. Run it again if
 ## Where it stood (2026-12-11, disk code)
 
 Tests 81.1 % of the lines and 71.4 % of the branches; with 10 minutes of fuzzing per target 82.8 % / 73.7 %, 3709
-lines unreached. Most unreached: `wd1793.cpp` 488 lines (the fuzzers never reach the controller: no target drives
-it), `diskfs.cpp` 345, `loader_trd.cpp` 234, `isdosfs.cpp` 215, `loader_scp.cpp` 176, `wd1793.h` 171,
-`mfm_parser.h` 136 (debug dumps and the validator's report). Functions no test calls include
+lines unreached. Most unreached: `wd1793.cpp` 488 lines (no fuzz target drove the controller then, and these runs
+leave out the long tier with its port-traffic fuzzes), `diskfs.cpp` 345, `loader_trd.cpp` 234, `isdosfs.cpp` 215,
+`loader_scp.cpp` 176, `wd1793.h` 171, `mfm_parser.h` 136 (debug dumps and the validator's report). Functions no test calls include
 `WD1793::processWriteCRC` and `WD1793::hasSectorOnCurrentTrack`.
+
+The floppy controllers (`--paths core/src/emulator/io/fdc`, 2026-12-12), after the fuzz targets `wd1793` / `upd765`:
+the tests 82.6 % of the lines, with 30 minutes of fuzzing per target 85.2 %; the long tier (`UNREAL_LONG_TESTS=1`, the
+same steps from seeds) 87.0 %, 87.2 % with the fuzz inputs. `wd1793.cpp` 90.1 %, `upd765.cpp` 97.7 % (from 88.4 % and
+95.2 % before the targets and the steps they added). What stays unreached in `wd1793.cpp` is mostly its debug dumps
+(`dump*`), defensive checks behind `isReady()` and two functions nothing calls: no transition enters `S_WRITE_CRC`
+(`processWriteCRC`), no caller has `hasSectorOnCurrentTrack`. A line counted 18446744073709551614 times in the LCOV
+is a counter llvm derived by subtraction gone negative, not a hit.
