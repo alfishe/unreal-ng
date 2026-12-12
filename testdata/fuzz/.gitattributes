@@ -1,0 +1,3 @@
+# Fuzz inputs are bytes, never text: no line-ending normalization
+* -text
+.gitattributes text

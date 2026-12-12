@@ -107,10 +107,11 @@ protected:
 
         const size_t bytes = device->getRenderedSamplesThisFrame() * AUDIO_CHANNELS * sizeof(int16_t);
         std::vector<uint8_t> raw(bytes);
-        memcpy(raw.data(), device->getChipBuffer(chip), bytes);
+        if (bytes)  // a frame with no samples: memcpy / memcmp of 0 bytes from a null buffer is undefined (UBSan)
+            memcpy(raw.data(), device->getChipBuffer(chip), bytes);
 
         sound.handleFrameEnd();
-        return memcmp(raw.data(), device->getChipBuffer(chip), bytes) == 0;
+        return bytes == 0 || memcmp(raw.data(), device->getChipBuffer(chip), bytes) == 0;
     }
 
     void RunFrames(SoundManager& sound, int frames)

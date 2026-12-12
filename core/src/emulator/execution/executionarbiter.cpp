@@ -777,6 +777,12 @@ Intent ExecutionArbiter::CurrentIntent() const
     return _intent;
 }
 
+uint64_t ExecutionArbiter::IntentSeq() const
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    return _intentSeq;
+}
+
 Phase ExecutionArbiter::CurrentPhase() const
 {
     std::lock_guard<std::mutex> lock(_mutex);

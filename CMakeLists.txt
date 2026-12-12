@@ -328,6 +328,9 @@ endif()
 # Core Library
 # ========================================
 message(STATUS ">>> Building core library")
+if (UNREAL_FUZZ)
+	set(UNREAL_DISK_FUZZ ON CACHE BOOL "" FORCE)  # one fuzz build gives the disk targets too
+endif ()
 add_subdirectory(core/src)
 
 # ========================================
@@ -433,6 +436,15 @@ if (TESTS)
 	message(STATUS ">>> Building tests")
 	add_subdirectory(core/tests EXCLUDE_FROM_ALL)
 endif (TESTS)
+
+# ========================================
+# libFuzzer targets of the loaders (Opt-in, clang): unreal-core-fuzz-<target> (core/fuzz) and unreal-disk-fuzz-<target>
+# (core/src/3rdparty/unreal-disk/fuzz). Configure with -DSANITIZE=address,undefined,fuzzer-no-link: core/fuzz/README.md
+# ========================================
+option(UNREAL_FUZZ "Build the libFuzzer targets of the loaders (clang)" OFF)
+if (UNREAL_FUZZ)
+	add_subdirectory(core/fuzz)
+endif (UNREAL_FUZZ)
 
 # ========================================
 # Benchmarks (Opt-in)

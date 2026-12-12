@@ -22,10 +22,43 @@
 #include <emulator/platform.h>
 #include <emulator/video/screen.h>       // Screen::GetFramebufferData (framebuffer digest)
 
+#include <cstring>
 #include <filesystem>
 #include <sstream>
 
 namespace ttd {
+
+namespace {
+
+/// Digest of the megabytes a frame's RAM and framebuffer hold (2 MB of RAM and a 1.3 MB framebuffer on a Next). The
+/// harness compares these digests only with each other (the live run against the TTD's checkpoints), never with the
+/// engine's own hashes, so it need not be the engine's byte-serial FNV-1a (HashCombine), which took a sixth of a Next
+/// seek test: four independent 64-bit lanes, a word per lane and step. Seeded, so pages chain like HashCombine
+uint64_t BulkDigest(uint64_t seed, const uint8_t* data, size_t size)
+{
+    constexpr uint64_t kMul = 0x9E3779B97F4A7C15ull;
+    uint64_t lanes[4] = {seed ^ 0x243F6A8885A308D3ull, seed ^ 0x13198A2E03707344ull, seed ^ 0xA4093822299F31D0ull,
+                         seed ^ 0x082EFA98EC4E6C89ull};
+    size_t i = 0;
+    for (; i + 32 <= size; i += 32)
+    {
+        for (size_t lane = 0; lane < 4; lane++)
+        {
+            uint64_t word;
+            std::memcpy(&word, data + i + 8 * lane, sizeof(word));
+            const uint64_t mixed = (lanes[lane] ^ word) * kMul;
+            lanes[lane] = (mixed << 29) | (mixed >> 35);
+        }
+    }
+    uint64_t h = static_cast<uint64_t>(size) * kMul;
+    for (const uint64_t lane : lanes)
+        h = (h ^ lane) * kMul;
+    for (; i < size; i++)
+        h = (h ^ data[i]) * 0x100000001B3ull;
+    return h ^ (h >> 32);
+}
+
+}  // namespace
 
 // =====================================================================
 // DivergenceHistory
@@ -170,7 +203,7 @@ DivergenceHistory TTDDivergenceHarness::ExtractHashesFromTimeline()
                 const uint16_t pages = std::min<uint16_t>(ttd->GetModelRamPages(),
                                                           static_cast<uint16_t>(ram.size() / PAGE_SIZE));
                 for (uint16_t p = 0; p < pages; ++p)
-                    ram_digest = HashCombine(ram_digest, ram.data() + size_t(p) * PAGE_SIZE, PAGE_SIZE);
+                    ram_digest = BulkDigest(ram_digest, ram.data() + size_t(p) * PAGE_SIZE, PAGE_SIZE);
             }
         }
         f.ramDigest = ram_digest;
@@ -411,7 +444,7 @@ uint64_t TTDDivergenceHarness::HashFramebuffer() const
     if (!buf || size == 0)
         return 0;
 
-    return HashBytes(reinterpret_cast<const uint8_t*>(buf), size);
+    return BulkDigest(0, reinterpret_cast<const uint8_t*>(buf), size);
 }
 
 uint64_t TTDDivergenceHarness::HashRamInUse() const
@@ -443,7 +476,7 @@ uint64_t TTDDivergenceHarness::HashRamInUse() const
     {
         uint8_t* page = _memory->RAMPageAddress(p);
         if (page)
-            h = HashCombine(h, page, PAGE_SIZE);
+            h = BulkDigest(h, page, PAGE_SIZE);
     }
 
     return h;

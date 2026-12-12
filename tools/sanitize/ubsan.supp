@@ -8,6 +8,8 @@
 # depends on where the allocator put the object, so fixing the lines seen leaves the next run its own set
 alignment:*core/tests/*
 alignment:*unreal-qt/tests/*
+# The same with gcc (Linux, configure.sh ubsan): it reports the load inside googletest's comparison, not in the test
+alignment:*googletest/include/gtest/gtest.h
 # CUT classes (core/tests/README.md): a test casts the engine's object to a subclass that only opens its protected
 # members (MainLoop_CUT, KeyboardCUT, TapeCUT, MemoryAccessTrackerCUT), the object never being of that type
 vptr:*core/tests/*

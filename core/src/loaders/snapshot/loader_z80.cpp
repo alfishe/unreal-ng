@@ -921,9 +921,13 @@ bool LoaderZ80::loadZ80v2()
             switch (targetPageDescriptor.mode)
             {
                 case BANK_ROM:
+                    // A page named twice: the later block wins, the earlier buffer goes (it leaked; found by the
+                    // libFuzzer target unreal-core-fuzz-z80)
+                    delete[] _stagingROMPages[targetPageDescriptor.page];
                     _stagingROMPages[targetPageDescriptor.page] = pageBuffer;
                     break;
                 case BANK_RAM:
+                    delete[] _stagingRAMPages[targetPageDescriptor.page];  // a page named twice: the later block wins
                     _stagingRAMPages[targetPageDescriptor.page] = pageBuffer;
                     break;
                 default:
@@ -1055,9 +1059,13 @@ bool LoaderZ80::loadZ80v3()
             switch (targetPageDescriptor.mode)
             {
                 case BANK_ROM:
+                    // A page named twice: the later block wins, the earlier buffer goes (it leaked; found by the
+                    // libFuzzer target unreal-core-fuzz-z80)
+                    delete[] _stagingROMPages[targetPageDescriptor.page];
                     _stagingROMPages[targetPageDescriptor.page] = pageBuffer;
                     break;
                 case BANK_RAM:
+                    delete[] _stagingRAMPages[targetPageDescriptor.page];  // a page named twice: the later block wins
                     _stagingRAMPages[targetPageDescriptor.page] = pageBuffer;
                     break;
                 default:
@@ -1128,6 +1136,14 @@ bool LoaderZ80::validateHeaderSanity(Z80SnapshotVersion version)
         {
             MLOGWARNING("Z80 file '%s' v3 has invalid extended header length %d (expected 54 or 55)", 
                         _path.c_str(), extLen);
+            return false;
+        }
+        // The header it declares is all there: loadZ80v3 reads its fields up to byte 30 + 2 + extLen (a v3 file
+        // shorter than that was read past its end; ASan, found by the libFuzzer target unreal-core-fuzz-z80)
+        if (_data.size() < sizeof(Z80Header_v1) + 2 + extLen)
+        {
+            MLOGWARNING("Z80 file '%s' ends inside its extended header (%zu bytes, the header needs %zu)",
+                        _path.c_str(), _data.size(), sizeof(Z80Header_v1) + 2 + static_cast<size_t>(extLen));
             return false;
         }
 

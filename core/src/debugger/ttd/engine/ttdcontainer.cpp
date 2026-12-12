@@ -72,7 +72,8 @@ bool TTDMemorySource::ReadAt(uint64_t offset, uint8_t* out, size_t size) const
 {
     if (offset > bytes.size() || size > bytes.size() - offset)
         return false;
-    std::memcpy(out, bytes.data() + offset, size);
+    if (size)  // an empty source's data() may be null: memcpy of 0 bytes from it is still undefined (UBSan)
+        std::memcpy(out, bytes.data() + offset, size);
     return true;
 }
 

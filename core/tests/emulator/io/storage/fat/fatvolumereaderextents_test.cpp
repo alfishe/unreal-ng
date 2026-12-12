@@ -95,6 +95,50 @@ TEST(FatVolumeReader_Test, ChainExtentsBrokenChains)
     EXPECT_NE(error.find("loops"), std::string::npos) << error;
 }
 
+/// CacheDirectories: a path lookup reads a directory once until the next Open (DiskFs reads every file of a directory
+/// without reading the directory once per file); off by default, a reader sees a directory changed under it
+TEST(FatVolumeReader_Test, CachedDirectoriesLastUntilOpen)
+{
+    auto disk = Fat12Floppy({{"A.BIN", Bytes(512, 1)}, {"B.BIN", Bytes(512, 2)}});
+    // Rename A.BIN to Z.BIN in the root directory (sectors 19-32 of the floppy) behind the reader's back
+    auto rename = [&disk](char from, char to) {
+        uint8_t s[512];
+        for (uint64_t lba = 19; lba < kFloppyDataStart; lba++)
+        {
+            disk->ReadSector(lba, s);
+            for (size_t at = 0; at < 512; at += 32)
+                if (s[at] == static_cast<uint8_t>(from) && std::memcmp(s + at + 1, "       BIN", 10) == 0)
+                {
+                    s[at] = static_cast<uint8_t>(to);
+                    disk->WriteSector(lba, s);
+                    return true;
+                }
+        }
+        return false;
+    };
+    FatDirEntryInfo entry;
+
+    FatVolumeReader plain;
+    ASSERT_TRUE(plain.Open(*disk));
+    ASSERT_TRUE(plain.Stat("/A.BIN", entry));
+    ASSERT_TRUE(rename('A', 'Z'));
+    EXPECT_FALSE(plain.Stat("/A.BIN", entry)) << "no cache by default: the change is seen at once";
+    EXPECT_TRUE(plain.Stat("/Z.BIN", entry));
+
+    FatVolumeReader cached;
+    cached.CacheDirectories(true);
+    ASSERT_TRUE(cached.Open(*disk));
+    ASSERT_TRUE(cached.Stat("/Z.BIN", entry));
+    ASSERT_TRUE(rename('Z', 'A'));
+    EXPECT_TRUE(cached.Stat("/Z.BIN", entry)) << "the root as read the first time";
+    std::vector<uint8_t> data;
+    EXPECT_TRUE(cached.ReadFile("/B.BIN", data));
+    EXPECT_EQ(data, Bytes(512, 2));
+    ASSERT_TRUE(cached.Open(*disk));
+    EXPECT_FALSE(cached.Stat("/Z.BIN", entry)) << "Open drops the cache";
+    EXPECT_TRUE(cached.Stat("/A.BIN", entry));
+}
+
 /// A 400-cluster FAT12 file crosses FAT sectors (and an entry straddling two sectors):
 /// one extent, the bytes right, a handful of FAT sector reads instead of two per cluster
 TEST(FatVolumeReader_Test, ChainExtentsReadsFewFatSectors)

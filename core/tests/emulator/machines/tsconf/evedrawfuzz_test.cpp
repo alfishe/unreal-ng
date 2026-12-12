@@ -4,7 +4,8 @@
 // with none of them: every pixel of every frame must be the same. The second frame of a scene changes nothing, so its
 // lines are kept; the third changes RAM_G (palettes, texels) under the same display list.
 //
-// Default tier: a few scenes per variant. TestTier::Long(): thousands. A failing scene prints its seed: rerun it
+// Default tier: a few scenes per variant. TestTier::Long(): 3000; 1000 under ThreadSanitizer, which covers the same lines of
+// eve-emu as 3000 do (a coverage build, 2026-12-11) at a third of the time. A failing scene prints its seed: rerun it
 // alone with UNREAL_EVE_FUZZ_SEED=<seed>. The line workers (EveSetDrawThreads) draw the same scenes, alone and on the
 // renderer thread.
 
@@ -235,6 +236,17 @@ void BitmapCommands(Random& r, std::vector<uint32_t>& dl, uint32_t handle, bool 
 
 void StateCommands(Random& r, std::vector<uint32_t>& dl)
 {
+    // Two set-ups the independent draws below reach only after thousands of scenes (a coverage build, 2026-12-11: none
+    // in the first 1500 seeds), so a scene asks for them now and then: a stack overflowed by a fifth SAVE_CONTEXT (the
+    // oldest entry drops) and Zuma's alpha-only masks (BLEND_FUNC(ONE, ZERO) with COLOR_MASK(0, 0, 0, 1))
+    if (r.Chance(3))
+        for (uint32_t i = 0; i < 5 + r.Below(2); ++i)
+            dl.push_back(0x22000000u);                                                       // SAVE_CONTEXT
+    if (r.Chance(4))
+    {
+        dl.push_back(0x0B000000u | (1u << 3) | 0u);                                         // BLEND_FUNC(ONE, ZERO)
+        dl.push_back(0x20000000u | 1u);                                                     // COLOR_MASK(alpha)
+    }
     const uint32_t count = r.Below(4);
     for (uint32_t i = 0; i < count; ++i)
     {
@@ -365,7 +377,9 @@ std::string FirstDifference(const std::vector<uint32_t>& a, const std::vector<ui
 
 uint64_t FuzzSeeds()
 {
-    return TestTier::Long() ? 3000 : 3;
+    if (!TestTier::Long())
+        return 3;
+    return TestTier::ThreadSanitizer() ? 1000 : 3000;
 }
 
 void Fuzz(EveModel model, bool async, uint32_t threads = 1)

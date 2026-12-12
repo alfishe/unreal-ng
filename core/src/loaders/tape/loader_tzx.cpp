@@ -211,6 +211,12 @@ namespace
 
         for (uint8_t group = 0; group < groupIndex; group++)
         {
+            // An empty group ends the table: a type past the last one is unknown, not a walk off its end (a damaged
+            // Hardware type block, found by the libFuzzer target unreal-core-fuzz-tzx)
+            if (*cursor == '\0')
+            {
+                return nullptr;
+            }
             while (*cursor != '\0')
             {
                 cursor += strlen(cursor) + 1;

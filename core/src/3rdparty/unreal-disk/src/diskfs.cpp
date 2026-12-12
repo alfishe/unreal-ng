@@ -1369,6 +1369,7 @@ std::unique_ptr<FatDriver> OpenFat(std::shared_ptr<BlockDevice> device, CodePage
     auto driver = std::make_unique<FatDriver>();
     driver->device = std::move(device);
     driver->page = page;
+    driver->reader.CacheDirectories(true);  // the driver opens the reader again after each of its changes (Edit)
     if (!driver->reader.Open(*driver->device, page))
         return nullptr;
     volume.fs = FatName(driver->reader.Type());

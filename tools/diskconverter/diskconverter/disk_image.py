@@ -99,6 +99,7 @@ class TrackFormatSpec:
     head: int | None = None  # H of every ID field without a per-sector override (None: the physical side)
     id_only: list[int] = field(default_factory=list)
     sector_data_lengths: list[int] = field(default_factory=list)
+    gap_start: int = 0  # gap fill at the index, before everything else (no index mark: the gap before sector one)
     index_mark: bool = False
     gap_index: int = 80
     gap_post_index: int = 50
@@ -157,9 +158,9 @@ class TrackFormatSpec:
 
     def index_mark_bytes(self) -> int:
         if not self.index_mark:
-            return 0
+            return self.gap_start
         marks = 3 if self.encoding == MFM else 0
-        return self.gap_index + self.sync_length + marks + 1 + self.gap_post_index
+        return self.gap_start + self.gap_index + self.sync_length + marks + 1 + self.gap_post_index
 
     def total_bytes(self) -> int:
         return self.index_mark_bytes() + sum(self.bytes_per_sector(i) for i in range(len(self.sector_numbers)))
@@ -502,6 +503,7 @@ class Track:
                 put(bytes((mark,)), True)
 
         gap = bytes((spec.gap_fill,))
+        put(gap * spec.gap_start)
         if spec.index_mark:
             put(gap * spec.gap_index)
             put(bytes(spec.sync_length))

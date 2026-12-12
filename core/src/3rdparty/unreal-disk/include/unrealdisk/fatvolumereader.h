@@ -13,6 +13,7 @@
 /// given code page (CP866 or CP1251).
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -127,6 +128,15 @@ public:
     /// FAT sectors read so far (tests: the FAT window cache)
     uint64_t FatSectorReads() const { return _fatSectorReads; }
 
+    /// Keep the directories a path lookup (Stat, ReadFile, List) walks, until the next Open: reading every file of
+    /// a directory then reads the directory once, not once per file. Only for an owner that opens again after
+    /// every change of the device (DiskFs does); off by default, as a reader under a running guest sees its writes
+    void CacheDirectories(bool on)
+    {
+        _cacheDirectories = on;
+        _directories.clear();
+    }
+
 private:
     bool ReadDirectory(uint32_t firstCluster, bool fixedRoot, std::vector<FatDirEntryInfo>& entries, std::string* error,
                        std::vector<FatRawEntry>* raw = nullptr);
@@ -156,5 +166,8 @@ private:
     uint8_t _fatWindow[1024] = {};
     uint64_t _fatWindowSector = UINT64_MAX;
     uint64_t _fatSectorReads = 0;
+
+    bool _cacheDirectories = false;
+    std::map<uint32_t, std::vector<FatDirEntryInfo>> _directories;  ///< first cluster (0: the root) -> entries
 };
 }  // namespace unrealdisk

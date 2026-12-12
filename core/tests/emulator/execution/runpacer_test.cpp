@@ -5,6 +5,7 @@
 
 #include "pch.h"
 
+#include <chrono>
 #include <memory>
 #include <string>
 
@@ -15,6 +16,7 @@
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/emulatormanager.h"
+#include "emulator/execution/executionarbiter.h"
 #include "emulator/execution/runpacer.h"
 #include "emulator/memory/memory.h"
 #include "emulator/cpu/core.h"
@@ -196,6 +198,29 @@ TEST_F(RunPacer_Test, AResumeOfTheMachineEndsTheRun)
     ASSERT_TRUE(_pacer->Start(kGui).Ok());
     ASSERT_TRUE(TestWait::For([&]() { return _pacer->State().ticks >= 1; }));
     _emulator->Resume(kGui);
+    ASSERT_TRUE(TestWait::For([&]() { return !_pacer->State().running; }));
+    EXPECT_EQ(_pacer->State().stopReason, "resumed");
+}
+
+TEST_F(RunPacer_Test, AResumeQueuedAheadOfTheStepEndsTheRun)
+{
+    // The order that once lost a resume: the resume waits behind a command holding the CPU, the pace's next step
+    // queues behind the resume, the command ends; the resume applies and the step's own hold pauses again at once
+    Pause();
+    Nops();
+    ASSERT_TRUE(_pacer->Set(kGui, Preset("frame"), 20).Ok());
+    execution::ExecutionArbiter& arbiter = _emulator->GetArbiter();
+    execution::HoldToken hold = arbiter.BeginHold(Requester{execution::Origin::Internal, {}}, "test_hold",
+                                                  execution::Clock::now() + std::chrono::seconds(5));
+    ASSERT_TRUE(hold.Valid());
+    arbiter.SubmitIntent(execution::Intent::Run, kGui, execution::IntentOptions{"resume", false});
+    ASSERT_TRUE(_pacer->Start(kGui).Ok());
+    const bool stepQueued = TestWait::For([&]() {
+        const execution::Snapshot s = arbiter.GetSnapshot();
+        return s.queue.size() == 2 && s.queue[0].intent == execution::Intent::Run && s.queue[1].command;
+    });
+    arbiter.EndHold(hold);
+    ASSERT_TRUE(stepQueued) << "the step queued behind the resume";
     ASSERT_TRUE(TestWait::For([&]() { return !_pacer->State().running; }));
     EXPECT_EQ(_pacer->State().stopReason, "resumed");
 }

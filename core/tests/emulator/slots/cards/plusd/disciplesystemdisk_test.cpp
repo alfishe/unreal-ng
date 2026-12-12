@@ -15,8 +15,12 @@
 
 #include "_helpers/romeditortesthelper.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testtier.h"
+#include "_helpers/trackcompare.h"
 #include "base/featuremanager.h"
 #include "debugger/analyzers/basic-lang/commandtyper.h"
+#include "emulator/io/fdc/diskimage.h"
+#include "emulator/io/fdc/fdd.h"
 #include "emulator/media/mediamanager.h"
 #include "emulator/slots/cards/plusd/plusdcard.h"
 
@@ -153,6 +157,49 @@ TEST_F(DiscipleSystemDisk_Test, ConfigWritesTheSystemDisk)
 }
 
 /// GDOS 3d boots on a 48K from the system disk (RUN loads the system file) and CAT 1 lists what CONFIG saved
+/// GDOS 3d's FORMAT d2 on an unformatted disk writes, byte for byte, the tracks a .mgt load lays out
+/// (TrackFormatSpec::plusD: no index mark, 60 bytes of gap at the index, gap 3 #18, the sector order skewed by two per
+/// cylinder). Default run: cylinders 0-4 (one period of the skew); long tier: the whole disk
+TEST_F(DiscipleSystemDisk_Test, FormatWritesTheMgtLayout)
+{
+    BootWithSystemDisk(false);
+    ASSERT_FALSE(HasFatalFailure());
+    PlusDCard* card = PlusDCard::Find(_context);
+    ASSERT_NE(card, nullptr);
+    MediaSource blank;
+    blank.path = BlankMgt("format-target.mgt");
+    ASSERT_TRUE(_context->pMediaManager->Insert("fdd.disciple2", blank, InsertOptions{}).Ok());
+    DiskImage* target = card->Drive(1)->getDiskImage();
+    ASSERT_NE(target, nullptr);
+    target->eraseAll();  // no address marks: every track with sectors is one the FORMAT wrote
+
+    Type("RUN");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(RunUntil([&] { return ScreenHas("GDOS 3"); }, 500)) << Screen();
+    Type("FORMAT d2");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(RunUntil([&] { return ScreenHas("Are you SURE"); }, 500)) << Screen();
+    RunFrames(50);  // the DOS waits for the ENTER of the command to be released before it reads the answer
+    _keys->TapKey(ZXKEY_Y);
+
+    const uint8_t cylinders = TestTier::Long() ? 80 : 5;
+    const uint8_t lastCylinder = cylinders == 80 ? 79 : cylinders;  // the default run stops once cylinder 5 is written
+    ASSERT_TRUE(RunUntil([&] { return target->getTrackForCylinderAndSide(lastCylinder, 1)->sectorCount() == 10; }, 4000))
+        << "FORMAT never reached cylinder " << int(lastCylinder) << ":\n" << Screen();
+
+    for (uint8_t cylinder = 0; cylinder < cylinders; cylinder++)
+        for (uint8_t side = 0; side < 2; side++)
+        {
+            const std::string where = "cyl " + std::to_string(cylinder) + " side " + std::to_string(side);
+            DiskImage::Track reference;
+            reference.formatTrack(cylinder, side, DiskImage::TrackFormatSpec::plusD(cylinder));
+            const DiskImage::Track* written = target->getTrackForCylinderAndSide(cylinder, side);
+            ASSERT_NE(written, nullptr) << where;
+            ASSERT_EQ(written->sectorCount(), 10u) << where;
+            EXPECT_EQ(TrackCompare::FirstDifference(*written, reference, cylinder == 0), "") << where;
+        }
+}
+
 TEST_F(DiscipleSystemDisk_Test, BootsGdos3d)
 {
     BootWithSystemDisk(false);

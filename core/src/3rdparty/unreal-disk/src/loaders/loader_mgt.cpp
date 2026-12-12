@@ -166,7 +166,7 @@ DiskImage* LoaderMGT::parse(const uint8_t* data, size_t len, TrackOrder order, s
         for (uint8_t side = 0; side < SIDES; side++)
         {
             DiskImage::Track* track = image->getTrackForCylinderAndSide(cylinder, side);
-            track->formatTrack(cylinder, side, spec);
+            track->formatTrack(cylinder, side, DiskImage::TrackFormatSpec::plusD(cylinder));  // its own skew
 
             const uint8_t* src = data + trackOffset(cylinders, cylinder, side, order);
             for (uint8_t number = 1; number <= SECTORS_PER_TRACK; number++, src += SECTOR_SIZE)

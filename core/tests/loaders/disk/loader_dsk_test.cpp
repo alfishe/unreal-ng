@@ -328,9 +328,9 @@ TEST_F(LoaderDSK_Test, Load_Plus3_Geometry)
         }
     }
 
-    // A data track of the blank disk is byte-for-byte the TrackFormatSpec::plus3() layout
+    // A data track of the blank disk is byte-for-byte the +3 layout with the gap 3 the file declares (#2A)
     DiskImage reference(40, 1);
-    reference.getTrackForCylinderAndSide(5, 0)->formatTrack(5, 0, Spec::plus3());
+    reference.getTrackForCylinderAndSide(5, 0)->formatTrack(5, 0, Spec::ibm(9, DiskImage::SECTOR_SIZE_512, 1, 0x2A, 0xE5));
     EXPECT_TRUE(streamsEqual(image->getTrackForCylinderAndSide(5, 0), reference.getTrackForCylinderAndSide(5, 0)));
 
     // +3DOS disk specification in the boot sector
@@ -894,11 +894,18 @@ TEST_F(LoaderDSK_Test, CreateBlankPlus3Image)
     EXPECT_EQ(image->getSides(), 1);
     EXPECT_FALSE(image->isDirty());
 
+    // The tracks +3DOS FORMAT writes (gap 3 #52: UPD765Rom_Test.FormatWritesTheBlankPlus3Layout); the fixture .dsk
+    // declares the read / write gap #2A instead, so its tracks differ in the gaps only
     DiskImage* fixtureImage = load(PLUS3_FIXTURE);
     ASSERT_NE(fixtureImage, nullptr);
+    DiskImage formatted(40, 1, Spec::plus3());
     for (uint8_t t = 1; t < 40; t++)
     {
-        EXPECT_TRUE(streamsEqual(image->getTrackForCylinderAndSide(t, 0), fixtureImage->getTrackForCylinderAndSide(t, 0))) << "track " << (int)t;
+        EXPECT_TRUE(streamsEqual(image->getTrackForCylinderAndSide(t, 0), formatted.getTrackForCylinderAndSide(t, 0))) << "track " << (int)t;
+        const DiskImage::Track* fixtureTrack = fixtureImage->getTrackForCylinderAndSide(t, 0);
+        ASSERT_EQ(fixtureTrack->sectorCount(), 9u) << "track " << (int)t;
+        for (size_t i = 0; i < 9; i++)
+            EXPECT_EQ(image->getTrackForCylinderAndSide(t, 0)->getRawSector(i)->number(), fixtureTrack->getRawSector(i)->number());
     }
     EXPECT_EQ(image->getTrackForCylinderAndSide(0, 0)->sectorCount(), 9u);
     EXPECT_EQ(image->getTrackForCylinderAndSide(0, 0)->findSector(1)->data[0], 0xE5) << "no disk specification: +3DOS assumes the standard format";

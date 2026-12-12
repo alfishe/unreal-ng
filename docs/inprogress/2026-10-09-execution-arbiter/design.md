@@ -222,6 +222,15 @@ public:
 | a command body (any thread) | posted after the command | inline (nested) | its own abort flag |
 | ZX-Poly worker | via the master | via the master | no |
 
+**A loop of direct runs that gives way to a resume** (the paced run, `RunPacer`) cannot learn of the resume from the
+machine's state alone. A resume queued behind a command that holds the CPU applies just before the next step's own
+hold, whose `pauseFirst` pauses again at once: the loop sees a paused machine before and after the step. It compares
+`ExecutionArbiter::IntentSeq()` around the step instead (it moves only on an intent edge; a pause asked for while
+paused keeps it). A single step does not need this: a resume followed by a step ends paused, as asked. An audit of
+the direct-run callers (2026-12-10) found no other loop of this kind: the remaining ones are bounded commands (run N
+frames for a recording, a TTD branch's input script, an RZX seek, ZX-Poly's master stepping its slaves) that end on
+`LastDirectRunAborted`, not on a resume.
+
 ## 6. Migration
 
 The ~150 sites mostly go through about ten helpers. Converting those helpers covers most of them:
@@ -466,6 +475,7 @@ Each race in inventory §3 gets a deterministic test, forced with the scheduler 
 | `BroadcastsMatchAppliedEdges` | §3.5 |
 | `DezogCloseLiftsOnlyItsOwnPause` | §3.6 (per the owner's answer) |
 | `SprinterBootUnderAdoptionJournalSwitch` | the original repro in the Qt test target |
+| `RunPacer_Test.AResumeQueuedAheadOfTheStepEndsTheRun` | §5, a resume swallowed by the paced run's next step (found by a full ASan run, 2026-12-10) |
 
 ## 9. Open questions for the owner (asked one at a time)
 

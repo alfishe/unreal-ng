@@ -12,6 +12,8 @@
 #include "debugger/analyzers/basic-lang/commandtyper.h"
 #include "emulator/io/fdc/fdd.h"
 #include "_helpers/testpathhelper.h"
+#include "_helpers/trackcompare.h"
+#include "common/stringhelper.h"
 #include "_helpers/emulatortesthelper.h"
 #include "base/featuremanager.h"
 #include "debugger/ttd/timetravelcontroller.h"
@@ -1079,6 +1081,38 @@ TEST_F(UPD765Rom_Test, SaveThenLoadRoundTrip)
     const CommandTyper::Result run = Run("RUN");
     EXPECT_EQ(run.outcome, CommandTyper::Outcome::Finished) << Describe(run);
     EXPECT_TRUE(ScreenHas("4242")) << Screen();
+}
+
+/// The ROM's own FORMAT "a:" on an unformatted disk writes, byte for byte, the tracks of a blank +3 disk (what
+/// Emulator::CreateBlankDisk and a new .dsk lay out, TrackFormatSpec::plus3): gaps (gap 3 is the format gap #52),
+/// syncs, marks, clock marks, ID fields, the E5 filler, CRCs, the length of one revolution. Track 0 holds the boot
+/// sector and the directory FORMAT writes after laying the track out: there the data fields are left out
+TEST_F(UPD765Rom_Test, FormatWritesTheBlankPlus3Layout)
+{
+    BootEditor("Plus3-3BASIC");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(_emulator->CreateBlankDisk(0, Emulator::BlankDiskFormat::Unformatted, 40, 1));
+    _typer = _context->pDebugManager->GetCommandTyper();
+    ASSERT_NE(_typer, nullptr);
+    Run("", false);  // BootEditor left a `0` on the line
+
+    const CommandTyper::Result format = Run("FORMAT \"a:\"");
+    ASSERT_EQ(format.outcome, CommandTyper::Outcome::Finished) << Describe(format) << "\n" << Screen();
+    ASSERT_EQ(format.errNr, 0xFF) << Describe(format) << "\n" << Screen();
+
+    DiskImage* written = _context->coreState.diskDrives[0]->getDiskImage();
+    ASSERT_NE(written, nullptr);
+    DiskImage blank(40, 1, DiskImage::TrackFormatSpec::plus3());
+    for (uint8_t cylinder = 0; cylinder < 40; cylinder++)
+    {
+        const std::string where = StringHelper::Format("cyl %d", cylinder);
+        const DiskImage::Track* track = written->getTrackForCylinderAndSide(cylinder, 0);
+        const DiskImage::Track* expected = blank.getTrackForCylinderAndSide(cylinder, 0);
+        ASSERT_NE(track, nullptr) << where;
+        ASSERT_NE(expected, nullptr) << where;
+        ASSERT_EQ(track->sectorCount(), 9u) << where;
+        EXPECT_EQ(TrackCompare::FirstDifference(*track, *expected, cylinder == 0), "") << where;
+    }
 }
 
 /// endregion </+3 ROM>

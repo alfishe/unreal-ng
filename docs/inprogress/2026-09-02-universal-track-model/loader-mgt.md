@@ -18,9 +18,11 @@ No low-level information. Some dumps of 40-track disks (409 600 bytes) exist; de
 
 ## 2. Mapping to the model
 
-`DiskImage(80, 2)`; each track `formatTrack(cyl, side, TrackFormatSpec::plusD())` — 10 × 512, gap3 chosen so that
-10 × (10+12+3+7+22+12+3+1+512+2+gap3) + index gap ≤ 6250 (gap3 = 24 with 10-byte pre-ID gap fits at 6180); copy
-512 bytes per sector, `recalculateDataCRC()`.
+`DiskImage(80, 2)`; each track `formatTrack(cyl, side, TrackFormatSpec::plusD(cyl))`, the track G+DOS 2a and GDOS 3d
+FORMAT write (2026-12-10, byte for byte: `PlusDSystemDisk_Test` / `DiscipleSystemDisk_Test.FormatWritesTheMgtLayout`):
+no index mark, 60 bytes of #4E at the index, then 10 × (12+3+7+22+12+3+1+512+2+24) = 5980, the rest #4E to 6250;
+data filler 0. The sector order is skewed by two per cylinder: cylinder 0 starts with sector 1, cylinder 1 with 9,
+cylinder 2 with 7, ... (period 5), the same on both sides. Copy 512 bytes per sector, `recalculateDataCRC()`.
 
 ## 3. Save
 
@@ -56,7 +58,8 @@ clean, posts `NC_FDD_DISK_WRITTEN` and updates the file path (same contract as U
 
 ## 5. Findings
 
-* `TrackFormatSpec::plusD()` fits: 10 sectors with gap3 = 0x18 total 6180 bytes ≤ 6250, the formatter produces
+* `TrackFormatSpec::plusD()` fits: 10 sectors with gap3 = 0x18 after a 60-byte start gap total 6040 bytes ≤ 6250
+  (an index mark and a 10-byte pre-ID gap until 2026-12-10, not what the DOS writes), the formatter produces
   sectors 1..10 with N = 2 and valid ID/data CRCs, and `getSector(n - 1)` resolves by sector number.
 * The WD1793 reads the full 512-byte data field of sector 10 (last on the track) and of sector 1 on cylinder 79
   side 1 through `READ SECTOR` with `_beta128Register = BETA_CMD_RESET` (DENSITY bit clear = MFM). Sector 11
