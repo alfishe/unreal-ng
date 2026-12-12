@@ -3,6 +3,7 @@
 
     tools/sanitize/full_run.py tsan                  # configure (once), build, run, summary
     tools/sanitize/full_run.py asan --shards 16
+    tools/sanitize/full_run.py ubsan                 # UBSan alone: Linux, where ASan + UBSan does not link
     tools/sanitize/full_run.py tsan --no-build --filter 'Emulator*'
     tools/sanitize/full_run.py tsan --binary unreal-qt-tests   # the Qt front end's tests, offscreen
     tools/sanitize/full_run.py tsan --filter 'Dezog*' --copies 8 --repeat 50   # a flake: 400 runs of each test
@@ -55,7 +56,7 @@ MACOS = platform.system() == 'Darwin'
 def parse():
     cores = os.cpu_count() or 2
     p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    p.add_argument('sanitizer', choices=['tsan', 'asan'])
+    p.add_argument('sanitizer', choices=['tsan', 'asan', 'ubsan'])
     p.add_argument('--shards', type=int, default=min(24, max(2, cores // 2)),
                    help='shards at once (default: half the cores, at most 24)')
     p.add_argument('--binary', choices=['core-tests', 'unreal-qt-tests'], default='core-tests')
@@ -123,10 +124,12 @@ def options(args, binary):
             tsan.append('abort_on_error=0')
         env['TSAN_OPTIONS'] = ':'.join(tsan + [os.environ.get('TSAN_OPTIONS', '')]).rstrip(':')
     else:
-        asan = ['halt_on_error=1', 'detect_leaks=0']
-        if MACOS:
-            asan.append('abort_on_error=0')  # exit code 1 as on Linux, not abort() and a crash report
-        env['ASAN_OPTIONS'] = ':'.join(asan + [os.environ.get('ASAN_OPTIONS', '')]).rstrip(':')
+        if args.sanitizer == 'asan':
+            asan = ['halt_on_error=1', 'detect_leaks=0']
+            if MACOS:
+                asan.append('abort_on_error=0')  # exit code 1 as on Linux, not abort() and a crash report
+            env['ASAN_OPTIONS'] = ':'.join(asan + [os.environ.get('ASAN_OPTIONS', '')]).rstrip(':')
+        # asan carries UBSan on macOS; ubsan is UBSan alone (Linux, where the two do not fit one binary)
         ubsan = ['print_stacktrace=1', 'suppressions=' + os.path.join(ROOT, 'tools', 'sanitize', 'ubsan.supp')]
         env['UBSAN_OPTIONS'] = ':'.join(ubsan + [os.environ.get('UBSAN_OPTIONS', '')]).rstrip(':')
     env['UNREAL_TEST_TIME_SCALE'] = os.environ.get('UNREAL_TEST_TIME_SCALE', '5')

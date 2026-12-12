@@ -33,7 +33,7 @@ this document is the instruments. Tests themselves follow [`core/tests/README.md
 | Instances created / deleted / switched from automation misbehave | the WebAPI stress on an ASan `unreal-qt` (§5) | §6 / §7 |
 | The app stops answering, nothing crashes | `sample <pid>` (§6) | a deadlock test with abort-on-timeout (§6) |
 | Something works alone and fails with several instances or threads | TSan on the narrowest test (§8), ASan stress (§5) | |
-| Arithmetic / shift / index oddities, compiler-dependent results | UBSan (part of the `asan` build, §2) | |
+| Arithmetic / shift / index oddities, compiler-dependent results | UBSan (part of the `asan` build on macOS, §2; Linux: `full_run.py ubsan`) | |
 | Memory grows over a session | `leaks --atExit` (§9) on macOS, LSan in Docker (§11) | `HeapCounter` in a test (§9) |
 | A value differs run to run, an ini key or a loader behaves oddly once in a while | valgrind memcheck (§11): uninitialized reads | |
 | A damaged or hostile file (disk image, tape, replay, snapshot container) might crash a loader | the libFuzzer targets of the loaders: `tools/fuzz/run.py` ([`core/fuzz/README.md`](../../core/fuzz/README.md)) | the minimized input in `testdata/fuzz/`, replayed by every test run |
@@ -52,6 +52,7 @@ standalone `core/tests` accepts:
 
 ```bash
 tools/sanitize/configure.sh asan                                   # -> cmake-build-asan (address,undefined)
+tools/sanitize/configure.sh ubsan                                  # -> cmake-build-ubsan (undefined alone: Linux, §11)
 BUILD_DIR=$PWD/cmake-build-asan tools/build/build.sh core-tests    # or unreal-qt, unreal-asm-tests
 ```
 
@@ -99,7 +100,8 @@ ASAN_OPTIONS=halt_on_error=1:detect_leaks=0 ./unreal-asm-tests        # the asse
   | ~45 | `core/tests/...` | test-only: `*_CUT` downcasts of objects that are not CUTs, misaligned loads from test data |
 
   `tools/sanitize/ubsan.supp` keeps these two patterns out of the reports, for files under `core/tests/` and
-  `unreal-qt/tests/` only (`full_run.py asan` passes it; by hand `UBSAN_OPTIONS=suppressions=$PWD/tools/sanitize/ubsan.supp`).
+  `unreal-qt/tests/` only, and for googletest's comparison where gcc reports the same load (`full_run.py asan` and
+  `ubsan` pass it; by hand `UBSAN_OPTIONS=suppressions=$PWD/tools/sanitize/ubsan.supp`).
   New `runtime error` lines are yours. The 2026-12 full runs of both binaries fixed the last ones outside the tests:
   a packed register bound to a reference (`debuggercpu.cpp`), -1 converted to an unsigned revision
   (`twintimelineview.cpp`), and QHexView's slot called while the view was being destroyed (its document, a child,
@@ -285,7 +287,7 @@ and after, and compare the `SUMMARY:` lines (`grep "^SUMMARY: ThreadSanitizer" |
 whenever it reported anything (`ThreadSanitizer: reported N warnings`); `MessageCenterVariants_Test.FastCenter_ThroughputSanity`
 misses its time budget under TSan (expected).
 
-**A full run: `tools/sanitize/full_run.py tsan`** (or `asan`; start it detached with `nohup`). It configures and builds
+**A full run: `tools/sanitize/full_run.py tsan`** (or `asan`, `ubsan`; start it detached with `nohup`). It configures and builds
 the sanitizer tree, runs `core-tests` in shards at once in the machine's test pool (half the cores, at most 24) with the
 settings below (suppressions, the matched ones printed, `halt_on_error=0`, the dSYM and `llvm-symbolizer` on macOS,
 `setarch -R` on Linux, `UNREAL_TEST_TIME_SCALE=5`) and prints one summary: shard exit codes, failed tests, every report
@@ -384,8 +386,12 @@ grep -A12 "^Direct leak\|^Indirect leak" scratch/lsan.log | grep "/src/core/src/
 
 Natively on a Linux build host (no Docker there): its gcc build links `core-tests` with `-DSANITIZE=address`;
 `address,undefined` makes the program's code larger than the 2 GB a default x86-64 binary may span (`ld.lld: relocation
-R_X86_64_PC32 out of range` from `crtbeginS.o`, 2026-12-05), so UBSan runs on macOS or in a build of its own
-(`configure.sh asan` configures `address` alone on Linux). Run under
+R_X86_64_PC32 out of range` from `crtbeginS.o`, 2026-12-05), so `configure.sh asan` configures `address` alone on
+Linux and UBSan has a build of its own: `tools/sanitize/full_run.py ubsan` (`cmake-build-ubsan`, `-DSANITIZE=undefined`;
+915 MB of code, 2026-12-11). Its first full run there (12371 tests, 2 minutes on 24 shards) found what clang on macOS
+had not: `memcpy` / `memcmp` of 0 bytes from a null `data()` (an empty vector) in `TTDMemorySource::ReadAt` and in
+unreal-disk's FAT short names (an entry without an extension), and three tests the same; gcc also reports a test's
+misaligned packed field inside googletest's comparison (`ubsan.supp`). Run under
 `setarch -R` (the kernel's high `mmap_rnd_bits` collides with the sanitizer shadow) and with the repo's suppressions:
 
 ```bash
@@ -517,6 +523,7 @@ What these instruments found (the bug entries are in the git history of
 | macOS `leaks`, LSan | a failed `CreateEmulatorWithModel` leaks the half-built instance | `d5e197532` |
 | LSan | `FDD`s of a bare `Core` (tests) never freed | test-only |
 | UBSan | logger array index, `1 << 255`, float->short in TurboSound, misaligned SCL loads, null `Emulator&` | `d5e197532` |
+| Linux UBSan (gcc, 2026-12-11) | 0-byte `memcpy` from a null `data()`: TTD memory source, FAT short names without an extension | this change |
 | Linux ASan | test `operator new` replacement missed the nothrow forms (false `alloc-dealloc-mismatch`) | this change |
 | TSan | 55 races between the emulation thread and API threads (baseline); the last 24 of a sharded run | `c9e59f6ca` |
 | ASan stress | ~144 GUI context reads without a lease | `f38e72b8e` |
