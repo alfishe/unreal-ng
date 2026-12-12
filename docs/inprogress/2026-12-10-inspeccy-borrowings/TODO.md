@@ -1,7 +1,7 @@
 # TODO — Borrowings from Inspeccy
 
 Design: [README.md](README.md). Steps, dependencies and states: [plan.md](plan.md) (the step table there is the
-source; this list follows it).
+source; this list follows it). Landed on master on 2026-12-11 (all but the deferred 14 and 15).
 
 - [x] 1. F4 interrupt counters: the per-frame pulse latch, edge / expiry / accept / NMI / rollover / wrapping windows
 - [x] 2. F4 event capture, guards, `irq` verb
