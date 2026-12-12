@@ -16,7 +16,7 @@
 #include "debugger/analyzers/ianalyzer.h"
 
 class Memory;
-struct EmulatorContext;
+class EmulatorContext;
 
 namespace peephole
 {

@@ -53,6 +53,30 @@ Differences from §2:
 - Preconditions are capability checks (`plan validate`, the tools' `status`), not version numbers: the instance
   reports no plan or analyzer version.
 - `unreal-debug` names the `irq` tool of step 2 (status, capture, report, the plan metrics `irq:<field>`).
-- The agent A/B is ready but not run: it costs model use (about $13 and 20 minutes for the gate), so it waits for
-  the owner's go. Until then the skills are unmeasured, and §3's rule stands: they are kept only if they do not make
-  the agent worse.
+- The agent A/B ran after step 16 (§5).
+
+## 5. Agent A/B (2026-12-11)
+
+Acts 1 (`src`) and 2 (`bin`), three rounds each, Opus, one macOS build of the branch (`078dd88ca` plus the
+`class EmulatorContext` forward declarations), `gate.py --contender full` (MCP + `.recipe/`) against
+`--contender skills` (the same plus the five skills and the `Skill` tool):
+
+```
+task   gate             solved    cost  calls   req   time         limit        target  per-run cost
+src    skills-ab-full     3/3  $  1.02   42.3  28.7   138s      $1.10/58      $1.00/50  $0.89 $1.13 $1.04
+src    skills-ab-skills   3/3  $  0.93   38.7  28.3   122s      $1.10/58      $1.00/50  $1.00 $0.97 $0.83
+bin    skills-ab-full     3/3  $  0.43   16.3  12.7    41s      $0.50/21      $0.40/20  $0.40 $0.46 $0.41
+bin    skills-ab-skills   3/3  $  0.41   14.0  12.0    37s      $0.50/21      $0.40/20  $0.40 $0.42 $0.41
+```
+
+- Every run solved on both sides; $8.37 in all.
+- With the skills: cost -9 % (src) / -5 % (bin), tool calls -9 % / -14 %, time -12 % / -10 %. That is inside the
+  10-30 % spread of one task's runs, so the honest reading is "no worse, maybe a little better", not a proven gain.
+- Five of six skills runs loaded `unreal-debug` first (one call), the sixth read the recipes directly; the skills
+  runs made fewer doc reads (`cat` / `Read` / `Grep`: 0-3 against 1-6).
+- By §3's rule the skills stay: they do not make the agent worse.
+- Found on the way: the first gate run started no agent at all (the fresh macOS binary answered MCP after the 30 s
+  `mcplib.launch` waits, four started at once) and still printed PASS on 0 runs. `gate.py` now fails a run that
+  left no result (with its log's last line) and a gate with no run; `mcplib.launch` waits up to a minute; the table
+  prints the whole tags (`skills-ab-full` and `skills-ab-skills` were both `skills-a`).
+

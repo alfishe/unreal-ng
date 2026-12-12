@@ -366,7 +366,9 @@ def launch(binary, port_base, needs=()):
     else:
         process.ports = {'port_base': port_base, **{name: port_base + offset for name, offset in PORT_OFFSETS}}
     session = Session(mcp_url(process), 'PENTAGON')
-    for _ in range(60):
+    # Up to a minute: the first start of a fresh macOS build is slow (the system checks the new binary), more so with
+    # four started at once (agent-ab's gate); a refused connection costs nothing, so a started one is not held back
+    for _ in range(120):
         try:
             session.rpc('ping', timeout=2)
             missing = missing_tools(session.tools(), needs) if needs else []

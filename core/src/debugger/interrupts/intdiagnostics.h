@@ -26,7 +26,7 @@
 
 #include "emulator/memory/memory.h"
 
-struct EmulatorContext;
+class EmulatorContext;
 class Z80;
 
 namespace interrupts

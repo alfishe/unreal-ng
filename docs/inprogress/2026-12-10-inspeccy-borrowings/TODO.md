@@ -15,7 +15,7 @@ source; this list follows it).
 - [x] 10. F3 profile path trie and folded export
 - [x] 11. F6 live invariants
 - [x] 12. F5 peephole analyzer
-- [x] 13. F8 agent skill package (package, installer, link test, the agent A/B contender `skills`; the A/B run itself waits for the owner: it costs model use)
+- [x] 13. F8 agent skill package (package, installer, link test, the agent A/B contender `skills`; the A/B ran after step 16: skills no worse, cost -9 % / -5 % within the spread, 08 §5)
 - [x] 16. Field trials on real games and demos, recipes ([10](10-field-trials.md)): 6 faults fixed (section timer
   period nesting and budget, invariants places, MCP format enum, MCP plan description, plan failure digits), 6 new
   recipes, the section timer recipe updated

@@ -51,10 +51,19 @@ def mean(runs, key):
     return sum(r.get(key) or 0 for r in runs) / len(runs)
 
 
-def report(tag, baseline):
+def report(tag, baseline, outs=()):
+    """The table; False when a run failed, a limit was missed, a run of `outs` left no summary or there was no run"""
     runs, base = load(tag), load(baseline) if baseline else {}
     failures = []
-    print(f"{'task':6} {'gate':8} {'solved':>6} {'cost':>7} {'calls':>6} {'req':>5} {'time':>6}  {'limit':>12}  {'target':>12}"
+    for out in outs:
+        if not os.path.exists(os.path.join(out, '.ab-summary.json')):
+            # The run never got to the agent (the emulator did not start, sjasmplus missing): its log says why
+            lines = open(out + '.log').read().strip().splitlines() if os.path.exists(out + '.log') else []
+            failures.append(f"{os.path.relpath(out, RESULTS)}: no result ({lines[-1] if lines else 'no log'})")
+    if not runs:
+        failures.append(f'no run of {tag} has a result')
+    width = max(8, len(tag), len(baseline or ''))   # the whole tags: two that share a prefix stay apart
+    print(f"{'task':6} {'gate':{width}} {'solved':>6} {'cost':>7} {'calls':>6} {'req':>5} {'time':>6}  {'limit':>12}  {'target':>12}"
           f"  per-run cost")
     for task in tasks.TASKS:
         for name, group in ((baseline, base.get(task)), (tag, runs.get(task))):
@@ -72,7 +81,7 @@ def report(tag, baseline):
                     marks += ' LIMIT'
                 if target and (cost > target[0] or calls > target[1]):
                     marks += ' (target missed)'
-            print(f"{task:6} {name[:8]:8} {solved:>3}/{len(group):<2} ${cost:6.2f} {calls:6.1f} {mean(group, 'model_requests'):5.1f}"
+            print(f"{task:6} {name:{width}} {solved:>3}/{len(group):<2} ${cost:6.2f} {calls:6.1f} {mean(group, 'model_requests'):5.1f}"
                   f" {mean(group, 'duration_s'):5.0f}s  {'$%.2f/%d' % limit if limit else '-':>12}"
                   f"  {'$%.2f/%d' % target if target else '-':>12}  "
                   + ' '.join('$%.2f' % (r.get('cost_usd') or 0) for r in group) + marks)
@@ -109,10 +118,12 @@ def main():
         parser.error(f'unknown tasks {unknown}; tasks: {",".join(tasks.TASKS)}')
     qt = os.path.abspath(args.qt)
     jobs = [(task, r) for r in range(1, args.rounds + 1) for task in chosen]
+    outs = []
     with concurrent.futures.ThreadPoolExecutor(args.parallel) as pool:
         for out in pool.map(lambda job: run_one(qt, args.tag, job[0], job[1], ['--model', args.model, '--contender', args.contender]), jobs):
             print('done', os.path.relpath(out, RESULTS), flush=True)
-    return 0 if report(args.tag, args.baseline) else 1
+            outs.append(out)
+    return 0 if report(args.tag, args.baseline, outs) else 1
 
 
 if __name__ == '__main__':

@@ -80,6 +80,8 @@ src    r5         3/3  $  0.92   47.3  24.0   118s      $1.10/58      $1.00/50  
 - `cost`, `calls`, `req` (model requests), `time`: means over the rounds.
 - `limit` (cost / calls): the measured means with about 15 % room. A mean over it, or a run not solved, fails the
   gate (exit code 1): a change made agents spend more or fail.
+- A run that left no result (the emulator did not start, sjasmplus missing: `<task>-<round>.log` says which) fails
+  the gate too, and so does a gate with no run.
 - `target`: the efficiency plan's goal, reported as "(target missed)", never failing.
 - Runs of one task differ by 10-30 % (the agent takes other paths): judge a change on three rounds, and read the
   transcripts of the dear runs (`show.py`) before blaming the tools. When a change lowers the means for good, lower

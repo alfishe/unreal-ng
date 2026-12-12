@@ -36,7 +36,7 @@
 
 #include "debugger/breakpoints/breakpointmanager.h"
 
-struct EmulatorContext;
+class EmulatorContext;
 
 namespace invariants
 {
