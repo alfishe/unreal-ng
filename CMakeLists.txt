@@ -347,6 +347,15 @@ if (ENABLE_AUTOMATION)
 endif ()
 
 # ========================================
+# unreal-runner: the Qt-free one-shot runner (apps/unreal-runner; the core only, no automation planes)
+# ========================================
+option(UNREAL_RUNNER "Build unreal-runner, the Qt-free one-shot runner (apps/unreal-runner)" ON)
+if (UNREAL_RUNNER)
+    message(STATUS ">>> Building unreal-runner")
+    add_subdirectory(apps/unreal-runner)
+endif ()
+
+# ========================================
 # Emulator Test Console Client
 # ========================================
 if (BUILD_TESTCLIENT)

@@ -61,7 +61,7 @@ Two Inspeccy defects found while running it, which our runner must not copy:
 
 | # | Feature | Document | Priority | Touches hot paths |
 |:--|:--|:--|:--|:--|
-| F1 | `unreal-run`: Qt-free one-shot runner. **Deferred**: the existing `unreal-qt --headless` gets the value through F2-F4; only `--headless --plan` sugar is added | [01-headless-runner.md](01-headless-runner.md) | deferred | no |
+| F1 | `unreal-run`: Qt-free one-shot runner. Deferred at first (`unreal-qt --headless --plan` got the value through F2-F4), built on 2026-12-12 as `unreal-runner` (`apps/unreal-runner/`) | [01-headless-runner.md](01-headless-runner.md) | done | no |
 | F2 | Test plans (`plan` verb on every plane + the runner) | [02-test-plans.md](02-test-plans.md) | P1 | no (taps only while a plan runs) |
 | F3 | Span statistics: percentiles, budgets; folded call paths | [03-span-statistics.md](03-span-statistics.md) | P1 | no (section timer: per pass; profile paths: only when on) |
 | F4 | Interrupt diagnostics: missed pulses, attribution, guards | [04-interrupt-diagnostics.md](04-interrupt-diagnostics.md) | P1 | `ProcessInterrupts`: one byte compare at the boundaries inside the INT window; out-of-line work once per frame |

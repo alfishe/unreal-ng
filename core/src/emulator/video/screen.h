@@ -1084,6 +1084,10 @@ protected:
     /// part of the delay, not added to it
     static constexpr size_t kMaxVideoDelayFrames = PRESENT_SLOTS - 3;
     uint8_t* _presentSlots[PRESENT_SLOTS] = {};
+    /// SetPresentRing: read when the slots are sized (at the framebuffer's allocation); a screen keeps what it had
+    static inline std::atomic<bool> s_presentRing{true};
+    /// The slots were sized with the ring off: the presented-frame readers serve the frame as drawn
+    bool _presentRingOff = false;
     // Serial of the frame each slot holds (never reset, unlike the latch counter):
     // temporal effects write their output back into the slot of its frame
     uint64_t _presentSlotSerial[PRESENT_SLOTS] = {};
@@ -1353,6 +1357,15 @@ public:
     /// cannot give a size that disagrees with the pixels
     /// @return false when there is no presented frame
     bool SnapshotPresented(FrameSnapshot& out);
+
+    /// @brief The present ring for screens created from now on in this process (default on). A process with no
+    /// presenter (unreal-runner: one machine run on its own thread, outputs written at its stops) turns it off before
+    /// creating its machine: no PRESENT_SLOTS frame copies (12 x 405 KB for a 352 x 288 machine) and no copy into them
+    /// at every frame end. The presented-frame readers (SnapshotPresented, CopyPresentedFramebuffer) then serve the
+    /// frame as drawn, which is the finished frame at a direct run's frame-end stop. Not for a process that runs a
+    /// machine on its emulation thread while others read it: the live buffer belongs to that thread
+    static void SetPresentRing(bool enabled) { s_presentRing.store(enabled, std::memory_order_relaxed); }
+    static bool PresentRing() { return s_presentRing.load(std::memory_order_relaxed); }
 
     /// @brief The frame as drawn right now: no present delay, no post-processing (ZX DLSS).
     /// The live buffer belongs to the emulation thread, so a caller's thread never reads it while that thread
