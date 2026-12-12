@@ -58,8 +58,8 @@ leave out the long tier with its port-traffic fuzzes), `diskfs.cpp` 345, `loader
 `WD1793::processWriteCRC` and `WD1793::hasSectorOnCurrentTrack`.
 
 The floppy controllers (`--paths core/src/emulator/io/fdc`, 2026-12-12), after the fuzz targets `wd1793` / `upd765`:
-the tests 82.6 % of the lines, with 30 minutes of fuzzing per target 85.2 %; the long tier (`UNREAL_LONG_TESTS=1`, the
-same steps from seeds) 87.0 %, 87.2 % with the fuzz inputs. `wd1793.cpp` 90.1 %, `upd765.cpp` 97.7 % (from 88.4 % and
+the tests 82.6 % of the lines, with 30 minutes of fuzzing per target 85.6 %; the long tier (`UNREAL_LONG_TESTS=1`, the
+same steps from seeds) 87.2 %, 87.3 % with the fuzz inputs. `wd1793.cpp` 90.2 %, `upd765.cpp` 97.7 % (from 88.4 % and
 95.2 % before the targets and the steps they added). What stays unreached in `wd1793.cpp` is mostly its debug dumps
 (`dump*`), defensive checks behind `isReady()` and two functions nothing calls: no transition enters `S_WRITE_CRC`
 (`processWriteCRC`), no caller has `hasSectorOnCurrentTrack`. A line counted 18446744073709551614 times in the LCOV

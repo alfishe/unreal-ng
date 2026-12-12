@@ -418,7 +418,7 @@ std::string RunWD1793Steps(Source& source, size_t steps, EmulatorContext* contex
             case 5:  // DRQ service as INI / OUTI loops do it: one byte, or a loop polling DRQ up to a whole track (a
                      // multi-sector command runs to its end)
             {
-                const size_t polls = pick(8) ? 1 : 1 + pick(8000);  // 8000 polls: a revolution and a bit
+                const size_t polls = pick(8) ? 1 : 1 + pick(4000);  // 4000 polls: a revolution and a bit
                 const uint8_t fill = byte();  // a WRITE SECTOR loop's data
                 size_t written = 0;             // a WRITE TRACK loop's position in its table
                 for (size_t i = 0; i < polls; i++)
@@ -432,7 +432,7 @@ std::string RunWD1793Steps(Source& source, size_t steps, EmulatorContext* contex
                         else
                             rig.In(REG_DATA);
                     }
-                    fdc._time += polls == 1 ? 1 + pick(60) : 28;  // a loop polls about 4 times per MFM byte cell
+                    fdc._time += polls == 1 ? 1 + pick(60) : 56;  // a loop polls twice per MFM byte cell (112 T)
                 }
                 break;
             }
