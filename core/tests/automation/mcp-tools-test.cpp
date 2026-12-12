@@ -6373,6 +6373,58 @@ TEST_F(McpTools_Test, AnalyzePerformance_FormatEnumOffersTheFlameGraphExports)
         EXPECT_TRUE(offered.count(format)) << format;
 }
 
+// A read whose MCP text was a headline only now carries the data: agents get the text alone (found in the field trials:
+// coverage_read and audio_status answered "Coverage report [target ...]" and nothing else)
+TEST_F(McpTools_Test, ReadsAnswerTheirDataInTheText)
+{
+    Json::Value coverage;
+    coverage["executed_count"] = 9;
+    coverage["coverage_percent"] = 0.0137;
+    coverage["instructions"] = 120;
+    coverage["range_count"] = 3;
+    coverage["recording"] = true;
+    for (const auto& [start, end] : std::vector<std::pair<const char*, const char*>>{{"0x5F9B", "0x5FA0"}, {"0x5FA2", "0x5FA4"}})
+    {
+        Json::Value range;
+        range["start"] = start;
+        range["end"] = end;
+        coverage["ranges"].append(range);
+    }
+    _caller->routes["GET /api/v1/emulator/emu-1/coverage?max_ranges=2"] = {200, coverage};
+    Json::Value args;
+    args["action"] = "coverage_read";
+    args["max_ranges"] = 2;
+    mcp::ToolResult result = RunTool(*_registry, "analyze_performance", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_NE(result.text.find("9 address(es) executed (0.01 %), 120 instruction(s), 3 range(s), recording:\n"
+                               "$5F9B-$5FA0 $5FA2-$5FA4\n(the first 2; max_ranges=0 lists all)"),
+              std::string::npos)
+        << result.text;
+
+    Json::Value status;
+    status["active"] = false;
+    status["file_closed"] = true;
+    status["wav_path"] = "/tmp/a.wav";
+    _caller->routes["GET /api/v1/emulator/emu-1/audio/capture/status"] = {200, status};
+    Json::Value media;
+    media["action"] = "audio_status";
+    result = RunTool(*_registry, "capture_media", media, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_NE(result.text.find("file_closed=true"), std::string::npos) << result.text;
+    EXPECT_NE(result.text.find("wav_path=/tmp/a.wav"), std::string::npos) << result.text;
+
+    Json::Value withText;
+    withText["count"] = 2;
+    withText["text"] = "2 tables found";
+    _caller->routes["GET /api/v1/emulator/emu-1/symbols/scan"] = {200, withText};
+    Json::Value scan;
+    scan["action"] = "scan";
+    result = RunTool(*_registry, "manage_symbols", scan, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_NE(result.text.find("\n2 tables found"), std::string::npos) << "the route's own text first: " << result.text;
+    EXPECT_EQ(result.text.find("count="), std::string::npos) << result.text;
+}
+
 // The plan tool's description is the agent's only reference: it names every operation the parser takes and the
 // features plans gained later (expect_screen similar, irq:<field> metrics, the start snapshot, the plan's invariants)
 TEST_F(McpTools_Test, Plan_DescriptionNamesEveryOperationAndMetric)

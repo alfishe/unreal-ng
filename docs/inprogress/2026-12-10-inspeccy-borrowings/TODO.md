@@ -19,9 +19,11 @@ source; this list follows it).
 - [x] 16. Field trials on real games and demos, recipes ([10](10-field-trials.md)): 6 faults fixed (section timer
   period nesting and budget, invariants places, MCP format enum, MCP plan description, plan failure digits), 6 new
   recipes, the section timer recipe updated
-- Found in the trials, outside this plan (not done):
-  - `analyze_performance coverage_read` and `capture_media audio_status` answer a header line only in text; the data
-    is in `structuredContent`, which agents do not get by default (`response_format: json` works around it)
-  - the 128K ROM's work-area labels (`$5B00-$5BFF` in RAM 5: `STRIP2`, `STOO`, `OLDAF`) name a program's own code
-    placed there (irq report, peephole report)
+- Found in the trials, outside this plan, fixed after step 16:
+  - MCP reads that answered a headline only (`coverage_read`, `coverage_gaps`, `audio_status`, `audio_result`,
+    `vdac2_capture_status`, the assembler and symbol scans, `models`, ZX-Poly, flash): the route's own text, else
+    its fields; `coverage_read` lists the ranges (`McpTools_Test.ReadsAnswerTheirDataInTheText`)
+  - a data label (the 128K ROM's work area: `STRIP2`, `OLDAF`) no longer names a code address in the `irq`,
+    peephole and profile reports (`LabelManager::CodeWhere`, `LabelManager_test.CodeWhereNamesCodeNotData`); the
+    ROM's paging routines there are code labels and still name what sits at their addresses
 - Deferred: 14 (F9 asm layout), 15 (F1 Qt-free `unreal-run`)

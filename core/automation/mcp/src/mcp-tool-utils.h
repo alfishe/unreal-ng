@@ -472,13 +472,20 @@ inline std::vector<SeriesStep> ReportSeriesProgress(std::vector<SeriesStep> step
 
 /// region <Calls>
 
-/// Wraps a tool's done: a successful result gets its structured fields appended to the text as key=value
-/// (FlatFields), for the calls whose text is a headline only ("Joystick status")
+/// Wraps a tool's done for the calls whose text is a headline only ("Joystick status"): agents get the text alone
+/// (structuredContent only on request), so a successful result gets the route's own "text" when it has one, else its
+/// structured fields as key=value (FlatFields)
 inline ToolCallback AppendFields(ToolCallback done)
 {
     return [done](ToolResult result) {
         if (!result.isError && result.structured.isObject() && !result.structured.empty())
-            result.text += "\n" + FlatFields(result.structured);
+        {
+            const Json::Value& text = result.structured["text"];
+            if (text.isString() && !text.asString().empty())
+                result.text += "\n" + text.asString();
+            else
+                result.text += "\n" + FlatFields(result.structured);
+        }
         done(std::move(result));
     };
 }

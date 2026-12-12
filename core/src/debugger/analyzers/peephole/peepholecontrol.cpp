@@ -365,12 +365,7 @@ void SiteFindings(const Site& s, const std::unordered_map<uint32_t, const Site*>
 
 std::string WhereText(LabelManager* labels, uint16_t address)
 {
-    if (!labels)
-        return "";
-    for (uint32_t back = 0; back <= 0xFF && back <= address; ++back)
-        if (auto label = labels->GetLabelByZ80Address(static_cast<uint16_t>(address - back)))
-            return back == 0 ? label->name : label->name + "+" + std::to_string(back);
-    return "";
+    return labels ? labels->CodeWhere(address) : std::string();
 }
 
 StateNode StatusNode(const Totals& t)

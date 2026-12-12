@@ -516,7 +516,7 @@ void RegisterEmulatorManage(ToolRegistry& registry)
 
             if (action == "list_models")
             {
-                ForwardCall("GET", "/api/v1/emulator/models", nullptr, caller, "Available hardware models", done);
+                ForwardCall("GET", "/api/v1/emulator/models", nullptr, caller, "Available hardware models", AppendFields(done));
                 return;
             }
 
@@ -712,7 +712,7 @@ void RegisterEmulatorManage(ToolRegistry& registry)
                 }
                 else if (action == "rom_flash_status")
                 {
-                    ForwardCall("GET", Endpoint(id, "/memory/rom/flash"), nullptr, caller, "Saved flash of " + id, done);
+                    ForwardCall("GET", Endpoint(id, "/memory/rom/flash"), nullptr, caller, "Saved flash of " + id, AppendFields(done));
                 }
                 else if (action == "rom_flash_save" || action == "rom_flash_discard")
                 {
@@ -818,7 +818,7 @@ void RegisterEmulatorManage(ToolRegistry& registry)
                 }
                 else if (action == "zxpoly_status")
                 {
-                    ForwardCall("GET", Endpoint(id, "/zxpoly"), nullptr, caller, "ZX-Poly status of " + id, done);
+                    ForwardCall("GET", Endpoint(id, "/zxpoly"), nullptr, caller, "ZX-Poly status of " + id, AppendFields(done));
                 }
                 else if (action == "start")
                 {

@@ -1117,7 +1117,7 @@ void RegisterCaptureMediaImpl(ToolRegistry& registry)
 
             if (action == "audio_status")
             {
-                ResolveAndForward(args, "GET", "/audio/capture/status", nullptr, caller, "Audio capture status", done);
+                ResolveAndForward(args, "GET", "/audio/capture/status", nullptr, caller, "Audio capture status", AppendFields(done));
                 return;
             }
 
@@ -1128,7 +1128,7 @@ void RegisterCaptureMediaImpl(ToolRegistry& registry)
                 {
                     suffix += "?wav=true";
                 }
-                ResolveAndForward(args, "GET", suffix, nullptr, caller, "Audio capture result", done);
+                ResolveAndForward(args, "GET", suffix, nullptr, caller, "Audio capture result", AppendFields(done));
                 return;
             }
 
@@ -1502,7 +1502,7 @@ void RegisterCaptureMediaImpl(ToolRegistry& registry)
             }
             if (action == "vdac2_capture_status")
             {
-                ResolveAndForward(args, "GET", "/vdac2/capture/status", nullptr, caller, "VDAC2 capture status", done);
+                ResolveAndForward(args, "GET", "/vdac2/capture/status", nullptr, caller, "VDAC2 capture status", AppendFields(done));
                 return;
             }
 

@@ -70,6 +70,7 @@
 #include "mcp-analysis.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <sstream>
 
@@ -81,6 +82,53 @@
 
 namespace mcp
 {
+
+namespace
+{
+/// coverage_read's answer as text (agents get the text alone): the counts, then the executed ranges compactly,
+/// "$5F9B-$5FA0 $5FA2-$5FA8 ..." (the ranges the route returned: max_ranges)
+std::string CoverageText(const Json::Value& body)
+{
+    auto hex = [](const Json::Value& v) {
+        std::string t = v.asString();
+        if (t.rfind("0x", 0) == 0 || t.rfind("0X", 0) == 0)
+            t = t.substr(2);
+        while (t.size() < 4)
+            t = "0" + t;
+        for (char& c : t)
+            c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        return "$" + t;
+    };
+    char head[200];
+    std::snprintf(head, sizeof(head), "%u address(es) executed (%.2f %%), %llu instruction(s), %u range(s)%s",
+                  body.get("executed_count", 0).asUInt(), body.get("coverage_percent", 0.0).asDouble(),
+                  static_cast<unsigned long long>(body.get("instructions", 0).asUInt64()),
+                  body.get("range_count", 0).asUInt(),
+                  body.get("recording", body.get("active", false)).asBool() ? ", recording" : ", stopped");
+    std::string text = head;
+    const Json::Value& ranges = body["ranges"];
+    if (ranges.isArray() && !ranges.empty())
+    {
+        text += ":\n";
+        size_t column = 0;
+        for (const Json::Value& r : ranges)
+        {
+            const std::string item = r["start"] == r["end"] ? hex(r["start"]) : hex(r["start"]) + "-" + hex(r["end"]);
+            if (column + item.size() + 1 > 118)
+            {
+                text += "\n";
+                column = 0;
+            }
+            text += (column ? " " : "") + item;
+            column += item.size() + (column ? 1 : 0);
+        }
+        if (ranges.size() < body.get("range_count", 0).asUInt())
+            text += "\n(the first " + std::to_string(ranges.size()) + "; max_ranges=0 lists all)";
+    }
+    return text;
+}
+}  // namespace
+
 
 /// region <debug_code>
 
@@ -917,7 +965,11 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
                 {
                     suffix += "?max_ranges=" + std::to_string(args["max_ranges"].asUInt());
                 }
-                ResolveAndForward(args, "GET", suffix, nullptr, caller, "Coverage report", done);
+                ResolveAndForward(args, "GET", suffix, nullptr, caller, "Coverage report", [done](ToolResult result) {
+                    if (!result.isError && result.structured.isObject())
+                        result.text += "\n" + CoverageText(result.structured);
+                    done(std::move(result));
+                });
                 return;
             }
             if (action == "coverage_gaps")
@@ -942,7 +994,7 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
                     query.pop_back();  // trailing '&'
                     suffix += "?" + query;
                 }
-                ResolveAndForward(args, "GET", suffix, nullptr, caller, "Coverage gaps", done);
+                ResolveAndForward(args, "GET", suffix, nullptr, caller, "Coverage gaps", AppendFields(done));
                 return;
             }
             if (action == "coverage_export")

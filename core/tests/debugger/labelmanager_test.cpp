@@ -154,6 +154,26 @@ void LabelManager_test::CreateTestSymFile()
     _testSymFile << "2040  EXIT_ROUTINE\n";
 }
 
+/// A code address in a report takes the nearest label below it, "+N" past it; a data label there means the map puts
+/// the address in data (the 128K ROM's work area a demo filled with its own code named "STRIP2+12" in the field
+/// trials): no name. Constants name no place and are passed over
+TEST_F(LabelManager_test, CodeWhereNamesCodeNotData)
+{
+    _labelManager->AddLabel("SWAP", 0x5B00, 0x00, 0x5B00, "code");
+    _labelManager->AddLabel("LIMIT", 0x5B04, 0x00, 0x5B04, "const");
+    _labelManager->AddLabel("STRIP2", 0x5B84, 0x00, 0x5B84, "data");
+    _labelManager->AddLabel("Main", 0x8000, 0x00, 0x8000, "code");
+
+    EXPECT_EQ(_labelManager->CodeWhere(0x5B00), "SWAP");
+    EXPECT_EQ(_labelManager->CodeWhere(0x5B06), "SWAP+6") << "the constant at #5B04 is passed over";
+    EXPECT_EQ(_labelManager->CodeWhere(0x5B90), "") << "inside data by the map";
+    EXPECT_EQ(_labelManager->CodeWhere(0x8010), "Main+16");
+    EXPECT_EQ(_labelManager->CodeWhere(0x8200), "") << "past the 255 bytes looked back";
+    EXPECT_EQ(_labelManager->CodeWhere(0x8200, 0x200), "Main+512");
+    EXPECT_TRUE(LabelManager::NamesData(*_labelManager->GetLabelByName("STRIP2")));
+    EXPECT_FALSE(LabelManager::NamesData(*_labelManager->GetLabelByName("SWAP")));
+}
+
 TEST_F(LabelManager_test, AddAndGetLabel)
 {
     // Test adding a single label

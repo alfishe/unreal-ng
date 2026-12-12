@@ -140,6 +140,12 @@ public:
     std::shared_ptr<Label> GetLabelByZ80Address(uint16_t address) const;
     std::shared_ptr<Label> GetLabelByName(const std::string& name) const;
     std::vector<std::shared_ptr<Label>> GetAllLabelsAtAddress(uint16_t address) const;
+    /// The name of a code address for reports (a PC, a routine entry): the nearest label at or below it within
+    /// `maxBack` bytes, "+N" past it. A data label there says the map puts the address in data (a ROM's work area a
+    /// program reused for its own code: 128K "STRIP2" at #5B84): no name. Constants and ports name no place: skipped.
+    std::string CodeWhere(uint16_t address, uint16_t maxBack = 0xFF) const;
+    /// A label that names data rather than an instruction ("data"; constants and ports name no place at all)
+    static bool NamesData(const Label& label);
 
     // Filtered queries
     std::vector<std::shared_ptr<Label>> GetLabelsByModule(const std::string& module) const;

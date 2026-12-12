@@ -47,8 +47,9 @@ control_execution {"action":"run_frames","frames":1100}
 analyze_performance {"action":"coverage_read","max_ranges":2000,"response_format":"json"}
 ```
 
-The text answer of `coverage_read` is a header only: ask `response_format: "json"` for the `ranges`. Here 2473
-addresses in 1416 ranges between `$5F9B` and `$C3F8`. Dizzy X takes Sinclair keys: 6 / 7 left / right, 9 jump.
+The answer lists the counts and the executed ranges (`$5F9B-$5FA0 $5FA2-$5FA8 ...`; `max_ranges` 512 by default, 0
+for all); `structuredContent` has them as `ranges [{start, end, size}]`. Here 2473 addresses in 1416 ranges between
+`$5F9B` and `$C3F8`. Dizzy X takes Sinclair keys: 6 / 7 left / right, 9 jump.
 
 **Use the executed ranges as they are.** Merging them across small gaps pulls the program's variables (which sit
 between routines) into "code" and floods `readonly` with legitimate writes.

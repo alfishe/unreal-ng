@@ -181,7 +181,7 @@ public:
             return "(outside any call)";
         if (_labels)
             if (auto label = _labels->GetLabelByZ80Address(r.address))
-                if (Fits(*label, r.page))
+                if (Fits(*label, r.page) && !LabelManager::NamesData(*label))
                     return label->name;
         char buffer[32];
         if (_banked.count(r.address >> 14))

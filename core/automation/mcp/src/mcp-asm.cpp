@@ -111,7 +111,7 @@ void RegisterAsmSourceImpl(ToolRegistry& registry)
             {
                 const std::string drive = args.isMember("drive") ? args["drive"].asString() : std::string();
                 ResolveAndForward(args, "GET", "/asm/files" + (drive.empty() ? std::string() : "?drive=" + UrlEncodeSegment(drive)), nullptr,
-                                  caller, "Disk files", done);
+                                  caller, "Disk files", AppendFields(done));
                 return;
             }
             if (action == "detect" || action == "decode" || action == "encode" || action == "convert")
@@ -130,7 +130,7 @@ void RegisterAsmSourceImpl(ToolRegistry& registry)
                 for (const char* name : {"assembler", "snapshot"})
                     if (args.isMember(name) && !args[name].asString().empty())
                         query += (query.empty() ? "?" : "&") + std::string(name) + "=" + UrlEncodeSegment(args[name].asString());
-                ResolveAndForward(args, "GET", "/asm/sync" + query, nullptr, caller, "Assembler in RAM", done);
+                ResolveAndForward(args, "GET", "/asm/sync" + query, nullptr, caller, "Assembler in RAM", AppendFields(done));
                 return;
             }
             if (action == "sync_unwatch")
@@ -154,7 +154,7 @@ void RegisterAsmSourceImpl(ToolRegistry& registry)
             }
             if (action == "sync_hints")
             {
-                ResolveAndForward(args, "GET", "/asm/sync/hints", nullptr, caller, "Assembler in RAM: hints", done);
+                ResolveAndForward(args, "GET", "/asm/sync/hints", nullptr, caller, "Assembler in RAM: hints", AppendFields(done));
                 return;
             }
             if (action == "sync_probe" || action == "sync_extract" || action == "sync_watch")

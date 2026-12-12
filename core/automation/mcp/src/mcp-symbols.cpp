@@ -466,7 +466,7 @@ void RegisterManageSymbolsImpl(ToolRegistry& registry)
 
             if (action == "scan")
             {
-                ResolveAndForward(args, "GET", "/symbols/scan", nullptr, caller, "Label tables in RAM", done);
+                ResolveAndForward(args, "GET", "/symbols/scan", nullptr, caller, "Label tables in RAM", AppendFields(done));
                 return;
             }
 
@@ -563,7 +563,7 @@ void RegisterManageSymbolsImpl(ToolRegistry& registry)
                     return;
                 }
                 ResolveAndForward(args, "GET", "/symbols/detect?path=" + UrlEncodeSegment(args["path"].asString()), nullptr, caller,
-                                  "Symbol format", done);
+                                  "Symbol format", AppendFields(done));
                 return;
             }
 

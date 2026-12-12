@@ -132,6 +132,7 @@ topic `debug.irq` streams the counters and the capture state.
 
 - A miss right at the frame end (`T 71677` of 71680) with `iff1_set` is a window crossed by one instruction; on stock
   48K / Pentagon code that is rare enough to look at the timing model too.
-- Labels at `$5B00-$5BFF` in RAM 5 on 128K machines are the 128K ROM's work area names (`STRIP2+12`); a program that
-  put its own code there gets them anyway.
+- A place gets the nearest label below it, unless that label names data (then no name: a demo's code in the 128K
+  ROM's work area at `$5B00-$5BFF` is not called `STRIP2+12`). The ROM's paging routines there (`SWAP`, `STOO`,
+  `YOUNGER`, `REGNUOY`, `ONERR`) are code labels and still name whatever code sits at their addresses.
 - `masked` frames (an RZX playing, a ZX-Poly slave) are not misses.

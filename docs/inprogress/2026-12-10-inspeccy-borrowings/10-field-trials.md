@@ -50,8 +50,9 @@ the headless plans through `unreal-qt --headless --plan`. Answers trimmed.
 | Across the Edge (step 2's run) | 91 missed, 58 in the ROM's `MASK-INT` | see 04 §7.2 |
 
 Lessons for the recipe: the T of a miss is where the window ended (`T 1883` on the 128K: INT at 1846 + 36 T); a place
-in RAM 5 at `$5B00-$5BFF` may carry a 128K ROM system label (`STRIP2+12`, `STOO+3`) that means nothing in a program
-that put its own code there. Guards were not exercised on a real program (none of these has a known busy flag); the
+in RAM 5 at `$5B00-$5BFF` carried a 128K ROM system label (`STRIP2+12`, `STOO+3`) that means nothing in a program
+that put its own code there (fixed after step 16: data labels no longer name a code address; the ROM's paging
+routines there, `STOO` among them, are code labels and still name it). Guards were not exercised on a real program (none of these has a known busy flag); the
 unit tests cover them.
 
 ### 3.2 Section timer (step 3)
@@ -115,8 +116,7 @@ ranges without merging gaps, read the places first, and expect `sp_within` to fl
 Binary Love I (Pentagon), 1000 frames: 234 findings over 866 sites, 66 self-modifying sites left out; the top ones are
 `LD BC,$0000` / `LD HL,$0000` / `LD A,$00` repeated at three addresses each in RAM 6 (an unrolled routine loaded three
 times), `ld b,h` at `$5B13` 3340 times. Readable and ranked; the RAM 5 `$5B00` labels (`STOO+3`, `OLDAF+1`) are the
-128K ROM's and mislead here (follow-up, outside this plan: labels of a ROM's RAM work area should not name a
-program's code there).
+128K ROM's and mislead here (fixed after step 16: the data label `OLDAF` no longer names a site, see TODO).
 
 ### 3.6 Plans, headless, compare (steps 5-9)
 
@@ -129,8 +129,9 @@ program's code there).
 - **Sound on two machines** (Across the Edge part 2, 20 s of the master mix, `audio_capture to_file`):
   `unreal-wavcmp` Pentagon vs 128K: spectral 0.376, envelope 0.292, **drift +8.7 ms/s**, RMS ratio 1.36: FAIL, and
   the drift is the frame rates' ratio (50.08 / 49.65 Hz). Pentagon vs Pentagon: byte-identical WAVs, 1.000, PASS.
-- Found outside this plan: `analyze_performance coverage_read` and `capture_media audio_status` answer a header line
-  and nothing else in text, the data only in `structuredContent`, which agents do not get by default (TODO).
+- Found outside this plan: `analyze_performance coverage_read` and `capture_media audio_status` answered a header
+  line and nothing else in text, the data only in `structuredContent`, which agents do not get by default. Fixed
+  after step 16 for every MCP read that forwarded a headline only (13 sites), see TODO.
 
 ### 3.7 Skills (step 13)
 

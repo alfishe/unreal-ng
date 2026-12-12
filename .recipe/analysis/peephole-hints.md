@@ -57,8 +57,9 @@ How to read it:
   952 executions), then what it would save over this run (T-states = the instruction's cost x executions, bytes).
 - **The same hint at `$C1AE`, `$C3AA`, `$C5A9`** (and `$C27C` / `$C478`, `$C250` / `$C64B`): one routine copied
   three times (an unrolled or generated loop). Fix the generator, not three places.
-- **`ld b,h` at `$5B13`, 3340 times:** the hottest single site. The label `STOO+3` is the 128K ROM's work-area name
-  for `$5B00-$5BFF`; the demo put its own code there, so ignore the label.
+- **`ld b,h` at `$5B13`, 3340 times:** the hottest single site. `STOO+3` is the 128K ROM's paging routine at `$5B10`
+  (a code label); the demo put its own code there, so the name means nothing here. Data labels of that area never
+  name a site.
 - `smc=true` lists the 66 self-modifying sites; `min_ratio` below 1 also shows hints that held on most executions.
 
 Work loop for your own code: fix the top hints, reload, `peephole {"action":"start","reset":true}`, run the same
