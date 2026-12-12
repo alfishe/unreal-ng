@@ -37,6 +37,7 @@ this document is the instruments. Tests themselves follow [`core/tests/README.md
 | Memory grows over a session | `leaks --atExit` (§9) on macOS, LSan in Docker (§11) | `HeapCounter` in a test (§9) |
 | A value differs run to run, an ini key or a loader behaves oddly once in a while | valgrind memcheck (§11): uninitialized reads | |
 | A damaged or hostile file (disk image, tape, replay, snapshot container) might crash a loader | the libFuzzer targets of the loaders: `tools/fuzz/run.py` ([`core/fuzz/README.md`](../../core/fuzz/README.md)) | the minimized input in `testdata/fuzz/`, replayed by every test run |
+| Which code no test or fuzz target reaches (where to aim the next one) | `tools/coverage/run.py` ([`coverage.md`](coverage.md)) | a test or a fuzz target for the unreached lines |
 
 ## 2. AddressSanitizer (+ UndefinedBehaviorSanitizer)
 
