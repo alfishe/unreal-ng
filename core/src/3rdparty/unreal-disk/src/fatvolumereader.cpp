@@ -156,6 +156,7 @@ bool FatVolumeReader::Open(BlockDevice& device, CodePage page, std::string* erro
     _device = &device;
     _page = page;
     _fatWindowSector = UINT64_MAX;
+    _directories.clear();
     _fsInfoSector = 0;
     uint8_t s[kSector];
     if (!device.ReadSector(0, s))
@@ -521,10 +522,16 @@ bool FatVolumeReader::Find(const std::string& path, FatDirEntryInfo& found, std:
                 *error = "not a directory on the way to " + path;
             return false;
         }
-        std::vector<FatDirEntryInfo> entries;
+        std::vector<FatDirEntryInfo> read;
         const bool root = found.firstCluster == 0;
-        if (!ReadDirectory(root ? _rootCluster : found.firstCluster, root && _type != FatReaderType::Fat32, entries, error))
+        const auto cached = _cacheDirectories ? _directories.find(found.firstCluster) : _directories.end();
+        if (cached == _directories.end() &&
+            !ReadDirectory(root ? _rootCluster : found.firstCluster, root && _type != FatReaderType::Fat32, read, error))
             return false;
+        const std::vector<FatDirEntryInfo>& entries =
+            cached != _directories.end() ? cached->second
+            : _cacheDirectories          ? (_directories[found.firstCluster] = std::move(read))
+                                         : read;
         auto it = std::find_if(entries.begin(), entries.end(), [&part](const FatDirEntryInfo& e) {
             return EqualsIgnoringAsciiCase(e.name, part) || EqualsIgnoringAsciiCase(e.shortName, part);
         });

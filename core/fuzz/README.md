@@ -40,8 +40,10 @@ the artifacts by their failure and first frame and gives a command to reproduce 
 input over 10 s, under the 20 s limit) is listed, not counted as a failure: the instrumented build runs several times
 slower. 2026-12-11: 4-9 s under ASan for 1-2 MB images, the same inputs through the same entry without sanitizers at
 most 2.1 s (`hdd`; `rawpc` 0.5 s, `hfe` 0.3 s). The `hdd` and `rawpc` ones are FAT volumes whose directories span the
-image: `FatVolumeReader::Find` reads a directory's whole cluster chain on every lookup, and the entry looks up each
-of 256 files twice. Bounded by the image's size, not a hang.
+image: `FatVolumeReader::Find` read a directory's whole cluster chain on every lookup, and the entry looks up each
+of 256 files twice. Bounded by the image's size, not a hang. DiskFs now keeps the directories a lookup walks until its
+reader opens again (`FatVolumeReader::CacheDirectories`): reading every file of real HDD / SD images in one session
+reads under 4 % of its sectors for lookups instead of up to 54 % (NedoOS, Sprinter, Next and TS-Conf images, 2026-12-11).
 
 ## A finding
 
