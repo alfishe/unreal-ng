@@ -90,6 +90,10 @@ measuring, done and left): [xtensa-jit-guide.md](xtensa-jit-guide.md).
   card's, reads timed by `EspAppHost::kUsbDriveBytesPerSecond`, journaled for TTD, `data.usb` on every plane. The
   demo's first 3D frames before machine frame 5 000 instead of 17 500-20 000 through the Evo card; the owner checked
   it in the window.
+- [x] Modules on the USB drive (firmware 0.1.146, 2026-12-12, [quake2.md](quake2.md) §8.3): with `usb.esp` in, a
+  module sent from the Evo card goes to `/usb/ELF` (`unrealdisk::FatFs` into the slot's session layer, now its
+  default access) instead of the ESP cache and runs from there; a fresh copy is not sent again; marks in the state
+  behind `USB2`. HMM2 1.0 (HMM2.ELF 1 664 848 bytes, too big for a used cache) reaches its main menu.
 - [x] Quake II core 0.05 and the 2026-12-02 package (game repo `b2a1ef5`): `kVersion` `0x51010005`, the haptic
   profile matches the new SPG ([quake2.md](quake2.md) §8.5).
 - [x] Quake II, the 2026-12-05 package (game repo `62d2a4b`: maps in the core's SDRAM): a second haptic profile

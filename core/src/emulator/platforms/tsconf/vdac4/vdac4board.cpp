@@ -98,8 +98,8 @@ private:
     Vdac4Board& _board;
 };
 
-/// The OTG port's USB drive as a media slot: a FAT image or a host folder (read only: the firmware only reads data
-/// files there since 0.1.175)
+/// The OTG port's USB drive as a media slot: a FAT image or a host folder. The firmware reads data files there
+/// (0.1.175) and writes the modules it is sent to /ELF (0.1.146): writes go to the session layer by default
 class Vdac4Board::UsbSlot : public IMediaSlot
 {
 public:
@@ -110,13 +110,13 @@ public:
         _descriptor.label = "USB drive (VDAC4 ESP OTG)";
         _descriptor.removable = true;
         _descriptor.acceptsFolder = true;
-        _descriptor.defaultAccess = AccessMode::ReadOnly;
+        _descriptor.defaultAccess = AccessMode::Session;
         // FatFs on the board reads FAT12/16/32; a dropped folder becomes a FAT32 stick with an MBR, as they ship
         _descriptor.defaultFs = FatType::Fat32;
         _descriptor.folderMbr = true;
         _descriptor.tags = {"usb", "esp", "vdac4", "otg"};
         _descriptor.aliases = {"usb"};
-        _descriptor.guestName = "/usb of the VDAC4 ESP firmware (data files in /SYSTEM/CACHE)";
+        _descriptor.guestName = "/usb of the VDAC4 ESP firmware (data files in /SYSTEM/CACHE, modules in /ELF)";
     }
 
     const SlotDescriptor& Descriptor() const override { return _descriptor; }

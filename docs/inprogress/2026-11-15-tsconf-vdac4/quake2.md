@@ -447,7 +447,7 @@ USB port instead of the Evo card through the Z80 program (0x6E / 0x6F), which sp
 
 | Firmware 0.1.175 (`src/app_data_files.cpp`, `src/apps/module_app.cpp`) | Emulator |
 |-----------|----------|
-| The drive: FatFs on `/usb` (FAT12/16/32; exFAT and NTFS drives do not mount) | media slot `usb.esp` (alias `usb`, removable, read only): a FAT image or a host folder (a FAT32 stick with an MBR). `Vdac4UsbDrive` (`vdac4usbdrive.h`) reads it with `FatVolumeReader`; a device without a FAT volume is no drive |
+| The drive: FatFs on `/usb` (FAT12/16/32; exFAT and NTFS drives do not mount) | media slot `usb.esp` (alias `usb`, removable, session writes since 2026-12-12, below): a FAT image or a host folder (a FAT32 stick with an MBR). `Vdac4UsbDrive` (`vdac4usbdrive.h`) reads it with `FatVolumeReader`; a device without a FAT volume is no drive |
 | `findOnDrive`: `/usb/SYSTEM/CACHE/<APP>` first, then `/usb/SYSTEM/CACHE` and every folder under it to depth 8, at most 64 folders, paths case-insensitively with `/` before any character; the folder of the first file found is the app's home, its other files are searched only there; found and missing names remembered until the app unloads, the drive changes or a new file | `Vdac4UsbDrive::Find`, the same order, limits and memory; the log line `data files of Q2: USB drive folder ...` |
 | `open`: a drive copy goes first, even over a file registered from the Evo card; one log line per file and run (drive / Evo card / size mismatch / neither) | `Vdac4EspFirmware::DataFile`: the same rule and lines; a drive file comes back as `kDataOnDrive` (0x100) with its drive file number |
 | MOD_QUERY flag 4: with the Z80 program's file number always 5 (registered; "a copy on the USB drive goes first" when one is in); without a number 0 (on the drive) or 4 | `HandleDataQuery`, the same replies and lines |
@@ -464,6 +464,20 @@ gives about 100-125 KB/s, the LINK SPI at 40 MHz about 5 MB/s.
 `TokModule`), so a replay needs no drive; the host state adds the handles' drive flag, the drive's busy time and its
 totals; the firmware state the drive's open files (path and length, behind the mark `USB1`, before the delivery
 bytes, which stay last on a 4 KB boundary). Older states load as before.
+
+**Modules on the drive (firmware 0.1.146, modelled 2026-12-12).** With a drive in, the firmware writes a module the
+Evo card sends to `/usb/ELF` instead of the ESP's module cache (no room needed there: HMM2.ELF, 1 664 848 bytes, fits
+the 1 664 KB cache only when it is empty, so HMM2 1.0 requires a drive) and runs it from there; the next MOD_QUERY
+of the same name, length and no newer FAT time answers 0 ("on the USB drive, not sent from the card").
+
+| Firmware 0.1.146 (`src/apps/module_app.cpp`, `src/resource_disk_cache.cpp`) | Emulator |
+|-----------|----------|
+| MOD_QUERY: cache hit unmarks the drive copy; else a fresh copy in `/usb/ELF` (same length, FAT time not older) answers 0; with a drive in, no cache room is needed and no abandoned app is stopped | `Vdac4EspFirmware::HandleQuery`, `ModuleFromDrive`; `Vdac4UsbDrive::ElfFresh` |
+| MOD_COMMIT: an ELF that passes `elfImageProblem` goes to `/usb/ELF` (`WRITING.TMP`, old copy removed, renamed, the card file's time) and is marked; a failed write falls back to the cache | `HandleCommit` -> `StoreModuleOnDrive` -> `Vdac4UsbDrive::ElfWrite` (`unrealdisk::FatFs` into the slot's session layer: the image or folder never changes) |
+| `loadElf`: a marked module is read from the drive; unreadable: unmarked, not found; not an ELF: deleted, unmarked | `ModuleImage` (APP_START and the app's `module_open`) |
+| `g_driveModules`: 16 marks in PSRAM, the oldest replaced; a restart clears them | `_driveModules`; in the state behind the mark `USB2` (a `USB1` state has none) |
+
+`/usb/ELF` is not made at mount (the board's `usb_drive.cpp` makes its folders then), only at the first write.
 
 **Use.** `POST /api/v1/emulator/{id}/media/usb.esp/insert {"path":"<folder>"}` with the PAKs anywhere under
 `<folder>/SYSTEM/CACHE/` (for example `SYSTEM/CACHE/Q2/PAK0.PAK`); `GET /vdac4/state` shows `data.usb` (`ready`,

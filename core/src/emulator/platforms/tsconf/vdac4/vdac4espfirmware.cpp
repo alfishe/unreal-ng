@@ -206,6 +206,11 @@ void Vdac4EspFirmware::Shutdown()
     DropDelivery();
     _resources.clear();
     _remotes.clear();  // the table of data files is RAM; the held cores are the BL616's flash
+    {
+        std::lock_guard<std::mutex> guard(_driveLock);
+        std::fill(_driveModules.begin(), _driveModules.end(), DriveModule{});  // PSRAM too
+        _driveNext = 0;
+    }
     _media.Clear();
     _lastStep = 0;
     ClearError();
@@ -741,15 +746,26 @@ void Vdac4EspFirmware::HandleQuery(const EspPacket& packet)
     }
     else if (_cache.Has(name.c_str(), size, stamp))
     {
+        // In the ESP cache, as before; a mark "on the USB drive", if any, goes (0.1.146)
+        if (MarkDriveModule(name, 0, 0) && ModuleInUse(name))
+            _appStale = true;
         ReplyQuery(0);
         return;
     }
+    else if (size <= kMaxModuleBytes && ModuleFromDrive(name, size, stamp))
+    {
+        ReplyQuery(0);  // the copy on the drive will do: not sent from the card
+        return;
+    }
+    // With a USB drive in, the module will be written there (/usb/ELF), not into the ESP cache: no room needed
+    // there, and the app holding it need not stop (0.1.146)
+    const bool toDrive = !resource && _drive != nullptr && _drive->Ready();
     // An app nobody sends commands to (its Z80 program left without APP_STOP) does not hold the cache
-    if (!resource && size <= kMaxModuleBytes && _appRunning && !_cache.CanFit(size, _appModule.c_str()) &&
+    if (!resource && !toDrive && size <= kMaxModuleBytes && _appRunning && !_cache.CanFit(size, _appModule.c_str()) &&
         _cache.CanFit(size, nullptr) && _nowMs - _appCommandMs >= kAbandonedMs)
         StopApp();
     if (size > (resource ? kMaxResourceBytes : kMaxModuleBytes) ||
-        (!resource && !_cache.CanFit(size, _appRunning ? _appModule.c_str() : nullptr)))
+        (!resource && !toDrive && !_cache.CanFit(size, _appRunning ? _appModule.c_str() : nullptr)))
     {
         ReplyQuery(2);
         return;
@@ -853,12 +869,25 @@ void Vdac4EspFirmware::HandleCommit()
                 ok = 1;
             }
         }
-        else if (vdac4::EspElfImageProblem(_delivery.data(), _deliverySize) == nullptr)
+        else if (vdac4::EspElfImageProblem(_delivery.data(), _deliverySize) != nullptr)
+        {
+            // not a loadable ELF: neither cache nor drive takes it
+        }
+        else if (StoreModuleOnDrive())
+        {
+            // A USB drive is in (0.1.146): the module is in /usb/ELF and runs from there; the ESP cache stays
+            ok = 1;
+            if (ModuleInUse(_deliveryName))
+                _appStale = true;
+        }
+        else
         {
             ok = _cache.Store(_deliveryName.c_str(), _deliveryStamp, _delivery.data(), _deliverySize,
                               _appRunning ? _appModule.c_str() : nullptr)
                      ? 1
                      : 0;
+            if (ok != 0)
+                MarkDriveModule(_deliveryName, 0, 0);
             // A new copy of the app or of a module it loaded: the next APP_START restarts it
             if (ok != 0 && ModuleInUse(_deliveryName))
                 _appStale = true;
@@ -918,15 +947,9 @@ int Vdac4EspFirmware::StartApp(const std::string& name)
         return kZmOk;
     StopApp();
     _appStale = false;
-    const EspModuleCacheEntry* entry = _cache.Find(name.c_str());
-    if (entry == nullptr)
-        return kZmNotFound;
-    std::vector<uint8_t> file(entry->size);
-    if (!_cache.Read(name.c_str(), file.data(), static_cast<uint32_t>(file.size())))
-        return kZmNotFound;
-    // Again after reading it back: the image in flash may have gone bad
-    if (vdac4::EspElfImageProblem(file.data(), file.size()) != nullptr)
-        return kZmError;
+    std::vector<uint8_t> file;
+    if (const int image = ModuleImage(name, file); image != kZmOk)
+        return image;
     if (_runtime == nullptr)
         return kZmError;  // nothing here can run the image
     _appRunning = true;   // app_ is set before start(): link_media inside start() works
@@ -1414,12 +1437,131 @@ void Vdac4EspFirmware::ReleaseResource(const char* name)
 // The ESP runtime's worker thread calls this (module_open inside a job): one locked step of the cache
 int Vdac4EspFirmware::ReadModule(const char* name, std::vector<uint8_t>& out)
 {
-    if (!_cache.ReadModule(name, out))
+    return ModuleImage(name, out);
+}
+
+// --- Modules on the USB drive (0.1.146) ---------------------------------------------------------------------------
+
+bool Vdac4EspFirmware::MarkDriveModule(const std::string& name, uint32_t size, uint32_t stamp)
+{
+    std::lock_guard<std::mutex> guard(_driveLock);
+    DriveModule* slot = nullptr;
+    DriveModule* empty = nullptr;
+    for (DriveModule& item : _driveModules)
+    {
+        if (!item.name.empty() && item.name == name)
+            slot = &item;
+        else if (item.name.empty() && empty == nullptr)
+            empty = &item;
+    }
+    if (size == 0)
+    {
+        if (slot == nullptr)
+            return false;
+        *slot = DriveModule{};
+        return true;
+    }
+    if (slot != nullptr)
+    {
+        const bool changed = slot->size != size || slot->stamp != stamp;
+        slot->size = size;
+        slot->stamp = stamp;
+        return changed;
+    }
+    if (empty == nullptr)
+    {
+        empty = &_driveModules[_driveNext];
+        _driveNext = (_driveNext + 1) % kMaxDriveModules;
+    }
+    empty->name = name;
+    empty->size = size;
+    empty->stamp = stamp;
+    return true;
+}
+
+bool Vdac4EspFirmware::DriveModuleSize(const std::string& name, uint32_t& size) const
+{
+    std::lock_guard<std::mutex> guard(_driveLock);
+    for (const DriveModule& item : _driveModules)
+    {
+        if (!item.name.empty() && item.name == name)
+        {
+            size = item.size;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Vdac4EspFirmware::ModuleFromDrive(const std::string& name, uint32_t size, uint32_t stamp)
+{
+    if (_drive == nullptr || !_drive->Ready() || !_drive->ElfFresh(name, size, stamp))
+        return false;  // no copy, another length, or older than the card's file
+    if (MarkDriveModule(name, size, stamp) && ModuleInUse(name))
+        _appStale = true;  // another version runs: APP_START restarts it
+    Log("module " + name + ": " + std::to_string(size) + " bytes on the USB drive, not sent from the card");
+    return true;
+}
+
+bool Vdac4EspFirmware::StoreModuleOnDrive()
+{
+    if (_drive == nullptr || !_drive->Ready())
+        return false;
+    if (!_drive->ElfWrite(_deliveryName, _delivery.data(), _deliverySize, _deliveryStamp, ClockStamp()))
+    {
+        Log("module " + _deliveryName + ": NOT written to the USB drive, the ESP cache instead");
+        return false;
+    }
+    Log("module " + _deliveryName + ": " + std::to_string(_deliverySize) + " bytes written to the USB drive");
+    MarkDriveModule(_deliveryName, _deliverySize, _deliveryStamp);
+    return true;
+}
+
+int Vdac4EspFirmware::ModuleImage(const std::string& name, std::vector<uint8_t>& out)
+{
+    // Marked "on the USB drive": from there (it is not in the ESP cache, or the cache has another version)
+    uint32_t driveSize = 0;
+    if (DriveModuleSize(name, driveSize))
+    {
+        if (_drive == nullptr || !_drive->ElfRead(name, out, driveSize))
+        {
+            // The drive was taken out or the copy deleted on a PC: the next query has the card send it
+            Log(name + ": NOT read from the USB drive");
+            MarkDriveModule(name, 0, 0);
+            out.clear();
+            return kZmNotFound;
+        }
+        if (const char* problem = vdac4::EspElfImageProblem(out.data(), out.size()))
+        {
+            // A bad copy on the drive must not live on: the next query has the card send it
+            Log(name + ": not a loadable ELF (" + problem + ")");
+            _drive->ElfRemove(name);
+            MarkDriveModule(name, 0, 0);
+            out.clear();
+            return kZmError;
+        }
+        return kZmOk;
+    }
+    if (!_cache.ReadModule(name.c_str(), out))
     {
         out.clear();
         return kZmNotFound;
     }
+    // Again after reading it back: the image in flash may have gone bad
     return vdac4::EspElfImageProblem(out.data(), out.size()) == nullptr ? kZmOk : kZmError;
+}
+
+uint32_t Vdac4EspFirmware::ClockStamp() const
+{
+    if (!_clockSet)
+        return 0;
+    const unsigned year = static_cast<unsigned>(_clock[0] | (_clock[1] << 8));
+    if (year < 1980)
+        return 0;
+    const uint32_t date = ((year - 1980u) << 9) | (static_cast<uint32_t>(_clock[2]) << 5) | _clock[3];
+    const uint32_t time = (static_cast<uint32_t>(_clock[4]) << 11) | (static_cast<uint32_t>(_clock[5]) << 5) |
+                          (_clock[6] / 2u);
+    return (date << 16) | time;
 }
 
 void Vdac4EspFirmware::FtOpened(bool selected)
@@ -1499,12 +1641,23 @@ void Vdac4EspFirmware::Save(Vdac4EspStateWriter& out) const
     // older state cannot have there (it had the alignment's length, below 4096)
     const std::vector<Vdac4UsbDrive::OpenEntry> driveFiles =
         _drive != nullptr ? _drive->FileTable() : std::vector<Vdac4UsbDrive::OpenEntry>{};
-    out.U32(kDriveStateMark);
+    out.U32(kDriveStateMark2);
     out.U8(static_cast<uint8_t>(driveFiles.size()));
     for (const Vdac4UsbDrive::OpenEntry& file : driveFiles)
     {
         out.String(file.path);
         out.U32(file.length);
+    }
+    // 0.1.146: the modules marked "on the USB drive" (the copies themselves are the drive's)
+    {
+        std::lock_guard<std::mutex> guard(_driveLock);
+        out.U8(static_cast<uint8_t>(_driveNext));
+        for (const DriveModule& item : _driveModules)
+        {
+            out.String(item.name);
+            out.U32(item.size);
+            out.U32(item.stamp);
+        }
     }
     out.AlignBlob(4096, 4);
     out.Blob(_delivery.data(), _deliveryActive ? _deliveryReceived : 0);
@@ -1582,6 +1735,8 @@ bool Vdac4EspFirmware::Load(Vdac4EspStateReader& in)
     _remotes.clear();
     if (_drive != nullptr)
         _drive->RestoreFiles({});  // an older state opened nothing on the drive
+    std::vector<DriveModule> driveModules(kMaxDriveModules);  // an older state marked nothing
+    size_t driveNext = 0;
     if (!in.AtEnd())
     {
         _deliveryCore = in.Bool();
@@ -1625,8 +1780,9 @@ bool Vdac4EspFirmware::Load(Vdac4EspStateReader& in)
             if (!in.AtEnd())
             {
                 uint32_t pad = in.U32();
-                if (pad == kDriveStateMark)
+                if (pad == kDriveStateMark || pad == kDriveStateMark2)
                 {
+                    const bool modules = pad == kDriveStateMark2;
                     const uint8_t count = in.U8();
                     if (count > Vdac4UsbDrive::kMaxFiles)
                         return false;
@@ -1642,6 +1798,20 @@ bool Vdac4EspFirmware::Load(Vdac4EspStateReader& in)
                         return false;
                     if (_drive != nullptr)
                         _drive->RestoreFiles(driveFiles);
+                    if (modules)
+                    {
+                        driveNext = in.U8();
+                        if (driveNext >= kMaxDriveModules)
+                            return false;
+                        for (DriveModule& item : driveModules)
+                        {
+                            in.String(item.name, 12);
+                            item.size = in.U32();
+                            item.stamp = in.U32();
+                        }
+                        if (!in.Ok())
+                            return false;
+                    }
                     pad = in.AtEnd() ? 0 : in.U32();
                 }
                 if (!in.Ok() || pad > 4096)
@@ -1662,6 +1832,11 @@ bool Vdac4EspFirmware::Load(Vdac4EspStateReader& in)
     }
     if (receivedInTail && received.size() != receivedBytes)
         return false;  // the bytes were to come in the tail, which is not there
+    {
+        std::lock_guard<std::mutex> guard(_driveLock);
+        _driveModules = std::move(driveModules);
+        _driveNext = driveNext;
+    }
     // The running app comes back only if the runtime can restore it; otherwise it is stopped (as after a crash)
     if (appRunning && _runtime != nullptr)
     {

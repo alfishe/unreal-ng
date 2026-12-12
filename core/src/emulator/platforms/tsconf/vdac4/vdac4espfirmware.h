@@ -38,6 +38,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -72,6 +73,10 @@ public:
     static constexpr size_t kMaxPacketsPerPass = 64;
     /// State: the USB drive's open files follow ("USB1"; an older state has the alignment's length here)
     static constexpr uint32_t kDriveStateMark = 0x31425355;
+    /// State: the open files, then the modules on the USB drive ("USB2"; a "USB1" state has no modules)
+    static constexpr uint32_t kDriveStateMark2 = 0x32425355;
+    /// module_app.cpp kMaxDriveModules: modules marked "on the USB drive" (the oldest mark goes when full)
+    static constexpr size_t kMaxDriveModules = 16;
 
     /// `cacheDirectory` stands for the ESP's LittleFS: modules in `<dir>/zm`, `<dir>/path.cfg`
     Vdac4EspFirmware(EspFrameTransport& transport, EspSpiLink& link, Vdac4MediaRange& media,
@@ -180,6 +185,19 @@ private:
     int StartApp(const std::string& name);
     void StopApp();
     bool ModuleInUse(const std::string& name) const;
+    // 0.1.146: with a USB drive in, modules go to /usb/ELF and run from there (module_app.cpp DriveModule)
+    /// markDriveModule: mark `name` as on the drive (`size` 0: unmark); true when the source of its image changed
+    bool MarkDriveModule(const std::string& name, uint32_t size, uint32_t stamp);
+    /// driveModuleSize: `name` is marked, `size` is the copy's length
+    bool DriveModuleSize(const std::string& name, uint32_t& size) const;
+    /// moduleFromDrive: a fresh copy is on the drive, the card need not send it
+    bool ModuleFromDrive(const std::string& name, uint32_t size, uint32_t stamp);
+    /// storeModuleOnDrive: the delivered module written to /usb/ELF and marked
+    bool StoreModuleOnDrive();
+    /// loadElf's first step: the image of `name` from the drive (when marked) or the module cache, checked again
+    int ModuleImage(const std::string& name, std::vector<uint8_t>& out);
+    /// The SYS_CLOCK time as a FAT stamp (date << 16 | time); 0 before the Z80 set it
+    uint32_t ClockStamp() const;
     size_t PsramUsed() const;
     void PollFtDetach();
     void PollLinkWatch();
@@ -248,4 +266,15 @@ private:
     bool _linkWatchArmed = false;
     uint32_t _linkWatchAtMs = 0;
     uint32_t _linkReloads = 0;
+
+    /// g_driveModules (PSRAM: a restart clears it). The ESP app's thread reads it (module_open), hence the lock
+    struct DriveModule
+    {
+        std::string name;  ///< empty: a free place
+        uint32_t size = 0;
+        uint32_t stamp = 0;
+    };
+    mutable std::mutex _driveLock;
+    std::vector<DriveModule> _driveModules = std::vector<DriveModule>(kMaxDriveModules);
+    size_t _driveNext = 0;  ///< the mark replaced when no place is free
 };
