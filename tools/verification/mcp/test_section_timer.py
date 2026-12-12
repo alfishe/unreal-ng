@@ -42,9 +42,11 @@ def test_table_and_exact_net_time(s):
     start_loop(s)
     s.call('control_execution', {'action': 'run_frames', 'frames': 5})
     r = timer(s, 'status')
-    row = re.search(r'^Work\s+#8001\.\.#8005\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)$', r.text, re.M)
+    # count, min, median, p95, avg, max, net max, int, max % (of the budget), over
+    row = re.search(r'^Work\s+#8001\.\.#8005\s+(\d+)\s+(\d+)\s+\d+\s+\d+\s+\d+\s+(\d+)\s+(\d+)\s+(\d+)\s+[\d.]+%\s+\d+$',
+                    r.text, re.M)
     expect(row, 'a text row for the section', r.text)
-    count, low, _, high, net_max, interrupted = (int(x) for x in row.groups())
+    count, low, high, net_max, interrupted = (int(x) for x in row.groups())
     expect(count > 300 and low == WORK_T, 'every pass counted, the shortest one exact', r.text)
     expect(net_max == WORK_T, 'net time exact: the interrupts that landed inside are left out', r.text)
     expect(interrupted >= 3 and high > WORK_T, 'the frame interrupt lands inside some passes', r.text)

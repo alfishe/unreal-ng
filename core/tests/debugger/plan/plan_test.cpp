@@ -94,6 +94,24 @@ TEST(PlanParser_Test, RefusalsNameTheField)
               std::string::npos);
 }
 
+/// A fraction in the failure line reads in 4 significant digits (an SSIM was "0.63218303660999631, expected
+/// 0.97999999999999998"); the report node keeps the full value
+TEST(PlanReport_Test, FractionsInTheFailureLineAreShort)
+{
+    plan::Report report;
+    report.ok = false;
+    report.failure.failed = true;
+    report.failure.step = 2;
+    report.failure.op = "expect_screen";
+    report.failure.message = "the screen check 'similar' does not hold";
+    report.failure.actual.kind = StateNode::Kind::Double;
+    report.failure.actual.d = 0.63218303660999631;
+    report.failure.expected.kind = StateNode::Kind::Double;
+    report.failure.expected.d = 0.98;
+    const std::string text = plan::ReportText(report);
+    EXPECT_NE(text.find("(actual 0.6322, expected 0.98)"), std::string::npos) << text;
+}
+
 TEST(PlanParser_Test, NestingAndExpansionAreBounded)
 {
     std::string nested = R"({"op": "read_regs"})";

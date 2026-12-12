@@ -210,6 +210,53 @@ TEST_F(SectionTimerStats_Test, PeriodSectionMeasuresOneTurn)
     EXPECT_EQ(r.open, 1u) << "the turn in progress";
 }
 
+/// A period that shares its entry with a closed section, either listed first: the section's exit does not end the
+/// turn opened at the same instruction (found on Dizzy X: an ISR timed entry..exit and as a period, the period got
+/// nothing and every turn was counted as left without its exit)
+TEST_F(SectionTimerStats_Test, PeriodSurvivesTheExitOfASectionWithTheSameEntry)
+{
+    for (const std::vector<std::string>& sections :
+         {std::vector<std::string>{"Work=#8001:#8005", "Turn=#8001:"},
+          std::vector<std::string>{"Turn=#8001:", "Work=#8001:#8005"}})
+    {
+        Create("PENTAGON");
+        ASSERT_FALSE(HasFatalFailure());
+        StartTimer(sections);
+        _emulator->RunNFrames(2, /*skipBreakpoints=*/false);
+
+        const SectionTimerAnalyzer::Result r = _timer->GetResult();
+        const size_t turn = r.sections[0].IsPeriod() ? 0 : 1;
+        const size_t work = 1 - turn;
+        EXPECT_GT(r.stats[turn].count, 100u) << sections[0];
+        EXPECT_EQ(r.stats[turn].min, kTurnT) << sections[0];
+        EXPECT_GT(r.stats[work].count, 100u) << sections[0];
+        EXPECT_EQ(r.stats[work].min, kWorkT) << sections[0];
+        EXPECT_EQ(r.dropped, 0u) << sections[0];
+        _timer->Stop();
+        EmulatorTestHelper::CleanupEmulator(_emulator);
+        _emulator = nullptr;
+        _timer = nullptr;
+    }
+}
+
+/// A period's default budget is the frame plus the INT window: a loop paced by the interrupt starts each turn
+/// somewhere inside the window, so turns a little over the frame lost nothing (Dizzy X's ISR period: 70897..70919 T
+/// on a 70908 T frame counted a third of its turns over)
+TEST_F(SectionTimerStats_Test, PeriodBudgetAllowsTheInterruptWindow)
+{
+    Create("PENTAGON", 0x8100);
+    ASSERT_FALSE(HasFatalFailure());
+    StartTimer({"Frame=#8102:"});
+    _emulator->RunNFrames(20, /*skipBreakpoints=*/false);
+
+    const SectionTimerAnalyzer::Result r = _timer->GetResult();
+    ASSERT_GT(r.stats[0].count, 15u);
+    EXPECT_EQ(r.stats[0].budgetT, _context->config.frame + _context->config.intlen);
+    EXPECT_EQ(r.stats[0].overBudget, 0u);
+    EXPECT_NE(SectionTimerAnalyzer::ToText(r).find("(the frame + the INT window)"), std::string::npos)
+        << SectionTimerAnalyzer::ToText(r);
+}
+
 /// A host speed change mid-run: one turn of an EI; HALT loop is a frame at the speed it ran at (the old clock, frame *
 /// the frame length at start + T, read the doubled frames as single ones)
 TEST_F(SectionTimerStats_Test, ClockFollowsASpeedChange)
@@ -228,7 +275,7 @@ TEST_F(SectionTimerStats_Test, ClockFollowsASpeedChange)
     EXPECT_NEAR(static_cast<double>(r.passes.front().elapsed), static_cast<double>(frame), 4.0);
     EXPECT_NEAR(static_cast<double>(r.passes.back().elapsed), static_cast<double>(2 * frame), 4.0)
         << "a frame at x2 is twice the CPU T-states (the old clock read about one frame)";
-    EXPECT_EQ(r.stats[0].budgetT, 2 * frame) << "the frame budget follows the speed";
+    EXPECT_EQ(r.stats[0].budgetT, 2 * (frame + _context->config.intlen)) << "the period's budget follows the speed";
 }
 
 /// max_tstate_abs is the worst pass's start on the timer's clock: cpu_t_states + T where it started

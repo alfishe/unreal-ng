@@ -53,18 +53,22 @@
         violations["summary"] = "The recorded violations";
         violations["tags"].append("Debug Commands");
         idParameter(violations);
-        for (const char* name : {"since", "limit"})
+        for (const char* name : {"since", "limit", "top"})
         {
             Json::Value parameter;
             parameter["name"] = name;
             parameter["in"] = "query";
             parameter["required"] = false;
             parameter["schema"]["type"] = "integer";
-            parameter["description"] = std::string(name) == "since" ? "The first record index (default 0)"
-                                                                     : "At most this many records (default 100, at most 10000)";
+            parameter["description"] =
+                std::string(name) == "since"   ? "The first record index (default 0)"
+                : std::string(name) == "limit" ? "At most this many records (default 100, at most 10000)"
+                                               : "The places shown, most violations first (default 10, 0..4096)";
             violations["parameters"].append(parameter);
         }
         violations["responses"]["200"]["description"] =
-            "violations {total, recorded, dropped, failures}, since, next, records [{index, rule, kind, bug, address, "
-            "page?, page_name?, value?, pc, sp, frame, t}], text";
+            "violations {total, recorded, dropped, failures}, places [{rule, bug, address | first_sp, page_name?, pc, "
+            "count, first, last_frame}] (every violation counted by rule, address and instruction, most first), "
+            "place_count, places_overflow, since, next, records [{index, rule, kind, bug, address, page?, page_name?, "
+            "value?, pc, sp, frame, t}], text";
     }

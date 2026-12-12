@@ -63,7 +63,7 @@ const std::vector<std::string>& OptionsFor(const std::string& op)
         {"load", {"file", "rules"}},
         {"list", {}},
         {"clear", {}},
-        {"violations", {"since", "limit"}},
+        {"violations", {"since", "limit", "top"}},
     };
     static const std::vector<std::string> kNone;
     auto it = kOptions.find(op);
@@ -227,8 +227,13 @@ Reply Violations(Engine& engine, const Options& options)
         return Refuse(Error::BadRequest, "since must be a record index (0 or more)");
     if (auto it = options.find("limit"); it != options.end() && (!ParseUnsigned(it->second, kMaxLimit, limit) || limit == 0))
         return Refuse(Error::BadRequest, "limit must be 1.." + std::to_string(kMaxLimit));
+    uint64_t top = 10;
+    if (auto it = options.find("top"); it != options.end() && !ParseUnsigned(it->second, kMaxPlaces, top))
+        return Refuse(Error::BadRequest, "top must be 0.." + std::to_string(kMaxPlaces));
     const RuleSet set = engine.Rules();
     const std::vector<Violation> records = engine.Violations(since, static_cast<uint32_t>(limit));
+    uint64_t placesOverflow = 0;
+    const std::vector<Place> places = engine.Places(placesOverflow);
     const Counts counts = engine.GetCounts();
     Reply reply;
     reply.body["violations"] = CountsNode(counts);
@@ -239,7 +244,47 @@ Reply Violations(Engine& engine, const Options& options)
     text << counts.total << " violation(s)";
     if (counts.dropped)
         text << " (" << counts.dropped << " past max_violations, counted only)";
-    text << (records.empty() ? "" : ":") << "\n";
+    text << "\n";
+    // Where they happen, most first: one self-modifying loop can fill the records, the places count every violation
+    StateNode placeList = StateNode::Array();
+    if (!places.empty() && top > 0)
+        text << "Places (rule, address, instruction), most first:\n";
+    for (size_t i = 0; i < places.size() && i < top; ++i)
+    {
+        const Place& p = places[i];
+        const Rule* rule = p.rule < set.rules.size() ? &set.rules[p.rule] : nullptr;
+        const bool sp = rule && rule->kind == Kind::SpWithin;
+        StateNode n = StateNode::Object();
+        n["rule"] = rule ? rule->name : std::string("?");
+        n["bug"] = rule ? BugName(rule->kind) : "?";
+        if (sp)
+            n["first_sp"] = Hex4(p.address);
+        else
+            n["address"] = Hex4(p.address);
+        if (p.page != 0xFFFF)
+            n["page_name"] = PageName(p.page);
+        n["pc"] = Hex4(p.pc);
+        n["count"] = p.count;
+        n["first"] = p.first;
+        n["last_frame"] = p.lastFrame;
+        placeList.push(std::move(n));
+        char line[200];
+        std::snprintf(line, sizeof(line), "  %8llu  %s (%s): %s %s%s at PC %s, first #%llu, last frame %llu\n",
+                      static_cast<unsigned long long>(p.count), rule ? rule->name.c_str() : "?",
+                      rule ? BugName(rule->kind) : "?", sp ? "SP first" : "address", Hex4(p.address).c_str(),
+                      p.page != 0xFFFF ? (" (" + PageName(p.page) + ")").c_str() : "", Hex4(p.pc).c_str(),
+                      static_cast<unsigned long long>(p.first), static_cast<unsigned long long>(p.lastFrame));
+        text << line;
+    }
+    if (places.size() > top && top > 0)
+        text << "  ... " << places.size() - top << " more place(s)\n";
+    if (placesOverflow)
+        text << "  " << placesOverflow << " violation(s) at places past " << kMaxPlaces << ", counted only\n";
+    reply.body["places"] = std::move(placeList);
+    reply.body["place_count"] = static_cast<uint64_t>(places.size());
+    reply.body["places_overflow"] = placesOverflow;
+    if (!records.empty())
+        text << "Records from #" << since << ":\n";
     for (const Violation& v : records)
     {
         const Rule* rule = v.rule < set.rules.size() ? &set.rules[v.rule] : nullptr;

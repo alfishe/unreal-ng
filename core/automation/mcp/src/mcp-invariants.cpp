@@ -43,6 +43,12 @@ void RegisterInvariantsImpl(ToolRegistry& registry)
     schema["properties"]["limit"]["minimum"] = 1;
     schema["properties"]["limit"]["maximum"] = 10000;
     schema["properties"]["limit"]["description"] = "violations: at most this many records (default 100)";
+    schema["properties"]["top"]["type"] = "integer";
+    schema["properties"]["top"]["minimum"] = 0;
+    schema["properties"]["top"]["maximum"] = 4096;
+    schema["properties"]["top"]["description"] =
+        "violations: the places shown first (rule, address, instruction; every violation counted, most first; "
+        "default 10)";
     schema["required"].append("action");
 
     registry.Register(
@@ -77,7 +83,7 @@ void RegisterInvariantsImpl(ToolRegistry& registry)
             }
             else if (action == "violations")
             {
-                for (const char* name : {"since", "limit"})
+                for (const char* name : {"since", "limit", "top"})
                     if (args.isMember(name) && args[name].isIntegral())
                         query += (query.empty() ? "?" : "&") + std::string(name) + "=" + std::to_string(args[name].asUInt64());
             }

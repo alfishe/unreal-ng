@@ -108,15 +108,49 @@ analyze_performance {"action":"section_timer","op":"status"}
 Section timer
 section-timer on, 1194 passes, 2389 marker hits, frame 71680 T
 opcode markers on: op1 = LD B,B (#40) start / LD C,C (#49) end; op2 = LD D,D (#52) start / LD E,E (#5B) end
-section          entry..exit      count      min      avg      max  net max    int
-op1              #40..#49 op       1194       44       44       44       44      0
-op2              #52..#5B op          0        0        0        0        0      0
+section          entry..exit      count      min   median      p95      avg      max  net max    int   max %     over
+op1              #40..#49 op       1194       44       44       44       44       44       44      0    0.1%        0
+op2              #52..#5B op          0        0        0        0        0        0        0      0    0.0%        0
+op1: budget 71680 T (the frame), 0 over
 unpaired: 0 exits with no entry, 0 passes left without their exit, 1 open now
 ```
 
 Nest a second section with `LD D,D` .. `LD E,E` (op2) inside op1. An exit closes the innermost open pass of its
 section, so keep the pairs properly nested. An `LD B,B` that the program uses for its own purposes counts as a
 marker too. If that happens, choose other pairs at the start (`opcode_pairs`) or turn the markers off.
+
+The columns: `median` / `p95` are ranks of the kept passes (computed when read), `max %` is the worst pass against
+the section's budget, `over` counts the passes over it ([3a](#3a-budgets-percentiles-periods-a-games-frame-handler)).
+
+### 3a. Budgets, percentiles, periods: a game's frame handler
+
+Code you did not write: find the handler from the profile (`cpuprofile` names `sub_B2B2 ... interrupt`), read its
+entry and its `EI : RET` from the disassembly, and time it with a budget (`@T`). A pair with no exit
+(`name=ENTRY:`) is a **period**: each visit of the entry closes one turn of the loop and opens the next, so it
+measures the loop's rate. Dizzy X (128K), 500 frames; the handler jumps to `#5F9B`, its `EI` is at `#5FE1`:
+
+```text
+analyze_performance {"action":"section_timer","op":"start","opcodes":false,"sections":["isr=#5F9B:#5FE1@20000","tick=#5F9B:"]}
+control_execution   {"action":"run_frames","frames":500}
+analyze_performance {"action":"section_timer","op":"status"}
+```
+
+```text
+section          entry..exit      count      min   median      p95      avg      max  net max    int   max %     over
+isr              #5F9B..#5FE1       500    11294    11854    15065    12266    18431    18431      0   92.2%        0
+tick             #5F9B..loop        499    70897    70908    70918    70908    70919    70919    499  100.0%        0
+isr: budget 20000 T, 0 over
+tick: budget 70944 T (the frame + the INT window), 0 over
+unpaired: 0 exits with no entry, 0 passes left without their exit, 1 open now
+```
+
+- The handler takes 11.9k T in the median and 18.4k at worst (26 % of the frame), inside its 20000 T budget.
+- `tick` runs once a frame, 70897..70919 T around the 70908 T frame: the acceptance moves inside the INT window. A
+  period's default budget is the frame plus that window, so `over` counts only turns that lost a frame.
+- Without `@T` a section's budget is the frame. `@frame` says so explicitly.
+- `int` counts the acknowledges inside a pass. A turn that starts in the handler ends at the next acknowledge, before
+  that interrupt returns, so its time stays in `net` too: net time leaves out only interrupts that return inside the
+  pass.
 
 ### 4. Add, change and remove address pairs (also while it runs)
 
@@ -137,20 +171,22 @@ Section timer: update
 opcode markers on: op1 = LD B,B (#40) start / LD C,C (#49) end; op2 = LD D,D (#52) start / LD E,E (#5B) end
 section-timer on, 1194 passes, 2389 marker hits, frame 71680 T
 opcode markers on: op1 = LD B,B (#40) start / LD C,C (#49) end; op2 = LD D,D (#52) start / LD E,E (#5B) end
-section          entry..exit      count      min      avg      max  net max    int
-op1              #40..#49 op       1194       44       44       44       44      0
-op2              #52..#5B op          0        0        0        0        0      0
-nops             #8003..#800C         0        0        0        0        0      0
+section          entry..exit      count      min   median      p95      avg      max  net max    int   max %     over
+op1              #40..#49 op       1194       44       44       44       44       44       44      0    0.1%        0
+op2              #52..#5B op          0        0        0        0        0        0        0      0    0.0%        0
+nops             #8003..#800C         0        0        0        0        0        0        0      0    0.0%        0
 unpaired: 0 exits with no entry, 0 passes left without their exit, 1 open now
 
 # one frame later:
 Section timer
 section-timer on, 3583 passes, 5974 marker hits, frame 71680 T
 opcode markers on: op1 = LD B,B (#40) start / LD C,C (#49) end; op2 = LD D,D (#52) start / LD E,E (#5B) end
-section          entry..exit      count      min      avg      max  net max    int
-op1              #40..#49 op       2389       44       44       44       44      0
-op2              #52..#5B op          0        0        0        0        0      0
-nops             #8003..#800C      1194       36       36       36       36      0
+section          entry..exit      count      min   median      p95      avg      max  net max    int   max %     over
+op1              #40..#49 op       2389       44       44       44       44       44       44      0    0.1%        0
+op2              #52..#5B op          0        0        0        0        0        0        0      0    0.0%        0
+nops             #8003..#800C      1194       36       36       36       36       36       36      0    0.1%        0
+op1: budget 71680 T (the frame), 0 over
+nops: budget 71680 T (the frame), 0 over
 unpaired: 0 exits with no entry, 0 passes left without their exit, 2 open now
 ```
 
@@ -184,8 +220,8 @@ analyze_performance {"action":"section_timer","op":"status","offset":0,"limit":2
 Section timer
 section-timer on, 1194 passes, 2389 marker hits, frame 71680 T
 opcode markers on: frame = LD B,B (#40) start / LD C,C (#49) end
-section          entry..exit      count      min      avg      max  net max    int
-frame            #40..#49 op       1194       44       44       44       44      0
+section          entry..exit      count      min   median      p95      avg      max  net max    int   max %     over
+frame            #40..#49 op       1194       44       44       44       44       44       44      0    0.1%        0
 passes 194..195 of 1194 (section frame t gross net int sp pc stack):
 frame 104 11691 44 44 0 #5BF5 #8001 #0048 #5C3B #3683 #5B66 #265C #FF00 #0000 #FF00
 frame 104 11751 44 44 0 #5BF5 #8001 #0048 #5C3B #3683 #5B66 #265C #FF00 #0000 #FF00
@@ -317,8 +353,8 @@ opcode markers on: frame = LD B,B (#40) start / LD C,C (#49) end
 {"passes": [["frame", 106, 65671, 44, 44, 0, 23541, 32769, 65671, [72, 23611, 13955, 23398, 9820, 65280, 0, 65280]], ["frame", 106, 65731, 44, 44, 0, 23541, 32769, 65731, [72, 23611, 13955, 23398, 9820, 65280, 0, 65280]]], "first": 1094, "passes_total": 1194, "passes_kept": 100, "passes_overwritten": 1094, "limit": 2}
 section-timer on, 1194 passes, 2390 marker hits, frame 71680 T
 opcode markers on: frame = LD B,B (#40) start / LD C,C (#49) end
-section          entry..exit      count      min      avg      max  net max    int
-frame            #40..#49 op       1194       44       44       44       44      0
+section          entry..exit      count      min   median      p95      avg      max  net max    int   max %     over
+frame            #40..#49 op       1194       44       44       44       44       44       44      0    0.1%        0
 unpaired: 0 exits with no entry, 0 passes left without their exit, 1 open now
 passes 1094..1095 of 1194 (section frame t gross net int sp pc stack):
 frame 106 65671 44 44 0 #5BF5 #8001 #0048 #5C3B #3683 #5B66 #265C #FF00 #0000 #FF00

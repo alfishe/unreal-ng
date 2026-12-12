@@ -19,8 +19,9 @@ class EmulatorContext;
 /// interrupts that ran inside it (acknowledge to the return's end, contention and waits included). Time is global:
 /// the CPU T-states of the closed frames (EmulatorState::cpu_t_states, each frame at its own scaled length, so a speed
 /// change mid-run keeps the lengths right) + T in the frame, so a pass may cross frames. A section with no exit is a
-/// period: each visit of its entry closes the previous pass and opens the next (one turn of a main loop). Each section
-/// has a budget (T-states, the frame by default): the passes over it are counted; the median and p95 are computed when
+/// period: each visit of its entry closes the previous pass and opens the next (one turn of a main loop); it nests in
+/// nothing, so other sections' exits never end it. Each section has a budget (T-states; the frame by default, the frame
+/// plus the INT window for a period): the passes over it are counted; the median and p95 are computed when
 /// the results are read, from the kept passes.
 ///
 /// The feature 'sectiontimer' (off by default) gates all of it: off, Start and the edits are refused and the timer
@@ -29,7 +30,7 @@ class EmulatorContext;
 ///
 /// The state machine: an entry pushes a pass; an entry of an open section drops it and the passes above it (it left
 /// without its exit), unless the sections are recursive; an exit closes the innermost open pass of its section and
-/// drops the passes above it; an exit with no open pass is an orphan once the section was entered. A break condition
+/// drops the passes above it (open periods stay); an exit with no open pass is an orphan once the section was entered. A break condition
 /// stops the machine at the exit of the pass that meets it, in a run that honours breakpoints (run_frames does not:
 /// nothing is stopped or recorded there). The passes are a ring of the last `capacity`; the statistics count every
 /// pass. The results are read at any time (a lock per marker hit). The pairs can be added, changed and removed while
@@ -353,6 +354,8 @@ private:
     void DropSection(size_t s, bool remove);
     uint64_t Now() const;
     void Entry(uint16_t section, uint16_t pc);
+    /// Removes the open pass at index and those opened inside it (periods survive); `closing`: the caller records it
+    void DropFrom(size_t index, bool closing);
     void Exit(uint16_t section);
     void Accept(uint32_t acknowledgeT);
     void Return();

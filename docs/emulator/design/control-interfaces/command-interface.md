@@ -807,7 +807,7 @@ accepted as a rule file. Nothing is armed while no rule is loaded.
 | load rules (replaces the rules and the violations) | `invariants load <file\|json>` | `POST /invariants/load` `{file \| rules}` | `action: load`, `rules` or `file` | `emu.invariants("load", file=... \| rules=dict\|text)` | `invariants("load", path \| table)` |
 | the rules and counts | `invariants list` | `GET /invariants/list` | `action: list` | `emu.invariants("list")` | `invariants("list")` |
 | remove them | `invariants clear` | `POST /invariants/clear` | `action: clear` | `emu.invariants("clear")` | `invariants("clear")` |
-| the records | `invariants violations [since] [limit=N]` | `GET /invariants/violations?since=&limit=` | `action: violations`, `since?`, `limit?` | `emu.invariants("violations", since=0, limit=100)` | `invariants("violations", {since=, limit=})` |
+| the places (rule, address, instruction; every violation counted, most first) and the records | `invariants violations [since] [limit=N] [top=N]` | `GET /invariants/violations?since=&limit=&top=` | `action: violations`, `since?`, `limit?`, `top?` | `emu.invariants("violations", since=0, limit=100, top=10)` | `invariants("violations", {since=, limit=, top=})` |
 
 A record: `index, rule, kind, bug` (`code_overwritten`, `exec_outside`, `stack_out_of_bounds`, `read_unwritten`),
 `address`, `page` / `page_name`, `value`, `pc`, `sp`, `frame`, `t`. WebSocket: the routes as `call`s, topic

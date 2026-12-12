@@ -1227,8 +1227,7 @@ void SectionTimerAnalyzer::Entry(uint16_t section, uint16_t pc)
         {
             if (_open[i].section == section)
             {
-                _dropped += _open.size() - i;
-                _open.resize(i);
+                DropFrom(i, false);
                 break;
             }
         }
@@ -1276,6 +1275,25 @@ void SectionTimerAnalyzer::Record(const Pass& pass, const StackWords& stack)
     _ringStart = (_ringStart + 1) % _passes.size();
 }
 
+void SectionTimerAnalyzer::DropFrom(size_t index, bool closing)
+{
+    // The open pass at index goes (closed by the caller, or left without its exit). The passes opened inside it are
+    // left without their exits too, except period sections: a period is a turn of a loop, not code nested in the
+    // section, so neither another section's exit nor a re-entry ends it; and closing a period ends nothing else.
+    const bool period = _config.sections[_open[index].section].IsPeriod();
+    if (!closing)
+        _dropped++;
+    size_t kept = index;
+    for (size_t k = index + 1; k < _open.size(); k++)
+    {
+        if ((closing && period) || _config.sections[_open[k].section].IsPeriod())
+            _open[kept++] = _open[k];
+        else
+            _dropped++;
+    }
+    _open.resize(kept);
+}
+
 void SectionTimerAnalyzer::Exit(uint16_t section)
 {
     for (size_t i = _open.size(); i-- > 0;)
@@ -1283,8 +1301,7 @@ void SectionTimerAnalyzer::Exit(uint16_t section)
         if (_open[i].section != section)
             continue;
         const Open o = _open[i];
-        _dropped += _open.size() - 1 - i;
-        _open.resize(i);
+        DropFrom(i, true);
         const uint64_t elapsed = Now() - o.start;
         const uint64_t net = elapsed - std::min(o.interruptT, elapsed);
         Pass pass;
@@ -1310,10 +1327,14 @@ void SectionTimerAnalyzer::Exit(uint16_t section)
             x.maxPc = o.pc;
         }
         x.count++;
-        // The budget: the section's, else the frame as the machine runs it now (a turbo change is followed)
+        // The budget: the section's, else the frame as the machine runs it now (a turbo change is followed). A
+        // period's default adds the INT window: a loop paced by the frame interrupt starts each turn somewhere inside
+        // the window, so a turn that lost no frame ends within the frame plus the window
+        const bool period = _config.sections[section].IsPeriod();
         const uint64_t budget = _config.sections[section].budget != 0
                                     ? _config.sections[section].budget
-                                    : _context->emulatorState.BaseToCpuT(_context->config.frame);
+                                    : _context->emulatorState.BaseToCpuT(_context->config.frame +
+                                                                         (period ? _context->config.intlen : 0));
         x.budgetT = budget;
         if (elapsed > budget)
             x.overBudget++;
@@ -1676,7 +1697,7 @@ std::string SectionTimerAnalyzer::ToText(const Result& r)
         if (x.count == 0)
             continue;
         out += r.sections[s].name + ": budget " + std::to_string(x.budgetT) + " T" +
-               (r.sections[s].budget ? "" : " (the frame)") + ", " + std::to_string(x.overBudget) + " over" +
+               (r.sections[s].budget ? "" : r.sections[s].IsPeriod() ? " (the frame + the INT window)" : " (the frame)") + ", " + std::to_string(x.overBudget) + " over" +
                (s < r.percentiles.size() && !p.all ? ", median / p95 of the last " + std::to_string(p.passes) + " passes"
                                                    : std::string()) +
                "\n";

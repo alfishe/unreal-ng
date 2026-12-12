@@ -660,8 +660,11 @@ demo is `data/examples/01-section-timing` (`profile_sections.py --native`); the 
   vector table, the handler, its `RETI`, contention and waits). An interrupt is charged to every pass open at its
   acceptance that is still open at its return.
 - **Periods, budgets, percentiles** (inspeccy-borrowings F3). A section with no exit (`name=ENTRY:`) is a period:
-  each visit of its entry closes the previous turn and opens the next. Each section has a budget (`@T` in its text,
-  else the frame as the machine runs it when the pass closes); `over_budget` counts the passes over it (one compare
+  each visit of its entry closes the previous turn and opens the next. A period nests in nothing: another section's
+  exit or re-entry does not end its turn (a section with the same entry, the ISR timed both ways, works in either
+  order). Each section has a budget (`@T` in its text, else the frame as the machine runs it when the pass closes; a
+  period's default adds the INT window, `intlen`, since a loop paced by the interrupt starts each turn somewhere
+  inside the window); `over_budget` counts the passes over it (one compare
   per pass), `budget_t` is the budget the last pass met. The median and p95 (gross and net, nearest rank) are
   computed when the results are read: every kept pass's times are copied under the lock and ranked out of it with
   `std::nth_element` (O(capacity); the Qt pane's page reads skip it). `percentiles.basis` is `all` while the ring

@@ -23,9 +23,11 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
+#include "debugger/plan/plan.h"
 #include "mcp-tool-utils.h"
 #include "mcp-tools.h"
 #include "target-resolver.h"
@@ -6357,6 +6359,37 @@ TEST_F(McpTools_Test, EmulatorManage_SlotsUnplug_IsAnAliasOfSlotsRemove)
     for (const Json::Value& action : tool->inputSchema["properties"]["action"]["enum"])
         offered = offered || action.asString() == "slots_unplug";
     EXPECT_TRUE(offered) << "the schema offers the alias";
+}
+
+// The flame graph exports are in the format enum: a client that checks arguments against the schema sends them
+TEST_F(McpTools_Test, AnalyzePerformance_FormatEnumOffersTheFlameGraphExports)
+{
+    const mcp::ToolDefinition* tool = _registry->Find("analyze_performance");
+    ASSERT_NE(tool, nullptr);
+    std::set<std::string> offered;
+    for (const Json::Value& format : tool->inputSchema["properties"]["format"]["enum"])
+        offered.insert(format.asString());
+    for (const char* format : {"kit", "json", "entries", "sym", "ann", "folded", "speedscope", "skoolkit-map"})
+        EXPECT_TRUE(offered.count(format)) << format;
+}
+
+// The plan tool's description is the agent's only reference: it names every operation the parser takes and the
+// features plans gained later (expect_screen similar, irq:<field> metrics, the start snapshot, the plan's invariants)
+TEST_F(McpTools_Test, Plan_DescriptionNamesEveryOperationAndMetric)
+{
+    const mcp::ToolDefinition* tool = _registry->Find("plan");
+    ASSERT_NE(tool, nullptr);
+    const std::string text = tool->inputSchema["properties"]["plan"]["description"].asString();
+    for (int op = 0;; ++op)
+    {
+        const std::string name = plan::OpName(static_cast<plan::Op>(op));
+        if (name == "?")
+            break;
+        const bool named = text.find(name + " ") != std::string::npos || text.find(name + ",") != std::string::npos;
+        EXPECT_TRUE(named) << name;
+    }
+    for (const char* feature : {"similar", "min_ssim", "irq:<", "missed_di", "span:<", "start?", "invariants?"})
+        EXPECT_NE(text.find(feature), std::string::npos) << feature;
 }
 
 // ===========================================================================

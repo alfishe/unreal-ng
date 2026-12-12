@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "debugger/breakpoints/breakpointmanager.h"
@@ -112,6 +113,22 @@ struct Violation
     uint32_t t = 0;        ///< T-state in the frame
 };
 
+/// One place violations happen: the same rule, address and instruction (sp_within: the instruction alone, the address
+/// its first SP), every violation counted, recorded or not
+struct Place
+{
+    uint32_t rule = 0;
+    uint16_t address = 0;
+    uint16_t page = 0xFFFF;
+    uint16_t pc = 0;
+    uint64_t count = 0;
+    uint64_t first = 0;       ///< the index of the first violation here
+    uint64_t lastFrame = 0;
+};
+
+/// The places counted at most: more are counted in placesOverflow
+inline constexpr size_t kMaxPlaces = 4096;
+
 struct Counts
 {
     uint64_t total = 0;     ///< violations since the load
@@ -140,6 +157,8 @@ public:
     /// The records from index `since` on, at most `limit`
     std::vector<Violation> Violations(uint64_t since, uint32_t limit) const;
     uint64_t Failures() const { return _failures.load(std::memory_order_acquire); }
+    /// The places, most violations first; `overflow`: violations at places past kMaxPlaces
+    std::vector<Place> Places(uint64_t& overflow) const;
     /// The first record of a fail rule from index `since` on, if any
     bool FirstFailure(uint64_t since, Violation& out) const;
 
@@ -172,6 +191,9 @@ private:
 
     mutable std::mutex _mutex;  ///< the records (written on a violation only)
     std::vector<Violation> _records;
+    std::unordered_map<uint64_t, size_t> _placeIndex;  ///< (rule, address, pc) -> _places
+    std::vector<Place> _places;
+    uint64_t _placesOverflow = 0;
     std::atomic<uint64_t> _total{0};
     std::atomic<uint64_t> _failures{0};
 };

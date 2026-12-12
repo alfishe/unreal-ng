@@ -131,6 +131,42 @@ TEST_F(InvariantRules_Test, ExecOutsideAndTheRecordBound)
     EXPECT_EQ(records[0].value, -1);
 }
 
+/// The places count every violation by rule, address and instruction, most first, past max_violations too: one
+/// self-modifying loop that fills the records still shows as one place beside the rare write (found on Dizzy X: two
+/// SMC bytes made 42000 of 42295 violations and hid the four other places in the records)
+TEST_F(InvariantRules_Test, PlacesCountEveryViolationMostFirst)
+{
+    Create();
+    // LD A,$55; LD ($9020),A; loop: INC A; LD ($9010),A; JR loop
+    Poke(0x8000, {0x3E, 0x55, 0x32, 0x20, 0x90, 0x3C, 0x32, 0x10, 0x90, 0x18, 0xFA});
+    Load(R"({"version": 1, "max_violations": 5, "rules": [{"name": "code", "kind": "readonly", "ranges": ["$9000-$90FF"]},
+             {"name": "stack", "kind": "sp_within", "lo": "$FE00", "hi": "$FFFF"}]})");
+    Run(2000);
+
+    uint64_t overflow = 1;
+    const std::vector<invariants::Place> places = _engine->Places(overflow);
+    const invariants::Counts counts = _engine->GetCounts();
+    ASSERT_EQ(places.size(), 2u);
+    EXPECT_EQ(overflow, 0u);
+    EXPECT_EQ(places[0].address, 0x9010);
+    EXPECT_EQ(places[0].pc, 0x8006);
+    EXPECT_EQ(places[0].count, counts.total - 1) << "every write of the loop, recorded or not";
+    EXPECT_EQ(places[0].first, 1u);
+    EXPECT_EQ(places[1].address, 0x9020);
+    EXPECT_EQ(places[1].count, 1u);
+    EXPECT_EQ(counts.recorded, 5u);
+
+    const invariants::Reply reply = Op("violations", {{"limit", "2"}, {"top", "1"}});
+    ASSERT_TRUE(reply.Ok()) << reply.message;
+    EXPECT_NE(reply.text.find("Places (rule, address, instruction), most first:"), std::string::npos) << reply.text;
+    EXPECT_NE(reply.text.find("address $9010 (RAM 2) at PC $8006, first #1"), std::string::npos) << reply.text;
+    EXPECT_NE(reply.text.find("... 1 more place(s)"), std::string::npos) << reply.text;
+    const StateNode* shown = reply.body.find("places");
+    ASSERT_NE(shown, nullptr);
+    EXPECT_EQ(shown->items.size(), 1u);
+    EXPECT_EQ(Op("violations", {{"top", "5000"}}).error, invariants::Error::BadRequest);
+}
+
 /// on_violation stop: the direct run ends before the instruction outside (execution) or after the write (memory)
 TEST_F(InvariantRules_Test, StopEndsADirectRun)
 {

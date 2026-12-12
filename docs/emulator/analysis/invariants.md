@@ -92,6 +92,12 @@ counted (`dropped`). Fields: `index`, `rule`, `kind`, `bug`, `address` (SP for `
 (the page behind the address: RAM pages first, as the CPU profile names them), `value` (the byte written or read),
 `pc` (the instruction; for `sp_within` the one that moved SP), `sp`, `frame`, `t` (in the frame).
 
+**Places.** Every violation is also counted at its place: the rule, the address and the instruction (`sp_within`: the
+instruction alone, with the first SP it set). Up to 4096 places, most violations first in `violations`; violations at
+further places are counted in `places_overflow`. Each: `rule, bug, address | first_sp, page_name, pc, count, first`
+(the index of its first record), `last_frame`. One self-modifying loop over a `readonly` range fills the records in a
+frame, while the places still show it as one line beside the rare write that is the bug.
+
 Writes by tools, loaders and the debugger are not checked (no tap hears a tool's access); a TTD replay checks nothing.
 
 ## Operations
@@ -101,7 +107,7 @@ Writes by tools, loaders and the debugger are not checked (no tap hears a tool's
 | `load` | `file` (a path) or `rules` (the text: JSON or .inv; Lua / Python / REST / MCP also take the document as a table / dict / object) | as `list`; replaces the rules and the violations; a refusal leaves nothing armed |
 | `list` | | `armed, source, max_violations, violations {total, recorded, dropped, failures}, rules [{name, kind, on_violation, violations, ranges \| lo hi, initial?}]` |
 | `clear` | | removes the rules, their taps and the violations |
-| `violations` | `since` (0), `limit` (100, at most 10000) | `violations {...}, since, next` (poll from here), `records [...]` |
+| `violations` | `since` (0), `limit` (100, at most 10000), `top` (10, 0..4096) | `violations {...}`, `places` (the first `top`), `place_count`, `places_overflow`, `since, next` (poll from here), `records [...]` |
 
 Every answer has `text`. Refusals: 400 a bad option or rule (with where it is), 404 no such file, 503 no debugger.
 The CLI's `invariants load` takes the rest of the line: text starting with `{` or holding `=` is the rules, else a

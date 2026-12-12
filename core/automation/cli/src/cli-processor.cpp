@@ -878,7 +878,7 @@ void CLIProcessor::HandleHelp(const ClientSession& session, const std::vector<st
     oss << "  frame_cost             - Halt/active cost of the last frame + averages" << NEWLINE;
     oss << "  coverage start|stop|clear|status|gaps [args] - Code coverage" << NEWLINE;
     oss << "  cpuprofile start|stop|reset|mark|status|report|frames|export - CPU time per routine" << NEWLINE;
-    oss << "  invariants load <file|json>|list|clear|violations [since] [limit=N] - Live rules: readonly, exec_only_in, sp_within, write_before_read" << NEWLINE;
+    oss << "  invariants load <file|json>|list|clear|violations [since] [limit=N] [top=N] - Live rules: readonly, exec_only_in, sp_within, write_before_read" << NEWLINE;
     oss << "  peephole start [max_sites= replay= reset= profile= min_ratio=]|stop|reset|status|report [top= profile=speed|size|both min_ratio= smc=] - Peephole hints from executed code" << NEWLINE;
     oss << "  irq start [file=|config=] [events=missed,guard_busy,late max_events= late_t=]|stop|reset|status|report [top=] - Frame INT: missed pulses, why, where; guards, late acceptances" << NEWLINE;
     oss << "  coverage export [<path>] [--start A] [--end B] [--merge] - SkoolKit code execution map ($HHHH lines)" << NEWLINE;

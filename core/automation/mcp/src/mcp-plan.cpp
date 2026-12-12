@@ -28,15 +28,18 @@ void RegisterPlanImpl(ToolRegistry& registry)
     schema["properties"]["target"]["description"] = "emulator id, or 'auto'";
     schema["properties"]["plan"]["type"] = "object";
     schema["properties"]["plan"]["description"] =
-        "{version: 1, steps: [...]}. Steps (op): set {registers}, write / expect_memory {addr | page+offset | symbol, "
+        "{version: 1, start?: {snapshot: file} (load it first: two runs give the same report), invariants?: a rule "
+        "document or file (as the invariants tool loads; on_violation fail fails the step), steps: [...]}. Steps (op): set {registers}, write / expect_memory {addr | page+offset | symbol, "
         "hex}, fill {.., length, value}, port {port, value}, nextreg {index, value}, input {events: [{frame, key, "
         "hold}]}, run {tstates, until_pc?, until_page?}, run_frames {frames}, run_until {if | text | screen | event, "
         "max_frames}, call {pc | symbol, return_pc, tstates}, repeat {count, steps}, let {name, value}, expect {left, "
         "right, compare: eq|ne|lt|le|gt|ge}, expect_regs {registers}, expect_screen {digest | changed | unchanged | "
-        "text}, read {.., length}, read_regs, read_state, capture {path, mode}, checkpoint {path}. Every step takes a "
+        "text | similar: {reference: png, min_ssim, window?, area?: full|screen}}, read {.., length}, read_regs, read_state, capture {path, mode}, checkpoint {path}. Every step takes a "
         "name. Operands: a number, {register}, {addr|page+offset|symbol, type: u8|u16le|u32le|i8|i16le|i32le|u16be, "
         "mask, add}, {saved: <let name>}, {metric: last_tstates | tstates | frames | interrupts | missed_interrupts | "
-        "span:<section>.<count|max|median|p95|over_budget>}";
+        "irq:<raised|accepted|retriggered|missed|missed_di|missed_di_halt|missed_ei_shadow|missed_iff1_set|missed_nmi|"
+        "masked|guard_busy|late> | span:<section>.<count|max|median|p95|over_budget>}, all counted from the plan's "
+        "start";
     schema["properties"]["path"]["type"] = "string";
     schema["properties"]["path"]["description"] = "A plan file on the emulator's host, instead of plan";
     schema["properties"]["out"]["type"] = "string";

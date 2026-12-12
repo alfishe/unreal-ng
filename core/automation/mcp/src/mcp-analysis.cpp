@@ -795,11 +795,11 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
     schema["properties"]["end"]["description"] = "coverage_gaps / coverage_export window end (default 0xFFFF)";
     schema["properties"]["format"]["type"] = "string";
     schema["properties"]["format"]["enum"] = Json::Value(Json::arrayValue);
-    for (const char* format : {"skoolkit-map", "kit", "json", "entries", "sym", "ann"})
+    for (const char* format : {"skoolkit-map", "kit", "json", "entries", "sym", "ann", "folded", "speedscope"})
         schema["properties"]["format"]["enum"].append(format);
     schema["properties"]["format"]["description"] =
         "coverage_export: the file format (default skoolkit-map); cpuprofile export: kit (the L1 subset kit/fig_budget.py "
-        "reads), json, entries, sym or ann";
+        "reads), json, entries, sym, ann, or folded / speedscope (flame graphs of the call paths: start with paths=true)";
     schema["properties"]["path"]["type"] = "string";
     schema["properties"]["path"]["description"] =
         "coverage_export / cpuprofile export: the file to write (on the emulator's host); without it the content comes "

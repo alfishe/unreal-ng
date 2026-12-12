@@ -38,7 +38,7 @@ if (intLine && cpu.iff1 && cpu.boundary != Z80_BOUNDARY_INT_SHADOW && !prefixPen
     HandleINT(vector);                                 // accepted; HandleINT clears int_pending
 ```
 
-Facts the design must respect (checked in the review, [§7](#7-review-notes)):
+Facts the design must respect (checked in the review, [§8](#8-review-notes)):
 
 - **The raise is a level, not an edge.** Inside the pulse, the raise branch runs at every instruction boundary.
   After an acceptance, `HandleINT` clears `int_pending` and the next boundary raises it again. This is deliberate:

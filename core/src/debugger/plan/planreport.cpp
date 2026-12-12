@@ -2,6 +2,7 @@
 
 #include "plan.h"
 
+#include <cstdio>
 #include <sstream>
 
 #include "emulator/state/statenodejson.h"
@@ -100,9 +101,16 @@ std::string ReportText(const Report& report, size_t maxLines)
                 out << " " << i;
         }
         out << "): " << f.message;
+        // A fraction (an SSIM, a ratio) reads in 4 significant digits; the report's JSON keeps the full value
+        auto shown = [](const StateNode& value) {
+            if (value.kind != StateNode::Kind::Double)
+                return StateNodeToJsonText(value);
+            char text[32];
+            std::snprintf(text, sizeof(text), "%.4g", value.d);
+            return std::string(text);
+        };
         if (f.actual.kind != StateNode::Kind::Null && f.actual.kind != StateNode::Kind::String)
-            out << " (actual " << StateNodeToJsonText(f.actual) << ", expected " << StateNodeToJsonText(f.expected)
-                << ")";
+            out << " (actual " << shown(f.actual) << ", expected " << shown(f.expected) << ")";
         else if (f.actual.kind == StateNode::Kind::String && f.detail.find("at"))
             out << " (actual " << f.actual.s << ", expected " << f.expected.s << ")";
         if (const StateNode* pc = f.state.find("pc"))

@@ -836,10 +836,10 @@ void CLIProcessor::HandleCpuProfile(const ClientSession& session, const std::vec
 
 // HandleInvariants - live invariants through invariants::Execute (invariantcontrol.h): load <file|json> (the rest
 // of the line: inline JSON keeps its blanks; text starting with '{' or holding '=' is a rule file's text, else a
-// path), list, clear, violations [since] [since=N] [limit=N]; --json answers the reply as JSON
+// path), list, clear, violations [since] [since=N] [limit=N] [top=N]; --json answers the reply as JSON
 void CLIProcessor::HandleInvariants(const ClientSession& session, const std::vector<std::string>& args)
 {
-    static const char* kUsage = "Usage: invariants load <file|json> | list | clear | violations [since] [limit=N] [--json]";
+    static const char* kUsage = "Usage: invariants load <file|json> | list | clear | violations [since] [limit=N] [top=N] [--json]";
     auto emulator = GetSelectedEmulator(session);
     if (!emulator)
     {

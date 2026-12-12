@@ -30,7 +30,7 @@ State the rule once and let the machine catch the first breach as it runs:
 `invariants` action `load` with `{"version":1,"rules":[...]}`: `readonly` (code or tables never written),
 `exec_only_in`, `sp_within` (stack overflow into data), `write_before_read`; a rule's `"on_violation":"stop"` stops
 at the breaking instruction, `"fail"` fails the test plan's step, `"record"` only records; then `violations`.
-Rules, ranges and costs: [invariants](../../../../docs/emulator/analysis/invariants.md).
+How to use them on a real program (code ranges from coverage, reading the places): [invariants recipe](../../../../.recipe/analysis/invariants.md); rules, ranges and costs: [invariants](../../../../docs/emulator/analysis/invariants.md).
 
 ## When a check needs many steps
 
@@ -45,7 +45,7 @@ session (exit 0 passed, 9 failed, 2 did not run). Put plans, reports and capture
 `irq` `{"action":"status"}`: frame INT pulses raised, accepted, missed and why (DI, DI+HALT, EI shadow, ...).
 `start` (with `guards` for the program's busy flags, `late_t` for slow acceptances), run, `report`: each lost pulse
 with PC / page / SP / IFF, and the places pulses were lost
-([interrupts](../../../../docs/emulator/analysis/interrupts.md)). A plan's `irq:missed` metric turns that into a check.
+([recipe](../../../../.recipe/analysis/interrupt-diagnostics.md), [reference](../../../../docs/emulator/analysis/interrupts.md)). A plan's `irq:missed` metric turns that into a check.
 A missed pulse is not yet proof the guest skipped an update: confirm with the write history of the value it updates.
 
 ## Waiting, breakpoints, conditions

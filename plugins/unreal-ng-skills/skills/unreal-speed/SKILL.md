@@ -23,7 +23,8 @@ These measure the emulated Z80 in T-states. The host process's own CPU time is a
 References: [cpu-profile](../../../../docs/emulator/analysis/cpu-profile.md),
 [section-timer-markers](../../../../.recipe/analysis/section-timer-markers.md),
 [test plans](../../../../docs/emulator/design/control-interfaces/command-interface.md#test-plans-plan),
-[peephole](../../../../docs/emulator/analysis/peephole.md),
+[peephole](../../../../docs/emulator/analysis/peephole.md) ([recipe](../../../../.recipe/analysis/peephole-hints.md)),
+[flame graphs by call path](../../../../.recipe/analysis/profile-paths.md),
 [calltrace-and-opcode-profiler](../../../../.recipe/analysis/calltrace-and-opcode-profiler.md) (counts, not durations).
 
 ## Method

@@ -514,6 +514,9 @@ void Engine::Clear()
     _state.clear();
     _perRule.reset();
     _records.clear();
+    _placeIndex.clear();
+    _places.clear();
+    _placesOverflow = 0;
     _total.store(0, std::memory_order_relaxed);
     _failures.store(0, std::memory_order_relaxed);
 }
@@ -744,6 +747,21 @@ void Engine::Note(uint32_t rule, uint16_t address, int value, uint16_t pc)
         std::lock_guard<std::mutex> lock(_mutex);
         if (_records.size() < _set.maxViolations)
             _records.push_back(v);
+        const bool sp = _set.rules[rule].kind == Kind::SpWithin;
+        const uint64_t key = static_cast<uint64_t>(rule) << 32 | static_cast<uint64_t>(sp ? 0 : address) << 16 | pc;
+        if (auto it = _placeIndex.find(key); it != _placeIndex.end())
+        {
+            Place& place = _places[it->second];
+            place.count++;
+            place.lastFrame = v.frame;
+        }
+        else if (_places.size() < kMaxPlaces)
+        {
+            _placeIndex.emplace(key, _places.size());
+            _places.push_back(Place{rule, address, v.page, pc, 1, v.index, v.frame});
+        }
+        else
+            _placesOverflow++;
     }
     _total.store(v.index + 1, std::memory_order_release);
     if (_set.rules[rule].action == Action::Fail)
@@ -782,6 +800,18 @@ std::vector<Violation> Engine::Violations(uint64_t since, uint32_t limit) const
     std::vector<Violation> out;
     for (uint64_t i = since; i < _records.size() && out.size() < limit; ++i)
         out.push_back(_records[i]);
+    return out;
+}
+
+std::vector<Place> Engine::Places(uint64_t& overflow) const
+{
+    std::vector<Place> out;
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        out = _places;
+        overflow = _placesOverflow;
+    }
+    std::stable_sort(out.begin(), out.end(), [](const Place& a, const Place& b) { return a.count > b.count; });
     return out;
 }
 

@@ -21,6 +21,7 @@ table in the feature document. State: `todo` / `in progress` / `done`.
 | 13 | F8 | Skill package + installer + link test; agent A/B (POC 057 harness) | 5, 3, 2 | no | done except the A/B run ([08 §4](08-agent-skills.md#4-implementation-step-13-2026-12-11)) |
 | 14 | F9 | Deferred: decide when a project asks for it | — | no | todo |
 | 15 | F1 | Deferred: Qt-free `unreal-run`, when CI without Qt, mass runs or port-free runs need it ([01 §0](01-headless-runner.md#0-why-deferred-and-what-is-done-instead)) | 5 | no | deferred |
+| 16 | all | Field trials on real games and demos, faults found fixed, recipes ([10](10-field-trials.md)) | 1-13 | no | done (6 faults fixed, 6 recipes; [10 §3](10-field-trials.md#3-trial-log)) |
 
 ## Order
 

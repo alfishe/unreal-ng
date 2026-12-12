@@ -6,7 +6,7 @@ description: Golden-run regression checks for ZX Spectrum programs or for the Un
 # Regression runs with Unreal NG
 
 Preconditions: an `unreal-qt` build (headless needs no window and no session). The plan format, operations and
-metrics: [test plans](../../../../docs/emulator/design/control-interfaces/command-interface.md#test-plans-plan).
+metrics: [test plans recipe](../../../../.recipe/testing/test-plans.md), [reference](../../../../docs/emulator/design/control-interfaces/command-interface.md#test-plans-plan).
 
 ## Shape of a golden run
 
@@ -32,7 +32,7 @@ did not run. `plan validate` checks a plan without running it. A worked acceptan
   identical.
 - Sound: `unreal-wavcmp a.wav b.wav [--max-shift-s S] [--min-spec N] [--min-env N]` - aligned spectrum and envelope
   scores, for audio from two builds or two emulators.
-- Reference: [compare tools](../../../../docs/emulator/design/control-interfaces/command-interface.md#picture-and-sound-comparison-unreal-ssim-unreal-wavcmp).
+- How to read them: [compare recipe](../../../../.recipe/testing/compare-screens-and-sound.md); reference: [compare tools](../../../../docs/emulator/design/control-interfaces/command-interface.md#picture-and-sound-comparison-unreal-ssim-unreal-wavcmp).
 
 ## Determinism rules
 
