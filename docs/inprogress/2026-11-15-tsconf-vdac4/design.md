@@ -162,7 +162,7 @@ transition is timed in emulated time (raster tacts, as Vdac2Card's clock).
 | Loading | `LoadDelayMs` elapsed | FT | Chip powered ACTIVE at 64 MHz; RAM_G zero; CHIPID written; `fontsReady = false` | R3 F1, §2.2 |
 | FT | Font copy done: ESP firmware copies VD4FONT1, emulated as a delay (font image size / LINK rate) | FT, `fontsReady` | ROM_FONTROOT valid | R3 F12 |
 | FT | M_SEL = 0 and no Evo FT traffic for 500 ms, and not `espHost` | TS | Chip destroyed (RAM_G, DL and registers gone) | R3 §3.3 |
-| FT | ESP `core_back` | TS | same | R2 §2.7 |
+| FT | ESP `core_back`, or BOOT written over the LINK (the slot-1 bitstream's next slot is 0: BOOT reads own 1, next 0; `gowin_fb.tcl`) | TS | same | R2 §2.7 |
 | any | Evo reset | TS picture at once; FT falls back by the idle rule | | R3 §3.4 |
 
 - Arming. The slot-0 core resets with `boot_armed = 0` (`ts_fb_core.sv:568-580`). The ESP firmware writes "ARM1" right

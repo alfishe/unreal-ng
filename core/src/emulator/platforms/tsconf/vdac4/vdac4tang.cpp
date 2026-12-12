@@ -311,9 +311,11 @@ bool Vdac4Tang::CoreBack()
 {
     WaitEsp();
     Update(Now());
-    if (_state.personality == Personality::Q2)
+    // As the firmware's tang::backToSlot0 (tang_link.cpp): slot 0 stays; any other core (Quake II, the slot-1 FT812
+    // core) gets BOOT and reloads into slot 0, the next slot of both bitstreams (gowin_fb.tcl: next = slot ? 0 : 1)
+    if (_state.personality == Personality::Q2 || _state.personality == Personality::Ft)
         EnterTs();
-    return _state.personality == Personality::Ts || _state.personality == Personality::Ft;
+    return _state.personality == Personality::Ts;
 }
 
 void Vdac4Tang::OnFrameEnd()
@@ -505,10 +507,12 @@ uint32_t Vdac4Tang::LinkRead(uint32_t address)
         }
         case LinkBoot:
         {
+            // [7:0] own slot, [15:8] the slot RECONFIG_N loads: slot 0 goes to the FT core (1), slot 1 back to 0
+            // (ts_fb_core.sv BOOT_SLOT / BOOT_NEXT, set per bitstream by gowin_fb.tcl)
             const uint32_t own = _state.personality == Personality::Ft ? 1u : 0u;
             uint32_t value = 0xB00u << 20;
             value |= own;
-            value |= 1u << 8;  // next slot: the FT core
+            value |= (own ^ 1u) << 8;
             if (_state.personality != Personality::Ft)
                 value |= 1u << 16;  // Evo core
             else
@@ -626,10 +630,12 @@ void Vdac4Tang::LinkWrite(uint32_t address, uint32_t value)
                 _state.armed = 0;
                 _state.armAt = UINT64_MAX;
             }
-            else if (value == 0x424F'4F54)  // "BOOT": the next slot (the FT core) loads
+            else if (value == 0x424F'4F54)  // "BOOT": the next slot loads (slot 0 -> the FT core, slot 1 -> slot 0)
             {
                 if (_state.personality == Personality::Ts)
                     StartLoading(now);
+                else if (_state.personality == Personality::Ft)
+                    EnterTs();
             }
             break;
         default:

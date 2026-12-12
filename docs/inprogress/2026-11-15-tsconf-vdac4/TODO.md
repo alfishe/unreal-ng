@@ -11,6 +11,11 @@ measuring, done and left): [xtensa-jit-guide.md](xtensa-jit-guide.md).
 ## Open
 
 - [ ] HMM2-VDAC4 to the adventure map with music (OGG module): needs the game's `HMM2.DAT` from the owner.
+- [x] GitHub issue #9 (the HMM2 port's author, 2026-12-12), checked against the BL616 `ft_copro.c`, the firmware's
+  `tang::backToSlot0` and the Tang RTL: an AVI whose `hdrl` has `avih` and no `strh` plays as stream 0 in eve-emu
+  (it faulted at `CMD_VIDEOSTART`); `core_back` from the slot-1 FT812 core goes to slot 0 (it answered "back" and
+  stayed: "VIDEO SHUTDOWN FAILED"); in the FT812 core BOOT reads next slot 0 and a BOOT write reloads slot 0 (design
+  §5.3 table). Tests `EveVdac4_Test.VideoWithoutStreamHeadersPlaysStreamZero`, `Vdac4Tang_Test.FtCoreGoesBackToSlotZero`.
 - [ ] DEMO3D (BL616 3D commands A0-AF): implemented in `eve-vdac4-3d.cpp`, no program to check it with.
 - [ ] TTD tuning, one item at a time with the seek check and an A/B: [ttd-design.md](ttd-design.md) §10.
 - [ ] x86 speed of Zuma: its rounds on .238 ran under foreign load (below); a quiet repeat.
