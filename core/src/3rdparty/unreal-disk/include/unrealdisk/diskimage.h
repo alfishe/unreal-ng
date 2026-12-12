@@ -787,6 +787,16 @@ public:
 
         /// region <Storage>
 
+        /// A never-formatted track: the default MFM length of gap bytes, no clock marks, no address marks. What
+        /// resizeRaw(DEFAULT_TRACK_SIZE_MFM) leaves, without rescanning the stream: an index of such a stream is empty
+        void erase()
+        {
+            LayoutLock lock(_diskImage);
+            allocateRaw(RawTrack::DEFAULT_TRACK_SIZE_MFM, Encoding::MFM, 0x4E);
+            _sectors.clear();
+            _indexMarkOffset = Sector::NO_OFFSET;
+        }
+
         /// Reallocate the stream (gap filled), clear bitmaps and index
         void resizeRaw(size_t newSize, Encoding enc = Encoding::MFM, uint8_t fill = 0x4E)
         {
@@ -1317,7 +1327,7 @@ public:
     {
         for (Track& track : _tracks)
         {
-            track.resizeRaw(RawTrack::DEFAULT_TRACK_SIZE_MFM);
+            track.erase();
             track.markClean();
         }
         _dirty = false;

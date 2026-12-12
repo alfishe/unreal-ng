@@ -1004,6 +1004,33 @@ TEST_F(DiskImage_Test, FormatTracks_EveryTrackMatchesExplicitFormat)
     }
 }
 
+/// eraseAll clears the index of its gap-only tracks without rescanning them (Track::erase): every track must be what
+/// resizeRaw() and its rescan leave - stream, clock and weak bitmaps, no sector, no index mark, clean
+TEST_F(DiskImage_Test, EraseAll_MatchesResizeRaw)
+{
+    DiskImage erased(42, 2);
+    DiskImage rescanned(42, 2);
+    erased.getTrackForCylinderAndSide(3, 1)->setWeakByte(100, true);  // a weak map must go too
+    erased.eraseAll();
+    for (uint8_t cylinder = 0; cylinder < 42; cylinder++)
+        for (uint8_t side = 0; side < 2; side++)
+        {
+            const Track* track = erased.getTrackForCylinderAndSide(cylinder, side);
+            Track* reference = rescanned.getTrackForCylinderAndSide(cylinder, side);
+            reference->resizeRaw(DiskImage::RawTrack::DEFAULT_TRACK_SIZE_MFM);
+            const std::string where = "track " + std::to_string(cylinder) + "/" + std::to_string(side);
+            ASSERT_EQ(track->rawSize(), reference->rawSize()) << where;
+            EXPECT_EQ(0, std::memcmp(track->rawData(), reference->rawData(), track->rawSize())) << where;
+            EXPECT_EQ(track->clockBitmap(), reference->clockBitmap()) << where;
+            EXPECT_EQ(track->weakBitmap(), reference->weakBitmap()) << where;
+            EXPECT_EQ(track->encoding(), reference->encoding()) << where;
+            EXPECT_EQ(track->sectorCount(), 0u) << where;
+            EXPECT_EQ(track->indexMarkOffset(), reference->indexMarkOffset()) << where;
+            EXPECT_FALSE(track->isDirty()) << where;
+        }
+    EXPECT_FALSE(erased.isDirty());
+}
+
 TEST_F(DiskImage_Test, Sector_Cap_255)
 {
     // 300 ID-only fields of 22 bytes each (gap-free) = 6600 bytes
