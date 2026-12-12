@@ -39,7 +39,7 @@ protected:
 
         VideoUtils::CopyFrameBuffer(dst.data(), src.data(), bytes);
 
-        ASSERT_EQ(memcmp(dst.data(), src.data(), bytes), 0) << "Copy mismatch for size " << bytes;
+        ASSERT_EQ(bytes ? memcmp(dst.data(), src.data(), bytes) : 0, 0) << "Copy mismatch for size " << bytes;
 
         for (size_t i = bytes; i < bytes + 64; i++)
         {
@@ -81,7 +81,7 @@ TEST_F(VideoUtilsCopy_Test, CopyCompare_SeesADifferenceInAnyByte)
         std::vector<uint8_t> dst(bytes + 64, guard);
         const bool same = VideoUtils::CopyFrameBufferCompare(dst.data(), src.data(), previous.data(), bytes);
         EXPECT_EQ(same, at >= bytes) << "size " << bytes << ", difference at " << at;
-        ASSERT_EQ(memcmp(dst.data(), src.data(), bytes), 0) << "copy mismatch, size " << bytes << ", at " << at;
+        ASSERT_EQ(bytes ? memcmp(dst.data(), src.data(), bytes) : 0, 0) << "copy mismatch, size " << bytes << ", at " << at;
         for (size_t i = bytes; i < bytes + 64; i++)
             ASSERT_EQ(dst[i], guard) << "overrun, size " << bytes << ", at " << at;
     };

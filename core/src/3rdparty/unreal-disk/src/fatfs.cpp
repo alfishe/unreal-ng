@@ -748,7 +748,8 @@ bool FatFs::AddEntry(const FatNode& dir, const std::string& name, const uint8_t*
             std::memset(entry, ' ', 11);
             std::memcpy(entry, base.data(), keep);
             std::memcpy(entry + keep, tail.data(), tail.size());
-            std::memcpy(entry + 8, ext.data(), ext.size());
+            if (!ext.empty())  // no extension: data() may be null, a 0-byte memcpy from it undefined (UBSan)
+                std::memcpy(entry + 8, ext.data(), ext.size());
             std::string display;
             for (int i = 0; i < 11; i++)
             {

@@ -78,7 +78,8 @@ namespace
             ASSERT_TRUE(reader.ReadFile(path + "/" + h.name, data, &error)) << error;
             std::ifstream in(h.hostPath, std::ios::binary);
             const std::string expected((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-            EXPECT_TRUE(data.size() == expected.size() && std::memcmp(data.data(), expected.data(), data.size()) == 0)
+            EXPECT_TRUE(data.size() == expected.size() &&
+                        (data.empty() || std::memcmp(data.data(), expected.data(), data.size()) == 0))
                 << "contents";
         }
     }
