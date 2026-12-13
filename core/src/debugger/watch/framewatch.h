@@ -151,6 +151,10 @@ private:
 /// with `error`
 bool SpecFromOptions(const std::vector<std::pair<std::string, std::string>>& options, Spec& spec, std::string& error);
 
+/// The digest a screen rule compares (the displayed bytes and the border; a device's video memory as its active
+/// surface): the same value run_until's screen rules and a test plan's expect_screen see
+uint64_t ScreenDigestNow(EmulatorContext* context);
+
 /// What a run_until ended with
 struct RunResult
 {

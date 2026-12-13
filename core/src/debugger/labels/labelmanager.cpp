@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -295,6 +296,39 @@ std::vector<std::shared_ptr<Label>> LabelManager::GetAllLabels() const
 size_t LabelManager::GetLabelCount() const
 {
     return _view->byName.size();
+}
+
+namespace
+{
+bool TypeIs(const std::string& type, const char* word)
+{
+    const size_t n = std::strlen(word);
+    if (type.size() != n)
+        return false;
+    for (size_t i = 0; i < n; ++i)
+        if (std::tolower(static_cast<unsigned char>(type[i])) != word[i])
+            return false;
+    return true;
+}
+}  // namespace
+
+bool LabelManager::NamesData(const Label& label)
+{
+    return TypeIs(label.type, "data");
+}
+
+std::string LabelManager::CodeWhere(uint16_t address, uint16_t maxBack) const
+{
+    for (uint32_t back = 0; back <= maxBack && back <= address; ++back)
+    {
+        const std::shared_ptr<Label> label = GetLabelByZ80Address(static_cast<uint16_t>(address - back));
+        if (!label || label->name.empty() || TypeIs(label->type, "const") || TypeIs(label->type, "port"))
+            continue;
+        if (NamesData(*label))
+            return "";
+        return back == 0 ? label->name : label->name + "+" + std::to_string(back);
+    }
+    return "";
 }
 
 std::vector<std::shared_ptr<Label>> LabelManager::GetAllLabelsAtAddress(uint16_t address) const

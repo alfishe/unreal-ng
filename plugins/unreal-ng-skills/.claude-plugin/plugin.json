@@ -1,0 +1,7 @@
+{
+  "name": "unreal-ng-skills",
+  "version": "1.0.0",
+  "author": {"name": "Unreal NG contributors"},
+  "description": "Debugging, CPU time, reverse engineering, media and regression runs for ZX Spectrum programs in the Unreal NG emulator, over its MCP server and the recipe library.",
+  "skills": "./skills/"
+}

@@ -311,12 +311,16 @@
         op["description"] =
             "The time of code sections between marker addresses while the machine runs at full speed (no stop per "
             "marker). start: `sections` = NAME (the labels NAME and NAME.End) or name=ENTRY:EXIT[,EXIT] (labels or "
-            "numbers #8000, $8000, 0x8000, 32768); none = every label X that has an X.End. `break_if` = "
+            "numbers #8000, $8000, 0x8000, 32768); none = every label X that has an X.End; name=ENTRY: (no exit) is a "
+            "period section (each visit closes the previous turn); `@T` after a section sets its budget in T-states "
+            "(default: the frame as the machine runs it when the pass closes). `spans_file` = an Inspeccy span "
+            "statistics file whose spans join `sections` (page-qualified locations refused). `break_if` = "
             "[net:]NAME<op>T (op > < >= <= == !=) pauses at the exit of the pass that meets it. `extra` = taps with no "
             "action; `recursive` nests an entry of an open section instead of dropping the open pass; `frame_t` = "
             "T-states a frame for the global clock (0: the machine's); `capacity` = passes kept one by one (default "
             "100000; the statistics count them all). A pass's gross time is exit minus entry in global T-states "
-            "(frame * frame_t + t); net = gross minus the interrupts that ran inside it (acknowledge to the return's "
+            "(the CPU T-states of the closed frames, each at its scaled length, + t; with `frame_t` the old frame * "
+            "frame_t + t); net = gross minus the interrupts that ran inside it (acknowledge to the return's "
             "end). stop disarms the taps, the results stay; clear drops them. Needs the feature sectiontimer (PUT "
             "/feature/sectiontimer {enabled: true} starts the timer with the default markers; off frees all its "
             "memory): every action but stop and clear answers 409 while it is off. Opcode markers: an LD r,r of one "
@@ -348,6 +352,7 @@
         props["opcodes"]["type"] = "boolean";
         props["opcode_pairs"]["type"] = "array";
         props["opcode_pairs"]["items"]["type"] = "string";
+        props["spans_file"]["type"] = "string";
         props["kind"]["type"] = "string";
         props["kind"]["enum"].append("address");
         props["kind"]["enum"].append("opcode");

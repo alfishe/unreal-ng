@@ -62,7 +62,9 @@ Runs land in `scratch/agent-ab/<tag>/<task>-<round>/`: the agent's folder as it 
 stream-json transcript), `.ab-summary.json` (calls by tool, model requests, tokens by kind, cost, time, `ok`). An
 interrupted gate run again with the same tag keeps the finished runs. One run alone: `run.py --qt $QT --task bin
 --out <folder>`; `--contender minimal` (also on `gate.py`) gives the acts the primitives of a typical emulator plugin
-([`minimal_plugin.py`](minimal_plugin.py)) against the same emulator.
+([`minimal_plugin.py`](minimal_plugin.py)) against the same emulator; `--contender skills` adds the agent skills
+([`plugins/unreal-ng-skills`](../../../plugins/unreal-ng-skills/README.md)) as the run folder's project skills, with
+the docs files they link to, and allows the `Skill` tool: the A/B of skills against recipes alone.
 
 Each run is isolated: a fresh folder with its own git, the recipes copied in, a two-line `CLAUDE.md` pointing at
 them, only the `unreal` MCP server (`--strict-mcp-config`), the repository's `CLAUDE.md` / `AGENTS.md` excluded, no
@@ -78,6 +80,8 @@ src    r5         3/3  $  0.92   47.3  24.0   118s      $1.10/58      $1.00/50  
 - `cost`, `calls`, `req` (model requests), `time`: means over the rounds.
 - `limit` (cost / calls): the measured means with about 15 % room. A mean over it, or a run not solved, fails the
   gate (exit code 1): a change made agents spend more or fail.
+- A run that left no result (the emulator did not start, sjasmplus missing: `<task>-<round>.log` says which) fails
+  the gate too, and so does a gate with no run.
 - `target`: the efficiency plan's goal, reported as "(target missed)", never failing.
 - Runs of one task differ by 10-30 % (the agent takes other paths): judge a change on three rounds, and read the
   transcripts of the dear runs (`show.py`) before blaming the tools. When a change lowers the means for good, lower

@@ -146,21 +146,24 @@ std::unique_ptr<Probe> Probe::Create(EmulatorContext* context, const Spec& spec,
     return probe;
 }
 
-uint64_t Probe::Digest() const
+namespace
+{
+/// The screen's digest now, `spans` reused by the caller
+uint64_t DigestWith(EmulatorContext* context, std::vector<ScreenMemorySpan>& spans)
 {
     // The bytes the picture is read from now (Screen::DescribeDisplayedMemory: a ZX layout is the 6,912 bytes of its
     // page, not the 16 KB page with the system variables and the stack that the ROM's interrupt changes every frame),
     // the border folded in. A device's own video memory (Sprinter VRAM) is hashed as the active-surface digest
-    Screen* screen = _context->pScreen;
-    Memory* memory = _context->pMemory;
+    Screen* screen = context ? context->pScreen : nullptr;
+    Memory* memory = context ? context->pMemory : nullptr;
     if (!screen || !memory)
         return 0;
-    screen->DescribeDisplayedMemory(_spans);
+    screen->DescribeDisplayedMemory(spans);
     uint64_t digest = ScreenDigest::kInitialValue;
-    bool device = _spans.empty();
+    bool device = spans.empty();
     const uint8_t* ram = memory->RAMBase();
     const size_t ramBytes = MAX_RAM_SIZE;
-    for (const ScreenMemorySpan& span : _spans)
+    for (const ScreenMemorySpan& span : spans)
     {
         if (span.region || span.offset >= ramBytes)
         {
@@ -174,9 +177,21 @@ uint64_t Probe::Digest() const
     {
         ScreenDigestQuery query;
         query.active = true;
-        digest = ScreenDigest::MixDigest(digest, ScreenDigestCompute::Compute(_context, query, false).combined);
+        digest = ScreenDigest::MixDigest(digest, ScreenDigestCompute::Compute(context, query, false).combined);
     }
     return ScreenDigest::MixValue(digest, screen->GetBorderColor());
+}
+}  // namespace
+
+uint64_t ScreenDigestNow(EmulatorContext* context)
+{
+    std::vector<ScreenMemorySpan> spans;
+    return DigestWith(context, spans);
+}
+
+uint64_t Probe::Digest() const
+{
+    return DigestWith(_context, _spans);
 }
 
 uint64_t Probe::EventFires() const

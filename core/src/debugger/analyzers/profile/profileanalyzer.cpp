@@ -49,9 +49,9 @@ bool ProfileAnalyzer::Validate(const Settings& settings, std::string& error)
         error = "ring_kib must be 64..262144";
         return false;
     }
-    if ((settings.beam || settings.frames) && !settings.stack)
+    if ((settings.beam || settings.frames || settings.paths) && !settings.stack)
     {
-        error = "beam and frames need the call stack (stack=true)";
+        error = "beam, frames and paths need the call stack (stack=true)";
         return false;
     }
     return true;
@@ -66,8 +66,8 @@ bool ProfileAnalyzer::Configure(const Settings& settings, std::string& error)
     }
     if (!Validate(settings, error))
         return false;
-    if (settings.stack != _settings.stack)
-        _fresh = true;  // the routines are the stack's: a window without them cannot go on with them
+    if (settings.stack != _settings.stack || settings.paths != _settings.paths)
+        _fresh = true;  // the routines (paths) are the stack's: a window without them cannot go on with them
     _settings = settings;
     return true;
 }
@@ -91,6 +91,7 @@ void ProfileAnalyzer::Reset()
         new (&r) Routine();
     }
     _routineCount.store(1, std::memory_order_release);
+    ResetPaths();
     _stack.clear();
     _depth.store(0, std::memory_order_relaxed);
     _lastCell = nullptr;
@@ -115,6 +116,14 @@ void ProfileAnalyzer::onActivate(AnalyzerManager* manager)
 {
     _manager = manager;
     _memory = _context ? _context->pMemory : nullptr;
+    _pathsOn = _settings.paths && _settings.stack;
+    if (_pathsOn && !_paths)
+    {
+        // preallocated: the lock-free readers never see a reallocation
+        _paths.reset(new PathNode[profile::kMaxPathNodes]);
+        _pathTable.reset(new uint32_t[kPathTableSize]());
+        ResetPaths();
+    }
     if (_fresh || _routineCount.load(std::memory_order_relaxed) == 0)
         Reset();
     // the root routine's chunk
@@ -242,13 +251,72 @@ uint32_t ProfileAnalyzer::RoutineAt(uint32_t phys, uint16_t pc)
 void ProfileAnalyzer::CloseSelf()
 {
     const uint64_t now = Load(_now);
-    Add(RoutinePtr(Top())->self, now - Load(_topSince));
+    const uint64_t self = now - Load(_topSince);
+    Add(RoutinePtr(Top())->self, self);
+    if (_pathsOn)
+        Add(_paths[TopNode()].self, self);
     _topSince.store(now, std::memory_order_relaxed);
 }
 
 void ProfileAnalyzer::PublishTop()
 {
     _top.store(Top(), std::memory_order_relaxed);
+    if (_pathsOn)
+        _topNode.store(TopNode(), std::memory_order_relaxed);
+}
+
+void ProfileAnalyzer::ResetPaths()
+{
+    if (!_paths)
+        return;
+    const uint32_t used = _pathCount.load(std::memory_order_relaxed);
+    for (uint32_t i = 0; i < used; ++i)
+        _paths[i].self.store(0, std::memory_order_relaxed);
+    std::fill(_pathTable.get(), _pathTable.get() + kPathTableSize, 0u);
+    _paths[kPathRoot].parent = kPathRoot;
+    _paths[kPathRoot].routine = 0;
+    _paths[kPathOverflow].parent = kPathRoot;
+    _paths[kPathOverflow].routine = kOverflowRoutine;
+    _pathOverflows.store(0, std::memory_order_relaxed);
+    _topNode.store(kPathRoot, std::memory_order_relaxed);
+    _pathCount.store(2, std::memory_order_release);
+}
+
+uint32_t ProfileAnalyzer::PathChild(uint32_t parent, uint32_t routine)
+{
+    // open addressing, linear probing; the table is at most half full, so a miss ends soon
+    uint32_t h = (parent * 0x9E3779B1u ^ routine * 0x85EBCA77u) & (kPathTableSize - 1);
+    while (const uint32_t slot = _pathTable[h])
+    {
+        const PathNode& n = _paths[slot - 1];
+        if (n.parent == parent && n.routine == routine)
+            return slot - 1;
+        h = (h + 1) & (kPathTableSize - 1);
+    }
+    const uint32_t id = _pathCount.load(std::memory_order_relaxed);
+    if (id >= _pathCapacity) [[unlikely]]
+    {
+        Inc(_pathOverflows);
+        return kPathOverflow;
+    }
+    PathNode& n = _paths[id];
+    n.parent = parent;
+    n.routine = routine;
+    n.self.store(0, std::memory_order_relaxed);
+    _pathTable[h] = id + 1;
+    _pathCount.store(id + 1, std::memory_order_release);
+    return id;
+}
+
+uint64_t ProfileAnalyzer::PathSelfNow(uint32_t node, uint64_t now) const
+{
+    const uint64_t self = Load(_paths[node].self);
+    if (_active.load(std::memory_order_relaxed) && node == _topNode.load(std::memory_order_relaxed))
+    {
+        const uint64_t since = Load(_topSince);
+        return now > since ? self + (now - since) : self;
+    }
+    return self;
 }
 
 uint64_t ProfileAnalyzer::SelfNow(uint32_t id, const Routine& r, uint64_t now) const
@@ -267,6 +335,7 @@ void ProfileAnalyzer::Push(uint32_t rid, uint16_t slot, uint16_t ret, EntryKind 
 {
     CloseSelf();
     const uint32_t caller = Top();
+    const uint32_t node = _pathsOn ? PathChild(TopNode(), rid) : kPathRoot;
     Routine& r = *RoutinePtr(rid);
     Inc(r.entries[kind]);
     if (r.onStack.load(std::memory_order_relaxed) == 0)
@@ -297,7 +366,7 @@ void ProfileAnalyzer::Push(uint32_t rid, uint16_t slot, uint16_t ret, EntryKind 
         Inc(_stackOverflows);
         DropFrame(0, false);
     }
-    _stack.push_back(Frame{rid, slot, ret, static_cast<uint8_t>(kind)});
+    _stack.push_back(Frame{rid, slot, ret, static_cast<uint8_t>(kind), node});
     PublishTop();
     const uint32_t depth = static_cast<uint32_t>(_stack.size());
     _depth.store(depth, std::memory_order_relaxed);
@@ -364,7 +433,7 @@ void ProfileAnalyzer::Returned(uint16_t target, uint32_t phys, uint16_t slot)
     // the chain, so a chain is at most one frame deep, whichever stack its RETs run on
     if (!_stack.empty() && _stack.back().kind == EntryDispatch)
         PopTop(false);
-    const Frame parent = _stack.empty() ? Frame{0, kRootSlot, 0, EntryDispatch} : _stack.back();
+    const Frame parent = _stack.empty() ? Frame{0, kRootSlot, 0, EntryDispatch, kPathRoot} : _stack.back();
     Push(RoutineAt(phys, target), parent.slot, parent.ret, EntryDispatch);
 }
 
@@ -797,6 +866,13 @@ bool ProfileAnalyzer::Mark(const std::string& name, std::string& error)
                 row[2 + k] = Load(r.entries[k]);
         }
     }
+    if (_paths)
+    {
+        const uint32_t nodes = _pathCount.load(std::memory_order_acquire);
+        b.paths.resize(nodes);
+        for (uint32_t i = 0; i < nodes; ++i)
+            b.paths[i] = PathSelfNow(i, b.t);
+    }
     std::lock_guard<std::mutex> lock(_marksMutex);
     if (!_marks.count(name) && _marks.size() >= kMaxMarks)
     {
@@ -851,10 +927,12 @@ Totals ProfileAnalyzer::ReadTotals() const
     t.framesKept = _index ? std::min<uint64_t>(head, kIndexSize - 1) : 0;
     t.framesLost = Load(_streamLost);
     t.streamed = Load(_streamed);
+    t.pathNodes = _paths ? _pathCount.load(std::memory_order_acquire) : 0;
+    t.pathOverflows = Load(_pathOverflows);
     return t;
 }
 
-Snapshot ProfileAnalyzer::Read(const std::string& since, bool cells) const
+Snapshot ProfileAnalyzer::Read(const std::string& since, bool cells, bool paths) const
 {
     Snapshot s;
     s.totals = ReadTotals();
@@ -921,6 +999,20 @@ Snapshot ProfileAnalyzer::Read(const std::string& since, bool cells) const
                 for (uint32_t k = 0; k < EntryKinds; ++k)
                     v.entries[k] -= std::min(v.entries[k], row[2 + k]);
             }
+        }
+    }
+    if (paths && _paths)
+    {
+        const uint32_t nodes = s.totals.pathNodes;
+        s.paths.resize(nodes);
+        for (uint32_t i = 0; i < nodes; ++i)
+        {
+            PathView& v = s.paths[i];
+            v.parent = _paths[i].parent;
+            v.routine = _paths[i].routine;
+            v.self = PathSelfNow(i, s.totals.tstates);
+            if (base && i < base->paths.size())
+                v.self -= std::min(v.self, base->paths[i]);
         }
     }
     if (cells)

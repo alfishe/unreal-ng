@@ -305,6 +305,12 @@ public:
     ADD_METHOD_TO(EmulatorAPI::markupSaveProfile, "/api/v1/emulator/{id}/markup/save-profile", drogon::Post);
     // The CPU time profile through profile::Execute (implementation: api/cpuprofile_api.cpp)
     ADD_METHOD_TO(EmulatorAPI::cpuProfile, "/api/v1/emulator/{id}/cpuprofile/{op}", drogon::Get, drogon::Post);
+    // Live invariants through invariants::Execute (implementation: api/invariants_api.cpp)
+    ADD_METHOD_TO(EmulatorAPI::invariantsOp, "/api/v1/emulator/{id}/invariants/{op}", drogon::Get, drogon::Post);
+    // Peephole hints through peephole::Execute (implementation: api/peephole_api.cpp)
+    ADD_METHOD_TO(EmulatorAPI::peepholeOp, "/api/v1/emulator/{id}/peephole/{op}", drogon::Get, drogon::Post);
+    // Frame INT diagnostics through irq::Execute (implementation: api/irq_api.cpp)
+    ADD_METHOD_TO(EmulatorAPI::irqOp, "/api/v1/emulator/{id}/irq/{op}", drogon::Get, drogon::Post);
 
     // AY register-write log (MCP automation)
     ADD_METHOD_TO(EmulatorAPI::ayLog, "/api/v1/emulator/{id}/ay/log", drogon::Post);
@@ -571,6 +577,8 @@ public:
     // Memory contention (implementation: api/state_device_api.cpp, core DeviceState::Contention)
     ADD_METHOD_TO(EmulatorAPI::getStateContention, "/api/v1/emulator/{id}/state/contention", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::getStateContentionActive, "/api/v1/emulator/state/contention", drogon::Get);
+    ADD_METHOD_TO(EmulatorAPI::getStateInterrupts, "/api/v1/emulator/{id}/state/interrupts", drogon::Get);
+    ADD_METHOD_TO(EmulatorAPI::getStateInterruptsActive, "/api/v1/emulator/state/interrupts", drogon::Get);
     // endregion Audio State
 
     // region Debug Commands (implementation: api/debug_api.cpp)
@@ -622,6 +630,8 @@ public:
     // Frame watches (docs/inprogress/2026-11-03-run-until-watches, watch_api.cpp): run until a frame-end rule holds,
     // and the armed watches of a running machine
     ADD_METHOD_TO(EmulatorAPI::runUntil, "/api/v1/emulator/{id}/run_until", drogon::Post);
+    ADD_METHOD_TO(EmulatorAPI::planRun, "/api/v1/emulator/{id}/plan/run", drogon::Post);
+    ADD_METHOD_TO(EmulatorAPI::planValidate, "/api/v1/emulator/{id}/plan/validate", drogon::Post);
     ADD_METHOD_TO(EmulatorAPI::getWatches, "/api/v1/emulator/{id}/watches", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::addWatch, "/api/v1/emulator/{id}/watches", drogon::Post);
     ADD_METHOD_TO(EmulatorAPI::removeWatch, "/api/v1/emulator/{id}/watches/{watch}", drogon::Delete);
@@ -1376,6 +1386,18 @@ public:
     // frames - one profile::Execute operation per route
     void cpuProfile(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
                     const std::string& id, const std::string& op) const;
+    // Live invariants (api/invariants_api.cpp): POST load / clear, GET list / violations - one invariants::Execute
+    // operation per route
+    void invariantsOp(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+                      const std::string& id, const std::string& op) const;
+    // Peephole hints (api/peephole_api.cpp): POST start / stop / reset, GET status / report - one peephole::Execute
+    // operation per route
+    void peepholeOp(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+                    const std::string& id, const std::string& op) const;
+    // Frame INT diagnostics (api/irq_api.cpp): POST start / stop / reset, GET status / report - one irq::Execute
+    // operation per route
+    void irqOp(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+               const std::string& id, const std::string& op) const;
 
     // Memory markup (api/markup_api.cpp): GET / PUT / DELETE markup (show, mark, unmark), GET / DELETE markup/layers
     // (layers, clear), PUT markup/comment, POST markup/save-profile
@@ -2018,6 +2040,10 @@ void findMemory(const drogon::HttpRequestPtr& req, std::function<void(const drog
                             std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
     void getStateContentionActive(const drogon::HttpRequestPtr& req,
                                   std::function<void(const drogon::HttpResponsePtr&)>&& callback) const;
+    void getStateInterrupts(const drogon::HttpRequestPtr& req,
+                            std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
+    void getStateInterruptsActive(const drogon::HttpRequestPtr& req,
+                                  std::function<void(const drogon::HttpResponsePtr&)>&& callback) const;
 
     void getStateAudioAYActive(const drogon::HttpRequestPtr& req,
                                std::function<void(const drogon::HttpResponsePtr&)>&& callback) const;
@@ -2155,6 +2181,11 @@ void findMemory(const drogon::HttpRequestPtr& req, std::function<void(const drog
                   const std::string& id) const;
     void getWatches(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
                     const std::string& id) const;
+    // Test plans (watch_api.cpp)
+    void planRun(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+                 const std::string& id) const;
+    void planValidate(const drogon::HttpRequestPtr& req,
+                      std::function<void(const drogon::HttpResponsePtr&)>&& callback, const std::string& id) const;
     void addWatch(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
                   const std::string& id) const;
     void removeWatch(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,

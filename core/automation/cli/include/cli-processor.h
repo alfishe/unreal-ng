@@ -110,6 +110,7 @@ private:
     void HandleSkipUntil(const ClientSession& session, const std::vector<std::string>& args);
     /// Frame watches (cli-processor-watch.cpp): run_until key=value ..., watch add|list|del
     void HandleRunUntil(const ClientSession& session, const std::vector<std::string>& args);
+    void HandlePlan(const ClientSession& session, const std::vector<std::string>& args);
     void HandleWatch(const ClientSession& session, const std::vector<std::string>& args);
     void HandleRunTStates(const ClientSession& session, const std::vector<std::string>& args);
     void HandleRunToScanline(const ClientSession& session, const std::vector<std::string>& args);
@@ -229,6 +230,9 @@ private:
     void HandleJobs(const ClientSession& session, const std::vector<std::string>& args);  // long verbs as jobs (S2)
     void HandleMarkup(const ClientSession& session, const std::vector<std::string>& args);    // memory markup
     void HandleCpuProfile(const ClientSession& session, const std::vector<std::string>& args);  // CPU time profile (profilecontrol.h)
+    void HandleInvariants(const ClientSession& session, const std::vector<std::string>& args);  // live invariants (invariantcontrol.h)
+    void HandlePeephole(const ClientSession& session, const std::vector<std::string>& args);    // peephole hints (peepholecontrol.h)
+    void HandleIrq(const ClientSession& session, const std::vector<std::string>& args);         // frame INT diagnostics (irqcontrol.h)
     void HandleAyLog(const ClientSession& session, const std::vector<std::string>& args);
     void HandleAudioCapture(const ClientSession& session, const std::vector<std::string>& args);
     void HandleSectionTimer(const ClientSession& session, const std::vector<std::string>& args);  // section timing (sectiontimeranalyzer.h)

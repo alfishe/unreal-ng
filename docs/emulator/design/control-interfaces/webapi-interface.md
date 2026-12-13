@@ -482,6 +482,20 @@ POST /api/v1/emulator/{id}/stepout            Step out of current subroutine (br
 POST /api/v1/emulator/{id}/skip_until         Fast-forward until PC reaches target (body: {"pc": "0x8000", "max_tstates": N, "breakpoints": false}; true: a breakpoint stops it first, run to a cursor; answers hit, target, max_tstates, stop; ?cpu=gs / ms: that card CPU runs to pc, a breakpoint ends it, answers the card step's reply plus hit)
 POST /api/v1/emulator/{id}/card_run_to       A card CPU to a moment (body: {"cpu": "gs"|"ms" (default gs), "until": "cycle"|"int"|"command"|"main_t", "value": N}; the machine paused; answers the card step's reply plus until, hit, target_cycle / target_t, card_cycle, main_t, frame, command)
 POST /api/v1/emulator/{id}/run_until         Whole frames until frame-end rules hold (body: {"if"?, "text"?, "screen"?: "changed"|"stable", "stable_frames"?, "event"?, "match"?: "any"|"all", "max_frames"?: 1..200000 (3000), "breakpoints"?: false, "keys"?: a key schedule played from the first frame (a string or a list; replaces a queued one, the rest the run did not reach is dropped), "record"?: true starts a TTD recording first}; answers keys? (played|cut), recording?, met, outcome (met|budget|breakpoint|aborted), frames, frame, pc, ttd_frame?, ms, hit {frame, reasons, text_line?, stable_for?, event_fires?}, text; long-call pool)
+POST /api/v1/emulator/{id}/plan/run          A test plan on the paused machine (body: {"plan": {"version": 1, "steps": [...]}} or {"path": "plan.json"}, "out"?: also write the report there): 200 the report {ok, completed_steps, tstates, frames, observations, artifacts, failed_step?, failure?, text}; 400 an invalid plan (nothing ran), 409 running or run control held; long-call pool
+POST /api/v1/emulator/{id}/plan/validate     The plan parsed and checked against the machine, nothing run: 200 {ok, valid, steps, expanded_steps, text}; 400 the first error
+POST /api/v1/emulator/{id}/invariants/load    Live invariants (body: {"file": "rules.json"} or {"rules": {"version": 1, "rules": [...]} | ".inv text"}): replaces the rules and the violations; 400 a bad rule (nothing armed), 404 no file
+GET  /api/v1/emulator/{id}/invariants/list    The rules with their counts: {armed, source, max_violations, violations {total, recorded, dropped, failures}, rules, text}
+POST /api/v1/emulator/{id}/invariants/clear   Remove the rules, their taps and the violations
+GET  /api/v1/emulator/{id}/invariants/violations?since=&limit=  The records {violations, since, next, records [{index, rule, kind, bug, address, page?, value?, pc, sp, frame, t}], text}
+POST /api/v1/emulator/{id}/peephole/start      Peephole hints from executed code (body: {max_sites?, replay?, reset?, profile?: speed|size|both, min_ratio?}): a CPU-step subscriber from now; 400 a value out of range
+POST /api/v1/emulator/{id}/peephole/stop       Switch it off (the sites stay readable); /peephole/reset forgets them
+GET  /api/v1/emulator/{id}/peephole/status     {active, max_sites, replay, profile, min_ratio, instructions, sites, dropped_sites, text}
+GET  /api/v1/emulator/{id}/peephole/report?top=&profile=&min_ratio=&smc=  The findings ranked by T-states saved: {..., smc_sites, total_findings, saved_tstates, findings [{rule, address, page, page_name, label?, instruction, suggestion, why, executions, held, saved_t_each, saved_t, saved_bytes, link?, smc?}], notes, text}
+POST /api/v1/emulator/{id}/irq/start           Frame INT event capture (body: {config?: the configuration object or its JSON text, file?, events?: [missed, guard_busy, late], max_events?, late_t?}): 400 a bad configuration, 404 no such file
+POST /api/v1/emulator/{id}/irq/stop            Stop the capture (its events stay readable); /irq/reset also zeroes the frame INT counters
+GET  /api/v1/emulator/{id}/irq/status          {tracking, accepted_total, raised, accepted, retriggered, missed, missed_by_reason, masked, latency, capture {active, events, max_events, late_t, counts, recorded, omitted, bucket_overflow, guards}, text}
+GET  /api/v1/emulator/{id}/irq/report?top=     The status plus events [{index, kind, frame, t, pc, page, page_name, label?, sp, iff1, iff2, im, halted, latency?, guards?}] and locations [{pc, page, page_name, label?, count}], text
 GET  /api/v1/emulator/{id}/watches           Armed frame watches: {count, watches: [{id, label?, spec, then, once, armed_frame, hits, last_hit?, error?}], text}; armed_frame = the frame of the watch's baseline (the first frame end after arming), 0 before it
 POST /api/v1/emulator/{id}/watches           Arm a frame watch (the run_until rules plus "label"?, "then"?: "pause"|"notify", "once"?: true): 201 {id, watch, text}; 400 a bad spec or 16 armed. A hit: watch_hit on debug.events, debug/wait wakes, then=pause pauses (stop reason "watch")
 DELETE /api/v1/emulator/{id}/watches/{watch} One watch by id, or "all": {removed: [ids], text}; 404 unknown
@@ -746,6 +760,7 @@ GET  /api/v1/emulator/{id}/network/frames      The Ethernet gateway's frame capt
 POST /api/v1/emulator/{id}/network/frame       {"link": "isa2.eth", "hex": "..."} - a frame towards a card at the next frame boundary (a tool edit while TTD records)
 POST /api/v1/emulator/{id}/control/isa         {"action": "io_read|io_write|io_peek|mem_read|mem_write|mem_peek|reset|latch|journal_clear|journal_on|journal_off", "slot": 1|2, "address": "#30A", "value": n} - one ISA cycle at a 20-bit address (an empty slot reads #FF), a RESET DRV pulse or a latch write; a tool edit while TTD records
 GET  /api/v1/emulator/{id}/state/contention    Memory contention: rule, switch, effective, interface, I/O rule, contended slots, per-kind waits (debug mode)
+GET  /api/v1/emulator/{id}/state/interrupts    Frame INT pulses: tracking, raised, accepted, retriggered, missed by reason, masked, latency
 ```
 
 The ZX DLSS de-flicker blends frames that flicker between two pictures (a
@@ -2264,6 +2279,7 @@ GET    /api/v1/monitor/{name}[?instance=]                one name: host.stats, h
                                                          emulator.stats, debug.breakpoints, media.slots, recording.state, debug.labels, ttd.status, debug.analyzers,
                                                          debug.markup,
                                                          debug.cpuprofile,
+                                                         debug.invariants,
                                                          controllers.state, game.events, devices.access, breakpoint_groups
 GET    /api/v1/emulator/{id}/breakpoints/groups          {groups: [{name, total, active, ids}]} (the user breakpoints)
 ```

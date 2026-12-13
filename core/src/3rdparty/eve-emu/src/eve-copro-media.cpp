@@ -1004,7 +1004,10 @@ bool ParseHeaderList(VideoState& v, const uint8_t* data, uint32_t size)
         }
         pos += kChunkHeader + Padded(length);
     }
-    return haveAvih && haveVideo;
+    // strh is optional: CMD_VIDEOSTART on the FT812 reads RIFF, LIST hdrl and avih and stops there, CMD_VIDEOFRAME
+    // skips strh / strf (the VDAC4 BL616 coprocessor, ft_copro.c, does the same). An AVI with no 'vids' stream header
+    // takes stream 0 ("00dc" / "00db"): the VideoState CMD_VIDEOSTART starts from has videoStream 0
+    return haveAvih;
 }
 
 bool IsVideoChunk(const VideoState& v, const uint8_t* fourcc)

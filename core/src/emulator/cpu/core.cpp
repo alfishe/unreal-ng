@@ -1196,8 +1196,12 @@ void Core::AdjustFrameCounters()
         return;
     /// endregion </Input parameters validation>
 
+    // A frame INT pulse still open at the frame end ended untaken (an instruction carried t past both ends)
+    _z80->NotePulseRollover();
+
     // Update frame stats
     _state->frame_counter++;
+    _state->cpu_t_states += scaledFrame;
     PublishBoundaryFrame();
 
     // Re-adjust Core frame t-state counter and interrupt position

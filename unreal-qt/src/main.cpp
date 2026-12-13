@@ -242,6 +242,16 @@ int main(int argc, char *argv[])
     QCommandLineOption exitOnScriptOption(QStringLiteral("exit-on-script"),
                                           QStringLiteral("Quit when the script ends, with its exit code (the "
                                                          "chunk's result: an integer, true 0, false 1; an error 1)"));
+    // Test plans (docs/inprogress/2026-12-10-inspeccy-borrowings/02-test-plans.md): sugar for Lua's plan_run
+    QCommandLineOption planOption(QStringLiteral("plan"),
+                                  QStringLiteral("Run a test plan (JSON) on the machine once it is up, paused, and "
+                                                 "quit: exit 0 passed, 9 a step failed, 2 the plan did not run"),
+                                  QStringLiteral("file"));
+    QCommandLineOption planOutOption(QStringLiteral("plan-out"),
+                                     QStringLiteral("With --plan: also write the report's JSON to this file"),
+                                     QStringLiteral("file"));
+    parser.addOption(planOption);
+    parser.addOption(planOutOption);
     parser.addOption(headlessOption);
     parser.addOption(scriptOption);
     parser.addOption(exitOnScriptOption);
@@ -302,11 +312,29 @@ int main(int argc, char *argv[])
     // Steam Deck Game Mode: full screen without chrome, a Pentagon 128K running (platform/linux/steamdeckgamemode.h)
 #ifdef __linux__
     if (!headless)
-        steamdeck::ApplyGameMode(window, files.isEmpty() && !parser.isSet(scriptOption));
+        steamdeck::ApplyGameMode(window, files.isEmpty() && !parser.isSet(scriptOption) && !parser.isSet(planOption));
 #endif
 
     std::unique_ptr<HeadlessScriptRunner> scriptRunner;
-    if (parser.isSet(scriptOption))
+    const bool planMode = parser.isSet(planOption);
+    if (planMode && parser.isSet(scriptOption))
+    {
+        std::cerr << "unreal-qt: --plan and --script do not go together" << std::endl;
+        StopStartupCleanup();
+        unregisterFonts();
+        return 2;
+    }
+    if (planMode)
+    {
+        std::function<void()> start;
+        if (files.isEmpty())
+            start = [&window]() { window.startEmulatorIfNone(); };
+        scriptRunner = std::make_unique<HeadlessScriptRunner>(parser.value(planOption), true, headless, start,
+                                                              [&window]() { window.closeUnattended(); });
+        scriptRunner->SetPlan(parser.value(planOutOption));
+        scriptRunner->Start();
+    }
+    else if (parser.isSet(scriptOption))
     {
         // A file to open brings its machine; without one the runner starts the Machine menu's
         std::function<void()> start;
@@ -320,7 +348,7 @@ int main(int argc, char *argv[])
 
     // Start application main loop
     int result =  app.exec();
-    if (scriptRunner && scriptRunner->Finished() && parser.isSet(exitOnScriptOption))
+    if (scriptRunner && scriptRunner->Finished() && (planMode || parser.isSet(exitOnScriptOption)))
         result = scriptRunner->ExitCode();
     scriptRunner.reset();
     StopStartupCleanup();

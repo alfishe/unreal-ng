@@ -1161,3 +1161,132 @@ TEST(AutomationLuaCardPositions_Test, CardMovesAnswerTheirReplies)
         lua.stop();
     }
 }
+
+/// plan_run / plan_validate (docs/inprogress/2026-12-10-inspeccy-borrowings/02-test-plans.md): a Lua table runs as a
+/// plan, the report comes back as a table; an invalid plan answers ok false with the error
+TEST_F(AutomationLua_Test, PlanRunTakesATableAndAnswersTheReport)
+{
+    EmulatorManager* manager = EmulatorManager::GetInstance();
+    struct RemoveAll
+    {
+        EmulatorManager* manager;
+        ~RemoveAll()
+        {
+            for (const auto& emulatorId : manager->GetEmulatorIds())
+                manager->RemoveEmulator(emulatorId);
+        }
+    } removeAll{manager};
+    auto emulator = manager->CreateEmulatorWithModelAndRAM("lua-plan", "PENTAGON", 128, LoggerLevel::LogError);
+    ASSERT_TRUE(emulator);
+    manager->SetSelectedEmulatorId(emulator->GetId());
+
+    std::string message;
+    std::string output;
+    ASSERT_TRUE(_lua.executeCode(
+        "local r = plan_run({version = 1, steps = {"
+        "  {op = 'write', addr = '$9000', hex = '2A'},"
+        "  {op = 'let', name = 'v', value = {addr = '$9000'}},"
+        "  {op = 'expect', left = {saved = 'v'}, right = 42}}}); "
+        "print(r.ok, r.completed_steps, r.observations[1].value)",
+        message, output))
+        << message;
+    EXPECT_EQ(output, "true\t3\t42\n");
+
+    output.clear();
+    ASSERT_TRUE(_lua.executeCode("local r = plan_validate('{\"steps\": [{\"op\": \"fly\"}]}'); print(r.ok, r.error)",
+                                 message, output))
+        << message;
+    EXPECT_EQ(output.rfind("false\tplan steps[0]: unknown op 'fly'", 0), 0u) << output;
+}
+
+/// invariants(op, opts) (docs/emulator/analysis/invariants.md): the rule document as a Lua table, list, violations,
+/// and a refusal as ok false with the error
+TEST_F(AutomationLua_Test, InvariantsTakeATableDocument)
+{
+    EmulatorManager* manager = EmulatorManager::GetInstance();
+    struct RemoveAll
+    {
+        EmulatorManager* manager;
+        ~RemoveAll()
+        {
+            for (const auto& emulatorId : manager->GetEmulatorIds())
+                manager->RemoveEmulator(emulatorId);
+        }
+    } removeAll{manager};
+    auto emulator = manager->CreateEmulatorWithModelAndRAM("lua-invariants", "PENTAGON", 128, LoggerLevel::LogError);
+    ASSERT_TRUE(emulator);
+    manager->SetSelectedEmulatorId(emulator->GetId());
+
+    std::string message;
+    std::string output;
+    ASSERT_TRUE(_lua.executeCode(
+        "local r = invariants('load', {version = 1, rules = {{name = 'code', kind = 'readonly', ranges = {'$8000-$80FF'}}}}); "
+        "print(r.armed, #r.rules, r.rules[1].name); "
+        "local v = invariants('violations', {since = 0}); print(v.next, v.violations.total); "
+        "local bad = invariants('load', {rules = '{\"rules\": []}'}); print(bad.ok, bad.error ~= nil); "
+        "print(invariants('clear').armed)",
+        message, output))
+        << message;
+    EXPECT_EQ(output, "true\t1\tcode\n0\t0\nfalse\ttrue\nfalse\n");
+}
+
+/// peephole(op, opts) (docs/emulator/analysis/peephole.md): start with a table of options, the report as a table, a
+/// refusal as ok false with the error
+TEST_F(AutomationLua_Test, PeepholeTakesATableOfOptions)
+{
+    EmulatorManager* manager = EmulatorManager::GetInstance();
+    struct RemoveAll
+    {
+        EmulatorManager* manager;
+        ~RemoveAll()
+        {
+            for (const auto& emulatorId : manager->GetEmulatorIds())
+                manager->RemoveEmulator(emulatorId);
+        }
+    } removeAll{manager};
+    auto emulator = manager->CreateEmulatorWithModelAndRAM("lua-peephole", "PENTAGON", 128, LoggerLevel::LogError);
+    ASSERT_TRUE(emulator);
+    manager->SetSelectedEmulatorId(emulator->GetId());
+
+    std::string message;
+    std::string output;
+    ASSERT_TRUE(_lua.executeCode(
+        "local s = peephole('start', {max_sites = 1024, profile = 'speed'}); print(s.active, s.max_sites, s.profile); "
+        "local r = peephole('report', {top = 5}); print(r.total_findings, #r.findings); "
+        "local bad = peephole('report', {top = 0}); print(bad.ok, bad.error); "
+        "print(peephole('stop').active)",
+        message, output))
+        << message;
+    EXPECT_EQ(output, "true\t1024\tspeed\n0\t0\nfalse\ttop must be 1..1000\nfalse\n");
+}
+
+/// irq(op, opts) (docs/emulator/analysis/interrupts.md): start with the configuration as a table, the status as a
+/// table, a refusal as ok false with the error
+TEST_F(AutomationLua_Test, IrqTakesTheConfigurationAsATable)
+{
+    EmulatorManager* manager = EmulatorManager::GetInstance();
+    struct RemoveAll
+    {
+        EmulatorManager* manager;
+        ~RemoveAll()
+        {
+            for (const auto& emulatorId : manager->GetEmulatorIds())
+                manager->RemoveEmulator(emulatorId);
+        }
+    } removeAll{manager};
+    auto emulator = manager->CreateEmulatorWithModelAndRAM("lua-irq", "PENTAGON", 128, LoggerLevel::LogError);
+    ASSERT_TRUE(emulator);
+    manager->SetSelectedEmulatorId(emulator->GetId());
+
+    std::string message;
+    std::string output;
+    ASSERT_TRUE(_lua.executeCode(
+        "local s = irq('start', {version = 1, events = {'missed', 'late'}, max_events = 8, "
+        "guards = {{name = 'g', at = '$9000'}}}); "
+        "print(s.capture.active, s.capture.max_events, s.capture.guards[1].where, s.tracking); "
+        "local bad = irq('report', {top = 0}); print(bad.ok, bad.error); "
+        "print(irq('stop').capture.active)",
+        message, output))
+        << message;
+    EXPECT_EQ(output, "true\t8\t$9000\tula\nfalse\ttop must be 1..1000\nfalse\n");
+}

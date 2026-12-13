@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cstring>
 
+#include "unrealdisk/fatfs.h"
+
 namespace
 {
 
@@ -412,4 +414,119 @@ void Vdac4UsbDrive::RestoreFiles(const std::vector<OpenEntry>& files)
         _files.push_back(std::move(file));
     }
     ResetSearchLocked();
+}
+
+// --- /usb/ELF (0.1.146 ResourceDiskCache(UsbDrive::kElfFolder)) ---------------------------------------------------
+
+namespace
+{
+
+/// The FAT time of an entry as the firmware's stamps (ResourceDiskCache::stampOf of what stat gives)
+uint32_t StampOf(const unrealdisk::FatNode& node)
+{
+    return (static_cast<uint32_t>(node.date) << 16) | node.time;
+}
+
+/// /ELF/`name` on the volume: a regular file
+bool FindElf(unrealdisk::FatFs& fs, const std::string& name, unrealdisk::FatNode& out)
+{
+    return fs.Resolve(std::string("/ELF/") + name, out) && !out.IsDirectory();
+}
+
+}  // namespace
+
+bool Vdac4UsbDrive::ElfFresh(const std::string& name, uint32_t size, uint32_t stamp)
+{
+    std::lock_guard<std::mutex> guard(_lock);
+    if (!_ready || _device == nullptr)
+        return false;
+    unrealdisk::FatFs fs(*_device);
+    unrealdisk::FatNode node;
+    if (!fs.Open() || !FindElf(fs, name, node))
+        return false;
+    return node.size == size && StampOf(node) >= stamp;
+}
+
+bool Vdac4UsbDrive::ElfWrite(const std::string& name, const uint8_t* data, uint32_t size, uint32_t stamp, uint32_t now)
+{
+    std::lock_guard<std::mutex> guard(_lock);
+    if (!_ready || _device == nullptr || !_device->IsWritable())
+        return false;
+    unrealdisk::FatFs fs(*_device);
+    if (!fs.Open())
+        return false;
+    if (now != 0)
+        fs.SetClock(static_cast<uint16_t>(now >> 16), static_cast<uint16_t>(now));
+    bool ok = false;
+    unrealdisk::FatNode dir;
+    // mkdir(kElfFolder): the folder may have been deleted on a PC
+    if (fs.Find(fs.Root(), "ELF", dir) ? dir.IsDirectory() : fs.Create(fs.Root(), "ELF", true, dir))
+    {
+        unrealdisk::FatNode temp;
+        if (fs.Find(dir, kElfTemp, temp))
+            fs.Remove(temp);
+        if (fs.Create(dir, kElfTemp, false, temp))
+        {
+            size_t written = 0;
+            if (fs.Write(temp, 0, data, size, written) && written == size)
+            {
+                // FatFs does not rename over an existing file: the old copy goes first
+                unrealdisk::FatNode old;
+                if (fs.Find(dir, name, old))
+                    fs.Remove(old);
+                unrealdisk::FatNode file;
+                if (fs.Rename(temp, dir, name, file))
+                {
+                    // A FAT date without a month or a day (a file written without a time) is no time: the copy
+                    // keeps the time it was written at, no older than the file on the card anyway
+                    const uint32_t date = stamp >> 16;
+                    ok = ((date >> 5) & 0x0F) == 0 || (date & 0x1F) == 0 ||
+                         fs.SetTime(file, static_cast<uint16_t>(date), static_cast<uint16_t>(stamp));
+                }
+                else
+                    fs.Remove(temp);
+            }
+            else
+                fs.Remove(temp);
+        }
+    }
+    // The reader keeps a window of the FAT: open it again over what was written
+    auto reader = std::make_unique<FatVolumeReader>();
+    if (reader->Open(*_device))
+        _reader = std::move(reader);
+    return ok;
+}
+
+bool Vdac4UsbDrive::ElfRead(const std::string& name, std::vector<uint8_t>& out, uint32_t size)
+{
+    std::lock_guard<std::mutex> guard(_lock);
+    out.clear();
+    if (!_ready || _device == nullptr)
+        return false;
+    unrealdisk::FatFs fs(*_device);
+    unrealdisk::FatNode node;
+    if (!fs.Open() || !FindElf(fs, name, node) || node.size != size)
+        return false;
+    out.resize(size);
+    if (fs.Read(node, 0, out.data(), size) != size)
+    {
+        out.clear();
+        return false;
+    }
+    return true;
+}
+
+void Vdac4UsbDrive::ElfRemove(const std::string& name)
+{
+    std::lock_guard<std::mutex> guard(_lock);
+    if (!_ready || _device == nullptr || !_device->IsWritable())
+        return;
+    unrealdisk::FatFs fs(*_device);
+    unrealdisk::FatNode node;
+    if (fs.Open() && FindElf(fs, name, node) && fs.Remove(node))
+    {
+        auto reader = std::make_unique<FatVolumeReader>();
+        if (reader->Open(*_device))
+            _reader = std::move(reader);
+    }
 }

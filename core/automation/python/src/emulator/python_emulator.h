@@ -30,7 +30,12 @@
 #include <optional>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
+#include <debugger/plan/plancontrol.h>
+#include <debugger/analyzers/peephole/peepholecontrol.h>
+#include <debugger/interrupts/irqcontrol.h>
+#include <debugger/invariants/invariantcontrol.h>
 #include <emulator/emulator.h>
+#include <emulator/state/statenodejson.h>
 #include <emulator/io/ide/cdaudiocontrol.h>
 #include <emulator/io/controllers/controllercontrol.h>
 #include <emulator/actions/actionregistry.h>
@@ -3614,6 +3619,28 @@ namespace PythonBindings
             .def("run_until", [](Emulator& self, py::kwargs kwargs) { return PythonRunUntil(self, kwargs); },
                  "Run whole frames until the rules hold at a frame end: condition / text / screen / stable_frames / "
                  "event / match / max_frames / breakpoints; dict with met, outcome, frames, frame, hit, text")
+            // Test plans (docs/inprogress/2026-12-10-inspeccy-borrowings/02-test-plans.md): plan_run(dict | json |
+            // path, out="") -> the report dict; plan_validate(...) parses and checks it, runs nothing. The GIL is free
+            // while the plan runs
+            .def("plan_run", [](Emulator& self, py::object planArg, const std::string& out) {
+                execution::script::Check(self, execution::Origin::Python);
+                const std::string text = py::isinstance<py::str>(planArg) ? planArg.cast<std::string>()
+                                                                           : StateNodeToJsonText(PyToStateNode(planArg));
+                plan::ControlOutcome outcome;
+                {
+                    py::gil_scoped_release release;
+                    outcome = plan::Control(&self, text, false, out);
+                }
+                return StateNodeToPy(outcome.body);
+            }, "Run a test plan (a dict, JSON text or a file path) on the paused machine: dict with ok, completed_steps, "
+               "tstates, frames, observations, artifacts, failed_step and failure on a failure, or ok False and error",
+               py::arg("plan"), py::arg("out") = "")
+            .def("plan_validate", [](Emulator& self, py::object planArg) {
+                const std::string text = py::isinstance<py::str>(planArg) ? planArg.cast<std::string>()
+                                                                           : StateNodeToJsonText(PyToStateNode(planArg));
+                return StateNodeToPy(plan::Control(&self, text, true).body);
+            }, "Parse a test plan and check it against the machine; runs nothing: dict with ok, valid, steps, "
+               "expanded_steps, or ok False and error", py::arg("plan"))
             .def("watch_add", [](Emulator& self, py::kwargs kwargs) {
                 return WatchOutcomePy(framewatch::AddWatch(self.GetContext(), WatchKwargsPy(kwargs)));
             }, "Arm a frame watch on the running machine (the run_until rules plus label, then=pause|notify, once)")
@@ -4300,11 +4327,74 @@ namespace PythonBindings
                     value["error"] = reply.message;
                 }
                 return StateNodeToPy(value);
-            }, "CPU time per routine (profilecontrol.h): op start (stack=True, beam=False, frames=True, ring_kib=4096, "
+            }, "CPU time per routine (profilecontrol.h): op start (stack=True, beam=False, frames=True, paths=False, ring_kib=4096, "
                "stream='series.jsonl', reset=False) | stop | reset | mark (name='level2', drop=False) | status | report "
                "(since='level2', top=24, sort='self' | 'inclusive' | 'calls', callers=True, beam=False) | frames (last=50, "
-               "top=8) | export (format='kit' | 'json' | 'entries' | 'sym' | 'ann', path=, since=). The reply's fields "
+               "top=8) | export (format='kit' | 'json' | 'entries' | 'sym' | 'ann' | 'folded' | 'speedscope', path=, since=). The reply's fields "
                "plus text; a refusal: ok = False, error = why",
+               py::arg("op") = "status")
+            .def("invariants", [](Emulator& self, const std::string& op, const py::kwargs& kwargs) -> py::object {
+                invariants::Options options;
+                for (const auto& [key, value] : kwargs)
+                {
+                    const std::string name = py::str(key).cast<std::string>();
+                    // rules= a dict is the rule document itself
+                    options[name] = name == "rules" && !py::isinstance<py::str>(value)
+                                        ? StateNodeToJsonText(PyToStateNode(value))
+                                        : TtdOptionTextPy(value);
+                }
+                const invariants::Reply reply = invariants::Execute(self, op, options);
+                StateNode value = reply.ToValue();
+                if (!reply.Ok())
+                {
+                    value = StateNode::Object();
+                    value["ok"] = false;
+                    value["error"] = reply.message;
+                }
+                return StateNodeToPy(value);
+            }, "Live invariants (invariantcontrol.h): op load (file='rules.json' | rules=dict or text: readonly, "
+               "exec_only_in, sp_within, write_before_read rules; Inspeccy .inv accepted) | list | clear | violations "
+               "(since=0, limit=100). The reply's fields plus text; a refusal: ok = False, error = why",
+               py::arg("op") = "list")
+            .def("peephole", [](Emulator& self, const std::string& op, const py::kwargs& kwargs) -> py::object {
+                peephole::Options options;
+                for (const auto& [key, value] : kwargs)
+                    options[py::str(key).cast<std::string>()] = TtdOptionTextPy(value);
+                const peephole::Reply reply = peephole::Execute(self, op, options);
+                StateNode value = reply.ToValue();
+                if (!reply.Ok())
+                {
+                    value = StateNode::Object();
+                    value["ok"] = false;
+                    value["error"] = reply.message;
+                }
+                return StateNodeToPy(value);
+            }, "Peephole hints from executed code (peepholecontrol.h): op start (max_sites=65536, replay=False, "
+               "reset=False, profile='both', min_ratio=1.0) | stop | reset | status | report (top=20, profile='speed' | "
+               "'size' | 'both', min_ratio=, smc=False). The reply's fields plus text; a refusal: ok = False, error = why",
+               py::arg("op") = "status")
+            .def("irq", [](Emulator& self, const std::string& op, const py::kwargs& kwargs) -> py::object {
+                irq::Options options;
+                for (const auto& [key, value] : kwargs)
+                {
+                    const std::string name = py::str(key).cast<std::string>();
+                    if (name == "config" && py::isinstance<py::dict>(value))
+                        options[name] = StateNodeToJsonText(PyToStateNode(value));  // the configuration as a dict
+                    else
+                        options[name] = TtdOptionTextPy(value);
+                }
+                const irq::Reply reply = irq::Execute(self, op, options);
+                StateNode value = reply.ToValue();
+                if (!reply.Ok())
+                {
+                    value = StateNode::Object();
+                    value["ok"] = false;
+                    value["error"] = reply.message;
+                }
+                return StateNodeToPy(value);
+            }, "Frame INT diagnostics (irqcontrol.h): op start (file='path' | config=dict or JSON, events='missed,"
+               "guard_busy,late', max_events=256, late_t=200) | stop | reset (the counters too) | status | report "
+               "(top=20). The reply's fields plus text; a refusal: ok = False, error = why",
                py::arg("op") = "status")
             .def("jobs", [](Emulator& self, const std::string& action, const py::kwargs& kwargs) -> py::object {
                 jobs::Options options;
@@ -5913,6 +6003,9 @@ namespace PythonBindings
             .def("contention_state", [](Emulator& self) -> py::object {
                 return StateNodeToPy(DeviceState::Contention(self.GetContext()));
             }, "Memory contention report: rule, switch, interface, contended slots, per-kind waits while debugging")
+            .def("interrupts_state", [](Emulator& self) -> py::object {
+                return StateNodeToPy(DeviceState::Interrupts(self.GetContext()));
+            }, "Frame INT pulse statistics: raised, accepted, retriggered, missed by reason, masked, latency, tracking")
 
             // General Sound card (GS design §11.6). All actions mirror the
             // host-port semantics - each flushes the coprocessor to the
@@ -9355,7 +9448,8 @@ namespace PythonBindings
         .def("section_timer_start", [](Emulator& self, const std::vector<std::string>& sections,
                                        const std::vector<std::string>& breakIf, const std::vector<std::string>& extra,
                                        bool recursive, uint32_t frameT, size_t capacity, bool stack,
-                                       py::object opcodes, const std::vector<std::string>& opcodePairs) -> py::object {
+                                       py::object opcodes, const std::vector<std::string>& opcodePairs,
+                                       const std::string& spansFile) -> py::object {
             SectionTimerAnalyzer* timer = SectionTimerAnalyzer::Find(self.GetContext());
             if (!timer)
                 throw std::runtime_error("section timer not available");
@@ -9370,19 +9464,22 @@ namespace PythonBindings
             if (!opcodes.is_none())
                 spec.opcodes = opcodes.cast<bool>() ? SectionTimerAnalyzer::Opcodes::On : SectionTimerAnalyzer::Opcodes::Off;
             spec.opcodePairs = opcodePairs;
+            spec.spansFile = spansFile;
             std::string error;
             if (!timer->Start(spec, error))
                 throw py::value_error(error);
             return py::module_::import("json").attr("loads")(SectionTimerAnalyzer::ToJson(timer->GetResult(0, 0)));
         }, "Start the section timer: sections = NAME (labels NAME, NAME.End) or 'name=ENTRY:EXIT[,EXIT]' (none: every "
-           "X with an X.End); break_if = '[net:]NAME<op>T' pauses at that pass's exit; stack = keep the top 8 stack "
+           "X with an X.End), 'name=ENTRY:' a period section, a trailing '@T' a budget (default: the frame); spans_file = "
+           "an Inspeccy span statistics file; break_if = '[net:]NAME<op>T' pauses at that pass's exit; stack = keep the top 8 stack "
            "words a pass; opcodes = False: no opcode markers (default op1 = LD B,B / LD C,C, op2 = LD D,D / LD E,E, "
            "not on Sprinter or Next); opcode_pairs = '[name=]START:END'. Returns the results without passes "
            "(opcode_markers.text says which opcode markers are on). ValueError when the feature is off",
            py::arg("sections") = std::vector<std::string>{}, py::arg("break_if") = std::vector<std::string>{},
            py::arg("extra") = std::vector<std::string>{}, py::arg("recursive") = false, py::arg("frame_t") = 0u,
            py::arg("capacity") = SectionTimerAnalyzer::kDefaultCapacity, py::arg("stack") = false,
-           py::arg("opcodes") = py::none(), py::arg("opcode_pairs") = std::vector<std::string>{})
+           py::arg("opcodes") = py::none(), py::arg("opcode_pairs") = std::vector<std::string>{},
+           py::arg("spans_file") = std::string())
         .def("section_timer_markers", [](Emulator& self) -> py::object {
             SectionTimerAnalyzer* timer = SectionTimerAnalyzer::Find(self.GetContext());
             if (!timer)

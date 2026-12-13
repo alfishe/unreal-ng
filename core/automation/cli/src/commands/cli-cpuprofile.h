@@ -4,7 +4,7 @@
 /// @brief CLI `cpuprofile`: its words into the operation and options of profile::Execute (profilecontrol.h), which
 /// every surface calls. The answer is the reply's text (or its fields as JSON with --json).
 ///
-///   cpuprofile start [nostack] [beam] [noframes] [reset] [stream=<file>] [ring_kib=<n>]
+///   cpuprofile start [nostack] [beam] [noframes] [paths] [reset] [stream=<file>] [ring_kib=<n>]
 ///   cpuprofile stop | reset | status
 ///   cpuprofile mark <name> [drop]
 ///   cpuprofile report [<top>] [since=<mark>] [sort=self|inclusive|calls] [beam=true]
@@ -18,9 +18,9 @@
 namespace CliCpuProfile
 {
 inline constexpr const char* kUsage =
-    "Usage: cpuprofile start [nostack] [beam] [noframes] [reset] [stream=FILE] [ring_kib=N] | stop | reset | status | "
+    "Usage: cpuprofile start [nostack] [beam] [noframes] [paths] [reset] [stream=FILE] [ring_kib=N] | stop | reset | status | "
     "mark <name> [drop] | report [top] [since=MARK] [sort=self|inclusive|calls] [beam=true] | frames [last] [top=N] | "
-    "export <kit|json|entries|sym|ann> [path] [since=MARK] [--json]";
+    "export <kit|json|entries|sym|ann|folded|speedscope> [path] [since=MARK] [--json]";
 
 /// False with the reason in error. The first word is the operation (none: status); name=value words set an option
 inline bool ParseArgs(const std::vector<std::string>& args, std::string& op, std::map<std::string, std::string>& options,
@@ -49,7 +49,7 @@ inline bool ParseArgs(const std::vector<std::string>& args, std::string& op, std
             options[word.substr(0, eq)] = word.substr(eq + 1);
             continue;
         }
-        if (op == "start" && (word == "nostack" || word == "beam" || word == "noframes" || word == "reset"))
+        if (op == "start" && (word == "nostack" || word == "beam" || word == "noframes" || word == "paths" || word == "reset"))
         {
             if (word == "nostack")
                 options["stack"] = "false";

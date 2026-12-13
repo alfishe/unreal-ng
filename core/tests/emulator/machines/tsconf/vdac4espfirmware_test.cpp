@@ -6,6 +6,10 @@
 #include <algorithm>
 #include <string>
 
+#include "_helpers/fatsourceimage.h"
+#include "_helpers/scratchfolder.h"
+#include "emulator/platforms/tsconf/vdac4/vdac4usbdrive.h"
+
 using namespace Vdac4EspTest;
 
 class Vdac4EspFirmware_Test : public Vdac4EspFixture
@@ -498,4 +502,58 @@ TEST_F(Vdac4EspFirmware_Test, LinkProbeSendsPattern)
     EXPECT_EQ(frame.data[0], EspSpiLink::kDmaProbeOk);
     EXPECT_EQ(frame.data[2] | (frame.data[3] << 8), 512);
     EXPECT_EQ(frame.data[4] | (frame.data[5] << 8), 0);  // errors
+}
+
+/// 0.1.146: with a USB drive in, a module goes to /usb/ELF (not the ESP cache, whatever room it has), runs from there
+/// and is not sent again while the copy is fresh; the marks live through a state; with the drive gone the card sends
+/// it again and it goes to the cache
+TEST_F(Vdac4EspFirmware_Test, ModuleGoesToTheUsbDriveAndRunsFromThere)
+{
+    ScratchFolder folder("vdac4esp-usbelf");
+    folder.File("SYSTEM/CACHE/README.TXT", "x");
+    const FatSourceImage image =
+        FolderToFatDisk(folder.Path(), FatType::Fat16, CodePage::Cp866, true, 256 * 1024);
+    ASSERT_TRUE(image.ok()) << image.error;
+    Vdac4UsbDrive drive;
+    drive.Attach(image.disk.get());
+    _esp->Firmware().SetUsbDrive(&drive);
+    BootAndInit();
+
+    const std::vector<uint8_t> elf = BuildElf(3000);
+    const uint32_t stamp = 0x5B8C6A00;
+    ASSERT_EQ(Deliver("BIG.ELF", elf, stamp), 1);
+    EXPECT_FALSE(_esp->Firmware().Cache().Has("BIG.ELF", static_cast<uint32_t>(elf.size()), stamp));
+    std::vector<uint8_t> copy;
+    ASSERT_TRUE(drive.ElfRead("BIG.ELF", copy, static_cast<uint32_t>(elf.size())));
+    EXPECT_EQ(copy, elf);
+    // Asked again: the copy on the drive will do
+    EXPECT_EQ(Exchange(0x69, QueryPayload("BIG.ELF", static_cast<uint32_t>(elf.size()), stamp), 0xE9).data[0], 0);
+    Frame frame = Exchange(0x6C, Name("BIG.ELF"), 0xEC);
+    EXPECT_EQ(static_cast<int8_t>(frame.data[0]), kZmOk);
+    EXPECT_EQ(_runtime.startedImage, elf);
+    std::vector<uint8_t> module;
+    ASSERT_NE(_runtime.host, nullptr);
+    EXPECT_EQ(_runtime.host->ReadModule("BIG.ELF", module), kZmOk) << "module_open of the app reads it too";
+    EXPECT_EQ(module, elf);
+
+    // A state keeps the marks: the device that takes it runs the module from the drive
+    std::vector<uint8_t> state;
+    _esp->Save(state);
+    Create();
+    _esp->Firmware().SetUsbDrive(&drive);
+    ASSERT_TRUE(_esp->Load(state.data(), state.size()));
+    ASSERT_TRUE(_z80->Init());
+    Exchange(0x6D, {}, 0xED);
+    frame = Exchange(0x6C, Name("BIG.ELF"), 0xEC);
+    EXPECT_EQ(static_cast<int8_t>(frame.data[0]), kZmOk);
+    EXPECT_EQ(_runtime.startedImage, elf);
+
+    // The drive goes: the start finds nothing, the card sends it again, the cache takes it
+    Exchange(0x6D, {}, 0xED);
+    drive.Attach(nullptr);
+    frame = Exchange(0x6C, Name("BIG.ELF"), 0xEC);
+    EXPECT_EQ(static_cast<int8_t>(frame.data[0]), kZmNotFound);
+    ASSERT_EQ(Deliver("BIG.ELF", elf, stamp), 1);
+    EXPECT_TRUE(_esp->Firmware().Cache().Has("BIG.ELF", static_cast<uint32_t>(elf.size()), stamp));
+    _esp->Firmware().SetUsbDrive(nullptr);
 }

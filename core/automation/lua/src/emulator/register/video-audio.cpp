@@ -2,6 +2,11 @@
 // One group of registerType (lua_emulator.h): each group in a file of its own, so they compile in parallel
 #include "emulator/lua_emulator.h"
 
+#include "debugger/analyzers/peephole/peepholecontrol.h"
+#include "debugger/interrupts/irqcontrol.h"
+#include "debugger/invariants/invariantcontrol.h"
+#include "emulator/state/statenodejson.h"
+
 void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
 {
     lua.set_function("window_record_frames", [this](sol::this_state s, int frames) -> sol::object {
@@ -194,7 +199,7 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
         return StateNodeToLua(ts, value);
     });
     // The CPU time profile through profile::Execute (profilecontrol.h): cpuprofile(op, opts) with op start | stop |
-    // reset | mark | status | report | frames | export; opts a table ({stack=, beam=, frames=, ring_kib=, stream=,
+    // reset | mark | status | report | frames | export; opts a table ({stack=, beam=, frames=, paths=, ring_kib=, stream=,
     // reset=} / {name=, drop=} / {since=, top=, sort=, callers=, beam=} / {last=, top=} / {format=, path=,
     // since=}) or, for mark the name, for report the top, for frames the last, for export the format. The answer:
     // the reply's fields plus text; a refusal: ok = false, error = why
@@ -213,6 +218,105 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
                                                                  : verb == "export" ? "format"
                                                                                     : "")
                                           : profile::Options{});
+        StateNode value = reply.ToValue();
+        if (!reply.Ok())
+        {
+            value = StateNode::Object();
+            value["ok"] = false;
+            value["error"] = reply.message;
+        }
+        return StateNodeToLua(ts, value);
+    });
+    // Live invariants through invariants::Execute (invariantcontrol.h): invariants(op, opts) with op load | list |
+    // clear | violations; for load a path, a table {file=} / {rules="text"}, or the rule document itself as a table
+    // ({version = 1, rules = {...}}); for violations {since=, limit=}. The answer: the reply's fields plus text; a
+    // refusal: ok = false, error = why
+    lua.set_function("invariants", [this](sol::this_state ts, sol::optional<std::string> op,
+                                          sol::optional<sol::object> opts) -> sol::object {
+        const std::string verb = op.value_or("list");
+        Emulator* emulator = effectiveEmulator();
+        invariants::Reply reply;
+        if (!emulator)
+            reply.error = invariants::Error::NotAvailable, reply.message = "no emulator";
+        else
+        {
+            invariants::Options options;
+            if (opts && verb == "load" && opts->get_type() == sol::type::table)
+            {
+                const sol::table t = opts->as<sol::table>();
+                const sol::object file = t["file"];
+                const sol::object rules = t["rules"];
+                if (file.valid() && file.get_type() == sol::type::string)
+                    options["file"] = file.as<std::string>();
+                else if (rules.valid() && rules.get_type() == sol::type::string)
+                    options["rules"] = rules.as<std::string>();
+                else
+                    options["rules"] = StateNodeToJsonText(LuaToStateNode(*opts));  // the rule document
+            }
+            else if (opts)
+                options = SymbolOptions(*opts, verb == "load" ? "file" : "");
+            reply = invariants::Execute(*emulator, verb, options);
+        }
+        StateNode value = reply.ToValue();
+        if (!reply.Ok())
+        {
+            value = StateNode::Object();
+            value["ok"] = false;
+            value["error"] = reply.message;
+        }
+        return StateNodeToLua(ts, value);
+    });
+    // Peephole hints through peephole::Execute (peepholecontrol.h): peephole(op, opts) with op start | stop | reset |
+    // status | report and the options as a table ({top = 10, profile = "speed"}). The answer: the reply's fields plus
+    // text; a refusal: ok = false, error = why
+    lua.set_function("peephole", [this](sol::this_state ts, sol::optional<std::string> op,
+                                        sol::optional<sol::object> opts) -> sol::object {
+        const std::string verb = op.value_or("status");
+        Emulator* emulator = effectiveEmulator();
+        peephole::Reply reply;
+        if (!emulator)
+            reply.error = peephole::Error::NotAvailable, reply.message = "no emulator";
+        else
+            reply = peephole::Execute(*emulator, verb, opts ? SymbolOptions(*opts, "") : peephole::Options{});
+        StateNode value = reply.ToValue();
+        if (!reply.Ok())
+        {
+            value = StateNode::Object();
+            value["ok"] = false;
+            value["error"] = reply.message;
+        }
+        return StateNodeToLua(ts, value);
+    });
+    // Frame INT diagnostics through irq::Execute (irqcontrol.h): irq(op, opts) with op start | stop | reset | status |
+    // report. start takes a path, {file=}, {config="json"}, or the configuration itself as a table ({events =
+    // {"missed", "late"}, late_t = 100, guards = {...}}); report {top=}. The answer: the reply's fields plus text; a
+    // refusal: ok = false, error = why
+    lua.set_function("irq", [this](sol::this_state ts, sol::optional<std::string> op,
+                                   sol::optional<sol::object> opts) -> sol::object {
+        const std::string verb = op.value_or("status");
+        Emulator* emulator = effectiveEmulator();
+        irq::Reply reply;
+        if (!emulator)
+            reply.error = irq::Error::NotAvailable, reply.message = "no emulator";
+        else
+        {
+            irq::Options options;
+            if (opts && verb == "start" && opts->get_type() == sol::type::table)
+            {
+                const sol::table t = opts->as<sol::table>();
+                const sol::object file = t["file"];
+                const sol::object config = t["config"];
+                if (file.valid() && file.get_type() == sol::type::string)
+                    options["file"] = file.as<std::string>();
+                else if (config.valid() && config.get_type() == sol::type::string)
+                    options["config"] = config.as<std::string>();
+                else
+                    options["config"] = StateNodeToJsonText(LuaToStateNode(*opts));  // the configuration
+            }
+            else if (opts)
+                options = SymbolOptions(*opts, verb == "start" ? "file" : "");
+            reply = irq::Execute(*emulator, verb, options);
+        }
         StateNode value = reply.ToValue();
         if (!reply.Ok())
         {
@@ -540,6 +644,7 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
         t["capacity"] = r.capacity;
         t["stack"] = r.stack;
         t["opcode_markers"] = opcodeMarkersTable(view, r.opcodeMarkers);
+        t["notes"] = r.notes;
         sol::table sections = view.create_table();
         for (size_t i = 0; i < r.sections.size(); i++)
         {
@@ -561,6 +666,23 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
                 for (size_t e = 0; e < section.exits.size(); e++)
                     exits[e + 1] = section.exits[e];
                 one["exits"] = exits;
+                one["period"] = section.IsPeriod();
+            }
+            if (section.budget != 0)
+                one["budget"] = section.budget;
+            else
+                one["budget"] = "frame";
+            one["budget_t"] = x.budgetT;
+            one["over_budget"] = x.overBudget;
+            one["max_tstate_abs"] = x.maxStart;
+            if (i < r.percentiles.size())
+            {
+                const auto& p = r.percentiles[i];
+                one["median"] = p.median;
+                one["p95"] = p.p95;
+                one["net_median"] = p.netMedian;
+                one["net_p95"] = p.netP95;
+                one["percentiles"] = view.create_table_with("basis", p.all ? "all" : "last", "passes", p.passes);
             }
             one["count"] = x.count;
             one["min"] = x.min;
@@ -662,6 +784,7 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
             if (opcodes.is<bool>())
                 spec.opcodes = opcodes.as<bool>() ? SectionTimerAnalyzer::Opcodes::On : SectionTimerAnalyzer::Opcodes::Off;
             spec.opcodePairs = strings(t, "opcode_pairs");
+            spec.spansFile = t.get_or("spans_file", std::string());
         }
         std::string error;
         if (!timer->Start(spec, error))

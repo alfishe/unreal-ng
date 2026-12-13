@@ -101,6 +101,7 @@ CLIProcessor::CLIProcessor() : _emulator(nullptr), _isFirstCommand(true)
                         {"skip_until", &CLIProcessor::HandleSkipUntil},  // Fast-forward until PC reaches target
                         {"card_run_to", &CLIProcessor::HandleCardRunTo},  // A card CPU to a cycle, INT, command, main T
                         {"run_until", &CLIProcessor::HandleRunUntil},    // Whole frames until a frame watch's rules hold
+                        {"plan", &CLIProcessor::HandlePlan},             // Test plans: run / validate a JSON plan
                         {"watch", &CLIProcessor::HandleWatch},           // Armed frame watches: add, list, del
                         {"watches", &CLIProcessor::HandleWatch},         // Alias for watch (list by default)
                         {"run_tstates", &CLIProcessor::HandleRunTStates},        // Run N t-states
@@ -195,6 +196,9 @@ CLIProcessor::CLIProcessor() : _emulator(nullptr), _isFirstCommand(true)
                         {"jobs", &CLIProcessor::HandleJobs},                  // Long verbs as jobs: list/status/wait/cancel/start
                         {"markup", &CLIProcessor::HandleMarkup},              // Memory markup: show/layers/mark/unmark/save
                         {"cpuprofile", &CLIProcessor::HandleCpuProfile},      // CPU time profile: start/stop/report/frames/export
+                        {"invariants", &CLIProcessor::HandleInvariants},      // Live invariants: load/list/clear/violations
+                        {"peephole", &CLIProcessor::HandlePeephole},          // Peephole hints: start/stop/reset/status/report
+                        {"irq", &CLIProcessor::HandleIrq},                    // Frame INT diagnostics: start/stop/reset/status/report
                         {"aylog", &CLIProcessor::HandleAyLog},                // AY register-write logging
                         {"audiocapture", &CLIProcessor::HandleAudioCapture},  // Buffered stereo capture
                         {"sectiontimer", &CLIProcessor::HandleSectionTimer},  // Section timing (entry / exit markers)
@@ -722,6 +726,7 @@ void CLIProcessor::HandleHelp(const ClientSession& session, const std::vector<st
     oss << "  card_run_to <cycle N|int|command|main_t N> [--cpu gs|ms] - Run the sound card CPU to card cycle N of the" << NEWLINE;
     oss << "                                  frame, its next interrupt, the host's next command, or main T N" << NEWLINE;
     oss << "  run_until key=value ...       - Frames until if= / text= / screen= / event= holds ('run_until help')" << NEWLINE;
+    oss << "  plan run|validate <file|json> - A test plan: steps, runs, checks, one report ('plan help')" << NEWLINE;
     oss << "  watch add|list|del            - Armed frame watches: a hit pauses and is pushed as watch_hit" << NEWLINE;
     oss << "  pace [show|presets|set <preset> [ms]|interval <ms>|next|prev|start|stop|toggle|step] - Run at a pace (25 / 5 / 1 fps, a frame, lines, an instruction per interval); stops at a breakpoint" << NEWLINE;
     oss << "  memory <addr> - View memory at address" << NEWLINE;
@@ -873,6 +878,9 @@ void CLIProcessor::HandleHelp(const ClientSession& session, const std::vector<st
     oss << "  frame_cost             - Halt/active cost of the last frame + averages" << NEWLINE;
     oss << "  coverage start|stop|clear|status|gaps [args] - Code coverage" << NEWLINE;
     oss << "  cpuprofile start|stop|reset|mark|status|report|frames|export - CPU time per routine" << NEWLINE;
+    oss << "  invariants load <file|json>|list|clear|violations [since] [limit=N] [top=N] - Live rules: readonly, exec_only_in, sp_within, write_before_read" << NEWLINE;
+    oss << "  peephole start [max_sites= replay= reset= profile= min_ratio=]|stop|reset|status|report [top= profile=speed|size|both min_ratio= smc=] - Peephole hints from executed code" << NEWLINE;
+    oss << "  irq start [file=|config=] [events=missed,guard_busy,late max_events= late_t=]|stop|reset|status|report [top=] - Frame INT: missed pulses, why, where; guards, late acceptances" << NEWLINE;
     oss << "  coverage export [<path>] [--start A] [--end B] [--merge] - SkoolKit code execution map ($HHHH lines)" << NEWLINE;
     oss << "  analysis start [facts|counters] [z80|physical]|stop|status - Analysis layers: L0 access facts" << NEWLINE;
     oss << "  analysis explain <addr> [page] [--json] - What L0 knows of a byte: kinds, last reader/writer, frames, values" << NEWLINE;

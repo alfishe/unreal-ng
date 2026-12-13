@@ -192,6 +192,34 @@ TEST_F(Vdac4Tang_Test, LinkRegistersAndFtWindow)
     EXPECT_EQ(Tang()->LinkRead(Vdac4Tang::LinkFtData), 0x01020304u);
 }
 
+/// The slot-1 FT812 core goes back to slot 0 as on the board (issue #9): its BOOT register names slot 0 as the next
+/// slot, BOOT over the LINK reloads it, and CoreBack (the firmware's tang::backToSlot0) leaves it for TS-Config
+/// instead of answering "back" from the FT812 core
+TEST_F(Vdac4Tang_Test, FtCoreGoesBackToSlotZero)
+{
+    auto toFtCore = [&] {
+        Tang()->LinkWrite(Vdac4Tang::LinkBoot, 0x41524D31);  // ARM1
+        Tang()->LinkWrite(Vdac4Tang::LinkBoot, 0x424F4F54);  // BOOT
+        TickMs(_context->config.vdac4_load_delay_ms + 1);
+        ASSERT_EQ(Tang()->LinkRead(Vdac4Tang::LinkVersion) >> 24, 2u) << "slot 1";  // a LINK access catches up
+    };
+    const uint32_t slot0 = Tang()->LinkRead(Vdac4Tang::LinkBoot);
+    EXPECT_EQ(slot0 & 0xFFFFu, 0x0100u) << "slot 0, next slot 1";
+
+    ASSERT_NO_FATAL_FAILURE(toFtCore());
+    const uint32_t slot1 = Tang()->LinkRead(Vdac4Tang::LinkBoot);
+    EXPECT_EQ(slot1 >> 20, 0xB00u);
+    EXPECT_EQ(slot1 & 0xFFFFu, 0x0001u) << "slot 1, next slot 0";
+    EXPECT_TRUE(Tang()->CoreBack());
+    EXPECT_EQ(Tang()->GetPersonality(), Vdac4Tang::Personality::Ts);
+    EXPECT_EQ(Tang()->LinkRead(Vdac4Tang::LinkVersion) >> 24, 1u) << "slot 0";
+    EXPECT_TRUE(Tang()->CoreBack()) << "slot 0 stays";
+
+    ASSERT_NO_FATAL_FAILURE(toFtCore());
+    Tang()->LinkWrite(Vdac4Tang::LinkBoot, 0x424F4F54);  // BOOT from slot 1
+    EXPECT_EQ(Tang()->GetPersonality(), Vdac4Tang::Personality::Ts);
+}
+
 /// The FT worker (the Tang's work for an ESP job): the ops of a producer thread applied in order, on its own thread
 /// or at once, a read seeing every write before it; more ops than its ring holds wait for room, nothing is lost
 TEST_F(Vdac4Tang_Test, FtWorkerAppliesInOrder)

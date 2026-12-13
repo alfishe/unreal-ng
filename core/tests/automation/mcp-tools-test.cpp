@@ -23,9 +23,11 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
+#include "debugger/plan/plan.h"
 #include "mcp-tool-utils.h"
 #include "mcp-tools.h"
 #include "target-resolver.h"
@@ -2296,6 +2298,229 @@ TEST_F(McpTools_Test, InspectState_ContentionAspect)
               std::string::npos)
         << result.text;
     EXPECT_NE(result.text.find("last frame 1200 contended accesses, 3400 T waited"), std::string::npos) << result.text;
+}
+
+TEST_F(McpTools_Test, InspectState_InterruptsAspect)
+{
+    Json::Value report;
+    report["available"] = true;
+    report["tracking"] = "ula";
+    report["raised"] = 50;
+    report["accepted"] = 48;
+    report["retriggered"] = 3;
+    report["missed"] = 2;
+    report["missed_by_reason"]["di"] = 1;
+    report["missed_by_reason"]["di_halt"] = 0;
+    report["missed_by_reason"]["ei_shadow"] = 0;
+    report["missed_by_reason"]["iff1_set"] = 0;
+    report["missed_by_reason"]["nmi"] = 1;
+    report["masked"] = 0;
+    report["latency"]["min"] = 1;
+    report["latency"]["max"] = 23;
+    _caller->routes["GET /api/v1/emulator/emu-1/state/interrupts"] = {200, report};
+
+    Json::Value args;
+    Json::Value aspects(Json::arrayValue);
+    aspects.append("interrupts");
+    args["aspects"] = aspects;
+    mcp::ToolResult result = RunTool(*_registry, "inspect_state", args, *_caller);
+
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_TRUE(_caller->Saw("GET", "/api/v1/emulator/emu-1/state/interrupts"));
+    EXPECT_EQ(result.structured["interrupts"]["missed"].asUInt(), 2u);
+    EXPECT_NE(result.text.find("[interrupts] ula: raised 50, accepted 48, retriggered 3, missed 2 (di 1, di_halt 0, "
+                               "ei_shadow 0, iff1_set 0, nmi 1), masked 0, latency 1..23 T"),
+              std::string::npos)
+        << result.text;
+}
+
+TEST_F(McpTools_Test, Plan_RunForwardsThePlanAndAnswersTheReportText)
+{
+    Json::Value report;
+    report["ok"] = false;
+    report["failed_step"] = 2;
+    report["text"] = "plan failed at step 2 (expect): 3 < 3 does not hold";
+    _caller->routes["POST /api/v1/emulator/emu-1/plan/run"] = {200, report};
+
+    Json::Value args;
+    args["action"] = "run";
+    args["plan"]["version"] = 1;
+    args["plan"]["steps"][0]["op"] = "read_regs";
+    args["out"] = "/tmp/r.json";
+    mcp::ToolResult result = RunTool(*_registry, "plan", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text << " (a failed plan is a report, not a tool error)";
+    EXPECT_EQ(result.text, report["text"].asString());
+    EXPECT_EQ(result.structured["failed_step"].asInt(), 2);
+    ASSERT_FALSE(_caller->calls.empty());
+    const auto& call = _caller->calls.back();
+    EXPECT_EQ(call.path, "/api/v1/emulator/emu-1/plan/run");
+    EXPECT_EQ(call.body["plan"]["steps"][0]["op"].asString(), "read_regs");
+    EXPECT_EQ(call.body["out"].asString(), "/tmp/r.json");
+
+    Json::Value refused;
+    refused["ok"] = false;
+    refused["text"] = "plan not run: unknown symbol 'X'";
+    _caller->routes["POST /api/v1/emulator/emu-1/plan/validate"] = {400, refused};
+    Json::Value validate;
+    validate["action"] = "validate";
+    validate["path"] = "plan.json";
+    result = RunTool(*_registry, "plan", validate, *_caller);
+    EXPECT_TRUE(result.isError);
+    EXPECT_NE(result.text.find("unknown symbol"), std::string::npos) << result.text;
+    EXPECT_FALSE(_caller->calls.back().body.isMember("out"));
+
+    Json::Value both = validate;
+    both["plan"]["steps"][0]["op"] = "read_regs";
+    const size_t before = _caller->calls.size();
+    result = RunTool(*_registry, "plan", both, *_caller);
+    EXPECT_TRUE(result.isError) << "plan and path together";
+    EXPECT_EQ(_caller->calls.size(), before) << "refused before any call";
+}
+
+TEST_F(McpTools_Test, Invariants_LoadPostsTheRulesAndViolationsPolls)
+{
+    Json::Value loaded;
+    loaded["armed"] = true;
+    loaded["text"] = "Invariants loaded. Invariants from inline: 1 rule(s), 0 violation(s)";
+    _caller->routes["POST /api/v1/emulator/emu-1/invariants/load"] = {200, loaded};
+    Json::Value args;
+    args["action"] = "load";
+    args["rules"]["version"] = 1;
+    args["rules"]["rules"][0]["kind"] = "readonly";
+    args["rules"]["rules"][0]["ranges"][0] = "$8000-$9FFF";
+    mcp::ToolResult result = RunTool(*_registry, "invariants", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_EQ(result.text, loaded["text"].asString());
+    ASSERT_FALSE(_caller->calls.empty());
+    EXPECT_EQ(_caller->calls.back().path, "/api/v1/emulator/emu-1/invariants/load");
+    EXPECT_EQ(_caller->calls.back().body["rules"]["rules"][0]["kind"].asString(), "readonly");
+
+    Json::Value records;
+    records["next"] = 3;
+    records["text"] = "3 violation(s):";
+    _caller->routes["GET /api/v1/emulator/emu-1/invariants/violations?since=1&limit=2"] = {200, records};
+    Json::Value poll;
+    poll["action"] = "violations";
+    poll["since"] = 1;
+    poll["limit"] = 2;
+    result = RunTool(*_registry, "invariants", poll, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_EQ(result.structured["next"].asInt(), 3);
+
+    Json::Value refused;
+    refused["error"] = "Bad Request";
+    refused["message"] = "inline: rules[0]: kind must be readonly, exec_only_in, sp_within or write_before_read";
+    _caller->routes["POST /api/v1/emulator/emu-1/invariants/load"] = {400, refused};
+    result = RunTool(*_registry, "invariants", args, *_caller);
+    EXPECT_TRUE(result.isError);
+    EXPECT_NE(result.text.find("kind must be"), std::string::npos) << result.text;
+
+    Json::Value neither;
+    neither["action"] = "load";
+    const size_t before = _caller->calls.size();
+    result = RunTool(*_registry, "invariants", neither, *_caller);
+    EXPECT_TRUE(result.isError) << "load needs rules or file";
+    EXPECT_EQ(_caller->calls.size(), before) << "refused before any call";
+}
+
+TEST_F(McpTools_Test, Peephole_StartPostsTheSettingsAndReportQueries)
+{
+    Json::Value started;
+    started["active"] = true;
+    started["text"] = "Peephole analyzer started.";
+    _caller->routes["POST /api/v1/emulator/emu-1/peephole/start"] = {200, started};
+    Json::Value args;
+    args["action"] = "start";
+    args["max_sites"] = 4096;
+    args["replay"] = true;
+    args["profile"] = "speed";
+    mcp::ToolResult result = RunTool(*_registry, "peephole", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_EQ(result.text, started["text"].asString());
+    const auto& call = _caller->calls.back();
+    EXPECT_EQ(call.path, "/api/v1/emulator/emu-1/peephole/start");
+    EXPECT_EQ(call.body["max_sites"].asInt(), 4096);
+    EXPECT_TRUE(call.body["replay"].asBool());
+    EXPECT_EQ(call.body["profile"].asString(), "speed");
+
+    Json::Value report;
+    report["total_findings"] = 2;
+    report["text"] = "Peephole hints: 2 finding(s)";
+    _caller->routes["GET /api/v1/emulator/emu-1/peephole/report?top=5&smc=true"] = {200, report};
+    Json::Value read;
+    read["action"] = "report";
+    read["top"] = 5;
+    read["smc"] = true;
+    result = RunTool(*_registry, "peephole", read, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_EQ(result.structured["total_findings"].asInt(), 2);
+
+    Json::Value refused;
+    refused["error"] = "Bad Request";
+    refused["message"] = "max_sites must be 256..1048576";
+    _caller->routes["POST /api/v1/emulator/emu-1/peephole/start"] = {400, refused};
+    result = RunTool(*_registry, "peephole", args, *_caller);
+    EXPECT_TRUE(result.isError);
+    EXPECT_NE(result.text.find("max_sites must be"), std::string::npos) << result.text;
+
+    Json::Value unknown;
+    unknown["action"] = "fly";
+    const size_t before = _caller->calls.size();
+    result = RunTool(*_registry, "peephole", unknown, *_caller);
+    EXPECT_TRUE(result.isError);
+    EXPECT_EQ(_caller->calls.size(), before) << "refused before any call";
+}
+
+TEST_F(McpTools_Test, Irq_StartPostsTheConfigurationAndReportQueries)
+{
+    Json::Value started;
+    started["capture"]["active"] = true;
+    started["text"] = "Interrupt event capture started.";
+    _caller->routes["POST /api/v1/emulator/emu-1/irq/start"] = {200, started};
+    Json::Value args;
+    args["action"] = "start";
+    args["events"].append("missed");
+    args["events"].append("late");
+    args["late_t"] = 150;
+    Json::Value guard;
+    guard["name"] = "busy";
+    guard["at"] = "$5C78";
+    args["guards"].append(guard);
+    mcp::ToolResult result = RunTool(*_registry, "irq", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_EQ(result.text, started["text"].asString());
+    const auto& call = _caller->calls.back();
+    EXPECT_EQ(call.path, "/api/v1/emulator/emu-1/irq/start");
+    EXPECT_EQ(call.body["events"].size(), 2u);
+    EXPECT_EQ(call.body["late_t"].asInt(), 150);
+    EXPECT_EQ(call.body["config"]["version"].asInt(), 1);
+    EXPECT_EQ(call.body["config"]["guards"][0]["at"].asString(), "$5C78");
+
+    Json::Value report;
+    report["missed"] = 3;
+    report["text"] = "Frame INT (ula): 50 raised";
+    _caller->routes["GET /api/v1/emulator/emu-1/irq/report?top=5"] = {200, report};
+    Json::Value read;
+    read["action"] = "report";
+    read["top"] = 5;
+    result = RunTool(*_registry, "irq", read, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_EQ(result.structured["missed"].asInt(), 3);
+
+    Json::Value refused;
+    refused["error"] = "Bad Request";
+    refused["message"] = "guard 'busy': unknown symbol 'X'";
+    _caller->routes["POST /api/v1/emulator/emu-1/irq/start"] = {400, refused};
+    result = RunTool(*_registry, "irq", args, *_caller);
+    EXPECT_TRUE(result.isError);
+    EXPECT_NE(result.text.find("unknown symbol"), std::string::npos) << result.text;
+
+    Json::Value unknown;
+    unknown["action"] = "fly";
+    const size_t before = _caller->calls.size();
+    result = RunTool(*_registry, "irq", unknown, *_caller);
+    EXPECT_TRUE(result.isError);
+    EXPECT_EQ(_caller->calls.size(), before) << "refused before any call";
 }
 
 TEST_F(McpTools_Test, InspectState_DeviceAspect_UnavailableIsReportedNotFatal)
@@ -6134,6 +6359,89 @@ TEST_F(McpTools_Test, EmulatorManage_SlotsUnplug_IsAnAliasOfSlotsRemove)
     for (const Json::Value& action : tool->inputSchema["properties"]["action"]["enum"])
         offered = offered || action.asString() == "slots_unplug";
     EXPECT_TRUE(offered) << "the schema offers the alias";
+}
+
+// The flame graph exports are in the format enum: a client that checks arguments against the schema sends them
+TEST_F(McpTools_Test, AnalyzePerformance_FormatEnumOffersTheFlameGraphExports)
+{
+    const mcp::ToolDefinition* tool = _registry->Find("analyze_performance");
+    ASSERT_NE(tool, nullptr);
+    std::set<std::string> offered;
+    for (const Json::Value& format : tool->inputSchema["properties"]["format"]["enum"])
+        offered.insert(format.asString());
+    for (const char* format : {"kit", "json", "entries", "sym", "ann", "folded", "speedscope", "skoolkit-map"})
+        EXPECT_TRUE(offered.count(format)) << format;
+}
+
+// A read whose MCP text was a headline only now carries the data: agents get the text alone (found in the field trials:
+// coverage_read and audio_status answered "Coverage report [target ...]" and nothing else)
+TEST_F(McpTools_Test, ReadsAnswerTheirDataInTheText)
+{
+    Json::Value coverage;
+    coverage["executed_count"] = 9;
+    coverage["coverage_percent"] = 0.0137;
+    coverage["instructions"] = 120;
+    coverage["range_count"] = 3;
+    coverage["recording"] = true;
+    for (const auto& [start, end] : std::vector<std::pair<const char*, const char*>>{{"0x5F9B", "0x5FA0"}, {"0x5FA2", "0x5FA4"}})
+    {
+        Json::Value range;
+        range["start"] = start;
+        range["end"] = end;
+        coverage["ranges"].append(range);
+    }
+    _caller->routes["GET /api/v1/emulator/emu-1/coverage?max_ranges=2"] = {200, coverage};
+    Json::Value args;
+    args["action"] = "coverage_read";
+    args["max_ranges"] = 2;
+    mcp::ToolResult result = RunTool(*_registry, "analyze_performance", args, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_NE(result.text.find("9 address(es) executed (0.01 %), 120 instruction(s), 3 range(s), recording:\n"
+                               "$5F9B-$5FA0 $5FA2-$5FA4\n(the first 2; max_ranges=0 lists all)"),
+              std::string::npos)
+        << result.text;
+
+    Json::Value status;
+    status["active"] = false;
+    status["file_closed"] = true;
+    status["wav_path"] = "/tmp/a.wav";
+    _caller->routes["GET /api/v1/emulator/emu-1/audio/capture/status"] = {200, status};
+    Json::Value media;
+    media["action"] = "audio_status";
+    result = RunTool(*_registry, "capture_media", media, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_NE(result.text.find("file_closed=true"), std::string::npos) << result.text;
+    EXPECT_NE(result.text.find("wav_path=/tmp/a.wav"), std::string::npos) << result.text;
+
+    Json::Value withText;
+    withText["count"] = 2;
+    withText["text"] = "2 tables found";
+    _caller->routes["GET /api/v1/emulator/emu-1/symbols/scan"] = {200, withText};
+    Json::Value scan;
+    scan["action"] = "scan";
+    result = RunTool(*_registry, "manage_symbols", scan, *_caller);
+    ASSERT_FALSE(result.isError) << result.text;
+    EXPECT_NE(result.text.find("\n2 tables found"), std::string::npos) << "the route's own text first: " << result.text;
+    EXPECT_EQ(result.text.find("count="), std::string::npos) << result.text;
+}
+
+// The plan tool's description is the agent's only reference: it names every operation the parser takes and the
+// features plans gained later (expect_screen similar, irq:<field> metrics, the start snapshot, the plan's invariants)
+TEST_F(McpTools_Test, Plan_DescriptionNamesEveryOperationAndMetric)
+{
+    const mcp::ToolDefinition* tool = _registry->Find("plan");
+    ASSERT_NE(tool, nullptr);
+    const std::string text = tool->inputSchema["properties"]["plan"]["description"].asString();
+    for (int op = 0;; ++op)
+    {
+        const std::string name = plan::OpName(static_cast<plan::Op>(op));
+        if (name == "?")
+            break;
+        const bool named = text.find(name + " ") != std::string::npos || text.find(name + ",") != std::string::npos;
+        EXPECT_TRUE(named) << name;
+    }
+    for (const char* feature : {"similar", "min_ssim", "irq:<", "missed_di", "span:<", "start?", "invariants?"})
+        EXPECT_NE(text.find(feature), std::string::npos) << feature;
 }
 
 // ===========================================================================

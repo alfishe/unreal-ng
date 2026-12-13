@@ -130,6 +130,82 @@ or execution error, never a wrap.
   - The report carries `failed_step` (the expanded index), the path of repeat indices, the step name, the
     expected and actual values, and a bounded `read_state`.
 
+### 5.1 Implementation (step 5, 2026-12-10)
+
+`core/src/debugger/plan/`: `plan.h` (the model, limits, Parse / Validate / Execute / ReportNode / ReportText),
+`planparser.cpp`, `planexecutor.cpp`, `planreport.cpp`, `plancontrol.h/.cpp` (the verb: JSON or a file, the paused
+check, the run-control claim, `out`). Where it differs from the sections above:
+- The plan does not hold the CPU across steps: each run is a direct run of its own and the host-side edits go
+  through the planes' paths (`PortWrite::Write`, `Emulator::EditMemoryFromTool`, `SetRegisterFromTool`), which find
+  the machine paused between them. The paused check comes first, so nothing else drives the machine.
+- `until_pc` / `call` use the `stopsDirectRun` tap (step 5a); the instruction the run starts at is not a stop
+  (`until_pc` equal to PC runs on to the next arrival). `until_page` is a RAM page.
+- `input` takes `{frame, key, hold}` and queues a key schedule (`up` is refused: give `hold`).
+- `expect_screen`: `digest` is `framewatch::ScreenDigestNow` (the run_until digest), `changed` / `unchanged` compare
+  against the plan's start or the previous screen check, `text` is ROM-font OCR.
+- Metrics count from the plan's start (`interrupts`, `missed_interrupts` too). `last_tstates` is set by `run`,
+  `run_frames`, `run_until` and `call`.
+- A key given twice in JSON text keeps its last value (the JSON reader's rule); unknown keys are refused.
+- Not yet: `symbol_slots`, `build` / `expect_build`, `spans_reset` / `profile_mark`, `async` jobs and
+  the `plan.progress` topic, a Python unit test (the binding is a few lines over `plan::Control`, as Lua's, which has
+  one).
+
+Tests: `PlanParser_Test` (3), `Plan_Test` (10: validation, execution on in-RAM routines on the Pentagon and the 48K,
+metrics, the failure report), `McpTools_Test.Plan_RunForwardsThePlanAndAnswersTheReportText`,
+`AutomationLua_Test.PlanRunTakesATableAndAnswersTheReport`.
+
+Cost: nothing on any path while no plan runs - the module is called only by the verb; `framewatch::Probe::Digest`
+became a call of the shared `ScreenDigestNow` body (the same code, once per frame only while a screen rule is armed).
+
+### 5.2 Headless and determinism (steps 6-7, 2026-12-10)
+
+- `unreal-qt --headless --plan plan.json [--plan-out report.json]` (`HeadlessScriptRunner` in plan mode): pauses the
+  instance's machine, runs `plan::Control`, prints the text, exit 0 / 9 / 2 (passed / a step failed / not run).
+- Root `start: {snapshot}`: a fixed start state. Without it a headless plan starts wherever the instance's first
+  frames left the machine, so determinism needs it; `symbol_slots` / `build` are still to come.
+- Output policy (from [01 §5](01-headless-runner.md#5-output-policy)): every artifact and the `out` report are checked
+  at validation against the run's inputs - the plan file, the start snapshot, the machine's snapshot file, the
+  media sources - by normalised path and by file identity (symlinks, hard links). Nothing is written by default.
+- The direct-run timeline (`RunNFrames` carries the T-states the last instruction ran past its target into the next
+  run) is not in any snapshot: a run from a loaded checkpoint started without the carry and drifted a few T a frame
+  from the run that went on (found by the split case: the ROM's key scan diverged in frame 3-4). `EndRunTimeline()`
+  at the plan's start and after each `checkpoint` makes both sides count from where the machine stands. `read_state`
+  / the failure state's `frame` counts from the plan's start (the absolute counter included the instance's boot).
+- `tools/verification/headless/test_headless_runner.py`: the exit codes, `--plan-out`, the output policy,
+  determinism (two processes from one start: the same report without artifact paths, byte-identical PNG and SZX) and
+  split-run equivalence (50 frames, checkpoint, 50 frames = 50 frames from that checkpoint in a new process: the
+  same registers and PNG; a single 100-frame run without the checkpoint may end one instruction away, the carry).
+  `Plan_Test.AStartSnapshotFixesTheStateAndTheCounters`, `Plan_Test.AnOutputNeverOverwritesAnInput` in core.
+
+### 5.3 Acceptance on Across the Edge (step 9, 2026-12-10)
+
+`tools/verification/headless/ate_acceptance.py <unreal-qt> <bin>`: `unreal-qt --headless --plan ate.json
+--plan-out report.json across_the_edge_by_demarche.trd` (the instance boots the TRD; the plan pauses it, 3000
+frames, a capture of the working picture (`area: screen`, 256 x 192) every 50 frames, then the interrupt metrics and
+`read_state`). Build host, Pentagon:
+
+| Figure | Value |
+|:--|:--|
+| exit / steps | 0 / 123 |
+| frames, T-states | 3000, 215,040,010 (71,680 T a frame: the Pentagon's) |
+| captures, consecutive pairs that differ | 60, 41 of 59 (the demo moves) |
+| interrupts accepted / missed (since the plan's start) | 2989 / 92 |
+| end | PC $625C in RAM 5, SP $BFB1 |
+
+One-off cross-check with Inspeccy 1.1.0 (`--trd-run ACROSS --machine pentagon --seconds 60`, every 50th frame of its
+`--video-out`, cropped from 352 x 288 to the 256 x 192 picture; its `--video-fps 1` was ignored, as noted in
+[README](README.md), it wrote all 2929 frames), `unreal-ssim --search --windows 3`:
+
+| Figure | Value |
+|:--|:--|
+| best offset | +10 captures: Inspeccy reaches the same picture 500 frames (10 s) later (its boot runs the BASIC loader; unreal-qt's disk autostart is faster) |
+| at that offset, 48 pairs | mean 0.844, **median 0.997**, max 0.999; 69 % of the pairs above 0.9 |
+| windows | captures 0-20 and 20-40: 0.946 / 0.944 at +10; 40-60: no counterpart (Inspeccy's 58 frames end) |
+| Inspeccy's interrupt counters | 2773 accepted / 156 missed over its 60 s from power-on (not the same window as ours) |
+
+The pictures agree where both runs show the same part of the demo; the low pairs are the loading screen against a
+demo frame (capture 0) and two captures at a scene change, where a few frames of timing decide the picture.
+
 ## 6. The report
 
 ```json
@@ -187,6 +263,16 @@ The L3 experiment runner and the plan both compare memory, the screen and watch 
 The experiment keeps its spec syntax; only the implementation is shared. A refactor step, covered by the existing
 L3 tests before the plan uses it.
 
+**Implementation (step 4).** `core/src/debugger/checks/checks.h`, no emulator state:
+- `Compare` (eq, ne, lt, le, gt, ge), `SplitComparison` (the experiment's text prefixes), `ParseCompareName` (the
+  plan's `compare` field), `Holds`;
+- `ValueType` (§4's types), `DecodeValue`, `ApplyMaskAdd`, `CheckedAdd` / `CheckedSub` (overflow refused, never a
+  wrap).
+
+The experiment's `ExperimentExpect::Op` is now `Reached`, `NotReached`, `Compare` (+ `checks::Compare`), `Changed`,
+`Unchanged`: the same verdicts as before. The prefix parser also takes `<N` now (`>N` it took as `>=N+1`). Tests:
+`Checks_Test` (5) and the unchanged L3 experiment tests.
+
 ## 10. Cost
 
 | State | Cost |
@@ -197,6 +283,20 @@ L3 tests before the plan uses it.
 
 Proof: `BM_HostFrame_*` A/B with the plan module linked and no plan (expect noise). `BM_HostFrame_*_Debug` with one
 plan tap armed against one user breakpoint armed (same path, expect equal).
+
+**Measured, step 5a (the `stopsDirectRun` flag, 2026-12-10).** A = steps 1-4, B = A + 5a; gcc 13, Release, LTO, the
+Linux build host; instructions of the whole process (`perf stat -e instructions:u`, 3 runs a side, median).
+`BM_SectionTimerFrame_Pentagon` arms two exec taps hit about 168 times a frame; /3 runs the frames as direct runs
+(`RunNFrames`), so its hits go through the taps-only walk (`HandlePCTaps`).
+
+| Benchmark (1000 frames) | A | B | B - A |
+|:--|--:|--:|--:|
+| `BM_SectionTimerFrame_Pentagon/1` (taps, the main loop's walk) | 8,904.5 M | 8,904.9 M | +374 k: about 2 a tap hit |
+| `BM_SectionTimerFrame_Pentagon/3` (taps, the taps-only walk) | 9,365.5 M | 9,366.0 M | +513 k: about 3 a tap hit |
+| `BM_HostFrame_Pentagon_Debug` (no tap) | 10,013.8 M | 10,013.7 M | -138 k (run spread 23 k) |
+| `BM_HostFrame_48K_Fast` | 9,103.4 M | 9,103.4 M | -28 k (run spread 42 k) |
+
+The added work is the flag's store around the sink's call and the return of the walk's stop: only where a tap is hit.
 
 ## 11. Tests
 

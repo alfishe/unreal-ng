@@ -92,6 +92,7 @@ void CLIProcessor::HandleState(const ClientSession& session, const std::vector<s
         ss << "                 - who changed the PLD setup (CNF, turbo, #1FFD, #7FFD, ALL_MODE, port table ...), frame / T / PC" << NEWLINE;
         ss << "  sprinter bios [<3.04|3.06|3.07|file|-> [fast_start=0|1] [accel_int_suspend=0|1] [reset=0|1]] - BIOS images; select" << NEWLINE;
         ss << "  contention     - Memory contention: rule, switch, interface, contended slots, statistics" << NEWLINE;
+        ss << "  interrupts     - Frame INT pulses: raised, accepted, retriggered, missed by reason, latency" << NEWLINE;
         ss << "  audio beeper   - Beeper state and activity" << NEWLINE;
         ss << "  audio gs       - General Sound device state (--verbose adds coprocessor registers)" << NEWLINE;
         ss << "  audio covox    - Covox DAC state" << NEWLINE;
@@ -128,6 +129,7 @@ void CLIProcessor::HandleState(const ClientSession& session, const std::vector<s
         ss << "  state profi          - Show the ZX Profi board chips: port map, 8255, 8253, 8251 (also: profi)" << NEWLINE;
         ss << "  state isa            - Show the ISA slots (Sprinter; also: isa)" << NEWLINE;
         ss << "  state contention     - Show where the CPU waits for the video logic" << NEWLINE;
+        ss << "  state interrupts     - Show how many frame interrupts were taken or missed" << NEWLINE;
         ss << "  state audio channels - Show all audio sources mixer state" << NEWLINE;
 
         ss << "  state audio beeper   - Show beeper state" << NEWLINE;
@@ -310,6 +312,14 @@ void CLIProcessor::HandleState(const ClientSession& session, const std::vector<s
     else if (subsystem == "contention")
     {
         HandleStateContention(session, context);
+        return;
+    }
+    else if (subsystem == "interrupts")
+    {
+        std::ostringstream text;
+        text << "Frame interrupts" << NEWLINE << "================" << NEWLINE
+             << DeviceState::ToText(DeviceState::Interrupts(context));
+        session.SendResponse(text.str());
         return;
     }
     else if (subsystem == "audio")

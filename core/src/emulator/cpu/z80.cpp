@@ -10,6 +10,7 @@
 #include "common/modulelogger.h"
 #include "common/stringhelper.h"
 #include "common/timehelper.h"
+#include "debugger/interrupts/intdiagnostics.h"
 #include "debugger/pchistory/pchistory.h"
 #include "debugger/targets/gscardtarget.h"
 #include "debugger/analyzers/analyzermanager.h"
@@ -150,6 +151,7 @@ void Z80::Reset()
     last_branch = 0x0000;  // Address of last branch (in Z80 address space)
     int_pending = false;   // No interrupts pending
     int_acked_in_pulse = 0;
+    _pulse = PulseState::Idle;
     ClearIntFrames();
     int_gate = true;       // Allow external interrupts
     nmi_in_progress = false;  // Clear NMI flag
@@ -278,8 +280,19 @@ __forceinline bool Z80::RunInstructionStartHooks(bool skipBreakpoints)
         BreakpointManager& brk = *_context->pDebugManager->GetBreakpointsManager();
         if (skipBreakpoints)
         {
+            // A sink's stopsDirectRun tap (a test plan's until_pc / call) may end a direct run here, before the
+            // instruction; every other tap only hears it
             if (cpu.execTapHold)
-                brk.HandlePCTaps(pc);
+            {
+                const uint16_t tapStop = brk.HandlePCTaps(pc);
+                if (tapStop != BRK_INVALID) [[unlikely]]
+                {
+                    Emulator* emulator = _context->pEmulator;
+                    if (emulator && emulator->IsDirectStepping() &&
+                        emulator->OnBreakpointHit(tapStop, pc, BreakpointHitKind::Execute))
+                        return true;
+                }
+            }
         }
         else if (cpu.isDebugMode || cpu.execTapHold)  // tight mode alone: no breakpoint work
         {
@@ -1144,11 +1157,89 @@ void Z80::BeginFrame()
 
     haltpos = 0;
 
+    // The frame INT pulse statistics: a new frame, a new pulse (NotePulseRollover booked an open one)
+    _pulse = PulseState::Idle;
+    const bool masked = frameIntMasked.load(std::memory_order_relaxed);
+    if (masked && !_context->ttdReplayActive) [[unlikely]]
+        _pulseStats.masked++;
+
     // INT interrupt handling lasts for more than 1 frame (unless the pulse was
     // already acknowledged on a machine that clears INT at the acknowledge)
-    if (_intWraps && !int_acked_in_pulse && !frameIntMasked.load(std::memory_order_relaxed))
+    if (_intWraps && !int_acked_in_pulse && !masked)
+    {
         int_pending = true;
+        PulseEdge(0);  // a wrapping window rises here, not in the raise branch
+    }
 }
+
+/// region <Frame INT pulse statistics>
+
+void Z80::PulseEdge(uint32_t startT)
+{
+    if (_context->ttdReplayActive)
+        return;  // a replay pass re-executes frames the live run already counted
+    _pulse = PulseState::Open;
+    _pulseStartT = startT;
+    _pulseFrame = _context->emulatorState.frame_counter;
+    _pulseStats.raised++;
+}
+
+void Z80::PulseMissed(PulseReason reason)
+{
+    if (_pulseFrame != _context->emulatorState.frame_counter)
+    {
+        _pulse = PulseState::Idle;  // a restored state: the pulse is not this frame's
+        return;
+    }
+    _pulse = PulseState::Ended;
+    IntPulseStats& s = _pulseStats;
+    s.missed++;
+    interrupts::EventKind kind;
+    if (reason == PulseReason::Nmi)
+        s.missedNmi++, kind = interrupts::EventKind::MissedNmi;
+    else if (!iff1)
+    {
+        (halted ? s.missedDiHalt : s.missedDi)++;
+        kind = halted ? interrupts::EventKind::MissedDiHalt : interrupts::EventKind::MissedDi;
+    }
+    else if (boundary == Z80_BOUNDARY_INT_SHADOW || boundary == Z80_BOUNDARY_PREFIX_DD ||
+             boundary == Z80_BOUNDARY_PREFIX_FD)
+        s.missedEiShadow++, kind = interrupts::EventKind::MissedEiShadow;
+    else
+        s.missedIff1Set++, kind = interrupts::EventKind::MissedIff1Set;
+    if (_intDiag) [[unlikely]]
+        _intDiag->OnMissed(*this, kind);
+}
+
+void Z80::PulseAccepted()
+{
+    if (_pulseFrame != _context->emulatorState.frame_counter)
+    {
+        _pulse = PulseState::Idle;
+        return;
+    }
+    IntPulseStats& s = _pulseStats;
+    const uint64_t latency = t >= _pulseStartT ? t - _pulseStartT : 0;
+    const bool first = _pulse == PulseState::Open;
+    if (first)
+    {
+        _pulse = PulseState::Taken;
+        s.accepted++;
+        s.latencySum += latency;
+        if (latency < s.latencyMin)
+            s.latencyMin = latency;
+        if (latency > s.latencyMax)
+            s.latencyMax = latency;
+    }
+    else if (_pulse == PulseState::Taken)
+        s.retriggered++;
+    else
+        return;
+    if (_intDiag) [[unlikely]]
+        _intDiag->OnAccepted(*this, latency, first);
+}
+
+/// endregion </Frame INT pulse statistics>
 
 /// The interrupt decision of a machine that owns INT would decide nothing at this boundary: no NMI, the source's
 /// pin not asserted (ProcessInterruptsImpl<true, false> asks it at every boundary, so asking here changes nothing)
@@ -2102,6 +2193,8 @@ bool Z80::ProcessInterruptsImpl(bool int_occurred, unsigned int_start, unsigned 
         if (_engine) [[unlikely]]
         {
             _engine->AcknowledgeNmi();
+            if (_pulse == PulseState::Open) [[unlikely]]
+                PulseMissed(PulseReason::Nmi);
             cpu.int_pending = false;
             NoteAcknowledge(ackStart);
             NoteInterruptAccepted(kIntKindNmi);
@@ -2146,6 +2239,8 @@ bool Z80::ProcessInterruptsImpl(bool int_occurred, unsigned int_start, unsigned 
         // IFF1 0, IFF2 unchanged"; Sean Young's nested-NMI hardware test) -
         // copying IFF1 into it lost the outer state on a nested NMI
         cpu.iff1 = 0;
+        if (_pulse == PulseState::Open) [[unlikely]]
+            PulseMissed(PulseReason::Nmi);
         cpu.int_pending = false;
         cpu.boundary = Z80_BOUNDARY_NMI_ACK;
 
@@ -2222,10 +2317,17 @@ bool Z80::ProcessInterruptsImpl(bool int_occurred, unsigned int_start, unsigned 
     {
         int_occurred = true;
         cpu.int_pending = true;
+        // A level re-raised at every boundary inside the window: the first one this frame is the pulse's edge
+        if (_pulse == PulseState::Idle) [[unlikely]]
+            PulseEdge(int_start);
     }
 
     if (cpu.int_pending && (cpu.t >= int_end))
+    {
+        if (_pulse == PulseState::Open) [[unlikely]]
+            PulseMissed(PulseReason::Window);
         cpu.int_pending = false;
+    }
 
     // Board-level local INT (RaiseLocalInt): held for its own length
     if (_localIntArmed) [[unlikely]]
@@ -2256,6 +2358,9 @@ bool Z80::ProcessInterruptsImpl(bool int_occurred, unsigned int_start, unsigned 
         uint8_t vector = 0xFF;
         if constexpr (DeviceInt)
             ChainAcknowledge(vector);
+        // The machine's own pulse is up (not only a device line): the frame INT statistics
+        if (cpu.int_pending && _pulse != PulseState::Idle) [[unlikely]]
+            PulseAccepted();
         const Joystick* joystick = _context->pJoystick;
         HandleINT(joystick ? joystick->Im2Vector(vector, cpu.pc) : vector);
         intHandled = true;  // Signal caller to skip Z80Step this iteration

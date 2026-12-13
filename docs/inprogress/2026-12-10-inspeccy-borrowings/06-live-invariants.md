@@ -79,3 +79,47 @@ Headless: the same verbs in Lua; a `fail` violation fails a running plan (exit 9
 | Paging | a physical range is caught through any slot it is mapped into |
 | Clear | after `clear`, no tap and no subscriber remain |
 | Inspeccy `.inv` | the same file loads and gives the same violations on a shared 128K program |
+
+## 7. Implementation (step 11, 2026-12-11)
+
+Reference: [docs/emulator/analysis/invariants.md](../../emulator/analysis/invariants.md).
+
+- `core/src/debugger/invariants/`: `invariants.h/.cpp` (`invariants::Engine`, one per emulator, owned by
+  `DebugManager`; the parser for JSON rule files and Inspeccy's `.inv`), `invariantcontrol.h/.cpp` (the `invariants`
+  verb: `load`, `list`, `clear`, `violations`).
+- **Taps, as designed**: one tap sink per engine; `readonly` write taps, `write_before_read` read + write taps and a
+  flag per byte, `exec_only_in` execution taps over the complement, `sp_within` one execution tap over $0000-$FFFF
+  (no CPU-step subscriber: the tap's check at each instruction start is the compare, and its `stopsDirectRun` flag is
+  the stop). The cookie is rule << 8 | range. All taps are hidden, owner `invariants`.
+- **Stops on memory rules**: the fast path's tapped accesses (`Memory::MemoryWriteTapped`, `MemoryReadTapped`,
+  `MemoryReadM1Tapped`) discarded the id a walk returned. They now call `BreakpointManager::HandleTappedMemoryRead /
+  Write`, the walk's `ResolveMemoryAt<true>`, which passes a sink's stop request on in its hit branch
+  (`IsTapStop`, then `Emulator::OnBreakpointHit`: a pause, or a direct run ending after the instruction), as the
+  debug path already did; a stopping user breakpoint there stays counted only. A/B (instructions, LTO): no rule
+  +0.002 %, taps hit on every stack write -0.05 %, `BM_HostFrame_*` within 0.004 %
+  ([invariants.md](../../emulator/analysis/invariants.md#cost)). Two first tries cost more and were dropped: the id
+  checked in `Memory` (one more saved register in `MemoryWriteFast`'s prologue, +0.045 % with no rule) and the tapped
+  write out of line (a call on every write to a tapped page, +0.25 %). The hooked write is not rare: a screen on the
+  event rule turns it on.
+- **Plans**: the executor notes the counts at its start; a new `fail` violation fails the step it happened in, and a
+  run ended by an invariant's stop reports "stopped by invariant". The plan's root `invariants` (a document or a
+  file) loads rules after the start snapshot; they are parsed at validation (a bad rule refuses the plan) and the
+  report carries `invariants` (counts and the first 20 records). This is how `--headless --plan` uses them, since
+  `--plan` and `--script` do not go together.
+- **Records**: kept in a vector up to `max_violations` under a mutex taken only on a violation; `index`, `rule`,
+  `address`, `page` (global page of the access), `value`, `pc` (`m1_pc`; `sp_within`: the instruction before),
+  `sp`, `frame`, `t`. Field `bug` names: `code_overwritten`, `exec_outside`, `stack_out_of_bounds`,
+  `read_unwritten`. Old values of a write are not kept (the tap is told after the store).
+- **Planes**: CLI `invariants`, Lua `invariants(op, opts)`, Python `invariants(op, **opts)`, REST
+  `/invariants/{op}` (+ OpenAPI), MCP tool `invariants`, WebSocket `call`s and topic `debug.invariants`.
+- **Not done**: DMA attribution (the Next DMA's writes are not told apart from the CPU's); `exec_only_in` over
+  physical pages (refused); the one-off cross-check against Inspeccy on a shared program (Inspeccy's rules are
+  Next-only; the `.inv` mapping is covered by a test).
+
+Tests: `InvariantRules_Test` (10: each kind with its record's fields, a physical range through paging on 128K,
+`max_violations`, stop for execution and memory rules in a direct run, `fail` failing a plan and `stop` named in it,
+`.inv` parsing and loading, the verb's refusals, `clear` leaving no tap demand and no breakpoint, a plan's own rules),
+MCP `McpTools_Test.Invariants_LoadPostsTheRulesAndViolationsPolls`, Lua
+`AutomationLua_Test.InvariantsTakeATableDocument`, the MCP tool list and the debug route list, and the headless case
+"a fail invariant broken in a run is 9 with the rule".
+

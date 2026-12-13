@@ -72,6 +72,14 @@ execution check calls `BreakpointManager::HandlePCTaps(pc)` there, a walk that p
 (nothing counted, nothing stops, the stepping-on pass left to the breakpoint). Nothing armed: the same `execTapHold`
 test as before, no cost.
 
+One exception (2026-12-10, [test plans](../2026-12-10-inspeccy-borrowings/02-test-plans.md#5-execution)): a sink's
+execution tap made with `BreakpointSpec::stopsDirectRun` may end such a run. Its sink calls `StopAtThisTap()` (and
+`TapStopsHere()` is true for it in the taps-only walk); `HandlePCTaps` returns the tap and the Z80 stops before the
+instruction through `Emulator::OnBreakpointHit` as an execution breakpoint does, so `LastDirectStop` names the tap and
+going on from it runs the instruction. Only on a direct run (`IsDirectStepping`), only a registered sink's execution
+tap on the main CPU (`ValidateSpec` refuses the rest); user breakpoints and plain taps keep the behaviour above.
+Tests: `BreakpointTapStop_Test`.
+
 ## 4. Gates: demand from the armed set, not from one client
 
 Today a client flips global switches (`setProbeDebugHold`, `execProbeHold`). Instead the breakpoint manager derives

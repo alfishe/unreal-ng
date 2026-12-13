@@ -1237,6 +1237,9 @@ struct EmulatorState
 
     uint64_t t_states;      // Cumulative T-State counter. Updated after each frame!!! Used for peripheral synchronization
     uint64_t frame_counter; // Counting each video frame displayed
+    uint64_t cpu_t_states = 0;  // CPU T-states of the closed frames, each at its scaled length (turbo counts more):
+                                // a clock that survives a speed change (Core::AdjustFrameCounters adds each frame).
+                                // Not machine state: not in snapshots, TTD checkpoints or the state hash
 
     /// endregion </Counters>
 

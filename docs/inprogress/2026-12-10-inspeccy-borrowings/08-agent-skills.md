@@ -37,3 +37,46 @@ Rules:
 |:--|:--|
 | `tools/verification/skills/test_skills.py` | manifests valid; every `SKILL.md` link resolves; front matter has `name` and `description`; size limit |
 | Agent A/B (POC 057 harness, one-off, recorded) | the Act 1 / Act 2 tasks with MCP + `.recipe/` vs MCP + skills: calls, cost, time, score. The skills are kept only if they do not make the agent worse; the agent-efficiency post-mortem showed that more surface can cost more |
+
+## 4. Implementation (step 13, 2026-12-11)
+
+| Part | Where |
+|:--|:--|
+| Package | `plugins/unreal-ng-skills/`: `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, [README](../../../plugins/unreal-ng-skills/README.md), five skills (`unreal-debug`, `unreal-speed`, `unreal-reverse`, `unreal-media`, `unreal-regression`), 39-60 lines each |
+| Installer | `tools/install_agent_skills.py` (Inspeccy's, BSD-2 notice kept): rewrites the skills' relative links (`../../../../` = the checkout) to the checkout's absolute path in the installed copy; `--root` for another checkout |
+| Check | `tools/verification/skills/test_skills.py`: manifests, front matter, 80-line limit, every link and anchor resolving, install / repeat / local edit / foreign file |
+| A/B | `tools/verification/agent-ab/run.py` / `gate.py` `--contender skills`: the `full` contender plus the skills as the run folder's project skills (links into the run folder, the docs files they name copied in) and the `Skill` tool |
+
+Differences from §2:
+- The skills link into `docs/` as well as `.recipe/`: the analysis references (CPU profile, invariants, peephole,
+  test plans) have no recipe of their own yet. The A/B contender copies those files into the run folder.
+- Preconditions are capability checks (`plan validate`, the tools' `status`), not version numbers: the instance
+  reports no plan or analyzer version.
+- `unreal-debug` names the `irq` tool of step 2 (status, capture, report, the plan metrics `irq:<field>`).
+- The agent A/B ran after step 16 (§5).
+
+## 5. Agent A/B (2026-12-11)
+
+Acts 1 (`src`) and 2 (`bin`), three rounds each, Opus, one macOS build of the branch (`078dd88ca` plus the
+`class EmulatorContext` forward declarations), `gate.py --contender full` (MCP + `.recipe/`) against
+`--contender skills` (the same plus the five skills and the `Skill` tool):
+
+```
+task   gate             solved    cost  calls   req   time         limit        target  per-run cost
+src    skills-ab-full     3/3  $  1.02   42.3  28.7   138s      $1.10/58      $1.00/50  $0.89 $1.13 $1.04
+src    skills-ab-skills   3/3  $  0.93   38.7  28.3   122s      $1.10/58      $1.00/50  $1.00 $0.97 $0.83
+bin    skills-ab-full     3/3  $  0.43   16.3  12.7    41s      $0.50/21      $0.40/20  $0.40 $0.46 $0.41
+bin    skills-ab-skills   3/3  $  0.41   14.0  12.0    37s      $0.50/21      $0.40/20  $0.40 $0.42 $0.41
+```
+
+- Every run solved on both sides; $8.37 in all.
+- With the skills: cost -9 % (src) / -5 % (bin), tool calls -9 % / -14 %, time -12 % / -10 %. That is inside the
+  10-30 % spread of one task's runs, so the honest reading is "no worse, maybe a little better", not a proven gain.
+- Five of six skills runs loaded `unreal-debug` first (one call), the sixth read the recipes directly; the skills
+  runs made fewer doc reads (`cat` / `Read` / `Grep`: 0-3 against 1-6).
+- By §3's rule the skills stay: they do not make the agent worse.
+- Found on the way: the first gate run started no agent at all (the fresh macOS binary answered MCP after the 30 s
+  `mcplib.launch` waits, four started at once) and still printed PASS on 0 runs. `gate.py` now fails a run that
+  left no result (with its log's last line) and a gate with no run; `mcplib.launch` waits up to a minute; the table
+  prints the whole tags (`skills-ab-full` and `skills-ab-skills` were both `skills-a`).
+

@@ -105,6 +105,8 @@ echo $?    # the script's exit code
   the message on stderr. Return the code; `os.exit` ends the process without the emulator's shutdown.
 - `--headless` uses the offscreen platform (no windows; an explicit `QT_QPA_PLATFORM` wins) and mutes the emulator
   (the mixer's master) before the script runs.
+- `--plan <plan.json> [--plan-out report.json]` instead of `--script` runs a [test plan](command-interface.md#test-plans-plan)
+  the same way (as `return plan_run(path).ok and 0 or 9`) and quits: 0 passed, 9 a step failed, 2 not run.
 
 ```lua
 -- check.lua: all four DAC channels of the General Sound play within 100 frames
@@ -652,9 +654,11 @@ r = audio_capture_start(600, "", "out.wav")       -- a WAV file written while th
 r, err = section_timer_start{sections = {"Plasma", "spark=#8000:#8010,#8020"}, break_if = {"net:Plasma>53400"}}
                                                   -- section timing at full speed (command-interface 5.5c): the results
                                                   -- without the passes, or nil and the reason; extra, recursive,
-                                                  -- frame_t, capacity too; no sections = every X with an X.End
-r = section_timer_result()                        -- active, sections {name, entry, exits, count, min, max, avg, net_*,
-                                                  -- interrupted, last, max_frame, max_t}, passes {name, frame, t,
+                                                  -- frame_t, capacity, spans_file (Inspeccy) too; no sections = every
+                                                  -- X with an X.End; "name=ENTRY:" a period, "...@T" a budget
+r = section_timer_result()                        -- active, sections {name, entry, exits, period, budget, count, min,
+                                                  -- median, p95, max, avg, net_*, percentiles, budget_t, over_budget,
+                                                  -- max_tstate_abs, interrupted, last, max_frame, max_t}, notes, passes {name, frame, t,
                                                   -- elapsed, net, interrupts}, hits, orphan, dropped, open, stopped
 print(section_timer_text())                       -- the table; section_timer_json([offset [, limit]]) the JSON
 section_timer_stop()                              -- results stay; section_timer_clear() drops them
@@ -684,6 +688,7 @@ ok, err = isa_reset()                -- one RESET DRV pulse to both slots; isa_m
 j = isa_journal(16)                  -- the last 16 ISA accesses: entries[] (frame, t, pc, access, cpu_address, what = register name, value); event="irq" entries: line edges, PIO requests, INT acknowledged, RETI (also j.irq_events, a ring polling does not flush)
 f = network_frames("isa2.eth", 8)    -- the Ethernet gateway's capture: frames[] (index, frame, direction, port, summary, hex); "" = every card
 ok, err = network_inject_frame("isa2.eth", "FFFFFFFFFFFF...")   -- a frame towards the card, offered at the next frame boundary
+ints = interrupts_state()   -- tracking, accepted_total, raised, accepted, retriggered, missed, missed_by_reason{di,di_halt,ei_shadow,iff1_set,nmi}, masked, latency{min,max,mean}
 con = contention_state()    -- rule, switch, effective, memory_interface, io_rule, slots[4], even_m1, scorpion_turbo_logic (Scorpion), atm710_turbo_waits (ATM Turbo 2+ v7.10: active / off / contention_off), statistics (debug mode)
 scr = screen_state()        -- video_mode, resolution, active_screen, active_ram_page(s), contention, flash_inverted
 scv = screen_state(true)    -- + screen_0/screen_1 (z80_access, ula_display) and port_0x7FFD
@@ -1665,6 +1670,22 @@ emu.skip_until(0x4010, "gs")         -- the sound card CPU to the cursor (a brea
 -- Frame watches (command-interface.md, "Run until, and frame watches"): rules checked at every frame end
 run_until{text = "PRESS", max_frames = 500}   -- {met, outcome, frames, frame, pc, ms, hit = {reasons, text_line}, text}
 run_until{["if"] = "M(#5C3A)==1", screen = "stable", stable_frames = 50, match = "all"}
+-- Test plans (command-interface.md, "Test plans"): a table, JSON text or a file; the report as a table
+local r = plan_run({version = 1, steps = {{op = "call", pc = "$8000", return_pc = "$7000", tstates = 1000}}})
+print(r.ok, r.completed_steps, r.failure and r.failure.message)
+plan_validate("tests/lives.json")             -- {ok, valid, steps, expanded_steps}
+-- Live invariants (command-interface.md, "Live invariants"): rules checked as the program runs
+invariants("load", {version = 1, rules = {{name = "stack", kind = "sp_within", lo = "$FE00", hi = "$FFFF"}}})
+local v = invariants("violations", {since = 0})   -- {violations = {...}, next, records = {{rule, bug, address, pc, ...}}}
+invariants("clear")
+-- Peephole hints (command-interface.md, "Peephole hints"): what executed code did not need to do
+peephole("start")
+local h = peephole("report", {top = 10})          -- {findings = {{rule, address, instruction, suggestion, saved_t, ...}}, ...}
+peephole("stop")
+-- Frame INT diagnostics (command-interface.md, "Frame INT diagnostics"): missed pulses, why, where
+irq("start", {version = 1, events = {"missed", "late"}, late_t = 100, guards = {{name = "busy", at = "$5C78"}}})
+local q = irq("report", {top = 10})               -- {missed, missed_by_reason, events = {{kind, pc, frame, ...}}, locations, ...}
+irq("stop")
 watch_add{text = "GAME OVER", label = "over"}  -- {id, watch, text}; a hit pauses at that frame end
 watches()                                       -- {count, watches = {...}, text}
 watch_remove(1)                                 -- or watch_remove("all")

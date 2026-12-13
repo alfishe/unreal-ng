@@ -18,6 +18,7 @@
 #include "debugger/analyzers/basic-lang/editormonitor.h"
 #include "debugger/analyzers/aylog/ayloganalyzer.h"
 #include "debugger/analyzers/coverage/coverageanalyzer.h"
+#include "debugger/analyzers/peephole/peepholeanalyzer.h"
 #include "debugger/analyzers/profile/profileanalyzer.h"
 #include "debugger/analyzers/dss/dssanalyzer.h"
 #include "debugger/analyzers/sectiontimer/sectiontimeranalyzer.h"
@@ -29,6 +30,8 @@
 #include "debugger/timeline/twintimeline.h"
 #include "debugger/watch/framewatch.h"
 #include "debugger/markup/memorymarkup.h"
+#include "debugger/interrupts/intdiagnostics.h"
+#include "debugger/invariants/invariants.h"
 
 /// region <Constructors / Destructors>
 
@@ -48,6 +51,8 @@ DebugManager::DebugManager(EmulatorContext* context)
     _frameWatches = std::make_unique<framewatch::Manager>(_context);
     _timeline = std::make_unique<timeline::Timeline>(_context);
     _markup = std::make_unique<markup::MemoryMarkup>(_context);
+    _invariants = std::make_unique<invariants::Engine>(_context);
+    _intDiagnostics = std::make_unique<interrupts::IntDiagnostics>(_context);
     _gsTarget = std::make_unique<GSCardTarget>(_context);
     _msTarget = std::make_unique<GSCardTarget>(_context, DebugCpuId::MultiSoundGS, [context]() -> GeneralSoundCard* {
         SlotManager* slots = context->pSlotManager;
@@ -75,6 +80,7 @@ DebugManager::DebugManager(EmulatorContext* context)
     _analyzerManager->registerAnalyzer("trdos", std::make_unique<TRDOSAnalyzer>(_context));
     _analyzerManager->registerAnalyzer("coverage", std::make_unique<CoverageAnalyzer>());
     _analyzerManager->registerAnalyzer(ProfileAnalyzer::kId, std::make_unique<ProfileAnalyzer>(_context));
+    _analyzerManager->registerAnalyzer(peephole::PeepholeAnalyzer::kId, std::make_unique<peephole::PeepholeAnalyzer>(_context));
     _analyzerManager->registerAnalyzer("aylog", std::make_unique<AYLogAnalyzer>(_context));
     _analyzerManager->registerAnalyzer("audiocapture", std::make_unique<AudioCaptureAnalyzer>(_context));
     _analyzerManager->registerAnalyzer("nedoos", std::make_unique<NedoOsAnalyzer>(_context));
@@ -248,6 +254,8 @@ DebugManager::~DebugManager()
     // (as a unique_ptr member it would otherwise be destroyed after this body has run).
     _asmSync.reset();   // its worker publishes into _labels: stopped first
     _scriptCallbacks.reset();  // its taps go before the breakpoints
+    _invariants.reset();       // so do the invariants' taps
+    _intDiagnostics.reset();   // out of the CPU (the core outlives this manager)
     _frameWatches.reset();
     _timeline.reset();
     _shuttingDown = true;      // the targets' breakpoints going away leave the features as they are

@@ -519,6 +519,13 @@ StateNode VideoText(EmulatorContext* context, unsigned layer = 0);
 /// the current frame, the last frame and in total.
 StateNode Contention(EmulatorContext* context);
 
+/// The main CPU's frame INT pulse statistics (`Interrupts()`; Z80::PulseStats, docs/inprogress/2026-12-10-inspeccy-
+/// borrowings/04-interrupt-diagnostics.md): per frame whose pulse rose, whether it was taken, taken again inside the
+/// window or missed (by reason: di, di_halt, ei_shadow, iff1_set, nmi), the masked frames, the acceptance latency, and
+/// `tracking`: "ula" (counted), "source" (the machine's own interrupt logic decides INT: not counted) or "rzx" (an RZX
+/// recording forces the acceptances). Statistics since the CPU was made or the last reset of them; peeked
+StateNode Interrupts(EmulatorContext* context);
+
 /// The bus analyzer (devicestatebus.cpp; docs/inprogress/2026-10-11-bus-analyzer): every peripheral bus of the
 /// machine and its cards, each with its devices (an SD card's presence, protocol state and timing profile), the
 /// trace (enabled, size, capacity, evicted, rewound, last_seq) and the checks (enabled, findings, by_rule).

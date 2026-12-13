@@ -424,9 +424,11 @@ class Emulator:
     # neogs_stereo, covox_dc_removal, fir_filter ("unavailable" where the machine has no such part)
     # audio_capture_start(seconds=1.0, source="", file="") records one mixer device's own buffer; file="out.wav"
     # writes the WAV while the samples come (seconds up to 86400, closes at the target; status: file_closed)
-    # section_timer_start(sections=[], break_if=[], extra=[], recursive=False, frame_t=0, capacity=100000):
-    # section timing at full speed (command-interface 5.5c); sections "NAME" (labels NAME, NAME.End) or
-    # "name=ENTRY:EXIT[,EXIT]", none = every X with an X.End; break_if "[net:]NAME<op>T" pauses at that pass's exit;
+    # section_timer_start(sections=[], break_if=[], extra=[], recursive=False, frame_t=0, capacity=100000,
+    # spans_file=""): section timing at full speed (command-interface 5.5c); sections "NAME" (labels NAME, NAME.End),
+    # "name=ENTRY:EXIT[,EXIT]" or "name=ENTRY:" (a period), each with an optional "@T" budget (default the frame), none
+    # = every X with an X.End; spans_file = an Inspeccy span statistics file; the result has median, p95,
+    # over_budget, max_tstate_abs per section; break_if "[net:]NAME<op>T" pauses at that pass's exit;
     # ValueError with the reason. section_timer_result(offset=0, limit=1000, text=False) -> dict (or the table),
     # section_timer_stop() (results stay), section_timer_clear()
 
@@ -608,6 +610,11 @@ def gui_call(method: str, target: str = "", **params) -> dict:
                        stream_limit: int = None, filter: str = None) -> dict: ...  # filter: 'side=host out=true'
     def history_clear(self, device: str) -> dict: ...
     def history_pause(self, device: str, paused: bool = True) -> dict: ...  # hold / go on
+
+    def interrupts_state(self) -> dict:
+        """Frame INT pulse statistics: tracking (ula/source/rzx), accepted_total, raised, accepted,
+        retriggered, missed, missed_by_reason {di, di_halt, ei_shadow, iff1_set, nmi}, masked,
+        latency {min, max, mean} T-states or None"""
 
     def contention_state(self) -> dict:
         """Memory contention report: rule (none/ula48/ula128/gatearray), applicable, switch,
@@ -2149,6 +2156,23 @@ emu.skip_until(0x4010, cpu="gs")     # the sound card CPU to the cursor (a break
 # condition= is the `if` rule (a keyword in Python); the GIL is released while the machine runs
 emu.run_until(text="PRESS", max_frames=500)    # {'met', 'outcome', 'frames', 'frame', 'pc', 'ms', 'hit', 'text'}
 emu.run_until(condition="M(#5C3A)==1", screen="stable", stable_frames=50, match="all")
+# Test plans (command-interface.md, "Test plans"): one report for a whole list of steps; the GIL is free meanwhile
+r = emu.plan_run({"version": 1, "steps": [
+    {"op": "call", "pc": "$8000", "return_pc": "$7000", "tstates": 1000},
+    {"op": "expect", "left": {"metric": "last_tstates"}, "right": 31}]})  # {'ok', 'completed_steps', 'tstates', ..., 'failure'?}
+emu.plan_validate("tests/lives.json")                                    # {'ok', 'valid', 'steps', 'expanded_steps'}
+# Live invariants (command-interface.md, "Live invariants"): rules checked as the program runs
+emu.invariants("load", rules={"version": 1, "rules": [{"name": "code", "kind": "readonly", "ranges": ["$8000-$9FFF"]}]})
+emu.invariants("violations", since=0)    # {'violations': {...}, 'next', 'records': [{'rule', 'bug', 'address', 'pc', ...}]}
+emu.invariants("clear")
+# Peephole hints (command-interface.md, "Peephole hints"): what executed code did not need to do
+emu.peephole("start")                    # run the program meanwhile
+emu.peephole("report", top=10)           # {'findings': [{'rule', 'address', 'instruction', 'suggestion', 'saved_t', ...}], ...}
+emu.peephole("stop")
+# Frame INT diagnostics (command-interface.md, "Frame INT diagnostics"): missed pulses, why, where
+emu.irq("start", config={"version": 1, "guards": [{"name": "busy", "at": "$5C78"}]}, late_t=100)
+emu.irq("report", top=10)                # {'missed', 'missed_by_reason', 'events': [{'kind', 'pc', 'frame', ...}], 'locations', ...}
+emu.irq("stop")
 emu.watch_add(text="GAME OVER", label="over")  # {'id', 'watch', 'text'}; a hit pauses at that frame end
 emu.watches()                                  # {'count', 'watches', 'text'}
 emu.watch_remove(1)                            # or "all"

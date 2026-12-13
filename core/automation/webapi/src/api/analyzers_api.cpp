@@ -2466,6 +2466,7 @@ void EmulatorAPI::sectionTimer(const HttpRequestPtr& req, std::function<void(con
         if (body.isMember("opcodes") && body["opcodes"].isBool())
             spec.opcodes = body["opcodes"].asBool() ? SectionTimerAnalyzer::Opcodes::On : SectionTimerAnalyzer::Opcodes::Off;
         spec.opcodePairs = SectionTimerStrings(body, "opcode_pairs");
+        spec.spansFile = body.get("spans_file", "").asString();
         std::string error;
         if (!timer->Start(spec, error))
         {

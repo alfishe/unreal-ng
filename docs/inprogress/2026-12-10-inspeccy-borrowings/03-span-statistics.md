@@ -111,6 +111,51 @@ within noise of master.
 **Planes.** The profile's `start` takes `paths`; `export` takes `folded` / `speedscope` on every plane;
 Headless: the profile's existing Lua verbs, with `export` format `folded`.
 
+### 6.1 Implementation (step 10, 2026-12-11)
+
+- `Settings::paths` (`start paths=true`, needs `stack`; another `paths` value starts a fresh window). The trie
+  (`PathNode{parent, routine, self}` x 262,144, 4 MiB) and its open-addressed table (524,288 slots, at most half full,
+  2 MiB) are allocated at the first activation that asks for them and kept, so the lock-free readers never see a
+  reallocation. Node 0 is the root (code outside any call), node 1 `[overflow]`.
+- `Push` computes `PathChild(TopNode(), rid)` and keeps the node in the `Frame`; `CloseSelf` adds the stretch to the
+  top frame's node beside the routine's self; `PublishTop` publishes the top node, so a read adds its open stretch as
+  `SelfNow` does for routines. Marks copy the paths' selves, so `since` works for both flame formats.
+- **No repairs needed, unlike the design above.** Frames leave the shadow stack only from the top (`PopTop`,
+  `AbandonAt`, the dispatch replacement) or, at `kMaxDepth`, from the bottom (`DropFrame(0)`). A middle frame is never
+  dropped, so no frame's path changes and there is nothing to re-parent (no `path_repairs`). When the oldest frame is
+  dropped, the frames above keep their full paths: the dropped frames are still their callers, so the lines stay true
+  and no `[truncated]` root is needed.
+- Exports in `profilecontrol.cpp` (`FlameExport`): `folded` names each node once in id order (a parent is always made
+  before its children), one sorted line per path with self T-states; `speedscope` is a `sampled` profile, one sample
+  per path, the T-states as the weight. Both refuse with 409 when the profile has no paths.
+- Planes: the `paths` option and the formats go through `profile::Execute`; the lists that name them were updated
+  (CLI word `paths` and usage, MCP schema and pass-through, OpenAPI, the Python and Lua help).
+- `ProfilePaths_Test` (6 cases, `core/tests/debugger/analyzers/profile/profileanalyzer_test.cpp`): A->B->C, A->C and C
+  from the root with every line exact, the speedscope form equal to it; recursion D->D to depth 5 (one node per
+  depth); an IM 2 handler under the halted routine it interrupted; a dropped return address (the path does not
+  deepen); a trie capped by `SetPathCapacityForTest` overflowing into `[overflow]` while the stack passes
+  `kMaxDepth`; the checks, a mark and the CLI word. Each checks that the paths add up to the total and, without
+  overflow, a routine's paths to its self.
+
+**Cost (measured 2026-12-11).** A = step 9 (`d6ba8663b`), B = A + step 10; gcc 13, Release, LTO, the Linux build
+host (load 26-114). Instructions of the whole benchmark process (`perf stat -e instructions:u`, 3 runs a side
+interleaved, median; run spread under 40 k). `BM_CpuProfileFrame_*` (`core/benchmarks/debugger/cpuprofile_frame_benchmark.cpp`,
+605 frames) gained `/3`: the defaults plus `paths=true`.
+
+| Benchmark | A | B | B - A |
+|:--|--:|--:|--:|
+| `BM_CpuProfileFrame_48K/0` (profile off) | 6,022.08 M | 6,021.94 M | -0.14 M (code layout: nothing on this path changed) |
+| `BM_CpuProfileFrame_48K/1` (on, no paths) | 6,659.34 M | 6,659.22 M | -0.12 M: the same as off, so paths off cost nothing measurable |
+| `BM_CpuProfileFrame_48K/3` (on, paths; B only) | | 6,680.17 M | +20.95 M over `/1`: +0.31 %, about 35 k instructions a frame (the ROM's key scan: ~1,000 calls a frame) |
+| `BM_CpuProfileFrame_Dizzy/0` (profile off) | 6,513.57 M | 6,513.21 M | -0.36 M (code layout) |
+| `BM_CpuProfileFrame_Dizzy/1` (on, no paths) | 7,042.74 M | 7,042.38 M | -0.36 M: the same as off |
+| `BM_CpuProfileFrame_Dizzy/3` (on, paths; B only) | | 7,045.57 M | +3.18 M over `/1`: +0.045 % |
+
+A first build published the top node in `PublishTop` unconditionally: +2.9 M on `48K/1` (0.044 %, about 5
+instructions a flow event). The store now runs only with paths, and `/1` matches A. `BM_Prof_*` rows are not used here:
+they run for a minimum time, so their instruction counts follow the iteration count, not the cost (they swung
+35-48 G between runs of the same binary), and the profile is off in all of them.
+
 ## 7. Tests
 
 | Test | What |
@@ -120,6 +165,58 @@ Headless: the profile's existing Lua verbs, with `export` format `folded`.
 | `SectionTimerClock_Test` | a pass that crosses a frame end after a clock-multiplier change has the right length (fails on the current `frame * _frameT` clock) |
 | `SectionTimerPeriod_Test` | a main loop with HALT: period = frame length ± jitter; interrupts included |
 | `SectionTimerWorst_Test` | `max_tstate_abs` → a second run stopped at it minus N lands inside the worst pass's frame |
-| `ProfilePaths_Test` | a hand-built call tree (A→B→C, A→C, recursion D→D up to depth 5, an interrupt handler): folded lines and totals exact; self T-states sum equals the profile's total; trie overflow counted; a stack deeper than `kMaxDepth` gives `[truncated]` lines; an SP resync re-parents frames (`path_repairs`) |
+| `ProfilePaths_Test` | a hand-built call tree (A→B→C, A→C, recursion D→D up to depth 5, an interrupt handler): folded lines and totals exact; self T-states sum equals the profile's total; trie overflow counted; a stack deeper than `kMaxDepth` keeps full paths; a dropped return address does not deepen the path (§6.1: no repairs needed) |
 | Existing section timer and profile tests | unchanged results with the new options off |
 | Cross-check (one-off) | the same 48K program in Inspeccy `--span-stats` and here: same count; min / median / max within the models' timing difference (expected equal on uncontended code) |
+
+## 8. Implementation (step 3, section timer)
+
+Where the build differs from §3-§5:
+
+- **The clock** is a core counter, not the timer's own: `EmulatorState::cpu_t_states`, the CPU T-states of the
+  closed frames, each at its scaled length, added in `Core::AdjustFrameCounters` (one add per frame on every machine).
+  The analyzer's `onFrameEnd` was not used: it does not run during TTD replay passes, and the main loop's
+  `t_states` counts base T (`+= config.frame`), not CPU T. The counter is not machine state (not in snapshots, TTD
+  checkpoints or the state hash) and is monotonic: a reset or a TTD restore does not move it back, which also
+  removes the old clock's jump backwards on a restore. `frame_t` set explicitly keeps the old clock.
+- **Budgets and periods are part of the section text**, so every plane and the live edits (`add`, `update`) take them
+  with no new parameter: `name=ENTRY:EXIT@T`, `NAME@frame`, `name=ENTRY:` (period). `PairText` writes the budget back.
+  JSON: `budget` (T or `"frame"`), `period`, and per section `budget_t`, `over_budget`, `max_pct`, `median_pct`,
+  `p95_pct`.
+- **Percentiles**: nearest rank, gross and net, from the kept passes at read time; `GetResult(offset, limit,
+  withPercentiles = true)`. The Qt pane's page reads pass `false`. The histogram option is not built (no case needs
+  passes beyond the ring yet).
+- **`max_tstate_abs`** is the worst pass's start on the timer's clock (`cpu_t_states` + T): CPU T-states since the
+  emulator was created, the same clock on both runs of a plan that starts from the same state.
+- **Inspeccy import**: `Spec::spansFile` (CLI `spans FILE`, Lua `spans_file`, Python `spans_file=`, REST / MCP
+  `spans_file`); `SectionsFromInspeccySpans` turns the file into section texts. `page` is refused; the result's
+  `notes` names the re-entry difference. Inspeccy's `max_samples` is ignored (the ring's `capacity` plays its role).
+- **Text table** gained median, p95, max % of the budget and the passes over it, then one line per section with its
+  budget and, when the ring dropped passes, what the percentiles cover.
+
+Tests: `core/tests/debugger/analyzers/sectiontimer/sectiontimer_stats_test.cpp` (percentiles exact against the kept
+passes, a wrapped ring, read without percentiles, budgets in T and the frame, a bad budget, a period, a host speed
+change x1 → x2 read right by the new clock, `max_tstate_abs` on the clock, the import and an imported period run).
+The existing section timer, Qt pane and plane tests pass unchanged.
+
+### 8.1 Cost of step 3 (measured 2026-12-10)
+
+A = step 1 (`56423546c`), B = A + step 3; gcc 13, Release, LTO, the Linux build host. Instructions of the whole
+benchmark process (`perf stat -e instructions:u`, 3 runs a side, median; time is not resolvable on that shared host,
+see [04 §7.1](04-interrupt-diagnostics.md#71-cost-of-step-1-measured-2026-12-10)). New benchmark
+`BM_SectionTimerFrame_Pentagon` (`core/benchmarks/debugger/sectiontimer_frame_benchmark.cpp`): a Pentagon in a tight
+loop, 1000 frames, about 84 passes a frame.
+
+| Benchmark | A | B | B - A |
+|:--|--:|--:|--:|
+| `BM_SectionTimerFrame_Pentagon/0` (timer off) | 8,646.3 M | 8,646.3 M | -4 k (run spread 14 k) |
+| `BM_SectionTimerFrame_Pentagon/1` (one section, 84 passes a frame) | 8,901.4 M | 8,904.6 M | +3.2 M: about 38 instructions a pass |
+| `BM_SectionTimerFrame_Pentagon/2` (+ a period section; B only) | | 8,918.7 M | |
+| `BM_HostFrame_Pentagon_Fast` (the `cpu_t_states` add) | 9,069.1 M | 9,069.2 M | +0.002 % |
+| `BM_HostFrame_48K_Fast` | 9,103.4 M | 9,103.4 M | -0.000 % |
+
+A pass costs about 3,000 instructions of the timer already (two taps, the lock, the ring); the budget compare, the
+frame budget (`BaseToCpuT`), the period test and `maxStart` add about 38 (1.3 % of the timer, 0.036 % of the frame in
+this worst case). Off, nothing. A first count with the benchmark reading the results at the end showed +15 M: the
+read-time percentiles over the 84,000 kept passes, outside the timed loop; the benchmark no longer reads them.
+

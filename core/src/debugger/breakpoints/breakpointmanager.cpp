@@ -495,6 +495,13 @@ bool BreakpointManager::ValidateSpec(const BreakpointSpec& spec, std::string& er
         error = "a tap never stops: 'stop' false is for a breakpoint of its own";
         return false;
     }
+    if (spec.stopsDirectRun &&
+        (!spec.stop || spec.tapSink == BRK_NO_TAP || spec.tapSink == BRK_COUNT_TAP || spec.type != BRK_MEMORY ||
+         spec.access != BRK_MEM_EXECUTE || _target))
+    {
+        error = "only a sink's execution tap on the main CPU may stop a direct run";
+        return false;
+    }
     const uint32_t hitLog = spec.hitLog == BreakpointSpec::kHitLogDefault
                                 ? (spec.stop ? 0u : BreakpointHitLog::kDefaultCapacity)
                                 : spec.hitLog;
@@ -591,6 +598,7 @@ uint16_t BreakpointManager::AddBreakpoint(const BreakpointSpec& spec, std::strin
     {
         d->tapSink = tapSink;
         d->tapCookie = tapSink == BRK_COUNT_TAP ? 0 : spec.tapCookie;
+        d->stopsDirectRun = spec.stopsDirectRun;
     }
 
     // The record exists before the breakpoint can fire: both made under one hold of the CPU
@@ -2703,7 +2711,8 @@ bool BreakpointManager::Silenced()
     return !_replayWalk;
 }
 
-uint16_t BreakpointManager::ResolveMemory(int kind, uint16_t address, int value)
+template <bool Tapped>
+uint16_t BreakpointManager::ResolveMemoryAt(int kind, uint16_t address, int value)
 {
     if (Silenced())
         return BRK_INVALID;
@@ -2737,9 +2746,18 @@ uint16_t BreakpointManager::ResolveMemory(int kind, uint16_t address, int value)
     }
 
     if (result != BRK_INVALID)
+    {
         _lastTriggeredBreakpointID.store(result, std::memory_order_relaxed);  // Track for automation API queries
+        if constexpr (Tapped)
+            if (IsTapStop(result) && _context && _context->pEmulator)
+                _context->pEmulator->OnBreakpointHit(result, address,
+                                                     kind == BRK_KIND_WRITE ? BreakpointHitKind::MemoryWrite
+                                                                            : BreakpointHitKind::MemoryRead);
+    }
     return result;
 }
+template uint16_t BreakpointManager::ResolveMemoryAt<false>(int, uint16_t, int);
+template uint16_t BreakpointManager::ResolveMemoryAt<true>(int, uint16_t, int);
 
 uint16_t BreakpointManager::ResolvePage(int kind, MemoryBankModeEnum mode, uint8_t page, uint16_t offset, int value)
 {
@@ -3086,11 +3104,14 @@ uint16_t BreakpointManager::WalkCandidates(uint32_t set, int slotShift, uint16_t
                     hit.kind = kind;
                     if ((kind == BRK_TAP_READ || kind == BRK_TAP_PORT_IN) && !_replayWalk)
                         hit.replace = _replace;
+                    _walkTapStopsDirectRun = bp->stopsDirectRun;
                     sink->OnTap(hit);
+                    _walkTapStopsDirectRun = false;
                     if (_tapStop) [[unlikely]]
                     {
                         _tapStop = false;
-                        if (!_replayWalk && !_tapsOnlyWalk && first == BRK_INVALID)
+                        // A taps-only walk (a run that skips breakpoints): only a stopsDirectRun tap ends it
+                        if (!_replayWalk && (!_tapsOnlyWalk || bp->stopsDirectRun) && first == BRK_INVALID)
                             first = bp->breakpointID;
                     }
                 }

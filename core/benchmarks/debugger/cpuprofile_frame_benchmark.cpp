@@ -20,6 +20,7 @@
 ///   /0  the profile off
 ///   /1  on, defaults (stack, frames)
 ///   /2  on, stack=false (the cells only)
+///   /3  on, defaults + paths=true (the call path trie for the flame graph exports)
 namespace
 {
 void RunProfileFrame(benchmark::State& state, const char* model, const char* snapshot)
@@ -57,6 +58,8 @@ void RunProfileFrame(benchmark::State& state, const char* model, const char* sna
         profile::Options options;
         if (mode == 2)
             options["stack"] = "false";
+        if (mode == 3)
+            options["paths"] = "true";
         const profile::Reply reply = profile::Execute(*emulator, "start", options);
         if (!reply.Ok())
         {
@@ -72,7 +75,7 @@ void RunProfileFrame(benchmark::State& state, const char* model, const char* sna
         mainLoop->RunFramePublic();
 
     state.SetItemsProcessed(state.iterations());
-    state.SetLabel(std::string(model) + (mode == 0 ? " profile off" : mode == 1 ? " profile on" : " profile cells"));
+    state.SetLabel(std::string(model) + (mode == 0 ? " profile off" : mode == 1 ? " profile on" : mode == 2 ? " profile cells" : " profile paths"));
     if (mode > 0)
         (void)profile::Execute(*emulator, "stop", {});
     manager->RemoveEmulator(emulator->GetUUID());
@@ -89,5 +92,5 @@ static void BM_CpuProfileFrame_Dizzy(benchmark::State& state)
     RunProfileFrame(state, "PENTAGON", "loaders/sna/Dizzy X.sna");
 }
 
-BENCHMARK(BM_CpuProfileFrame_48K)->Arg(0)->Arg(1)->Arg(2)->Iterations(600)->Unit(benchmark::kMicrosecond);
-BENCHMARK(BM_CpuProfileFrame_Dizzy)->Arg(0)->Arg(1)->Arg(2)->Iterations(600)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_CpuProfileFrame_48K)->Arg(0)->Arg(1)->Arg(2)->Arg(3)->Iterations(600)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_CpuProfileFrame_Dizzy)->Arg(0)->Arg(1)->Arg(2)->Arg(3)->Iterations(600)->Unit(benchmark::kMicrosecond);

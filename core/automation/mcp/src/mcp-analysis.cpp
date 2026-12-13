@@ -36,7 +36,7 @@
 //                                       → GET|POST|DELETE /profiler/memory/watches, DELETE /profiler/memory/watches/{name}
 //   cpuprofile {op, ...}                → POST /cpuprofile/{op} (the CPU time per routine, profilecontrol.h; the
 //                                        answer's text is the core's)
-//   section_timer {op, sections, break_if, extra, recursive, frame_t, capacity, stack, opcodes, opcode_pairs,
+//   section_timer {op, sections, break_if, extra, recursive, frame_t, capacity, stack, opcodes, opcode_pairs, spans_file,
 //                  kind, pair, name, offset, limit}
 //                                       → POST /section-timer {action, ...} (start / stop / clear / add / update /
 //                                        remove / opcodes), GET /section-timer?text=true&offset=&limit= (status),
@@ -70,6 +70,7 @@
 #include "mcp-analysis.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <sstream>
 
@@ -81,6 +82,53 @@
 
 namespace mcp
 {
+
+namespace
+{
+/// coverage_read's answer as text (agents get the text alone): the counts, then the executed ranges compactly,
+/// "$5F9B-$5FA0 $5FA2-$5FA8 ..." (the ranges the route returned: max_ranges)
+std::string CoverageText(const Json::Value& body)
+{
+    auto hex = [](const Json::Value& v) {
+        std::string t = v.asString();
+        if (t.rfind("0x", 0) == 0 || t.rfind("0X", 0) == 0)
+            t = t.substr(2);
+        while (t.size() < 4)
+            t = "0" + t;
+        for (char& c : t)
+            c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        return "$" + t;
+    };
+    char head[200];
+    std::snprintf(head, sizeof(head), "%u address(es) executed (%.2f %%), %llu instruction(s), %u range(s)%s",
+                  body.get("executed_count", 0).asUInt(), body.get("coverage_percent", 0.0).asDouble(),
+                  static_cast<unsigned long long>(body.get("instructions", 0).asUInt64()),
+                  body.get("range_count", 0).asUInt(),
+                  body.get("recording", body.get("active", false)).asBool() ? ", recording" : ", stopped");
+    std::string text = head;
+    const Json::Value& ranges = body["ranges"];
+    if (ranges.isArray() && !ranges.empty())
+    {
+        text += ":\n";
+        size_t column = 0;
+        for (const Json::Value& r : ranges)
+        {
+            const std::string item = r["start"] == r["end"] ? hex(r["start"]) : hex(r["start"]) + "-" + hex(r["end"]);
+            if (column + item.size() + 1 > 118)
+            {
+                text += "\n";
+                column = 0;
+            }
+            text += (column ? " " : "") + item;
+            column += item.size() + (column ? 1 : 0);
+        }
+        if (ranges.size() < body.get("range_count", 0).asUInt())
+            text += "\n(the first " + std::to_string(ranges.size()) + "; max_ranges=0 lists all)";
+    }
+    return text;
+}
+}  // namespace
+
 
 /// region <debug_code>
 
@@ -699,22 +747,25 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
         "length, or name + port + mask?, callers?, values?), remove (name), clear, list (default). "
         "cpuprofile is the CPU time per routine, with no map or labels needed (routines found from CALL / RST / "
         "interrupt entries, named by labels, else sub_XXXX): op start (stack?, beam?, series? = the per-frame ring, "
-        "ring_kib?, stream? = a JSONL file, reset?), stop, reset, mark (name: a baseline; drop?), status, report "
+        "paths? = self per call path, ring_kib?, stream? = a JSONL file, reset?), stop, reset, mark (name: a baseline; drop?), status, report "
         "(since? = a mark, top?, sort? self | inclusive | calls, callers?, beam?: self / inclusive T-states, permille, "
         "callers, JP entries / dispatches / abandoned frames said per routine), frames (last?, top?: the per-frame "
-        "series), export (format kit | json | entries | sym | ann, path?, since?). "
+        "series), export (format kit | json | entries | sym | ann | folded | speedscope (flame graphs, paths=true), "
+        "path?, since?). "
         "section_timer times code sections between markers at full speed (exec taps, no stop per marker; "
         "interrupts accounted exactly, net = gross minus the interrupts inside). It needs the feature sectiontimer "
         "(emulator_control action feature, name sectiontimer, enabled true: starts the timer with the default "
         "opcode markers; off stops it and frees its memory). Opcode markers: the code itself marks a section with "
         "an LD r,r of one register, op1 = LD B,B (#40) start / LD C,C (#49) end, op2 = LD D,D (#52) / LD E,E "
         "(#5B) by default; not on Sprinter (its accelerator) or ZX Spectrum Next. op start (sections = NAME for the "
-        "labels NAME and NAME.End, or name=ENTRY:EXIT[,EXIT]; none = every label X with an X.End; opcodes false: "
+        "labels NAME and NAME.End, or name=ENTRY:EXIT[,EXIT]; name=ENTRY: = a period section (one loop turn); a trailing "
+        "@T = the section's budget, default the frame; none = every label X with an X.End; spans_file = an "
+        "Inspeccy span statistics file; opcodes false: "
         "no opcode markers; opcode_pairs [name=]START:END; break_if = [net:]NAME<op>T pauses at the exit of the "
         "pass that meets it in a run that honours breakpoints - resume, run_until with breakpoints true; "
         "run_frames skips them; extra?, recursive?, frame_t?, capacity? = passes kept, stack? = the top 8 stack "
-        "words of each pass), then run the machine; op status (default: the table per section - count, min, avg, "
-        "max, net max, interrupted - the stop; offset / limit page the passes oldest first, limit at most 10000; "
+        "words of each pass), then run the machine; op status (default: the table per section - count, min, "
+        "median, p95, avg, max, net max, interrupted, max % of the budget, passes over it - the stop; offset / limit page the passes oldest first, limit at most 10000; "
         "a pass row is [name, frame, t, gross, net, interrupts, sp(, stack)]), stop (results stay), clear. Live "
         "edits of the marker pairs, also while it runs (the other sections' results stay): op markers (the pairs "
         "and the opcode markers' state), add (kind address | opcode, pair = name=ENTRY:EXIT[,EXIT] or "
@@ -792,11 +843,11 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
     schema["properties"]["end"]["description"] = "coverage_gaps / coverage_export window end (default 0xFFFF)";
     schema["properties"]["format"]["type"] = "string";
     schema["properties"]["format"]["enum"] = Json::Value(Json::arrayValue);
-    for (const char* format : {"skoolkit-map", "kit", "json", "entries", "sym", "ann"})
+    for (const char* format : {"skoolkit-map", "kit", "json", "entries", "sym", "ann", "folded", "speedscope"})
         schema["properties"]["format"]["enum"].append(format);
     schema["properties"]["format"]["description"] =
         "coverage_export: the file format (default skoolkit-map); cpuprofile export: kit (the L1 subset kit/fig_budget.py "
-        "reads), json, entries, sym or ann";
+        "reads), json, entries, sym, ann, or folded / speedscope (flame graphs of the call paths: start with paths=true)";
     schema["properties"]["path"]["type"] = "string";
     schema["properties"]["path"]["description"] =
         "coverage_export / cpuprofile export: the file to write (on the emulator's host); without it the content comes "
@@ -832,8 +883,10 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
     schema["properties"]["measure_always"]["type"] = "boolean";
     schema["properties"]["measure_always"]["description"] =
         "vdac2_line_budget_set: draw and measure every FT812 frame, also while the monitor shows the Evo or turbo skips";
-    for (const char* name : {"stack", "beam", "series", "reset", "drop"})
+    for (const char* name : {"stack", "beam", "series", "paths", "reset", "drop"})
         schema["properties"][name]["type"] = "boolean";
+    schema["properties"]["paths"]["description"] =
+        "cpuprofile start: self T-states per call path, for export format folded / speedscope (default false)";
     schema["properties"]["stack"]["description"] =
         "cpuprofile start: routines with self / inclusive time (default true); section_timer start: keep the top 8 "
         "stack words of each pass (default false)";
@@ -841,6 +894,10 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
     schema["properties"]["opcodes"]["description"] =
         "section_timer start: false = no opcode markers (default on where the machine allows them); op opcodes: "
         "switch them on or off";
+    schema["properties"]["spans_file"]["type"] = "string";
+    schema["properties"]["spans_file"]["description"] =
+        "section_timer start: an Inspeccy span statistics file ({version: 1, spans: [{name, start, end?, "
+        "budget_cycles?}]}); its spans join sections";
     schema["properties"]["opcode_pairs"]["type"] = "array";
     schema["properties"]["opcode_pairs"]["items"]["type"] = "string";
     schema["properties"]["opcode_pairs"]["description"] =
@@ -908,7 +965,11 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
                 {
                     suffix += "?max_ranges=" + std::to_string(args["max_ranges"].asUInt());
                 }
-                ResolveAndForward(args, "GET", suffix, nullptr, caller, "Coverage report", done);
+                ResolveAndForward(args, "GET", suffix, nullptr, caller, "Coverage report", [done](ToolResult result) {
+                    if (!result.isError && result.structured.isObject())
+                        result.text += "\n" + CoverageText(result.structured);
+                    done(std::move(result));
+                });
                 return;
             }
             if (action == "coverage_gaps")
@@ -933,7 +994,7 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
                     query.pop_back();  // trailing '&'
                     suffix += "?" + query;
                 }
-                ResolveAndForward(args, "GET", suffix, nullptr, caller, "Coverage gaps", done);
+                ResolveAndForward(args, "GET", suffix, nullptr, caller, "Coverage gaps", AppendFields(done));
                 return;
             }
             if (action == "coverage_export")
@@ -1408,7 +1469,7 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
                 // the porttrace frame count here)
                 const std::string op = args.get("op", "status").asString();
                 Json::Value body(Json::objectValue);
-                for (const char* name : {"stack", "beam", "ring_kib", "stream", "reset", "name", "drop", "since", "top",
+                for (const char* name : {"stack", "beam", "paths", "ring_kib", "stream", "reset", "name", "drop", "since", "top",
                                          "sort", "callers", "last", "format", "path"})
                     if (args.isMember(name) && !args[name].isNull())
                         body[name] = args[name];
@@ -1464,7 +1525,7 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
                 if (op == "start")
                 {
                     for (const char* name : {"sections", "break_if", "extra", "recursive", "frame_t", "capacity",
-                                             "stack", "opcodes", "opcode_pairs"})
+                                             "stack", "opcodes", "opcode_pairs", "spans_file"})
                         if (args.isMember(name) && !args[name].isNull())
                             body[name] = args[name];
                 }

@@ -9,7 +9,8 @@
 /// case-insensitively, '/' before any character). The folder of the app's first file found is its home: the other
 /// files are searched only there. Found and not found names are remembered until the app unloads (CloseAll), the
 /// drive changes or ResetSearch. Here the drive is a FAT volume (FAT12/16/32) of the media slot "usb.esp"; the
-/// timing of reads is the ESP host's (EspAppHost::kUsbDriveBytesPerSecond).
+/// timing of reads is the ESP host's (EspAppHost::kUsbDriveBytesPerSecond). Modules go to /usb/ELF (0.1.146):
+/// written through unrealdisk::FatFs into the slot's session layer, the source image or folder never changes.
 ///
 /// Thread-safe: the media slot attaches on the emulation thread, the ESP app reads from its own (the jobs too).
 
@@ -74,6 +75,23 @@ public:
         uint64_t searches = 0;    ///< names searched on the drive (not remembered)
     };
     Stats GetStats() const;
+
+    /// The firmware's folder of modules on the drive (0.1.146 ResourceDiskCache(UsbDrive::kElfFolder)): with a drive
+    /// in, a module sent from the Evo card is written there instead of the ESP's module cache and runs from there
+    static constexpr const char* kElfFolder = "/usb/ELF";
+    /// ResourceDiskCache::kTempName: a copy is written under this name, then renamed
+    static constexpr const char* kElfTemp = "WRITING.TMP";
+    /// ResourceDiskCache::fresh: /usb/ELF/`name` is there with length `size` and its FAT time (date << 16 | time) is
+    /// not older than `stamp`
+    bool ElfFresh(const std::string& name, uint32_t size, uint32_t stamp);
+    /// ResourceDiskCache::write: /usb/ELF made when missing, the bytes written as WRITING.TMP, an older copy
+    /// removed, the file renamed and given the time `stamp` (when its date has a month and a day). `now` (FAT date
+    /// << 16 | time, 0: none) dates what is written. False when the drive is out, takes no writes or is full
+    bool ElfWrite(const std::string& name, const uint8_t* data, uint32_t size, uint32_t stamp, uint32_t now);
+    /// ResourceDiskCache::read: exactly `size` bytes of /usb/ELF/`name` (false when it is gone or of another length)
+    bool ElfRead(const std::string& name, std::vector<uint8_t>& out, uint32_t size);
+    /// Delete /usb/ELF/`name` (a copy that is not a loadable ELF)
+    void ElfRemove(const std::string& name);
 
     /// The open files (the ESP app's handles name them by number) for the firmware's state: path and length each
     struct OpenEntry

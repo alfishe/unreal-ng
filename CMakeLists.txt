@@ -334,6 +334,11 @@ endif ()
 add_subdirectory(core/src)
 
 # ========================================
+# Compare tools (unreal-ssim, unreal-wavcmp): the compare library without the core
+# ========================================
+add_subdirectory(tools/compare)
+
+# ========================================
 # Automation Library (if enabled)
 # ========================================
 if (ENABLE_AUTOMATION)

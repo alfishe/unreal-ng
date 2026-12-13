@@ -711,6 +711,171 @@ by default, `all`: every rule at the same frame end).
 Python takes `condition=` for `if` (a keyword); MCP takes `condition` too and sends it as `if`. CLI values with spaces
 are quoted (`text="GAME OVER"`); a bare number is `max_frames`.
 
+#### Test plans (`plan`)
+
+A plan is a JSON list of steps run in one go against one paused machine, answered by one report
+([design](../../../inprogress/2026-12-10-inspeccy-borrowings/02-test-plans.md), `core/src/debugger/plan/`). It
+replaces the round trips of poke, run, read, compare: a routine called 60 times with its T-states checked is one
+call.
+
+```json
+{"version": 1, "steps": [
+  {"op": "write", "addr": "$9000", "hex": "00"},
+  {"op": "repeat", "count": 60, "steps": [{"op": "call", "pc": "$8000", "return_pc": "$7000", "tstates": 1000}]},
+  {"op": "expect", "name": "counter", "left": {"addr": "$9000"}, "right": 60},
+  {"op": "expect", "left": {"metric": "last_tstates"}, "right": 31, "compare": "le"}]}
+```
+
+| Operation | Fields | Meaning |
+| :--- | :--- | :--- |
+| `set` | `registers {name: value}` | registers in the given order (names as the debugger's: pairs, bytes, shadows `AF'`, `I`, `R`, `IM`, `IFF1`, `IFF2`) |
+| `write`, `expect_memory` | `addr`, or `page` + `offset` (`kind` `ram` / `rom`), or `symbol`; `hex` | a tool edit (no guest T-states; recorded by TTD) / an exact compare, the failure shows 32 bytes from the first mismatch |
+| `fill`, `read` | as `write`, `length` (+ `value` for `fill`) | |
+| `port` | `port`, `value` | an OUT through the machine's decoder with its side effects (paging, AY, border), no guest T-states |
+| `nextreg` | `index`, `value` | the Next only |
+| `input` | `events [{frame, key, hold?}]` | queued as a key schedule the next runs play |
+| `run` | `tstates`, `until_pc?`, `until_page?` (RAM page), `breakpoints?` | a direct run; `until_pc` stops before that instruction (a tap that ends a direct run, not a breakpoint); not reached in the budget fails |
+| `run_frames` | `frames`, `breakpoints?` | whole frames |
+| `run_until` | the frame-watch rules (`if`, `text`, `screen`, `stable_frames`, `event`, `match`), `max_frames?` | as `run_until`; not met fails |
+| `call` | `pc` or `symbol`, `return_pc`, `tstates`, `breakpoints?` | pushes `return_pc`, sets PC, runs until PC = `return_pc` with SP back where it was (a deeper pass goes on); out of budget fails |
+| `repeat` | `count`, `steps` | nested, at most 8 levels; at most 100,000 expanded steps |
+| `let` | `name`, `value` (operand) | a saved baseline |
+| `expect` | `left`, `right` (operands), `compare` (`eq` default, `ne`, `lt`, `le`, `gt`, `ge`) | |
+| `expect_regs` | `registers` | exact |
+| `expect_screen` | `digest` / `changed: true` / `unchanged: true` / `text` / `similar: {reference, min_ssim, window?, area?}` | the frame-watch digest (changed against the plan's start or the last screen check), ROM-font OCR; `similar`: the live frame (as `capture` writes it) against a PNG by mean greyscale SSIM (8 x 8 windows by default, [compare tools](#picture-and-sound-comparison-unreal-ssim-unreal-wavcmp)), the score as an observation, or as `actual` on failure; the reference is an input no output may overwrite |
+| `read_regs`, `read_state` | | observations: the registers; pc, sp, the page at pc, the registers, 8 stack words |
+| `capture` | `path`, `mode` (`live` default, `completed`), `area` (`full` default, `screen`: the working picture) | a PNG |
+| `checkpoint` | `path` (no extension: the best format the machine has) | a snapshot |
+
+Operands: a number (JSON or text in any notation: `$8000`, `#8000`, `0x8000`, `8000h`), `{"register": "A"}`,
+`{"addr" | "page"+"offset" | "symbol", "type"}` (memory as `u8` (default), `u16le`, `u32le`, `i8`, `i16le`, `i32le`,
+`u16be`; a `symbol` without `type` is the symbol's value), `{"saved": "name"}`, `{"metric": ...}`; objects take
+`mask` and `add` (an overflow fails, never wraps). Metrics, all counted from the plan's start: `last_tstates` (the
+last `run` / `call` / `run_frames` / `run_until`; a call's body and its RET), `tstates`, `frames`, `interrupts`
+(accepted), `missed_interrupts` (as `state interrupts` counts them), `irq:<field>` ([frame INT
+diagnostics](#frame-int-diagnostics-irq): `raised`, `missed_di`, `guard_busy`, ...), `span:<section>.<count|max|median|p95|over_budget>`
+(the section timer). Every step takes a `name`, which labels its observation and its failure.
+
+- **A fixed start**: the root `"start": {"snapshot": "file.szx"}` loads that snapshot (on this machine, no model
+  switch) before the first step, and the counters start after it: two runs from one start give the same report and
+  the same files.
+- **Its own invariants**: the root `"invariants"` (the rule document, or a rule file) loads
+  [live invariants](#live-invariants-invariants) after the start and before the first step, replacing the loaded
+  rules (they stay loaded after the plan). A `fail` rule broken in a step fails that step ("invariant 'name'
+  (bug): address $X at PC $Y, frame N of the plan"), a `stop` rule ends the run ("stopped by invariant ..."); the
+  report's `invariants` has the violations (`violations {total, recorded, dropped, failures}`, the first 20
+  `records`). Rules loaded before the plan (`invariants load`) act the same way.
+- **Validated first**: fields (an unknown one is an error), ranges, the nesting, symbols, pages, the model, the
+  start snapshot, the invariants' rules, the artifact folders and paths written twice. An invalid plan changes nothing (400 with the first
+  error).
+- **No output overwrites an input**: an artifact or the `out` report on the plan file, the start snapshot, the
+  machine's snapshot file or a medium's source (by path, symlink or hard link) is refused at validation.
+- **Runs count from where the machine stands**: the plan starts its own run timeline, and a `checkpoint` ends it
+  (a snapshot does not hold the carry of the last run past its target), so a plan that runs 50 frames, checkpoints and
+  runs 50 more ends exactly where 50 frames from that checkpoint end. One `run_frames 100` with no checkpoint may end
+  one instruction away from both (the carry). `read_state`'s `frame` counts from the plan's start.
+- **The machine must be paused** (or never started): a plan on a running machine is refused (409), as is one while
+  another surface holds run control.
+- **The first failing step ends the plan.** The report: `ok`, `completed_steps`, `tstates`, `frames`,
+  `observations` (`let`, `read*`), `artifacts`, and on failure `failed_step` (the expanded index) and `failure`
+  (`op`, `name`, `repeat_path`, `message`, `comparison`, `actual`, `expected`, `detail`, `state`). The text form is
+  one summary line and one line per observation.
+- Not yet: `symbol_slots`, build identity (`build` / `expect_build`), `spans_reset` /
+  `profile_mark`, the `plan.progress` topic and `async` jobs.
+
+| Verb | CLI | WebAPI | MCP `plan` | Python | Lua |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| run a plan | `plan run <file\|json> [out=<file>]` | `POST /plan/run` `{plan \| path, out?}` | `action: run`, `plan` or `path`, `out?` | `emu.plan_run(dict\|json\|path, out="")` | `plan_run(table\|json\|path [, out])` |
+| validate a plan | `plan validate <file\|json>` | `POST /plan/validate` `{plan \| path}` | `action: validate` | `emu.plan_validate(...)` | `plan_validate(...)` |
+
+WebSocket: the routes as `call`s. Headless: `unreal-qt --headless --plan plan.json [--plan-out report.json]` runs the
+plan on the instance's machine (paused first), prints the report's text and quits: exit 0 passed, 9 a step failed,
+2 the plan did not run (invalid, its start did not load). `--plan` and `--script` do not go together.
+
+#### Live invariants (`invariants`)
+
+Rules a program must keep while it runs, checked by breakpoint taps as it runs, with a record per violation, an
+optional stop and a failed test plan ([reference](../../analysis/invariants.md),
+[design](../../../inprogress/2026-12-10-inspeccy-borrowings/06-live-invariants.md), `core/src/debugger/invariants/`).
+Kinds: `readonly` (ranges never written), `exec_only_in` (code only executed in the ranges), `sp_within` (SP between
+`lo` and `hi`), `write_before_read` (no byte read before it was written). Ranges: `$8000-$9FFF`, `ram2:$0000-$1FFF`,
+`rom1`. `on_violation`: `record` (default), `stop`, `fail`. Inspeccy's `.inv` text (`readonly8k` / `readonly16k`) is
+accepted as a rule file. Nothing is armed while no rule is loaded.
+
+| Verb | CLI | WebAPI | MCP `invariants` | Python | Lua |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| load rules (replaces the rules and the violations) | `invariants load <file\|json>` | `POST /invariants/load` `{file \| rules}` | `action: load`, `rules` or `file` | `emu.invariants("load", file=... \| rules=dict\|text)` | `invariants("load", path \| table)` |
+| the rules and counts | `invariants list` | `GET /invariants/list` | `action: list` | `emu.invariants("list")` | `invariants("list")` |
+| remove them | `invariants clear` | `POST /invariants/clear` | `action: clear` | `emu.invariants("clear")` | `invariants("clear")` |
+| the places (rule, address, instruction; every violation counted, most first) and the records | `invariants violations [since] [limit=N] [top=N]` | `GET /invariants/violations?since=&limit=&top=` | `action: violations`, `since?`, `limit?`, `top?` | `emu.invariants("violations", since=0, limit=100, top=10)` | `invariants("violations", {since=, limit=, top=})` |
+
+A record: `index, rule, kind, bug` (`code_overwritten`, `exec_outside`, `stack_out_of_bounds`, `read_unwritten`),
+`address`, `page` / `page_name`, `value`, `pc`, `sp`, `frame`, `t`. WebSocket: the routes as `call`s, topic
+`debug.invariants` (`{available, armed, rules, total, recorded, dropped, failures, recent}`, the newest 8 records).
+Headless: the plan's root `invariants` (a `fail` rule broken gives exit 9).
+
+#### Peephole hints (`peephole`)
+
+Instructions that, on every execution seen, did work the code did not need, ranked by the T-states they would save
+over the run ([reference](../../analysis/peephole.md),
+[design](../../../inprogress/2026-12-10-inspeccy-borrowings/05-peephole-hints.md),
+`core/src/debugger/analyzers/peephole/`). Rules: `redundant_load`, `load_from_register`, `inc_dec`, `ld_half`,
+`ld_pair`, `rr_no_carry`, `carry_already_clear`, `call_ret`. A CPU-step subscriber while on; nothing while off.
+
+| Verb | CLI | WebAPI | MCP `peephole` | Python | Lua |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| switch on | `peephole start [max_sites=N replay= reset= profile= min_ratio=]` | `POST /peephole/start` `{...}` | `action: start` | `emu.peephole("start", ...)` | `peephole("start", {...})` |
+| switch off (the sites stay) | `peephole stop` | `POST /peephole/stop` | `action: stop` | `emu.peephole("stop")` | `peephole("stop")` |
+| forget the sites | `peephole reset` | `POST /peephole/reset` | `action: reset` | `emu.peephole("reset")` | `peephole("reset")` |
+| the totals | `peephole status` | `GET /peephole/status` | `action: status` | `emu.peephole("status")` | `peephole("status")` |
+| the findings | `peephole report [top=N profile=speed\|size\|both min_ratio=X smc=true]` | `GET /peephole/report?...` | `action: report`, `top?`, `profile?`, `min_ratio?`, `smc?` | `emu.peephole("report", top=10)` | `peephole("report", {top = 10})` |
+
+A finding: `rule, address, page, page_name, label?, instruction, suggestion, why, executions, held, saved_t_each,
+saved_t, saved_bytes, link?` (pairs: `adj` or `path/N`), `smc?`. `min_ratio` (1.0) is the share of executions a rule
+must hold on; sites whose bytes changed between executions (self-modifying code) are left out unless `smc=true`.
+`replay=true` counts TTD replay passes too (a recording analysed offline). WebSocket: the routes as `call`s.
+
+#### Frame INT diagnostics (`irq`)
+
+The frame interrupt counters of `state interrupts` (always on) plus an optional event capture: each pulse that ended
+untaken with the CPU state, the places pulses were lost, acceptances while a guard flag was busy, late acceptances
+([reference](../../analysis/interrupts.md),
+[design](../../../inprogress/2026-12-10-inspeccy-borrowings/04-interrupt-diagnostics.md),
+`core/src/debugger/interrupts/`). The capture is told by the CPU only when a pulse ends untaken or is acknowledged:
+nothing per instruction, nothing at all until started.
+
+| Verb | CLI | WebAPI | MCP `irq` | Python | Lua |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| start the capture | `irq start [<file>\|config=<json>] [events=missed,guard_busy,late max_events=N late_t=T]` | `POST /irq/start` `{config? \| file?, events?, max_events?, late_t?}` | `action: start`, `events?`, `max_events?`, `late_t?`, `guards?`, `file?` | `emu.irq("start", config={...})` | `irq("start", {version = 1, guards = {...}})` |
+| stop it (the events stay) | `irq stop` | `POST /irq/stop` | `action: stop` | `emu.irq("stop")` | `irq("stop")` |
+| zero the counters, forget the events | `irq reset` | `POST /irq/reset` | `action: reset` | `emu.irq("reset")` | `irq("reset")` |
+| the counters and the capture's state | `irq status` | `GET /irq/status` | `action: status` | `emu.irq("status")` | `irq("status")` |
+| the newest events and where pulses were lost | `irq report [top=N]` | `GET /irq/report?top=` | `action: report`, `top?` | `emu.irq("report", top=10)` | `irq("report", {top = 10})` |
+
+Configuration: `{"version": 1, "events": ["missed", "guard_busy", "late"], "max_events": 256, "late_t": 200,
+"guards": [{"name", "at": "$5C78" | "ram2:$0100", or "symbol", "type": "u8" | "u16le", "idle": 0}]}` (events default
+missed + guard_busy; `late_t` without `events` turns late on; at most 16 guards, read with the debugger's
+side-effect-free reads at each acknowledge and with each record). An event: `index, kind` (`missed_di`,
+`missed_di_halt`, `missed_ei_shadow`, `missed_iff1_set`, `missed_nmi`, `guard_busy`, `late`)`, frame, t, pc, page,
+page_name, label?, sp, iff1, iff2, im, halted, latency?, guards? {name: value}`; the ring keeps the newest
+`max_events` (`omitted` counts the rest), the places 256 (page, PC) buckets (`bucket_overflow`). Test plans read the
+same counters as metrics `irq:<field>` (`raised`, `accepted`, `retriggered`, `missed`, `missed_di`, `missed_di_halt`,
+`missed_ei_shadow`, `missed_iff1_set`, `missed_nmi`, `masked`, `guard_busy`, `late`), counted from the plan's start.
+WebSocket: the routes as `call`s, topic `debug.irq`.
+
+#### Picture and sound comparison (`unreal-ssim`, `unreal-wavcmp`)
+
+Offline tools beside the emulator binaries ([design](../../../inprogress/2026-12-10-inspeccy-borrowings/07-compare-tools.md)),
+ported from Inspeccy's companions (BSD 2-Clause, `tools/compare/LICENSE-inspeccy`); the library is
+`core/src/common/compare/` (`ssim.h`, `audiosimilarity.h`), used by the plan's `expect_screen` `similar`. The options
+and printed lines are Inspeccy's, so its scripts work with the binary name changed. Exit codes: 0 pass, 1 below the
+threshold, 2 bad input. Scores are diagnostics, not proof: SSIM is greyscale, the sound metrics are heuristic.
+
+| Tool | Arguments | What |
+| :--- | :--- | :--- |
+| `unreal-ssim A B` | two folders of numbered `.bmp` / `.png` frames (name order) or two images; `--offset N`, `--search [--search-range N --search-step N --sample N]`, `--windows N` (per-window alignment: drift), `--window N` (SSIM window, 8), `--worst N`, `--min-ssim X` | mean / median / min / max SSIM of the frame pairs, the shares above 0.9 / 0.7 and below 0.5, the worst pairs |
+| `unreal-wavcmp REF TEST` | integer PCM WAV (8 / 16 / 32-bit, any rate, downmixed, resampled to 11025 Hz); `--skip-s S`, `--max-shift-s S` (alignment search, 5), `--min-spec X` (0.75), `--min-env X` (0.6), `--verbose` (per-window drift) | the alignment, spectral / envelope / raw-wave correlation, RMS levels, the drift in ms/s; the envelope is not enforced on material without dynamics |
+
 ### 3. State Inspection
 
 Commands to view and analyze the internal state of the selected emulator instance. Essential for debugging, reverse engineering, and understanding program behavior.
@@ -1266,6 +1431,7 @@ emulator instance, which the WebSocket `instances` topic announces, so the catal
 | Ethernet frames (capture / inject) | `network frames [link] [file.pcap]`, `network frame <link> <hex>` | `GET /network/frames`, `POST /network/frame` | `network_frames(link, n)`, `network_inject_frame(link, hex)` | `network_frames(link, last)`, `network_frames_pcap()`, `network_inject_frame()` | `invoke_api` |
 | ISA cycle / RESET pulse / latch | `isa io\|mem <slot> <addr> [v]`, `isa peek`, `isa reset`, `isa latch <v>` | `POST /control/isa` | `isa_io_read(slot, addr)` .. `isa_reset()` | `isa_io_read(slot, addr)` .. `isa_reset()` | `invoke_api` POST `/control/isa` |
 | Memory contention | `state contention` | `GET /state/contention` | `contention_state()` | `contention_state()` | `contention` |
+| Frame interrupts | `state interrupts` | `GET /state/interrupts` | `interrupts_state()` | `interrupts_state()` | `interrupts` |
 | Static port map & routing | `ports` | `GET /ports` | `ports_map()` | `ports_map()` | `ports` |
 | Paging latches + bank table (the Sprinter: a `sprinter` block with the four windows; its fast RAM reads as page type `cache`) | `paging` | `GET /state/paging` | `paging_state()` | `paging_state()` | `paging` |
 
@@ -1330,6 +1496,19 @@ slot; `off`: 3.5 MHz; `contention_off`: turbo with the `contention` feature off)
 `total`, each with `fetch` / `read` / `write` / `io` (`accesses`,
 `wait_t`) and their sums. Without debug mode `statistics` is a string
 saying so - the fast interfaces count nothing.
+
+**Frame interrupts report** (`state interrupts`; whether the program takes the frame INT): the machine's INT is a
+level raised again at every instruction boundary inside its window, so a handler shorter than the pulse is taken twice
+(as on a real Pentagon); the report counts one pulse a frame. `tracking` (`ula`: counted; `source`: the machine's own
+interrupt logic decides INT - TS-Conf, Next, Sprinter... - and nothing is counted; `rzx`: an RZX recording forces the
+acceptances), `accepted_total` (every maskable acknowledge), `raised` (frames whose pulse rose), `accepted` (taken at
+least once), `retriggered` (taken again inside the same window), `missed` (the window ended untaken) with
+`missed_by_reason`: `di` (interrupts off), `di_halt` (off while halted), `ei_shadow` (the window ended right after EI
+or a DD / FD prefix), `iff1_set` (interrupts on yet not taken), `nmi` (an NMI dropped the pending pulse); `masked`
+(frames whose INT was masked: a ZX-Poly slave), `latency` (`min` / `max` / `mean` T-states from the rise to the first
+acknowledge, null before one). Counted since power-on (a reset does not clear them; `irq reset` does); a TTD replay
+pass counts nothing, and a restored state does not report a false miss for the frame it left. Each event with the CPU
+state, the places and guards: [frame INT diagnostics](#frame-int-diagnostics-irq).
 
 Examples:
 
@@ -1539,7 +1718,7 @@ changes as `run_control`; a card CPU that comes or goes as `targets_changed`
 | Analyzers on / off, clear | `analyzer` | `analyzer_list/enable/disable/active` | `analyzer_*` | `analyze_performance` `analyzers` {op, name} | `GET /analyzers`, `PUT /analyzer/{name}`, `DELETE /analyzer/{name}/events` | `analyzer.toggle` (state `toggle.analyzer.<name>`), `analyzer.clear` |
 | Analysis layers: start (optionally recording), stop, status, the L1 build and cancel, explain an address (L0 byte facts or the L1 routine fact sheet), query the L2 structure, export the L2 draft (ctl, skool, fields, geometry, layout, symbols, map), the gallery of the L2 graphics (one as a PNG); L3 review: the findings register, the review queue and its decisions, experiments on muted clones, directed coverage; the CPU access trace of a window | `analysis start [facts\|counters] [z80\|physical] [record]`, `analysis stop\|status\|cancel`, `analysis build [frames] [from_frame=] [from_tinframe=] [to_frame=] [path=] [wait=]`, `analysis explain <addr> [page] [routine\|byte]`, `analysis query [kind] [range] [limit=]`, `analysis export <format> [path] [ranges=] [width=]`, `analysis gallery [kind] [addr [path]] [scale=]`, `analysis findings [list\|add]`, `analysis review [next\|list\|show\|resolve] [id]`, `analysis experiment <spec>`, `analysis cover [budget]`, `analysis trace <path>` | `analysis(action, opts)` | `analysis(action, **opts)` | `analysis` {action: start, stop, status, build, cancel, explain, query, export, gallery, findings, review, experiment, cover, trace} | `POST /analysis/start`, `POST /analysis/stop`, `GET /analysis/status`, `POST /analysis/build`, `POST /analysis/cancel`, `GET /analysis/explain?address=&page=&what=`, `GET /analysis/query?kind=&range=&limit=`, `POST /analysis/export`, `POST /analysis/gallery`, `GET\|POST /analysis/findings`, `GET\|POST /analysis/review`, `POST /analysis/experiment`, `POST /analysis/cover`, `POST /analysis/trace` | topics `analysis.progress`, `analysis.ready` |
 | Memory markup ([layers](../../../inprogress/2026-11-05-software-metadata-profile/README.md)): what a range holds by layer (spans, instruction starts, comments), the layers and the runtime feed, the user layer's marks and comments, clear a layer, save to the software profile | `markup [show] [range]`, `markup layers`, `markup mark <range> <kind> [title] [cpu]`, `markup unmark <range>`, `markup comment <addr> [text]`, `markup clear [layer]`, `markup save [profile] [analysis=] [keep]` | `markup(action, opts)` | `markup(action, **opts)` | `debug_code` {action: markup, markup_layers, mark, unmark, markup_comment, markup_clear, save_profile} | `GET /markup?range=&from=&to=&layer=&limit=`, `PUT /markup`, `DELETE /markup?range=`, `GET /markup/layers`, `DELETE /markup/layers?layer=`, `PUT /markup/comment`, `POST /markup/save-profile` | topic `debug.markup` |
-| CPU time profile: start (cells, call stack, beam, per-frame series, stream), stop, reset, marks, status, the report per routine (self / inclusive, callers, attribution notes), the per-frame series, exports (kit L1 subset, json, entries, sym, ann) | `cpuprofile start [nostack] [beam] [noframes] [reset] [stream=] [ring_kib=]`, `cpuprofile stop\|reset\|status`, `cpuprofile mark <name> [drop]`, `cpuprofile report [top] [since=] [sort=]`, `cpuprofile frames [last] [top=]`, `cpuprofile export <format> [path] [since=]` | `cpuprofile(op, opts)` | `cpuprofile(op, **opts)` | `analyze_performance` `cpuprofile` {op, ...} | `POST /cpuprofile/{start,stop,reset,mark,export}`, `GET\|POST /cpuprofile/{status,report,frames}` | topic `debug.cpuprofile` |
+| CPU time profile: start (cells, call stack, beam, per-frame series, stream), stop, reset, marks, status, the report per routine (self / inclusive, callers, attribution notes), the per-frame series, exports (kit L1 subset, json, entries, sym, ann; folded / speedscope flame graphs with `paths`) | `cpuprofile start [nostack] [beam] [noframes] [paths] [reset] [stream=] [ring_kib=]`, `cpuprofile stop\|reset\|status`, `cpuprofile mark <name> [drop]`, `cpuprofile report [top] [since=] [sort=]`, `cpuprofile frames [last] [top=]`, `cpuprofile export <format> [path] [since=]` | `cpuprofile(op, opts)` | `cpuprofile(op, **opts)` | `analyze_performance` `cpuprofile` {op, ...} | `POST /cpuprofile/{start,stop,reset,mark,export}`, `GET\|POST /cpuprofile/{status,report,frames}` | topic `debug.cpuprofile` |
 | Section timer (feature `sectiontimer`): the T-states of code sections between entry and exit markers (address pairs, and opcode markers `LD B,B`..`LD C,C` / `LD D,D`..`LD E,E` in the code) at full speed, net of the interrupts inside, a pause at the exit of a slow pass, live edits of the pairs ([§5.5c](#55c-section-timer)) | `feature sectiontimer on\|off`, `sectiontimer start\|stop\|clear\|status\|result\|markers\|add\|add-op\|update\|remove\|opcodes` | `feature_set("sectiontimer", true)`, `section_timer_start{...}`, `section_timer_stop/clear/result/text/json`, `section_timer_markers/add/update/remove/opcodes` | `emu.feature_set("sectiontimer", True)`, `emu.feature_detail(...)`, `emu.section_timer_start(...)`, `emu.section_timer_stop/clear/result`, `emu.section_timer_markers/add/update/remove/opcodes` | `emulator_manage` `feature`; `analyze_performance` `section_timer` {op, sections, opcodes, stack, kind, pair, name, ...} | `PUT /feature/sectiontimer`, `POST /section-timer {action, ...}`, `GET /section-timer`, `GET /section-timer/markers` | - |
 | Set a register | `registers <name> <value>` | `set_register` | `set_register` | `control_execution` `set_register` | `PUT /registers/{name}` | `dbg.register_set` |
 | The sound card CPU's registers, memory, disassembly, windows ([§8](../debugger/breakpoints-and-traces.md#8-the-sound-card-cpu)) | `--cpu gs\|ms` on `registers`, `memory`, `memory info`, `disasm` | `cpu` last on `get_registers`, `get_register`, `set_register`, `mem_read`, `mem_write`, `disasm`; `memory_map("gs")` | `cpu=` on the same; `memory_map("gs")` | `inspect_state` `cpu`, `control_execution` `set_register` `cpu`, `memory_access` space `gs` / `ms` | `?cpu=gs` on `/registers`, `/registers/{name}`, `/memory/{addr}`, `/memory/read/{address}`, `/disasm`, `/memory/map`, `/memory/info`; body `cpu` on `/memory/write` | - |
@@ -2026,9 +2205,16 @@ since, top, sort, callers, last, format, path}. Lua `cpuprofile(op, opts)`, Pyth
 
 How long a piece of code takes, every pass, while the machine runs at full speed: an entry marker and one or more
 exit markers per section, exec taps on them (the machine never stops for a marker), the CPU's `int_accept` /
-`int_return` events for the interrupts. A pass's gross time is exit minus entry in global T-states (frame x frame
-length + T in the frame, so a pass may cross frames, contention and waits included); net is the gross minus the
-interrupts that ran inside it (from the acknowledge to the end of the return). One core class
+`int_return` events for the interrupts. A pass's gross time is exit minus entry in global CPU T-states (the closed
+frames, each at the length it ran at, + T in the frame: a pass may cross frames and a speed change, contention and
+waits included; `frame-t T` brings back the old frame x T + T-in-frame clock); net is the gross minus the
+interrupts that ran inside it (from the acknowledge to the end of the return). A section with no exit
+(`name=ENTRY:`) is a **period**: each visit of its entry closes the previous turn and opens the next (one turn of a
+main loop, interrupts included). Each section has a **budget**: `@T` after it (`Work=#8001:#8005@20000`), or the
+frame as the machine runs it when the pass closes (turbo followed); `over_budget` counts the passes longer than it.
+The **median and p95** (gross and net) are computed when the results are read, from the kept passes:
+`percentiles.basis` is `all` while the ring holds every pass of the section, `last` (with `passes`) once it dropped
+some. One core class
 (`SectionTimerAnalyzer`, `core/src/debugger/analyzers/sectiontimer/sectiontimeranalyzer.h`) serves every plane;
 the module doc is [Section timing](../debugger/breakpoints-and-traces.md#10-section-timing), the agent recipe
 [`.recipe/analysis/section-timer-markers.md`](../../../../.recipe/analysis/section-timer-markers.md).
@@ -2047,10 +2233,10 @@ address pairs still work there. Address pairs and opcode markers time side by si
 
 | Command | Arguments | Description |
 | :--- | :--- | :--- |
-| `sectiontimer start` | `[SECTION ...] [break-if [net:]NAME<op>T] [extra A,B] [recursive] [frame-t T] [capacity N] [stack] [no-opcodes \| opcodes PAIR[,PAIR]]` | Arm the markers; a timer already running is replaced and the results start afresh. The answer's last line says which opcode markers are on. `stack` keeps the top 8 stack words at each pass's start. `SECTION` = `NAME` (the labels `NAME` and `NAME.End`) or `name=ENTRY:EXIT[,EXIT]` (labels or numbers `#8000`, `$8000`, `0x8000`, `32768`); none = every label `X` that has an `X.End`. `break-if` (repeatable) pauses at the exit of a pass that meets it (op `>` `<` `>=` `<=` `==` `!=`, `net:` compares the net time). `extra` = taps with no action; `recursive` nests an entry of an open section instead of dropping the open pass; `frame-t` = T-states a frame for the clock (default the machine's); `capacity` = passes kept one by one (default 100000; the statistics count them all). A spec that does not resolve leaves a running timer as it was. |
+| `sectiontimer start` | `[SECTION ...] [break-if [net:]NAME<op>T] [extra A,B] [recursive] [frame-t T] [capacity N] [stack] [no-opcodes \| opcodes PAIR[,PAIR]] [spans FILE]` | Arm the markers; a timer already running is replaced and the results start afresh. The answer's last line says which opcode markers are on. `stack` keeps the top 8 stack words at each pass's start. `SECTION` = `NAME` (the labels `NAME` and `NAME.End`), `name=ENTRY:EXIT[,EXIT]` (labels or numbers `#8000`, `$8000`, `0x8000`, `32768`) or `name=ENTRY:` (a period), each optionally `@T` (a budget; default the frame); none = every label `X` that has an `X.End`. `spans FILE` adds the spans of an Inspeccy span statistics file (`{"version":1,"spans":[{name, start, end?, budget_cycles?}]}`, a location `{"pc": N \| "$hex"}` or `{"symbol": NAME}`; no `end` = a period; a `page` is refused); `notes` in the result says what differs: a second visit to a span's start while it is open restarts the pass here (counted in `dropped`), Inspeccy keeps it open. `break-if` (repeatable) pauses at the exit of a pass that meets it (op `>` `<` `>=` `<=` `==` `!=`, `net:` compares the net time). `extra` = taps with no action; `recursive` nests an entry of an open section instead of dropping the open pass; `frame-t` = T-states a frame for the clock (default the machine's); `capacity` = passes kept one by one (default 100000; the statistics count them all). A spec that does not resolve leaves a running timer as it was. |
 | `sectiontimer stop` | | Disarm the markers; the results stay. |
 | `sectiontimer clear` | | Drop the results; a running timer goes on measuring. |
-| `sectiontimer status` | | A line per section: entry..exit, count, min, avg, max, net max, interrupted passes; the unpaired markers (exits with no entry, passes left without their exit, open now) and the pass a break condition stopped at. Any time, running or paused. |
+| `sectiontimer status` | | A line per section: entry..exit (`loop` for a period), count, min, median, p95, avg, max, net max, interrupted passes, the max as % of the budget, the passes over it; then a line per section with its budget (and what the percentiles cover when the ring dropped passes); the unpaired markers (exits with no entry, passes left without their exit, open now) and the pass a break condition stopped at. Any time, running or paused. |
 | `sectiontimer result` | `[offset] [limit]` | The same as JSON with the kept passes `[name, frame, t, elapsed, net, interrupts, sp, pc, tinframe(, [8 stack words])]` (`pc` the start marker's address, `tinframe` t in TTD time: `ttd seek <frame> <tinframe>` lands at the pass's start), oldest first, from `offset` (at most `limit`, default 1000, at most 10000 a call); `passes_total`, `passes_kept` (the ring of the last `capacity`), `passes_overwritten`, `first`, `opcode_markers`. |
 | `sectiontimer markers` | | The marker pairs now, address and opcode, with their names, and the opcode markers' line. |
 | `sectiontimer add` | `name=ENTRY:EXIT[,EXIT]` | Add an address pair, also while the timer runs. |
@@ -2073,29 +2259,31 @@ interrupts} at a stop, before its `paused`.
 REST / WebSocket `call`: `PUT /api/v1/emulator/{id}/feature/sectiontimer {enabled}` (the answer adds `detail`, the
 opcode markers' line also in `message`, and `active`, `pairs[]`, `opcode_markers` {enabled, allowed, reason, pairs,
 text}); `POST /api/v1/emulator/{id}/section-timer` `{action: start|stop|clear, sections?, break_if?, extra?,
-recursive?, frame_t?, capacity?, stack?, opcodes?, opcode_pairs?}` or a live edit `{action: add, kind:
+recursive?, frame_t?, capacity?, stack?, opcodes?, opcode_pairs?, spans_file?}` or a live edit `{action: add, kind:
 address|opcode, pair}`, `{action: update, name, pair}`, `{action: remove, name}`, `{action: opcodes, enabled}` (409
 while the feature is off, 400 with the reason when the spec or the edit does not resolve; answers the results
 without the passes and `text`: on start the opcode markers' line first, on an edit the pairs), `GET
 .../section-timer?offset=&limit=&text=` (`feature`, `active`, `frame_t`, `capacity`, `stack`, `sections[]` {name,
-kind, text, entry + exits or start_opcode + end_opcode, count, min, max, avg, net_min, net_max, net_avg,
-interrupted, last, max_frame, max_t, max_tinframe, max_pc, starts (the first 8 distinct addresses its passes started
-at)}, `passes[]` oldest first, `first`, `limit` (at most 10000), `passes_total`,
+kind, text, entry + exits + period or start_opcode + end_opcode, budget (T or "frame"), median, p95, net_median,
+net_p95, percentiles {basis: all | last, passes}, max_pct, median_pct, p95_pct (of budget_t), budget_t (the budget
+the last pass was checked against), over_budget, max_tstate_abs (the worst pass's start on the timer's clock), count,
+min, max, avg, net_min, net_max, net_avg, interrupted, last, max_frame, max_t, max_tinframe, max_pc, starts (the
+first 8 distinct addresses its passes started at)}, `passes[]` oldest first, `first`, `limit` (at most 10000), `passes_total`,
 `passes_kept`, `passes_overwritten`, `hits`, `orphan`, `dropped`, `open`, `stopped` {condition, section, frame, t,
-elapsed, net, interrupts, sp, pc, tinframe} or null, `opcode_markers`), `GET .../section-timer/markers` (`feature`, `active`,
+elapsed, net, interrupts, sp, pc, tinframe} or null, `opcode_markers`, `notes`), `GET .../section-timer/markers` (`feature`, `active`,
 `pairs[]`, `opcode_markers`, `text`). MCP: `emulator_manage` action `feature` {name: sectiontimer, enabled} (the
 text adds the opcode markers' line); `analyze_performance` action `section_timer` {op: start / stop / clear / status
 / markers / add / update / remove / opcodes, sections, break_if, extra, recursive, frame_t, capacity, stack, opcodes,
-opcode_pairs, kind, pair, name, offset, limit}; status answers the table, offset / limit add the passes; op opcodes
+opcode_pairs, spans_file, kind, pair, name, offset, limit}; status answers the table, offset / limit add the passes; op opcodes
 takes `opcodes: true|false`. Lua `feature_set("sectiontimer", true)` (true and the opcode markers' line),
 `feature_detail(name)`, `section_timer_start{sections = {...}, break_if = {...}, stack = true, opcodes = false,
-opcode_pairs = {...}, ...}` (the results, or nil and the reason), `section_timer_stop()`, `section_timer_clear()`,
+opcode_pairs = {...}, spans_file = "...", ...}` (the results, or nil and the reason), `section_timer_stop()`, `section_timer_clear()`,
 `section_timer_result([offset [, limit]])`, `section_timer_text()`, `section_timer_json([offset [, limit]])`,
 `section_timer_markers()`, `section_timer_add("address"|"opcode", PAIR)`, `section_timer_update(NAME, PAIR)`,
 `section_timer_remove(NAME)`, `section_timer_opcodes(on)` (true, or nil and the reason). Python
 `emu.feature_set("sectiontimer", True)`, `emu.feature_detail("sectiontimer")`,
 `emu.section_timer_start(sections=[...], break_if=[...], extra=[...], recursive=False, frame_t=0, capacity=100000,
-stack=False, opcodes=None, opcode_pairs=[])` (ValueError with the reason), `emu.section_timer_stop()`,
+stack=False, opcodes=None, opcode_pairs=[], spans_file="")` (ValueError with the reason), `emu.section_timer_stop()`,
 `emu.section_timer_clear()`, `emu.section_timer_result(offset=0, limit=1000, text=False)`,
 `emu.section_timer_markers()`, `emu.section_timer_add(kind, pair)`, `emu.section_timer_update(name, pair)`,
 `emu.section_timer_remove(name)`, `emu.section_timer_opcodes(enabled)` (ValueError with the reason).

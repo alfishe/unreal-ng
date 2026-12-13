@@ -139,14 +139,14 @@ writer could not keep up with count in `frames_lost`. Each routine is introduced
 
 | Operation | Options | Answer |
 |:--|:--|:--|
-| `start` | `stack` (true), `beam` (false), `frames` (true), `ring_kib` (4096, 64..262144), `stream` (file), `reset` | the status; the CPU is held for the switch |
+| `start` | `stack` (true), `beam` (false), `frames` (true), `paths` (false: self per call path, for the flame graph exports), `ring_kib` (4096, 64..262144), `stream` (file), `reset` | the status; the CPU is held for the switch |
 | `stop` | | the status |
 | `reset` | | the status (a fresh window, marks dropped) |
 | `mark` | `name`, `drop` | the status; 404 dropping an unknown mark, 409 past 8 |
 | `status` | | `active, settings, start_frame, frames, tstates, instructions, acknowledges, acknowledge_tstates, discontinuities, stack_overflows, routine_overflows, frame_tstates, pages, routines, depth, frames_kept, frames_streamed, frames_lost, marks` |
 | `report` | `since` (a mark), `top` (24), `sort` (self, inclusive, calls), `callers` (true), `beam` | the status plus `window {frames, tstates, instructions, acknowledges, acknowledge_tstates}` and `routines [{id, name, entry, page, page_name, kinds, self, inclusive, self_permille, inclusive_permille, calls, rsts, interrupts, dispatches_in, jump_ins, dispatches_out, abandoned, patched_returns, max_depth, on_stack, notes, callers [{id, name, entries}], callers_more, beam}]` |
 | `frames` | `last` (50), `top` (8) | `frames [{frame, tstates, active, routines [[id, self, inclusive]]}]`, `names {id: name}`; 409 with the series off |
-| `export` | `format` (kit, json, entries, sym, ann), `path`, `since` | `format, routines, instructions, bytes` and `path` or `content` |
+| `export` | `format` (kit, json, entries, sym, ann, folded, speedscope), `path`, `since` | `format, routines, instructions, bytes` and `path` or `content` |
 
 Every answer has `text`, the lines the CLI prints. Refusals: 400 a bad option or value, 404 an unknown mark, 409 not
 possible now, 503 no debug manager.
@@ -160,6 +160,16 @@ possible now, 503 no debug manager.
 | `entries` | the routine entries found: `{entry, page, page_name, name, kinds, calls, rsts, interrupts, dispatches_in, jump_ins, callers [{entry, page, entries}]}` |
 | `sym` | `name = $ADDR ; page, kinds, entries` lines |
 | `ann` | an `.ann` seed: `$ADDR c name ; page, kinds, entries` lines |
+| `folded` | (`paths=true`) Brendan Gregg's collapsed stacks, one line per call path with self time: `main;update;draw_sprite 123456` (T-states), sorted; code outside any call is `(outside any call)`. `flamegraph.pl`, speedscope, Perfetto and TTD Studio read it. The answer's text is the content |
+| `speedscope` | (`paths=true`) the same paths as a speedscope file (`https://www.speedscope.app/file-format-schema.json`, a `sampled` profile: one sample per path, its T-states as the weight) |
+
+**Call paths** (`paths=true`, needs the stack): each shadow-stack frame keeps a node of a trie of (parent path,
+routine), made at the first push of that path; the routine's self time is booked to the top frame's node as well.
+The trie is preallocated at the first start that asks for it (262,144 nodes, 6 MiB with its lookup table); once it
+is full, new paths go to `[overflow]` (counted: `path_overflows`; the status also says `path_nodes`). Frames leave
+the stack from the top, so a node never changes; when the stack drops its oldest frame at 1024, the frames above keep
+their full paths (the dropped frames are still their callers). Marks cover the paths: `since` works with both
+formats. Idea: Inspeccy's folded stacks; the implementation is the profile's own.
 
 ## Cost
 
@@ -168,7 +178,9 @@ within the noise). On (POC 046, 48K, turbo, the core analyzer): the cells with T
 instruction on Zynaps); the call stack adds nothing measurable (it moves only in the CALL / RST / RET handlers, from
 the CPU's flow events); the per-frame series +0-5 %, beam bins +2-5 %; a HALT-paced program +1-5 % (the idle
 stretch runs in one go). A frame record costs ~1 µs, a mark 10-20 µs. Memory: 256 KiB per executed page, 1 KiB per
-routine, the ring.
+routine, the ring. Paths: off, one predictable branch per CALL / RST / RET / interrupt (none per instruction, not
+measurable); on, one hash lookup per push and one add per self booking, +0.05-0.31 % of a profiled frame (measured in
+[03 §6.1](../../inprogress/2026-12-10-inspeccy-borrowings/03-span-statistics.md#61-implementation-step-10-2026-12-11)).
 
 ## Threads and other subsystems
 

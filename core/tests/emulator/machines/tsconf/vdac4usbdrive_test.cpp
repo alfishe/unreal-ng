@@ -9,6 +9,7 @@
 #include "_helpers/fatsourceimage.h"
 #include "_helpers/scratchfolder.h"
 #include "emulator/platforms/tsconf/vdac4/vdac4usbdrive.h"
+#include "unrealdisk/fatfs.h"
 
 namespace
 {
@@ -189,4 +190,49 @@ TEST_F(Vdac4UsbDrive_Test, NoFatVolumeIsNoDrive)
     _drive.Attach(&blank);
     EXPECT_FALSE(_drive.Ready());
     EXPECT_EQ(Find("Q2", "PAK0.PAK"), "");
+}
+
+/// /usb/ELF (0.1.146 ResourceDiskCache): a module written there reads back; a copy is fresh only with the same length
+/// and a time not older than the card's; a new copy replaces it; the data files are still found after the writes
+TEST_F(Vdac4UsbDrive_Test, ElfFolderWriteReadFreshRemove)
+{
+    ScratchFolder folder("vdac4usb-elf");
+    folder.File("SYSTEM/CACHE/HMM2/HMM2.DAT", "data");
+    _image = FolderToFatDisk(folder.Path(), FatType::Fat16, CodePage::Cp866, true, 512 * 1024);
+    ASSERT_TRUE(_image.ok()) << _image.error;
+    _drive.Attach(_image.disk.get());
+    ASSERT_TRUE(_drive.Ready());
+
+    const std::string first = Pattern(70'001, 5);
+    const uint32_t stamp = 0x5B8C6A00;  // 2025-12-12 13:16:00
+    EXPECT_FALSE(_drive.ElfFresh("HMM2.ELF", 70'001, stamp)) << "nothing there yet";
+    ASSERT_TRUE(_drive.ElfWrite("HMM2.ELF", reinterpret_cast<const uint8_t*>(first.data()), 70'001, stamp, 0));
+    EXPECT_TRUE(_drive.ElfFresh("HMM2.ELF", 70'001, stamp));
+    EXPECT_TRUE(_drive.ElfFresh("HMM2.ELF", 70'001, stamp - 1)) << "the card's file is older";
+    EXPECT_FALSE(_drive.ElfFresh("HMM2.ELF", 70'001, stamp + 1)) << "the card's file is newer";
+    EXPECT_FALSE(_drive.ElfFresh("HMM2.ELF", 70'000, stamp)) << "another length";
+    std::vector<uint8_t> out;
+    ASSERT_TRUE(_drive.ElfRead("HMM2.ELF", out, 70'001));
+    EXPECT_EQ(std::string(out.begin(), out.end()), first);
+    EXPECT_FALSE(_drive.ElfRead("HMM2.ELF", out, 70'000));
+
+    // A new copy replaces the old one; no temporary file is left
+    const std::string second = Pattern(1'000, 9);
+    ASSERT_TRUE(_drive.ElfWrite("HMM2.ELF", reinterpret_cast<const uint8_t*>(second.data()), 1'000, stamp + 2, 0));
+    ASSERT_TRUE(_drive.ElfRead("HMM2.ELF", out, 1'000));
+    EXPECT_EQ(std::string(out.begin(), out.end()), second);
+    unrealdisk::FatFs fs(*_image.disk);
+    ASSERT_TRUE(fs.Open());
+    unrealdisk::FatNode node;
+    EXPECT_FALSE(fs.Resolve("/ELF/WRITING.TMP", node));
+    ASSERT_TRUE(fs.Resolve("/ELF/HMM2.ELF", node));
+    EXPECT_EQ((static_cast<uint32_t>(node.date) << 16) | node.time, stamp + 2) << "the card file's time";
+
+    EXPECT_EQ(Find("HMM2", "HMM2.DAT"), "/usb/SYSTEM/CACHE/HMM2/HMM2.DAT");
+    _drive.ElfRemove("HMM2.ELF");
+    EXPECT_FALSE(_drive.ElfRead("HMM2.ELF", out, 1'000));
+
+    // A drive out takes nothing
+    _drive.Attach(nullptr);
+    EXPECT_FALSE(_drive.ElfWrite("A.ELF", reinterpret_cast<const uint8_t*>(second.data()), 1'000, stamp, 0));
 }

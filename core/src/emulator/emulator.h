@@ -941,6 +941,10 @@ public:
     /// A machine that takes another's whole state (MachineStateTransfer) continues the other's run timeline from
     /// where it now stands: the next RunNFrames of both ends at the same point, as their states are the same
     void ContinueRunTimelineOf(const Emulator& source);
+    /// End the direct-run timeline: the next RunNFrames / timeline RunTStates counts from where the machine stands.
+    /// A snapshot does not hold the timeline's carry, so a run from a loaded snapshot starts this way; a test plan
+    /// ends it at its start and after each checkpoint, so a run split at a checkpoint ends where the whole run ends
+    void EndRunTimeline() { _runTimeline.valid = false; }
 
 private:
     /// The one stepping primitive of every Emulator::Run* path: a single

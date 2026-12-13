@@ -1,0 +1,19 @@
+{
+  "name": "unreal-ng-skills",
+  "version": "1.0.0",
+  "author": {
+    "name": "Unreal NG contributors"
+  },
+  "description": "Debugging, CPU time, reverse engineering, media and regression runs for ZX Spectrum programs in the Unreal NG emulator, over its MCP server and the recipe library.",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Unreal NG Skills",
+    "shortDescription": "Debug and measure Spectrum programs in Unreal NG.",
+    "longDescription": "Workflows for the Unreal NG emulator: time-travel debugging, test plans and invariants, CPU profiles and section timers, reverse engineering with the analysis layers, loading media, and deterministic regression runs. Each skill points into the recipe library of the checkout.",
+    "developerName": "Unreal NG contributors",
+    "category": "Developer Tools",
+    "capabilities": [],
+    "defaultPrompt": "Reproduce this Spectrum program's bug in Unreal NG and find the instruction that causes it."
+  },
+  "requires_local_executor": true
+}

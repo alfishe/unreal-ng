@@ -1,13 +1,13 @@
 /// @file cpuprofile_api.cpp
 /// @brief WebAPI routes of the CPU time profile (docs/emulator/analysis/cpu-profile.md):
-///   POST /cpuprofile/start   {stack?, beam?, frames?, ring_kib?, stream?, reset?}
+///   POST /cpuprofile/start   {stack?, beam?, frames?, paths?, ring_kib?, stream?, reset?}
 ///   POST /cpuprofile/stop
 ///   POST /cpuprofile/reset
 ///   POST /cpuprofile/mark    {name, drop?}
 ///   GET  /cpuprofile/status
 ///   GET  /cpuprofile/report?since=&top=&sort=self|inclusive|calls&callers=&beam=
 ///   GET  /cpuprofile/frames?last=&top=
-///   POST /cpuprofile/export  {format: kit|json|entries|sym|ann, path?, since?}
+///   POST /cpuprofile/export  {format: kit|json|entries|sym|ann|folded|speedscope, path?, since?}
 ///
 /// Every route is one profile::Execute operation (core/src/debugger/analyzers/profile/profilecontrol.h): the checks,
 /// the answer and its "text" are shared with the CLI, MCP, Lua and Python. A WebSocket `call` of a route runs the same
