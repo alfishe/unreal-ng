@@ -161,7 +161,7 @@ public:
             {
                 spec.sectorNumbers[i] = order ? order[i] : static_cast<uint8_t>(i + 1);
             }
-            spec.head = 0;
+            spec.head = uint8_t{0};
             return spec;
         }
 

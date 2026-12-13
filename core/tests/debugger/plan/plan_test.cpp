@@ -89,9 +89,10 @@ TEST(PlanParser_Test, RefusalsNameTheField)
     EXPECT_NE(ParseError(R"({"version": 2, "steps": [{"op": "read_regs"}]})").find("'version'"), std::string::npos);
     EXPECT_NE(ParseError(R"({"steps": []})").find("non-empty"), std::string::npos);
     EXPECT_NE(ParseError("[1,2]").find("JSON object"), std::string::npos);
-    EXPECT_NE(ParseError(std::string(R"({"steps": [{"op": "read_regs", "name": ")") + std::string(129, 'x') + "\"}]}")
-                  .find("128"),
-              std::string::npos);
+    // Built outside the macro: MSVC's preprocessor misreads a raw string ending in `")"` inside a macro argument
+    const std::string longName =
+        std::string(R"({"steps": [{"op": "read_regs", "name": ")") + std::string(129, 'x') + "\"}]}";
+    EXPECT_NE(ParseError(longName).find("128"), std::string::npos);
 }
 
 /// A fraction in the failure line reads in 4 significant digits (an SSIM was "0.63218303660999631, expected
@@ -212,7 +213,9 @@ TEST_F(Plan_Test, ValidationRefusesWhatTheMachineCannotDo)
     EXPECT_NE(Message(Run(R"({"steps": [{"op": "set", "registers": {"A": 256}}]})")).find("0..255"), std::string::npos);
     EXPECT_NE(Message(Run(R"({"steps": [{"op": "set", "registers": {"Q": 1}}]})")).find("unknown register"),
               std::string::npos);
-    const std::string png = utf8::utf8::encode((std::filesystem::temp_directory_path() / "plan-test-collision.png").wstring());
+    // Generic paths (forward slashes) in the plans' JSON: a Windows path's backslashes would read as escapes
+    const std::string png =
+        utf8::utf8::encode((std::filesystem::temp_directory_path() / "plan-test-collision.png").generic_wstring());
     EXPECT_NE(Message(Run(R"({"steps": [{"op": "repeat", "count": 2, "steps": [{"op": "capture", "path": ")" + png +
                           R"("}]}]})"))
                   .find("more than once"),
@@ -237,11 +240,11 @@ TEST_F(Plan_Test, AnOutputNeverOverwritesAnInput)
             std::filesystem::remove_all(dir, ec);
         }
     } clean{dir};
-    const std::string start = utf8::utf8::encode((dir / "start.szx").wstring());
+    const std::string start = utf8::utf8::encode((dir / "start.szx").generic_wstring());
     ASSERT_TRUE(Ok(Run(R"({"steps": [{"op": "checkpoint", "path": ")" + start + R"("}]})")));
 
     const std::filesystem::path planPath = dir / "plan.json";
-    const std::string planFile = utf8::utf8::encode(planPath.wstring());
+    const std::string planFile = utf8::utf8::encode(planPath.generic_wstring());
     {
         std::ofstream f(planPath);
         f << R"({"steps": [{"op": "capture", "path": ")" << planFile << R"("}]})";
@@ -259,7 +262,8 @@ TEST_F(Plan_Test, AnOutputNeverOverwritesAnInput)
     std::error_code ec;
     std::filesystem::create_symlink(planPath, dir / "alias.json", ec);
     if (!ec)
-        EXPECT_NE(Message(plan::Control(_emulator, planFile, false, utf8::utf8::encode((dir / "alias.json").wstring())))
+        EXPECT_NE(Message(plan::Control(_emulator, planFile, false,
+                                        utf8::utf8::encode((dir / "alias.json").generic_wstring())))
                       .find("is an input"),
                   std::string::npos)
             << "a symlink to the plan is the plan";
@@ -284,7 +288,7 @@ TEST_F(Plan_Test, AStartSnapshotFixesTheStateAndTheCounters)
     Poke(0x8000, {0x34, 0x18, 0xFD});
     Poke(0x9000, {0x11});
     _z80->hl = 0x9000;
-    const std::string start = utf8::utf8::encode((dir / "start.szx").wstring());
+    const std::string start = utf8::utf8::encode((dir / "start.szx").generic_wstring());
     ASSERT_TRUE(Ok(Run(R"({"steps": [{"op": "checkpoint", "path": ")" + start + R"("}]})")));
 
     Poke(0x9000, {0x55});
@@ -328,8 +332,8 @@ TEST_F(Plan_Test, ACheckpointSplitsARunWithoutChangingIt)
             }
         } clean{dir};
         _z80->pc = 0;  // the ROM's own start: interrupts, the keyboard scan
-        const std::string start = utf8::utf8::encode((dir / "start.szx").wstring());
-        const std::string half = utf8::utf8::encode((dir / "half.szx").wstring());
+        const std::string start = utf8::utf8::encode((dir / "start.szx").generic_wstring());
+        const std::string half = utf8::utf8::encode((dir / "half.szx").generic_wstring());
         ASSERT_TRUE(Ok(Run(R"({"steps": [{"op": "run_frames", "frames": 60},
             {"op": "checkpoint", "path": ")" + start + R"("}]})")));
         const plan::ControlOutcome whole = Run(R"({"start": {"snapshot": ")" + start + R"("}, "steps": [
@@ -376,7 +380,7 @@ TEST_F(Plan_Test, ExpectScreenSimilarComparesWithAReference)
     } clean{dir};
     // A routine that only loops (JR $): frames run, the screen stays as written
     Poke(0x8000, {0x18, 0xFE});
-    const std::string reference = utf8::utf8::encode((dir / "reference.png").wstring());
+    const std::string reference = utf8::utf8::encode((dir / "reference.png").generic_wstring());
     // The reference comes from an earlier run: within one plan it is an input, which no capture may write
     ASSERT_TRUE(Ok(Run(R"({"steps": [
         {"op": "fill", "addr": "$4000", "length": 6144, "value": "$55"},
@@ -396,7 +400,7 @@ TEST_F(Plan_Test, ExpectScreenSimilarComparesWithAReference)
         {"op": "expect_screen", "similar": {"reference": ")" + reference + R"(", "min_ssim": 0.99}}]})");
     EXPECT_FALSE(Ok(changed));
     // area screen: the working picture only (256 x 192 on the 48K), against a full-frame reference a size mismatch
-    const std::string paper = utf8::utf8::encode((dir / "paper.png").wstring());
+    const std::string paper = utf8::utf8::encode((dir / "paper.png").generic_wstring());
     ASSERT_TRUE(Ok(Run(R"({"steps": [{"op": "capture", "path": ")" + paper + R"(", "area": "screen"}]})")));
     EXPECT_TRUE(Ok(Run(R"({"steps": [{"op": "expect_screen", "similar": {"reference": ")" + paper +
                        R"(", "min_ssim": 1, "area": "screen"}}]})")));

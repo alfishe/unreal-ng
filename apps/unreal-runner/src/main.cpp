@@ -90,6 +90,7 @@ int main(int argc, char** argv)
     std::vector<std::string> args;
 #if defined(_WIN32)
     // UTF-8 arguments (paths with non-ASCII names)
+    (void)argc;
     (void)argv;
     int count = 0;
     if (LPWSTR* wide = CommandLineToArgvW(GetCommandLineW(), &count))
