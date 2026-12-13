@@ -48,6 +48,7 @@ matches; it names the recipe(s) for that action.
 | Where a frame's time goes by call path; a flame graph (folded / speedscope) | [analysis/profile-paths.md](analysis/profile-paths.md) | section-timer-markers |
 | Instructions that did work the code did not need (redundant loads, `OR A` with no carry, `CALL : RET`), ranked by T-states | [analysis/peephole-hints.md](analysis/peephole-hints.md) | calltrace-and-opcode-profiler |
 | A regression check of a game, demo or routine in one JSON plan: input, runs, screen / memory / metric checks, its own invariants; headless in CI (exit 0 / 9 / 2) | [testing/test-plans.md](testing/test-plans.md) | step-by-step MCP calls per check |
+| One shell command per case with no emulator session (`unreal-runner`): boot a file, run a budget or until a PC / text / stable screen / condition, keys, screenshot / snapshot / WAV, a plan as the verdict; exit codes and status JSON; mass runs, CI, bisect | [testing/one-shot-runner.md](testing/one-shot-runner.md) | MCP / WebAPI recipes: no server is involved |
 | Do two runs look / sound the same (two machines, emulators, builds): SSIM of frames, the WAV comparator | [testing/compare-screens-and-sound.md](testing/compare-screens-and-sound.md) | screen digests when equality is the question |
 | Labels, symbols, sjasmplus listings, stepping by source line, assembling | [analysis/symbols-listings-and-source-stepping.md](analysis/symbols-listings-and-source-stepping.md) | everything else |
 | Symbol files in every format (import / export / detect), symbol sets and priorities | [analysis/symbols-import-export.md](analysis/symbols-import-export.md) | everything else |
@@ -229,6 +230,7 @@ call.
 | Recipe | What it covers |
 |:--|:--|
 | [testing/webapi-verification.md](testing/webapi-verification.md) | Verifying a WebAPI change end to end |
+| [testing/one-shot-runner.md](testing/one-shot-runner.md) | `unreal-runner`, the Qt-free one-shot runner: budgets and conditions, keys, outputs, plans as verdicts, exit codes, the status JSON, mass runs with `xargs -P`, `git bisect run` |
 | [testing/host-profiling.md](testing/host-profiling.md) | Where the emulator spends its host CPU time (macOS xctrace): a repeatable load, record, reports per function / source line / callee / thread |
 | [testing/release-build.md](testing/release-build.md) | The release build: dispatch on `master`, waiting for it, reading a failed job's log, re-running a flaky package step, the publish 403 when `.github/workflows` changed during the run |
 | [testing/ci-gcc-crash.md](testing/ci-gcc-crash.md) | A crash only CI's gcc job sees: the crashed test from the interleaved shard log, the job's conditions, reproducing in `gcc:16` with gdb, checking the fix there |

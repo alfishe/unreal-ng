@@ -37,8 +37,9 @@ How to use them on a real program (code ranges from coverage, reading the places
 A test plan is one call: set registers, poke, `call` a routine N times with a T-state budget, `expect` memory,
 registers, metrics or the screen; it stops at the first failing step and says why
 ([test plans](../../../../docs/emulator/design/control-interfaces/command-interface.md#test-plans-plan)).
-`"start": {"snapshot": ...}` makes two runs identical. `unreal-qt --headless --plan plan.json` runs one without a
-session (exit 0 passed, 9 failed, 2 did not run). Put plans, reports and captures in the task's own folder.
+`"start": {"snapshot": ...}` makes two runs identical. `unreal-runner game.sna --plan plan.json` (no Qt, no
+ports; [one-shot runner](../../../../.recipe/testing/one-shot-runner.md)) or `unreal-qt --headless --plan plan.json`
+runs one without a session (exit 0 passed, 9 failed). Put plans, reports and captures in the task's own folder.
 
 ## Interrupts
 

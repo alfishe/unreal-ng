@@ -5,7 +5,8 @@ description: Golden-run regression checks for ZX Spectrum programs or for the Un
 
 # Regression runs with Unreal NG
 
-Preconditions: an `unreal-qt` build (headless needs no window and no session). The plan format, operations and
+Preconditions: an `unreal-runner` build (Qt-free, no ports, about 40 ms to start) or an `unreal-qt` build (headless
+needs no window and no session). The plan format, operations and
 metrics: [test plans recipe](../../../../.recipe/testing/test-plans.md), [reference](../../../../docs/emulator/design/control-interfaces/command-interface.md#test-plans-plan).
 
 ## Shape of a golden run
@@ -21,7 +22,10 @@ metrics: [test plans recipe](../../../../.recipe/testing/test-plans.md), [refere
 5. **Invariants**: the plan's root `invariants` loads rules that fail the step that breaks them
    ([invariants](../../../../docs/emulator/analysis/invariants.md)).
 
-Run it: `unreal-qt --headless --plan plan.json --plan-out report.json`: exit 0 passed, 9 a step failed, 2 the plan
+Run it: `unreal-runner game.sna --plan plan.json --plan-out report.json --out-dir scratch/run`: exit 0 passed,
+9 a step failed, 4 the plan is invalid, 3 an input did not load; `status.json` in the out-dir has the end state
+([one-shot runner recipe](../../../../.recipe/testing/one-shot-runner.md)). Many plans run in parallel, one process
+each. Or `unreal-qt --headless --plan plan.json --plan-out report.json`: exit 0 passed, 9 a step failed, 2 the plan
 did not run. `plan validate` checks a plan without running it. A worked acceptance run:
 `tools/verification/headless/ate_acceptance.py` (Across the Edge).
 

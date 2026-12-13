@@ -9,7 +9,7 @@ the same start give the same report.
 | Does the game still reach this room with this input? | `input` + `run_frames` + `expect_screen similar` |
 | Does a routine still take N T-states / produce these bytes? | `call` (+ `repeat`) + `expect` on `last_tstates` / memory |
 | No lost frames, no code overwritten while it runs? | `expect` on `irq:missed`; the plan's own `invariants` with `fail` |
-| A regression check in CI without a window | `unreal-qt --headless --plan plan.json` (exit 0 / 9 / 2) |
+| A regression check in CI without a window | `unreal-runner game.sna --plan plan.json` (no Qt, no ports, 40 ms to start; exit 0 / 9; [one-shot-runner](one-shot-runner.md)), or `unreal-qt --headless --plan plan.json` (exit 0 / 9 / 2) |
 
 Reference: [command-interface: test plans](../../docs/emulator/design/control-interfaces/command-interface.md#test-plans-plan)
 (every op, operand and metric). Answers captured live (2026-12-11) with Dizzy X (`testdata/loaders/sna/Dizzy X.sna`,

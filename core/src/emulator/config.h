@@ -184,6 +184,8 @@ public:
 	 * @return Pointer to the model info, or nullptr if not found
 	 */
 	static const TMemModel* FindModelByShortName(const std::string& shortName);
+	/// The whole name is one of the model's aliases (TSCONF, PROFI5), case-insensitive; not a prefix
+	static bool IsModelAlias(const std::string& name, MEM_MODEL model);
 	static const TMemModel* FindModelByEnum(MEM_MODEL model);
 
 	/**

@@ -541,7 +541,13 @@ int Run(const Options& o, std::ostream& out, std::ostream& err)
     {
         machines::ResolvedName found;
         if (!machines::Resolve(model, ramKb, found, error))
+        {
+            // The planes' hint names their route; here the names are in the reference
+            const size_t hint = error.find(" (GET /api/");
+            if (hint != std::string::npos)
+                error = error.substr(0, hint) + " (unreal-runner --help names them)";
             return refuse(kExitUsage, error);
+        }
         if (found.kind == machines::NameKind::ZxPoly)
             return refuse(kExitUsage, "ZX-Poly configurations are not run by unreal-runner");
         modelName = found.name;
@@ -783,6 +789,8 @@ int Run(const Options& o, std::ostream& out, std::ostream& err)
     }
     else if (!report.error.empty())
         return fail(kExitIo, "io", report.error);
+    else if (report.failure.op == "input")  // --keys names a key the machine does not have: a usage error
+        return fail(kExitUsage, "invalid", "--keys: " + report.failure.message);
     else if (report.failure.op == "run_until" || (report.failure.op == "run" && o.untilPc))
     {
         outcome.code = kExitNotMet;

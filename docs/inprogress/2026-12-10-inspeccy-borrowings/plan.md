@@ -1,7 +1,7 @@
 # Inspeccy borrowings: plan
 
 Design: [README.md](README.md). Every step lands with its tests, its plane docs and, for hot-path steps, its A/B
-table in the feature document. State: `todo` / `in progress` / `done`. Steps 1-13 and 16 landed on master on 2026-12-11; 15 was built on 2026-12-12 (branch `unreal-runner`); 14 stays deferred.
+table in the feature document. State: `todo` / `in progress` / `done`. Steps 1-13 and 16 landed on master on 2026-12-11; 15 landed on 2026-12-12; 14 stays deferred.
 
 | Step | Feature | What | Depends on | Hot path | State |
 |:--|:--|:--|:--|:--|:--|
@@ -20,7 +20,7 @@ table in the feature document. State: `todo` / `in progress` / `done`. Steps 1-1
 | 12 | F5 | Peephole analyzer: classifier, sites, pairs, report, replay mode | — | analyzer-on only | done (off: no subscriber; on: +8 % host instructions a frame; [05 §7](05-peephole-hints.md#7-implementation-step-12-2026-12-11)) |
 | 13 | F8 | Skill package + installer + link test; agent A/B (POC 057 harness) | 5, 3, 2 | no | done (A/B: skills no worse, [08 §5](08-agent-skills.md#5-agent-ab-2026-12-11)) |
 | 14 | F9 | Deferred: decide when a project asks for it | — | no | todo |
-| 15 | F1 | Qt-free one-shot runner: `unreal-runner` in `apps/unreal-runner/` (built on the owner's ask, 2026-12-12), start-up and memory first; `Screen::SetPresentRing` opt-out in the core | 5 | no: the ring opt-out is off by default | done (branch `unreal-runner`; [01 Implementation](01-headless-runner.md#implementation-2026-12-12)) |
+| 15 | F1 | Qt-free one-shot runner: `unreal-runner` in `apps/unreal-runner/` (built on the owner's ask, 2026-12-12), start-up and memory first; `Screen::SetPresentRing` opt-out in the core | 5 | no: the ring opt-out is off by default | done (landed on master 2026-12-12; [01 Implementation](01-headless-runner.md#implementation-2026-12-12)) |
 | 16 | all | Field trials on real games and demos, faults found fixed, recipes ([10](10-field-trials.md)) | 1-13 | no | done (6 faults fixed, 6 recipes; [10 §3](10-field-trials.md#3-trial-log)) |
 
 ## Order

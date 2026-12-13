@@ -234,6 +234,10 @@ TEST(UnrealRunner_Test, InputAndOutputErrors)
     const std::string sna = WriteSna("unknown.sna", {0x18, 0xFE});
     EXPECT_EQ(RunArgs({sna, "--frames", "1", "--model", "NO-SUCH-MODEL", "--out-dir", dir}).code, runner::kExitUsage);
     EXPECT_EQ(RunArgs({sna, "--frames", "1", "--no-status", "--checkpoint", sna}).code, runner::kExitUsage);
+    // A key name the machine does not know is a usage error, found when the input is queued
+    const RunResult badKey = RunArgs({sna, "--frames", "5", "--keys", "1:NOSUCHKEY", "--out-dir", dir});
+    EXPECT_EQ(badKey.code, runner::kExitUsage) << badKey.err;
+    EXPECT_EQ(Member(*Member(badKey.status, "exit"), "reason")->s, "invalid");
 }
 
 TEST(UnrealRunner_Test, PlanPassesAndFails)

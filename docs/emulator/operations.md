@@ -4,6 +4,9 @@ This document provides a comprehensive reference of all supported emulator opera
 
 Environment variables that change how the emulator, the tests and the tools run: [environment-variables.md](environment-variables.md).
 
+One-shot runs with no window, server or session (a file, a budget or a test plan, then files and an exit code):
+[unreal-runner](tools/unreal-runner.md).
+
 ## Core Operations Reference Table
 
 | **Category** | **Operation** | **CLI Command** | **API Method** | **Lua Interface** | **Python Interface** | **WebAPI Endpoint** | **Description** |

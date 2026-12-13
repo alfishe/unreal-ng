@@ -423,8 +423,9 @@ Usage: unreal-runner [options] [file ...]
   A file is a snapshot, a tape or a disk by its extension (as --snapshot / --tape / --disk).
 
 Machine:
-  --model NAME           a model (48K, 128K, PENTAGON, ...); default: the snapshot's, PENTAGON for a disk, else the
-                         config default
+  --model NAME           a model: 48K, 128K, PLUS2, PLUS2A, PLUS3, PENTAGON, P2666, SCORPION, PROFSCORP, GMX,
+                         PROFI, PROFI3, ATM450, ATM710, ATM3 (ZX-Evo), TSL (TSCONF), NEXT, SPRINTER,
+                         or a machine variant; default: the snapshot's, PENTAGON for a disk, else the config default
   --ram KB               the RAM size where the model has several
   --data-dir DIR         where configs/ and rom/ are when they are not beside the binary (also UNREAL_DATA_DIR)
 Media:
