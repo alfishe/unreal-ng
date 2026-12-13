@@ -1,8 +1,9 @@
-// The inputs the libFuzzer targets of the core's loaders (core/fuzz) once crashed or hung on, through the same entry, in
-// every run of core-tests: testdata/fuzz/core/<target>/<input>, one folder per target (core/fuzz/fuzzone.h). A sanitizer
-// build reports what a plain one only survives by luck. New inputs: core/fuzz/README.md.
+// The inputs the libFuzzer targets of the core's loaders (core/tests/fuzz) once crashed or hung on, through the same
+// entry, in every run of core-tests: testdata/fuzz/core/<target>/<input>, one folder per target
+// (core/tests/fuzz/fuzzone.h). A sanitizer build reports what a plain one only survives by luck. New inputs:
+// core/tests/fuzz/README.md.
 
-#include "../../fuzz/fuzzone.h"
+#include "../fuzz/fuzzone.h"
 #include "_helpers/testpathhelper.h"
 
 #include <gtest/gtest.h>

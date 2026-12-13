@@ -9,7 +9,7 @@
 // made weak). Every 64 steps and at the end every image must be consistent: each
 // indexed ID and data field inside its own track stream, at most 86 cylinders.
 //
-// Two sources: the libFuzzer targets wd1793 / upd765 (core/fuzz/fuzzone.h) take the choices from their input, so
+// Two sources: the libFuzzer targets wd1793 / upd765 (core/tests/fuzz/fuzzone.h) take the choices from their input, so
 // coverage guides them; the long-tier tests (core/tests/emulator/io/fdc/*_fuzz_test.cpp) from a seeded mt19937.
 
 #include <cstddef>

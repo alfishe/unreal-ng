@@ -1,9 +1,9 @@
 #pragma once
 
 // One fuzz input through a format driver of unreal-disk and the file systems on what it built: the entry of the
-// libFuzzer targets (fuzz/fuzzer.cpp, one executable per target) and of the replay of their saved inputs in
+// libFuzzer targets (tests/fuzz/fuzzer.cpp, one executable per target) and of the replay of their saved inputs in
 // unreal-disk-tests (tests/fuzzreplay_test.cpp). An input may make the driver refuse it; it must not crash, hang,
-// leak or read out of bounds. Build and run: fuzz/README.md.
+// leak or read out of bounds. Build and run: tests/fuzz/README.md.
 
 #include <cstddef>
 #include <cstdint>

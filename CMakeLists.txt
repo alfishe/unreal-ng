@@ -433,12 +433,13 @@ if (TESTS)
 endif (TESTS)
 
 # ========================================
-# libFuzzer targets of the loaders (Opt-in, clang): unreal-core-fuzz-<target> (core/fuzz) and unreal-disk-fuzz-<target>
-# (core/src/3rdparty/unreal-disk/fuzz). Configure with -DSANITIZE=address,undefined,fuzzer-no-link: core/fuzz/README.md
+# libFuzzer targets of the loaders (Opt-in, clang): unreal-core-fuzz-<target> (core/tests/fuzz) and
+# unreal-disk-fuzz-<target> (core/src/3rdparty/unreal-disk/tests/fuzz). Configure with
+# -DSANITIZE=address,undefined,fuzzer-no-link: core/tests/fuzz/README.md
 # ========================================
 option(UNREAL_FUZZ "Build the libFuzzer targets of the loaders (clang)" OFF)
 if (UNREAL_FUZZ)
-	add_subdirectory(core/fuzz)
+	add_subdirectory(core/tests/fuzz)
 endif (UNREAL_FUZZ)
 
 # ========================================

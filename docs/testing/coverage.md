@@ -22,7 +22,7 @@ fuzzing minutes.
   the automation), no Qt.
 - `cmake-build-coverage-fuzz`: the same with `-DUNREAL_FUZZ=ON -DSANITIZE=fuzzer-no-link` and the automation off
   (drogon's configure checks fail under `fuzzer-no-link`). No ASan / UBSan: coverage only; faults are the business
-  of `tools/fuzz/run.py` ([`core/fuzz/README.md`](../../core/fuzz/README.md)).
+  of `tools/fuzz/run.py` ([`core/tests/fuzz/README.md`](../../core/tests/fuzz/README.md)).
 - The tests: core-tests (sharded, `--filter` narrows it) and unreal-disk-tests.
 - The fuzz inputs, `-runs=0`, of every target: `scratch/fuzz/<target>/{corpus,seeds}` (shared with
   `tools/fuzz/run.py`: its corpora count here) and `testdata/fuzz/`. `--fuzz-minutes N` fuzzes every target N minutes

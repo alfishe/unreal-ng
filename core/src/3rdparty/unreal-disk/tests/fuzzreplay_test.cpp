@@ -1,6 +1,6 @@
 // The inputs the libFuzzer targets (fuzz/) once crashed or hung on, through the same entry, in every run of
-// unreal-disk-tests: testdata/fuzz/unreal-disk/<target>/<input>, one folder per target (fuzz/fuzzone.h). A sanitizer
-// build reports what a plain one only survives by luck. New inputs: fuzz/README.md.
+// unreal-disk-tests: testdata/fuzz/unreal-disk/<target>/<input>, one folder per target (tests/fuzz/fuzzone.h). A
+// sanitizer build reports what a plain one only survives by luck. New inputs: tests/fuzz/README.md.
 
 #include "fuzzone.h"
 #include "testdata.h"

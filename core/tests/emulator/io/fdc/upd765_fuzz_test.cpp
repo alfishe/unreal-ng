@@ -1,4 +1,4 @@
-#include "../../../../fuzz/fdcfuzz.h"
+#include "../../../fuzz/fdcfuzz.h"
 #include "_helpers/fdcfuzzseeds.h"
 #include "_helpers/testtier.h"
 
@@ -8,8 +8,8 @@
 /// replay and tracing: UNREAL_FDC_FUZZ_*, docs/emulator/environment-variables.md).
 ///
 /// Random port traffic through #2FFD (main status), #3FFD (data) and the motor bit of #1FFD from seeded choices, the
-/// steps of core/fuzz/fdcfuzz.h (the libFuzzer target upd765 takes the same steps from its input). Run it in an ASan
-/// build (tools/sanitize/configure.sh asan): a stray access then stops the run with a report.
+/// steps of core/tests/fuzz/fdcfuzz.h (the libFuzzer target upd765 takes the same steps from its input). Run it in an
+/// ASan build (tools/sanitize/configure.sh asan): a stray access then stops the run with a report.
 
 /// Random port traffic over many seeds; a crash or an inconsistent image names its seed and step
 TEST(UPD765_Fuzz_Test, PortTrafficKeepsImagesConsistent)

@@ -238,7 +238,7 @@ TEST_F(LoaderZ80_Test, handleTruncatedV2Snapshot)
 }
 
 // A v3 file that names a page twice: the later block is the page, the earlier one is freed. The earlier buffer leaked
-// (LeakSanitizer, found by the libFuzzer target unreal-core-fuzz-z80; core/fuzz/README.md)
+// (LeakSanitizer, found by the libFuzzer target unreal-core-fuzz-z80; core/tests/fuzz/README.md)
 TEST_F(LoaderZ80_Test, aPageNamedTwiceTakesTheLaterBlock)
 {
     std::vector<uint8_t> file(30 + 2 + 54, 0);
@@ -266,7 +266,7 @@ TEST_F(LoaderZ80_Test, aPageNamedTwiceTakesTheLaterBlock)
 }
 
 // A v3 file that ends inside the extended header it declares is refused: the loader read the header's last byte (#1FFD)
-// past the end of the file (ASan, found by the libFuzzer target unreal-core-fuzz-z80; core/fuzz/README.md)
+// past the end of the file (ASan, found by the libFuzzer target unreal-core-fuzz-z80; core/tests/fuzz/README.md)
 TEST_F(LoaderZ80_Test, rejectV3EndingInsideItsHeader)
 {
     std::vector<uint8_t> file(30 + 2 + 54, 0);  // 86 bytes: room for a 54-byte extended header

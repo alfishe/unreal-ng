@@ -502,7 +502,7 @@ TEST_F(LoaderTZXLoad_Test, HardwareNoteNamesRecords)
 }
 
 // A type past the table's last group is unknown: the lookup walked off the end of the name table (ASan
-// global-buffer-overflow, found by the libFuzzer target unreal-core-fuzz-tzx; core/fuzz/README.md)
+// global-buffer-overflow, found by the libFuzzer target unreal-core-fuzz-tzx; core/tests/fuzz/README.md)
 TEST_F(LoaderTZXLoad_Test, HardwareTypePastTheTableIsUnknown)
 {
     TapeImage image = LoadBytes(TzxTapeBuilder()

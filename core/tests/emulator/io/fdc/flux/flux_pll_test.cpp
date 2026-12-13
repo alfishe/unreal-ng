@@ -44,7 +44,7 @@ TEST_F(FluxPll_Test, IdealTiming_MFM_SingleCells)
 
 // An interval of seconds (a damaged SCP or HFE stream) is the longest gap the PLL knows and leaves it locked on the
 // cells after it: its error times the gain overflowed 32 bits (UBSan, found by the libFuzzer target
-// unreal-disk-fuzz-scp; core/fuzz/README.md)
+// unreal-disk-fuzz-scp; core/tests/fuzz/README.md)
 TEST_F(FluxPll_Test, AnIntervalOfSecondsIsOneLongGap)
 {
     std::vector<uint32_t> intervals = {4000000000u, 2000, 2000, 2000, 2000};

@@ -73,7 +73,7 @@ target_link_libraries(zxdisk PRIVATE unreal-disk)
 target_compile_options(zxdisk PRIVATE ${UNREAL_DISK_WARNINGS})
 
 # libFuzzer targets (clang only, standalone or embedded): unreal-disk-fuzz-<target>, one per format driver and one for
-# hard disks, each on its own instrumented copy of the library (fuzzer coverage, ASan, UBSan). fuzz/README.md
+# hard disks, each on its own instrumented copy of the library (fuzzer coverage, ASan, UBSan). tests/fuzz/README.md
 option(UNREAL_DISK_FUZZ "Build the libFuzzer targets unreal-disk-fuzz-*" OFF)
 if (UNREAL_DISK_FUZZ)
     if (NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -81,15 +81,16 @@ if (UNREAL_DISK_FUZZ)
     endif()
     set(UNREAL_DISK_FUZZ_FLAGS -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g)
     get_target_property(UNREAL_DISK_SOURCES unreal-disk SOURCES)
-    add_library(unreal-disk-fuzzlib STATIC ${UNREAL_DISK_SOURCES} fuzz/fuzzone.cpp)
-    target_include_directories(unreal-disk-fuzzlib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/fuzz)
+    add_library(unreal-disk-fuzzlib STATIC ${UNREAL_DISK_SOURCES} tests/fuzz/fuzzone.cpp)
+    target_include_directories(unreal-disk-fuzzlib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz)
     target_include_directories(unreal-disk-fuzzlib PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_options(unreal-disk-fuzzlib PRIVATE ${UNREAL_DISK_WARNINGS} -fsanitize=fuzzer-no-link ${UNREAL_DISK_FUZZ_FLAGS})
-    file(STRINGS fuzz/fuzzone.h UNREAL_DISK_FUZZ_LINE REGEX "^    X\\(")
+    file(STRINGS tests/fuzz/fuzzone.h UNREAL_DISK_FUZZ_LINE REGEX "^    X\\(")
     string(REGEX MATCHALL "X\\(([a-z0-9]+)\\)" UNREAL_DISK_FUZZ_ITEMS "${UNREAL_DISK_FUZZ_LINE}")
     foreach (item ${UNREAL_DISK_FUZZ_ITEMS})
         string(REGEX REPLACE "X\\(([a-z0-9]+)\\)" "\\1" target "${item}")
-        add_executable(unreal-disk-fuzz-${target} fuzz/fuzzer.cpp)
+        add_executable(unreal-disk-fuzz-${target} tests/fuzz/fuzzer.cpp)
         target_compile_definitions(unreal-disk-fuzz-${target} PRIVATE UNREAL_DISK_FUZZ_TARGET=${target})
         target_compile_options(unreal-disk-fuzz-${target} PRIVATE ${UNREAL_DISK_WARNINGS} ${UNREAL_DISK_FUZZ_FLAGS})
         target_link_libraries(unreal-disk-fuzz-${target} PRIVATE unreal-disk-fuzzlib)
@@ -108,9 +109,10 @@ function(unrealdisk_add_tests)
     endif()
     file(GLOB UNREAL_DISK_TEST_SOURCES ${UNREAL_DISK_DIR}/tests/*.cpp)
     # fuzzone.cpp: the libFuzzer targets' entry, which tests/fuzzreplay_test.cpp runs their saved inputs through
-    add_executable(unreal-disk-tests ${UNREAL_DISK_TEST_SOURCES} ${UNREAL_DISK_DIR}/fuzz/fuzzone.cpp)
+    add_executable(unreal-disk-tests ${UNREAL_DISK_TEST_SOURCES} ${UNREAL_DISK_DIR}/tests/fuzz/fuzzone.cpp)
     target_link_libraries(unreal-disk-tests PRIVATE unreal-disk gtest)
-    target_include_directories(unreal-disk-tests PRIVATE ${UNREAL_DISK_DIR}/src ${UNREAL_DISK_DIR}/tests ${UNREAL_DISK_DIR}/fuzz)
+    target_include_directories(unreal-disk-tests PRIVATE ${UNREAL_DISK_DIR}/src ${UNREAL_DISK_DIR}/tests
+        ${UNREAL_DISK_DIR}/tests/fuzz)
     get_filename_component(UNREAL_DISK_REPO_TESTDATA ${UNREAL_DISK_DIR}/../../../../testdata ABSOLUTE)
     # Only testpaths.cpp sees the absolute path: on the whole target it made every test object differ per checkout,
     # and a new worktree or clone compiled all of them again instead of taking them from the shared compiler cache

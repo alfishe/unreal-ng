@@ -9,7 +9,7 @@ Targets: the disk formats of unreal-disk (unreal-disk-fuzz-<target>: trd scl hob
 mb02 mdos hfe scp hdd) and the core's loaders (unreal-core-fuzz-<target>: tap tzx rzx spg zxp nex szx without a
 machine; sna z80 szxload nexload spgload into machines made once per process; wd1793 upd765: port traffic into the
 floppy controllers, no seed files, inputs up to 4 KB). The entries:
-core/src/3rdparty/unreal-disk/fuzz/fuzzone.h, core/fuzz/fuzzone.h. Guide: core/fuzz/README.md.
+core/src/3rdparty/unreal-disk/tests/fuzz/fuzzone.h, core/tests/fuzz/fuzzone.h. Guide: core/tests/fuzz/README.md.
 
 The build directory is cmake-build-fuzz of this checkout: clang, -DSANITIZE=address,undefined,fuzzer-no-link,
 -DUNREAL_FUZZ=ON, no automation and no Qt (the loaders need neither), built with tools/build/build.sh. Linux: clang
@@ -55,7 +55,7 @@ SEEDS = {
     'tap': ['*.tap'], 'tzx': ['*.tzx'], 'rzx': ['*.rzx'], 'spg': ['*.spg'], 'zxp': ['*.zxp'], 'nex': ['*.nex'],
     'szx': ['*.szx'], 'sna': ['*.sna'], 'z80': ['*.z80'], 'szxload': ['*.szx'], 'nexload': ['*.nex'],
     'spgload': ['*.spg'],
-    'wd1793': [], 'upd765': [],  # the input is port traffic (core/fuzz/fdcfuzz.h): libFuzzer starts from nothing
+    'wd1793': [], 'upd765': [],  # the input is port traffic (core/tests/fuzz/fdcfuzz.h): libFuzzer starts from nothing
 }
 # The input length of the targets whose input is not a file: a step takes a few bytes, 4 KB is a run of ~1000 steps
 STREAM_LEN = {'wd1793': 4096, 'upd765': 4096}

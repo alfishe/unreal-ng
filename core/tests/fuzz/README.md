@@ -7,7 +7,7 @@ read out of bounds (ASan and UBSan watch every run).
 
 | Targets | Entry | Executables |
 |---------|-------|-------------|
-| `trd scl hobeta fdi udi td0 dsk mgt img rawpc pro mb02 mdos hfe scp hdd` | [`unreal-disk/fuzz/fuzzone.h`](../src/3rdparty/unreal-disk/fuzz/fuzzone.h) | `unreal-disk-fuzz-<target>` |
+| `trd scl hobeta fdi udi td0 dsk mgt img rawpc pro mb02 mdos hfe scp hdd` | [`unreal-disk/tests/fuzz/fuzzone.h`](../../src/3rdparty/unreal-disk/tests/fuzz/fuzzone.h) | `unreal-disk-fuzz-<target>` |
 | `tap tzx rzx spg zxp nex szx`, into machines `sna z80 szxload nexload spgload` | [`fuzzone.h`](fuzzone.h) | `unreal-core-fuzz-<target>` |
 | controllers `wd1793 upd765` | [`fdcfuzz.h`](fdcfuzz.h) through [`fuzzone.h`](fuzzone.h) | `unreal-core-fuzz-<target>` |
 
@@ -33,7 +33,7 @@ the Beta 128 ports, three TR-DOS disks, or (one input in four) the MGT +D's WD17
 controller, drives and images anew. Every 64 steps and at the end each image must hold its sector index inside its
 own track streams and at most 86 cylinders; one that does not aborts with what broke. The same steps, from a seeded
 mt19937 instead of an input, are the long-tier tests `WD1793_Fuzz_Test` and `UPD765_Fuzz_Test` (seeds:
-`UNREAL_FDC_FUZZ_*`, [environment variables](../../docs/emulator/environment-variables.md)). These targets have no
+`UNREAL_FDC_FUZZ_*`, [environment variables](../../../docs/emulator/environment-variables.md)). These targets have no
 seed files: libFuzzer starts from nothing, inputs up to 4 KB (about a thousand steps).
 
 ## Running
