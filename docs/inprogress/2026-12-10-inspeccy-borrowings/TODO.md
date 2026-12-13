@@ -26,4 +26,5 @@ source; this list follows it). Landed on master on 2026-12-11 (all but the defer
   - a data label (the 128K ROM's work area: `STRIP2`, `OLDAF`) no longer names a code address in the `irq`,
     peephole and profile reports (`LabelManager::CodeWhere`, `LabelManager_test.CodeWhereNamesCodeNotData`); the
     ROM's paging routines there are code labels and still name what sits at their addresses
-- Deferred: 14 (F9 asm layout), 15 (F1 Qt-free `unreal-run`)
+- Deferred: 14 (F9 asm layout)
+- 15 (F1): landed on master as `unreal-runner` on 2026-12-12; the design items it does not cover yet are listed in [01 Implementation](01-headless-runner.md#implementation-2026-12-12)

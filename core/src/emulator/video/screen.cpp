@@ -1181,6 +1181,10 @@ void Screen::DeallocateFramebuffer()
 
 void Screen::ResizePresentSlotsLocked(std::unique_lock<std::mutex>& lock, size_t size)
 {
+    // No ring (SetPresentRing(false)): no slots, so the latch at every frame end copies nothing
+    _presentRingOff = !PresentRing();
+    if (_presentRingOff)
+        size = 0;
     WaitSlotUnpinnedLocked(lock, PRESENT_SLOTS);
     for (size_t i = 0; i < PRESENT_SLOTS; i++)
     {
@@ -1313,6 +1317,8 @@ void Screen::ServeLiveRequest()
 bool Screen::SnapshotPresented(FrameSnapshot& out)
 {
     std::lock_guard<std::mutex> lock(_presentMutex);
+    if (_presentRingOff)
+        return CaptureCurrentFrame(out);  // no ring: the frame as drawn (SetPresentRing)
     size_t index = 0;
     const uint8_t* slot = PresentedSlotLocked(&index);
     if (!slot)
@@ -2081,6 +2087,17 @@ bool Screen::CopyPresentedFramebuffer(uint8_t* dst, size_t dstSize, PictureGeome
     size_t size = 0;
     {
         std::lock_guard<std::mutex> lock(_presentMutex);
+        if (_presentRingOff)
+        {
+            // No ring (SetPresentRing): the frame as drawn
+            FrameSnapshot frame;
+            if (!CaptureCurrentFrame(frame) || dstSize < frame.pixels.size())
+                return false;
+            std::memcpy(dst, frame.pixels.data(), frame.pixels.size());
+            if (geometry != nullptr)
+                *geometry = frame.geometry;
+            return true;
+        }
         if (dstSize < _presentBufferSize)
             return false;
         slot = PresentedSlotLocked(&index);

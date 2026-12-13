@@ -1748,6 +1748,17 @@ const TMemModel* Config::FindModelByShortName(const std::string& shortName)
 	return nullptr;
 }
 
+bool Config::IsModelAlias(const std::string& name, MEM_MODEL model)
+{
+	for (const ModelAlias& alias : model_aliases)
+	{
+		if (alias.Model == model && name.size() == strlen(alias.Name) &&
+			StringHelper::CompareCaseInsensitive(name.c_str(), alias.Name, name.size()) == 0)
+			return true;
+	}
+	return false;
+}
+
 const TMemModel* Config::FindModelByEnum(MEM_MODEL model)
 {
 	for (uint8_t i = 0; i < N_MM_MODELS; i++)

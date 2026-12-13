@@ -86,7 +86,10 @@ bool Resolve(const std::string& name, uint32_t ramKb, ResolvedName& out, std::st
     }
 
     const TMemModel* model = Config::FindModelByShortName(name);
-    if (model == nullptr || model->ShortName == nullptr || !SameName(name, model->ShortName))
+    // The whole name: a short name or one of its aliases (TSCONF, PROFI5), never a prefix
+    const bool whole = model != nullptr && model->ShortName != nullptr &&
+                       (SameName(name, model->ShortName) || Config::IsModelAlias(name, model->Model));
+    if (!whole)
     {
         error = "Unknown model '" + name + "'" + kListHint;
         return false;

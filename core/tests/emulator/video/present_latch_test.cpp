@@ -347,3 +347,50 @@ TEST_F(PresentLatch_Test, PlaneB_PresentedCopyFollowsPresentedFrame)
 }
 
 /// endregion </Plane B across threads>
+
+/// region <No present ring (Screen::SetPresentRing)>
+
+/// A process with no presenter (unreal-runner) turns the ring off before creating its machine: the latch copies
+/// nothing, and the presented-frame readers serve the frame as drawn
+TEST(PresentRingOff_Test, PresentedReadersServeTheFrameAsDrawn)
+{
+    Screen::SetPresentRing(false);
+    Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator("PENTAGON", LoggerLevel::LogError);
+    Screen::SetPresentRing(true);  // only this machine: the next ones get the ring again
+    ASSERT_NE(emulator, nullptr);
+    Screen* screen = emulator->GetContext()->pScreen;
+    FramebufferDescriptor& fb = screen->GetFramebufferDescriptor();
+    ASSERT_NE(fb.memoryBuffer, nullptr);
+
+    memset(fb.memoryBuffer, 0x11, fb.memoryBufferSize);
+    screen->LatchFramebuffer();
+    memset(fb.memoryBuffer, 0x22, fb.memoryBufferSize);  // drawn after the latch: still what the readers get
+
+    std::vector<uint8_t> out(fb.memoryBufferSize, 0);
+    PictureGeometry geometry;
+    ASSERT_TRUE(screen->CopyPresentedFramebuffer(out.data(), out.size(), &geometry));
+    EXPECT_EQ(out.front(), 0x22);
+    EXPECT_EQ(out.back(), 0x22);
+    EXPECT_EQ(static_cast<size_t>(geometry.stride) * geometry.height, fb.memoryBufferSize);
+    FrameSnapshot snapshot;
+    ASSERT_TRUE(screen->SnapshotPresented(snapshot));
+    ASSERT_EQ(snapshot.pixels.size(), fb.memoryBufferSize);
+    EXPECT_EQ(snapshot.pixels.front(), 0x22);
+    EXPECT_FALSE(screen->CopyPresentedFramebuffer(out.data(), out.size() - 1)) << "a short buffer is refused";
+    EmulatorTestHelper::CleanupEmulator(emulator);
+
+    // The default is back: a machine created now latches into its ring
+    Emulator* ringed = EmulatorTestHelper::CreateStandardEmulator("PENTAGON", LoggerLevel::LogError);
+    ASSERT_NE(ringed, nullptr);
+    Screen* ringedScreen = ringed->GetContext()->pScreen;
+    FramebufferDescriptor& ringedFb = ringedScreen->GetFramebufferDescriptor();
+    memset(ringedFb.memoryBuffer, 0x11, ringedFb.memoryBufferSize);
+    ringedScreen->LatchFramebuffer();
+    memset(ringedFb.memoryBuffer, 0x22, ringedFb.memoryBufferSize);
+    std::vector<uint8_t> latched(ringedFb.memoryBufferSize, 0);
+    ASSERT_TRUE(ringedScreen->CopyPresentedFramebuffer(latched.data(), latched.size()));
+    EXPECT_EQ(latched.front(), 0x11);
+    EmulatorTestHelper::CleanupEmulator(ringed);
+}
+
+/// endregion </No present ring>

@@ -1,6 +1,51 @@
-# F1. `unreal-run`: a Qt-free one-shot runner (deferred)
+# F1. `unreal-run`: a Qt-free one-shot runner
 
-Part of [Inspeccy borrowings](README.md). **Deferred** (owner decision, 2026-12-10). No hot-path change.
+Part of [Inspeccy borrowings](README.md). Deferred on 2026-12-10, then **built** on the owner's ask on 2026-12-12 as
+`unreal-runner` in `apps/unreal-runner/`. Reference: [unreal-runner.md](../../emulator/tools/unreal-runner.md).
+No hot-path change.
+
+## Implementation (2026-12-12)
+
+The owner asked for a headless client in `apps/`, optimized for memory and start-up speed, without breaking the core.
+
+**What was built:**
+- The runner's options and the run are a library (`unreal-runner-lib`); the binary and the tests link it.
+- The budget becomes a test plan (F2): `run_frames`, `run` (with `until_pc`) or `run_until`. A budget past one
+  step's limit becomes a `repeat`.
+- A second plan reads the end state and writes the screenshot and the checkpoint. The plan engine does the work and
+  its output policy, so the runner adds no run or output code of its own.
+
+| Design item | State |
+|:--|:--|
+| Name and place | `unreal-runner` (the owner's name), `apps/unreal-runner/`, built by default (`UNREAL_RUNNER`), no Qt |
+| Machine: `--model`, `--ram`, `--data-dir` | done; `--config-override` not done |
+| Media: `--snapshot`, `--tape`, `--disk F[:drive]`, autostart | done (a disk boots TR-DOS, a tape gets `LOAD ""` through the command typer on the runner's thread); `--resume` with its sidecar not done |
+| Budgets: `--tstates`, `--frames`, `--seconds`, `--until-pc ADDR[@page]`, `--until-text`, `--until-screen stable[:N]`, `--max-frames` | done; `--until-if` added (the frame-watch condition) |
+| Input: `--keys` | done; `--type` not done |
+| Symbols: `--labels` | done; `--sld`, `--listing` not done |
+| Outputs: `--out-dir`, `--status`, `--screenshot`, `--checkpoint`, `--audio`, `--no-status` | done; `--video`, `--frames-out` not done |
+| Analysis flags (`--spans`, `--profile`, `--irq`, `--peephole`, `--invariants`) | not done: a `--plan` reaches the invariants (its `invariants` root) and the metrics (`irq:`, `span:`) |
+| Plans: `--plan`, `--plan-out` | done |
+| Tooling: `--version`, `--help` | done; `--capabilities`, `--exit-codes inspeccy`, `--stop-on-reset` not done |
+| Exit codes 0, 1, 2, 3, 4, 9 (§4) | done; 7 (an invariant violation) is not separate: a plan's `fail` rule gives 9 |
+| Status document (§7) | done, without `cpu_load` and `screen`; adds `time.startup_ms` and `process.peak_rss_kb` |
+| Determinism (§8) | done: the RAM starts zeroed; a test compares two runs' screenshots and snapshots |
+
+**Start-up and memory** (measured; the table is in the reference):
+- Against `unreal-qt --headless --plan`: 0.05-0.09 s instead of 1.6-3.4 s, and 40-45 MB peak RSS instead of 280 MB.
+- One core change: `Screen::SetPresentRing(false)`, a process-wide opt-out that is on by default. It drops the
+  window's 12-frame present ring and the copy into it at every frame end:
+  - Pentagon start-up 56 to 42 ms;
+  - 3000 frames 2.8 to 2.2 s;
+  - peak RSS 45 to 40 MB.
+- Tried and dropped:
+  - **Sharing the OPL4 resampler tables between resamplers alike.** A MoonSound's four have four parameter sets,
+    so nothing was shared and nothing was gained.
+  - **A lazy MoonSound wave ROM fingerprint.** TTD reads it when the device registers, at machine creation.
+- Left as they are:
+  - The NeoGS flash hash. The persisted-flash path and the state report name it.
+  - Switching the sound off without `--audio`. About 20 % of a run, but the feature switch writes `features.ini` and
+    the cards still run.
 
 ## 0. Why deferred, and what is done instead
 

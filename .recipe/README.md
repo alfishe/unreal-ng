@@ -64,6 +64,7 @@ Whole BASIC programs go in as a listing, not keystrokes: `invoke_api` POST `/api
 | Screenshots, video | [media/agent-screenshot-view.md](media/agent-screenshot-view.md), [media/video-recording.md](media/video-recording.md) |
 | Symbols, listings, assembling | [analysis/symbols-listings-and-source-stepping.md](analysis/symbols-listings-and-source-stepping.md) |
 | Reverse engineering a whole program | [articles/game-reverse-pipeline.md](articles/game-reverse-pipeline.md) |
+| One command per case, no session: boot / reach / plan verdicts, mass runs, CI, bisect (`unreal-runner`) | [testing/one-shot-runner.md](testing/one-shot-runner.md) |
 | A specific model (Pentagon, Scorpion, Next, TS-Conf, Sprinter, ATM, Profi) | its file in [machines/](machines/) |
 | Anything else | [INDEX.md](INDEX.md) |
 
