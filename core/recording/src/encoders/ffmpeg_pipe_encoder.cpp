@@ -424,6 +424,8 @@ void FFmpegPipeEncoder::Stop()
 
     joinWithTimeout(_videoThread, true);
     _writerStartingSinceMs = 0;  // the writer is gone: nothing starts any more
+    // ffmpeg flushes its video encoder before it takes the rest of the sound
+    deadline = std::max(deadline, std::chrono::steady_clock::now() + std::chrono::milliseconds(FINALIZE_MS));
     joinWithTimeout(_audioThread, true);
 
     _isRecording = false;
@@ -671,7 +673,7 @@ void FFmpegPipeEncoder::videoWriterMain()
             if (_videoQueue.empty())
             {
                 if (_drainRequested)
-                    return;  // Graceful drain complete
+                    break;  // Graceful drain complete
                 continue;
             }
 
@@ -758,6 +760,11 @@ void FFmpegPipeEncoder::videoWriterMain()
         }
         _queueCond.notify_all();
     }
+
+    // End of this stream right away: an encoder with a delay (AV1, x265) reads the rest of the sound only after it,
+    // and the audio writer would wait for ffmpeg until Stop killed it
+    if (_videoPipe)
+        _videoPipe->close();
 }
 
 void FFmpegPipeEncoder::audioWriterMain()
@@ -783,7 +790,7 @@ void FFmpegPipeEncoder::audioWriterMain()
             if (_audioQueue.empty())
             {
                 if (_drainRequested)
-                    return;  // Graceful drain complete
+                    break;  // Graceful drain complete
                 continue;
             }
 
@@ -801,6 +808,10 @@ void FFmpegPipeEncoder::audioWriterMain()
 
         _queueCond.notify_all();
     }
+
+    // As above, for a video writer that is still draining
+    if (_audioPipe)
+        _audioPipe->close();
 }
 
 // ============================================================================
@@ -858,7 +869,6 @@ uint64_t FFmpegPipeEncoder::GetOutputFileSize() const
 
 namespace
 {
-#ifdef __linux__
 /// True when this ffmpeg runs these arguments to the end (a trial encode into the null muxer)
 bool FFmpegRuns(const std::string& ffmpeg, const std::vector<std::string>& args)
 {
@@ -873,6 +883,7 @@ bool FFmpegRuns(const std::string& ffmpeg, const std::vector<std::string>& args)
     return exitCode == 0;
 }
 
+#ifdef __linux__
 /// The render node VA-API encodes on with this encoder, empty when none: every build lists h264_vaapi / hevc_vaapi,
 /// whatever the card, and a laptop has an Intel and an NVIDIA node with the driver on one. A trial of a few frames
 /// per node; cached per ffmpeg and encoder
@@ -1045,11 +1056,28 @@ std::string FFmpegPipeEncoder::resolveVideoEncoder(const EncoderConfig& config, 
 
     if (codec == "av1")
     {
-        if (FFmpegProbe::isEncoderAvailable("libaom-av1", _ffmpegPath))
-            return "libaom-av1";
+        // Only newer GPUs encode AV1 although every build lists the encoders: a trial of a few frames decides
+        auto trial = [this](const std::string& encoder) {
+            return FFmpegProbe::isEncoderAvailable(encoder, _ffmpegPath) &&
+                   FFmpegRuns(_ffmpegPath, {"-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=size=320x256:rate=10",
+                                            "-frames:v", "3", "-pix_fmt", "yuv420p", "-c:v", encoder, "-f", "null", "-"});
+        };
+#ifdef __linux__
+        if (hwInfo.vaapi && FFmpegProbe::isEncoderAvailable("av1_vaapi", _ffmpegPath))
+        {
+            _vaapiDevice = VaapiRenderNode(_ffmpegPath, "av1_vaapi");
+            if (!_vaapiDevice.empty())
+                return "av1_vaapi";
+        }
+#endif
+        if (hwInfo.nvenc && trial("av1_nvenc"))
+            return "av1_nvenc";
+        if (hwInfo.qsv && trial("av1_qsv"))
+            return "av1_qsv";
+        // SVT-AV1 keeps up with an emulator, libaom mostly does not
         if (FFmpegProbe::isEncoderAvailable("libsvtav1", _ffmpegPath))
             return "libsvtav1";
-        return "libx264"; // Fallback
+        return "libaom-av1";
     }
 
     // Default
@@ -1332,6 +1360,25 @@ void FFmpegPipeEncoder::appendVideoCodecArgs(std::vector<std::string>& args, con
                 args.push_back(std::to_string(crf));
                 args.push_back("-b:v");
                 args.push_back("0");
+            }
+        }
+
+        if (videoEncoder == "libsvtav1" || videoEncoder == "libaom-av1")
+        {
+            if (videoEncoder == "libsvtav1")
+            {
+                args.push_back("-preset");
+                args.push_back(config.qualityPreset >= 8 ? "8" : "10");
+            }
+            else
+            {
+                args.insert(args.end(), {"-usage", "realtime", "-cpu-used", "8", "-row-mt", "1"});
+            }
+            if (config.videoBitrate == 0)
+            {
+                args.insert(args.end(), {"-crf", config.qualityPreset >= 8 ? "26" : "32"});
+                if (videoEncoder == "libaom-av1")
+                    args.insert(args.end(), {"-b:v", "0"});
             }
         }
 

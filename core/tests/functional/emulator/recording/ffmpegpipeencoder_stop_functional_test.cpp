@@ -125,6 +125,45 @@ TEST_F(FFmpegPipeEncoderStop_Functional, StopWhileFFmpegStarts_FinishesTheFile)
     RecordAndStop(false);
 }
 
+/// An encoder with a delay takes the rest of the sound only after the picture ends: Stop must end each stream as
+/// soon as it is written, or ffmpeg and the sound writer wait for each other until ffmpeg is killed
+TEST_F(FFmpegPipeEncoderStop_Functional, DelayingEncoderWithSound_FinishesTheFile)
+{
+    if (!FFmpegProbe::isEncoderAvailable("libsvtav1", _ffmpeg))
+        GTEST_SKIP() << "this ffmpeg has no libsvtav1";
+    constexpr uint32_t width = 320, height = 240;
+    constexpr int frames = 100;
+    _file = TestPathHelper::GetUniqueTestScratchPath("ffmpeg-stop-av1") + ".mkv";
+    EncoderConfig config;
+    config.videoWidth = width;
+    config.videoHeight = height;
+    config.videoCodec = "av1";
+    config.useHardwareAccel = false;
+    config.audioSampleRate = 44100;
+    config.audioChannels = 2;
+    config.ffmpegPath = _ffmpeg;
+
+    FFmpegPipeEncoder encoder;
+    encoder.setBlocking(true);
+    ASSERT_TRUE(encoder.Start(_file, config)) << encoder.GetLastError();
+    std::vector<uint8_t> picture(static_cast<size_t>(width) * height * 4, 0xFF);
+    FramebufferDescriptor frame;
+    frame.videoMode = M_ZX48;
+    frame.width = static_cast<uint16_t>(width);
+    frame.height = static_cast<uint16_t>(height);
+    frame.memoryBuffer = picture.data();
+    frame.memoryBufferSize = picture.size();
+    const std::vector<int16_t> sound(882 * 2, 1000);
+    for (int i = 0; i < frames; i++)
+    {
+        encoder.OnVideoFrame(frame, i / 50.0);
+        encoder.OnAudioSamples(sound.data(), sound.size(), i / 50.0);
+    }
+    encoder.Stop();
+    ASSERT_TRUE(encoder.GetLastError().empty()) << encoder.GetLastError() << "\n" << encoder.getDiagnostics();
+    EXPECT_EQ(CountFrames(_file, width, height), static_cast<size_t>(frames)) << encoder.getDiagnostics();
+}
+
 TEST_F(FFmpegPipeEncoderStop_Functional, StopWhileTheSegmentsFFmpegStarts_FinishesTheFile)
 {
     RecordAndStop(true);

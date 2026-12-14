@@ -4,30 +4,66 @@
 
 namespace
 {
-// Half-band filter coefficients for 2x upsampling
-// 48-tap linear phase FIR, optimized for audio with >100dB stopband rejection
-const float HALFBAND_FILTER[48] = {
-    -0.000012f,  0.000000f,  0.000045f,  0.000000f, -0.000127f,  0.000000f,
-     0.000298f,  0.000000f, -0.000608f,  0.000000f,  0.001118f,  0.000000f,
-    -0.001907f,  0.000000f,  0.003075f,  0.000000f, -0.004752f,  0.000000f,
-     0.007110f,  0.000000f, -0.010404f,  0.000000f,  0.015063f,  0.000000f,
-    -0.021863f,  0.000000f,  0.032561f,  0.000000f, -0.051949f,  0.000000f,
-     0.098609f,  0.000000f, -0.315924f,  0.500000f,  0.315924f,  0.000000f,
-    -0.098609f,  0.000000f,  0.051949f,  0.000000f, -0.032561f,  0.000000f,
-     0.021863f,  0.000000f, -0.015063f,  0.000000f,  0.010404f,  0.000000f
-};
+double BesselI0(double x)
+{
+    double sum = 1.0, term = 1.0;
+    for (int k = 1; k < 32; k++)
+    {
+        term *= (x * x) / (4.0 * k * k);
+        sum += term;
+    }
+    return sum;
+}
+
+// Half-band low-pass for 2x upsampling: Kaiser windowed sinc of taps - 1 coefficients (the last one is zero padding).
+// It is symmetric around an odd center index, so the odd phase of Upsample2x is a pure delay.
+std::vector<float> HalfbandFilter(size_t taps)
+{
+    constexpr double PI = 3.14159265358979323846;
+    constexpr double BETA = 7.0;  // about 70 dB of stopband rejection
+    const int center = static_cast<int>(taps) / 2 - 1;
+    std::vector<float> h(taps, 0.0f);
+    double sides = 0.0;
+    for (int n = 0; n <= 2 * center; n += 2)
+    {
+        const int k = n - center;
+        const double r = static_cast<double>(k) / center;
+        const double window = BesselI0(BETA * std::sqrt(1.0 - r * r)) / BesselI0(BETA);
+        const double value = std::sin(PI * k / 2.0) / (PI * k) * window;
+        h[n] = static_cast<float>(value);
+        sides += value;
+    }
+    for (int n = 0; n <= 2 * center; n += 2)
+        h[n] = static_cast<float>(h[n] * 0.5 / sides);
+    h[center] = 0.5f;
+    return h;
+}
+
+/// DSD rate for this input: the 44.1 kHz family, else the 48 kHz one; 0 when neither is a power of two multiple
+uint32_t DsdRateFor(uint32_t inputSampleRate, DSDRate rate)
+{
+    for (uint32_t base : {44100u, 48000u})
+    {
+        const uint32_t dsd = base * static_cast<uint32_t>(rate);
+        if (inputSampleRate == 0 || dsd % inputSampleRate != 0)
+            continue;
+        const uint32_t ratio = dsd / inputSampleRate;
+        if ((ratio & (ratio - 1)) == 0)
+            return dsd;
+    }
+    return 0;
+}
 }
 
 PCMToDSDConverter::PCMToDSDConverter(uint32_t inputSampleRate,
                                      DSDRate dsdRate,
                                      uint8_t channels,
                                      ModulatorOrder modulatorOrder)
-    : _dsdRate(dsdRate)
-    , _channels(channels)
+    : _channels(channels)
 {
     // Calculate oversample ratio from input to DSD
-    uint32_t dsdSampleRate = ::GetDSDSampleRate(dsdRate);
-    _oversampleRatio = dsdSampleRate / inputSampleRate;
+    _dsdSampleRate = DsdRateFor(inputSampleRate, dsdRate);
+    _oversampleRatio = _dsdSampleRate ? _dsdSampleRate / inputSampleRate : 0;
 
     // Calculate number of 2x upsampling stages needed
     // e.g., 44100 to DSD64 (2822400) = 64x = 6 stages of 2x
@@ -67,7 +103,7 @@ PCMToDSDConverter::PCMToDSDConverter(uint32_t inputSampleRate,
     }
 
     // Copy filter coefficients
-    _upsampleFilter.assign(HALFBAND_FILTER, HALFBAND_FILTER + UPSAMPLE_FILTER_TAPS);
+    _upsampleFilter = HalfbandFilter(UPSAMPLE_FILTER_TAPS);
 }
 
 void PCMToDSDConverter::Reset()
