@@ -79,3 +79,24 @@ TEST(RemoteControlRow_Test, TheLineSitsOnTheBarsAxisLevelWithTheButtons)
     printf("bar %d px: line ink centre %.1f, button text %.1f, axis %.1f (scale %.0f)\n", image.height(), line, text,
            axis, scale);
 }
+
+// A long line (a client with a long name) does not widen the bar's minimum, so neither the window's: a wider window
+// refits the picture a zoom step up. The line is cut to the room it has, the text itself kept whole
+TEST(RemoteControlRow_Test, ALongLineDoesNotWidenTheBar)
+{
+    QToolBar bar;
+    bar.setObjectName(QStringLiteral("remoteControlBar"));
+    QAction takeBack(QStringLiteral("Take Back Control"), &bar);
+    const RemoteControlRow row = BuildRemoteControlRow(&bar, {&takeBack});
+    bar.setStyleSheet(RemoteControlBarStyle(true));
+
+    row.label->setText(QStringLiteral("Remote control: x · local · 00:00:01"));
+    const int shortMinimum = bar.minimumSizeHint().width();
+    const QString longLine = QStringLiteral("Remote control: ") + QString(200, QLatin1Char('w')) +
+                             QStringLiteral(" · 127.0.0.1 · 00:00:01");
+    row.label->setText(longLine);
+    EXPECT_EQ(bar.minimumSizeHint().width(), shortMinimum);
+    EXPECT_EQ(row.label->text(), longLine);
+    // The room it has is still the whole line's when the bar is wide enough
+    EXPECT_GT(row.label->sizeHint().width(), shortMinimum);
+}

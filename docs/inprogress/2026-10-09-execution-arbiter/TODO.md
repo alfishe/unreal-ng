@@ -400,7 +400,8 @@ showed the same address.
     system fixed-pitch font at 1.14x (the time ticks once a second; the timer runs only while the bar shows a
     session), Take Back Control in the toolbar's font; one row layout, one vertical centre. After a take-back:
     the window colour, "Control taken back from ...", Allow Automation Again, Dismiss. Both actions are also in
-    the Run menu; the full address and time in the tooltip.
+    the Run menu; the full address and time in the tooltip. The line takes no width of its own: a window narrower
+    than it cuts it with "..." (a wider window would refit the picture a zoom step up, 2x overscan to 3x).
   - **HUD:** one of its own indicators (the antenna, the client's name), a toast when a session starts (who, from
     where) and on take-back. Turned off in the settings, the HUD shows only the session's elements
     (`HudModel::setAlwaysShownPrefix("remote")`); turned on, everything as set plus the session.
