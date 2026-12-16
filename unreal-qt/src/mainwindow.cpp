@@ -306,13 +306,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     // A new video mode (or crop) resizes the window to it at the same zoom, until the user sizes it by hand
     connect(_screenWrapper, &DeviceScreenWrapper::pictureGeometryChanged, this, [this]() {
         updateScreenMinimumSize();  // at once: even a window sized by hand must not drop below 1x of the new mode
-        if (_refitPending)
-            return;
-        _refitPending = true;
-        QTimer::singleShot(0, this, [this]() {
-            _refitPending = false;
-            refitWindowToPicture();
-        });
+        scheduleRefit();
     });
 
     // Forward drag/drop from GPU window to main window
@@ -912,6 +906,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         _remoteControl->exempt(widget);
     connect(_toolBarManager, &ToolBarManager::takeBackControlRequested, _remoteControl, &RemoteControlGuard::takeBack);
     connect(_toolBarManager, &ToolBarManager::allowRetakeRequested, _remoteControl, &RemoteControlGuard::allowAgain);
+    // The bar takes its row from the picture's height: the window grows by it (and back), the picture keeps its zoom
+    connect(_toolBarManager, &ToolBarManager::remoteBarShownChanged, this, [this]() { scheduleRefit(); });
     connect(_remoteControl, &RemoteControlGuard::sessionChanged, this, [this](bool active) {
         updateRemoteControlUi();
         if (!active)
@@ -1521,6 +1517,18 @@ void MainWindow::registerWindowView()
 }
 
 // windowDisplaySettings / applyWindowDisplay and the rest of the window's automation: mainwindow_picture.cpp
+
+void MainWindow::scheduleRefit()
+{
+    // Once the layout has the change: they arrive in bursts (a video mode, then its crop)
+    if (_refitPending)
+        return;
+    _refitPending = true;
+    QTimer::singleShot(0, this, [this]() {
+        _refitPending = false;
+        refitWindowToPicture();
+    });
+}
 
 void MainWindow::refitWindowToPicture()
 {

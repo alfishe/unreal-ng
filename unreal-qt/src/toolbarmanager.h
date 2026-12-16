@@ -74,6 +74,8 @@ signals:
     void restartRequested();
     void takeBackControlRequested();
     void allowRetakeRequested();
+    /// The remote control bar came or went (a session began or ended, dismissed): the window around the picture changed
+    void remoteBarShownChanged(bool shown);
     void ttdToggled(bool visible);
 #ifdef ENABLE_RECORDING
     void recordingToggled(bool visible);
@@ -85,6 +87,9 @@ private slots:
     void refreshMouseAction();
 
 private:
+    /// Shows or hides the remote control bar, telling remoteBarShownChanged when it changes
+    void setRemoteBarShown(bool shown);
+
     void startBreathingAnimationIfNeeded();
     void stopBreathingAnimationIfIdle();
     QIcon createBreathingRecordIcon(qreal intensity, qreal bloom);
