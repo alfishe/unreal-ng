@@ -19,6 +19,32 @@ The codebase is validated against multiple modern C++ compilers to ensure standa
 We enforce a strict **zero-warnings** policy. All builds must compile without triggering any compiler warnings across all supported toolchains. If a warning appears:
 1. Fix the underlying issue rather than suppressing it.
 2. If it is a false positive from a 3rd-party library, isolate the include and suppress the warning only around that specific include block.
+3. If it is a false positive of the compiler itself on plain standard library code, see the next section.
+
+### GCC false positives
+
+gcc's `-Wstringop-overflow`, `-Wfree-nonheap-object` and `-Warray-bounds` are not checks of the source: they run
+after inlining and vectorization, on the paths the optimizer made and cannot prove dead. On plain `std::vector` /
+`std::string` code some gcc versions report impossible paths (the PR108247 family). The message gives it away: "a
+region of size 0", an offset near 2^63 (`9223372036854775800`), "between 9223372036854775817 and 7", a frame inside
+libstdc++ (`new_allocator.h`, `move.h`, `_M_realloc_append`) and none in our code. The same unit compiles clean with
+clang, MSVC and other gcc versions or targets.
+
+Such a warning is turned off in `core/src/CMakeLists.txt` for exactly the compiler that misfires, never in general:
+the others keep it, and a real overflow still fails their builds. Each entry names the compiler, the target, the
+optimization level and the units it was seen on.
+
+| gcc | Target | Level | Off | Seen on |
+|-----|--------|-------|-----|---------|
+| 14+ | any | `-O3` | `-Wfree-nonheap-object`, `-Wstringop-overflow` | std::vector growth: `foldertapebuilder.cpp`, `portdecoder.cpp` (mingw cross build) |
+| 14+ | any | `-O2` | `-Warray-bounds` stays a warning, not an error | std::string concatenation, `std::copy` (RelWithDebInfo) |
+| 13 | aarch64 | `-O3` | `-Wfree-nonheap-object`, `-Wstringop-overflow` | loops over a `std::vector<uint8_t>` it vectorizes: `szxformat.cpp` (`PagesOf`), unreal-asm `compress.cpp` (`std::reverse`) and `sync/reader.cpp`; gcc 13 on x86-64 is clean |
+
+A new compiler or target fails this way: reproduce it on a build host (the Linux build host has the aarch64 cross
+gcc), compile every unit with it to get the whole list, and add a row here and a condition there that covers only
+it. Recipe: [`.recipe/testing/gcc-false-positives.md`](../../.recipe/testing/gcc-false-positives.md). A real defect
+(an index past the end, a freed pointer) is fixed in the code, not here: the test is that the same unit, unchanged,
+compiles clean with the other compilers and the paths the message names cannot happen.
 
 ## Verifying the Linux Build Locally
 GitHub Actions builds with gcc inside a Docker image; gcc and libstdc++ are stricter than Apple clang
