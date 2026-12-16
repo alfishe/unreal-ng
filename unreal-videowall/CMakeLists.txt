@@ -104,6 +104,11 @@ endif()
 file (GLOB_RECURSE CPP_FILES ${SOURCE_DIR}/*.cpp)
 EXCLUDE_FILES_FROM_DIR_IN_LIST("${CPP_FILES}" "/build/" FALSE OUTVAR CPP_FILES)
 EXCLUDE_FILES_FROM_DIR_IN_LIST("${CPP_FILES}" "/CMakeFiles/" FALSE OUTVAR CPP_FILES)
+# The wall's recorder and its Record panel are the core's encoders: out without them
+if (NOT ENABLE_RECORDING)
+    list(FILTER CPP_FILES EXCLUDE REGEX ".*/videowall/VideowallRecorder\\.cpp$")
+    list(FILTER CPP_FILES EXCLUDE REGEX ".*/videowall/VideowallRecordingWidget\\.cpp$")
+endif ()
 set (SOURCES ${CPP_FILES})
 message("CPP_FILES:${CPP_FILES}")
 

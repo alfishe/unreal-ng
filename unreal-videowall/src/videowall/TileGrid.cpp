@@ -16,7 +16,9 @@
 #include <cstring>
 #include "videowall/EmulatorTile.h"
 #include "videowall/TileLayoutManager.h"
+#ifdef ENABLE_RECORDING
 #include "videowall/VideowallRecorder.h"
+#endif
 
 TileGrid::TileGrid(QWidget* parent) : QWidget(parent) {}
 
@@ -288,10 +290,12 @@ void TileGrid::repaintAllTiles()
         }
     }
 
+#ifdef ENABLE_RECORDING
     if (VideowallRecorder::instance().isRecording())
     {
         VideowallRecorder::instance().captureVideoFrameSync();
     }
+#endif
 }
 
 void TileGrid::setGridDimensions(int cols, int rows)

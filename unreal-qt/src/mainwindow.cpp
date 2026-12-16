@@ -36,9 +36,9 @@
 #include "emulator/media/recentfiles.h"
 #include "widgets/ttdwidget.h"
 #include "widgets/picturefit.h"
-#include "widgets/windowrecorder.h"
 #include "widgets/windowviewprovider.h"
 #ifdef ENABLE_RECORDING
+#include "widgets/windowrecorder.h"
 #include "widgets/recordingwidget.h"
 #endif
 
@@ -1478,6 +1478,7 @@ void MainWindow::registerWindowView()
             window->publishWindowDisplay();  // the toggles read it at once
         return true;
     };
+#ifdef ENABLE_RECORDING
     auto record = [window](WindowViewProvider::RecordAction action, const WindowRecordingRequest* request,
                            WindowRecordingStatus& out, std::string& error) {
         if (!window)
@@ -1498,6 +1499,13 @@ void MainWindow::registerWindowView()
         }
         return false;
     };
+#else
+    auto record = [](WindowViewProvider::RecordAction, const WindowRecordingRequest*, WindowRecordingStatus&,
+                     std::string& error) {
+        error = "recording support is disabled in this build (ENABLE_RECORDING=OFF)";
+        return false;
+    };
+#endif
     auto parameters = [window](const CrtParameterChange* change, CrtParameters& out, std::string& error) {
         if (!window || !window->_screenWrapper)
         {

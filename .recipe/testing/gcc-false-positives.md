@@ -34,8 +34,8 @@ cmake -S . -B scratch/arm -G Ninja -DCMAKE_BUILD_TYPE=Release \
 ```
 
 The WebAPI and MCP are off because the host has no aarch64 libuuid (drogon's configure stops on it). Keep the other
-options at their defaults: `ENABLE_RECORDING=OFF` does not compile at all today (`recordingcontrol.cpp`'s unused
-`OutputFile`, `cli-processor-analysis.cpp`'s `TemporalStatus`), on any compiler.
+options at their defaults: the scan should see the units a default build compiles (`ENABLE_RECORDING=OFF` leaves the
+encoders and every recording path out).
 
 Then compile one unit, or all of them, with the command `build.ninja` gives it (no ninja run, nothing is linked;
 `-o /dev/null`). The level matters: the family often shows at Release's `-O3` only.

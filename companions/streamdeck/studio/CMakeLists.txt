@@ -1,6 +1,13 @@
 # Stream Deck Studio (unreal-streamdeck-studio): the software deck and scenario editor, a viewer of the daemon over
-# the device wire v2 (docs/inprogress/2026-10-19-streamdeck-integration/studio.md). Built when Qt is found. Settings
-# are the project's (standard, build type, LTO, deployment target from the root); warnings: SD_WARNINGS.
+# the device wire v2 (docs/inprogress/2026-10-19-streamdeck-integration/studio.md). Built when Qt is found and
+# recording is on. Settings are the project's (standard, build type, LTO, deployment target from the root); warnings:
+# SD_WARNINGS.
+
+# Its Record button is the core's encoders (core/recording), which ENABLE_RECORDING=OFF leaves out of the build
+if (DEFINED ENABLE_RECORDING AND NOT ENABLE_RECORDING)
+    message(STATUS "Stream Deck Studio: ENABLE_RECORDING=OFF, not built")
+    return()
+endif ()
 
 get_filename_component(SD_ROOT_DIR ${SD_DIR}/../.. ABSOLUTE)
 if (BUILD_QT_APPS OR TARGET Qt6::Core)

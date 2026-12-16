@@ -135,8 +135,10 @@ private:
     /// Toggle fast tape loading feature for all tiles (Ctrl+T)
     void toggleFastTapeForAllTiles();
 
+#ifdef ENABLE_RECORDING
     /// Open Video Wall recording dialog (Cmd+R / Ctrl+R)
     void handleVideoRecordingRequested();
+#endif
 
     // Screenshots: the core Screenshotter (the same picture the WebAPI / MCP / CLI take), per emulator and for the wall
     /// The emulator of the tile with the focus; the only one when there is a single tile; null when it is ambiguous
@@ -206,8 +208,10 @@ private:
     // Shared Memory status handle (zero disk I/O publisher)
     mutable ipc::ShmHandle _statusShm;
 
+#ifdef ENABLE_RECORDING
     // Recording widget dialog
     QPointer<QWidget> _recordingWidget;
+#endif
 
 #ifdef ENABLE_AUTOMATION
     // Automation system (WebAPI, CLI, Python, Lua) - singleton, not owned

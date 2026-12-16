@@ -451,6 +451,15 @@ Build-time is orthogonal:
 Total: ~3 developer-days. Steps 1 and 2–3 are independently landable; each leaves a
 green build.
 
+**2026-12-16, the OFF build:** without step 6 it had rotted: recording-only helpers
+(`recordingcontrol.cpp`), headers the CLI needs anyway inside `#ifdef ENABLE_RECORDING`
+(`cli-processor-analysis.cpp`), unreal-qt's window recorder and Record panel, the
+videowall's recorder, Stream Deck Studio linking `unrealng::recording`. Fixed: a full
+`-DENABLE_RECORDING=OFF` build (all default targets, core-tests, unreal-qt-tests) is
+clean with gcc 13; Studio is not built in it (its Record button is the encoders), the
+window recording answers "recording support is disabled in this build". Step 6 is still
+open: until a CI job builds OFF, it rots again.
+
 ## 5. Risks
 
 | Risk | Mitigation |

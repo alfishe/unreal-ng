@@ -304,10 +304,10 @@ private slots:
     // Toolbar (transport) handlers
     void handleStartOrResumeRequested();
     void handleRestartRequested();
-#ifdef ENABLE_RECORDING
-    void handleVideoRecordingRequested();
     /// Debug > Time Travel: the black box setting changed (saved already); applied to the bound instance
     void handleBlackBoxSettingChanged();
+#ifdef ENABLE_RECORDING
+    void handleVideoRecordingRequested();
     void handleVideoRecordingToggled(bool visible);
     void handleQuickRecord(const QString& presetName);
 #endif

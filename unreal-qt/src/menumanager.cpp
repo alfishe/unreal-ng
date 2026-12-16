@@ -30,7 +30,9 @@
 #include "emulator/capture/recordingcontrol.h"
 #include "emulator/media/recentfiles.h"
 #include "emulator/notifications.h"
+#ifdef ENABLE_RECORDING
 #include "recordingmanager.h"
+#endif
 // Avoid Qt 'signals' and 'slots' macro conflicts with core struct members
 #undef signals
 #undef slots
@@ -1670,8 +1672,12 @@ void MenuManager::updateMenuStates(std::shared_ptr<Emulator> activeEmulator)
 
         // Lock overscan/viewport controls during recording to prevent mid-recording
         // resolution changes (viewport is captured at recording start)
+#ifdef ENABLE_RECORDING
         bool isRecording = context && context->pRecordingManager &&
                            context->pRecordingManager->IsRecording();
+#else
+        constexpr bool isRecording = false;
+#endif
 
         // Pentagon: show and enable overscan, show viewport when overscan active
         // Non-Pentagon: hide overscan, hide viewport
