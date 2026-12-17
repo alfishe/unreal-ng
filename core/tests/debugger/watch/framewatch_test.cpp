@@ -242,7 +242,10 @@ TEST_F(FrameWatch_Test, ArmedWatchPausesTheRunningMachine)
     // The 48K ROM counts FRAMES (#5C78) at every interrupt once it has booted (power-on RAM before that: == not >=)
     const framewatch::Outcome added = framewatch::AddWatch(_context, {{"if", "W(#5C78) == 60"}, {"label", "boot"}});
     ASSERT_EQ(added.status, 201) << added.text;
-    ASSERT_TRUE(TestWait::For([&] { return _emulator->IsPaused(); })) << "the watch pauses the machine";
+    // Bounded by emulated frames (the hit is the ROM's 60th frame once it has booted), not by the clock
+    ASSERT_TRUE(TestWait::ForFrames([&] { return _emulator->IsPaused(); }, [&] { return _context->pCore->BoundaryFrame(); },
+                                    600))
+        << "the watch pauses the machine";
     EXPECT_EQ(_emulator->LastStop().reason, Emulator::DebugStop::Reason::Watch);
     framewatch::WatchInfo last;
     ASSERT_TRUE(_context->pDebugManager->GetFrameWatches()->LastPause(last));

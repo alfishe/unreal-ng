@@ -547,13 +547,20 @@ EXPECT_TRUE(TestWait::ForExactly(messages, 2)) << "a no-op strobe must not re-no
 // A negative with no count to wait for ("this must NOT notify"): drain, then look.
 ASSERT_TRUE(TestWait::DrainMessageCenter(MessageCenter::DefaultMessageCenter()));
 EXPECT_EQ(notifications.load(), 0);
+
+// Something a free-running machine does: the budget is its frames, not the clock. Fails once
+// the machine ran 600 more frames without it; the 60 s wall bound only ends a hang.
+ASSERT_TRUE(TestWait::ForFrames([&] { return emulator->IsPaused(); },
+                                [&] { return context->pCore->BoundaryFrame(); }, 600));
 ```
 
 **No wall clock in a test.** Nothing a test asserts may depend on how fast the host is: no `sleep_for`, no
 `steady_clock::now()` compared with a limit, no "must finish within N ms" (a loaded 20-shard run breaks it), no time
 in a file name. Frames, T-states and event counts are the clock of the emulated machine: drive it with `RunNFrames` /
-`RunTStates` on the test thread. A component that reads the clock takes it as a parameter (`HapticMixer` takes a
-`NowFunction`; tests use `FixedMixerClock()`). What a component costs in time is a benchmark (`core/benchmarks/`),
+`RunTStates` on the test thread. A wait on a machine running on its own thread (`StartAsync`) is bounded by its
+frames, `TestWait::ForFrames`: a plain `TestWait::For` gives it 2 s of wall time, and in a loaded parallel run one
+frame has taken 780 ms and a boot of 122 frames more than 3 s. A component that reads the clock takes it as a
+parameter (`HapticMixer` takes a `NowFunction`; tests use `FixedMixerClock()`). What a component costs in time is a benchmark (`core/benchmarks/`),
 not a test. The test binary also switches the adaptive turbo render decimation off for the whole process
 (`MainLoop::AdaptiveDefault()`): it measured the host's frame rate.
 

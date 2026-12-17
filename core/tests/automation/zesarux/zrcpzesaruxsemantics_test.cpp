@@ -50,11 +50,14 @@ protected:
         EXPECT_EQ(_client.readUntilPrompt().find("Breakpoint fired"), std::string::npos);
     }
 
-    /// Wait until the running machine has completed `frames` more frames (it stops early on a breakpoint)
+    /// Wait until the running machine has completed `frames` more frames or has stopped (a breakpoint stops it early).
+    /// Counted in frames: under a loaded parallel run one frame took 780 ms of wall time, and a wait that ran out
+    /// before it let the caller check passes that never ran
     void freeRunFramesWhileRunning(unsigned frames)
     {
         const uint64_t target = frameCounter() + frames;
-        TestWait::For([&] { return frameCounter() >= target; }, std::chrono::milliseconds(1000));
+        EXPECT_TRUE(TestWait::For([&] { return frameCounter() >= target || _emulator->IsPaused(); }, TestWait::kHangTimeout))
+            << "the machine ran no frame";
     }
 };
 

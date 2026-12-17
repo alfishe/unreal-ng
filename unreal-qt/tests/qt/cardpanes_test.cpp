@@ -1273,15 +1273,13 @@ TEST_F(CardPanes_Test, TheMonitorRowActionsBreakGoAndCopy)
     // a hang
     const auto stopAt = [&](uint16_t id, DebugCpuId cpu) {
         const uint64_t serial = _emulator->LastStop().serial;
-        const uint64_t lastFrame = _context->pCore->BoundaryFrame() + 600;
         const auto stoppedAgain = [&] { return _emulator->IsPaused() && _emulator->LastStop().serial != serial; };
         if (_emulator->IsRunning())
             _emulator->Resume();
         else
             _emulator->StartAsync();
-        TestWait::For([&] { return stoppedAgain() || _context->pCore->BoundaryFrame() > lastFrame; },
-                      std::chrono::seconds(60));
-        const bool stopped = stoppedAgain();
+        const bool stopped =
+            TestWait::ForFrames(stoppedAgain, [&] { return _context->pCore->BoundaryFrame(); }, 600);
         const Emulator::DebugStop stop = _emulator->LastStop();
         return stopped && stop.reason == Emulator::DebugStop::Reason::Breakpoint && stop.breakpoint.breakpointId == id &&
                stop.breakpoint.cpu == cpu;
