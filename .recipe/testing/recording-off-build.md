@@ -17,24 +17,24 @@ wall, and two tests failed in it (fixed in abb59438b).
 ## Build and test it
 
 On the Linux build host, in your worktree (`scratch/wt-<task>`). gcc is the one to use: it reports every
-unused helper a dead `#ifdef` leaves, clang stops at the first. A default `build.sh` first: it fetches the
-submodules (a configure before it stops on `lib/googletest`) and is the baseline to compare with.
+unused helper a dead `#ifdef` leaves, clang stops at the first. A default build first, as the baseline to compare
+with; the OFF variant gets its own build directory, configured by `build.sh` with `UNREAL_CMAKE_ARGS` (the cache keeps
+the option for later runs).
 
 ```bash
-tools/build/build.sh                                   # the default build: submodules, baseline
-cmake -S . -B cmake-build-recoff -G Ninja -DCMAKE_BUILD_TYPE=Release -DTESTS=ON -DENABLE_RECORDING=OFF \
-    > scratch/recoff-configure.log 2>&1                # once: build.sh keeps the cache after that
-BUILD_DIR=$PWD/cmake-build-recoff tools/build/build.sh > scratch/recoff-build.log 2>&1
-BUILD_DIR=$PWD/cmake-build-recoff tools/build/test.sh  > scratch/recoff-test.log 2>&1
+tools/build/build.sh                                   # the default build: the baseline
+export BUILD_DIR=$PWD/cmake-build-recoff UNREAL_CMAKE_ARGS="-DENABLE_RECORDING=OFF"
+tools/build/build.sh > scratch/recoff-build.log 2>&1
+tools/build/test.sh  > scratch/recoff-test.log 2>&1
 grep -E "warning:|error:|undefined reference|FAILED" scratch/recoff-*.log
 ```
 
 `build.sh` stops at the first unit that fails: fix, run it again, until it links everything. The build folder is
 yours: remove it with the worktree.
 
-**Clean** looks like: the configure prints `Stream Deck Studio: ENABLE_RECORDING=OFF, not built`, the build has no
-warning, `test.sh` ends with every shard passed. The recording tests skip with "no recording in this build
-(ENABLE_RECORDING=OFF)"; the tests of `core/tests/**/recording/` are not built at all.
+**Clean** looks like: `cmake-build-recoff/configure.log` says `Stream Deck Studio: ENABLE_RECORDING=OFF, not built`,
+the build has no warning, `test.sh` ends with every shard passed. The recording tests skip with "no recording in this
+build (ENABLE_RECORDING=OFF)"; the tests of `core/tests/**/recording/` are not built at all.
 
 ## How it breaks and how to fix it
 

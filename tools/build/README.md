@@ -48,8 +48,14 @@ nothing is missing): from the main checkout's copies (`git submodule update --re
 the main checkout has none or lacks the commit. `lib/SDL` only with `UNREAL_TUI_SDL=ON` (`submodules.sh --all` for all).
 A submodule already checked out is left as it is, also at another commit. A new worktree needs no
 `git submodule update` by hand: 1-2 s instead of a ~20 s network clone (2026-12-02). Why this matters and what the failure looks like without it:
-`AGENTS.md`, section "Why `build.sh` configures every time". Benchmarks (`-DBENCHMARKS=ON`) still need one manual
-configure, which later runs keep.
+`AGENTS.md`, section "Why `build.sh` configures every time".
+
+**Other CMake options** go in `UNREAL_CMAKE_ARGS` (space-separated, no space inside a value), with a build directory of
+their own: `BUILD_DIR=$PWD/cmake-build-recoff UNREAL_CMAKE_ARGS="-DENABLE_RECORDING=OFF" tools/build/test.sh`, or
+`UNREAL_CMAKE_ARGS="-DBENCHMARKS=ON" tools/build/build.sh core-benchmarks`. They come after `build.sh`'s own options,
+so they override them, and are part of the fingerprint: a new value configures again. The CMake cache keeps them, so
+later runs of that directory without the variable build the same variant. The terminal debuggers' window is not one of
+them: `UNREAL_TUI_SDL=ON` also fetches `lib/SDL`, which `-DUNREAL_TUI_SDL=ON` alone lacks.
 
 **LTO only for release packages and benchmarks** ([`cmake/Lto.cmake`](../../cmake/Lto.cmake), `UNREAL_LTO`, off by
 default; owner decision 2026-11-26). With it the emulator's per-instruction paths inline across translation units and a

@@ -10,7 +10,8 @@
 # A missing build directory is configured from scratch (with -DTESTS=ON, which test.sh needs).
 # It runs only when the files, the options or CMake changed since the last one (UNREAL_CONFIGURE=1 forces it,
 # UNREAL_NO_CONFIGURE=1 skips it). Debug info: line tables only (UNREAL_DEBUG_INFO, default lines). The terminal
-# debuggers build without their SDL3 pixel window (UNREAL_TUI_SDL, default OFF).
+# debuggers build without their SDL3 pixel window (UNREAL_TUI_SDL, default OFF). More CMake options:
+#   BUILD_DIR=$PWD/cmake-build-recoff UNREAL_CMAKE_ARGS="-DENABLE_RECORDING=OFF" tools/build/test.sh
 #
 # The source checks CI runs in its lint job (tools/verification/gui-instance-reads.sh) run first, in a fraction of a
 # second: a failure is printed before the build and does not stop it, so it is seen before the commit, not an hour later
@@ -42,6 +43,11 @@ if [ "${UNREAL_NO_CONFIGURE:-0}" != 1 ]; then
   # the 43 s of a new build directory's configure on Linux (2026-12-02). CI and the release packages build the window.
   # UNREAL_TUI_SDL=ON brings it back for work on the window
   ARGS="-DUNREAL_DEBUG_INFO=${UNREAL_DEBUG_INFO:-lines} -DUNREAL_TUI_SDL=${UNREAL_TUI_SDL:-OFF}"
+  # UNREAL_CMAKE_ARGS: more options, space-separated, no space inside a value (-DENABLE_RECORDING=OFF, -DBENCHMARKS=ON).
+  # After the defaults, so they can override them; part of the fingerprint, so a new value configures again. The CMake
+  # cache keeps them: later runs without the variable build the same variant. A variant gets its own BUILD_DIR.
+  # Unset: ARGS as before, so the build directories configured before it do not configure again
+  [ -z "${UNREAL_CMAKE_ARGS:-}" ] || ARGS="$ARGS $UNREAL_CMAKE_ARGS"
   # The configure fingerprint: the options, CMake, the names of all tracked and new (not ignored) files, sorted (ls-files
   # lists new files after the tracked ones: a commit would move them), and the commit each submodule has checked out.
   # Empty when git cannot list the files: then it configures every time

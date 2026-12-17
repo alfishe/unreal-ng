@@ -17,7 +17,7 @@ a change (A/B): [performance-guidelines.md §4](../../docs/guidelines/performanc
 | the GUI in a given state | attach to `unreal-qt` (step 2) | the emulator thread (`threads` report) |
 
 Build first: `tools/build/build.sh core-benchmarks` (Release with `-g`, so the frames have source lines). The
-benchmarks need one configure with `-DBENCHMARKS=ON`. The Sprinter benchmarks and their disk:
+benchmarks need `-DBENCHMARKS=ON` once: `UNREAL_CMAKE_ARGS="-DBENCHMARKS=ON" tools/build/build.sh core-benchmarks`. The Sprinter benchmarks and their disk:
 [core/benchmarks/emulator/machines/README.md](../../core/benchmarks/emulator/machines/README.md).
 
 ## 2. Record
