@@ -591,8 +591,10 @@ first store, and every assertion about the race is vacuous.
   with a message saying what it means, so a starved run reports itself instead
   of looking like a pass.
 - **Run it under load before landing**: `tools/build/test.sh` while a build runs,
-  or `--gtest_repeat=200` beside `stress`; a test that only passes on an idle
-  machine is not done.
+  or `--gtest_repeat=200` beside `stress`, or many copies of it at once:
+  `tools/sanitize/full_run.py plain --filter 'Foo*' --copies 40 --repeat 5`
+  (the release build, passes and failures per test); a test that only passes on an
+  idle machine is not done.
 - **Wait for frames of a running machine through `Core::BoundaryFrame()`**
   (`_context->pCore->BoundaryFrame() >= from + 3`), not `frame_counter`: that
   is the emulation thread's own, and a read of it is a data race. A suppressed
