@@ -59,6 +59,18 @@ docker/linux/build.sh --platform amd64   # force x86_64 (emulated on Apple Silic
 The image is multi-arch and runs natively by default, so there is no emulation cost. Details:
 [`docker/linux/README.md`](../../docker/linux/README.md). Windows cross-builds use `docker/windows/`.
 
+## Optional builds CI does not make
+CI builds the default options only. A variant nobody compiles rots: an `#ifdef` around a feature hides code that no
+longer compiles, a helper only the feature used turns into an unused-function error, an include ends up inside the
+wrong `#ifdef`. Such a variant is built by hand, now and then and after a change near the feature, zero warnings and
+its tests green, like the default build:
+
+| Option | When to build it | How |
+|---|---|---|
+| `-DENABLE_RECORDING=OFF` (no encoders, no recording UI) | every few weeks; after a change in recording code, an `#ifdef ENABLE_RECORDING` site, recording UI or a test that records | [`.recipe/testing/recording-off-build.md`](../../.recipe/testing/recording-off-build.md) |
+
+The owner decided against a CI job for it (2026-12-16). A fix for such a build leaves the default build unchanged.
+
 ## Development Guidelines
 - **Path Handling**: Never hardcode `\` or `/` for file paths. Always rely on `std::filesystem::path` and its overloaded `/` operator to naturally build paths.
 - **Platform-Specific Code**: Try to avoid platform-specific `#ifdef` macros (e.g., `#ifdef _WIN32` or `#ifdef __APPLE__`) unless absolutely necessary (like OS-specific system calls). Abstract platform-specific logic behind common interfaces.

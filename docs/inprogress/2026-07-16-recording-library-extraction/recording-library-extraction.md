@@ -457,8 +457,9 @@ green build.
 videowall's recorder, Stream Deck Studio linking `unrealng::recording`. Fixed: a full
 `-DENABLE_RECORDING=OFF` build (all default targets, core-tests, unreal-qt-tests) is
 clean with gcc 13; Studio is not built in it (its Record button is the encoders), the
-window recording answers "recording support is disabled in this build". Step 6 is still
-open: until a CI job builds OFF, it rots again.
+window recording answers "recording support is disabled in this build". Step 6: no CI
+job (owner decision, 2026-12-16); the OFF build is built by hand now and then and after
+changes near recording, per [the recipe](../../../.recipe/testing/recording-off-build.md).
 
 ## 5. Risks
 
