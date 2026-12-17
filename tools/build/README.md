@@ -313,6 +313,10 @@ taking them from the master cache (97 misses before, 14 after, MinGW). Keep chec
   in `TrafficWindow_Test`); rebuild clean before comparing.
 - Before / after comparisons of the test suite: run `core-tests` in shards with `--gtest_output=json` per shard and diff
   per test.
+- macOS over a non-interactive ssh (`ssh host 'tools/build/build.sh'`): the shell's PATH is
+  `/usr/bin:/bin:/usr/sbin:/sbin`, without Homebrew. `build.sh`, `test.sh` and `ccache-master.sh` add Homebrew's bin
+  folders at the end of PATH themselves (`hostpath.sh`), so cmake, ninja and ccache are found. Other commands in such a
+  shell (`cmake` by hand, `docker`, `gh`) still need `export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH`.
 - macOS: if a fresh configure picks a Homebrew OpenSSL whose deprecations break `hosttls.cpp` under `-Werror`,
   configure with `-DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)` (and `-U 'OPENSSL*'` to drop a cached one).
 - **Ignored directory names**: the root `.gitignore` ignores every directory named `obj`, `bin` / `Bin`, `build`,

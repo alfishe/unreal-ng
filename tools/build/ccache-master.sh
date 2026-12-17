@@ -13,6 +13,7 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+. "$HERE/hostpath.sh"  # macOS over ssh: Homebrew's cmake, ninja and ccache
 COMMON=$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir)
 MAIN=$(cd "$COMMON/.." && pwd)
 W=$MAIN/scratch/wt-ccache-master
