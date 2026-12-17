@@ -345,8 +345,9 @@ public:
 
     /// region <Queries>
     Intent CurrentIntent() const;
-    /// Lock-free read of the intent in force (for hot status reads)
-    Intent IntentRelaxed() const { return _intentAtomic.load(std::memory_order_relaxed); }
+    /// Lock-free read of the intent in force (for hot status reads). Published after the edge gate ran: a reader that
+    /// sees a pause sees its cause too (Emulator::LastStop)
+    Intent IntentPublished() const { return _intentAtomic.load(std::memory_order_acquire); }
     /// The sequence number of the request that set the intent in force. It changes only on an edge (a pause asked for
     /// while paused keeps it), so two equal reads around a stretch of time mean the intent never left its value
     uint64_t IntentSeq() const;

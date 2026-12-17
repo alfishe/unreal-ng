@@ -4894,7 +4894,7 @@ bool Emulator::IsRunning()
 bool Emulator::IsPaused()
 {
     // The intent in force (a pause somebody asked for), not a hold: a silent pause is invisible
-    return _isRunning && _arbiter.IntentRelaxed() == execution::Intent::Pause;
+    return _isRunning && _arbiter.IntentPublished() == execution::Intent::Pause;
 }
 
 bool Emulator::IsEmulationParked()

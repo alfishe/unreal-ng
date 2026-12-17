@@ -1047,7 +1047,6 @@ void ExecutionArbiter::SetIntentLocked(Intent intent, const Requester& requester
     if (intent == _intent)
         return;
     _intent = intent;
-    _intentAtomic.store(intent, std::memory_order_relaxed);
     _intentBy = requester;
     _intentReason = reason;
     _intentSeq = seq;
@@ -1059,6 +1058,9 @@ void ExecutionArbiter::SetIntentLocked(Intent intent, const Requester& requester
         const bool driving = _serving && _serving->commandOptions.drivesZ80 && _servingThread != std::thread::id();
         _edgeGate(_edges.back(), (!_loopAttached || _loopParked) && !driving);
     }
+    // After the gate: it records the stop's cause (Emulator::LastStop), and a lock-free reader that sees the pause
+    // (Emulator::IsPaused) must see that cause, not the previous stop's (a test polling IsPaused read reason None)
+    _intentAtomic.store(intent, std::memory_order_release);
     RecomputeLocked();
 }
 
