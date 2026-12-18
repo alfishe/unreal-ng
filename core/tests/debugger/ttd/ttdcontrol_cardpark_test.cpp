@@ -156,12 +156,13 @@ TEST(TTDControl_CardPark_Test, AMoveAfterALiveCardStepLeavesTheCardsRunFirst)
     const ttd::TTDTimePoint end = b.ttd->SessionEndPosition();
     std::shared_ptr<Emulator> shared = EmulatorManager::GetInstance()->GetEmulator(b.emulator->GetId());
     ASSERT_NE(shared, nullptr);
-    b.emulator->StartAsync();
-    b.emulator->Pause();
+    // Paused before its thread exists: a Pause() after StartAsync() let the machine run frames past the history first
+    // (the step back then landed past its end under load)
+    const execution::Requester requester{execution::Origin::WebApi, {}};
+    b.emulator->StartAsyncPaused(requester);
     ASSERT_TRUE(TestWait::For([&] { return b.emulator->IsEmulationParked(); }, std::chrono::milliseconds(5000)));
 
     execution::RunControl control(shared);
-    const execution::Requester requester{execution::Origin::WebApi, {}};
     auto liveStep = [&]() {
         const execution::RunReply step = control.CardStep(requester, b.cpu, "in", 1);
         ASSERT_TRUE(step.Ok()) << step.message;
