@@ -239,6 +239,7 @@ struct Snapshot
     double intentAgeMs = 0;
     bool loopAttached = false;
     bool loopParked = false;
+    bool loopStarting = false;  ///< the loop's thread waits at its attach for a command another thread holds
     bool mayRun = false;
     std::optional<SnapshotEntry> serving;
     bool servingDrivesZ80 = false;
@@ -333,8 +334,10 @@ public:
     /// parked until its first LoopWait lets it run
     void ExpectMainLoop();
     /// The calling thread becomes the main loop: phase Running, unless a stop began after ExpectMainLoop (then its
-    /// first LoopWait returns false). Its first LoopWait decides whether it may run.
-    void AttachMainLoop();
+    /// first LoopWait returns false). Its first LoopWait decides whether it may run. A command another thread holds
+    /// (granted while the loop was expected) ends first: false = a stop came meanwhile and the command still runs, so
+    /// the loop must not do its park work (MainLoop::Park) and goes straight to LoopWait.
+    bool AttachMainLoop();
     /// The loop has exited (or never started): phase Stopped. Idempotent, any thread.
     void DetachMainLoop();
     bool IsLoopThread() const;
@@ -383,6 +386,8 @@ private:
     void PumpLocked(Lock& lock);
     bool ApplyIntentRunLocked(Clock::time_point now);
     bool GrantedLocked() const;
+    /// A command (or the lender of one) runs on a thread other than the main loop's
+    bool OtherThreadHoldsLocked() const;
     void StartServingLocked(const std::shared_ptr<detail::Request>& request);
     void FinishServingLocked(const std::shared_ptr<detail::Request>& request, Outcome outcome);
     void RunBodyLocked(Lock& lock, const std::shared_ptr<detail::Request>& request);
@@ -423,6 +428,7 @@ private:
 
     bool _loopAttached = false;
     bool _loopParked = false;
+    bool _loopStarting = false;  ///< AttachMainLoop waits for a command another thread holds
     bool _retired = false;   ///< Retire(): intents and driving commands are refused for good
     std::thread::id _loopThread;
 

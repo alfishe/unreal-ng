@@ -677,10 +677,21 @@ void ExecutionArbiter::ExpectMainLoop()
     Released();
 }
 
-void ExecutionArbiter::AttachMainLoop()
+bool ExecutionArbiter::AttachMainLoop()
 {
+    bool parkWork = true;
     {
         Lock lock(_mutex);
+        // ExpectMainLoop counted the loop parked, so another thread may hold the CPU while this one started (a seek, a
+        // debug-mode switch). The loop's park work (MainLoop::Park: device cores, sound, picture) would run alongside
+        // that command's work on the same devices: a TurboSound FM catch-up under a seek that restored the chips threw
+        // from a vector it was filling, or spun in it (2026-12). Counted parked meanwhile, as it is: nothing executes.
+        // A stop ends the wait; the loop then skips its park work and leaves
+        _loopStarting = true;
+        while (_phase != Phase::Stopping && OtherThreadHoldsLocked())
+            _cv.wait(lock);
+        _loopStarting = false;
+        parkWork = !OtherThreadHoldsLocked();
         // Not parked until LoopWait: the loop's park work comes first (MainLoop::Park settles the device cores and
         // clears the sound), as on every later park. Counted parked here, a pausing thread would do that work
         // alongside it (Emulator::OnIntentEdge)
@@ -697,6 +708,13 @@ void ExecutionArbiter::AttachMainLoop()
         PumpLocked(lock);
     }
     Released();
+    return parkWork;
+}
+
+bool ExecutionArbiter::OtherThreadHoldsLocked() const
+{
+    // A posted command not started yet is the loop's to run (LoopWait); every other one runs on its own thread
+    return _lender || (_serving && !(_serving->posted && _servingThread == std::thread::id()));
 }
 
 void ExecutionArbiter::DetachMainLoop()
@@ -854,6 +872,7 @@ Snapshot ExecutionArbiter::GetSnapshot() const
     s.intentAgeMs = AgeMs(_intentAt);
     s.loopAttached = _loopAttached;
     s.loopParked = _loopParked;
+    s.loopStarting = _loopStarting;
     s.mayRun = _mayRun;
     auto entry = [](const Request& r) {
         SnapshotEntry e;
