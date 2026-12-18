@@ -102,7 +102,7 @@ public:
     uint16_t Keys() const { return static_cast<uint16_t>(PcKeys() | MembraneKeys()); }
     uint16_t PcKeys() const { return _keys.load(std::memory_order_relaxed); }
     void SetPcKeys(uint16_t keys) { _keys.store(keys, std::memory_order_relaxed); }
-    uint16_t MembraneKeys() const { return _membrane.load(std::memory_order_relaxed); }
+    uint16_t MembraneKeys() const { return _membrane.load(std::memory_order_acquire); }  // their matrix change with them
     /// A state load (the machine's thread): the scan history goes on with these keys held
     void SetMembraneKeys(uint16_t keys)
     {
