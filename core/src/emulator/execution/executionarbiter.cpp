@@ -162,6 +162,12 @@ void ExecutionArbiter::SetEdgeGate(std::function<void(const IntentEdge&, bool pa
     _edgeGate = std::move(gate);
 }
 
+void ExecutionArbiter::SetPauseParkedHook(std::function<void()> hook)
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    _pauseParkedHook = std::move(hook);
+}
+
 void ExecutionArbiter::SetDecisionLog(bool enabled)
 {
     std::lock_guard<std::mutex> lock(_mutex);
@@ -743,6 +749,12 @@ bool ExecutionArbiter::LoopWait()
             }
             _loopParked = true;
             PumpLocked(lock);
+            if (_intent == Intent::Pause && _intentSeq != _pauseParkedSeq)
+            {
+                _pauseParkedSeq = _intentSeq;
+                if (_pauseParkedHook)
+                    _pauseParkedHook();
+            }
             if (_serving && _serving->posted && _servingThread == std::thread::id())
             {
                 auto request = _serving;
@@ -1095,7 +1107,7 @@ void ExecutionArbiter::RecomputeLocked()
     // nothing executes on its own, and the per-instruction check stays a single false read
     const bool yield = _loopAttached && !mayRun;
     const bool raised = yield && !_yield.load(std::memory_order_relaxed);
-    _yield.store(yield, std::memory_order_relaxed);
+    _yield.store(yield, std::memory_order_release);  // after the intent (SetIntentLocked); see ShouldYield
     if (raised)
         _loopWake.Notify();
 }

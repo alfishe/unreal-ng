@@ -301,7 +301,6 @@ bool MainLoop::Park(Emulator* emulator, execution::ExecutionArbiter* arbiter)
         _context->pScreen->SettleExternalFrames();
     if (emulator->IsPaused())
     {
-        emulator->NoteDebugChange();  // a stop the debugger snapshot's seq counts
         // Nothing plays while paused: cleared here, on the thread that renders the sound (Emulator::OnIntentEdge)
         if (_soundManager)
             _soundManager->onEmulatorPaused();

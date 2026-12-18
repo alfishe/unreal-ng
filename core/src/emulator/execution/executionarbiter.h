@@ -271,6 +271,10 @@ public:
     /// act on it. `parked`: nothing executes right now. Must not call back into the arbiter (state that has to change
     /// before the machine runs again: the registers at the stop, host output holds)
     void SetEdgeGate(std::function<void(const IntentEdge&, bool parked)> gate);
+    /// Called on the loop's thread, under the arbiter's lock, once per pause the loop is parked on - also one that
+    /// came while it was parked already (its start, a command), when no new park follows. Before anyone can see the
+    /// park; must not call back into the arbiter
+    void SetPauseParkedHook(std::function<void()> hook);
     void SetDecisionLog(bool enabled);
     std::vector<Decision> TakeDecisions();
     /// Called at every lock release inside the arbiter (tests inject yields there to vary interleavings)
@@ -335,7 +339,15 @@ public:
     void DetachMainLoop();
     bool IsLoopThread() const;
     /// One relaxed load: the loop must call LoopWait at this instruction boundary
-    bool ShouldYield() const { return _yield.load(std::memory_order_relaxed); }
+    bool ShouldYield() const
+    {
+        // Relaxed while the machine runs. Asked to park, the caller also sees the intent stored before the flag
+        // (IntentPublished): without the fence an ARM host could park on a pause it does not see as one yet
+        if (!_yield.load(std::memory_order_relaxed))
+            return false;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        return true;
+    }
     /// Notified when ShouldYield turns true: the loop's wait between frames ends at once (MainLoop::Run)
     WakeSignal& LoopWake() { return _loopWake; }
     /// Called by the loop at a boundary: pumps the queue, parks while it may not run (serving posted commands).
@@ -428,6 +440,8 @@ private:
     std::mutex _deliverMutex;
     std::function<void(const IntentEdge&)> _edgeListener;
     std::function<void(const IntentEdge&, bool)> _edgeGate;
+    std::function<void()> _pauseParkedHook;
+    uint64_t _pauseParkedSeq = 0;  ///< _intentSeq of the pause the hook was last called for (0: "created", no stop)
     std::function<void()> _interleaveHook;
 
     bool _logEnabled = false;
