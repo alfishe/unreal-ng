@@ -55,6 +55,9 @@ TEST(FeatureCreation_Test, ASwitchWritesNoFeaturesIni)
     EmulatorTestHelper::CleanupEmulator(emulator);
 
     EXPECT_EQ(fs::exists(ini, ec), existed) << "a switch created " << ini.string();
+    // The ticks, not the time points: googletest prints a file_time_type through std::format's floating-point
+    // to_chars, which the macOS 12 deployment target does not have (the build fails)
     if (existed)
-        EXPECT_EQ(fs::last_write_time(ini, ec), before) << "a switch rewrote " << ini.string();
+        EXPECT_EQ(fs::last_write_time(ini, ec).time_since_epoch().count(), before.time_since_epoch().count())
+            << "a switch rewrote " << ini.string();
 }
