@@ -57,7 +57,8 @@ tools/build/build.sh                # full build
 tools/build/build.sh core-tests     # single target
 ```
 
-Benchmarks need one manual configure with `-DBENCHMARKS=ON`, then `build.sh` keeps it.
+Other CMake options: `UNREAL_CMAKE_ARGS="-DBENCHMARKS=ON" tools/build/build.sh core-benchmarks` (once; the cache keeps
+them). A variant such as `-DENABLE_RECORDING=OFF` also gets its own `BUILD_DIR`.
 
 ### Compiler cache (ccache)
 

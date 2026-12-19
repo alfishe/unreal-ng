@@ -4,11 +4,37 @@
 #include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPainter>
+#include <QStyle>
 #include <QToolBar>
 #include <QToolButton>
 #include <QWidget>
 
 #include "widgets/inkcentre.h"
+
+namespace
+{
+/// The bar's line: drawn whole while the window has the room, cut with an ellipsis when it has not. It never asks for
+/// width of its own, so a long client name does not widen the window (a wider window refits the picture a zoom step up)
+class ElidedLine : public QLabel
+{
+public:
+    using QLabel::QLabel;
+
+    QSize minimumSizeHint() const override { return QSize(0, QLabel::minimumSizeHint().height()); }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        const QRect area = contentsRect();
+        const QString shown = fontMetrics().elidedText(text(), Qt::ElideRight, area.width());
+        // The style draws it as QLabel does: the bar's style sheet colours it
+        style()->drawItemText(&painter, area, static_cast<int>(alignment()), palette(), isEnabled(), shown,
+                              foregroundRole());
+    }
+};
+}  // namespace
 
 RemoteControlRow BuildRemoteControlRow(QToolBar* bar, const QList<QAction*>& actions)
 {
@@ -26,7 +52,7 @@ RemoteControlRow BuildRemoteControlRow(QToolBar* bar, const QList<QAction*>& act
     QFont lineFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     lineFont.setPointSizeF(buttonFont.pointSizeF() * 1.14);
     r.icon = new QLabel(r.row);
-    r.label = new QLabel(r.row);
+    r.label = new ElidedLine(r.row);
     r.label->setTextFormat(Qt::PlainText);
     r.label->setFont(lineFont);
     // Centred on the letters' ink, not on the fixed-pitch font's line box: on the axis of the icon and the buttons

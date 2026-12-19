@@ -52,12 +52,18 @@ void AutomationLua::stop()
 
     // A script that never returns to the queue (a busy loop, `--script` waiting for minutes) would hold the join and
     // the window's close with it: break into it at its next instruction. lua_sethook is the one Lua call allowed from
-    // another thread (lua.c's Ctrl+C sets it from a signal handler)
+    // another thread (lua.c's Ctrl+C sets it from a signal handler). Set again until the thread leaves its task loop:
+    // the hook marks the frames on the stack (settraps), and a function the script enters at that moment reads the
+    // hook mask once, at its start - it may read it before this store while settraps ran before its frame was linked,
+    // and then never checks again (a `while true do end` in a pcall in a loop hung the stop for good, 2026-12)
     {
-        std::lock_guard<std::mutex> lock(_interruptMutex);
-        if (_interruptible)
+        std::unique_lock<std::mutex> lock(_interruptMutex);
+        while (_interruptible)
+        {
             lua_sethook(_lua->lua_state(), &AutomationLua::InterruptHook,
                         LUA_MASKCALL | LUA_MASKRET | LUA_MASKLINE | LUA_MASKCOUNT, 1);
+            _interruptCV.wait_for(lock, std::chrono::milliseconds(10));
+        }
     }
 
     // CRITICAL: Join thread FIRST before deleting objects it references
@@ -357,6 +363,7 @@ void AutomationLua::threadFunc(AutomationLua* lua)
         lua->_interruptible = false;
         lua_sethook(lua->_lua->lua_state(), nullptr, 0, 0);
     }
+    lua->_interruptCV.notify_all();
 
     lua->_luaEmulator->ForgetCallbacks();
     lua->onFinish();

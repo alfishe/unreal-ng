@@ -263,13 +263,20 @@ TEST_F(MemoryCounters_Test, RunningMachineCountsAndWatches)
     ASSERT_TRUE(added.ok) << added.error;
     EXPECT_EQ(added.moment, "frame") << "between two frames, without a pause";
 
+    // Bounded by emulated frames, not by the clock: a loaded parallel run took half a second of wall time here
+    const auto frameNow = [&] { return _context->pCore->BoundaryFrame(); };
     MemoryWatch::Result list;
-    ASSERT_TRUE(TestWait::For([&] {
-        list = MemoryWatch::List(_emulator.get());
-        return list.ok && !list.watches.empty() && list.watches[0].reads > 0;
-    })) << list.error;
+    ASSERT_TRUE(TestWait::ForFrames(
+        [&] {
+            list = MemoryWatch::List(_emulator.get());
+            return list.ok && !list.watches.empty() && list.watches[0].reads > 0;
+        },
+        frameNow, 600))
+        << list.error;
     EXPECT_FALSE(list.watches[0].callers.empty());
-    ASSERT_TRUE(TestWait::For([&] { return !_tracker->PublishedWatches().empty() && _tracker->PublishedWatches()[0].readCount > 0; }))
+    ASSERT_TRUE(TestWait::ForFrames(
+        [&] { return !_tracker->PublishedWatches().empty() && _tracker->PublishedWatches()[0].readCount > 0; }, frameNow,
+        600))
         << "a frame's end publishes the totals";
 
     MemoryCounters::Request request;

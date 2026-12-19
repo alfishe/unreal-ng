@@ -27,7 +27,8 @@ Done in the same turn as the landing, before the report. Only what this task mad
 branch, process or file is never touched, even when it looks stale.
 
 1. **The master cache follows**: `tools/build/ccache-master.sh` (background) on every build host the task built on;
-   on the Windows clone host `tools/build/ccache-master.ps1`.
+   on the Windows clone host `tools/build/ccache-master.ps1`. Not when the landing changed only files no build reads
+   (`docs/`, `.recipe/`, `*.md`): `land.sh` then prints `[-] ccache-master: not needed (docs only)`.
 2. **Processes**: every emulator, studio, viewer, server or `ffmpeg` the task started, locally and on the hosts
    (found by their working directory or the ports they were given, never by name alone).
 3. **Artifacts the owner asked to keep** (a recorded session, a video, a dump) move out of the worktree first, to the

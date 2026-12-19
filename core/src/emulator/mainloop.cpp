@@ -82,14 +82,17 @@ void MainLoop::Run(const std::atomic<bool>& stopRequested)
     _isRunning = true;
     _runThreadId.store(std::this_thread::get_id(), std::memory_order_release);
 
-    // The execution arbiter decides when this loop executes. It counted the loop as parked until now: the first
-    // park check lets it run, or holds it (a pause that landed during startup, a command being served)
+    // The execution arbiter decides when this loop executes. It counted the loop as parked until now: the attach waits
+    // for a command another thread was given meanwhile, then the first park check lets it run, or holds it (a pause
+    // that landed during startup, a command being served)
     Emulator* const emulator = _context->pEmulator;
     execution::ExecutionArbiter* const arbiter = emulator ? &emulator->GetArbiter() : nullptr;
     if (arbiter)
     {
-        arbiter->AttachMainLoop();
-        Park(emulator, arbiter);
+        if (arbiter->AttachMainLoop())
+            Park(emulator, arbiter);
+        else
+            arbiter->LoopWait();  // stopping under a command another thread still runs: no park work beside it
     }
 
     // Real-time scheduling for the audio producer: only the ACTIVE instance's
@@ -301,7 +304,6 @@ bool MainLoop::Park(Emulator* emulator, execution::ExecutionArbiter* arbiter)
         _context->pScreen->SettleExternalFrames();
     if (emulator->IsPaused())
     {
-        emulator->NoteDebugChange();  // a stop the debugger snapshot's seq counts
         // Nothing plays while paused: cleared here, on the thread that renders the sound (Emulator::OnIntentEdge)
         if (_soundManager)
             _soundManager->onEmulatorPaused();

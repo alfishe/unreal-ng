@@ -522,7 +522,7 @@ def gui_call(method: str, target: str = "", **params) -> dict:
 
     def execution_state(self) -> dict:
         """Execution arbiter: phase, intent (run / pause) with intent_set_by (origin, client), intent_reason,
-        main_loop (attached, parked), may_run, parked, serving (the command holding the CPU, drives_z80), queue,
+        main_loop (attached, parked, starting), may_run, parked, serving (the command holding the CPU, drives_z80), queue,
         claim (run-control holder), counters, driver_violations (0 on a correct run). Peeked"""
 
     def rtc_state(self) -> dict:

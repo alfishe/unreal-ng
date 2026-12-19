@@ -15,7 +15,9 @@
 #ifdef __APPLE__
 #include <CoreAudio/CoreAudio.h>
 #endif
+#ifdef ENABLE_RECORDING
 #include "videowall/VideowallRecorder.h"
+#endif
 #include <QDebug>
 
 #include <common/threadhelper.h>
@@ -229,11 +231,13 @@ void AppSoundManager::audioDataCallback(ma_device* pDevice, void* pOutput, const
             }
         }
 
+#ifdef ENABLE_RECORDING
         // Feed active tile final miniaudio output buffer into VideowallRecorder if recording
         if (VideowallRecorder::instance().isRecording())
         {
             VideowallRecorder::instance().captureAudio((const int16_t*)pOutput, frameCount * 2);
         }
+#endif
 
         // Publish ring occupancy for the DRC rate controller in the active
         // emulator's SoundManager (audio-sync design, Fix 2). Replaces the

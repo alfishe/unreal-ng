@@ -107,18 +107,21 @@ void NextExtendedInput::OnExtendedKey(ZXKeysEnum key, bool pressed)
     if (!m)
         return;
     const uint16_t bit = static_cast<uint16_t>(1u << m->bit);
-    // The registers (NR #B0 / #B1) see the key at once, on any thread
-    if (pressed)
-        _membrane.fetch_or(bit, std::memory_order_relaxed);
-    else
-        _membrane.fetch_and(static_cast<uint16_t>(~bit), std::memory_order_relaxed);
+    // The matrix's change first, then the registers (NR #B0 / #B1), which see the key at once on any thread: who reads
+    // the key in the registers finds its matrix change taken or queued, stamped with the scan it happened in. The
+    // other order let a reader see the release and move the machine's time on before the change was stamped, so the
+    // matrix kept the key scans longer (NextExtendedInput_Test under load, 2026-12)
     Change({0, bit, pressed ? KeyChange::Press : KeyChange::Release});
+    if (pressed)
+        _membrane.fetch_or(bit, std::memory_order_release);
+    else
+        _membrane.fetch_and(static_cast<uint16_t>(~bit), std::memory_order_release);
 }
 
 void NextExtendedInput::ReleaseExtendedKeys()
 {
-    _membrane.store(0, std::memory_order_relaxed);
     Change({0, 0, KeyChange::ReleaseAll});
+    _membrane.store(0, std::memory_order_release);  // after the change, as OnExtendedKey
 }
 
 void NextExtendedInput::Change(KeyChange change)

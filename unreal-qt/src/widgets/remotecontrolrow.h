@@ -24,7 +24,7 @@ struct RemoteControlRow
 };
 
 /// Builds the row into `bar` (added to it): the line in the system's fixed-pitch font, 14 % above the bar's text,
-/// the buttons in the bar's font
+/// the buttons in the bar's font. The line takes no width of its own: a window too narrow for it cuts it with "..."
 RemoteControlRow BuildRemoteControlRow(QToolBar* bar, const QList<QAction*>& actions);
 
 /// The bar's style sheet: the accent (the system's selection colour) while a session holds the machine, the window's

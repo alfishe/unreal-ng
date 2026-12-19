@@ -48,14 +48,15 @@
 #include <iomanip>
 #include <sstream>
 
+#include "../../../temporalstatus.h"
+#include "../../../windowdisplay.h"
+#include "emulator/video/viewportcontrol.h"
+#include "emulator/video/windowrecording.h"
+
 #ifdef ENABLE_RECORDING
 #include "recordingmanager.h"
 #include "cli-videorecord-options.h"
 #include <emulator/capture/recordingcontrol.h>
-#include "../../../temporalstatus.h"
-#include "emulator/video/viewportcontrol.h"
-#include "emulator/video/windowrecording.h"
-#include "../../../windowdisplay.h"
 #endif
 
 namespace

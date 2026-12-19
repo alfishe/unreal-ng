@@ -46,11 +46,28 @@ publish() {
 
 listForeign() { git log --format='  %h %an: %s' "$@" | cut -c1-140 | head -20; }
 
-# The landing is not finished until the task is cleaned up (docs/guidelines/landing-guidelines.md)
+# Whether the range $1..$2 changes only files no build reads: documentation, recipes, Markdown. Then the master cache
+# (ccache-master) has nothing new to compile
+docsOnly() {
+    local f any=0
+    while IFS= read -r f; do
+        any=1
+        case "$f" in
+            docs/*|.recipe/*|*.md) ;;
+            *) return 1 ;;
+        esac
+    done < <(git diff --name-only "$1" "$2")
+    [ $any = 1 ]
+}
+
+# The landing is not finished until the task is cleaned up (docs/guidelines/landing-guidelines.md). $1 $2: the range
+# that landed or was published
 cleanupChecklist() {
-    cat <<'CHECKLIST'
+    local cache='[ ] ccache-master on each build host used'
+    if docsOnly "$1" "$2"; then cache='[-] ccache-master: not needed (docs only)'; fi
+    cat <<CHECKLIST
 landed. Not done until the cleanup, in this turn (docs/guidelines/landing-guidelines.md):
-  [ ] plans of the task say landed (status rows, index)        [ ] ccache-master on each build host used
+  [ ] plans of the task say landed (status rows, index)        $cache
   [ ] processes the task started stopped (local + hosts)       [ ] kept artifacts moved to scratch/<topic>/
   [ ] worktree removed, branch deleted (unless a series goes on) [ ] host worktrees / clones / images removed
   [ ] report: what was removed, what was kept and why
@@ -72,8 +89,9 @@ if [ $ONLY = 1 ]; then
         echo "rebuild the branch on github/master (git merge --no-edit github/master, not master) and retry"
         exit 1
     fi
+    BASE=$(git rev-parse github/master)
     publish "$HEADSHA" || exit 1
-    cleanupChecklist
+    cleanupChecklist "$BASE" "$HEADSHA"
     exit 0
 fi
 
@@ -172,4 +190,4 @@ fi
 if [ $PUSH = 1 ]; then
     publish "$NEW" || { echo "master moved locally but the push failed: fix it and push with --publish-only"; exit 1; }
 fi
-cleanupChecklist
+cleanupChecklist "$OLD" "$NEW"

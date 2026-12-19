@@ -7,6 +7,11 @@
     tools/sanitize/full_run.py tsan --no-build --filter 'Emulator*'
     tools/sanitize/full_run.py tsan --binary unreal-qt-tests   # the Qt front end's tests, offscreen
     tools/sanitize/full_run.py tsan --filter 'Dezog*' --copies 8 --repeat 50   # a flake: 400 runs of each test
+    tools/sanitize/full_run.py plain --filter 'Dezog*' --copies 40 --repeat 5  # the same on the plain release build
+
+plain is no sanitizer: the release build of tools/build/test.sh (BUILD_DIR, default cmake-build-agent-release),
+without setarch, sanitizer options or a stretched time scale, so its tests wait as in test.sh and CI; a flake that
+needs the load of many processes and the release build's speed shows here and not under a sanitizer.
 
 The build directory is cmake-build-<san> of this checkout (tools/sanitize/configure.sh makes it the first time), built
 with tools/build/build.sh <binary>. The shards run through the machine's test pool (tools/build/slot.sh test, which
@@ -33,7 +38,7 @@ dSYM next to the binary and LLVM's llvm-symbolizer when Homebrew has it (atos un
 which escape the suppressions), abort_on_error=0 (exit code 66, not abort() and a crash report). ASan
 halt_on_error=1, detect_leaks=0 (abort_on_error=0 on macOS too) (leaks: docs/testing/sanitizers.md section 9);
 UBSan print_stacktrace=1 and tools/sanitize/ubsan.supp (test-code patterns only).
-UNREAL_TEST_TIME_SCALE=5 unless set: the tests' waits stretch under the sanitizer's slowdown with many shards at once.
+UNREAL_TEST_TIME_SCALE=5 unless set (not for plain): the tests' waits stretch under the sanitizer's slowdown with many shards at once.
 Linux: the build and the tests under setarch -R (TSan's fixed shadow layout and the kernel's high mmap_rnd_bits).
 Guide: docs/testing/sanitizers.md
 """
@@ -51,16 +56,18 @@ import time
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 LINUX = platform.system() == 'Linux'
 MACOS = platform.system() == 'Darwin'
+SANITIZERS = ['tsan', 'asan', 'ubsan']
 
 
 def parse():
     cores = os.cpu_count() or 2
     p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    p.add_argument('sanitizer', choices=['tsan', 'asan', 'ubsan'])
+    p.add_argument('sanitizer', choices=SANITIZERS + ['plain'], help='plain: the release build of test.sh')
     p.add_argument('--shards', type=int, default=min(24, max(2, cores // 2)),
                    help='shards at once (default: half the cores, at most 24)')
     p.add_argument('--binary', choices=['core-tests', 'unreal-qt-tests'], default='core-tests')
-    p.add_argument('--build-dir', help='default: cmake-build-<sanitizer> of this checkout')
+    p.add_argument('--build-dir', help='default: cmake-build-<sanitizer> of this checkout; plain: BUILD_DIR or '
+                                       'cmake-build-agent-release')
     p.add_argument('--no-build', action='store_true', help='run the binary as it is')
     p.add_argument('--filter', help='--gtest_filter for every shard')
     p.add_argument('--out', help='default: scratch/sanitize/<sanitizer>-full (-qt, -repeat)')
@@ -77,12 +84,14 @@ def parse():
     return args
 
 
-def setarch():
+def setarch(args):
+    if args.sanitizer == 'plain':
+        return []  # TSan's shadow layout needs it; a plain run is test.sh's, which does not
     return ['setarch', platform.machine(), '-R'] if LINUX and shutil.which('setarch') else []
 
 
 def build(args, build_dir):
-    if not os.path.exists(os.path.join(build_dir, 'CMakeCache.txt')):
+    if args.sanitizer != 'plain' and not os.path.exists(os.path.join(build_dir, 'CMakeCache.txt')):
         if os.path.abspath(build_dir) != os.path.join(ROOT, 'cmake-build-' + args.sanitizer):
             sys.exit('full_run: %s is not configured (tools/sanitize/configure.sh makes cmake-build-%s)'
                      % (build_dir, args.sanitizer))
@@ -91,7 +100,7 @@ def build(args, build_dir):
             sys.exit('full_run: configure failed')
     print('== build: %s in %s' % (args.binary, build_dir), flush=True)
     env = dict(os.environ, BUILD_DIR=build_dir)
-    rc = subprocess.call(setarch() + [os.path.join(ROOT, 'tools', 'build', 'build.sh'), args.binary], cwd=ROOT,
+    rc = subprocess.call(setarch(args) + [os.path.join(ROOT, 'tools', 'build', 'build.sh'), args.binary], cwd=ROOT,
                          env=env)
     if rc:
         sys.exit('full_run: the build failed (%d)' % rc)
@@ -100,7 +109,9 @@ def build(args, build_dir):
 def options(args, binary):
     """The sanitizer environment of every shard: the defaults, then the caller's"""
     env = {}
-    if args.sanitizer == 'tsan':
+    if args.sanitizer == 'plain':
+        pass  # the caller's environment as it is, UNREAL_TEST_TIME_SCALE too
+    elif args.sanitizer == 'tsan':
         tsan = ['halt_on_error=0', 'print_suppressions=1',
                 'suppressions=' + os.path.join(ROOT, 'tools', 'sanitize', 'tsan.supp')]
         if MACOS:
@@ -132,7 +143,8 @@ def options(args, binary):
         # asan carries UBSan on macOS; ubsan is UBSan alone (Linux, where the two do not fit one binary)
         ubsan = ['print_stacktrace=1', 'suppressions=' + os.path.join(ROOT, 'tools', 'sanitize', 'ubsan.supp')]
         env['UBSAN_OPTIONS'] = ':'.join(ubsan + [os.environ.get('UBSAN_OPTIONS', '')]).rstrip(':')
-    env['UNREAL_TEST_TIME_SCALE'] = os.environ.get('UNREAL_TEST_TIME_SCALE', '5')
+    if args.sanitizer != 'plain':
+        env['UNREAL_TEST_TIME_SCALE'] = os.environ.get('UNREAL_TEST_TIME_SCALE', '5')
     if args.binary == 'unreal-qt-tests':
         env['QT_QPA_PLATFORM'] = os.environ.get('QT_QPA_PLATFORM', 'offscreen')
         lavapipe = '/usr/share/vulkan/icd.d/lvp_icd.json'
@@ -174,7 +186,7 @@ def run_shards(args, binary, out):
         log = open(os.path.join(out, 's%02d.log' % k), 'w')
         shard_env = dict(env) if args.copies else dict(env, GTEST_SHARD_INDEX=str(k))
         # Each shard in its own process group: a timeout kills the shard and what it started
-        proc = subprocess.Popen(setarch() + [binary, '--gtest_color=no'] + extra,
+        proc = subprocess.Popen(setarch(args) + [binary, '--gtest_color=no'] + extra,
                                 cwd=os.path.dirname(binary), env=shard_env, stdin=subprocess.DEVNULL, stdout=log,
                                 stderr=subprocess.STDOUT, start_new_session=True)
         shards.append((k, proc, log))
@@ -315,7 +327,9 @@ def summarize(args, results, seconds, out, durations=None, dealt_by_times=False)
 
 def main():
     args = parse()
-    build_dir = os.path.abspath(args.build_dir or os.path.join(ROOT, 'cmake-build-' + args.sanitizer))
+    default_dir = (os.environ.get('BUILD_DIR') or os.path.join(ROOT, 'cmake-build-agent-release')
+                   if args.sanitizer == 'plain' else os.path.join(ROOT, 'cmake-build-' + args.sanitizer))
+    build_dir = os.path.abspath(args.build_dir or default_dir)
     folder = args.sanitizer + ('-repeat' if args.copies or args.repeat > 1 else
                                '-full' if args.binary == 'core-tests' else '-qt')
     out = os.path.abspath(args.out or os.path.join(ROOT, 'scratch', 'sanitize', folder))

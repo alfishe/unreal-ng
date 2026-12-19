@@ -48,6 +48,18 @@ std::string Trim(const std::string& text)
     return text.substr(first, text.find_last_not_of(" \t") - first + 1);
 }
 
+/// "<folder>/<prefix>-<stamp>.<ext>", the folder created
+std::string StampedPath(const std::string& folder, const std::string& prefix, const std::string& extension)
+{
+    static std::atomic<unsigned> counter{0};
+    const long long stamp = static_cast<long long>(std::time(nullptr)) * 1000 + (counter++ % 1000);
+    std::error_code ec;
+    std::filesystem::create_directories(FileHelper::ToFsPath(folder), ec);
+    return FileHelper::PathCombine(folder, prefix + "-" + std::to_string(stamp) + "." + extension);
+}
+
+// Option parsing, codec / container mapping and the output file report: only the recording paths use them
+#ifdef ENABLE_RECORDING
 const std::string* Option(const std::map<std::string, std::string>& options, const char* name)
 {
     auto it = options.find(name);
@@ -78,16 +90,6 @@ bool ParseNumber(const std::string& text, double low, double high, double& out)
     char* end = nullptr;
     out = std::strtod(t.c_str(), &end);
     return end != nullptr && *end == '\0' && std::isfinite(out) && out >= low && out <= high;
-}
-
-/// "<folder>/<prefix>-<stamp>.<ext>", the folder created
-std::string StampedPath(const std::string& folder, const std::string& prefix, const std::string& extension)
-{
-    static std::atomic<unsigned> counter{0};
-    const long long stamp = static_cast<long long>(std::time(nullptr)) * 1000 + (counter++ % 1000);
-    std::error_code ec;
-    std::filesystem::create_directories(FileHelper::ToFsPath(folder), ec);
-    return FileHelper::PathCombine(folder, prefix + "-" + std::to_string(stamp) + "." + extension);
 }
 
 std::string ExtensionOf(const std::string& path)
@@ -149,6 +151,7 @@ void OutputFile(StateNode& body, const std::string& path)
     const bool regular = !ec && std::filesystem::is_regular_file(fs, ec);
     body["file_size"] = regular ? static_cast<uint64_t>(std::filesystem::file_size(fs, ec)) : uint64_t{0};
 }
+#endif
 }  // namespace
 
 /// region <Presets>

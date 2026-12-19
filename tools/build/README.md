@@ -48,8 +48,14 @@ nothing is missing): from the main checkout's copies (`git submodule update --re
 the main checkout has none or lacks the commit. `lib/SDL` only with `UNREAL_TUI_SDL=ON` (`submodules.sh --all` for all).
 A submodule already checked out is left as it is, also at another commit. A new worktree needs no
 `git submodule update` by hand: 1-2 s instead of a ~20 s network clone (2026-12-02). Why this matters and what the failure looks like without it:
-`AGENTS.md`, section "Why `build.sh` configures every time". Benchmarks (`-DBENCHMARKS=ON`) still need one manual
-configure, which later runs keep.
+`AGENTS.md`, section "Why `build.sh` configures every time".
+
+**Other CMake options** go in `UNREAL_CMAKE_ARGS` (space-separated, no space inside a value), with a build directory of
+their own: `BUILD_DIR=$PWD/cmake-build-recoff UNREAL_CMAKE_ARGS="-DENABLE_RECORDING=OFF" tools/build/test.sh`, or
+`UNREAL_CMAKE_ARGS="-DBENCHMARKS=ON" tools/build/build.sh core-benchmarks`. They come after `build.sh`'s own options,
+so they override them, and are part of the fingerprint: a new value configures again. The CMake cache keeps them, so
+later runs of that directory without the variable build the same variant. The terminal debuggers' window is not one of
+them: `UNREAL_TUI_SDL=ON` also fetches `lib/SDL`, which `-DUNREAL_TUI_SDL=ON` alone lacks.
 
 **LTO only for release packages and benchmarks** ([`cmake/Lto.cmake`](../../cmake/Lto.cmake), `UNREAL_LTO`, off by
 default; owner decision 2026-11-26). With it the emulator's per-instruction paths inline across translation units and a
@@ -138,8 +144,21 @@ on by default; the build hosts run ccache 4.14.3). Two layers:
 - **Keep the master cache current: `tools/build/ccache-master.sh` after a landing**, on each host. It fetches
   github/master into the worktree `scratch/wt-ccache-master` (the script's, never a task's: do not edit, reset or
   remove it) and builds it; when master has not moved since its last build with the same CMake version it returns at
-  once (after a CMake update the cache of the same SHA missed 161 of 2565 compiles in a new worktree). One run at a time
-  (pool `ccache-master`). `--status` prints where it is.
+  once (after a CMake update the cache of the same SHA missed 161 of 2565 compiles in a new worktree). Each build
+  starts from a new build directory, as a new worktree's first `build.sh` does, so every compile goes through ccache
+  with today's options and compiler (all of them hits in its own cache: 28-38 s for `all` + `core-tests`). An old
+  directory kept stale entries (2026-12-18): its CMake cache keeps what the first configure found (the macOS host's
+  master, configured on 2026-11-27, kept an empty `CMAKE_OSX_SYSROOT` while new worktrees got Xcode's SDK and
+  `-isysroot`: 0 of 3926 hits), and ccache keys on the compiler while ninja rebuilds only changed sources, so after a
+  compiler update the files master had not changed were never stored under the new key (the Linux host after a gcc 13
+  package update: 41 % misses).
+  One run at a time (pool `ccache-master`). `--status` prints where it is.
+- **Configure from the real path.** `build.sh` and `test.sh` take the checkout's real path (`pwd -P`): through a
+  symlink (a projects folder linked to a data disk) the compile lines name the link's paths, ccache works in the real
+  one, `base_dir` does not apply, and nothing hits the master cache, which is built from the real path (the Linux host:
+  0 of 3919 hits, 704 s for a new worktree's first build instead of about 80, 2026-12-18). A configure by hand or from
+  an IDE through a symlink prints a CMake warning (`cmake/Ccache.cmake`); a build directory configured that way keeps
+  the link's paths (CMake keeps its first source path), so give it a new one.
 - **The Windows host** has the same layout (a main checkout, task worktrees `scratch/wt-<task>`, submodules by
   `tools/build/submodules.sh` from Git Bash); its master worktree belongs to `tools/build/ccache-master.ps1`
   (`powershell -ExecutionPolicy Bypass -File tools\build\ccache-master.ps1` from any checkout of the host, after a
@@ -156,7 +175,9 @@ on by default; the build hosts run ccache 4.14.3). Two layers:
   ccache: a PCH holds absolute paths and ccache hashes its bytes, so its users never hit in another checkout; `core`'s `stdafx.h` is included in
   each source instead (`unreal_precompile_headers()`), costing about 0.3-0.6 s per `core` source on a miss. MSVC
   writes debug info into the objects (`/Z7`): ccache cannot cache `/Zi`.
-- **Statistics**: `ccache -d <checkout>/scratch/ccache -s` (`Remote storage` = hits in the master cache).
+- **Statistics**: `ccache -d <checkout>/scratch/ccache -s` (`Remote storage` = hits in the master cache). A new
+  worktree's first build with `Remote storage` hits near 0 means its compile lines differ from master's: compare one
+  object's line in both build directories (`ninja -C <dir> -t commands <object> | tail -1`).
 - **CI** (`.github/workflows/cmake-ci.yml`): the jobs that compile the most (Linux gcc 16 core-tests, gcc 14
   core-tests; the debuggers on Linux, macOS, Windows MSVC and MinGW) run through `.github/actions/ccache`: ccache
   4.14.4 (the release build for the runner's OS) and the cache of the last master run restored into `scratch/ccache`,
@@ -307,6 +328,10 @@ taking them from the master cache (97 misses before, 14 after, MinGW). Keep chec
   in `TrafficWindow_Test`); rebuild clean before comparing.
 - Before / after comparisons of the test suite: run `core-tests` in shards with `--gtest_output=json` per shard and diff
   per test.
+- macOS over a non-interactive ssh (`ssh host 'tools/build/build.sh'`): the shell's PATH is
+  `/usr/bin:/bin:/usr/sbin:/sbin`, without Homebrew. `build.sh`, `test.sh` and `ccache-master.sh` add Homebrew's bin
+  folders at the end of PATH themselves (`hostpath.sh`), so cmake, ninja and ccache are found. Other commands in such a
+  shell (`cmake` by hand, `docker`, `gh`) still need `export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH`.
 - macOS: if a fresh configure picks a Homebrew OpenSSL whose deprecations break `hosttls.cpp` under `-Werror`,
   configure with `-DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)` (and `-U 'OPENSSL*'` to drop a cached one).
 - **Ignored directory names**: the root `.gitignore` ignores every directory named `obj`, `bin` / `Bin`, `build`,

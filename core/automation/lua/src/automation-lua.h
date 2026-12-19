@@ -42,6 +42,7 @@ protected:
     /// the loop's first and after its last task, so the unprotected onStart / onFinish never see the hook
     std::mutex _interruptMutex;
     bool _interruptible = false;
+    std::condition_variable _interruptCV;  ///< the thread left its task loop (stop sets the hook until then)
     /// endregion </Fields>
 
     /// region <Constructors / destructors>

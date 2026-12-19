@@ -14,6 +14,7 @@
 #include <string>
 
 #include "_helpers/emulatortesthelper.h"
+#include "_helpers/testpathhelper.h"
 #include "debugger/debugmanager.h"
 #include "debugger/labels/labelmanager.h"
 #include "unrealasm/symbols/symbol.h"
@@ -62,7 +63,7 @@ protected:
     /// Writes fixture text to a file in the runtime directory and returns the path
     std::string WriteListing(const std::string& name, const char* content)
     {
-        std::string path = name;
+        std::string path = TestPathHelper::GetUniqueTestScratchPath(name);
         std::ofstream out(path, std::ios::binary);
         out << content;
         out.close();
@@ -291,7 +292,7 @@ TEST(ListingParserLabels_Test, TheListingsLabelsNameAddressesUntilItGoes)
     ListingParser* parser = debug->GetListingParser();
     LabelManager* labels = debug->GetLabelManager();
 
-    const std::string path = "test_listing_publish.lst";
+    const std::string path = TestPathHelper::GetUniqueTestScratchPath("test_listing_publish.lst");
     {
         std::ofstream out(path, std::ios::binary);
         out << kSjasmplusListing;

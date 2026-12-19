@@ -33,6 +33,11 @@ namespace
         explicit Rtc(size_t cells = 128) : chip(cells)
         {
             chip.SetEmulatedClock([this]() { return now; });
+            // The session starts at the host's wall time on a whole second: its fraction of a second would put a read
+            // before any Set into UIP's last 244 us once in about 4100 runs (PowerOnRegisters read A = 0xA6). Still
+            // the host's time: leaving emulated time returns to the host clock
+            const int64_t wall = Ds12887::HostCivilMicrosNow();
+            chip.SetSessionWall([wall]() { return wall - wall % kSecond; });
             chip.EnterEmulatedTime();
         }
 

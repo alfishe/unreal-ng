@@ -4,7 +4,6 @@
 #include <QDragLeaveEvent>
 #include <QFileInfo>
 #include <QMimeData>
-#include "videowall/VideowallRecorder.h"
 #include <QPainter>
 #include <QTimer>
 #include <emulator/notifications.h>
