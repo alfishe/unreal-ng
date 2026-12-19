@@ -144,8 +144,21 @@ on by default; the build hosts run ccache 4.14.3). Two layers:
 - **Keep the master cache current: `tools/build/ccache-master.sh` after a landing**, on each host. It fetches
   github/master into the worktree `scratch/wt-ccache-master` (the script's, never a task's: do not edit, reset or
   remove it) and builds it; when master has not moved since its last build with the same CMake version it returns at
-  once (after a CMake update the cache of the same SHA missed 161 of 2565 compiles in a new worktree). One run at a time
-  (pool `ccache-master`). `--status` prints where it is.
+  once (after a CMake update the cache of the same SHA missed 161 of 2565 compiles in a new worktree). Each build
+  starts from a new build directory, as a new worktree's first `build.sh` does, so every compile goes through ccache
+  with today's options and compiler (all of them hits in its own cache: 28-38 s for `all` + `core-tests`). An old
+  directory kept stale entries (2026-12-18): its CMake cache keeps what the first configure found (the macOS host's
+  master, configured on 2026-11-27, kept an empty `CMAKE_OSX_SYSROOT` while new worktrees got Xcode's SDK and
+  `-isysroot`: 0 of 3926 hits), and ccache keys on the compiler while ninja rebuilds only changed sources, so after a
+  compiler update the files master had not changed were never stored under the new key (the Linux host after a gcc 13
+  package update: 41 % misses).
+  One run at a time (pool `ccache-master`). `--status` prints where it is.
+- **Configure from the real path.** `build.sh` and `test.sh` take the checkout's real path (`pwd -P`): through a
+  symlink (a projects folder linked to a data disk) the compile lines name the link's paths, ccache works in the real
+  one, `base_dir` does not apply, and nothing hits the master cache, which is built from the real path (the Linux host:
+  0 of 3919 hits, 704 s for a new worktree's first build instead of about 80, 2026-12-18). A configure by hand or from
+  an IDE through a symlink prints a CMake warning (`cmake/Ccache.cmake`); a build directory configured that way keeps
+  the link's paths (CMake keeps its first source path), so give it a new one.
 - **The Windows host** has the same layout (a main checkout, task worktrees `scratch/wt-<task>`, submodules by
   `tools/build/submodules.sh` from Git Bash); its master worktree belongs to `tools/build/ccache-master.ps1`
   (`powershell -ExecutionPolicy Bypass -File tools\build\ccache-master.ps1` from any checkout of the host, after a
@@ -162,7 +175,9 @@ on by default; the build hosts run ccache 4.14.3). Two layers:
   ccache: a PCH holds absolute paths and ccache hashes its bytes, so its users never hit in another checkout; `core`'s `stdafx.h` is included in
   each source instead (`unreal_precompile_headers()`), costing about 0.3-0.6 s per `core` source on a miss. MSVC
   writes debug info into the objects (`/Z7`): ccache cannot cache `/Zi`.
-- **Statistics**: `ccache -d <checkout>/scratch/ccache -s` (`Remote storage` = hits in the master cache).
+- **Statistics**: `ccache -d <checkout>/scratch/ccache -s` (`Remote storage` = hits in the master cache). A new
+  worktree's first build with `Remote storage` hits near 0 means its compile lines differ from master's: compare one
+  object's line in both build directories (`ninja -C <dir> -t commands <object> | tail -1`).
 - **CI** (`.github/workflows/cmake-ci.yml`): the jobs that compile the most (Linux gcc 16 core-tests, gcc 14
   core-tests; the debuggers on Linux, macOS, Windows MSVC and MinGW) run through `.github/actions/ccache`: ccache
   4.14.4 (the release build for the runner's OS) and the cache of the last master run restored into `scratch/ccache`,

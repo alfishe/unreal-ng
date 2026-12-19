@@ -54,11 +54,16 @@ git -C "$W" checkout -q --force --detach "$TARGET"
 git -C "$W" -c protocol.file.allow=always submodule update -q --init --recursive --force
 mkdir -p "$W/scratch"
 B=$W/cmake-build-agent-release
-if [ ! -f "$B/CMakeCache.txt" ]; then
-    cmake -S "$W" -B "$B" -G Ninja -DTESTS=ON -DUNREAL_CCACHE_SIZE="$SIZE" > "$W/scratch/ccache-master-configure.log" 2>&1 \
-        || { cat "$W/scratch/ccache-master-configure.log"; exit 1; }
-fi
+# A new build directory on every build, as a new worktree's first build.sh has, so the cache holds what such a build
+# looks up. An old one kept two kinds of stale entries (2026-12-18):
+# - its configure: CMake keeps what it found the first time. The macOS host's master kept an empty CMAKE_OSX_SYSROOT
+#   from 2026-11-27 while new worktrees got Xcode's SDK and -isysroot after a CMake update: 0 of 3926 hits
+# - its objects: ccache keys on the compiler (its mtime), and ninja rebuilds only changed sources, so after a compiler
+#   update the files master had not changed since were never stored under the new compiler's key: 41 % misses on the
+#   Linux host after a gcc 13 package update
+# Every compile is then a hit in the cache itself: 28-38 s for all + core-tests on the build hosts (2026-12-18)
+rm -rf "$B"
 START=$(date +%s)
-BUILD_DIR=$B UNREAL_NO_LINT=1 "$W/tools/build/build.sh" all core-tests
+BUILD_DIR=$B UNREAL_NO_LINT=1 UNREAL_CMAKE_ARGS="-DUNREAL_CCACHE_SIZE=$SIZE" "$W/tools/build/build.sh" all core-tests
 echo "$BUILT" > "$STAMP"
 echo "master cache at ${TARGET:0:9}, built in $(( $(date +%s) - START )) s"

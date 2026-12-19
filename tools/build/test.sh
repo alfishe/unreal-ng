@@ -9,7 +9,7 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/hostpath.sh"  # macOS over ssh: Homebrew's cmake, ninja and ccache
-ROOT=$(cd "$HERE/../.." && pwd)
+ROOT=$(cd "$HERE/../.." && pwd -P)  # the real path, as build.sh
 BUILD_DIR=${BUILD_DIR:-$ROOT/cmake-build-agent-release}
 CORES=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 2)
 JOBS=${UNREAL_JOBS:-$(( CORES / 2 ))}

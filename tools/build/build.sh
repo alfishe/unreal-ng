@@ -25,7 +25,10 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/hostpath.sh"  # macOS over ssh: Homebrew's cmake, ninja and ccache
-ROOT=$(cd "$HERE/../.." && pwd)
+# The real path (-P): opened through a symlink (a projects folder linked to a data disk, as on the Linux build host) the
+# compile lines name other paths than the master cache's, which ccache-master.sh builds from the real path, and every
+# compile of a new worktree missed it: 0 of 3919 hits, 704 s instead of about 80 (2026-12-18). cmake/Ccache.cmake
+ROOT=$(cd "$HERE/../.." && pwd -P)
 BUILD_DIR=${BUILD_DIR:-$ROOT/cmake-build-agent-release}
 CORES=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 2)
 JOBS=${UNREAL_JOBS:-$(( CORES / 2 ))}

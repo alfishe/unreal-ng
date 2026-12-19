@@ -45,6 +45,19 @@ if (UNREAL_CCACHE)
         message(STATUS "ccache: ${UNREAL_CCACHE_VERSION} is older than 4.8, compiling without it")
     else ()
         get_filename_component(UNREAL_CCACHE_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+        # Configured through a symlink, the compile lines name the link's paths; ccache works in the real one (the
+        # compiler's working directory), so base_dir does not make them relative and no compile hits the master cache,
+        # which ccache-master.sh builds from the real path (Linux build host, 2026-12-18: 0 of 3919). build.sh and
+        # test.sh configure from the real path; this is for a configure by hand or from an IDE. Not on Windows: there
+        # the real path of a drive letter mapped to a folder is that folder, while both caches use the letter
+        if (NOT WIN32)
+            get_filename_component(_real "${UNREAL_CCACHE_ROOT}" REALPATH)
+            if (NOT _real STREQUAL UNREAL_CCACHE_ROOT)
+                message(WARNING "ccache: the checkout is configured through a symlink (${UNREAL_CCACHE_ROOT} is "
+                                "${_real}): no compile hits the master cache. Configure from ${_real}, as "
+                                "tools/build/build.sh does")
+            endif ()
+        endif ()
         set(UNREAL_CCACHE_LAUNCHER "${UNREAL_CCACHE_PROGRAM}")
         if (UNREAL_CCACHE_BASE_DIR)
             list(APPEND UNREAL_CCACHE_LAUNCHER "base_dir=${UNREAL_CCACHE_ROOT}")
