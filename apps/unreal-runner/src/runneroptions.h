@@ -83,6 +83,7 @@ struct Options
     std::string outDir = "unreal-runner-out";
     std::string status = "status.json";
     bool noStatus = false;
+    bool sound = false;  ///< --sound: synthesize sound without --audio too (off by default: nobody listens)
     std::string screenshot;
     std::string checkpoint;
     std::string audio;

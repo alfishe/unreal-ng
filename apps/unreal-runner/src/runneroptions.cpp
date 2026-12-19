@@ -294,6 +294,11 @@ bool Parse(const std::vector<std::string>& args, Options& o, std::string& error)
          }},
         {"--out-dir", [&](const std::string& n) { return text(n, o.outDir); }},
         {"--status", [&](const std::string& n) { return text(n, o.status); }},
+        {"--sound",
+         [&](const std::string&) {
+             o.sound = true;
+             return true;
+         }},
         {"--no-status",
          [&](const std::string&) {
              o.noStatus = true;
@@ -315,8 +320,8 @@ bool Parse(const std::vector<std::string>& args, Options& o, std::string& error)
              return true;
          }},
     };
-    static const char* const kFlags[] = {"--help",      "-h",        "--version", "--no-autostart",
-                                         "--no-status", "--verbose", "-v"};
+    static const char* const kFlags[] = {"--help",      "-h",      "--version", "--no-autostart",
+                                         "--no-status", "--sound", "--verbose", "-v"};
 
     for (i = 0; i < args.size(); ++i)
     {
@@ -449,7 +454,8 @@ Outputs (relative paths are under --out-dir):
   --status F             default status.json; --no-status for none
   --screenshot F         PNG of the last frame
   --checkpoint F         snapshot of the end state (format by extension; none: the best the machine has)
-  --audio F              WAV of the whole run
+  --audio F              WAV of the whole run (sound is synthesized only with it, or with --sound)
+  --sound                synthesize sound without --audio (the default skips it: nobody listens)
 Plans:
   --plan F               run a test plan (JSON) instead of a budget
   --plan-out F           the plan's report as JSON

@@ -200,6 +200,7 @@ TEST(UnrealRunner_Test, FramesBudgetWritesStatusScreenshotAndCheckpoint)
     const StateNode* inputs = Member(r.status, "inputs");
     ASSERT_NE(inputs, nullptr);
     EXPECT_EQ(Member(*inputs, "model")->s, "48K");
+    EXPECT_FALSE(Member(*inputs, "sound")->b) << "no --audio, no --sound: nobody listens";
     ASSERT_EQ(Member(*inputs, "media")->items.size(), 1u);
     EXPECT_EQ(Member(Member(*inputs, "media")->items[0], "sha1")->s.size(), 40u);
 }
@@ -277,6 +278,15 @@ TEST(UnrealRunner_Test, TwoRunsGiveTheSameFiles)
     EXPECT_FALSE(pictures[0].empty());
     EXPECT_EQ(pictures[0], pictures[1]);
     EXPECT_EQ(snapshots[0], snapshots[1]);
+
+    // Sound synthesized or not, the program sees the same machine: the same picture and snapshot
+    const std::string dir = TestPathHelper::GetUniqueTestScratchPath("determinism-sound");
+    const RunResult withSound =
+        RunArgs({sna, "--frames", "7", "--out-dir", dir, "--screenshot", "s.png", "--checkpoint", "s.sna", "--sound"});
+    ASSERT_EQ(withSound.code, runner::kExitOk) << withSound.err;
+    EXPECT_TRUE(Member(*Member(withSound.status, "inputs"), "sound")->b);
+    EXPECT_EQ(ReadAll((fs::path(dir) / "s.png").string()), pictures[0]);
+    EXPECT_EQ(ReadAll((fs::path(dir) / "s.sna").string()), snapshots[0]);
 }
 
 TEST(UnrealRunner_Test, PlanJudgesItsOwnEndAndKeepsOffTheRunnerOutputs)

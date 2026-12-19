@@ -312,6 +312,10 @@ void RegisterEmulatorManage(ToolRegistry& registry)
         "the selection is left alone)";
     schema["properties"]["ram_size"]["type"] = "integer";
     schema["properties"]["ram_size"]["description"] = "Optional RAM size in KB for 'create' / 'switch_model' / 'transfer_state' with 'model' (e.g. 128, 256, 512)";
+    schema["properties"]["sound"]["type"] = "boolean";
+    schema["properties"]["sound"]["description"] =
+        "'create': false starts the new machine with the feature 'sound' off (no synthesis, the chips' state still "
+        "tracked): faster runs nobody listens to. Default: the model's unreal.ini ([SOUND] Enabled, on when unset)";
     schema["properties"]["ram_power_on"]["type"] = "string";
     schema["properties"]["ram_power_on"]["enum"] = Json::Value(Json::arrayValue);
     schema["properties"]["ram_power_on"]["enum"].append("random");
@@ -633,6 +637,8 @@ void RegisterEmulatorManage(ToolRegistry& registry)
                 }
                 if (args.isMember("ram_power_on") && args["ram_power_on"].isString())
                     body["ram_power_on"] = args["ram_power_on"].asString();
+                if (args.isMember("sound") && args["sound"].isBool())
+                    body["sound"] = args["sound"].asBool();
                 if (args.isMember("sprinter_bios") && args["sprinter_bios"].isString())
                     body["sprinter"]["bios"] = args["sprinter_bios"].asString();
                 if (args.isMember("sprinter_fast_start") && args["sprinter_fast_start"].isBool())

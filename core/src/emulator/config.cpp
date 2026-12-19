@@ -879,6 +879,7 @@ bool Config::ParseConfig(IniFile& inimanager)
 	}
 
 	// SOUND section
+	config.sound.enabled = inimanager.GetLongValue(sound, "Enabled", 1) != 0 ? 1 : 0;
 	config.sound.covoxFB = (int)inimanager.GetLongValue(sound, "CovoxFB", 0);
 	config.sound.covoxDD = (int)inimanager.GetLongValue(sound, "CovoxDD", 1);
 	config.sound.sd = (int)inimanager.GetLongValue(sound, "SD", 0);

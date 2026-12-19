@@ -790,7 +790,11 @@ struct CONFIG
 		int beeper_vol, micout_vol, micin_vol, ay_vol, aydig_vol;
 		int gs_vol, bass_vol, moonsound_vol;
 		VOID_FUNC do_sound;
-		uint8_t enabled, gsreset, dsprimary;
+		/// [SOUND] Enabled (1): 0 creates the instance with the feature `sound` off - no synthesis, the chips' state
+		/// still tracked (SoundManager::handleFrameStart). 1 leaves the feature as it is. Read when the instance is
+		/// created (Emulator::Init), after the caller's config override
+		uint8_t enabled;
+		uint8_t gsreset, dsprimary;
 		uint8_t ay_chip, ay_scheme, ay_stereo, ay_vols, ay_samples;
 		unsigned ay_stereo_tab[6], ay_voltab[32];
 	} sound;

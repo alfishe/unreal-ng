@@ -244,6 +244,9 @@ public:
     void loadFromFile(const std::string& path);
     void saveToFile(const std::string& path) const;
     void onFeatureChanged(const std::string& changedFeatureId = "");
+    /// @brief A feature's state as the instance starts (Emulator::Init, before its devices exist): no notification,
+    /// no refusal check. The caller propagates it (Init's onFeatureChanged). False when the id is unknown
+    bool setInitialState(const std::string& idOrAlias, bool enabled);
     void onTtdRecordingStarted();
     void onTtdRecordingStopped();
     bool isTtdRecordingActive() const;

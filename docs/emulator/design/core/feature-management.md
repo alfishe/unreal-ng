@@ -12,7 +12,18 @@ The Feature Management system provides runtime-toggleable features for debugging
 |-----------|------|---------|
 | **FeatureManager** | `core/src/base/featuremanager.h/.cpp` | Manages feature registration, state, and persistence |
 | **Feature Cache** | Various components | Cached boolean flags for zero-overhead checks in hot paths |
-| **features.ini** | Config file | UTF-8 persistence of feature states across restarts |
+| **features.ini** | File, on request | The feature states written by the CLI's `feature save` (UTF-8). A switch writes no file, and no start-up path reads it: every instance starts from the defaults and the machine INI ([below](#initial-state-at-creation)) |
+
+### Initial state at creation
+
+An instance starts with every feature at its default, then:
+- **`[SOUND] Enabled = 0`** in the machine INI, or the same field set by a create override
+  (`config.sound.enabled = 0`; WebAPI / MCP create `"sound": false`; `unreal-runner` without `--audio` / `--sound`),
+  starts it with `sound` off. It is set in `Emulator::Init` through `FeatureManager::setInitialState`, before any
+  device exists, and the propagation after the devices are made fills the caches. `Enabled = 1` leaves the feature
+  as it is.
+- **A switch is the instance's own state.** `setFeature` writes no file. Before 2026-12-13 every switch rewrote
+  `features.ini` in the process's working folder, which no start-up path read.
 
 ### Feature Cache Pattern
 

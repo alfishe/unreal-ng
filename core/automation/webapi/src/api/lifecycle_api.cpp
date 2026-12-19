@@ -87,6 +87,31 @@ std::function<void(CONFIG&)> RamPowerOnOverride(const std::optional<RamPowerOn>&
     return mode ? Config::RamPowerOnOverride(*mode) : std::function<void(CONFIG&)>();
 }
 
+/// Optional "sound": false of a create / start body: the new machine starts with the feature `sound` off (no
+/// synthesis; the chips' state still tracked), as [SOUND] Enabled = 0 in its INI. true (or absent) leaves the INI's
+/// choice. True when absent or valid; false with a 400 already sent when it is not a boolean
+bool ParseSoundField(const std::shared_ptr<Json::Value>& json, std::function<void(CONFIG&)>& out,
+                     const std::function<void(const HttpResponsePtr&)>& callback)
+{
+    if (!json || !json->isMember("sound"))
+        return true;
+    const Json::Value& value = (*json)["sound"];
+    if (value.isBool())
+    {
+        if (!value.asBool())
+            out = [](CONFIG& config) { config.sound.enabled = 0; };
+        return true;
+    }
+    Json::Value error;
+    error["error"] = "Bad Request";
+    error["message"] = "sound must be true or false";
+    auto resp = HttpResponse::newHttpJsonResponse(error);
+    resp->setStatusCode(HttpStatusCode::k400BadRequest);
+    addCorsHeaders(resp);
+    callback(resp);
+    return false;
+}
+
 /// Optional "sprinter": {"bios": "3.06" | <file>, "fast_start": bool, "accel_int_suspend": bool, "isa_slot1": "none",
 /// "isa_slot2": "ne2000"} of a create /
 /// start body (SprinterBios, automation audit G11): the BIOS image and start options of a new SPRINTER.
@@ -565,6 +590,7 @@ void EmulatorAPI::status(const HttpRequestPtr& req, std::function<void(const Htt
 /// @brief   "model": "48K" | "128K" | "PENTAGON" | etc,
 /// @brief   "ram_size": 128 (in KB, only valid for models that support it),
 /// @brief   "ram_power_on": "random" | "zero" (RAM contents at creation; default: the model's unreal.ini)
+/// @brief   "sound": false (the feature `sound` off from the start; default: [SOUND] Enabled of the unreal.ini)
 /// @brief }
 /// @brief A non-empty "model" that cannot be created on this build fails with
 /// @brief 400 + reason - there is NO silent fallback to a default machine.
@@ -590,8 +616,12 @@ void EmulatorAPI::createEmulator(const HttpRequestPtr& req,
     std::function<void(CONFIG&)> slotsOverride;
     if (!ParseSlotsField(json, slotsOverride, callback))
         return;
-    const std::function<void(CONFIG&)> createOverride =
-        Combine(Combine(Combine(RamPowerOnOverride(ramPowerOn), sprinterOverride), profiOverride), slotsOverride);
+    std::function<void(CONFIG&)> soundOverride;
+    if (!ParseSoundField(json, soundOverride, callback))
+        return;
+    const std::function<void(CONFIG&)> createOverride = Combine(
+        Combine(Combine(Combine(RamPowerOnOverride(ramPowerOn), sprinterOverride), profiOverride), slotsOverride),
+        soundOverride);
 
     try
     {
@@ -873,8 +903,12 @@ void EmulatorAPI::startEmulator(const HttpRequestPtr& req,
     std::function<void(CONFIG&)> slotsOverride;
     if (!ParseSlotsField(json, slotsOverride, callback))
         return;
-    const std::function<void(CONFIG&)> createOverride =
-        Combine(Combine(Combine(RamPowerOnOverride(ramPowerOn), sprinterOverride), profiOverride), slotsOverride);
+    std::function<void(CONFIG&)> soundOverride;
+    if (!ParseSoundField(json, soundOverride, callback))
+        return;
+    const std::function<void(CONFIG&)> createOverride = Combine(
+        Combine(Combine(Combine(RamPowerOnOverride(ramPowerOn), sprinterOverride), profiOverride), slotsOverride),
+        soundOverride);
 
     // ZX-Poly: "zxpoly": true or {"file": "<.zxp | .prom | disk image>"}
     const bool zxpoly = json && json->isMember("zxpoly") &&

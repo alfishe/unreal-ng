@@ -85,6 +85,12 @@
     schemas["CreateEmulatorRequest"]["properties"]["ram_power_on"]["description"] =
         "RAM contents at creation: random (noise in RAM pages 5 and 7, the screen and the shadow screen, the way real DRAM powers up; every other page zero) or zero (every RAM page of the configuration reads 0 - reproducible runs for tests, benchmarks and scripted analysis). Default: [MISC] RAMPowerOn of the model's unreal.ini (RANDOM when unset)";
 
+    schemas["CreateEmulatorRequest"]["properties"]["sound"]["type"] = "boolean";
+    schemas["CreateEmulatorRequest"]["properties"]["sound"]["description"] =
+        "false: the machine starts with the feature 'sound' off - no synthesis (the chips' registers and state are "
+        "still tracked, so programs see the same machine), for runs nobody listens to. Default: [SOUND] Enabled of "
+        "the model's unreal.ini (on when unset); the feature can be switched later as usual";
+
     schemas["CreateEmulatorRequest"]["properties"]["sprinter"]["type"] = "object";
     schemas["CreateEmulatorRequest"]["properties"]["sprinter"]["properties"]["bios"]["type"] = "string";
     schemas["CreateEmulatorRequest"]["properties"]["sprinter"]["properties"]["fast_start"]["type"] = "boolean";

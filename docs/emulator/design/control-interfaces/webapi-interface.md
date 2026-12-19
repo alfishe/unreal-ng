@@ -260,6 +260,12 @@ logged `done`, mode `recording`, effect `none` (an event of the recording at the
 
 Omitted, it follows `[MISC] RAMPowerOn` of the model's `unreal.ini` (`RANDOM` when unset). Any other value is a `400`. A ZX-Poly machine applies it to all four modules. Every identity block reports the mode as `ram_power_on`.
 
+`sound` (optional, boolean): `false` starts the machine with the feature `sound` off. Nothing is synthesized, while the
+chips' registers and state are still tracked, so a program sees the same machine. It is for runs nobody listens to:
+a Pentagon with its four sound cards runs about 15 % fewer host instructions a frame. Omitted or `true`, it follows
+`[SOUND] Enabled` of the model's `unreal.ini` (on when unset). The feature can be switched later as usual. Not a
+boolean: a `400`.
+
 `slots` (optional) gives the new machine its slot set in the `[SLOTS]` key form, replacing the INI's
 ([ZX-bus Slots](#zx-bus-slots)): `{"ay-socket": "none", "zxbus.1": "multisound", "zxbus.1.dip": ["ym", "saa"]}`.
 Entries that conflict (two cards with one job) refuse the machine with a `400` naming every pair and its rule.

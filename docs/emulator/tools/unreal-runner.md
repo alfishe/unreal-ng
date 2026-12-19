@@ -138,6 +138,7 @@ everywhere in unreal-ng.
 | `--screenshot F` | a PNG | the picture where the run stopped |
 | `--checkpoint F` | a snapshot | the state where the run stopped; the format by the extension, none: the most complete one the machine has |
 | `--audio F` | a WAV | the master mix of the whole run |
+| `--sound` | | synthesize sound without `--audio` too (by default a run without `--audio` synthesizes none, [§15](#15-start-up-and-memory)) |
 | `-v`, `--verbose` | | the machine's warnings on stderr; twice: info |
 | `--version` | | `unreal-runner 1.0.0 (branch@commit)` |
 | `-h`, `--help` | | the usage |
@@ -318,6 +319,7 @@ unreal-runner: plan_failed (exit 9), 500 frames, startup 111 ms, wall 1592 ms: t
 |:--|:--|
 | `tool` | `name`, `version`, `git` (the branch and commit the binary was built from) |
 | `inputs.model`, `inputs.ram_kb` | the machine that ran |
+| `inputs.sound` | whether sound was synthesized (`--audio` or `--sound`) |
 | `inputs.media[]` | `kind` (`snapshot`, `tape`, `disk`), `path` as given, `sha1` of the file; disks `drive`; autostarted media `autostarted`, and `autostart_message` when the tape's typing failed |
 | `inputs.plan` | the plan file, with `--plan` |
 | `exit` | `code` ([§12](#12-exit-codes)), `reason`, `message` (why, when it did not end as asked) |
@@ -405,6 +407,10 @@ The runner keeps to what a one-shot run needs:
   frame end copies the finished frame into it. The runner turns it off with `Screen::SetPresentRing(false)` before
   creating its machine. The captures read the frame as drawn, which at a direct run's frame-end stop is the
   finished frame.
+- **No sound synthesis** unless someone listens (`--audio`, `--sound`): the machine is created with `[SOUND]
+  Enabled = 0`. The chips' registers and state are still tracked, so the program sees the same machine, and a test
+  checks that the picture and the snapshot are the same with and without sound. On a Pentagon with its four cards
+  this saves about 15 % of the host instructions a frame.
 - **No symbol bundles** unless a plan or a condition may name ROM symbols: about 0.7 MB of label files and the ROM
   hashing they need. A caller's own `UNREAL_SYMBOL_BUNDLES` wins.
 - **Logging muted** unless `-v` is given.
@@ -428,7 +434,10 @@ Where the rest goes:
   resampler tables designed) and the TSFM.
 - **About 20 MB of the RSS are the binary's own code pages.** They are file-backed and clean, so the processes of a
   mass run share them. A process's own memory is about 14 MB: the framebuffer, the machine's pages, the sound cards.
-- **About 20 % of a run is sound**, also without `--audio`: the cards are emulated whether or not anyone listens.
+- **The table was measured with sound synthesized** (before 2026-12-13); the default run now skips it.
+- **The cards still cost start-up time.** Sound off removes their synthesis, not their construction: a Pentagon
+  with only its AY starts with 78 % fewer instructions. Choosing the cards a run needs is the base configurations
+  work ([design](../../inprogress/2026-12-13-base-configs/design.md)).
 
 ## 16. Troubleshooting
 

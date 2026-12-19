@@ -828,6 +828,16 @@ void FeatureManager::setDefaults()
 
 /// @brief Load feature states from features.ini (UTF-8). If missing, uses defaults.
 /// @param path Path to the features.ini file
+bool FeatureManager::setInitialState(const std::string& idOrAlias, bool enabled)
+{
+    std::lock_guard<std::recursive_mutex> lock(_mutex);
+    FeatureInfo* feature = findFeature(idOrAlias);
+    if (feature == nullptr)
+        return false;
+    feature->enabled = enabled;
+    return true;
+}
+
 void FeatureManager::loadFromFile(const std::string& path)
 {
     if (!std::filesystem::exists(FileHelper::ToFsPath(path)))
@@ -1016,12 +1026,11 @@ void FeatureManager::onFeatureChanged(const std::string& changedFeatureId)
             setFeature(Features::kOverscan, emulator->IsOverscanMode());  // no frame here: the switch says so
     }
 
-    if (_dirty)
-    {
-        saveToFile(kFeaturesIni);
-    }
+    // No file is written here: a switch is this instance's state. features.ini is written only when asked
+    // (`feature save`) and read by no start-up path, so an automatic write only left the file in whatever folder the
+    // process ran from (every instance, tests, tools)
 
-    // Post NC_FEATURE_CHANGED — AFTER all caches are updated and state is persisted.
+    // Post NC_FEATURE_CHANGED — AFTER all caches are updated.
     // Consumers see consistent cached state when their observer fires.
     if (_context)
     {

@@ -4054,7 +4054,7 @@ Worked example (CLI): `ttd start`, run 300 frames, `ttd seek 100` - the recordin
 
 None of them is refused while recording: the recording stops cleanly (the machine parked, the features it switched on go back off) and the operation runs. **A snapshot load that is itself refused ends nothing:** the snapshot plan decides first (another model's SZX, an SPG on a machine that is not a TS-Conf, a bank the machine lacks, a Sprinter outside a ZX mode, a file that is no snapshot) and the session ends only at the moment the plan decides to commit, before anything is written. The ended session is a stopped session like after `ttd stop`; a machine that sat in its history goes back to `idle`. **No new session starts by itself.** One starts only by setting:
 
-- the **`ttdrestart` feature** (alias `ttdre`, off by default; `feature ttdrestart on`, `features.ini`, every surface's feature command): after any of the operations above a new explicit recording starts at the next frame boundary, on the machine as it then is (a model switch or a slot change restarts the machine as a new instance, which starts only by its own settings);
+- the **`ttdrestart` feature** (alias `ttdre`, off by default; `feature ttdrestart on`, every surface's feature command): after any of the operations above a new explicit recording starts at the next frame boundary, on the machine as it then is (a model switch or a slot change restarts the machine as a new instance, which starts only by its own settings);
 - the **black box** (Debug > Time Travel > Always Record): always starts a new session, whatever `ttdrestart` says.
 
 Not on this list (still refused while recording, unchanged): `ttd invalidate`, host speed and turbo (see the table above).

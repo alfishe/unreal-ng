@@ -46,6 +46,8 @@ status schema, exit codes, measurements). Answers below were captured live (2026
   | 9 | plan failed |
 
   In `status.json`, read `.exit.message`, `.state.pc` and `.interrupts.missed`.
+- **No sound unless asked.** Without `--audio` the run synthesizes no sound (faster; the picture and the state are
+  the same). Add `--sound` only when a plan step needs the mix itself.
 - **stdout is one summary line**, preceded with `--plan` by the plan's report. The rest goes to stderr; `-v` adds
   the log.
 

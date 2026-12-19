@@ -353,6 +353,11 @@ bool Emulator::Init()
             // any device is created from the config
             if (_configOverride)
                 _configOverride(_context->config);
+
+            // [SOUND] Enabled = 0 (the INI or the override): the instance starts with no sound synthesis. Set before
+            // any device exists, without a notification: the propagation after the devices are made picks it up
+            if (!_context->config.sound.enabled && _featureManager)
+                _featureManager->setInitialState(Features::kSoundGeneration, false);
         }
         else
         {

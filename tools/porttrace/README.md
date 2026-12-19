@@ -25,7 +25,7 @@ Design documents: [`docs/inprogress/2026-08-24-diagnostic-observability/`](../..
 ### The `porttrace` runtime feature
 
 The recorder is gated **at runtime** by the FeatureManager feature `porttrace`
-(alias `pt`, persisted in `features.ini`, **off by default**). There is no
+(alias `pt`, **off by default**; every instance starts with it off). There is no
 compile-time flag — the code is always built in; while the feature is off the
 recorder is not even instantiated and the hot-path cost is a single cached
 boolean test.
@@ -34,7 +34,6 @@ Enable it any of these ways:
 
 ```text
 CLI (telnet):        feature porttrace on
-features.ini:        [porttrace]  state = on
 WebAPI:              PUT /api/v1/emulator/{id}/feature/porttrace   {"enabled": true}
 Python bindings:     emu.feature_set("porttrace", True)
 porttrace_capture:   (enables it automatically unless --no-enable)

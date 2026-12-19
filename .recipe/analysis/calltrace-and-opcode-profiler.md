@@ -80,7 +80,7 @@ the needed features on themselves:
 | `profiler/calltrace/start` | `debugmode`, `calltrace` |
 | `profiler/start` (unified) | `debugmode`, `memorytracking`, `calltrace`, `opcodeprofiler` |
 
-All four are `state = off` in the shipped `features.ini`. The `status`
+All four are off when an instance starts. The `status`
 endpoints report `feature_enabled`; check it if a session appears to record
 nothing.
 

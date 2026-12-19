@@ -531,7 +531,14 @@ int Run(const Options& o, std::ostream& out, std::ostream& err)
     // the frame as drawn, which is the finished frame at the run's frame-end stops
     switches.PresentRingOff();
     // Deterministic runs: the RAM starts zeroed (the shipped configs randomize it)
-    const std::function<void(CONFIG&)> configOverride = [](CONFIG& config) { config.ramPowerOn = RamPowerOn::Zero; };
+    // No sound synthesis unless someone listens (--audio, --sound): [SOUND] Enabled = 0. The chips' state is still
+    // tracked, so the program sees the same machine and the pictures and snapshots are the same
+    const bool sound = o.sound || !audio.empty();
+    const std::function<void(CONFIG&)> configOverride = [sound](CONFIG& config) {
+        config.ramPowerOn = RamPowerOn::Zero;
+        if (!sound)
+            config.sound.enabled = 0;
+    };
     EmulatorManager& manager = *EmulatorManager::GetInstance();
     std::shared_ptr<Emulator> emulator;
     std::string modelName;
@@ -588,6 +595,7 @@ int Run(const Options& o, std::ostream& out, std::ostream& err)
         const TMemModel* current = Config::FindModelByEnum(context->config.mem_model);
         in["model"] = current != nullptr && current->ShortName != nullptr ? std::string(current->ShortName) : modelName;
         in["ram_kb"] = static_cast<uint64_t>(context->config.ramsize);
+        in["sound"] = sound;
         in["media"] = std::move(mediaNode);
         if (!o.plan.empty())
             in["plan"] = o.plan;
