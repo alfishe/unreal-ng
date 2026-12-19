@@ -87,6 +87,10 @@ try {
         $dir = Join-Path $Worktree "b-$($c.Name)"
         $log = Join-Path $Worktree "scratch\ccache-master-$($c.Name).log"
         $env:PATH = "$($c.Path);$path0"
+        # A new build folder on every build, as a new worktree has (ccache-master.sh): an old one keeps what CMake found
+        # at its first configure (a compiler, an SDK), and after a compiler update the objects ninja does not rebuild
+        # are never stored under the new compiler's key
+        if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
         $configure = "cmake -S `"$Worktree`" -B `"$dir`" $common -DCMAKE_PREFIX_PATH=$($c.Prefix -replace '\\', '/') $($c.Extra)"
         $build = "cmake --build `"$dir`" -j $jobs --target all core-tests"
         $cmd = "$configure > `"$log`" 2>&1 && $build >> `"$log`" 2>&1"

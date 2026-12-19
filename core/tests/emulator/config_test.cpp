@@ -465,8 +465,10 @@ TEST_F(Config_Test, ShippedConfigsFitTheirGeneralSoundCard)
             ASSERT_NE(slots.find(" = neogs"), std::string::npos) << name;
         }
 
-        // Written next to the original so relative paths resolve the same way
-        const fs::path copy = entry.path() / "unreal-ngs-test.ini";
+        // Written next to the original so relative paths resolve the same way; a name of this process (its scratch
+        // folder's, the pid): another run of the test in this checkout writes and removes its own
+        const std::string process = TestPathHelper::GetProcessScratchDir().filename().string();
+        const fs::path copy = entry.path() / ("unreal-ngs-test-" + process + ".ini");
         {
             std::ofstream out(copy, std::ios::binary);
             out << text;

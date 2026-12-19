@@ -181,7 +181,7 @@ ToolBarManager::ToolBarManager(MainWindow* mainWindow, MenuManager* menuManager,
     _dismissAction = new QAction(tr("Dismiss"), this);
     connect(_dismissAction, &QAction::triggered, this, [this]() {
         _remoteDismissed = true;
-        _remoteBar->setVisible(false);
+        setRemoteBarShown(false);
     });
 
     _remoteBar = new QToolBar(tr("Remote Control"), mainWindow);
@@ -253,7 +253,7 @@ void ToolBarManager::setRemoteControl(bool active, const QString& brief, const Q
     _dismissAction->setVisible(!active);
     for (const auto& [button, action] : _remoteButtons)
         button->setVisible(action->isVisible());
-    _remoteBar->setVisible(active || (cooldowns && !_takenBackFrom.isEmpty() && !_remoteDismissed));
+    setRemoteBarShown(active || (cooldowns && !_takenBackFrom.isEmpty() && !_remoteDismissed));
     updateRemoteElapsed();
     updateRemoteTick();
 }
@@ -278,6 +278,15 @@ void ToolBarManager::updateRemoteTick()
         _remoteTick->start();
     else if (!ticking)
         _remoteTick->stop();
+}
+
+void ToolBarManager::setRemoteBarShown(bool shown)
+{
+    // isHidden() is the bar's own flag: a minimized or not yet shown window does not count as a change
+    const bool changed = _remoteBar->isHidden() == shown;
+    _remoteBar->setVisible(shown);
+    if (changed)
+        emit remoteBarShownChanged(shown);
 }
 
 void ToolBarManager::noteControlTakenBack(const QString& who)

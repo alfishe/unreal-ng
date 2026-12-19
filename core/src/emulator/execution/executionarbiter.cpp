@@ -162,6 +162,12 @@ void ExecutionArbiter::SetEdgeGate(std::function<void(const IntentEdge&, bool pa
     _edgeGate = std::move(gate);
 }
 
+void ExecutionArbiter::SetPauseParkedHook(std::function<void()> hook)
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    _pauseParkedHook = std::move(hook);
+}
+
 void ExecutionArbiter::SetDecisionLog(bool enabled)
 {
     std::lock_guard<std::mutex> lock(_mutex);
@@ -671,10 +677,21 @@ void ExecutionArbiter::ExpectMainLoop()
     Released();
 }
 
-void ExecutionArbiter::AttachMainLoop()
+bool ExecutionArbiter::AttachMainLoop()
 {
+    bool parkWork = true;
     {
         Lock lock(_mutex);
+        // ExpectMainLoop counted the loop parked, so another thread may hold the CPU while this one started (a seek, a
+        // debug-mode switch). The loop's park work (MainLoop::Park: device cores, sound, picture) would run alongside
+        // that command's work on the same devices: a TurboSound FM catch-up under a seek that restored the chips threw
+        // from a vector it was filling, or spun in it (2026-12). Counted parked meanwhile, as it is: nothing executes.
+        // A stop ends the wait; the loop then skips its park work and leaves
+        _loopStarting = true;
+        while (_phase != Phase::Stopping && OtherThreadHoldsLocked())
+            _cv.wait(lock);
+        _loopStarting = false;
+        parkWork = !OtherThreadHoldsLocked();
         // Not parked until LoopWait: the loop's park work comes first (MainLoop::Park settles the device cores and
         // clears the sound), as on every later park. Counted parked here, a pausing thread would do that work
         // alongside it (Emulator::OnIntentEdge)
@@ -691,6 +708,13 @@ void ExecutionArbiter::AttachMainLoop()
         PumpLocked(lock);
     }
     Released();
+    return parkWork;
+}
+
+bool ExecutionArbiter::OtherThreadHoldsLocked() const
+{
+    // A posted command not started yet is the loop's to run (LoopWait); every other one runs on its own thread
+    return _lender || (_serving && !(_serving->posted && _servingThread == std::thread::id()));
 }
 
 void ExecutionArbiter::DetachMainLoop()
@@ -743,6 +767,12 @@ bool ExecutionArbiter::LoopWait()
             }
             _loopParked = true;
             PumpLocked(lock);
+            if (_intent == Intent::Pause && _intentSeq != _pauseParkedSeq)
+            {
+                _pauseParkedSeq = _intentSeq;
+                if (_pauseParkedHook)
+                    _pauseParkedHook();
+            }
             if (_serving && _serving->posted && _servingThread == std::thread::id())
             {
                 auto request = _serving;
@@ -842,6 +872,7 @@ Snapshot ExecutionArbiter::GetSnapshot() const
     s.intentAgeMs = AgeMs(_intentAt);
     s.loopAttached = _loopAttached;
     s.loopParked = _loopParked;
+    s.loopStarting = _loopStarting;
     s.mayRun = _mayRun;
     auto entry = [](const Request& r) {
         SnapshotEntry e;
@@ -1047,7 +1078,6 @@ void ExecutionArbiter::SetIntentLocked(Intent intent, const Requester& requester
     if (intent == _intent)
         return;
     _intent = intent;
-    _intentAtomic.store(intent, std::memory_order_relaxed);
     _intentBy = requester;
     _intentReason = reason;
     _intentSeq = seq;
@@ -1059,6 +1089,9 @@ void ExecutionArbiter::SetIntentLocked(Intent intent, const Requester& requester
         const bool driving = _serving && _serving->commandOptions.drivesZ80 && _servingThread != std::thread::id();
         _edgeGate(_edges.back(), (!_loopAttached || _loopParked) && !driving);
     }
+    // After the gate: it records the stop's cause (Emulator::LastStop), and a lock-free reader that sees the pause
+    // (Emulator::IsPaused) must see that cause, not the previous stop's (a test polling IsPaused read reason None)
+    _intentAtomic.store(intent, std::memory_order_release);
     RecomputeLocked();
 }
 
@@ -1093,7 +1126,7 @@ void ExecutionArbiter::RecomputeLocked()
     // nothing executes on its own, and the per-instruction check stays a single false read
     const bool yield = _loopAttached && !mayRun;
     const bool raised = yield && !_yield.load(std::memory_order_relaxed);
-    _yield.store(yield, std::memory_order_relaxed);
+    _yield.store(yield, std::memory_order_release);  // after the intent (SetIntentLocked); see ShouldYield
     if (raised)
         _loopWake.Notify();
 }

@@ -90,6 +90,10 @@ measuring, done and left): [xtensa-jit-guide.md](xtensa-jit-guide.md).
   card's, reads timed by `EspAppHost::kUsbDriveBytesPerSecond`, journaled for TTD, `data.usb` on every plane. The
   demo's first 3D frames before machine frame 5 000 instead of 17 500-20 000 through the Evo card; the owner checked
   it in the window.
+- [x] Game packages check (2026-12-13, [tools/verification/vdac4](../../../tools/verification/vdac4/README.md)):
+  `games.py` boots the five ESP32 game packages (DOOM, R-Type, HMM2, Quake II, Metal Slug) from a folder of zips on
+  a headless instance and checks app, Tang core, ESP / link errors, the games' log markers and their own frame
+  rates. All five pass on master; a short HMM2 run fails as it should. The packages stay out of the repository.
 - [x] Modules on the USB drive (firmware 0.1.146, 2026-12-12, [quake2.md](quake2.md) §8.3): with `usb.esp` in, a
   module sent from the Evo card goes to `/usb/ELF` (`unrealdisk::FatFs` into the slot's session layer, now its
   default access) instead of the ESP cache and runs from there; a fresh copy is not sent again; marks in the state

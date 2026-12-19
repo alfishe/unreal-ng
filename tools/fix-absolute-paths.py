@@ -14,6 +14,9 @@ For every document scanned:
 2. Root-relative paths in Markdown links [text](path/to/target.md) inside subfolders are rewritten:
     docs/inprogress/.../target.md    ->  relative path from current file to target.md
 
+A file that a tracked symlink points to is read through that symlink (the root AGENTS.md -> .agents/AGENTS.md), so
+its links are relative to the symlink's folder, not to its own.
+
 Every proposed relative path is strictly verified against filesystem existence
 `(doc_dir / rel).exists()` prior to applying link rewrites.
 
@@ -36,6 +39,8 @@ Usage:
 Exclusions are matched on the path relative to the repository root (or to the --path argument for files outside
 it), so the tool works the same in a worktree under scratch/.
 """
+
+from __future__ import annotations
 
 import argparse
 import os
@@ -70,6 +75,21 @@ def find_project_root() -> Path:
     raise SystemExit("Could not locate the repository root (no CMakeLists.txt + core/ above this script)")
 
 
+def symlink_reading_dirs(root: Path) -> dict[Path, Path]:
+    """Map each file a tracked symlink points to onto the symlink's folder, where the file is read and its links resolve."""
+    try:
+        result = subprocess.run(["git", "-C", str(root), "ls-files", "-s"], capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return {}
+    dirs = {}
+    for line in result.stdout.splitlines():
+        meta, _, name = line.partition("\t")
+        if meta.startswith("120000 "):
+            link = root / name
+            dirs[link.resolve()] = link.parent.resolve()
+    return dirs
+
+
 def discover_files(root: Path, extensions: list[str], excluded: set[str]) -> list[Path]:
     """Return tracked and untracked (non-ignored) files with requested extensions, excluding 3rdparty."""
     try:
@@ -87,7 +107,7 @@ def discover_files(root: Path, extensions: list[str], excluded: set[str]) -> lis
         path = (root / line).resolve()
         if path.suffix in suffixes and not is_excluded(path, root, excluded):
             files.append(path)
-    return sorted(files)
+    return sorted(set(files))  # a symlink and its target are one file
 
 
 def expand_paths(paths: list[str], extensions: list[str], root: Path, excluded: set[str]) -> list[Path]:
@@ -105,17 +125,19 @@ def expand_paths(paths: list[str], extensions: list[str], root: Path, excluded: 
             expanded.append(p.resolve())
         else:
             print(f"Warning: path not found: {p_str}", file=sys.stderr)
-    return sorted(expanded)
+    return sorted(set(expanded))
 
 
-def rewrite_file_content(content: str, doc_path: Path, roots: list[Path]) -> tuple[str, int]:
+def rewrite_file_content(content: str, doc_path: Path, roots: list[Path],
+                         doc_dir: Path | None = None) -> tuple[str, int]:
     """Rewrite absolute root paths and invalid root-relative markdown links to document-relative paths.
 
-    Target file existence is strictly verified at `(doc_dir / rel).exists()`.
+    Target file existence is strictly verified at `(doc_dir / rel).exists()`. `doc_dir` is the folder the links resolve
+    from: the document's own by default, a symlink's for a file read through one.
     """
     count = 0
     new_content = content
-    doc_dir = doc_path.parent.resolve()
+    doc_dir = (doc_dir or doc_path.parent).resolve()
     primary_root = roots[0].resolve()
 
     # Step 1: Rewrite explicit absolute paths (file://<root>/... or <root>/...)
@@ -180,7 +202,8 @@ def rewrite_file_content(content: str, doc_path: Path, roots: list[Path]) -> tup
         if not doc_rel.exists():
             # Try resolving relative to primary_root
             root_rel = (primary_root / path_part.lstrip("/")).resolve()
-            if root_rel.exists():
+            # Only inside the repository: "../x" from the root of a worktree under scratch/ would reach the main checkout
+            if root_rel.is_relative_to(primary_root) and root_rel.exists():
                 rel = os.path.relpath(root_rel, doc_dir).replace("\\", "/")
                 if rel == "":
                     rel = "."
@@ -228,6 +251,7 @@ def main() -> int:
     project_root = find_project_root()
     roots = [project_root, *[Path(r).resolve() for r in args.root]]
     excluded = set(EXCLUDED_PATH_PARTS) - set(args.include_dir)
+    reading_dirs = symlink_reading_dirs(project_root)
 
     if args.path:
         files = expand_paths(args.path, args.ext, project_root, excluded)
@@ -249,7 +273,7 @@ def main() -> int:
             print(f"  Warning: cannot read {path}: {exc}", file=sys.stderr)
             continue
 
-        new_content, count = rewrite_file_content(content, path, roots)
+        new_content, count = rewrite_file_content(content, path, roots, reading_dirs.get(path))
         if count == 0:
             continue
 

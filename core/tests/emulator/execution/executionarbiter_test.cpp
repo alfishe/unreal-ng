@@ -450,6 +450,60 @@ TEST(ExecutionArbiter_Test, AStopBeforeTheLoopAttachesEndsItsFirstPark)
     EXPECT_EQ(arbiter.CurrentPhase(), Phase::Stopped);
 }
 
+// A command granted while the loop is expected (StartAsync, before its thread attaches) may still run when the thread
+// attaches: the loop's park work (MainLoop::Park: device cores, sound) waits for it instead of running beside it (a
+// seek's restore under the TurboSound catch-up threw from a vector both used, 2026-12)
+TEST(ExecutionArbiter_Test, TheLoopStartsAfterACommandAnotherThreadHolds)
+{
+    ExecutionArbiter arbiter;
+    arbiter.ExpectMainLoop();
+    HoldToken seek = arbiter.BeginHold(kTtd, "seek", Clock::now() + 1s);
+    ASSERT_TRUE(seek.Valid());
+    std::atomic<bool> seekEnded{false};
+    std::atomic<bool> attached{false};
+    bool parkWork = false;
+    bool sawSeekEnded = false;
+    std::thread loop([&]() {
+        parkWork = arbiter.AttachMainLoop();
+        sawSeekEnded = seekEnded.load();
+        attached = true;
+        arbiter.BeginStop();
+        arbiter.LoopWait();
+        arbiter.DetachMainLoop();
+    });
+    ASSERT_TRUE(TestWait::For([&]() { return arbiter.GetSnapshot().loopStarting || attached.load(); }));
+    EXPECT_FALSE(attached.load()) << "the attach went on under the command";
+    EXPECT_TRUE(arbiter.IsParked()) << "nothing executes while the loop waits";
+    seekEnded = true;
+    arbiter.EndHold(seek);
+    loop.join();
+    EXPECT_TRUE(sawSeekEnded) << "the loop attached before the command ended";
+    EXPECT_TRUE(parkWork);
+}
+
+// A stop while the loop waits at its attach for a command: the loop leaves without its park work, the command goes on
+TEST(ExecutionArbiter_Test, AStopEndsTheAttachWaitWithoutTheParkWork)
+{
+    ExecutionArbiter arbiter;
+    arbiter.ExpectMainLoop();
+    HoldToken seek = arbiter.BeginHold(kTtd, "seek", Clock::now() + 1s);
+    ASSERT_TRUE(seek.Valid());
+    std::atomic<bool> parkWork{true};
+    std::atomic<bool> left{false};
+    std::thread loop([&]() {
+        parkWork = arbiter.AttachMainLoop();
+        arbiter.LoopWait();
+        left = true;
+    });
+    ASSERT_TRUE(TestWait::For([&]() { return arbiter.GetSnapshot().loopStarting || left.load(); }));
+    arbiter.BeginStop();
+    loop.join();  // the command is still held: the loop must leave by itself
+    EXPECT_FALSE(parkWork.load()) << "the park work would run beside the command";
+    EXPECT_TRUE(left.load());
+    arbiter.EndHold(seek);
+    arbiter.DetachMainLoop();
+}
+
 TEST(ExecutionArbiter_Test, AnExpectedLoopCountsAsParkedUntilItRuns)
 {
     ExecutionArbiter arbiter;

@@ -19,6 +19,8 @@ yours. A branch the owner keeps for a series of landings stays (skip step 4 for 
 
 ## 2. The master cache
 
+Skipped when `land.sh` printed `[-] ccache-master: not needed (docs only)` (only `docs/`, `.recipe/`, `*.md` landed).
+
 ```bash
 tools/build/ccache-master.sh > /dev/null 2>&1 &                    # on each build host the task built on
 # Windows clone host: powershell -File tools\build\ccache-master.ps1

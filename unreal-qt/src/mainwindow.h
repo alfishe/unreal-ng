@@ -304,10 +304,10 @@ private slots:
     // Toolbar (transport) handlers
     void handleStartOrResumeRequested();
     void handleRestartRequested();
-#ifdef ENABLE_RECORDING
-    void handleVideoRecordingRequested();
     /// Debug > Time Travel: the black box setting changed (saved already); applied to the bound instance
     void handleBlackBoxSettingChanged();
+#ifdef ENABLE_RECORDING
+    void handleVideoRecordingRequested();
     void handleVideoRecordingToggled(bool visible);
     void handleQuickRecord(const QString& presetName);
 #endif
@@ -346,6 +346,7 @@ protected:
     QSize pictureNativeSize() const;
     /// Resizes the window to the picture at the remembered zoom factor (aspect ratio kept); no-op after a manual resize
     void refitWindowToPicture();
+    void scheduleRefit();  // refitWindowToPicture() once the layout has the change
     /// Offers the screen to the automation's screenshot source "window" and display settings (WindowView): after every
     /// new screen wrapper
     void registerWindowView();
@@ -636,7 +637,7 @@ private:
     bool _inHandler = false;
     bool _initialFitDone = false;  // Window sized to the screen once, on first show
     bool _userResizedWindow = false;  // The user dragged the window size: video mode changes no longer resize it
-    bool _refitPending = false;  // A refitWindowToPicture() is queued (video mode changes arrive in bursts)
+    bool _refitPending = false;  // A refitWindowToPicture() is queued (scheduleRefit)
     quint64 _windowFitSerial = 0;  // bumped by every window fit: a geometry restore scheduled before it skips
     int _pendingScale = 0;     // View > Scale asked while full screen / maximized: fitted once the normal geometry is back
     static constexpr int kPendingScaleFallbackMs = 1200;  // a platform with no restore timer (macOS' animation)

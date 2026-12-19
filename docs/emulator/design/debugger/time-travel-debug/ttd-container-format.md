@@ -87,7 +87,7 @@ recordings need not stay readable; in fact a file without the seek data still re
 - **Checks:** `check_ksy.py` compares every table with the versions the checkpoints before it give each piece and
   every seek index entry with the records it names; tests `core/tests/debugger/ttd/engine/ttdsegmentwindow_test.cpp`
   (every checkpoint of an evicted segment read back alone, a branch's file, a file without the index, a copy whose
-  records moved, damage) and `TTDSeekScaling_Folder_Test.ASeekIntoEvictedHistoryCostsAboutASeekInMemory`.
+  records moved, damage) and `TTDSeekScaling_Folder_Test.ASeekIntoEvictedHistoryReadsAStretch`.
 
 Design: [phase-4-session-file-tdd.md](../../../../inprogress/2026-09-25-ttd-v2-migration/phase-4-session-file-tdd.md),
 [integrity-and-versioning.md](../../../../inprogress/2026-09-25-ttd-v2-migration/integrity-and-versioning.md). The text below is kept as written.

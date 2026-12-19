@@ -2865,6 +2865,7 @@ StateNode Execution(EmulatorContext* context)
     StateNode& loop = ret["main_loop"] = StateNode::Object();
     loop["attached"] = snap.loopAttached;
     loop["parked"] = snap.loopParked;
+    loop["starting"] = snap.loopStarting;  // waits at its attach for a command another thread holds
     ret["may_run"] = snap.mayRun;
     ret["parked"] = emulator->IsEmulationParked();
     if (snap.serving)

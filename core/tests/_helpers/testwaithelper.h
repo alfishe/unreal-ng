@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <thread>
 
@@ -23,6 +24,9 @@ namespace TestWait
 {
 inline constexpr std::chrono::milliseconds kDefaultTimeout{2000};
 inline constexpr std::chrono::microseconds kDefaultPollInterval{250};
+/// The wall-clock bound of a wait whose budget is counted in emulated frames (ForFrames): it only ends a machine that
+/// stopped running. A green wait returns as soon as its predicate holds and never comes near it
+inline constexpr std::chrono::milliseconds kHangTimeout{60000};
 
 /// @brief Factor every wait's timeout is multiplied by: `UNREAL_TEST_TIME_SCALE` (default 1). Under valgrind the
 /// tests run 20-50 times slower and a timeout sized for a native run reports a hang that is not there; a passing wait
@@ -61,6 +65,22 @@ bool For(Predicate predicate, std::chrono::milliseconds timeout = kDefaultTimeou
 
         std::this_thread::sleep_for(pollInterval);
     }
+}
+
+/// @brief Wait for something the running machine does within `frames` emulated frames.
+///
+/// The budget is the machine's own progress, not the clock: under a loaded parallel run one emulated frame can take
+/// hundreds of milliseconds of wall time, which slows the frames, not the verdict. `hangTimeout` (scaled) only ends a
+/// machine that stopped running.
+/// @param frameNow the machine's frame counter (e.g. `[&] { return context->pCore->BoundaryFrame(); }`)
+/// @return true if `predicate` became true, false once `frameNow()` went more than `frames` past its value at the call
+template <typename Predicate, typename FrameNow>
+bool ForFrames(Predicate predicate, FrameNow frameNow, uint64_t frames,
+               std::chrono::milliseconds hangTimeout = kHangTimeout)
+{
+    const uint64_t lastFrame = static_cast<uint64_t>(frameNow()) + frames;
+    For([&] { return predicate() || static_cast<uint64_t>(frameNow()) > lastFrame; }, hangTimeout);
+    return predicate();
 }
 
 /// @brief Wait until an atomic counter reaches at least `expected`.

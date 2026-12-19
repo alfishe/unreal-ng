@@ -252,6 +252,26 @@ TEST_F(DebugSnapshot_Test, WaitAnswersAtOnceWhenSeqMovedAlready)
     EXPECT_GT(static_cast<uint64_t>(answer.find("seq")->i), since);
 }
 
+/// A pause that comes while the loop is parked already (a command holds the CPU) is a stop too: the loop does not park
+/// again for it, and a long-poll slept to its timeout
+TEST_F(DebugSnapshot_Test, APauseOfAParkedLoopCounts)
+{
+    _emulator->StartAsync();
+    ASSERT_TRUE(TestWait::For([&] { return _emulator->GetContext()->pCore->BoundaryFrame() > 0; }));
+    uint64_t since = 0;
+    {
+        Emulator::CpuHold hold(*_emulator, "test");
+        ASSERT_TRUE(hold.Held());
+        since = _emulator->DebugSeq();
+        _emulator->Pause();  // queued behind the hold, applied when it ends
+        EXPECT_FALSE(_emulator->IsPaused());
+    }
+    EXPECT_NE(_emulator->WaitDebugChange(since, 2000), since);
+    EXPECT_TRUE(_emulator->IsPaused());
+    EXPECT_EQ(_emulator->DebugSeq(), since + 1) << "one stop, counted once";
+    _emulator->Stop();
+}
+
 TEST_F(DebugSnapshot_Test, WaitEndsWhenTheMachinePauses)
 {
     _emulator->StartAsync();

@@ -466,6 +466,9 @@ TEST(RecordingPresets_Test, TheSixPresetsAreFoundByIdOrTitle)
 
 TEST_F(HostActionsMachine_Test, RecordToggleStartsAGifPausesAndStopsAndRefusesBadOptions)
 {
+#ifndef ENABLE_RECORDING
+    GTEST_SKIP() << "no recording in this build (ENABLE_RECORDING=OFF)";
+#endif
     const std::string folder = Scratch("record-toggle");
     const std::string path = FileHelper::PathCombine(folder, "clip.gif");
     EXPECT_EQ(Run("cap.record_toggle", Press({{"preset", "nope"}})).error, "Bad Request");
@@ -542,6 +545,9 @@ TEST_F(HostActionsMachine_Test, RecordStartAndStopAreTheRecAndStopKeys)
 /// frames recorded and replayed twice for the GIFs): about 100 ms
 TEST_F(HostActionsMachine_Test, ClipLastWritesTheEndOfTheRecordingAndTheRecordingGoesOn)
 {
+#ifndef ENABLE_RECORDING
+    GTEST_SKIP() << "no recording in this build (ENABLE_RECORDING=OFF)";
+#endif
     EXPECT_EQ(Run("cap.clip_last", Press()).error, "not_now") << "no recording";
     _emulator->StartAsync();
     ASSERT_TRUE(TestWait::For([&] { return _emulator->GetContext()->pCore->BoundaryFrame() > 1; }));

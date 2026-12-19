@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <new>
+#include <thread>
 
 #if defined(__APPLE__)
 #include <malloc/malloc.h>
@@ -20,6 +21,7 @@ namespace
     std::atomic<int64_t> g_net{0};
     std::atomic<int64_t> g_peak{0};
     std::atomic<int64_t> g_allocations{0};
+    std::atomic<std::thread::id> g_thread{};  // the one that called Start
 }  // namespace
 
 #ifdef HEAP_COUNTER_AVAILABLE
@@ -36,7 +38,8 @@ void* operator new(size_t size)
         while (now > peak && !g_peak.compare_exchange_weak(peak, now, std::memory_order_relaxed))
         {
         }
-        g_allocations.fetch_add(1, std::memory_order_relaxed);
+        if (g_thread.load(std::memory_order_relaxed) == std::this_thread::get_id())
+            g_allocations.fetch_add(1, std::memory_order_relaxed);
     }
     return p;
 }
@@ -115,6 +118,7 @@ namespace HeapCounter
         g_net = 0;
         g_peak = 0;
         g_allocations = 0;
+        g_thread = std::this_thread::get_id();
         g_counting = true;
     }
 

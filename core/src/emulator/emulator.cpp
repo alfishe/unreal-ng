@@ -238,6 +238,9 @@ Emulator::Emulator(const std::string& symbolicId, LoggerLevel level)
         // lock), then state and broadcasts (listener)
         _arbiter.SetEdgeGate([this](const execution::IntentEdge& edge, bool parked) { OnIntentEdgeGate(edge, parked); });
         _arbiter.SetEdgeListener([this](const execution::IntentEdge& edge) { OnIntentEdge(edge); });
+        // A stop the debugger snapshot's seq counts (DebugSeq): where the loop stands on the pause, not where it
+        // parks - a pause that finds it parked already brings no park, and a long-poll slept to its timeout
+        _arbiter.SetPauseParkedHook([this]() { NoteDebugChange(); });
 
         // Create FeatureManager and assign to context
         _featureManager = new FeatureManager(_context);
@@ -2146,8 +2149,6 @@ void Emulator::WaitWhilePaused()
         if (IsPaused())
             screen->CatchUpExternalPicture();
     }
-    if (IsPaused())
-        NoteDebugChange();   // a stop (a breakpoint's park inside the frame) the debugger snapshot's seq counts
     // The analyzers close what they keep pending: a report read while parked has the last instruction
     if (_context && _context->pDebugManager)
         if (AnalyzerManager* analyzers = _context->pDebugManager->GetAnalyzerManager())
@@ -4899,7 +4900,7 @@ bool Emulator::IsRunning()
 bool Emulator::IsPaused()
 {
     // The intent in force (a pause somebody asked for), not a hold: a silent pause is invisible
-    return _isRunning && _arbiter.IntentRelaxed() == execution::Intent::Pause;
+    return _isRunning && _arbiter.IntentPublished() == execution::Intent::Pause;
 }
 
 bool Emulator::IsEmulationParked()

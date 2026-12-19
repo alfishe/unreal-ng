@@ -11,8 +11,10 @@
 
 #include "videowall/VideoWallWindow.h"
 #include "videowall/TileGridGL.h"
+#ifdef ENABLE_RECORDING
 #include "videowall/VideowallRecorder.h"
 #include "videowall/VideowallRecordingWidget.h"
+#endif
 #include "3rdparty/message-center/messagecenter.h"
 #include "emulator/notifications.h"
 
@@ -299,8 +301,10 @@ void VideoWallWindow::initializeAfterEventLoopStart()
         qWarning() << "Failed to initialize sound manager";
     }
 
+#ifdef ENABLE_RECORDING
     // Attach tile grid widget to VideowallRecorder for 50Hz combined Qt buffer capture
     VideowallRecorder::instance().setTargetWidget(_tileGrid);
+#endif
 
     // Now safe to create menus - the window is fully initialized
     // UNREAL_SMOOTH_MOTION: the wall's smooth motion at start (off | blend | interpolate | interpolate-lite)
@@ -454,8 +458,10 @@ void VideoWallWindow::setupShortcutsWindows()
 
     connect(makeShortcut(QKeySequence(Qt::CTRL | Qt::Key_N)), &QShortcut::activated,
             this, &VideoWallWindow::addEmulatorTile);
+#ifdef ENABLE_RECORDING
     connect(makeShortcut(QKeySequence(Qt::CTRL | Qt::Key_R)), &QShortcut::activated,
             this, &VideoWallWindow::handleVideoRecordingRequested);
+#endif
     connect(makeShortcut(QKeySequence(Qt::CTRL | Qt::Key_Backspace)), &QShortcut::activated,
             this, &VideoWallWindow::removeLastTile);
     connect(makeShortcut(QKeySequence(Qt::Key_F10)), &QShortcut::activated,
@@ -478,8 +484,10 @@ void VideoWallWindow::setupShortcutsMacOS()
 
     connect(makeShortcut(QKeySequence(Qt::CTRL | Qt::Key_N)), &QShortcut::activated,
             this, &VideoWallWindow::addEmulatorTile);
+#ifdef ENABLE_RECORDING
     connect(makeShortcut(QKeySequence(Qt::CTRL | Qt::Key_R)), &QShortcut::activated,
             this, &VideoWallWindow::handleVideoRecordingRequested);
+#endif
     connect(makeShortcut(QKeySequence(Qt::CTRL | Qt::Key_Backspace)), &QShortcut::activated,
             this, &VideoWallWindow::removeLastTile);
     connect(makeShortcut(QKeySequence(Qt::Key_F10)), &QShortcut::activated,
@@ -501,8 +509,10 @@ void VideoWallWindow::setupShortcutsLinux()
 
     connect(makeShortcut(QKeySequence(Qt::CTRL | Qt::Key_N)), &QShortcut::activated,
             this, &VideoWallWindow::addEmulatorTile);
+#ifdef ENABLE_RECORDING
     connect(makeShortcut(QKeySequence(Qt::CTRL | Qt::Key_R)), &QShortcut::activated,
             this, &VideoWallWindow::handleVideoRecordingRequested);
+#endif
     connect(makeShortcut(QKeySequence(Qt::CTRL | Qt::Key_Backspace)), &QShortcut::activated,
             this, &VideoWallWindow::removeLastTile);
     connect(makeShortcut(QKeySequence(Qt::Key_F10)), &QShortcut::activated,
@@ -664,6 +674,7 @@ void VideoWallWindow::handleWallScreenshotSaveAs()
     showScreenshotMessage(tr("Wall screenshot saved to %1 (%2x%3)").arg(filePath).arg(image.width()).arg(image.height()));
 }
 
+#ifdef ENABLE_RECORDING
 void VideoWallWindow::handleVideoRecordingRequested()
 {
     if (_recordingWidget)
@@ -680,6 +691,7 @@ void VideoWallWindow::handleVideoRecordingRequested()
     widget->activateWindow();
     _recordingWidget = widget;
 }
+#endif
 
 void VideoWallWindow::createDefaultPresets()
 {
@@ -1919,7 +1931,9 @@ void VideoWallWindow::setSingleEmulatorSyncMode(bool enable)
         primaryEmulator->Resume(execution::Requester{execution::Origin::Gui, {}});
 
         // Configure recording & bind HQ audio to tile (0, 0)
+#ifdef ENABLE_RECORDING
         VideowallRecorder::instance().setSynchronousMode(true);
+#endif
         bindAudioToTile(primaryTile);
 
         // Configure TileGrid single sync state with primary emulator ID
@@ -1936,7 +1950,9 @@ void VideoWallWindow::setSingleEmulatorSyncMode(bool enable)
             }
         }
         _tileGrid->setSingleSyncMode(false);
+#ifdef ENABLE_RECORDING
         VideowallRecorder::instance().setSynchronousMode(false);
+#endif
     }
 }
 
@@ -2095,11 +2111,13 @@ void VideoWallWindow::handleGpuAccelerationToggled(bool enabled)
         qInfo() << "Switched to software rendering";
     }
 
+#ifdef ENABLE_RECORDING
     // The recorder grabs the grid it was pointed at: the old one is gone
     if (_useGPU && _tileGridWrapper)
         VideowallRecorder::instance().setTargetWidget(_tileGridWrapper->widget(), _tileGridWrapper->gpuGrid());
     else
         VideowallRecorder::instance().setTargetWidget(_tileGrid);
+#endif
 
     // The menus are created after the event loop starts (initializeAfterEventLoopStart): a switch asked for before
     // that (--gpu on the command line) finds no action yet, and createMenus checks it from _useGPU

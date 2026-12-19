@@ -77,6 +77,13 @@ bool DSDEncoder::Start(const std::string& filename, const EncoderConfig& config)
             _modulatorOrder
         );
 
+        if (!_converter->IsSupportedRate())
+        {
+            _lastError = "DSD needs a 44.1 or 48 kHz family sample rate, got " + std::to_string(_sampleRate);
+            _converter.reset();
+            return false;
+        }
+
         _converter->SetInputGain(_inputGainDb);
         _converter->SetPunchEnabled(_punchEnabled);
         _converter->SetPunchAmount(_punchAmount);

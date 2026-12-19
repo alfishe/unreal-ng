@@ -17,6 +17,7 @@
 #include <memory>
 
 #include "_helpers/testpathhelper.h"
+#include "_helpers/testwaithelper.h"
 #include "controllers/hostcontrollers.h"
 #include "guicontrol/host.h"
 #include "guicontrol/node.h"
@@ -32,7 +33,7 @@ bool Pump(const std::function<bool()>& done, int timeoutMs = 1000)
     clock.start();
     while (!done())
     {
-        if (clock.elapsed() > timeoutMs)
+        if (clock.elapsed() > TestWait::Scaled(std::chrono::milliseconds(timeoutMs)).count())  // UNREAL_TEST_TIME_SCALE
             return false;
         QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
     }
@@ -121,8 +122,9 @@ TEST_F(GuiActions_Test, AHeldRepeatingCommandRepeatsUntilReleased)
 {
     const HostActionEvent press = Press("memory.cursor_move", R"({"dir": "down"})", "machine-a");
     _actions->Trigger(press);
-    // Once at once, then after 300 ms every 60 ms
-    ASSERT_TRUE(Pump([this] { return _calls.size() >= 3; }, 1000)) << _calls.size();
+    // Once at once, then after 300 ms every 60 ms: a real timer, so the third call needs about a third of a second
+    // before any load (351 ms measured), a third of the old 1 s bound. The bound only ends a repeat that never comes
+    ASSERT_TRUE(Pump([this] { return _calls.size() >= 3; }, 10000)) << _calls.size();
     HostActionEvent release = press;
     release.pressed = false;
     release.value = 0;

@@ -229,6 +229,8 @@ endif()
 if (NOT ENABLE_RECORDING)
     list(FILTER CPP_FILES EXCLUDE REGEX ".*videorecordingwidget\\.cpp$")
     list(FILTER CPP_FILES EXCLUDE REGEX ".*multitrackdialog\\.cpp$")
+    list(FILTER CPP_FILES EXCLUDE REGEX ".*/widgets/recordingwidget\\.cpp$")
+    list(FILTER CPP_FILES EXCLUDE REGEX ".*/widgets/windowrecorder\\.cpp$")
 endif()
 
 # The Vulkan renderer (src/gpu/vulkan*, docs/inprogress/2026-11-19-vulkan-renderer): the Vulkan loader and headers

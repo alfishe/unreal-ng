@@ -9,7 +9,9 @@
 #include <thread>
 
 #include "devicescreenwrapper.h"
+#ifdef ENABLE_RECORDING
 #include "windowrecorder.h"
+#endif
 
 namespace
 {
@@ -156,7 +158,9 @@ bool WindowViewProvider::StartWindowRecording(const std::string& emulatorId, con
             }
             return record(RecordAction::Start, &request, status, why);
         };
+#ifdef ENABLE_RECORDING
     WindowRecorder::PrepareHardwareEncoder(request);
+#endif
     return OnGuiThread(std::move(task), out, error, kRecordingStartTimeout);
 }
 

@@ -51,7 +51,10 @@ public:
     const DSDStats& GetStats() const { return _stats; }
 
     /// Get DSD sample rate
-    uint32_t GetDSDSampleRate() const { return ::GetDSDSampleRate(_dsdRate); }
+    uint32_t GetDSDSampleRate() const { return _dsdSampleRate; }
+
+    /// False when the input rate is not a power of two fraction of a DSD rate
+    bool IsSupportedRate() const { return _dsdSampleRate != 0; }
 
     /// Get channel count
     uint8_t GetChannels() const { return _channels; }
@@ -64,7 +67,7 @@ private:
     // Apply punch/saturation
     float ApplyPunch(float sample) const;
 
-    DSDRate _dsdRate;
+    uint32_t _dsdSampleRate = 0;
     uint8_t _channels;
     uint32_t _oversampleRatio;
 
@@ -77,7 +80,7 @@ private:
 
     // Polyphase filter coefficients for 2x upsampling
     std::vector<float> _upsampleFilter;
-    static constexpr size_t UPSAMPLE_FILTER_TAPS = 48;
+    static constexpr size_t UPSAMPLE_FILTER_TAPS = 64;
 
     // Filter delay lines per channel per stage
     std::vector<std::vector<std::vector<float>>> _filterStates;

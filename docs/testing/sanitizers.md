@@ -315,7 +315,10 @@ and points Vulkan at Mesa's lavapipe when it is installed (the NVIDIA driver cra
 once (the load a flake usually needs), each N times (`--gtest_repeat`); the summary adds each test's passes and
 failures over the M x N runs, logs in `scratch/sanitize/<san>-repeat/`. A fix of a flake that failed 1 run in K is
 shown by several times K runs without a failure: `full_run.py tsan --binary unreal-qt-tests --filter 'CardPanes_Test.*'
---copies 8 --repeat 125` is 1000 runs of each test in a few minutes.
+--copies 8 --repeat 125` is 1000 runs of each test in a few minutes. `full_run.py plain` runs the same on the release
+build of `tools/build/test.sh` (`BUILD_DIR`, default `cmake-build-agent-release`), with no sanitizer and the tests' own
+time scale, as CI runs them: `full_run.py plain --filter 'MemoryCounters*:FrameWatch*' --copies 80 --repeat 5` is the
+load that showed the clock-bound waits of a running machine (`TestWait::ForFrames`, [tests guide](../../core/tests/README.md)).
 
 By hand: a full run on 16 shards (as in §3, `TSAN_OPTIONS` instead of `ASAN_OPTIONS`) needs `UNREAL_TEST_TIME_SCALE=5`: the
 Dezog and ZEsarUX tests wait at most 5 s for their free runs, and under TSan with 16 shards at once they miss it

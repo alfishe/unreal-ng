@@ -1268,14 +1268,18 @@ TEST_F(CardPanes_Test, TheMonitorRowActionsBreakGoAndCopy)
     ASSERT_NE(controller, nullptr);
     ASSERT_TRUE(controller->StartRecording());
     _emulator->EnableTurboMode();
+    // Bounded by emulated frames, not by the clock: the firmware takes #23 only once it has booted (frame 122 of
+    // the run), which under a loaded parallel test run is more than 3 s of wall time. The wall timeout only catches
+    // a hang
     const auto stopAt = [&](uint16_t id, DebugCpuId cpu) {
         const uint64_t serial = _emulator->LastStop().serial;
+        const auto stoppedAgain = [&] { return _emulator->IsPaused() && _emulator->LastStop().serial != serial; };
         if (_emulator->IsRunning())
             _emulator->Resume();
         else
             _emulator->StartAsync();
-        const bool stopped = TestWait::For(
-            [&] { return _emulator->IsPaused() && _emulator->LastStop().serial != serial; }, std::chrono::milliseconds(3000));
+        const bool stopped =
+            TestWait::ForFrames(stoppedAgain, [&] { return _context->pCore->BoundaryFrame(); }, 600);
         const Emulator::DebugStop stop = _emulator->LastStop();
         return stopped && stop.reason == Emulator::DebugStop::Reason::Breakpoint && stop.breakpoint.breakpointId == id &&
                stop.breakpoint.cpu == cpu;

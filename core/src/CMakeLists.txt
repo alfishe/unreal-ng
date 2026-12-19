@@ -34,12 +34,20 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU")
     # Disable specific warnings if needed
     add_compile_options(-Wno-error=deprecated-declarations)  # Example for disabling specific warnings
 
-    # gcc 14+ misfires -Wfree-nonheap-object and -Wstringop-overflow on plain
-    # std::vector growth (libstdc++ _M_realloc_append internals; the PR108247
-    # false-positive family). Seen on the mingw cross build (foldertapebuilder.cpp,
-    # portdecoder.cpp); clang, MSVC and CI's gcc 15 compile the same code clean
-    if (CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 14)
+    # gcc's -Wfree-nonheap-object and -Wstringop-overflow misfire on plain std::vector code (the PR108247
+    # false-positive family): they run after inlining and vectorization, on paths the optimizer cannot rule out
+    # ("a region of size 0", offsets near 2^63). Both are off only where they misfire; everywhere else they stay on.
+    #   - gcc 14+: std::vector growth (libstdc++ _M_realloc_append). Seen on the mingw cross build
+    #     (foldertapebuilder.cpp, portdecoder.cpp); clang, MSVC and CI's gcc 15 compile the same code clean.
+    #   - gcc 13 on 64-bit ARM at Release's -O3: loops over a std::vector<uint8_t> it vectorizes (szxformat.cpp
+    #     PagesOf, unreal-asm's compress.cpp std::reverse and sync/reader.cpp). gcc 13 on x86-64 compiles them clean
+    #     and keeps both warnings.
+    # Details and how to check a new compiler: docs/guidelines/cross-platform-compatibility.md#gcc-false-positives
+    if (CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 14 OR
+        (CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 13 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$"))
         add_compile_options(-Wno-free-nonheap-object -Wno-stringop-overflow)
+    endif ()
+    if (CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 14)
         # Same family at -O2 (RelWithDebInfo; Release's -O3 is clean): -Warray-bounds on
         # std::string concatenation and std::copy inside libstdc++ (char_traits::copy, __copy_move)
         add_compile_options(-Wno-error=array-bounds)

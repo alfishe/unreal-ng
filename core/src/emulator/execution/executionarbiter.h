@@ -239,6 +239,7 @@ struct Snapshot
     double intentAgeMs = 0;
     bool loopAttached = false;
     bool loopParked = false;
+    bool loopStarting = false;  ///< the loop's thread waits at its attach for a command another thread holds
     bool mayRun = false;
     std::optional<SnapshotEntry> serving;
     bool servingDrivesZ80 = false;
@@ -271,6 +272,10 @@ public:
     /// act on it. `parked`: nothing executes right now. Must not call back into the arbiter (state that has to change
     /// before the machine runs again: the registers at the stop, host output holds)
     void SetEdgeGate(std::function<void(const IntentEdge&, bool parked)> gate);
+    /// Called on the loop's thread, under the arbiter's lock, once per pause the loop is parked on - also one that
+    /// came while it was parked already (its start, a command), when no new park follows. Before anyone can see the
+    /// park; must not call back into the arbiter
+    void SetPauseParkedHook(std::function<void()> hook);
     void SetDecisionLog(bool enabled);
     std::vector<Decision> TakeDecisions();
     /// Called at every lock release inside the arbiter (tests inject yields there to vary interleavings)
@@ -329,13 +334,23 @@ public:
     /// parked until its first LoopWait lets it run
     void ExpectMainLoop();
     /// The calling thread becomes the main loop: phase Running, unless a stop began after ExpectMainLoop (then its
-    /// first LoopWait returns false). Its first LoopWait decides whether it may run.
-    void AttachMainLoop();
+    /// first LoopWait returns false). Its first LoopWait decides whether it may run. A command another thread holds
+    /// (granted while the loop was expected) ends first: false = a stop came meanwhile and the command still runs, so
+    /// the loop must not do its park work (MainLoop::Park) and goes straight to LoopWait.
+    bool AttachMainLoop();
     /// The loop has exited (or never started): phase Stopped. Idempotent, any thread.
     void DetachMainLoop();
     bool IsLoopThread() const;
     /// One relaxed load: the loop must call LoopWait at this instruction boundary
-    bool ShouldYield() const { return _yield.load(std::memory_order_relaxed); }
+    bool ShouldYield() const
+    {
+        // Relaxed while the machine runs. Asked to park, the caller also sees the intent stored before the flag
+        // (IntentPublished): without the fence an ARM host could park on a pause it does not see as one yet
+        if (!_yield.load(std::memory_order_relaxed))
+            return false;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        return true;
+    }
     /// Notified when ShouldYield turns true: the loop's wait between frames ends at once (MainLoop::Run)
     WakeSignal& LoopWake() { return _loopWake; }
     /// Called by the loop at a boundary: pumps the queue, parks while it may not run (serving posted commands).
@@ -345,8 +360,9 @@ public:
 
     /// region <Queries>
     Intent CurrentIntent() const;
-    /// Lock-free read of the intent in force (for hot status reads)
-    Intent IntentRelaxed() const { return _intentAtomic.load(std::memory_order_relaxed); }
+    /// Lock-free read of the intent in force (for hot status reads). Published after the edge gate ran: a reader that
+    /// sees a pause sees its cause too (Emulator::LastStop)
+    Intent IntentPublished() const { return _intentAtomic.load(std::memory_order_acquire); }
     /// The sequence number of the request that set the intent in force. It changes only on an edge (a pause asked for
     /// while paused keeps it), so two equal reads around a stretch of time mean the intent never left its value
     uint64_t IntentSeq() const;
@@ -370,6 +386,8 @@ private:
     void PumpLocked(Lock& lock);
     bool ApplyIntentRunLocked(Clock::time_point now);
     bool GrantedLocked() const;
+    /// A command (or the lender of one) runs on a thread other than the main loop's
+    bool OtherThreadHoldsLocked() const;
     void StartServingLocked(const std::shared_ptr<detail::Request>& request);
     void FinishServingLocked(const std::shared_ptr<detail::Request>& request, Outcome outcome);
     void RunBodyLocked(Lock& lock, const std::shared_ptr<detail::Request>& request);
@@ -410,6 +428,7 @@ private:
 
     bool _loopAttached = false;
     bool _loopParked = false;
+    bool _loopStarting = false;  ///< AttachMainLoop waits for a command another thread holds
     bool _retired = false;   ///< Retire(): intents and driving commands are refused for good
     std::thread::id _loopThread;
 
@@ -427,6 +446,8 @@ private:
     std::mutex _deliverMutex;
     std::function<void(const IntentEdge&)> _edgeListener;
     std::function<void(const IntentEdge&, bool)> _edgeGate;
+    std::function<void()> _pauseParkedHook;
+    uint64_t _pauseParkedSeq = 0;  ///< _intentSeq of the pause the hook was last called for (0: "created", no stop)
     std::function<void()> _interleaveHook;
 
     bool _logEnabled = false;
