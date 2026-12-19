@@ -90,6 +90,15 @@ of its own. Rules: [docs/guidelines/mcp-testing-guidelines.md](../../docs/guidel
 
 ---
 
+### VDAC4 games (`vdac4/`)
+
+[`vdac4/games.py`](vdac4/README.md): boots the five ESP32 game packages (DOOM, R-Type, HMM2, Quake II, Metal Slug)
+from a folder of package zips on a headless instance and checks each really runs: app started, Tang core, no ESP or
+link errors, the game's log markers and its own frame rates; screenshots and logs per game. The games are not in
+the repository (`--packages <folder>`); about 2 minutes, after changes to the ESP / FT812 / Tang models.
+
+---
+
 ### Agent benchmark (`agent-ab/`)
 
 [`agent-ab/gate.py`](agent-ab/README.md): Claude solves six tasks (two debugging acts on a 48K program, BASIC

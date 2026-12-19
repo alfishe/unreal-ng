@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+"""VDAC4 games: boot the distribution packages of the ESP32 games on a headless unreal-qt and check that each one
+really runs (app started, the right Tang core, no ESP or link errors, the game's own log markers and frame rates).
+
+The games are not in the repository (no license to redistribute, HMM2.DAT alone is 561 MB): --packages names folders
+holding the package zips (<Game>-VDAC4-*.zip, newest by name, anything under an `old` folder skipped) or their
+unpacked SD layouts. Zips are unpacked once into --work. Each game runs on a fresh TSL-VDAC4 machine: the SD layout in
+slot sd.zc, a USB stick folder in usb.esp when the game wants one, the SPG loaded, N machine frames run while the ESP
+log is collected; screenshots at checkpoints and the log go to --out.
+
+    tools/verification/vdac4/games.py --launch <unreal-qt> --packages <folder with the package zips>
+    tools/verification/vdac4/games.py --webapi-port 8090 --packages ... --games metalslug,hmm2
+
+Exit code: 0 every game passed, 1 a game failed, 2 usage or setup (no package, no emulator). Details: README.md here.
+"""
+
+import argparse
+import fnmatch
+import json
+import os
+import re
+import shutil
+import sys
+import time
+import urllib.error
+import urllib.request
+import zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'mcp'))
+
+# What a game must show. `app`: the ESP log line of its app start; `core`: the Tang personality at the end;
+# `markers`: log lines that must appear; `metrics`: numbers taken from the last log line matching each regex, with
+# an optional lower bound (the game measures them in emulated time, so they are behaviour, not host speed);
+# `allowed_errors`: ESP last_error values that are not a failure (with the reason)
+GAMES = {
+    'doom': dict(
+        title='DOOM', package='DOOM-VDAC4-*.zip', spg='GAMES/DOOM/_DOOM.SPG', usb=None, frames=6000,
+        app=r'^app DOOM doom \S+ started', core='ft',
+        markers=[r'doom: tasks ready', r'W_Init: Init WADfiles'],
+        # "doom: 22.5 fps; render ...": the demo's frame rate over the game's last window (the first windows, while
+        # the WAD loads, are below 4)
+        metrics={'fps': (r'doom: ([\d.]+) fps;', lambda m: float(m[1]), 18.0)}),
+    'rtype': dict(
+        title='R-Type', package='R-Type-VDAC4-*.zip', spg='GAMES/VDAC4/R-Type VDAC4/_rtype_vdac4.spg', usb=None,
+        frames=9000, app=r'^app RTYPE R-Type VDAC4 \S+ started', core='ft',
+        markers=[r'RT TILE groups='],
+        # "RT PERF n=590 window_ms=10053": the game's frames over its last window of about 10 s
+        metrics={'fps': (r'RT PERF n=(\d+) window_ms=(\d+)', lambda m: 1000.0 * int(m[1]) / max(1, int(m[2])),
+                         55.0)}),
+    'hmm2': dict(
+        title='HMM2', package='HMM2-VDAC4-*.zip', spg='GAMES/VDAC4/HMM2 VDAC4/_HMM2.SPG', usb='empty', frames=12000,
+        app=r'^app HMM2 hmm2 \S+ started', core='ft',
+        # HMM2.ELF is too big for a used ESP module cache: firmware 0.1.146 puts it on the stick
+        markers=[r'module HMM2\.ELF: \d+ bytes (written to|on) the USB drive', r'HMM2: HMM2: .* main OpenHMM2'],
+        metrics={}),
+    'quake2': dict(
+        title='Quake II', package='Quake2-VDAC4-*.zip', spg='GAMES/QUAKE2/_Q2.SPG', usb='q2-paks', frames=7000,
+        app=r'^app Q2 quake2 \S+ started', app_name='quake2', core='q2',
+        markers=[r'data files of Q2: USB drive folder', r'Added packfile .*pak0\.pak', r'q2> Map: '],
+        # "q2: 34.5 fps, ms/frame ...": the demo on the core's timed queue (32-37 fps on average, quake2.md 8.4)
+        metrics={'fps': (r'q2: ([\d.]+) fps,', lambda m: float(m[1]), 25.0)}),
+    'metalslug': dict(
+        title='Metal Slug', package='MetalSlug-VDAC4-*.zip', spg='GAMES/VDAC4/Metal Slug/_MSLUG.SPG', usb=None,
+        frames=9000, app=r'^app \S+ Metal Slug VDAC4 \S+ started', core='ft',
+        markers=[r'MS BOOT frames='],
+        metrics={'boot_frames': (r'MS BOOT frames=(\d+)', lambda m: int(m[1]), None),
+                 'logic_fps': (r'MS FPS logic=([\d.]+)', lambda m: float(m[1]), 55.0),
+                 'render_fps': (r'MS FPS logic=[\d.]+ render=([\d.]+)', lambda m: float(m[1]), 45.0)}),
+}
+GAME_ORDER = ['doom', 'rtype', 'hmm2', 'quake2', 'metalslug']
+# R-Type's launcher sends 0x7A once before its app RTYPE (commands 31..7A) runs, while the memory preparation app
+# RTMEM (7B only) or no app is up: the firmware answers "unsupported" and the game goes on (seen by frame 900)
+ALLOWED_ERRORS = {'rtype': {'unsupported:7A'}}
+LOG_RING = 256          # GET /vdac4/state?log=N gives at most this many lines
+POLL_FRAMES = 250       # well below the ring at the busiest game's log rate
+CHECKPOINTS = 4
+
+
+class Setup(Exception):
+    """A missing package or an emulator that does not answer: exit code 2"""
+
+
+class Api:
+    def __init__(self, port):
+        self.base = f'http://127.0.0.1:{port}/api/v1'
+
+    def call(self, method, path, body=None, timeout=900):
+        data = json.dumps(body).encode() if body is not None else None
+        request = urllib.request.Request(self.base + path, data=data, method=method,
+                                         headers={'Content-Type': 'application/json'})
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return json.loads(response.read().decode() or 'null')
+        except urllib.error.HTTPError as error:
+            raise RuntimeError(f'{method} {path}: HTTP {error.code} {error.read().decode()[:300]}') from None
+
+
+# --- packages ----------------------------------------------------------------------------------------------------
+
+def find_package(game, folders):
+    """The game's SD layout: an unpacked folder holding its SPG, else the newest matching zip (outside `old`)"""
+    spg = game['spg']
+    for folder in folders:
+        for candidate in [folder] + sorted(os.path.join(folder, n) for n in os.listdir(folder)):
+            if os.path.isfile(os.path.join(candidate, spg)):
+                return 'folder', candidate
+    zips = []
+    for folder in folders:
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = [d for d in dirs if d.lower() != 'old' and not d.startswith('.')]
+            zips += [os.path.join(root, f) for f in files if fnmatch.fnmatch(f, game['package'])]
+    if not zips:
+        raise Setup(f"{game['title']}: no {game['package']} and no folder with {spg} under {', '.join(folders)}")
+    return 'zip', max(zips, key=os.path.basename)
+
+
+def unpack(path, work):
+    """The zip unpacked into work/sd/<name> once; again only when the zip changed"""
+    target = os.path.join(work, 'sd', os.path.splitext(os.path.basename(path))[0])
+    stamp = {'zip': os.path.abspath(path), 'size': os.path.getsize(path), 'mtime': int(os.path.getmtime(path))}
+    mark = os.path.join(target, '.unpacked.json')
+    if os.path.isfile(mark):
+        with open(mark) as f:
+            if json.load(f) == stamp:
+                return target
+    shutil.rmtree(target, ignore_errors=True)
+    print(f'  unpacking {os.path.basename(path)}', flush=True)
+    with zipfile.ZipFile(path) as archive:
+        archive.extractall(target)
+    with open(mark, 'w') as f:
+        json.dump(stamp, f)
+    return target
+
+
+def usb_folder(kind, sd, work, key):
+    """The USB stick: an empty folder, or Quake II's PAKs under SYSTEM/CACHE/Q2 (hard links to the SD copies). The
+    slot keeps writes in its session layer: the folder itself never changes"""
+    folder = os.path.join(work, 'usb', key)
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(folder)
+    if kind == 'q2-paks':
+        paks = os.path.join(folder, 'SYSTEM', 'CACHE', 'Q2')
+        os.makedirs(paks)
+        source = os.path.join(sd, 'GAMES', 'QUAKE2')
+        for name in sorted(os.listdir(source)):
+            if re.fullmatch(r'PAK\d\.PAK', name, re.IGNORECASE):
+                try:
+                    os.link(os.path.join(source, name), os.path.join(paks, name))
+                except OSError:
+                    shutil.copyfile(os.path.join(source, name), os.path.join(paks, name))
+    return folder
+
+
+# --- one game ----------------------------------------------------------------------------------------------------
+
+def merge_log(log, lines):
+    """Append the ring's new lines: the longest tail of `log` the ring starts with is skipped. False when the ring
+    was full and shares nothing with what came before (lines were lost between two polls)"""
+    for overlap in range(min(len(lines), len(log)), 0, -1):
+        if log[-overlap:] == lines[:overlap]:
+            log.extend(lines[overlap:])
+            return True
+    log.extend(lines)
+    return not (log and len(lines) >= LOG_RING and len(log) > len(lines))
+
+
+def run_game(api, key, game, sd, work, out, frames):
+    folder = os.path.join(out, key)
+    os.makedirs(folder, exist_ok=True)
+    started = api.call('POST', '/emulator/start', {'model': 'TSL-VDAC4'}) or {}
+    emu = started.get('id') or started.get('emulator_id')
+    if not emu:
+        raise Setup(f'emulator/start gave no id: {started}')
+    path = lambda p: f'/emulator/{emu}{p}'
+    result = dict(game=game['title'], package=sd, failures=[], metrics={}, screenshots=[])
+    log, gaps = [], 0
+    state = {}
+    began = time.time()
+    try:
+        api.call('POST', path('/pause'))
+        api.call('POST', path('/media/sd.zc/insert'), {'path': sd})
+        if game['usb']:
+            api.call('POST', path('/media/usb.esp/insert'), {'path': usb_folder(game['usb'], sd, work, key)})
+        api.call('POST', path('/snapshot/load'), {'path': os.path.join(sd, game['spg'])})
+        marks = [frames * (i + 1) // CHECKPOINTS for i in range(CHECKPOINTS)]
+        done = 0
+        for mark in marks:
+            while done < mark:
+                step = min(POLL_FRAMES, mark - done)
+                api.call('POST', path('/run_frames'), {'count': step})
+                done += step
+                state = api.call('GET', path(f'/vdac4/state?log={LOG_RING}')) or {}
+                lines = [x if isinstance(x, str) else json.dumps(x) for x in state.get('log', [])]
+                if not merge_log(log, lines):
+                    gaps += 1
+            shot = os.path.join(folder, f'{mark:05d}.png')
+            api.call('GET', path(f'/capture/screen?area=full&format=png&path={urllib.request.quote(shot)}'))
+            result['screenshots'].append(shot)
+    finally:
+        with open(os.path.join(folder, 'esp.log'), 'w') as f:
+            f.write('\n'.join(log) + '\n')
+        with open(os.path.join(folder, 'state.json'), 'w') as f:
+            json.dump({k: v for k, v in state.items() if k != 'log'}, f, indent=1)
+        try:
+            api.call('POST', path('/stop'))
+        except (RuntimeError, OSError):
+            pass
+    result['seconds'] = round(time.time() - began, 1)
+    result['log_lines'] = len(log)
+    judge(key, game, state, log, gaps, result)
+    return result
+
+
+def judge(key, game, state, log, gaps, result):
+    fail = result['failures'].append
+    app = state.get('app', {}) or {}
+    esp = state.get('esp', {}) or {}
+    tang = state.get('tang', {}) or {}
+    data = state.get('data', {}) or {}
+    if not any(re.search(game['app'], line) for line in log):
+        fail(f"no app start line /{game['app']}/")
+    if not app.get('running'):
+        fail(f"app not running at the end (app {app.get('name')!r}, error {app.get('error')!r})")
+    elif game.get('app_name') and app.get('name') != game['app_name']:
+        fail(f"app {app.get('name')!r} running, not {game['app_name']!r}")
+    if tang.get('personality') != game['core']:
+        fail(f"Tang core {tang.get('personality')!r}, not {game['core']!r}")
+    if esp.get('phase') != 'running':
+        fail(f"ESP phase {esp.get('phase')!r}")
+    last_error = esp.get('last_error') or ''
+    if last_error and last_error not in ALLOWED_ERRORS.get(key, set()):
+        fail(f'ESP last_error {last_error!r}')
+    if app.get('error'):
+        fail(f"app error {app.get('error')!r}")
+    link = state.get('link', {}) or {}
+    for counter in ('bad_checksums', 'dropped_frames', 'resyncs'):
+        if link.get(counter):
+            fail(f'link {counter} {link.get(counter)}')
+    if data.get('failures'):
+        fail(f"{data.get('failures')} data file reads failed")
+    usb = data.get('usb', {}) or {}
+    if usb.get('failures'):
+        fail(f"{usb.get('failures')} USB drive reads failed")
+    for marker in game['markers']:
+        if not any(re.search(marker, line) for line in log):
+            fail(f'no log line /{marker}/')
+    for name, (pattern, value, floor) in game['metrics'].items():
+        found = [m for m in (re.search(pattern, line) for line in log) if m]
+        if not found:
+            fail(f'no {name} (/{pattern}/)')
+            continue
+        result['metrics'][name] = value(found[-1])
+        if floor is not None and result['metrics'][name] < floor:
+            fail(f'{name} {result["metrics"][name]:.1f} below {floor}')
+    if gaps:
+        result['log_gaps'] = gaps  # markers may have been missed: noted, not failed by itself
+    result['passed'] = not result['failures']
+
+
+# --- main --------------------------------------------------------------------------------------------------------
+
+def parse_args(argv):
+    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    parser.add_argument('--packages', action='append', required=False, default=[],
+                        help='a folder with the package zips or unpacked SD layouts (repeatable)')
+    parser.add_argument('--games', default=','.join(GAME_ORDER),
+                        help=f"comma-separated, of {', '.join(GAME_ORDER)} (default: all)")
+    parser.add_argument('--launch', help='unreal-qt binary to start offscreen on ports of its own')
+    parser.add_argument('--port-base', default='auto', help='with --launch: WebAPI port or auto (default)')
+    parser.add_argument('--webapi-port', type=int, help='a running unreal-qt instead of --launch')
+    parser.add_argument('--work', default=os.path.join(REPO, 'scratch', 'vdac4-games'),
+                        help='unpacked packages and USB folders (default: scratch/vdac4-games)')
+    parser.add_argument('--out', help='screenshots, logs, summary.json (default: <work>/run-<time>)')
+    parser.add_argument('--frames-scale', type=float, default=1.0, help='scale every game\'s frame count')
+    parser.add_argument('--list', action='store_true', help='print the games and what each must show')
+    args = parser.parse_args(argv)
+    args.games = [g.strip().lower() for g in args.games.split(',') if g.strip()]
+    unknown = [g for g in args.games if g not in GAMES]
+    if unknown:
+        parser.error(f"unknown game {', '.join(unknown)}; known: {', '.join(GAME_ORDER)}")
+    if not args.list:
+        if not args.packages:
+            parser.error('--packages is required')
+        if bool(args.launch) == bool(args.webapi_port):
+            parser.error('give one of --launch or --webapi-port')
+    return args
+
+
+def list_games():
+    for key in GAME_ORDER:
+        g = GAMES[key]
+        print(f"{key:10} {g['title']}: {g['package']}, {g['spg']}, {g['frames']} frames, core {g['core']}"
+              f"{', USB ' + g['usb'] if g['usb'] else ''}")
+        for marker in g['markers']:
+            print(f'{"":10}   log /{marker}/')
+        for name, (_, _, floor) in g['metrics'].items():
+            print(f'{"":10}   {name}' + (f' >= {floor}' if floor is not None else ''))
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    if args.list:
+        list_games()
+        return 0
+    os.makedirs(args.work, exist_ok=True)
+    out = args.out or os.path.join(args.work, time.strftime('run-%Y%m%d-%H%M%S'))
+    os.makedirs(out, exist_ok=True)
+    process = None
+    try:
+        layouts = {}
+        for key in args.games:
+            kind, path = find_package(GAMES[key], args.packages)
+            layouts[key] = path if kind == 'folder' else unpack(path, args.work)
+            print(f"{GAMES[key]['title']}: {path}", flush=True)
+        port = args.webapi_port
+        if args.launch:
+            import mcplib  # the MCP verification's launcher: offscreen, muted, ports of its own
+            process = mcplib.launch(args.launch, args.port_base)
+            port = process.ports['webapi']
+        api = Api(port)
+        api.call('GET', '/emulator/models', timeout=30)
+        results = []
+        for key in args.games:
+            game = dict(GAMES[key])
+            frames = max(CHECKPOINTS, int(game['frames'] * args.frames_scale))
+            try:
+                result = run_game(api, key, game, layouts[key], args.work, out, frames)
+            except (RuntimeError, OSError) as error:  # this game's machine broke: the next one starts fresh
+                result = dict(game=game['title'], package=layouts[key], failures=[str(error)], metrics={},
+                              screenshots=[], seconds=0, log_lines=0, passed=False)
+            results.append(result)
+            metrics = ' '.join(f'{k}={v:g}' for k, v in result['metrics'].items())
+            print(f"{'PASS' if result['passed'] else 'FAIL'} {game['title']:11} {frames} frames, "
+                  f"{result['seconds']} s, {result['log_lines']} log lines {metrics}".rstrip(), flush=True)
+            for failure in result['failures']:
+                print(f'     - {failure}', flush=True)
+            if result.get('log_gaps'):
+                print(f"     ! the ESP log ring overflowed {result['log_gaps']} time(s) between polls", flush=True)
+    except Setup as error:
+        print(f'setup: {error}', file=sys.stderr)
+        return 2
+    except (RuntimeError, OSError) as error:
+        print(f'error: {error}', file=sys.stderr)
+        return 2
+    finally:
+        if process is not None:
+            process.terminate()
+            try:
+                process.wait(timeout=30)
+            except Exception:
+                process.kill()
+    with open(os.path.join(out, 'summary.json'), 'w') as f:
+        json.dump(results, f, indent=1)
+    passed = sum(r['passed'] for r in results)
+    print(f'{passed}/{len(results)} games passed; screenshots and logs in {out}')
+    return 0 if passed == len(results) else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
