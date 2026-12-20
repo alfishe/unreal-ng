@@ -117,34 +117,56 @@ TEST(SerialStrands_Test, TheDestructorRunsWhatIsQueuedAndJoins)
 TEST(SerialStrands_Test, RunRacingTheIdleExitLosesNothing)
 {
     // idle 0: a strand leaves the moment its queue is empty, so a Run lands before, during or after the exit. Two
-    // threads queue on the same key; every item must run once
+    // threads queue on the same key; every item must run once. The other side queues until this side is done
+    // (bounded); this side waits for each of its items and then queues the next at once, racing the exit that follows
+    // the item. Every second item it first holds the other side and waits for the strand to leave: that it leaves is
+    // asserted, and the two sides then race to start the next one. Sampling the strand count between items instead
+    // missed the short gap under load (26 of 4,400 runs at load 88)
     SerialStrands strands(0ms);
-    constexpr int kPerThread = 30;
-    std::atomic<int> done{0}, emptySeen{0};
-    std::atomic<bool> otherStarted{false};
+    constexpr int kMine = 30;
+    constexpr int kOtherMax = 100000;
+    std::atomic<int> done{0}, otherQueued{0};
+    std::atomic<bool> otherStarted{false}, hold{false}, mineFinished{false};
     std::thread other([&]() {
         otherStarted.store(true);
-        for (int i = 0; i < kPerThread; ++i)
+        while (!mineFinished.load() && otherQueued.load() < kOtherMax)
         {
             strands.Run("emu", [&]() { done.fetch_add(1); });
+            otherQueued.fetch_add(1);
+            while (hold.load() && !mineFinished.load())
+                std::this_thread::yield();
             std::this_thread::yield();
         }
     });
     ASSERT_TRUE(TestWait::For([&]() { return otherStarted.load(); }));
-    // This side waits for each of its items, so the queue empties and the strand leaves while the other side queues
     std::atomic<int> mineDone{0};
-    for (int i = 0; i < kPerThread; ++i)
+    int left = 0;
+    for (int i = 0; i < kMine; ++i)
     {
-        if (strands.ActiveStrands() == 0)
-            emptySeen.fetch_add(1);
+        if (i % 2 == 0)
+        {
+            hold.store(true);
+            if (TestWait::For([&]() { return strands.ActiveStrands() == 0; }))
+                ++left;
+            hold.store(false);
+        }
         strands.Run("emu", [&]() {
             done.fetch_add(1);
             mineDone.fetch_add(1);
         });
-        ASSERT_TRUE(TestWait::ForAtLeast(mineDone, i + 1)) << "item " << i << " lost";
+        if (!TestWait::ForAtLeast(mineDone, i + 1))
+        {
+            mineFinished.store(true);
+            other.join();
+            FAIL() << "item " << i << " lost";
+        }
     }
+    mineFinished.store(true);
     other.join();
-    EXPECT_TRUE(TestWait::ForAtLeast(done, 2 * kPerThread)) << done.load() << " of " << 2 * kPerThread;
+    const int total = kMine + otherQueued.load();
+    EXPECT_TRUE(TestWait::ForAtLeast(done, total)) << done.load() << " of " << total;
+    EXPECT_EQ(done.load(), total) << "an item ran twice";
     EXPECT_TRUE(TestWait::For([&]() { return strands.ActiveStrands() == 0; }));
-    EXPECT_GT(emptySeen.load(), 0) << "the strand never ended between items: the exit path was not raced";
+    EXPECT_EQ(left, kMine / 2) << "the strand stayed with its queue empty";
+    EXPECT_GT(otherQueued.load(), 0);
 }

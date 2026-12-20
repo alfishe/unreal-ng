@@ -4,7 +4,7 @@
 /// Counted guards (short tier): a pause for browsing writes the paused segment's part of the write journal, not the
 /// whole journal again; a folder joined after pauses holds the journal once; the timeline counts writes without
 /// decoding the journal. LongSession (long tier): seek and pause at N and 4N frames of a folder recording with the
-/// write journal, the cost may not follow the length.
+/// write journal: the counted work of a pause and of a seek does not follow the length.
 ///
 /// Measure: a diagnostic, run only with UNREAL_TTD_SEEK_SCALING=<frames,...> (the session lengths to measure at):
 /// PENTAGON + a game snapshot with keys, recording into a folder with the write journal on and a 15,000-frame
@@ -557,63 +557,95 @@ TEST_F(TTDSeekScaling_Folder_Test, APauseDoesNotWaitForTheDisk)
 }
 
 /// Long tier: a folder recording with the write journal at N and 4N frames (segments of 250 frames). The first seek
-/// of a browse (the pause) and the seeks after it may not follow the length: medians, a loose bound (CI runs
-/// under load). Runtime: 2,000 frames of recording, about 1 s
+/// of a browse (the pause) and the 40 seeks after it do no more work at 4N: pieces written into memory, differences
+/// applied, segments read back and what the seek index read of them, counted (the same at each run). The times are
+/// printed, not asserted: a time bound failed under load (seek medians of 7.6 -> 23.6 ms at load 88 on 88 threads,
+/// 3.8 ms alone; pauses of 4.5, 15.2 and 10.9 ms at 500, 2,000 and 8,000 frames at load 150). Runtime: 2,000 frames
+/// of recording, about 1 s
 TEST_F(TTDSeekScaling_Folder_Test, LongSession)
 {
     if (!TestTier::Long())
         GTEST_SKIP() << "long tier (UNREAL_LONG_TESTS=1)";
     Start(250);
-    auto measure = [&](uint64_t frames, double& pauseMs, double& seekMs) {
-        // The least of 3 pauses, 100 frames of recording apart: one pause is one sample, and a loaded host stalls
-        // a sample now and then (2 against 92 ms at load 52 on 20 cores, with the pause no longer waiting for the disk)
-        _emulator->RunNFrames(static_cast<int>(frames - 200));
-        ttd::TTDTimePoint end;
-        pauseMs = 1e9;
-        for (int i = 0; i < 3; ++i)
+    struct Work
+    {
+        uint64_t pieces = 0, links = 0, loads = 0, parts = 0, bytes = 0;
+    };
+    // The counted work of one seek: pieces written into memory, differences applied, segments read back and what the
+    // seek index read of them
+    auto seek = [&](ttd::TTDTimePoint at, Work& work) {
+        const uint64_t loads0 = _ttd->GetSessionInfo().readBackLoads;
+        const uint64_t windows0 = _ttd->ReadBackWindowLoads();
+        const bool ok = _ttd->SeekTo(at);
+        const ttd::TTDPerfCounters& perf = _ttd->GetPerfCounters();
+        work.pieces = perf.lastSeekPiecesDecoded;
+        work.links = perf.lastSeekLinksDecoded;
+        work.loads = _ttd->GetSessionInfo().readBackLoads - loads0;
+        if (_ttd->ReadBackWindowLoads() != windows0)
         {
-            if (i > 0)
-            {
-                ASSERT_TRUE(_ttd->ResumeRecordingFrom(_ttd->SessionEndPosition()));
-                _emulator->RunNFrames(100);
-            }
-            end = _ttd->SessionEndPosition();
-            const Clock::time_point p0 = Clock::now();
-            ASSERT_TRUE(_ttd->SeekTo({end.frame - 1, 0}));
-            pauseMs = std::min(pauseMs, Ms(p0, Clock::now()));
+            work.parts = _ttd->GetEngine().LastWindowWork().partsRead;
+            work.bytes = _ttd->GetEngine().LastWindowWork().bytesRead;
         }
+        return ok;
+    };
+    auto measure = [&](uint64_t frames, Work& pause, std::vector<Work>& seeks, double& pauseMs, double& seekMs) {
+        _emulator->RunNFrames(static_cast<int>(frames));
+        const ttd::TTDTimePoint end = _ttd->SessionEndPosition();
+        Clock::time_point t0 = Clock::now();
+        ASSERT_TRUE(seek({end.frame - 1, 0}, pause));
+        pauseMs = Ms(t0, Clock::now());
         const uint64_t first = _ttd->GetEarliestRecordedFrame();
         std::mt19937 rng(9);
-        std::vector<double> seeks;
+        std::vector<double> ms;
         for (int i = 0; i < 40; ++i)
         {
             const uint64_t frame = first + rng() % (end.frame - first);
-            const Clock::time_point s0 = Clock::now();
-            ASSERT_TRUE(_ttd->SeekTo({frame, 0}));
-            seeks.push_back(Ms(s0, Clock::now()));
+            Work w;
+            t0 = Clock::now();
+            ASSERT_TRUE(seek({frame, 0}, w)) << "frame " << frame;
+            ms.push_back(Ms(t0, Clock::now()));
+            seeks.push_back(w);
         }
-        // The median: the fastest seek of a short history can be next to no work (0.11 ms against 0.5)
-        std::nth_element(seeks.begin(), seeks.begin() + seeks.size() / 2, seeks.end());
-        seekMs = seeks[seeks.size() / 2];
+        std::nth_element(ms.begin(), ms.begin() + ms.size() / 2, ms.end());
+        seekMs = ms[ms.size() / 2];
         ASSERT_TRUE(_ttd->ResumeRecordingFrom(_ttd->SessionEndPosition()));
     };
-    double pause1 = 0, seek1 = 0, pause4 = 0, seek4 = 0;
-    measure(500, pause1, seek1);
-    measure(1500, pause4, seek4);   // 2,000 frames: 4x
-    std::printf("[ scaling  ] pause (least of 3) %.2f -> %.2f ms, seek (median of 40) %.3f -> %.3f ms\n", pause1, pause4, seek1, seek4);
-    // Under a sanitizer the ratios mean nothing: a pause of 6.5 -> 8 ms grows to 84 -> 222 ms under TSan (the
-    // instrumentation slows the pause's memory work far more than the rest); the scenario itself still runs there
-    const bool timed = !TestTier::Sanitizer();
-    if (timed)
-    {
-        EXPECT_LT(pause4, pause1 * 2.0 + 20.0) << "the pause follows the history";
-        EXPECT_LT(seek4, seek1 * 1.5 + 0.5) << "the seek follows the history";
-    }
+    Work pause1, pause4;
+    std::vector<Work> seeks1, seeks4;
+    double pause1Ms = 0, pause4Ms = 0, seek1Ms = 0, seek4Ms = 0;
+    measure(500, pause1, seeks1, pause1Ms, seek1Ms);
+    measure(1500, pause4, seeks4, pause4Ms, seek4Ms);   // 2,000 frames: 4x
+    auto sum = [](const std::vector<Work>& seeks) {
+        Work total;
+        for (const Work& w : seeks)
+        {
+            total.pieces += w.pieces;
+            total.links += w.links;
+            total.loads += w.loads;
+            total.parts += w.parts;
+            total.bytes += w.bytes;
+        }
+        return total;
+    };
+    const Work all1 = sum(seeks1), all4 = sum(seeks4);
+    std::printf("[ work     ] pause pieces %llu -> %llu, links %llu -> %llu; 40 seeks: pieces %llu -> %llu, links %llu -> "
+                "%llu, read backs %llu -> %llu (%llu -> %llu records, %llu -> %llu bytes)\n",
+                (unsigned long long)pause1.pieces, (unsigned long long)pause4.pieces, (unsigned long long)pause1.links,
+                (unsigned long long)pause4.links, (unsigned long long)all1.pieces, (unsigned long long)all4.pieces,
+                (unsigned long long)all1.links, (unsigned long long)all4.links, (unsigned long long)all1.loads,
+                (unsigned long long)all4.loads, (unsigned long long)all1.parts, (unsigned long long)all4.parts,
+                (unsigned long long)all1.bytes, (unsigned long long)all4.bytes);
+    EXPECT_GT(pause1.pieces, 0u) << "the pause restored the machine";
+    EXPECT_LE(pause4.pieces + pause4.links, (pause1.pieces + pause1.links) * 3 / 2) << "the pause follows the history";
+    EXPECT_LE(all4.pieces + all4.links, (all1.pieces + all1.links) * 3 / 2) << "the seeks follow the history";
+    EXPECT_LE(all4.loads, all1.loads * 3 / 2 + 1) << "the seeks read back more segments";
+    EXPECT_LE(all4.bytes, all1.bytes * 3 / 2 + 1) << "the seeks read more of the segments' files";
+    std::printf("[ scaling  ] pause %.2f -> %.2f ms, seek (median of 40) %.3f -> %.3f ms\n", pause1Ms, pause4Ms,
+                seek1Ms, seek4Ms);
     const Clock::time_point t0 = Clock::now();
     const ttd::TTDTimelineResult timeline = _ttd->QueryTimeline(ttd::TTDTimelineOptions{});
     EXPECT_TRUE(timeline.error.empty()) << timeline.error;
-    if (timed)
-        EXPECT_LT(Ms(t0, Clock::now()), 1000.0) << "the whole session's timeline";
+    std::printf("[ scaling  ] the whole session's timeline %.1f ms\n", Ms(t0, Clock::now()));
     _ttd->StopRecording();
 }
 
