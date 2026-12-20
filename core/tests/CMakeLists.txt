@@ -234,6 +234,20 @@ if (NOT TARGET ${PROJECT_NAME})
         target_compile_options(${PROJECT_NAME} PRIVATE -Wno-subobject-linkage)
     endif ()
 
+    # gcc on x86-64, Release: the test sources (core/tests/*) build at -Og, the code they test stays at -O3 (the core
+    # library and the DeZog / ZEsarUX sources compiled in above). A test source parses googletest and the emulator
+    # headers (a median of 266k preprocessed lines) and gcc spent a third of its time optimizing that; the tests run no
+    # slower without it. x86-64 only: on arm64 -O3 fuses a * b + c into one FMA and -Og does not, so a test that
+    # computes a reference with a header's code (FilterDecimator's design in TsfmGain_Test) differs from the core's
+    # in the last bits; x86-64 has no FMA without -mfma. tools/build/README.md, "Test sources at -Og".
+    # -DUNREAL_TESTS_OG=OFF builds them like the rest
+    option(UNREAL_TESTS_OG "gcc on x86-64: build the core/tests sources at -Og (the code they test stays -O3)" ON)
+    if (UNREAL_TESTS_OG AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+        set(_unreal_test_sources ${TEST_CPP_FILES})
+        list(FILTER _unreal_test_sources INCLUDE REGEX "^${TESTS_DIR}/")
+        set_source_files_properties(${_unreal_test_sources} PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:-Og>")
+    endif ()
+
     # Declare _ALWAYS_USE_LOGGING for compiler
     target_compile_definitions(${PROJECT_NAME} PRIVATE _ALWAYS_USE_LOGGING)
 

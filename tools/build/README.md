@@ -225,6 +225,31 @@ MSVC 14.44 on the Windows build host, no debug info (`lines`), 2026-11-28: `core
 
 mold 2.30 was no faster than lld 18 on Linux.
 
+## Test sources at -Og
+
+With gcc on x86-64 (Linux, MinGW) a Release build compiles the test sources, `core/tests/*`, at `-Og`; the code they
+test stays at `-O3`: the core library, and the DeZog / ZEsarUX sources `core-tests` compiles in
+(`core/tests/CMakeLists.txt`). A test source parses googletest and the emulator headers (a median of 266k preprocessed
+lines) and gcc spent a third of its time optimizing it, for tests that do not run any faster. `-DUNREAL_TESTS_OG=OFF`
+builds them like the rest.
+
+Not on arm64: there `-O3` fuses `a * b + c` into one FMA instruction and `-Og` does not, so a test that computes its
+reference with a header's code gets other last bits than the core (`TsfmGain_Test` compares `FilterDecimator`'s filter
+design bit for bit: it failed at `-Og` with gcc 16 on arm64, passed at `-O3`). x86-64 has no FMA without `-mfma`, which
+the build does not pass.
+
+A/B, 2026-12-19, `core-tests` with the test sources cold (the rest from the cache), the same tree at `-O3` and `-Og`:
+
+| Host | Test sources, compile time summed | One test source (`ttdseekscaling_test.cpp`) | The slowest (`mcp-tools-test.cpp`) |
+|------|-----------------------------------|---------------------------------------------|------------------------------------|
+| Linux gcc 13, 88 CPUs | CPU 17769 -> 12737 s (-28 %) | 45 -> 30 s | 240 -> 84 s |
+| MinGW gcc 15 | 19622 -> 15984 s (-19 %) | 26.5 -> 19.4 s | 104 -> 44 s |
+
+The tests run as fast: `test.sh` 48.8 / 50.5 s (CPU +3 %), the long tier (`UNREAL_LONG_TESTS=1`) CPU 4535-4737 /
+4646-4784 s, MinGW's one-process run 429-461 / 432-439 s; every test passes on both, and with gcc 16 on x86-64 (the
+long tier too); no test source warns at `-Og` (gcc 13, 15, 16). Left alone: clang (the same switch saved 7 % of the
+compile on macOS) and MSVC (`/Od` over `/O2` is a command-line warning, D9025).
+
 ## Debug info
 
 `UNREAL_DEBUG_INFO` (CMake, Release builds) sets how much debug info the objects carry:
