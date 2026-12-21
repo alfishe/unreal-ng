@@ -8,11 +8,14 @@
 // chip's real time - the reference workload for performance work.
 //
 //   eve-replay <capture.evr> [--rom <ft81x.rom>] [--frames N] [--threads N] [--hashes FILE] [--no-draw] [--no-hash] [--all-mismatches] [--quiet] [--profile FROM TO]
+//              [--scene N DIR]
 //
 //   --no-draw  the chip draws nothing (timing only); --no-hash  draws, but skips the picture
 //   check (its hashing is the harness's cost, not the library's)
 //
 //   eve-replay-profile (the same tool on a library built with EVE_PROFILE) also takes
+//   --scene N DIR: after the capture's frame N (1-based), writes the chip's state as a still
+//   scene into DIR (tools/scene/eve-scene.h) and stops.
 //   --profile FROM TO: counts what the frames FROM..TO (capture frame records, 1-based)
 //   cost - bitmap spans by format, filter, path, matrix and pipeline, other primitives,
 //   display list lines - and prints the table at the end
@@ -111,10 +114,12 @@ void PrintProfile(uint64_t from, uint64_t to, uint64_t frames)
                         c.lines.calls > c.planReplays ? static_cast<double>(ops[k].first) / static_cast<double>(c.lines.calls - c.planReplays) : 0.0);
         std::printf("\n");
         const double ln = c.lines.calls ? static_cast<double>(c.lines.calls) : 1.0;
-        std::printf("fast span tails: %.1f %% of their pixels modulated, %.1f %% SIMD blend; fast NEAREST rows: decode %.0f ms, tail %.0f ms\n",
+        std::printf("fast span tails: %.1f %% of their pixels modulated, %.1f %% SIMD blend; fast NEAREST rows: decode %.0f ms (%.1f %% of the pixels kept from the line before), tail %.0f ms\n",
                     c.finishPixels ? 100.0 * static_cast<double>(c.modulatePixels) / static_cast<double>(c.finishPixels) : 0.0,
                     c.finishPixels ? 100.0 * static_cast<double>(c.simdBlendPixels) / static_cast<double>(c.finishPixels) : 0.0,
-                    static_cast<double>(c.decodeNanos) / 1e6, static_cast<double>(c.finishNanos) / 1e6);
+                    static_cast<double>(c.decodeNanos) / 1e6,
+                    c.finishPixels ? 100.0 * static_cast<double>(c.decodeReusedPixels) / static_cast<double>(c.finishPixels) : 0.0,
+                    static_cast<double>(c.finishNanos) / 1e6);
         {
             std::vector<std::pair<uint64_t, int64_t>> as;
             for (const auto& [a, px] : c.scaleAPixels)
@@ -202,6 +207,43 @@ struct Output
 
 } // namespace
 
+// The chip as a still scene (tools/scene/eve-scene.h): RAM_G, the active list, the
+// registers, the clocks and the picture just drawn
+template <typename OutputT>
+bool WriteScene(const EveChip* chip, uint32_t externalClock, const OutputT& output, const std::string& dir)
+{
+    constexpr uint32_t kRamGSize = 0x100000, kDlWords = 2048, kRegBase = 0x302000, kRegSize = 0x1000;
+    auto write = [&](const char* name, const void* data, size_t size) {
+        FILE* f = std::fopen((dir + "/" + name).c_str(), "wb");
+        if (!f)
+            return false;
+        const bool ok = std::fwrite(data, 1, size, f) == size;
+        std::fclose(f);
+        return ok;
+    };
+    std::vector<uint8_t> ramG(kRamGSize), regs(kRegSize);
+    for (uint32_t a = 0; a < kRamGSize; ++a)
+        ramG[a] = EvePeek(chip, a);
+    for (uint32_t a = 0; a < kRegSize; ++a)
+        regs[a] = EvePeek(chip, kRegBase + a);
+    std::vector<uint32_t> dl(kDlWords, 0);
+    EveGetDisplayList(chip, 1, dl.data(), dl.size());
+    std::vector<uint32_t> picture{output.width, output.height};
+    picture.insert(picture.end(), output.pixels.begin(), output.pixels.end());
+    const std::string meta = "external_clock " + std::to_string(externalClock) + "\nsystem_clock " +
+                             std::to_string(EveSystemClockHz(chip)) + "\n";
+    if (!write("ramg.bin", ramG.data(), ramG.size()) || !write("regs.bin", regs.data(), regs.size()) ||
+        !write("dl.bin", dl.data(), dl.size() * sizeof(uint32_t)) ||
+        !write("picture.bin", picture.data(), picture.size() * sizeof(uint32_t)) ||
+        !write("meta.txt", meta.data(), meta.size()))
+    {
+        std::fprintf(stderr, "eve-replay: cannot write the scene into %s\n", dir.c_str());
+        return false;
+    }
+    std::printf("scene: frame written to %s\n", dir.c_str());
+    return true;
+}
+
 int main(int argc, char** argv)
 {
 #ifdef EVE_PROFILE
@@ -218,6 +260,8 @@ int main(int argc, char** argv)
     const char* hashesPath = nullptr; // --hashes FILE: every drawn frame's picture hash, one per line
     bool allMismatches = false; // --all-mismatches: every picture mismatch, not only the first
     bool hashes = true;
+    uint64_t sceneFrame = 0;
+    const char* sceneDir = nullptr;
     for (int i = 1; i < argc; i++)
     {
         if (!std::strcmp(argv[i], "--rom") && i + 1 < argc)
@@ -243,6 +287,11 @@ int main(int argc, char** argv)
             threads = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         else if (!std::strcmp(argv[i], "--no-hash"))
             hashes = false;
+        else if (!std::strcmp(argv[i], "--scene") && i + 2 < argc)
+        {
+            sceneFrame = std::strtoull(argv[++i], nullptr, 10);
+            sceneDir = argv[++i];
+        }
         else
             capturePath = argv[i];
     }
@@ -396,6 +445,12 @@ int main(int argc, char** argv)
                     hashMismatches++;
                     noteBad();
                 }
+            }
+            if (sceneDir && frames == sceneFrame)
+            {
+                if (!WriteScene(chip, externalClock, output, sceneDir))
+                    return 2;
+                ended = true;
             }
             output.Configure(chip);
 #ifdef EVE_PROFILE

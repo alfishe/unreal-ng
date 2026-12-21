@@ -170,9 +170,13 @@ const uint8_t kEdgeAlpha[29] = {
 
 } // namespace
 
+namespace
+{
+constexpr uint32_t kThinLimit = 62, kReach = 14, kInner = 14;
+} // namespace
+
 uint32_t AntialiasAlpha(uint32_t radius, uint32_t distance)
 {
-    constexpr uint32_t kThinLimit = 62, kReach = 14, kInner = 14;
     if (radius == 0 || distance > radius + kReach)
         return 0;
     if (radius < kThinLimit)
@@ -180,6 +184,15 @@ uint32_t AntialiasAlpha(uint32_t radius, uint32_t distance)
     if (distance + kInner <= radius)
         return kChannelMax;
     return kEdgeAlpha[radius + kReach - distance];
+}
+
+uint64_t FullCoverageBelow(uint32_t radius)
+{
+    // distance + kInner <= radius with distance = floor(sqrt(v)): v < (radius - kInner + 1)^2
+    if (radius < kThinLimit)
+        return 0;
+    const uint64_t edge = radius - kInner + 1;
+    return edge * edge;
 }
 
 } // namespace EveLib

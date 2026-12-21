@@ -124,6 +124,8 @@ void EndTransaction(EveChip& chip)
         FlushPendingRegister(chip);
         if (kCmdbDropPartialWord)
             chip.state.bus.cmdbFill = 0;
+        if ((spi.address & ~3u) == RegisterInfo(chip, Reg::CmdbWrite).address)
+            CoproKick(chip); // the words of the burst (CmdbAppendWord)
         break;
     default:
         break;

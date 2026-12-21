@@ -16,32 +16,71 @@ stated design choices of `src/eve-tunables.h` (see "Open" below).
   power states, clock selection.
 - **Registers and time:** the FT812 register table (reset values, widths, read-only,
   clear-on-read, computed registers), scan timing in system clocks, frame events, frame
-  and line swaps, `INT_N`, `EveClocksToNextEvent`, audio playback / sound effect timing.
+  and line swaps, `INT_N`, `EveClocksToNextEvent`, `REG_RENDERMODE` 1 from the host (the
+  line in `RAM_SCREENSHOT` at 0x3C2000, no frames while it is set).
+- **Sound:** the sound effect engine (every `REG_SOUND` effect: the waves, pips, DTMF, the
+  instruments, the percussion, mute / unmute, the 1 kHz tone; its data from the ROM image)
+  and sample playback (linear, u-law, IMA ADPCM, resampled within 8...48 kHz), mixed at
+  48 kHz sample for sample as the reference does; `REG_PLAY`, `REG_PLAYBACK_PLAY`,
+  `REG_PLAYBACK_READPTR`, `INT_SOUND` and `INT_PLAYBACK` follow the samples. The host takes
+  the output with `EveSetAudioOutput` / `EveReadAudio`.
 - **Graphics engine:** the display list runs line by line from live memory, in step with
   the beam: every FT81x opcode, call stack, macros, context stack, all primitives with
   antialiased edges, all FT812 bitmap formats, NEAREST / BILINEAR, wrap, cells, palettes,
   the per-pixel pipeline, line cost and budget, `REG_TAG`, output stage (all eight
   `REG_ROTATE` orientations, `REG_SWIZZLE`, `REG_CSPREAD`). Fast paths are bit-exact with
   the general path.
-- **Coprocessor:** the ring with costs (all 0 until measured: instant), faults and recovery,
-  memory commands, `INFLATE`, matrices, `TEXT` / `NUMBER` / fonts / `SETBITMAP`,
-  `GRADIENT`, the undocumented command codes, the media FIFO, `LOADIMAGE`, `PLAYVIDEO`,
-  `VIDEOSTART`, `VIDEOFRAME`.
-- **State:** a fixed-size control state plus seven memory regions with dirty pages; an
+- **Coprocessor:** the ring, faults and recovery, memory commands, `INFLATE`, matrices,
+  `TEXT` / `NUMBER` / fonts / `SETBITMAP`, `GRADIENT`, the widgets, `SPINNER`,
+  `SCREENSAVER`, `SKETCH` / `CSKETCH`, `SNAPSHOT` / `SNAPSHOT2`, `INTERRUPT` (a timer, as
+  the firmware does), the undocumented command codes, the media FIFO, `LOADIMAGE`,
+  `PLAYVIDEO`, `VIDEOSTART`, `VIDEOFRAME`. Display list words and memory are checked
+  against the FT81x coprocessor firmware (`docs/verification-plan.md`).
+- **Coprocessor timing:** instant by default; `EveSetCoprocessorTiming(chip,
+  EVE_COPRO_TIMING_FIRMWARE)` makes each step take the clocks the firmware spends on it,
+  and `REG_CMD_READ`, `REG_CMDB_SPACE` and `INT_CMDEMPTY` move when it is done (one
+  firmware instruction per system clock, TO VERIFY on a card). Measured so far: display
+  list words, the core and matrix commands, the memory commands, `SETROTATE`, `SETBITMAP`,
+  `INTERRUPT`, `TRACK`, `GRADIENT`, `TEXT`, `NUMBER`, the widgets and `SPINNER`, also
+  when a command arrives in pieces (the firmware works on as it reads each parameter or
+  string word), `SCREENSAVER`, `SKETCH` / `CSKETCH` and `SNAPSHOT` / `SNAPSHOT2` with their
+  hooks (the line sketch's drawing excepted), `INFLATE` (the firmware's software inflate
+  followed word by word: table builds, lookup table, symbol decodes, copies), `LOADIMAGE`
+  of a PNG from the ring or the media FIFO (the firmware's chunk reader, its inflate, the
+  unfilter and conversion of each row, `OPT_FULLSCREEN`'s scale; `REG_MEDIAFIFO_READ` moves
+  per word) or of a JPEG (the marker segments, the scan handed to the JPEG block by single
+  words or batches of 8, the faults where the firmware faults; the block's own time on the
+  chip is not known and taken as none), the video commands (the AVI chunks, each frame, the
+  wait for a frame's time; not with `OPT_NOTEAR`).
+- **State:** a fixed-size control state plus eight memory regions with dirty pages; an
   operation in flight is described by the state and the `INFLIGHT` region and continues
   exactly after a restore (tested at points spread over every operation).
+- **Host threads and speed:** `EveSetAsyncDrawing` draws on a renderer thread of the
+  library while timing, coprocessor and registers stay on the caller's thread (the picture,
+  line costs, metrics and `REG_TAG` are those of drawing on the caller's thread; frame
+  barriers wait for the renderer); `EveSetDrawThreads` spreads a frame's lines over up to 64
+  threads with the same result; `EveWriteRamGWords` stores a run of RAM_G words as that many
+  one-word write transactions would; `EveSetOutputAfterLoad` sets the output after a state
+  load without drawing the loaded frame's owed lines into the old buffer;
+  `EveGetHostDrawStats` reports the host's time per frame and line. SSE2 versions of the
+  bilinear and source-alpha blends on x86-64.
 
 ## Open
 
-- Widgets, `CMD_SNAPSHOT*`, `CMD_SKETCH`, spinner, screensaver and logo fault by design
-  (spec §7.5).
-- Antialiasing: points, rectangles and lines match the BT8XX reference (a table measured
-  on it, `tools/oracle/make-aa-table.py`), except a few slanted-line pixels whose
-  perpendicular foot lies next to a whole 1/16 unit; edge strips match except one
-  pixel at the top vertex of an `EDGE_STRIP_L` (spec V2).
-- `REG_TAP_CRC` is not computed.
-- Timing (coprocessor durations, line budget, beam look-ahead, frame origin, video pacing)
-  needs measurements on the card (spec V6...V9, V12, V18).
+- Antialiasing: points, rectangles and edge strips match the BT8XX reference (a table measured
+  on it, `tools/oracle/make-aa-table.py`), slanted lines to one step of distance: the reference
+  divides with a small relative error of its own, so about 3 % of a slanted line's soft-edge
+  pixels differ by up to 16 of 255 levels, and one or two lines in a thousand of a slanted edge strip by
+  one pixel (spec V2).
+- Stencil `INCR` / `DECR` wrap round (255 + 1 = 0) as on the reference; the documentation points
+  to OpenGL's definition, where they stop. The ROM fonts' handles 25-31 being `BILINEAR`
+  after reset is the reference's behavior, not documented; so are the layout heights of
+  `TEXT8X8` and `TEXTVGA` (rows of characters) a `BARGRAPH` without top or bottom, and the
+  tag buffer starting at 255. All need
+  the card.
+- `REG_TAP_CRC` reads 0, as on the reference; the chip's CRC is not documented.
+- Timing (the clock of a firmware instruction, line budget, beam look-ahead, frame origin,
+  video pacing) needs measurements on the card (spec V6...V9, V12, V18).
 - SPI replays of the SDK programs and games need captures.
 
 ## Scope
@@ -49,9 +88,17 @@ stated design choices of `src/eve-tunables.h` (see "Open" below).
 - **FT812 only.** The rest of the EVE family (FT80x, FT810/811/813, BT81x) is not
   implemented or tested; the chip table in `src/eve-chip.cpp` / `src/eve-registers.cpp`
   keeps the door open.
-- Not emulated: widgets (`CMD_BUTTON` ...), `CMD_SNAPSHOT*`, `CMD_SKETCH`, spinner,
-  screensaver, logo, touch, NOR flash, audio samples (audio *timing* is emulated),
-  `REG_RENDERMODE` 1.
+- Touch: the FT812's resistive panel, an ideal one (`EveSetTouch` / `EveReleaseTouch`),
+  with `CMD_TRACK`'s trackers, `CMD_CALIBRATE` and `CMD_TOUCH_TRANSFORM`; REG_TOUCH_MODE,
+  REG_TOUCH_RZTHRESH, REG_TOUCH_DIRECT_XY and the touch interrupts as the datasheet says
+  (the reference models none of them); the conversion settings (REG_TOUCH_CHARGE,
+  REG_TOUCH_SETTLE, REG_TOUCH_OVERSAMPLE, REG_TOUCH_ADC_MODE) change nothing on an ideal
+  panel, REG_TOUCH_DIRECT_Z1Z2 stays 0 (the capacitive engine is the FT811's and FT813's).
+  In STANDBY and SLEEP a press holds INT_N low, whatever the interrupt registers say.
+- Pins: `EveGetPins` reports GPIO0 ... GPIO3, DISP (directions and levels) and the backlight
+  PWM (REG_PWM_DUTY, REG_PWM_HZ) with a count of changes; `EveSetPinInputs` gives the levels
+  of the pins that are inputs. REG_GPIO's bits 0, 1, 7 and REG_GPIOX's bits 0, 1, 15 are the
+  same pins.
 - Behavior that the documentation does not settle is a named constant in
   `src/eve-tunables.h`, marked `TO VERIFY` with its reference in the behavior
   specification.
@@ -78,7 +125,7 @@ target_link_libraries(my-target PRIVATE eve::emu)
 |---|---|---|
 | `EVE_DECODER_INFLATE` | `BUILTIN` | zlib inflate for `CMD_INFLATE`: `BUILTIN` (vendored miniz `tinfl`) or `EXTERNAL` (the host passes one in `EveConfig.decoders`) |
 | `EVE_DECODER_PNG` | `BUILTIN` | PNG for `CMD_LOADIMAGE`: `BUILTIN` (vendored `stb_image`) or `EXTERNAL` |
-| `EVE_DECODER_JPEG` | `BUILTIN` | baseline JPEG for `CMD_LOADIMAGE` and M-JPEG video: `BUILTIN` (`stb_image`) or `EXTERNAL` |
+| `EVE_DECODER_JPEG` | `BUILTIN` | baseline JPEG for `CMD_LOADIMAGE` and M-JPEG video: `BUILTIN` (the chip's JPEG block, bit exact for `CMD_LOADIMAGE`) or `EXTERNAL` |
 | `EVE_BUILD_TESTS` | `ON` stand-alone, `OFF` as a subproject | googletest suite (`eve-tests`) |
 | `EVE_BUILD_BENCHMARKS` | `OFF` | Google Benchmark suite (`eve-benchmarks`) |
 | `EVE_WARNINGS_AS_ERRORS` | `ON` | `-Werror` / `/WX` for the library's own sources |
@@ -149,7 +196,8 @@ exactly, a case of a TO VERIFY item (`verify Vn`) reports its differences. eve-e
 outputs land in `<build>/golden-out/`.
 
 `tools/oracle/` makes the cases: `harness.c` (a Windows program that drives the DLL from a
-script), `oracle.py`, `make-golden.py` and the `probe-*.py` measurements;
+script; `harness-audio.h` records its sound output), `oracle.py`, `make-golden.py` and the
+`probe-*.py` measurements;
 `make-aa-table.py` turns the `aa-*` cases into `src/eve-aa-table.cpp`. Running the harness is
 site-specific and described by `EVE_ORACLE_DIR` / `EVE_ORACLE_RUN` (see `oracle.py`).
 
@@ -159,8 +207,13 @@ What the reference answers here is not evidence of the chip:
 
 - `REG_CLOCK` right after boot: depends on the reference's own start-up timing.
 - `REG_DATESTAMP`: holds the reference's build string.
-- Audio: the reference does not play sound in this setup (`REG_PLAYBACK_READPTR` stays 0,
-  `REG_PLAYBACK_PLAY` is not cleared).
+- Sound: the reference makes its samples on an audio thread paced by the sound card, so
+  where an effect or a playback ends in its emulated time, and what `REG_PLAY`,
+  `REG_PLAYBACK_PLAY` and `REG_PLAYBACK_READPTR` read then, is not evidence (without the
+  `sound` op the thread does not run at all: `REG_PLAYBACK_READPTR` stays 0). The samples
+  are: `harness-audio.h` stands in for the sound card and the `sound` op saves them
+  (`probe-audio.py`). It raises neither `INT_SOUND` nor `INT_PLAYBACK`; eve-emu raises
+  them as documented.
 - `REG_TAP_CRC`: not computed by the reference (reads 0).
 - `ROM_FONT` 0x1E0000…0x1FFFFF: host reads and `CMD_MEMCRC` see zeros there, while the
   reference holds the full 1152 KB image and draws font 34 (from 0x1E1B5C) completely. The

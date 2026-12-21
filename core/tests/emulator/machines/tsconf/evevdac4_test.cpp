@@ -406,14 +406,16 @@ TEST(EveVdac4_Test, Ft812KeepsItsMapAndRefusesTheVdac4Settings)
     EXPECT_NE(EveSetRamGLimit(ft812.chip, EVE_VDAC4_RAMG_2MB), 0);
     EXPECT_EQ(EveSetRamGLimit(ft812.chip, 0x100000u), 0);
     EXPECT_EQ(EveVdac4FontsReady(ft812.chip), 1);
-    EXPECT_EQ(EveRegionCount(ft812.chip), 7u);
+    // RAM_G, DL0, DL1, REG, CMD, SPECIAL, SCREENSHOT, INFLIGHT; the VDAC4 adds VDAC4_3D last
+    constexpr size_t kFt812Regions = 8, kVdac4Regions = kFt812Regions + 1;
+    EXPECT_EQ(EveRegionCount(ft812.chip), kFt812Regions);
 
     Chip vdac4(EVE_MODEL_VDAC4);
-    EXPECT_EQ(EveRegionCount(vdac4.chip), 8u);
+    EXPECT_EQ(EveRegionCount(vdac4.chip), kVdac4Regions);
     EveRegion region{};
     EveGetRegion(vdac4.chip, 0, &region);
     EXPECT_EQ(region.size, 0x300000u);
-    EveGetRegion(vdac4.chip, 7, &region);
+    EveGetRegion(vdac4.chip, kVdac4Regions - 1, &region);
     EXPECT_STREQ(region.name, "VDAC4_3D");
     EXPECT_GT(EveStateSize(vdac4.chip), EveStateSize(ft812.chip));
 }
@@ -599,8 +601,10 @@ TEST(EveVdac4_Test, TransformMagnifiesAnL1GlyphOverItsCell)
     }
 }
 
-// REPEAT on X: a narrow PALETTED8 row repeated by the wrap gives the same pixels as a wide BORDER layout holding the
-// row many times over, for magnifications, minifications, mirrored steps and steps longer than the row (one case a line)
+// REPEAT on X: a narrow PALETTED8 row wrapped by REPEAT gives the same pixels as a wide BORDER layout holding the
+// row's columns as REPEAT picks them, for magnifications, minifications, mirrored steps and steps longer than the row
+// (one case a line). REPEAT keeps the column's low bits (x & (width - 1), as the FT812 does): the row many times over
+// for a power-of-two width, some of its columns only for any other
 TEST(EveVdac4_Test, RepeatXMatchesTheRowLaidOutRepeatedly)
 {
     constexpr uint32_t kNarrow = 0x1000, kWide = 0x4000, kPalette = 0x20000, kSpan = 128, kWideWidth = 1020;
@@ -632,10 +636,9 @@ TEST(EveVdac4_Test, RepeatXMatchesTheRowLaidOutRepeatedly)
             const uint32_t wide = kWide + kWideWidth * static_cast<uint32_t>(i);
             for (uint32_t x = 0; x < kWideWidth; ++x)
             {
-                const uint8_t texel = static_cast<uint8_t>((x % c.width) * 17 + i);
                 if (x < c.width)
-                    chip.Write8(source + x, texel);
-                chip.Write8(wide + x, texel);
+                    chip.Write8(source + x, static_cast<uint8_t>(x * 17 + i));
+                chip.Write8(wide + x, static_cast<uint8_t>((x & (c.width - 1)) * 17 + i));
             }
             const uint32_t stride = repeat ? c.width : kWideWidth;
             dl.push_back(0x01000000 | (repeat ? source : wide));                       // BITMAP_SOURCE

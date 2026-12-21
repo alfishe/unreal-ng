@@ -32,10 +32,15 @@ void FrameEvent(EveChip& chip)
 {
     ScanState& scan = chip.state.scan;
     CatchUp(chip);
+    // REG_RENDERMODE 1: the frame is not made: no swap, REG_FRAMES stays (observed).
+    if (RegGet(chip, Reg::RenderMode) & 1)
+        return;
     if (scan.dlswapPending == 2)
         ApplySwap(chip);
     ++scan.frames;
     RegSet(chip, Reg::Frames, static_cast<uint32_t>(scan.frames));
+    TouchFrame(chip);
+    AnimationFrame(chip); // the firmware polls REG_FRAMES while it waits
     ++scan.completedFrames;
     if (chip.asyncDrawing)
         AsyncFrameEnd(chip); // the renderer folds the metrics of the lines it drew
@@ -137,9 +142,12 @@ void Advance(EveChip& chip, uint64_t clocks)
         const uint64_t step = std::max<uint64_t>(1, std::min(clocks, NextEvent(chip)));
         chip.state.totalClocks += step;
         chip.state.scan.clocksSinceReset += step;
+        const uint64_t frames = chip.state.scan.frames;
         AdvanceScan(chip, step);
         AudioAdvance(chip, step);
         CoproRun(chip, step);
+        if (chip.state.scan.frames != frames)
+            CoproFrame(chip); // after CoproRun: what it plans begins now
         clocks -= step;
     }
 }
@@ -156,6 +164,9 @@ void RaiseInterrupt(EveChip& chip, uint32_t bits)
 
 bool IntAsserted(const EveChip& chip)
 {
+    const PowerMode mode = chip.state.power.mode;
+    if (kTouchWakesHostAsleep && (mode == PowerMode::Standby || mode == PowerMode::Sleep) && chip.state.touch.touched)
+        return true;
     return (RegGet(chip, Reg::IntEn) & 1) != 0 &&
            (RegGet(chip, Reg::IntFlags) & RegGet(chip, Reg::IntMask)) != 0;
 }

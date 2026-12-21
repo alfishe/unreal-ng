@@ -92,7 +92,7 @@ private:
     RecordingReply Resume();
     RecordingReply Status();
 
-    Emulator& _emulator;
+    [[maybe_unused]] Emulator& _emulator; // read only by the recording code (unused with ENABLE_RECORDING=OFF)
     EmulatorContext* _context = nullptr;
     std::string _defaultFolder;
 };

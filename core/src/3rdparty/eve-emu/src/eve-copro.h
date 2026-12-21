@@ -55,6 +55,7 @@ enum : uint32_t
     kCmdColdstart = 0xFFFFFF32,
     kCmdGetmatrix = 0xFFFFFF33,
     kCmdGradcolor = 0xFFFFFF34,
+    kCmdCsketch = 0xFFFFFF35, // FT801's capacitive sketch; the FT81x ROM still runs it
     kCmdSetrotate = 0xFFFFFF36,
     kCmdSnapshot2 = 0xFFFFFF37,
     kCmdSetbase = 0xFFFFFF38,
@@ -135,6 +136,215 @@ inline uint32_t StepUnits(uint32_t remaining, uint32_t perUnit)
     return (perUnit == 0 || remaining < kCoproStepBytes) ? remaining : kCoproStepBytes;
 }
 
+// --- Firmware timing (eve-copro-timing.cpp) ---------------------------------------------------
+// System clocks the FT81x firmware spends, counted on the firmware reference (tools/firmware)
+// at one instruction per system clock (V6). With firmware timing on, a step charges its
+// clocks while it is applied and the host sees REG_CMD_READ move once they have elapsed.
+
+inline void Charge(EveChip& chip, uint64_t clocks)
+{
+    chip.charge += clocks;
+}
+
+// Clocks spent after the step's publication; they delay the next one unless the
+// coprocessor goes idle first (then they are spent waiting for media FIFO data; or, marked
+// with CoproTimingState::tailIsWork, before the idle loop).
+inline void ChargeAfter(EveChip& chip, uint64_t clocks)
+{
+    chip.chargeAfter += clocks;
+    chip.state.timing.tailIsWork = 0;
+}
+
+// The clocks of a word fed to a stream model (CMD_INFLATE, CMD_LOADIMAGE): up to its
+// publication and after it, or all to the next data check when the word is published later.
+inline void ChargeWord(EveChip& chip, const InflateClockModel::Answer& a)
+{
+    if (a.publishes)
+    {
+        Charge(chip, a.publish);
+        ChargeAfter(chip, a.clocks);
+        return;
+    }
+    Charge(chip, a.clocks);
+    chip.unpublished = true;
+}
+
+// The wake from idle for a command word that came `since` clocks after the last step ended:
+// the firmware sees it at the next look of its idle loop, whose rounds run the hook
+// (`firstHook` clocks in the first, which sees what the command left, `loopHook` while nothing
+// is new, `hook` in the round the word came in). Signed: a word that came within the first
+// round shortens the command's start.
+int64_t FirmwareWakeClocks(int64_t since, uint64_t firstHook, uint64_t loopHook, uint64_t hook);
+// When the idle loop makes its look number `look` (from 1), after its beginning.
+uint64_t FirmwareIdleLookClocks(uint32_t look, uint64_t firstHook, uint64_t loopHook);
+// A command waiting for ring data: clocks from EveChip::waitLoopSince to a point just past a
+// look of its wait loop (where tools/firmware counts it waiting and stops it).
+uint64_t FirmwareWaitCountedClocks(const EveChip& chip);
+
+// Clocks from a command's end to the idle loop's third look, where tools/firmware counts the
+// firmware idle (and stops it).
+uint64_t FirmwareIdleCountedClocks(uint64_t firstHook);
+// The hook's cost changed while the firmware idles (a touch came): the round it came in
+// runs `thisRound` clocks longer, the rounds after it `later` longer than before.
+void FirmwareIdleHookChanged(EveChip& chip, int64_t thisRound, int64_t later);
+
+namespace FirmwareClocks
+{
+constexpr uint64_t kDisplayListWord = 48; // a ring word that is not a command
+constexpr uint64_t kSwappedSide = 1; // a side of the screen looked up with the sides swapped
+// CMD_LOGO without its muldivs: the pictures' inflate and what is before it, a byte of the
+// mask, a frame, a ball left behind; REG_DLSWAP looked at in a loop; the command's end
+constexpr uint64_t kLogoPictures = 757658, kLogoMaskByte = 74, kLogoFrame = 5846, kLogoLeftBall = 615;
+constexpr uint64_t kLogoFirstLook = 2, kLogoLook = 6, kLogoEnd = 32;
+} // namespace FirmwareClocks
+
+uint64_t FirmwareStartClocks(EveChip& chip); // the command in flight, its parameters read
+uint64_t FirmwarePollClocks(EveChip& chip); // the hook poll beyond its fixed part (runs the sketch hook)
+// The same as the state is now, the sketch hook's clocks those of its last run (no run).
+uint64_t FirmwarePollClocksAsIs(const EveChip& chip);
+// The animation hook's clocks for the frame now (CMD_SPINNER, CMD_SCREENSAVER).
+uint64_t AnimationHookClocks(const EveChip& chip);
+// The same in a poll: the sketch hook runs (it draws a new touch position) and costs what
+// it did.
+uint64_t AnimationPollClocks(EveChip& chip);
+// eve-copro-touch.cpp: CMD_TRACK; the hook's turn on the trackers (it updates REG_TRACKER ...)
+// and its clocks (0 before CMD_TRACK); the same, as it would be now, without it.
+void TrackCommand(EveChip& chip);
+void TrackStarting(EveChip& chip);          // CMD_TRACK waits for its parameters
+bool TrackIsFirst(const EveChip& chip);     // this CMD_TRACK is the one that set up the table
+uint64_t TrackerPoll(EveChip& chip);
+uint64_t TrackerPollClocks(const EveChip& chip);
+uint64_t TrackerFirstPollClocks(const EveChip& chip); // as if CMD_TRACK had set up its table
+void TrackersOff(EveChip& chip); // CMD_COLDSTART: no table, REG_TRACKER ... cleared
+// CMD_SETROTATE: REG_TOUCH_TRANSFORM_A ... F turned from one orientation (REG_ROTATE) to another
+void RotateTouchTransform(EveChip& chip, uint32_t from, uint32_t to);
+// The sketch hook: a line or points; the touch position changed; L8; the bytes written.
+uint64_t FirmwareSketchHookClocks(bool line, bool changed, bool l8, uint32_t written);
+// The line hook's drawing of the way from the last position: its steps, the bytes they wrote
+// and (with a rate) the clocks of the muldiv that sized the step.
+struct FirmwareSketchLine
+{
+    bool rated, l8;
+    uint64_t mulDivClocks;
+    uint32_t steps, written;
+};
+uint64_t FirmwareSketchLineClocks(const FirmwareSketchLine& line);
+// CMD_SNAPSHOT / SNAPSHOT2, a line: its fixed part and the copy of `bytes` from the line
+// buffer (`from` bytes into it) to `to`.
+uint64_t FirmwareSnapshotLineClocks(uint32_t to, uint32_t from, uint32_t bytes);
+// CMD_SCREENSAVER's turn of each axis: frames x rate / period (1/1024 turn)
+constexpr int32_t kScreensaverXRate = 0x499, kScreensaverXPeriod = 0x2E7;
+constexpr int32_t kScreensaverYRate = 0x487, kScreensaverYPeriod = 0x28B;
+// The command waited for its parameters after reading `paramsRead`: what the firmware did
+// before the wait is gone by the time the rest comes. Returns the clocks left of `clocks`
+// (the command's cost); `known` false: no measured split yet, the clocks unchanged.
+uint64_t FirmwareResumeClocks(uint32_t command, uint32_t paramsRead, uint64_t clocks, bool& known);
+// The clocks a command has done when it waits for parameter `paramsRead` (0: not one of those).
+uint64_t FirmwareResumeGone(uint32_t command, uint32_t paramsRead);
+// From a command's start to the beginning of the loop that waits for parameter `paramsRead`
+// (0: a wait not timed by that loop).
+uint64_t FirmwareWaitLoopAfterWork(const EveChip& chip, uint32_t command, uint32_t paramsRead);
+// How much sooner that loop begins for some parameters (the work after the word the same).
+uint64_t FirmwareWaitLoopEarly(uint32_t command, uint32_t paramsRead);
+// The hook's clocks in a command's wait loop for its parameters.
+uint64_t FirmwareWaitLoopHook(const EveChip& chip, uint32_t command);
+
+// A command whose split depends on its parameters states it as it works out its cost: of
+// what is charged in the step, `clocks` were gone (ResumeGone) or are left (ResumeLeft)
+// when the firmware read parameter `param`, if that is where the command waited.
+enum : uint8_t
+{
+    kResumeNone = 0,
+    kResumeGone = 1,
+    kResumeLeft = 2,
+};
+inline void ResumeMark(EveChip& chip, uint32_t param, uint8_t kind, uint64_t clocks)
+{
+    if (chip.firmwareTiming && chip.state.timing.stall == param + 1)
+    {
+        chip.resumeMark = kind;
+        chip.resumeClocks = clocks;
+    }
+}
+// The clocks left of `charge` after the wait (the command's mark, else the table).
+uint64_t ResumeCharge(EveChip& chip, uint32_t command, uint64_t charge, bool& known);
+// The command waits with `words` of it there (the command word and parameters, or, for
+// data, its header): the firmware timing's record of where.
+void NoteParameterWait(EveChip& chip, uint32_t words, uint32_t command = 0); // command: one waiting for its parameters
+// CMD_PLAYVIDEO waiting for its options with firmware timing: REG_CMD_READ already past its code
+bool CommandWordPublished(const EveChip& chip);
+// The command waits for the rest of its string: the words of it there count as parameters.
+void NoteStringWait(EveChip& chip);
+// The string of TEXT, BUTTON, TOGGLE or KEYS starting `beforeEnd` bytes before the end of
+// RAM_CMD: the clocks the firmware's pointer steps across the end cost on its passes.
+uint64_t FirmwareStringWrapClocks(uint32_t command, const uint32_t* params, const uint8_t* text, uint32_t length,
+                                  uint32_t beforeEnd);
+// The same for the string at the coprocessor's ring position.
+uint64_t StringWrapClocks(const EveChip& chip, const uint8_t* text, uint32_t length);
+// The widgets' splits (parameter indexes from 0, after the command word)
+constexpr uint32_t kBarOptionsParameter = 2, kBarRangeParameter = 3;
+constexpr uint32_t kDialValueParameter = 2;
+constexpr uint32_t kGaugeTicksParameter = 2, kGaugeValueParameter = 3;
+uint64_t FirmwareBarResumeGone(bool horizontal);
+uint64_t FirmwareBarResumeTail(uint32_t command, bool horizontal, bool flat);
+uint64_t FirmwareDialResumeGone(bool flat);
+uint64_t FirmwareGaugeResumeGone(uint32_t options);
+uint64_t FirmwareGaugeValueResumeTail(bool pointer);
+uint64_t FirmwareTextClocks(uint32_t length, uint32_t options, uint32_t glyphsOutside); // CMD_TEXT
+uint64_t FirmwareDigitClocks(uint32_t magnitude, uint32_t base); // CMD_NUMBER: one digit
+uint64_t FirmwareNumberClocks(uint64_t digitClocks, uint32_t options, uint32_t length, uint32_t glyphsOutside,
+                              bool negative);
+// The firmware's muldiv a x b / c: its result and its clocks.
+struct FirmwareMulDiv
+{
+    int32_t value;
+    uint64_t clocks;
+};
+FirmwareMulDiv FirmwareMulDivRun(int32_t a, int32_t b, int32_t c);
+// Its division alone, the clocks beyond their base.
+uint64_t FirmwareDivisionClocks(uint64_t dividend, uint32_t divisor);
+// The same for the firmware's signed division (a 32-bit dividend).
+uint64_t FirmwareSignedDivisionClocks(int32_t dividend, uint32_t divisor);
+// CMD_GRADIENT as the firmware works it out: the transform terms and the clocks of it.
+struct FirmwareGradient
+{
+    int32_t a, b, c, d, e, f;
+    uint64_t clocks;
+};
+FirmwareGradient FirmwareGradientRun(int32_t x0, int32_t y0, int32_t x1, int32_t y1);
+uint64_t FirmwareGradientPassClocks(uint32_t passes); // the colour passes beyond the base one
+// PROGRESS / SLIDER / SCROLLBAR without the muldivs of the positions along the bar.
+uint64_t FirmwareBarClocks(uint32_t command, bool horizontal, bool flat, int32_t thickness);
+uint64_t FirmwareButtonClocks(bool flat, uint32_t length, uint32_t glyphsOutside);
+// CMD_KEYS without the division of the width by the key count.
+uint64_t FirmwareKeysClocks(bool flat, bool centered, uint32_t length, uint32_t pressedKeys, uint32_t glyphsOutside);
+uint64_t SineLookupClocks(int32_t angle); // the firmware's sine table lookup (1/1024 turn)
+uint64_t FirmwareDialClocks(bool flat);  // CMD_DIAL without its sine lookups
+// CMD_GAUGE without its muldivs and the sine lookups of the ticks and the needle.
+uint64_t FirmwareGaugeClocks(uint32_t options);
+uint64_t FirmwareGaugeTickClocks(uint32_t minorTicks, uint32_t majorTicks);
+// CMD_CLOCK without its muldivs and sine lookups.
+uint64_t FirmwareClockClocks(uint32_t options);
+// CMD_TOGGLE: the string `length` bytes, its labels (the same string twice without a 0xFF).
+uint64_t FirmwareToggleClocks(bool flat, bool separated, uint32_t length, uint32_t offLength, uint32_t onLength,
+                              uint32_t glyphsOutside);
+uint64_t TimerClocksLeft(const EveChip& chip); // until the CMD_INTERRUPT timer is due (eve-copro.cpp)
+// NoteParameterWait: CMD_MEMWRITE waits for a data word after its first (more than its header's 3 words).
+constexpr uint32_t kMemwriteDataWait = 4;
+// CMD_MEMWRITE: a data word fetched (REG_CMD_READ moves); `last` charges the tail too.
+void ChargeMemwriteWord(EveChip& chip, uint32_t wordIndex, bool last);
+bool FirmwarePublishesEachWord(uint32_t code);     // REG_CMD_READ moves per data word
+// The firmware's memcpy (CMD_MEMCPY's loop): `base` + bytes one by one, or words when the
+// addresses and the size are word aligned.
+uint64_t FirmwareCopyClocks(uint64_t base, uint32_t destination, uint32_t source, uint32_t count);
+// CMD_INFLATE waited for a data word `waited` clocks: what is left of the clocks charged before.
+bool MediaFromFifo(const EveChip& chip);       // the command in flight reads the media FIFO
+uint64_t VideoStartClocks(EveChip& chip);     // a video command begins: its model too
+bool VideoPublishesAtStart(const EveChip& chip);
+void InflateResumed(EveChip& chip, uint64_t waited);
+void MediaFifoResumed(EveChip& chip, uint64_t waited); // CMD_LOADIMAGE's wait for FIFO data
+void JpegWordsResumed(EveChip& chip, uint64_t waited, bool fromFifo); // ... for data in a JPEG's scan
+
 // --- Ring access (eve-copro.cpp) ---------------------------------------------------------
 
 uint32_t RingRead(const EveChip& chip);           // REG_CMD_READ as a ring offset
@@ -148,6 +358,8 @@ uint32_t RingDataCopy(const EveChip& chip, uint8_t* out, uint32_t size);
 void ConsumeRingData(EveChip& chip, uint32_t bytes); // REG_CMD_READ moves past whole words
 void AlignRing(EveChip& chip);                        // skip the padding of the last word
 void WriteRingResult(EveChip& chip, uint32_t paramIndex, uint32_t value);
+
+void SetRingRead(EveChip& chip, uint32_t offset); // REG_CMD_READ (firmware timing: once published)
 
 // --- Effects (eve-copro.cpp) ---------------------------------------------------------------
 
@@ -174,12 +386,51 @@ uint32_t ReadMemory32(const EveChip& chip, uint32_t address); // RAM_G or ROM, n
 // --- Matrix commands (eve-copro-matrix.cpp) ----------------------------------------------
 
 bool MatrixBegin(EveChip& chip);                  // true: complete
+void MatrixLoadIdentity(int32_t* matrix);
+void MatrixScale(int32_t* matrix, int32_t sx, int32_t sy); // CMD_SCALE's composition
+void MatrixTranslate(int32_t* matrix, int32_t tx, int32_t ty); // CMD_TRANSLATE's
+uint32_t TransformWord(uint32_t index, int32_t value16); // BITMAP_TRANSFORM_A + index
+bool QueueMatrixWords(EveChip& chip);             // CMD_SETMATRIX's words; false: faulted
 
 // --- Text and fonts (eve-copro-text.cpp) -------------------------------------------------
+
+struct FontMetrics
+{
+    uint32_t block, format, stride, width, height, data;
+    bool none; // VDAC4: no metric block (widths and fields read as 0)
+};
+FontMetrics Metrics(const EveChip& chip, uint32_t font);   // the metric block of a font handle
+uint32_t CharWidth(const EveChip& chip, const FontMetrics& m, uint8_t character);
+uint32_t TextWidth(const EveChip& chip, const FontMetrics& m, const uint8_t* text, uint32_t length);
+// The glyph words of a string at (x, y) in pixels, VERTEX_FORMAT(2) and BEGIN(BITMAPS) in effect.
+// `outside` (optional) counts the glyphs out of VERTEX2II range (CELL + VERTEX2F).
+bool QueueGlyphs(EveChip& chip, int32_t x, int32_t y, uint32_t font, const uint8_t* text, uint32_t length,
+                 uint32_t* outside = nullptr);
 
 bool TextBegin(EveChip& chip);                    // true: complete
 StepPlan TextPlan(EveChip& chip);
 void TextApply(EveChip& chip, uint32_t units);
+
+// --- CMD_LOGO (eve-copro-logo.cpp) ----------------------------------------------------------
+
+bool LogoBegin(EveChip& chip);
+StepPlan LogoPlan(EveChip& chip);
+void LogoApply(EveChip& chip);
+
+// --- CMD_CALIBRATE (eve-copro-calibrate.cpp) ------------------------------------------------
+
+bool CalibrateBegin(EveChip& chip);
+StepPlan CalibratePlan(EveChip& chip);
+void CalibrateApply(EveChip& chip);
+bool CalibrateWaiting(const EveChip& chip); // waits for a tap: a touch or a frame may move it on
+uint64_t CalibrateClocksToRead(const EveChip& chip); // firmware timing: to its next read that must be run
+void TouchTransformCommand(EveChip& chip);  // CMD_TOUCH_TRANSFORM, with its parameters
+
+// --- Widgets (eve-copro-widgets.cpp) -------------------------------------------------------
+
+bool WidgetBegin(EveChip& chip);                  // true: complete
+StepPlan WidgetPlan(EveChip& chip);
+void WidgetApply(EveChip& chip, uint32_t units);
 
 // --- Media FIFO and images (eve-copro-media.cpp) --------------------------------------------
 

@@ -7,6 +7,10 @@
 
 #include "eve/eve.h"
 #include "eve-tunables.h"
+#include "eve-inflate-timing.h"
+#include "eve-jpeg-timing.h"
+#include "eve-video-timing.h"
+#include "eve-png-timing.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -38,6 +42,10 @@ constexpr uint32_t kRamCmdSize = 4 * 1024;
 constexpr uint32_t kRamCmdMask = kRamCmdSize - 1;
 constexpr uint32_t kSpecialBase = 0x309000;
 constexpr uint32_t kSpecialSize = 4 * 1024;
+// The snapshot line of REG_RENDERMODE 1 (FT800's RAM_SCREENSHOT moved as the other regions;
+// not in the FT81x map, observed on the reference): up to 4096 pixels of 4 bytes.
+constexpr uint32_t kRamScreenshotBase = 0x3C2000;
+constexpr uint32_t kRamScreenshotSize = 16 * 1024;
 
 constexpr uint32_t kPageSize = 4096;
 constexpr uint32_t kPageShift = 12;
@@ -122,7 +130,11 @@ enum class RegEffect : uint8_t
     CmdDl,         // display list offset set by the host
     Play,          // sound effect start
     PlaybackPlay,  // audio playback start
-    MediafifoWrite // media FIFO data arrived
+    MediafifoWrite, // media FIFO data arrived
+    Snapshot,       // REG_RENDERMODE / REG_SNAPSHOT: a snapshot line the host asks for
+    TouchMode,      // REG_TOUCH_MODE: a one-shot reading
+    Pins,           // REG_GPIO(X)(_DIR): the pins (REG_GPIO and REG_GPIOX are the same pins)
+    Backlight       // REG_PWM_DUTY / REG_PWM_HZ
 };
 
 enum RegFlags : uint8_t
@@ -163,7 +175,7 @@ const ChipTable& GetChipTable(EveModel model);
 
 enum RegionId : uint8_t
 {
-    RegionRamG, RegionDl0, RegionDl1, RegionReg, RegionCmd, RegionSpecial, RegionInflight,
+    RegionRamG, RegionDl0, RegionDl1, RegionReg, RegionCmd, RegionSpecial, RegionScreenshot, RegionInflight,
     RegionVdac43d,     // VDAC4 only: the 3D frame (triangles) and mesh cache (eve-vdac4-3d.cpp)
     RegionCount
 };
@@ -291,12 +303,61 @@ struct GraphicsContext
 
 struct AudioState
 {
-    uint64_t effectEndsAt;     // clocksSinceReset when the sound effect ends, 0 = none
-    uint64_t playbackClocks;   // clocks since playback start
-    uint64_t playbackSamples;  // samples consumed at the last update
-    uint8_t effectPlaying;
-    uint8_t playbackPlaying;
-    uint8_t reserved0[6];
+    uint64_t reserved0[4]; // version 14 and before: the timing-only engine (SoundState since 15)
+};
+
+// The sound engine (eve-audio.cpp, eve-audio-synth.cpp), one step per 48 kHz sample.
+constexpr uint32_t kSynthPartials = 16;
+constexpr uint32_t kSynthSineEntries = 257; // the ROM's quarter-turn sine table and its end
+
+// The sound effect program: where it stopped at its last output sample, and its variables.
+struct SynthState
+{
+    uint16_t amplitude[kSynthPartials]; // partial levels of the additive voice
+    uint16_t increment[kSynthPartials]; // partial phase steps
+    uint16_t phase[kSynthPartials];
+    uint16_t levelFrom[kSynthPartials]; // envelope: the level the segment leaves ...
+    uint16_t levelTo[kSynthPartials];   // ... and the one it goes to
+    uint16_t out;          // the last output sample
+    uint16_t counter;      // free-running sample count of the wave effects
+    uint16_t wavePhase;
+    uint16_t waveIncrement;
+    uint16_t count;        // samples left (pips), segments left (instruments), bytes left (percussion)
+    uint16_t dataAddress;  // byte address of the next envelope or percussion byte
+    uint16_t time;         // sample within an envelope segment
+    uint16_t ramp;         // mute ramp position
+    uint16_t rampEnd;
+    uint16_t value;        // the percussion sample being repeated
+    uint8_t at;            // SynthAt: the effect running (or idle)
+    uint8_t step;          // position inside the effect
+    uint8_t kind;          // wave form of a 0x0X effect
+    uint8_t go;            // pips: no new trigger came
+    uint8_t repeat;        // percussion: outputs of the current sample, tone: phase step
+    uint8_t trigger;       // a REG_PLAY write the program has not taken yet
+    uint8_t nextClass;     // the next sound class the dispatcher tests
+    uint8_t reserved0;
+};
+
+// Sample playback (REG_PLAYBACK_*).
+struct PlaybackState
+{
+    double time;          // since the current sample, seconds (resampling)
+    int32_t predictor;    // IMA ADPCM
+    int32_t stepIndex;
+    uint32_t readptr;
+    int16_t previous;     // resampling: the samples around the output time
+    int16_t current;
+    uint8_t highNibble;   // ADPCM: the next sample is the byte's high nibble
+    uint8_t startPending; // a REG_PLAYBACK_PLAY write the engine has not taken yet
+    uint8_t reserved0[2];
+};
+
+struct SoundState
+{
+    SynthState synth;
+    PlaybackState playback;
+    uint64_t samples;       // output samples since reset
+    uint64_t clockFraction; // clocks x sample rate not yet a whole sample
 };
 
 // --- Coprocessor (spec §7, arch §7) -----------------------------------------------------
@@ -322,27 +383,32 @@ enum class CoproStep : uint8_t
     None,
     DisplayListWord,  // copy one ring word to RAM_DL
     Start,            // read a command and its fixed parameters
-    Body              // the next piece of the command in flight
+    Body,             // the next piece of the command in flight
+    Publish           // firmware timing: REG_CMD_READ shows the coprocessor's position
 };
 
-// AVI stream state of CMD_PLAYVIDEO / CMD_VIDEOSTART / CMD_VIDEOFRAME.
+// The firmware's video state (CMD_PLAYVIDEO, CMD_VIDEOSTART, CMD_VIDEOFRAME): its variables
+// and the chunk in progress. Kept between the commands.
 struct VideoState
 {
-    uint32_t framePeriodUs;        // avih dwMicroSecPerFrame
-    uint32_t totalFrames;          // avih dwTotalFrames
-    uint32_t width, height;        // avih dwWidth / dwHeight
-    uint32_t videoStream;          // index of the 'vids' stream: chunks "NNdc" / "NNdb"
-    uint32_t frameIndex;           // frames shown or loaded so far
-    uint32_t moviRemaining;        // bytes of the movi list not yet read
-    uint32_t skipRemaining;        // bytes of a chunk being skipped
-    uint32_t chunkSize;            // size of the chunk being collected (without its pad byte)
-    uint32_t parserStage;          // AVI parser stage
-    uint32_t riffRemaining;        // bytes of the AVI file not yet read
-    uint64_t startClock;           // clocksSinceReset when playback started (frame pacing)
-    uint8_t ready;                 // the header has been read (CMD_VIDEOSTART)
-    uint8_t inMovi;                // the parser is inside the movi list
-    uint8_t reserved0[6];
+    uint32_t remaining;            // bytes of the RIFF chunk not yet read
+    uint32_t frames;               // frames taken (CMD_VIDEOFRAME: not 0 once it has its frame)
+    uint32_t startFrame;           // REG_FRAMES when the first frame was shown
+    uint32_t rate;                 // video frames per display frame, 16.16
+    uint32_t streamType;           // the last strh's fccType
+    uint32_t audioBase, audioWrite; // the audio buffer in RAM_G, the write offset in it
+    uint32_t chunkType, chunkSize;
+    uint32_t left;                 // bytes of the chunk's body still to go through its handler
+    uint32_t heldBytes;            // the bytes left of the last word read, low byte first
+    uint32_t waitFrame;            // OPT_NOTEAR: REG_FRAMES when the wait began
+    uint32_t options;              // the command's, as the firmware keeps them
+    uint8_t held;                  // ... how many
+    uint8_t audio;                 // an audio chunk came
+    uint8_t audioFormat;           // VideoAudio: what is done with the audio chunks' bytes
+    uint8_t looking;               // firmware timing: waiting for the display, since...
+    uint64_t lookClock;            // ... this clock (the firmware's first look)
 };
+static_assert(sizeof(VideoState) == 64, "the state record's layout (versions 8-12)");
 
 // Persistent coprocessor state [PG §5.7 Table 12] plus the execution state. The command
 // in flight is described completely by this record and the INFLIGHT region, so a
@@ -412,6 +478,113 @@ struct FrameMetricsState
 
 // The control state, saved whole by EveSaveState. Coprocessor, graphics and in-flight
 // parts are added by their units (see eve-copro.h).
+// The animation the firmware runs while it waits (CMD_SPINNER, CMD_SCREENSAVER, CMD_SKETCH
+// until CMD_STOP or CMD_COLDSTART). It and the sketch end the state record, so older
+// records (version 8 without both, 9 without the sketch) load as a prefix.
+enum EveAnimation : uint32_t
+{
+    kAnimationNone = 0,
+    kAnimationSpinner = 1, // + style 0...3
+    kAnimationScreensaver = 5,
+    kAnimationSketch = 6,     // a dot at each new touch position (resistive touch)
+    kAnimationSketchLine = 7, // dots along the way from the last position (capacitive, CMD_CSKETCH)
+};
+
+struct AnimationState
+{
+    uint32_t kind;     // EveAnimation
+    int32_t x, y;      // spinner center, 1/16 pixel
+    uint32_t scale;    // spinner lengths are shifted left by it
+};
+
+// CMD_SKETCH / CMD_CSKETCH: where they draw, and the firmware's last touch position (kept
+// from one sketch to the next; all ones after reset and CMD_COLDSTART).
+constexpr uint32_t kSketchNoPosition = 0xFFFFFFFF;
+
+struct SketchState
+{
+    int32_t x, y;           // the bitmap's top left on the screen
+    uint32_t width, height; // pixels
+    uint32_t address;       // the bitmap
+    uint32_t format;        // L8 (3) draws a cross of dots, anything else sets one L1 bit
+    uint32_t rate;          // CMD_CSKETCH: positions per second the way is drawn with
+    uint32_t lastClock;     // REG_CLOCK when the way was last drawn (or the sketch began)
+    uint32_t lastPosition;  // REG_TOUCH_SCREEN_XY the last time the hook ran
+};
+
+// Firmware timing (EveSetCoprocessorTiming): the coprocessor applies a step at once, and
+// the host sees REG_CMD_READ move (and INT_CMDEMPTY) when the firmware would have got there.
+struct CoproTimingState
+{
+    uint32_t read;        // the coprocessor's own ring position while it is ahead of REG_CMD_READ
+    uint8_t ahead;        // `read` is not published yet
+    uint8_t woke;         // the coprocessor left its idle wait: the next step pays the wake
+    uint8_t trackerReady; // CMD_TRACK has cleared the firmware's tracker table since CMD_COLDSTART
+    uint8_t stall;        // 1 + the parameters read when the command waited for the rest (0: none)
+    uint8_t tailIsWork;   // the clocks after the last publication are work before the idle loop
+    uint64_t charged;     // firmware clocks since the last publication
+    uint64_t idleSince;   // when its last step ended and it went round its idle loop
+    uint64_t idleFirstHook, idleLoopHook; // the hook's clocks in the loop's first round, then
+};
+
+// CMD_INTERRUPT with a delay: the firmware arms a timer and goes on; its wait loops raise
+// INT_CMDFLAG once REG_CLOCK has passed the target.
+struct InterruptTimerState
+{
+    uint32_t target;      // REG_CLOCK value
+    uint8_t armed;
+    uint8_t reserved[3];
+};
+
+// Firmware timing of a command reading the media FIFO word by word (CMD_LOADIMAGE): its
+// position while it is ahead of REG_MEDIAFIFO_READ; REG_CMD_READ held back (the firmware
+// moves it past the command's words once, after the first FIFO word) and the clocks after
+// that publication.
+struct FifoTimingState
+{
+    uint32_t read;
+    uint8_t ahead;     // `read` is not published yet
+    uint8_t holdRing;  // REG_CMD_READ waits for the ring step
+    uint8_t ringStep;  // that step is next
+    uint8_t ringLag;   // words of the command the next publication of REG_CMD_READ leaves out
+                       // (a video command's last parameter is read later)
+    uint64_t ringAfter; // clocks after the ring step's publication
+};
+
+// The touch side: what the firmware's hook makes of the trackers now (its cost in the idle
+// loop's rounds, kept to see how a new touch changes them).
+struct TouchState
+{
+    uint64_t trackerHook; // the trackers' clocks in the hook's last run
+    uint8_t trackFirst;   // the first CMD_TRACK has set up the table and waits for its parameters
+    uint8_t engine;       // the host has touched (EveSetTouch / EveReleaseTouch): the engine runs
+    uint8_t touched;      // the panel is pressed at (x, y)
+    uint8_t looked;       // the scan has looked the touch's tag up this frame
+    uint8_t tagChanged;   // and changed REG_TOUCH_TAG_XY / REG_TOUCH_TAG
+    uint8_t sampled;      // the last reading took a touch (pressed, at or under REG_TOUCH_RZTHRESH)
+    uint8_t reserved[2];
+    int32_t x, y;         // the panel's reading: the pixel pressed
+    uint32_t pressure;    // REG_TOUCH_RZ while pressed
+    uint32_t reserved2;
+};
+
+// Firmware timing of CMD_CALIBRATE: its loops run as the firmware's would, read by read, in
+// REG_CLOCK time (eve-copro-calibrate.cpp). The inputs are what the firmware saw since the
+// last change of them.
+struct CalibrateClockState
+{
+    uint64_t next;        // REG_CLOCK time of its next read
+    uint64_t round;       // the start of the round it is in
+    uint64_t doneAt;      // when the third tap was taken (its REG_FRAMES read)
+    uint32_t raw, rz, frames, dlswap; // the inputs
+    uint32_t lowest;      // the lowest REG_TOUCH_RZ of the touch
+    uint32_t previous;    // the reading before (capacitive)
+    uint32_t downFrames;  // REG_FRAMES when the touch came
+    uint32_t divide;      // the division's clocks in this wait round
+    uint8_t at;           // the read it waits for (0: not running)
+    uint8_t reserved[7];
+};
+
 struct ControlState
 {
     uint32_t magic;
@@ -428,11 +601,34 @@ struct ControlState
     BitmapHandle handles[kHandleCount];
     GraphicsContext context;   // carried between lines unless reset per line (spec V1)
     FrameMetricsState metrics; // the last completed frame's line costs (replaced at frame end)
+    AnimationState animation;  // version 9
+    SketchState sketch;        // version 10
+    CoproTimingState timing;   // version 11
+    InterruptTimerState timer; // version 11
+    FifoTimingState fifoTiming; // version 12
+    TouchState touch;           // version 14
+    SoundState sound;           // version 15
+    CalibrateClockState calibrateClock; // last: version 16
 };
 static_assert(std::is_trivially_copyable<ControlState>::value, "ControlState must be trivially copyable");
 
 constexpr uint32_t kStateMagic = 0x31455645; // "EVE1"
-constexpr uint32_t kStateVersion = 8; // 8: FrameMetricsState
+constexpr uint32_t kStateVersion = 16; // 8: FrameMetricsState, 9: AnimationState, 10: SketchState, 11: CoproTimingState, InterruptTimerState, 12: FifoTimingState, 13: VideoState's fields, 14: TouchState, 15: SoundState, 16: CalibrateClockState
+constexpr uint32_t kStateVersionWithoutAnimation = 8;
+constexpr size_t kStateSizeWithoutAnimation = offsetof(ControlState, animation);
+constexpr uint32_t kStateVersionWithoutSketch = 9;
+constexpr size_t kStateSizeWithoutSketch = offsetof(ControlState, sketch);
+constexpr uint32_t kStateVersionWithoutTiming = 10;
+constexpr size_t kStateSizeWithoutTiming = offsetof(ControlState, timing);
+constexpr uint32_t kStateVersionWithoutFifoTiming = 11;
+constexpr size_t kStateSizeWithoutFifoTiming = offsetof(ControlState, fifoTiming);
+constexpr uint32_t kStateVersionOldVideo = 12; // as 13, VideoState with other fields
+constexpr uint32_t kStateVersionWithoutTouch = 13;
+constexpr size_t kStateSizeWithoutTouch = offsetof(ControlState, touch);
+constexpr uint32_t kStateVersionWithoutSound = 14;
+constexpr size_t kStateSizeWithoutSound = offsetof(ControlState, sound);
+constexpr uint32_t kStateVersionWithoutCalibrateClock = 15;
+constexpr size_t kStateSizeWithoutCalibrateClock = offsetof(ControlState, calibrateClock);
 
 // --- VDAC4 state: saved after ControlState, only for EVE_MODEL_VDAC4 ---------------------------
 
@@ -519,6 +715,26 @@ struct PaletteCache
 // (EveChip::ramGWrites); no write happens while a line is drawn (CatchUp runs first)
 constexpr uint32_t kPaletteCacheEntries = 16;
 
+// The texels of a fast NEAREST span kept for the next line: a bitmap magnified vertically (|E|
+// below 1.0) samples the same texel row on neighbouring lines. Slot k holds the k-th such span
+// of the last line drawn (most often the same vertex as the k-th of this one); it is reused
+// while every input of its decode is equal - the row, its format, the palette, the first
+// sample, the step, the count, the layout width and the wrap - and RAM_G was not written since
+struct DecodedSpan
+{
+    bool valid;
+    bool wrapX;
+    uint8_t format;
+    uint32_t paletteSource;
+    uint32_t count;
+    int32_t width;
+    const uint8_t* row;
+    int64_t sx;
+    int64_t a;
+    uint64_t ramGWrites;
+};
+constexpr uint32_t kDecodedSpanSlots = 16;
+
 // A screen line kept from its last drawing (eve-dl.cpp DrawVisibleLine): the inputs it was
 // drawn with. While none changed, drawing it again would give the same pixels and cost
 struct LineKept
@@ -603,17 +819,67 @@ struct EveChip
         uint32_t loadImagePerPixel;
     } costs;
 
+    // The board's pins (host configuration, not saved): EveSetPinInputs, and the count of
+    // changes EveGetPins reports.
+    uint32_t pinInputs;
+    uint64_t pinChanges;
+
+    // Firmware timing (host configuration, not saved): EveSetCoprocessorTiming.
+    bool firmwareTiming;
+    uint64_t charge;      // firmware clocks of the step being applied
+    uint64_t chargeAfter; // firmware clocks after the step's publication (its tail)
+    bool unpublished;     // the step's data word is not published (it moves with a later one)
+    uint64_t stallClock;  // state.totalClocks when the command began to wait for its parameters
+    uint64_t waitBegan;   // ... when it began to wait at all (the first of those waits)
+    uint64_t wakeCredit;  // a wake early in the idle loop: clocks off the step's charge
+    uint64_t waitLoopSince; // the phase of the firmware's loop in that wait: when it began
+    uint64_t waitStart;     // a command waiting for its parameters: when the firmware began it
+    uint64_t waitLoopAfter; // ... and from then to its wait loop (0: a wait not timed by it)
+    uint32_t waitCommand;   // ... and that command
+    bool waitLoopKnown;     // waitLoopSince holds that loop's beginning (else known with the cost)
+    bool waitParameter;     // a wait for a parameter or string word (not for data)
+    uint64_t earlyStartClock;   // when CMD_PLAYVIDEO published its code before its options came
+    bool earlyStartPublish;     // that publication is the step planned
+    bool pointerLate;           // CMD_VIDEOFRAME began without its pointer: it reads it at its end
+    bool pointerWaiting;        // ... and waits for it since pointerWaitBegan
+    uint64_t pointerWaitBegan;
+    uint8_t lastStall;    // the wait before it, which time passed in (timing.stall's coding)
+    uint8_t resumeMark;   // a command's own split of its cost at that wait: ResumeMark
+    uint64_t resumeClocks;
+    uint64_t sketchHookClocks; // the firmware clocks of the sketch hook's last run
+    std::unique_ptr<EveLib::InflateClockModel> inflateClocks; // CMD_INFLATE's clocks
+    std::unique_ptr<EveLib::PngClockModel> pngClocks;          // CMD_LOADIMAGE's of a PNG
+    std::unique_ptr<EveLib::JpegClockModel> jpegClocks;        // ... of a JPEG
+    std::unique_ptr<EveLib::VideoClockModel> videoClocks;      // ... of a video command
+    bool videoClocksValid;     // it followed the file so far (CMD_VIDEOFRAME goes on with it)
+    EveLib::ImageClockModel* imageClocks; // the one CMD_LOADIMAGE's file follows (by its first word)
+    bool inflateClocksValid;   // one of them follows the command in flight (begun with firmware timing on)
+
     // Derived coprocessor state (never saved, rebuilt after a restore).
     bool coproBusy;                        // re-entrancy guard of the coprocessor pump
+    uint64_t pumpLeft;                     // the pump's clocks not run yet: its time is REG_CLOCK - this
     std::unique_ptr<uint8_t[]> decoderState; // inflate state of a decoder that is not plain
     std::unique_ptr<uint8_t[]> workBuffer;   // decoder output before it goes to memory
     std::unique_ptr<uint8_t[]> inputBuffer;  // ring data handed to a decoder in one piece
     std::unique_ptr<uint8_t[]> imageBuffer;  // decoded image (canonical layout), CMD_LOADIMAGE
     size_t imageBufferBytes = 0;             // its size (VDAC4: grows to the largest image decoded)
     uint32_t imagePalette[EveLib::kPaletteEntries]; // its palette, for indexed PNG
+    uint8_t imagePaletteBytes[2 * EveLib::kPaletteEntries]; // that palette as the firmware writes it
     bool imageDecoded;                       // imageBuffer holds the image in flight
     std::unique_ptr<uint8_t[]> vdac4Scaled;  // VDAC4 CMD_LOADIMAGE_BOX: the downscaled output (derived)
     std::unique_ptr<uint32_t[]> vdac4Depth;  // VDAC4 3D: z-buffer of one strip (derived)
+
+    // Derived sound state. The ROM's sine table for the effect program; the host's output
+    // ring (EveSetAudioOutput); the next sample at which an effect or a playback ends, found
+    // by running a copy of the engine ahead, valid while its inputs (audioEventKey) stay.
+    int16_t synthSine[EveLib::kSynthSineEntries];
+    std::unique_ptr<int16_t[]> audioRing;
+    size_t audioRingSize = 0;
+    size_t audioRingStart = 0;
+    size_t audioRingCount = 0;
+    mutable bool audioEventValid = false;
+    mutable uint64_t audioEventSample = 0;
+    mutable uint64_t audioEventKey[4] = {};
 
     // Derived drawing state.
     std::unique_ptr<uint8_t[]> lineColor;    // line buffers (kMaxLineWidth pixels)
@@ -625,6 +891,10 @@ struct EveChip
     // write (BusWrite), a memory restore and a reset count
     std::unique_ptr<EveLib::PaletteCache[]> palettes; // kPaletteCacheEntries
     uint32_t paletteNext = 0;
+    // The texels kept of the last line's magnified spans (DecodedSpan): kDecodedSpanSlots
+    // keys and kDecodedSpanSlots x kMaxLineWidth texels
+    std::unique_ptr<EveLib::DecodedSpan[]> decodedSpans;
+    std::unique_ptr<uint32_t[]> decodedTexels;
     uint64_t ramGWrites = 1;
     // The walk recorded for the next lines (eve-render.h LinePlan). dlVersion counts
     // changes of the active list's contents: swaps, restores, resets
@@ -659,7 +929,7 @@ struct EveChip
     uint32_t lineBudgetMargin;               // soft budget = hard budget minus this percent (host setting)
     uint32_t drawnLines;                     // lines of the current frame already drawn (catch-up)
     bool bitmapFastPath;                     // false: every bitmap pixel through the general path
-    bool rasterSpanFill = true;              // false: rectangle and edge strip fills pixel by pixel
+    bool rasterSpanFill = true;              // false: rectangle, edge strip, point and line fills pixel by pixel
 
     // Output.
     uint32_t* framebuffer;
@@ -783,11 +1053,32 @@ void GetTiming(const EveChip& chip, EveTiming& out);
 // --- Audio (eve-audio.cpp) -------------------------------------------------------------------
 
 void AudioReset(EveChip& chip);
-void AudioStartEffect(EveChip& chip);
-void AudioStartPlayback(EveChip& chip);
-void AudioAdvance(EveChip& chip, uint64_t clocks); // time moved; end what completes
+void AudioInit(EveChip& chip);          // tables from the ROM (EveCreate)
+void AudioStateLoaded(EveChip& chip, bool withoutSound); // after EveLoadState (an older record: no SoundState)
+void AudioStartEffect(EveChip& chip);   // REG_PLAY written with bit 0 set
+void AudioPlaybackWritten(EveChip& chip, uint32_t value); // REG_PLAYBACK_PLAY written
+void AudioAdvance(EveChip& chip, uint64_t clocks); // time moved: render the samples it covers
 uint64_t AudioClocksToNextEvent(const EveChip& chip);
 uint32_t AudioReadPointer(const EveChip& chip);
+
+// The sound effect program (eve-audio-synth.cpp).
+struct SynthTables
+{
+    const EveChip* chip;  // the ROM: the program's data
+    const int16_t* sine;  // kSynthSineEntries
+};
+struct SynthIo
+{
+    uint16_t sound;       // REG_SOUND
+    uint8_t volume;       // REG_VOL_SOUND
+    bool playStored;      // the program stored REG_PLAY ...
+    uint8_t play;         // ... this value
+    bool effectEnded;     // an effect ended (REG_PLAY back to 0)
+};
+void SynthReset(const SynthTables& tables, SynthState& synth);
+void SynthStep(const SynthTables& tables, SynthState& synth, SynthIo& io); // one output sample
+bool SynthMayEnd(const SynthState& synth); // an effect that ends by itself is running
+bool SynthIdle(const SynthState& synth);   // waiting, no trigger
 
 // --- Coprocessor (eve-copro.cpp) ---------------------------------------------------------------
 
@@ -795,8 +1086,20 @@ void CoproReset(EveChip& chip);               // coprocessor state to defaults
 void CoproHold(EveChip& chip, bool hold);     // REG_CPURESET bit 0
 void CoproKick(EveChip& chip);                // new ring data or media FIFO data
 void CoproRun(EveChip& chip, uint64_t clocks); // spend clocks, apply what completes
+void CoproSetFirmwareTiming(EveChip& chip, bool on); // EveSetCoprocessorTiming
+void DropTimingHold(EveChip& chip);           // firmware timing: forget the unpublished step
+void AnimationFrame(EveChip& chip);            // a new REG_FRAMES: the animation's REG_MACRO_0/1
+void TouchFrame(EveChip& chip);                // the touch engine's reading at a frame's end
+void TouchModeWritten(EveChip& chip); // REG_TOUCH_MODE written: 1 asks for one reading
+void PinsWritten(EveChip& chip, Reg reg, uint32_t oldValue); // a pin register written
+void BacklightWritten(EveChip& chip, uint32_t value, uint32_t oldValue);
+uint32_t PinRegisterValue(const EveChip& chip, Reg reg); // REG_GPIO / REG_GPIOX as read: inputs from the board
+void StartSketch(EveChip& chip);               // CMD_SKETCH / CMD_CSKETCH from the parameters
+void SketchReset(EveChip& chip);               // reset and CMD_COLDSTART: no last position
+void TouchChanged(EveChip& chip);              // REG_TOUCH_SCREEN_XY changed: the idle hook sees it
 uint64_t CoproClocksToNextEvent(const EveChip& chip);
 void CoproSwapDone(EveChip& chip);            // a pending swap completed
+void CoproFrame(EveChip& chip);               // a new REG_FRAMES: a video waiting for it goes on
 uint32_t CmdbSpace(const EveChip& chip);
 void CmdbAppendWord(EveChip& chip, uint32_t word);
 void GetCoproView(const EveChip& chip, EveCoproView& out);
@@ -812,6 +1115,10 @@ void CatchUpAhead(EveChip& chip);
 void DrawLinesTo(EveChip& chip, uint32_t due, bool draw);
 void FrameStart(EveChip& chip);               // new frame: nothing drawn yet
 void DisplayListSwapped(EveChip& chip, bool changed); // a new active list (changed: other words)
+const uint8_t* DrawSnapshotLine(EveChip& chip, uint32_t line, uint32_t& width); // RGBA, probe buffers
+// REG_RENDERMODE 1 and REG_SNAPSHOT 1: line REG_SNAPY in REG_SNAPFORMAT into RAM_SCREENSHOT,
+// REG_SNAPSHOT back to 0 (eve-copro-mem.cpp).
+void HostSnapshot(EveChip& chip);
 void DrawingInvalidate(EveChip& chip);        // derived drawing state is stale (restore)
 void GetLineCost(const EveChip& chip, uint32_t line, EveLineCost& out);
 void FoldFrameMetrics(EveChip& chip);          // the frame's line costs into state.metrics (frame end)
@@ -854,7 +1161,7 @@ void AsyncFramesBarrierTo(EveChip& chip, uint64_t frameEnds);
 void AsyncStorePendingTag(const EveChip& chip);
 inline void AsyncResolveTag(const EveChip& chip)
 {
-    if (chip.tagPending) [[unlikely]]
+    if (chip.tagPending) // rare: only after a frames barrier
         AsyncStorePendingTag(chip);
 }
 // The registers are the truth again (reset, state load, memory restored): a pending REG_TAG is dropped

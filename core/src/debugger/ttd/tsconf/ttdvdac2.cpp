@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstring>
 
 #ifdef ENABLE_VDAC2
 #include <eve/eve.h>
@@ -30,10 +31,29 @@ uint64_t TTDVdac2Memory::TTDHashState() const { return _card.TtdMemoryHash(); }
 
 namespace
 {
-constexpr TTDRegionId kRegionIds[] = {TTDRegionId::Vdac2GraphicsMemory, TTDRegionId::Vdac2DisplayList0,
-                                      TTDRegionId::Vdac2DisplayList1,   TTDRegionId::Vdac2Registers,
-                                      TTDRegionId::Vdac2CommandFifo,    TTDRegionId::Vdac2Special,
-                                      TTDRegionId::Vdac2Inflight};
+// The chip's regions by name: their order in the chip may change between eve-emu versions, their ids may not (the
+// ids are in saved sessions). A region not listed (VDAC4_3D) is not one of the engine's
+struct NamedRegion
+{
+    const char* name;
+    TTDRegionId id;
+};
+constexpr NamedRegion kRegionIds[] = {
+    {"RAM_G", TTDRegionId::Vdac2GraphicsMemory}, {"DL0", TTDRegionId::Vdac2DisplayList0},
+    {"DL1", TTDRegionId::Vdac2DisplayList1},     {"REG", TTDRegionId::Vdac2Registers},
+    {"CMD", TTDRegionId::Vdac2CommandFifo},      {"SPECIAL", TTDRegionId::Vdac2Special},
+    {"INFLIGHT", TTDRegionId::Vdac2Inflight},    {"SCREENSHOT", TTDRegionId::Vdac2Screenshot}};
+
+bool RegionId(const char* name, TTDRegionId& id)
+{
+    for (const NamedRegion& r : kRegionIds)
+        if (name != nullptr && std::strcmp(name, r.name) == 0)
+        {
+            id = r.id;
+            return true;
+        }
+    return false;
+}
 }  // namespace
 
 void TTDVdac2Memory::TTDRegions(std::vector<TTDDeviceRegion>& out)
@@ -42,23 +62,28 @@ void TTDVdac2Memory::TTDRegions(std::vector<TTDDeviceRegion>& out)
     EveChip* chip = _card.Chip();
     if (!chip)
         return;
-    const size_t count = std::min(EveRegionCount(chip), kMaxRegions);
-    for (size_t i = 0; i < count; ++i)
+    size_t count = 0;
+    for (size_t i = 0; i < EveRegionCount(chip) && count < kMaxRegions; ++i)
     {
         EveRegion region{};
         EveGetRegion(chip, i, &region);
-        _trackers[i].Bind(region.base, region.size);
+        TTDRegionId id{};
+        if (!RegionId(region.name, id))
+            continue;
+        _chipIndex[count] = i;
+        TTDRegionTracker& tracker = _trackers[count++];
+        tracker.Bind(region.base, region.size);
 
         TTDDeviceRegion r;
-        r.desc.id = kRegionIds[i];
+        r.desc.id = id;
         r.desc.name = std::string("vdac2.") + region.name;
         r.desc.ownerType = static_cast<uint16_t>(PeripheralId::Vdac2Memory);
         r.desc.memory = region.base;
         r.desc.bytes = static_cast<uint32_t>(region.size);
-        r.desc.pieces = _trackers[i].Pieces();
+        r.desc.pieces = tracker.Pieces();
         // The chip rebuilds what it derives from its memory (as after loading the Vdac2Memory blob)
         r.desc.onRestored = [chip]() { EveMemoryRestored(chip); };
-        r.tracker = &_trackers[i];
+        r.tracker = &tracker;
         out.push_back(r);
     }
     _regionCount = count;
@@ -80,7 +105,7 @@ void TTDVdac2Memory::TTDBeforeCapture()
     for (size_t i = 0; i < _regionCount; ++i)
     {
         EveRegion region{};
-        EveGetRegion(chip, i, &region);
+        EveGetRegion(chip, _chipIndex[i], &region);
         const size_t words = (region.pageCount + 63) / 64;
         for (size_t w = 0; w < words; ++w)
             for (uint64_t bits = region.dirty[w]; bits != 0; bits &= bits - 1)

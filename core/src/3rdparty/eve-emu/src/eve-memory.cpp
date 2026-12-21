@@ -23,6 +23,7 @@ constexpr RegionLayout kLayout[RegionCount] = {
     {"REG", kRamRegSize},
     {"CMD", kRamCmdSize},
     {"SPECIAL", kSpecialSize},
+    {"SCREENSHOT", kRamScreenshotSize},
     {"INFLIGHT", kInflightCapacity},
     {"VDAC4_3D", kVdac43dRegionSize},
 };
@@ -268,6 +269,14 @@ void BusWrite(EveChip& chip, uint32_t address, uint8_t value)
             WriteRegisterByte(chip, *info, address, value);
         return;
     }
+    if (address >= kRamScreenshotBase && address < kRamScreenshotBase + kRamScreenshotSize)
+    {
+        Region& region = chip.regions[RegionScreenshot];
+        const uint32_t offset = address - kRamScreenshotBase;
+        region.base[offset] = value;
+        region.MarkDirty(offset);
+        return;
+    }
     // ROM and reserved addresses: writes are ignored (spec §1).
 }
 
@@ -290,6 +299,8 @@ uint8_t BusPeek(const EveChip& chip, uint32_t address)
             return kReservedReadValue;
         return static_cast<uint8_t>(RegReadValue(chip, *info) >> (8 * (address & 3)));
     }
+    if (address >= kRamScreenshotBase && address < kRamScreenshotBase + kRamScreenshotSize)
+        return chip.regions[RegionScreenshot].base[address - kRamScreenshotBase];
     return kReservedReadValue;
 }
 

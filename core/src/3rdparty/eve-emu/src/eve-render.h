@@ -193,6 +193,9 @@ struct LineRun
     uint32_t paletteHit;   // the palette entry found last (LinePalette looks there first)
     bool fromPlan;         // drawn from the recorded walk (ExecuteLine)
     LineRepeat* repeat;    // the drawing thread's last repeatable line; null: none kept (probes)
+    DecodedSpan* decodedSpans; // the magnified spans kept (kDecodedSpanSlots): the chip's, or a line worker's
+    uint32_t* decodedTexels;   // their texels, kMaxLineWidth per slot
+    uint32_t decodedSlot;      // the next DecodedSpan slot of the line's magnified spans
     GraphicsContext ctx;
     GraphicsContext saved[kContextStackDepth];
     uint32_t savedCount;
@@ -362,6 +365,9 @@ inline uint8_t Multiply(uint32_t a, uint32_t b)
 // Alpha 0...255 of an antialiased point / line / rectangle pixel: radius and distance to
 // the shape's core in 1/16 pixel (eve-aa-table.cpp, BT8XX).
 uint32_t AntialiasAlpha(uint32_t radius, uint32_t distance);
+// The squared distances below which AntialiasAlpha(radius, floor(sqrt(v))) is full (255); 0
+// for the thin radii, whose table is looked up.
+uint64_t FullCoverageBelow(uint32_t radius);
 constexpr uint32_t kAntialiasReach = 14; // the alpha is 0 beyond distance = radius + 14
 template <LineMode Mode>
 void Shade(LineRun& run, int32_t x, uint32_t r, uint32_t g, uint32_t b, uint32_t a);
@@ -397,6 +403,10 @@ inline bool ScissorSpan(const LineRun& run, int32_t& first, int32_t& last)
 uint32_t LogicalLine(const EveChip& chip, uint32_t screenLine, bool& mirrorX);
 void OutputLine(EveChip& chip, uint32_t screenLine, const uint8_t* color, uint32_t width, bool mirrorX);
 bool Portrait(const EveChip& chip);           // REG_ROTATE swaps the axes
+// The touch engine (eve-touch.cpp): the touch's point as a logical line and column, when
+// held; the scan's lookup of its tag.
+bool TouchTagPoint(const EveChip& chip, uint32_t& line, uint32_t& column);
+void TouchTagLooked(EveChip& chip, uint8_t tag);
 // A logical line of a portrait orientation into its screen column.
 void OutputPortraitLine(EveChip& chip, uint32_t logicalLine, const uint8_t* color, uint32_t width);
 

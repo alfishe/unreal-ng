@@ -39,7 +39,7 @@ void CoreReset(EveChip& chip, bool clearRamG)
     for (uint32_t i = 0; i < 4; ++i)
         ramG.base[kChipIdAddress + i] = chip.table->chipId[i];
     ramG.MarkDirty(kChipIdAddress);
-    for (RegionId id : {RegionDl0, RegionDl1, RegionReg, RegionCmd, RegionSpecial})
+    for (RegionId id : {RegionDl0, RegionDl1, RegionReg, RegionCmd, RegionSpecial, RegionScreenshot})
     {
         if (chip.vdac4 && (id == RegionDl0 || id == RegionDl1 || id == RegionCmd))
             continue;
@@ -163,6 +163,7 @@ EveChip* EveCreate(const EveConfig* config)
     chip->romImage = config->romImage;
     chip->romSize = config->romImage != nullptr ? static_cast<uint32_t>(config->romImageSize) : 0;
     chip->romBase = kRomEnd - chip->romSize;
+    AudioInit(*chip);
     if (!ResolveDecoders(*chip, config->decoders))
     {
         delete chip;
@@ -174,14 +175,20 @@ EveChip* EveCreate(const EveConfig* config)
     chip->decoderState.reset(new (std::nothrow) uint8_t[chip->inflate->stateSize]());
     chip->workBuffer.reset(new (std::nothrow) uint8_t[kWorkBufferSize]());
     chip->inputBuffer.reset(new (std::nothrow) uint8_t[kRamCmdSize]());
+    chip->inflateClocks.reset(new (std::nothrow) InflateClockModel());
+    chip->pngClocks.reset(new (std::nothrow) PngClockModel());
+    chip->jpegClocks.reset(new (std::nothrow) JpegClockModel());
+    chip->videoClocks.reset(new (std::nothrow) VideoClockModel());
+    chip->imageClocks = chip->pngClocks.get();
     constexpr size_t kRgbaBytes = 4;
     const size_t imagePixels = kJpegMaxPixels > kPngMaxPixels ? kJpegMaxPixels : kPngMaxPixels;
     chip->imageBufferBytes = imagePixels * kRgbaBytes;
     chip->imageBuffer.reset(new (std::nothrow) uint8_t[chip->imageBufferBytes]);
     if (chip->vdac4)
         chip->vdac4Depth.reset(new (std::nothrow) uint32_t[kVdac43dDepthWords]());
-    if (!chip->decoderState || !chip->workBuffer || !chip->inputBuffer || !chip->imageBuffer ||
-        (chip->vdac4 && !chip->vdac4Depth) || !InitRegions(*chip) || !InitDrawing(*chip))
+    if (!chip->decoderState || !chip->workBuffer || !chip->inputBuffer || !chip->inflateClocks || !chip->pngClocks ||
+        !chip->jpegClocks || !chip->videoClocks || !chip->imageBuffer || (chip->vdac4 && !chip->vdac4Depth) ||
+        !InitRegions(*chip) || !InitDrawing(*chip))
     {
         SetLastError("EveCreate: out of memory");
         delete chip;

@@ -2,6 +2,9 @@
 // decoders' header probes.
 #include "eve-internal.h"
 
+#include <memory>
+#include <new>
+
 #if EVE_HAS_BUILTIN_INFLATE
 #include "eve-vendor-tinfl.h"
 #endif
@@ -149,6 +152,33 @@ EveDecodeStatus PngProbe(void* user, const uint8_t* data, size_t size, EveImageI
     return EVE_DECODE_OK;
 }
 
+constexpr uint32_t kGrayFull = 0xFF;
+
+// The palette indices of an indexed PNG. stb_image gives colours only, and a palette may hold
+// one colour twice: it decodes the file as a gray one, whose samples are the indices.
+unsigned char* DecodeIndices(const uint8_t* data, size_t size, uint8_t bitDepth, int& width, int& height)
+{
+    if (bitDepth == 0 || bitDepth > 8)
+        return nullptr;
+    const std::unique_ptr<uint8_t[]> gray(new (std::nothrow) uint8_t[size]);
+    if (gray == nullptr)
+        return nullptr;
+    std::memcpy(gray.get(), data, size);
+    gray[kPngIhdrColorType] = kPngGray;
+    size_t pos = kPngSignatureSize;
+    while (pos + kPngChunkOverhead <= size)
+    {
+        const uint32_t length = LoadBe32(data + pos);
+        if (length > size - pos - kPngChunkOverhead)
+            break;
+        uint8_t* type = gray.get() + pos + 4;
+        if (std::memcmp(type, "PLTE", 4) == 0 || std::memcmp(type, "tRNS", 4) == 0)
+            std::memcpy(type, "skIp", 4); // a chunk decoders skip (its CRC is not checked)
+        pos += kPngChunkOverhead + length;
+    }
+    return StbDecode(gray.get(), size, 1, &width, &height);
+}
+
 EveDecodeStatus PngDecode(void* user, const uint8_t* data, size_t size, uint8_t* pixels, size_t pixelsSize,
                           uint32_t* palette, size_t paletteEntries)
 {
@@ -168,7 +198,8 @@ EveDecodeStatus PngDecode(void* user, const uint8_t* data, size_t size, uint8_t*
 
     int width = 0;
     int height = 0;
-    unsigned char* decoded = StbDecode(data, size, channels, &width, &height);
+    unsigned char* decoded = indexed ? DecodeIndices(data, size, header.bitDepth, width, height)
+                                     : StbDecode(data, size, channels, &width, &height);
     if (decoded == nullptr)
         return EVE_DECODE_ERROR;
     if (static_cast<uint32_t>(width) != header.width || static_cast<uint32_t>(height) != header.height)
@@ -183,8 +214,6 @@ EveDecodeStatus PngDecode(void* user, const uint8_t* data, size_t size, uint8_t*
         return EVE_DECODE_OK;
     }
 
-    // stb_image expands the palette; map each pixel back to the first palette entry with
-    // the same color (identical picture; duplicate entries resolve to the first one).
     const uint32_t entries = header.paletteSize / 3;
     if (entries == 0 || entries > kMaxPaletteEntries || entries > paletteEntries)
     {
@@ -197,30 +226,10 @@ EveDecodeStatus PngDecode(void* user, const uint8_t* data, size_t size, uint8_t*
         palette[i] = (alpha << 24) | (static_cast<uint32_t>(header.palette[3 * i]) << 16) |
                      (static_cast<uint32_t>(header.palette[3 * i + 1]) << 8) | header.palette[3 * i + 2];
     }
-    uint32_t lastColor = 0;
-    uint8_t lastIndex = 0;
-    bool haveLast = false;
+    // stb_image scales gray of less than 8 bits to 0..255
+    const uint32_t scale = kGrayFull / ((1u << header.bitDepth) - 1);
     for (size_t p = 0; p < count; ++p)
-    {
-        const uint8_t* rgba = decoded + 4 * p;
-        const uint32_t color = (static_cast<uint32_t>(rgba[3]) << 24) | (static_cast<uint32_t>(rgba[0]) << 16) |
-                               (static_cast<uint32_t>(rgba[1]) << 8) | rgba[2];
-        if (!haveLast || color != lastColor)
-        {
-            uint32_t i = 0;
-            while (i < entries && palette[i] != color)
-                ++i;
-            if (i == entries)
-            {
-                StbFree(decoded);
-                return EVE_DECODE_ERROR;
-            }
-            lastColor = color;
-            lastIndex = static_cast<uint8_t>(i);
-            haveLast = true;
-        }
-        pixels[p] = lastIndex;
-    }
+        pixels[p] = static_cast<uint8_t>(decoded[p] / scale);
     StbFree(decoded);
     return EVE_DECODE_OK;
 }

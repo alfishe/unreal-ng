@@ -88,22 +88,24 @@ inline void BlendSrcAlpha(uint8_t* dst, const uint32_t* texels, uint32_t count)
     const uint16x8_t half = vdupq_n_u16(127);
     const uint16x8_t one = vdupq_n_u16(1);
     const uint8x8_t full = vdup_n_u8(255);
+    constexpr uint32_t kAlphaOpaque = 0xFF; // the alpha byte, the low one of a texel
+    const uint32x4_t alphaMask = vdupq_n_u32(kAlphaOpaque);
     for (; i + 8 <= count; i += 8)
     {
-        // A texel's bytes in memory are A, B, G, R
-        const uint8x8x4_t s = vld4_u8(reinterpret_cast<const uint8_t*>(texels + i));
-        const uint8x8_t a = s.val[0];
-        // Exact shortcuts of the formula: alpha 0 keeps the destination, alpha 255 gives
-        // the source (sprites are mostly one or the other)
-        const uint64_t alphas = vget_lane_u64(vreinterpret_u64_u8(a), 0);
-        if (alphas == 0)
+        // A texel's bytes in memory are A, B, G, R. Eight texels that are all transparent or
+        // all opaque need no deinterleaving: an opaque texel is its bytes reversed
+        const uint32x4_t lo = vld1q_u32(texels + i);
+        const uint32x4_t hi = vld1q_u32(texels + i + 4);
+        if (vmaxvq_u32(vandq_u32(vorrq_u32(lo, hi), alphaMask)) == 0)
             continue;
-        if (alphas == ~uint64_t{0})
+        if (vminvq_u32(vandq_u32(vandq_u32(lo, hi), alphaMask)) == kAlphaOpaque)
         {
-            const uint8x8x4_t opaque = {{s.val[3], s.val[2], s.val[1], s.val[0]}};
-            vst4_u8(dst + 4 * i, opaque);
+            vst1q_u8(dst + 4 * i, vrev32q_u8(vreinterpretq_u8_u32(lo)));
+            vst1q_u8(dst + 4 * i + 16, vrev32q_u8(vreinterpretq_u8_u32(hi)));
             continue;
         }
+        const uint8x8x4_t s = vld4_u8(reinterpret_cast<const uint8_t*>(texels + i));
+        const uint8x8_t a = s.val[0];
         uint8x8x4_t d = vld4_u8(dst + 4 * i);
         const uint8x8_t inv = vsub_u8(full, a);
         const uint8x8_t src[4] = {s.val[3], s.val[2], s.val[1], s.val[0]};

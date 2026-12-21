@@ -14,7 +14,19 @@ bool ValidState(const ControlState& state, const EveChip& chip)
         SetLastError("EveLoadState: not an eve-emu state");
         return false;
     }
-    if (state.version != kStateVersion || state.size != sizeof(ControlState))
+    const bool current = state.version == kStateVersion && state.size == sizeof(ControlState);
+    const bool withoutAnimation = state.version == kStateVersionWithoutAnimation && state.size == kStateSizeWithoutAnimation;
+    const bool withoutSketch = state.version == kStateVersionWithoutSketch && state.size == kStateSizeWithoutSketch;
+    const bool withoutTiming = state.version == kStateVersionWithoutTiming && state.size == kStateSizeWithoutTiming;
+    const bool withoutFifoTiming =
+        state.version == kStateVersionWithoutFifoTiming && state.size == kStateSizeWithoutFifoTiming;
+    const bool oldVideo = state.version == kStateVersionOldVideo && state.size == kStateSizeWithoutTouch;
+    const bool withoutTouch = state.version == kStateVersionWithoutTouch && state.size == kStateSizeWithoutTouch;
+    const bool withoutSound = state.version == kStateVersionWithoutSound && state.size == kStateSizeWithoutSound;
+    const bool withoutCalibrateClock =
+        state.version == kStateVersionWithoutCalibrateClock && state.size == kStateSizeWithoutCalibrateClock;
+    if (!current && !oldVideo && !withoutAnimation && !withoutSketch && !withoutTiming && !withoutFifoTiming &&
+        !withoutTouch && !withoutSound && !withoutCalibrateClock)
     {
         SetLastError("EveLoadState: state version or size does not match this library");
         return false;
@@ -80,19 +92,33 @@ void EveSaveState(const EveChip* chip, void* out)
 int EveLoadState(EveChip* chip, const void* in, size_t size)
 {
     SetLastError("");
-    if (in == nullptr || size != EveStateSize(chip))
+    // Older records are this one without the trailing parts: version 8 without the
+    // AnimationState and what follows it (no animation), 9 without the SketchState, 10
+    // without the CoproTimingState (REG_CMD_READ is the coprocessor's position), 11 without
+    // the FifoTimingState (REG_MEDIAFIFO_READ is), 12 and 13 without the TouchState (the
+    // trackers' cost is taken again at the next poll), 14 without the SoundState (the sound
+    // engine starts idle), 15 without the CalibrateClockState (a CMD_CALIBRATE in flight
+    // follows the touch as without firmware timing). Before 13 the VideoState was another.
+    // VDAC4: the profile's block follows the control state of whichever size.
+    const size_t vdac4Bytes = chip->vdac4 ? sizeof(Vdac4State) : 0;
+    const size_t controlSize = size >= vdac4Bytes ? size - vdac4Bytes : 0;
+    if (in == nullptr || (controlSize != sizeof(ControlState) && controlSize != kStateSizeWithoutAnimation &&
+                          controlSize != kStateSizeWithoutSketch && controlSize != kStateSizeWithoutTiming &&
+                          controlSize != kStateSizeWithoutFifoTiming && controlSize != kStateSizeWithoutTouch &&
+                          controlSize != kStateSizeWithoutSound && controlSize != kStateSizeWithoutCalibrateClock))
     {
         SetLastError("EveLoadState: wrong state size");
         return 1;
     }
-    ControlState state;
-    std::memcpy(&state, in, sizeof(state));
+    ControlState state{};
+    state.sketch.lastPosition = kSketchNoPosition;
+    std::memcpy(&state, in, controlSize);
     if (!ValidState(state, *chip))
         return 1;
     if (chip->vdac4)
     {
         Vdac4State v;
-        std::memcpy(&v, static_cast<const uint8_t*>(in) + sizeof(ControlState), sizeof(v));
+        std::memcpy(&v, static_cast<const uint8_t*>(in) + controlSize, sizeof(v));
         if (v.magic != kVdac4StateMagic || v.size != sizeof(Vdac4State))
         {
             SetLastError("EveLoadState: VDAC4 block version or size does not match this library");
@@ -100,8 +126,16 @@ int EveLoadState(EveChip* chip, const void* in, size_t size)
         }
         chip->vdac4State = v;
     }
+    if (state.version < kStateVersionWithoutTouch)
+        state.copro.video = VideoState{}; // a video in flight is not carried over
+    const bool withoutSound = state.version < kStateVersionWithoutCalibrateClock;
+    if (state.version < kStateVersion)
+        state.touch.sampled = state.touch.touched; // before 16 every touch was taken
+    state.version = kStateVersion;
+    state.size = sizeof(ControlState);
     chip->state = state;
     StateLoaded(*chip);
+    AudioStateLoaded(*chip, withoutSound);
     return 0;
 }
 

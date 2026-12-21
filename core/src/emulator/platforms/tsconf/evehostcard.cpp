@@ -863,6 +863,41 @@ constexpr uint32_t kZeroRunMagic = 0x3152'5A56;  // "VZR1"
 constexpr size_t kZeroRunMin = 64;
 constexpr size_t kZeroRunHeader = 8;
 
+namespace
+{
+/// The region the chip added after the blob's format was set (CMD_SNAPSHOT's RAM_SCREENSHOT): the blob keeps it last,
+/// and a blob written before it ends with the regions before it
+constexpr const char* kLateRegion = "SCREENSHOT";
+
+bool IsLateRegion(const EveRegion& region)
+{
+    return region.name != nullptr && std::strcmp(region.name, kLateRegion) == 0;
+}
+
+/// The chip's regions in the blob's order: the chip's own order, the late region moved to the end
+std::vector<EveRegion> BlobRegions(EveChip* chip)
+{
+    std::vector<EveRegion> regions;
+    EveRegion late{};
+    bool hasLate = false;
+    for (size_t i = 0; i < EveRegionCount(chip); i++)
+    {
+        EveRegion region{};
+        EveGetRegion(chip, i, &region);
+        if (IsLateRegion(region))
+        {
+            late = region;
+            hasLate = true;
+        }
+        else
+            regions.push_back(region);
+    }
+    if (hasLate)
+        regions.push_back(late);
+    return regions;
+}
+}  // namespace
+
 size_t EveHostCard::TtdMemorySize() const
 {
     if (!_chip)
@@ -948,12 +983,8 @@ size_t EveHostCard::TtdSaveMemory(uint8_t* dst) const
     if (!_chip)
         return 0;
     uint8_t* out = dst + kZeroRunHeader;
-    for (size_t i = 0; i < EveRegionCount(_chip); i++)
-    {
-        EveRegion region{};
-        EveGetRegion(_chip, i, &region);
+    for (const EveRegion& region : BlobRegions(_chip))
         out = TtdEncodeZeroRuns(region.base, region.size, out);
-    }
     const uint32_t encoded = static_cast<uint32_t>(out - dst - kZeroRunHeader);
     std::memcpy(dst, &kZeroRunMagic, 4);
     std::memcpy(dst + 4, &encoded, 4);
@@ -979,10 +1010,13 @@ bool EveHostCard::TtdLoadMemory(const uint8_t* src)
         return false;
     const uint8_t* in = src + kZeroRunHeader;
     const uint8_t* end = in + encoded;
-    for (size_t i = 0; i < EveRegionCount(_chip); i++)
+    for (const EveRegion& region : BlobRegions(_chip))
     {
-        EveRegion region{};
-        EveGetRegion(_chip, i, &region);
+        if (in == end && IsLateRegion(region))
+        {
+            std::memset(region.base, 0, region.size); // a blob from before the region: as the chip powers up
+            continue;
+        }
         size_t pos = 0;
         while (pos < region.size)
         {

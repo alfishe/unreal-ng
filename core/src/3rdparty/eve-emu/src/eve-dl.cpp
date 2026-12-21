@@ -112,6 +112,43 @@ uint32_t LineBudget(const EveChip& chip)
     return budget;
 }
 
+// The logical line and column of the point REG_TAG answers for. With the axes swapped by
+// REG_ROTATE, BT8XX swaps REG_TAG_X and REG_TAG_Y too (golden case tags-rotated).
+uint32_t TagLine(const EveChip& chip)
+{
+    return RegGet(chip, kTagPointRotates && Portrait(chip) ? Reg::TagX : Reg::TagY);
+}
+
+uint32_t TagColumn(const EveChip& chip)
+{
+    return RegGet(chip, kTagPointRotates && Portrait(chip) ? Reg::TagY : Reg::TagX);
+}
+
+// The line of the touch's point, when a touch is held (REG_TOUCH_TAG looks it up)
+bool TouchTagOn(const EveChip& chip, uint32_t logicalLine, uint32_t& column)
+{
+    uint32_t line = 0;
+    return TouchTagPoint(chip, line, column) && line == logicalLine;
+}
+
+// REG_TAG: the tag buffer at (REG_TAG_X, REG_TAG_Y) of the drawn frame (spec §3.3);
+// REG_TOUCH_TAG: the tag at the touch's point.
+void UpdateTag(EveChip& chip, const LineRun& run, uint32_t logicalLine)
+{
+    const uint32_t column = TagColumn(chip);
+    if (logicalLine == TagLine(chip) && column < run.width)
+        RegSet(chip, Reg::Tag, run.tag[column]);
+    uint32_t touchColumn = 0;
+    if (TouchTagOn(chip, logicalLine, touchColumn) && touchColumn < run.width)
+        TouchTagLooked(chip, run.tag[touchColumn]);
+}
+
+bool TagLineAt(const EveChip& chip, uint32_t logicalLine)
+{
+    uint32_t column = 0;
+    return logicalLine == TagLine(chip) || TouchTagOn(chip, logicalLine, column);
+}
+
 // A line worker's own buffers, decoded palettes and handles (DrawLinesParallel)
 struct LineScratch
 {
@@ -121,11 +158,17 @@ struct LineScratch
     std::unique_ptr<uint32_t[]> texels{new (std::nothrow) uint32_t[kMaxLineWidth]()};
     std::unique_ptr<uint32_t[]> bilinear{new (std::nothrow) uint32_t[kBilinearScratch]()};
     std::unique_ptr<PaletteCache[]> palettes{new (std::nothrow) PaletteCache[kPaletteCacheEntries]()};
+    std::unique_ptr<DecodedSpan[]> decodedSpans{new (std::nothrow) DecodedSpan[kDecodedSpanSlots]()};
+    std::unique_ptr<uint32_t[]> decodedTexels{
+        new (std::nothrow) uint32_t[static_cast<size_t>(kDecodedSpanSlots) * kMaxLineWidth]()};
     uint32_t paletteNext = 0;
     BitmapHandle handles[kHandleCount] = {};
     LineRepeat repeat;
 
-    bool Ok() const { return color && stencil && tag && texels && bilinear && palettes && repeat.color; }
+    bool Ok() const
+    {
+        return color && stencil && tag && texels && bilinear && palettes && decodedSpans && decodedTexels && repeat.color;
+    }
 };
 
 void PrepareRun(EveChip& chip, LineRun& run, uint32_t logicalLine, bool firstLine, bool probe = false,
@@ -144,6 +187,8 @@ void PrepareRun(EveChip& chip, LineRun& run, uint32_t logicalLine, bool firstLin
         run.handles = scratch->handles;
         run.palettes = scratch->palettes.get();
         run.paletteNext = &scratch->paletteNext;
+        run.decodedSpans = scratch->decodedSpans.get();
+        run.decodedTexels = scratch->decodedTexels.get();
         run.repeat = &scratch->repeat;
     }
     else
@@ -156,13 +201,16 @@ void PrepareRun(EveChip& chip, LineRun& run, uint32_t logicalLine, bool firstLin
         run.handles = chip.state.handles;
         run.palettes = chip.palettes.get();
         run.paletteNext = &chip.paletteNext;
+        run.decodedSpans = chip.decodedSpans.get();
+        run.decodedTexels = chip.decodedTexels.get();
         run.repeat = probe || !chip.linePlan->repeat.color ? nullptr : &chip.linePlan->repeat;
     }
     run.paletteHit = 0;
     run.fromPlan = false;
+    run.decodedSlot = 0;
     run.savedCount = 0;
     run.recording = nullptr;
-    run.tagLive = probe || logicalLine == RegGet(chip, Reg::TagY);
+    run.tagLive = probe || TagLineAt(chip, logicalLine);
     run.keepLine = -1;
     run.pixelsKept = false;
     run.remembered = false;
@@ -182,11 +230,11 @@ void PrepareRun(EveChip& chip, LineRun& run, uint32_t logicalLine, bool firstLin
         ContextDefaults(run.ctx);
     else
         run.ctx = chip.state.context;
-    // At the start of each line the buffers hold color 0 with alpha 0, stencil 0, tag 0.
+    // At the start of each line the buffers hold color 0 with alpha 0, stencil 0, tag 255.
     std::memset(run.color, 0, static_cast<size_t>(run.width) * kChannels);
     std::memset(run.stencil, 0, run.width);
     if (run.tagLive)
-        std::memset(run.tag, 0, run.width);
+        std::memset(run.tag, kTagAtLineStart, run.width);
 }
 
 // `overflowLines`: where an overflowing line is counted (a line worker's count; else the chip's)
@@ -218,6 +266,7 @@ void DrawPortraitFrame(EveChip& chip)
         PrepareRun(chip, run, line, line == 0);
         ExecuteLine<LineMode::Draw>(run);
         FinishRun(chip, run, line < kMaxLines ? line : 0);
+        UpdateTag(chip, run, line);
         OutputPortraitLine(chip, line, run.color, run.width);
     }
 }
@@ -236,14 +285,14 @@ bool LineInputsUnchanged(const EveChip& chip, const LineKept& k)
 
 // A line whose inputs did not change since it was drawn into the frame buffer is still
 // there: only what drawing it does besides the pixels happens - the handles become what
-// the walk leaves (the recorded walk's), the overflow count counts it. REG_TAG's line is
-// always drawn (REG_TAG_X / Y are not inputs of the other lines).
+// the walk leaves (the recorded walk's), the overflow count counts it. The lines of REG_TAG
+// and REG_TOUCH_TAG are always drawn (their points are not inputs of the other lines).
 bool LineKeepable(const EveChip& chip, uint32_t screenLine, uint32_t logicalLine)
 {
     if constexpr (!kLinePlanUsable)
         return false;
     return chip.lineKeepEnabled && chip.linePlanEnabled && screenLine < kMaxLines &&
-           logicalLine != RegGet(chip, Reg::TagY) && LineInputsUnchanged(chip, chip.lineKept[screenLine]);
+           !TagLineAt(chip, logicalLine) && LineInputsUnchanged(chip, chip.lineKept[screenLine]);
 }
 
 bool KeepLine(EveChip& chip, uint32_t screenLine, uint32_t logicalLine)
@@ -293,13 +342,7 @@ void DrawVisibleLine(EveChip& chip, uint32_t screenLine)
     Profile().lines.nanos += ProfileNow() - lineStart;
 #endif
     FinishRun(chip, run, screenLine);
-    // REG_TAG: the tag buffer at (REG_TAG_X, REG_TAG_Y) of the drawn frame (spec §3.3).
-    if (logicalLine == RegGet(chip, Reg::TagY))
-    {
-        const uint32_t tagX = RegGet(chip, Reg::TagX);
-        if (tagX < run.width)
-            RegSet(chip, Reg::Tag, run.tag[tagX]);
-    }
+    UpdateTag(chip, run, logicalLine);
     if (!run.pixelsKept)
     {
         OutputLine(chip, screenLine, run.color, run.width, mirrorX);
@@ -337,7 +380,7 @@ struct LineWorkers
     uint64_t batch = 0;
     EveChip* chip = nullptr;
     uint32_t last = 0;
-    uint32_t tagLine = UINT32_MAX; // REG_TAG's line: left to the calling thread
+    uint32_t tagLines[2] = {UINT32_MAX, UINT32_MAX}; // REG_TAG's and REG_TOUCH_TAG's lines: left to the calling thread
     std::atomic<uint64_t> cursor{0};
     std::atomic<uint32_t> linesLeft{0};
     std::atomic<uint32_t> overflow{0};
@@ -393,7 +436,7 @@ constexpr uint32_t kClaimLines = 8;
 
 // Claims and draws lines of batch `batch` until none is left
 void DrawClaimedLines(LineWorkers& w, LineScratch& scratch, uint64_t batch, EveChip& chip, uint32_t last,
-                      uint32_t tagLine)
+                      const uint32_t* tagLines)
 {
     HostDrawStats* stats = chip.hostStats.get();
     for (;;)
@@ -410,7 +453,7 @@ void DrawClaimedLines(LineWorkers& w, LineScratch& scratch, uint64_t batch, EveC
         uint32_t overflow = 0;
         for (uint32_t l = line; l < line + count; ++l)
         {
-            if (l == tagLine)
+            if (l == tagLines[0] || l == tagLines[1])
                 continue;
             const auto before = stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
             DrawWorkerLine(chip, scratch, l, overflow);
@@ -437,7 +480,7 @@ void WorkerLoop(LineWorkers* w, size_t index)
     {
         uint64_t batch;
         EveChip* chip;
-        uint32_t last, tagLine;
+        uint32_t last, tagLines[2];
         {
             std::unique_lock<std::mutex> guard(w->lock);
             w->start.wait(guard, [&] { return w->stop || w->batch != seen; });
@@ -446,11 +489,12 @@ void WorkerLoop(LineWorkers* w, size_t index)
             seen = batch = w->batch;
             chip = w->chip;
             last = w->last;
-            tagLine = w->tagLine;
+            tagLines[0] = w->tagLines[0];
+            tagLines[1] = w->tagLines[1];
         }
         if (!chip)
             continue;
-        DrawClaimedLines(*w, *w->scratch[index], batch, *chip, last, tagLine);
+        DrawClaimedLines(*w, *w->scratch[index], batch, *chip, last, tagLines);
     }
 }
 
@@ -500,16 +544,14 @@ void DrawLinesParallel(EveChip& chip, uint32_t last)
     if (plan.lines.size() < kMaxLines)
         plan.lines.resize(kMaxLines);
     const uint32_t first = chip.drawnLines;
-    // REG_TAG's line: drawn here afterwards (it sets REG_TAG)
-    uint32_t tagLine = UINT32_MAX;
-    for (uint32_t line = first; line < last; ++line)
+    // REG_TAG's and REG_TOUCH_TAG's lines: drawn here afterwards (they set REG_TAG and the touch's tag)
+    uint32_t tagLines[2] = {UINT32_MAX, UINT32_MAX};
+    uint32_t tagCount = 0;
+    for (uint32_t line = first; line < last && tagCount < 2; ++line)
     {
         bool mirrorX = false;
-        if (LogicalLine(chip, line, mirrorX) == RegGet(chip, Reg::TagY))
-        {
-            tagLine = line;
-            break;
-        }
+        if (TagLineAt(chip, LogicalLine(chip, line, mirrorX)))
+            tagLines[tagCount++] = line;
     }
     uint64_t batch;
     {
@@ -517,13 +559,14 @@ void DrawLinesParallel(EveChip& chip, uint32_t last)
         batch = ++w.batch;
         w.chip = &chip;
         w.last = last;
-        w.tagLine = tagLine;
+        w.tagLines[0] = tagLines[0];
+        w.tagLines[1] = tagLines[1];
         w.overflow.store(0, std::memory_order_relaxed);
         w.linesLeft.store(last - first, std::memory_order_relaxed);
         w.cursor.store(((batch & 0xFFFFFFFFu) << 32) | first, std::memory_order_release);
     }
     w.start.notify_all();
-    DrawClaimedLines(w, *w.scratch[0], batch, chip, last, tagLine);
+    DrawClaimedLines(w, *w.scratch[0], batch, chip, last, tagLines);
     {
         std::unique_lock<std::mutex> guard(w.lock);
         w.done.wait(guard, [&] { return w.linesLeft.load(std::memory_order_acquire) == 0; });
@@ -532,8 +575,9 @@ void DrawLinesParallel(EveChip& chip, uint32_t last)
     chip.overflowLines += w.overflow.load(std::memory_order_relaxed);
     chip.parallelLines += last - first;
     chip.drawnLines = last;
-    if (tagLine != UINT32_MAX)
+    for (uint32_t k = 0; k < tagCount; ++k)
     {
+        const uint32_t tagLine = tagLines[k];
         HostDrawStats* stats = chip.hostStats.get();
         const auto before = std::chrono::steady_clock::now();
         DrawVisibleLine(chip, tagLine);
@@ -836,13 +880,13 @@ bool PagesUnchanged(const EveChip& chip, uint64_t start, uint64_t end, uint64_t 
         end = chip.ramGLimit;
     for (uint64_t page = start >> kPageShift; page <= (end - 1) >> kPageShift; ++page)
     {
-        if (chip.ramGPageChanges[page] <= mark)
+        if (chip.ramGPageChanges[static_cast<size_t>(page)] <= mark)
             continue;
         // The page changed: which of its blocks within [start, end)
         const uint64_t lo = start > (page << kPageShift) ? start : (page << kPageShift);
         const uint64_t hi = end < ((page + 1) << kPageShift) ? end : ((page + 1) << kPageShift);
         for (uint64_t block = lo >> kChangeBlockShift; block <= (hi - 1) >> kChangeBlockShift; ++block)
-            if (chip.ramGBlockChanges[block] > mark)
+            if (chip.ramGBlockChanges[static_cast<size_t>(block)] > mark)
                 return false;
     }
     return true;
@@ -1335,6 +1379,17 @@ void StatePass(EveChip& chip)
 
 } // namespace
 
+// A snapshot line (REG_RENDERMODE 1, REG_SNAPSHOT): logical line `line` of the active list
+// drawn apart from the scan, in the probe buffers. R, G, B, A bytes per pixel.
+const uint8_t* DrawSnapshotLine(EveChip& chip, uint32_t line, uint32_t& width)
+{
+    LineRun run;
+    PrepareRun(chip, run, line, line == 0, true);
+    ExecuteLine<LineMode::Draw>(run);
+    width = run.width;
+    return run.color;
+}
+
 // --- Handles ------------------------------------------------------------------------------------
 
 void SetHandleFromMetrics(BitmapHandle& h, uint32_t format, uint32_t stride, uint32_t width, uint32_t height,
@@ -1482,6 +1537,8 @@ bool InitDrawing(EveChip& chip)
     chip.lineTexels.reset(new (std::nothrow) uint32_t[kMaxLineWidth]());
     chip.lineBilinear.reset(new (std::nothrow) uint32_t[kBilinearScratch]());
     chip.palettes.reset(new (std::nothrow) PaletteCache[kPaletteCacheEntries]());
+    chip.decodedSpans.reset(new (std::nothrow) DecodedSpan[kDecodedSpanSlots]());
+    chip.decodedTexels.reset(new (std::nothrow) uint32_t[static_cast<size_t>(kDecodedSpanSlots) * kMaxLineWidth]());
     chip.linePlan.reset(new (std::nothrow) LinePlan());
     chip.lineKept.reset(new (std::nothrow) LineKept[kMaxLines]());
     chip.ramGPageChanges.reset(new (std::nothrow) uint64_t[chip.ramGSize >> kPageShift]());
@@ -1490,7 +1547,7 @@ bool InitDrawing(EveChip& chip)
     chip.probeStencil.reset(new (std::nothrow) uint8_t[kMaxLineWidth]());
     chip.probeTag.reset(new (std::nothrow) uint8_t[kMaxLineWidth]());
     chip.lineCosts.reset(new (std::nothrow) EveLineCost[kMaxLines]());
-    return chip.lineColor && chip.lineStencil && chip.lineTag && chip.lineTexels && chip.lineBilinear && chip.palettes && chip.linePlan && chip.lineKept && chip.ramGPageChanges && chip.ramGBlockChanges && chip.probeColor && chip.probeStencil &&
+    return chip.lineColor && chip.lineStencil && chip.lineTag && chip.lineTexels && chip.lineBilinear && chip.palettes && chip.decodedSpans && chip.decodedTexels && chip.linePlan && chip.lineKept && chip.ramGPageChanges && chip.ramGBlockChanges && chip.probeColor && chip.probeStencil &&
            chip.probeTag && chip.lineCosts;
 }
 
@@ -1500,7 +1557,10 @@ void DrawingReset(EveChip& chip)
         h = BitmapHandle{};
     if (kRomFontHandlesAtReset && chip.romImage != nullptr)
         for (uint32_t handle = kFirstFontHandle; handle < kHandleCount; ++handle)
+        {
             LoadRomFontHandle(chip, handle, handle);
+            chip.state.handles[handle].filter = handle >= kFirstBilinearFontAtReset ? 1 : 0;
+        }
     ContextDefaults(chip.state.context);
     DrawingInvalidate(chip);
     AsyncTakeDrawingState(chip, false);

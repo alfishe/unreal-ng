@@ -102,6 +102,9 @@ constexpr uint32_t kBilinearPalettedPixelsPerClock = 2;              // TO VERIF
 // spec §6.2, V17: graphics engine bitmap parameters of handles 16...31 are set to the
 // ROM fonts at reset (true) or only when the coprocessor draws text.
 constexpr bool kRomFontHandlesAtReset = true;                       // TO VERIFY
+// After reset the handles from this one on are BILINEAR (BT8XX, dlfuzz.py glyphs: seen when
+// they are scaled); CMD_ROMFONT makes a handle NEAREST.
+constexpr uint32_t kFirstBilinearFontAtReset = 25; // TO VERIFY
 // spec §6.1: SCISSOR_SIZE initial value 2048 x 2048 [PG §4.40] (context table: HSIZE).
 constexpr uint32_t kScissorInitialSize = 2048;                       // TO VERIFY
 // spec §6.2: a list that loops (JUMP back) is cut after this many commands on one line;
@@ -116,17 +119,20 @@ constexpr uint32_t kMaxCommandsPerLine = 8 * 2048;
 constexpr int32_t kPixelCenter = 0;
 // spec §6.4, V2: antialiased points, lines and rectangles: the BT8XX table of
 // eve-aa-table.cpp (tools/oracle/make-aa-table.py), by radius and distance.
-// spec §6.4, V2: edge strips are not antialiased on BT8XX; the edge position is truncated
-// to whole pixels and a pixel is filled when its far side (x + 1, y + 1) reaches it
-// (golden case probe-edge: an edge at 100.0...100.94 fills from pixel 99). EDGE_STRIP_A /
-// B: see DrawEdge (golden case edge-strips; one EDGE_STRIP_L vertex pixel still differs).
-constexpr bool kEdgeStripHard = true;                                // TO VERIFY (L vertex)
+// Edge strips: see DrawEdge.
 // spec §6.5, V3: expansion of n-bit channels to 8 bits by bit replication
 // (L4 x -> x * 17, 5-bit x -> (x << 3) | (x >> 2)); false = shift left only.
 constexpr bool kExpandByReplication = true;                         // TO VERIFY
 // spec §6.5, V3 / §6.6, V4: product of two 8-bit values (color modulation, blend factors):
 // true = (a x b + 127) / 255, false = (a x (b + 1)) >> 8.
 constexpr bool kMultiplyRoundDiv255 = true;                         // TO VERIFY
+// The tag buffer where a line's list neither clears nor draws it (BT8XX, dlfuzz.py tags).
+constexpr uint8_t kTagAtLineStart = 255;                             // TO VERIFY
+// REG_TAG_X / Y are the screen's when REG_ROTATE swaps the axes (BT8XX, dlfuzz.py rotate).
+constexpr bool kTagPointRotates = true;                              // TO VERIFY
+// INCR past 255 and DECR below 0 wrap round on BT8XX (dlfuzz.py state); the BT88x guide refers to
+// OpenGL's definition, where they stop.
+constexpr bool kStencilCountWraps = true;                            // TO VERIFY
 // spec §6.6, V4: stencil ops 6 and 7 (INCR_WRAP / DECR_WRAP in the TS-Labs SDK) keep the
 // value on BT8XX (golden case stencil-ops-6-7).
 constexpr bool kStencilWrapOps = false;
@@ -164,16 +170,6 @@ constexpr uint32_t kImageMaxHeight = 768;                            // TO VERIF
 constexpr uint32_t kVdac4ImageSideLimit = 2048;
 // spec §7.5, V3: 8-bit channels to RGB565 / ARGB4 by truncation (false: rounding).
 constexpr bool kLoadImageTruncates = true;                           // TO VERIFY
-// spec §7.5, V5: OPT_FULLSCREEN scales the image by an integer factor to fill the screen
-// (BITMAP_TRANSFORM_A / E and BITMAP_SIZE); the real words are unknown.
-constexpr bool kLoadImageFullscreenScales = true;                    // TO VERIFY
-// spec §7.5, V18: CMD_PLAYVIDEO decodes each frame (RGB565) at this RAM_G address and
-// shows it with its own display list (CLEAR, the bitmap, DISPLAY) and a frame swap.
-constexpr uint32_t kVideoFrameAddress = 0;                           // TO VERIFY
-// spec §7.5, V18: frame n is shown no earlier than n x dwMicroSecPerFrame after the start,
-// measured in REG_FREQUENCY clocks; OPT_NOTEAR waits for the previous swap before the
-// next frame's pixels are written.
-constexpr bool kVideoPacedByFrequency = true;                       // TO VERIFY
 // spec §7.4: REG_CMD_DL after fault recovery is left unchanged.
 constexpr bool kRecoveryKeepsCmdDl = true;                          // TO VERIFY
 // spec §7.5, V16: CMD_INFLATE expects a zlib stream with its 2-byte header.
@@ -181,10 +177,35 @@ constexpr bool kInflateZlibHeader = true;                           // TO VERIFY
 // spec §7.5, V16: CMD_MEMCPY copies forward, byte by byte.
 // spec §7.5, V16: CMD_MEDIAFIFO sets READ = WRITE = ptr.
 
-// --- Audio (spec §3.3) -----------------------------------------------------------------
+// --- Touch engine (datasheet §4.7.1, §4.1.3; the reference models none of these) -------
 
-// spec §3.3: a non-silent sound effect ends after this time and raises INT_SOUND.
-constexpr uint32_t kSoundEffectDurationMs = 100;                     // TO VERIFY
+// REG_TOUCH_MODE 3 (continuous, about 1000 readings a second): the ideal panel is read
+// whenever the host's touch changes and at every frame, not on a 1 ms grid.
+constexpr bool kTouchContinuousOnChange = true;                     // TO VERIFY
+// REG_TOUCH_MODE 1 (one-shot): the reading comes at once when 1 is written, not after the
+// conversion time (REG_TOUCH_CHARGE, REG_TOUCH_SETTLE, REG_TOUCH_OVERSAMPLE).
+constexpr bool kTouchOneShotAtOnce = true;                          // TO VERIFY
+// REG_TOUCH_RZTHRESH: a touch is accepted when REG_TOUCH_RZ <= the threshold (lower is
+// more pressure); a lighter one reads as no touch.
+constexpr bool kTouchThresholdInclusive = true;                     // TO VERIFY
+// INT_TOUCH: raised when the panel is pressed (in every REG_TOUCH_MODE, at any pressure),
+// not at each reading while it stays pressed.
+constexpr bool kTouchInterruptOnPress = true;                       // TO VERIFY
+// REG_TOUCH_DIRECT_XY: the panel's ADC reading, the ideal panel's pixel in 10 bits (bit 31
+// set while not pressed); REG_TOUCH_DIRECT_Z1Z2 stays 0 (how REG_TOUCH_RZ comes from Z1 and
+// Z2 is not documented).
+constexpr bool kTouchDirectXyFromPixel = true;                      // TO VERIFY
+// Datasheet §4.7.7: in STANDBY and SLEEP (not PWRDOWN) a touch of the resistive panel holds
+// INT_N low, whatever the interrupt registers say; the engine takes no readings then (its
+// clock is gated) and sets no flags, so a press that began asleep raises no INT_TOUCH.
+constexpr bool kTouchWakesHostAsleep = true;                        // TO VERIFY
+
+// --- Pins (programmers guide REG_GPIO, REG_GPIOX) ------------------------------------------
+
+// REG_GPIO (legacy) bits 0, 1, 7 and REG_GPIOX bits 0, 1, 15 are the same pins (GPIO0, GPIO1,
+// DISP), and so for the _DIR registers: a write to one shows in the other. The reference
+// keeps them apart.
+constexpr bool kGpioLegacyAliasesGpiox = true;                      // TO VERIFY
 
 // --- State (arch §7.4) -----------------------------------------------------------------
 

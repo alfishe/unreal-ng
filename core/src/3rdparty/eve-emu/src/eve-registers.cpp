@@ -19,9 +19,9 @@ constexpr RegInfo kFt812Registers[kRegCount] = {
     {Reg::Frames,           0x302004, 0,          0xFFFFFFFF, kRo, RegEffect::None, "REG_FRAMES"},
     {Reg::Clock,            0x302008, 0,          0xFFFFFFFF, kRo | RegComputed, RegEffect::None, "REG_CLOCK"},
     {Reg::Frequency,        0x30200C, 60000000,   kFrequencyMask, 0, RegEffect::None, "REG_FREQUENCY"},
-    {Reg::RenderMode,       0x302010, 0,          0x1,        0, RegEffect::None, "REG_RENDERMODE"},
+    {Reg::RenderMode,       0x302010, 0,          0x1,        0, RegEffect::Snapshot, "REG_RENDERMODE"},
     {Reg::SnapY,            0x302014, 0,          0x7FF,      0, RegEffect::None, "REG_SNAPY"},
-    {Reg::Snapshot,         0x302018, 0,          0x1,        0, RegEffect::None, "REG_SNAPSHOT"},
+    {Reg::Snapshot,         0x302018, 0,          0x1,        0, RegEffect::Snapshot, "REG_SNAPSHOT"},
     {Reg::SnapFormat,       0x30201C, 0,          0x3F,       0, RegEffect::None, "REG_SNAPFORMAT"},
     {Reg::CpuReset,         0x302020, kCpuResetResetValue, 0x7, 0, RegEffect::CpuReset, "REG_CPURESET"},
     {Reg::TapCrc,           0x302024, 0,          0xFFFFFFFF, kRo, RegEffect::None, "REG_TAP_CRC"},
@@ -50,11 +50,11 @@ constexpr RegInfo kFt812Registers[kRegCount] = {
     {Reg::VolPb,            0x302080, 0xFF,       0xFF,       0, RegEffect::None, "REG_VOL_PB"},
     {Reg::VolSound,         0x302084, 0xFF,       0xFF,       0, RegEffect::None, "REG_VOL_SOUND"},
     {Reg::Sound,            0x302088, 0,          0xFFFF,     0, RegEffect::None, "REG_SOUND"},
-    {Reg::Play,             0x30208C, 0,          0x1,        0, RegEffect::Play, "REG_PLAY"},
-    {Reg::GpioDir,          0x302090, 0,          0xFF,       0, RegEffect::None, "REG_GPIO_DIR"},
-    {Reg::Gpio,             0x302094, 0,          0xFF,       0, RegEffect::None, "REG_GPIO"},
-    {Reg::GpioxDir,         0x302098, 0,          0xFFFF,     0, RegEffect::None, "REG_GPIOX_DIR"},
-    {Reg::Gpiox,            0x30209C, kGpioxResetValue, 0xFFFF, 0, RegEffect::None, "REG_GPIOX"},
+    {Reg::Play,             0x30208C, 0,          0xFF,       0, RegEffect::Play, "REG_PLAY"},
+    {Reg::GpioDir,          0x302090, 0,          0xFF,       0, RegEffect::Pins, "REG_GPIO_DIR"},
+    {Reg::Gpio,             0x302094, 0,          0xFF,       0, RegEffect::Pins, "REG_GPIO"},
+    {Reg::GpioxDir,         0x302098, 0,          0xFFFF,     0, RegEffect::Pins, "REG_GPIOX_DIR"},
+    {Reg::Gpiox,            0x30209C, kGpioxResetValue, 0xFFFF, 0, RegEffect::Pins, "REG_GPIOX"},
     {Reg::IntFlags,         0x3020A8, 0,          0xFF,       kRo | RegClearOnRead, RegEffect::None, "REG_INT_FLAGS"},
     {Reg::IntEn,            0x3020AC, 0,          0x1,        0, RegEffect::None, "REG_INT_EN"},
     {Reg::IntMask,          0x3020B0, 0xFF,       0xFF,       0, RegEffect::None, "REG_INT_MASK"},
@@ -64,15 +64,15 @@ constexpr RegInfo kFt812Registers[kRegCount] = {
     {Reg::PlaybackFreq,     0x3020C0, 8000,       0xFFFF,     0, RegEffect::None, "REG_PLAYBACK_FREQ"},
     {Reg::PlaybackFormat,   0x3020C4, 0,          0x3,        0, RegEffect::None, "REG_PLAYBACK_FORMAT"},
     {Reg::PlaybackLoop,     0x3020C8, 0,          0x1,        0, RegEffect::None, "REG_PLAYBACK_LOOP"},
-    {Reg::PlaybackPlay,     0x3020CC, 0,          0x1,        0, RegEffect::PlaybackPlay, "REG_PLAYBACK_PLAY"},
-    {Reg::PwmHz,            0x3020D0, 250,        0x3FFF,     0, RegEffect::None, "REG_PWM_HZ"},
-    {Reg::PwmDuty,          0x3020D4, 128,        0xFF,       0, RegEffect::None, "REG_PWM_DUTY"},
+    {Reg::PlaybackPlay,     0x3020CC, 0,          0xFF,       0, RegEffect::PlaybackPlay, "REG_PLAYBACK_PLAY"},
+    {Reg::PwmHz,            0x3020D0, 250,        0x3FFF,     0, RegEffect::Backlight, "REG_PWM_HZ"},
+    {Reg::PwmDuty,          0x3020D4, 128,        0xFF,       0, RegEffect::Backlight, "REG_PWM_DUTY"},
     {Reg::Macro0,           0x3020D8, 0,          0xFFFFFFFF, kDr, RegEffect::None, "REG_MACRO_0"},
     {Reg::Macro1,           0x3020DC, 0,          0xFFFFFFFF, kDr, RegEffect::None, "REG_MACRO_1"},
     {Reg::CmdRead,          0x3020F8, 0,          0xFFF,      0, RegEffect::CmdRead, "REG_CMD_READ"},
     {Reg::CmdWrite,         0x3020FC, 0,          0xFFF,      0, RegEffect::CmdWrite, "REG_CMD_WRITE"},
     {Reg::CmdDl,            0x302100, 0,          0x1FFF,     0, RegEffect::CmdDl, "REG_CMD_DL"},
-    {Reg::TouchMode,        0x302104, 3,          0x3,        0, RegEffect::None, "REG_TOUCH_MODE"},
+    {Reg::TouchMode,        0x302104, 3,          0x3,        0, RegEffect::TouchMode, "REG_TOUCH_MODE"},
     {Reg::TouchAdcMode,     0x302108, 1,          0x1,        0, RegEffect::None, "REG_TOUCH_ADC_MODE"},
     {Reg::TouchCharge,      0x30210C, 0x1770,     0xFFFF,     0, RegEffect::None, "REG_TOUCH_CHARGE"},
     {Reg::TouchSettle,      0x302110, 3,          0xF,        0, RegEffect::None, "REG_TOUCH_SETTLE"},
@@ -249,6 +249,9 @@ uint32_t RegReadValue(const EveChip& chip, const RegInfo& info)
         return CmdbSpace(chip);
     case Reg::PlaybackReadptr:
         return AudioReadPointer(chip);
+    case Reg::Gpio:
+    case Reg::Gpiox:
+        return PinRegisterValue(chip, info.reg);
     default:
         return LoadLe32(RegisterBytes(chip, info));
     }
@@ -288,6 +291,7 @@ void CommitRegister(EveChip& chip, const RegInfo& info, uint32_t oldValue)
         CoproKick(chip);
         break;
     case RegEffect::CmdRead:
+        DropTimingHold(chip); // the host sets the position (fault recovery)
         break;
     case RegEffect::CmdDl:
         chip.state.copro.displayListFull = 0;
@@ -297,7 +301,19 @@ void CommitRegister(EveChip& chip, const RegInfo& info, uint32_t oldValue)
             AudioStartEffect(chip);
         break;
     case RegEffect::PlaybackPlay:
-        AudioStartPlayback(chip);
+        AudioPlaybackWritten(chip, value);
+        break;
+    case RegEffect::Snapshot:
+        HostSnapshot(chip);
+        break;
+    case RegEffect::TouchMode:
+        TouchModeWritten(chip);
+        break;
+    case RegEffect::Pins:
+        PinsWritten(chip, info.reg, oldValue);
+        break;
+    case RegEffect::Backlight:
+        BacklightWritten(chip, value, oldValue);
         break;
     }
 }

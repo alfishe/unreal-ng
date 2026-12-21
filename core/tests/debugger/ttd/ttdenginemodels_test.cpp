@@ -385,7 +385,7 @@ TEST_F(TTDEngineModels_Fixture, Vdac2MemoryWrittenWhileRecording)
     for (uint32_t r = 0; r < Engine().Regions().size(); ++r)
         vdac2Regions += Engine().Regions()[r].ownerType == static_cast<uint16_t>(ttd::PeripheralId::Vdac2Memory) &&
                         !Engine().IsDeviceStateRegion(r);
-    ASSERT_EQ(vdac2Regions, 7u) << "RAM_G, DL0, DL1, REG, CMD, SPECIAL, INFLIGHT";
+    ASSERT_EQ(vdac2Regions, 8u) << "RAM_G, DL0, DL1, REG, CMD, SPECIAL, INFLIGHT, SCREENSHOT";
     // The chip's memory is in those regions only: its device blob is the 8-byte header, not a copy of it all
     for (uint32_t r = 0; r < Engine().Regions().size(); ++r)
         if (Engine().IsDeviceStateRegion(r) && Engine().Regions()[r].name.find("vdac2memory") != std::string::npos)

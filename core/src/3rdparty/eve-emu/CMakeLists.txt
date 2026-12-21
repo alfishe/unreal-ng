@@ -89,9 +89,23 @@ set(EVE_SOURCES
     src/eve-copro-mem.cpp
     src/eve-copro-matrix.cpp
     src/eve-copro-text.cpp
+    src/eve-copro-widgets.cpp
+    src/eve-copro-touch.cpp
+    src/eve-copro-calibrate.cpp
+    src/eve-pins.cpp
+    src/eve-touch.cpp
+    src/eve-copro-logo.cpp
     src/eve-copro-media.cpp
     src/eve-vdac4-3d.cpp
+    src/eve-copro-timing.cpp
+    src/eve-copro-inflate.cpp
+    src/eve-copro-image.cpp
+    src/eve-copro-jpeg.cpp
+    src/eve-copro-video.cpp
+    src/eve-copro-png.cpp
+    src/eve-jpeg.cpp
     src/eve-audio.cpp
+    src/eve-audio-synth.cpp
     src/eve-state.cpp
     src/eve-debug.cpp
     src/eve-decoders.cpp
@@ -200,5 +214,33 @@ if(EVE_BUILD_TOOLS)
             EVE_TESTDATA_DIR="${PROJECT_SOURCE_DIR}/testdata"
             EVE_TEST_OUTPUT_DIR="${PROJECT_BINARY_DIR}/profile")
         set_target_properties(eve-tests-profile PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+    endif()
+
+    # eve-script: runs a case script (tools/oracle format) on eve-emu and writes its outputs
+    if(TARGET eve-test-miniz)
+        add_executable(eve-script tools/script/eve-script.cpp tests/eve-test-host.cpp)
+        target_link_libraries(eve-script PRIVATE eve-emu eve-test-miniz)
+        target_include_directories(eve-script PRIVATE ${PROJECT_SOURCE_DIR}/tests ${PROJECT_SOURCE_DIR}/src)
+        target_compile_options(eve-script PRIVATE ${EVE_WARNING_FLAGS})
+        target_compile_definitions(eve-script PRIVATE EVE_TESTDATA_DIR="${PROJECT_SOURCE_DIR}/testdata")
+    endif()
+
+    # eve-scene-bench: how fast a still game scene is composed (tools/scene; bt8xx-scene-bench
+    # is the same measurement on the vendor DLL, a Windows program built separately)
+    if(TARGET eve-test-miniz)
+        add_executable(eve-scene-bench tools/scene/eve-scene-bench.cpp tests/eve-test-host.cpp)
+        target_link_libraries(eve-scene-bench PRIVATE eve-emu eve-test-miniz)
+        target_include_directories(eve-scene-bench PRIVATE ${PROJECT_SOURCE_DIR}/tests ${PROJECT_SOURCE_DIR}/src
+            ${PROJECT_SOURCE_DIR}/tools/scene)
+        target_compile_options(eve-scene-bench PRIVATE ${EVE_WARNING_FLAGS})
+        target_compile_definitions(eve-scene-bench PRIVATE EVE_TESTDATA_DIR="${PROJECT_SOURCE_DIR}/testdata")
+    endif()
+
+    # eve-firmware: the same scripts on the real coprocessor firmware (local images, see the tool)
+    enable_language(C)
+    add_executable(eve-firmware tools/firmware/eve-firmware.c)
+    set_target_properties(eve-firmware PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
+    if(NOT MSVC)
+        target_compile_options(eve-firmware PRIVATE -Wall -Wextra -Wshadow -Wconversion -Werror)
     endif()
 endif()

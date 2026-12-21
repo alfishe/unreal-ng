@@ -27,13 +27,10 @@ constexpr int kSineTerms = 12;
 
 enum Coefficient { kA = 0, kB = 1, kC = 2, kD = 3, kE = 4, kF = 5 };
 
-int32_t Saturate32(int64_t v)
+// The firmware's words: what does not fit 32 bits is lost.
+int32_t Wrap32(int64_t v)
 {
-    if (v > INT32_MAX)
-        return INT32_MAX;
-    if (v < INT32_MIN)
-        return INT32_MIN;
-    return static_cast<int32_t>(v);
+    return static_cast<int32_t>(static_cast<uint32_t>(static_cast<uint64_t>(v)));
 }
 
 // a x b in 16.16, rounded down (BT8XX, golden case matrix-combined).
@@ -43,10 +40,10 @@ int64_t FixedMul(int64_t a, int64_t b)
     return p >> kFixedBits;
 }
 
-// a / b in 16.16, truncated toward zero.
-int64_t FixedDiv(int64_t a, int64_t b)
+// 1 / b in 16.16 by the firmware's muldiv (also for a b of 0 or 1, where it does not fit).
+int32_t FixedInverse(int32_t b)
 {
-    return b == 0 ? 0 : (a * kFixedUnit) / b;
+    return FirmwareMulDivRun(kFixedOne, kFixedOne, b).value;
 }
 
 // sin of an angle in [0, pi/2] by its Taylor series: only +, -, x, / of IEEE doubles, so
@@ -94,13 +91,15 @@ void SinCos(uint32_t angle, int64_t& sine, int64_t& cosine)
 void PreMultiply(int32_t* m, int64_t na, int64_t nb, int64_t nc, int64_t nd, int64_t ne, int64_t nf)
 {
     const int64_t a = m[kA], b = m[kB], c = m[kC], d = m[kD], e = m[kE], f = m[kF];
-    m[kA] = Saturate32(FixedMul(na, a) + FixedMul(nb, d));
-    m[kB] = Saturate32(FixedMul(na, b) + FixedMul(nb, e));
-    m[kC] = Saturate32(FixedMul(na, c) + FixedMul(nb, f) + nc);
-    m[kD] = Saturate32(FixedMul(nd, a) + FixedMul(ne, d));
-    m[kE] = Saturate32(FixedMul(nd, b) + FixedMul(ne, e));
-    m[kF] = Saturate32(FixedMul(nd, c) + FixedMul(ne, f) + nf);
+    m[kA] = Wrap32(FixedMul(na, a) + FixedMul(nb, d));
+    m[kB] = Wrap32(FixedMul(na, b) + FixedMul(nb, e));
+    m[kC] = Wrap32(FixedMul(na, c) + FixedMul(nb, f) + nc);
+    m[kD] = Wrap32(FixedMul(nd, a) + FixedMul(ne, d));
+    m[kE] = Wrap32(FixedMul(nd, b) + FixedMul(ne, e));
+    m[kF] = Wrap32(FixedMul(nd, c) + FixedMul(ne, f) + nf);
 }
+
+} // namespace
 
 uint32_t TransformWord(uint32_t index, int32_t value16)
 {
@@ -110,7 +109,34 @@ uint32_t TransformWord(uint32_t index, int32_t value16)
     return ((kOpTransformA + index) << kOpcodeShiftDl) | (static_cast<uint32_t>(v) & mask);
 }
 
-} // namespace
+void MatrixLoadIdentity(int32_t* m)
+{
+    for (uint32_t i = 0; i < kMatrixSize; ++i)
+        m[i] = 0;
+    m[kA] = kFixedOne;
+    m[kE] = kFixedOne;
+}
+
+void MatrixScale(int32_t* m, int32_t sx, int32_t sy)
+{
+    PreMultiply(m, FixedInverse(sx), 0, 0, 0, FixedInverse(sy), 0);
+}
+
+void MatrixTranslate(int32_t* m, int32_t tx, int32_t ty)
+{
+    // Inverse of a translation by (tx, ty).
+    PreMultiply(m, kFixedUnit, 0, -int64_t{tx}, 0, kFixedUnit, -int64_t{ty});
+}
+
+bool QueueMatrixWords(EveChip& chip)
+{
+    // F first, A last (golden case cmd-matrix).
+    const int32_t* m = chip.state.copro.matrix;
+    for (uint32_t i = kMatrixSize; i-- > 0;)
+        if (!QueueDlWord(chip, TransformWord(i, m[i])))
+            return false;
+    return true;
+}
 
 bool MatrixBegin(EveChip& chip)
 {
@@ -119,26 +145,14 @@ bool MatrixBegin(EveChip& chip)
     switch (c.command)
     {
     case kCmdLoadidentity:
-        for (uint32_t i = 0; i < kMatrixSize; ++i)
-            m[i] = 0;
-        m[kA] = kFixedOne;
-        m[kE] = kFixedOne;
+        MatrixLoadIdentity(m);
         return true;
     case kCmdTranslate:
-    {
-        // Inverse of a translation by (tx, ty).
-        const int64_t tx = static_cast<int32_t>(c.params[0]);
-        const int64_t ty = static_cast<int32_t>(c.params[1]);
-        PreMultiply(m, kFixedUnit, 0, -tx, 0, kFixedUnit, -ty);
+        MatrixTranslate(m, static_cast<int32_t>(c.params[0]), static_cast<int32_t>(c.params[1]));
         return true;
-    }
     case kCmdScale:
-    {
-        const int64_t sx = static_cast<int32_t>(c.params[0]);
-        const int64_t sy = static_cast<int32_t>(c.params[1]);
-        PreMultiply(m, FixedDiv(kFixedUnit, sx), 0, 0, 0, FixedDiv(kFixedUnit, sy), 0);
+        MatrixScale(m, static_cast<int32_t>(c.params[0]), static_cast<int32_t>(c.params[1]));
         return true;
-    }
     case kCmdRotate:
     {
         // Clockwise on the screen (y down); its inverse turns back.
@@ -148,10 +162,7 @@ bool MatrixBegin(EveChip& chip)
         return true;
     }
     case kCmdSetmatrix:
-        // F first, A last (golden case cmd-matrix).
-        for (uint32_t i = kMatrixSize; i-- > 0;)
-            if (!QueueDlWord(chip, TransformWord(i, m[i])))
-                return false;
+        QueueMatrixWords(chip);
         return false; // emitted as its cost elapses
     case kCmdGetmatrix:
         for (uint32_t i = 0; i < kMatrixSize; ++i)

@@ -133,3 +133,114 @@ antialiasing table, the fill and wrap rules. That rules out the fixed-function b
 of a graphics API and needs integer compute shaders (Metal, Vulkan, D3D12), with this CPU
 path as the fallback and as the reference the GPU output is compared with. Worth it only
 if threads are not enough: at 4.5x real time on one core, they probably are.
+
+## 6. Against Bridgetek's emulator
+
+`tools/scene` composes still game scenes, frozen from the captures (display list, registers,
+`RAM_G`), over and over in both emulators. `eve-scene-bench` draws every line of every
+frame on one thread, with no lines kept, which is the worst case for this library.
+`bt8xx-scene-bench` drives `bt8xxemu.dll` 5.1.26 from the EVE Emulator package. That DLL
+draws on its own threads against the wall clock and never draws faster than the screen
+refresh, so its best possible figure is 1.00x. The bench swaps the display list again all
+the time so that the DLL redraws every frame. Both benches report frames per second against
+the chip's 59.08 Hz at 1024 x 768, and the CPU time spent per frame.
+
+Windows 10, AMD Ryzen Threadripper PRO 3975WX (32 cores), machine otherwise idle, 10 s per
+run, release builds:
+
+| Scene | eve-emu, one thread | bt8xxemu, one graphics thread | bt8xxemu, multithreaded |
+|---|---|---|---|
+| R-Type play, frame 6000 | 125.7 fps, 2.13x, 8.0 ms/frame | 59.1 fps, 1.00x, 9.4 ms CPU/frame | 59.1 fps, 1.00x, 2.0 ms CPU/frame |
+| R-Type play, frame 15000 | 121.0 fps, 2.05x, 8.3 ms/frame | 59.1 fps, 1.00x, 9.6 ms CPU/frame | 59.1 fps, 1.00x, 6.1 ms CPU/frame |
+| Zuma play, frame 9000 | 352.6 fps, 5.97x, 2.8 ms/frame | 58.9 fps, 1.00x, 12.6 ms CPU/frame | 59.1 fps, 1.00x, 6.5 ms CPU/frame |
+| Zuma play, frame 14000 | 193.5 fps, 3.27x, 5.2 ms/frame | **57.1 fps, 0.97x**, 17.3 ms CPU/frame | 59.1 fps, 1.00x, 37.5 ms CPU/frame (2.2 cores) |
+
+- On an idle 32-core workstation the DLL just keeps up with the chip, at the cap of its
+  pacing, and with one graphics thread it falls behind on the heavier Zuma scene. Composing
+  the same frames, this library has two to six times real time to spare on one thread,
+  before the kept lines, which skip most of a game's screen in normal use.
+- The CPU time per frame is not comparable 1:1: the DLL's figure includes its own idle and
+  pacing threads, and its multithreaded mode spreads one frame over several cores (2.2
+  cores on the heavy Zuma scene).
+- On a busy machine the difference grows: on a shared 44-core Xeon E5-2696 v4 server
+  under other load, the DLL fell to 0.39-0.69x real time, while this library stayed at
+  1.05-2.04x.
+- Both benches compare their last picture with the one stored with the scene. Where the
+  DLL finished the frame, its count of different pixels is exactly this library's count, for
+  example 85 389 on R-Type 15000 and none on Zuma 14000. Sometimes the DLL returns a frame
+  caught in the middle of drawing instead: 779 216 pixels off on Zuma 14000 with one
+  graphics thread, and 775 272 on Zuma 9000 multithreaded.
+
+## 7. Points, lines and BORDER rows (2026-12-20)
+
+Scenes frozen from the three play captures (`eve-replay --scene N DIR`), composed with
+`eve-scene-bench` (every line drawn, one thread), the builds before and after run in turns on
+the same loaded Apple M1 Ultra; frames per second, two or three runs each:
+
+| Scene | Before | After |
+|---|---|---|
+| HoMM2 play, frame 16000 | 86 | 180-192 |
+| HoMM2 play, frame 8000 | 1 050 | 1 285 |
+| Zuma play, frame 9000 | 660 | 775 |
+| Zuma play, frame 14000 | 390 | 420 |
+| R-Type play, frames 6000 and 15000 | 700, 665 | the same |
+
+- The HoMM2 scene spent about 85 % of its time on points, shaded pixel by pixel (`Shade`,
+  `DrawPoint`, `AntialiasAlpha`). A point's or a line's row, and a rectangle's rounded ends,
+  now go through the pipeline as runs of texels each with its own coverage (`BlendSpan`, the
+  SIMD default blend); a pixel of no coverage is still left alone (no tag, no stencil). With
+  `rasterSpanFill` off they are drawn pixel by pixel; `PointAndLineRowsMatchPixelByPixel`
+  compares the two.
+- NEAREST rows under BORDER (the fast axis-aligned path): x' moves one way, so the texels
+  outside the layout are a run at each end, cut off first; the middle is decoded with no bounds
+  check. Zuma's scaled PALETTED4444 sprites are most of its drawing.
+- Every scene's picture is the same as before; the six replays check every picture.
+- Then a point's full core: `FullCoverageBelow(radius)` is the squared distance under which
+  the antialias table is full (checked against the table for radii 1 ... 8191); each row's
+  core is found with one square root and filled at once, the rest of the row asks for its
+  coverage, with no square root inside the core. HoMM2 frame 16000: 185 -> 365 fps, 4.2x the
+  86 it started from.
+- NEAREST under a rotated matrix with BORDER on both axes: x' and y' each move one way, so
+  the pixels inside the layout are one run; the ends are cut off first and the middle needs no
+  bounds checks (`RotatedFastPathMatchesTheGeneralPath`). Zuma frame 14000: 449 -> 490 fps.
+- Tried and dropped: the transparent ends of a span drawn as `DrawTransparentSpan` (tag only)
+  instead of through the SIMD blend: 4-8 % slower on Zuma and HoMM2, the one blend over the
+  whole span is cheaper than splitting it.
+
+Without the picture hashing, the play captures replay at 12.6x (Zuma), 18.6x (HoMM2) and 22x
+(R-Type) real time on this machine before these changes; the replays with hashing at about 3x
+are bound by the hash.
+
+## 8. Kept magnified rows, the opaque blend (2026-12-20)
+
+The R-Type scenes frozen for §7 do not show the game: their pictures differ from the capture
+in 85 389 pixels, and 88 % of their bitmap spans fall outside their layouts (transparent),
+where the replayed capture has none. R-Type is measured on the capture itself from here on.
+
+On the play capture (frames 14000 ... 16000, `eve-replay-profile`) R-Type's drawing is
+PALETTED4444 NEAREST scaled by A = E = 96 (2.67x) and 160 (1.6x): the texel decode 35 %, the
+blend 24 %, the walk, clear and output 27 %. A line is ~1 200 pixels in ~6 spans.
+
+- A bitmap magnified vertically (|E| below 1.0) samples the same texel row on neighbouring
+  lines. The k-th such span of a line keeps its decoded texels (`DecodedSpan`, 16 slots);
+  the next line's k-th span reuses them when the row, its format, the palette source, the
+  first sample, the step, the count, the layout width and the wrap are equal and RAM_G was
+  not written since. 53 % of R-Type's pixels come from the line before; its decode fell from
+  1 148 to 438 ms over those frames. `MagnifiedRowsKeptFromTheLineBeforeMatchTheGeneralPath`
+  covers a write in the middle of a frame and a span that differs from its slot's last one in
+  any single field of the key (each field removed from the comparison fails it).
+- The NEON source-alpha blend tests eight texels for all-transparent or all-opaque before
+  deinterleaving: an opaque texel is its bytes reversed (`vrev32q_u8`), no `vld4` / `vst4`.
+
+Whole replays without hashing, the process's cycles and instructions (`/usr/bin/time -l`,
+which a loaded machine does not distort as much as time), before and after, two runs each:
+
+| Capture | Cycles before | Cycles after | Instructions before | Instructions after |
+|---|---|---|---|---|
+| R-Type play | 52.0-54.2 G | 46.7-47.5 G | 249.5 G | 212.8 G |
+| Zuma play | 54.6-56.0 G | 51.1-51.4 G | 257.3 G | 240.0 G |
+| HoMM2 play | 36.0-36.8 G | 35.8-36.4 G | 176.7 G | 175.4 G |
+
+For comparison, the library as vendored in unreal-ng (eve-emu `262b3f7`, 2026-10-03) replays
+these captures at 14.2x (R-Type), 13.6x (Zuma) and 20.6x (HoMM2) real time in CPU time on the
+same machine; this version at 24.8x, 15.2x and 28.5x before §8.

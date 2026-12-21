@@ -142,19 +142,14 @@ void OutputPortraitLine(EveChip& chip, uint32_t logicalLine, const uint8_t* colo
 
 using namespace EveLib;
 
-extern "C" {
-
-void EveSetOutput(EveChip* chip, uint32_t* framebuffer, uint32_t stridePixels, uint32_t widthCapacity,
-                  uint32_t heightCapacity, int drawing)
+namespace
 {
-    CatchUp(*chip);
-    EveSetOutputAfterLoad(chip, framebuffer, stridePixels, widthCapacity, heightCapacity, drawing);
-}
 
-void EveSetOutputAfterLoad(EveChip* chip, uint32_t* framebuffer, uint32_t stridePixels, uint32_t widthCapacity,
-                           uint32_t heightCapacity, int drawing)
+// The new buffer, size and drawing flag; the kept lines go with the old buffer, and the
+// renderer finishes with the old buffer first
+void SwitchOutput(EveChip* chip, uint32_t* framebuffer, uint32_t stridePixels, uint32_t widthCapacity,
+                  uint32_t heightCapacity, int on)
 {
-    const int on = (drawing != 0 && framebuffer != nullptr) ? 1 : 0;
     if (framebuffer != chip->framebuffer || stridePixels != chip->stridePixels || widthCapacity != chip->widthCapacity ||
         heightCapacity != chip->heightCapacity || on != chip->drawing)
     {
@@ -167,7 +162,29 @@ void EveSetOutputAfterLoad(EveChip* chip, uint32_t* framebuffer, uint32_t stride
     chip->stridePixels = stridePixels;
     chip->widthCapacity = widthCapacity;
     chip->heightCapacity = heightCapacity;
-    chip->drawing = (drawing != 0 && framebuffer != nullptr) ? 1 : 0;
+}
+
+} // namespace
+
+extern "C" {
+
+void EveSetOutput(EveChip* chip, uint32_t* framebuffer, uint32_t stridePixels, uint32_t widthCapacity,
+                  uint32_t heightCapacity, int drawing)
+{
+    // The lines due are drawn before the drawing flag changes (REG_TAG, the line costs, as
+    // drawing was), but into the new buffer: the host may have freed the old one already.
+    const int on = (drawing != 0 && framebuffer != nullptr) ? 1 : 0;
+    SwitchOutput(chip, framebuffer, stridePixels, widthCapacity, heightCapacity, on);
+    CatchUp(*chip);
+    chip->drawing = on;
+}
+
+void EveSetOutputAfterLoad(EveChip* chip, uint32_t* framebuffer, uint32_t stridePixels, uint32_t widthCapacity,
+                           uint32_t heightCapacity, int drawing)
+{
+    const int on = (drawing != 0 && framebuffer != nullptr) ? 1 : 0;
+    SwitchOutput(chip, framebuffer, stridePixels, widthCapacity, heightCapacity, on);
+    chip->drawing = on;
 }
 
 } // extern "C"

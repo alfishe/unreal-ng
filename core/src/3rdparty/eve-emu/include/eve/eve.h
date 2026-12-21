@@ -74,6 +74,59 @@ uint64_t EveClocksToNextEvent(const EveChip* chip);
 uint32_t EveSystemClockHz(const EveChip* chip); /* 0 while stopped */
 uint64_t EveTotalClocks(const EveChip* chip);   /* since creation; not REG_CLOCK */
 
+/* How long coprocessor work takes. INSTANT (the default): every command completes as soon
+   as it is in the ring. FIRMWARE: each step takes the system clocks the FT81x firmware
+   spends on it (one firmware instruction per clock), and REG_CMD_READ, REG_CMDB_SPACE and
+   INT_CMDEMPTY move when it is done. Host configuration, not saved with the state. */
+typedef enum EveCoprocessorTiming
+{
+    EVE_COPRO_TIMING_INSTANT = 0,
+    EVE_COPRO_TIMING_FIRMWARE = 1
+} EveCoprocessorTiming;
+void EveSetCoprocessorTiming(EveChip* chip, EveCoprocessorTiming timing);
+
+/* --- Touch ------------------------------------------------------------------------- */
+
+/* The resistive touch panel, an ideal one: pressed at pixel (x, y) of the screen as wired,
+   with pressure (REG_TOUCH_RZ, 0 = the firmest; a touch above REG_TOUCH_RZTHRESH reads as
+   none), or released. REG_TOUCH_RAW_XY reads the pixel, REG_TOUCH_SCREEN_XY the pixel
+   through REG_TOUCH_TRANSFORM_A ... F. REG_TOUCH_TAG_XY and REG_TOUCH_TAG follow when the
+   scan draws the line of that point (not while EveSetOutput's drawing is 0). REG_TOUCH_MODE
+   decides when the panel is read: 3 (continuous, the default) at each call and each frame,
+   2 at each frame, 1 when the host writes 1 to it, 0 never. A press raises INT_TOUCH,
+   each reading INT_CONVCOMPLETE, a new REG_TOUCH_TAG INT_TAG. The touch registers keep what
+   the host writes to them until the first call. CMD_CALIBRATE takes its taps from the panel
+   (hold each 4 frames or more). Saved with the state. */
+void EveSetTouch(EveChip* chip, int32_t x, int32_t y, uint32_t pressure);
+void EveReleaseTouch(EveChip* chip);
+
+/* --- Pins and backlight -------------------------------------------------------------- */
+
+/* The chip's pins as a board sees them, in REG_GPIOX's layout: GPIO0 ... GPIO3 in bits 0-3,
+   DISP in bit 15 (REG_GPIO's bits 0, 1 and 7 are GPIO0, GPIO1 and DISP: writing either
+   register sets both). A pin is an output when its REG_GPIOX_DIR bit is 1: its level is the
+   one written; an input reads the board's level (EveSetPinInputs). The backlight is
+   REG_PWM_DUTY (0: off ... 128: full) at REG_PWM_HZ (250 ... 10000), as written. changes
+   counts the writes that changed a direction, an output level or the backlight: a host
+   polls it to redraw its LED or panel only when needed. */
+#define EVE_PIN_GPIO0 0x0001u
+#define EVE_PIN_GPIO1 0x0002u
+#define EVE_PIN_GPIO2 0x0004u
+#define EVE_PIN_GPIO3 0x0008u
+#define EVE_PIN_DISP 0x8000u
+typedef struct EvePins
+{
+    uint32_t direction;     /* EVE_PIN_* bits: 1 = output */
+    uint32_t level;         /* EVE_PIN_* bits: 1 = high */
+    uint32_t backlightDuty; /* REG_PWM_DUTY */
+    uint32_t backlightHz;   /* REG_PWM_HZ */
+    uint64_t changes;
+} EvePins;
+void EveGetPins(const EveChip* chip, EvePins* out);
+/* The board's levels (EVE_PIN_* bits) on the pins that are inputs; 0 until set. Host
+   configuration, not saved with the state, kept across EveReset. */
+void EveSetPinInputs(EveChip* chip, uint32_t levels);
+
 /* --- Outputs ----------------------------------------------------------------------- */
 
 int EveIntAsserted(const EveChip* chip); /* INT_N low */
@@ -130,6 +183,17 @@ void EveFramesBarrierTo(EveChip* chip, uint64_t frameEnds);
 /* Frame ends queued for the renderer since asynchronous drawing started (0 when off) */
 uint64_t EveQueuedFrameEnds(const EveChip* chip);
 
+/* Sound: the mix of the sound effect (REG_SOUND, REG_PLAY, REG_VOL_SOUND) and the sample
+   playback (REG_PLAYBACK_*, REG_VOL_PB) as signed 16-bit mono samples at
+   EVE_AUDIO_SAMPLE_RATE, made as time moves. Off until the host gives a capacity in samples
+   (0 turns it off again); when the host reads less than comes, the oldest samples are
+   dropped. The engine itself always runs: REG_PLAY, REG_PLAYBACK_PLAY,
+   REG_PLAYBACK_READPTR and the interrupts follow it with the output on or off. Host
+   configuration, not saved with the state. */
+#define EVE_AUDIO_SAMPLE_RATE 48000
+int EveSetAudioOutput(EveChip* chip, size_t capacitySamples); /* 0 = ok */
+size_t EveReadAudio(EveChip* chip, int16_t* samples, size_t maxSamples); /* oldest first */
+
 /* --- State ------------------------------------------------------------------------- */
 
 size_t EveStateSize(const EveChip* chip);          /* fixed for the chip's lifetime */
@@ -138,7 +202,7 @@ int EveLoadState(EveChip* chip, const void* in, size_t size); /* 0 = ok */
 
 typedef struct EveRegion
 {
-    const char* name; /* "RAM_G", "DL0", "DL1", "REG", "CMD", "SPECIAL", "INFLIGHT"; VDAC4: "VDAC4_3D" */
+    const char* name; /* "RAM_G", "DL0", "DL1", "REG", "CMD", "SPECIAL", "SCREENSHOT", "INFLIGHT"; VDAC4: "VDAC4_3D" */
     uint8_t* base;
     size_t size;
     const uint64_t* dirty; /* one bit per 4 KB page */

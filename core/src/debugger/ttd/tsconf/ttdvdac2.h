@@ -50,9 +50,10 @@ public:
     bool TTDLoadStateWithoutRegions(const uint8_t* state, size_t size) override;
 
 private:
-    static constexpr size_t kMaxRegions = 7;   ///< RAM_G, DL0, DL1, REG, CMD, SPECIAL, INFLIGHT
+    static constexpr size_t kMaxRegions = 8;   ///< RAM_G, DL0, DL1, REG, CMD, SPECIAL, INFLIGHT, SCREENSHOT
     EveHostCard& _card;
     TTDRegionTracker _trackers[kMaxRegions];
+    size_t _chipIndex[kMaxRegions] = {};       ///< the chip's region index of each tracker
     size_t _regionCount = 0;
     bool _armed = false;
 };

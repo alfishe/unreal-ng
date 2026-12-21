@@ -33,8 +33,10 @@ uint8_t StencilResult(uint8_t op, uint8_t value, uint8_t reference)
     case kStencilZero: return 0;
     case kStencilKeep: return value;
     case kStencilReplace: return reference;
-    case kStencilIncr: return value == kChannelMax ? value : static_cast<uint8_t>(value + 1);
-    case kStencilDecr: return value == 0 ? value : static_cast<uint8_t>(value - 1);
+    case kStencilIncr:
+        return value == kChannelMax && !kStencilCountWraps ? value : static_cast<uint8_t>(value + 1);
+    case kStencilDecr:
+        return value == 0 && !kStencilCountWraps ? value : static_cast<uint8_t>(value - 1);
     case kStencilInvert: return static_cast<uint8_t>(~value);
     case kStencilIncrWrap: return kStencilWrapOps ? static_cast<uint8_t>(value + 1) : value;
     case kStencilDecrWrap: return kStencilWrapOps ? static_cast<uint8_t>(value - 1) : value;

@@ -225,41 +225,55 @@ Rgba Texel(const LineRun& run, const BitmapHandle& h, uint32_t base, uint32_t st
     case kFormatTextVga:
     {
         // A set glyph pixel takes the VGA color of the attribute's low nibble, opaque; the
-        // rest is transparent; the high nibble has no effect (BT8XX, golden cases
-        // format-text*).
-        constexpr uint32_t kForegroundMask = 0xF;
+        // others that of the high nibble, transparent: seen only with a blend function that
+        // does not use the source's alpha (BT8XX, golden cases format-text*, text-layouts).
+        constexpr uint32_t kColorMask = 0xF, kBackgroundShift = 4;
         const uint32_t cell = base + (y / kTextVgaHeight) * stride + (x / kTextCell) * kTextVgaCellBytes;
         const uint32_t character = ReadByte(chip, cell);
         const Rgba glyph = Glyph(chip, run.handles, kFont8x16, character, x % kTextCell, y % kTextVgaHeight, kTextVgaHeight);
-        return glyph.a != 0 ? VgaColor(ReadByte(chip, cell + 1) & kForegroundMask) : kTransparent;
+        const uint32_t attribute = ReadByte(chip, cell + 1);
+        Rgba color = VgaColor((glyph.a != 0 ? attribute : attribute >> kBackgroundShift) & kColorMask);
+        color.a = glyph.a;
+        return color;
     }
     case kFormatBargraph:
         // Opaque if the byte at x is less than y [PG §4.7].
-        return ReadByte(chip, base + x) < y ? Luminance(kChannelMax) : kTransparent;
+        return Luminance(ty > static_cast<int32_t>(ReadByte(chip, base + x)) ? kChannelMax : 0);
     default:
         return kTransparent;
     }
+}
+
+// REPEAT: the coordinate's low bits. The PG wants a power of two for the layout's side; with
+// any other the texels that the mask leaves out are never seen (BT8XX).
+template <typename Coordinate>
+Coordinate Repeat(Coordinate value, int32_t side)
+{
+    return value & (side - 1);
 }
 
 // Texel with the wrap mode applied; BORDER outside the layout is transparent.
 Rgba WrappedTexel(const LineRun& run, const BitmapHandle& h, uint32_t base, uint32_t stride, uint32_t layoutWidth,
                   uint32_t layoutHeight, int32_t tx, int32_t ty)
 {
-    // A BARGRAPH bitmap is 256 texels high whatever its layout says (BT8XX, golden case
-    // format-text-bargraph).
-    constexpr uint32_t kBargraphHeight = 256;
-    if (h.format == kFormatBargraph)
-        layoutHeight = kBargraphHeight;
+    // The text formats count their layout's height in rows of characters; a BARGRAPH has
+    // neither top nor bottom (nor does it repeat), whatever its layout says (BT8XX, golden case text-layouts).
+    if (h.format == kFormatText8x8)
+        layoutHeight *= kText8x8Height;
+    else if (h.format == kFormatTextVga)
+        layoutHeight *= kTextVgaHeight;
     if (layoutWidth == 0 || layoutHeight == 0)
         return kTransparent;
     const int32_t w = static_cast<int32_t>(layoutWidth);
     const int32_t hgt = static_cast<int32_t>(layoutHeight);
     if (h.wrapX)
-        tx = ((tx % w) + w) % w;
+        tx = Repeat(tx, w);
     else if (tx < 0 || tx >= w)
         return kTransparent;
+    if (h.format == kFormatBargraph)
+        return Texel(run, h, base, stride, tx, ty);
     if (h.wrapY)
-        ty = ((ty % hgt) + hgt) % hgt;
+        ty = Repeat(ty, hgt);
     else if (ty < 0 || ty >= hgt)
         return kTransparent;
     return Texel(run, h, base, stride, tx, ty);
@@ -403,6 +417,17 @@ bool DefaultPipeline(const GraphicsContext& ctx)
 }
 
 // Palette of the line run, decoded once per line (memory does not change during a line).
+// Whether a palette at `source` lies in RAM_G (decoded palettes are kept across lines only then)
+// (PALETTE_SOURCE `source`; on VDAC4 PALETTED8's ARGB8888 entries start at Vdac4PaletteBase)
+bool PaletteInRamG(const EveChip& chip, uint32_t source, uint8_t format)
+{
+    if (chip.vdac4 && format == kFormatPaletted8)
+        return static_cast<uint64_t>(Vdac4PaletteBase(source)) + kPalette32Bytes * kPaletteEntries <= chip.ramGLimit;
+    if (format == kFormatPaletted8)
+        return static_cast<uint64_t>(source) + kPalette32Bytes * (kPaletteEntries - 1) + 1 <= chip.ramGLimit;
+    return static_cast<uint64_t>(source) + kPalette16Bytes * kPaletteEntries <= chip.ramGLimit;
+}
+
 const uint32_t* LinePalette(LineRun& run, uint8_t format)
 {
     EveChip& chip = *run.chip;
@@ -447,7 +472,7 @@ const uint32_t* LinePalette(LineRun& run, uint8_t format)
     {
         // One byte per entry, 4 bytes apart (PALETTE_SOURCE's offset picks the channel
         // byte), in every channel: Rgba{v, v, v, v} as the general path samples it
-        const bool inRamG = static_cast<uint64_t>(source) + kPalette32Bytes * (kPaletteEntries - 1) + 1 <= chip.ramGLimit;
+        const bool inRamG = PaletteInRamG(chip, source, format);
         for (uint32_t i = 0; i < kPaletteEntries; ++i)
         {
             const uint32_t v = inRamG ? chip.regions[RegionRamG].base[source + kPalette32Bytes * i]
@@ -462,7 +487,7 @@ const uint32_t* LinePalette(LineRun& run, uint8_t format)
     }
     // The 16-bit decode tables hold exactly Pack(Direct(v, layout)) for every v
     const uint32_t* table = TableFor(format == kFormatPaletted565 ? kFormatRgb565 : kFormatArgb4);
-    const bool inRamG = static_cast<uint64_t>(source) + kPalette16Bytes * kPaletteEntries <= chip.ramGLimit;
+    const bool inRamG = PaletteInRamG(chip, source, format);
     if (inRamG)
     {
         const uint8_t* p = chip.regions[RegionRamG].base + source;
@@ -520,16 +545,18 @@ void DecodeSpanWith(uint32_t* out, uint32_t count, int64_t sx, int64_t a, int32_
     if (wrapX)
     {
         // REPEAT, in pieces whose texel columns stay inside one repetition of the row [base, base + width): there the
-        // wrapped column is the column less base, the same as the wrap of each pixel's own column, without a division
-        // per pixel. Columns that could leave int32 (never for the display list's coordinates) take the plain loop
+        // wrapped column is the column less base, the same as the wrap of each pixel's own column. Only for a width
+        // that is a power of two: Repeat masks the column, which is a repetition only then. Columns that could leave
+        // int32 (never for the display list's coordinates) take the plain loop
         constexpr int64_t kSafe = int64_t{1} << 38;
         const int64_t sxLast = sx + static_cast<int64_t>(count == 0 ? 0 : count - 1) * a;
-        if (sx > -kSafe && sx < kSafe && sxLast > -kSafe && sxLast < kSafe)
+        const bool powerOfTwo = width > 0 && (width & (width - 1)) == 0;
+        if (powerOfTwo && sx > -kSafe && sx < kSafe && sxLast > -kSafe && sxLast < kSafe)
         {
             for (uint32_t i = 0; i < count;)
             {
                 const int32_t tx = static_cast<int32_t>(sx >> kFixedShift);
-                const int64_t base = tx - ((tx % width) + width) % width;
+                const int64_t base = tx - Repeat(tx, width);
                 uint64_t n = count - i;
                 if (a > 0)
                 {
@@ -549,16 +576,25 @@ void DecodeSpanWith(uint32_t* out, uint32_t count, int64_t sx, int64_t a, int32_
         for (uint32_t i = 0; i < count; ++i, sx += a)
         {
             int32_t tx = static_cast<int32_t>(sx >> kFixedShift);
-            tx = ((tx % width) + width) % width;
+            tx = Repeat(tx, width);
             out[i] = fetch(static_cast<uint32_t>(tx));
         }
         return;
     }
-    for (uint32_t i = 0; i < count; ++i, sx += a)
-    {
-        const int32_t tx = static_cast<int32_t>(sx >> kFixedShift);
-        out[i] = (tx >= 0 && tx < width) ? fetch(static_cast<uint32_t>(tx)) : 0;
-    }
+    // BORDER: x' moves one way (by A), so the texels outside the layout are a run at each
+    // end; the middle needs no bounds check
+    const auto inside = [&](uint32_t i) {
+        const int32_t tx = static_cast<int32_t>((sx + a * static_cast<int64_t>(i)) >> kFixedShift);
+        return tx >= 0 && tx < width;
+    };
+    uint32_t begin = 0, end = count;
+    while (begin < end && !inside(begin))
+        out[begin++] = 0;
+    while (end > begin && !inside(end - 1))
+        out[--end] = 0;
+    sx += a * static_cast<int64_t>(begin);
+    for (uint32_t i = begin; i < end; ++i, sx += a)
+        out[i] = fetch(static_cast<uint32_t>(sx >> kFixedShift));
 }
 
 template <typename Fetch>
@@ -707,7 +743,7 @@ void DecodeColumns(uint32_t* out, int64_t lo, uint32_t n, int32_t width, bool wr
     {
         int64_t col = lo + c;
         if (wrapX)
-            col = ((col % width) + width) % width;
+            col = Repeat(col, width);
         else if (col < 0 || col >= width)
         {
             out[c] = 0;
@@ -753,7 +789,7 @@ bool DrawBitmapBilinearFast(LineRun& run, const BitmapHandle& h, uint32_t base, 
     {
         int32_t r = ty + k;
         if (h.wrapY)
-            r = ((r % rows) + rows) % rows;
+            r = Repeat(r, rows);
         else if (r < 0 || r >= rows)
         {
             std::memset(columns[k], 0, n * sizeof(uint32_t));
@@ -822,20 +858,44 @@ bool DrawBitmapAffineFast(LineRun& run, const BitmapHandle& h, uint32_t base, ui
     const int32_t rows = static_cast<int32_t>(layoutHeight);
     const bool wrapX = h.wrapX != 0, wrapY = h.wrapY != 0;
     uint32_t* texels = run.texels;
+    if (!wrapX && !wrapY)
+    {
+        // BORDER on both axes: x' and y' each move one way, so the pixels inside the layout
+        // are one run (where both are); the texels outside it, at each end, are transparent
+        const auto inside = [&](uint32_t i) {
+            const int64_t step = static_cast<int64_t>(i);
+            const int32_t tx = static_cast<int32_t>((sx + a * step) >> kFixedShift);
+            const int32_t ty = static_cast<int32_t>((sy + d * step) >> kFixedShift);
+            return tx >= 0 && tx < width && ty >= 0 && ty < rows;
+        };
+        uint32_t begin = 0, end = count;
+        while (begin < end && !inside(begin))
+            texels[begin++] = 0;
+        while (end > begin && !inside(end - 1))
+            texels[--end] = 0;
+        sx += a * static_cast<int64_t>(begin);
+        sy += d * static_cast<int64_t>(begin);
+        WithLayoutFetch(run, h, layout, stride, [&](auto fetch) {
+            for (uint32_t i = begin; i < end; ++i, sx += a, sy += d)
+                texels[i] = fetch(static_cast<uint32_t>(sx >> kFixedShift), static_cast<uint32_t>(sy >> kFixedShift));
+        });
+        FinishFastSpan(run, first, texels, count);
+        return true;
+    }
     WithLayoutFetch(run, h, layout, stride, [&](auto fetch) {
         for (uint32_t i = 0; i < count; ++i, sx += a, sy += d)
         {
             int32_t tx = static_cast<int32_t>(sx >> kFixedShift);
             int32_t ty = static_cast<int32_t>(sy >> kFixedShift);
             if (wrapX)
-                tx = ((tx % width) + width) % width;
+                tx = Repeat(tx, width);
             else if (tx < 0 || tx >= width)
             {
                 texels[i] = 0;
                 continue;
             }
             if (wrapY)
-                ty = ((ty % rows) + rows) % rows;
+                ty = Repeat(ty, rows);
             else if (ty < 0 || ty >= rows)
             {
                 texels[i] = 0;
@@ -885,7 +945,7 @@ bool DrawBitmapFast(LineRun& run, const BitmapHandle& h, uint32_t base, uint32_t
     int32_t ty = static_cast<int32_t>(sy >> kFixedShift);
     const int32_t layoutRows = static_cast<int32_t>(layoutHeight);
     if (h.wrapY)
-        ty = ((ty % layoutRows) + layoutRows) % layoutRows;
+        ty = Repeat(ty, layoutRows);
     const uint32_t bpp = BitsPerPixel(h.format);
     const uint64_t rowStart = static_cast<uint64_t>(base) + static_cast<uint64_t>(ty) * stride;
     const uint64_t rowBytes = (static_cast<uint64_t>(layoutWidth) * bpp + kBitsPerByte - 1) / kBitsPerByte;
@@ -908,7 +968,37 @@ bool DrawBitmapFast(LineRun& run, const BitmapHandle& h, uint32_t base, uint32_t
     Profile().scaleAPixels[a] += count;
     const uint64_t decodeStart = ProfileNow();
 #endif
-    WithRowFetch(run, h, row, [&](auto fetch) { DecodeSpan(texels, count, sx, a, width, wrapX, fetch); });
+    const bool magnified = t[4] < kFixedOneTransform && t[4] > -kFixedOneTransform;
+    const bool paletted =
+        h.format == kFormatPaletted4444 || h.format == kFormatPaletted565 || h.format == kFormatPaletted8;
+    if (magnified && run.decodedSlot < kDecodedSpanSlots &&
+        (!paletted || PaletteInRamG(*run.chip, ctx.paletteSource, h.format)))
+    {
+        // Kept from the line before when every input of the decode is equal (DecodedSpan)
+        EveChip& chip = *run.chip;
+        const uint32_t slot = run.decodedSlot++;
+        DecodedSpan& kept = run.decodedSpans[slot];
+        uint32_t* keptTexels = run.decodedTexels + static_cast<size_t>(slot) * kMaxLineWidth;
+        const uint32_t paletteSource = paletted ? ctx.paletteSource : 0;
+        if (!(kept.valid && kept.row == row && kept.format == h.format && kept.paletteSource == paletteSource &&
+              kept.sx == sx && kept.a == a && kept.count == count && kept.width == width && kept.wrapX == wrapX &&
+              kept.ramGWrites == chip.ramGWrites))
+        {
+            WithRowFetch(run, h, row, [&](auto fetch) { DecodeSpan(keptTexels, count, sx, a, width, wrapX, fetch); });
+            kept = DecodedSpan{true, wrapX, h.format, paletteSource, count, width, row, sx, a, chip.ramGWrites};
+        }
+#ifdef EVE_PROFILE
+        else
+            Profile().decodeReusedPixels += count;
+#endif
+        // FinishFastSpan multiplies by COLOR_RGB / COLOR_A in place: the kept texels stay as decoded
+        if (ctx.colorRgb != kWhiteRgb || ctx.colorA != kChannelMax)
+            std::memcpy(texels, keptTexels, count * sizeof(uint32_t));
+        else
+            texels = keptTexels;
+    }
+    else
+        WithRowFetch(run, h, row, [&](auto fetch) { DecodeSpan(texels, count, sx, a, width, wrapX, fetch); });
 #ifdef EVE_PROFILE
     const uint64_t finishStart = ProfileNow();
     Profile().decodeNanos += finishStart - decodeStart;
