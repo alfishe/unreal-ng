@@ -28,6 +28,7 @@
 #include "emulator/sound/audio.h"
 #include "emulator/video/next/screennext.h"
 #include "emulator/video/ulacontention.h"
+#include "emulator/sound/soundmanager.h"
 
 PortDecoder_Next::PortDecoder_Next(EmulatorContext* context) : PortDecoder_Spectrum128(context)
 {

@@ -35,6 +35,7 @@
 #include "emulator/video/screen.h"
 #include "emulator/video/sprinter/screensprinter.h"
 #include "emulator/video/sprinter/sprintervideorenderer.h"
+#include "emulator/sound/soundmanager.h"
 
 namespace
 {

@@ -29,6 +29,10 @@
 #include "emulator/ports/portdecoder.h"
 #include "emulator/media/mediamanager.h"
 #include "stdafx.h"
+#include "emulator/video/screen.h"
+#ifdef ENABLE_RECORDING
+#include "recordingmanager.h"
+#endif
 
 #include <cmath>
 

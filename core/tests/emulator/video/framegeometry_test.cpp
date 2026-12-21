@@ -12,6 +12,7 @@
 #include "base/featuremanager.h"
 #include "emulator/video/screen.h"
 #include "emulator/video/zx/zxgeometry.h"
+#include "emulator/ports/portdecoder.h"
 
 /// Frame geometry: where the working picture sits inside the frame a consumer receives.
 ///

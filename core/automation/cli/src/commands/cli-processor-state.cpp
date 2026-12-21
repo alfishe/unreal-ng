@@ -17,6 +17,7 @@
 #include "cli-processor.h"
 #include "cli-next-format.h"
 #include "cli-sprinter-format.h"
+#include "emulator/sound/soundmanager.h"
 #include <emulator/state/devicecatalog.h>
 #include <emulator/state/devicestate.h>
 #include <emulator/state/statenodejson.h>

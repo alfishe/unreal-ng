@@ -6,6 +6,7 @@
 #include "emulator/cpu/core.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/memory/memory.h"
+#include "emulator/video/screen.h"
 
 SpectrumBasicTestHelper::SpectrumBasicTestHelper(Emulator* emulator) : _emulator(emulator) {}
 

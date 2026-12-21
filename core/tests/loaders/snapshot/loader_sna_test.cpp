@@ -13,6 +13,7 @@
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/testpathhelper.h"
 #include "emulator/emulator.h"
+#include "emulator/ports/portdecoder.h"
 
 #include <vector>
 

@@ -14,6 +14,7 @@
 #include "emulator/memory/memory.h"
 #include "emulator/ports/portdecoder.h"
 #include "loaders/snapshot/snapshotcapture.h"
+#include "emulator/video/screen.h"
 
 /// region <Constructors / destructors>
 

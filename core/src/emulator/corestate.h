@@ -2,8 +2,7 @@
 
 #include "stdafx.h"
 
-#include <emulator/io/fdc/diskimage.h>
-#include <emulator/io/fdc/fdd.h>
+class FDD;
 
 enum BaseFrequency_t : uint8_t
 {

@@ -17,6 +17,7 @@
 #include "emulator/mainloop.h"
 #include "emulator/slots/cards/multisound/multisoundcard.h"
 #include "emulator/sound/chips/tsfm/ym2203pair.h"
+#include "emulator/sound/soundmanager.h"
 
 using namespace multisoundtest;
 

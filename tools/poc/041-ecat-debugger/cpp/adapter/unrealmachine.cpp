@@ -44,6 +44,7 @@
 #include "emulator/sound/chips/gs/generalsoundcard.h"
 #include "emulator/sound/soundmanager.h"
 #include "emulator/state/devicestate.h"
+#include "emulator/video/screen.h"
 
 namespace {
 

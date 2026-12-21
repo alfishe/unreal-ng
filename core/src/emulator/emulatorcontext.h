@@ -14,12 +14,12 @@
 #include "common/sound/audiodevicedescriptor.h"
 #include "emulator/platform.h"
 #include "corestate.h"
-#include "emulator/io/tape/tape.h"
 #include "emulator/notifications.h"
 
 using unreal::UUID;
 
 class Core;
+class Tape;
 class Emulator;
 class Joystick;
 namespace controllers { class ControllerManager; }

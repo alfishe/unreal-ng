@@ -21,6 +21,7 @@ namespace unrealdisk { class DiskImage; }
 using unrealdisk::DiskImage;
 #include "emulator/ports/portdecoder.h"
 #include "emulator/sound/p2666audio.h"
+#include "emulator/bus/bustap.h"
 
 /// Pentagon 2.666 LE (koe, 2025): a Pentagon-1024 with the ATM Turbo 2 shadow layer (`xx77`, two dispatcher maps,
 /// the palette), the Evo BaseConf extras (`x7F7`, `xxBE`, `xxBF`), 2 MB, 3.5 / 14 / 28 MHz.

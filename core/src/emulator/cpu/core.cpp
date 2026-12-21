@@ -27,6 +27,10 @@
 #include "emulator/video/zx/screenzx.h"
 #include "3rdparty/message-center/messagecenter.h"
 #include "stdafx.h"
+#include "emulator/sound/soundmanager.h"
+#ifdef ENABLE_RECORDING
+#include "recordingmanager.h"
+#endif
 
 // Instantiate Core tables as static (only one instance per process)
 CPUTables Core::_cpuTables;

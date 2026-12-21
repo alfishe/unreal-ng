@@ -16,6 +16,7 @@
 #include "emulator/memory/memory.h"
 #include "emulator/memory/rom.h"
 #include "emulator/platform.h"
+#include "emulator/ports/portdecoder.h"
 
 /// region <Synthetic memory image tags>
 

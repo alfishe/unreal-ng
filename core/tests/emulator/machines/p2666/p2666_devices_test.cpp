@@ -13,6 +13,7 @@
 #include "emulator/ports/models/portdecoder_p2666.h"
 #include "pch.h"
 #include "stdafx.h"
+#include "emulator/sound/soundmanager.h"
 
 class P2666Devices_Test : public ::testing::Test
 {

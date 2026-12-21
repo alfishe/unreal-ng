@@ -12,6 +12,7 @@
 #include "emulator/memory/memory.h"
 #include "emulator/platform.h"
 #include "emulator/slots/cards/plusd/plusdautostart.h"
+#include "emulator/ports/portdecoder.h"
 
 namespace
 {

@@ -6,6 +6,7 @@
 #include "emulator/cpu/z80.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/platform.h"
+#include "emulator/sound/audio.h"
 
 double GSHostClock::unitsPerZxTact(const EmulatorContext* context, double unitsPerSecond)
 {

@@ -16,6 +16,7 @@
 
 #include "../emulator_api.h"
 #include "../common/statenode_json.h"
+#include "emulator/sound/soundmanager.h"
 #include <emulator/state/devicestate.h>
 #include <emulator/sound/audiomixer.h>
 #include <debugger/ttd/timetravelcontroller.h>

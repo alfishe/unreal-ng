@@ -23,14 +23,6 @@ class HostWriteHold;
 class MediaReadTap;
 class SessionWriteMap;
 
-struct MediaSource
-{
-    MediaSourceType type = MediaSourceType::File;
-    std::string path;        ///< file or folder; empty for Blank
-    std::string formatHint;  ///< optional: "raw", "folder-fat16", ...
-    std::string inlineBody;  ///< Composite: the descriptor itself (YAML / JSON) instead of a file
-};
-
 class Medium
 {
 public:

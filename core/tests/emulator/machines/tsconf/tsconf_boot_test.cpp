@@ -39,6 +39,7 @@
 #include "_helpers/emulatortesthelper.h"
 #include "pch.h"
 #include "stdafx.h"
+#include "emulator/video/screen.h"
 
 class TsConfBoot_Test : public ::testing::Test
 {

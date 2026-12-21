@@ -17,6 +17,7 @@
 #include "emulator/memory/memory.h"
 #include "emulator/video/screen.h"
 #include "emulator/sound/soundmanager.h"
+#include "common/stringhelper.h"
 
 /// region <Constructors / Destructors>
 

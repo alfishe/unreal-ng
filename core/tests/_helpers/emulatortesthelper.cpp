@@ -16,6 +16,7 @@
 #include "emulator/ports/portdecoder.h"
 #include "_helpers/soundcardscope.h"
 #include "_helpers/testpathhelper.h"
+#include "emulator/sound/soundmanager.h"
 
 #include <cstring>
 #include <filesystem>

@@ -37,6 +37,7 @@
 #include "emulator/execution/companionregistry.h"
 #include "emulator/sound/audiomixer.h"
 #include "emulator/execution/runpacer.h"
+#include "emulator/sound/soundmanager.h"
 
 #include <json/json.h>
 

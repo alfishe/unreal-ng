@@ -28,6 +28,7 @@
 #include <string>
 
 #include "../emulator_api.h"
+#include "common/stringhelper.h"
 
 using namespace drogon;
 using namespace api::v1;

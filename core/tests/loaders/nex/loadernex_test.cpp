@@ -31,6 +31,7 @@
 #include "loaders/nex/loadernex.h"
 #include "loaders/snapshot/snapshotcapture.h"
 #include "loaders/snapshot/snapshotlauncher.h"
+#include "emulator/sound/soundmanager.h"
 
 namespace
 {

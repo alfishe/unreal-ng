@@ -9,6 +9,9 @@
 #include "emulator/emulator.h"
 #include "emulator/emulatormanager.h"
 #include "emulator/io/fdc/diskimage.h"
+#include "emulator/ports/portdecoder.h"
+#include "emulator/video/screen.h"
+#include "emulator/io/fdc/fdd.h"
 
 /// @brief Scorpion ZS 256 TR-DOS session integration (implementation-plan Task 5):
 ///        scripted Z80 programs drive the real trap machinery — CF_SETDOSROM arming

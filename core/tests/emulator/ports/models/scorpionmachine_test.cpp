@@ -13,6 +13,7 @@
 
 #include "emulator/cpu/z80.h"
 #include "emulator/memory/memory.h"
+#include "emulator/video/screen.h"
 
 /// region <Fixture wiring>
 

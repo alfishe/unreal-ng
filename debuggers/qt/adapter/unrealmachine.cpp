@@ -75,6 +75,7 @@
 #include "emulator/sound/soundmanager.h"
 #include "emulator/state/devicecatalog.h"
 #include "emulator/state/devicestate.h"
+#include "emulator/video/screen.h"
 
 namespace {
 
