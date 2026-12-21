@@ -91,6 +91,14 @@ enum : uint32_t
 constexpr uint32_t kCommandPrefixMask = 0xFFFFFF00; // coprocessor commands are 0xFFFFFFxx
 constexpr uint32_t kCommandPrefix = 0xFFFFFF00;
 constexpr uint32_t kRingWordBytes = 4;
+constexpr uint32_t kWordAddressMask = kRingWordBytes - 1; // the low bits of a byte address inside a word
+
+// CMD_INFLATE and CMD_LOADIMAGE: a negative pointer (bit 31 set) is the end of the firmware's
+// last output of that kind (OutputPointerState)
+inline uint32_t OutputPointer(uint32_t pointer, uint32_t lastEnd)
+{
+    return static_cast<int32_t>(pointer) < 0 ? lastEnd : pointer;
+}
 constexpr uint32_t kRingPointerMask = 0xFFC;        // ring pointers are word offsets
 constexpr uint32_t kFaultReadPointer = 0xFFF;       // REG_CMD_READ after a fault [PG §5.6]
 
@@ -191,6 +199,12 @@ void FirmwareIdleHookChanged(EveChip& chip, int64_t thisRound, int64_t later);
 namespace FirmwareClocks
 {
 constexpr uint64_t kDisplayListWord = 48; // a ring word that is not a command
+// A display list word stored where REG_CMD_DL & kListSlowStoreMask is not 0 (at 0x1000 and up)
+// takes the firmware's longer store path; the last word (at 0x1FFC) a little more again, as it
+// sets REG_CMD_DL to 0x1FFF.
+constexpr uint32_t kListSlowStoreMask = 0x1003;
+constexpr uint64_t kListSlowStore = 14;
+constexpr uint64_t kListLastStore = 16;
 constexpr uint64_t kSwappedSide = 1; // a side of the screen looked up with the sides swapped
 // CMD_LOGO without its muldivs: the pictures' inflate and what is before it, a byte of the
 // mask, a frame, a ball left behind; REG_DLSWAP looked at in a loop; the command's end
@@ -199,6 +213,12 @@ constexpr uint64_t kLogoFirstLook = 2, kLogoLook = 6, kLogoEnd = 32;
 } // namespace FirmwareClocks
 
 uint64_t FirmwareStartClocks(EveChip& chip); // the command in flight, its parameters read
+// CMD_DLSTART's wait for the swap: its loop looks at REG_DLSWAP once a round, it goes on
+// from the first look that sees the swap done (Begins as the wait begins, Ends when it is done)
+void FirmwareSwapWaitBegins(EveChip& chip);
+void FirmwareSwapWaitEnds(EveChip& chip);
+// CMD_SWAP writes REG_DLSWAP late in its run: a frame before that does not take the swap
+void FirmwareSwapRequested(EveChip& chip);
 uint64_t FirmwarePollClocks(EveChip& chip); // the hook poll beyond its fixed part (runs the sketch hook)
 // The same as the state is now, the sketch hook's clocks those of its last run (no run).
 uint64_t FirmwarePollClocksAsIs(const EveChip& chip);

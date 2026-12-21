@@ -35,7 +35,8 @@ void FrameEvent(EveChip& chip)
     // REG_RENDERMODE 1: the frame is not made: no swap, REG_FRAMES stays (observed).
     if (RegGet(chip, Reg::RenderMode) & 1)
         return;
-    if (scan.dlswapPending == 2)
+    // (with firmware timing, not a CMD_SWAP whose write of REG_DLSWAP comes after this frame)
+    if (scan.dlswapPending == 2 && !(chip.firmwareTiming && chip.swapRequestClock >= chip.state.totalClocks))
         ApplySwap(chip);
     ++scan.frames;
     RegSet(chip, Reg::Frames, static_cast<uint32_t>(scan.frames));
@@ -174,6 +175,7 @@ bool IntAsserted(const EveChip& chip)
 void RequestSwap(EveChip& chip, uint32_t mode)
 {
     chip.state.scan.dlswapPending = static_cast<uint8_t>(mode);
+    chip.swapRequestClock = 0; // CMD_SWAP's (FirmwareSwapRequested) is set after this
     // With no picture being scanned the swap happens at once (spec §5.3).
     if (!ScanRunning(chip))
         ApplySwap(chip);

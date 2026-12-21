@@ -182,6 +182,10 @@ uint64_t CopyClocks(uint64_t base, uint32_t destination, uint32_t source, uint32
 // CMD_SNAPSHOT / SNAPSHOT2: a fixed part, then per line a fixed part and the copy loop of
 // CMD_MEMCPY from the line buffer (word aligned) without its base.
 constexpr uint64_t kSnapshot = 106, kSnapshot2 = 232, kSnapshotLine = 73;
+// CMD_SNAPSHOT2 with the scan running (REG_PCLK not 0): it waits for the scan's flag (two
+// looks while set, one while clear), slows the scan, and puts REG_PCLK and REG_VCYCLE back
+// at the end.
+constexpr uint64_t kSnapshot2ScanWait = 46, kSnapshot2ScanRestore = 10;
 constexpr uint64_t kNoBase = 0;
 
 // CMD_MEMCRC: whole words through the CRC unit (blocks of kCrcBlockWords after the first
@@ -820,6 +824,8 @@ uint64_t FirmwareWaitLoopAfterWork(const EveChip& chip, uint32_t command, uint32
         const bool ready = !TrackIsFirst(chip);
         gone = (ready ? kTrack : kTrackFirst) - kTrackResumeLeft[paramsRead];
     }
+    if (command == kCmdSnapshot2 && gone != 0 && RegGet(chip, Reg::Pclk) != 0)
+        gone += kSnapshot2ScanWait; // the scan's wait comes before its parameters are read
     return gone != 0 ? gone + static_cast<uint64_t>(kWaitLoopAfterWork) : 0;
 }
 
@@ -1097,6 +1103,12 @@ uint64_t ResumeLeft(EveChip& chip, uint32_t command, uint64_t charge, bool& know
         const uint64_t before = kSetrotateUndone + ((RegGet(chip, Reg::Rotate) & kPortraitBit) ? kSetrotatePortraitUndone : 0);
         return charge > before ? charge - before : 0;
     }
+    if (command == kCmdSnapshot2 && RegGet(chip, Reg::Pclk) != 0)
+    {
+        // The scan's wait comes before its parameters are read
+        const uint64_t rest = charge > kSnapshot2ScanWait ? charge - kSnapshot2ScanWait : 0;
+        return FirmwareResumeClocks(command, paramsRead, rest, known);
+    }
     uint64_t gone = 0;
     if (StringResumeGone(command, chip.state.copro.params, paramsRead, gone))
         return charge > gone ? charge - gone : 0;
@@ -1152,6 +1164,45 @@ uint64_t FirmwarePollClocks(EveChip& chip)
     return clocks;
 }
 
+// CMD_DLSTART's swap wait: a round of its loop is the hook poll and kSwapLoopRound clocks; a
+// round's look at REG_DLSWAP is kSwapLookToPublish clocks before the publication that follows
+// when it sees the swap done (the first round's: as with no wait)
+constexpr uint64_t kSwapLoopRound = 29, kSwapLookToPublish = 20;
+constexpr uint64_t kSwapWakeLag = 1; // the coprocessor goes on in the clock the swap is done
+
+// CMD_SWAP writes REG_DLSWAP this many clocks before it publishes
+constexpr uint64_t kSwapWriteBeforePublish = 8;
+
+void FirmwareSwapRequested(EveChip& chip)
+{
+    // (its own clocks are still in the step's charge)
+    const uint64_t publish = chip.state.totalClocks + chip.state.timing.charged + chip.charge;
+    chip.swapRequestClock = publish > kSwapWriteBeforePublish ? publish - kSwapWriteBeforePublish : 0;
+}
+
+void FirmwareSwapWaitBegins(EveChip& chip)
+{
+    chip.swapWaitPublish = chip.state.totalClocks + chip.state.timing.charged;
+}
+
+void FirmwareSwapWaitEnds(EveChip& chip)
+{
+    const uint64_t now = chip.state.totalClocks;
+    const uint64_t firstLook = chip.swapWaitPublish - kSwapLookToPublish;
+    const uint64_t round = kSwapLoopRound + FirmwarePollClocksAsIs(chip);
+    const uint64_t rounds = now > firstLook ? (now - firstLook + round - 1) / round : 0;
+    const uint64_t publish = chip.swapWaitPublish + rounds * round;
+    chip.state.timing.charged = publish > now ? publish - now + kSwapWakeLag : 0;
+}
+
+// CMD_INFLATE and CMD_LOADIMAGE take the last output's end for a negative pointer
+constexpr uint64_t kNegativePointer = 5;
+
+uint64_t NegativePointerClocks(uint32_t pointer)
+{
+    return OutputPointer(pointer, 0) != pointer ? kNegativePointer : 0;
+}
+
 uint64_t FirmwareStartClocks(EveChip& chip)
 {
     const CoproState& c = chip.state.copro;
@@ -1182,16 +1233,16 @@ uint64_t FirmwareStartClocks(EveChip& chip)
     case kCmdSnapshot:
         return kSnapshot;
     case kCmdSnapshot2:
-        return kSnapshot2;
+        return kSnapshot2 + (RegGet(chip, Reg::Pclk) != 0 ? kSnapshot2ScanWait + kSnapshot2ScanRestore : 0);
     case kCmdSketch:
         return (RegGet(chip, Reg::TouchConfig) & kTouchConfigResistive) ? kSketchPointsCommand : kSketchLineCommand;
     case kCmdCsketch:
         return kCsketchCommand;
     case kCmdInflate:
-        return InflateClockModel::StartClocks();
+        return InflateClockModel::StartClocks() + NegativePointerClocks(p[0]);
     case kCmdLoadimage:
         // To the magic's data check
-        return PngClockModel::StartClocks((p[1] & kOptionMediafifo) != 0);
+        return PngClockModel::StartClocks((p[1] & kOptionMediafifo) != 0) + NegativePointerClocks(p[0]);
     case kCmdPlayvideo:
     case kCmdVideostart:
     case kCmdVideoframe:
