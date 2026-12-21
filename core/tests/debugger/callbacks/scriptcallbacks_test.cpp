@@ -54,6 +54,10 @@ const uint8_t kProgram[] = {
 };
 constexpr uint16_t kByte = 0x9000;
 constexpr uint8_t kLives = 5;
+/// A hook's budget no host stall reaches: the calls are timed by the host's clock, and on a loaded machine a
+/// preempted call can take over 10 ms, 10 x the default budget, which suspends the callback at its first call. The
+/// tests of a hook's timing and writes run with it; the overrun policy has its own test (Report with set times)
+constexpr uint32_t kNoOverrunUs = 60'000'000;
 
 /// The hook state's stand-in: records the calls; a call can take time, fail or run out of instructions
 class FakeHookHost : public IScriptHookHost
@@ -185,6 +189,8 @@ protected:
         spec.owner = "test";
         spec.policy = policy;
         spec.ring = ring;
+        if (mode != CallbackMode::Deferred)
+            spec.budgetUs = kNoOverrunUs;
         std::string error;
         const uint32_t id = _callbacks->Register(spec, error);
         EXPECT_NE(id, 0u) << error;
@@ -497,6 +503,7 @@ TEST_F(ScriptCallbacks_Test, ALogicHookWritesAtTheNextBoundary)
     spec.tap.condition = "MDT < 5";
     spec.owner = "test";
     spec.mode = CallbackMode::Sync;
+    spec.budgetUs = kNoOverrunUs;
     spec.chunk = "return function(hit) set_reg('pc', 0x8014) end";
     spec.role = CallbackRole::Logic;
     std::string error;

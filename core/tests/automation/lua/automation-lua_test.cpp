@@ -269,6 +269,9 @@ protected:
         spec.chunk = chunk;
         spec.instructions = instructions;
         spec.role = role;
+        // The calls are timed by the host's clock: on a loaded machine a preempted call can take over 10 ms, 10 x
+        // the default budget, and suspend the hook at its first call. These tests count calls, not their time
+        spec.budgetUs = 60'000'000;
         std::string error;
         const uint32_t id = _callbacks->Register(spec, error);
         EXPECT_NE(id, 0u) << error;
@@ -502,7 +505,7 @@ TEST(LuaGSCardHook_Test, ACardReadHookReplacesTheByteTheCardSees)
         poll = on_tap({port_in = 4, mask = 0xFF, cpu = "gs"}, [[return function(hit)
             shared_set("polled", hit.value)
             return 0x5A
-        end]], {mode = "sync"})
+        end]], {mode = "sync", policy = "ignore"})
         rrca = on_tap({exec = 0x0270, cpu = "gs"}, [[return function(hit)
             if shared_get("a") == nil then shared_set("a", reg("a")) end
             shared_set("pc", hit.regs.pc)
@@ -511,6 +514,8 @@ TEST(LuaGSCardHook_Test, ACardReadHookReplacesTheByteTheCardSees)
         main, why = on_tap({event = "int", cpu = "main"}, function() end)
         print(pages, poll, rrca, main, why)
     )", message, output)) << message;
+    // poll's policy "ignore": on a loaded host one call over the time budget would suspend it before the read at
+    // #026E, and IN A,(4) would take the card's own byte
     EXPECT_EQ(output, "1\t2\t3\t-1\ta main CPU tap callback watches the machine's events (cpu_int, fdc_command, ...)\n");
 
     for (int i = 0; i < 200 && card->getActivityCounters().volumeLatchWrites < 4; i++)
