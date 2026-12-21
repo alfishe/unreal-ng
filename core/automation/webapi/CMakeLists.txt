@@ -27,10 +27,11 @@ option(ENABLE_RECORDING "Enable audio/video recording support" ON)
 # (auto-detect) value Trantor caches in older build trees. Host TLS for emulated network
 # devices is separate: core/src (UNREAL_HOST_TLS, common/network/hosttls.cpp).
 set(TRANTOR_USE_TLS none CACHE STRING "Trantor TLS provider (the WebAPI is plain HTTP)" FORCE)
-if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
-    message(STATUS "[automation_webapi] Building for iOS: disabling c-ares")
-    set(BUILD_C-ARES OFF CACHE BOOL "" FORCE)
-endif ()
+# No c-ares on any platform: the WebAPI listens on localhost and its only client (MCP) connects to 127.0.0.1, so
+# nothing resolves a name; Trantor's own resolver (getaddrinfo) covers the rest. Left to itself Trantor links a
+# system c-ares when one is installed (Homebrew, MSYS2, distro packages): a host dependency the packages never
+# had (CI and the releases always built without it). FORCE also drops the ON a build tree cached before
+set(BUILD_C-ARES OFF CACHE BOOL "Trantor's c-ares resolver (the WebAPI resolves no names)" FORCE)
 
 # Find or build zlib for Drogon
 option(BUILD_ZLIB "Build zlib from source" ON)
