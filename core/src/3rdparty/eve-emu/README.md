@@ -57,7 +57,7 @@ stated design choices of `src/eve-tunables.h` (see "Open" below).
   exactly after a restore (tested at points spread over every operation).
 - **Host threads and speed:** `EveSetAsyncDrawing` draws on a renderer thread of the
   library while timing, coprocessor and registers stay on the caller's thread (the picture,
-  line costs, metrics and `REG_TAG` are those of drawing on the caller's thread; frame
+  line costs, metrics, `REG_TAG` and the touch's tag are those of drawing on the caller's thread; frame
   barriers wait for the renderer); `EveSetDrawThreads` spreads a frame's lines over up to 64
   threads with the same result; `EveWriteRamGWords` stores a run of RAM_G words as that many
   one-word write transactions would; `EveSetOutputAfterLoad` sets the output after a state

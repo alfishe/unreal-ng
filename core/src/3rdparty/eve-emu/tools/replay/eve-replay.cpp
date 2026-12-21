@@ -7,9 +7,11 @@
 // and every drawn frame's hash. The run also measures how fast the library is against the
 // chip's real time - the reference workload for performance work.
 //
-//   eve-replay <capture.evr> [--rom <ft81x.rom>] [--frames N] [--threads N] [--hashes FILE] [--no-draw] [--no-hash] [--all-mismatches] [--quiet] [--profile FROM TO]
+//   eve-replay <capture.evr> [--rom <ft81x.rom>] [--frames N] [--threads N] [--async] [--hashes FILE] [--no-draw] [--no-hash] [--all-mismatches] [--quiet] [--profile FROM TO]
 //              [--scene N DIR]
 //
+//   --threads N  lines drawn by N threads; --async  drawn on the library's renderer thread
+//   (EveSetAsyncDrawing), each frame checked once the renderer is idle
 //   --no-draw  the chip draws nothing (timing only); --no-hash  draws, but skips the picture
 //   check (its hashing is the harness's cost, not the library's)
 //
@@ -257,6 +259,7 @@ int main(int argc, char** argv)
     bool draw = true;
     bool quiet = false;
     uint32_t threads = 1;       // --threads N: lines drawn by N threads (EveSetDrawThreads)
+    bool async = false;         // --async: drawn on the renderer thread (EveSetAsyncDrawing)
     const char* hashesPath = nullptr; // --hashes FILE: every drawn frame's picture hash, one per line
     bool allMismatches = false; // --all-mismatches: every picture mismatch, not only the first
     bool hashes = true;
@@ -283,6 +286,8 @@ int main(int argc, char** argv)
             allMismatches = true;
         else if (!std::strcmp(argv[i], "--hashes") && i + 1 < argc)
             hashesPath = argv[++i];
+        else if (!std::strcmp(argv[i], "--async"))
+            async = true;
         else if (!std::strcmp(argv[i], "--threads") && i + 1 < argc)
             threads = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         else if (!std::strcmp(argv[i], "--no-hash"))
@@ -297,7 +302,7 @@ int main(int argc, char** argv)
     }
     if (!capturePath)
     {
-        std::fprintf(stderr, "usage: eve-replay <capture.evr> [--rom ft81x.rom] [--frames N] [--threads N] [--hashes FILE] [--no-draw] [--no-hash] [--all-mismatches] [--quiet] [--profile FROM TO]\n");
+        std::fprintf(stderr, "usage: eve-replay <capture.evr> [--rom ft81x.rom] [--frames N] [--threads N] [--async] [--hashes FILE] [--no-draw] [--no-hash] [--all-mismatches] [--quiet] [--profile FROM TO]\n");
         return 2;
     }
 
@@ -342,6 +347,11 @@ int main(int argc, char** argv)
     }
 
     EveSetDrawThreads(chip, threads);
+    if (async && EveSetAsyncDrawing(chip, 1, nullptr, nullptr) != 0)
+    {
+        std::fprintf(stderr, "eve-replay: %s\n", EveLastError());
+        return 2;
+    }
     FILE* hashesFile = hashesPath ? std::fopen(hashesPath, "w") : nullptr;
     Output output;
     output.draw = draw;
@@ -427,6 +437,8 @@ int main(int argc, char** argv)
                 frameCountMismatches++;
                 noteBad();
             }
+            if (async)
+                EveDrawingBarrier(chip); // the frame in the buffer, the renderer idle
             if (hashesFile && draw)
                 std::fprintf(hashesFile, "%llu %016llx\n", static_cast<unsigned long long>(frames),
                              static_cast<unsigned long long>(HashPicture(output.pixels.data(), output.pixels.size())));
@@ -528,6 +540,7 @@ int main(int argc, char** argv)
 #endif
     if (hashesFile)
         std::fclose(hashesFile);
+    EveSetAsyncDrawing(chip, 0, nullptr, nullptr);
     EveDestroy(chip);
     return (misoMismatches || frameCountMismatches || hashMismatches) ? 1 : 0;
 }
