@@ -1,7 +1,9 @@
 // eve-emu drawing on its renderer thread (EveSetAsyncDrawing): two chips get the same bus traffic, one draws on
 // the caller's thread, the other on the renderer. Every frame, REG_TAG read, the saved state, the frame metrics
 // and the line costs must be the same - with RAM_G and the display list changing in the middle of frames, a
-// frame passed without drawing and the renderer switched off and on again on the way.
+// frame passed without drawing and the renderer switched off and on again on the way. With a touch held, moved
+// and released the touch's tag (REG_TOUCH_TAG, REG_TOUCH_TAG_XY) and the interrupts it raises must be the same
+// too, also with the renderer's lines on several threads.
 
 #include "eve/eve.h"
 
@@ -33,6 +35,9 @@ constexpr uint32_t kRegPclk = 0x302070;
 constexpr uint32_t kRegTagX = 0x302074;
 constexpr uint32_t kRegTagY = 0x302078;
 constexpr uint32_t kRegTag = 0x30207C;
+constexpr uint32_t kRegIntFlags = 0x3020A8;
+constexpr uint32_t kRegTouchTagXy = 0x302128;
+constexpr uint32_t kRegTouchTag = 0x30212C;
 constexpr uint32_t kRamDl = 0x300000;
 constexpr uint32_t kWidth = 64;
 constexpr uint32_t kHeight = 40;
@@ -457,4 +462,99 @@ TEST(EveAsyncDrawing_Test, FramesBarrierToLetsTheRendererLagByOneHostFrame)
     EveFramesBarrier(async.chip);
     std::lock_guard<std::mutex> guard(presented.lock);
     EXPECT_EQ(presented.hashes, syncHashes);
+}
+
+namespace
+{
+
+// Pressure of a touch well under the default REG_TOUCH_RZTHRESH (0xFFFF): taken
+constexpr uint32_t kPressure = 500;
+// The touch lands anywhere on the screen and a little past it (no tag there), on the bitmap or the clear color
+constexpr uint32_t kTouchSpanX = kWidth + 8;
+constexpr uint32_t kTouchSpanY = kHeight + 8;
+constexpr uint32_t kTouchFrames = 30;
+
+void TouchTagAsOnTheCallersThread(uint32_t drawThreads)
+{
+    Chip sync;
+    Chip async;
+    ASSERT_NE(sync.chip, nullptr);
+    ASSERT_NE(async.chip, nullptr);
+    Traffic bus({&sync, &async});
+    for (Chip* c : {&sync, &async})
+    {
+        c->HostCommand(0x44); // CLKEXT
+        c->HostCommand(0x00); // ACTIVE
+        EveAdvance(c->chip, 1000000);
+    }
+    const std::pair<uint32_t, uint32_t> timing[] = {
+        {kRegHcycle, 100}, {kRegHoffset, 10}, {kRegHsize, kWidth}, {kRegHsync0, 0}, {kRegHsync1, 5},
+        {kRegVcycle, 60},  {kRegVoffset, 4},  {kRegVsize, kHeight}, {kRegVsync0, 0}, {kRegVsync1, 2},
+        {kRegPclk, 1}};
+    for (const auto& [address, value] : timing)
+        bus.Write32(address, value);
+    std::vector<uint8_t> bitmap(kBitmapBytes);
+    for (uint8_t& b : bitmap)
+        b = static_cast<uint8_t>(bus.Next());
+    bus.Write(0, bitmap);
+    bus.DisplayList(0x0A141E, 5);
+    for (Chip* c : {&sync, &async})
+        EveSetOutput(c->chip, c->frame.data(), kWidth, kWidth, kHeight, 1);
+    EveSetDrawThreads(async.chip, drawThreads);
+    ASSERT_EQ(EveSetAsyncDrawing(async.chip, 1, nullptr, nullptr), 0) << EveLastError();
+
+    const uint64_t frames = EveCompletedFrames(sync.chip);
+    uint32_t reads = 0, tagsSeen = 0;
+    while (EveCompletedFrames(sync.chip) < frames + kTouchFrames)
+    {
+        const uint64_t step = std::max<uint64_t>(1, std::min<uint64_t>(bus.Next() % 2000, EveClocksToNextEvent(sync.chip)));
+        EveAdvance(sync.chip, step);
+        EveAdvance(async.chip, step);
+        const uint64_t frame = EveCompletedFrames(sync.chip) - frames;
+        const uint32_t what = bus.Next() % 16;
+        if (what < 3)
+        {
+            const int32_t x = static_cast<int32_t>(bus.Next() % kTouchSpanX);
+            const int32_t y = static_cast<int32_t>(bus.Next() % kTouchSpanY);
+            for (Chip* c : {&sync, &async})
+                EveSetTouch(c->chip, x, y, kPressure);
+        }
+        else if (what == 3)
+        {
+            for (Chip* c : {&sync, &async})
+                EveReleaseTouch(c->chip);
+        }
+        else if (what == 4)
+            bus.DisplayList(bus.Next() & 0xFFFFFF, 1 + bus.Next() % 200);
+        else if (what < 10)
+        {
+            ++reads;
+            const uint32_t tag = sync.Read32(kRegTouchTag);
+            tagsSeen += tag != 0;
+            ASSERT_EQ(async.Read32(kRegTouchTag), tag) << "frame " << frame;
+            ASSERT_EQ(async.Read32(kRegTouchTagXy), sync.Read32(kRegTouchTagXy)) << "frame " << frame;
+            ASSERT_EQ(async.Read32(kRegIntFlags), sync.Read32(kRegIntFlags)) << "frame " << frame;
+        }
+    }
+    EveDrawingBarrier(async.chip);
+    EXPECT_GT(reads, 0u);
+    EXPECT_GT(tagsSeen, 0u); // the touch was on a tagged bitmap at some reads
+    std::vector<uint8_t> a(EveStateSize(sync.chip)), b(EveStateSize(async.chip));
+    EveSaveState(sync.chip, a.data());
+    EveSaveState(async.chip, b.data());
+    EXPECT_EQ(a, b);
+    EXPECT_EQ(sync.frame, async.frame);
+}
+
+} // namespace
+
+TEST(EveAsyncDrawing_Test, TheTouchTagIsLookedUpAsOnTheCallersThread)
+{
+    TouchTagAsOnTheCallersThread(1);
+}
+
+TEST(EveAsyncDrawing_Test, TheTouchTagIsLookedUpAsOnTheCallersThreadWithLineWorkers)
+{
+    constexpr uint32_t kDrawThreads = 4;
+    TouchTagAsOnTheCallersThread(kDrawThreads);
 }

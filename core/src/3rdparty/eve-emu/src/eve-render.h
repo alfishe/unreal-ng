@@ -407,6 +407,8 @@ bool Portrait(const EveChip& chip);           // REG_ROTATE swaps the axes
 // held; the scan's lookup of its tag.
 bool TouchTagPoint(const EveChip& chip, uint32_t& line, uint32_t& column);
 void TouchTagLooked(EveChip& chip, uint8_t tag);
+// The lookup with the touch's point as it was when its line was drawn (REG_TOUCH_SCREEN_XY then)
+void TouchTagLookedAt(EveChip& chip, uint32_t screenXy, uint8_t tag);
 // A logical line of a portrait orientation into its screen column.
 void OutputPortraitLine(EveChip& chip, uint32_t logicalLine, const uint8_t* color, uint32_t width);
 

@@ -75,6 +75,7 @@ struct Op
     bool bitmapFastPath = true, rasterSpanFill = true, linePlanEnabled = true, lineKeepEnabled = true;
     uint32_t lineBudgetMargin = 0;
     uint32_t drawThreads = 0, parallelMinLines = 0;
+    uint8_t touchEngine = 0, touchSampled = 0; // the touch's point is looked up (TouchTagPoint)
     std::vector<uint32_t> pages;   // RAM_G pages changed since the previous operation
     std::vector<uint8_t> pageBytes;
     bool hasList = false;          // the active display list follows
@@ -118,6 +119,9 @@ struct AsyncDrawing
     uint32_t tagAtMark = 0;
     // REG_TAG as the host sees it: the shadow's after the last operation that is not drawn ahead
     uint32_t tagSeen = 0;
+    // The shadow's lookups of the touch's tag, in order (written by the renderer while it draws; the producer
+    // takes them only once it is idle)
+    std::vector<TouchLook> touchLooks;
     bool busy = false;
     bool sleeping = false; // the renderer waits for `work` and nobody woke it since
     bool stop = false;
@@ -187,6 +191,8 @@ void CaptureInputs(EveChip& chip, AsyncDrawing& a, Op& op)
     op.lineBudgetMargin = chip.lineBudgetMargin;
     op.drawThreads = chip.drawThreads;
     op.parallelMinLines = chip.parallelMinLines;
+    op.touchEngine = chip.state.touch.engine;
+    op.touchSampled = chip.state.touch.sampled;
 
     op.sync = a.syncPending;
     a.syncPending = 0;
@@ -327,6 +333,8 @@ void ApplyInputs(EveChip& s, const Op& op)
     s.lineBudgetMargin = op.lineBudgetMargin;
     s.drawThreads = op.drawThreads;
     s.parallelMinLines = op.parallelMinLines;
+    s.state.touch.engine = op.touchEngine;
+    s.state.touch.sampled = op.touchSampled;
     ApplyPages(s, op);
     if (op.hasList)
         std::memcpy(ActiveDlRegion(s).base, op.list, kRamDlSize);
@@ -425,6 +433,22 @@ void AsyncCatchUpPoint(EveChip& chip)
     QueueOp(chip, OpKind::Sync);
 }
 
+void AsyncTakeTouchLooks(EveChip& chip)
+{
+    chip.touchLookPending = false;
+    AsyncDrawing* a = chip.async.get();
+    if (!a || !chip.asyncDrawing)
+        return;
+    AsyncWait(chip);
+    std::vector<TouchLook> looks;
+    {
+        std::lock_guard<std::mutex> guard(a->lock);
+        looks.swap(a->touchLooks);
+    }
+    for (const TouchLook& look : looks)
+        TouchTagLookedAt(chip, look.screenXy, look.tag);
+}
+
 void AsyncFrameStart(EveChip& chip)
 {
     QueueOp(chip, OpKind::FrameStart);
@@ -449,6 +473,14 @@ void AsyncInvalidate(EveChip& chip)
 void AsyncTakeDrawingState(EveChip& chip, bool metrics)
 {
     AsyncDropPendingTag(chip);
+    if (chip.touchLookPending)
+    {
+        // The touch's lookups of lines drawn ahead belong to the state that is gone
+        AsyncWait(chip);
+        chip.touchLookPending = false;
+        std::lock_guard<std::mutex> guard(chip.async->lock);
+        chip.async->touchLooks.clear();
+    }
     if (chip.async)
         chip.async->syncPending |= SyncHandles | (metrics ? SyncMetrics : 0);
 }
@@ -549,6 +581,8 @@ int EveSetAsyncDrawing(EveChip* chip, int on, EveFrameCallback onFrame, void* us
         // The drawing's state comes back: the shadow's handles, context, metrics and line costs. A part the
         // chip took itself (a reset, a state load, an invalidation) that no operation handed on yet stays the chip's
         AsyncWait(*chip);
+        if (chip->touchLookPending)
+            AsyncTakeTouchLooks(*chip); // lines drawn ahead: drawn now as far as this thread is concerned
         const EveChip& s = *chip->async->shadow;
         const uint8_t pending = chip->async->syncPending;
         if (!(pending & SyncHandles))
@@ -595,6 +629,7 @@ int EveSetAsyncDrawing(EveChip* chip, int on, EveFrameCallback onFrame, void* us
             return 1;
         a->shadow->vdac4State = chip->vdac4State;
         a->shadow->hostStats = chip->hostStats; // the renderer measures for the owner
+        a->shadow->touchLooks = &a->touchLooks;
         try
         {
             a->thread = std::thread(RendererLoop, a.get());

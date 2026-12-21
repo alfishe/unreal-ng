@@ -156,8 +156,19 @@ void TouchFrame(EveChip& chip)
 
 void TouchTagLooked(EveChip& chip, uint8_t tag)
 {
+    // The renderer's shadow only records it: the chip takes it (AsyncTakeTouchLooks)
+    if (chip.touchLooks)
+    {
+        chip.touchLooks->push_back(TouchLook{RegGet(chip, Reg::TouchScreenXy), tag});
+        return;
+    }
+    TouchTagLookedAt(chip, RegGet(chip, Reg::TouchScreenXy), tag);
+}
+
+void TouchTagLookedAt(EveChip& chip, uint32_t screenXy, uint8_t tag)
+{
     TouchState& t = chip.state.touch;
-    const bool pointChanged = Put(chip, Reg::TouchTagXy, RegGet(chip, Reg::TouchScreenXy));
+    const bool pointChanged = Put(chip, Reg::TouchTagXy, screenXy);
     const bool tagChanged = PutTag(chip, tag);
     if (pointChanged || tagChanged)
         t.tagChanged = 1;
@@ -193,6 +204,8 @@ extern "C" {
 
 void EveSetTouch(EveChip* chip, int32_t x, int32_t y, uint32_t pressure)
 {
+    // The lines whose time has come look the tag up at the point they had: drawn before it moves
+    CatchUp(*chip);
     TouchState& t = chip->state.touch;
     t.engine = 1;
     if (!t.touched && kTouchInterruptOnPress && ClockRunning(*chip))
@@ -207,6 +220,7 @@ void EveSetTouch(EveChip* chip, int32_t x, int32_t y, uint32_t pressure)
 
 void EveReleaseTouch(EveChip* chip)
 {
+    CatchUp(*chip);
     chip->state.touch.engine = 1;
     chip->state.touch.touched = 0;
     if (Reads(*chip, Cause::Host) && Sample(*chip))

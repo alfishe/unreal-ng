@@ -17,6 +17,7 @@
 #include <cstring>
 #include <memory>
 #include <type_traits>
+#include <vector>
 
 namespace EveLib
 {
@@ -750,6 +751,13 @@ struct LinePlanDelete
 };
 
 struct AsyncDrawing; // eve-async.cpp
+// A lookup of the touch's tag by the renderer's shadow (REG_TOUCH_TAG): the tag under the touch's point and
+// REG_TOUCH_SCREEN_XY as the line was drawn; the chip takes it as it would have looked it up itself
+struct TouchLook
+{
+    uint32_t screenXy;
+    uint8_t tag;
+};
 struct AsyncDrawingDelete
 {
     void operator()(AsyncDrawing* async) const;
@@ -946,6 +954,10 @@ struct EveChip
     bool tagPending = false;
     // Lines went to the renderer ahead since the last catch-up (CatchUpAhead)
     bool drawnAhead = false;
+    // Lines with the touch's point went to the renderer: their lookups of its tag are not taken yet
+    bool touchLookPending = false;
+    // A shadow's: its drawing records the touch's lookups here (the chip takes them) instead of setting them
+    std::vector<EveLib::TouchLook>* touchLooks = nullptr;
     std::unique_ptr<EveLib::AsyncDrawing, EveLib::AsyncDrawingDelete> async;
     std::shared_ptr<EveLib::HostDrawStats> hostStats; // EveGetHostDrawStats (EveCreate; the shadow shares it)
 };
@@ -1111,6 +1123,8 @@ uint32_t FrameLinesDue(const EveChip& chip);  // visible lines of the frame in f
 void CatchUp(EveChip& chip);                  // draw every line sampled up to now
 // With the renderer on: the lines due to it ahead of the next catch-up, up to (not with) REG_TAG's line
 void CatchUpAhead(EveChip& chip);
+// The touch's point is on one of the screen lines [first, last) a catch-up hands the renderer now
+bool TouchLineIn(const EveChip& chip, uint32_t first, uint32_t last);
 // The lines of the frame in flight up to `due`: drawn (draw), or passed without drawing (CatchUp's work)
 void DrawLinesTo(EveChip& chip, uint32_t due, bool draw);
 void FrameStart(EveChip& chip);               // new frame: nothing drawn yet
@@ -1135,6 +1149,9 @@ bool InitDrawing(EveChip& chip);               // allocate the derived drawing b
 void AsyncLines(EveChip& chip, uint32_t due, bool draw, bool ahead = false);
 // A catch-up that found nothing new to queue after lines drawn ahead: REG_TAG of the renderer counts from here
 void AsyncCatchUpPoint(EveChip& chip);
+// The renderer's lookups of the touch's tag in the lines it was handed (touchLookPending): waits for it and takes
+// them in order, as a catch-up drawing those lines here would have
+void AsyncTakeTouchLooks(EveChip& chip);
 void AsyncFrameStart(EveChip& chip);
 void AsyncFrameEnd(EveChip& chip);
 void AsyncSwapped(EveChip& chip, bool changed);

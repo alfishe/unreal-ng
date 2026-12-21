@@ -1566,6 +1566,23 @@ void DrawingReset(EveChip& chip)
     AsyncTakeDrawingState(chip, false);
 }
 
+bool TouchLineIn(const EveChip& chip, uint32_t first, uint32_t last)
+{
+    uint32_t line = 0, column = 0;
+    if (first >= last || !TouchTagPoint(chip, line, column))
+        return false;
+    if (Portrait(chip))
+        return first == 0; // a portrait frame is drawn whole at its first catch-up
+    const uint32_t end = last < kMaxLines ? last : kMaxLines;
+    for (uint32_t screen = first; screen < end; ++screen)
+    {
+        bool mirrorX = false;
+        if (LogicalLine(chip, screen, mirrorX) == line)
+            return true;
+    }
+    return false;
+}
+
 void CatchUp(EveChip& chip)
 {
     const uint32_t due = LinesDue(chip);
@@ -1581,11 +1598,18 @@ void CatchUp(EveChip& chip)
             if (chip.drawnAhead)
                 AsyncCatchUpPoint(chip);
             chip.drawnAhead = false;
+            // The touch's tag as the drawing on this thread would have looked it up by now
+            if (chip.touchLookPending)
+                AsyncTakeTouchLooks(chip);
             return;
         }
+        if (draw && TouchLineIn(chip, chip.drawnLines, due))
+            chip.touchLookPending = true;
         AsyncLines(chip, due, draw);
         chip.drawnLines = next;
         chip.drawnAhead = false;
+        if (chip.touchLookPending)
+            AsyncTakeTouchLooks(chip);
         return;
     }
     DrawLinesTo(chip, due, draw);
@@ -1602,6 +1626,9 @@ void CatchUpAhead(EveChip& chip)
     const uint32_t due = LinesDue(chip);
     if (due <= chip.drawnLines)
         return;
+    // Its lookup of the touch's tag is taken at the next catch-up, where the drawing on this thread would draw it
+    if (TouchLineIn(chip, chip.drawnLines, due))
+        chip.touchLookPending = true;
     AsyncLines(chip, due, true, true);
     chip.drawnLines = due;
     chip.drawnAhead = true;

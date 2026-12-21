@@ -154,8 +154,8 @@ uint64_t EveCompletedFrames(const EveChip* chip); /* frames fully scanned out */
 
 /* Drawing on a thread of its own. On: the chip keeps all its timing, coprocessor and registers on the
    caller's thread and queues what it would draw, with a copy of the inputs of that moment; a renderer thread
-   draws it into the frame buffer. The picture, the line costs, the metrics and REG_TAG are those of the
-   drawing on the caller's thread, whatever the renderer's pace (the producer runs at most two frames ahead).
+   draws it into the frame buffer. The picture, the line costs, the metrics, REG_TAG and the touch's tag (REG_TOUCH_TAG,
+   REG_TOUCH_TAG_XY, INT_TAG) are those of the drawing on the caller's thread, whatever the renderer's pace (the producer runs at most two frames ahead).
    onFrame (may be NULL) is called on the renderer thread at each frame end, after the frame's last line is
    drawn and its metrics folded; the frame buffer holds that frame until it returns. `frame`: the frame's
    EveCompletedFrames count (what the chip's own call returns right after that frame). `drawn` = 0: the frame
