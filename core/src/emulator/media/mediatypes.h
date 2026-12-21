@@ -37,6 +37,15 @@ enum class MediaSourceType : uint8_t
     Composite,  ///< a composition descriptor (*.ucompose.yaml / .json, or an inline body): several sources, one medium
 };
 
+/// Where a medium comes from (Medium::Source; the [MEDIA] keys, MediaConfig)
+struct MediaSource
+{
+    MediaSourceType type = MediaSourceType::File;
+    std::string path;        ///< file or folder; empty for Blank
+    std::string formatHint;  ///< optional: "raw", "folder-fat16", ...
+    std::string inlineBody;  ///< Composite: the descriptor itself (YAML / JSON) instead of a file
+};
+
 /// File system of a folder volume
 enum class FatType : uint8_t
 {

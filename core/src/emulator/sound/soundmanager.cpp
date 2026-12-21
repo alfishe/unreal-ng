@@ -28,6 +28,9 @@
 #ifdef UNREALNG_HAVE_OPL4
 #include "emulator/sound/chips/soundchip_moonsound.h"
 #include "emulator/slots/card.h"
+#ifdef ENABLE_RECORDING
+#include "recordingmanager.h"
+#endif
 #endif
 
 /// region <Constructors / Destructors>
@@ -419,7 +422,7 @@ const char* SoundManager::HostHoldReasonName(HostHoldReason reason)
     return "unknown";
 }
 
-SoundManager::HostOutputHold::HostOutputHold(SoundManager* sound, HostHoldReason reason) : _reason(reason)
+SoundHostOutputHold::SoundHostOutputHold(SoundManager* sound, SoundHostHoldReason reason) : _reason(reason)
 {
     if (sound)
     {
@@ -428,13 +431,13 @@ SoundManager::HostOutputHold::HostOutputHold(SoundManager* sound, HostHoldReason
     }
 }
 
-SoundManager::HostOutputHold::HostOutputHold(HostOutputHold&& other) noexcept
+SoundHostOutputHold::SoundHostOutputHold(SoundHostOutputHold&& other) noexcept
     : _reason(other._reason), _epoch(other._epoch)
 {
     _sound.store(other._sound.exchange(nullptr, std::memory_order_acq_rel), std::memory_order_release);
 }
 
-SoundManager::HostOutputHold& SoundManager::HostOutputHold::operator=(HostOutputHold&& other) noexcept
+SoundHostOutputHold& SoundHostOutputHold::operator=(SoundHostOutputHold&& other) noexcept
 {
     if (this != &other)
     {
@@ -446,7 +449,7 @@ SoundManager::HostOutputHold& SoundManager::HostOutputHold::operator=(HostOutput
     return *this;
 }
 
-void SoundManager::HostOutputHold::Release()
+void SoundHostOutputHold::Release()
 {
     if (SoundManager* sound = _sound.exchange(nullptr, std::memory_order_acq_rel))
         sound->releaseHostHold(_reason, _epoch);

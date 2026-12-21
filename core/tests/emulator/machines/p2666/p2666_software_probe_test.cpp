@@ -48,6 +48,7 @@
 #include "emulator/ports/models/portdecoder_p2666.h"
 #include "pch.h"
 #include "stdafx.h"
+#include "emulator/video/screen.h"
 
 namespace
 {

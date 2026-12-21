@@ -39,6 +39,7 @@
 #include "emulator/sound/beeper.h"
 #include "emulator/sound/covox.h"
 #include "stdafx.h"
+#include "emulator/io/tape/tape.h"
 
 const char* FrontPanelSwitchName(FrontPanelSwitch sw)
 {

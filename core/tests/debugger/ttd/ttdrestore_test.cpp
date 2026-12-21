@@ -33,6 +33,7 @@
 #include "emulator/emulatorcontext.h"
 #include "emulator/memory/memory.h"
 #include "emulator/platform.h"
+#include "emulator/ports/portdecoder.h"
 
 namespace
 {

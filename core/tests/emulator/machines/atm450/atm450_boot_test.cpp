@@ -27,6 +27,7 @@
 #include "emulator/ports/models/portdecoder_atm450.h"
 #include "pch.h"
 #include "stdafx.h"
+#include "emulator/io/fdc/fdd.h"
 
 namespace
 {

@@ -45,7 +45,6 @@
 #include <vector>
 
 #include "common/unicodehelper.h"
-#include "emulator/media/medium.h"
 #include "emulator/media/mediatypes.h"
 
 class IniFile;

@@ -32,6 +32,7 @@
 #include "debugger/markup/memorymarkup.h"
 #include "debugger/interrupts/intdiagnostics.h"
 #include "debugger/invariants/invariants.h"
+#include "emulator/sound/chips/gs/generalsoundcard.h"
 
 /// region <Constructors / Destructors>
 

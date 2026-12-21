@@ -16,11 +16,9 @@
 #include "emulator/memory/memory.h"
 #include "emulator/memory/rom.h"
 #include "emulator/ports/ports.h"
-#include "emulator/sound/soundmanager.h"
+#include "emulator/sound/hostoutputhold.h"
 #ifdef ENABLE_RECORDING
-#include "recordingmanager.h"
 #endif
-#include "emulator/video/screen.h"
 #include "emulator/video/ulacontention.h"
 #include "stdafx.h"
 
@@ -39,6 +37,10 @@ class DiskAutostart;
 class HostBusOverlay;
 class NetworkManager;
 class SlotManager;
+class SoundManager;
+class Screen;
+struct VideoControl;
+class RecordingManager;
 
 class Core
 {
@@ -82,7 +84,7 @@ protected:
     SoundManager* _sound = nullptr;
     /// The host audio hold of the current turbo span (reason Turbo): engaged by EnableTurboMode, released by
     /// DisableTurboMode - one per span however often either is called, and given back before _sound goes
-    SoundManager::HostOutputHold _turboHostHold;
+    SoundHostOutputHold _turboHostHold;
     /// Turbo is switched from the UI / automation threads and by the tape turbo controller on the machine's own
     std::mutex _turboHostHoldMutex;
     /// frame_counter as of the last frame boundary, published for BoundaryFrame

@@ -29,6 +29,7 @@
 #include "emulator/sound/audioactivityindicators.h"
 #include "emulator/sound/audiodeviceinfo.h"
 #include "emulator/sound/mixerchannel.h"
+#include "emulator/sound/hostoutputhold.h"
 #include "emulator/sound/chips/gs/gshostdriver.h"
 #include "emulator/sound/chips/gs/gsslotstats.h"
 #include "emulator/sound/chips/gs/soundchip_gs.h"
@@ -50,16 +51,13 @@ struct GeneralSoundSlot
 
 class SoundManager
 {
+    friend class SoundHostOutputHold;   // acquireHostHold / releaseHostHold
+
 public:
-    /// Why the host audio output is held (see HostOutputHold below)
-    enum class HostHoldReason : uint8_t
-    {
-        DirectRun = 0,
-        TtdReplay,
-        Turbo,
-        Unpaced,
-    };
+    /// Why the host audio output is held (see HostOutputHold below; emulator/sound/hostoutputhold.h)
+    using HostHoldReason = SoundHostHoldReason;
     static constexpr size_t kHostHoldReasons = 4;
+    static_assert(static_cast<size_t>(SoundHostHoldReason::Unpaced) + 1 == kHostHoldReasons);
 
     /// region <Fields>
 protected:
@@ -506,28 +504,9 @@ public:
     /// "direct_run" / "ttd_replay" / "turbo" / "unpaced" (the audio mixer state's keys)
     static const char* HostHoldReasonName(HostHoldReason reason);
 
-    class HostOutputHold
-    {
-    public:
-        HostOutputHold() = default;
-        HostOutputHold(SoundManager* sound, HostHoldReason reason);
-        ~HostOutputHold() { Release(); }
-        HostOutputHold(HostOutputHold&& other) noexcept;
-        HostOutputHold& operator=(HostOutputHold&& other) noexcept;
-        HostOutputHold(const HostOutputHold&) = delete;
-        HostOutputHold& operator=(const HostOutputHold&) = delete;
-
-        /// Gives the hold back (no-op when nothing is held); any thread
-        void Release();
-        bool IsHeld() const { return _sound.load(std::memory_order_acquire) != nullptr; }
-
-    private:
-        // Atomic: two threads may give the same hold back (a step-over ends on the emulation thread while the
-        // stepping thread cancels it); the exchange lets exactly one of them release it
-        std::atomic<SoundManager*> _sound{nullptr};
-        HostHoldReason _reason = HostHoldReason::DirectRun;
-        uint32_t _epoch = 0;
-    };
+    /// The guard (emulator/sound/hostoutputhold.h: Core, Emulator and TimeTravelController keep one without this
+    /// header)
+    using HostOutputHold = SoundHostOutputHold;
 
     bool isHostOutputHeld() const;
     /// Active holds of one reason

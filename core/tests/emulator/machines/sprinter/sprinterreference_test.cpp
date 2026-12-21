@@ -39,6 +39,7 @@
 #include "pch.h"
 #include "sprinterfixture.h"
 #include "stdafx.h"
+#include "common/stringhelper.h"
 
 namespace
 {

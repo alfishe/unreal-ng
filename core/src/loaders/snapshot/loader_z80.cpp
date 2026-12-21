@@ -16,6 +16,7 @@
 #include "emulator/sound/soundmanager.h"
 #include "loaders/snapshot/szx/loaderszx.h"
 #include "stdafx.h"
+#include "emulator/video/screen.h"
 
 LoaderZ80::LoaderZ80(EmulatorContext* context, const std::string& path)
 {

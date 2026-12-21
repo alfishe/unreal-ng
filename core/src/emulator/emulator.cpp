@@ -63,6 +63,8 @@
 #include "loaders/snapshot/szx/szxreader.h"
 #include "loaders/snapshot/szx/loaderszx.h"
 #include "loaders/tape/loader_tape.h"
+#include "emulator/sound/soundmanager.h"
+#include "emulator/io/tape/tape.h"
 
 /// Emulator::SetDefaultTtdRecordingRoot: where the engine writes recordings for instances created from now on
 static std::mutex g_ttdRecordingRootMutex;

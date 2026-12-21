@@ -13,6 +13,7 @@
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/ports/models/portdecoder_next.h"
+#include "emulator/sound/soundmanager.h"
 
 class NextAudio_Test : public ::testing::Test
 {

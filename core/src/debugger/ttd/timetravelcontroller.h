@@ -69,7 +69,7 @@
 #include "debugger/ttd/timetravelengine.h"
 #include "debugger/ttd/engine/ttdbranchtable.h"
 #include "debugger/ttd/ttdsessiontypes.h"  // the session's status, results and options, shared with the controller
-#include "emulator/sound/soundmanager.h"  // SoundManager::HostOutputHold (replay hold)
+#include "emulator/sound/hostoutputhold.h"  // the replay hold
 #include "emulator/video/screenmemoryspan.h"  // the picture's memory at a boundary (timeline `screen`)
 #include "ttdcheckpoint.h"
 #include "ttdexternalevents.h"
@@ -3078,7 +3078,7 @@ private:
     /// The host audio hold of the replay (reason TtdReplay): taken by EnterReplayMode after the replay flag is
     /// set, released by ExitReplayMode before it clears it (and with the manager). Replay runs as fast as the
     /// host goes; the user's master mute is never touched
-    SoundManager::HostOutputHold _replayHostHold;
+    SoundHostOutputHold _replayHostHold;
 
     // -----------------------------------------------------------------------
     // Auto-pause at session end (Detached state)

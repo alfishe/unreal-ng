@@ -6,6 +6,7 @@
 #include "emulator/emulator.h"
 #include "emulator/emulatormanager.h"
 #include "emulator/io/keyboard/keyboard.h"
+#include "emulator/ports/portdecoder.h"
 
 /// @brief Scorpion MNI - the "magic button" (implementation-plan Task 6, reworked
 ///        to the DD50 ground truth, hardware-reference §9): the button arms two

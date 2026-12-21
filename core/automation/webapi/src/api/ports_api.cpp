@@ -6,6 +6,7 @@
 
 #include "../emulator_api.h"
 #include "../common/statenode_json.h"
+#include "common/stringhelper.h"
 
 #include <drogon/HttpResponse.h>
 #include <emulator/config.h>

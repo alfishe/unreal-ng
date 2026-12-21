@@ -27,7 +27,6 @@
 #include "debugger/disassembler/z80disasm.h"
 #include "debugger/targets/debugcpuid.h"
 #include "emulator/config.h"
-#include "emulator/video/screen.h"  // For DisplayViewport
 #include "emulator/cpu/core.h"
 #include "emulator/execution/executionarbiter.h"
 #include "emulator/mainloop.h"
@@ -40,6 +39,9 @@
 
 
 class BreakpointManager;
+class Screen;
+struct DisplayViewport;
+struct FramebufferDescriptor;
 
 namespace ttd
 {
@@ -314,7 +316,7 @@ private:
         /// The host audio hold this direct run takes (reason DirectRun): it is not paced to real time, so its
         /// frames must not reach the speakers sped up. Taken after the depth marks the run active, released before
         /// it unmarks it, so Resume's reconcile never sees this hold without its run
-        SoundManager::HostOutputHold _hostHold;
+        SoundHostOutputHold _hostHold;
     };
 
     // Emulator state
@@ -376,7 +378,7 @@ private:
     /// A step over that steps across a CALL resumes the machine to a temporary breakpoint: the machine then runs
     /// paced to real time, but it is a debugger step and must be silent like every other step. The host output
     /// hold (reason DirectRun) lasts from that resume to the stop: the breakpoint, a cancel or any pause
-    SoundManager::HostOutputHold _stepOverHostHold;
+    SoundHostOutputHold _stepOverHostHold;
     std::vector<uint16_t> _stepOverDeactivatedBps;      // Breakpoints deactivated during step-over
     /// The cleanup of a step over whose breakpoint id this thread claimed; `restoreFeatures`: the run ended at its
     /// breakpoint (a cancel leaves the flags to the step that cancels it, as before)

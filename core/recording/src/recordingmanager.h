@@ -8,7 +8,7 @@
 #include "emulator/notifications.h"
 #include "emulator/video/screen.h"
 #include "emulator/platform.h"
-#include "emulator/sound/soundmanager.h"  // AudioSourceType lives here now
+#include "emulator/sound/audiodeviceinfo.h"  // AudioSourceType
 #include "common/encoder_base.h"
 #include "common/encoderconfig.h"
 #include "common/framescaler.h"
@@ -32,7 +32,7 @@ enum class RecordingMode
     AudioOnly      // Record audio without video
 };
 
-// AudioSourceType is now defined in soundmanager.h (shared with device registry)
+// AudioSourceType: emulator/sound/audiodeviceinfo.h (shared with the device registry)
 
 /// Audio track configuration for multi-track recordings
 struct AudioTrackConfig

@@ -5,6 +5,7 @@
 #include "emulator/io/spi/zcontrollerspi.h"
 #include "emulator/media/mediaslot.h"
 #include "emulator/ports/models/portdecoder_scorpion256.h"
+#include "emulator/bus/bustap.h"
 
 /// Scorpion ZS-256 with the GMX card (Graphic Memory eXpander, MOA 1998) in its CPU socket.
 ///
