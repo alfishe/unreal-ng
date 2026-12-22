@@ -370,7 +370,7 @@ enum class CoproFault : uint8_t
 {
     None,
     UnknownCommand,       // a code the emulator does not implement (design rule, spec §7.4)
-    DisplayListOverflow,  // more than 2048 display list commands [PG §5.6]
+    DisplayListOverflow,  // more than 2048 display list commands [PG §5.6], or REG_CMD_DL not word aligned
     InvalidStream,        // CMD_INFLATE data is not a valid stream
     InvalidImage,         // CMD_LOADIMAGE / video data the chip rejects
     InflightOverflow,     // the operation needs more than kInflightCapacity
@@ -447,7 +447,7 @@ struct CoproState
     uint32_t inflightUsed;         // bytes of the INFLIGHT region the command uses
     uint32_t inputBytes;           // input recorded in INFLIGHT (fallback inflate, images)
     uint8_t decoderDone;           // the decoder reported the end of its stream
-    uint8_t displayListFull;       // REG_CMD_DL wrapped past command 2047
+    uint8_t displayListFull;       // a state saved before 0x1FFF: REG_CMD_DL wrapped past command 2047
     uint8_t generated;             // display list words of the command are in INFLIGHT
     uint8_t stage;                 // CMD_LOADIMAGE / video: collecting, writing pixels, emitting
     uint32_t scanPos;              // image parser: offset of the next PNG chunk / JPEG marker
@@ -586,6 +586,15 @@ struct CalibrateClockState
     uint8_t reserved[7];
 };
 
+// The firmware's pointers a command takes when its own is negative (bit 31 set): CMD_INFLATE
+// goes on at the end of the last inflate (CoproState::inflateEnd, CMD_GETPTR's), CMD_LOADIMAGE
+// at the end of the last image it wrote. CMD_COLDSTART and a coprocessor reset clear both.
+struct OutputPointerState
+{
+    uint32_t imageEnd;
+    uint32_t reserved;
+};
+
 struct ControlState
 {
     uint32_t magic;
@@ -609,12 +618,13 @@ struct ControlState
     FifoTimingState fifoTiming; // version 12
     TouchState touch;           // version 14
     SoundState sound;           // version 15
-    CalibrateClockState calibrateClock; // last: version 16
+    CalibrateClockState calibrateClock; // version 16
+    OutputPointerState pointers;        // last: version 17
 };
 static_assert(std::is_trivially_copyable<ControlState>::value, "ControlState must be trivially copyable");
 
 constexpr uint32_t kStateMagic = 0x31455645; // "EVE1"
-constexpr uint32_t kStateVersion = 16; // 8: FrameMetricsState, 9: AnimationState, 10: SketchState, 11: CoproTimingState, InterruptTimerState, 12: FifoTimingState, 13: VideoState's fields, 14: TouchState, 15: SoundState, 16: CalibrateClockState
+constexpr uint32_t kStateVersion = 17; // 8: FrameMetricsState, 9: AnimationState, 10: SketchState, 11: CoproTimingState, InterruptTimerState, 12: FifoTimingState, 13: VideoState's fields, 14: TouchState, 15: SoundState, 16: CalibrateClockState, 17: OutputPointerState
 constexpr uint32_t kStateVersionWithoutAnimation = 8;
 constexpr size_t kStateSizeWithoutAnimation = offsetof(ControlState, animation);
 constexpr uint32_t kStateVersionWithoutSketch = 9;
@@ -630,6 +640,8 @@ constexpr uint32_t kStateVersionWithoutSound = 14;
 constexpr size_t kStateSizeWithoutSound = offsetof(ControlState, sound);
 constexpr uint32_t kStateVersionWithoutCalibrateClock = 15;
 constexpr size_t kStateSizeWithoutCalibrateClock = offsetof(ControlState, calibrateClock);
+constexpr uint32_t kStateVersionWithoutPointers = 16;
+constexpr size_t kStateSizeWithoutPointers = offsetof(ControlState, pointers);
 
 // --- VDAC4 state: saved after ControlState, only for EVE_MODEL_VDAC4 ---------------------------
 
@@ -845,6 +857,9 @@ struct EveChip
     uint64_t waitLoopAfter; // ... and from then to its wait loop (0: a wait not timed by it)
     uint32_t waitCommand;   // ... and that command
     bool waitLoopKnown;     // waitLoopSince holds that loop's beginning (else known with the cost)
+    uint64_t swapWaitPublish; // CMD_DLSTART waiting for the swap: when it would have published with none
+    bool ringStreamTail; // the last step before a publication was CMD_INFLATE's or CMD_LOADIMAGE's from the ring
+    uint64_t swapRequestClock; // CMD_SWAP's write of REG_DLSWAP in firmware time: a frame before it does not swap
     bool waitParameter;     // a wait for a parameter or string word (not for data)
     uint64_t earlyStartClock;   // when CMD_PLAYVIDEO published its code before its options came
     bool earlyStartPublish;     // that publication is the step planned

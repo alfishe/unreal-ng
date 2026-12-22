@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <initializer_list>
 #include <utility>
 
@@ -145,25 +146,168 @@ uint32_t IntSqrt(uint64_t value)
     return static_cast<uint32_t>(root);
 }
 
-// Distance (1/16 pixel, rounded down) from p to the segment ab as BT8XX measures it: the
-// foot of the perpendicular is first rounded toward a to whole 1/16 units (dlfuzz.py lines).
-// BT8XX divides with a small relative error of its own, so about 3 % of the pixels of a
-// slanted line's soft edge come out one unit away, a few levels of alpha (spec V2).
-uint32_t SegmentDistance(int64_t px, int64_t py, int64_t ax, int64_t ay, int64_t bx, int64_t by)
+// --- The line unit's arithmetic --------------------------------------------------------------
+// BT8XX finds the foot of the perpendicular with numbers of a short mantissa: a value is taken
+// as a float, then only its exponent and its top 14 fraction bits are kept (a 15-bit mantissa
+// with the leading one). 1 / |PQ|^2 comes from a 65-entry table with linear interpolation, the
+// products are cut to 15 bits again. The result differs from exact division by up to about
+// 2^-13 of the value, different for x and y. All of it on 32-bit integers that wrap.
+constexpr uint32_t kShortMantissaBits = 15;                 // with the leading one
+constexpr uint32_t kShortOne = 1u << (kShortMantissaBits - 1);       // 0x4000: a mantissa of 1.0
+constexpr uint32_t kShortCarry = 1u << kShortMantissaBits;           // 0x8000: a product past 2.0
+constexpr uint32_t kFloatFractionBits = 23;
+constexpr uint32_t kFloatExponentMask = 0xFF;
+constexpr uint32_t kFloatDroppedBits = kFloatFractionBits + 1 - kShortMantissaBits; // 9
+constexpr int32_t kShortExponentBias = 126;                // float bias - 1
+constexpr int32_t kReciprocalExponent = 127;               // 1 / x: 2^(127 - exponent)
+constexpr uint32_t kReciprocalIndexShift = 8;              // table index: the mantissa's top 7 bits
+constexpr uint32_t kReciprocalFractionMask = (1u << kReciprocalIndexShift) - 1;
+constexpr uint32_t kReciprocalFirst = kShortOne >> kReciprocalIndexShift; // 64: mantissa 1.0
+constexpr uint32_t kReciprocalEntries = kReciprocalFirst + 1;             // 64 ... 128
+constexpr uint32_t kReciprocalScaleShift = 21;             // entry i: about 2^21 / i
+constexpr int32_t kReciprocalMax = 0x7FFF;
+constexpr int32_t kUnusedExponent = -32;                   // the unit takes such a quotient as none
+
+int32_t Wrap(int64_t value)
 {
-    const int64_t qx = px - ax, qy = py - ay;
-    const int64_t dx = bx - ax, dy = by - ay;
-    const int64_t length2 = dx * dx + dy * dy;
-    int64_t fx = 0, fy = 0;
-    if (length2 > 0)
+    return static_cast<int32_t>(static_cast<uint32_t>(static_cast<uint64_t>(value)));
+}
+
+int32_t Sign(int32_t value)
+{
+    return (value > 0) - (value < 0);
+}
+
+// ceil(2^21 / i + 1/2), at most 0x7FFF, for i = 64 ... 128
+struct ReciprocalTable
+{
+    int32_t entry[kReciprocalEntries];
+    constexpr ReciprocalTable() : entry()
     {
-        int64_t dot = qx * dx + qy * dy;
-        dot = dot < 0 ? 0 : (dot > length2 ? length2 : dot);
-        fx = dot * dx / length2;
-        fy = dot * dy / length2;
+        for (uint32_t k = 0; k < kReciprocalEntries; ++k)
+        {
+            const uint64_t i = kReciprocalFirst + k;
+            const uint64_t twice = (2ull << kReciprocalScaleShift) + i; // 2 * (2^21 / i + 1/2) * i
+            const int64_t value = static_cast<int64_t>((twice + 2 * i - 1) / (2 * i));
+            entry[k] = static_cast<int32_t>(value > kReciprocalMax ? kReciprocalMax : value);
+        }
     }
-    const int64_t ex = qx - fx, ey = qy - fy;
-    return IntSqrt(static_cast<uint64_t>(ex * ex + ey * ey));
+};
+constexpr ReciprocalTable kReciprocals;
+
+struct Short
+{
+    int32_t mantissa; // kShortOne ... 2 * kShortOne - 1
+    int32_t exponent; // the float's, less kShortExponentBias
+};
+
+// |value| as the unit keeps it; 0 has the float's zero exponent and the leading one
+Short ToShort(int32_t value)
+{
+    const float f = static_cast<float>(value);
+    uint32_t bits = 0;
+    std::memcpy(&bits, &f, sizeof(bits));
+    const uint32_t fraction = bits & (((1u << kFloatFractionBits) - 1) & ~((1u << kFloatDroppedBits) - 1));
+    return {static_cast<int32_t>((fraction | (1u << kFloatFractionBits)) >> kFloatDroppedBits),
+            static_cast<int32_t>((bits >> kFloatFractionBits) & kFloatExponentMask) - kShortExponentBias};
+}
+
+// a * b, cut back to a short mantissa
+Short ShortProduct(Short a, int32_t bMantissa, int32_t exponent)
+{
+    int32_t m = (a.mantissa * bMantissa) >> (kShortMantissaBits - 1);
+    if (m < static_cast<int32_t>(kShortCarry))
+        --exponent;
+    else
+        m >>= 1;
+    return {m, exponent};
+}
+
+// 1 / |value|: the mantissa from the table, the exponent to add to a product's
+Short Reciprocal(int32_t value)
+{
+    const Short v = ToShort(value);
+    const int32_t exponent = v.exponent + kShortExponentBias;
+    if (v.mantissa == static_cast<int32_t>(kShortOne))
+        return {v.mantissa, kReciprocalExponent + 1 - exponent};
+    const uint32_t index = static_cast<uint32_t>(v.mantissa) >> kReciprocalIndexShift;
+    const int32_t low = kReciprocals.entry[index - kReciprocalFirst];
+    const int32_t high = kReciprocals.entry[index - kReciprocalFirst + 1];
+    const int32_t fraction = static_cast<int32_t>(static_cast<uint32_t>(v.mantissa) & kReciprocalFractionMask);
+    return {low + (((high - low) * fraction) >> kReciprocalIndexShift), kReciprocalExponent - exponent};
+}
+
+// A short value back to an integer, toward 0 (none below 1/2^15 of the mantissa's scale)
+int64_t ShortMagnitude(Short v)
+{
+    if (v.exponent < 0)
+        return 0;
+    constexpr uint32_t kShiftMask = 63; // a 64-bit shift by register
+    return (static_cast<int64_t>(v.mantissa) << (static_cast<uint32_t>(v.exponent) & kShiftMask)) >> kShortMantissaBits;
+}
+
+// What the unit works out once per segment: its direction, 1 / |ab|^2 and each axis's d / |ab|^2
+struct SegmentUnit
+{
+    int32_t ax, ay, bx, by, dx, dy, length2;
+    Short quotientX, quotientY;
+    int32_t signX, signY; // of d and of length2
+};
+
+SegmentUnit MakeSegmentUnit(int32_t ax, int32_t ay, int32_t bx, int32_t by)
+{
+    SegmentUnit u{};
+    u.ax = ax;
+    u.ay = ay;
+    u.bx = bx;
+    u.by = by;
+    u.dx = Wrap(int64_t{bx} - ax);
+    u.dy = Wrap(int64_t{by} - ay);
+    u.length2 = Wrap(int64_t{u.dx} * u.dx + int64_t{u.dy} * u.dy);
+    const Short reciprocal = Reciprocal(u.length2);
+    const Short xs = ToShort(u.dx), ys = ToShort(u.dy);
+    u.quotientX = ShortProduct(xs, reciprocal.mantissa, xs.exponent + reciprocal.exponent);
+    u.quotientY = ShortProduct(ys, reciprocal.mantissa, ys.exponent + reciprocal.exponent);
+    u.signX = Sign(u.dx) * Sign(u.length2);
+    u.signY = Sign(u.dy) * Sign(u.length2);
+    return u;
+}
+
+// One coordinate of the foot: a + d * dot / length2, toward a
+int32_t FootCoordinate(int32_t a, int32_t b, Short quotient, int32_t sign, int32_t dot, int32_t length2, Short dotShort)
+{
+    if (quotient.exponent == kUnusedExponent || dot <= 0)
+        return a;
+    if (dot >= length2)
+        return b;
+    const Short along = ShortProduct(dotShort, quotient.mantissa, dotShort.exponent + quotient.exponent);
+    return Wrap(a + static_cast<int64_t>(Wrap(ShortMagnitude(along) * Sign(dot) * sign)));
+}
+
+// x of the segment ab on the line y (1/16 pixel): a.x + dx * (y - a.y) / dy, toward a, in the
+// unit's arithmetic (dx times the rise first, then the reciprocal of dy)
+int32_t EdgeX(int32_t ax, int32_t ay, int32_t bx, int32_t by, int32_t y)
+{
+    const int32_t dx = Wrap(int64_t{bx} - ax), dy = Wrap(int64_t{by} - ay), rise = Wrap(int64_t{y} - ay);
+    const Short ds = ToShort(dx), rs = ToShort(rise);
+    const Short reciprocal = Reciprocal(dy);
+    const Short product = ShortProduct(ds, rs.mantissa, ds.exponent + rs.exponent);
+    const Short quotient = ShortProduct(product, reciprocal.mantissa, product.exponent + reciprocal.exponent);
+    return Wrap(ax + static_cast<int64_t>(Wrap(ShortMagnitude(quotient) * Sign(rise) * Sign(dy) * Sign(dx))));
+}
+
+// Distance (1/16 pixel, rounded down) from p to the segment as BT8XX measures it: the foot of
+// the perpendicular in the unit's arithmetic above, then the exact distance to it.
+uint32_t SegmentDistance(const SegmentUnit& u, int32_t px, int32_t py)
+{
+    const int32_t qx = Wrap(int64_t{px} - u.ax), qy = Wrap(int64_t{py} - u.ay);
+    const int32_t dot = Wrap(int64_t{qx} * u.dx + int64_t{qy} * u.dy);
+    const Short dotShort = ToShort(dot);
+    const int32_t fx = FootCoordinate(u.ax, u.bx, u.quotientX, u.signX, dot, u.length2, dotShort);
+    const int32_t fy = FootCoordinate(u.ay, u.by, u.quotientY, u.signY, dot, u.length2, dotShort);
+    const int32_t ex = Wrap(int64_t{px} - fx), ey = Wrap(int64_t{py} - fy);
+    const int32_t distance2 = Wrap(int64_t{ex} * ex + int64_t{ey} * ey);
+    return distance2 > 0 ? IntSqrt(static_cast<uint64_t>(distance2)) : 0;
 }
 
 // The x interval of a horizontal line y inside a capsule (segment ab, radius r).
@@ -285,9 +429,10 @@ void DrawLine(LineRun& run, const Vertex& a, const Vertex& b)
     if (!PixelRange(run, left, right, first, last))
         return;
     CountFill(run, first, last);
-    const int64_t iy = static_cast<int64_t>(y);
+    const int32_t iy = static_cast<int32_t>(y);
+    const SegmentUnit unit = MakeSegmentUnit(a.x, a.y, b.x, b.y);
     ShadeCoveredRow<Mode>(run, first, last, [&](int32_t x) {
-        return Coverage(run.ctx.lineWidth, SegmentDistance(static_cast<int64_t>(PixelCenter(x)), iy, a.x, a.y, b.x, b.y));
+        return Coverage(run.ctx.lineWidth, SegmentDistance(unit, static_cast<int32_t>(PixelCenter(x)), iy));
     });
 }
 
@@ -334,8 +479,8 @@ void DrawRect(LineRun& run, const Vertex& a, const Vertex& b)
 }
 
 // The four edge strips, as BT8XX draws them (dlfuzz.py edges): not antialiased, one span per
-// line. The segment's x on the line's top, in whole 1/16 pixels rounded toward its first
-// vertex, gives the edge's pixel. R and L fill from it to the side of the screen, on the lines
+// line. The segment's x on the line's top (EdgeX: toward its first vertex, in the line unit's
+// arithmetic), in whole pixels rounded down, gives the edge's pixel. R and L fill from it to the side of the screen, on the lines
 // the segment spans; A and B fill the columns the segment spans, and on the lines above (A) or
 // below (B) it all of them.
 template <LineMode Mode>
@@ -353,7 +498,7 @@ void DrawEdge(LineRun& run, const Vertex& a, const Vertex& b, uint8_t primitive)
     }
     else
     {
-        const int32_t edge = static_cast<int32_t>((a.x + dx * (y - a.y) / dy) >> kSubpixelShift);
+        const int32_t edge = EdgeX(a.x, a.y, b.x, b.y, static_cast<int32_t>(y)) >> kSubpixelShift;
         const bool down = (dx > 0) == (dy > 0); // the segment goes down to the right
         if (primitive == kPrimEdgeStripR)
         {

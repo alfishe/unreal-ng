@@ -307,6 +307,14 @@ uint64_t TimerClocksLeft(const EveChip& chip)
 namespace
 {
 
+// CMD_INFLATE and CMD_LOADIMAGE fed from the ring: the work after the last word's
+// publication comes before the idle loop (from the media FIFO it is spent in its waits)
+bool StreamFromTheRing(uint32_t command, uint32_t options)
+{
+    constexpr uint32_t kOptMediafifo = 16; // CMD_LOADIMAGE
+    return command == kCmdInflate || (command == kCmdLoadimage && (options & kOptMediafifo) == 0);
+}
+
 int64_t WakeClocks(EveChip& chip);
 uint64_t AddWake(uint64_t clocks, int64_t wake);
 
@@ -342,6 +350,8 @@ bool CoreBegin(EveChip& chip)
     {
     case kCmdSwap:
         WriteRegister32(chip, Reg::Dlswap, 2);
+        if (chip.firmwareTiming)
+            FirmwareSwapRequested(chip);
         return true;
     case kCmdStop:
         chip.state.animation.kind = kAnimationNone;
@@ -365,6 +375,8 @@ bool CoreBegin(EveChip& chip)
         return true;
     case kCmdColdstart:
         CoproDefaults(chip);
+        c.inflateEnd = 0; // the pointers a negative one takes
+        chip.state.pointers.imageEnd = 0;
         chip.state.animation.kind = kAnimationNone; // the firmware's cold start stops the hook too
         SketchReset(chip);
         chip.state.timer.armed = 0;
@@ -412,9 +424,13 @@ StepPlan CorePlan(EveChip& chip)
         // Waits until the current display list is scanned out [PG §5.11].
         if (SwapPending(chip))
         {
+            if (chip.firmwareTiming && c.phase != EVE_COPRO_WAITING_SWAP)
+                FirmwareSwapWaitBegins(chip);
             c.phase = EVE_COPRO_WAITING_SWAP;
             return NotReady();
         }
+        if (chip.firmwareTiming && c.phase == EVE_COPRO_WAITING_SWAP)
+            FirmwareSwapWaitEnds(chip);
         return StepPlan{true, 0, 0};
     default:
         return StepPlan{true, 0, 0};
@@ -712,6 +728,8 @@ void Pump(EveChip& chip, uint64_t budget)
             c.stall = 0;
             const CoproStep step = c.step;
             const uint32_t command = step == CoproStep::Start ? RingWordAt(chip, 0) : c.command;
+            if (step != CoproStep::Publish)
+                chip.ringStreamTail = step != CoproStep::Start && StreamFromTheRing(command, c.params[1]);
             ApplyStep(chip);
             FlushPendingRegister(chip);
             if (chip.firmwareTiming)
@@ -735,7 +753,7 @@ void Pump(EveChip& chip, uint64_t budget)
                     t.idleFirstHook = FirmwarePollClocks(chip);
                     t.idleLoopHook = FirmwarePollClocks(chip);
                     t.idleSince = chip.state.totalClocks - budget;
-                    if (t.tailIsWork)
+                    if (t.tailIsWork || chip.ringStreamTail)
                         t.idleSince += t.charged;
                     else if (t.charged != 0)
                         t.idleSince -= FirmwareIdleCountedClocks(t.idleFirstHook);
@@ -867,20 +885,23 @@ void WriteRingResult(EveChip& chip, uint32_t paramIndex, uint32_t value)
 
 bool WriteDlWord(EveChip& chip, uint32_t word)
 {
-    // REG_CMD_DL has 13 bits: after command 2047 it wraps to 0, and the next word is a
-    // display list longer than 2048 commands, a fault [PG §5.6].
+    // The firmware stores a word only at a word address: REG_CMD_DL not a multiple of 4 (the
+    // host may write any value) is a fault, nothing stored. After the last word (at 0x1FFC)
+    // REG_CMD_DL becomes 0x1FFF, not 0, so the next word is that fault: a display list longer
+    // than 2048 commands [PG §5.6]. (displayListFull: the same, from a state saved before.)
     CoproState& c = chip.state.copro;
     const uint32_t cmdDl = RegGet(chip, Reg::CmdDl);
-    if (c.displayListFull)
+    if (c.displayListFull || (cmdDl & kWordAddressMask) != 0)
     {
         CoproFaultNow(chip, CoproFault::DisplayListOverflow);
         return false;
     }
     for (uint32_t i = 0; i < kRingWordBytes; ++i)
         BusWrite(chip, kRamDlBase + cmdDl + i, static_cast<uint8_t>(word >> (8 * i)));
-    RegSet(chip, Reg::CmdDl, cmdDl + kRingWordBytes);
-    if (cmdDl + kRingWordBytes >= kRamDlSize)
-        c.displayListFull = 1;
+    const uint32_t next = cmdDl + kRingWordBytes;
+    if (chip.firmwareTiming && (cmdDl & FirmwareClocks::kListSlowStoreMask) != 0)
+        Charge(chip, next >= kRamDlSize ? FirmwareClocks::kListLastStore : FirmwareClocks::kListSlowStore);
+    RegSet(chip, Reg::CmdDl, next >= kRamDlSize ? cmdDl | kWordAddressMask : next);
     return true;
 }
 
@@ -1136,6 +1157,7 @@ void CoproReset(EveChip& chip)
     chip.state.timing = CoproTimingState{};
     chip.state.fifoTiming = FifoTimingState{};
     chip.state.animation = AnimationState{};
+    chip.state.pointers = OutputPointerState{};
     SketchReset(chip);
     CoproDefaults(chip);
     c.phase = (RegGet(chip, Reg::CpuReset) & 1) ? EVE_COPRO_RESET : EVE_COPRO_IDLE;

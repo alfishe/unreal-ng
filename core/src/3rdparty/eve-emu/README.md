@@ -67,11 +67,10 @@ stated design choices of `src/eve-tunables.h` (see "Open" below).
 
 ## Open
 
-- Antialiasing: points, rectangles and edge strips match the BT8XX reference (a table measured
-  on it, `tools/oracle/make-aa-table.py`), slanted lines to one step of distance: the reference
-  divides with a small relative error of its own, so about 3 % of a slanted line's soft-edge
-  pixels differ by up to 16 of 255 levels, and one or two lines in a thousand of a slanted edge strip by
-  one pixel (spec V2).
+- Antialiasing and line geometry: points, rectangles, lines and edge strips match the BT8XX
+  reference pixel for pixel: its alpha table (measured, `tools/oracle/make-aa-table.py`) and its
+  line unit's arithmetic (the foot of the perpendicular and an edge's x with 15-bit mantissas and
+  an interpolated reciprocal table). Whether the chip rounds the same needs the card (spec V2).
 - Stencil `INCR` / `DECR` wrap round (255 + 1 = 0) as on the reference; the documentation points
   to OpenGL's definition, where they stop. The ROM fonts' handles 25-31 being `BILINEAR`
   after reset is the reference's behavior, not documented; so are the layout heights of

@@ -18,6 +18,7 @@ constexpr uint32_t kCrcPolynomial = 0xEDB88320;
 constexpr uint32_t kCrcInitial = 0xFFFFFFFF;
 constexpr uint32_t kByteValues = 256;
 constexpr uint32_t kMemwriteHeaderWords = 3; // the command word, address and size
+constexpr uint32_t kAppendListStart = 2;     // CMD_APPEND keeps REG_CMD_DL from its start in the free parameter
 constexpr uint32_t kBitsPerByte = 8;
 
 struct CrcTable
@@ -449,8 +450,15 @@ bool MemBegin(EveChip& chip)
         return true;
     case kCmdMemwrite:
     case kCmdMemzero:
-    case kCmdAppend:
         c.total = c.params[1]; // ptr, num
+        break;
+    case kCmdAppend:
+        // ptr, num. The firmware adds num to REG_CMD_DL first (13 bits, it wraps to 0), then
+        // copies num bytes as CMD_MEMCPY does to the display list at the old REG_CMD_DL: any
+        // num and any REG_CMD_DL, the bytes past RAM_DL's end go on to the registers after it.
+        c.total = c.params[1];
+        c.params[kAppendListStart] = RegGet(chip, Reg::CmdDl);
+        RegSet(chip, Reg::CmdDl, c.params[kAppendListStart] + c.total);
         break;
     case kCmdMemcrc:
         c.total = c.params[1]; // ptr, num, result
@@ -461,6 +469,7 @@ bool MemBegin(EveChip& chip)
         c.total = c.params[2]; // ptr, value / src, num
         break;
     case kCmdInflate:
+        c.params[0] = OutputPointer(c.params[0], c.inflateEnd);
         return InflateBegin(chip);
     case kCmdSnapshot:
     case kCmdSnapshot2:
@@ -468,8 +477,6 @@ bool MemBegin(EveChip& chip)
     default:
         return true;
     }
-    if (c.command == kCmdAppend)
-        c.total &= ~(kRingWordBytes - 1); // num must be a multiple of 4 [PG §5.15]
     if (c.total == 0)
     {
         if (c.command == kCmdMemcrc)
@@ -570,9 +577,8 @@ void MemApply(EveChip& chip, uint32_t units)
             WriteRingResult(chip, 2, ~c.crc);
         break;
     case kCmdAppend:
-        for (uint32_t i = 0; i < units; i += kRingWordBytes)
-            if (!WriteDlWord(chip, Peek32(chip, destination + i)))
-                return;
+        for (uint32_t i = 0; i < units; ++i)
+            BusWrite(chip, kRamDlBase + c.params[kAppendListStart] + c.done + i, BusPeek(chip, destination + i));
         c.done += units;
         break;
     case kCmdInflate:

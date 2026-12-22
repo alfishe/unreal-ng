@@ -993,6 +993,8 @@ bool StartWriting(EveChip& chip, uint32_t address, uint8_t nextStage)
     c.stage = nextStage;
     c.total = bytes;
     c.done = 0;
+    if (c.command == kCmdLoadimage)
+        chip.state.pointers.imageEnd = address + bytes; // a negative pointer's next image
     return true;
 }
 
@@ -2285,6 +2287,7 @@ bool MediaBegin(EveChip& chip)
             CoproFaultNow(chip, CoproFault::UnknownCommand); // the BL616 has no media FIFO image path
             return false;
         }
+        c.params[0] = OutputPointer(c.params[0], chip.state.pointers.imageEnd);
         c.stage = kCollect;
         c.scanPos = 0;
         c.scanEntropy = 0;
