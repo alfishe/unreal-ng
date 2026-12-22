@@ -53,40 +53,6 @@ function(validate_toolchain_dependencies)
             )
         endif()
         
-        # Verify OpenSSL is from MSYS2, not vcpkg
-        if(OPENSSL_CRYPTO_LIBRARY MATCHES "vcpkg")
-            message(FATAL_ERROR
-                "\n"
-                "========================================\n"
-                "FATAL: OpenSSL from vcpkg with MinGW!\n"
-                "========================================\n"
-                "Found: ${OPENSSL_CRYPTO_LIBRARY}\n"
-                "\n"
-                "FIX: Delete build directory and reconfigure.\n"
-                "     Install MSYS2 OpenSSL:\n"
-                "     pacman -S mingw-w64-x86_64-openssl\n"
-                "========================================\n"
-            )
-        endif()
-        
-    elseif(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
-        # --------------------------------------------------------
-        # FATAL ERROR: MSYS2 paths with MSVC
-        # --------------------------------------------------------
-        if(OPENSSL_ROOT_DIR MATCHES "msys64|mingw")
-            message(FATAL_ERROR
-                "\n"
-                "========================================\n"
-                "FATAL: MSYS2 OpenSSL with MSVC!\n"
-                "========================================\n"
-                "Found: ${OPENSSL_ROOT_DIR}\n"
-                "\n"
-                "FIX: Delete build directory and reconfigure.\n"
-                "     Install vcpkg OpenSSL:\n"
-                "     vcpkg install openssl:x64-windows-static\n"
-                "========================================\n"
-            )
-        endif()
     endif()
     
     message(STATUS "Toolchain validation: OK")
@@ -216,50 +182,11 @@ if(UNREAL_USING_MINGW)
     unset(VCPKG_TARGET_TRIPLET CACHE)
     unset(VCPKG_ROOT CACHE)
     
-    # --------------------------------------------------------
-    # ENFORCE: Clear ALL cached OpenSSL paths (may be from vcpkg)
-    # --------------------------------------------------------
-    unset(OPENSSL_ROOT_DIR CACHE)
-    unset(OPENSSL_INCLUDE_DIR CACHE)
-    unset(OPENSSL_CRYPTO_LIBRARY CACHE)
-    unset(OPENSSL_SSL_LIBRARY CACHE)
-    unset(OPENSSL_LIBRARIES CACHE)
-    unset(OPENSSL_VERSION CACHE)
-    unset(OPENSSL_FOUND CACHE)
-    unset(OpenSSL_FOUND CACHE)
-    unset(LIB_EAY_DEBUG CACHE)
-    unset(LIB_EAY_RELEASE CACHE)
-    unset(SSL_EAY_DEBUG CACHE)
-    unset(SSL_EAY_RELEASE CACHE)
-    
-    # --------------------------------------------------------
-    # Set MSYS2 paths
-    # --------------------------------------------------------
-    if(EXISTS "C:/msys64/mingw64/include/openssl/ssl.h")
-        set(OPENSSL_ROOT_DIR "C:/msys64/mingw64" CACHE PATH "OpenSSL root" FORCE)
-        set(OPENSSL_INCLUDE_DIR "C:/msys64/mingw64/include" CACHE PATH "OpenSSL include" FORCE)
-        message(STATUS "  OpenSSL: C:/msys64/mingw64 (MSYS2)")
-    else()
-        message(WARNING "  [!] MSYS2 OpenSSL not found!")
-        message(WARNING "      Install: pacman -S mingw-w64-x86_64-openssl")
-    endif()
-
 elseif(UNREAL_USING_MSVC)
     message(STATUS "========================================")
     message(STATUS "Toolchain: MSVC (Visual Studio)")
     message(STATUS "Dependencies: vcpkg")
     message(STATUS "========================================")
-    
-    # --------------------------------------------------------
-    # ENFORCE: Clear MSYS2 paths if present
-    # --------------------------------------------------------
-    if(OPENSSL_ROOT_DIR MATCHES "msys64|mingw")
-        message(STATUS "  [!] Clearing MSYS2 OpenSSL paths (binary-incompatible with MSVC)")
-        unset(OPENSSL_ROOT_DIR CACHE)
-        unset(OPENSSL_INCLUDE_DIR CACHE)
-        unset(OPENSSL_CRYPTO_LIBRARY CACHE)
-        unset(OPENSSL_SSL_LIBRARY CACHE)
-    endif()
     
     # --------------------------------------------------------
     # Auto-detect vcpkg

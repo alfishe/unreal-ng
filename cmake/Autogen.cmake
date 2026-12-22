@@ -7,8 +7,9 @@
 # folders come from the environment, 1.25 s), and the output of all 182 unreal-qt headers was byte for byte the same.
 # unreal-qt's autogen sat on the critical path of a build from the cache for 77 s (2026-11-29).
 #
-# The same variable keeps these folders off the compile lines when a target names one. Here MSYS2's OpenSSL does
-# (OpenSSL::SSL / OpenSSL::Crypto: C:/msys64/mingw64/include); as a -isystem it breaks libstdc++'s #include_next
+# The same variable keeps these folders off the compile lines when a target names one. An MSYS2 package's imported
+# target does (OpenSSL::SSL did, C:/msys64/mingw64/include, while the core linked it); as a -isystem it breaks
+# libstdc++'s #include_next
 # (cstdlib: "stdlib.h: No such file"). So at the end of the root folder the imported targets it can see lose the
 # compiler's folders from their include folders: the compiler searches them anyway, the compile lines stay as
 # before. An imported target of a subfolder is not visible from here: one that names mingw64/include breaks the

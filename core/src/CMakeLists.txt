@@ -343,30 +343,24 @@ target_link_libraries(${PROJECT_NAME} PUBLIC miniz)
 target_link_libraries(${PROJECT_NAME} PUBLIC rapidyaml)
 
 # Host-side TLS for emulated devices whose firmware speaks TLS itself (the ZiFi ESP32-S3's HTTPS):
-# common/network/hosttls.cpp with OpenSSL, the project's only TLS user (the WebAPI is plain HTTP). Without OpenSSL (or with
-# UNREAL_HOST_TLS=OFF, e.g. release packages that drop the dependency) the device's TLS connect fails as on a
-# module whose server is unreachable. PRIVATE: only hosttls.cpp includes OpenSSL
-option(UNREAL_HOST_TLS "Host-side TLS for emulated TLS clients (needs OpenSSL)" ON)
+# common/network/hosttls.cpp with the vendored Mbed TLS (3rdparty/mbedtls), the project's only TLS user (the WebAPI
+# is plain HTTP). No host TLS library is needed on any platform. UNREAL_HOST_TLS=OFF leaves it out: the device's TLS
+# connect then fails as on a module whose server is unreachable. PRIVATE: only hosttls.cpp includes Mbed TLS
+option(UNREAL_HOST_TLS "Host-side TLS for emulated TLS clients (vendored Mbed TLS)" ON)
 if (UNREAL_HOST_TLS)
-    find_package(OpenSSL QUIET)
-    if (NOT OpenSSL_FOUND AND APPLE AND EXISTS "/opt/homebrew/opt/openssl")
-        set(OPENSSL_ROOT_DIR "/opt/homebrew/opt/openssl")
-        find_package(OpenSSL QUIET)
+    if (NOT TARGET unreal_mbedtls)
+        add_subdirectory(3rdparty/mbedtls)
     endif()
-    if (OpenSSL_FOUND)
-        target_link_libraries(${PROJECT_NAME} PRIVATE OpenSSL::SSL OpenSSL::Crypto)
-        target_compile_definitions(${PROJECT_NAME} PRIVATE UNREAL_HOST_TLS=1)
-        # The platform's trust store (hosttls.cpp: the host's root certificates)
-        if (APPLE)
-            find_library(SECURITY_LIB Security REQUIRED)
-            target_link_libraries(${PROJECT_NAME} PRIVATE ${SECURITY_LIB})
-        elseif (WIN32)
-            target_link_libraries(${PROJECT_NAME} PRIVATE crypt32)
-        endif()
-        message(STATUS "[core] host TLS: OpenSSL ${OPENSSL_VERSION}")
-    else()
-        message(STATUS "[core] host TLS: off (OpenSSL not found)")
+    target_link_libraries(${PROJECT_NAME} PRIVATE unreal_mbedtls)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE UNREAL_HOST_TLS=1)
+    # The platform's trust store (hosttls.cpp: the host's root certificates)
+    if (APPLE)
+        find_library(SECURITY_LIB Security REQUIRED)
+        target_link_libraries(${PROJECT_NAME} PRIVATE ${SECURITY_LIB})
+    elseif (WIN32)
+        target_link_libraries(${PROJECT_NAME} PRIVATE crypt32)
     endif()
+    message(STATUS "[core] host TLS: Mbed TLS 4.1.2 (vendored)")
 endif()
 
 # Link gif (ScreenCapture). PRIVATE: no public core header includes gif.h

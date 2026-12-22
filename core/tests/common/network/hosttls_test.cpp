@@ -9,17 +9,16 @@
 
 #if defined(UNREAL_TEST_TLS)
 
+#include <algorithm>
 #include <atomic>
+#include <deque>
 #include <string>
 #include <thread>
 
-#include <openssl/ec.h>
-#include <openssl/err.h>
-#include <openssl/evp.h>
-#include <openssl/pem.h>
-#include <openssl/ssl.h>
-#include <openssl/x509.h>
-#include <openssl/x509v3.h>
+#include <mbedtls/ssl.h>
+#include <mbedtls/ssl_ticket.h>
+#include <mbedtls/x509_crt.h>
+#include <psa/crypto.h>
 
 #include "_helpers/testwaithelper.h"
 #include "common/network/netsockets.h"
@@ -28,75 +27,101 @@ namespace
 {
 constexpr uint32_t kLoopback = NetIp(127, 0, 0, 1);
 
+/// The process-wide client context loads the system roots once (the macOS keychain anchors: 0.2-0.6 s, more under
+/// a parallel suite); made here, outside the bridge's timed waits. It also starts the crypto layer the test's own
+/// key and server use
+void WarmContext()
+{
+    HostTls warm("localhost");
+}
+
 struct Credentials
 {
-    EVP_PKEY* key = nullptr;
-    X509* cert = nullptr;
+    mbedtls_pk_context key;
+    mbedtls_x509_crt cert;
     std::string pem;
+    Credentials()
+    {
+        mbedtls_pk_init(&key);
+        mbedtls_x509_crt_init(&cert);
+    }
     ~Credentials()
     {
-        X509_free(cert);
-        EVP_PKEY_free(key);
+        mbedtls_x509_crt_free(&cert);
+        mbedtls_pk_free(&key);
     }
+    Credentials(const Credentials&) = delete;
+    Credentials& operator=(const Credentials&) = delete;
 };
 
-/// A self-signed certificate for `name` (SAN DNS:name)
+/// A self-signed certificate for `name` (SAN DNS:name), an EC P-256 key
 void MakeCredentials(const std::string& name, Credentials& c)
 {
+    WarmContext();
+    ASSERT_EQ(psa_crypto_init(), PSA_SUCCESS);
     // Every certificate of the process gets its own serial and its own subject (an OU with the serial): the client's
     // store is process-wide and keeps every certificate handed to TrustExtraPem, and it finds an issuer by subject - a
     // second "CN=localhost" made the connect verify against the first test's key (it failed when the test ran twice or
     // after another certificate was trusted)
-    static std::atomic<long> serial{0};
-    const long thisSerial = ++serial;
-    c.key = EVP_EC_gen("P-256");
-    c.cert = X509_new();
-    X509_set_version(c.cert, 2);
-    ASN1_INTEGER_set(X509_get_serialNumber(c.cert), thisSerial);
+    static std::atomic<uint32_t> serial{0};
+    const uint32_t thisSerial = ++serial;
+
+    // The key: made by PSA, copied into the PK context (which then signs with its own copy)
+    psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_type(&attributes, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
+    psa_set_key_bits(&attributes, 256);
+    psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_EXPORT);
+    mbedtls_svc_key_id_t keyId = MBEDTLS_SVC_KEY_ID_INIT;
+    ASSERT_EQ(psa_generate_key(&attributes, &keyId), PSA_SUCCESS);
+    const int copied = mbedtls_pk_copy_from_psa(keyId, &c.key);
+    psa_destroy_key(keyId);
+    ASSERT_EQ(copied, 0);
+
+    mbedtls_x509write_cert crt;
+    mbedtls_x509write_crt_init(&crt);
+    mbedtls_x509write_crt_set_version(&crt, MBEDTLS_X509_CRT_VERSION_3);
+    const unsigned char serialBytes[] = {0, static_cast<unsigned char>(thisSerial >> 16),
+                                         static_cast<unsigned char>(thisSerial >> 8), static_cast<unsigned char>(thisSerial)};
+    EXPECT_EQ(mbedtls_x509write_crt_set_serial_raw(&crt, const_cast<unsigned char*>(serialBytes), sizeof(serialBytes)), 0);
     // A fixed validity (2000 .. 2099), not the host's clock: the window is wide enough for any date the verifier uses
-    ASN1_TIME_set_string(X509_getm_notBefore(c.cert), "20000101000000Z");
-    ASN1_TIME_set_string(X509_getm_notAfter(c.cert), "20991231235959Z");
-    X509_set_pubkey(c.cert, c.key);
-    // The name is built on its own and copied in: OpenSSL 4 returns the certificate's subject as const
-    X509_NAME* subject = X509_NAME_new();
-    X509_NAME_add_entry_by_txt(subject, "OU", MBSTRING_ASC, reinterpret_cast<const unsigned char*>(std::to_string(thisSerial).c_str()), -1,
-                               -1, 0);
-    X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>(name.c_str()), -1, -1, 0);
-    X509_set_subject_name(c.cert, subject);
-    X509_set_issuer_name(c.cert, subject);
-    X509_NAME_free(subject);
-    X509V3_CTX ctx;
-    X509V3_set_ctx_nodb(&ctx);
-    X509V3_set_ctx(&ctx, c.cert, c.cert, nullptr, nullptr, 0);
-    const std::string san = "DNS:" + name;
-    if (X509_EXTENSION* ext = X509V3_EXT_conf_nid(nullptr, &ctx, NID_subject_alt_name, san.c_str()))
-    {
-        X509_add_ext(c.cert, ext, -1);
-        X509_EXTENSION_free(ext);
-    }
-    if (X509_EXTENSION* ext = X509V3_EXT_conf_nid(nullptr, &ctx, NID_basic_constraints, "critical,CA:TRUE"))
-    {
-        X509_add_ext(c.cert, ext, -1);
-        X509_EXTENSION_free(ext);
-    }
-    X509_sign(c.cert, c.key, EVP_sha256());
-    BIO* bio = BIO_new(BIO_s_mem());
-    PEM_write_bio_X509(bio, c.cert);
-    char* data = nullptr;
-    const long length = BIO_get_mem_data(bio, &data);
-    c.pem.assign(data, static_cast<size_t>(length));
-    BIO_free(bio);
+    EXPECT_EQ(mbedtls_x509write_crt_set_validity(&crt, "20000101000000", "20991231235959"), 0);
+    const std::string subject = "CN=" + name + ",OU=" + std::to_string(thisSerial);
+    EXPECT_EQ(mbedtls_x509write_crt_set_subject_name(&crt, subject.c_str()), 0);
+    EXPECT_EQ(mbedtls_x509write_crt_set_issuer_name(&crt, subject.c_str()), 0);
+    mbedtls_x509write_crt_set_subject_key(&crt, &c.key);
+    mbedtls_x509write_crt_set_issuer_key(&crt, &c.key);
+    mbedtls_x509write_crt_set_md_alg(&crt, MBEDTLS_MD_SHA256);
+    EXPECT_EQ(mbedtls_x509write_crt_set_basic_constraints(&crt, 1, -1), 0);
+    mbedtls_x509_san_list san{};
+    san.node.type = MBEDTLS_X509_SAN_DNS_NAME;
+    san.node.san.unstructured_name.p = reinterpret_cast<unsigned char*>(const_cast<char*>(name.data()));
+    san.node.san.unstructured_name.len = name.size();
+    EXPECT_EQ(mbedtls_x509write_crt_set_subject_alternative_name(&crt, &san), 0);
+    unsigned char pem[4096];
+    const int written = mbedtls_x509write_crt_pem(&crt, pem, sizeof(pem));
+    mbedtls_x509write_crt_free(&crt);
+    ASSERT_EQ(written, 0);
+    c.pem = reinterpret_cast<const char*>(pem);
+    ASSERT_EQ(mbedtls_x509_crt_parse(&c.cert, pem, c.pem.size() + 1), 0);
 }
 
-/// One-connection TLS echo server on an ephemeral loopback port (memory BIOs over netsock, like the bridge)
+/// One-connection TLS echo server on an ephemeral loopback port (a memory transport over netsock, like the bridge).
+/// Like real servers it issues TLS 1.3 session tickets: they reach the client with the first echo, which the client
+/// must still read (Mbed TLS asks for "more" after a ticket while records are queued)
 class TlsEchoServer
 {
 public:
-    explicit TlsEchoServer(const Credentials& c)
+    explicit TlsEchoServer(Credentials& c)
     {
-        _ctx = SSL_CTX_new(TLS_server_method());
-        SSL_CTX_use_certificate(_ctx, c.cert);
-        SSL_CTX_use_PrivateKey(_ctx, c.key);
+        mbedtls_ssl_config_init(&_config);
+        EXPECT_EQ(mbedtls_ssl_config_defaults(&_config, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_TRANSPORT_STREAM,
+                                              MBEDTLS_SSL_PRESET_DEFAULT),
+                  0);
+        EXPECT_EQ(mbedtls_ssl_conf_own_cert(&_config, &c.cert, &c.key), 0);
+        mbedtls_ssl_ticket_init(&_tickets);
+        EXPECT_EQ(mbedtls_ssl_ticket_setup(&_tickets, PSA_ALG_GCM, PSA_KEY_TYPE_AES, 128, 3600), 0);
+        mbedtls_ssl_conf_session_tickets_cb(&_config, mbedtls_ssl_ticket_write, mbedtls_ssl_ticket_parse, &_tickets);
+        mbedtls_ssl_conf_new_session_tickets(&_config, 2);   // two, like the big sites
         _listener = netsock::OpenTcp();
         netsock::Bind(_listener, kLoopback, 0, true);
         netsock::Listen(_listener, 1);
@@ -108,34 +133,55 @@ public:
         _stop = true;
         _thread.join();
         netsock::Close(_listener);
-        SSL_CTX_free(_ctx);
+        mbedtls_ssl_config_free(&_config);
+        mbedtls_ssl_ticket_free(&_tickets);
     }
     uint16_t port = 0;
 
 private:
+    struct Pipe
+    {
+        std::deque<uint8_t> in;
+        std::vector<uint8_t> out;
+        static int Send(void* self, const unsigned char* data, size_t length)
+        {
+            auto* pipe = static_cast<Pipe*>(self);
+            pipe->out.insert(pipe->out.end(), data, data + length);
+            return static_cast<int>(length);
+        }
+        static int Recv(void* self, unsigned char* data, size_t length)
+        {
+            auto* pipe = static_cast<Pipe*>(self);
+            if (pipe->in.empty())
+                return MBEDTLS_ERR_SSL_WANT_READ;
+            const size_t n = std::min(length, pipe->in.size());
+            std::copy(pipe->in.begin(), pipe->in.begin() + static_cast<std::ptrdiff_t>(n), data);
+            pipe->in.erase(pipe->in.begin(), pipe->in.begin() + static_cast<std::ptrdiff_t>(n));
+            return static_cast<int>(n);
+        }
+    };
+
     void Run()
     {
         netsock::Handle conn = netsock::kInvalid;
-        SSL* ssl = nullptr;
-        BIO* in = nullptr;
-        BIO* out = nullptr;
+        mbedtls_ssl_context ssl;
+        mbedtls_ssl_init(&ssl);
+        Pipe pipe;
         uint8_t buf[4096];
         const auto flush = [&]() {
-            int n;
-            while ((n = BIO_read(out, buf, sizeof(buf))) > 0)
+            size_t at = 0;
+            while (at < pipe.out.size())
             {
-                size_t sent = 0, at = 0;
-                while (at < static_cast<size_t>(n))
-                {
-                    if (netsock::Send(conn, buf + at, static_cast<size_t>(n) - at, sent) == netsock::Result::Ok)
-                        at += sent;
-                    std::vector<netsock::PollItem> w(1);
-                    w[0].handle = conn;
-                    w[0].wantRead = false;
-                    w[0].wantWrite = true;
-                    netsock::Poll(w, 5);
-                }
+                size_t sent = 0;
+                if (netsock::Send(conn, pipe.out.data() + at, pipe.out.size() - at, sent) == netsock::Result::Ok)
+                    at += sent;
+                std::vector<netsock::PollItem> w(1);
+                w[0].handle = conn;
+                w[0].wantRead = false;
+                w[0].wantWrite = true;
+                netsock::Poll(w, 5);
             }
+            pipe.out.clear();
         };
         while (!_stop)
         {
@@ -147,12 +193,8 @@ private:
             {
                 NetEndpoint peer;
                 conn = netsock::Accept(_listener, peer);
-                ssl = SSL_new(_ctx);
-                in = BIO_new(BIO_s_mem());
-                out = BIO_new(BIO_s_mem());
-                BIO_set_mem_eof_return(in, -1);
-                SSL_set_bio(ssl, in, out);
-                SSL_set_accept_state(ssl);
+                mbedtls_ssl_setup(&ssl, &_config);
+                mbedtls_ssl_set_bio(&ssl, &pipe, &Pipe::Send, &Pipe::Recv, nullptr);
                 continue;
             }
             size_t n = 0;
@@ -163,32 +205,25 @@ private:
                     break;
                 continue;
             }
-            BIO_write(in, buf, static_cast<int>(n));
-            if (!SSL_is_init_finished(ssl))
-                SSL_do_handshake(ssl);
+            pipe.in.insert(pipe.in.end(), buf, buf + n);
+            if (!mbedtls_ssl_is_handshake_over(&ssl))
+                mbedtls_ssl_handshake(&ssl);
             int got;
-            while (SSL_is_init_finished(ssl) && (got = SSL_read(ssl, buf, sizeof(buf))) > 0)
-                SSL_write(ssl, buf, got);   // echo
+            while (mbedtls_ssl_is_handshake_over(&ssl) && (got = mbedtls_ssl_read(&ssl, buf, sizeof(buf))) > 0)
+                mbedtls_ssl_write(&ssl, buf, static_cast<size_t>(got));   // echo
             flush();
         }
-        if (ssl)
-            SSL_free(ssl);
+        mbedtls_ssl_free(&ssl);
         if (conn != netsock::kInvalid)
             netsock::Close(conn);
     }
 
-    SSL_CTX* _ctx = nullptr;
+    mbedtls_ssl_config _config;
+    mbedtls_ssl_ticket_context _tickets;
     netsock::Handle _listener = netsock::kInvalid;
     std::thread _thread;
     std::atomic<bool> _stop{false};
 };
-
-/// The process-wide client context loads the system roots once (the macOS keychain anchors: 0.2-0.6 s, more under
-/// a parallel suite); made here, outside the bridge's timed waits
-void WarmContext()
-{
-    HostTls warm("localhost");
-}
 
 bool NextEvent(HostNetBridge& bridge, HostNetEvent& ev)
 {
@@ -254,7 +289,7 @@ TEST(HostTls_Test, AnUntrustedCertificateFailsTheConnect)
 
 #include "_helpers/testwaithelper.h"
 
-TEST(HostTls_Test, WithoutOpenSslTheConnectFails)
+TEST(HostTls_Test, WithoutTlsTheConnectFails)
 {
     EXPECT_FALSE(HostTls::Available());
     HostNetBridge bridge;

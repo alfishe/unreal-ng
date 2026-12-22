@@ -61,8 +61,8 @@ with cf.ThreadPoolExecutor(jobs) as ex:
 EOF
 ```
 
-A unit that fails on a missing header (a library the host has only for its own architecture: OpenSSL's
-`opensslconf.h` for `hosttls.cpp`) is a limit of the host, not a result: say which ones in the report. With `-DTESTS=ON` the test units are compiled too.
+A unit that fails on a missing header (a library the host has only for its own architecture) is a limit of the
+host, not a result: say which ones in the report. With `-DTESTS=ON` the test units are compiled too.
 
 ## 3. Turn it off for that compiler only
 

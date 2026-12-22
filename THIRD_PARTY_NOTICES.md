@@ -46,7 +46,7 @@ contributors) as the format reference; no MAME source is vendored.
 | mman-win32 | `.../drogon/third_party/mman-win32/` | MIT | static (Windows) |
 | jsoncpp 1.9.5 | `core/automation/webapi/lib/jsoncpp/` | Public domain / MIT | static |
 | zlib 1.3.1 | `core/automation/webapi/lib/zlib/` | zlib | static |
-| OpenSSL (system) | via `find_package(OpenSSL)` | Apache-2.0 (3.x) | dynamic; static on MSVC. OpenSSL 3.0 or later is required |
+| Mbed TLS 4.1.2 with TF-PSA-Crypto (host TLS of the emulated network modules; see `README.md` there) | `core/src/3rdparty/mbedtls/` | Apache-2.0 (dual Apache-2.0/GPL-2.0-or-later; Apache elected) | static |
 | Lua 5.4.7 | `core/automation/lua/lib/lua/` | MIT | static |
 | sol2 3.5.0 | `core/automation/lua/lib/sol2/` | MIT | header |
 | pybind11 2.13.6 | `core/automation/python/3rdparty/pybind11/` | BSD-3-Clause | header |

@@ -225,8 +225,8 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 # MinGW Static Linking (Windows only)
 # ========================================
 # This option statically links the MinGW runtime libraries (libgcc, libstdc++, libwinpthread)
-# and OpenSSL into the executables, eliminating the need to distribute these DLLs.
-option(MINGW_STATIC_LINKING "Statically link MinGW runtime and OpenSSL (Windows MinGW only)" OFF)
+# into the executables, eliminating the need to distribute these DLLs.
+option(MINGW_STATIC_LINKING "Statically link the MinGW runtime (Windows MinGW only)" OFF)
 
 if (MINGW AND MINGW_STATIC_LINKING)
     message(STATUS "MinGW static linking: ENABLED")
@@ -239,12 +239,8 @@ if (MINGW AND MINGW_STATIC_LINKING)
     # Note: -static links ALL libraries statically, which may cause issues with Qt
     # Instead, we link pthread statically via its specific flag
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-Bstatic -lpthread -Wl,-Bdynamic")
-    
-    # For OpenSSL static linking, prefer static libraries
-    set(OPENSSL_USE_STATIC_LIBS TRUE)
-    
+
     message(STATUS "  - MinGW runtime: static")
-    message(STATUS "  - OpenSSL: prefer static")
 endif()
 
 # ========================================
@@ -283,12 +279,6 @@ if(MINGW AND ENABLE_PYTHON_AUTOMATION)
     
     # We also define the missing symbols as empty stubs in automation_python later
     # if they are still needed.
-endif()
-
-# MSVC: Always prefer static OpenSSL from vcpkg
-if (MSVC)
-    set(OPENSSL_USE_STATIC_LIBS TRUE)
-    message(STATUS "MSVC: Preferring static OpenSSL")
 endif()
 
 # Include CMake helper functions
@@ -922,7 +912,7 @@ if (BUILD_QT_APPS)
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     "${MINGW_BIN_DIR}/libwinpthread-1.dll"
                     "${SUITE_STAGING_DIR}/"
-                # Any further DLLs the binaries import (e.g. OpenSSL when TLS is on)
+                # Any further DLLs the binaries import (a system library some dependency links)
                 COMMAND ${CMAKE_COMMAND}
                     "-DSTAGING_DIR=${SUITE_STAGING_DIR}"
                     "-DMINGW_BIN_DIR=${MINGW_BIN_DIR}"

@@ -28,85 +28,11 @@ function(setup_vcpkg)
             set(VCPKG_ROOT "${VCPKG_PATH}" CACHE PATH "vcpkg root directory" FORCE)
             message(STATUS "[DependencyCheck] Found vcpkg at: ${VCPKG_ROOT}")
             
-            # Auto-set OPENSSL_ROOT_DIR for vcpkg static triplet
-            if(VCPKG_TARGET_TRIPLET STREQUAL "x64-windows-static" AND 
-               EXISTS "${VCPKG_ROOT}/installed/x64-windows-static/include/openssl/ssl.h")
-                if(NOT DEFINED OPENSSL_ROOT_DIR)
-                    set(OPENSSL_ROOT_DIR "${VCPKG_ROOT}/installed/x64-windows-static" CACHE PATH "OpenSSL root directory" FORCE)
-                    message(STATUS "[DependencyCheck] Auto-set OPENSSL_ROOT_DIR to: ${OPENSSL_ROOT_DIR}")
-                endif()
-            elseif(EXISTS "${VCPKG_ROOT}/installed/x64-windows/include/openssl/ssl.h")
-                if(NOT DEFINED OPENSSL_ROOT_DIR)
-                    set(OPENSSL_ROOT_DIR "${VCPKG_ROOT}/installed/x64-windows" CACHE PATH "OpenSSL root directory" FORCE)
-                    message(STATUS "[DependencyCheck] Auto-set OPENSSL_ROOT_DIR to: ${OPENSSL_ROOT_DIR}")
-                endif()
-            endif()
-            
             return()
         endif()
     endforeach()
     
     message(WARNING "[DependencyCheck] vcpkg not found. For MSVC builds with WebAPI, install vcpkg from https://github.com/microsoft/vcpkg")
-endfunction()
-
-# ========================================
-# OpenSSL Detection with Auto-install Hints
-# ========================================
-function(check_openssl_dependency)
-    find_package(OpenSSL QUIET)
-    
-    if(OpenSSL_FOUND)
-        message(STATUS "[DependencyCheck] OpenSSL found: ${OPENSSL_VERSION}")
-        return()
-    endif()
-    
-    # Provide installation hints based on platform/compiler
-    if(WIN32)
-        if(MSVC)
-            message(STATUS "[DependencyCheck] OpenSSL not found for MSVC build")
-            
-            # Check if vcpkg is available
-            if(DEFINED VCPKG_ROOT AND EXISTS "${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake")
-                # Check if OpenSSL is installed in vcpkg (static triplet preferred)
-                if(EXISTS "${VCPKG_ROOT}/installed/x64-windows-static/include/openssl/ssl.h")
-                    message(STATUS "[DependencyCheck] OpenSSL available in vcpkg (static), but toolchain may not be set")
-                    message(STATUS "[DependencyCheck] Add: -DCMAKE_TOOLCHAIN_FILE=${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static")
-                elseif(EXISTS "${VCPKG_ROOT}/installed/x64-windows/include/openssl/ssl.h")
-                    message(STATUS "[DependencyCheck] OpenSSL available in vcpkg (dynamic), but toolchain may not be set")
-                    message(STATUS "[DependencyCheck] Add: -DCMAKE_TOOLCHAIN_FILE=${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake")
-                else()
-                    message(STATUS "[DependencyCheck] vcpkg found but OpenSSL not installed")
-                    message(STATUS "[DependencyCheck] Run: vcpkg install openssl:x64-windows-static")
-                endif()
-            else()
-                message(WARNING 
-                    "[DependencyCheck] For MSVC builds, install vcpkg and OpenSSL:\n"
-                    "  1. git clone https://github.com/microsoft/vcpkg C:/vcpkg\n"
-                    "  2. C:/vcpkg/bootstrap-vcpkg.bat\n"
-                    "  3. vcpkg install openssl:x64-windows-static\n"
-                    "  4. vcpkg integrate install  (run as Administrator)\n"
-                    "  5. Add -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static"
-                )
-            endif()
-        elseif(MINGW)
-            message(STATUS "[DependencyCheck] OpenSSL not found for MinGW build")
-            message(WARNING 
-                "[DependencyCheck] For MinGW builds, install OpenSSL via MSYS2:\n"
-                "  pacman -S mingw-w64-x86_64-openssl"
-            )
-        endif()
-    elseif(APPLE)
-        message(WARNING 
-            "[DependencyCheck] OpenSSL not found. Install via Homebrew:\n"
-            "  brew install openssl"
-        )
-    else()
-        message(WARNING 
-            "[DependencyCheck] OpenSSL not found. Install via package manager:\n"
-            "  apt-get install libssl-dev  # Debian/Ubuntu\n"
-            "  dnf install openssl-devel   # Fedora"
-        )
-    endif()
 endfunction()
 
 # ========================================
@@ -152,10 +78,6 @@ macro(run_dependency_checks)
     
     if(WIN32 AND MSVC)
         setup_vcpkg()
-    endif()
-    
-    if(ENABLE_WEBAPI_AUTOMATION)
-        check_openssl_dependency()
     endif()
     
     if(ENABLE_PYTHON_AUTOMATION)

@@ -2,10 +2,14 @@
 
 #if defined(UNREAL_HOST_TLS)
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
 #include <mutex>
 
-// The platform's trust store. Before OpenSSL: types.h undefines wincrypt's X509_NAME & co.
+// The platform's trust store
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -19,36 +23,54 @@
 #include <Security/Security.h>
 #endif
 
-#include <openssl/bio.h>
-#include <openssl/err.h>
-#include <openssl/pem.h>
-#include <openssl/ssl.h>
-#include <openssl/x509.h>
-#include <openssl/x509v3.h>
+#include <mbedtls/error.h>
+#include <mbedtls/ssl.h>
+#include <mbedtls/x509_crt.h>
+#include <psa/crypto.h>
+#if defined(MBEDTLS_THREADING_ALT)
+#include "threading_alt.h"
+#endif
 
 namespace
 {
+/// The process-wide client side: the trusted roots and the configuration every session shares. Made once, on the
+/// first session; Mbed TLS reads both from the sessions' threads, so they change only under g_ctxMutex and only by
+/// TrustExtraPem, which the tests call before they connect
+struct Context
+{
+    mbedtls_x509_crt roots;
+    mbedtls_ssl_config config;
+    bool ready = false;
+};
 std::mutex g_ctxMutex;
-SSL_CTX* g_ctx = nullptr;
+Context* g_ctx = nullptr;
 std::vector<std::string> g_extraPem;
 
-#if defined(_WIN32) || defined(__APPLE__)
-void AddDer(X509_STORE* store, const unsigned char* der, long length)
+void AddPem(mbedtls_x509_crt* roots, const std::string& pem)
 {
-    if (X509* cert = d2i_X509(nullptr, &der, length))
+    // The PEM parser wants the terminating NUL counted in the length
+    std::string text = pem;
+    (void)mbedtls_x509_crt_parse(roots, reinterpret_cast<const unsigned char*>(text.c_str()), text.size() + 1);
+}
+
+void AddFileIfPresent(mbedtls_x509_crt* roots, const char* file)
+{
+    if (FILE* f = std::fopen(file, "rb"))
     {
-        X509_STORE_add_cert(store, cert);   // a duplicate is refused, harmless
-        X509_free(cert);
+        std::fclose(f);
+        (void)mbedtls_x509_crt_parse_file(roots, file);   // >0: some entries did not parse, the rest are in
     }
 }
-#endif
 
-/// The host's root certificates, wherever the platform keeps them: OpenSSL's default paths are those of the
-/// OpenSSL build (a release package links its own, whose OPENSSLDIR is not on the user's machine)
-void AddPlatformRoots(SSL_CTX* ctx)
+/// The host's root certificates, wherever the platform keeps them, and SSL_CERT_FILE / SSL_CERT_DIR when set (the
+/// variables OpenSSL-based tools honor, kept for an administrator who points them at a company bundle)
+void AddPlatformRoots(mbedtls_x509_crt* roots)
 {
+    if (const char* file = std::getenv("SSL_CERT_FILE"); file && *file)
+        AddFileIfPresent(roots, file);
+    if (const char* dir = std::getenv("SSL_CERT_DIR"); dir && *dir)
+        (void)mbedtls_x509_crt_parse_path(roots, dir);
 #if defined(_WIN32)
-    X509_STORE* store = SSL_CTX_get_cert_store(ctx);
     for (const wchar_t* name : { L"ROOT", L"CA" })
     {
         HCERTSTORE system = CertOpenSystemStoreW(0, name);
@@ -56,18 +78,17 @@ void AddPlatformRoots(SSL_CTX* ctx)
             continue;
         PCCERT_CONTEXT cert = nullptr;
         while ((cert = CertEnumCertificatesInStore(system, cert)) != nullptr)
-            AddDer(store, cert->pbCertEncoded, static_cast<long>(cert->cbCertEncoded));
+            (void)mbedtls_x509_crt_parse_der(roots, cert->pbCertEncoded, cert->cbCertEncoded);
         CertCloseStore(system, 0);
     }
 #elif defined(__APPLE__)
-    X509_STORE* store = SSL_CTX_get_cert_store(ctx);
-    auto addAll = [store](CFArrayRef certs) {
+    auto addAll = [roots](CFArrayRef certs) {
         for (CFIndex i = 0; i < CFArrayGetCount(certs); i++)
         {
             auto cert = static_cast<SecCertificateRef>(const_cast<void*>(CFArrayGetValueAtIndex(certs, i)));
             if (CFDataRef der = SecCertificateCopyData(cert))
             {
-                AddDer(store, CFDataGetBytePtr(der), static_cast<long>(CFDataGetLength(der)));
+                (void)mbedtls_x509_crt_parse_der(roots, CFDataGetBytePtr(der), static_cast<size_t>(CFDataGetLength(der)));
                 CFRelease(der);
             }
         }
@@ -88,64 +109,74 @@ void AddPlatformRoots(SSL_CTX* ctx)
     for (const char* file : { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
                               "/etc/ssl/ca-bundle.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
                               "/etc/ssl/cert.pem" })
-    {
-        if (FILE* f = std::fopen(file, "rb"))
-        {
-            std::fclose(f);
-            SSL_CTX_load_verify_locations(ctx, file, nullptr);
-        }
-    }
+        AddFileIfPresent(roots, file);
 #endif
-    ERR_clear_error();   // a missing store or an unparsable entry is not a session error
 }
 
-SSL_CTX* Context()
+/// Mbed TLS's reason for an error code
+std::string ErrorText(int code)
+{
+    char text[160];
+    mbedtls_strerror(code, text, sizeof(text));
+    return text;
+}
+
+/// The shared client configuration, made on first use (nullptr: the crypto layer did not start)
+Context* GetContext()
 {
     std::lock_guard<std::mutex> lock(g_ctxMutex);
     if (g_ctx)
-        return g_ctx;
-    g_ctx = SSL_CTX_new(TLS_client_method());
-    if (!g_ctx)
+        return g_ctx->ready ? g_ctx : nullptr;
+    g_ctx = new Context();   // process lifetime: sessions on any thread may still use it at exit
+#if defined(MBEDTLS_THREADING_ALT)
+    unreal_mbedtls_threading_setup();
+#endif
+    if (psa_crypto_init() != PSA_SUCCESS)
         return nullptr;
-    SSL_CTX_set_min_proto_version(g_ctx, TLS1_2_VERSION);
-    SSL_CTX_set_default_verify_paths(g_ctx);   // SSL_CERT_FILE / SSL_CERT_DIR
-    AddPlatformRoots(g_ctx);
-    SSL_CTX_set_verify(g_ctx, SSL_VERIFY_PEER, nullptr);
-    X509_STORE* store = SSL_CTX_get_cert_store(g_ctx);
+    mbedtls_x509_crt_init(&g_ctx->roots);
+    mbedtls_ssl_config_init(&g_ctx->config);
+    if (mbedtls_ssl_config_defaults(&g_ctx->config, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
+                                    MBEDTLS_SSL_PRESET_DEFAULT) != 0)
+        return nullptr;
+    mbedtls_ssl_conf_min_tls_version(&g_ctx->config, MBEDTLS_SSL_VERSION_TLS1_2);
+    mbedtls_ssl_conf_authmode(&g_ctx->config, MBEDTLS_SSL_VERIFY_REQUIRED);
+    AddPlatformRoots(&g_ctx->roots);
     for (const std::string& pem : g_extraPem)
-    {
-        BIO* bio = BIO_new_mem_buf(pem.data(), static_cast<int>(pem.size()));
-        if (X509* cert = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr))
-        {
-            X509_STORE_add_cert(store, cert);
-            X509_free(cert);
-        }
-        BIO_free(bio);
-    }
+        AddPem(&g_ctx->roots, pem);
+    mbedtls_ssl_conf_ca_chain(&g_ctx->config, &g_ctx->roots, nullptr);
+    g_ctx->ready = true;
     return g_ctx;
-}
-
-std::string LastError()
-{
-    const unsigned long e = ERR_get_error();
-    ERR_clear_error();
-    if (!e)
-        return "tls error";
-    char text[160];
-    ERR_error_string_n(e, text, sizeof(text));
-    return text;
 }
 }  // namespace
 
 struct HostTls::Impl
 {
-    SSL* ssl = nullptr;
-    BIO* in = nullptr;    ///< ciphertext from the server (SSL reads it)
-    BIO* out = nullptr;   ///< ciphertext for the server (SSL writes it)
-    ~Impl()
+    mbedtls_ssl_context ssl;
+    bool setUp = false;
+    std::deque<uint8_t> in;     ///< ciphertext from the server (the session reads it)
+    std::vector<uint8_t> out;   ///< ciphertext for the server (the session writes it)
+
+    Impl() { mbedtls_ssl_init(&ssl); }
+    ~Impl() { mbedtls_ssl_free(&ssl); }
+
+    static bool WantsMore(int r) { return r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE; }
+
+    /// The session's transport: memory both ways, "want more" when the input is empty
+    static int Send(void* self, const unsigned char* data, size_t length)
     {
-        if (ssl)
-            SSL_free(ssl);   // frees both BIOs
+        auto* impl = static_cast<Impl*>(self);
+        impl->out.insert(impl->out.end(), data, data + length);
+        return static_cast<int>(length);
+    }
+    static int Recv(void* self, unsigned char* data, size_t length)
+    {
+        auto* impl = static_cast<Impl*>(self);
+        if (impl->in.empty())
+            return MBEDTLS_ERR_SSL_WANT_READ;
+        const size_t n = std::min(length, impl->in.size());
+        std::copy(impl->in.begin(), impl->in.begin() + static_cast<std::ptrdiff_t>(n), data);
+        impl->in.erase(impl->in.begin(), impl->in.begin() + static_cast<std::ptrdiff_t>(n));
+        return static_cast<int>(n);
     }
 };
 
@@ -158,49 +189,31 @@ void HostTls::TrustExtraPem(const std::string& pem)
 {
     std::lock_guard<std::mutex> lock(g_ctxMutex);
     g_extraPem.push_back(pem);
-    if (g_ctx)
-    {
-        // Already made: add to its store too
-        BIO* bio = BIO_new_mem_buf(pem.data(), static_cast<int>(pem.size()));
-        if (X509* cert = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr))
-        {
-            X509_STORE_add_cert(SSL_CTX_get_cert_store(g_ctx), cert);
-            X509_free(cert);
-        }
-        BIO_free(bio);
-    }
+    if (g_ctx && g_ctx->ready)
+        AddPem(&g_ctx->roots, pem);   // already made: into its chain too
 }
 
 HostTls::HostTls(const std::string& serverName) : _impl(std::make_unique<Impl>())
 {
-    SSL_CTX* ctx = Context();
+    Context* ctx = GetContext();
     if (!ctx)
     {
         _error = "no TLS context";
         return;
     }
-    _impl->ssl = SSL_new(ctx);
-    _impl->in = BIO_new(BIO_s_mem());
-    _impl->out = BIO_new(BIO_s_mem());
-    if (!_impl->ssl || !_impl->in || !_impl->out)
+    if (mbedtls_ssl_setup(&_impl->ssl, &ctx->config) != 0)
     {
         _error = "no TLS session";
         return;
     }
-    BIO_set_mem_eof_return(_impl->in, -1);   // empty input = "want more", not EOF
-    SSL_set_bio(_impl->ssl, _impl->in, _impl->out);
-    SSL_set_connect_state(_impl->ssl);
+    _impl->setUp = true;
     // SNI and the name the certificate must carry (an address is checked as an IP SAN)
-    SSL_set_tlsext_host_name(_impl->ssl, serverName.c_str());
-    X509_VERIFY_PARAM* param = SSL_get0_param(_impl->ssl);
-    if (X509_VERIFY_PARAM_set1_ip_asc(param, serverName.c_str()) != 1)
+    if (const int r = mbedtls_ssl_set_hostname(&_impl->ssl, serverName.c_str()); r != 0)
     {
-#if defined(OPENSSL_VERSION_MAJOR) && OPENSSL_VERSION_MAJOR >= 4
-        SSL_set1_dnsname(_impl->ssl, serverName.c_str());   // 4.0 deprecates SSL_set1_host
-#else
-        SSL_set1_host(_impl->ssl, serverName.c_str());
-#endif
+        _error = ErrorText(r);
+        return;
     }
+    mbedtls_ssl_set_bio(&_impl->ssl, _impl.get(), &Impl::Send, &Impl::Recv, nullptr);
     _state = State::Handshaking;
 }
 
@@ -208,16 +221,17 @@ HostTls::~HostTls() = default;
 
 void HostTls::Feed(const uint8_t* data, size_t length)
 {
-    if (_impl->in && length)
-        BIO_write(_impl->in, data, static_cast<int>(length));
+    if (_impl->setUp && length)
+        _impl->in.insert(_impl->in.end(), data, data + length);
 }
 
 HostTls::State HostTls::Step()
 {
-    if (_state != State::Handshaking || !_impl->ssl)
+    if (_state != State::Handshaking || !_impl->setUp)
         return _state;
-    const int r = SSL_do_handshake(_impl->ssl);
-    if (r == 1)
+    // The handshake runs its steps until one needs bytes that are not queued yet
+    const int r = mbedtls_ssl_handshake(&_impl->ssl);
+    if (r == 0)
     {
         _state = State::Ready;
         if (!_pendingPlain.empty())
@@ -228,13 +242,20 @@ HostTls::State HostTls::Step()
         }
         return _state;
     }
-    const int e = SSL_get_error(_impl->ssl, r);
-    if (e == SSL_ERROR_WANT_READ || e == SSL_ERROR_WANT_WRITE)
+    if (Impl::WantsMore(r))
         return _state;
-    _error = LastError();
-    const long verify = SSL_get_verify_result(_impl->ssl);
-    if (verify != X509_V_OK)
-        _error = std::string("certificate: ") + X509_verify_cert_error_string(verify);
+    _error = ErrorText(r);
+    if (const uint32_t flags = mbedtls_ssl_get_verify_result(&_impl->ssl); flags != 0 && flags != uint32_t(-1))
+    {
+        char info[256];
+        if (mbedtls_x509_crt_verify_info(info, sizeof(info), "", flags) > 0)
+        {
+            std::string text = info;
+            while (!text.empty() && (text.back() == '\n' || text.back() == ' '))
+                text.pop_back();
+            _error = "certificate: " + text;
+        }
+    }
     _state = State::Failed;
     return _state;
 }
@@ -244,20 +265,36 @@ void HostTls::ReadPlain(std::vector<uint8_t>& out)
     if (_state != State::Ready)
         return;
     uint8_t buffer[16 * 1024];
+    int idle = 0;   // calls in a row that took nothing from the queue and returned nothing
     for (;;)
     {
-        const int n = SSL_read(_impl->ssl, buffer, sizeof(buffer));
+        const size_t before = _impl->in.size();
+        const int n = mbedtls_ssl_read(&_impl->ssl, buffer, sizeof(buffer));
+        idle = _impl->in.size() < before ? 0 : idle + 1;
         if (n > 0)
         {
             out.insert(out.end(), buffer, buffer + n);
+            idle = 0;
             continue;
         }
-        const int e = SSL_get_error(_impl->ssl, n);
-        if (e == SSL_ERROR_ZERO_RETURN)
-            _peerClosed = true;
-        else if (e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE)
+        // A TLS 1.3 server's session ticket arrives after the handshake: nothing to read yet, the stream goes on
+        if (n == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET)
         {
-            _error = LastError();
+            idle = 0;
+            continue;
+        }
+        // "Want more" is also Mbed TLS's step inside a post-handshake message: a session ticket is read and held, the
+        // next call parses it, and more tickets of the same record and the records after them wait. A socket would
+        // turn readable again and get that call; a memory transport does not. So call on while the session takes
+        // bytes or holds some (check_pending); a partial record, all of it taken, ends it. The idle cap only guards
+        // against a session that holds bytes and never moves
+        if (Impl::WantsMore(n) && idle < 4 && (idle == 0 || mbedtls_ssl_check_pending(&_impl->ssl)))
+            continue;
+        if (n == 0 || n == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)
+            _peerClosed = true;
+        else if (!Impl::WantsMore(n))
+        {
+            _error = ErrorText(n);
             _peerClosed = true;   // a broken stream ends like a close
         }
         return;
@@ -278,9 +315,10 @@ void HostTls::WritePlain(const uint8_t* data, size_t length)
     size_t done = 0;
     while (done < length)
     {
-        const int n = SSL_write(_impl->ssl, data + done, static_cast<int>(length - done));
+        // A record carries at most 16 KB: a longer write returns what went into the first one
+        const int n = mbedtls_ssl_write(&_impl->ssl, data + done, length - done);
         if (n <= 0)
-            return;   // a memory BIO takes everything; a failure ends the stream
+            return;   // the memory transport takes everything; a failure ends the stream
         done += static_cast<size_t>(n);
     }
 }
@@ -288,21 +326,15 @@ void HostTls::WritePlain(const uint8_t* data, size_t length)
 void HostTls::Shutdown()
 {
     if (_state == State::Ready)
-        SSL_shutdown(_impl->ssl);
+        (void)mbedtls_ssl_close_notify(&_impl->ssl);
 }
 
 void HostTls::TakeCipher(std::vector<uint8_t>& out)
 {
-    if (!_impl->out)
+    if (_impl->out.empty())
         return;
-    uint8_t buffer[16 * 1024];
-    for (;;)
-    {
-        const int n = BIO_read(_impl->out, buffer, sizeof(buffer));
-        if (n <= 0)
-            return;
-        out.insert(out.end(), buffer, buffer + n);
-    }
+    out.insert(out.end(), _impl->out.begin(), _impl->out.end());
+    _impl->out.clear();
 }
 
 #else  // no TLS in this build
@@ -322,7 +354,7 @@ void HostTls::TrustExtraPem(const std::string&)
 
 HostTls::HostTls(const std::string&) : _impl(std::make_unique<Impl>())
 {
-    _error = "this build has no TLS (UNREAL_HOST_TLS off: OpenSSL was not found)";
+    _error = "this build has no TLS (UNREAL_HOST_TLS off)";
 }
 
 HostTls::~HostTls() = default;

@@ -6,11 +6,11 @@
 /// the handshake and the encryption, the guest sees the plaintext. The plaintext is what the virtual network
 /// journals, so a TTD replay needs no host and no keys.
 ///
-/// OpenSSL (the vetted TLS library the build already uses for the WebAPI) through memory BIOs: no socket coupling,
+/// Mbed TLS (vendored, core/src/3rdparty/mbedtls) over a memory transport: no socket coupling,
 /// the bridge moves the ciphertext with its own non-blocking sockets. The peer is verified as the firmware does
 /// (WiFiClientSecure with its CA bundle): the host's trust store (the system roots - Windows certificate store,
-/// macOS keychains, the Linux distributions' CA bundles - plus OpenSSL's default paths, SSL_CERT_FILE /
-/// SSL_CERT_DIR honored) and the server name. Built without OpenSSL (UNREAL_HOST_TLS off): Available() is false
+/// macOS keychains, the Linux distributions' CA bundles - plus SSL_CERT_FILE / SSL_CERT_DIR when set) and the
+/// server name. Built without TLS (UNREAL_HOST_TLS off): Available() is false
 /// and every session fails.
 
 #include <cstddef>
@@ -29,7 +29,7 @@ public:
         Failed,
     };
 
-    /// The build has TLS (OpenSSL)
+    /// The build has TLS (UNREAL_HOST_TLS)
     static bool Available();
     /// Tests: trust this PEM certificate as well (an in-process server's)
     static void TrustExtraPem(const std::string& pem);
@@ -55,7 +55,7 @@ public:
     void Shutdown();
     /// Ciphertext to put on the socket; appended to `out`
     void TakeCipher(std::vector<uint8_t>& out);
-    /// Why it failed (OpenSSL's reason, for logs)
+    /// Why it failed (Mbed TLS's reason, for logs)
     const std::string& Error() const { return _error; }
 
 private:

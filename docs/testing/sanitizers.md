@@ -499,7 +499,7 @@ chains, the DSD bit byte, the duplicate-breakpoint leak and the test fixtures' l
 - **Long TSan runs**: start the shards detached (`nohup`); a background shell command is killed at its time limit and
   takes the shards with it.
 - **zsh**: an unmatched glob is an error (`rm scratch/x/asan.*` with no file aborts the command); quote patterns
-  passed to tools (`-U 'OPENSSL*'`).
+  passed to tools (`-U 'UNREAL_*'`).
 - **Your own artifacts**: sanitizer build directories are several GB each; crash reports of your sanitizer runs pile
   up in `~/Library/Logs/DiagnosticReports`. Delete yours (by pid, `ips_stacks.py --list`), keep reports you did not
   produce.

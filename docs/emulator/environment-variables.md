@@ -182,7 +182,7 @@ Read by the scripts in `tools/build/` ([`tools/build/README.md`](../../tools/bui
 CMake reads a few standard variables while configuring: `VCPKG_ROOT` (Windows dependencies,
 `cmake/ToolchainDetection.cmake:268`, `cmake/DependencyCheck.cmake:20`), `QT_INSTALL_PATH`, `QTDIR`,
 `Qt6_DIR`, `CMAKE_PREFIX_PATH` (finding Qt, `cmake/QtDiscovery.cmake`, `cmake/WinDeployQt.cmake`),
-`OPENSSL_ROOT_DIR` (`core/automation/webapi/CMakeLists.txt:50`), `MACOSX_DEPLOYMENT_TARGET`
+`OPENSSL_ROOT_DIR` (the Python automation's own interpreter build, `core/automation/python/CMakeLists.txt`), `MACOSX_DEPLOYMENT_TARGET`
 (`cmake/MacOSDeploymentTarget.cmake:8`), `CC` and the Visual Studio variables (`VSINSTALLDIR`,
 `VCToolsInstallDir`, `VSCMD_ARG_TGT_ARCH`) for compiler detection (`cmake/ToolchainDetection.cmake:137`), and
 `DESTDIR` at install time (`cmake/LinuxPackaging.cmake:21`). These have their usual CMake meaning.

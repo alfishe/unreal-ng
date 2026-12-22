@@ -81,7 +81,7 @@ its baseline prints a reminder to lower the baseline in the same change. `UNREAL
 `build.sh` **lists the warnings of the build at the end** ([`listwarnings.py`](listwarnings.py)): the output goes on as it
 comes, then `== N warnings` with each compiler or linker warning once (gcc, clang, Apple ld, lld, MSVC). The project
 builds with zero warnings, so a listed one is fixed before the commit; the exit status stays ninja's. Host noise that is
-not the project's, such as Apple ld's "built for newer macOS" on every Homebrew library (openssl@3, c-ares), is in
+not the project's, such as Apple ld's "built for newer macOS" on every Homebrew library, is in
 [`warnings-ignore.txt`](warnings-ignore.txt) (Python regular expressions, one a line) and is not listed: add a pattern
 there only for what comes from the host, never for the project's code or CMake. `docker/linux/build.sh` lists them the
 same way. Only what this run compiled or linked prints a warning (a ccache hit replays it, an object ninja skipped
@@ -294,7 +294,7 @@ any debug info (a hit there is far slower than on Linux), and so does the link o
 - **MinGW: moc without the compiler's own include folders** (libstdc++, gcc's, `mingw64/include`). Parsing those
   standard headers made each moc 2.5 times slower (3.1 s instead of 1.3 s for `mainwindow.h`), and the output of all
   182 `unreal-qt` headers stayed byte for byte the same. Imported targets of the root folder lose those folders from
-  their include folders (MSYS2's OpenSSL names `mingw64/include`), so the compile lines stay as before.
+  their include folders (an MSYS2 package's target can name `mingw64/include`), so the compile lines stay as before.
   `-DUNREAL_MOC_SYSTEM_INCLUDES=ON` keeps CMake's default.
 - **moc without the emulator's include folders** (`core/`, the build folder's `core/` and `generated/`), through
   `AUTOMOC_INCLUDE_DIRECTORIES` (CMake 4.1; older ones keep all folders, so the build hosts run CMake 4.1 or newer:
@@ -357,8 +357,6 @@ taking them from the master cache (97 misses before, 14 after, MinGW). Keep chec
   `/usr/bin:/bin:/usr/sbin:/sbin`, without Homebrew. `build.sh`, `test.sh` and `ccache-master.sh` add Homebrew's bin
   folders at the end of PATH themselves (`hostpath.sh`), so cmake, ninja and ccache are found. Other commands in such a
   shell (`cmake` by hand, `docker`, `gh`) still need `export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH`.
-- macOS: if a fresh configure picks a Homebrew OpenSSL whose deprecations break `hosttls.cpp` under `-Werror`,
-  configure with `-DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)` (and `-U 'OPENSSL*'` to drop a cached one).
 - **Ignored directory names**: the root `.gitignore` ignores every directory named `obj`, `bin` / `Bin`, `build`,
   `output`, `x64`, `x86`, `debug` / `Debug`, `release` / `Release`, and the top-level `lib/`. Vendored trees with such
   directories lose files silently (an import once landed without `nlohmann/detail/output/`). After importing

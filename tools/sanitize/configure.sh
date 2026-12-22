@@ -21,10 +21,7 @@ case "${1:-}" in
 esac
 # A new worktree has no submodules (lib/googletest...) until build.sh fetches them: configure needs them first
 tools/build/submodules.sh || echo "configure.sh: submodules.sh failed, configuring anyway" >&2
-OPENSSL=()
-# A fresh configure picks Homebrew's openssl@4 when present; the tree builds against openssl@3
-[ -d /opt/homebrew/opt/openssl@3 ] && OPENSSL=(-U 'OPENSSL*' -DOPENSSL_ROOT_DIR=/opt/homebrew/opt/openssl@3)
-cmake -S . -B "$DIR" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DTESTS=ON ${OPENSSL[@]+"${OPENSSL[@]}"} \
+cmake -S . -B "$DIR" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DTESTS=ON \
   "-DSANITIZE=$SAN" > "$DIR.configure.log" 2>&1 \
   || { cat "$DIR.configure.log"; exit 1; }
 rm -f "$DIR.configure.log"
