@@ -106,7 +106,7 @@ TTD files in other folders:
 - WebSocket: [websocket-interface.md §2](../../control-interfaces/websocket-interface.md#2-calls) (TTD routes as calls,
   the `ttd.position` and `ttd.branches` topics).
 - MCP: the `time_travel` tool, [docs/features/mcp/README.md](../../../../features/mcp/README.md#time-travel-debugging)
-  (`core/automation/mcp/src/mcp-tools.cpp`).
+  (`core/automation/mcp/src/mcp-tools-timetravel.cpp`).
 - Long verbs as jobs (`async=true` on `dump`, `load`, `probe-frames`, `memory-series`, `find-event`, `replay-check`,
   `export-clip`, `journal-build`, `branch-create`; a long-poll instead of a client timeout):
   [jobs.md](../../control-interfaces/jobs.md), [command-interface §19](../../control-interfaces/command-interface.md#19-jobs);
@@ -173,7 +173,7 @@ Outside it:
   `core/src/debugger/analyzers/analysis/`; the job registry the long verbs run on is `core/src/emulator/jobs/`
   (`jobregistry.*`, `jobcontrol.*`).
 - Automation: `core/automation/cli/src/commands/cli-processor-ttd.cpp`, `cli-ttd-cards.h`;
-  `core/automation/webapi/src/api/ttd_api.cpp`; `core/automation/mcp/src/mcp-tools.cpp` (`time_travel`),
+  `core/automation/webapi/src/api/ttd_api.cpp`; `core/automation/mcp/src/mcp-tools-timetravel.cpp` (`time_travel`),
   `mcp-jobs.cpp` (`jobs`), `mcp-analysis.cpp` (`analysis`);
   `core/automation/lua/src/emulator/lua_emulator.h`; `core/automation/python/src/emulator/python_emulator.h`;
   `core/automation/gdb/src/gdbserver.cpp`; `core/automation/dezog/src/dezogdebugadapter.cpp`.

@@ -357,7 +357,8 @@ taking them from the master cache (97 misses before, 14 after, MinGW). Keep chec
 - **Compile structure** (2026-11-27): the Lua bindings are split per area (`emulator/register/*.cpp`; the public
   `automation-lua.h` does not include `sol.hpp`); `EmulatorAPI` instantiates drogon's `HttpController` once
   (`extern template`); the MCP core and the WebAPI hubs are libraries the tests link instead of recompiling; each Qt
-  moc output is included in its own source. `mcp-tools.cpp` stays one file (one compile is enough). Each item was
+  moc output is included in its own source. `mcp-tools.cpp` is split
+  into one source per tool (`mcp-tools-*.cpp`, 2026-12-22). Each item was
   proven per object on every compiler before it landed.
 - Tried and rejected: runtime data as `LINK_DEPENDS` instead of `add_dependencies` (no gain, moc was the bound);
   boot caches registered in `EmulatorManager` for tests (the leak guard fails: a shared boot is held outside the

@@ -38,7 +38,8 @@ Reference design: `docs/inprogress/2026-08-17-mcp/`.
              automation-mcp.cpp        drogon adapter: body → jsoncpp → dispatcher
                        │
              mcp-dispatcher.cpp        JSON-RPC routing (drogon-free)
-             ├── mcp-tools.cpp         6 core smart tools (drogon-free)
+             ├── mcp-tools.cpp         the tool registry + its composition (drogon-free)
+             ├── mcp-tools-*.cpp       the core smart tools, one source each (list in mcp-tools-core.h)
              ├── mcp-symbols.cpp       manage_symbols (Phase 2)
              ├── mcp-analysis.cpp      debug_code / analyze_performance (Phase 2) / analysis
              ├── mcp-media.cpp         capture_media (Phase 2)

@@ -20,7 +20,7 @@ and `audioCapture` / `audioCaptureStatus` / `audioCaptureResult` in
 [analyzers_api.cpp](../../core/automation/webapi/src/api/analyzers_api.cpp),
 MCP `capture_media` audio actions in
 [mcp-media.cpp](../../core/automation/mcp/src/mcp-media.cpp), MCP aspect
-`audio_mixer` in [mcp-tools.cpp](../../core/automation/mcp/src/mcp-tools.cpp).
+`audio_mixer` in [mcp-tools-inspect.cpp](../../core/automation/mcp/src/mcp-tools-inspect.cpp).
 
 > **How to use the sections:** [MCP](#mcp-preferred) is preferred —
 > `inspect_state` reads the mixer, `capture_media` captures and analyzes in

@@ -17,7 +17,7 @@ SD/flash request rules in
 MP3 decoder [vs10xx.h](../../core/src/emulator/sound/chips/neogs/vs10xx.h),
 control handler `postControlAudioGS` in
 [state_audio_api.cpp](../../core/automation/webapi/src/api/state_audio_api.cpp),
-MCP actions in [mcp-tools.cpp](../../core/automation/mcp/src/mcp-tools.cpp)
+MCP actions in [mcp-tools-emulator.cpp](../../core/automation/mcp/src/mcp-tools-emulator.cpp)
 (`emulator_manage`). Story of the card:
 [neogs-bringup.md](../../docs/inprogress/2026-09-29-neogs-bringup/neogs-bringup.md).
 

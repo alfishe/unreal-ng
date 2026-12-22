@@ -22,6 +22,13 @@ add_library(automation_mcp_core STATIC
     src/mcp-router.cpp
     src/mcp-tools.h
     src/mcp-tools.cpp
+    src/mcp-tools-core.h
+    src/mcp-tools-emulator.cpp
+    src/mcp-tools-control.cpp
+    src/mcp-tools-inspect.cpp
+    src/mcp-tools-input.cpp
+    src/mcp-tools-timetravel.cpp
+    src/mcp-tools-memory.cpp
     src/mcp-tool-utils.h
     src/mcp-symbols.h
     src/mcp-symbols.cpp

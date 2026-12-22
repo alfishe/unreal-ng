@@ -14,7 +14,8 @@ if (SANITIZE)
         if (NOT SANITIZE STREQUAL "address")
             message(FATAL_ERROR "SANITIZE=${SANITIZE}: MSVC supports SANITIZE=address only")
         endif ()
-        # The instrumentation multiplies an object's sections: mcp-tools.cpp passes the COFF limit (C1128) without /bigobj
+        # The instrumentation multiplies an object's sections: mcp-tools.cpp (since split into
+        # mcp-tools-*.cpp) passed the COFF limit (C1128) without /bigobj
         add_compile_options(/fsanitize=address /bigobj)
     else ()
         add_compile_options(-fsanitize=${SANITIZE} -fno-omit-frame-pointer)

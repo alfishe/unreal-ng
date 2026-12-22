@@ -59,8 +59,8 @@ BUILD_DIR=$PWD/cmake-build-asan tools/build/build.sh core-tests    # or unreal-q
 
 What `cmake/Sanitize.cmake` adds per compiler, besides the sanitizer flags:
 
-- **MSVC**: `/bigobj` (the instrumentation multiplies an object's sections; `mcp-tools.cpp` stops at the COFF limit,
-  `C1128`, without it), and `cmake/Linker.cmake` keeps `link.exe` instead of `lld-link`: cl's `/fsanitize=address` leaves
+- **MSVC**: `/bigobj` (the instrumentation multiplies an object's sections; `mcp-tools.cpp`, before it was split
+  into `mcp-tools-*.cpp`, stopped at the COFF limit, `C1128`, without it), and `cmake/Linker.cmake` keeps `link.exe` instead of `lld-link`: cl's `/fsanitize=address` leaves
   its runtime to `link.exe` (`/INFERASANLIBS`), `lld-link` ends in undefined `__asan_load*`. The configure log says
   `Linker: link.exe (SANITIZE=address)`. Configure from a VS developer shell (`vcvars64.bat`): its `PATH` also holds
   the ASan runtime DLL the tests load.

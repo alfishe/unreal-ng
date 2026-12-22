@@ -15,7 +15,7 @@ the byte-access core in
 [memory.cpp](../../core/src/emulator/memory/memory.cpp), regions in
 [devicememory.cpp](../../core/src/emulator/memory/devicememory.cpp), MCP
 `inspect_state` / `debug_code` in
-[mcp-tools.cpp](../../core/automation/mcp/src/mcp-tools.cpp) and
+[mcp-tools-inspect.cpp](../../core/automation/mcp/src/mcp-tools-inspect.cpp) and
 [mcp-analysis.cpp](../../core/automation/mcp/src/mcp-analysis.cpp).
 
 > **How to use the sections:** [MCP](#mcp-preferred) is preferred —

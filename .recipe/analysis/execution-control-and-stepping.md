@@ -76,7 +76,7 @@ the values depend on the model.)
 
 ## MCP (preferred)
 
-`control_execution` actions (the handler in `mcp-tools.cpp`); all take `target` (default `auto`):
+`control_execution` actions (the handler in `mcp-tools-control.cpp`); all take `target` (default `auto`):
 
 ```text
 control_execution {"action":"pause"}                       # reply carries the registers
