@@ -78,9 +78,11 @@ function Update-UnrealSubmodules([string]$Checkout, [switch]$Force) {
     foreach ($p in $paths) {
         if (-not $Force -and (Test-Path (Join-Path $Checkout "$p\.git"))) { continue }
         $ref = Join-Path $gitCommon "modules\$p"
-        $refArgs = if (Test-Path (Join-Path $ref "HEAD")) { @("--reference", $ref, "--dissociate") } else { @() }
+        # @(...) keeps an array: an if expression unrolls a one-item array to a string, and a splatted string goes
+        # in letter by letter (--force became "- - f o r c e")
+        $refArgs = @(if (Test-Path (Join-Path $ref "HEAD")) { "--reference", $ref, "--dissociate" })
         if (-not $Force) { Write-Host "submodules: $p$(if ($refArgs) { ' (from the main checkout)' })" }
-        $forceArg = if ($Force) { @("--force") } else { @() }
+        $forceArg = @(if ($Force) { "--force" })
         git -C $Checkout -c protocol.file.allow=always submodule update -q --init --recursive @forceArg @refArgs -- $p
         if ($LASTEXITCODE -ne 0) { throw "submodule update failed: $p" }
     }
