@@ -44,7 +44,8 @@ function(unrealrunner_add_tests)
     endif ()
     file(GLOB UNREAL_RUNNER_TEST_SOURCES CONFIGURE_DEPENDS ${UNREAL_RUNNER_DIR}/tests/*.cpp)
     add_executable(unreal-runner-tests EXCLUDE_FROM_ALL ${UNREAL_RUNNER_TEST_SOURCES})
-    target_link_libraries(unreal-runner-tests PRIVATE unreal-runner-lib gtest gtest_main)
+    # gtest_main brings gtest (PUBLIC): naming both put libgtest.a twice on the line, and Apple ld warned about it
+    target_link_libraries(unreal-runner-tests PRIVATE unreal-runner-lib gtest_main)
     target_include_directories(unreal-runner-tests PRIVATE ${UNREAL_RUNNER_DIR}/../../core/tests)  # TestPathHelper
     # No Qt here, also when the Qt front end's build (AUTOMOC on) adds core/tests
     set_target_properties(unreal-runner-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin" AUTOMOC OFF)
