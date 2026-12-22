@@ -66,6 +66,7 @@ constexpr StartTable kStart = BuildStartTable();
 constexpr uint64_t kDlstart = 87;
 constexpr uint64_t kDlstartTimerArmed = 14;
 constexpr uint64_t kDlstartTimerDue = 13;
+constexpr uint64_t kDlstartReadsClock = 61; // CMD_DLSTART's poll reads REG_CLOCK this far into it
 
 // CMD_INTERRUPT: 0 raises the flag at once; a delay arms the timer at REG_CLOCK +
 // muldiv(delay, REG_FREQUENCY, 1000).
@@ -815,6 +816,69 @@ uint64_t FirmwareWaitLoopHook(const EveChip& chip, uint32_t command)
     return FirmwarePollClocksAsIs(chip) + (tracking ? TrackerFirstPollClocks(chip) : 0);
 }
 
+// The list words a command has stored when it waits for a parameter, by parameters read
+// (`flatWords` once its options say flat: `flatMask` in the parameter `optionsWord`, shifted
+// by `optionsShift`); a string's later words as its first. Their stores take the firmware's
+// longer path at 0x1000 and up (FirmwareClocks::kListSlowStore): before the wait.
+struct StoresBeforeWait
+{
+    uint32_t command;
+    uint32_t count;
+    uint8_t words[6];
+    uint8_t flatWords[6];
+    uint32_t optionsWord, optionsShift, flatMask;
+    bool string; // the last count holds for the string's later words
+};
+constexpr uint32_t kNoOptions = 0xFF;
+constexpr StoresBeforeWait kStoresBeforeWait[] = {
+    {kCmdSetbitmap, 3, {0, 1, 1}, {0, 1, 1}, kNoOptions, 0, 0, false},
+    {kCmdRomfont, 2, {0, 1}, {0, 1}, kNoOptions, 0, 0, false},
+    {kCmdSetfont2, 3, {0, 1, 1}, {0, 1, 1}, kNoOptions, 0, 0, false},
+    {kCmdText, 3, {2, 2, 3}, {2, 2, 3}, kNoOptions, 0, 0, true},
+    {kCmdButton, 4, {2, 2, 2, 36}, {2, 2, 2, 8}, 2, 16, kOptionFlat, true},
+    {kCmdNumber, 3, {2, 2, 3}, {2, 2, 3}, kNoOptions, 0, 0, false},
+    {kCmdProgress, 4, {2, 2, 4, 17}, {2, 2, 4, 11}, 2, 0, kOptionFlat, false},
+    {kCmdSlider, 4, {2, 2, 4, 17}, {2, 2, 4, 11}, 2, 0, kOptionFlat, false},
+    {kCmdScrollbar, 4, {2, 2, 4, 17}, {2, 2, 4, 11}, 2, 0, kOptionFlat, false},
+    {kCmdGradient, 4, {1, 1, 1, 1}, {1, 1, 1, 1}, kNoOptions, 0, 0, false},
+    {kCmdKeys, 4, {3, 3, 3, 16}, {3, 3, 3, 3}, 2, 16, kOptionFlat, true},
+    {kCmdToggle, 4, {0, 0, 5, 21}, {0, 0, 5, 15}, 2, 0, kOptionFlat, true},
+    {kCmdDial, 3, {0, 0, 10}, {0, 0, 10}, kNoOptions, 0, 0, false},
+    // (a gauge without its 3D back draws its ticks' setup before it reads them)
+    {kCmdGauge, 4, {0, 0, 14, 20}, {0, 0, 14, 56}, 2, 0, kOptionFlat | kOptionNoBack, false},
+};
+
+uint32_t ListWordsBeforeWait(uint32_t command, uint32_t paramsRead, const uint32_t* params)
+{
+    for (const StoresBeforeWait& s : kStoresBeforeWait)
+    {
+        if (s.command != command)
+            continue;
+        if (paramsRead >= s.count && !s.string)
+            return 0;
+        const uint32_t i = std::min(paramsRead, s.count - 1);
+        const bool flat = s.optionsWord != kNoOptions && paramsRead > s.optionsWord &&
+                          ((params[s.optionsWord] >> s.optionsShift) & s.flatMask) != 0;
+        return flat ? s.flatWords[i] : s.words[i];
+    }
+    return 0;
+}
+
+uint64_t FirmwareStoresBeforeWait(const EveChip& chip, uint32_t command, uint32_t paramsRead, const uint32_t* params,
+                                  uint32_t& words)
+{
+    words = ListWordsBeforeWait(command, paramsRead, params);
+    uint64_t clocks = 0;
+    const uint32_t cmdDl = RegGet(chip, Reg::CmdDl);
+    for (uint32_t i = 0; i < words; ++i)
+    {
+        const uint32_t at = cmdDl + kRingWordBytes * i;
+        if ((at & FirmwareClocks::kListSlowStoreMask) != 0)
+            clocks += at + kRingWordBytes >= kRamDlSize ? FirmwareClocks::kListLastStore : FirmwareClocks::kListSlowStore;
+    }
+    return clocks;
+}
+
 uint64_t FirmwareWaitLoopAfterWork(const EveChip& chip, uint32_t command, uint32_t paramsRead)
 {
     uint64_t gone = FirmwareResumeGone(command, paramsRead);
@@ -826,6 +890,15 @@ uint64_t FirmwareWaitLoopAfterWork(const EveChip& chip, uint32_t command, uint32
     }
     if (command == kCmdSnapshot2 && gone != 0 && RegGet(chip, Reg::Pclk) != 0)
         gone += kSnapshot2ScanWait; // the scan's wait comes before its parameters are read
+    // Its list stores before the wait (the parameters read: in the ring, or the command's own
+    // once it has begun)
+    uint32_t params[kCoproMaxParams] = {};
+    const CoproState& c = chip.state.copro;
+    for (uint32_t i = 0; i < std::min(paramsRead, kCoproMaxParams); ++i)
+        params[i] = c.command == command ? c.params[i] : RingWordAt(chip, 1 + i);
+    uint32_t words = 0;
+    if (gone != 0)
+        gone += FirmwareStoresBeforeWait(chip, command, paramsRead, params, words);
     return gone != 0 ? gone + static_cast<uint64_t>(kWaitLoopAfterWork) : 0;
 }
 
@@ -877,6 +950,53 @@ void FirmwareIdleHookChanged(EveChip& chip, int64_t thisRound, int64_t later)
     t.idleLoopHook = shifted(t.idleLoopHook, later);
     t.idleFirstHook = t.idleLoopHook;
     t.idleSince = t.idleSince + static_cast<uint64_t>(look) - (kIdleThirdLook + t.idleFirstHook);
+}
+
+// The idle loop's round looks at REG_CLOCK for the timer this many clocks after its look at
+// REG_CMD_WRITE
+constexpr int64_t kIdleTimerLook = 29;
+
+uint64_t FirmwareTimerDueClocks()
+{
+    return kDlstartTimerDue;
+}
+
+bool FirmwareWakeSeesTimer(const EveChip& chip)
+{
+    if (!chip.state.timer.armed)
+        return false;
+    const uint64_t left = TimerClocksLeft(chip);
+    const CoproTimingState& t = chip.state.timing;
+    const int64_t since = static_cast<int64_t>(chip.state.totalClocks - t.idleSince);
+    const int64_t third = static_cast<int64_t>(kIdleThirdLook + t.idleFirstHook);
+    if (since < third)
+        return left == 0; // the loop's first round: taken as at once
+    // This round's look at REG_CLOCK, if still to come (else it found the timer not due)
+    const int64_t round = static_cast<int64_t>(kIdleRound + t.idleLoopHook);
+    const int64_t look = third + (since - third) / round * round + kIdleTimerLook;
+    return since <= look && static_cast<int64_t>(left) <= look - since;
+}
+
+uint64_t FirmwareIdleTimerClocks(const EveChip& chip, uint64_t left)
+{
+    const CoproTimingState& t = chip.state.timing;
+    const int64_t since = static_cast<int64_t>(chip.state.totalClocks - t.idleSince);
+    const int64_t due = since + static_cast<int64_t>(left);
+    const int64_t third = static_cast<int64_t>(kIdleThirdLook + t.idleFirstHook);
+    if (due < third)
+        return left; // the loop's first round: taken as at once
+    const int64_t round = static_cast<int64_t>(kIdleRound + t.idleLoopHook);
+    int64_t look = third + (due - third) / round * round + kIdleTimerLook;
+    if (look < due)
+        look += round;
+    return static_cast<uint64_t>(look - since);
+}
+
+void FirmwareIdleTimerFired(EveChip& chip)
+{
+    // The round whose hook sees the timer due raises the interrupt; the later ones look at
+    // no timer
+    FirmwareIdleHookChanged(chip, static_cast<int64_t>(kDlstartTimerDue), -static_cast<int64_t>(kDlstartTimerArmed));
 }
 
 uint64_t AnimationHookClocks(const EveChip& chip)
@@ -947,8 +1067,15 @@ uint64_t FirmwareResumeGone(uint32_t command, uint32_t paramsRead)
         return paramsRead >= inputs ? 0 : paramsRead == 0 ? kResumeFirstParameter : kResumeSecondParameter;
     }
     for (const ResumeSplit& split : kResumeSplits)
-        if (split.command == command && paramsRead < split.count && !split.left)
+    {
+        if (split.command != command || paramsRead >= split.count)
+            continue;
+        if (!split.left)
             return split.clocks[paramsRead];
+        // A result's slot: what is left after it of a cost known at the start
+        const uint64_t cost = kStart.clocks[command & (kCommandCodes - 1)];
+        return cost != kUnmeasured && cost > split.clocks[paramsRead] ? cost - split.clocks[paramsRead] : 0;
+    }
     return 0;
 }
 
@@ -1126,7 +1253,11 @@ uint64_t ResumeCharge(EveChip& chip, uint32_t command, uint64_t charge, bool& kn
     chip.waitLoopAfter = 0;
     if (after != 0)
     {
-        // Seen at the wait loop's next look (at once if it came before the loop)
+        // Seen at the wait loop's next look (at once if it came before the loop); its list
+        // stores before the wait are in `after`
+        uint32_t words = 0;
+        charge += FirmwareStoresBeforeWait(chip, command, chip.state.timing.stall - 1u, chip.state.copro.params, words);
+        chip.storesPaid = words;
         const uint64_t hook = FirmwareWaitLoopHook(chip, command);
         const int64_t clocks = static_cast<int64_t>(charge > after ? charge - after : 0) +
                                FirmwareWakeClocks(static_cast<int64_t>(chip.state.totalClocks - chip.waitLoopSince), hook, hook, hook);
@@ -1141,8 +1272,16 @@ uint64_t ResumeCharge(EveChip& chip, uint32_t command, uint64_t charge, bool& kn
                              FirmwareWakeClocks(waited - MemwriteWaitLoop(charge), hook, hook, hook);
         return left > 0 ? static_cast<uint64_t>(left) : 0;
     }
+    // List stores before the wait at 0x1000 and up: their longer path taken then (the
+    // command's charge with them, its first words' stores not charged again: WriteDlWord)
+    uint32_t words = 0;
+    const uint64_t stores = chip.state.timing.stall != 0
+                                ? FirmwareStoresBeforeWait(chip, command, chip.state.timing.stall - 1u,
+                                                           chip.state.copro.params, words)
+                                : 0;
+    chip.storesPaid = words;
     const uint64_t left = ResumeLeft(chip, command, charge, known, mark);
-    return chip.waitParameter ? WaitLoopResume(chip, command, charge, left) : left;
+    return chip.waitParameter ? WaitLoopResume(chip, command, charge + stores, left) : left;
 }
 
 uint64_t FirmwarePollClocksAsIs(const EveChip& chip)
@@ -1203,6 +1342,85 @@ uint64_t NegativePointerClocks(uint32_t pointer)
     return OutputPointer(pointer, 0) != pointer ? kNegativePointer : 0;
 }
 
+// The firmware's clocks from a command's start to its fault at its first list word's store:
+// what it does before that word (the widgets' common start, a spinner's first frame, a
+// calibration's screen) and the fault's own clocks. A matrix's or a font's words come first.
+constexpr uint64_t kListFaultWidget = 83;     // text, button, number, bars, gradient
+constexpr uint64_t kListFaultKeys = 68;
+constexpr uint64_t kListFaultToggle = 181;
+constexpr uint64_t kListFaultDial = 190;
+constexpr uint64_t kListFaultGauge = 186;
+constexpr uint64_t kListFaultClock = 268;
+constexpr uint64_t kListFaultSpinner = 850;   // styles 0...2: their first frame's points first
+constexpr uint64_t kListFaultSpinnerDots = 185; // style 3
+constexpr uint32_t kSpinnerDotsStyle = 3;
+constexpr uint64_t kListFaultSetbitmap = 113;
+constexpr uint64_t kListFaultSetmatrix = 117;
+constexpr uint64_t kListFaultFont = 112;      // CMD_SETFONT2, CMD_ROMFONT
+constexpr uint64_t kListFaultCalibrate = 89;
+
+// The words read before that store: the widgets store their first word before they read
+// their parameters; a dial, gauge, toggle or spinner reads its position first, a clock its
+// size and options too, a bitmap or font command its handle or address
+constexpr uint32_t kListFaultCodeOnly = 1;
+constexpr uint32_t kListFaultFirstParameter = 2;
+constexpr uint32_t kListFaultTwoParameters = 3;
+constexpr uint32_t kListFaultFourParameters = 5;
+
+uint32_t FirmwareListFaultWords(uint32_t command)
+{
+    switch (command)
+    {
+    case kCmdText:
+    case kCmdButton:
+    case kCmdNumber:
+    case kCmdProgress:
+    case kCmdSlider:
+    case kCmdScrollbar:
+    case kCmdGradient:
+    case kCmdKeys:
+    case kCmdSetmatrix:
+    case kCmdCalibrate: return kListFaultCodeOnly;
+    case kCmdSetbitmap:
+    case kCmdSetfont2:
+    case kCmdRomfont: return kListFaultFirstParameter;
+    case kCmdToggle:
+    case kCmdDial:
+    case kCmdGauge:
+    case kCmdSpinner: return kListFaultTwoParameters;
+    case kCmdClock: return kListFaultFourParameters;
+    default: return 0;
+    }
+}
+
+uint64_t FirmwareListFaultClocks(const EveChip& chip)
+{
+    const CoproState& c = chip.state.copro;
+    switch (c.command)
+    {
+    case kCmdText:
+    case kCmdButton:
+    case kCmdNumber:
+    case kCmdProgress:
+    case kCmdSlider:
+    case kCmdScrollbar:
+    case kCmdGradient: return kListFaultWidget;
+    case kCmdKeys: return kListFaultKeys;
+    case kCmdToggle: return kListFaultToggle;
+    case kCmdDial: return kListFaultDial;
+    case kCmdGauge: return kListFaultGauge;
+    case kCmdClock: return kListFaultClock;
+    case kCmdSpinner:
+        return (c.params[1] & (kSpinnerStyles - 1)) == kSpinnerDotsStyle ? kListFaultSpinnerDots : kListFaultSpinner;
+    case kCmdSetbitmap: return kListFaultSetbitmap;
+    case kCmdSetmatrix: return kListFaultSetmatrix;
+    case kCmdSetfont2:
+    case kCmdRomfont: return kListFaultFont;
+    case kCmdCalibrate: return kListFaultCalibrate;
+    default: return 0;
+    }
+}
+
 uint64_t FirmwareStartClocks(EveChip& chip)
 {
     const CoproState& c = chip.state.copro;
@@ -1210,7 +1428,17 @@ uint64_t FirmwareStartClocks(EveChip& chip)
     switch (c.command)
     {
     case kCmdDlstart:
-        return kDlstart + FirmwarePollClocks(chip);
+    {
+        // Its hook poll looks at REG_CLOCK some clocks into it: the timer as it finds it then
+        const bool dueNow = chip.state.timer.armed && TimerClocksLeft(chip) == 0;
+        // (from now: what is still charged before it, less a wake's credit)
+        const uint64_t read = chip.state.timing.charged + kDlstartReadsClock - std::min(chip.wakeCredit, kDlstartReadsClock);
+        const bool seen = chip.state.timer.armed && TimerClocksLeft(chip) <= read;
+        const uint64_t clocks = kDlstart + FirmwarePollClocks(chip) - (dueNow ? kDlstartTimerDue : 0) + (seen ? kDlstartTimerDue : 0);
+        if (seen)
+            CoproFireTimer(chip);
+        return clocks;
+    }
     case kCmdInterrupt:
         return p[0] == 0 ? kInterruptNow
                          : kInterruptArm + FirmwareMulDivRun(static_cast<int32_t>(p[0]),

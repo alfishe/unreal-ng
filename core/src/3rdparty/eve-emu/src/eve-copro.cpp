@@ -239,8 +239,10 @@ void AfterStep(EveChip& chip, CoproStep step, uint32_t command)
     CoproTimingState& t = chip.state.timing;
     uint64_t charge = chip.charge;
     const uint64_t after = chip.chargeAfter;
-    charge -= std::min(charge, chip.wakeCredit);
-    chip.wakeCredit = 0;
+    // A wake early in the idle loop: off this step's charge, the rest off the next ones'
+    const uint64_t credit = std::min(charge, chip.wakeCredit);
+    charge -= credit;
+    chip.wakeCredit -= credit;
     // `command`: the one the step belonged to (it may have completed in it)
     if (t.stall != 0 && charge != 0 && command != 0)
     {
@@ -257,7 +259,9 @@ void AfterStep(EveChip& chip, CoproStep step, uint32_t command)
     chip.charge = 0;
     chip.chargeAfter = 0;
     chip.unpublished = false;
-    if (step == CoproStep::Publish || c.phase == EVE_COPRO_FAULT || c.phase == EVE_COPRO_RESET)
+    // (a fault found in the step: its clocks are the fault step's)
+    if (step == CoproStep::Publish || c.step == CoproStep::Fault || c.phase == EVE_COPRO_FAULT ||
+        c.phase == EVE_COPRO_RESET)
         return;
     t.charged += charge;
     if (unpublished || !PublishPoint(chip, step))
@@ -273,6 +277,8 @@ uint32_t RingByteAt(const EveChip& chip, uint32_t offset)
 }
 
 // --- Core commands ----------------------------------------------------------------------
+
+constexpr uint64_t kInterruptReadsClock = 78; // CMD_INTERRUPT reads REG_CLOCK this far into its run
 
 // CMD_INTERRUPT: 0 raises INT_CMDFLAG at once; a delay arms the timer at REG_CLOCK plus
 // the delay in REG_FREQUENCY clocks (the host's statement of the clock), and the command
@@ -290,17 +296,26 @@ void ArmInterrupt(EveChip& chip, uint32_t milliseconds)
     const int32_t delay = FirmwareMulDivRun(static_cast<int32_t>(milliseconds), static_cast<int32_t>(RegGet(chip, Reg::Frequency)),
                                             static_cast<int32_t>(kMillisecondsPerSecond))
                               .value;
-    timer.target = RegReadValue(chip, RegisterInfo(chip, Reg::Clock)) + static_cast<uint32_t>(delay);
+    // (with firmware timing, REG_CLOCK as the firmware reads it, some clocks into the command)
+    const uint64_t read = chip.firmwareTiming ? chip.state.timing.charged + kInterruptReadsClock : 0;
+    timer.target = RegReadValue(chip, RegisterInfo(chip, Reg::Clock)) + static_cast<uint32_t>(read) + static_cast<uint32_t>(delay);
     timer.armed = 1;
 }
 
 } // namespace
 
-// Clocks from now until the armed timer's target (0 once it is due).
+void CoproFireTimer(EveChip& chip)
+{
+    chip.state.timer.armed = 0;
+    RaiseInterrupt(chip, kIntCmdFlag);
+}
+
+// Clocks from now until the armed timer is due (0 once it is): the firmware's test is
+// REG_CLOCK past the target.
 uint64_t TimerClocksLeft(const EveChip& chip)
 {
     const uint32_t clock = RegReadValue(chip, RegisterInfo(chip, Reg::Clock));
-    const int32_t left = static_cast<int32_t>(chip.state.timer.target - clock);
+    const int32_t left = static_cast<int32_t>(chip.state.timer.target - clock) + 1;
     return left > 0 ? static_cast<uint64_t>(left) : 0;
 }
 
@@ -318,14 +333,27 @@ bool StreamFromTheRing(uint32_t command, uint32_t options)
 int64_t WakeClocks(EveChip& chip);
 uint64_t AddWake(uint64_t clocks, int64_t wake);
 
-// The firmware's wait loops raise INT_CMDFLAG once the armed timer is due.
+// With firmware timing, the idle loop as it goes round
+bool FirmwareIdling(const EveChip& chip)
+{
+    return chip.firmwareTiming && chip.state.copro.phase == EVE_COPRO_IDLE && chip.state.timing.woke;
+}
+
+// The firmware's wait loops raise INT_CMDFLAG once the armed timer is due (the idle loop at
+// its round's look at REG_CLOCK).
 void PollTimer(EveChip& chip)
 {
-    InterruptTimerState& timer = chip.state.timer;
-    if (timer.armed && TimerClocksLeft(chip) == 0)
+    if (!chip.state.timer.armed || TimerClocksLeft(chip) != 0)
+        return;
+    if (!FirmwareIdling(chip))
     {
-        timer.armed = 0;
-        RaiseInterrupt(chip, kIntCmdFlag);
+        CoproFireTimer(chip);
+        return;
+    }
+    if (FirmwareIdleTimerClocks(chip, 0) == 0)
+    {
+        CoproFireTimer(chip);
+        FirmwareIdleTimerFired(chip);
     }
 }
 
@@ -442,7 +470,8 @@ void CoreApply(EveChip& chip)
     CoproState& c = chip.state.copro;
     if (c.command == kCmdDlstart)
     {
-        PollTimer(chip); // its swap wait polls once even when no swap is pending
+        if (!chip.firmwareTiming) // (with it, as its poll finds it: FirmwareStartClocks)
+            PollTimer(chip); // its swap wait polls once even when no swap is pending
         RegSet(chip, Reg::CmdDl, 0);
         c.displayListFull = 0;
     }
@@ -554,9 +583,19 @@ void ApplyBody(EveChip& chip, uint32_t units)
 // With firmware timing CMD_PLAYVIDEO begins on its code alone: the firmware loads the
 // standard Huffman tables and publishes the code before it reads the options. What it does
 // before is a step that publishes; VideoStartClocks takes the time since off the tables.
-// CMD_VIDEOFRAME begins without its pointer, which it reads at its end (MediaPlan).
+// CMD_VIDEOFRAME begins without its pointer, which it reads at its end (MediaPlan). A
+// command faulting at its first list word begins without the parameters it reads after it.
 bool StartsBeforeParameters(EveChip& chip, uint32_t code, uint32_t words, StepPlan& plan)
 {
+    // A command whose first list word cannot be stored faults at it, before the parameters
+    // it reads after it (ApplyStep)
+    const uint32_t faultWords = chip.firmwareTiming && !ListTakesWord(chip) ? FirmwareListFaultWords(code) : 0;
+    if (faultWords != 0 && words >= faultWords)
+    {
+        chip.state.copro.step = CoproStep::Start;
+        plan = StepPlan{true, words, chip.costs.command};
+        return true;
+    }
     constexpr uint32_t kVideoframeWithoutPointer = 2;
     if (chip.firmwareTiming && code == kCmdVideoframe && words == kVideoframeWithoutPointer)
     {
@@ -621,6 +660,8 @@ StepPlan PlanNext(EveChip& chip)
     return StepPlan{true, 1u + info.fixedWords, chip.costs.command};
 }
 
+void EnterFault(EveChip& chip, CoproFault fault); // CoproFaultNow's, the late mark kept
+
 void ApplyStep(EveChip& chip)
 {
     CoproState& c = chip.state.copro;
@@ -647,6 +688,7 @@ void ApplyStep(EveChip& chip)
         const CommandInfo& info = InfoFor(chip, code);
         c.command = code;
         c.commandAddress = RingRead(chip);
+        chip.storesPaid = 0;
         if (info.kind == CommandKind::Unknown)
         {
             CoproFaultNow(chip, CoproFault::UnknownCommand);
@@ -654,6 +696,21 @@ void ApplyStep(EveChip& chip)
         }
         for (uint32_t i = 0; i < info.fixedWords; ++i)
             c.params[i] = RingWordAt(chip, 1 + i);
+        // With firmware timing, a command whose first list word cannot be stored faults at it,
+        // before the rest of its work
+        uint64_t listFault = chip.firmwareTiming && !ListTakesWord(chip) ? FirmwareListFaultClocks(chip) : 0;
+        if (listFault != 0)
+        {
+            // (after a wait for a parameter: less the work done before it)
+            if (chip.state.timing.stall != 0)
+            {
+                bool known = false;
+                listFault = ResumeCharge(chip, code, listFault, known);
+                chip.state.timing.stall = 0;
+            }
+            CoproFaultAfter(chip, CoproFault::DisplayListOverflow, listFault);
+            break;
+        }
         if (chip.firmwareTiming)
             Charge(chip, FirmwareStartClocks(chip));
         if (chip.firmwareTiming && chip.state.timing.stall != 0 && chip.charge != 0)
@@ -681,18 +738,29 @@ void ApplyStep(EveChip& chip)
     case CoproStep::Publish:
         Publish(chip);
         break;
+    case CoproStep::Fault:
+        EnterFault(chip, c.fault);
+        break;
     case CoproStep::None:
         break;
     }
 }
 
-// The wake from idle by the phase of the firmware's idle loop; it runs the hook
+// The wake from idle by the phase of the firmware's idle loop; the round it comes in runs
+// its hook, whose look at REG_CLOCK may find the timer due and raise the interrupt
 int64_t WakeClocks(EveChip& chip)
 {
     const CoproTimingState& t = chip.state.timing;
-    const uint64_t hook = FirmwarePollClocks(chip);
-    return FirmwareWakeClocks(static_cast<int64_t>(chip.state.totalClocks - t.idleSince), t.idleFirstHook,
-                              t.idleLoopHook, hook);
+    // (the timer as the round's look at REG_CLOCK finds it, not as it is now)
+    const bool timer = FirmwareWakeSeesTimer(chip);
+    const bool dueNow = chip.state.timer.armed && TimerClocksLeft(chip) == 0;
+    const uint64_t hook = FirmwarePollClocks(chip) - (dueNow ? FirmwareTimerDueClocks() : 0) +
+                          (timer ? FirmwareTimerDueClocks() : 0);
+    const int64_t wake = FirmwareWakeClocks(static_cast<int64_t>(chip.state.totalClocks - t.idleSince), t.idleFirstHook,
+                                            t.idleLoopHook, hook);
+    if (timer)
+        CoproFireTimer(chip);
+    return wake;
 }
 
 uint64_t AddWake(uint64_t clocks, int64_t wake)
@@ -883,23 +951,32 @@ void WriteRingResult(EveChip& chip, uint32_t paramIndex, uint32_t value)
 
 // --- Effects -----------------------------------------------------------------------------------
 
+bool ListTakesWord(const EveChip& chip)
+{
+    return !chip.state.copro.displayListFull && (RegGet(chip, Reg::CmdDl) & kWordAddressMask) == 0;
+}
+
 bool WriteDlWord(EveChip& chip, uint32_t word)
 {
     // The firmware stores a word only at a word address: REG_CMD_DL not a multiple of 4 (the
     // host may write any value) is a fault, nothing stored. After the last word (at 0x1FFC)
     // REG_CMD_DL becomes 0x1FFF, not 0, so the next word is that fault: a display list longer
     // than 2048 commands [PG §5.6]. (displayListFull: the same, from a state saved before.)
-    CoproState& c = chip.state.copro;
     const uint32_t cmdDl = RegGet(chip, Reg::CmdDl);
-    if (c.displayListFull || (cmdDl & kWordAddressMask) != 0)
+    if (!ListTakesWord(chip))
     {
-        CoproFaultNow(chip, CoproFault::DisplayListOverflow);
+        // A command's word: its first is timed at its start (FirmwareListFaultClocks) when
+        // measured; a later one comes after the command's work, the firmware's sooner
+        CoproFaultAfter(chip, CoproFault::DisplayListOverflow, FirmwareClocks::kListWordFault);
+        chip.faultLate = chip.state.copro.command != 0;
         return false;
     }
     for (uint32_t i = 0; i < kRingWordBytes; ++i)
         BusWrite(chip, kRamDlBase + cmdDl + i, static_cast<uint8_t>(word >> (8 * i)));
     const uint32_t next = cmdDl + kRingWordBytes;
-    if (chip.firmwareTiming && (cmdDl & FirmwareClocks::kListSlowStoreMask) != 0)
+    if (chip.firmwareTiming && chip.storesPaid != 0)
+        --chip.storesPaid;
+    else if (chip.firmwareTiming && (cmdDl & FirmwareClocks::kListSlowStoreMask) != 0)
         Charge(chip, next >= kRamDlSize ? FirmwareClocks::kListLastStore : FirmwareClocks::kListSlowStore);
     RegSet(chip, Reg::CmdDl, next >= kRamDlSize ? cmdDl | kWordAddressMask : next);
     return true;
@@ -935,7 +1012,26 @@ void CompleteCommand(EveChip& chip)
         CmdEmptyIfDrained(chip);
 }
 
-void CoproFaultNow(EveChip& chip, CoproFault fault)
+void CoproFaultAfter(EveChip& chip, CoproFault fault, uint64_t clocks)
+{
+    if (!chip.firmwareTiming)
+    {
+        CoproFaultNow(chip, fault);
+        return;
+    }
+    CoproState& c = chip.state.copro;
+    CoproTimingState& t = chip.state.timing;
+    chip.faultLate = false;
+    c.fault = fault;
+    c.step = CoproStep::Fault;
+    c.stepUnits = 0;
+    c.stall = t.charged + clocks;
+    t.charged = 0;
+}
+
+namespace
+{
+void EnterFault(EveChip& chip, CoproFault fault)
 {
     CoproState& c = chip.state.copro;
     c.phase = EVE_COPRO_FAULT;
@@ -959,6 +1055,13 @@ void CoproFaultNow(EveChip& chip, CoproFault fault)
         for (uint32_t i = 0; i < kRingWordBytes; ++i)
             BusWrite(chip, kRamCmdBase + i, static_cast<uint8_t>(mark >> (kBitsPerByte * i)));
     RaiseInterrupt(chip, kIntCmdEmpty);
+}
+} // namespace
+
+void CoproFaultNow(EveChip& chip, CoproFault fault)
+{
+    chip.faultLate = false;
+    EnterFault(chip, fault);
 }
 
 void Vdac4ImageFault(EveChip& chip, Vdac4ImageError code, uint32_t argument)
@@ -1214,30 +1317,25 @@ void NoteParameterWait(EveChip& chip, uint32_t words, uint32_t command)
     const uint64_t now = chip.state.totalClocks;
     const bool first = t.stall == 0 || now == chip.stallClock;
     const uint64_t after = command != 0 ? FirmwareWaitLoopAfterWork(chip, command, words - 1u) : 0;
-    if (after != 0)
+    // The command's start in firmware time: after what the firmware still had to do (and its
+    // wake), or, waiting again, as the firmware saw the last words at its wait loop's next look
+    // (all of its work up to the next wait comes after that, a result's slot's too)
+    if (t.stall == 0)
     {
-        // Its wait loop begins after its work up to the parameter: from its start (after
-        // what the firmware still had to do, and its wake) or from when it saw the last ones
-        if (t.stall == 0)
-        {
-            const int64_t wake = t.woke ? WakeClocks(chip) : 0;
-            chip.waitStart = static_cast<uint64_t>(static_cast<int64_t>(now + t.charged) + wake);
-        }
-        else if (!first)
-        {
-            const uint64_t hook = FirmwareWaitLoopHook(chip, command);
-            const int64_t seen = static_cast<int64_t>(now) +
-                                 FirmwareWakeClocks(static_cast<int64_t>(now - chip.waitLoopSince), hook, hook, hook);
-            chip.waitStart = static_cast<uint64_t>(seen) - chip.waitLoopAfter;
-        }
-        chip.waitLoopSince = chip.waitStart + after - FirmwareWaitLoopEarly(command, words - 1u);
-    }
-    else if (t.stall == 0)
-    {
-        // its loop's beginning is known when its cost is (ResumeCharge)
         const int64_t wake = t.woke ? WakeClocks(chip) : 0;
         chip.waitStart = static_cast<uint64_t>(static_cast<int64_t>(now + t.charged) + wake);
     }
+    else if (!first && chip.waitLoopAfter != 0)
+    {
+        const uint64_t hook = FirmwareWaitLoopHook(chip, command);
+        const int64_t seen = static_cast<int64_t>(now) +
+                             FirmwareWakeClocks(static_cast<int64_t>(now - chip.waitLoopSince), hook, hook, hook);
+        chip.waitStart = static_cast<uint64_t>(seen) - chip.waitLoopAfter;
+    }
+    // Its wait loop begins after its work up to the parameter (else its beginning is known
+    // when its cost is: ResumeCharge)
+    if (after != 0)
+        chip.waitLoopSince = chip.waitStart + after - FirmwareWaitLoopEarly(command, words - 1u);
     chip.waitLoopKnown = after != 0;
     chip.waitParameter = command != 0;
     chip.waitLoopAfter = after;
@@ -1279,6 +1377,7 @@ void DropTimingHold(EveChip& chip)
     t.ahead = 0;
     t.woke = 0;
     t.charged = 0;
+    chip.storesPaid = 0;
     // The media FIFO's bytes are taken: their position is not dropped
     FifoTimingState& f = chip.state.fifoTiming;
     if (f.ahead)
@@ -1289,6 +1388,13 @@ void DropTimingHold(EveChip& chip)
 void CoproSetFirmwareTiming(EveChip& chip, bool on)
 {
     CoproState& c = chip.state.copro;
+    if (!on && c.step == CoproStep::Fault)
+    {
+        // Instant from now on: the fault now
+        c.step = CoproStep::None;
+        c.stall = 0;
+        CoproFaultNow(chip, c.fault);
+    }
     if (!on && c.step == CoproStep::Publish)
     {
         // Instant from now on: what is waiting to be published is published.
@@ -1336,7 +1442,9 @@ uint64_t CoproClocksToNextEvent(const EveChip& chip)
     if (c.step != CoproStep::None)
         return c.stall;
     // Waiting: the interrupt timer, if armed; CMD_CALIBRATE's reads
-    const uint64_t timer = chip.state.timer.armed && CoproWaiting(chip) ? TimerClocksLeft(chip) : UINT64_MAX;
+    uint64_t timer = UINT64_MAX;
+    if (chip.state.timer.armed && CoproWaiting(chip))
+        timer = FirmwareIdling(chip) ? FirmwareIdleTimerClocks(chip, TimerClocksLeft(chip)) : TimerClocksLeft(chip);
     return std::min(timer, CalibrateClocksToRead(chip));
 }
 

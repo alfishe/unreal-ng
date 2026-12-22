@@ -385,7 +385,8 @@ enum class CoproStep : uint8_t
     DisplayListWord,  // copy one ring word to RAM_DL
     Start,            // read a command and its fixed parameters
     Body,             // the next piece of the command in flight
-    Publish           // firmware timing: REG_CMD_READ shows the coprocessor's position
+    Publish,          // firmware timing: REG_CMD_READ shows the coprocessor's position
+    Fault             // firmware timing: the fault the firmware reports later (CoproState::fault)
 };
 
 // The firmware's video state (CMD_PLAYVIDEO, CMD_VIDEOSTART, CMD_VIDEOFRAME): its variables
@@ -863,6 +864,10 @@ struct EveChip
     bool waitParameter;     // a wait for a parameter or string word (not for data)
     uint64_t earlyStartClock;   // when CMD_PLAYVIDEO published its code before its options came
     bool earlyStartPublish;     // that publication is the step planned
+    uint32_t storesPaid;        // firmware timing: list words whose stores the firmware made before a
+                                // parameter's wait (FirmwareStoresBeforeWait), not charged again
+    bool faultLate;             // firmware timing: the fault came after its command's work, not
+                                // at the firmware's store of a later list word (not measured)
     bool pointerLate;           // CMD_VIDEOFRAME began without its pointer: it reads it at its end
     bool pointerWaiting;        // ... and waits for it since pointerWaitBegan
     uint64_t pointerWaitBegan;

@@ -58,6 +58,10 @@ enum Stage : uint8_t { kCollect = 0, kWritePixels = 1, kEmit = 2, kFault = 3 };
 
 enum class FileKind { Unknown, Incomplete, Png, Jpeg };
 
+// Firmware timing: a file neither PNG nor JPEG, the firmware's clocks from its first word's
+// read to its fault
+constexpr uint64_t kNotImageFault = 78;
+
 uint32_t LoadBe32(const uint8_t* p)
 {
     return (static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16) |
@@ -1181,7 +1185,8 @@ void LoadImageApply(EveChip& chip, uint32_t units)
         const FileKind kind = Kind(inflight.base, size);
         if (kind == FileKind::Unknown)
         {
-            CoproFaultNow(chip, CoproFault::InvalidImage);
+            CoproFaultAfter(chip, CoproFault::InvalidImage, chip.charge + kNotImageFault);
+            chip.charge = 0;
             return;
         }
         uint32_t end = 0;
