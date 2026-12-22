@@ -52,7 +52,22 @@ function(setup_windows_qt_deployment TARGET_NAME)
                 --no-opengl-sw
             COMMENT "[${TARGET_NAME}] Deploying Qt DLLs with windeployqt..."
         )
-        
+
+        # windeployqt deploys the qwindows platform only. A program of bin/ loads the Qt deployed there and looks for
+        # its platform in bin/platforms only, so the Qt tests (unreal-qt-tests, QT_QPA_PLATFORM=offscreen) and the
+        # headless runs died at start ("Could not find the Qt platform plugin offscreen", 0xC0000409) once a full
+        # build had deployed Qt next to them; the packaged suite gets the same plugin (package_suite_windows)
+        if(TARGET Qt6::QOffscreenIntegrationPlugin)
+            add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${TARGET_NAME}>/platforms"
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Qt6::QOffscreenIntegrationPlugin>"
+                    "$<TARGET_FILE_DIR:${TARGET_NAME}>/platforms/"
+                COMMENT "[${TARGET_NAME}] Deploying the offscreen Qt platform..."
+            )
+        else()
+            message(WARNING "[${TARGET_NAME}] Qt6::QOffscreenIntegrationPlugin not found: offscreen runs from bin/ fail")
+        endif()
+
         # MinGW-specific: Copy compiler's runtime DLLs AFTER windeployqt
         # (windeployqt copies Qt's bundled MinGW DLLs which may be incompatible with MSYS2's GCC)
         if(MINGW)
