@@ -112,6 +112,33 @@ echo "builds run on the build hosts" > ~/.cache/unreal-ng/slots/no-builds-here  
 rm ~/.cache/unreal-ng/slots/no-builds-here                                         # builds allowed again
 ```
 
+### Windows: build.ps1 and test.ps1
+
+The Windows host builds and tests through PowerShell twins of `build.sh` and `test.sh` (`build.sh` from Git Bash
+does not set up a compiler: no `vcvars64`, no Qt prefix, none of the master cache's options):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\build\build.ps1                             # everything, MSVC
+powershell -ExecutionPolicy Bypass -File tools\build\build.ps1 -Compiler mingw core-tests  # one target, MinGW
+powershell -ExecutionPolicy Bypass -File tools\build\test.ps1                              # all tests, shards
+powershell -ExecutionPolicy Bypass -File tools\build\test.ps1 --gtest_filter=HostTls*     # core-tests, filtered
+```
+
+- **The master cache's options** ([`winbuild.ps1`](winbuild.ps1), which `ccache-master.ps1` uses too) and its folder
+  names, `cmake-build-agent-msvc` / `cmake-build-agent-mingw` (`BUILD_DIR` overrides): a new worktree's `core-tests`
+  took 237 s with 2545 of 2547 compiles from the master cache (MSVC, 2026-12-22). `UNREAL_CMAKE_ARGS` adds options.
+- **Configure when needed**, by `build.sh`'s fingerprint (`UNREAL_CONFIGURE=1` / `UNREAL_NO_CONFIGURE=1`); the
+  submodules a worktree lacks come from the main checkout's copies.
+- **Pools**: at most 2 builds and 1 test run at once on the machine, across sessions (named mutexes: a killed run
+  frees its slot at once); a run that waits prints `queued`. Half the logical processors (`UNREAL_JOBS`), below-normal
+  priority: the host is somebody's workstation.
+- **The warnings at the end**, each once, by `listwarnings.py`'s rules and `warnings-ignore.txt`; the exit status is
+  the build's. The lint checks are bash: `build.sh` and CI run them.
+- **`test.ps1` with no arguments** runs `test-parallel` (`scripts/run-tests-parallel.ps1`): core-tests in one shard
+  per logical processor beside the other test programs, each process killed and named after `UNREAL_TEST_TIMEOUT`.
+  Never `core-tests.exe` alone for the whole suite: one process, about ten times slower, and a hang holds it for good
+  (a run stood 5 hours on one test, 2026-12-21).
+
 ## Any other command
 
 ```bash
@@ -159,16 +186,15 @@ on by default; the build hosts run ccache 4.14.3). Two layers:
   0 of 3919 hits, 704 s for a new worktree's first build instead of about 80, 2026-12-18). A configure by hand or from
   an IDE through a symlink prints a CMake warning (`cmake/Ccache.cmake`); a build directory configured that way keeps
   the link's paths (CMake keeps its first source path), so give it a new one.
-- **The Windows host** has the same layout (a main checkout, task worktrees `scratch/wt-<task>`, submodules by
-  `tools/build/submodules.sh` from Git Bash); its master worktree belongs to `tools/build/ccache-master.ps1`
-  (`powershell -ExecutionPolicy Bypass -File tools\build\ccache-master.ps1` from any checkout of the host, after a
-  landing; `-Status` prints where it is): it follows github/master and builds `all` + `core-tests` with MSVC and with
-  MinGW into one cache. A worktree found it by itself; a separate clone passes
-  `-DUNREAL_CCACHE_MASTER_DIR=<main checkout>/scratch/wt-ccache-master/scratch/ccache`. A task build hits it only with
-  the same options: `-G Ninja
-  -DCMAKE_BUILD_TYPE=Release -DBUILD_QT_APPS=ON -DTESTS=ON -DENABLE_PYTHON_AUTOMATION=OFF -DTRANTOR_USE_TLS=none
-  -DBUILD_C-ARES=OFF -DUNREAL_DEBUG_INFO=lines`, Qt's `CMAKE_PREFIX_PATH` (`msvc2022_64` / `mingw_64`), for MSVC
-  `-DCMAKE_MAKE_PROGRAM=C:/Qt/Tools/Ninja/ninja.exe`.
+- **The Windows host** has the same layout (a main checkout, task worktrees `scratch/wt-<task>`); its master worktree
+  belongs to `tools/build/ccache-master.ps1` (`powershell -ExecutionPolicy Bypass -File tools\build\ccache-master.ps1`
+  from any checkout of the host, after a landing; `-Status` prints where it is): it follows github/master and builds
+  `all` + `core-tests` with MSVC and with MinGW into one cache. A worktree found it by itself; a separate clone passes
+  `-DUNREAL_CCACHE_MASTER_DIR=<main checkout>/scratch/wt-ccache-master/scratch/ccache`. Task builds go through
+  [`build.ps1` and `test.ps1`](#windows-buildps1-and-testps1), which configure with the master cache's options
+  ([`winbuild.ps1`](winbuild.ps1), shared with `ccache-master.ps1`) into `cmake-build-agent-msvc` /
+  `cmake-build-agent-mingw`, the folder names the master cache was built in: a generated header (Qt's autogen) is
+  included from the build folder, and a compile line that names another folder misses.
 - **What makes a cache shareable** (set on the launcher's command line, above any `ccache.conf`): `base_dir` = the
   checkout's root (`-DUNREAL_CCACHE_BASE_DIR=OFF` leaves it out: the release CI's PGO jobs, where GCC rejects the
   profile of objects compiled through it), `hash_dir=false`, `depend_mode=true`. Precompiled headers are off with
@@ -424,8 +450,8 @@ an exclusive `flock(2)` on a file `~/.cache/unreal-ng/slots/<pool>/<N>.lock`
 - The command does not inherit the lock, so a background process it leaves behind does
   not keep the slot.
 
-Works on macOS and Linux (POSIX `flock`, `fork`, process groups). On Windows there is no
-limiter: the command is simply run directly.
+Works on macOS and Linux (POSIX `flock`, `fork`, process groups). On Windows `slot.sh` has no
+limiter and runs the command directly; `build.ps1` and `test.ps1` hold the same pools through named mutexes.
 
 ## Tests
 

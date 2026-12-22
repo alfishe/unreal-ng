@@ -5,6 +5,7 @@
 > - **All builds**: `tools/build/build.sh` or `tools/build/build.sh <target>`
 > - **All tests**: `tools/build/test.sh` or `tools/build/test.sh --gtest_filter='*Foo*'`
 > - **Check slot status**: `tools/build/slot.sh --status`
+> - **Windows**: `tools\build\build.ps1 [target]` / `tools\build\test.ps1 [gtest args]` (MSVC; `-Compiler mingw`)
 > - **Exit 69 "this machine does not build"**: build on a build host. `UNREAL_BUILD_HERE=1` only on the owner's ask
 >
 > The wrappers handle everything: job limits, queuing, priority, CMake re-configure.
@@ -75,7 +76,9 @@ when it is installed. Nothing to set, nothing to clean. Details: [`tools/build/R
 - **After a landing run `tools/build/ccache-master.sh`** (background, any checkout of the host): it builds the new
   master there. Without it new worktrees still hit everything that did not change since its last run.
 - **The Windows host** has the same main checkout + worktrees; its master worktree follows master by
-  `tools/build/ccache-master.ps1` (MSVC + MinGW; after a landing, like `ccache-master.sh`). A separate clone passes
+  `tools/build/ccache-master.ps1` (MSVC + MinGW; after a landing, like `ccache-master.sh`). Build and test there with
+  `tools/build/build.ps1` / `test.ps1`: the master cache's options, the shards with their time limit; never a
+  hand-made `cmake` line or a bare `core-tests.exe` for the whole suite (one process, no time limit). A separate clone passes
   `-DUNREAL_CCACHE_MASTER_DIR=<main checkout>/scratch/wt-ccache-master/scratch/ccache` at configure.
 - An existing build directory switches to it at its next configure (`build.sh` configures every time; after a plain
   `cmake --build` run `cmake -S . -B <dir>` once). `-DUNREAL_CCACHE=OFF` turns it off (timing a cold compile).

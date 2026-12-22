@@ -10,18 +10,14 @@
 #
 # The worktree belongs to this script, not to a task: it is never removed and holds no edits (a checkout is forced).
 # Its cache is 40 GiB, trimmed by ccache itself, least recently used first. One run at a time (a named mutex).
-# The main checkout's remote for GitHub is named github, as on the other build hosts.
+# The main checkout's remote for GitHub is named github, as on the other build hosts. The options, the compilers and
+# where the tools are come from tools/build/winbuild.ps1, which build.ps1 uses too: a task build hits this cache.
 param(
-    [switch]$Status,
-    [string]$Ccache = "C:\Tools\ccache\ccache.exe",
-    [string]$VcVars = "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat",
-    [string]$QtMsvc = "C:\Qt\6.9.3\msvc2022_64",
-    [string]$QtMingw = "C:\Qt\6.9.3\mingw_64",
-    [string]$Mingw = "C:\msys64\mingw64\bin",
-    # Not Visual Studio's bundled ninja: it costs about 12 ms of its one thread per cache hit (README, "Compiler cache")
-    [string]$MsvcNinja = "C:\Qt\Tools\Ninja\ninja.exe"
+    [switch]$Status
 )
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "winbuild.ps1")
+$Ccache = $UnrealCcache
 # The main checkout of the checkout this script came from (a worktree's common .git is the main checkout's)
 $gitCommon = git -C $PSScriptRoot rev-parse --path-format=absolute --git-common-dir
 if ($LASTEXITCODE -ne 0) { throw "not in a git checkout: $PSScriptRoot" }
@@ -62,42 +58,31 @@ try {
     git -C $Worktree checkout -q --force --detach $target
     if ($LASTEXITCODE -ne 0) { throw "checkout of $target failed in $Worktree" }
     # Submodules from the main checkout's copies where it has them, as tools/build/submodules.sh does (seconds, not a
-    # network clone); the objects are copied (--dissociate)
-    $paths = git -C $Worktree config -f .gitmodules --get-regexp '\.path$' | ForEach-Object { ($_ -split ' ', 2)[1] }
-    foreach ($p in $paths) {
-        $ref = Join-Path $gitCommon "modules\$p"
-        $refArgs = if (Test-Path (Join-Path $ref "HEAD")) { @("--reference", $ref, "--dissociate") } else { @() }
-        git -C $Worktree -c protocol.file.allow=always submodule update -q --init --recursive --force @refArgs -- $p
-        if ($LASTEXITCODE -ne 0) { throw "submodule update failed: $p" }
-    }
+    # network clone), each at the commit master records
+    Update-UnrealSubmodules $Worktree -Force
     New-Item -ItemType Directory -Force (Join-Path $Worktree "scratch") | Out-Null
 
-    # The options of a gate build (build.sh passes lines; the Windows gate configures the same by hand)
-    $common = "-G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_QT_APPS=ON -DTESTS=ON -DENABLE_PYTHON_AUTOMATION=OFF " +
-              "-DTRANTOR_USE_TLS=none -DBUILD_C-ARES=OFF -DUNREAL_DEBUG_INFO=lines -DUNREAL_CCACHE_SIZE=40G " +
-              "-DUNREAL_CCACHE_PROGRAM=$($Ccache -replace '\\', '/')"
-    $compilers = @(
-        @{ Name = "msvc"; Path = "$QtMsvc\bin"; Prefix = $QtMsvc; Extra = "-DCMAKE_MAKE_PROGRAM=$($MsvcNinja -replace '\\', '/')" },
-        @{ Name = "mingw"; Path = "$Mingw;$QtMingw\bin"; Prefix = $QtMingw; Extra = "" }
-    )
-    $path0 = $env:PATH
+    # The gate build's options with the cache's size (the builds pass max_size on each compile)
+    $common = "$(Get-UnrealGateArgs) -DUNREAL_CCACHE_SIZE=40G"
+    $compilers = @((Get-UnrealCompiler "msvc"), (Get-UnrealCompiler "mingw"))
     $jobs = [Environment]::ProcessorCount
     $start = Get-Date
+    # The build folders of the version before build.ps1 (b-msvc, b-mingw): the folder's name is on the compile lines
+    foreach ($old in @("b-msvc", "b-mingw")) {
+        if (Test-Path (Join-Path $Worktree $old)) { Remove-Item -Recurse -Force (Join-Path $Worktree $old) }
+    }
     foreach ($c in $compilers) {
-        $dir = Join-Path $Worktree "b-$($c.Name)"
+        # build.ps1's folder name: generated headers (Qt's autogen) are included from it, and a compile line that names
+        # another folder misses the cache
+        $dir = Join-Path $Worktree "cmake-build-agent-$($c.Name)"
         $log = Join-Path $Worktree "scratch\ccache-master-$($c.Name).log"
-        $env:PATH = "$($c.Path);$path0"
         # A new build folder on every build, as a new worktree has (ccache-master.sh): an old one keeps what CMake found
         # at its first configure (a compiler, an SDK), and after a compiler update the objects ninja does not rebuild
         # are never stored under the new compiler's key
         if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
-        $configure = "cmake -S `"$Worktree`" -B `"$dir`" $common -DCMAKE_PREFIX_PATH=$($c.Prefix -replace '\\', '/') $($c.Extra)"
+        $configure = "cmake -S `"$Worktree`" -B `"$dir`" $common -DCMAKE_PREFIX_PATH=$(ConvertTo-CmakePath $c.Prefix) $($c.Extra)"
         $build = "cmake --build `"$dir`" -j $jobs --target all core-tests"
-        $cmd = "$configure > `"$log`" 2>&1 && $build >> `"$log`" 2>&1"
-        if ($c.Name -eq "msvc") { $cmd = "call `"$VcVars`" >nul && $cmd" }
-        cmd /c $cmd
-        $rc = $LASTEXITCODE
-        $env:PATH = $path0
+        $rc = Invoke-UnrealInCompilerEnv $c "$configure > `"$log`" 2>&1 && $build >> `"$log`" 2>&1"
         if ($rc -ne 0) {
             Get-Content $log -Tail 20
             throw "$($c.Name) build failed (rc $rc), log $log"
