@@ -61,7 +61,7 @@ cat > scratch/gcc16.sh <<'EOF'
 #!/bin/bash
 # The build-gcc-latest steps: the CI's packages, configure, core-tests
 apt-get update -qq >/dev/null
-apt-get install -y -qq --no-install-recommends cmake ninja-build uuid-dev libssl-dev zlib1g-dev \
+apt-get install -y -qq --no-install-recommends cmake ninja-build uuid-dev zlib1g-dev \
   libudev-dev pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
   libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libegl-dev libdecor-0-dev gdb >/dev/null
 git config --global --add safe.directory /src
@@ -99,7 +99,7 @@ Apply the change to the worktree on the Docker host (`git diff > fix.patch`, cop
 incrementally in the same container image and run the test's suites:
 
 ```bash
-run 'apt-get update -qq >/dev/null; apt-get install -y -qq cmake ninja-build uuid-dev libssl-dev zlib1g-dev \
+run 'apt-get update -qq >/dev/null; apt-get install -y -qq cmake ninja-build uuid-dev zlib1g-dev \
        libudev-dev pkg-config >/dev/null 2>&1;
      cmake --build /src/build-gcc16 --target core-tests --parallel 8 && ./core-tests --gtest_filter="Suite.*"'
 ```
