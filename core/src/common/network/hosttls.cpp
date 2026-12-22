@@ -8,6 +8,7 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <string>
 
 // The platform's trust store
 #if defined(_WIN32)
@@ -113,6 +114,81 @@ void AddPlatformRoots(mbedtls_x509_crt* roots)
 #endif
 }
 
+#if defined(_WIN32)
+/// Windows keeps only part of its trusted roots on disk and fetches the others from Windows Update when its own chain
+/// engine asks for them (the Automatic Root Certificates Update): a site whose root no program has used on this
+/// machine yet is unknown to the ROOT store read above, whether the server sends that root or not. Mbed TLS calls
+/// this for each certificate of the chain it built, from the top down to the server's own (depth 0, last). An
+/// untrusted top is set aside, and at depth 0 the chain the server sent goes to CryptoAPI with the TLS server policy
+/// and the name; Windows fetches the root if it trusts one and decides. Every other flag (expired, wrong name, bad
+/// signature) stays Mbed TLS's
+struct WindowsTrust
+{
+    std::wstring serverName;
+    bool asked = false;   ///< an untrusted top was set aside for Windows to judge
+
+    /// CryptoAPI's verdict on the server's chain (`leaf` and the certificates the server sent after it)
+    bool WindowsTrusts(const mbedtls_x509_crt* leaf) const
+    {
+        HCERTSTORE sent = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, nullptr);
+        if (!sent)
+            return false;
+        PCCERT_CONTEXT leafCert = nullptr;
+        bool trusted = false;
+        if (CertAddEncodedCertificateToStore(sent, X509_ASN_ENCODING, leaf->raw.p, static_cast<DWORD>(leaf->raw.len),
+                                             CERT_STORE_ADD_ALWAYS, &leafCert))
+        {
+            for (const mbedtls_x509_crt* c = leaf->next; c; c = c->next)
+                (void)CertAddEncodedCertificateToStore(sent, X509_ASN_ENCODING, c->raw.p,
+                                                       static_cast<DWORD>(c->raw.len), CERT_STORE_ADD_ALWAYS, nullptr);
+            char serverAuth[] = szOID_PKIX_KP_SERVER_AUTH;
+            LPSTR usages[] = { serverAuth };
+            CERT_CHAIN_PARA para{};
+            para.cbSize = sizeof(para);
+            para.RequestedUsage.dwType = USAGE_MATCH_TYPE_AND;
+            para.RequestedUsage.Usage.cUsageIdentifier = 1;
+            para.RequestedUsage.Usage.rgpszUsageIdentifier = usages;
+            PCCERT_CHAIN_CONTEXT chain = nullptr;
+            if (CertGetCertificateChain(nullptr, leafCert, nullptr, sent, &para, 0, nullptr, &chain))
+            {
+                HTTPSPolicyCallbackData https{};
+                https.cbStruct = sizeof(https);
+                https.dwAuthType = AUTHTYPE_SERVER;
+                https.pwszServerName = const_cast<wchar_t*>(serverName.c_str());
+                CERT_CHAIN_POLICY_PARA policy{};
+                policy.cbSize = sizeof(policy);
+                policy.pvExtraPolicyPara = &https;
+                CERT_CHAIN_POLICY_STATUS status{};
+                status.cbSize = sizeof(status);
+                trusted = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain, &policy, &status) &&
+                          status.dwError == 0;
+                CertFreeCertificateChain(chain);
+            }
+            CertFreeCertificateContext(leafCert);
+        }
+        CertCloseStore(sent, 0);
+        return trusted;
+    }
+
+    static int Verify(void* self, mbedtls_x509_crt* crt, int depth, uint32_t* flags)
+    {
+        auto* trust = static_cast<WindowsTrust*>(self);
+        if (*flags & MBEDTLS_X509_BADCERT_NOT_TRUSTED)
+        {
+            *flags &= ~uint32_t(MBEDTLS_X509_BADCERT_NOT_TRUSTED);
+            trust->asked = true;
+        }
+        if (depth == 0 && trust->asked)
+        {
+            trust->asked = false;
+            if (!trust->WindowsTrusts(crt))
+                *flags |= MBEDTLS_X509_BADCERT_NOT_TRUSTED;
+        }
+        return 0;
+    }
+};
+#endif
+
 /// Mbed TLS's reason for an error code
 std::string ErrorText(int code)
 {
@@ -153,6 +229,9 @@ struct HostTls::Impl
 {
     mbedtls_ssl_context ssl;
     bool setUp = false;
+#if defined(_WIN32)
+    WindowsTrust trust;
+#endif
     std::deque<uint8_t> in;     ///< ciphertext from the server (the session reads it)
     std::vector<uint8_t> out;   ///< ciphertext for the server (the session writes it)
 
@@ -214,6 +293,10 @@ HostTls::HostTls(const std::string& serverName) : _impl(std::make_unique<Impl>()
         return;
     }
     mbedtls_ssl_set_bio(&_impl->ssl, _impl.get(), &Impl::Send, &Impl::Recv, nullptr);
+#if defined(_WIN32)
+    _impl->trust.serverName.assign(serverName.begin(), serverName.end());   // a DNS name or an address: ASCII
+    mbedtls_ssl_set_verify(&_impl->ssl, &WindowsTrust::Verify, &_impl->trust);
+#endif
     _state = State::Handshaking;
 }
 

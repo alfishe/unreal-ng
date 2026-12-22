@@ -294,7 +294,8 @@ emulated (they answer as when the service cannot start, `EE "smb:not
 emulated"` etc.): SMB, OTA, the online update. HTTPS (S3: port
 443 and redirects to `https://`) is TLS done by the host with the vendored
 Mbed TLS, the server's certificate checked against the host's trust store and
-the name (`SSL_CERT_FILE` / `SSL_CERT_DIR` add a bundle or a folder of roots);
+the name (`SSL_CERT_FILE` / `SSL_CERT_DIR` add a bundle or a folder of roots;
+on Windows a root not yet in the store is fetched by Windows itself);
 the program sees plaintext, which TTD records. A build without host TLS
 (`-DUNREAL_HOST_TLS=OFF`)
 answers `get:tls connect failed` (`native_session.https` says which). `native_session.activity` shows the command waiting for the

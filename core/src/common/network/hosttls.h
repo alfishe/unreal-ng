@@ -10,7 +10,8 @@
 /// the bridge moves the ciphertext with its own non-blocking sockets. The peer is verified as the firmware does
 /// (WiFiClientSecure with its CA bundle): the host's trust store (the system roots - Windows certificate store,
 /// macOS keychains, the Linux distributions' CA bundles - plus SSL_CERT_FILE / SSL_CERT_DIR when set) and the
-/// server name. Built without TLS (UNREAL_HOST_TLS off): Available() is false
+/// server name. On Windows a chain whose root is not in the store yet goes to CryptoAPI, which fetches the roots
+/// Windows trusts on demand (Automatic Root Certificates Update). Built without TLS (UNREAL_HOST_TLS off): Available() is false
 /// and every session fails.
 
 #include <cstddef>
