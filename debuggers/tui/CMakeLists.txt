@@ -55,7 +55,14 @@ if (UNREAL_TUI_SDL)
         endforeach ()
         set(SDL_STATIC ON CACHE BOOL "" FORCE)
         add_subdirectory(${CMAKE_SOURCE_DIR}/lib/SDL ${CMAKE_BINARY_DIR}/lib/SDL EXCLUDE_FROM_ALL)
-        # Its own code, its own warnings: the build log stays ours (zero warnings)
+        # Its own code, its own warnings: the build log stays ours (zero warnings). MSVC: SDL sets its own /W3
+        # (cmake/sdlcompilers.cmake, SDL_AddCommonCompilerFlags), which our /w would override with a D9025 "overriding
+        # '/W3' with '/w'" on every SDL object; it goes first. Seen only when SDL compiles, not on ccache hits
+        if (MSVC)
+            get_target_property(_sdlOptions SDL3-static COMPILE_OPTIONS)
+            list(REMOVE_ITEM _sdlOptions "$<$<COMPILE_LANGUAGE:C,CXX>:/W3>")
+            set_property(TARGET SDL3-static PROPERTY COMPILE_OPTIONS "${_sdlOptions}")
+        endif ()
         target_compile_options(SDL3-static PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
     endif ()
     if (NOT TARGET SDL3::SDL3)
