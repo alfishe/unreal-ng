@@ -195,6 +195,16 @@ uint64_t FirmwareIdleCountedClocks(uint64_t firstHook);
 // The hook's cost changed while the firmware idles (a touch came): the round it came in
 // runs `thisRound` clocks longer, the rounds after it `later` longer than before.
 void FirmwareIdleHookChanged(EveChip& chip, int64_t thisRound, int64_t later);
+// The interrupt timer fired in the idle loop: that round runs longer, the later ones shorter
+void FirmwareIdleTimerFired(EveChip& chip);
+// Clocks from now until the idle loop's look at REG_CLOCK that sees the timer due, `left`
+// clocks from now
+uint64_t FirmwareIdleTimerClocks(const EveChip& chip, uint64_t left);
+// The wake from idle now: the look at REG_CLOCK of the round the word came in, still to
+// come, finds the armed timer due
+bool FirmwareWakeSeesTimer(const EveChip& chip);
+// What a hook poll that finds the timer due adds
+uint64_t FirmwareTimerDueClocks();
 
 namespace FirmwareClocks
 {
@@ -205,6 +215,9 @@ constexpr uint64_t kDisplayListWord = 48; // a ring word that is not a command
 constexpr uint32_t kListSlowStoreMask = 0x1003;
 constexpr uint64_t kListSlowStore = 14;
 constexpr uint64_t kListLastStore = 16;
+// A list word where it cannot be stored (REG_CMD_DL not a multiple of 4): the firmware's
+// fault from the word's start
+constexpr uint64_t kListWordFault = 55;
 constexpr uint64_t kSwappedSide = 1; // a side of the screen looked up with the sides swapped
 // CMD_LOGO without its muldivs: the pictures' inflate and what is before it, a byte of the
 // mask, a frame, a ball left behind; REG_DLSWAP looked at in a loop; the command's end
@@ -213,6 +226,13 @@ constexpr uint64_t kLogoFirstLook = 2, kLogoLook = 6, kLogoEnd = 32;
 } // namespace FirmwareClocks
 
 uint64_t FirmwareStartClocks(EveChip& chip); // the command in flight, its parameters read
+// A command that stores display list words, its first where none can be stored (REG_CMD_DL
+// not a multiple of 4, or past the list's end): the firmware's clocks from its start to its
+// fault; 0 for one not measured (it faults at its first word's store, after its work).
+uint64_t FirmwareListFaultClocks(const EveChip& chip);
+// ... and the ring words (its code and parameters) it reads before that store: it faults
+// there without waiting for the rest (0: not measured)
+uint32_t FirmwareListFaultWords(uint32_t command);
 // CMD_DLSTART's wait for the swap: its loop looks at REG_DLSWAP once a round, it goes on
 // from the first look that sees the swap done (Begins as the wait begins, Ends when it is done)
 void FirmwareSwapWaitBegins(EveChip& chip);
@@ -348,6 +368,8 @@ uint64_t FirmwareClockClocks(uint32_t options);
 // CMD_TOGGLE: the string `length` bytes, its labels (the same string twice without a 0xFF).
 uint64_t FirmwareToggleClocks(bool flat, bool separated, uint32_t length, uint32_t offLength, uint32_t onLength,
                               uint32_t glyphsOutside);
+// The armed timer fires: INT_CMDFLAG
+void CoproFireTimer(EveChip& chip);
 uint64_t TimerClocksLeft(const EveChip& chip); // until the CMD_INTERRUPT timer is due (eve-copro.cpp)
 // NoteParameterWait: CMD_MEMWRITE waits for a data word after its first (more than its header's 3 words).
 constexpr uint32_t kMemwriteDataWait = 4;
@@ -383,10 +405,15 @@ void SetRingRead(EveChip& chip, uint32_t offset); // REG_CMD_READ (firmware timi
 
 // --- Effects (eve-copro.cpp) ---------------------------------------------------------------
 
+bool ListTakesWord(const EveChip& chip);          // REG_CMD_DL can take a word
 bool WriteDlWord(EveChip& chip, uint32_t word);   // false: faulted
 void WriteRegister32(EveChip& chip, Reg reg, uint32_t value); // with side effects
 void CompleteCommand(EveChip& chip);
 void CoproFaultNow(EveChip& chip, CoproFault fault);
+// With firmware timing, a fault the firmware reports `clocks` after the start of the step
+// that finds it (its work up to its check and its fault routine), after what it still had
+// to do; else at once.
+void CoproFaultAfter(EveChip& chip, CoproFault fault, uint64_t clocks);
 // VDAC4 image fault: FTC_FAULT_IMAGE and the report at the start of RAM_CMD ('I' 'M' 'G' + code,
 // the argument, an ASCII reason; ft_copro.c image_fault).
 enum class Vdac4ImageError : uint32_t { Corrupt = 1, Unsupported = 2, TooBig = 3, NoRoom = 4, Size = 5 };
