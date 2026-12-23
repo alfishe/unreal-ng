@@ -97,6 +97,2490 @@ const std::vector<std::string>& InspectStateAspects()
     return aspects;
 }
 
+/// inspect_state's text for one aspect: registers, memory, disassembly, the snapshot, the PC history, the timeline, the
+/// stack, breakpoints, interrupts, contention. False when the aspect is none of these (or its answer lacks the fields
+/// they print): the next group or FlatFields takes it
+bool FormatInspectCpuAspect(std::ostringstream& out, const std::string& aspect, const Json::Value& value)
+{
+    if (aspect == "registers")
+    {
+        out << "\n[registers] " << FormatRegisters(value, true);
+    }
+    else if (aspect == "memory_map" && value.isMember("windows"))
+    {
+        out << "\n[memory_map] the CPU's windows:";
+        for (const Json::Value& window : value["windows"])
+        {
+            out << "\n  " << Hex16(window["start"].asUInt()) << " " << window["kind"].asString();
+            if (window.isMember("page"))
+                out << " page " << window["page"].asUInt();
+        }
+    }
+    else if (aspect == "disasm" && value["instructions"].isArray())
+    {
+        out << "\n[disasm] " << value["instructions"].size() << " instruction(s) at "
+            << Hex16(value["address"].asUInt()) << "\n" << FormatDisasmListing(value);
+    }
+    else if (aspect == "screen_ocr")
+    {
+        // The whole screen as a block (24 x 32 on the ZX screen, ~800 characters): an agent may see
+        // only this text. A text mode bigger than the cap says where the rest is
+        static constexpr size_t kOcrTextCap = 4096;
+        std::string text = value["text"].asString();
+        while (!text.empty() && text.back() == '\n')
+            text.pop_back();
+        // Trailing blanks of each row carry nothing (a ZX screen is 24 rows of 32 cells: ~800
+        // characters, mostly spaces); the rows stay, so row numbers do
+        {
+            std::string trimmed;
+            trimmed.reserve(text.size());
+            size_t start = 0;
+            while (start <= text.size())
+            {
+                size_t end = text.find('\n', start);
+                if (end == std::string::npos)
+                    end = text.size();
+                size_t last = end;
+                while (last > start && text[last - 1] == ' ')
+                    --last;
+                trimmed.append(text, start, last - start);
+                if (end < text.size())
+                    trimmed += '\n';
+                start = end + 1;
+            }
+            text = std::move(trimmed);
+        }
+        // The menu bar (highlighted_rows): "> " before its row, "  " before the others
+        const Json::Value& highlighted = value["highlighted_rows"];
+        if (highlighted.isArray() && !highlighted.empty())
+        {
+            std::vector<bool> marked;
+            for (const Json::Value& row : highlighted)
+            {
+                const Json::UInt r = row.asUInt();
+                if (marked.size() <= r)
+                    marked.resize(r + 1, false);
+                marked[r] = true;
+            }
+            std::string prefixed;
+            size_t row = 0, start = 0;
+            while (start <= text.size())
+            {
+                size_t end = text.find('\n', start);
+                if (end == std::string::npos)
+                    end = text.size();
+                prefixed += (row < marked.size() && marked[row]) ? "> " : "  ";
+                prefixed += text.substr(start, end - start);
+                if (end < text.size())
+                    prefixed += '\n';
+                start = end + 1;
+                row++;
+            }
+            text = prefixed;
+        }
+        const bool truncated = text.size() > kOcrTextCap;
+        if (truncated)
+            text.resize(kOcrTextCap);
+        out << "\n[screen_ocr]\n" << text;
+        if (truncated)
+            out << "\n(truncated; response_format \"json\" gives the full text, screen_ocr.text)";
+        if (value["screen_page"].isUInt() && value["screen_page"].asUInt() == 7)
+            out << "\n(the shadow screen: page 7)";
+        const Json::Value& inverse = value["inverse"];
+        if (inverse.isArray() && !inverse.empty())
+        {
+            out << "\n(inverse text on row";
+            out << (inverse.size() > 1 ? "s" : "");
+            for (Json::ArrayIndex i = 0; i < inverse.size(); i++)
+                out << (i ? ", " : " ") << inverse[i]["row"].asUInt();
+            out << ")";
+        }
+    }
+    else if (aspect == "memory")
+    {
+        out << "\n[memory] " << value["length"].asUInt() << " bytes at " << Hex16(value["address"].asUInt()) << ": ";
+        if (value.isMember("hexdump"))
+        {
+            // First two hexdump lines (32 bytes) keep the summary compact
+            const std::string dump = value["hexdump"].asString();
+            size_t cut = dump.find('\n');
+            cut = cut == std::string::npos ? dump.size() : dump.find('\n', cut + 1);
+            out << dump.substr(0, cut == std::string::npos ? dump.size() : cut);
+        }
+        else if (value.isMember("segments"))
+        {
+            out << value["segments"].size() << " sparse segment(s), "
+                << value["non_zero"].asUInt() << " non-zero bytes";
+        }
+        else
+        {
+            out << value["hex"].asString().substr(0, 96);
+        }
+    }
+    else if (aspect == "snapshot" && value.isMember("regs"))
+    {
+        const Json::Value& special = value["regs"]["special"];
+        char pc[8];
+        std::snprintf(pc, sizeof(pc), "%04X", special["pc"].asUInt());
+        out << "\n[snapshot] seq " << value["seq"].asUInt64() << ", " << value["state"].asString()
+            << " (read " << value["consistency"].asString() << "), last stop "
+            << value["pause"]["reason"].asString() << ", PC=" << pc << ", frame "
+            << value["time"]["frame"].asUInt64() << " t " << value["time"]["t"].asUInt64() << " of "
+            << value["time"]["frame_t"].asUInt64() << " (global t "
+            << value["time"]["frame"].asUInt64() * value["time"]["frame_t"].asUInt64() +
+                   value["time"]["t"].asUInt64()
+            << "), " << value["disasm"].size() << " code line(s), " << value["memory"].size() << " memory window(s)";
+    }
+    else if (aspect == "pchist" && value.isMember("entries"))
+    {
+        out << "\n[pchist] " << value["entries"].size() << " of " << value["total"].asUInt64()
+            << (value["started_now"].asBool() ? " (recording started now)" : "") << ":";
+        for (const Json::Value& entry : value["entries"])
+        {
+            char item[24];
+            std::snprintf(item, sizeof(item), " %04X %s%u", entry["address"].asUInt(),
+                          entry["kind"].asString().c_str(), entry["page"].asUInt());
+            out << item;
+        }
+    }
+    else if (aspect == "timeline" && value.isMember("text"))
+        out << "\n[timeline]\n" << value["text"].asString();
+    else if (aspect == "timeline" && value.isMember("message"))
+        out << "\n[timeline] unavailable: " << value["message"].asString();
+    else if (aspect == "snapshot" && value.isMember("message"))
+        out << "\n[snapshot] refused: " << value["message"].asString();
+    else if (aspect == "memory_map" && value.isMember("blocks"))
+    {
+        out << "\n[memory_map] " << value["model"].asString() << " " << value["view"].asString()
+            << " view: " << value["block_count"].asUInt() << " block(s), "
+            << value["non_zero_bytes"].asUInt() << "/" << value["total_size"].asUInt() << " non-zero bytes";
+        const Json::Value& blocks = value["blocks"];
+        for (Json::ArrayIndex i = 0; i < blocks.size() && i < 8; ++i)
+        {
+            out << "\n  " << blocks[i]["address"].asString() << " " << blocks[i]["type"].asString() << " "
+                << blocks[i]["status"].asString() << ", size " << blocks[i]["size"].asUInt()
+                << ", non_zero " << blocks[i]["non_zero"].asUInt();
+            if (!blocks[i]["hash"].asString().empty())
+                out << ", hash " << blocks[i]["hash"].asString().substr(0, 8);
+        }
+        if (blocks.size() > 8)
+            out << "\n  ... " << (blocks.size() - 8) << " more block(s)";
+    }
+    else if (aspect == "stack" && value["words"].isArray())
+    {
+        out << "\n[stack] top of stack (SP=" << Hex16(value["sp"].asUInt()) << "): ";
+        const Json::Value& words = value["words"];
+        for (Json::ArrayIndex i = 0; i < words.size() && i < 6; ++i)
+        {
+            if (i > 0) out << ", ";
+            out << Hex16(words[i]["value"].asUInt());
+        }
+    }
+    else if (aspect == "breakpoints")
+    {
+        out << "\n[breakpoints] " << value["count"].asUInt() << " active";
+    }
+    else if (aspect == "screen_digest" && value.isMember("combined"))
+    {
+        out << "\n[screen_digest] " << value["combined"].asString();
+    }
+    else if (aspect == "interrupts")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[interrupts] " << value["description"].asString();
+        else
+        {
+            const Json::Value& r = value["missed_by_reason"];
+            out << "\n[interrupts] " << value["tracking"].asString() << ": raised " << value["raised"].asUInt64()
+                << ", accepted " << value["accepted"].asUInt64() << ", retriggered " << value["retriggered"].asUInt64()
+                << ", missed " << value["missed"].asUInt64() << " (di " << r["di"].asUInt64() << ", di_halt "
+                << r["di_halt"].asUInt64() << ", ei_shadow " << r["ei_shadow"].asUInt64() << ", iff1_set "
+                << r["iff1_set"].asUInt64() << ", nmi " << r["nmi"].asUInt64() << "), masked " << value["masked"].asUInt64();
+            if (value["latency"].isObject())
+                out << ", latency " << value["latency"]["min"].asUInt64() << ".." << value["latency"]["max"].asUInt64() << " T";
+        }
+    }
+    else if (aspect == "contention")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[contention] " << value["description"].asString();
+        else
+        {
+            out << "\n[contention] rule " << value["rule"].asString() << ", switch " << value["switch"].asString()
+                << (value["effective"].asBool() ? ", in effect" : ", not in effect") << ", interface "
+                << value["memory_interface"].asString() << ", io " << value["io_rule"].asString() << ", slots";
+            const Json::Value& slots = value["slots"];
+            for (Json::ArrayIndex i = 0; i < slots.size(); ++i)
+                out << " " << (slots[i]["contended"].asBool() ? "C" : "-");
+            if (value["even_m1"].asBool())
+                out << ", Even M1";
+            if (value.isMember("scorpion_turbo_logic"))
+                out << ", Turbo+ logic " << value["scorpion_turbo_logic"].asString();
+            if (value.isMember("atm710_turbo_waits"))
+                out << ", 7 MHz RAM waits " << value["atm710_turbo_waits"].asString();
+            if (value["statistics"].isObject())
+            {
+                const Json::Value& last = value["statistics"]["last_frame"];
+                out << "; last frame " << last["accesses"].asUInt64() << " contended accesses, "
+                    << last["wait_t"].asUInt64() << " T waited";
+            }
+        }
+    }
+    else
+        return false;
+    return true;
+}
+
+/// inspect_state's text for one aspect: network, ISA, monitor, execution, devices, RTC, Profi. False when the aspect is
+/// none of these (or its answer lacks the fields they print): the next group or FlatFields takes it
+bool FormatInspectBusAspect(std::ostringstream& out, const std::string& aspect, const Json::Value& value)
+{
+    if (aspect == "network")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[network] " << value["description"].asString();
+        else
+        {
+            const Json::Value& card = value["card"];
+            const Json::Value& net = value["virtual_network"];
+            const Json::Value& com = value["com_port"];
+            if (card["kind"].asString() != "none")
+                out << "\n[network] " << card["kind"].asString() << (card["w5300_running"].asBool() ? " running" : " in reset")
+                    << (card["int_to_z80"].asBool() ? ", /INT low" : "") << ", ip " << card["ip"].asString() << ", " << net["sockets"].size() << " socket(s), "
+                    << net["dhcp_leases"].size() << " lease(s), host access " << (net["host_access"].asBool() ? "on" : "off")
+                    << ", guest servers listen on " << net["listen_address"].asString()
+                    << (net["remote_access"].asBool() ? " (remote access on)" : " (this computer only)");
+            if (com["fitted"].asBool())
+                out << "\n[com] " << com["flavor"].asString()
+                    << (com.isMember("avr_firmware") ? " (" + com["avr_firmware"].asString() + ")" : std::string())
+                    << " UART, " << com["peer"].asString()
+                    << (com.isMember("target") ? " " + com["target"].asString() : std::string())
+                    << (com["connected"].asBool() ? "" : " (not connected)") << ", " << com["baud"].asUInt() << " baud, rx "
+                    << com["rx_fifo"].asInt() << " / tx " << com["tx_fifo"].asInt() << " in FIFO, in " << com["bytes_in"].asUInt64()
+                    << " / out " << com["bytes_out"].asUInt64() << " bytes";
+            const Json::Value& machineSerial = value["machine_serial"];
+            if (machineSerial["fitted"].asBool())
+                out << (machineSerial["flavor"].asString() == "usart8251"
+                            ? std::string("\n[com] 8251 COM port, ")
+                            : "\n[com] keyboard controller " + machineSerial["kbc_firmware"].asString() + " RS-232, ")
+                    << machineSerial["peer"].asString()
+                    << (machineSerial.isMember("target") ? " " + machineSerial["target"].asString() : std::string())
+                    << (machineSerial["connected"].asBool() ? "" : " (not connected)") << ", " << machineSerial["baud"].asUInt()
+                    << " baud"
+                    << (machineSerial.isMember("peer_baud") ? " (module " + std::to_string(machineSerial["peer_baud"].asUInt()) + ")" : std::string())
+                    << ", RTS " << (machineSerial["rts"].asBool() ? "on" : "off") << ", in "
+                    << machineSerial["bytes_in"].asUInt64() << " / out " << machineSerial["bytes_out"].asUInt64() << " bytes, lost "
+                    << machineSerial["lost"].asUInt64();
+            const Json::Value& ioEsp = value["atm2ioesp"];
+            if (ioEsp["fitted"].asBool())
+                out << "\n[com] ATM2IOESP at " << ioEsp["address"].asString() << ", " << ioEsp["peer"].asString()
+                    << (ioEsp.isMember("target") ? " " + ioEsp["target"].asString() : std::string())
+                    << (ioEsp["connected"].asBool() ? "" : " (not connected)") << ", " << ioEsp["baud"].asUInt()
+                    << " baud, rx " << ioEsp["rx_fifo"].asInt() << " / tx " << ioEsp["tx_fifo"].asInt() << " in FIFO, in "
+                    << ioEsp["bytes_in"].asUInt64() << " / out " << ioEsp["bytes_out"].asUInt64() << " bytes, overruns "
+                    << ioEsp["overruns"].asUInt64();
+            const Json::Value& zifi = value["zifi"];
+            if (zifi["fitted"].asBool())
+                out << "\n[zifi] " << zifi["avr_firmware"].asString() << " API " << zifi["api"].asInt() << ", data register "
+                    << zifi["data_register"].asString() << ", ISR " << zifi["isr"].asString() << " IMR " << zifi["imr"].asString()
+                    << ", rings zifi " << zifi["zifi_rx"].asInt() << " in / " << zifi["zifi_tx"].asInt() << " out, rs232 "
+                    << zifi["rs232_rx"].asInt() << " / " << zifi["rs232_tx"].asInt() << "; line "
+                    << (zifi.isMember("peer") ? zifi["peer"].asString() : std::string("none"))
+                    << (zifi.isMember("target") ? " " + zifi["target"].asString() : std::string())
+                    << (zifi.isMember("esp") ? " [" + zifi["esp"]["firmware"].asString() +
+                                                   (zifi["esp"].isMember("native_session")
+                                                        ? ", " + zifi["esp"]["native_session"]["activity"].asString() +
+                                                              (zifi["esp"]["native_session"]["last_error"].asString().empty()
+                                                                   ? std::string()
+                                                                   : ", last error \"" + zifi["esp"]["native_session"]["last_error"].asString() + "\"") +
+                                                              (zifi["esp"]["native_session"]["file_bridge"]["ftp"]["running"].asBool()
+                                                                   ? ", FTP on " + zifi["esp"]["native_session"]["file_bridge"]["ftp"]["port"].asString() +
+                                                                         " (host " + zifi["esp"]["native_session"]["file_bridge"]["ftp"]["host_port"].asString() +
+                                                                         "), " + std::to_string(zifi["esp"]["native_session"]["file_bridge"]["ftp"]["sessions"].size()) +
+                                                                         " session(s)"
+                                                                   : std::string()) +
+                                                              (zifi["esp"]["native_session"]["file_bridge"]["wc_update"]["running"].asBool()
+                                                                   ? ", WC update: " + zifi["esp"]["native_session"]["file_bridge"]["wc_update"]["state"].asString()
+                                                                   : std::string())
+                                                        : std::string()) +
+                                                   "]"
+                                             : std::string())
+                    << ", in " << zifi["bytes_in"].asUInt64() << " / out " << zifi["bytes_out"].asUInt64() << " bytes, dropped "
+                    << zifi["dropped"].asUInt64();
+            // A UART line at a glance: its peer, and a Hayes modem's mode, call and lines
+            auto uartLine = [](const Json::Value& ch, const std::string& name) {
+                std::string line = "; " + name + " " + ch["base"].asString() + ", UART " +
+                                   std::to_string(ch["uart"]["baud"].asUInt64()) + " baud MCR " +
+                                   ch["uart"]["mcr"].asString() + ", " + ch["peer"]["kind"].asString();
+                if (ch.isMember("modem"))
+                {
+                    const Json::Value& m = ch["modem"];
+                    line += " " + m["mode"].asString() + " " + m["call"]["dialed"].asString() + ", DCD " +
+                            (m["lines"]["dcd"].asBool() ? "on" : "off") +
+                            (m["lines"]["ri"].asBool() ? ", RINGING" : "") + ", last " +
+                            m["last_result"].asString();
+                }
+                else if (!ch["peer"]["target"].asString().empty())
+                    line += " " + ch["peer"]["target"].asString();
+                return line;
+            };
+            for (const Json::Value& slot : value["slots"])
+                out << "\n[network] " << slot["label"].asString() << ": " << slot["card"].asString()
+                    << (slot.isMember("chip") ? " " + slot["chip"].asString() + " at " + slot["base"].asString() +
+                                                    (slot.isMember("mac") ? ", MAC " + slot["mac"].asString() : std::string())
+                                              : std::string())
+                    << (slot.isMember("esp")
+                            ? ", IRQ " + std::to_string(slot["irq"].asInt()) + ", UART " + std::to_string(slot["uart"]["baud"].asUInt64()) +
+                                  " baud MCR " + slot["uart"]["mcr"].asString() + "; ESP " + slot["esp"]["firmware"].asString() + " " +
+                                  slot["esp"]["state"].asString() + ", Wi-Fi " + slot["esp"]["wifi"].asString() + " " +
+                                  slot["esp"]["ip"].asString() + ", " + std::to_string(slot["esp"]["at_session"]["links"].size()) +
+                                  " links, " + std::to_string(slot["esp"]["requests"].asUInt64()) + " AT requests"
+                            : std::string())
+                    << (slot.isMember("id_port") ? "; " + slot["summary"].asString() : std::string())
+                    << (slot["card"].asString() == "modem" ? uartLine(slot, "line") : std::string())
+                    << (slot["card"].asString() == "dual16552"
+                            ? uartLine(slot, "COM1") + uartLine(slot["channel_b"], "COM2")
+                            : std::string());
+            if (value.isMember("ethernet_gateway"))
+            {
+                const Json::Value& gw = value["ethernet_gateway"];
+                out << "\n[network] ethernet gateway " << gw["router_ip"].asString() << ": "
+                    << gw["tcp"].size() << " TCP, " << gw["udp"].size() << " UDP flows, frames "
+                    << gw["counters"]["frames_from_cards"].asUInt64() << " from / "
+                    << gw["counters"]["frames_to_cards"].asUInt64() << " to the cards";
+                for (const Json::Value& port : gw["ports"])
+                    out << "; " << port["port"].asString() << " lease " << port["dhcp_lease"].asString();
+            }
+            for (const Json::Value& note : value["not_fitted"])
+                out << "\n[network] " << note.asString();
+            const Json::Value& set = value["settings"];
+            if (set.isObject())
+                out << "\n[network] settings: card " << set["card"].asString() << ", com_port " << set["com_port"].asString()
+                    << ", zx_wifi " << set["zx_wifi"].asString() << ", esp_chip " << set["esp_chip"].asString()
+                    << (value["machine"]["serial_port"].asString() == "evo-avr" ? ", avr_firmware " + set["avr_firmware"].asString() : std::string())
+                    << (set.isMember("kbc_firmware") ? ", kbc_firmware " + set["kbc_firmware"].asString() : std::string())
+                    << (value["machine"]["zifi"].asBool() ? ", zifi " + set["zifi"].asString() : std::string());
+        }
+    }
+    else if (aspect == "isa")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[isa] " << value["description"].asString();
+        else
+        {
+            out << "\n[isa] latch " << value["latch"]["value"].asString()
+                << (value["window"]["mapped"].asBool() ? ", window 3 = slot " + std::to_string(value["window"]["slot"].asInt()) + " " + value["window"]["space"].asString() : std::string(", window 3 not mapped"));
+            for (const Json::Value& slot : value["slots"])
+                out << "; slot " << slot["slot"].asInt() << ": " << slot["card"].asString()
+                    << (slot.isMember("not_fitted") ? " (" + slot["configured"].asString() + " not fitted: " + slot["not_fitted"].asString() + ")" : std::string());
+            // What each card uses and how the Z80 reaches it; conflicts; the access journal's size
+            for (const Json::Value& slot : value["slots"])
+            {
+                if (!slot["enabled"].asBool())
+                    continue;
+                out << "\n[isa] slot " << slot["slot"].asInt() << " " << slot["card"].asString() << ": I/O "
+                    << slot["resources"]["io"].asString() << ", memory " << slot["resources"]["memory"].asString()
+                    << ", IRQ " << slot["resources"]["irq"].asString() << " (" << slot["resources"]["irq_route"].asString() << ")";
+                if (slot["z80_access"].isMember("io"))
+                    out << "\n[isa]   Z80: " << slot["z80_access"]["io"].asString();
+                if (slot["resources"].isMember("id_port"))
+                    out << "\n[isa]   ID port " << slot["resources"]["id_port"]["io"].asString() << " ("
+                        << slot["resources"]["id_port"]["z80"].asString() << "): "
+                        << slot["resources"]["id_port"]["note"].asString();
+                // The ZX-bus adapter: the card behind it, its ports and reset (ISA phase I2)
+                if (slot.isMember("zx_bus"))
+                {
+                    out << "\n[isa]   " << slot["summary_line"].asString();
+                    for (const Json::Value& card : slot["zx_bus"]["cards"])
+                        out << "\n[isa]   " << card["device"].asString() << ": status "
+                            << card["status"].asString() << ", " << card["sound"].asString() << "; "
+                            << card["machine_reset"].asString();
+                    if (slot["zx_bus"].isMember("empty"))
+                        out << "\n[isa]   ZX-bus empty: " << slot["zx_bus"]["empty"].asString();
+                }
+            }
+            if (value.isMember("irq_summary"))
+                out << "\n[isa] irq: " << value["irq_summary"].asString();
+            for (const Json::Value& conflict : value["conflicts"])
+                out << "\n[isa] conflict: " << (conflict.isString() ? conflict.asString() : conflict.toStyledString());
+            out << "\n[isa] journal: " << value["journal_entries"].asUInt64() << " accesses (GET /state/isa/journal via invoke_api)";
+        }
+    }
+    else if (aspect == "monitor")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[monitor] " << value["description"].asString();
+        else
+        {
+            const Json::Value& host = value["host"];
+            out << "\n[monitor] host CPU " << host["cpu_percent"].asDouble() << " %, RSS "
+                << host["rss_bytes"].asUInt64() / (1024 * 1024) << " MB, threads "
+                << host["threads"].asUInt() << "; clients ws " << value["clients"]["ws"]["connections"].asInt64()
+                << ", rest requests " << value["clients"]["rest"]["requests"].asUInt64();
+            // The host input devices (controllers.devices): what the topic pushes
+            const Json::Value& devices = value["devices"];
+            if (devices["available"].asBool())
+            {
+                out << "\n[monitor] host devices (revision " << devices["revision"].asUInt64()
+                    << "):";
+                if (devices["devices"].empty())
+                    out << " none connected";
+                for (const Json::Value& device : devices["devices"])
+                {
+                    out << " " << device["name"].asString() << " (" << device["id"].asString()
+                        << ", battery " << device["battery"]["text"].asString();
+                    if (device.isMember("notice"))
+                        out << ", " << device["notice"].asString();
+                    out << ");";
+                }
+            }
+            for (const Json::Value& instance : value["instances"])
+            {
+                const Json::Value& stats = instance["emulator.stats"];
+                const Json::Value& bps = instance["debug.breakpoints"];
+                out << "\n  " << instance["model"].asString() << " " << stats["state"].asString() << ", "
+                    << stats["fps"].asDouble() << " fps, speed " << stats["speed_percent"].asDouble()
+                    << " %, frame " << stats["frame_time_us"]["avg"].asDouble() << " us, CPU "
+                    << stats["cpu"]["mhz"].asDouble() << " MHz, " << stats["interrupts_per_frame"].asDouble()
+                    << " int/frame; breakpoints " << bps["total"].asUInt() << " (" << bps["active"].asUInt()
+                    << " active); media dirty " << (instance["media.slots"]["dirty"].asBool() ? "yes" : "no")
+                    << "; recording " << (instance["recording.state"]["recording"].asBool() ? "yes" : "no")
+                    << "; ttd " << instance["ttd.status"]["state"].asString();
+                const Json::Value& game = instance["game.events"];
+                if (game["available"].asBool())
+                {
+                    out << "\n  game events (" << game["profile"].asString() << ", frame "
+                        << game["frame"].asUInt64() << "):";
+                    for (const std::string& name : game["events"].getMemberNames())
+                    {
+                        const Json::Value& event = game["events"][name];
+                        out << " " << name << " " << event["fires"].asUInt64();
+                        if (event["last_frame"].asUInt64() != 0)
+                            out << " (last frame " << event["last_frame"].asUInt64() << ")";
+                        if (!event["value"].isNull())
+                            out << " = " << event["value"].asInt64();
+                        out << ";";
+                    }
+                }
+            }
+        }
+    }
+    else if (aspect == "execution")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[execution] " << value["description"].asString();
+        else
+        {
+            out << "\n[execution] " << value["phase"].asString() << ", intent "
+                << value["intent"].asString() << " (set by "
+                << value["intent_set_by"]["origin"].asString() << ": "
+                << value["intent_reason"].asString() << "), "
+                << (value["parked"].asBool() ? "parked" : "running");
+            if (value["serving"].isObject())
+                out << ", serving '" << value["serving"]["tag"].asString() << "' ("
+                    << value["serving"]["by"]["origin"].asString() << ")";
+            out << ", queue " << value["queue"].size();
+            if (value["claim"].isObject())
+                out << ", claim held by " << value["claim"]["origin"].asString();
+            if (value["driver_violations"].asUInt64() != 0)
+                out << ", DRIVER VIOLATIONS " << value["driver_violations"].asUInt64();
+        }
+    }
+    else if (aspect == "devices")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[devices] " << value["description"].asString();
+        else
+        {
+            out << "\n[devices] " << value["reports"].size() << " reports";
+            for (const Json::Value& r : value["reports"])
+            {
+                out << "\n  " << r["id"].asString() << ": " << r["title"].asString();
+                if (!r["summary"].asString().empty())
+                    out << " (" << r["summary"].asString() << ")";
+                out << ", aspect " << r["mcp"].asString();
+            }
+        }
+    }
+    else if (aspect == "rtc")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[rtc] " << value["description"].asString();
+        else
+            out << "\n[rtc] " << value["chip"].asString() << ", " << value["time"]["text"].asString()
+                << " (" << value["time_mode"].asString() << " time), " << value["cells"].asInt() << " cells";
+    }
+    else if (aspect == "profi")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[profi] " << value["description"].asString();
+        else
+            out << "\n[profi] board " << value["board"].asString() << ", ExtPorts="
+                << value["port_map"]["ext_ports"].asString() << ", extended map "
+                << (value["port_map"]["extended_map"].asBool() ? "open" : "closed") << ", 8255 control #"
+                << std::hex << value["ppi8255"]["control"].asInt() << std::dec;
+    }
+    else
+        return false;
+    return true;
+}
+
+/// inspect_state's text for one aspect: the Next's registers and MMU, TS-Conf's TSU, Sprinter. False when the aspect is
+/// none of these (or its answer lacks the fields they print): the next group or FlatFields takes it
+bool FormatInspectNextAspect(std::ostringstream& out, const std::string& aspect, const Json::Value& value)
+{
+    if (aspect == "next" || aspect == "next_regs" || aspect == "next_mmu" || aspect == "next_reg_journal" || aspect == "next_sd" || aspect == "next_divmmc" || aspect == "next_nmi" || aspect == "next_magic_port" || aspect == "next_audio" || aspect == "next_input" || aspect == "next_uart" ||
+             aspect == "next_dma" || aspect == "next_video" || aspect == "next_palette" || aspect == "next_ports" ||
+             aspect == "next_nextreg" || aspect == "next_copper" || aspect == "next_sprites" || aspect == "next_pixel")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[" << aspect << "] " << value["description"].asString();
+        else if (aspect == "next_dma")
+        {
+            out << "\n[next_dma] " << value["mode"].asString() << " mode, " << (value["enabled"].asBool() ? "enabled" : "idle")
+                << ", " << value["direction"].asString() << ", A " << value["a"]["address"].asString() << " ("
+                << value["a"]["type"].asString() << ") B " << value["b"]["address"].asString() << " (" << value["b"]["type"].asString()
+                << "), " << value["burst"].asString() << ", counter " << value["counter"].asInt() << "/" << value["block_length"].asInt()
+                << ", status " << value["status"].asString();
+            if (value.isMember("ddma"))
+            {
+                // zxnDDMA (core 3.03): the #DF flags that are on, the 22-bit working addresses, the 2D block, the SRAM range
+                const Json::Value& d = value["ddma"];
+                std::string flags;
+                for (const char* f : {"physical", "two_d", "transparent", "fill", "layer2_xy", "hidden"})
+                    if (d[f].asBool())
+                        flags += (flags.empty() ? "" : "+") + std::string(f);
+                out << "\n[next_dma] zxnDDMA " << (flags.empty() ? std::string("no flags") : flags) << ", src " << d["src"].asString()
+                    << " dst " << d["dst"].asString();
+                if (d["two_d"].asBool())
+                    out << ", 2D " << d["row_length"].asInt() << "x" << d["rows"].asInt() << " at row " << d["row"].asInt()
+                        << " column " << d["column"].asInt() << ", strides " << d["stride_a"].asInt() << "/" << d["stride_b"].asInt();
+                if (d["transparent"].asBool())
+                    out << ", transparent " << d["transparent_value"].asString();
+                if (d["fill"].asBool())
+                    out << ", fill " << d["fill_value"].asString();
+                if (d["layer2_xy"].asBool())
+                    out << ", Layer 2 X " << d["layer2"]["x"].asInt() << " Y " << d["layer2"]["y"].asInt();
+                out << ", SRAM " << d["sram"]["range"].asString() << " (" << d["sram"]["board"].asString() << ")";
+            }
+        }
+        else if (aspect == "next_video")
+            out << "\n[next_video] order " << value["layer_order"]["name"].asString() << ", ULA " << value["ula"]["mode"].asString()
+                << (value["ula"]["enabled"].asBool() ? "" : " (off)") << ", Layer 2 "
+                << (value["layer2"]["enabled"].asBool() ? value["layer2"]["resolution"].asString() : std::string("off")) << ", tilemap "
+                << (value["tilemap"]["enabled"].asBool() ? "on" : "off") << ", sprites " << (value["sprites"]["enabled"].asBool() ? "on" : "off")
+                << ", raster vc " << value["raster"]["vc"].asInt() << " hc " << value["raster"]["hc"].asInt()
+                << ", layer capture " << (value["layer_capture"]["enabled"].asBool() ? "on" : "OFF (POST /next/layer-capture {enabled:true})");
+        else if (aspect == "next_palette")
+            out << "\n[next_palette] selected " << value["selected"]["name"].asString() << " index " << value["selected"]["index"].asInt() << ", "
+                << value["palettes"].size() << " palette(s) listed";
+        else if (aspect == "next_ports")
+        {
+            out << "\n[next_ports] enable word " << value["enable_word"]["value"].asString();
+            if (value.isMember("describe"))
+                out << ", " << value["describe"]["port"].asString() << " " << value["describe"]["access"].asString() << " -> "
+                    << value["describe"]["device"].asString() << (value["describe"]["enabled"].asBool() ? "" : " (DISABLED)");
+        }
+        else if (aspect == "next_copper")
+            out << "\n[next_copper] " << value["control"]["name"].asString() << ", pc " << value["pc"].asInt() << ", address "
+                << value["address"].asInt() << ", " << value["list_length"].asInt() << " word(s) in the list";
+        else if (aspect == "next_sprites")
+            out << "\n[next_sprites] " << (value["enabled"].asBool() ? "on" : "off") << ", " << value["visible_count"].asInt()
+                << " visible, " << value["sprites"].size() << " listed, pattern memory "
+                << value["pattern_memory"]["non_zero_bytes"].asInt() << " non-zero byte(s)"
+                << (value["flags"]["collision"].asBool() ? ", COLLISION" : "")
+                << (value["flags"]["too_many"].asBool() ? ", TOO MANY" : "");
+        else if (aspect == "next_pixel")
+        {
+            out << "\n[next_pixel] (" << value["pixel"]["x"].asInt() << "," << value["pixel"]["y"].asInt() << ") sub " << value["pixel"]["subpixel"].asInt()
+                << ": " << value["winner"]["layer"].asString() << " " << value["colour"]["rgb"].asString() << ", layer order "
+                << value["layer_order"].asString();
+            for (const char* layer : {"ula", "layer2", "tilemap", "sprites"})
+                out << "\n  " << layer << ": " << (value["layers"][layer]["opaque"].asBool() ? "painted " + value["layers"][layer]["rgb"].asString() : std::string("-"))
+                    << " - " << value["layers"][layer]["why"].asString();
+        }
+        else if (aspect == "next_nextreg")
+        {
+            if (value.isMember("reg"))
+                out << "\n[next_nextreg] NR" << value["reg"].asString() << " " << value["name"].asString() << " = "
+                    << value["value"].asString() << (value.isMember("decoded") ? " (" + value["decoded"].asString() + ")" : "");
+            else
+                out << "\n[next_nextreg] " << value["registers"].size() << " register(s)";
+        }
+        else if (aspect == "next")
+            out << "\n[next] type " << value["machine"]["machine_type"].asInt() << " (" << value["machine"]["timing"].asString()
+                << " timing), " << value["machine"]["cpu_clock_hz"].asDouble() / 1e6 << " MHz, "
+                << (value["machine"]["config_mode"].asBool() ? "config mode" : "running") << ", interrupts "
+                << value["interrupts"]["mode"].asString() << ", DivMMC " << (value["divmmc"]["mapped"].asBool() ? "mapped" : "out");
+        else if (aspect == "next_reg_journal")
+        {
+            out << "\n[next_reg_journal] " << (value["enabled"].asBool() ? "on" : "OFF (POST /next/reg-journal {enabled:true})")
+                << ", " << value["size"].asUInt64() << " held, " << value["evicted"].asUInt64() << " evicted";
+            for (const auto& e : value["events"])
+                out << "\n  #" << e["seq"].asUInt64() << " f" << e["frame"].asUInt64() << " pc " << e["pc"].asString() << " "
+                    << e["source"].asString() << " NR" << e["reg"].asString() << " " << e["previous"].asString() << " -> "
+                    << e["value"].asString() << (e.isMember("decoded") ? "  (" + e["decoded"].asString() + ")" : "");
+        }
+        else if (aspect == "next_sd")
+        {
+            out << "\n[next_sd]";
+            for (const auto& card : value["cards"])
+                out << " card" << card["card"].asInt() << ": "
+                    << (card["present"].asBool() ? card["type"].asString() + " " + card["state"].asString() : std::string("none"));
+            out << "; journal " << (value["enabled"].asBool() ? "on" : "OFF (POST /next/sd-journal {enabled:true})") << ", "
+                << value["size"].asUInt64() << " held, " << value["evicted"].asUInt64() << " evicted";
+            for (const auto& e : value["events"])
+            {
+                out << "\n  #" << e["seq"].asUInt64() << " f" << e["frame"].asUInt64() << " pc " << e["pc"].asString() << " card"
+                    << e["card"].asInt() << " ";
+                if (e["kind"].asString() == "command")
+                    out << e["command"].asString() << " " << e["argument"].asString() << " -> R1 " << e["r1"].asString();
+                else
+                    out << e["kind"].asString() << " block " << e["block"].asUInt64();
+            }
+        }
+        else if (aspect == "next_audio")
+        {
+            const auto& cfg = value["config"];
+            out << "\n[next_audio] " << cfg["chip_model"].asString() << " " << cfg["stereo_mode"].asString()
+                << ", turbosound " << (cfg["turbosound"].asBool() ? "on" : "off") << ", DAC " << (cfg["dac"].asBool() ? "on" : "off")
+                << ", selected chip " << value["selected_chip"].asInt();
+            for (const auto& chip : value["chips"])
+            {
+                out << "\n  chip " << chip["index"].asInt() << (chip["selected"].asBool() ? "*" : "") << " pan " << chip["pan"].asString()
+                    << (chip["mono"].asBool() ? " mono" : "") << " tones";
+                for (const auto& tone : chip["tone_periods"])
+                    out << " " << tone.asInt();
+                out << " mixer " << chip["mixer"].asString() << " volumes";
+                for (const auto& volume : chip["volumes"])
+                    out << " " << volume.asInt();
+            }
+            const auto& dac = value["dac"];
+            out << "\n  DAC A " << dac["a"].asString() << " B " << dac["b"].asString() << " C " << dac["c"].asString() << " D "
+                << dac["d"].asString() << " (left " << dac["left_sum"].asInt() << ", right " << dac["right_sum"].asInt() << ")";
+        }
+        else if (aspect == "next_uart")
+        {
+            out << "\n[next_uart] selected " << value["selected_name"].asString() << (value["ports"]["enabled"].asBool() ? "" : " (ports off: NR #83 bit 4)");
+            for (const auto& c : value["channels"])
+            {
+                const auto& rx = c["rx"];
+                const auto& tx = c["tx"];
+                const auto& peer = c["peer"];
+                out << "\n  " << c["name"].asString() << ": " << c["baud"].asInt() << " baud " << c["frame"]["data_bits"].asInt()
+                    << c["frame"]["parity"].asString() << c["frame"]["stop_bits"].asInt() << (c["frame"]["hardware_flow"].asBool() ? " flow" : "")
+                    << ", status " << c["status"]["value"].asString() << ", rx " << rx["count"].asInt() << "/" << rx["capacity"].asInt()
+                    << ", tx " << tx["count"].asInt() << "/" << tx["capacity"].asInt() << (tx["busy"].asBool() ? " busy" : "")
+                    << ", sent " << c["bytes"]["sent"].asInt64() << " received " << c["bytes"]["received"].asInt64() << " lost "
+                    << c["bytes"]["lost"].asInt64() << ", peer " << (peer["attached"].asBool() ? peer["kind"].asString() : std::string("none"));
+            }
+        }
+        else if (aspect == "next_input")
+        {
+            const auto& modes = value["joystick_modes"];
+            const auto& k = value["kempston_1f"];
+            out << "\n[next_input] left " << modes["left"]["name"].asString() << " (" << modes["left"]["port"].asString() << "), right "
+                << modes["right"]["name"].asString() << " (" << modes["right"]["port"].asString() << "); NR #05 " << modes["nr_05"].asString()
+                << "; I/O mode " << (value["io_mode"]["enabled"].asBool() ? value["io_mode"]["mode"].asString() : std::string("off"))
+                << "; port #1F " << k["value"].asString() << (k["selected_by_nr_05"].asBool() ? "" : " (not selected by NR #05)")
+                << "; #1F " << (value["kempston_1f"]["answers_here"].asBool() ? "answers" : "idle") << ", #37 " << (value["kempston_37"]["answers_here"].asBool() ? "answers" : "idle") << "; extended keys " << (value["extended_keys"]["pressed"].empty() ? std::string("none") : [&] {
+                       std::string held;
+                       for (const auto& k : value["extended_keys"]["pressed"])
+                           held += (held.empty() ? "" : ",") + k.asString();
+                       return held;
+                   }())
+                << "; pad extras NR #B2 " << value["md_pad_extra"]["nr_b2"].asString();
+        }
+        else if (aspect == "next_magic_port")
+        {
+            out << "\n[next_magic_port] " << (value["enabled"].asBool() ? "on" : "OFF (POST /next/magic-port {enabled:true, port:N})") << ", port "
+                << value["port"].asString() << ", mode " << value["mode"].asString() << ", " << value["bytes"].asUInt64() << " bytes";
+            for (const auto& item : value["items"])
+                out << "\n  #" << item["seq"].asUInt64() << " f" << item["frame"].asUInt64() << " pc " << item["pc"].asString() << " "
+                    << item["text"].asString();
+            if (value.isMember("partial") && !value["partial"].asString().empty())
+                out << "\n  (not ended) " << value["partial"].asString();
+        }
+        else if (aspect == "next_nmi")
+        {
+            const auto& mf = value["multiface"];
+            out << "\n[next_nmi] NMI in service: " << (value["in_service"]["any"].asBool() ? "yes" : "no") << "; sources:";
+            for (const auto& src : value["sources"])
+                out << " " << src["name"].asString() << (src["modelled"].asBool() ? (src["would_fire"].asBool() ? " ready" : " blocked (" + src["blocked_by"].asString() + ")") : " (not modelled)");
+            out << "; multiface " << (mf["enabled"].asBool() ? "on" : "off") << " " << mf["type_name"].asString() << ", memory "
+                << (mf["memory_in"].asBool() ? "in" : "out") << (mf["nmi_active"].asBool() ? ", NMI session open" : "")
+                << "; reset " << value["reset"]["last"].asString() << "; interrupts " << value["interrupts"]["mode"].asString()
+                << "; journal " << (value["enabled"].asBool() ? "on" : "OFF (POST /next/nmi-journal {enabled:true})") << ", "
+                << value["size"].asUInt64() << " held, " << value["evicted"].asUInt64() << " evicted";
+            for (const auto& e : value["events"])
+            {
+                out << "\n  #" << e["seq"].asUInt64() << " f" << e["frame"].asUInt64() << " pc " << e["pc"].asString() << " "
+                    << e["kind"].asString() << " " << e["source"].asString();
+                if (e.isMember("vector"))
+                    out << " vector " << e["vector"].asString();
+                if (e.isMember("accepted"))
+                    out << (e["accepted"].asBool() ? " accepted" : " REFUSED: " + e["reason"].asString());
+                if (e.isMember("reset_last"))
+                    out << " (" << e["reset_last"].asString() << ")";
+            }
+        }
+        else if (aspect == "next_divmmc")
+        {
+            const auto& st = value["state"];
+            out << "\n[next_divmmc] " << (st["mapped"].asBool() ? "in" : "out") << ", automap latch "
+                << (st["automap_latch"].asBool() ? "set" : "clear") << ", #E3 " << st["control"].asString()
+                << "; journal " << (value["enabled"].asBool() ? "on" : "OFF (POST /next/divmmc-journal {enabled:true})") << ", "
+                << value["size"].asUInt64() << " held, " << value["evicted"].asUInt64() << " evicted";
+            for (const auto& e : value["events"])
+            {
+                out << "\n  #" << e["seq"].asUInt64() << " f" << e["frame"].asUInt64() << " pc " << e["pc"].asString() << " "
+                    << e["kind"].asString();
+                if (e.isMember("address"))
+                    out << " " << e["address"].asString();
+                if (e["kind"].asString() == "esx_call")
+                    out << " " << (e.isMember("name") ? e["name"].asString() : e["call"].asString())
+                        << " (return " << e["return_address"].asString() << ", A,F " << e["af"].asString() << ", BC "
+                        << e["bc"].asString() << ", DE " << e["de"].asString() << ", HL " << e["hl"].asString() << ")"
+                        << (e["basic_rom"].asBool() ? " BASIC ROM: error report" : "");
+            }
+        }
+        else if (aspect == "next_mmu")
+        {
+            out << "\n[next_mmu]";
+            for (const auto& slot : value["slots"])
+                out << " " << slot["mmu"].asString() << ":" << slot["kind"].asString();
+        }
+        else
+            out << "\n[next_regs] " << value["registers"].size() << " registers";
+    }
+    else if (aspect == "tsconf_tsu")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[tsconf_tsu] " << value["description"].asString();
+        else
+            out << "\n[tsconf_tsu] t_config " << value["t_config"].asInt() << ", " << value["active_sprites"].asInt()
+                << " active sprites, sprite page " << value["sprite_page"].asInt() << ", tilemap page "
+                << value["tilemap_page"].asInt();
+    }
+    else if (aspect == "sprinter")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[sprinter] " << value["description"].asString();
+        else
+        {
+            out << "\n[sprinter] PLD " << value["pld"]["state"].asString() << " (" << value["pld"]["module"].asString()
+                << "), map " << value["decoder"]["map"].asInt() << ", DOS " << (value["decoder"]["dos"].asBool() ? "on" : "off")
+                << ", " << value["clock"]["mhz"].asString() << " MHz, " << value["frame"]["lines"].asInt() << " lines, "
+                << value["video"]["picture_mode"].asString();
+            for (const Json::Value& window : value["windows"])
+                out << "\n  window " << window["window"].asInt() << ": " << window["kind"].asString() << " "
+                    << window["page_hex"].asString();
+            const Json::Value& accel = value["accelerator"];
+            if (accel["available"].asBool())
+                out << "\n  accelerator " << (accel["enabled"].asBool() ? "enabled" : "disabled") << ", mode "
+                    << accel["mode_name"].asString() << ", length " << accel["length"].asUInt() << ", "
+                    << accel["function"].asString() << (accel["blocked"].asBool() ? ", blocked by INT" : "")
+                    << ", " << accel["operations"].asUInt64() << " operations";
+            const Json::Value& cbl = value["sound"]["covox_blaster"];
+            if (cbl.isObject())
+            {
+                out << "\n  sound: " << (cbl["mode"].asString() == "covox-blaster" ? "CBL" : "Covox");
+                if (cbl["mode"].asString() == "covox-blaster")
+                    out << " " << cbl["bits"].asInt() << "-bit " << (cbl["stereo"].asBool() ? "stereo" : "mono") << " "
+                        << cbl["rate_hz"].asDouble() << " Hz, ring play " << cbl["play_index"].asString() << " / write "
+                        << cbl["write_index"].asString() << (cbl["int_pending"].asBool() ? ", INT pending" : "");
+                out << ", DAC " << cbl["dac_left"].asString() << " / " << cbl["dac_right"].asString() << ", AY "
+                    << value["sound"]["ay"]["stereo"].asString();
+            }
+            const Json::Value& waits = value["clock"]["waits"];
+            if (waits["active"].asBool())
+                out << "\n  21 MHz waits on main RAM windows";
+            if (value["clock"]["original_waits"]["active"].asBool())
+                out << "\n  original waits (ALL_MODE bit 2 = 0): screen memory waits on the 4-T CT5 period";
+            if (value["tape"]["time_base"].asString() == "base_clock")
+                out << "\n  tape in real time (load in a 3.5 MHz mode)";
+        }
+    }
+    else
+        return false;
+    return true;
+}
+
+/// inspect_state's text for one aspect: the mixer, video changes, memory regions, Sprinter's video / BIOS / ports, TS-
+/// Conf, CD audio, IDE. False when the aspect is none of these (or its answer lacks the fields they print): the next
+/// group or FlatFields takes it
+bool FormatInspectMediaAspect(std::ostringstream& out, const std::string& aspect, const Json::Value& value)
+{
+    if (aspect == "audio_mixer")
+    {
+        out << "\n[audio_mixer] master " << (value["master"]["muted"].asBool() ? "muted" : "on");
+        for (const Json::Value& d : value["devices"])
+            out << "\n  " << d["source"].asString() << " (" << d["name"].asString() << "): "
+                << (d["muted"].asBool() ? "muted" : "on") << (d["solo"].asBool() ? ", solo" : "") << ", volume "
+                << d["volume"].asDouble() << ", peak " << d["peak"].asDouble() << (d["active"].asBool() ? ", active" : "");
+    }
+    else if (aspect == "video_changes")
+    {
+        out << "\n[video_changes]" << (value["running"].asBool() ? " (running: the last completed frame)" : "");
+        for (const Json::Value& frame : value["frames"])
+        {
+            const Json::Value& tables = frame["tables"];
+            out << "\n  frame " << frame["frame"].asUInt64() << (frame["current"].asBool() ? " (current)" : "") << ": "
+                << frame["writes"].size() << " latch changes" << (frame["partial"].asBool() ? " (log full)" : "")
+                << ", palette writes " << tables["palette"]["count"].asUInt() << ", mode table writes "
+                << tables["mode_table"]["count"].asUInt();
+            Json::ArrayIndex shown = 0;
+            for (const Json::Value& w : frame["writes"])
+            {
+                if (++shown > 24)
+                {
+                    out << "\n    ... (" << frame["writes"].size() << " in the JSON)";
+                    break;
+                }
+                out << "\n    T " << w["t"].asUInt() << " (line " << w["line"].asUInt() << ", T " << w["t_in_line"].asUInt()
+                    << ") PC " << w["pc"].asString() << ":";
+                for (const std::string& key : w["changes"].getMemberNames())
+                    out << " " << key << " " << w["changes"][key].asString();
+            }
+        }
+    }
+    else if (aspect == "memory_region")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[memory_region] " << value["description"].asString();
+        else
+        {
+            out << "\n[memory_region] " << value["region"].asString() << " " << value["offset"].asString() << ", "
+                << value["length"].asUInt() << " bytes";
+            const std::string hex = value["hex"].asString();
+            unsigned base = 0;
+            try { base = static_cast<unsigned>(std::stoul(value["offset"].asString(), nullptr, 16)); } catch (...) {}
+            for (size_t i = 0; i < hex.size() && i < 512; i += 32)
+            {
+                char at[16];
+                std::snprintf(at, sizeof at, "%05X:", static_cast<unsigned>(base + i / 2));
+                out << "\n  " << at;
+                for (size_t j = i; j < i + 32 && j + 1 < hex.size(); j += 2)
+                    out << " " << hex.substr(j, 2);
+            }
+            if (hex.size() > 512)
+                out << "\n  ... (" << hex.size() / 2 << " bytes in the JSON)";
+        }
+    }
+    else if (aspect == "sprinter_video")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[sprinter_video] " << value["description"].asString();
+        else
+        {
+            out << "\n[sprinter_video] page " << value["mode_page"].asInt() << (value["displayed"].asBool() ? "" : " (not displayed)")
+                << ", RGMOD " << value["rgmod"].asString() << ", HOLD " << value["hold"]["value"].asString() << ", "
+                << value["frame"]["lines"].asInt() << " lines, PORT_Y " << value["port_y"].asString() << ", palettes";
+            for (const Json::Value& k : value["palettes_used"])
+                out << " " << k.asInt();
+            out << "\n  " << value["legend"].asString();
+            for (const Json::Value& line : value["map"])
+                out << "\n  " << line.asString();
+        }
+    }
+    else if (aspect == "sprinter_palette")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[sprinter_palette] " << value["description"].asString();
+        else
+        {
+            out << "\n[sprinter_palette] " << value["selection"].asString() << " (R G B per pen)";
+            for (const Json::Value& p : value["palettes"])
+                out << "\n  " << p["k"].asInt() << " " << p["role"].asString() << ": "
+                    << p["rgb_row"].asString().substr(0, 16 * 7 - 1) << " ...";
+        }
+    }
+    else if (aspect == "sprinter_bios")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[sprinter_bios] " << value["description"].asString();
+        else
+        {
+            out << "\n[sprinter_bios] loaded " << value["loaded"].asString() << ", configured "
+                << value["rom_file"].asString() << (value["reload_pending"].asBool() ? " (loads at the next reset)" : "")
+                << ", fast_start " << (value["options"]["fast_start"].asBool() ? "on" : "off")
+                << ", accel_int_suspend " << (value["options"]["accel_int_suspend"].asBool() ? "on" : "off");
+            for (const Json::Value& image : value["images"])
+                out << "\n  " << image["alias"].asString() << " " << image["file"].asString()
+                    << (image["present"].asBool() ? "" : " (not installed)") << (image["loaded"].asBool() ? " [loaded]" : "");
+            for (const Json::Value& issue : value["known_issues"])
+                out << "\n  KNOWN ISSUE: " << issue.asString();
+        }
+    }
+    else if (aspect == "sprinter_zx_mode")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[sprinter_zx_mode] " << value["description"].asString();
+        else
+        {
+            const Json::Value& best = value["config"]["best_match"];
+            out << "\n[sprinter_zx_mode] " << value["summary"].asString() << "; best match "
+                << best["file"].asString() << " (" << best["name"].asString() << ", " << best["launcher"].asString()
+                << "), confidence " << best["confidence"].asString() << ": " << best["explanation"].asString();
+            out << "\n  options " << value["config"]["option_line"].asString() << ", CNF "
+                << value["config"]["cnf"].asString() << ", ALL_MODE " << value["config"]["all_mode"].asString();
+            out << "\n  clock " << value["clock"]["why"].asString();
+            out << "\n  frame " << value["frame"]["lines"].asInt() << " lines, INT "
+                << value["frame"]["int"]["kind"].asString() << " line " << value["frame"]["int"]["line"].asInt()
+                << " T " << value["frame"]["int"]["t_in_line"].asInt() << "; ROMs " << value["rom"]["set_name"].asString();
+            if (value["launcher"]["mode_text_found"].asBool())
+                out << "\n  launcher RAM: \"" << value["launcher"]["mode_name"].asString() << "\" "
+                    << value["launcher"]["option_line"].asString();
+            for (const Json::Value& row : value["ports"]["rows"])
+                out << "\n  OUT " << row["port"].asString() << " -> " << row["tr_dos_off"]["out"]["code"].asString() << " "
+                    << row["tr_dos_off"]["out"]["name"].asString() << ": " << row["tr_dos_off"]["out"]["effect"].asString();
+        }
+    }
+    else if (aspect == "sprinter_pld_journal")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[sprinter_pld_journal] " << value["description"].asString();
+        else
+        {
+            out << "\n[sprinter_pld_journal] source " << value["source"].asString() << ", "
+                << value["events"].size() << " event(s)";
+            if (value.isMember("error"))
+                out << ": " << value["error"].asString();
+            for (const Json::Value& e : value["events"])
+                out << "\n  frame " << e["frame"].asUInt64() << " T " << e["t"].asUInt() << " PC " << e["pc"].asString()
+                    << " " << e["kind"].asString() << ": " << e["text"].asString();
+        }
+    }
+    else if (aspect == "sprinter_sound_ring")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[sprinter_sound_ring] " << value["description"].asString();
+        else
+        {
+            out << "\n[sprinter_sound_ring] " << value["mode"].asString() << ", play " << value["play_index"].asString()
+                << ", write " << value["write_index"].asString();
+            for (const Json::Value& row : value["rows"])
+                out << "\n  " << row.asString();
+        }
+    }
+    else if (aspect == "sprinter_text")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[sprinter_text] " << value["description"].asString();
+        else
+        {
+            out << "\n[sprinter_text] " << value["text_squares"].asInt() << " text squares, mode page "
+                << value["mode_page"].asInt();
+            for (const Json::Value& line : value["lines"])
+                if (!line["text"].asString().empty())
+                    out << "\n  " << line["text"].asString();
+        }
+    }
+    else if (aspect == "sprinter_ports")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[sprinter_ports] " << value["description"].asString();
+        else
+        {
+            out << "\n[sprinter_ports] map " << value["map"].asInt() << ", DOS " << (value["dos"].asBool() ? "on" : "off")
+                << ", PN5 " << (value["pn5"].asBool() ? 1 : 0) << ": " << value["rows"].size() << " rows";
+            for (const Json::Value& row : value["rows"])
+                out << "\n  " << row["code"].asString() << " " << row["direction"].asString() << " " << row["pattern"].asString()
+                    << "  " << row["name"].asString();
+        }
+    }
+    else if (aspect == "tsconf")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[tsconf] " << value["description"].asString();
+        else
+            out << "\n[tsconf] " << value["video"]["mode"].asString() << " " << value["video"]["geometry"].asString()
+                << ", page " << value["video"]["v_page"].asInt() << ", " << value["cpu_clock"].asString()
+                << ", DMA " << (value["dma"]["busy"].asBool() ? value["dma"]["task"].asString() : std::string("idle"))
+                << ", sprites " << value["video"]["tsu"]["active_sprites"].asInt();
+    }
+    else if (aspect == "cdaudio")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[cdaudio] " << (value.isMember("reason") ? value["reason"] : value["description"]).asString();
+        else
+        {
+            for (const Json::Value& drive : value["drives"])
+            {
+                const Json::Value& audio = drive["audio"];
+                out << "\n[cdaudio] " << drive["slot"].asString() << ": ";
+                if (drive["disc"].isObject())
+                {
+                    out << drive["disc"]["format"].asString() << " tracks " << drive["disc"]["first_track"].asInt() << "-"
+                        << drive["disc"]["last_track"].asInt();
+                    if (drive["disc"]["sessions"].asInt() > 1)
+                        out << " in " << drive["disc"]["sessions"].asInt() << " sessions";
+                    out << ", ";
+                }
+                else
+                    out << "no disc, ";
+                out << audio["status"].asString() << " at " << audio["msf"].asString();
+                if (audio.isMember("track"))
+                    out << " (track " << audio["track"].asInt() << " index " << audio["index"].asInt() << ", "
+                        << audio["relative_msf"].asString() << ")";
+                out << ", volume L" << drive["drive_volume"]["left"].asInt() << " R" << drive["drive_volume"]["right"].asInt();
+            }
+        }
+    }
+    else if (aspect == "ide")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[ide] " << value["description"].asString();
+        else
+        {
+            out << "\n[ide] " << value["scheme"].asString() << ", selected ";
+            if (value.isMember("selected_channel"))
+                out << value["selected_channel"].asString() << " ";
+            out << value["selected"].asString();
+            if (value["adapter"].isMember("data_latch"))
+                out << ", data latch #" << std::hex << value["adapter"]["data_latch"].asUInt() << std::dec;
+            for (const Json::Value& unit : value["units"])
+            {
+                out << "\n  " << unit["slot"].asString() << " (" << unit["kind"].asString() << "): ";
+                if (unit["medium"].isObject())
+                    out << unit["medium"]["description"].asString();
+                else
+                    out << "no medium";
+                out << ", status #" << std::hex << unit["task_file"]["status"].asUInt() << std::dec
+                    << ", last " << unit["command"]["name"].asString();
+            }
+        }
+    }
+    else
+        return false;
+    return true;
+}
+
+/// inspect_state's text for one aspect: the FDC, AY, General Sound, boards. False when the aspect is none of these (or
+/// its answer lacks the fields they print): the next group or FlatFields takes it
+bool FormatInspectStorageAspect(std::ostringstream& out, const std::string& aspect, const Json::Value& value)
+{
+    if (aspect == "fdc")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[fdc] " << value["description"].asString();
+        else if (value.isMember("ram_disk"))
+        {
+            // Pentagon 2.666 LE: the FPGA's WD1793 imitation on the RAM disk (no floppy controller)
+            const Json::Value& regs = value["registers"];
+            const Json::Value& sys = value["system_register"];
+            char line[256];
+            snprintf(line, sizeof(line),
+                     ": phase %s, command #%02X, status #%02X track %u sector %u data #%02X%s%s, "
+                     "system_register #%02X (drive %u side %u%s), head cylinder %u, ram_disk pages #%02X-#%02X",
+                     value["phase"].asCString(), regs["command"].asUInt(), regs["status"].asUInt(),
+                     regs["track"].asUInt(), regs["sector"].asUInt(), regs["data"].asUInt(),
+                     value["signals"]["intrq"].asBool() ? ", INTRQ" : "",
+                     value["signals"]["drq"].asBool() ? ", DRQ" : "", sys["value"].asUInt(),
+                     sys["drive"].asUInt(), sys["side"].asUInt(), sys["reset_held"].asBool() ? ", reset held" : "",
+                     value["head_cylinder"].asUInt(), value["ram_disk"]["first_page"].asUInt(),
+                     value["ram_disk"]["last_page"].asUInt());
+            out << "\n[fdc] " << value["controller"].asString() << line;
+            const Json::Value& drives = value["drives"];
+            for (Json::ArrayIndex i = 0; i < drives.size(); ++i)
+                if (drives[i]["present"].asBool() && drives[i]["inserted"].asBool())
+                    out << "\n  " << drives[i]["letter"].asString() << ": " << drives[i]["path"].asString()
+                        << " track " << drives[i]["track"].asInt()
+                        << (drives[i]["write_protected"].asBool() ? " wp" : "");
+        }
+        else if (value.isMember("phase"))
+        {
+            // +3 uPD765A
+            const Json::Value& cmd = value["command"];
+            out << "\n[fdc] " << value["controller"].asString() << ": " << value["phase"].asString()
+                << " phase, last " << cmd["name"].asString();
+            if (cmd.isMember("r"))
+                out << " C" << cmd["c"].asInt() << " H" << cmd["h"].asInt() << " R" << cmd["r"].asInt()
+                    << " N" << cmd["n"].asInt();
+            out << ", MSR " << value["main_status"]["value"].asUInt() << ", ST0 "
+                << value["status"]["st0"].asUInt() << " (" << value["status"]["interrupt_code"].asString()
+                << ")" << (value["motor_on"].asBool() ? ", motor on" : ", motor off");
+            const Json::Value& drives = value["drives"];
+            for (Json::ArrayIndex i = 0; i < drives.size(); ++i)
+                if (drives[i]["present"].asBool() && drives[i]["inserted"].asBool())
+                    out << "\n  " << drives[i]["letter"].asString() << ": " << drives[i]["path"].asString()
+                        << " track " << drives[i]["track"].asInt()
+                        << (drives[i]["write_protected"].asBool() ? " wp" : "");
+        }
+        else
+        {
+            out << "\n[fdc] ";
+            // The controller when the report names it (a card: "WD1772 (MGT +D)")
+            if (value.isMember("controller"))
+                out << value["controller"].asString() << ": ";
+            out << value["fsm_state"].asString() << ", last " << value["last_command"].asString()
+                << ", status " << value["registers"]["status"].asUInt() << " track " << value["registers"]["track"].asUInt()
+                << " sector " << value["registers"]["sector"].asUInt() << ", drive ";
+            // -1: no drive on the select lines (the MGT +D after a reset); asUInt would throw
+            if (value["selected_drive"].asInt() < 0)
+                out << "none";
+            else
+                out << value["selected_drive"].asInt();
+            out << " side " << value["side"].asUInt() << ", " << value["density"].asString();
+            const Json::Value& drives = value["drives"];
+            for (Json::ArrayIndex i = 0; i < drives.size(); ++i)
+                if (drives[i]["present"].asBool() && drives[i]["inserted"].asBool())
+                    out << "\n  "
+                        << (drives[i].isMember("letter") ? drives[i]["letter"].asString()
+                                                         : drives[i]["media_slot"].asString())
+                        << ":" << (drives[i].isMember("path") ? " " + drives[i]["path"].asString() : std::string())
+                        << " track " << drives[i]["track"].asInt() << (drives[i]["motor_on"].asBool() ? " motor on" : "")
+                        << (drives[i]["write_protected"].asBool() ? " wp" : "");
+            // The MGT +D disk autostart: its plan and BASIC, the stage, the steps done with their frames
+            if (value.isMember("autostart"))
+            {
+                const Json::Value& a = value["autostart"];
+                out << "\n  autostart " << a["plan"].asString();
+                if (!a["basic"].asString().empty())
+                    out << ", " << a["basic"].asString() << " BASIC";
+                out << ", " << a["command"].asString();
+                if (a["active"].asBool())
+                    out << ", running (stage " << a["stage"].asString() << ")";
+                else if (a["finished"].asBool())
+                    out << (a["ok"].asBool() ? ", done" : ", failed");
+                if (!a["message"].asString().empty())
+                    out << ": " << a["message"].asString();
+                const Json::Value& steps = a["steps"];
+                for (Json::ArrayIndex i = 0; i < steps.size(); ++i)
+                    out << (i == 0 ? "; steps " : ", ") << steps[i]["step"].asString() << " @"
+                        << steps[i]["frame"].asInt64();
+            }
+            // The last commands of the history (the report keeps up to 64)
+            const Json::Value& history = value["history"];
+            if (history.isArray() && !history.empty())
+            {
+                out << "\n  commands " << value["history_state"]["written"].asInt64() << " ("
+                    << value["history_state"]["mode"].asString() << "), the last:";
+                const Json::ArrayIndex first = history.size() > 8 ? history.size() - 8 : 0;
+                for (Json::ArrayIndex i = first; i < history.size(); ++i)
+                {
+                    const Json::Value& h = history[i];
+                    char line[96];
+                    snprintf(line, sizeof(line), "\n    #%02X %s T%u S%u drive %u side %u pc #%04X ",
+                             h["command"].asUInt(), h["name"].asCString(), h["track"].asUInt(),
+                             h["sector"].asUInt(), h["drive"].asUInt(), h["side"].asUInt(), h["pc"].asUInt());
+                    out << line;
+                    if (h["done"].asBool())
+                        out << "status " << h["status"].asUInt() << " in " << h["duration"].asInt64() << " T";
+                    else
+                        out << "not done";
+                }
+            }
+        }
+    }
+    else if (aspect == "audio_ay")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[audio_ay] " << value["description"].asString();
+        else
+        {
+            out << "\n[audio_ay] " << value["description"].asString();
+            const Json::Value& chips = value["chip_details"];
+            for (Json::ArrayIndex i = 0; i < chips.size(); ++i)
+            {
+                const Json::Value& ch = chips[i]["channels"];
+                out << "\n  chip " << i << ":";
+                for (Json::ArrayIndex c = 0; c < ch.size(); ++c)
+                    out << " " << ch[c]["name"].asString() << "=" << ch[c]["volume"].asUInt()
+                        << (ch[c]["tone_enabled"].asBool() ? "T" : "") << (ch[c]["noise_enabled"].asBool() ? "N" : "")
+                        << (ch[c]["envelope_enabled"].asBool() ? "E" : "") << "@" << int(ch[c]["frequency_hz"].asDouble()) << "Hz";
+                // The register file R0..R15 (keys are " R0 - Channel A - fine tune" ..., in order)
+                const Json::Value& regs = chips[i]["registers"];
+                if (regs.isObject() && !regs.empty())
+                {
+                    out << "\n    R0-R15 hex:";
+                    std::vector<std::string> names = regs.getMemberNames();
+                    std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) {
+                        return std::stoi(a.substr(a.find('R') + 1)) < std::stoi(b.substr(b.find('R') + 1));
+                    });
+                    for (const std::string& n : names)
+                    {
+                        char cell[4];
+                        std::snprintf(cell, sizeof(cell), "%02X", regs[n].asUInt() & 0xFFu);
+                        out << " " << cell;
+                    }
+                }
+            }
+        }
+    }
+    else if (aspect == "audio_gs")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[audio_gs] " << value["description"].asString();
+        else
+        {
+            out << "\n[audio_gs] " << value["device"].asString()
+                << ", page " << value["page"].asUInt() << ", ram " << value["ram_kb"].asUInt() << " KB"
+                << (value["rom_loaded"].asBool() ? ", rom ok" : ", rom missing")
+                << (!value["firmware_profile"].isObject() ? std::string()
+                    : value["firmware_profile"]["known"].asBool()
+                        ? ", firmware " + value["firmware_profile"]["title"].asString()
+                        : ", unknown firmware " + value["firmware_profile"]["sha256"].asString().substr(0, 16) + "…, no symbols")
+                << (value["command_pending"].asBool() ? ", cmd pending" : "")
+                << (value["data_pending"].asBool() ? ", data pending" : "");
+            if (value["protocol"].isObject())
+                out << "\n  protocol: " << value["protocol"]["text"].asString()
+                    << (value["protocol"].isMember("device")
+                            ? " (device_history config " + value["protocol"]["device"].asString() + ")"
+                            : std::string());
+            if (value["last_send"].isObject())
+                out << "\n  last send " << value["last_send"]["id"].asUInt() << ": "
+                    << value["last_send"]["text"].asString();
+            const Json::Value& gsChannels = value["channels"];
+            for (Json::ArrayIndex i = 0; i < gsChannels.size(); ++i)
+                out << "\n  ch" << i << ": sample " << gsChannels[i]["sample"].asUInt()
+                    << " vol " << gsChannels[i]["volume"].asUInt();
+            // The lightweight player (no CPU): its interpreter and player, read-only
+            if (value["interpreter"].isObject())
+            {
+                const Json::Value& in = value["interpreter"];
+                char command[8];
+                std::snprintf(command, sizeof(command), "#%02X", in["command"].asUInt() & 0xFF);
+                out << "\n  interpreter: " << in["text"].asString() << " (state "
+                    << in["state"].asString() << ", last command " << command
+                    << (in.isMember("command_name") ? " " + in["command_name"].asString() : std::string())
+                    << ", params " << in["params_queued"].asUInt() << ", replies "
+                    << in["replies_queued"].asUInt() << ")";
+            }
+            if (value["player"].isObject())
+            {
+                const Json::Value& pl = value["player"];
+                out << "\n  player: " << pl["state"].asString();
+                if (pl["loaded"].asBool())
+                {
+                    out << " '" << pl["modules"][0]["name"].asString() << "', pos "
+                        << pl["position"].asUInt() << "/" << pl["song_length"].asUInt() << " pattern "
+                        << pl["pattern"].asUInt() << " row " << pl["row"].asUInt() << " tick "
+                        << pl["tick"].asUInt() << ", speed " << pl["speed"].asUInt() << ", "
+                        << pl["bpm"].asUInt() << " BPM, " << pl["samples"].size() << " sample(s)";
+                    for (const Json::Value& c : pl["channels"])
+                        out << "\n    voice" << c["channel"].asUInt() << ": sample " << c["sample"].asUInt()
+                            << " vol " << c["volume"].asUInt() << " period " << c["period"].asUInt()
+                            << (c["note"].asString().empty() ? std::string() : " " + c["note"].asString());
+                }
+                out << "; FX " << pl["fx"]["count"].asUInt() << " counted, none stored";
+            }
+        }
+    }
+    else if (aspect == "boards")
+    {
+        out << "\n[boards]";
+        for (const Json::Value& b : value["boards"])
+        {
+            out << "\n  " << b["id"].asString() << " - " << b["title"].asString() << " (cpu "
+                << b["cpu"].asString() << (b["available"].asBool() ? "" : ", not available") << ")";
+            if (b["source"].asString() == "catalog" && !b["device"].asString().empty())
+                out << ": " << b["device"].asString();
+            for (const Json::Value& a : b["actions"])
+                out << (&a == &b["actions"][0] ? "; actions:" : ",") << " " << a["id"].asString()
+                    << (a.isMember("param") ? " <" + a["param"].asString() + ">" : std::string());
+        }
+        if (value["boards"].empty())
+            out << value.get("description", " none (no device publishes a board on this machine)").asString();
+    }
+    else if (aspect == "audio_gs_stats" || aspect.rfind("audio_gs_stats.", 0) == 0 ||
+             aspect == "audio_gs_firmware" || aspect.rfind("audio_gs_firmware.", 0) == 0 ||
+             aspect == "audio_gs_firmware_profiles" || aspect == "audio_gs_zxdma" ||
+             aspect == "audio_gs_profile" || aspect == "audio_gs_events")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[" << aspect << "] " << value["description"].asString();
+        else
+            out << "\n[" << aspect << "] " << value.get("text", "").asString();
+    }
+    else if (aspect.rfind("board.", 0) == 0)
+    {
+        if (value.isMember("available") && !value["available"].asBool() && !value.isMember("columns"))
+            out << "\n[" << aspect << "] " << value["description"].asString();
+        else
+            out << "\n[" << aspect << "] " << BoardText(value);
+    }
+    else
+        return false;
+    return true;
+}
+
+/// inspect_state's text for one aspect: MoonSound, WildSound, MultiSound, MIDI, slots, Covox, mouse, the video layout
+/// and text. False when the aspect is none of these (or its answer lacks the fields they print): the next group or
+/// FlatFields takes it
+bool FormatInspectSoundAspect(std::ostringstream& out, const std::string& aspect, const Json::Value& value)
+{
+    if (aspect == "audio_moonsound" || aspect == "audio_opl4_fm" || aspect == "audio_opl4_pcm")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[" << aspect << "] " << value["description"].asString();
+        else if (aspect == "audio_moonsound")
+        {
+            out << "\n[audio_moonsound] NEW " << (value["new_mode"].asBool() ? "on" : "off") << ", NEW2 "
+                << (value["new2_mode"].asBool() ? "on" : "off") << ", FM keyed "
+                << value["fm_keyed_channels"].size() << ", PCM keyed " << value["pcm_keyed_slots"].size()
+                << ", wave RAM " << value["wave_memory"]["ram_bytes"].asUInt64() / 1024 << " KB";
+        }
+        else if (aspect == "audio_opl4_fm")
+        {
+            unsigned keyed = 0;
+            for (const Json::Value& ch : value["channels"])
+                keyed += ch["key_on"].asBool() ? 1u : 0u;
+            out << "\n[audio_opl4_fm] " << value["channels"].size() << " channel(s), keyed " << keyed
+                << ", NEW " << (value["new_mode"].asBool() ? "on" : "off") << ", rhythm "
+                << (value["rhythm"].asBool() ? "on" : "off") << ", 4-op connections "
+                << value["four_op_connections"].asUInt() << ", status " << value["status"].asUInt();
+            for (const Json::Value& ch : value["channels"])
+                if (ch["key_on"].asBool())
+                    out << "\n  ch" << ch["channel"].asUInt() << ": " << ch["frequency_hz"].asDouble()
+                        << " Hz (fnum " << ch["fnum"].asUInt() << ", block " << ch["block"].asUInt() << ")";
+        }
+        else
+        {
+            unsigned keyed = 0;
+            for (const Json::Value& slot : value["slots"])
+                keyed += slot["key_on"].asBool() ? 1u : 0u;
+            out << "\n[audio_opl4_pcm] " << value["slots"].size() << " slot(s), keyed " << keyed << ", wave "
+                << (value["wave_enabled"].asBool() ? "enabled" : "disabled") << ", memory address "
+                << value["memory_address"].asUInt();
+            for (const Json::Value& slot : value["slots"])
+                if (slot["key_on"].asBool())
+                    out << "\n  slot" << slot["slot"].asUInt() << ": wave " << slot["wave"].asUInt()
+                        << ", " << slot["playback_rate_hz"].asDouble() << " Hz, "
+                        << slot["envelope"]["phase"].asString();
+        }
+    }
+    else if (aspect == "audio_wildsound")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[audio_wildsound] " << value["description"].asString();
+        for (const Json::Value& card : value["cards"])
+        {
+            const Json::Value& ws = card["wild_sound"];
+            out << "\n[audio_wildsound] slot " << card["slot"].asInt() << ": " << ws["mode"].asString()
+                << " mode, " << (ws["unlocked"].asBool() ? "unlocked" : "locked") << ", stream "
+                << ws["stream"]["command_name"].asString() << " " << ws["stream"]["pos"].asUInt64() << "/"
+                << ws["stream"]["size"].asUInt64() << ", storage " << ws["storage"]["used"].asUInt64()
+                << " bytes";
+            if (ws.isMember("track"))
+                out << ", track \"" << ws["track"]["name"].asString() << "\" "
+                    << ws["track"]["channels"].asInt() << " ch";
+            const Json::Value& p = card["player"];
+            if (p["playing"].asBool())
+                out << "\n  playing order " << p["order"].asInt() << " pattern " << p["pattern"].asInt()
+                    << " row " << p["row"].asInt() << ", speed " << p["speed"].asInt() << " BPM "
+                    << p["bpm"].asInt();
+        }
+    }
+    else if (aspect == "audio_multisound")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[audio_multisound] " << value["description"].asString();
+        else
+        {
+            out << "\n[audio_multisound] " << value["card"].asString() << " in " << value["slot"].asString()
+                << ", " << value["options"]["text"].asString() << "; FM "
+                << (value["logic"]["fm_muted"].asBool() ? "muted" : "on") << ", SAA "
+                << (value["saa"]["sound_enabled"].asBool() ? "on" : "off") << ", GS "
+                << (value["gs"]["firmware_ready"].asBool() ? "ready" : "booting") << ", MIDI "
+                << value["midi"]["bytes_received"].asUInt64() << " byte(s), "
+                << value["midi"]["active_voices"].asUInt() << " voice(s)";
+            for (const Json::Value& device : value["shadowed_devices"])
+                out << "\n  built-in " << device["id"].asString() << ": " << device["state"].asString();
+            // Its General Sound: the GS slot report's fields under `gs` (debugger CPU `ms`)
+            const Json::Value& msGs = value["gs"];
+            if (msGs.isMember("device"))
+            {
+                out << "\n  gs (cpu ms): " << msGs["strip"].asString() << "; " << msGs["device"].asString()
+                    << ", ram " << msGs["ram_kb"].asUInt() << " KB"
+                    << (msGs["command_pending"].asBool() ? ", cmd pending" : "")
+                    << (msGs["data_pending"].asBool() ? ", data pending" : "");
+                if (msGs["protocol"].isObject())
+                    out << "\n  gs protocol: " << msGs["protocol"]["text"].asString();
+                out << "\n  gs panes: audio_gs_firmware / audio_gs_stats with gs_cpu=ms, "
+                       "device_history " << value["slot"].asString() << ".gs.commands";
+            }
+        }
+    }
+    else if (aspect == "audio_midi")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[audio_midi] " << value["description"].asString();
+        else
+        {
+            out << "\n[audio_midi] bank " << value["bank"]["status"].asString() << ", voices "
+                << value["active_voices"].asUInt() << "/" << value["polyphony_limit"].asUInt()
+                << ", bytes " << value["counters"]["bytes_received"].asUInt64() << ", framing errors "
+                << value["counters"]["framing_errors"].asUInt64();
+            for (const Json::Value& part : value["parts"])
+            {
+                if (part["active_voices"].asUInt() == 0)
+                    continue;
+                out << "\n  ch" << part["channel"].asUInt() << " prog " << part["program"].asUInt() << " "
+                    << part["preset"].asString() << ":";
+                for (const Json::Value& note : part["notes"])
+                    out << " " << note.asString();
+            }
+        }
+    }
+    else if (aspect == "slots")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[slots] " << value["description"].asString();
+        else
+        {
+            out << "\n[slots] " << value["model"].asString() << " (" << value["board"].asString()
+                << "), cards from " << value["source"].asString();
+            for (const Json::Value& slot : value["slots"])
+            {
+                out << "\n  " << slot["slot"].asString() << " = " << slot["card"].asString();
+                if (!slot["options"].asString().empty())
+                    out << " [" << slot["options"].asString() << "]";
+                if (slot.isMember("host"))
+                    out << " on " << slot["bus"].asString() << " (behind "
+                        << slot["adapter"].asString() << ")";
+                out << " fit " << slot["fit"].asString() << ", " << slot["state"].asString();
+            }
+            // The board's own slots (the Sprinter's ISA slots, SL-8)
+            for (const Json::Value& slot : value["machineSlots"])
+            {
+                out << "\n  machine slot " << slot["slot"].asString() << " = "
+                    << slot["card"].asString() << " (" << slot["name"].asString() << ", "
+                    << slot["source"].asString() << ")";
+                if (slot.isMember("hostsBus"))
+                    out << " hosts " << slot["hostsBus"].asString() << ": "
+                        << slot["hostedCard"].asString();
+            }
+            for (const Json::Value& builtIn : value["builtIns"])
+            {
+                out << "\n  built-in " << builtIn["id"].asString() << ": " << builtIn["state"].asString();
+                // Its ports: the claims a port access is attributed by
+                if (builtIn["ports"].isArray() && !builtIn["ports"].empty())
+                {
+                    out << ", ports";
+                    for (const Json::Value& port : builtIn["ports"])
+                        out << " " << port["range"].asString();
+                }
+            }
+        }
+    }
+    else if (aspect == "audio_covox")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[audio_covox] " << value["description"].asString();
+        else
+        {
+            out << "\n[audio_covox] " << value["device"].asString() << ", latches";
+            const Json::Value& dac = value["channels"];
+            for (Json::ArrayIndex i = 0; i < dac.size(); ++i)
+                out << " " << dac[i]["name"].asString() << "=" << dac[i]["latch"].asUInt();
+            if (value["shared_with_beta128"].size() > 0)
+                out << "\n  shared with Beta-128: " << value["shared_port_rule"].asString();
+        }
+    }
+    else if (aspect == "mouse")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[mouse] " << value["description"].asString();
+        else if (value.isMember("device") && value["device"].isObject())
+        {
+            // The machine's own mouse (Kempston, Sprinter serial, ZX-Evo PS/2)
+            const Json::Value& device = value["device"];
+            out << "\n[mouse] " << device["id"].asString() << " (" << device["kind"].asString()
+                << ")" << (device["in_use"].asBool() ? ", in use" : "") << ", x "
+                << device["x"].asInt() << " y " << device["y"].asInt()
+                << (device["wheel"].asBool() ? ", wheel" : "");
+            if (device.isMember("serial"))
+                out << ", serial receiver " << device["serial"]["receiver_baud"].asDouble() << " baud"
+                    << (device["serial"]["receiver_in_tune"].asBool() ? " (in tune)" : " (out of tune)")
+                    << ", " << device["serial"]["packets_sent"].asUInt64() << " packets";
+            if (device["id"].asString() == "kempston" && value.isMember("routing"))
+                out << ", ports " << (value["routing"]["ports_decoded"].asBool() ? "decoded" : "shadowed")
+                    << " (" << value["routing"]["note"].asString() << ")";
+        }
+        else if (value.isMember("mouse_fitted") && !value["mouse_fitted"].asBool())
+            out << "\n[mouse] no mouse fitted (input refused)";
+        else
+        {
+            out << "\n[mouse] " << (value["present"].asBool() ? "fitted" : "not fitted")
+                << ", x " << value["x"].asInt() << " y " << value["y"].asInt()
+                << (value["wheel_enabled"].asBool() ? ", wheel" : "");
+            if (value.isMember("routing"))
+                out << ", ports " << (value["routing"]["ports_decoded"].asBool() ? "decoded" : "shadowed")
+                    << " (" << value["routing"]["note"].asString() << ")";
+        }
+    }
+    else if (aspect == "video_layout")
+    {
+        out << "\n[video_layout] " << value["video_mode"].asString() << ", family "
+            << value["family"].asString();
+        if (!value["mapped"].asBool())
+            out << " (not mapped)";
+        const Json::Value& layers = value["layers"];
+        for (Json::ArrayIndex i = 0; i < layers.size(); ++i)
+        {
+            const Json::Value& w = layers[i]["window"];
+            out << "\n  " << layers[i]["id"].asString() << " " << layers[i]["surface"]["width"].asInt()
+                << "x" << layers[i]["surface"]["height"].asInt() << ", lines " << w["first_line"].asInt()
+                << "+" << w["line_count"].asInt() << ", T " << w["first_t"].asInt() << "+"
+                << w["t_count"].asInt() << " at " << w["dots_per_t"].asInt() << " dots/T";
+        }
+    }
+    else if (aspect == "video_text")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[video_text] " << value["description"].asString();
+        else
+        {
+            out << "\n[video_text] " << value["layer"].asString() << " " << value["columns"].asInt()
+                << "x" << value["rows"].asInt();
+            const Json::Value& lines = value["lines"];
+            for (Json::ArrayIndex i = 0; i < lines.size(); ++i)
+            {
+                std::string text = lines[i]["text"].asString();
+                const size_t end = text.find_last_not_of(" .");
+                if (end != std::string::npos)
+                    out << "\n  " << text.substr(0, end + 1);
+            }
+        }
+    }
+    else
+        return false;
+    return true;
+}
+
+/// inspect_state's text for one aspect: paging, ports, FM, TTD, ROM, screen attributes. False when the aspect is none
+/// of these (or its answer lacks the fields they print): the next group or FlatFields takes it
+bool FormatInspectMachineAspect(std::ostringstream& out, const std::string& aspect, const Json::Value& value)
+{
+    if (aspect == "paging")
+    {
+        out << "\n[paging] model " << value["model"].asString()
+            << ", locked " << (value["paging_locked"].asBool() ? "yes" : "no")
+            << ", trdos " << (value["trdos_active"].asBool() ? "active" : "inactive");
+        const Json::Value& latches = value["latches"];
+        for (Json::ArrayIndex i = 0; i < latches.size(); ++i)
+        {
+            out << "\n  " << latches[i]["latch"].asString() << "=" << latches[i]["value"].asString();
+            if (latches[i].isMember("decoded"))
+            {
+                const Json::Value& d = latches[i]["decoded"];
+                for (auto it = d.begin(); it != d.end(); ++it)
+                    out << " " << it.name() << "=" << ((*it).isBool() ? ((*it).asBool() ? "1" : "0") : (*it).asString());
+            }
+        }
+        const Json::Value& banks = value["banks"];
+        for (Json::ArrayIndex i = 0; i < banks.size(); ++i)
+            out << "\n  bank" << banks[i]["bank"].asInt() << " " << banks[i]["address_range"].asString()
+                << " " << banks[i]["type"].asString() << " p" << banks[i]["page"].asInt();
+        // Pentagon 2.666 LE: the board latches and the window map (DeviceState::P2666Paging)
+        if (value.isMember("p2666") && value["p2666"]["available"].asBool())
+        {
+            const Json::Value& b = value["p2666"];
+            const Json::Value& x77 = b["port_xx77"];
+            const Json::Value& eff7 = b["port_eff7"];
+            out << "\n  p2666: cpu_mhz " << b["cpu_mhz"].asString() << ", dos " << (b["dos"].asBool() ? "on" : "off")
+                << ", bf0 " << (b["dos_kept_in_ram_bf0"].asBool() ? "1" : "0") << ", map " << b["map"].asInt()
+                << "\n    port_xx77=" << x77["value"].asString() << " video_mode=" << x77["video_mode"].asString()
+                << " turbo1_28mhz=" << (x77["turbo1_28mhz"].asBool() ? "1" : "0") << " cpm=" << (x77["cpm"].asBool() ? "1" : "0")
+                << " palette_blocked_in_dos=" << (x77["palette_blocked_in_dos"].asBool() ? "1" : "0")
+                << "\n    port_eff7=" << eff7["value"].asString() << " p16=" << (eff7["p16"].asBool() ? "1" : "0")
+                << " mode128=" << (eff7["mode128"].asBool() ? "1" : "0") << " ram0=" << (eff7["ram0"].asBool() ? "1" : "0")
+                << " turbo0_3_5mhz=" << (eff7["turbo0_3_5mhz"].asBool() ? "1" : "0") << " cmos=" << (eff7["cmos"].asBool() ? "1" : "0");
+            const Json::Value& windows = b["windows"];
+            for (Json::ArrayIndex w = 0; w < windows.size(); ++w)
+                out << "\n    window" << w << " " << windows[w]["kind"].asString() << " register=" << windows[w]["register"].asString()
+                    << " page=" << windows[w]["page"].asInt();
+            out << "\n    other_map";
+            for (const Json::Value& reg : b["other_map"])
+                out << " " << reg.asString();
+            out << "\n    palette";
+            for (const Json::Value& word : b["palette"])
+                out << " " << word.asString();
+        }
+    }
+    else if (aspect == "ports" && value["entries"].isArray())
+    {
+        out << "\n[ports] model " << value["model"].asString();
+        const Json::Value& portEntries = value["entries"];
+        for (Json::ArrayIndex i = 0; i < portEntries.size(); ++i)
+        {
+            out << "\n  " << portEntries[i]["port"].asString() << " " << portEntries[i]["device"].asString();
+            const Json::Value& tagNames = portEntries[i]["tags"];
+            if (tagNames.isArray() && tagNames.size() > 0)
+            {
+                out << " [";
+                for (Json::ArrayIndex t = 0; t < tagNames.size(); ++t)
+                    out << (t > 0 ? "," : "") << tagNames[t].asString();
+                out << "]";
+            }
+            if (!portEntries[i]["latch"].isNull())
+                out << " latch=" << portEntries[i]["latch"].asString();
+            if (!portEntries[i]["gate"].isNull())
+                out << " gate: " << portEntries[i]["gate"].asString();
+        }
+        if (value.isMember("live"))
+        {
+            const Json::Value& live = value["live"];
+            out << "\n  live: trdos " << (live["trdos_active"].asBool() ? "active" : "inactive")
+                << ", mouse ports " << (live["mouse_ports_decoded"].asBool() ? "decoded" : "shadowed");
+        }
+    }
+    else if (aspect == "audio_fm")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[audio_fm] " << value["description"].asString();
+        else
+        {
+            out << "\n[audio_fm] board chip " << value["board"]["selected_chip"].asUInt()
+                << (value["board"]["fm_enabled"].asBool() ? ", FM on" : ", FM muted");
+            const Json::Value& chips = value["chip_details"];
+            for (Json::ArrayIndex i = 0; i < chips.size(); ++i)
+            {
+                out << "\n  chip " << i << ": ch3 " << chips[i]["mode"]["channel3_mode"].asString()
+                    << ", keyed " << chips[i]["keyed_channels"].asUInt() << ", sounding " << chips[i]["sounding_channels"].asUInt();
+                const Json::Value& ch = chips[i]["channels"];
+                for (Json::ArrayIndex c = 0; c < ch.size(); ++c)
+                    if (ch[c]["sounding"].asBool() || ch[c]["key_on"].asBool())
+                        out << "\n    ch" << c << (ch[c]["key_on"].asBool() ? " key-on" : " releasing") << " mask " << ch[c]["key_on_mask"].asUInt()
+                            << " alg " << ch[c]["algorithm"].asUInt() << " " << ch[c]["frequency_hz"].asDouble() << " Hz";
+            }
+        }
+    }
+    else if (aspect == "ttd")
+    {
+        out << "\n[ttd] " << FormatTtdStatus(value);
+    }
+    else if (aspect == "rom" && value.isMember("pages"))
+    {
+        out << "\n[rom] " << value["pages"].size() << " page(s)";
+        const Json::Value& pages = value["pages"];
+        for (Json::ArrayIndex i = 0; i < pages.size() && i < 4; ++i)
+        {
+            const Json::Value& page = pages[i];
+            out << "\n  [" << i << "] ";
+            if (page.isMember("title") && !page["title"].asString().empty())
+                out << page["title"].asString();
+            else
+                out << "(unknown)";
+            if (page.isMember("sha256"))
+                out << " sha256:" << page["sha256"].asString().substr(0, 16) << "...";
+        }
+    }
+    else if (aspect == "screen_attributes" && value["screens"].isArray())
+    {
+        // The attribute grid as bytes, one row per line (FLASH<<7 | BRIGHT<<6 | PAPER<<3 | INK)
+        const unsigned cols = value["cols"].asUInt();
+        out << "\n[screen_attributes] " << value["model"].asString() << ", " << cols << "x"
+            << value["rows"].asUInt() << " cells, byte = FLASH<<7 | BRIGHT<<6 | PAPER<<3 | INK";
+        for (Json::ArrayIndex n = 0; n < value["screens"].size(); ++n)
+        {
+            const Json::Value& cells = value["screens"][n]["cells"];
+            out << "\n  screen " << n << ":";
+            char byte[4];
+            for (Json::ArrayIndex i = 0; cols && i < cells.size(); ++i)
+            {
+                const Json::Value& c = cells[i];
+                const unsigned attr = (c["flash"].asBool() ? 0x80u : 0u) | (c["bright"].asBool() ? 0x40u : 0u) |
+                                      ((c["paper"].asUInt() & 7u) << 3) | (c["ink"].asUInt() & 7u);
+                if (i % cols == 0)
+                    out << "\n  ";
+                std::snprintf(byte, sizeof(byte), "%02X", attr);
+                out << byte;
+            }
+        }
+    }
+    else
+        return false;
+    return true;
+}
+
+/// inspect_state's arguments the requests of the aspects read (parsed once in the handler)
+struct InspectQuery
+{
+    unsigned address = 0;
+    bool hasAddress = false;
+    unsigned size = 0;
+    unsigned count = 0;
+    bool includeImage = false;
+    std::string format;
+    std::string view;
+    unsigned minRun = 0;
+    unsigned maxBlocks = 0;
+    bool hasScreenArg = false;
+    int screenArg = -1;
+    std::string region;
+    std::string pldQuery;
+    std::string nrQuery;
+    std::map<std::string, std::string> nrReports;
+    std::string snapshotWindows;
+    std::string cpu;
+};
+
+/// inspect_state's request for one aspect, appended to `steps` (nothing for an aspect it does not know). The
+/// steps run in series (RunSeries); each puts its answer under acc[aspect]
+void AddInspectStep(std::vector<SeriesStep>& steps, const std::string& aspect, const InspectQuery& q,
+                    IApiCaller& caller, const std::string& id)
+{
+    const unsigned address = q.address;
+    const bool hasAddress = q.hasAddress;
+    const unsigned size = q.size;
+    const unsigned count = q.count;
+    const bool includeImage = q.includeImage;
+    const auto& format = q.format;
+    const auto& view = q.view;
+    const unsigned minRun = q.minRun;
+    const unsigned maxBlocks = q.maxBlocks;
+    const bool hasScreenArg = q.hasScreenArg;
+    const int screenArg = q.screenArg;
+    const auto& region = q.region;
+    const auto& pldQuery = q.pldQuery;
+    const auto& nrQuery = q.nrQuery;
+    const auto& nrReports = q.nrReports;
+    const auto& snapshotWindows = q.snapshotWindows;
+    const auto& cpu = q.cpu;
+    if (aspect == "machine")
+    {
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "registers" || aspect == "breakpoints" || aspect == "memory_banks")
+    {
+        // memory_banks of a card CPU: its windows and page counts (GET /memory/info?cpu=)
+        const bool cardBanks = aspect == "memory_banks" && !cpu.empty() && cpu != "main";
+        std::string suffix = aspect == "registers" ? "/registers"
+                             : aspect == "breakpoints" ? "/breakpoints"
+                             : cardBanks ? "/memory/info" : "/state/memory";
+        const std::string cpuQuery =
+            cpu.empty() || (aspect == "memory_banks" && !cardBanks) ? std::string() : "?cpu=" + cpu;
+        steps.push_back([&caller, id, aspect, suffix, cpuQuery](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, suffix + cpuQuery), nullptr, [&caller, id, aspect, cpuQuery, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else if (!cpuQuery.empty()) acc[aspect]["unavailable"] = body["message"];
+                if (aspect != "breakpoints" || !acc[aspect].isObject())
+                {
+                    next(true);
+                    return;
+                }
+                // The breakpoints' groups (name, total, active, ids) beside the list: within this
+                // aspect's one step (the progress reports one label per step)
+                caller.Call("GET", Endpoint(id, "/breakpoints/groups" + cpuQuery), nullptr, [aspect, &acc, next](int groupsStatus, Json::Value groups) mutable {
+                    if (groupsStatus == 200) acc[aspect]["groups"] = groups["groups"];
+                    next(true);
+                });
+            });
+        });
+    }
+    else if (aspect == "memory")
+    {
+        steps.push_back([&caller, id, aspect, address, size, format, cpu](Json::Value& acc, std::function<void(bool)> next) {
+            std::string path = Endpoint(id, "/memory/" + std::to_string(address)) + "?len=" + std::to_string(size) +
+                               "&format=" + format + (cpu.empty() ? std::string() : "&cpu=" + cpu);
+            caller.Call("GET", path, nullptr, [aspect, cpu, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else if (!cpu.empty()) acc[aspect]["unavailable"] = body["message"];
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "memory_map")
+    {
+        steps.push_back([&caller, id, aspect, view, minRun, maxBlocks, cpu](Json::Value& acc, std::function<void(bool)> next) {
+            std::string path = Endpoint(id, "/memory/map") + "?view=" + view + "&min_run=" + std::to_string(minRun) +
+                               "&max_blocks=" + std::to_string(maxBlocks) + (cpu.empty() ? std::string() : "&cpu=" + cpu);
+            caller.Call("GET", path, nullptr, [aspect, cpu, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else if (!cpu.empty()) acc[aspect]["unavailable"] = body["message"];
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "disasm")
+    {
+        steps.push_back([&caller, id, aspect, address, hasAddress, count, cpu](Json::Value& acc, std::function<void(bool)> next) {
+            std::string path = Endpoint(id, "/disasm") + "?count=" + std::to_string(count);
+            if (hasAddress)
+            {
+                path += "&address=" + std::to_string(address);
+            }
+            if (!cpu.empty())
+                path += "&cpu=" + cpu;
+            caller.Call("GET", path, nullptr, [aspect, cpu, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else if (!cpu.empty()) acc[aspect]["unavailable"] = body["message"];
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "pchist")
+    {
+        // A card CPU is refused (the PC history is the main CPU's: 400 not_supported)
+        const std::string path = Endpoint(id, "/debug/pchist") + "?depth=" +
+                                 std::to_string(std::min(count, 1024u)) +
+                                 (cpu.empty() ? std::string() : "&cpu=" + cpu);
+        steps.push_back([&caller, path, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", path, nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                acc[aspect] = std::move(body);
+                if (status != 200)
+                    acc[aspect]["http_status"] = status;
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "debug_targets")
+    {
+        // The CPUs a debugger can name now (GET /debug/targets): {selected, targets}
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/debug/targets"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                acc[aspect] = std::move(body);
+                if (status != 200)
+                    acc[aspect]["http_status"] = status;
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "timeline")
+    {
+        // The twin timeline (twintimeline.h): a card lane named by `cpu` (gs | ms), else the first
+        std::string path = Endpoint(id, "/debug/timeline") + "?client=mcp";
+        if (cpu == "gs" || cpu == "ms")
+            path += "&cpu=" + cpu;
+        steps.push_back([&caller, path, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", path, nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                acc[aspect] = std::move(body);
+                if (status != 200)
+                    acc[aspect]["http_status"] = status;
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "snapshot")
+    {
+        // One coherent picture (GET /debug/snapshot): registers, previous registers, pages, stack,
+        // time, code from PC and the asked memory windows, read at one moment
+        // `cpu` gs / ms: the card CPU's snapshot (debug_cpu names it)
+        const std::string path = Endpoint(id, "/debug/snapshot") + "?disasm=" +
+                                 std::to_string(std::min(count, 100u)) + snapshotWindows +
+                                 (cpu.empty() ? std::string() : "&cpu=" + cpu);
+        steps.push_back([&caller, path, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", path, nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                acc[aspect] = std::move(body);
+                if (status != 200)
+                    acc[aspect]["http_status"] = status;
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "stack")
+    {
+        // Two chained calls: registers (for SP), then 32 bytes at SP decoded as words; `cpu` gs /
+        // ms: the card CPU's SP and view
+        const std::string cpuQuery = cpu.empty() ? std::string() : "cpu=" + cpu;
+        steps.push_back([&caller, id, aspect, cpu, cpuQuery](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/registers") + (cpuQuery.empty() ? std::string() : "?" + cpuQuery), nullptr, [&caller, id, aspect, cpu, cpuQuery, &acc, next](int status, Json::Value registers) mutable {
+                if (status != 200 || !registers.isObject() || !registers["special"].isObject())
+                {
+                    if (!cpu.empty())
+                        acc[aspect]["unavailable"] = registers["message"];
+                    next(true);
+                    return;
+                }
+                unsigned sp = registers["special"]["sp"].asUInt() & 0xFFFFu;
+                // format=full: the stack aspect machine-parses the byte
+                // array; the TD-3 hexdump default would drop data[]
+                std::string path = Endpoint(id, "/memory/" + std::to_string(sp)) + "?len=32&format=full" +
+                                   (cpuQuery.empty() ? std::string() : "&" + cpuQuery);
+                caller.Call("GET", path, nullptr, [sp, aspect, cpu, &acc, next](int memStatus, Json::Value memory) mutable {
+                    if (memStatus == 200 && memory["data"].isArray())
+                    {
+                        Json::Value stack;
+                        if (!cpu.empty())
+                            stack["cpu"] = cpu;
+                        stack["sp"] = sp;
+                        Json::Value words(Json::arrayValue);
+                        const Json::Value& data = memory["data"];
+                        for (Json::ArrayIndex i = 0; i + 1 < data.size(); i += 2)
+                        {
+                            Json::Value word;
+                            word["address"] = (sp + i) & 0xFFFFu;
+                            word["value"] = (data[i].asUInt() & 0xFFu) | ((data[i + 1].asUInt() & 0xFFu) << 8);
+                            words.append(word);
+                        }
+                        stack["words"] = words;
+                        acc[aspect] = std::move(stack);
+                    }
+                    next(true);
+                });
+            });
+        });
+    }
+    else if (aspect == "screen_ocr")
+    {
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/capture/ocr"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "screen_image")
+    {
+        steps.push_back([&caller, id, aspect, includeImage](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/capture/screen"), nullptr, [aspect, includeImage, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200)
+                {
+                    if (!includeImage && body.isMember("data"))
+                    {
+                        Json::Value meta = body;
+                        std::string sizeNote = "Set include_image:true to receive the base64 payload.";
+                        meta["_note"] = sizeNote;
+                        meta.removeMember("data");
+                        acc[aspect] = std::move(meta);
+                    }
+                    else
+                    {
+                        acc[aspect] = std::move(body);
+                    }
+                }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "screen_digest")
+    {
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/state/screen/digest"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "screen" || aspect == "screen_flash")
+    {
+        // Screen state (verbose: per-screen RAM page + Z80 mapping, #7FFD) and FLASH timing
+        const std::string path = aspect == "screen" ? "/state/screen?verbose=true" : "/state/screen/flash";
+        steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "audio_mixer")
+    {
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/audio/mixer"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "video_changes")
+    {
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/video/changes"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "video_layout" || aspect == "video_text")
+    {
+        // Video debug translation (PLAN #42): the mode's layers / the exact text of a text mode.
+        // Pixel sources and byte -> pixels take arguments: GET /video/pixel, /video/address via invoke_api
+        const std::string path = aspect == "video_layout" ? "/video/layout" : "/video/text";
+        steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "screen_attributes")
+    {
+        // Per-cell ink/paper/bright/flash decoded from screen attribute memory
+        std::string path = "/state/screen/attributes";
+        if (hasScreenArg)
+            path += "?screen=" + std::to_string(screenArg);
+        steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "video")
+    {
+        // Video mode: resolution, color depth, EFF7 state for Pentagon 16col/HWMC modes, PROFIHR 512x240 for Profi
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/state/screen/mode"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "timing")
+    {
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/video/beam"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200)
+                {
+                    acc[aspect] = std::move(body);
+                    next(true);
+                }
+                else
+                {
+                    // Beam endpoint missing (older build) — still report model timing basics
+                    acc[aspect] = Json::Value();
+                    next(true);
+                }
+            });
+        });
+    }
+    else if (aspect == "rom")
+    {
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/state/memory/rom"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "fdc")
+    {
+        // Core DeviceState::Fdc via the WebAPI (WD1793, or the uPD765A on a +3); 404 = no disk controller
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/state/fdc"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "ide")
+    {
+        // Core DeviceState::Ide via the WebAPI; 404 = no IDE board
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/state/ide"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "cdaudio")
+    {
+        // Core CdAudioControl::State via the WebAPI (available false without a CD drive)
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/state/cdaudio"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "tsconf_tsu")
+    {
+        // Core DeviceState::TsConfTsu via the WebAPI; 404 = not a TS-Conf machine
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/state/tsconf/tsu"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "tsconf")
+    {
+        // Core DeviceState::TsConf via the WebAPI; 404 = not a TS-Conf machine
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/state/tsconf"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "next" || aspect == "next_regs" || aspect == "next_mmu" || aspect == "next_reg_journal" || aspect == "next_sd" || aspect == "next_divmmc" || aspect == "next_nmi" || aspect == "next_magic_port" || aspect == "next_audio" || aspect == "next_input" || aspect == "next_uart" ||
+             aspect == "next_dma" || aspect == "next_video" || aspect == "next_palette" || aspect == "next_ports" ||
+             aspect == "next_nextreg" || aspect == "next_copper" || aspect == "next_sprites" || aspect == "next_pixel")
+    {
+        // Core DeviceState::Next / NextRegs / NextMmu / NextRegJournalReport / NextDma / NextVideo / NextPalette / NextPorts /
+        // NextRegRead via the WebAPI ("available": false elsewhere)
+        const auto report = nrReports.find(aspect);
+        const std::string path = aspect == "next"            ? "/state/next"
+                                 : aspect == "next_regs"    ? "/state/next/regs"
+                                 : aspect == "next_reg_journal" ? "/state/next/reg-journal" + nrQuery
+                                 : aspect == "next_magic_port" ? "/state/next/magic-port" + (report != nrReports.end() ? report->second : std::string())
+                                 : aspect == "next_mmu"     ? "/state/next/mmu"
+                                                            : "/state/next/" + aspect.substr(5) + (report != nrReports.end() ? report->second : std::string());
+        steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "sprinter" || aspect == "sprinter_ports" || aspect == "sprinter_text" ||
+             aspect == "sprinter_video" || aspect == "sprinter_palette" || aspect == "sprinter_sound_ring" ||
+             aspect == "sprinter_bios" || aspect == "sprinter_zx_mode" || aspect == "sprinter_pld_journal")
+    {
+        // Core DeviceState::Sprinter / SprinterPortTable / SprinterText / SprinterVideo /
+        // SprinterPalette / SprinterSoundRing via the WebAPI; 404 = not a Sprinter
+        const std::string path = aspect == "sprinter"            ? "/state/sprinter"
+                                 : aspect == "sprinter_ports"    ? "/state/sprinter/ports"
+                                 : aspect == "sprinter_video"    ? "/state/sprinter/video?squares=0"
+                                 : aspect == "sprinter_palette"  ? "/state/sprinter/palette"
+                                 : aspect == "sprinter_sound_ring" ? "/state/sprinter/sound/ring"
+                                 : aspect == "sprinter_bios"     ? "/state/sprinter/bios"
+                                 : aspect == "sprinter_zx_mode"  ? "/state/sprinter/zx-mode"
+                                 : aspect == "sprinter_pld_journal" ? "/state/sprinter/pld-journal" + pldQuery
+                                                                 : "/state/sprinter/text";
+        steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "memory_region")
+    {
+        // Core DeviceState::MemoryRegionRead via the WebAPI; 404 / 400 = no such region or range
+        const std::string path = "/memory/region/" + region + "?offset=" + std::to_string(address) +
+                                 "&length=" + std::to_string(size) + "&format=hex";
+        steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "monitor")
+    {
+        // monitoring::Call `all` for this instance: the process and the instance's values
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", "/api/v1/monitor?instance=" + UrlEncodeSegment(id), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "devices")
+    {
+        // Core DeviceState::Catalog via the WebAPI: the state reports this machine has
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/state/devices"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "execution")
+    {
+        // Core DeviceState::Execution via the WebAPI: the execution arbiter
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/state/execution"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "rtc")
+    {
+        // Core DeviceState::Rtc via the WebAPI; 404 = no CMOS clock
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/state/rtc"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "profi")
+    {
+        // Core DeviceState::ProfiPeripherals via the WebAPI; 404 = not a ZX Profi
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/state/profi"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "isa")
+    {
+        // Core DeviceState::Isa via the WebAPI; 404 = no ISA slots
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/state/isa"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "network")
+    {
+        // Core DeviceState::Network via the WebAPI; available=false without an adapter
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/state/network"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "interrupts")
+    {
+        // Core DeviceState::Interrupts via the WebAPI
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/state/interrupts"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "contention")
+    {
+        // Core DeviceState::Contention via the WebAPI
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/state/contention"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "mouse")
+    {
+        // /mouse/status: fitment + counters + the routing answer (fitted vs
+        // shadowed by TR-DOS / registered peripherals - design Q4)
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/mouse/status"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "paging")
+    {
+        // /state/paging: tagged paging latches + bank table (P1-2 design)
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/state/paging"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "ports")
+    {
+        // /ports: static port map with semantic tags + latch bindings
+        // and the live routing flags (P1-5 + tagged registry)
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/ports"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "audio_ay" || aspect == "audio_fm")
+    {
+        // Overview first, then every chip's full report (core DeviceState::AyChip / FmChip)
+        const std::string base = aspect == "audio_ay" ? "/state/audio/ay" : "/state/audio/fm";
+        steps.push_back([&caller, id, aspect, base](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, base), nullptr, [&caller, id, aspect, base, &acc, next](int status, Json::Value body) mutable {
+                if (status != 200)
+                {
+                    acc[aspect] = Json::Value(Json::objectValue);
+                    acc[aspect]["available"] = false;
+                    acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable");
+                    next(true);
+                    return;
+                }
+                Json::Value overview = std::move(body);
+                const unsigned count = overview.isMember("chips") && overview["chips"].isArray() ? overview["chips"].size() : 0u;
+                acc[aspect] = std::move(overview);
+                acc[aspect]["chip_details"] = Json::Value(Json::arrayValue);
+                // Fetch chips sequentially (0..count-1)
+                auto fetch = std::make_shared<std::function<void(unsigned)>>();
+                // Weak self-reference, the pending call holds it (BUGS.md 2026-10-11 #7)
+                *fetch = [&caller, id, aspect, base, &acc, next, count,
+                          weakSelf = std::weak_ptr<std::function<void(unsigned)>>(fetch)](unsigned index) {
+                    if (index >= count) { next(true); return; }
+                    const auto fetch = weakSelf.lock();
+                    caller.Call("GET", Endpoint(id, base + "/" + std::to_string(index)), nullptr,
+                                [aspect, &acc, index, fetch](int st, Json::Value detail) mutable {
+                                    if (st == 200) acc[aspect]["chip_details"].append(std::move(detail));
+                                    (*fetch)(index + 1);
+                                });
+                };
+                (*fetch)(0);
+            });
+        });
+    }
+    else if (aspect == "ttd")
+    {
+        // TTD session: GET /ttd/status, then GET /ttd/position merged
+        // in as "position" (skipped when the engine is not compiled in)
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/ttd/status"), nullptr, [&caller, id, aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status != 200)
+                {
+                    next(true);
+                    return;
+                }
+                const bool available = body["ttd_available"].asBool();
+                acc[aspect] = std::move(body);
+                if (!available)
+                {
+                    next(true);
+                    return;
+                }
+                caller.Call("GET", Endpoint(id, "/ttd/position"), nullptr, [aspect, &acc, next](int posStatus, Json::Value position) mutable {
+                    if (posStatus == 200)
+                    {
+                        acc[aspect]["position"] = std::move(position);
+                    }
+                    next(true);
+                });
+            });
+        });
+    }
+    else if (aspect == "audio_gs")
+    {
+        // GS card state via the WebAPI (GS design §10.1);
+        // 404 = no GS fitted ([SOUND] GSType selects the card)
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/state/audio/gs"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "audio_gs_stats" || aspect.rfind("audio_gs_stats.", 0) == 0)
+    {
+        // The GS slot's statistics via the WebAPI (gsslotstats.h); the server waits for a frame end
+        const std::string path = "/state/audio/gs/stats" +
+                                 (aspect.size() > 14 ? "/" + aspect.substr(15) : std::string()) +
+                                 nrReports.at("audio_gs_stats");
+        steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "audio_gs_zxdma" || aspect == "audio_gs_profile" || aspect == "audio_gs_events")
+    {
+        // The NeoGS ZX-DMA trace (gszxdmatrace.h; 404 without a NeoGS), the card CPU's profiler and
+        // frame map (gsprofilereport.h; 404 without a card CPU) via the WebAPI
+        const std::string path = "/state/audio/gs/" + aspect.substr(9) + nrReports.at(aspect);
+        steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "audio_gs_firmware" || aspect.rfind("audio_gs_firmware.", 0) == 0 ||
+             aspect == "audio_gs_firmware_profiles")
+    {
+        // The firmware objects through the profile via the WebAPI (gsfirmwareobjects.h)
+        std::string path = "/state/audio/gs/firmware/profiles";
+        if (aspect != "audio_gs_firmware_profiles")
+        {
+            std::string query = nrReports.at("audio_gs_firmware");
+            if (aspect.size() > 17)
+                query += (query.empty() ? "?" : "&") + std::string("object=") + aspect.substr(18);
+            path = "/state/audio/gs/firmware" + query;
+        }
+        steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "boards" || aspect.rfind("board.", 0) == 0)
+    {
+        // Device boards via the WebAPI (core DebugBoards); a missing board answers 404 with the list
+        const std::string path = aspect == "boards" ? "/debug/boards" : "/debug/boards/" + aspect.substr(6);
+        steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "audio_moonsound" || aspect == "audio_opl4_fm" || aspect == "audio_opl4_pcm")
+    {
+        // MoonSound via the WebAPI (DeviceState::MoonSound*); 404 = not fitted
+        const std::string path = aspect == "audio_opl4_fm"    ? "/state/audio/moonsound/fm"
+                                 : aspect == "audio_opl4_pcm" ? "/state/audio/moonsound/pcm"
+                                                              : "/state/audio/moonsound";
+        steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "audio_multisound" || aspect == "audio_midi" || aspect == "audio_wildsound")
+    {
+        // ZX-MultiSound / its MIDI synthesizer / the Sprinter's Wild Sound via the WebAPI
+        // (DeviceState::MultiSound / Midi / WildSound); 404 = not fitted
+        const std::string path = aspect == "audio_midi"        ? "/state/audio/midi"
+                                 : aspect == "audio_wildsound" ? "/state/audio/wildsound"
+                                                               : "/state/audio/multisound";
+        steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "slots")
+    {
+        // The slot report via the WebAPI (SlotControl list = DeviceState::Slots)
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/slots"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+    else if (aspect == "audio_covox")
+    {
+        // Covox / SoundDrive via the WebAPI (DeviceState::Covox); 404 = not fitted
+        steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
+            caller.Call("GET", Endpoint(id, "/state/audio/covox"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
+                if (status == 200) acc[aspect] = std::move(body);
+                else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
+                next(true);
+            });
+        });
+    }
+}
+
 } // namespace
 
 void RegisterInspectState(ToolRegistry& registry)
@@ -644,9 +3128,28 @@ void RegisterInspectState(ToolRegistry& registry)
             // The CPU of the register, memory, code and breakpoint aspects (the routes' ?cpu=); its refusal is shown
             const std::string cpu = args.isMember("cpu") && args["cpu"].isString() ? args["cpu"].asString() : std::string();
 
+            InspectQuery query;
+            query.address = address;
+            query.hasAddress = hasAddress;
+            query.size = size;
+            query.count = count;
+            query.includeImage = includeImage;
+            query.format = format;
+            query.view = view;
+            query.minRun = minRun;
+            query.maxBlocks = maxBlocks;
+            query.hasScreenArg = hasScreenArg;
+            query.screenArg = screenArg;
+            query.region = region;
+            query.pldQuery = pldQuery;
+            query.nrQuery = nrQuery;
+            query.nrReports = nrReports;
+            query.snapshotWindows = snapshotWindows;
+            query.cpu = cpu;
+
             TargetResolver::ResolveFromArgs(
                 args, caller,
-                [aspects, address, hasAddress, size, count, includeImage, format, view, minRun, maxBlocks, hasScreenArg, screenArg, region, pldQuery, nrQuery, nrReports, snapshotWindows, cpu, &caller, done, progress](
+                [aspects, query, &caller, done, progress](
                     bool ok, const std::string& idOrError) {
                     if (!ok)
                     {
@@ -658,748 +3161,7 @@ void RegisterInspectState(ToolRegistry& registry)
                     // Build one series step per aspect
                     std::vector<SeriesStep> steps;
                     for (const std::string& aspect : aspects)
-                    {
-                        if (aspect == "machine")
-                        {
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "registers" || aspect == "breakpoints" || aspect == "memory_banks")
-                        {
-                            // memory_banks of a card CPU: its windows and page counts (GET /memory/info?cpu=)
-                            const bool cardBanks = aspect == "memory_banks" && !cpu.empty() && cpu != "main";
-                            std::string suffix = aspect == "registers" ? "/registers"
-                                                 : aspect == "breakpoints" ? "/breakpoints"
-                                                 : cardBanks ? "/memory/info" : "/state/memory";
-                            const std::string cpuQuery =
-                                cpu.empty() || (aspect == "memory_banks" && !cardBanks) ? std::string() : "?cpu=" + cpu;
-                            steps.push_back([&caller, id, aspect, suffix, cpuQuery](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, suffix + cpuQuery), nullptr, [&caller, id, aspect, cpuQuery, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else if (!cpuQuery.empty()) acc[aspect]["unavailable"] = body["message"];
-                                    if (aspect != "breakpoints" || !acc[aspect].isObject())
-                                    {
-                                        next(true);
-                                        return;
-                                    }
-                                    // The breakpoints' groups (name, total, active, ids) beside the list: within this
-                                    // aspect's one step (the progress reports one label per step)
-                                    caller.Call("GET", Endpoint(id, "/breakpoints/groups" + cpuQuery), nullptr, [aspect, &acc, next](int groupsStatus, Json::Value groups) mutable {
-                                        if (groupsStatus == 200) acc[aspect]["groups"] = groups["groups"];
-                                        next(true);
-                                    });
-                                });
-                            });
-                        }
-                        else if (aspect == "memory")
-                        {
-                            steps.push_back([&caller, id, aspect, address, size, format, cpu](Json::Value& acc, std::function<void(bool)> next) {
-                                std::string path = Endpoint(id, "/memory/" + std::to_string(address)) + "?len=" + std::to_string(size) +
-                                                   "&format=" + format + (cpu.empty() ? std::string() : "&cpu=" + cpu);
-                                caller.Call("GET", path, nullptr, [aspect, cpu, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else if (!cpu.empty()) acc[aspect]["unavailable"] = body["message"];
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "memory_map")
-                        {
-                            steps.push_back([&caller, id, aspect, view, minRun, maxBlocks, cpu](Json::Value& acc, std::function<void(bool)> next) {
-                                std::string path = Endpoint(id, "/memory/map") + "?view=" + view + "&min_run=" + std::to_string(minRun) +
-                                                   "&max_blocks=" + std::to_string(maxBlocks) + (cpu.empty() ? std::string() : "&cpu=" + cpu);
-                                caller.Call("GET", path, nullptr, [aspect, cpu, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else if (!cpu.empty()) acc[aspect]["unavailable"] = body["message"];
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "disasm")
-                        {
-                            steps.push_back([&caller, id, aspect, address, hasAddress, count, cpu](Json::Value& acc, std::function<void(bool)> next) {
-                                std::string path = Endpoint(id, "/disasm") + "?count=" + std::to_string(count);
-                                if (hasAddress)
-                                {
-                                    path += "&address=" + std::to_string(address);
-                                }
-                                if (!cpu.empty())
-                                    path += "&cpu=" + cpu;
-                                caller.Call("GET", path, nullptr, [aspect, cpu, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else if (!cpu.empty()) acc[aspect]["unavailable"] = body["message"];
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "pchist")
-                        {
-                            // A card CPU is refused (the PC history is the main CPU's: 400 not_supported)
-                            const std::string path = Endpoint(id, "/debug/pchist") + "?depth=" +
-                                                     std::to_string(std::min(count, 1024u)) +
-                                                     (cpu.empty() ? std::string() : "&cpu=" + cpu);
-                            steps.push_back([&caller, path, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", path, nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    acc[aspect] = std::move(body);
-                                    if (status != 200)
-                                        acc[aspect]["http_status"] = status;
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "debug_targets")
-                        {
-                            // The CPUs a debugger can name now (GET /debug/targets): {selected, targets}
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/debug/targets"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    acc[aspect] = std::move(body);
-                                    if (status != 200)
-                                        acc[aspect]["http_status"] = status;
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "timeline")
-                        {
-                            // The twin timeline (twintimeline.h): a card lane named by `cpu` (gs | ms), else the first
-                            std::string path = Endpoint(id, "/debug/timeline") + "?client=mcp";
-                            if (cpu == "gs" || cpu == "ms")
-                                path += "&cpu=" + cpu;
-                            steps.push_back([&caller, path, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", path, nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    acc[aspect] = std::move(body);
-                                    if (status != 200)
-                                        acc[aspect]["http_status"] = status;
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "snapshot")
-                        {
-                            // One coherent picture (GET /debug/snapshot): registers, previous registers, pages, stack,
-                            // time, code from PC and the asked memory windows, read at one moment
-                            // `cpu` gs / ms: the card CPU's snapshot (debug_cpu names it)
-                            const std::string path = Endpoint(id, "/debug/snapshot") + "?disasm=" +
-                                                     std::to_string(std::min(count, 100u)) + snapshotWindows +
-                                                     (cpu.empty() ? std::string() : "&cpu=" + cpu);
-                            steps.push_back([&caller, path, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", path, nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    acc[aspect] = std::move(body);
-                                    if (status != 200)
-                                        acc[aspect]["http_status"] = status;
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "stack")
-                        {
-                            // Two chained calls: registers (for SP), then 32 bytes at SP decoded as words; `cpu` gs /
-                            // ms: the card CPU's SP and view
-                            const std::string cpuQuery = cpu.empty() ? std::string() : "cpu=" + cpu;
-                            steps.push_back([&caller, id, aspect, cpu, cpuQuery](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/registers") + (cpuQuery.empty() ? std::string() : "?" + cpuQuery), nullptr, [&caller, id, aspect, cpu, cpuQuery, &acc, next](int status, Json::Value registers) mutable {
-                                    if (status != 200 || !registers.isObject() || !registers["special"].isObject())
-                                    {
-                                        if (!cpu.empty())
-                                            acc[aspect]["unavailable"] = registers["message"];
-                                        next(true);
-                                        return;
-                                    }
-                                    unsigned sp = registers["special"]["sp"].asUInt() & 0xFFFFu;
-                                    // format=full: the stack aspect machine-parses the byte
-                                    // array; the TD-3 hexdump default would drop data[]
-                                    std::string path = Endpoint(id, "/memory/" + std::to_string(sp)) + "?len=32&format=full" +
-                                                       (cpuQuery.empty() ? std::string() : "&" + cpuQuery);
-                                    caller.Call("GET", path, nullptr, [sp, aspect, cpu, &acc, next](int memStatus, Json::Value memory) mutable {
-                                        if (memStatus == 200 && memory["data"].isArray())
-                                        {
-                                            Json::Value stack;
-                                            if (!cpu.empty())
-                                                stack["cpu"] = cpu;
-                                            stack["sp"] = sp;
-                                            Json::Value words(Json::arrayValue);
-                                            const Json::Value& data = memory["data"];
-                                            for (Json::ArrayIndex i = 0; i + 1 < data.size(); i += 2)
-                                            {
-                                                Json::Value word;
-                                                word["address"] = (sp + i) & 0xFFFFu;
-                                                word["value"] = (data[i].asUInt() & 0xFFu) | ((data[i + 1].asUInt() & 0xFFu) << 8);
-                                                words.append(word);
-                                            }
-                                            stack["words"] = words;
-                                            acc[aspect] = std::move(stack);
-                                        }
-                                        next(true);
-                                    });
-                                });
-                            });
-                        }
-                        else if (aspect == "screen_ocr")
-                        {
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/capture/ocr"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "screen_image")
-                        {
-                            steps.push_back([&caller, id, aspect, includeImage](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/capture/screen"), nullptr, [aspect, includeImage, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200)
-                                    {
-                                        if (!includeImage && body.isMember("data"))
-                                        {
-                                            Json::Value meta = body;
-                                            std::string sizeNote = "Set include_image:true to receive the base64 payload.";
-                                            meta["_note"] = sizeNote;
-                                            meta.removeMember("data");
-                                            acc[aspect] = std::move(meta);
-                                        }
-                                        else
-                                        {
-                                            acc[aspect] = std::move(body);
-                                        }
-                                    }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "screen_digest")
-                        {
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/state/screen/digest"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "screen" || aspect == "screen_flash")
-                        {
-                            // Screen state (verbose: per-screen RAM page + Z80 mapping, #7FFD) and FLASH timing
-                            const std::string path = aspect == "screen" ? "/state/screen?verbose=true" : "/state/screen/flash";
-                            steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "audio_mixer")
-                        {
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/audio/mixer"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "video_changes")
-                        {
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/video/changes"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "video_layout" || aspect == "video_text")
-                        {
-                            // Video debug translation (PLAN #42): the mode's layers / the exact text of a text mode.
-                            // Pixel sources and byte -> pixels take arguments: GET /video/pixel, /video/address via invoke_api
-                            const std::string path = aspect == "video_layout" ? "/video/layout" : "/video/text";
-                            steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "screen_attributes")
-                        {
-                            // Per-cell ink/paper/bright/flash decoded from screen attribute memory
-                            std::string path = "/state/screen/attributes";
-                            if (hasScreenArg)
-                                path += "?screen=" + std::to_string(screenArg);
-                            steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "video")
-                        {
-                            // Video mode: resolution, color depth, EFF7 state for Pentagon 16col/HWMC modes, PROFIHR 512x240 for Profi
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/state/screen/mode"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "timing")
-                        {
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/video/beam"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200)
-                                    {
-                                        acc[aspect] = std::move(body);
-                                        next(true);
-                                    }
-                                    else
-                                    {
-                                        // Beam endpoint missing (older build) — still report model timing basics
-                                        acc[aspect] = Json::Value();
-                                        next(true);
-                                    }
-                                });
-                            });
-                        }
-                        else if (aspect == "rom")
-                        {
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/state/memory/rom"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "fdc")
-                        {
-                            // Core DeviceState::Fdc via the WebAPI (WD1793, or the uPD765A on a +3); 404 = no disk controller
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/state/fdc"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "ide")
-                        {
-                            // Core DeviceState::Ide via the WebAPI; 404 = no IDE board
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/state/ide"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "cdaudio")
-                        {
-                            // Core CdAudioControl::State via the WebAPI (available false without a CD drive)
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/state/cdaudio"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "tsconf_tsu")
-                        {
-                            // Core DeviceState::TsConfTsu via the WebAPI; 404 = not a TS-Conf machine
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/state/tsconf/tsu"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "tsconf")
-                        {
-                            // Core DeviceState::TsConf via the WebAPI; 404 = not a TS-Conf machine
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/state/tsconf"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "next" || aspect == "next_regs" || aspect == "next_mmu" || aspect == "next_reg_journal" || aspect == "next_sd" || aspect == "next_divmmc" || aspect == "next_nmi" || aspect == "next_magic_port" || aspect == "next_audio" || aspect == "next_input" || aspect == "next_uart" ||
-                                 aspect == "next_dma" || aspect == "next_video" || aspect == "next_palette" || aspect == "next_ports" ||
-                                 aspect == "next_nextreg" || aspect == "next_copper" || aspect == "next_sprites" || aspect == "next_pixel")
-                        {
-                            // Core DeviceState::Next / NextRegs / NextMmu / NextRegJournalReport / NextDma / NextVideo / NextPalette / NextPorts /
-                            // NextRegRead via the WebAPI ("available": false elsewhere)
-                            const auto report = nrReports.find(aspect);
-                            const std::string path = aspect == "next"            ? "/state/next"
-                                                     : aspect == "next_regs"    ? "/state/next/regs"
-                                                     : aspect == "next_reg_journal" ? "/state/next/reg-journal" + nrQuery
-                                                     : aspect == "next_magic_port" ? "/state/next/magic-port" + (report != nrReports.end() ? report->second : std::string())
-                                                     : aspect == "next_mmu"     ? "/state/next/mmu"
-                                                                                : "/state/next/" + aspect.substr(5) + (report != nrReports.end() ? report->second : std::string());
-                            steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "sprinter" || aspect == "sprinter_ports" || aspect == "sprinter_text" ||
-                                 aspect == "sprinter_video" || aspect == "sprinter_palette" || aspect == "sprinter_sound_ring" ||
-                                 aspect == "sprinter_bios" || aspect == "sprinter_zx_mode" || aspect == "sprinter_pld_journal")
-                        {
-                            // Core DeviceState::Sprinter / SprinterPortTable / SprinterText / SprinterVideo /
-                            // SprinterPalette / SprinterSoundRing via the WebAPI; 404 = not a Sprinter
-                            const std::string path = aspect == "sprinter"            ? "/state/sprinter"
-                                                     : aspect == "sprinter_ports"    ? "/state/sprinter/ports"
-                                                     : aspect == "sprinter_video"    ? "/state/sprinter/video?squares=0"
-                                                     : aspect == "sprinter_palette"  ? "/state/sprinter/palette"
-                                                     : aspect == "sprinter_sound_ring" ? "/state/sprinter/sound/ring"
-                                                     : aspect == "sprinter_bios"     ? "/state/sprinter/bios"
-                                                     : aspect == "sprinter_zx_mode"  ? "/state/sprinter/zx-mode"
-                                                     : aspect == "sprinter_pld_journal" ? "/state/sprinter/pld-journal" + pldQuery
-                                                                                     : "/state/sprinter/text";
-                            steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "memory_region")
-                        {
-                            // Core DeviceState::MemoryRegionRead via the WebAPI; 404 / 400 = no such region or range
-                            const std::string path = "/memory/region/" + region + "?offset=" + std::to_string(address) +
-                                                     "&length=" + std::to_string(size) + "&format=hex";
-                            steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "monitor")
-                        {
-                            // monitoring::Call `all` for this instance: the process and the instance's values
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", "/api/v1/monitor?instance=" + UrlEncodeSegment(id), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "devices")
-                        {
-                            // Core DeviceState::Catalog via the WebAPI: the state reports this machine has
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/state/devices"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "execution")
-                        {
-                            // Core DeviceState::Execution via the WebAPI: the execution arbiter
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/state/execution"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "rtc")
-                        {
-                            // Core DeviceState::Rtc via the WebAPI; 404 = no CMOS clock
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/state/rtc"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "profi")
-                        {
-                            // Core DeviceState::ProfiPeripherals via the WebAPI; 404 = not a ZX Profi
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/state/profi"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "isa")
-                        {
-                            // Core DeviceState::Isa via the WebAPI; 404 = no ISA slots
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/state/isa"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "network")
-                        {
-                            // Core DeviceState::Network via the WebAPI; available=false without an adapter
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/state/network"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "interrupts")
-                        {
-                            // Core DeviceState::Interrupts via the WebAPI
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/state/interrupts"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "contention")
-                        {
-                            // Core DeviceState::Contention via the WebAPI
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/state/contention"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "mouse")
-                        {
-                            // /mouse/status: fitment + counters + the routing answer (fitted vs
-                            // shadowed by TR-DOS / registered peripherals - design Q4)
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/mouse/status"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "paging")
-                        {
-                            // /state/paging: tagged paging latches + bank table (P1-2 design)
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/state/paging"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "ports")
-                        {
-                            // /ports: static port map with semantic tags + latch bindings
-                            // and the live routing flags (P1-5 + tagged registry)
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/ports"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "audio_ay" || aspect == "audio_fm")
-                        {
-                            // Overview first, then every chip's full report (core DeviceState::AyChip / FmChip)
-                            const std::string base = aspect == "audio_ay" ? "/state/audio/ay" : "/state/audio/fm";
-                            steps.push_back([&caller, id, aspect, base](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, base), nullptr, [&caller, id, aspect, base, &acc, next](int status, Json::Value body) mutable {
-                                    if (status != 200)
-                                    {
-                                        acc[aspect] = Json::Value(Json::objectValue);
-                                        acc[aspect]["available"] = false;
-                                        acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable");
-                                        next(true);
-                                        return;
-                                    }
-                                    Json::Value overview = std::move(body);
-                                    const unsigned count = overview.isMember("chips") && overview["chips"].isArray() ? overview["chips"].size() : 0u;
-                                    acc[aspect] = std::move(overview);
-                                    acc[aspect]["chip_details"] = Json::Value(Json::arrayValue);
-                                    // Fetch chips sequentially (0..count-1)
-                                    auto fetch = std::make_shared<std::function<void(unsigned)>>();
-                                    // Weak self-reference, the pending call holds it (BUGS.md 2026-10-11 #7)
-                                    *fetch = [&caller, id, aspect, base, &acc, next, count,
-                                              weakSelf = std::weak_ptr<std::function<void(unsigned)>>(fetch)](unsigned index) {
-                                        if (index >= count) { next(true); return; }
-                                        const auto fetch = weakSelf.lock();
-                                        caller.Call("GET", Endpoint(id, base + "/" + std::to_string(index)), nullptr,
-                                                    [aspect, &acc, index, fetch](int st, Json::Value detail) mutable {
-                                                        if (st == 200) acc[aspect]["chip_details"].append(std::move(detail));
-                                                        (*fetch)(index + 1);
-                                                    });
-                                    };
-                                    (*fetch)(0);
-                                });
-                            });
-                        }
-                        else if (aspect == "ttd")
-                        {
-                            // TTD session: GET /ttd/status, then GET /ttd/position merged
-                            // in as "position" (skipped when the engine is not compiled in)
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/ttd/status"), nullptr, [&caller, id, aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status != 200)
-                                    {
-                                        next(true);
-                                        return;
-                                    }
-                                    const bool available = body["ttd_available"].asBool();
-                                    acc[aspect] = std::move(body);
-                                    if (!available)
-                                    {
-                                        next(true);
-                                        return;
-                                    }
-                                    caller.Call("GET", Endpoint(id, "/ttd/position"), nullptr, [aspect, &acc, next](int posStatus, Json::Value position) mutable {
-                                        if (posStatus == 200)
-                                        {
-                                            acc[aspect]["position"] = std::move(position);
-                                        }
-                                        next(true);
-                                    });
-                                });
-                            });
-                        }
-                        else if (aspect == "audio_gs")
-                        {
-                            // GS card state via the WebAPI (GS design §10.1);
-                            // 404 = no GS fitted ([SOUND] GSType selects the card)
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/state/audio/gs"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "audio_gs_stats" || aspect.rfind("audio_gs_stats.", 0) == 0)
-                        {
-                            // The GS slot's statistics via the WebAPI (gsslotstats.h); the server waits for a frame end
-                            const std::string path = "/state/audio/gs/stats" +
-                                                     (aspect.size() > 14 ? "/" + aspect.substr(15) : std::string()) +
-                                                     nrReports.at("audio_gs_stats");
-                            steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "audio_gs_zxdma" || aspect == "audio_gs_profile" || aspect == "audio_gs_events")
-                        {
-                            // The NeoGS ZX-DMA trace (gszxdmatrace.h; 404 without a NeoGS), the card CPU's profiler and
-                            // frame map (gsprofilereport.h; 404 without a card CPU) via the WebAPI
-                            const std::string path = "/state/audio/gs/" + aspect.substr(9) + nrReports.at(aspect);
-                            steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "audio_gs_firmware" || aspect.rfind("audio_gs_firmware.", 0) == 0 ||
-                                 aspect == "audio_gs_firmware_profiles")
-                        {
-                            // The firmware objects through the profile via the WebAPI (gsfirmwareobjects.h)
-                            std::string path = "/state/audio/gs/firmware/profiles";
-                            if (aspect != "audio_gs_firmware_profiles")
-                            {
-                                std::string query = nrReports.at("audio_gs_firmware");
-                                if (aspect.size() > 17)
-                                    query += (query.empty() ? "?" : "&") + std::string("object=") + aspect.substr(18);
-                                path = "/state/audio/gs/firmware" + query;
-                            }
-                            steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "boards" || aspect.rfind("board.", 0) == 0)
-                        {
-                            // Device boards via the WebAPI (core DebugBoards); a missing board answers 404 with the list
-                            const std::string path = aspect == "boards" ? "/debug/boards" : "/debug/boards/" + aspect.substr(6);
-                            steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "audio_moonsound" || aspect == "audio_opl4_fm" || aspect == "audio_opl4_pcm")
-                        {
-                            // MoonSound via the WebAPI (DeviceState::MoonSound*); 404 = not fitted
-                            const std::string path = aspect == "audio_opl4_fm"    ? "/state/audio/moonsound/fm"
-                                                     : aspect == "audio_opl4_pcm" ? "/state/audio/moonsound/pcm"
-                                                                                  : "/state/audio/moonsound";
-                            steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "audio_multisound" || aspect == "audio_midi" || aspect == "audio_wildsound")
-                        {
-                            // ZX-MultiSound / its MIDI synthesizer / the Sprinter's Wild Sound via the WebAPI
-                            // (DeviceState::MultiSound / Midi / WildSound); 404 = not fitted
-                            const std::string path = aspect == "audio_midi"        ? "/state/audio/midi"
-                                                     : aspect == "audio_wildsound" ? "/state/audio/wildsound"
-                                                                                   : "/state/audio/multisound";
-                            steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "slots")
-                        {
-                            // The slot report via the WebAPI (SlotControl list = DeviceState::Slots)
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/slots"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                        else if (aspect == "audio_covox")
-                        {
-                            // Covox / SoundDrive via the WebAPI (DeviceState::Covox); 404 = not fitted
-                            steps.push_back([&caller, id, aspect](Json::Value& acc, std::function<void(bool)> next) {
-                                caller.Call("GET", Endpoint(id, "/state/audio/covox"), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
-                                    if (status == 200) acc[aspect] = std::move(body);
-                                    else { acc[aspect] = Json::Value(Json::objectValue); acc[aspect]["available"] = false; acc[aspect]["description"] = body.isMember("message") ? body["message"] : Json::Value("unavailable"); }
-                                    next(true);
-                                });
-                            });
-                        }
-                    }
+                        AddInspectStep(steps, aspect, query, caller, id);
 
                     RunSeries(ReportSeriesProgress(std::move(steps), progress, aspects), [aspects, done, id](Json::Value acc) {
                         std::ostringstream out;
@@ -1420,1639 +3182,13 @@ void RegisterInspectState(ToolRegistry& registry)
                             }
                             if (value.isMember("cpu") && value["cpu"].isString() && aspect != "timeline")  // both lanes
                                 out << "\n[" << aspect << "] cpu " << value["cpu"].asString() << ":";
-                            if (aspect == "registers")
-                            {
-                                out << "\n[registers] " << FormatRegisters(value, true);
-                            }
-                            else if (aspect == "memory_map" && value.isMember("windows"))
-                            {
-                                out << "\n[memory_map] the CPU's windows:";
-                                for (const Json::Value& window : value["windows"])
-                                {
-                                    out << "\n  " << Hex16(window["start"].asUInt()) << " " << window["kind"].asString();
-                                    if (window.isMember("page"))
-                                        out << " page " << window["page"].asUInt();
-                                }
-                            }
-                            else if (aspect == "disasm" && value["instructions"].isArray())
-                            {
-                                out << "\n[disasm] " << value["instructions"].size() << " instruction(s) at "
-                                    << Hex16(value["address"].asUInt()) << "\n" << FormatDisasmListing(value);
-                            }
-                            else if (aspect == "screen_ocr")
-                            {
-                                // The whole screen as a block (24 x 32 on the ZX screen, ~800 characters): an agent may see
-                                // only this text. A text mode bigger than the cap says where the rest is
-                                static constexpr size_t kOcrTextCap = 4096;
-                                std::string text = value["text"].asString();
-                                while (!text.empty() && text.back() == '\n')
-                                    text.pop_back();
-                                // Trailing blanks of each row carry nothing (a ZX screen is 24 rows of 32 cells: ~800
-                                // characters, mostly spaces); the rows stay, so row numbers do
-                                {
-                                    std::string trimmed;
-                                    trimmed.reserve(text.size());
-                                    size_t start = 0;
-                                    while (start <= text.size())
-                                    {
-                                        size_t end = text.find('\n', start);
-                                        if (end == std::string::npos)
-                                            end = text.size();
-                                        size_t last = end;
-                                        while (last > start && text[last - 1] == ' ')
-                                            --last;
-                                        trimmed.append(text, start, last - start);
-                                        if (end < text.size())
-                                            trimmed += '\n';
-                                        start = end + 1;
-                                    }
-                                    text = std::move(trimmed);
-                                }
-                                // The menu bar (highlighted_rows): "> " before its row, "  " before the others
-                                const Json::Value& highlighted = value["highlighted_rows"];
-                                if (highlighted.isArray() && !highlighted.empty())
-                                {
-                                    std::vector<bool> marked;
-                                    for (const Json::Value& row : highlighted)
-                                    {
-                                        const Json::UInt r = row.asUInt();
-                                        if (marked.size() <= r)
-                                            marked.resize(r + 1, false);
-                                        marked[r] = true;
-                                    }
-                                    std::string prefixed;
-                                    size_t row = 0, start = 0;
-                                    while (start <= text.size())
-                                    {
-                                        size_t end = text.find('\n', start);
-                                        if (end == std::string::npos)
-                                            end = text.size();
-                                        prefixed += (row < marked.size() && marked[row]) ? "> " : "  ";
-                                        prefixed += text.substr(start, end - start);
-                                        if (end < text.size())
-                                            prefixed += '\n';
-                                        start = end + 1;
-                                        row++;
-                                    }
-                                    text = prefixed;
-                                }
-                                const bool truncated = text.size() > kOcrTextCap;
-                                if (truncated)
-                                    text.resize(kOcrTextCap);
-                                out << "\n[screen_ocr]\n" << text;
-                                if (truncated)
-                                    out << "\n(truncated; response_format \"json\" gives the full text, screen_ocr.text)";
-                                if (value["screen_page"].isUInt() && value["screen_page"].asUInt() == 7)
-                                    out << "\n(the shadow screen: page 7)";
-                                const Json::Value& inverse = value["inverse"];
-                                if (inverse.isArray() && !inverse.empty())
-                                {
-                                    out << "\n(inverse text on row";
-                                    out << (inverse.size() > 1 ? "s" : "");
-                                    for (Json::ArrayIndex i = 0; i < inverse.size(); i++)
-                                        out << (i ? ", " : " ") << inverse[i]["row"].asUInt();
-                                    out << ")";
-                                }
-                            }
-                            else if (aspect == "memory")
-                            {
-                                out << "\n[memory] " << value["length"].asUInt() << " bytes at " << Hex16(value["address"].asUInt()) << ": ";
-                                if (value.isMember("hexdump"))
-                                {
-                                    // First two hexdump lines (32 bytes) keep the summary compact
-                                    const std::string dump = value["hexdump"].asString();
-                                    size_t cut = dump.find('\n');
-                                    cut = cut == std::string::npos ? dump.size() : dump.find('\n', cut + 1);
-                                    out << dump.substr(0, cut == std::string::npos ? dump.size() : cut);
-                                }
-                                else if (value.isMember("segments"))
-                                {
-                                    out << value["segments"].size() << " sparse segment(s), "
-                                        << value["non_zero"].asUInt() << " non-zero bytes";
-                                }
-                                else
-                                {
-                                    out << value["hex"].asString().substr(0, 96);
-                                }
-                            }
-                            else if (aspect == "snapshot" && value.isMember("regs"))
-                            {
-                                const Json::Value& special = value["regs"]["special"];
-                                char pc[8];
-                                std::snprintf(pc, sizeof(pc), "%04X", special["pc"].asUInt());
-                                out << "\n[snapshot] seq " << value["seq"].asUInt64() << ", " << value["state"].asString()
-                                    << " (read " << value["consistency"].asString() << "), last stop "
-                                    << value["pause"]["reason"].asString() << ", PC=" << pc << ", frame "
-                                    << value["time"]["frame"].asUInt64() << " t " << value["time"]["t"].asUInt64() << " of "
-                                    << value["time"]["frame_t"].asUInt64() << " (global t "
-                                    << value["time"]["frame"].asUInt64() * value["time"]["frame_t"].asUInt64() +
-                                           value["time"]["t"].asUInt64()
-                                    << "), " << value["disasm"].size() << " code line(s), " << value["memory"].size() << " memory window(s)";
-                            }
-                            else if (aspect == "pchist" && value.isMember("entries"))
-                            {
-                                out << "\n[pchist] " << value["entries"].size() << " of " << value["total"].asUInt64()
-                                    << (value["started_now"].asBool() ? " (recording started now)" : "") << ":";
-                                for (const Json::Value& entry : value["entries"])
-                                {
-                                    char item[24];
-                                    std::snprintf(item, sizeof(item), " %04X %s%u", entry["address"].asUInt(),
-                                                  entry["kind"].asString().c_str(), entry["page"].asUInt());
-                                    out << item;
-                                }
-                            }
-                            else if (aspect == "timeline" && value.isMember("text"))
-                                out << "\n[timeline]\n" << value["text"].asString();
-                            else if (aspect == "timeline" && value.isMember("message"))
-                                out << "\n[timeline] unavailable: " << value["message"].asString();
-                            else if (aspect == "snapshot" && value.isMember("message"))
-                                out << "\n[snapshot] refused: " << value["message"].asString();
-                            else if (aspect == "memory_map" && value.isMember("blocks"))
-                            {
-                                out << "\n[memory_map] " << value["model"].asString() << " " << value["view"].asString()
-                                    << " view: " << value["block_count"].asUInt() << " block(s), "
-                                    << value["non_zero_bytes"].asUInt() << "/" << value["total_size"].asUInt() << " non-zero bytes";
-                                const Json::Value& blocks = value["blocks"];
-                                for (Json::ArrayIndex i = 0; i < blocks.size() && i < 8; ++i)
-                                {
-                                    out << "\n  " << blocks[i]["address"].asString() << " " << blocks[i]["type"].asString() << " "
-                                        << blocks[i]["status"].asString() << ", size " << blocks[i]["size"].asUInt()
-                                        << ", non_zero " << blocks[i]["non_zero"].asUInt();
-                                    if (!blocks[i]["hash"].asString().empty())
-                                        out << ", hash " << blocks[i]["hash"].asString().substr(0, 8);
-                                }
-                                if (blocks.size() > 8)
-                                    out << "\n  ... " << (blocks.size() - 8) << " more block(s)";
-                            }
-                            else if (aspect == "stack" && value["words"].isArray())
-                            {
-                                out << "\n[stack] top of stack (SP=" << Hex16(value["sp"].asUInt()) << "): ";
-                                const Json::Value& words = value["words"];
-                                for (Json::ArrayIndex i = 0; i < words.size() && i < 6; ++i)
-                                {
-                                    if (i > 0) out << ", ";
-                                    out << Hex16(words[i]["value"].asUInt());
-                                }
-                            }
-                            else if (aspect == "breakpoints")
-                            {
-                                out << "\n[breakpoints] " << value["count"].asUInt() << " active";
-                            }
-                            else if (aspect == "screen_digest" && value.isMember("combined"))
-                            {
-                                out << "\n[screen_digest] " << value["combined"].asString();
-                            }
-                            else if (aspect == "interrupts")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[interrupts] " << value["description"].asString();
-                                else
-                                {
-                                    const Json::Value& r = value["missed_by_reason"];
-                                    out << "\n[interrupts] " << value["tracking"].asString() << ": raised " << value["raised"].asUInt64()
-                                        << ", accepted " << value["accepted"].asUInt64() << ", retriggered " << value["retriggered"].asUInt64()
-                                        << ", missed " << value["missed"].asUInt64() << " (di " << r["di"].asUInt64() << ", di_halt "
-                                        << r["di_halt"].asUInt64() << ", ei_shadow " << r["ei_shadow"].asUInt64() << ", iff1_set "
-                                        << r["iff1_set"].asUInt64() << ", nmi " << r["nmi"].asUInt64() << "), masked " << value["masked"].asUInt64();
-                                    if (value["latency"].isObject())
-                                        out << ", latency " << value["latency"]["min"].asUInt64() << ".." << value["latency"]["max"].asUInt64() << " T";
-                                }
-                            }
-                            else if (aspect == "contention")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[contention] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[contention] rule " << value["rule"].asString() << ", switch " << value["switch"].asString()
-                                        << (value["effective"].asBool() ? ", in effect" : ", not in effect") << ", interface "
-                                        << value["memory_interface"].asString() << ", io " << value["io_rule"].asString() << ", slots";
-                                    const Json::Value& slots = value["slots"];
-                                    for (Json::ArrayIndex i = 0; i < slots.size(); ++i)
-                                        out << " " << (slots[i]["contended"].asBool() ? "C" : "-");
-                                    if (value["even_m1"].asBool())
-                                        out << ", Even M1";
-                                    if (value.isMember("scorpion_turbo_logic"))
-                                        out << ", Turbo+ logic " << value["scorpion_turbo_logic"].asString();
-                                    if (value.isMember("atm710_turbo_waits"))
-                                        out << ", 7 MHz RAM waits " << value["atm710_turbo_waits"].asString();
-                                    if (value["statistics"].isObject())
-                                    {
-                                        const Json::Value& last = value["statistics"]["last_frame"];
-                                        out << "; last frame " << last["accesses"].asUInt64() << " contended accesses, "
-                                            << last["wait_t"].asUInt64() << " T waited";
-                                    }
-                                }
-                            }
-                            else if (aspect == "network")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[network] " << value["description"].asString();
-                                else
-                                {
-                                    const Json::Value& card = value["card"];
-                                    const Json::Value& net = value["virtual_network"];
-                                    const Json::Value& com = value["com_port"];
-                                    if (card["kind"].asString() != "none")
-                                        out << "\n[network] " << card["kind"].asString() << (card["w5300_running"].asBool() ? " running" : " in reset")
-                                            << (card["int_to_z80"].asBool() ? ", /INT low" : "") << ", ip " << card["ip"].asString() << ", " << net["sockets"].size() << " socket(s), "
-                                            << net["dhcp_leases"].size() << " lease(s), host access " << (net["host_access"].asBool() ? "on" : "off")
-                                            << ", guest servers listen on " << net["listen_address"].asString()
-                                            << (net["remote_access"].asBool() ? " (remote access on)" : " (this computer only)");
-                                    if (com["fitted"].asBool())
-                                        out << "\n[com] " << com["flavor"].asString()
-                                            << (com.isMember("avr_firmware") ? " (" + com["avr_firmware"].asString() + ")" : std::string())
-                                            << " UART, " << com["peer"].asString()
-                                            << (com.isMember("target") ? " " + com["target"].asString() : std::string())
-                                            << (com["connected"].asBool() ? "" : " (not connected)") << ", " << com["baud"].asUInt() << " baud, rx "
-                                            << com["rx_fifo"].asInt() << " / tx " << com["tx_fifo"].asInt() << " in FIFO, in " << com["bytes_in"].asUInt64()
-                                            << " / out " << com["bytes_out"].asUInt64() << " bytes";
-                                    const Json::Value& machineSerial = value["machine_serial"];
-                                    if (machineSerial["fitted"].asBool())
-                                        out << (machineSerial["flavor"].asString() == "usart8251"
-                                                    ? std::string("\n[com] 8251 COM port, ")
-                                                    : "\n[com] keyboard controller " + machineSerial["kbc_firmware"].asString() + " RS-232, ")
-                                            << machineSerial["peer"].asString()
-                                            << (machineSerial.isMember("target") ? " " + machineSerial["target"].asString() : std::string())
-                                            << (machineSerial["connected"].asBool() ? "" : " (not connected)") << ", " << machineSerial["baud"].asUInt()
-                                            << " baud"
-                                            << (machineSerial.isMember("peer_baud") ? " (module " + std::to_string(machineSerial["peer_baud"].asUInt()) + ")" : std::string())
-                                            << ", RTS " << (machineSerial["rts"].asBool() ? "on" : "off") << ", in "
-                                            << machineSerial["bytes_in"].asUInt64() << " / out " << machineSerial["bytes_out"].asUInt64() << " bytes, lost "
-                                            << machineSerial["lost"].asUInt64();
-                                    const Json::Value& ioEsp = value["atm2ioesp"];
-                                    if (ioEsp["fitted"].asBool())
-                                        out << "\n[com] ATM2IOESP at " << ioEsp["address"].asString() << ", " << ioEsp["peer"].asString()
-                                            << (ioEsp.isMember("target") ? " " + ioEsp["target"].asString() : std::string())
-                                            << (ioEsp["connected"].asBool() ? "" : " (not connected)") << ", " << ioEsp["baud"].asUInt()
-                                            << " baud, rx " << ioEsp["rx_fifo"].asInt() << " / tx " << ioEsp["tx_fifo"].asInt() << " in FIFO, in "
-                                            << ioEsp["bytes_in"].asUInt64() << " / out " << ioEsp["bytes_out"].asUInt64() << " bytes, overruns "
-                                            << ioEsp["overruns"].asUInt64();
-                                    const Json::Value& zifi = value["zifi"];
-                                    if (zifi["fitted"].asBool())
-                                        out << "\n[zifi] " << zifi["avr_firmware"].asString() << " API " << zifi["api"].asInt() << ", data register "
-                                            << zifi["data_register"].asString() << ", ISR " << zifi["isr"].asString() << " IMR " << zifi["imr"].asString()
-                                            << ", rings zifi " << zifi["zifi_rx"].asInt() << " in / " << zifi["zifi_tx"].asInt() << " out, rs232 "
-                                            << zifi["rs232_rx"].asInt() << " / " << zifi["rs232_tx"].asInt() << "; line "
-                                            << (zifi.isMember("peer") ? zifi["peer"].asString() : std::string("none"))
-                                            << (zifi.isMember("target") ? " " + zifi["target"].asString() : std::string())
-                                            << (zifi.isMember("esp") ? " [" + zifi["esp"]["firmware"].asString() +
-                                                                           (zifi["esp"].isMember("native_session")
-                                                                                ? ", " + zifi["esp"]["native_session"]["activity"].asString() +
-                                                                                      (zifi["esp"]["native_session"]["last_error"].asString().empty()
-                                                                                           ? std::string()
-                                                                                           : ", last error \"" + zifi["esp"]["native_session"]["last_error"].asString() + "\"") +
-                                                                                      (zifi["esp"]["native_session"]["file_bridge"]["ftp"]["running"].asBool()
-                                                                                           ? ", FTP on " + zifi["esp"]["native_session"]["file_bridge"]["ftp"]["port"].asString() +
-                                                                                                 " (host " + zifi["esp"]["native_session"]["file_bridge"]["ftp"]["host_port"].asString() +
-                                                                                                 "), " + std::to_string(zifi["esp"]["native_session"]["file_bridge"]["ftp"]["sessions"].size()) +
-                                                                                                 " session(s)"
-                                                                                           : std::string()) +
-                                                                                      (zifi["esp"]["native_session"]["file_bridge"]["wc_update"]["running"].asBool()
-                                                                                           ? ", WC update: " + zifi["esp"]["native_session"]["file_bridge"]["wc_update"]["state"].asString()
-                                                                                           : std::string())
-                                                                                : std::string()) +
-                                                                           "]"
-                                                                     : std::string())
-                                            << ", in " << zifi["bytes_in"].asUInt64() << " / out " << zifi["bytes_out"].asUInt64() << " bytes, dropped "
-                                            << zifi["dropped"].asUInt64();
-                                    // A UART line at a glance: its peer, and a Hayes modem's mode, call and lines
-                                    auto uartLine = [](const Json::Value& ch, const std::string& name) {
-                                        std::string line = "; " + name + " " + ch["base"].asString() + ", UART " +
-                                                           std::to_string(ch["uart"]["baud"].asUInt64()) + " baud MCR " +
-                                                           ch["uart"]["mcr"].asString() + ", " + ch["peer"]["kind"].asString();
-                                        if (ch.isMember("modem"))
-                                        {
-                                            const Json::Value& m = ch["modem"];
-                                            line += " " + m["mode"].asString() + " " + m["call"]["dialed"].asString() + ", DCD " +
-                                                    (m["lines"]["dcd"].asBool() ? "on" : "off") +
-                                                    (m["lines"]["ri"].asBool() ? ", RINGING" : "") + ", last " +
-                                                    m["last_result"].asString();
-                                        }
-                                        else if (!ch["peer"]["target"].asString().empty())
-                                            line += " " + ch["peer"]["target"].asString();
-                                        return line;
-                                    };
-                                    for (const Json::Value& slot : value["slots"])
-                                        out << "\n[network] " << slot["label"].asString() << ": " << slot["card"].asString()
-                                            << (slot.isMember("chip") ? " " + slot["chip"].asString() + " at " + slot["base"].asString() +
-                                                                            (slot.isMember("mac") ? ", MAC " + slot["mac"].asString() : std::string())
-                                                                      : std::string())
-                                            << (slot.isMember("esp")
-                                                    ? ", IRQ " + std::to_string(slot["irq"].asInt()) + ", UART " + std::to_string(slot["uart"]["baud"].asUInt64()) +
-                                                          " baud MCR " + slot["uart"]["mcr"].asString() + "; ESP " + slot["esp"]["firmware"].asString() + " " +
-                                                          slot["esp"]["state"].asString() + ", Wi-Fi " + slot["esp"]["wifi"].asString() + " " +
-                                                          slot["esp"]["ip"].asString() + ", " + std::to_string(slot["esp"]["at_session"]["links"].size()) +
-                                                          " links, " + std::to_string(slot["esp"]["requests"].asUInt64()) + " AT requests"
-                                                    : std::string())
-                                            << (slot.isMember("id_port") ? "; " + slot["summary"].asString() : std::string())
-                                            << (slot["card"].asString() == "modem" ? uartLine(slot, "line") : std::string())
-                                            << (slot["card"].asString() == "dual16552"
-                                                    ? uartLine(slot, "COM1") + uartLine(slot["channel_b"], "COM2")
-                                                    : std::string());
-                                    if (value.isMember("ethernet_gateway"))
-                                    {
-                                        const Json::Value& gw = value["ethernet_gateway"];
-                                        out << "\n[network] ethernet gateway " << gw["router_ip"].asString() << ": "
-                                            << gw["tcp"].size() << " TCP, " << gw["udp"].size() << " UDP flows, frames "
-                                            << gw["counters"]["frames_from_cards"].asUInt64() << " from / "
-                                            << gw["counters"]["frames_to_cards"].asUInt64() << " to the cards";
-                                        for (const Json::Value& port : gw["ports"])
-                                            out << "; " << port["port"].asString() << " lease " << port["dhcp_lease"].asString();
-                                    }
-                                    for (const Json::Value& note : value["not_fitted"])
-                                        out << "\n[network] " << note.asString();
-                                    const Json::Value& set = value["settings"];
-                                    if (set.isObject())
-                                        out << "\n[network] settings: card " << set["card"].asString() << ", com_port " << set["com_port"].asString()
-                                            << ", zx_wifi " << set["zx_wifi"].asString() << ", esp_chip " << set["esp_chip"].asString()
-                                            << (value["machine"]["serial_port"].asString() == "evo-avr" ? ", avr_firmware " + set["avr_firmware"].asString() : std::string())
-                                            << (set.isMember("kbc_firmware") ? ", kbc_firmware " + set["kbc_firmware"].asString() : std::string())
-                                            << (value["machine"]["zifi"].asBool() ? ", zifi " + set["zifi"].asString() : std::string());
-                                }
-                            }
-                            else if (aspect == "isa")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[isa] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[isa] latch " << value["latch"]["value"].asString()
-                                        << (value["window"]["mapped"].asBool() ? ", window 3 = slot " + std::to_string(value["window"]["slot"].asInt()) + " " + value["window"]["space"].asString() : std::string(", window 3 not mapped"));
-                                    for (const Json::Value& slot : value["slots"])
-                                        out << "; slot " << slot["slot"].asInt() << ": " << slot["card"].asString()
-                                            << (slot.isMember("not_fitted") ? " (" + slot["configured"].asString() + " not fitted: " + slot["not_fitted"].asString() + ")" : std::string());
-                                    // What each card uses and how the Z80 reaches it; conflicts; the access journal's size
-                                    for (const Json::Value& slot : value["slots"])
-                                    {
-                                        if (!slot["enabled"].asBool())
-                                            continue;
-                                        out << "\n[isa] slot " << slot["slot"].asInt() << " " << slot["card"].asString() << ": I/O "
-                                            << slot["resources"]["io"].asString() << ", memory " << slot["resources"]["memory"].asString()
-                                            << ", IRQ " << slot["resources"]["irq"].asString() << " (" << slot["resources"]["irq_route"].asString() << ")";
-                                        if (slot["z80_access"].isMember("io"))
-                                            out << "\n[isa]   Z80: " << slot["z80_access"]["io"].asString();
-                                        if (slot["resources"].isMember("id_port"))
-                                            out << "\n[isa]   ID port " << slot["resources"]["id_port"]["io"].asString() << " ("
-                                                << slot["resources"]["id_port"]["z80"].asString() << "): "
-                                                << slot["resources"]["id_port"]["note"].asString();
-                                        // The ZX-bus adapter: the card behind it, its ports and reset (ISA phase I2)
-                                        if (slot.isMember("zx_bus"))
-                                        {
-                                            out << "\n[isa]   " << slot["summary_line"].asString();
-                                            for (const Json::Value& card : slot["zx_bus"]["cards"])
-                                                out << "\n[isa]   " << card["device"].asString() << ": status "
-                                                    << card["status"].asString() << ", " << card["sound"].asString() << "; "
-                                                    << card["machine_reset"].asString();
-                                            if (slot["zx_bus"].isMember("empty"))
-                                                out << "\n[isa]   ZX-bus empty: " << slot["zx_bus"]["empty"].asString();
-                                        }
-                                    }
-                                    if (value.isMember("irq_summary"))
-                                        out << "\n[isa] irq: " << value["irq_summary"].asString();
-                                    for (const Json::Value& conflict : value["conflicts"])
-                                        out << "\n[isa] conflict: " << (conflict.isString() ? conflict.asString() : conflict.toStyledString());
-                                    out << "\n[isa] journal: " << value["journal_entries"].asUInt64() << " accesses (GET /state/isa/journal via invoke_api)";
-                                }
-                            }
-                            else if (aspect == "monitor")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[monitor] " << value["description"].asString();
-                                else
-                                {
-                                    const Json::Value& host = value["host"];
-                                    out << "\n[monitor] host CPU " << host["cpu_percent"].asDouble() << " %, RSS "
-                                        << host["rss_bytes"].asUInt64() / (1024 * 1024) << " MB, threads "
-                                        << host["threads"].asUInt() << "; clients ws " << value["clients"]["ws"]["connections"].asInt64()
-                                        << ", rest requests " << value["clients"]["rest"]["requests"].asUInt64();
-                                    // The host input devices (controllers.devices): what the topic pushes
-                                    const Json::Value& devices = value["devices"];
-                                    if (devices["available"].asBool())
-                                    {
-                                        out << "\n[monitor] host devices (revision " << devices["revision"].asUInt64()
-                                            << "):";
-                                        if (devices["devices"].empty())
-                                            out << " none connected";
-                                        for (const Json::Value& device : devices["devices"])
-                                        {
-                                            out << " " << device["name"].asString() << " (" << device["id"].asString()
-                                                << ", battery " << device["battery"]["text"].asString();
-                                            if (device.isMember("notice"))
-                                                out << ", " << device["notice"].asString();
-                                            out << ");";
-                                        }
-                                    }
-                                    for (const Json::Value& instance : value["instances"])
-                                    {
-                                        const Json::Value& stats = instance["emulator.stats"];
-                                        const Json::Value& bps = instance["debug.breakpoints"];
-                                        out << "\n  " << instance["model"].asString() << " " << stats["state"].asString() << ", "
-                                            << stats["fps"].asDouble() << " fps, speed " << stats["speed_percent"].asDouble()
-                                            << " %, frame " << stats["frame_time_us"]["avg"].asDouble() << " us, CPU "
-                                            << stats["cpu"]["mhz"].asDouble() << " MHz, " << stats["interrupts_per_frame"].asDouble()
-                                            << " int/frame; breakpoints " << bps["total"].asUInt() << " (" << bps["active"].asUInt()
-                                            << " active); media dirty " << (instance["media.slots"]["dirty"].asBool() ? "yes" : "no")
-                                            << "; recording " << (instance["recording.state"]["recording"].asBool() ? "yes" : "no")
-                                            << "; ttd " << instance["ttd.status"]["state"].asString();
-                                        const Json::Value& game = instance["game.events"];
-                                        if (game["available"].asBool())
-                                        {
-                                            out << "\n  game events (" << game["profile"].asString() << ", frame "
-                                                << game["frame"].asUInt64() << "):";
-                                            for (const std::string& name : game["events"].getMemberNames())
-                                            {
-                                                const Json::Value& event = game["events"][name];
-                                                out << " " << name << " " << event["fires"].asUInt64();
-                                                if (event["last_frame"].asUInt64() != 0)
-                                                    out << " (last frame " << event["last_frame"].asUInt64() << ")";
-                                                if (!event["value"].isNull())
-                                                    out << " = " << event["value"].asInt64();
-                                                out << ";";
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            else if (aspect == "execution")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[execution] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[execution] " << value["phase"].asString() << ", intent "
-                                        << value["intent"].asString() << " (set by "
-                                        << value["intent_set_by"]["origin"].asString() << ": "
-                                        << value["intent_reason"].asString() << "), "
-                                        << (value["parked"].asBool() ? "parked" : "running");
-                                    if (value["serving"].isObject())
-                                        out << ", serving '" << value["serving"]["tag"].asString() << "' ("
-                                            << value["serving"]["by"]["origin"].asString() << ")";
-                                    out << ", queue " << value["queue"].size();
-                                    if (value["claim"].isObject())
-                                        out << ", claim held by " << value["claim"]["origin"].asString();
-                                    if (value["driver_violations"].asUInt64() != 0)
-                                        out << ", DRIVER VIOLATIONS " << value["driver_violations"].asUInt64();
-                                }
-                            }
-                            else if (aspect == "devices")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[devices] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[devices] " << value["reports"].size() << " reports";
-                                    for (const Json::Value& r : value["reports"])
-                                    {
-                                        out << "\n  " << r["id"].asString() << ": " << r["title"].asString();
-                                        if (!r["summary"].asString().empty())
-                                            out << " (" << r["summary"].asString() << ")";
-                                        out << ", aspect " << r["mcp"].asString();
-                                    }
-                                }
-                            }
-                            else if (aspect == "rtc")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[rtc] " << value["description"].asString();
-                                else
-                                    out << "\n[rtc] " << value["chip"].asString() << ", " << value["time"]["text"].asString()
-                                        << " (" << value["time_mode"].asString() << " time), " << value["cells"].asInt() << " cells";
-                            }
-                            else if (aspect == "profi")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[profi] " << value["description"].asString();
-                                else
-                                    out << "\n[profi] board " << value["board"].asString() << ", ExtPorts="
-                                        << value["port_map"]["ext_ports"].asString() << ", extended map "
-                                        << (value["port_map"]["extended_map"].asBool() ? "open" : "closed") << ", 8255 control #"
-                                        << std::hex << value["ppi8255"]["control"].asInt() << std::dec;
-                            }
-                            else if (aspect == "next" || aspect == "next_regs" || aspect == "next_mmu" || aspect == "next_reg_journal" || aspect == "next_sd" || aspect == "next_divmmc" || aspect == "next_nmi" || aspect == "next_magic_port" || aspect == "next_audio" || aspect == "next_input" || aspect == "next_uart" ||
-                                     aspect == "next_dma" || aspect == "next_video" || aspect == "next_palette" || aspect == "next_ports" ||
-                                     aspect == "next_nextreg" || aspect == "next_copper" || aspect == "next_sprites" || aspect == "next_pixel")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[" << aspect << "] " << value["description"].asString();
-                                else if (aspect == "next_dma")
-                                {
-                                    out << "\n[next_dma] " << value["mode"].asString() << " mode, " << (value["enabled"].asBool() ? "enabled" : "idle")
-                                        << ", " << value["direction"].asString() << ", A " << value["a"]["address"].asString() << " ("
-                                        << value["a"]["type"].asString() << ") B " << value["b"]["address"].asString() << " (" << value["b"]["type"].asString()
-                                        << "), " << value["burst"].asString() << ", counter " << value["counter"].asInt() << "/" << value["block_length"].asInt()
-                                        << ", status " << value["status"].asString();
-                                    if (value.isMember("ddma"))
-                                    {
-                                        // zxnDDMA (core 3.03): the #DF flags that are on, the 22-bit working addresses, the 2D block, the SRAM range
-                                        const Json::Value& d = value["ddma"];
-                                        std::string flags;
-                                        for (const char* f : {"physical", "two_d", "transparent", "fill", "layer2_xy", "hidden"})
-                                            if (d[f].asBool())
-                                                flags += (flags.empty() ? "" : "+") + std::string(f);
-                                        out << "\n[next_dma] zxnDDMA " << (flags.empty() ? std::string("no flags") : flags) << ", src " << d["src"].asString()
-                                            << " dst " << d["dst"].asString();
-                                        if (d["two_d"].asBool())
-                                            out << ", 2D " << d["row_length"].asInt() << "x" << d["rows"].asInt() << " at row " << d["row"].asInt()
-                                                << " column " << d["column"].asInt() << ", strides " << d["stride_a"].asInt() << "/" << d["stride_b"].asInt();
-                                        if (d["transparent"].asBool())
-                                            out << ", transparent " << d["transparent_value"].asString();
-                                        if (d["fill"].asBool())
-                                            out << ", fill " << d["fill_value"].asString();
-                                        if (d["layer2_xy"].asBool())
-                                            out << ", Layer 2 X " << d["layer2"]["x"].asInt() << " Y " << d["layer2"]["y"].asInt();
-                                        out << ", SRAM " << d["sram"]["range"].asString() << " (" << d["sram"]["board"].asString() << ")";
-                                    }
-                                }
-                                else if (aspect == "next_video")
-                                    out << "\n[next_video] order " << value["layer_order"]["name"].asString() << ", ULA " << value["ula"]["mode"].asString()
-                                        << (value["ula"]["enabled"].asBool() ? "" : " (off)") << ", Layer 2 "
-                                        << (value["layer2"]["enabled"].asBool() ? value["layer2"]["resolution"].asString() : std::string("off")) << ", tilemap "
-                                        << (value["tilemap"]["enabled"].asBool() ? "on" : "off") << ", sprites " << (value["sprites"]["enabled"].asBool() ? "on" : "off")
-                                        << ", raster vc " << value["raster"]["vc"].asInt() << " hc " << value["raster"]["hc"].asInt()
-                                        << ", layer capture " << (value["layer_capture"]["enabled"].asBool() ? "on" : "OFF (POST /next/layer-capture {enabled:true})");
-                                else if (aspect == "next_palette")
-                                    out << "\n[next_palette] selected " << value["selected"]["name"].asString() << " index " << value["selected"]["index"].asInt() << ", "
-                                        << value["palettes"].size() << " palette(s) listed";
-                                else if (aspect == "next_ports")
-                                {
-                                    out << "\n[next_ports] enable word " << value["enable_word"]["value"].asString();
-                                    if (value.isMember("describe"))
-                                        out << ", " << value["describe"]["port"].asString() << " " << value["describe"]["access"].asString() << " -> "
-                                            << value["describe"]["device"].asString() << (value["describe"]["enabled"].asBool() ? "" : " (DISABLED)");
-                                }
-                                else if (aspect == "next_copper")
-                                    out << "\n[next_copper] " << value["control"]["name"].asString() << ", pc " << value["pc"].asInt() << ", address "
-                                        << value["address"].asInt() << ", " << value["list_length"].asInt() << " word(s) in the list";
-                                else if (aspect == "next_sprites")
-                                    out << "\n[next_sprites] " << (value["enabled"].asBool() ? "on" : "off") << ", " << value["visible_count"].asInt()
-                                        << " visible, " << value["sprites"].size() << " listed, pattern memory "
-                                        << value["pattern_memory"]["non_zero_bytes"].asInt() << " non-zero byte(s)"
-                                        << (value["flags"]["collision"].asBool() ? ", COLLISION" : "")
-                                        << (value["flags"]["too_many"].asBool() ? ", TOO MANY" : "");
-                                else if (aspect == "next_pixel")
-                                {
-                                    out << "\n[next_pixel] (" << value["pixel"]["x"].asInt() << "," << value["pixel"]["y"].asInt() << ") sub " << value["pixel"]["subpixel"].asInt()
-                                        << ": " << value["winner"]["layer"].asString() << " " << value["colour"]["rgb"].asString() << ", layer order "
-                                        << value["layer_order"].asString();
-                                    for (const char* layer : {"ula", "layer2", "tilemap", "sprites"})
-                                        out << "\n  " << layer << ": " << (value["layers"][layer]["opaque"].asBool() ? "painted " + value["layers"][layer]["rgb"].asString() : std::string("-"))
-                                            << " - " << value["layers"][layer]["why"].asString();
-                                }
-                                else if (aspect == "next_nextreg")
-                                {
-                                    if (value.isMember("reg"))
-                                        out << "\n[next_nextreg] NR" << value["reg"].asString() << " " << value["name"].asString() << " = "
-                                            << value["value"].asString() << (value.isMember("decoded") ? " (" + value["decoded"].asString() + ")" : "");
-                                    else
-                                        out << "\n[next_nextreg] " << value["registers"].size() << " register(s)";
-                                }
-                                else if (aspect == "next")
-                                    out << "\n[next] type " << value["machine"]["machine_type"].asInt() << " (" << value["machine"]["timing"].asString()
-                                        << " timing), " << value["machine"]["cpu_clock_hz"].asDouble() / 1e6 << " MHz, "
-                                        << (value["machine"]["config_mode"].asBool() ? "config mode" : "running") << ", interrupts "
-                                        << value["interrupts"]["mode"].asString() << ", DivMMC " << (value["divmmc"]["mapped"].asBool() ? "mapped" : "out");
-                                else if (aspect == "next_reg_journal")
-                                {
-                                    out << "\n[next_reg_journal] " << (value["enabled"].asBool() ? "on" : "OFF (POST /next/reg-journal {enabled:true})")
-                                        << ", " << value["size"].asUInt64() << " held, " << value["evicted"].asUInt64() << " evicted";
-                                    for (const auto& e : value["events"])
-                                        out << "\n  #" << e["seq"].asUInt64() << " f" << e["frame"].asUInt64() << " pc " << e["pc"].asString() << " "
-                                            << e["source"].asString() << " NR" << e["reg"].asString() << " " << e["previous"].asString() << " -> "
-                                            << e["value"].asString() << (e.isMember("decoded") ? "  (" + e["decoded"].asString() + ")" : "");
-                                }
-                                else if (aspect == "next_sd")
-                                {
-                                    out << "\n[next_sd]";
-                                    for (const auto& card : value["cards"])
-                                        out << " card" << card["card"].asInt() << ": "
-                                            << (card["present"].asBool() ? card["type"].asString() + " " + card["state"].asString() : std::string("none"));
-                                    out << "; journal " << (value["enabled"].asBool() ? "on" : "OFF (POST /next/sd-journal {enabled:true})") << ", "
-                                        << value["size"].asUInt64() << " held, " << value["evicted"].asUInt64() << " evicted";
-                                    for (const auto& e : value["events"])
-                                    {
-                                        out << "\n  #" << e["seq"].asUInt64() << " f" << e["frame"].asUInt64() << " pc " << e["pc"].asString() << " card"
-                                            << e["card"].asInt() << " ";
-                                        if (e["kind"].asString() == "command")
-                                            out << e["command"].asString() << " " << e["argument"].asString() << " -> R1 " << e["r1"].asString();
-                                        else
-                                            out << e["kind"].asString() << " block " << e["block"].asUInt64();
-                                    }
-                                }
-                                else if (aspect == "next_audio")
-                                {
-                                    const auto& cfg = value["config"];
-                                    out << "\n[next_audio] " << cfg["chip_model"].asString() << " " << cfg["stereo_mode"].asString()
-                                        << ", turbosound " << (cfg["turbosound"].asBool() ? "on" : "off") << ", DAC " << (cfg["dac"].asBool() ? "on" : "off")
-                                        << ", selected chip " << value["selected_chip"].asInt();
-                                    for (const auto& chip : value["chips"])
-                                    {
-                                        out << "\n  chip " << chip["index"].asInt() << (chip["selected"].asBool() ? "*" : "") << " pan " << chip["pan"].asString()
-                                            << (chip["mono"].asBool() ? " mono" : "") << " tones";
-                                        for (const auto& tone : chip["tone_periods"])
-                                            out << " " << tone.asInt();
-                                        out << " mixer " << chip["mixer"].asString() << " volumes";
-                                        for (const auto& volume : chip["volumes"])
-                                            out << " " << volume.asInt();
-                                    }
-                                    const auto& dac = value["dac"];
-                                    out << "\n  DAC A " << dac["a"].asString() << " B " << dac["b"].asString() << " C " << dac["c"].asString() << " D "
-                                        << dac["d"].asString() << " (left " << dac["left_sum"].asInt() << ", right " << dac["right_sum"].asInt() << ")";
-                                }
-                                else if (aspect == "next_uart")
-                                {
-                                    out << "\n[next_uart] selected " << value["selected_name"].asString() << (value["ports"]["enabled"].asBool() ? "" : " (ports off: NR #83 bit 4)");
-                                    for (const auto& c : value["channels"])
-                                    {
-                                        const auto& rx = c["rx"];
-                                        const auto& tx = c["tx"];
-                                        const auto& peer = c["peer"];
-                                        out << "\n  " << c["name"].asString() << ": " << c["baud"].asInt() << " baud " << c["frame"]["data_bits"].asInt()
-                                            << c["frame"]["parity"].asString() << c["frame"]["stop_bits"].asInt() << (c["frame"]["hardware_flow"].asBool() ? " flow" : "")
-                                            << ", status " << c["status"]["value"].asString() << ", rx " << rx["count"].asInt() << "/" << rx["capacity"].asInt()
-                                            << ", tx " << tx["count"].asInt() << "/" << tx["capacity"].asInt() << (tx["busy"].asBool() ? " busy" : "")
-                                            << ", sent " << c["bytes"]["sent"].asInt64() << " received " << c["bytes"]["received"].asInt64() << " lost "
-                                            << c["bytes"]["lost"].asInt64() << ", peer " << (peer["attached"].asBool() ? peer["kind"].asString() : std::string("none"));
-                                    }
-                                }
-                                else if (aspect == "next_input")
-                                {
-                                    const auto& modes = value["joystick_modes"];
-                                    const auto& k = value["kempston_1f"];
-                                    out << "\n[next_input] left " << modes["left"]["name"].asString() << " (" << modes["left"]["port"].asString() << "), right "
-                                        << modes["right"]["name"].asString() << " (" << modes["right"]["port"].asString() << "); NR #05 " << modes["nr_05"].asString()
-                                        << "; I/O mode " << (value["io_mode"]["enabled"].asBool() ? value["io_mode"]["mode"].asString() : std::string("off"))
-                                        << "; port #1F " << k["value"].asString() << (k["selected_by_nr_05"].asBool() ? "" : " (not selected by NR #05)")
-                                        << "; #1F " << (value["kempston_1f"]["answers_here"].asBool() ? "answers" : "idle") << ", #37 " << (value["kempston_37"]["answers_here"].asBool() ? "answers" : "idle") << "; extended keys " << (value["extended_keys"]["pressed"].empty() ? std::string("none") : [&] {
-                                               std::string held;
-                                               for (const auto& k : value["extended_keys"]["pressed"])
-                                                   held += (held.empty() ? "" : ",") + k.asString();
-                                               return held;
-                                           }())
-                                        << "; pad extras NR #B2 " << value["md_pad_extra"]["nr_b2"].asString();
-                                }
-                                else if (aspect == "next_magic_port")
-                                {
-                                    out << "\n[next_magic_port] " << (value["enabled"].asBool() ? "on" : "OFF (POST /next/magic-port {enabled:true, port:N})") << ", port "
-                                        << value["port"].asString() << ", mode " << value["mode"].asString() << ", " << value["bytes"].asUInt64() << " bytes";
-                                    for (const auto& item : value["items"])
-                                        out << "\n  #" << item["seq"].asUInt64() << " f" << item["frame"].asUInt64() << " pc " << item["pc"].asString() << " "
-                                            << item["text"].asString();
-                                    if (value.isMember("partial") && !value["partial"].asString().empty())
-                                        out << "\n  (not ended) " << value["partial"].asString();
-                                }
-                                else if (aspect == "next_nmi")
-                                {
-                                    const auto& mf = value["multiface"];
-                                    out << "\n[next_nmi] NMI in service: " << (value["in_service"]["any"].asBool() ? "yes" : "no") << "; sources:";
-                                    for (const auto& src : value["sources"])
-                                        out << " " << src["name"].asString() << (src["modelled"].asBool() ? (src["would_fire"].asBool() ? " ready" : " blocked (" + src["blocked_by"].asString() + ")") : " (not modelled)");
-                                    out << "; multiface " << (mf["enabled"].asBool() ? "on" : "off") << " " << mf["type_name"].asString() << ", memory "
-                                        << (mf["memory_in"].asBool() ? "in" : "out") << (mf["nmi_active"].asBool() ? ", NMI session open" : "")
-                                        << "; reset " << value["reset"]["last"].asString() << "; interrupts " << value["interrupts"]["mode"].asString()
-                                        << "; journal " << (value["enabled"].asBool() ? "on" : "OFF (POST /next/nmi-journal {enabled:true})") << ", "
-                                        << value["size"].asUInt64() << " held, " << value["evicted"].asUInt64() << " evicted";
-                                    for (const auto& e : value["events"])
-                                    {
-                                        out << "\n  #" << e["seq"].asUInt64() << " f" << e["frame"].asUInt64() << " pc " << e["pc"].asString() << " "
-                                            << e["kind"].asString() << " " << e["source"].asString();
-                                        if (e.isMember("vector"))
-                                            out << " vector " << e["vector"].asString();
-                                        if (e.isMember("accepted"))
-                                            out << (e["accepted"].asBool() ? " accepted" : " REFUSED: " + e["reason"].asString());
-                                        if (e.isMember("reset_last"))
-                                            out << " (" << e["reset_last"].asString() << ")";
-                                    }
-                                }
-                                else if (aspect == "next_divmmc")
-                                {
-                                    const auto& st = value["state"];
-                                    out << "\n[next_divmmc] " << (st["mapped"].asBool() ? "in" : "out") << ", automap latch "
-                                        << (st["automap_latch"].asBool() ? "set" : "clear") << ", #E3 " << st["control"].asString()
-                                        << "; journal " << (value["enabled"].asBool() ? "on" : "OFF (POST /next/divmmc-journal {enabled:true})") << ", "
-                                        << value["size"].asUInt64() << " held, " << value["evicted"].asUInt64() << " evicted";
-                                    for (const auto& e : value["events"])
-                                    {
-                                        out << "\n  #" << e["seq"].asUInt64() << " f" << e["frame"].asUInt64() << " pc " << e["pc"].asString() << " "
-                                            << e["kind"].asString();
-                                        if (e.isMember("address"))
-                                            out << " " << e["address"].asString();
-                                        if (e["kind"].asString() == "esx_call")
-                                            out << " " << (e.isMember("name") ? e["name"].asString() : e["call"].asString())
-                                                << " (return " << e["return_address"].asString() << ", A,F " << e["af"].asString() << ", BC "
-                                                << e["bc"].asString() << ", DE " << e["de"].asString() << ", HL " << e["hl"].asString() << ")"
-                                                << (e["basic_rom"].asBool() ? " BASIC ROM: error report" : "");
-                                    }
-                                }
-                                else if (aspect == "next_mmu")
-                                {
-                                    out << "\n[next_mmu]";
-                                    for (const auto& slot : value["slots"])
-                                        out << " " << slot["mmu"].asString() << ":" << slot["kind"].asString();
-                                }
-                                else
-                                    out << "\n[next_regs] " << value["registers"].size() << " registers";
-                            }
-                            else if (aspect == "tsconf_tsu")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[tsconf_tsu] " << value["description"].asString();
-                                else
-                                    out << "\n[tsconf_tsu] t_config " << value["t_config"].asInt() << ", " << value["active_sprites"].asInt()
-                                        << " active sprites, sprite page " << value["sprite_page"].asInt() << ", tilemap page "
-                                        << value["tilemap_page"].asInt();
-                            }
-                            else if (aspect == "sprinter")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[sprinter] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[sprinter] PLD " << value["pld"]["state"].asString() << " (" << value["pld"]["module"].asString()
-                                        << "), map " << value["decoder"]["map"].asInt() << ", DOS " << (value["decoder"]["dos"].asBool() ? "on" : "off")
-                                        << ", " << value["clock"]["mhz"].asString() << " MHz, " << value["frame"]["lines"].asInt() << " lines, "
-                                        << value["video"]["picture_mode"].asString();
-                                    for (const Json::Value& window : value["windows"])
-                                        out << "\n  window " << window["window"].asInt() << ": " << window["kind"].asString() << " "
-                                            << window["page_hex"].asString();
-                                    const Json::Value& accel = value["accelerator"];
-                                    if (accel["available"].asBool())
-                                        out << "\n  accelerator " << (accel["enabled"].asBool() ? "enabled" : "disabled") << ", mode "
-                                            << accel["mode_name"].asString() << ", length " << accel["length"].asUInt() << ", "
-                                            << accel["function"].asString() << (accel["blocked"].asBool() ? ", blocked by INT" : "")
-                                            << ", " << accel["operations"].asUInt64() << " operations";
-                                    const Json::Value& cbl = value["sound"]["covox_blaster"];
-                                    if (cbl.isObject())
-                                    {
-                                        out << "\n  sound: " << (cbl["mode"].asString() == "covox-blaster" ? "CBL" : "Covox");
-                                        if (cbl["mode"].asString() == "covox-blaster")
-                                            out << " " << cbl["bits"].asInt() << "-bit " << (cbl["stereo"].asBool() ? "stereo" : "mono") << " "
-                                                << cbl["rate_hz"].asDouble() << " Hz, ring play " << cbl["play_index"].asString() << " / write "
-                                                << cbl["write_index"].asString() << (cbl["int_pending"].asBool() ? ", INT pending" : "");
-                                        out << ", DAC " << cbl["dac_left"].asString() << " / " << cbl["dac_right"].asString() << ", AY "
-                                            << value["sound"]["ay"]["stereo"].asString();
-                                    }
-                                    const Json::Value& waits = value["clock"]["waits"];
-                                    if (waits["active"].asBool())
-                                        out << "\n  21 MHz waits on main RAM windows";
-                                    if (value["clock"]["original_waits"]["active"].asBool())
-                                        out << "\n  original waits (ALL_MODE bit 2 = 0): screen memory waits on the 4-T CT5 period";
-                                    if (value["tape"]["time_base"].asString() == "base_clock")
-                                        out << "\n  tape in real time (load in a 3.5 MHz mode)";
-                                }
-                            }
-                            else if (aspect == "audio_mixer")
-                            {
-                                out << "\n[audio_mixer] master " << (value["master"]["muted"].asBool() ? "muted" : "on");
-                                for (const Json::Value& d : value["devices"])
-                                    out << "\n  " << d["source"].asString() << " (" << d["name"].asString() << "): "
-                                        << (d["muted"].asBool() ? "muted" : "on") << (d["solo"].asBool() ? ", solo" : "") << ", volume "
-                                        << d["volume"].asDouble() << ", peak " << d["peak"].asDouble() << (d["active"].asBool() ? ", active" : "");
-                            }
-                            else if (aspect == "video_changes")
-                            {
-                                out << "\n[video_changes]" << (value["running"].asBool() ? " (running: the last completed frame)" : "");
-                                for (const Json::Value& frame : value["frames"])
-                                {
-                                    const Json::Value& tables = frame["tables"];
-                                    out << "\n  frame " << frame["frame"].asUInt64() << (frame["current"].asBool() ? " (current)" : "") << ": "
-                                        << frame["writes"].size() << " latch changes" << (frame["partial"].asBool() ? " (log full)" : "")
-                                        << ", palette writes " << tables["palette"]["count"].asUInt() << ", mode table writes "
-                                        << tables["mode_table"]["count"].asUInt();
-                                    Json::ArrayIndex shown = 0;
-                                    for (const Json::Value& w : frame["writes"])
-                                    {
-                                        if (++shown > 24)
-                                        {
-                                            out << "\n    ... (" << frame["writes"].size() << " in the JSON)";
-                                            break;
-                                        }
-                                        out << "\n    T " << w["t"].asUInt() << " (line " << w["line"].asUInt() << ", T " << w["t_in_line"].asUInt()
-                                            << ") PC " << w["pc"].asString() << ":";
-                                        for (const std::string& key : w["changes"].getMemberNames())
-                                            out << " " << key << " " << w["changes"][key].asString();
-                                    }
-                                }
-                            }
-                            else if (aspect == "memory_region")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[memory_region] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[memory_region] " << value["region"].asString() << " " << value["offset"].asString() << ", "
-                                        << value["length"].asUInt() << " bytes";
-                                    const std::string hex = value["hex"].asString();
-                                    unsigned base = 0;
-                                    try { base = static_cast<unsigned>(std::stoul(value["offset"].asString(), nullptr, 16)); } catch (...) {}
-                                    for (size_t i = 0; i < hex.size() && i < 512; i += 32)
-                                    {
-                                        char at[16];
-                                        std::snprintf(at, sizeof at, "%05X:", static_cast<unsigned>(base + i / 2));
-                                        out << "\n  " << at;
-                                        for (size_t j = i; j < i + 32 && j + 1 < hex.size(); j += 2)
-                                            out << " " << hex.substr(j, 2);
-                                    }
-                                    if (hex.size() > 512)
-                                        out << "\n  ... (" << hex.size() / 2 << " bytes in the JSON)";
-                                }
-                            }
-                            else if (aspect == "sprinter_video")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[sprinter_video] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[sprinter_video] page " << value["mode_page"].asInt() << (value["displayed"].asBool() ? "" : " (not displayed)")
-                                        << ", RGMOD " << value["rgmod"].asString() << ", HOLD " << value["hold"]["value"].asString() << ", "
-                                        << value["frame"]["lines"].asInt() << " lines, PORT_Y " << value["port_y"].asString() << ", palettes";
-                                    for (const Json::Value& k : value["palettes_used"])
-                                        out << " " << k.asInt();
-                                    out << "\n  " << value["legend"].asString();
-                                    for (const Json::Value& line : value["map"])
-                                        out << "\n  " << line.asString();
-                                }
-                            }
-                            else if (aspect == "sprinter_palette")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[sprinter_palette] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[sprinter_palette] " << value["selection"].asString() << " (R G B per pen)";
-                                    for (const Json::Value& p : value["palettes"])
-                                        out << "\n  " << p["k"].asInt() << " " << p["role"].asString() << ": "
-                                            << p["rgb_row"].asString().substr(0, 16 * 7 - 1) << " ...";
-                                }
-                            }
-                            else if (aspect == "sprinter_bios")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[sprinter_bios] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[sprinter_bios] loaded " << value["loaded"].asString() << ", configured "
-                                        << value["rom_file"].asString() << (value["reload_pending"].asBool() ? " (loads at the next reset)" : "")
-                                        << ", fast_start " << (value["options"]["fast_start"].asBool() ? "on" : "off")
-                                        << ", accel_int_suspend " << (value["options"]["accel_int_suspend"].asBool() ? "on" : "off");
-                                    for (const Json::Value& image : value["images"])
-                                        out << "\n  " << image["alias"].asString() << " " << image["file"].asString()
-                                            << (image["present"].asBool() ? "" : " (not installed)") << (image["loaded"].asBool() ? " [loaded]" : "");
-                                    for (const Json::Value& issue : value["known_issues"])
-                                        out << "\n  KNOWN ISSUE: " << issue.asString();
-                                }
-                            }
-                            else if (aspect == "sprinter_zx_mode")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[sprinter_zx_mode] " << value["description"].asString();
-                                else
-                                {
-                                    const Json::Value& best = value["config"]["best_match"];
-                                    out << "\n[sprinter_zx_mode] " << value["summary"].asString() << "; best match "
-                                        << best["file"].asString() << " (" << best["name"].asString() << ", " << best["launcher"].asString()
-                                        << "), confidence " << best["confidence"].asString() << ": " << best["explanation"].asString();
-                                    out << "\n  options " << value["config"]["option_line"].asString() << ", CNF "
-                                        << value["config"]["cnf"].asString() << ", ALL_MODE " << value["config"]["all_mode"].asString();
-                                    out << "\n  clock " << value["clock"]["why"].asString();
-                                    out << "\n  frame " << value["frame"]["lines"].asInt() << " lines, INT "
-                                        << value["frame"]["int"]["kind"].asString() << " line " << value["frame"]["int"]["line"].asInt()
-                                        << " T " << value["frame"]["int"]["t_in_line"].asInt() << "; ROMs " << value["rom"]["set_name"].asString();
-                                    if (value["launcher"]["mode_text_found"].asBool())
-                                        out << "\n  launcher RAM: \"" << value["launcher"]["mode_name"].asString() << "\" "
-                                            << value["launcher"]["option_line"].asString();
-                                    for (const Json::Value& row : value["ports"]["rows"])
-                                        out << "\n  OUT " << row["port"].asString() << " -> " << row["tr_dos_off"]["out"]["code"].asString() << " "
-                                            << row["tr_dos_off"]["out"]["name"].asString() << ": " << row["tr_dos_off"]["out"]["effect"].asString();
-                                }
-                            }
-                            else if (aspect == "sprinter_pld_journal")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[sprinter_pld_journal] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[sprinter_pld_journal] source " << value["source"].asString() << ", "
-                                        << value["events"].size() << " event(s)";
-                                    if (value.isMember("error"))
-                                        out << ": " << value["error"].asString();
-                                    for (const Json::Value& e : value["events"])
-                                        out << "\n  frame " << e["frame"].asUInt64() << " T " << e["t"].asUInt() << " PC " << e["pc"].asString()
-                                            << " " << e["kind"].asString() << ": " << e["text"].asString();
-                                }
-                            }
-                            else if (aspect == "sprinter_sound_ring")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[sprinter_sound_ring] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[sprinter_sound_ring] " << value["mode"].asString() << ", play " << value["play_index"].asString()
-                                        << ", write " << value["write_index"].asString();
-                                    for (const Json::Value& row : value["rows"])
-                                        out << "\n  " << row.asString();
-                                }
-                            }
-                            else if (aspect == "sprinter_text")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[sprinter_text] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[sprinter_text] " << value["text_squares"].asInt() << " text squares, mode page "
-                                        << value["mode_page"].asInt();
-                                    for (const Json::Value& line : value["lines"])
-                                        if (!line["text"].asString().empty())
-                                            out << "\n  " << line["text"].asString();
-                                }
-                            }
-                            else if (aspect == "sprinter_ports")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[sprinter_ports] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[sprinter_ports] map " << value["map"].asInt() << ", DOS " << (value["dos"].asBool() ? "on" : "off")
-                                        << ", PN5 " << (value["pn5"].asBool() ? 1 : 0) << ": " << value["rows"].size() << " rows";
-                                    for (const Json::Value& row : value["rows"])
-                                        out << "\n  " << row["code"].asString() << " " << row["direction"].asString() << " " << row["pattern"].asString()
-                                            << "  " << row["name"].asString();
-                                }
-                            }
-                            else if (aspect == "tsconf")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[tsconf] " << value["description"].asString();
-                                else
-                                    out << "\n[tsconf] " << value["video"]["mode"].asString() << " " << value["video"]["geometry"].asString()
-                                        << ", page " << value["video"]["v_page"].asInt() << ", " << value["cpu_clock"].asString()
-                                        << ", DMA " << (value["dma"]["busy"].asBool() ? value["dma"]["task"].asString() : std::string("idle"))
-                                        << ", sprites " << value["video"]["tsu"]["active_sprites"].asInt();
-                            }
-                            else if (aspect == "cdaudio")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[cdaudio] " << (value.isMember("reason") ? value["reason"] : value["description"]).asString();
-                                else
-                                {
-                                    for (const Json::Value& drive : value["drives"])
-                                    {
-                                        const Json::Value& audio = drive["audio"];
-                                        out << "\n[cdaudio] " << drive["slot"].asString() << ": ";
-                                        if (drive["disc"].isObject())
-                                        {
-                                            out << drive["disc"]["format"].asString() << " tracks " << drive["disc"]["first_track"].asInt() << "-"
-                                                << drive["disc"]["last_track"].asInt();
-                                            if (drive["disc"]["sessions"].asInt() > 1)
-                                                out << " in " << drive["disc"]["sessions"].asInt() << " sessions";
-                                            out << ", ";
-                                        }
-                                        else
-                                            out << "no disc, ";
-                                        out << audio["status"].asString() << " at " << audio["msf"].asString();
-                                        if (audio.isMember("track"))
-                                            out << " (track " << audio["track"].asInt() << " index " << audio["index"].asInt() << ", "
-                                                << audio["relative_msf"].asString() << ")";
-                                        out << ", volume L" << drive["drive_volume"]["left"].asInt() << " R" << drive["drive_volume"]["right"].asInt();
-                                    }
-                                }
-                            }
-                            else if (aspect == "ide")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[ide] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[ide] " << value["scheme"].asString() << ", selected ";
-                                    if (value.isMember("selected_channel"))
-                                        out << value["selected_channel"].asString() << " ";
-                                    out << value["selected"].asString();
-                                    if (value["adapter"].isMember("data_latch"))
-                                        out << ", data latch #" << std::hex << value["adapter"]["data_latch"].asUInt() << std::dec;
-                                    for (const Json::Value& unit : value["units"])
-                                    {
-                                        out << "\n  " << unit["slot"].asString() << " (" << unit["kind"].asString() << "): ";
-                                        if (unit["medium"].isObject())
-                                            out << unit["medium"]["description"].asString();
-                                        else
-                                            out << "no medium";
-                                        out << ", status #" << std::hex << unit["task_file"]["status"].asUInt() << std::dec
-                                            << ", last " << unit["command"]["name"].asString();
-                                    }
-                                }
-                            }
-                            else if (aspect == "fdc")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[fdc] " << value["description"].asString();
-                                else if (value.isMember("ram_disk"))
-                                {
-                                    // Pentagon 2.666 LE: the FPGA's WD1793 imitation on the RAM disk (no floppy controller)
-                                    const Json::Value& regs = value["registers"];
-                                    const Json::Value& sys = value["system_register"];
-                                    char line[256];
-                                    snprintf(line, sizeof(line),
-                                             ": phase %s, command #%02X, status #%02X track %u sector %u data #%02X%s%s, "
-                                             "system_register #%02X (drive %u side %u%s), head cylinder %u, ram_disk pages #%02X-#%02X",
-                                             value["phase"].asCString(), regs["command"].asUInt(), regs["status"].asUInt(),
-                                             regs["track"].asUInt(), regs["sector"].asUInt(), regs["data"].asUInt(),
-                                             value["signals"]["intrq"].asBool() ? ", INTRQ" : "",
-                                             value["signals"]["drq"].asBool() ? ", DRQ" : "", sys["value"].asUInt(),
-                                             sys["drive"].asUInt(), sys["side"].asUInt(), sys["reset_held"].asBool() ? ", reset held" : "",
-                                             value["head_cylinder"].asUInt(), value["ram_disk"]["first_page"].asUInt(),
-                                             value["ram_disk"]["last_page"].asUInt());
-                                    out << "\n[fdc] " << value["controller"].asString() << line;
-                                    const Json::Value& drives = value["drives"];
-                                    for (Json::ArrayIndex i = 0; i < drives.size(); ++i)
-                                        if (drives[i]["present"].asBool() && drives[i]["inserted"].asBool())
-                                            out << "\n  " << drives[i]["letter"].asString() << ": " << drives[i]["path"].asString()
-                                                << " track " << drives[i]["track"].asInt()
-                                                << (drives[i]["write_protected"].asBool() ? " wp" : "");
-                                }
-                                else if (value.isMember("phase"))
-                                {
-                                    // +3 uPD765A
-                                    const Json::Value& cmd = value["command"];
-                                    out << "\n[fdc] " << value["controller"].asString() << ": " << value["phase"].asString()
-                                        << " phase, last " << cmd["name"].asString();
-                                    if (cmd.isMember("r"))
-                                        out << " C" << cmd["c"].asInt() << " H" << cmd["h"].asInt() << " R" << cmd["r"].asInt()
-                                            << " N" << cmd["n"].asInt();
-                                    out << ", MSR " << value["main_status"]["value"].asUInt() << ", ST0 "
-                                        << value["status"]["st0"].asUInt() << " (" << value["status"]["interrupt_code"].asString()
-                                        << ")" << (value["motor_on"].asBool() ? ", motor on" : ", motor off");
-                                    const Json::Value& drives = value["drives"];
-                                    for (Json::ArrayIndex i = 0; i < drives.size(); ++i)
-                                        if (drives[i]["present"].asBool() && drives[i]["inserted"].asBool())
-                                            out << "\n  " << drives[i]["letter"].asString() << ": " << drives[i]["path"].asString()
-                                                << " track " << drives[i]["track"].asInt()
-                                                << (drives[i]["write_protected"].asBool() ? " wp" : "");
-                                }
-                                else
-                                {
-                                    out << "\n[fdc] ";
-                                    // The controller when the report names it (a card: "WD1772 (MGT +D)")
-                                    if (value.isMember("controller"))
-                                        out << value["controller"].asString() << ": ";
-                                    out << value["fsm_state"].asString() << ", last " << value["last_command"].asString()
-                                        << ", status " << value["registers"]["status"].asUInt() << " track " << value["registers"]["track"].asUInt()
-                                        << " sector " << value["registers"]["sector"].asUInt() << ", drive ";
-                                    // -1: no drive on the select lines (the MGT +D after a reset); asUInt would throw
-                                    if (value["selected_drive"].asInt() < 0)
-                                        out << "none";
-                                    else
-                                        out << value["selected_drive"].asInt();
-                                    out << " side " << value["side"].asUInt() << ", " << value["density"].asString();
-                                    const Json::Value& drives = value["drives"];
-                                    for (Json::ArrayIndex i = 0; i < drives.size(); ++i)
-                                        if (drives[i]["present"].asBool() && drives[i]["inserted"].asBool())
-                                            out << "\n  "
-                                                << (drives[i].isMember("letter") ? drives[i]["letter"].asString()
-                                                                                 : drives[i]["media_slot"].asString())
-                                                << ":" << (drives[i].isMember("path") ? " " + drives[i]["path"].asString() : std::string())
-                                                << " track " << drives[i]["track"].asInt() << (drives[i]["motor_on"].asBool() ? " motor on" : "")
-                                                << (drives[i]["write_protected"].asBool() ? " wp" : "");
-                                    // The MGT +D disk autostart: its plan and BASIC, the stage, the steps done with their frames
-                                    if (value.isMember("autostart"))
-                                    {
-                                        const Json::Value& a = value["autostart"];
-                                        out << "\n  autostart " << a["plan"].asString();
-                                        if (!a["basic"].asString().empty())
-                                            out << ", " << a["basic"].asString() << " BASIC";
-                                        out << ", " << a["command"].asString();
-                                        if (a["active"].asBool())
-                                            out << ", running (stage " << a["stage"].asString() << ")";
-                                        else if (a["finished"].asBool())
-                                            out << (a["ok"].asBool() ? ", done" : ", failed");
-                                        if (!a["message"].asString().empty())
-                                            out << ": " << a["message"].asString();
-                                        const Json::Value& steps = a["steps"];
-                                        for (Json::ArrayIndex i = 0; i < steps.size(); ++i)
-                                            out << (i == 0 ? "; steps " : ", ") << steps[i]["step"].asString() << " @"
-                                                << steps[i]["frame"].asInt64();
-                                    }
-                                    // The last commands of the history (the report keeps up to 64)
-                                    const Json::Value& history = value["history"];
-                                    if (history.isArray() && !history.empty())
-                                    {
-                                        out << "\n  commands " << value["history_state"]["written"].asInt64() << " ("
-                                            << value["history_state"]["mode"].asString() << "), the last:";
-                                        const Json::ArrayIndex first = history.size() > 8 ? history.size() - 8 : 0;
-                                        for (Json::ArrayIndex i = first; i < history.size(); ++i)
-                                        {
-                                            const Json::Value& h = history[i];
-                                            char line[96];
-                                            snprintf(line, sizeof(line), "\n    #%02X %s T%u S%u drive %u side %u pc #%04X ",
-                                                     h["command"].asUInt(), h["name"].asCString(), h["track"].asUInt(),
-                                                     h["sector"].asUInt(), h["drive"].asUInt(), h["side"].asUInt(), h["pc"].asUInt());
-                                            out << line;
-                                            if (h["done"].asBool())
-                                                out << "status " << h["status"].asUInt() << " in " << h["duration"].asInt64() << " T";
-                                            else
-                                                out << "not done";
-                                        }
-                                    }
-                                }
-                            }
-                            else if (aspect == "audio_ay")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[audio_ay] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[audio_ay] " << value["description"].asString();
-                                    const Json::Value& chips = value["chip_details"];
-                                    for (Json::ArrayIndex i = 0; i < chips.size(); ++i)
-                                    {
-                                        const Json::Value& ch = chips[i]["channels"];
-                                        out << "\n  chip " << i << ":";
-                                        for (Json::ArrayIndex c = 0; c < ch.size(); ++c)
-                                            out << " " << ch[c]["name"].asString() << "=" << ch[c]["volume"].asUInt()
-                                                << (ch[c]["tone_enabled"].asBool() ? "T" : "") << (ch[c]["noise_enabled"].asBool() ? "N" : "")
-                                                << (ch[c]["envelope_enabled"].asBool() ? "E" : "") << "@" << int(ch[c]["frequency_hz"].asDouble()) << "Hz";
-                                        // The register file R0..R15 (keys are " R0 - Channel A - fine tune" ..., in order)
-                                        const Json::Value& regs = chips[i]["registers"];
-                                        if (regs.isObject() && !regs.empty())
-                                        {
-                                            out << "\n    R0-R15 hex:";
-                                            std::vector<std::string> names = regs.getMemberNames();
-                                            std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) {
-                                                return std::stoi(a.substr(a.find('R') + 1)) < std::stoi(b.substr(b.find('R') + 1));
-                                            });
-                                            for (const std::string& n : names)
-                                            {
-                                                char cell[4];
-                                                std::snprintf(cell, sizeof(cell), "%02X", regs[n].asUInt() & 0xFFu);
-                                                out << " " << cell;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            else if (aspect == "audio_gs")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[audio_gs] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[audio_gs] " << value["device"].asString()
-                                        << ", page " << value["page"].asUInt() << ", ram " << value["ram_kb"].asUInt() << " KB"
-                                        << (value["rom_loaded"].asBool() ? ", rom ok" : ", rom missing")
-                                        << (!value["firmware_profile"].isObject() ? std::string()
-                                            : value["firmware_profile"]["known"].asBool()
-                                                ? ", firmware " + value["firmware_profile"]["title"].asString()
-                                                : ", unknown firmware " + value["firmware_profile"]["sha256"].asString().substr(0, 16) + "…, no symbols")
-                                        << (value["command_pending"].asBool() ? ", cmd pending" : "")
-                                        << (value["data_pending"].asBool() ? ", data pending" : "");
-                                    if (value["protocol"].isObject())
-                                        out << "\n  protocol: " << value["protocol"]["text"].asString()
-                                            << (value["protocol"].isMember("device")
-                                                    ? " (device_history config " + value["protocol"]["device"].asString() + ")"
-                                                    : std::string());
-                                    if (value["last_send"].isObject())
-                                        out << "\n  last send " << value["last_send"]["id"].asUInt() << ": "
-                                            << value["last_send"]["text"].asString();
-                                    const Json::Value& gsChannels = value["channels"];
-                                    for (Json::ArrayIndex i = 0; i < gsChannels.size(); ++i)
-                                        out << "\n  ch" << i << ": sample " << gsChannels[i]["sample"].asUInt()
-                                            << " vol " << gsChannels[i]["volume"].asUInt();
-                                    // The lightweight player (no CPU): its interpreter and player, read-only
-                                    if (value["interpreter"].isObject())
-                                    {
-                                        const Json::Value& in = value["interpreter"];
-                                        char command[8];
-                                        std::snprintf(command, sizeof(command), "#%02X", in["command"].asUInt() & 0xFF);
-                                        out << "\n  interpreter: " << in["text"].asString() << " (state "
-                                            << in["state"].asString() << ", last command " << command
-                                            << (in.isMember("command_name") ? " " + in["command_name"].asString() : std::string())
-                                            << ", params " << in["params_queued"].asUInt() << ", replies "
-                                            << in["replies_queued"].asUInt() << ")";
-                                    }
-                                    if (value["player"].isObject())
-                                    {
-                                        const Json::Value& pl = value["player"];
-                                        out << "\n  player: " << pl["state"].asString();
-                                        if (pl["loaded"].asBool())
-                                        {
-                                            out << " '" << pl["modules"][0]["name"].asString() << "', pos "
-                                                << pl["position"].asUInt() << "/" << pl["song_length"].asUInt() << " pattern "
-                                                << pl["pattern"].asUInt() << " row " << pl["row"].asUInt() << " tick "
-                                                << pl["tick"].asUInt() << ", speed " << pl["speed"].asUInt() << ", "
-                                                << pl["bpm"].asUInt() << " BPM, " << pl["samples"].size() << " sample(s)";
-                                            for (const Json::Value& c : pl["channels"])
-                                                out << "\n    voice" << c["channel"].asUInt() << ": sample " << c["sample"].asUInt()
-                                                    << " vol " << c["volume"].asUInt() << " period " << c["period"].asUInt()
-                                                    << (c["note"].asString().empty() ? std::string() : " " + c["note"].asString());
-                                        }
-                                        out << "; FX " << pl["fx"]["count"].asUInt() << " counted, none stored";
-                                    }
-                                }
-                            }
-                            else if (aspect == "boards")
-                            {
-                                out << "\n[boards]";
-                                for (const Json::Value& b : value["boards"])
-                                {
-                                    out << "\n  " << b["id"].asString() << " - " << b["title"].asString() << " (cpu "
-                                        << b["cpu"].asString() << (b["available"].asBool() ? "" : ", not available") << ")";
-                                    if (b["source"].asString() == "catalog" && !b["device"].asString().empty())
-                                        out << ": " << b["device"].asString();
-                                    for (const Json::Value& a : b["actions"])
-                                        out << (&a == &b["actions"][0] ? "; actions:" : ",") << " " << a["id"].asString()
-                                            << (a.isMember("param") ? " <" + a["param"].asString() + ">" : std::string());
-                                }
-                                if (value["boards"].empty())
-                                    out << value.get("description", " none (no device publishes a board on this machine)").asString();
-                            }
-                            else if (aspect == "audio_gs_stats" || aspect.rfind("audio_gs_stats.", 0) == 0 ||
-                                     aspect == "audio_gs_firmware" || aspect.rfind("audio_gs_firmware.", 0) == 0 ||
-                                     aspect == "audio_gs_firmware_profiles" || aspect == "audio_gs_zxdma" ||
-                                     aspect == "audio_gs_profile" || aspect == "audio_gs_events")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[" << aspect << "] " << value["description"].asString();
-                                else
-                                    out << "\n[" << aspect << "] " << value.get("text", "").asString();
-                            }
-                            else if (aspect.rfind("board.", 0) == 0)
-                            {
-                                if (value.isMember("available") && !value["available"].asBool() && !value.isMember("columns"))
-                                    out << "\n[" << aspect << "] " << value["description"].asString();
-                                else
-                                    out << "\n[" << aspect << "] " << BoardText(value);
-                            }
-                            else if (aspect == "audio_moonsound" || aspect == "audio_opl4_fm" || aspect == "audio_opl4_pcm")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[" << aspect << "] " << value["description"].asString();
-                                else if (aspect == "audio_moonsound")
-                                {
-                                    out << "\n[audio_moonsound] NEW " << (value["new_mode"].asBool() ? "on" : "off") << ", NEW2 "
-                                        << (value["new2_mode"].asBool() ? "on" : "off") << ", FM keyed "
-                                        << value["fm_keyed_channels"].size() << ", PCM keyed " << value["pcm_keyed_slots"].size()
-                                        << ", wave RAM " << value["wave_memory"]["ram_bytes"].asUInt64() / 1024 << " KB";
-                                }
-                                else if (aspect == "audio_opl4_fm")
-                                {
-                                    unsigned keyed = 0;
-                                    for (const Json::Value& ch : value["channels"])
-                                        keyed += ch["key_on"].asBool() ? 1u : 0u;
-                                    out << "\n[audio_opl4_fm] " << value["channels"].size() << " channel(s), keyed " << keyed
-                                        << ", NEW " << (value["new_mode"].asBool() ? "on" : "off") << ", rhythm "
-                                        << (value["rhythm"].asBool() ? "on" : "off") << ", 4-op connections "
-                                        << value["four_op_connections"].asUInt() << ", status " << value["status"].asUInt();
-                                    for (const Json::Value& ch : value["channels"])
-                                        if (ch["key_on"].asBool())
-                                            out << "\n  ch" << ch["channel"].asUInt() << ": " << ch["frequency_hz"].asDouble()
-                                                << " Hz (fnum " << ch["fnum"].asUInt() << ", block " << ch["block"].asUInt() << ")";
-                                }
-                                else
-                                {
-                                    unsigned keyed = 0;
-                                    for (const Json::Value& slot : value["slots"])
-                                        keyed += slot["key_on"].asBool() ? 1u : 0u;
-                                    out << "\n[audio_opl4_pcm] " << value["slots"].size() << " slot(s), keyed " << keyed << ", wave "
-                                        << (value["wave_enabled"].asBool() ? "enabled" : "disabled") << ", memory address "
-                                        << value["memory_address"].asUInt();
-                                    for (const Json::Value& slot : value["slots"])
-                                        if (slot["key_on"].asBool())
-                                            out << "\n  slot" << slot["slot"].asUInt() << ": wave " << slot["wave"].asUInt()
-                                                << ", " << slot["playback_rate_hz"].asDouble() << " Hz, "
-                                                << slot["envelope"]["phase"].asString();
-                                }
-                            }
-                            else if (aspect == "audio_wildsound")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[audio_wildsound] " << value["description"].asString();
-                                for (const Json::Value& card : value["cards"])
-                                {
-                                    const Json::Value& ws = card["wild_sound"];
-                                    out << "\n[audio_wildsound] slot " << card["slot"].asInt() << ": " << ws["mode"].asString()
-                                        << " mode, " << (ws["unlocked"].asBool() ? "unlocked" : "locked") << ", stream "
-                                        << ws["stream"]["command_name"].asString() << " " << ws["stream"]["pos"].asUInt64() << "/"
-                                        << ws["stream"]["size"].asUInt64() << ", storage " << ws["storage"]["used"].asUInt64()
-                                        << " bytes";
-                                    if (ws.isMember("track"))
-                                        out << ", track \"" << ws["track"]["name"].asString() << "\" "
-                                            << ws["track"]["channels"].asInt() << " ch";
-                                    const Json::Value& p = card["player"];
-                                    if (p["playing"].asBool())
-                                        out << "\n  playing order " << p["order"].asInt() << " pattern " << p["pattern"].asInt()
-                                            << " row " << p["row"].asInt() << ", speed " << p["speed"].asInt() << " BPM "
-                                            << p["bpm"].asInt();
-                                }
-                            }
-                            else if (aspect == "audio_multisound")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[audio_multisound] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[audio_multisound] " << value["card"].asString() << " in " << value["slot"].asString()
-                                        << ", " << value["options"]["text"].asString() << "; FM "
-                                        << (value["logic"]["fm_muted"].asBool() ? "muted" : "on") << ", SAA "
-                                        << (value["saa"]["sound_enabled"].asBool() ? "on" : "off") << ", GS "
-                                        << (value["gs"]["firmware_ready"].asBool() ? "ready" : "booting") << ", MIDI "
-                                        << value["midi"]["bytes_received"].asUInt64() << " byte(s), "
-                                        << value["midi"]["active_voices"].asUInt() << " voice(s)";
-                                    for (const Json::Value& device : value["shadowed_devices"])
-                                        out << "\n  built-in " << device["id"].asString() << ": " << device["state"].asString();
-                                    // Its General Sound: the GS slot report's fields under `gs` (debugger CPU `ms`)
-                                    const Json::Value& msGs = value["gs"];
-                                    if (msGs.isMember("device"))
-                                    {
-                                        out << "\n  gs (cpu ms): " << msGs["strip"].asString() << "; " << msGs["device"].asString()
-                                            << ", ram " << msGs["ram_kb"].asUInt() << " KB"
-                                            << (msGs["command_pending"].asBool() ? ", cmd pending" : "")
-                                            << (msGs["data_pending"].asBool() ? ", data pending" : "");
-                                        if (msGs["protocol"].isObject())
-                                            out << "\n  gs protocol: " << msGs["protocol"]["text"].asString();
-                                        out << "\n  gs panes: audio_gs_firmware / audio_gs_stats with gs_cpu=ms, "
-                                               "device_history " << value["slot"].asString() << ".gs.commands";
-                                    }
-                                }
-                            }
-                            else if (aspect == "audio_midi")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[audio_midi] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[audio_midi] bank " << value["bank"]["status"].asString() << ", voices "
-                                        << value["active_voices"].asUInt() << "/" << value["polyphony_limit"].asUInt()
-                                        << ", bytes " << value["counters"]["bytes_received"].asUInt64() << ", framing errors "
-                                        << value["counters"]["framing_errors"].asUInt64();
-                                    for (const Json::Value& part : value["parts"])
-                                    {
-                                        if (part["active_voices"].asUInt() == 0)
-                                            continue;
-                                        out << "\n  ch" << part["channel"].asUInt() << " prog " << part["program"].asUInt() << " "
-                                            << part["preset"].asString() << ":";
-                                        for (const Json::Value& note : part["notes"])
-                                            out << " " << note.asString();
-                                    }
-                                }
-                            }
-                            else if (aspect == "slots")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[slots] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[slots] " << value["model"].asString() << " (" << value["board"].asString()
-                                        << "), cards from " << value["source"].asString();
-                                    for (const Json::Value& slot : value["slots"])
-                                    {
-                                        out << "\n  " << slot["slot"].asString() << " = " << slot["card"].asString();
-                                        if (!slot["options"].asString().empty())
-                                            out << " [" << slot["options"].asString() << "]";
-                                        if (slot.isMember("host"))
-                                            out << " on " << slot["bus"].asString() << " (behind "
-                                                << slot["adapter"].asString() << ")";
-                                        out << " fit " << slot["fit"].asString() << ", " << slot["state"].asString();
-                                    }
-                                    // The board's own slots (the Sprinter's ISA slots, SL-8)
-                                    for (const Json::Value& slot : value["machineSlots"])
-                                    {
-                                        out << "\n  machine slot " << slot["slot"].asString() << " = "
-                                            << slot["card"].asString() << " (" << slot["name"].asString() << ", "
-                                            << slot["source"].asString() << ")";
-                                        if (slot.isMember("hostsBus"))
-                                            out << " hosts " << slot["hostsBus"].asString() << ": "
-                                                << slot["hostedCard"].asString();
-                                    }
-                                    for (const Json::Value& builtIn : value["builtIns"])
-                                    {
-                                        out << "\n  built-in " << builtIn["id"].asString() << ": " << builtIn["state"].asString();
-                                        // Its ports: the claims a port access is attributed by
-                                        if (builtIn["ports"].isArray() && !builtIn["ports"].empty())
-                                        {
-                                            out << ", ports";
-                                            for (const Json::Value& port : builtIn["ports"])
-                                                out << " " << port["range"].asString();
-                                        }
-                                    }
-                                }
-                            }
-                            else if (aspect == "audio_covox")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[audio_covox] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[audio_covox] " << value["device"].asString() << ", latches";
-                                    const Json::Value& dac = value["channels"];
-                                    for (Json::ArrayIndex i = 0; i < dac.size(); ++i)
-                                        out << " " << dac[i]["name"].asString() << "=" << dac[i]["latch"].asUInt();
-                                    if (value["shared_with_beta128"].size() > 0)
-                                        out << "\n  shared with Beta-128: " << value["shared_port_rule"].asString();
-                                }
-                            }
-                            else if (aspect == "mouse")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[mouse] " << value["description"].asString();
-                                else if (value.isMember("device") && value["device"].isObject())
-                                {
-                                    // The machine's own mouse (Kempston, Sprinter serial, ZX-Evo PS/2)
-                                    const Json::Value& device = value["device"];
-                                    out << "\n[mouse] " << device["id"].asString() << " (" << device["kind"].asString()
-                                        << ")" << (device["in_use"].asBool() ? ", in use" : "") << ", x "
-                                        << device["x"].asInt() << " y " << device["y"].asInt()
-                                        << (device["wheel"].asBool() ? ", wheel" : "");
-                                    if (device.isMember("serial"))
-                                        out << ", serial receiver " << device["serial"]["receiver_baud"].asDouble() << " baud"
-                                            << (device["serial"]["receiver_in_tune"].asBool() ? " (in tune)" : " (out of tune)")
-                                            << ", " << device["serial"]["packets_sent"].asUInt64() << " packets";
-                                    if (device["id"].asString() == "kempston" && value.isMember("routing"))
-                                        out << ", ports " << (value["routing"]["ports_decoded"].asBool() ? "decoded" : "shadowed")
-                                            << " (" << value["routing"]["note"].asString() << ")";
-                                }
-                                else if (value.isMember("mouse_fitted") && !value["mouse_fitted"].asBool())
-                                    out << "\n[mouse] no mouse fitted (input refused)";
-                                else
-                                {
-                                    out << "\n[mouse] " << (value["present"].asBool() ? "fitted" : "not fitted")
-                                        << ", x " << value["x"].asInt() << " y " << value["y"].asInt()
-                                        << (value["wheel_enabled"].asBool() ? ", wheel" : "");
-                                    if (value.isMember("routing"))
-                                        out << ", ports " << (value["routing"]["ports_decoded"].asBool() ? "decoded" : "shadowed")
-                                            << " (" << value["routing"]["note"].asString() << ")";
-                                }
-                            }
-                            else if (aspect == "video_layout")
-                            {
-                                out << "\n[video_layout] " << value["video_mode"].asString() << ", family "
-                                    << value["family"].asString();
-                                if (!value["mapped"].asBool())
-                                    out << " (not mapped)";
-                                const Json::Value& layers = value["layers"];
-                                for (Json::ArrayIndex i = 0; i < layers.size(); ++i)
-                                {
-                                    const Json::Value& w = layers[i]["window"];
-                                    out << "\n  " << layers[i]["id"].asString() << " " << layers[i]["surface"]["width"].asInt()
-                                        << "x" << layers[i]["surface"]["height"].asInt() << ", lines " << w["first_line"].asInt()
-                                        << "+" << w["line_count"].asInt() << ", T " << w["first_t"].asInt() << "+"
-                                        << w["t_count"].asInt() << " at " << w["dots_per_t"].asInt() << " dots/T";
-                                }
-                            }
-                            else if (aspect == "video_text")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[video_text] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[video_text] " << value["layer"].asString() << " " << value["columns"].asInt()
-                                        << "x" << value["rows"].asInt();
-                                    const Json::Value& lines = value["lines"];
-                                    for (Json::ArrayIndex i = 0; i < lines.size(); ++i)
-                                    {
-                                        std::string text = lines[i]["text"].asString();
-                                        const size_t end = text.find_last_not_of(" .");
-                                        if (end != std::string::npos)
-                                            out << "\n  " << text.substr(0, end + 1);
-                                    }
-                                }
-                            }
-                            else if (aspect == "paging")
-                            {
-                                out << "\n[paging] model " << value["model"].asString()
-                                    << ", locked " << (value["paging_locked"].asBool() ? "yes" : "no")
-                                    << ", trdos " << (value["trdos_active"].asBool() ? "active" : "inactive");
-                                const Json::Value& latches = value["latches"];
-                                for (Json::ArrayIndex i = 0; i < latches.size(); ++i)
-                                {
-                                    out << "\n  " << latches[i]["latch"].asString() << "=" << latches[i]["value"].asString();
-                                    if (latches[i].isMember("decoded"))
-                                    {
-                                        const Json::Value& d = latches[i]["decoded"];
-                                        for (auto it = d.begin(); it != d.end(); ++it)
-                                            out << " " << it.name() << "=" << ((*it).isBool() ? ((*it).asBool() ? "1" : "0") : (*it).asString());
-                                    }
-                                }
-                                const Json::Value& banks = value["banks"];
-                                for (Json::ArrayIndex i = 0; i < banks.size(); ++i)
-                                    out << "\n  bank" << banks[i]["bank"].asInt() << " " << banks[i]["address_range"].asString()
-                                        << " " << banks[i]["type"].asString() << " p" << banks[i]["page"].asInt();
-                                // Pentagon 2.666 LE: the board latches and the window map (DeviceState::P2666Paging)
-                                if (value.isMember("p2666") && value["p2666"]["available"].asBool())
-                                {
-                                    const Json::Value& b = value["p2666"];
-                                    const Json::Value& x77 = b["port_xx77"];
-                                    const Json::Value& eff7 = b["port_eff7"];
-                                    out << "\n  p2666: cpu_mhz " << b["cpu_mhz"].asString() << ", dos " << (b["dos"].asBool() ? "on" : "off")
-                                        << ", bf0 " << (b["dos_kept_in_ram_bf0"].asBool() ? "1" : "0") << ", map " << b["map"].asInt()
-                                        << "\n    port_xx77=" << x77["value"].asString() << " video_mode=" << x77["video_mode"].asString()
-                                        << " turbo1_28mhz=" << (x77["turbo1_28mhz"].asBool() ? "1" : "0") << " cpm=" << (x77["cpm"].asBool() ? "1" : "0")
-                                        << " palette_blocked_in_dos=" << (x77["palette_blocked_in_dos"].asBool() ? "1" : "0")
-                                        << "\n    port_eff7=" << eff7["value"].asString() << " p16=" << (eff7["p16"].asBool() ? "1" : "0")
-                                        << " mode128=" << (eff7["mode128"].asBool() ? "1" : "0") << " ram0=" << (eff7["ram0"].asBool() ? "1" : "0")
-                                        << " turbo0_3_5mhz=" << (eff7["turbo0_3_5mhz"].asBool() ? "1" : "0") << " cmos=" << (eff7["cmos"].asBool() ? "1" : "0");
-                                    const Json::Value& windows = b["windows"];
-                                    for (Json::ArrayIndex w = 0; w < windows.size(); ++w)
-                                        out << "\n    window" << w << " " << windows[w]["kind"].asString() << " register=" << windows[w]["register"].asString()
-                                            << " page=" << windows[w]["page"].asInt();
-                                    out << "\n    other_map";
-                                    for (const Json::Value& reg : b["other_map"])
-                                        out << " " << reg.asString();
-                                    out << "\n    palette";
-                                    for (const Json::Value& word : b["palette"])
-                                        out << " " << word.asString();
-                                }
-                            }
-                            else if (aspect == "ports" && value["entries"].isArray())
-                            {
-                                out << "\n[ports] model " << value["model"].asString();
-                                const Json::Value& portEntries = value["entries"];
-                                for (Json::ArrayIndex i = 0; i < portEntries.size(); ++i)
-                                {
-                                    out << "\n  " << portEntries[i]["port"].asString() << " " << portEntries[i]["device"].asString();
-                                    const Json::Value& tagNames = portEntries[i]["tags"];
-                                    if (tagNames.isArray() && tagNames.size() > 0)
-                                    {
-                                        out << " [";
-                                        for (Json::ArrayIndex t = 0; t < tagNames.size(); ++t)
-                                            out << (t > 0 ? "," : "") << tagNames[t].asString();
-                                        out << "]";
-                                    }
-                                    if (!portEntries[i]["latch"].isNull())
-                                        out << " latch=" << portEntries[i]["latch"].asString();
-                                    if (!portEntries[i]["gate"].isNull())
-                                        out << " gate: " << portEntries[i]["gate"].asString();
-                                }
-                                if (value.isMember("live"))
-                                {
-                                    const Json::Value& live = value["live"];
-                                    out << "\n  live: trdos " << (live["trdos_active"].asBool() ? "active" : "inactive")
-                                        << ", mouse ports " << (live["mouse_ports_decoded"].asBool() ? "decoded" : "shadowed");
-                                }
-                            }
-                            else if (aspect == "audio_fm")
-                            {
-                                if (value.isMember("available") && !value["available"].asBool())
-                                    out << "\n[audio_fm] " << value["description"].asString();
-                                else
-                                {
-                                    out << "\n[audio_fm] board chip " << value["board"]["selected_chip"].asUInt()
-                                        << (value["board"]["fm_enabled"].asBool() ? ", FM on" : ", FM muted");
-                                    const Json::Value& chips = value["chip_details"];
-                                    for (Json::ArrayIndex i = 0; i < chips.size(); ++i)
-                                    {
-                                        out << "\n  chip " << i << ": ch3 " << chips[i]["mode"]["channel3_mode"].asString()
-                                            << ", keyed " << chips[i]["keyed_channels"].asUInt() << ", sounding " << chips[i]["sounding_channels"].asUInt();
-                                        const Json::Value& ch = chips[i]["channels"];
-                                        for (Json::ArrayIndex c = 0; c < ch.size(); ++c)
-                                            if (ch[c]["sounding"].asBool() || ch[c]["key_on"].asBool())
-                                                out << "\n    ch" << c << (ch[c]["key_on"].asBool() ? " key-on" : " releasing") << " mask " << ch[c]["key_on_mask"].asUInt()
-                                                    << " alg " << ch[c]["algorithm"].asUInt() << " " << ch[c]["frequency_hz"].asDouble() << " Hz";
-                                    }
-                                }
-                            }
-                            else if (aspect == "ttd")
-                            {
-                                out << "\n[ttd] " << FormatTtdStatus(value);
-                            }
-                            else if (aspect == "rom" && value.isMember("pages"))
-                            {
-                                out << "\n[rom] " << value["pages"].size() << " page(s)";
-                                const Json::Value& pages = value["pages"];
-                                for (Json::ArrayIndex i = 0; i < pages.size() && i < 4; ++i)
-                                {
-                                    const Json::Value& page = pages[i];
-                                    out << "\n  [" << i << "] ";
-                                    if (page.isMember("title") && !page["title"].asString().empty())
-                                        out << page["title"].asString();
-                                    else
-                                        out << "(unknown)";
-                                    if (page.isMember("sha256"))
-                                        out << " sha256:" << page["sha256"].asString().substr(0, 16) << "...";
-                                }
-                            }
-                            else if (aspect == "screen_attributes" && value["screens"].isArray())
-                            {
-                                // The attribute grid as bytes, one row per line (FLASH<<7 | BRIGHT<<6 | PAPER<<3 | INK)
-                                const unsigned cols = value["cols"].asUInt();
-                                out << "\n[screen_attributes] " << value["model"].asString() << ", " << cols << "x"
-                                    << value["rows"].asUInt() << " cells, byte = FLASH<<7 | BRIGHT<<6 | PAPER<<3 | INK";
-                                for (Json::ArrayIndex n = 0; n < value["screens"].size(); ++n)
-                                {
-                                    const Json::Value& cells = value["screens"][n]["cells"];
-                                    out << "\n  screen " << n << ":";
-                                    char byte[4];
-                                    for (Json::ArrayIndex i = 0; cols && i < cells.size(); ++i)
-                                    {
-                                        const Json::Value& c = cells[i];
-                                        const unsigned attr = (c["flash"].asBool() ? 0x80u : 0u) | (c["bright"].asBool() ? 0x40u : 0u) |
-                                                              ((c["paper"].asUInt() & 7u) << 3) | (c["ink"].asUInt() & 7u);
-                                        if (i % cols == 0)
-                                            out << "\n  ";
-                                        std::snprintf(byte, sizeof(byte), "%02X", attr);
-                                        out << byte;
-                                    }
-                                }
-                            }
-                            else
+                            if (!FormatInspectCpuAspect(out, aspect, value) &&
+                                !FormatInspectBusAspect(out, aspect, value) &&
+                                !FormatInspectNextAspect(out, aspect, value) &&
+                                !FormatInspectMediaAspect(out, aspect, value) &&
+                                !FormatInspectStorageAspect(out, aspect, value) &&
+                                !FormatInspectSoundAspect(out, aspect, value) &&
+                                !FormatInspectMachineAspect(out, aspect, value))
                             {
                                 out << "\n[" << aspect << "] " << FlatFields(value);
                             }

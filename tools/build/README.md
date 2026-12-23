@@ -380,8 +380,11 @@ taking them from the master cache (97 misses before, 14 after, MinGW). Keep chec
     | `mcp-tools.cpp` (10 478 lines) | 30-33 s | one tool handler of 2600 lines (`inspect_state`) | split: the longest 16-18 s, the total +30 % |
 
   - A split pays only when one object is far above the rest (`mcp-tools.cpp`); for the others it only shortens the
-    rebuild after an edit of that file. What is left in `mcp-tools-inspect.cpp` is one handler lambda: shortening it
-    means moving its aspects into functions (a code change, not a split).
+    rebuild after an edit of that file. What was left in `mcp-tools-inspect.cpp` was one handler lambda; its aspects
+    moved into functions (2026-12-23): the text of the answer in seven `FormatInspect*Aspect` groups, the requests in
+    `AddInspectStep`. The optimizer's time grows faster than a function's size, so the groups pay: the object 8.2-9.0 s
+    -> 4.9-5.5 s (clang, uncached, 3 rounds). Moving the requests out gained nothing measurable (each request is a
+    lambda, a function of its own already); it stays for the reading.
 - Production leads closed (owner, 2026-12-03): ROM signature, SAM2695 and instance create / remove cost are not worth
   optimizing for users (spread over many small items, none dominant).
 - **Proving a speed-up**: parallel-build `.ninja_log` times lie under load; compile each changed object alone (ccache
