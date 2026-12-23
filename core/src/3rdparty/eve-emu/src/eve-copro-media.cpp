@@ -2410,19 +2410,37 @@ void MediaStateLoaded(EveChip& chip)
     chip.imageDecoded = false; // the decoded image is derived: decoded again when needed
 }
 
-// Firmware timing: the JPEG scan's word loop counts the ring's bytes at its data check, which
-// the clocks still charged put ahead (a word's work, or the wait loop's way to its next look):
-// with fewer than a batch now, the step waits for that clock (more may come by then).
+// Firmware timing: the JPEG scan's word loop counts the source's bytes (the ring's at its data
+// check, the media FIFO's up to its end 8 clocks after it: 26F2 reads REG_MEDIAFIFO_WRITE
+// again), which the clocks still charged put ahead (a word's work, or the wait loop's way to
+// its next look): with fewer than a batch now, the step waits for that clock (more may come
+// by then); the FIFO's 8 are taken off the step's own clocks.
+constexpr uint64_t kFifoCountAfterCheck = 8;
+
 uint64_t JpegCountWait(EveChip& chip)
 {
     CoproState& c = chip.state.copro;
     CoproTimingState& t = chip.state.timing;
-    if (c.command != kCmdLoadimage || c.stage != kCollect || chip.state.fifoTiming.ringStep || !chip.inflateClocksValid ||
-        FromFifo(chip) || chip.imageClocks != chip.jpegClocks.get() || !chip.jpegClocks->WaitsInWordLoop() ||
-        SourceAvailable(chip) >= JpegClockModel::kBatchBytes)
+    // A video's frames, or CMD_LOADIMAGE of a JPEG collecting its file
+    const bool video = c.command == kCmdPlayvideo || c.command == kCmdVideostart || c.command == kCmdVideoframe;
+    const JpegClockModel* model = video ? chip.videoClocks.get()
+                                  : c.command == kCmdLoadimage && c.stage == kCollect && chip.imageClocks == chip.jpegClocks.get()
+                                      ? chip.jpegClocks.get()
+                                      : nullptr;
+    if (model == nullptr || chip.state.fifoTiming.ringStep || !chip.inflateClocksValid || !model->WaitsInWordLoop() ||
+        (video && (c.stage == kVidFault || WaitsForDisplay(c))))
         return 0;
-    const uint64_t clocks = t.charged;
+    const uint32_t available = FromFifo(chip) ? std::min(FifoAvailable(chip), c.mediaFifoSize - FifoPosition(chip))
+                                              : SourceAvailable(chip);
+    if (available >= JpegClockModel::kBatchBytes)
+        return 0;
+    uint64_t clocks = t.charged;
     t.charged = 0;
+    if (FromFifo(chip))
+    {
+        clocks += kFifoCountAfterCheck;
+        chip.wakeCredit += kFifoCountAfterCheck;
+    }
     return clocks;
 }
 

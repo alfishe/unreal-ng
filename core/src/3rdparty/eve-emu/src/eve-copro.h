@@ -397,7 +397,7 @@ bool VideoPublishesAtStart(const EveChip& chip);
 void InflateResumed(EveChip& chip, uint64_t waited);
 void MediaFifoResumed(EveChip& chip, uint64_t waited); // CMD_LOADIMAGE's wait for FIFO data
 void JpegWordsResumed(EveChip& chip, uint64_t waited, bool fromFifo); // ... for data in a JPEG's scan
-uint64_t JpegCountWait(EveChip& chip); // a JPEG scan's word count ahead: its clocks, taken off those charged
+uint64_t JpegCountWait(EveChip& chip); // a JPEG scan's word count ahead: the clocks to it, taken off those charged
 
 // --- Ring access (eve-copro.cpp) ---------------------------------------------------------
 

@@ -839,34 +839,34 @@ void InflateResumed(EveChip& chip, uint64_t waited)
 }
 
 // CMD_LOADIMAGE of a JPEG waits for data in its scan's word loop (28E3 for the ring, 2745 for
-// the media FIFO): the hook poll, then the loop's top and its check. From the ring it looks
-// once a round from its first look; a word is taken at the next look after it came.
-constexpr uint64_t kJpegWaitRound = 36, kJpegFifoWaitExit = 29;
+// the media FIFO): the hook poll, then the loop's top and its check, once a round from its
+// first look; a word is taken at the next look after it came.
+constexpr uint64_t kJpegWaitRound = 36, kJpegFifoWaitRound = 30;
 
 void JpegWordsResumed(EveChip& chip, uint64_t waited, bool fromFifo)
 {
     CoproTimingState& t = chip.state.timing;
     uint64_t late = 0;
-    if (!fromFifo && FirmwareStreamLate(chip, waited, t.charged, false, late))
+    if (FirmwareStreamLate(chip, waited, t.charged, false, late))
     {
-        const uint64_t round = kJpegWaitRound + FirmwarePollClocks(chip);
+        const uint64_t round = (fromFifo ? kJpegFifoWaitRound : kJpegWaitRound) + FirmwarePollClocks(chip);
         t.charged = (round - late % round) % round;
     }
-    else if (waited >= t.charged)
-        t.charged = FirmwarePollClocks(chip) + kJpegFifoWaitExit;
     else
         t.charged -= waited;
 }
 
-// The wait for media FIFO data polls REG_MEDIAFIFO_WRITE in a loop of its own (no hook poll):
-// the word is taken a fixed time after it comes.
-constexpr uint64_t kFifoWaitExit = 16;
+// The wait for media FIFO data polls REG_MEDIAFIFO_WRITE in a loop of its own (2704 through
+// 26F2, no hook poll), once a round from its first look; a word is taken at the next look
+// after it came.
+constexpr uint64_t kFifoWaitRound = 17;
 
 void MediaFifoResumed(EveChip& chip, uint64_t waited)
 {
     CoproTimingState& t = chip.state.timing;
-    if (waited >= t.charged)
-        t.charged = kFifoWaitExit;
+    uint64_t late = 0;
+    if (FirmwareStreamLate(chip, waited, t.charged, false, late))
+        t.charged = (kFifoWaitRound - late % kFifoWaitRound) % kFifoWaitRound;
     else
         t.charged -= waited;
 }
