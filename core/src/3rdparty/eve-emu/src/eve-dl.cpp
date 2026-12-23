@@ -14,6 +14,9 @@
 #if !defined(_WIN32)
 #include <time.h>
 #endif
+#if defined(__APPLE__)
+#include <mach/mach_time.h>
+#endif
 
 #include <new>
 
@@ -33,6 +36,41 @@ uint64_t ThreadCpuNs()
     return static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
+
+namespace
+{
+
+// The per-line draw times' wall clock, in ticks: on macOS steady_clock reads
+// mach_continuous_time (about 17 ns a read), mach_absolute_time the counter itself (about 6);
+// a line is read once or twice
+uint64_t LineTicks()
+{
+#if defined(__APPLE__)
+    return mach_absolute_time();
+#else
+    return static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+#endif
+}
+
+// Ticks to ns, clamped to a stats slot
+uint32_t LineTicksNs(uint64_t ticks)
+{
+#if defined(__APPLE__)
+    static const mach_timebase_info_data_t base = [] {
+        mach_timebase_info_data_t b{};
+        mach_timebase_info(&b);
+        return b;
+    }();
+    const uint64_t ns = ticks * base.numer / base.denom;
+#else
+    using Tick = std::chrono::steady_clock::duration;
+    const uint64_t ns = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(Tick(static_cast<Tick::rep>(ticks))).count());
+#endif
+    return static_cast<uint32_t>(std::min<uint64_t>(ns, UINT32_MAX));
+}
+
+} // namespace
 
 struct HostDrawStats
 {
@@ -171,6 +209,80 @@ struct LineScratch
     }
 };
 
+// The CLEAR bits (color, stencil, tag) of a list that opens with a CLEAR, after only commands
+// that set state the CLEAR does not use or that it uses as its values (not the scissor, the
+// write masks, a context restored, a jump or call, a drawing); 0 if it does not
+constexpr uint32_t kClearColorBit = 4, kClearStencilBit = 2, kClearTagBit = 1;
+constexpr uint32_t kOpeningWords = 16; // the state set before it, at most
+uint32_t OpeningClear(const EveChip& chip)
+{
+    constexpr uint32_t kClearBits = kClearColorBit | kClearStencilBit | kClearTagBit;
+    const uint8_t* list = ActiveDl(chip);
+    for (uint32_t pc = 0; pc <= kOpeningWords; ++pc)
+    {
+        const uint32_t word = LoadLe32(list + kDlWordBytes * pc);
+        switch (word >> kOpcodeShift)
+        {
+        case kOpBitmapSource:
+        case kOpClearColorRgb:
+        case kOpTag:
+        case kOpColorRgb:
+        case kOpBitmapHandle:
+        case kOpCell:
+        case kOpBitmapLayout:
+        case kOpBitmapSize:
+        case kOpAlphaFunc:
+        case kOpStencilFunc:
+        case kOpBlendFunc:
+        case kOpStencilOp:
+        case kOpPointSize:
+        case kOpLineWidth:
+        case kOpClearColorA:
+        case kOpColorA:
+        case kOpClearStencil:
+        case kOpClearTag:
+        case kOpBitmapTransformA:
+        case kOpBitmapTransformB:
+        case kOpBitmapTransformC:
+        case kOpBitmapTransformD:
+        case kOpBitmapTransformE:
+        case kOpBitmapTransformF:
+        case kOpVertexFormat:
+        case kOpBitmapLayoutH:
+        case kOpBitmapSizeH:
+        case kOpPaletteSource:
+        case kOpVertexTranslateX:
+        case kOpVertexTranslateY:
+        case kOpNop:
+            continue;
+        case kOpClear:
+            return word & kClearBits;
+        default:
+            return 0;
+        }
+    }
+    return 0;
+}
+
+// The line's buffers start as color 0 with alpha 0, stencil 0, tag 255; a buffer the list's
+// opening CLEAR overwrites whole (the context is the defaults: the scissor takes the line,
+// every write mask open) is not set first
+void ClearLineStart(LineRun& run)
+{
+    const GraphicsContext& ctx = run.ctx;
+    constexpr uint8_t kAllChannels = kMaskRed | kMaskGreen | kMaskBlue | kMaskAlpha;
+    int32_t first = 0, last = static_cast<int32_t>(run.width);
+    const bool whole = kContextReset == ContextReset::PerLine && ScissorSpan(run, first, last) && first == 0 &&
+                       last == static_cast<int32_t>(run.width);
+    const uint32_t cleared = whole ? OpeningClear(*run.chip) : 0;
+    if (!(cleared & kClearColorBit) || ctx.colorMask != kAllChannels)
+        std::memset(run.color, 0, static_cast<size_t>(run.width) * kChannels);
+    if (!(cleared & kClearStencilBit) || ctx.stencilWriteMask != kChannelMax)
+        std::memset(run.stencil, 0, run.width);
+    if (run.tagLive && !((cleared & kClearTagBit) && WritesTag(run)))
+        std::memset(run.tag, kTagAtLineStart, run.width);
+}
+
 void PrepareRun(EveChip& chip, LineRun& run, uint32_t logicalLine, bool firstLine, bool probe = false,
                 LineScratch* scratch = nullptr)
 {
@@ -230,11 +342,7 @@ void PrepareRun(EveChip& chip, LineRun& run, uint32_t logicalLine, bool firstLin
         ContextDefaults(run.ctx);
     else
         run.ctx = chip.state.context;
-    // At the start of each line the buffers hold color 0 with alpha 0, stencil 0, tag 255.
-    std::memset(run.color, 0, static_cast<size_t>(run.width) * kChannels);
-    std::memset(run.stencil, 0, run.width);
-    if (run.tagLive)
-        std::memset(run.tag, kTagAtLineStart, run.width);
+    ClearLineStart(run);
 }
 
 // `overflowLines`: where an overflowing line is counted (a line worker's count; else the chip's)
@@ -455,12 +563,10 @@ void DrawClaimedLines(LineWorkers& w, LineScratch& scratch, uint64_t batch, EveC
         {
             if (l == tagLines[0] || l == tagLines[1])
                 continue;
-            const auto before = stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+            const uint64_t before = stats ? LineTicks() : 0;
             DrawWorkerLine(chip, scratch, l, overflow);
             if (stats)
-                stats->work[l] = static_cast<uint32_t>(std::min<int64_t>(
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - before).count(),
-                    UINT32_MAX));
+                stats->work[l] = LineTicksNs(LineTicks() - before);
         }
         // The overflow count is in before the lines are counted done: the calling thread reads it once none is left
         if (overflow)
@@ -526,6 +632,7 @@ bool EnsureLineWorkers(EveChip& chip)
 bool LinesIndependent(const EveChip& chip)
 {
 #ifdef EVE_PROFILE
+    (void)chip;
     return false; // the counters are not per thread
 #else
     if constexpr (!kLinePlanUsable)
@@ -579,12 +686,10 @@ void DrawLinesParallel(EveChip& chip, uint32_t last)
     {
         const uint32_t tagLine = tagLines[k];
         HostDrawStats* stats = chip.hostStats.get();
-        const auto before = std::chrono::steady_clock::now();
+        const uint64_t before = stats ? LineTicks() : 0;
         DrawVisibleLine(chip, tagLine);
         if (stats)
-            stats->work[tagLine] = static_cast<uint32_t>(std::min<int64_t>(
-                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - before).count(),
-                UINT32_MAX));
+            stats->work[tagLine] = LineTicksNs(LineTicks() - before);
     }
 }
 
@@ -1679,25 +1784,24 @@ void DrawLinesTo(EveChip& chip, uint32_t due, bool draw)
         }
         return;
     }
-    // One clock read per line (wall, about 20 ns against the microseconds a line takes)
+    // One clock read per line (wall, a few ns against the microseconds a line takes)
     const uint32_t parallelEnd = due < kMaxLines ? due : kMaxLines;
     const bool parallel = (chip.drawThreads > 1 || chip.lineWorkers) && EnsureLineWorkers(chip);
-    auto before = std::chrono::steady_clock::now();
+    uint64_t before = LineTicks();
     while (chip.drawnLines < due)
     {
         // The rest of the lines side by side once each replays the plan (the first line after a change records it)
         if (parallel && chip.drawnLines + chip.parallelMinLines <= parallelEnd && LinesIndependent(chip))
         {
             DrawLinesParallel(chip, parallelEnd);
-            before = std::chrono::steady_clock::now();
+            before = LineTicks();
             continue;
         }
         const uint32_t line = chip.drawnLines++;
         DrawVisibleLine(chip, line);
-        const auto after = std::chrono::steady_clock::now();
+        const uint64_t after = LineTicks();
         if (line < kMaxLines)
-            stats->work[line] = static_cast<uint32_t>(
-                std::min<int64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(after - before).count(), UINT32_MAX));
+            stats->work[line] = LineTicksNs(after - before);
         before = after;
     }
 }

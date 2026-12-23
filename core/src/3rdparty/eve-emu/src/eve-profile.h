@@ -12,6 +12,9 @@
 
 #ifdef EVE_PROFILE
 #include <chrono>
+#if defined(__APPLE__)
+#include <mach/mach_time.h>
+#endif
 #include <map>
 #include <string>
 #include <tuple>
@@ -66,10 +69,22 @@ struct ProfileCounters
 ProfileCounters& Profile();
 void ProfileReset();
 
+// Read several times a span: on macOS steady_clock reads mach_continuous_time (about 17 ns),
+// mach_absolute_time the counter itself (about 6), which keeps the counted spans nearer their
+// cost without the counters
 inline uint64_t ProfileNow()
 {
+#if defined(__APPLE__)
+    static const mach_timebase_info_data_t base = [] {
+        mach_timebase_info_data_t b{};
+        mach_timebase_info(&b);
+        return b;
+    }();
+    return mach_absolute_time() * base.numer / base.denom;
+#else
     return static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+#endif
 }
 
 #endif
