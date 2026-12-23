@@ -183,6 +183,17 @@ inline void ChargeWord(EveChip& chip, const InflateClockModel::Answer& a)
 // is new, `hook` in the round the word came in). Signed: a word that came within the first
 // round shortens the command's start.
 int64_t FirmwareWakeClocks(int64_t since, uint64_t firstHook, uint64_t loopHook, uint64_t hook);
+// A command from the ring waiting for its data (CMD_INFLATE, CMD_LOADIMAGE) goes round a loop
+// whose first look comes where its work before the data is done (`charged` clocks after the
+// wait began, the word `waited` after it): how late the word came for that look (a look sees
+// a word that came at its own clock); false: it came before. Stopped in its loop
+// (EveChip::waitLoopKnown: just past a look) `idleLooks` tells the loop's kind: the idle
+// loop's looks, or one look a round from the first.
+bool FirmwareStreamLate(const EveChip& chip, uint64_t waited, uint64_t charged, bool idleLooks, uint64_t& late);
+// ... in a loop with the idle loop's looks: the clocks from the word's coming to the command's
+// going on; `exit`: those clocks for a word just after a look of the steady rounds (`hook`
+// clocks in each).
+uint64_t FirmwareStreamWaitClocks(uint64_t late, uint64_t hook, uint64_t exit);
 // When the idle loop makes its look number `look` (from 1), after its beginning.
 uint64_t FirmwareIdleLookClocks(uint32_t look, uint64_t firstHook, uint64_t loopHook);
 // A command waiting for ring data: clocks from EveChip::waitLoopSince to a point just past a
@@ -386,6 +397,7 @@ bool VideoPublishesAtStart(const EveChip& chip);
 void InflateResumed(EveChip& chip, uint64_t waited);
 void MediaFifoResumed(EveChip& chip, uint64_t waited); // CMD_LOADIMAGE's wait for FIFO data
 void JpegWordsResumed(EveChip& chip, uint64_t waited, bool fromFifo); // ... for data in a JPEG's scan
+uint64_t JpegCountWait(EveChip& chip); // a JPEG scan's word count ahead: its clocks, taken off those charged
 
 // --- Ring access (eve-copro.cpp) ---------------------------------------------------------
 

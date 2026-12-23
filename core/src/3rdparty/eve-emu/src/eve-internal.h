@@ -850,6 +850,7 @@ struct EveChip
     uint64_t charge;      // firmware clocks of the step being applied
     uint64_t chargeAfter; // firmware clocks after the step's publication (its tail)
     bool unpublished;     // the step's data word is not published (it moves with a later one)
+    bool stepAfterWrites; // the planned step reads the ring at its clock: after the host's writes there
     uint64_t stallClock;  // state.totalClocks when the command began to wait for its parameters
     uint64_t waitBegan;   // ... when it began to wait at all (the first of those waits)
     uint64_t wakeCredit;  // a wake early in the idle loop: clocks off the step's charge

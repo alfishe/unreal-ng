@@ -2410,4 +2410,20 @@ void MediaStateLoaded(EveChip& chip)
     chip.imageDecoded = false; // the decoded image is derived: decoded again when needed
 }
 
+// Firmware timing: the JPEG scan's word loop counts the ring's bytes at its data check, which
+// the clocks still charged put ahead (a word's work, or the wait loop's way to its next look):
+// with fewer than a batch now, the step waits for that clock (more may come by then).
+uint64_t JpegCountWait(EveChip& chip)
+{
+    CoproState& c = chip.state.copro;
+    CoproTimingState& t = chip.state.timing;
+    if (c.command != kCmdLoadimage || c.stage != kCollect || chip.state.fifoTiming.ringStep || !chip.inflateClocksValid ||
+        FromFifo(chip) || chip.imageClocks != chip.jpegClocks.get() || !chip.jpegClocks->WaitsInWordLoop() ||
+        SourceAvailable(chip) >= JpegClockModel::kBatchBytes)
+        return 0;
+    const uint64_t clocks = t.charged;
+    t.charged = 0;
+    return clocks;
+}
+
 } // namespace EveLib
