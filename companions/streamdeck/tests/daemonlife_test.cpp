@@ -298,7 +298,9 @@ void TestPairing()
     // refused: no GUI at the host (the video wall, headless)
     host.requestStatus = 503;
     host.requestError = "pairing_unavailable";
-    (void)api.Dispatch(Req("POST", "/api/v1/pair"));
+    // a Start while the last pairing's thread is still in its onChange answers the old state and starts nothing
+    // (Pairer::Start): ask again until one is taken
+    CHECK(Until([&] { return api.Dispatch(Req("POST", "/api/v1/pair")).body["state"] == "requesting"; }));
     CHECK(Until([&] { return pairer.Status()["state"] == "refused"; }));
     CHECK(pairer.Status()["error"] == "pairing_unavailable");
     CHECK(pairing::NoticeOf(pairer.Status(), false, false) == "PAIRING NEEDS THE UNREALNG WINDOW");
@@ -307,7 +309,7 @@ void TestPairing()
     host.requestStatus = 202;
     host.polls = 0;
     host.approveAfter = 1000000;
-    (void)pairer.Start();
+    CHECK(Until([&] { return pairer.Start()["state"] == "requesting"; }));  // as above: the refused thread may linger
     CHECK(Until([&] { return pairer.Status()["state"] == "pending"; }));
     CHECK(pairer.Status()["code"] == "418205");
     (void)api.Dispatch(Req("DELETE", "/api/v1/pair"));
