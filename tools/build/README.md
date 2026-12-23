@@ -363,6 +363,25 @@ taking them from the master cache (97 misses before, 14 after, MinGW). Keep chec
 - Tried and rejected: runtime data as `LINK_DEPENDS` instead of `add_dependencies` (no gain, moc was the bound);
   boot caches registered in `EmulatorManager` for tests (the leak guard fails: a shared boot is held outside the
   manager); setting `UNREAL_SYMBOL_BUNDLES` in fixtures.
+- **No more splits of the big sources** (owner, 2026-12-22): measured, not worth it. Do not reopen without a new
+  measurement that shows one object dominating.
+  - Cold `core-tests` build (macOS 32 threads, clang, `BUILD_DIR=cmake-build-cold UNREAL_CMAKE_ARGS=-DUNREAL_CCACHE=OFF`,
+    ranked by `.ninja_log`): 472 s for 2500+ objects, the longest object 19 s (`mcp-tools-test.cpp`), the
+    `core-tests` link 18 s. The build is bound by the total CPU, not by one file; a split adds the headers again
+    (4-6 s per new source: `mcp-slots.cpp`, 534 lines, compiles in 5 s), so it makes a cold build slower.
+  - Per object (clang `-ftime-trace`, uncached; gcc on the loaded Linux build host took 2-8 times these):
+
+    | Source | Time | What is in it | Verdict |
+    |--------|------|---------------|---------|
+    | `core/src/debugger/ttd/ttdcontrol.cpp` (7644 lines) | 10-14 s | hundreds of small `TTDControlBackend` verbs, the largest 0.1 s to optimize | keep |
+    | `core/src/debugger/ttd/timetravelcontroller.cpp` (9314 lines) | 8-9 s | the same shape | keep |
+    | `timetravelcontroller.h` (3158 lines, 272 includers) | about 0.07 s per includer | the class parse | keep |
+    | Lua `core/automation/lua/src/emulator/register/*.cpp` (10 files) | 11-13 s each | sol2 bindings, split per area already (2026-11-27) | keep |
+    | `mcp-tools.cpp` (10 478 lines) | 30-33 s | one tool handler of 2600 lines (`inspect_state`) | split: the longest 16-18 s, the total +30 % |
+
+  - A split pays only when one object is far above the rest (`mcp-tools.cpp`); for the others it only shortens the
+    rebuild after an edit of that file. What is left in `mcp-tools-inspect.cpp` is one handler lambda: shortening it
+    means moving its aspects into functions (a code change, not a split).
 - Production leads closed (owner, 2026-12-03): ROM signature, SAM2695 and instance create / remove cost are not worth
   optimizing for users (spread over many small items, none dominant).
 - **Proving a speed-up**: parallel-build `.ninja_log` times lie under load; compile each changed object alone (ccache
