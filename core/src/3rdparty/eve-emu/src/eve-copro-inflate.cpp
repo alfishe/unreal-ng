@@ -823,28 +823,37 @@ bool InflateClockModel::Trailer(Cursor& k)
 }
 
 // The firmware reached the data check before the word came when the wait outlasted what it
-// still had to do: it ran its wait loop (the hook poll, the loop's exit). Else it never
-// waited and only the rest of its work is left.
+// still had to do: it went round its wait loop and sees the word at the loop's next look,
+// then fetches it (kWaitExit after a look of the steady rounds). Else it never waited and
+// only the rest of its work is left.
 constexpr uint64_t kWaitExit = 44;
 
 void InflateResumed(EveChip& chip, uint64_t waited)
 {
     CoproTimingState& t = chip.state.timing;
-    if (waited >= t.charged)
-        t.charged = FirmwarePollClocks(chip) + kWaitExit;
+    uint64_t late = 0;
+    if (FirmwareStreamLate(chip, waited, t.charged, true, late))
+        t.charged = FirmwareStreamWaitClocks(late, FirmwarePollClocks(chip), kWaitExit);
     else
         t.charged -= waited;
 }
 
 // CMD_LOADIMAGE of a JPEG waits for data in its scan's word loop (28E3 for the ring, 2745 for
-// the media FIFO): the hook poll, then the loop's top and its check.
-constexpr uint64_t kJpegWaitExit = 35, kJpegFifoWaitExit = 29;
+// the media FIFO): the hook poll, then the loop's top and its check. From the ring it looks
+// once a round from its first look; a word is taken at the next look after it came.
+constexpr uint64_t kJpegWaitRound = 36, kJpegFifoWaitExit = 29;
 
 void JpegWordsResumed(EveChip& chip, uint64_t waited, bool fromFifo)
 {
     CoproTimingState& t = chip.state.timing;
-    if (waited >= t.charged)
-        t.charged = FirmwarePollClocks(chip) + (fromFifo ? kJpegFifoWaitExit : kJpegWaitExit);
+    uint64_t late = 0;
+    if (!fromFifo && FirmwareStreamLate(chip, waited, t.charged, false, late))
+    {
+        const uint64_t round = kJpegWaitRound + FirmwarePollClocks(chip);
+        t.charged = (round - late % round) % round;
+    }
+    else if (waited >= t.charged)
+        t.charged = FirmwarePollClocks(chip) + kJpegFifoWaitExit;
     else
         t.charged -= waited;
 }

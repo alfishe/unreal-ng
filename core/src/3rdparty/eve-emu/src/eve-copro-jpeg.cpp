@@ -102,7 +102,7 @@ struct WordLoop
 };
 constexpr WordLoop kRingLoop{5, 2, 19, 17, 22, 44, 4, 7, 0, 14};
 constexpr WordLoop kFifoLoop{11, 3, 51, 49, 54, 76, 14, 17, 12, 16};
-constexpr uint32_t kBatchBytes = 32, kBatchWords = 8;
+constexpr uint32_t kBatchWords = 8;
 constexpr uint64_t kBatchWordClocks = 3;
 constexpr uint64_t kFifoLoopWrapped = 5, kFifoLoopReadWraps = 2;
 

@@ -786,11 +786,13 @@ void Pump(EveChip& chip, uint64_t budget)
             break;
         if (c.step != CoproStep::None)
         {
-            if (c.stall > budget)
+            // (a step that sees what came at its own clock waits for the host's writes there)
+            if (c.stall > budget || (chip.stepAfterWrites && c.stall == budget && c.stall != 0))
             {
                 c.stall -= budget;
                 break;
             }
+            chip.stepAfterWrites = false;
             budget -= c.stall;
             chip.pumpLeft = budget;
             c.stall = 0;
@@ -875,7 +877,9 @@ void Pump(EveChip& chip, uint64_t budget)
         chip.state.timing.woke = 0;
         c.phase = EVE_COPRO_EXECUTING;
         c.stepUnits = plan.units;
-        c.stall = plan.cost;
+        const uint64_t count = chip.firmwareTiming ? JpegCountWait(chip) : 0;
+        chip.stepAfterWrites = count != 0;
+        c.stall = plan.cost + count;
     }
     chip.pumpLeft = 0;
     chip.coproBusy = false;
@@ -1425,6 +1429,7 @@ void CoproSetFirmwareTiming(EveChip& chip, bool on)
     chip.chargeAfter = 0;
     chip.wakeCredit = 0;
     chip.unpublished = false;
+    chip.stepAfterWrites = false;
     if (on && c.phase == EVE_COPRO_IDLE && c.step == CoproStep::None)
     {
         // Idle for long: its loop is taken where it counts as idle, just past a look

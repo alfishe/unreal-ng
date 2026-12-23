@@ -785,6 +785,33 @@ int64_t FirmwareWakeClocks(int64_t since, uint64_t firstHook, uint64_t loopHook,
 // A parameter's wait loop begins after the command's work before it and the wake's part
 constexpr int64_t kWaitLoopAfterWork = static_cast<int64_t>(kIdleRound) + kIdleLookStart;
 
+// A stream's wait loop: its first look sees a word that came at its own clock (the idle
+// loop's first look sees one that came a clock before it)
+constexpr int64_t kStreamFirstLook = static_cast<int64_t>(kIdleFirstLook) - 1;
+constexpr uint64_t kJustPastALook = 1;
+
+bool FirmwareStreamLate(const EveChip& chip, uint64_t waited, uint64_t charged, bool idleLooks, uint64_t& late)
+{
+    if (chip.waitLoopKnown)
+    {
+        // Stopped where it counts the firmware waiting, just past a look of its loop (the
+        // idle loop's third, kStreamFirstLook clocks into it the first): the word comes then
+        late = idleLooks ? FirmwareWaitCountedClocks(chip) - static_cast<uint64_t>(kStreamFirstLook) : kJustPastALook;
+        return true;
+    }
+    if (waited < charged)
+        return false;
+    late = waited - charged;
+    return true;
+}
+
+uint64_t FirmwareStreamWaitClocks(uint64_t late, uint64_t hook, uint64_t exit)
+{
+    const int64_t clocks = FirmwareWakeClocks(static_cast<int64_t>(late) + kStreamFirstLook, hook, hook, hook) +
+                           static_cast<int64_t>(exit) - kWaitLoopAfterWork;
+    return clocks > 0 ? static_cast<uint64_t>(clocks) : 0;
+}
+
 // The waits whose loop begins kWaitLoopEarly clocks sooner (with the same work after the
 // word): a widget's point or size (x|y, w|h) and a result's slot. Bit n: parameter n.
 struct EarlyWaitLoop
@@ -879,6 +906,20 @@ uint64_t FirmwareStoresBeforeWait(const EveChip& chip, uint32_t command, uint32_
     return clocks;
 }
 
+// CMD_INFLATE and CMD_LOADIMAGE take the last output's end for a negative pointer
+constexpr uint64_t kNegativePointer = 5;
+
+uint64_t NegativePointerClocks(uint32_t pointer)
+{
+    return OutputPointer(pointer, 0) != pointer ? kNegativePointer : 0;
+}
+
+// CMD_LOADIMAGE takes it as it reads the pointer, before it waits for its options
+uint64_t NegativePointerGone(uint32_t command, uint32_t paramsRead, const uint32_t* params)
+{
+    return command == kCmdLoadimage && paramsRead >= 1 ? NegativePointerClocks(params[0]) : 0;
+}
+
 uint64_t FirmwareWaitLoopAfterWork(const EveChip& chip, uint32_t command, uint32_t paramsRead)
 {
     uint64_t gone = FirmwareResumeGone(command, paramsRead);
@@ -898,7 +939,8 @@ uint64_t FirmwareWaitLoopAfterWork(const EveChip& chip, uint32_t command, uint32
         params[i] = c.command == command ? c.params[i] : RingWordAt(chip, 1 + i);
     uint32_t words = 0;
     if (gone != 0)
-        gone += FirmwareStoresBeforeWait(chip, command, paramsRead, params, words);
+        gone += FirmwareStoresBeforeWait(chip, command, paramsRead, params, words) +
+                NegativePointerGone(command, paramsRead, params);
     return gone != 0 ? gone + static_cast<uint64_t>(kWaitLoopAfterWork) : 0;
 }
 
@@ -1239,7 +1281,8 @@ uint64_t ResumeLeft(EveChip& chip, uint32_t command, uint64_t charge, bool& know
     uint64_t gone = 0;
     if (StringResumeGone(command, chip.state.copro.params, paramsRead, gone))
         return charge > gone ? charge - gone : 0;
-    return FirmwareResumeClocks(command, paramsRead, charge, known);
+    const uint64_t pointer = NegativePointerGone(command, paramsRead, chip.state.copro.params);
+    return FirmwareResumeClocks(command, paramsRead, charge > pointer ? charge - pointer : 0, known);
 }
 
 } // namespace
@@ -1332,14 +1375,6 @@ void FirmwareSwapWaitEnds(EveChip& chip)
     const uint64_t rounds = now > firstLook ? (now - firstLook + round - 1) / round : 0;
     const uint64_t publish = chip.swapWaitPublish + rounds * round;
     chip.state.timing.charged = publish > now ? publish - now + kSwapWakeLag : 0;
-}
-
-// CMD_INFLATE and CMD_LOADIMAGE take the last output's end for a negative pointer
-constexpr uint64_t kNegativePointer = 5;
-
-uint64_t NegativePointerClocks(uint32_t pointer)
-{
-    return OutputPointer(pointer, 0) != pointer ? kNegativePointer : 0;
 }
 
 // The firmware's clocks from a command's start to its fault at its first list word's store:

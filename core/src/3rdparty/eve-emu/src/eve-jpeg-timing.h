@@ -25,6 +25,8 @@ public:
 
     // The firmware waits for ring data in its scan's word loop (not in the byte reader).
     bool WaitsInWordLoop() const { return item_ == Item::WordHead; }
+    // The bytes the word loop needs at its data check to take a batch of words (else one).
+    static constexpr uint32_t kBatchBytes = 32;
 
     // The frame in the block's registers: a file without SOF0 decodes with it
     void SetFrame(uint32_t width, uint32_t height);
