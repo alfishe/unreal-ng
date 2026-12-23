@@ -977,6 +977,8 @@ bool SameStep(const LinePlanStep& a, const GraphicsContext& ca, const LinePlanSt
     return std::memcmp(&da, &db, sizeof(GraphicsContext)) == 0;
 }
 
+} // namespace
+
 bool PagesUnchanged(const EveChip& chip, uint64_t start, uint64_t end, uint64_t mark)
 {
     if (start >= chip.ramGLimit || end <= start)
@@ -996,6 +998,9 @@ bool PagesUnchanged(const EveChip& chip, uint64_t start, uint64_t end, uint64_t 
     }
     return true;
 }
+
+namespace
+{
 
 // RAM_G a bitmap step can read on this line, a superset: the rows its sample positions
 // fall on (the whole layout under a rotation or REPEAT in y) and the palette. Returns false

@@ -303,6 +303,8 @@ struct LinePlan
 
 // --- eve-dl.cpp --------------------------------------------------------------------------------
 
+// No RAM_G byte in [start, end) was written after the write count `mark` (EveChip::ramGWrites)
+bool PagesUnchanged(const EveChip& chip, uint64_t start, uint64_t end, uint64_t mark);
 void ContextDefaults(GraphicsContext& ctx);
 template <LineMode Mode>
 void ExecuteLine(LineRun& run);

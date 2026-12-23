@@ -428,24 +428,38 @@ bool PaletteInRamG(const EveChip& chip, uint32_t source, uint8_t format)
     return static_cast<uint64_t>(source) + kPalette16Bytes * kPaletteEntries <= chip.ramGLimit;
 }
 
+// A kept palette still holds when RAM_G was not written since its decode, or not its bytes:
+// its mark then moves to the present (`key`: the format, or kPaletteKeyVdac4Argb for VDAC4's
+// ARGB8888 entries)
+bool PaletteHolds(const EveChip& chip, PaletteCache& c, uint32_t source, uint8_t key)
+{
+    if (!c.valid || c.source != source || c.format != key)
+        return false;
+    if (c.ramGWrites == chip.ramGWrites)
+        return true;
+    const uint64_t bytes = key == kPaletteKeyVdac4Argb ? kPalette32Bytes * kPaletteEntries
+                           : key == kFormatPaletted8   ? kPalette32Bytes * (kPaletteEntries - 1) + 1
+                                                       : kPalette16Bytes * kPaletteEntries;
+    if (!PagesUnchanged(chip, source, static_cast<uint64_t>(source) + bytes, c.ramGWrites))
+        return false;
+    c.ramGWrites = chip.ramGWrites;
+    return true;
+}
+
 const uint32_t* LinePalette(LineRun& run, uint8_t format)
 {
     EveChip& chip = *run.chip;
     const bool argb8 = chip.vdac4 && format == kFormatPaletted8;
     const uint32_t source = argb8 ? Vdac4PaletteBase(run.ctx.paletteSource) : run.ctx.paletteSource;
     const uint8_t key = argb8 ? kPaletteKeyVdac4Argb : format;
-    {
-        const PaletteCache& c = run.palettes[run.paletteHit];
-        if (c.valid && c.source == source && c.format == key && c.ramGWrites == chip.ramGWrites)
-            return c.entry;
-    }
+    if (PaletteHolds(chip, run.palettes[run.paletteHit], source, key))
+        return run.palettes[run.paletteHit].entry;
     for (uint32_t k = 0; k < kPaletteCacheEntries; ++k)
     {
-        const PaletteCache& c = run.palettes[k];
-        if (c.valid && c.source == source && c.format == key && c.ramGWrites == chip.ramGWrites)
+        if (PaletteHolds(chip, run.palettes[k], source, key))
         {
             run.paletteHit = k;
-            return c.entry;
+            return run.palettes[k].entry;
         }
     }
     run.paletteHit = *run.paletteNext;

@@ -725,8 +725,9 @@ struct PaletteCache
 };
 
 // Decoded palettes kept across lines: a frame's sprites each bring their own PALETTE_SOURCE
-// and every line draws them all. An entry holds while RAM_G was not written since
-// (EveChip::ramGWrites); no write happens while a line is drawn (CatchUp runs first)
+// and every line draws them all. An entry holds while its bytes in RAM_G were not written
+// since (EveChip::ramGWrites, the page and block change counts); no write happens while a
+// line is drawn (CatchUp runs first)
 constexpr uint32_t kPaletteCacheEntries = 16;
 
 // The texels of a fast NEAREST span kept for the next line: a bitmap magnified vertically (|E|

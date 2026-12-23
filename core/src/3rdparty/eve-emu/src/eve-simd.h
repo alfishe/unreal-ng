@@ -76,6 +76,17 @@ inline void RgbaToArgb(const uint8_t* rgba, uint32_t* out, uint32_t count)
     }
 }
 
+#if defined(EVE_SIMD_NEON)
+/// Multiply's rounded product of eight byte pairs, (x * y + 127) / 255: with t = x * y + 127
+/// (at most 65152), floor(t / 255) is (t + (t >> 8) + 1) >> 8 - a multiply-accumulate, a
+/// shift-accumulate and an add-narrow taking the high byte (`half` holds 127 in every lane)
+inline uint8x8_t MultiplyRound8(uint8x8_t x, uint8x8_t y, uint16x8_t half)
+{
+    const uint16x8_t t = vmlal_u8(half, x, y);
+    return vaddhn_u16(vsraq_n_u16(t, t, 8), vdupq_n_u16(1));
+}
+#endif
+
 /// The default blend (SRC_ALPHA, ONE_MINUS_SRC_ALPHA, all channels written) of `count`
 /// texels over line buffer pixels: d = min(s x a / 255 + d x (255 - a) / 255, 255) per
 /// channel, each product rounded as Multiply does ((x + 127) / 255). Exact for a = 0 (d
@@ -84,9 +95,7 @@ inline void BlendSrcAlpha(uint8_t* dst, const uint32_t* texels, uint32_t count)
 {
     uint32_t i = 0;
 #if defined(EVE_SIMD_NEON)
-    // floor(t / 255) for t <= 65152 is (t + 1 + (t >> 8)) >> 8
     const uint16x8_t half = vdupq_n_u16(127);
-    const uint16x8_t one = vdupq_n_u16(1);
     const uint8x8_t full = vdup_n_u8(255);
     constexpr uint32_t kAlphaOpaque = 0xFF; // the alpha byte, the low one of a texel
     const uint32x4_t alphaMask = vdupq_n_u32(kAlphaOpaque);
@@ -110,13 +119,7 @@ inline void BlendSrcAlpha(uint8_t* dst, const uint32_t* texels, uint32_t count)
         const uint8x8_t inv = vsub_u8(full, a);
         const uint8x8_t src[4] = {s.val[3], s.val[2], s.val[1], s.val[0]};
         for (int c = 0; c < 4; ++c)
-        {
-            uint16x8_t ts = vaddq_u16(vmull_u8(src[c], a), half);
-            uint16x8_t td = vaddq_u16(vmull_u8(d.val[c], inv), half);
-            ts = vshrq_n_u16(vaddq_u16(vaddq_u16(ts, one), vshrq_n_u16(ts, 8)), 8);
-            td = vshrq_n_u16(vaddq_u16(vaddq_u16(td, one), vshrq_n_u16(td, 8)), 8);
-            d.val[c] = vqmovn_u16(vaddq_u16(ts, td));
-        }
+            d.val[c] = vqadd_u8(MultiplyRound8(src[c], a, half), MultiplyRound8(d.val[c], inv, half));
         vst4_u8(dst + 4 * i, d);
     }
 #elif defined(EVE_SIMD_SSE2)
@@ -194,18 +197,13 @@ inline void Modulate(uint32_t* texels, uint32_t count, uint32_t r, uint32_t g, u
     uint32_t i = 0;
 #if defined(EVE_SIMD_NEON)
     const uint16x8_t half = vdupq_n_u16(127);
-    const uint16x8_t one = vdupq_n_u16(1);
     const uint8x8_t factor[4] = {vdup_n_u8(static_cast<uint8_t>(a)), vdup_n_u8(static_cast<uint8_t>(b)),
                                  vdup_n_u8(static_cast<uint8_t>(g)), vdup_n_u8(static_cast<uint8_t>(r))};
     for (; i + 8 <= count; i += 8)
     {
         uint8x8x4_t t = vld4_u8(reinterpret_cast<const uint8_t*>(texels + i)); // A, B, G, R
         for (int c = 0; c < 4; ++c)
-        {
-            uint16x8_t m = vaddq_u16(vmull_u8(t.val[c], factor[c]), half);
-            m = vshrq_n_u16(vaddq_u16(vaddq_u16(m, one), vshrq_n_u16(m, 8)), 8);
-            t.val[c] = vmovn_u16(m);
-        }
+            t.val[c] = MultiplyRound8(t.val[c], factor[c], half);
         vst4_u8(reinterpret_cast<uint8_t*>(texels + i), t);
     }
 #elif defined(EVE_SIMD_SSE2)
