@@ -90,6 +90,7 @@ private:
         uint64_t connectDeadlineMs = 0;
         std::unique_ptr<HostTls> tls;   ///< a TLS connection: ciphertext on the socket, plaintext to the guest
         bool tlsUp = false;             ///< the handshake is done (Connected was sent)
+        std::string tlsServer;          ///< the name the certificate is checked against (SNI), for the log
     };
 
     struct DnsJob

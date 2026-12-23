@@ -2,6 +2,7 @@
 
 #include <chrono>
 
+#include "common/logger.h"
 #include "common/network/dnsmessage.h"
 #include "common/serial/hostserialport.h"
 
@@ -486,12 +487,15 @@ void HostNetBridge::Execute(Command& cmd)
             HostSocket s;
             if (cmd.type == CommandType::ConnectTls)
             {
+                s.tlsServer.assign(cmd.data.begin(), cmd.data.end());
                 if (!HostTls::Available())
                 {
+                    LOGWARNING("HostNetBridge: TLS connect to %s failed: this build has no TLS (UNREAL_HOST_TLS off)",
+                               s.tlsServer.c_str());
                     Emit({NetEventType::ConnectFailed, NetEventStatus::TlsFailed, cmd.socket, cmd.endpoint, {}});
                     return;
                 }
-                s.tls = std::make_unique<HostTls>(std::string(cmd.data.begin(), cmd.data.end()));
+                s.tls = std::make_unique<HostTls>(s.tlsServer);
             }
             s.handle = netsock::OpenTcp();
             if (s.handle == netsock::kInvalid)
@@ -689,6 +693,8 @@ void HostNetBridge::PumpTls(uint16_t id, HostSocket& s)
     s.sendQueue.insert(s.sendQueue.end(), cipher.begin(), cipher.end());
     if (state == HostTls::State::Failed)
     {
+        // The guest only learns TlsFailed (the firmware's "tls connect failed"); why it failed is for the host's log
+        LOGWARNING("HostNetBridge: TLS connect to %s failed: %s", s.tlsServer.c_str(), s.tls->Error().c_str());
         Emit({NetEventType::ConnectFailed, NetEventStatus::TlsFailed, id, {}, {}});
         netsock::Close(s.handle);
         s.handle = netsock::kInvalid;
@@ -771,6 +777,8 @@ void HostNetBridge::Service(uint16_t id, HostSocket& s, const netsock::PollItem&
                 }
                 else if (r == netsock::Result::Closed && s.tls && !s.tlsUp)
                 {
+                    LOGWARNING("HostNetBridge: TLS connect to %s failed: the server closed the connection during "
+                               "the handshake", s.tlsServer.c_str());
                     Emit({NetEventType::ConnectFailed, NetEventStatus::TlsFailed, id, {}, {}});
                     netsock::Close(s.handle);
                     s.handle = netsock::kInvalid;

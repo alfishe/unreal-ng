@@ -214,8 +214,10 @@ HTTPS, the Host field omits the default port 443). Emulated with TLS **done by t
 certificate checked against the host's trust store and the name, SNI) and `VirtualNetwork::ConnectTls` /
 `EspStack::Connect(..., tlsServerName)`. The guest slot carries the **plaintext**, which is what the journal
 records: a replay needs no host and no keys, and the TTD state is unchanged (the module's flag byte bit 64 =
-`_httpTls`). Without OpenSSL (`-DUNREAL_HOST_TLS=OFF`) the connect fails as `NetEventStatus::TlsFailed` and the
-program sees `get:tls connect failed`, the firmware's answer when the handshake fails. Timeout: 24 s for connect +
+`_httpTls`). Without host TLS (`-DUNREAL_HOST_TLS=OFF`) the connect fails as `NetEventStatus::TlsFailed` and the
+program sees `get:tls connect failed`, the firmware's answer when the handshake fails. Why a TLS connect failed
+(Mbed TLS's reason, the certificate check's verdict, the server closing during the handshake, a build without TLS)
+goes to the host's log, one line per connect: `HostNetBridge: TLS connect to <name> failed: <reason>`. Timeout: 24 s for connect +
 handshake (`connect(host, port, 12000)` + `setHandshakeTimeout(12)`) [inferred: the two added]. Deviation: the
 error text is always "tls connect failed" (the firmware may add mbedTLS's own reason as "tls: <reason>"); the host
 trust store stands in for the firmware's bundle. Checked with the real S3 `zifi.spg` 0.733: "Demos:
