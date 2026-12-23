@@ -297,7 +297,7 @@ void TRDOSAnalyzer::onActivate(AnalyzerManager* manager)
             entryEvent.timestamp = 0;
         }
         
-        entryEvent.frameNumber = _context ? _context->emulatorState.frame_counter : 0;
+        entryEvent.frameNumber = _context ? static_cast<uint32_t>(_context->emulatorState.frame_counter) : 0;
         entryEvent.type = TRDOSEventType::TRDOS_ENTRY;
         entryEvent.flags = 0x01; // Implied
         emitEvent(std::move(entryEvent));
@@ -485,7 +485,7 @@ void TRDOSAnalyzer::onFDCCommand(uint8_t command, const WD1793& fdc)
 
     TRDOSEvent event{};
     event.timestamp = now;
-    event.frameNumber = _context ? _context->emulatorState.frame_counter : 0;
+    event.frameNumber = _context ? static_cast<uint32_t>(_context->emulatorState.frame_counter) : 0;
     
     // Capture CPU context
     if (_context && _context->pCore && _context->pCore->GetZ80())
@@ -583,7 +583,7 @@ void TRDOSAnalyzer::onFDCCommandComplete(uint8_t status, const WD1793& fdc)
     {
         TRDOSEvent event{};
         event.timestamp = now;
-        event.frameNumber = _context ? _context->emulatorState.frame_counter : 0;
+        event.frameNumber = _context ? static_cast<uint32_t>(_context->emulatorState.frame_counter) : 0;
         
         if (_context && _context->pCore && _context->pCore->GetZ80())
         {
@@ -680,7 +680,7 @@ void TRDOSAnalyzer::handleTRDOSEntry(Z80* cpu)
     
     TRDOSEvent event{};
     event.timestamp = now;
-    event.frameNumber = _context ? _context->emulatorState.frame_counter : 0;
+    event.frameNumber = _context ? static_cast<uint32_t>(_context->emulatorState.frame_counter) : 0;
     event.type = TRDOSEventType::TRDOS_ENTRY;
     event.type = TRDOSEventType::TRDOS_ENTRY;
     event.context.pc = cpu ? cpu->pc : 0;
@@ -719,7 +719,7 @@ void TRDOSAnalyzer::handleServiceCall(uint16_t address, Z80* cpu)
         // Emit an implied entry event so usage is consistent
         TRDOSEvent entryEvent{};
         entryEvent.timestamp = cpu ? cpu->tt : 0;
-        entryEvent.frameNumber = _context ? _context->emulatorState.frame_counter : 0;
+        entryEvent.frameNumber = _context ? static_cast<uint32_t>(_context->emulatorState.frame_counter) : 0;
         entryEvent.type = TRDOSEventType::TRDOS_ENTRY;
         entryEvent.context.pc = cpu ? cpu->pc : 0;
         entryEvent.flags = 0x01; // Flag as "implied" entry
@@ -754,7 +754,7 @@ void TRDOSAnalyzer::handleServiceCall(uint16_t address, Z80* cpu)
     
     TRDOSEvent event{};
     event.timestamp = now;
-    event.frameNumber = _context ? _context->emulatorState.frame_counter : 0;
+    event.frameNumber = _context ? static_cast<uint32_t>(_context->emulatorState.frame_counter) : 0;
     event.type = TRDOSEventType::COMMAND_START;
     event.service = _currentService;
     event.userCommand = _currentUserCommand;  // Set from previous BP_COMMAND_ENTRY hit
@@ -785,7 +785,7 @@ void TRDOSAnalyzer::handleUserCommandEntry(Z80* cpu)
     // Emit USER_COMMAND event with the BASIC token
     TRDOSEvent event{};
     event.timestamp = cpu ? cpu->tt : 0;
-    event.frameNumber = _context ? _context->emulatorState.frame_counter : 0;
+    event.frameNumber = _context ? static_cast<uint32_t>(_context->emulatorState.frame_counter) : 0;
     event.type = TRDOSEventType::COMMAND_START;
     event.userCommand = _currentUserCommand;
     event.service = TRDOSService::UNKNOWN;  // No service call yet
@@ -834,7 +834,7 @@ void TRDOSAnalyzer::handleInternalCommandDispatch(Z80* cpu)
     // Emit command event
     TRDOSEvent event{};
     event.timestamp = cpu->tt;
-    event.frameNumber = _context->emulatorState.frame_counter;
+    event.frameNumber = static_cast<uint32_t>(_context->emulatorState.frame_counter);
     event.type = TRDOSEventType::COMMAND_START;
     event.userCommand = _currentUserCommand;
     event.service = TRDOSService::UNKNOWN;  // User command, not API call
@@ -1101,7 +1101,7 @@ void TRDOSAnalyzer::captureRawFDCEvent(const WD1793& fdc, Z80* cpu)
     RawFDCEvent event{};
     event.tstate = cpu ? cpu->tt : 0;
     event.timestamp = event.tstate;  // Keep in sync for RingBuffer
-    event.frameNumber = _context ? _context->emulatorState.frame_counter : 0;
+    event.frameNumber = _context ? static_cast<uint32_t>(_context->emulatorState.frame_counter) : 0;
     
     // FDC state - use actual method names from WD1793
     event.commandReg = 0;  // TODO: WD1793 doesn't expose command register directly
@@ -1153,7 +1153,7 @@ void TRDOSAnalyzer::captureRawBreakpointEvent(uint16_t address, Z80* cpu)
     RawBreakpointEvent event{};
     event.tstate = cpu ? cpu->tt : 0;
     event.timestamp = event.tstate;  // Keep in sync for RingBuffer
-    event.frameNumber = _context ? _context->emulatorState.frame_counter : 0;
+    event.frameNumber = _context ? static_cast<uint32_t>(_context->emulatorState.frame_counter) : 0;
     event.address = address;
     
     // Set address label based on known TR-DOS ROM entry points

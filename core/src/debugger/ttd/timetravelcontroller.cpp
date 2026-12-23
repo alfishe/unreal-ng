@@ -3870,7 +3870,7 @@ void TimeTravelController::PublishSeekedFrame()
         const std::string emulatorId = _context->pEmulator ? _context->pEmulator->GetId() : "";
         messageCenter.Post(NC_VIDEO_FRAME_REFRESH,
                            new EmulatorFramePayload(emulatorId,
-                                                    _context->emulatorState.frame_counter));
+                                                    static_cast<uint32_t>(_context->emulatorState.frame_counter)));
     }
     catch (const std::exception& e)
     {

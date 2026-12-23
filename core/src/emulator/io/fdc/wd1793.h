@@ -624,7 +624,7 @@ public:
     static constexpr const size_t MICROSECONDS_PER_SECOND = std::chrono::microseconds(ONE_SECOND).count();
     static constexpr const size_t MICROSECONDS_PER_MILLISECOND = std::chrono::milliseconds(ONE_MILLISECOND).count();
 
-    static constexpr const size_t Z80_FREQUENCY = 3.5 * 1'000'000;
+    static constexpr const size_t Z80_FREQUENCY = 3'500'000;
     static constexpr const size_t TSTATES_PER_MS = Z80_FREQUENCY / 1000;  // 3500 t-states per millisecond
     static constexpr const double TSTATES_PER_US = (double)Z80_FREQUENCY / 1'000'000.0;  // 3.5 t-states per microsecond
 

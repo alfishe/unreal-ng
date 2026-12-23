@@ -21,6 +21,29 @@ We enforce a strict **zero-warnings** policy. All builds must compile without tr
 2. If it is a false positive from a 3rd-party library, isolate the include and suppress the warning only around that specific include block.
 3. If it is a false positive of the compiler itself on plain standard library code, see the next section.
 
+### Warning levels
+
+`core/src/CMakeLists.txt` sets them for core and the libraries declared under it (coordinator, recording,
+controllers, swsignature):
+
+| Compiler | Level | Errors |
+|----------|-------|--------|
+| gcc, clang | `-Wall -Wextra` | `-Werror` |
+| MSVC | `/W3` | no `/WX`: the zero-warnings rule above, checked before landing |
+
+MSVC's `/W3` warns about every implicit narrowing conversion, which gcc and clang leave alone without `-Wconversion`:
+C4244 (`uint64_t` to `uint32_t`, `double` to `int`, `uint16_t` argument to a `uint8_t` parameter), C4267 (`size_t` to
+a smaller type), C4305 (`double` constant to `float`), C4018 (signed / unsigned compare after promotion). Code that
+narrows on purpose says so: `static_cast<uint32_t>(frame_counter)`, an integer literal `3'500'000` for a
+`size_t` constant instead of `3.5 * 1'000'000`. A cast to the type the value goes to anyway changes nothing in the
+generated code (the 2026-12-22 cleanup of 119 sites left every clang object byte for byte the same in its
+instructions); if a value can really be out of range, fix the type instead.
+
+Third-party libraries keep their own level: the `/W3` is set after their `add_subdirectory` calls (an inherited
+level would clash with theirs: D9025 "overriding '/W3' with '/W4'"), and the vendored sources compiled into core
+itself turn off only the codes they trip, per file (lodepng). The rest of the tree (automation, unreal-qt, the tests)
+still builds at MSVC's default `/W1`.
+
 ### GCC false positives
 
 gcc's `-Wstringop-overflow`, `-Wfree-nonheap-object` and `-Warray-bounds` are not checks of the source: they run

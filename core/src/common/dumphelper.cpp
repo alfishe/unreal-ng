@@ -28,7 +28,7 @@ void DumpHelper::SaveHexDumpToFile(std::string& filePath, uint8_t* buffer, size_
     if (buffer == nullptr || size == 0)
         return;
 
-    const int outSize = size * 3; // Byte of data printed as hex with spaces between and line feeds takes x3 more space
+    const int outSize = static_cast<int>(size * 3); // Byte of data printed as hex with spaces between and line feeds takes x3 more space
     char* outBuffer = new char[outSize];
     if (outBuffer != nullptr)
     {

@@ -70,7 +70,7 @@ bool AudioFileHelper::saveFloat32PCMInterleavedSamples(const std::vector<float>&
 
     if (_started && samples.size() > 0 && samples.size() % 2 == 0)
     {
-        const int samplesCount = samples.size() / 2;
+        const int samplesCount = static_cast<int>(samples.size() / 2);
         int res = tinywav_write_f(_wavFileDescriptor, (void *)samples.data(), samplesCount);
 
         if (res == samplesCount)

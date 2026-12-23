@@ -937,7 +937,7 @@ void MainLoop::OnFrameEnd()
             MessageCenter& messageCenter = MessageCenter::DefaultMessageCenter();
             std::string emulatorId = _context->pEmulator ? _context->pEmulator->GetId() : "";
             messageCenter.Post(NC_VIDEO_FRAME_REFRESH,
-                               new EmulatorFramePayload(emulatorId, _context->emulatorState.frame_counter));
+                               new EmulatorFramePayload(emulatorId, static_cast<uint32_t>(_context->emulatorState.frame_counter)));
         }
         catch (const std::exception& e)
         {
@@ -1008,7 +1008,7 @@ void MainLoop::UpdateTurboRenderDecimation(bool turboMode, const CONFIG& config)
     }
 
     const auto now = std::chrono::steady_clock::now();
-    const uint32_t frame = _state->frame_counter;
+    const uint32_t frame = static_cast<uint32_t>(_state->frame_counter);
 
     // (Re)start the sample window: first turbo frame, or the counter went backwards (reset)
     if (!_turboRateSampling || frame < _turboRateSampleFrame)

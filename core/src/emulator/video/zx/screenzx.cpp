@@ -1518,7 +1518,7 @@ void ScreenZX::RenderOnlyMainScreen_Original()
 
     // Get host memory address for selected ZX-Spectrum screen (Bank 5 for Normal and Bank 7 for Shadow screen modes)
     uint8_t* zxScreen = _activeScreenMemoryOffset;
-    [[maybe_unused]] uint8_t ramPage = memory.GetRAMPageFromAddress(zxScreen);
+    [[maybe_unused]] uint8_t ramPage = static_cast<uint8_t>(memory.GetRAMPageFromAddress(zxScreen));
     if (zxScreen != bank5Base && zxScreen != bank7Base)
     {
         MLOGERROR(

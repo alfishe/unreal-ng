@@ -585,7 +585,7 @@ bool LoaderSNA::applySnapshotFromStaging()
         // Transfer RAM data to emulator (only the banks the snapshot has)
         for (const auto& bank : image.banks)
         {
-            memory.LoadRAMPageData(bank.first, const_cast<uint8_t*>(bank.second.data()), PAGE_SIZE);
+            memory.LoadRAMPageData(static_cast<uint8_t>(bank.first), const_cast<uint8_t*>(bank.second.data()), PAGE_SIZE);
             ramPagesLoaded++;
         }
 

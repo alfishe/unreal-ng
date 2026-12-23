@@ -1550,7 +1550,7 @@ size_t Tape::generateBitstream(TapeBlock& tapeBlock, uint32_t pilotHalfPeriod_tS
     {
         // Pause doesn't require any encoding, just a time mark after the delay
         size_t pauseDuration = pause_ms * 3500;
-        tapeBlock.edgePulseTimings.push_back(pauseDuration);
+        tapeBlock.edgePulseTimings.push_back(static_cast<uint32_t>(pauseDuration));
 
         result += pauseDuration;
     }

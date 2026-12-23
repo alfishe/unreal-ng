@@ -772,7 +772,7 @@ bool TTDSessionWriter::BuildPart(const TimeTravelEngine& e, size_t first, size_t
         // A folder's branch file: its first file starts with the branch's creation; nothing outside the file
         if (fileStart && forkCopy)
             job.records.emplace_back(kBranchTable, CreateRecord(_local, e._line->parent, e._line->fork.frame,
-                                                                e._line->fork.tInFrame, _lineId));
+                                                                static_cast<uint32_t>(e._line->fork.tInFrame), _lineId));
     }
     else if (_local != 0)
     {
@@ -793,7 +793,7 @@ bool TTDSessionWriter::BuildPart(const TimeTravelEngine& e, size_t first, size_t
                     dependencies.insert(parent.parts[k].second);
             }
             job.records.emplace_back(kBranchTable, CreateRecord(_local, parent.local, e._line->fork.frame,
-                                                                e._line->fork.tInFrame, _lineId));
+                                                                static_cast<uint32_t>(e._line->fork.tInFrame), _lineId));
         }
         else
             dependencies.insert(_layouts.at(_lineId).parts.back().second);

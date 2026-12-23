@@ -372,7 +372,7 @@ bool ROM::LoadROM()
 		{
 			// Try to load ROM up to 2048KB (128 pages 16KiB each) in size
 			uint16_t loadedBanks = LoadROM(romname, memory.ROMBase(), MAX_ROM_PAGES);
-            _ROMBanksLoaded = loadedBanks;
+            _ROMBanksLoaded = static_cast<uint8_t>(loadedBanks);
 
 			result = true;
 
@@ -393,7 +393,7 @@ bool ROM::LoadROM()
 
 					MLOGWARNING("Non-power-of-two ProfROM size: %d banks found, clamped to %d banks", loadedBanks, clampedBanks);
 					loadedBanks = clampedBanks;
-					_ROMBanksLoaded = clampedBanks;
+					_ROMBanksLoaded = static_cast<uint8_t>(clampedBanks);
 				}
 
 				if (loadedBanks != 4 && loadedBanks != 8 && loadedBanks != 16 && loadedBanks != 32 && loadedBanks != 64 &&

@@ -729,7 +729,7 @@ public:
                 }
             if (info.pre > count)
                 Fail(label + ": 'pre' without a parameter");
-            info.post = static_cast<uint8_t>(Number(node, "post", count - info.pre, 0xFF));
+            info.post = static_cast<uint8_t>(Number(node, "post", static_cast<uint32_t>(count - info.pre), 0xFF));
             info.reply = static_cast<uint8_t>(Number(node, "reply", 0, 0xFF));
             if (const std::string meaning = Text(node, "reply_meaning"); !meaning.empty())
                 info.replyMeaning = Keep(meaning);

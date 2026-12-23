@@ -523,7 +523,7 @@ bool CallTraceBuffer::LogIfControlFlow(EmulatorContext* context, Memory* memory,
     {
         Z80BankInfo bi;
         bi.is_rom = (memory->GetMemoryBankMode(i) == BANK_ROM);
-        bi.page_num = bi.is_rom ? memory->GetROMPageForBank(i) : memory->GetRAMPageForBank(i);
+        bi.page_num = static_cast<uint8_t>(bi.is_rom ? memory->GetROMPageForBank(i) : memory->GetRAMPageForBank(i));
         banks[i] = bi;
     }
 

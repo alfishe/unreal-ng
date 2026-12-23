@@ -890,7 +890,7 @@ void Z80::Z80Step(bool skipBreakpoints)
         // CPU-LIBRARY-MIGRATION(opcode-profiler): prefix / opcode come from the engine's decoded opcode word
         if (_feature_opcodeprofiler_enabled && _opcodeProfiler)
         {
-            _opcodeProfiler->LogExecution(m1_pc, prefix, opcode, f, a, _context->emulatorState.frame_counter, t);
+            _opcodeProfiler->LogExecution(m1_pc, prefix, opcode, f, a, static_cast<uint32_t>(_context->emulatorState.frame_counter), t);
         }
 
         // 3. Q: F & 0x28 after an instruction that writes F, 0 after any other (qregister.h). A prefix byte keeps
@@ -951,7 +951,7 @@ void Z80::EngineStep(bool skipBreakpoints)
     }
 
     if (_feature_opcodeprofiler_enabled && _opcodeProfiler)
-        _opcodeProfiler->LogExecution(m1_pc, prefix, opcode, f, a, _context->emulatorState.frame_counter, t);
+        _opcodeProfiler->LogExecution(m1_pc, prefix, opcode, f, a, static_cast<uint32_t>(_context->emulatorState.frame_counter), t);
 
     if (cycles_to_capture > 0)
     {
@@ -1712,7 +1712,7 @@ void Z80::HaltedM1()
     cpu.q = 0;  // the HALT writes no flags
 
     if (_feature_opcodeprofiler_enabled && _opcodeProfiler)
-        _opcodeProfiler->LogExecution(m1_pc, 0, 0x76, f, a, _context->emulatorState.frame_counter, t);
+        _opcodeProfiler->LogExecution(m1_pc, 0, 0x76, f, a, static_cast<uint32_t>(_context->emulatorState.frame_counter), t);
 }
 
 /// Instruction-start bookkeeping: m1_pc (the address every access of the

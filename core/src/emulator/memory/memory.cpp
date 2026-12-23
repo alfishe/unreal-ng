@@ -28,6 +28,7 @@
 #include "emulator/ports/portdecoder.h"
 #include "emulator/video/screen.h"
 #include "emulator/video/ulacontention.h"
+#include "platform/processinfo.h"
 #include "stdafx.h"
 
 // Platform-specific includes for memory mapping
@@ -718,7 +719,7 @@ void Memory::AllocateAndExportMemoryToMmap()
     else
     {
         // Fallback to PID if emulator not available (shouldn't happen in normal use)
-        instanceId = std::to_string(getpid());
+        instanceId = std::to_string(platform::CurrentProcessId());
     }
 
 #ifdef _WIN32
@@ -1219,7 +1220,7 @@ void Memory::SetROMPage(uint16_t page, bool updatePorts)
     uint16_t prevPage = GetROMPage();
 
     // Set access pointers
-    uint8_t* romBankHostAddress = ROMPageHostAddress(page);
+    uint8_t* romBankHostAddress = ROMPageHostAddress(static_cast<uint8_t>(page));
 
     _bank_mode[0] = BANK_ROM;
     _bank_read[0] = romBankHostAddress;
@@ -1232,7 +1233,7 @@ void Memory::SetROMPage(uint16_t page, bool updatePorts)
 
     // Update ports information if requested
     if (updatePorts)
-        _context->pPortDecoder->SetROMPage(page);
+        _context->pPortDecoder->SetROMPage(static_cast<uint8_t>(page));
 
     // Record ROM page switch for frame-end notification (zero overhead if HUD disabled)
     if (page != prevPage && _feature_hud_enabled)
@@ -1396,7 +1397,7 @@ void Memory::SetRAMPageToBank3(uint16_t page, bool updatePorts)
     UpdateSlotContention(3);
 
     if (updatePorts)
-        _context->pPortDecoder->SetRAMPage(page);
+        _context->pPortDecoder->SetRAMPage(static_cast<uint8_t>(page));
 
     // Record RAM page switch for frame-end notification (zero overhead if HUD disabled)
     if (prevPage != ttd::kPhysPageNone && page != prevPage && _feature_hud_enabled)
@@ -1524,7 +1525,7 @@ uint16_t Memory::GetPageForBank(uint8_t bank)
         size_t page = (bankPageAddress - _memory) / PAGE_SIZE;
         if (page < MAX_PAGES)
         {
-            result = page;
+            result = static_cast<uint16_t>(page);
         }
 #ifdef _DEBUG
         else
@@ -1608,7 +1609,7 @@ uint16_t Memory::GetRAMPageFromAddress(uint8_t* hostAddress)
 
     if (hostAddress >= RAMBase() && hostAddress < RAMBase() + MAX_RAM_PAGES * PAGE_SIZE)
     {
-        result = (hostAddress - RAMBase()) / PAGE_SIZE;
+        result = static_cast<uint16_t>((hostAddress - RAMBase()) / PAGE_SIZE);
     }
     else
     {
@@ -1643,7 +1644,7 @@ uint16_t Memory::GetROMPageFromAddress(uint8_t* hostAddress)
                     ROMBase(), ROMBase() + MAX_ROM_PAGES * PAGE_SIZE - 1);
     }
 #else
-    result = (hostAddress - romBase) / PAGE_SIZE;
+    result = static_cast<uint16_t>((hostAddress - romBase) / PAGE_SIZE);
 #endif
 
     return result;
@@ -1728,10 +1729,10 @@ MemoryPageDescriptor Memory::DescribeWindow(uint8_t mode, uint32_t offset)
     switch (result.mode)
     {
         case BANK_ROM:
-            result.page = GetROMPageFromAddress(read);
+            result.page = static_cast<uint8_t>(GetROMPageFromAddress(read));
             break;
         case BANK_RAM:
-            result.page = GetRAMPageFromAddress(read);
+            result.page = static_cast<uint8_t>(GetRAMPageFromAddress(read));
             break;
         case BANK_CACHE:
         {
@@ -1780,7 +1781,7 @@ void Memory::SetROM48k(bool updatePorts)
     // Update port decoder state if requested
     if (updatePorts && _context->pPortDecoder)
     {
-        _context->pPortDecoder->SetROMPage(GetROMPageFromAddress(base_sos_rom));
+        _context->pPortDecoder->SetROMPage(static_cast<uint8_t>(GetROMPageFromAddress(base_sos_rom)));
     }
 }
 
@@ -1807,7 +1808,7 @@ void Memory::SetROM128k(bool updatePorts)
     // Update port decoder state if requested
     if (updatePorts && _context->pPortDecoder)
     {
-        _context->pPortDecoder->SetROMPage(GetROMPageFromAddress(base_128_rom));
+        _context->pPortDecoder->SetROMPage(static_cast<uint8_t>(GetROMPageFromAddress(base_128_rom)));
     }
 }
 
@@ -1837,7 +1838,7 @@ void Memory::SetROMDOS(bool updatePorts)
     // Update port decoder state if requested (like regular Z80 OUT to port 1FFD)
     if (updatePorts && _context->pPortDecoder)
     {
-        _context->pPortDecoder->SetROMPage(GetROMPageFromAddress(base_dos_rom));
+        _context->pPortDecoder->SetROMPage(static_cast<uint8_t>(GetROMPageFromAddress(base_dos_rom)));
     }
 }
 
@@ -1864,7 +1865,7 @@ void Memory::SetROMSystem(bool updatePorts)
     // Update port decoder state if requested
     if (updatePorts && _context->pPortDecoder)
     {
-        _context->pPortDecoder->SetROMPage(GetROMPageFromAddress(base_sys_rom));
+        _context->pPortDecoder->SetROMPage(static_cast<uint8_t>(GetROMPageFromAddress(base_sys_rom)));
     }
 }
 
@@ -1892,7 +1893,7 @@ void Memory::LoadContentToMemory(uint8_t* contentBuffer, size_t size, uint16_t z
     // Fill Z80 memory only until 0xFFFF address, then stop
     uint16_t sizeAvailable = 0xFFFF - z80address;
     if (sizeAvailable > size)
-        sizeAvailable = size;
+        sizeAvailable = static_cast<uint16_t>(size);
 
     for (uint16_t addr = z80address; addr < z80address + sizeAvailable; addr++)
     {

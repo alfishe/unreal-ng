@@ -534,7 +534,7 @@ void NextMemory::MapSlot(unsigned slot)
             }
         }
     }
-    else if (value < kRamPages8K && (value >> 1) < InstalledRamPages())
+    else if (value < kRamPages8K && static_cast<unsigned>(value >> 1) < InstalledRamPages())
     {
         // pages #0A, #0B, #0E: the block RAM (RAMPageAddress), not their SRAM side
         const uint8_t* ram = RAMPageAddress(value >> 1) + (value & 1) * kSlotSize;

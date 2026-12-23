@@ -222,7 +222,7 @@ TapeBlock LoaderTAP::readNextBlock(FILE* file)
 uint8_t LoaderTAP::getBlockChecksum(const vector<uint8_t>& blockData)
 {
     uint8_t result = 0;
-    uint32_t size = blockData.size();
+    uint32_t size = static_cast<uint32_t>(blockData.size());
 
     if (size > 0)
     {
@@ -344,7 +344,7 @@ std::string LoaderTAP::dumpBlock(const std::vector<uint8_t>& dataBlock)
 
     if (flag == TAP_BLOCK_FLAG_DATA)
     {
-        uint16_t dataSize = dataBlock.size() - 2;
+        uint16_t dataSize = static_cast<uint16_t>(dataBlock.size() - 2);
         ss << StringHelper::Format("    Data: 0x%04X (%d) paramBytes", dataSize, dataSize) << std::endl;
     }
 

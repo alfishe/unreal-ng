@@ -843,7 +843,7 @@ void TimeTravelController::CommitLoadedBranches(const std::function<void(const s
             // Its line goes with its descendants' (deepest first: a line with children stays); their ids are
             // skipped as the loop reaches them
             std::string released;
-            for (uint32_t other = _engine->LineIds(); other-- > line;)
+            for (uint32_t other = static_cast<uint32_t>(_engine->LineIds()); other-- > line;)
                 if (_engine->HasLine(other) && _engine->IsAncestorLine(line, other))
                     _engine->ReleaseLine(other, released);
             continue;

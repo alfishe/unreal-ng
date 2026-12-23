@@ -59,7 +59,7 @@ uint32_t AudioHelper::detectBaseFrequencyFFT(AudioSamplesArray samples, [[maybe_
     double detectedFrequency = maxBin * (samplingRate / (double)N);
 
     // Output the frequency
-    result = round(detectedFrequency);
+    result = static_cast<uint32_t>(round(detectedFrequency));
 
     return result;
 }
@@ -72,7 +72,7 @@ uint32_t AudioHelper::detectBaseFrequencyZeroCross(AudioSamplesArray samples, ui
 {
     uint32_t result = std::numeric_limits<uint32_t>().max();
     //uint32_t N = sampleRate; // Use only 1 second of samples
-    uint32_t N = samples.size();
+    uint32_t N = static_cast<uint32_t>(samples.size());
 
     // Count rising edges only
     int risingEdges = 0;
@@ -87,7 +87,7 @@ uint32_t AudioHelper::detectBaseFrequencyZeroCross(AudioSamplesArray samples, ui
     double timeInterval = (double)N / (double)sampleRate;
     double frequency = (double)risingEdges / timeInterval;
 
-    result = std::round(frequency);
+    result = static_cast<uint32_t>(std::round(frequency));
 
     return result;
 }
@@ -149,7 +149,7 @@ void AudioHelper::filterDCRejectionMono(int16_t* const buffer, size_t samplesLen
         ym1 = y;
 
         // Store output sample
-        buffer[k] = y;
+        buffer[k] = static_cast<int16_t>(y);
     }
 }
 
@@ -191,7 +191,7 @@ void AudioHelper::filterDCRejectionStereoInterleaved(int16_t* const buffer, size
         ym1[1] = y[1];
 
         // Store output samples
-        buffer[k] = y[0];
-        buffer[k + 1] = y[1];
+        buffer[k] = static_cast<int16_t>(y[0]);
+        buffer[k + 1] = static_cast<int16_t>(y[1]);
     }
 }

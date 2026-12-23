@@ -33,7 +33,7 @@ void RecordAYWrite(const EmulatorContext* context, AYHistory& history, uint16_t 
             record.pc = z80->m1_pc;  // PC of the OUT instruction, not the next one
             record.tacts = static_cast<uint16_t>(z80->t);
         }
-        record.frame = context->emulatorState.frame_counter;
+        record.frame = static_cast<uint32_t>(context->emulatorState.frame_counter);
     }
     history.Push(record);
 }

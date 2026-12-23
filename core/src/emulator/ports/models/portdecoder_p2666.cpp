@@ -159,7 +159,7 @@ void PortDecoderP2666::reset()
         map[1] = map[2] = map[3] = 0x3FF;
     }
     p.intFrame = 0xFFFFFFFF;
-    p.intFlagClearFrame = state.frame_counter;
+    p.intFlagClearFrame = static_cast<uint32_t>(state.frame_counter);
     p.intFlagClearEdge = kFrameEdges;  // no strobe before the reset counts
     state.atm.borderBright = 0;
     state.hw_turbo_ratio = SelectedRatio();  // 28 MHz: xx77 = #AB (HR §1.1)
@@ -458,7 +458,7 @@ bool PortDecoderP2666::IntFlag() const
     // Set by every INT strobe (PaE.vhd:1558-1561), cleared by OUT (#FE), #20: was there a strobe after the clear?
     const EmulatorState& state = *_state;
     const P2666State& p = state.p2666;
-    const uint32_t frame = state.frame_counter;
+    const uint32_t frame = static_cast<uint32_t>(state.frame_counter);
     uint32_t edgeNow = 0;
     if (_context->pCore && _context->pCore->GetZ80())
         edgeNow = EdgeOfClock(_context->pCore->GetZ80()->t, std::max<uint8_t>(1, state.current_z80_frequency_multiplier));
@@ -755,7 +755,7 @@ void PortDecoderP2666::WriteFE(uint16_t port, uint8_t value, uint16_t pc)
         return;
     if (!(state.pEFF7 & kEff7Lock128) && value == 0x20)
     {
-        state.p2666.intFlagClearFrame = state.frame_counter;
+        state.p2666.intFlagClearFrame = static_cast<uint32_t>(state.frame_counter);
         state.p2666.intFlagClearEdge =
             _context->pCore ? EdgeOfClock(_context->pCore->GetZ80()->t, std::max<uint8_t>(1, state.current_z80_frequency_multiplier)) : 0;
     }
@@ -897,7 +897,7 @@ void PortDecoderP2666::SyncIntPulse()
     P2666State& p = _state->p2666;
     if (p.intFrame == _state->frame_counter)
         return;
-    p.intFrame = _state->frame_counter;
+    p.intFrame = static_cast<uint32_t>(_state->frame_counter);
     p.intFall = 0;
     p.intRise = 0;
     // The strobe holds the counter at 31 for its 4 edges; the 32 counted rises come after it (PaE.vhd:1550-1563)

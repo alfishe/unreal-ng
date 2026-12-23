@@ -231,7 +231,7 @@ void SoundChip_TurboSoundFM::stepAt(uint64_t now)
     {
         if (diff > 0)
             _samplePhase += uint64_t(diff) * _coreRate;
-        _lastTStates = scaledCurrentTStates;
+        _lastTStates = static_cast<uint32_t>(scaledCurrentTStates);
         _deferredT = now;
         _syncDeferred = true;
 
@@ -447,7 +447,7 @@ void SoundChip_TurboSoundFM::stepAt(uint64_t now)
         }
     }
 
-    _lastTStates = scaledCurrentTStates;
+    _lastTStates = static_cast<uint32_t>(scaledCurrentTStates);
 
     // Quiet at rest with nothing queued: every output stays +0.0 until something enters the device, so the gate holds
     // until then and the step at the last noted T renders them in one run (settleSteps)

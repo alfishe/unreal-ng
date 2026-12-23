@@ -695,7 +695,7 @@ std::string ModuleLogger::DumpSettings()
     size_t moduleCount = sizeof(moduleNames) / sizeof(moduleNames[0]);
     for (size_t i = 1; i < moduleCount; ++i)
     {
-        std::string moduleName = DumpModuleName(i);
+        std::string moduleName = DumpModuleName(static_cast<uint16_t>(i));
         std::string moduleStatus = "off";
         bool hasEnabledSubmodules = false;
         bool allSubmodulesEnabled = true;
@@ -703,7 +703,7 @@ std::string ModuleLogger::DumpSettings()
         // Check submodule status
         const char** submoduleNames;
         size_t submoduleNamesSize = 0;
-        if (GetSubmoduleNameCollection(i, &submoduleNames, &submoduleNamesSize) && submoduleNames &&
+        if (GetSubmoduleNameCollection(static_cast<uint16_t>(i), &submoduleNames, &submoduleNamesSize) && submoduleNames &&
             submoduleNamesSize > 0)
         {
             uint16_t allSubmodulesMask = (1 << submoduleNamesSize) - 1;
@@ -736,7 +736,7 @@ std::string ModuleLogger::DumpSettings()
 
         // Only show submodule details if module is partial or off but has enabled submodules
         if ((moduleStatus == "partial" || (moduleStatus == "off" && hasEnabledSubmodules)) &&
-            GetSubmoduleNameCollection(i, &submoduleNames, &submoduleNamesSize) && submoduleNames &&
+            GetSubmoduleNameCollection(static_cast<uint16_t>(i), &submoduleNames, &submoduleNamesSize) && submoduleNames &&
             submoduleNamesSize > 0)
         {
             ss << "  Submodules:" << std::endl;

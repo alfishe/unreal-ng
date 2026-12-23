@@ -6416,7 +6416,7 @@ void TTDControlBackend::NotifyFrameRefresh()
         return;
     // GetId() (the UUID), not the symbolic id: observers match frames by UUID
     MessageCenter::DefaultMessageCenter().Post(
-        NC_VIDEO_FRAME_REFRESH, new EmulatorFramePayload(emulator->GetId(), _context->emulatorState.frame_counter));
+        NC_VIDEO_FRAME_REFRESH, new EmulatorFramePayload(emulator->GetId(), static_cast<uint32_t>(_context->emulatorState.frame_counter)));
 }
 
 /// endregion </Machine thread discipline>

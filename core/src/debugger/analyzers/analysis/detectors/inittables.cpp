@@ -36,7 +36,7 @@ size_t ScreenRows(const uint8_t* d, size_t n)
         return 0;
     size_t i = 0;
     for (; i * 2 + 1 < n && i < 192; ++i)
-        if (static_cast<uint16_t>(d[2 * i] | (d[2 * i + 1] << 8)) != static_cast<uint16_t>(base + RowOffset(i)))
+        if (static_cast<uint16_t>(d[2 * i] | (d[2 * i + 1] << 8)) != static_cast<uint16_t>(base + RowOffset(static_cast<uint32_t>(i))))
             break;
     return i * 2;
 }

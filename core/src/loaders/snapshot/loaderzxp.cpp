@@ -199,7 +199,7 @@ bool LoaderZXP::CommitImage(EmulatorContext* context, const snapshot::Image& ima
     memory.ClearModelRAM();
 
     for (const auto& bank : image.banks)
-        memory.LoadRAMPageData(bank.first, const_cast<uint8_t*>(bank.second.data()), bank.second.size());
+        memory.LoadRAMPageData(static_cast<uint8_t>(bank.first), const_cast<uint8_t*>(bank.second.data()), bank.second.size());
 
     z80.af = cpu.af;
     z80.bc = cpu.bc;

@@ -56,6 +56,7 @@ elseif (CMAKE_CXX_COMPILER_ID MATCHES "AppleClang" OR CMAKE_CXX_COMPILER_ID MATC
     # Clang-specific flags
     add_compile_options(-Wall -Wextra -Werror)
 endif (CMAKE_CXX_COMPILER_ID MATCHES "GNU")
+# MSVC: /W3 for the project's own code, set below after the third-party libraries (see there)
 
 # Set paths
 get_filename_component(ROOT_DIR ../../ ABSOLUTE BASE_DIR ${CMAKE_CURRENT_SOURCE_DIR})
@@ -165,6 +166,23 @@ if (NOT TARGET unreal-asm)
 endif()
 
 
+# mbedtls - the vendored Mbed TLS of the host-side TLS (UNREAL_HOST_TLS, linked to core below)
+option(UNREAL_HOST_TLS "Host-side TLS for emulated TLS clients (vendored Mbed TLS)" ON)
+if (UNREAL_HOST_TLS AND NOT TARGET unreal_mbedtls)
+    add_subdirectory(3rdparty/mbedtls)
+endif()
+
+# MSVC warning level of the project's own code: /W3 for core and the libraries declared from here on (coordinator,
+# recording, controllers, swsignature), the level gcc / clang's -Wall -Wextra above stand for. Without it MSVC builds at
+# its default /W1: CMake adds no /W3 itself since policy CMP0092 (cmake_minimum_required 3.15+).
+# Set here, after the third-party add_subdirectory calls above, so those keep their own level: /W0 or /w (miniz,
+# rapidyaml, mbedtls, eve-emu's vendored code), /W4 (unreal-disk, unreal-asm, eve-emu) or MSVC's default /W1 (liblzma,
+# zstd, gif, opl4, sam2695); one inherited from here would collide with theirs (D9025 "overriding '/W3' with '/W4'").
+# The vendored sources compiled into core itself are clean at /W3, except lodepng (below).
+if (MSVC)
+    add_compile_options(/W3)
+endif()
+
 # All C++ sources in /src and sub-folders will be compiled
 file (GLOB_RECURSE CPP_FILES ${SOURCE_DIR}/*.cpp)
 EXCLUDE_FILES_FROM_DIR_IN_LIST("${CPP_FILES}" "/build/" FALSE OUTVAR CPP_FILES)
@@ -244,6 +262,13 @@ endif()
 # bomzh (the "bomzh-3D" GPU model of the Quake II FPGA core for the VDAC4 Tang): vendored C, compiled as C++ from
 # bomzh.cpp (3rdparty/bomzh/VENDORED.md). Integer only; kept out of the stdafx.h PCH like the other vendored units
 set_source_files_properties(${SOURCE_DIR}/3rdparty/bomzh/bomzh.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+
+# lodepng (PNG codec of the screenshots, vendored): its implicit narrowing conversions (C4244, C4267, C4305) and
+# 32-bit shifts widened to 64 bits (C4334) warn at MSVC's /W3. Upstream code, not ours to change: off on its files only
+if (MSVC)
+    set_source_files_properties(${SOURCE_DIR}/3rdparty/lodepng/lodepng.cpp ${SOURCE_DIR}/3rdparty/lodepng/lodepng_util.cpp
+        PROPERTIES COMPILE_OPTIONS "/wd4244;/wd4267;/wd4305;/wd4334")
+endif()
 
 message("CPP_FILES:${CPP_FILES}")
 
@@ -343,14 +368,11 @@ target_link_libraries(${PROJECT_NAME} PUBLIC miniz)
 target_link_libraries(${PROJECT_NAME} PUBLIC rapidyaml)
 
 # Host-side TLS for emulated devices whose firmware speaks TLS itself (the ZiFi ESP32-S3's HTTPS):
-# common/network/hosttls.cpp with the vendored Mbed TLS (3rdparty/mbedtls), the project's only TLS user (the WebAPI
-# is plain HTTP). No host TLS library is needed on any platform. UNREAL_HOST_TLS=OFF leaves it out: the device's TLS
-# connect then fails as on a module whose server is unreachable. PRIVATE: only hosttls.cpp includes Mbed TLS
-option(UNREAL_HOST_TLS "Host-side TLS for emulated TLS clients (vendored Mbed TLS)" ON)
+# common/network/hosttls.cpp with the vendored Mbed TLS (3rdparty/mbedtls, declared above with the other third-party
+# libraries), the project's only TLS user (the WebAPI is plain HTTP). No host TLS library is needed on any platform.
+# UNREAL_HOST_TLS=OFF leaves it out: the device's TLS connect then fails as on a module whose server is unreachable.
+# PRIVATE: only hosttls.cpp includes Mbed TLS
 if (UNREAL_HOST_TLS)
-    if (NOT TARGET unreal_mbedtls)
-        add_subdirectory(3rdparty/mbedtls)
-    endif()
     target_link_libraries(${PROJECT_NAME} PRIVATE unreal_mbedtls)
     target_compile_definitions(${PROJECT_NAME} PRIVATE UNREAL_HOST_TLS=1)
     # The platform's trust store (hosttls.cpp: the host's root certificates)

@@ -97,7 +97,7 @@ void UnrealFilter::interpolate(uint32_t startTick, uint32_t endTick, uint32_t le
         size_t endIndex = (endTick & OVERSAMPLING_FACTOR_BITMASK) + OVERSAMPLING_FACTOR;
 
         // Right decimation node calculated from FIR transfer characteristic
-        scale = _stepResponseCoefficients[endIndex] - _stepResponseCoefficients[startIndex];
+        scale = static_cast<uint32_t>(_stepResponseCoefficients[endIndex] - _stepResponseCoefficients[startIndex]);
         s2_l = left * scale;
         s2_r = right * scale;
 
@@ -106,7 +106,7 @@ void UnrealFilter::interpolate(uint32_t startTick, uint32_t endTick, uint32_t le
         endIndex = endTick & OVERSAMPLING_FACTOR_BITMASK;
 
         // Left decimation point calculated from FIR transfer characteristic
-        scale = _stepResponseCoefficients[endIndex] - _stepResponseCoefficients[startIndex];
+        scale = static_cast<uint32_t>(_stepResponseCoefficients[endIndex] - _stepResponseCoefficients[startIndex]);
         s1_l = left * scale;
         s1_r = right * scale;
     }
@@ -115,14 +115,14 @@ void UnrealFilter::interpolate(uint32_t startTick, uint32_t endTick, uint32_t le
         // If startTick and endTick differs within oversampling window
         // We need to interpolate between samples
         size_t index = (tick & OVERSAMPLING_FACTOR_BITMASK) + OVERSAMPLING_FACTOR;
-        scale = _filterSumFullUnsigned - _stepResponseCoefficients[index];
+        scale = static_cast<uint32_t>(_filterSumFullUnsigned - _stepResponseCoefficients[index]);
 
         //uint16_t outputLeft = left * scale + s2_l;
         //uint16_t outputRight = right * scale + s2_r;
         // TODO: write to output buffer
 
         index = tick & OVERSAMPLING_FACTOR_BITMASK;
-        scale = _filterSumHalfUnsigned - _stepResponseCoefficients[index];
+        scale = static_cast<uint32_t>(_filterSumHalfUnsigned - _stepResponseCoefficients[index]);
         s2_l = s1_l + left * scale;
         s2_r = s1_r + right * scale;
 
@@ -152,12 +152,12 @@ void UnrealFilter::interpolate(uint32_t startTick, uint32_t endTick, uint32_t le
         tick = endTick;
 
         index = (endTick & OVERSAMPLING_FACTOR_BITMASK) + OVERSAMPLING_FACTOR;
-        scale = _stepResponseCoefficients[index] - _filterSumHalfUnsigned;
+        scale = static_cast<uint32_t>(_stepResponseCoefficients[index] - _filterSumHalfUnsigned);
         s2_l += left * scale;
         s2_r += right * scale;
 
         index = endTick & OVERSAMPLING_FACTOR_BITMASK;
-        scale = _stepResponseCoefficients[index];
+        scale = static_cast<uint32_t>(_stepResponseCoefficients[index]);
         s1_l = left * scale;
         s1_r = right * scale;
     }

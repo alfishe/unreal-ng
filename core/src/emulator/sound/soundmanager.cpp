@@ -252,13 +252,13 @@ SoundManager::SoundManager(EmulatorContext* context)
     // Initialize AY character chains (one per TurboSound chip for independent DSP state)
     // - ChipType::AY uses shorter delay and no LP (preserves square wave harmonics)
     // - Punch: AY preset (gentler - square waves already have rich harmonics)
-    _ayChain0.setup(_coreRate);
+    _ayChain0.setup(static_cast<double>(_coreRate));
     _ayChain0.setChipType(AudioCharacterChain::ChipType::AY);
     _ayChain0.setPunchPreset(AudioCharacterChain::PunchPreset::AY);
     _ayChain0.setPunchEnabled(true);
     _ayChain0.setRoomMode(DEFAULT_AY_ROOM);
 
-    _ayChain1.setup(_coreRate);
+    _ayChain1.setup(static_cast<double>(_coreRate));
     _ayChain1.setChipType(AudioCharacterChain::ChipType::AY);
     _ayChain1.setPunchPreset(AudioCharacterChain::PunchPreset::AY);
     _ayChain1.setPunchEnabled(true);
@@ -266,12 +266,12 @@ SoundManager::SoundManager(EmulatorContext* context)
 
     // FM-only chains (TSFM, §7.2): both stages off - the hardware-derived
     // gain staging (§7.1) must reach the mix untouched
-    _fmChain0.setup(_coreRate);
+    _fmChain0.setup(static_cast<double>(_coreRate));
     _fmChain0.setChipType(AudioCharacterChain::ChipType::AY);
     _fmChain0.setPunchEnabled(false);
     _fmChain0.setRoomMode(AudioCharacterChain::RoomMode::Off);
 
-    _fmChain1.setup(_coreRate);
+    _fmChain1.setup(static_cast<double>(_coreRate));
     _fmChain1.setChipType(AudioCharacterChain::ChipType::AY);
     _fmChain1.setPunchEnabled(false);
     _fmChain1.setRoomMode(AudioCharacterChain::RoomMode::Off);
@@ -279,7 +279,7 @@ SoundManager::SoundManager(EmulatorContext* context)
     // Initialize beeper character chain
     // - ChipType::AY (no LP) - beeper is also square waves, LP kills brightness
     // - Punch: Beeper preset (stronger - 1-bit audio needs attack definition)
-    _beeperChain.setup(_coreRate);
+    _beeperChain.setup(static_cast<double>(_coreRate));
     _beeperChain.setChipType(AudioCharacterChain::ChipType::AY);
     _beeperChain.setPunchPreset(AudioCharacterChain::PunchPreset::Beeper);
     _beeperChain.setPunchEnabled(false);
@@ -1164,11 +1164,11 @@ void SoundManager::applyCoreRate(size_t rate)
 
     // Character chains: re-derive envelope/room/punch coefficients for the
     // new rate (setup preserves chip type and presets; resets DSP state)
-    _ayChain0.setup(rate);
-    _ayChain1.setup(rate);
-    _beeperChain.setup(rate);
-    _fmChain0.setup(rate);
-    _fmChain1.setup(rate);
+    _ayChain0.setup(static_cast<double>(rate));
+    _ayChain1.setup(static_cast<double>(rate));
+    _beeperChain.setup(static_cast<double>(rate));
+    _fmChain0.setup(static_cast<double>(rate));
+    _fmChain1.setup(static_cast<double>(rate));
     _limiter.Configure(static_cast<double>(rate));
 
     // Voicing: coefficients for the new rate. Unlike the chains the filter
@@ -1618,9 +1618,9 @@ void SoundManager::handleFrameEnd()
         int16_t* chip0Buf = _turboSound->getChipBuffer(0);
         int16_t* chip1Buf = _turboSound->getChipBuffer(1);
         if (chip0Buf)
-            _ayChain0.processInt16(chip0Buf, samplesThisFrame);
+            _ayChain0.processInt16(chip0Buf, static_cast<int32_t>(samplesThisFrame));
         if (chip1Buf)
-            _ayChain1.processInt16(chip1Buf, samplesThisFrame);
+            _ayChain1.processInt16(chip1Buf, static_cast<int32_t>(samplesThisFrame));
 
         // FM-only buffers through their (bypass by default) chains (§7.2)
         if (_turboSound->hasFm())
@@ -1628,9 +1628,9 @@ void SoundManager::handleFrameEnd()
             int16_t* fm0Buf = _turboSound->getFmBuffer(0);
             int16_t* fm1Buf = _turboSound->getFmBuffer(1);
             if (fm0Buf)
-                _fmChain0.processInt16(fm0Buf, samplesThisFrame);
+                _fmChain0.processInt16(fm0Buf, static_cast<int32_t>(samplesThisFrame));
             if (fm1Buf)
-                _fmChain1.processInt16(fm1Buf, samplesThisFrame);
+                _fmChain1.processInt16(fm1Buf, static_cast<int32_t>(samplesThisFrame));
         }
     }
     /// endregion </Process AY>
@@ -2339,7 +2339,7 @@ void SoundManager::SoundManager::writeToWaveFile(uint8_t* buffer, size_t len)
     size_t lengthInSamples = len / AUDIO_CHANNELS / sizeof(uint16_t);
 
     // Save using method with Int16 samples input
-    tinywav_write_i(&_tinyWav, buffer, lengthInSamples);
+    tinywav_write_i(&_tinyWav, buffer, static_cast<int>(lengthInSamples));
 }
 
 /// endregion </Wave file export>

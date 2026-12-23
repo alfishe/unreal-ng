@@ -712,7 +712,7 @@ ActionResult AudioCapture(const ActionCall& call)
     if (path.empty())
         path = StampedFile(capture::RecordingControl::UserRecordingsFolder(), "audio-" + sourceKey, "wav");
 
-    const uint32_t rate = context->pSoundManager->getCoreRate();
+    const uint32_t rate = static_cast<uint32_t>(context->pSoundManager->getCoreRate());
     const size_t target = static_cast<size_t>(seconds * static_cast<double>(rate)) * 2;  // interleaved stereo
     std::error_code ec;
     std::filesystem::create_directories(FileHelper::ToFsPath(path).parent_path(), ec);

@@ -110,10 +110,10 @@ protected:
 
     // Pentagon 128K/1024K has 1.75MHz AY frequency
     // ZX-Spectrum 128K, +2, +3 has 1.7734MHz AY frequency
-    static constexpr int AY_BASE_FREQUENCY = 1.75 * 1'000'000;
+    static constexpr int AY_BASE_FREQUENCY = 1'750'000;
     //static constexpr int AY_BASE_FREQUENCY = 1.7734 * 1'000'000;
 
-    static constexpr int CPU_BASE_FREQUENCY = 3.5 * 1'000'000;
+    static constexpr int CPU_BASE_FREQUENCY = 3'500'000;
     static constexpr int CPU_CYCLES_PER_SAMPLE = CPU_BASE_FREQUENCY / AY_SAMPLING_RATE;
 
 public:

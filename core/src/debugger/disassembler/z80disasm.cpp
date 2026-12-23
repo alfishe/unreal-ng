@@ -2345,7 +2345,7 @@ uint16_t Z80Disassembler::getNextInstructionAddress(uint16_t currentAddress, Mem
     // Read instruction bytes
     std::vector<uint8_t> buffer(MAX_INSTRUCTION_LENGTH);
     for (size_t i = 0; i < buffer.size(); i++)
-        buffer[i] = memory->DirectReadFromZ80Memory(currentAddress + i);
+        buffer[i] = memory->DirectReadFromZ80Memory(static_cast<uint16_t>(currentAddress + i));
 
     // Disassemble the current instruction to get its length
     DecodedInstruction decoded;
@@ -2524,7 +2524,7 @@ DecodedInstruction Z80Disassembler::decodeInstruction(const std::vector<uint8_t>
     // Apply operands to mnemonic
     result.isValid = true;
     result.isTruncated = truncated;  // Partial decode: lengths are real, missing operand values are unknown
-    result.fullCommandLen = result.instructionBytes.size();
+    result.fullCommandLen = static_cast<uint8_t>(result.instructionBytes.size());
     result.operandsLen = operandsLen;
     result.opcode = opcode;
 
@@ -3142,7 +3142,7 @@ std::vector<std::pair<uint16_t, uint16_t>> Z80Disassembler::getStepOverExclusion
     // Read instruction bytes at current PC
     std::vector<uint8_t> buffer(MAX_INSTRUCTION_LENGTH);  // Buffer for instruction bytes
     for (size_t i = 0; i < buffer.size(); i++)
-        buffer[i] = memory->DirectReadFromZ80Memory(currentPC + i);
+        buffer[i] = memory->DirectReadFromZ80Memory(static_cast<uint16_t>(currentPC + i));
 
     // Decode the instruction with the current PC as the instruction address
     DecodedInstruction decoded = decodeInstruction(buffer, currentPC);
@@ -3305,7 +3305,7 @@ void Z80Disassembler::analyzeCalledFunction(uint16_t functionAddress, Memory* me
         // Read instruction bytes directly from Z80 memory
         std::vector<uint8_t> buffer(MAX_INSTRUCTION_LENGTH);
         for (size_t i = 0; i < buffer.size(); i++)
-            buffer[i] = memory->DirectReadFromZ80Memory(currentAddress + i);
+            buffer[i] = memory->DirectReadFromZ80Memory(static_cast<uint16_t>(currentAddress + i));
 
         // Decode the instruction with the current address as the instruction address
         DecodedInstruction decoded = decodeInstruction(buffer, currentAddress);

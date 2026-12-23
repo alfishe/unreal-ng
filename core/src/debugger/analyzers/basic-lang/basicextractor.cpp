@@ -200,7 +200,7 @@ std::string BasicExtractor::extractFromMemory(Memory* memory)
     std::vector<uint8_t> buffer(length);
     for (size_t i = 0; i < length; ++i)
     {
-        buffer[i] = memory->DirectReadFromZ80Memory(progAddr + i);
+        buffer[i] = memory->DirectReadFromZ80Memory(static_cast<uint16_t>(progAddr + i));
     }
 
     return extractBasic(buffer.data(), buffer.size());

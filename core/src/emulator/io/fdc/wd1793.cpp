@@ -1313,7 +1313,7 @@ WD1793::WD_COMMANDS WD1793::decodeWD93Command(uint8_t value)
         // result = (value & mask) == match
         if ((value & commandMasksMatches[i][0]) == commandMasksMatches[i][1])
         {
-            index = i;
+            index = static_cast<int>(i);
             break;
         }
     }

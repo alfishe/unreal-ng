@@ -598,7 +598,7 @@ bool TimeTravelEngine::CaptureFrame(const TTDFrameInput& input, std::string& err
         {
             const TTDTimeField& tf = fields[f];
             TimeLine& line = lines[f];
-            if (length && tf.offset + tf.width <= length)
+            if (length && static_cast<uint32_t>(tf.offset + tf.width) <= length)
             {
                 uint8_t* at = scratch.data() + 4 + tf.offset;
                 const uint64_t mask = WidthMask(tf.width);
@@ -2613,7 +2613,7 @@ TimeTravelEngine::DeviceStateRead TimeTravelEngine::ReadDeviceState(size_t index
     for (size_t f = 0; f < fields.size(); ++f)
     {
         const TTDTimeField& tf = fields[f];
-        if (tf.offset + tf.width > length)
+        if (static_cast<uint32_t>(tf.offset + tf.width) > length)
             continue;
         uint64_t value = 0, from = 0, step = 0;
         const uint8_t* anchor = bytes.data() + anchors + f * kTimeAnchorBytes;

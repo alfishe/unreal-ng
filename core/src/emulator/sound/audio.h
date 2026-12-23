@@ -38,7 +38,7 @@ constexpr bool IsSupportedCoreRate(uint32_t rate)
             return false;
     }
 }
-static constexpr const size_t CPU_CLOCK_RATE = 3.5 * 1'000'000;
+static constexpr const size_t CPU_CLOCK_RATE = 3'500'000;
 static constexpr const size_t PSG_CLOCK_RATE = CPU_CLOCK_RATE / 2;
 static constexpr const size_t PSG_CLOCKS_PER_AUDIO_SAMPLE = PSG_CLOCK_RATE / AUDIO_SAMPLING_RATE;
 static constexpr const size_t AUDIO_SAMPLES_PER_VIDEO_FRAME = AUDIO_SAMPLING_RATE / FRAMES_PER_SECOND;

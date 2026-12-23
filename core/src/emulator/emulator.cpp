@@ -4502,7 +4502,7 @@ void Emulator::StepOver()
     std::vector<uint8_t> buffer(Z80Disassembler::MAX_INSTRUCTION_LENGTH);
     for (size_t i = 0; i < buffer.size(); i++)
     {
-        buffer[i] = memory->DirectReadFromZ80Memory(currentPC + i);
+        buffer[i] = memory->DirectReadFromZ80Memory(static_cast<uint16_t>(currentPC + i));
     }
 
     if (!disassembler->shouldStepOver(buffer))

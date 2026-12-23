@@ -599,7 +599,7 @@ void DssAnalyzer::emitEvent(OsEvent&& event)
     _lastEmittedTs = event.timestamp;
     if (_context)
     {
-        event.frameNumber = _context->emulatorState.frame_counter;
+        event.frameNumber = static_cast<uint32_t>(_context->emulatorState.frame_counter);
     }
     _events.push(std::move(event));
 }

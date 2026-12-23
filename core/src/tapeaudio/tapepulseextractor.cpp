@@ -43,7 +43,7 @@ TapePulseTrack TapePulseExtractor::Extract(std::span<const float> samples, uint3
 
     const double center = (static_cast<double>(hi) + lo) / 2.0;
     const double range = (static_cast<double>(hi) - lo) / 2.0;
-    track.signalRange = range;
+    track.signalRange = static_cast<float>(range);
     if (range < 1e-6)
     {
         return track;  // flat line: no tape signal

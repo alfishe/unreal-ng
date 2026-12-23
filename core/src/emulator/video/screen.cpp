@@ -1001,8 +1001,8 @@ void Screen::SaveScreen()
 void Screen::SaveZXSpectrumNativeScreen()
 {
     uint8_t* buffer = _memory->MapZ80AddressToPhysicalAddress(0x4000);
-    uint8_t bank = _memory->GetRAMPageFromAddress(buffer);
-    int frameNumber = _state->frame_counter;
+    uint8_t bank = static_cast<uint8_t>(_memory->GetRAMPageFromAddress(buffer));
+    int frameNumber = static_cast<int>(_state->frame_counter);
 
     Logger::UnmuteSilent();
     MLOGDEBUG("Saving ZX Native screen: RAN%d (0x%08x)", bank, buffer);

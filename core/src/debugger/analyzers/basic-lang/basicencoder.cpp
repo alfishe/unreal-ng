@@ -162,7 +162,7 @@ std::vector<uint8_t> BasicEncoder::tokenizeLine(uint16_t lineNumber, const std::
     auto lineData = replaceKeywords(lineText);
 
     // Line length (little-endian) - includes line data + terminator
-    uint16_t lineLength = lineData.size() + 1;  // +1 for 0x0D terminator
+    uint16_t lineLength = static_cast<uint16_t>(lineData.size() + 1);  // +1 for 0x0D terminator
     result.push_back(lineLength & 0xFF);
     result.push_back((lineLength >> 8) & 0xFF);
 
@@ -343,7 +343,7 @@ bool BasicEncoder::injectIntoMemory(Memory* memory, const std::vector<uint8_t>& 
     // Write program to memory
     for (size_t i = 0; i < tokenizedProgram.size(); i++)
     {
-        memory->DirectWriteToZ80Memory(progStart + i, tokenizedProgram[i]);
+        memory->DirectWriteToZ80Memory(static_cast<uint16_t>(progStart + i), tokenizedProgram[i]);
     }
 
     // Update system variables
@@ -351,7 +351,7 @@ bool BasicEncoder::injectIntoMemory(Memory* memory, const std::vector<uint8_t>& 
     // Note: ZX Spectrum BASIC does NOT use a 0x00 0x00 terminator.
     // The end of program is defined strictly by the VARS system variable.
     size_t progSize = tokenizedProgram.size();
-    uint16_t progEnd = progStart + progSize;
+    uint16_t progEnd = static_cast<uint16_t>(progStart + progSize);
     updateSystemVariables(memory, progStart, progEnd);
 
     return true;
@@ -940,21 +940,21 @@ BasicEncoder::InjectionResult BasicEncoder::injectTo48K(Memory* memory, const st
     // Write tokenized command to E_LINE buffer
     for (size_t i = 0; i < tokenized.size(); i++)
     {
-        memory->DirectWriteToZ80Memory(eLineAddr + i, tokenized[i]);
+        memory->DirectWriteToZ80Memory(static_cast<uint16_t>(eLineAddr + i), tokenized[i]);
     }
 
     // Terminate with ENTER (0x0D)
-    memory->DirectWriteToZ80Memory(eLineAddr + tokenized.size(), 0x0D);
+    memory->DirectWriteToZ80Memory(static_cast<uint16_t>(eLineAddr + tokenized.size()), 0x0D);
     // End marker (0x80 tells ROM this is end of edit area)
-    memory->DirectWriteToZ80Memory(eLineAddr + tokenized.size() + 1, 0x80);
+    memory->DirectWriteToZ80Memory(static_cast<uint16_t>(eLineAddr + tokenized.size() + 1), 0x80);
 
     // Set WORKSP to point after the E-LINE buffer content
-    uint16_t workspVal = eLineAddr + tokenized.size() + 2;
+    uint16_t workspVal = static_cast<uint16_t>(eLineAddr + tokenized.size() + 2);
     memory->DirectWriteToZ80Memory(WORKSP, workspVal & 0xFF);
     memory->DirectWriteToZ80Memory(WORKSP + 1, (workspVal >> 8) & 0xFF);
 
     // Set K_CUR to cursor position (after command, before 0x0D)
-    uint16_t kCurVal = eLineAddr + tokenized.size();
+    uint16_t kCurVal = static_cast<uint16_t>(eLineAddr + tokenized.size());
     memory->DirectWriteToZ80Memory(K_CUR, kCurVal & 0xFF);
     memory->DirectWriteToZ80Memory(K_CUR + 1, (kCurVal >> 8) & 0xFF);
 

@@ -492,7 +492,7 @@ void NedoOsAnalyzer::pollOwnership()
             continue;
         }
         OsEvent event;
-        event.frameNumber = _context ? _context->emulatorState.frame_counter : 0;
+        event.frameNumber = _context ? static_cast<uint32_t>(_context->emulatorState.frame_counter) : 0;
         const bool becameOwned = owners[i] != 0;
         event.kind = becameOwned ? OsEventKind::PAGE_ALLOC : OsEventKind::PAGE_FREE;
         event.arg16 = i;
@@ -529,7 +529,7 @@ void NedoOsAnalyzer::pollTaskTable()
     {
         return;
     }
-    const uint32_t frame = _context ? _context->emulatorState.frame_counter : 0;
+    const uint32_t frame = _context ? static_cast<uint32_t>(_context->emulatorState.frame_counter) : 0;
     for (uint8_t i = 0; i < profile.maxApps && i < _lastTaskIds.size(); i++)
     {
         const uint16_t slot = static_cast<uint16_t>(profile.app1
@@ -585,7 +585,7 @@ void NedoOsAnalyzer::emitEvent(OsEvent&& event)
     _lastEmittedTs = event.timestamp;
     if (_context)
     {
-        event.frameNumber = _context->emulatorState.frame_counter;
+        event.frameNumber = static_cast<uint32_t>(_context->emulatorState.frame_counter);
     }
     _events.push(std::move(event));
 }

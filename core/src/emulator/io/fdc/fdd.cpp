@@ -55,7 +55,7 @@ void FDD::process()
 
 
     _lastFrame = frame;
-    _lastTime = time;
+    _lastTime = static_cast<uint32_t>(time);
 }
 
 DiskImage::Track* FDD::trackUnderHead(uint8_t side)

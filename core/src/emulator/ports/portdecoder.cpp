@@ -1701,18 +1701,18 @@ std::string PortDecoder::GetPCAddressLocator(uint16_t pc)
     {
         if (_memory->IsBank0ROM())
         {
-            uint8_t romPage = _memory->GetROMPage();
+            uint8_t romPage = static_cast<uint8_t>(_memory->GetROMPage());
             result = StringHelper::Format(" ROM_%d", romPage);
         }
         else
         {
-            uint8_t ramPage = _memory->GetRAMPageForBank0();
+            uint8_t ramPage = static_cast<uint8_t>(_memory->GetRAMPageForBank0());
             result = StringHelper::Format(" RAM_%d", ramPage);
         }
     }
     else if (pc >= 0xC000)
     {
-        uint8_t ramPage = _memory->GetRAMPageForBank3();
+        uint8_t ramPage = static_cast<uint8_t>(_memory->GetRAMPageForBank3());
         result = StringHelper::Format(" RAM_%d", ramPage);
     }
 
