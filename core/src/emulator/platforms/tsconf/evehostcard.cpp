@@ -197,7 +197,12 @@ void EveHostCard::OnFrameEnd()
     if (_async)
     {
         const uint64_t queued = EveQueuedFrameEnds(_chip);
-        EveFramesBarrierTo(_chip, _frameEndsAtLastEnd);
+        // Turbo: the frames the renderer is behind on are left undrawn instead (DropWhenBehindWanted); the wait
+        // only keeps it inside the frame stamps' ring, which no emulation speed reaches
+        if (_dropWhenBehind)
+            EveFramesBarrierTo(_chip, queued > kTurboFramesBehind ? queued - kTurboFramesBehind : 0);
+        else
+            EveFramesBarrierTo(_chip, _frameEndsAtLastEnd);
         _frameEndsAtLastEnd = queued;
     }
 }
@@ -259,6 +264,11 @@ void EveHostCard::AdvanceTo(uint64_t absoluteRaster)
     _owedFromLoad = false;
     if (_async != AsyncWanted())
         ConfigureAsync();
+    if (_dropWhenBehind != DropWhenBehindWanted())
+    {
+        _dropWhenBehind = !_dropWhenBehind;
+        EveSetFrameDrop(_chip, _dropWhenBehind ? EVE_DROP_WHEN_BEHIND : EVE_DRAW_EVERY_FRAME);
+    }
     if (_async)
         StampNextFrame();
 
@@ -507,6 +517,11 @@ void EveHostCard::BeforeRelease()
 bool EveHostCard::AsyncWanted() const
 {
     return _params.drawThread && _chip && !_capture.IsOpen() && !(_context && _context->ttdReplayActive);
+}
+
+bool EveHostCard::DropWhenBehindWanted() const
+{
+    return _async && _context && _context->config.turbo_mode && !_measureAlways.load();
 }
 
 void EveHostCard::ConfigureAsync()

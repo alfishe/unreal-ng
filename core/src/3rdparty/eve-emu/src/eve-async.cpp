@@ -50,7 +50,7 @@ enum SyncFlags : uint8_t
     SyncMemory = 1,    // every RAM_G page and the active list; the shadow's drawing state is invalidated
     SyncHandles = 2,   // the bitmap handles and the graphics context (reset, state load, enabling)
     SyncMetrics = 4,   // the frame metrics block (power-on, state load, enabling)
-    SyncLineState = 8  // line costs, lines drawn, overflow count of the frame in flight (enabling)
+    SyncLineState = 8  // line costs, lines drawn, overflow count, left undrawn: the frame in flight (enabling)
 };
 
 struct Op
@@ -87,6 +87,7 @@ struct Op
     FrameMetricsState metrics;
     std::vector<EveLineCost> lineCosts;
     uint32_t drawnLines = 0, overflowLines = 0;
+    bool frameSkipped = false;
 };
 
 } // namespace
@@ -107,7 +108,7 @@ struct AsyncDrawing
     std::condition_variable done;  // the producer waits for room / for the renderer to be idle
     std::deque<std::unique_ptr<Op>> queue;
     std::vector<std::unique_ptr<Op>> free;
-    uint32_t framesQueued = 0;
+    uint32_t framesQueued = 0; // frames queued and not finished, but those left undrawn (EveSetFrameDrop)
     // Frame ends queued and drawn since the renderer started, counted (under `lock`): EveFramesBarrierTo
     uint64_t frameEndsQueued = 0;
     uint64_t frameEndsDrawn = 0;
@@ -227,6 +228,7 @@ void CaptureInputs(EveChip& chip, AsyncDrawing& a, Op& op)
         op.lineCosts.assign(chip.lineCosts.get(), chip.lineCosts.get() + kMaxLines);
         op.drawnLines = chip.drawnLines;
         op.overflowLines = chip.overflowLines;
+        op.frameSkipped = chip.frameSkipped;
     }
 }
 
@@ -243,10 +245,11 @@ void WakeRenderer(AsyncDrawing& a)
 void Queue(AsyncDrawing& a, std::unique_ptr<Op> op)
 {
     const bool frameEnd = op->kind == OpKind::FrameEnd;
+    const bool drawnFrameEnd = frameEnd && op->flag != 0;
     std::unique_lock<std::mutex> guard(a.lock);
     // Back-pressure: the producer runs at most a couple of frames ahead of the picture
     const auto room = [&] {
-        return a.stop || (a.queue.size() < kMaxQueuedOps && (!frameEnd || a.framesQueued < kMaxFramesAhead));
+        return a.stop || (a.queue.size() < kMaxQueuedOps && (!drawnFrameEnd || a.framesQueued < kMaxFramesAhead));
     };
     if (!room())
     {
@@ -254,10 +257,9 @@ void Queue(AsyncDrawing& a, std::unique_ptr<Op> op)
         a.done.wait(guard, room);
     }
     if (frameEnd)
-    {
-        ++a.framesQueued;
         ++a.frameEndsQueued;
-    }
+    if (drawnFrameEnd)
+        ++a.framesQueued;
     ++a.opsQueued;
     a.queue.push_back(std::move(op));
     if (frameEnd || a.queue.size() >= kWakeOps)
@@ -352,6 +354,7 @@ void ApplyInputs(EveChip& s, const Op& op)
         std::memcpy(s.lineCosts.get(), op.lineCosts.data(), kMaxLines * sizeof(EveLineCost));
         s.drawnLines = op.drawnLines;
         s.overflowLines = op.overflowLines;
+        s.frameSkipped = op.frameSkipped;
     }
 }
 
@@ -366,12 +369,13 @@ void Apply(AsyncDrawing& a, const Op& op)
         DrawLinesTo(s, op.due, op.flag != 0);
         break;
     case OpKind::FrameStart:
-        FrameStart(s);
+        FrameStart(s); // the shadow's own policy is every frame: the producer decided (`flag`: left undrawn)
+        s.frameSkipped = op.flag != 0;
         break;
     case OpKind::FrameEnd:
         FoldFrameMetrics(s);
         if (a.onFrame)
-            a.onFrame(a.user, op.completed, s.drawing);
+            a.onFrame(a.user, op.completed, s.drawing && !s.frameSkipped ? 1 : 0);
         break;
     case OpKind::Swapped:
         DisplayListSwapped(s, op.flag != 0);
@@ -406,7 +410,8 @@ void RendererLoop(AsyncDrawing* a)
             a->busy = false;
             if (op->kind == OpKind::FrameEnd)
             {
-                --a->framesQueued;
+                if (op->flag != 0)
+                    --a->framesQueued;
                 ++a->frameEndsDrawn;
             }
             if (!op->ahead)
@@ -451,12 +456,22 @@ void AsyncTakeTouchLooks(EveChip& chip)
 
 void AsyncFrameStart(EveChip& chip)
 {
-    QueueOp(chip, OpKind::FrameStart);
+    QueueOp(chip, OpKind::FrameStart, 0, chip.frameSkipped ? 1 : 0);
 }
 
 void AsyncFrameEnd(EveChip& chip)
 {
-    QueueOp(chip, OpKind::FrameEnd);
+    // `flag`: not a frame left undrawn (EveSetFrameDrop), which is not counted against the producer's lead
+    QueueOp(chip, OpKind::FrameEnd, 0, chip.frameSkipped ? 0 : 1);
+}
+
+bool AsyncRendererBehind(const EveChip& chip)
+{
+    AsyncDrawing* a = chip.async.get();
+    if (!a)
+        return false;
+    std::lock_guard<std::mutex> guard(a->lock);
+    return a->framesQueued >= kMaxFramesAhead;
 }
 
 void AsyncSwapped(EveChip& chip, bool changed)

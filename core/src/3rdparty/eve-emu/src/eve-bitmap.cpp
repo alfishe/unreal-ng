@@ -899,8 +899,8 @@ bool DrawBitmapBilinearFast(LineRun& run, const BitmapHandle& h, uint32_t base, 
 // texel is decoded straight from the layout - the general path's sample positions and its
 // wrap arithmetic on both axes, without its per-texel format switch. The whole layout must
 // lie in RAM_G (else the general path reads it through the bus).
-// SIMD-CANDIDATE(EVE-AFFINE): a gather per pixel; the coordinate stepping and the BORDER
-// tests vectorize, the fetches do not (NEON / SSE2 have no byte gather)
+// One texel at a time: vector offsets with lane-by-lane reads, or the offsets first and the
+// reads after, were slower (docs/performance.md, section 13)
 bool DrawBitmapAffineFast(LineRun& run, const BitmapHandle& h, uint32_t base, uint32_t stride, uint32_t layoutWidth,
                           uint32_t layoutHeight, int64_t rely, int32_t first, int32_t last, int64_t vx)
 {

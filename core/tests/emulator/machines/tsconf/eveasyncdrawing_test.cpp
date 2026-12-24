@@ -3,13 +3,16 @@
 // and the line costs must be the same - with RAM_G and the display list changing in the middle of frames, a
 // frame passed without drawing and the renderer switched off and on again on the way. With a touch held, moved
 // and released the touch's tag (REG_TOUCH_TAG, REG_TOUCH_TAG_XY) and the interrupts it raises must be the same
-// too, also with the renderer's lines on several threads.
+// too, also with the renderer's lines on several threads. Frames left undrawn (EveSetFrameDrop): the frames drawn are
+// the same, REG_TAG and the bitmap handles move on through the frames not drawn.
 
 #include "eve/eve.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
+#include <initializer_list>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -168,6 +171,27 @@ public:
             0x1F000001u,                                               // BEGIN(BITMAPS)
             0x80000000u | (4u << 21) | (2u << 12),                     // VERTEX2II(4, 2, 0, 0)
             0x21000000u,                                               // END
+            0x00000000u,                                               // DISPLAY
+        };
+        for (uint32_t i = 0; i < sizeof(words) / sizeof(words[0]); ++i)
+            Write32(kRamDl + 4 * i, words[i]);
+        Write32(kRegDlswap, 2); // at the frame end
+    }
+
+    // The bitmap is set up after its drawing: each line (the first of a frame too) draws with the handle as the
+    // line before it left it
+    void DisplayListHandleAfter(uint32_t clearColor, uint32_t tag, uint32_t source)
+    {
+        const uint32_t words[] = {
+            0x02000000u | clearColor,                                  // CLEAR_COLOR_RGB
+            0x26000007u,                                               // CLEAR(1, 1, 1)
+            0x03000000u | tag,                                         // TAG
+            0x1F000001u,                                               // BEGIN(BITMAPS)
+            0x80000000u | (4u << 21),                                  // VERTEX2II(4, 0, 0, 0): from the first line
+            0x21000000u,                                               // END
+            0x01000000u | source,                                      // BITMAP_SOURCE(source)
+            0x07000000u | (7u << 19) | ((kWidth * 2) << 9) | kHeight,  // BITMAP_LAYOUT(RGB565)
+            0x08000000u | (kWidth << 9) | kHeight,                     // BITMAP_SIZE(NEAREST, BORDER, BORDER)
             0x00000000u,                                               // DISPLAY
         };
         for (uint32_t i = 0; i < sizeof(words) / sizeof(words[0]); ++i)
@@ -557,4 +581,211 @@ TEST(EveAsyncDrawing_Test, TheTouchTagIsLookedUpAsOnTheCallersThreadWithLineWork
 {
     constexpr uint32_t kDrawThreads = 4;
     TouchTagAsOnTheCallersThread(kDrawThreads);
+}
+
+namespace
+{
+
+// Both chips powered, timed, a bitmap and a list in place, drawing into their frames
+void StartScene(std::initializer_list<Chip*> chips, Traffic& bus)
+{
+    for (Chip* c : chips)
+    {
+        c->HostCommand(0x44); // CLKEXT
+        c->HostCommand(0x00); // ACTIVE
+        EveAdvance(c->chip, 1000000);
+    }
+    const std::pair<uint32_t, uint32_t> timing[] = {
+        {kRegHcycle, 100}, {kRegHoffset, 10}, {kRegHsize, kWidth}, {kRegHsync0, 0}, {kRegHsync1, 5},
+        {kRegVcycle, 60},  {kRegVoffset, 4},  {kRegVsize, kHeight}, {kRegVsync0, 0}, {kRegVsync1, 2},
+        {kRegTagX, 10},    {kRegTagY, 20},    {kRegPclk, 1}};
+    for (const auto& [address, value] : timing)
+        bus.Write32(address, value);
+    std::vector<uint8_t> bitmap(kBitmapBytes);
+    for (uint8_t& b : bitmap)
+        b = static_cast<uint8_t>(bus.Next());
+    bus.Write(0, bitmap);
+    bus.DisplayList(0x0A141E, 5);
+}
+
+// Mid-frame traffic: bitmap bytes, now and then a new list (one of them sets the handle after its drawing) or
+// another line for REG_TAG
+void SceneTraffic(Traffic& bus)
+{
+    constexpr uint32_t kSourceStep = 2; // RGB565: a source moved by whole texels
+    constexpr uint32_t kSourceTexels = 64;
+    const uint32_t what = bus.Next() % 16;
+    if (what < 6)
+    {
+        std::vector<uint8_t> bytes(1 + bus.Next() % 64);
+        for (uint8_t& b : bytes)
+            b = static_cast<uint8_t>(bus.Next());
+        bus.Write(bus.Next() % (kBitmapBytes - 64), bytes);
+    }
+    else if (what == 6)
+        bus.DisplayList(bus.Next() & 0xFFFFFF, 1 + bus.Next() % 200);
+    else if (what == 7)
+        bus.DisplayListHandleAfter(bus.Next() & 0xFFFFFF, 1 + bus.Next() % 200,
+                                   kSourceStep * (bus.Next() % kSourceTexels));
+    else if (what == 8)
+        bus.Write32(kRegTagY, bus.Next() % (2 * kHeight)); // half the time below the screen: no line looks it up
+}
+
+bool FrameDrawn(Chip& c)
+{
+    EveFrameMetrics metrics{};
+    EveGetFrameMetrics(c.chip, &metrics, nullptr, 0);
+    return metrics.valid != 0;
+}
+
+} // namespace
+
+// EVE_DRAW_REQUESTED on the caller's thread: a frame is drawn only after a request. The frames drawn are the
+// frames of a chip drawing every one; a frame not drawn leaves the frame buffer as it was; REG_TAG reads the same
+// all along
+TEST(EveFrameDrop_Test, OnlyRequestedFramesAreDrawnAndTheyAreTheSame)
+{
+    Chip every;
+    Chip requested;
+    ASSERT_NE(every.chip, nullptr);
+    ASSERT_NE(requested.chip, nullptr);
+    Traffic bus({&every, &requested});
+    StartScene({&every, &requested}, bus);
+    EveSetFrameDrop(requested.chip, EVE_DRAW_REQUESTED);
+    for (Chip* c : {&every, &requested})
+        EveSetOutput(c->chip, c->frame.data(), kWidth, kWidth, kHeight, 1);
+
+    constexpr uint32_t kFrames = 40;
+    constexpr uint32_t kRequestOneIn = 12000; // a request about every other frame (a frame: 6000 clocks)
+    uint32_t drawn = 0, skipped = 0;
+    std::vector<uint32_t> shown = requested.frame;
+    const uint64_t frames = EveCompletedFrames(every.chip);
+    while (EveCompletedFrames(every.chip) < frames + kFrames)
+    {
+        const uint64_t step =
+            std::max<uint64_t>(1, std::min<uint64_t>(bus.Next() % 2000, EveClocksToNextEvent(every.chip)));
+        const uint64_t before = EveCompletedFrames(every.chip);
+        EveAdvance(every.chip, step);
+        EveAdvance(requested.chip, step);
+        const uint64_t frame = EveCompletedFrames(every.chip) - frames;
+        if (EveCompletedFrames(every.chip) != before)
+        {
+            if (FrameDrawn(requested))
+            {
+                ++drawn;
+                ASSERT_EQ(requested.frame, every.frame) << "frame " << frame;
+                shown = requested.frame;
+            }
+            else
+            {
+                ++skipped;
+                ASSERT_EQ(requested.frame, shown) << "frame " << frame;
+            }
+        }
+        if (bus.Next() % kRequestOneIn < step)
+            EveRequestFrame(requested.chip);
+        SceneTraffic(bus);
+        if (bus.Next() % 4 == 0)
+        {
+            ASSERT_EQ(requested.Read32(kRegTag), every.Read32(kRegTag)) << "frame " << frame;
+        }
+    }
+    EXPECT_GT(drawn, kFrames / 8);
+    EXPECT_GT(skipped, kFrames / 8);
+
+    // Every frame drawn from here: the same as ever (the handles and kept lines left by frames not drawn hold)
+    EveSetFrameDrop(requested.chip, EVE_DRAW_EVERY_FRAME);
+    const uint64_t last = EveCompletedFrames(every.chip);
+    constexpr uint32_t kCheckFrames = 4;
+    while (EveCompletedFrames(every.chip) < last + kCheckFrames)
+    {
+        const uint64_t step = std::max<uint64_t>(1, EveClocksToNextEvent(every.chip));
+        const uint64_t before = EveCompletedFrames(every.chip);
+        EveAdvance(every.chip, step);
+        EveAdvance(requested.chip, step);
+        if (EveCompletedFrames(every.chip) != before && EveCompletedFrames(every.chip) > last + 1)
+        {
+            ASSERT_EQ(requested.frame, every.frame);
+        }
+    }
+}
+
+namespace
+{
+
+// A renderer slower than the host: each frame it presents takes this long
+constexpr auto kSlowPresent = std::chrono::milliseconds(4);
+
+struct SlowPresented
+{
+    std::mutex lock;
+    std::vector<std::pair<uint64_t, uint64_t>> frames; // the frame presented and its picture
+    uint32_t undrawn = 0;
+    const Chip* chip = nullptr;
+};
+
+void OnSlowFrame(void* user, uint64_t frame, int drawn)
+{
+    auto* p = static_cast<SlowPresented*>(user);
+    if (!drawn)
+    {
+        std::lock_guard<std::mutex> guard(p->lock);
+        ++p->undrawn;
+        return;
+    }
+    const uint64_t hash = Hash(p->chip->frame.data(), p->chip->frame.size());
+    std::this_thread::sleep_for(kSlowPresent);
+    std::lock_guard<std::mutex> guard(p->lock);
+    p->frames.emplace_back(frame, hash);
+}
+
+} // namespace
+
+// EVE_DROP_WHEN_BEHIND: the host runs ahead of a slow renderer without waiting for it; the frames the renderer does
+// draw are the ones a chip drawing every frame drew, in order, and REG_TAG reads the same in the end
+TEST(EveFrameDrop_Test, FramesAreDroppedWhileTheRendererIsBehind)
+{
+    Chip every;
+    Chip dropping;
+    ASSERT_NE(every.chip, nullptr);
+    ASSERT_NE(dropping.chip, nullptr);
+    SlowPresented presented;
+    presented.chip = &dropping;
+    Traffic bus({&every, &dropping});
+    StartScene({&every, &dropping}, bus);
+    for (Chip* c : {&every, &dropping})
+        EveSetOutput(c->chip, c->frame.data(), kWidth, kWidth, kHeight, 1);
+    EveSetFrameDrop(dropping.chip, EVE_DROP_WHEN_BEHIND);
+    ASSERT_EQ(EveSetAsyncDrawing(dropping.chip, 1, &OnSlowFrame, &presented), 0) << EveLastError();
+
+    constexpr uint32_t kFrames = 60;
+    std::vector<uint64_t> everyHashes; // by completed frame
+    const uint64_t frames = EveCompletedFrames(every.chip);
+    while (EveCompletedFrames(every.chip) < frames + kFrames)
+    {
+        const uint64_t step =
+            std::max<uint64_t>(1, std::min<uint64_t>(bus.Next() % 2000, EveClocksToNextEvent(every.chip)));
+        const uint64_t before = EveCompletedFrames(every.chip);
+        EveAdvance(every.chip, step);
+        EveAdvance(dropping.chip, step);
+        if (EveCompletedFrames(every.chip) != before)
+        {
+            everyHashes.resize(EveCompletedFrames(every.chip) + 1);
+            everyHashes[EveCompletedFrames(every.chip)] = Hash(every.frame.data(), every.frame.size());
+        }
+        SceneTraffic(bus);
+    }
+    EveFramesBarrier(dropping.chip);
+    EXPECT_EQ(EvePeek(dropping.chip, kRegTag), EvePeek(every.chip, kRegTag));
+    std::lock_guard<std::mutex> guard(presented.lock);
+    EXPECT_GT(presented.undrawn, 0u);
+    ASSERT_FALSE(presented.frames.empty());
+    uint64_t previous = 0;
+    for (const auto& [frame, hash] : presented.frames)
+    {
+        ASSERT_LT(frame, everyHashes.size());
+        EXPECT_GT(frame, previous);
+        EXPECT_EQ(hash, everyHashes[frame]) << "frame " << frame;
+        previous = frame;
+    }
 }

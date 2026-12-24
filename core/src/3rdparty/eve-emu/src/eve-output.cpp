@@ -187,4 +187,14 @@ void EveSetOutputAfterLoad(EveChip* chip, uint32_t* framebuffer, uint32_t stride
     chip->drawing = on;
 }
 
+void EveSetFrameDrop(EveChip* chip, EveFrameDrop drop)
+{
+    chip->frameDrop = static_cast<uint8_t>(drop);
+}
+
+void EveRequestFrame(EveChip* chip)
+{
+    chip->frameRequested = true;
+}
+
 } // extern "C"
