@@ -466,7 +466,7 @@ void EmulatorAPI::getStateMemoryROM(const HttpRequestPtr& /*req*/,
         pages.append(pageInfo);
     };
 
-    uint8_t activeROMPage = memory.GetROMPage();
+    uint8_t activeROMPage = static_cast<uint8_t>(memory.GetROMPage());
 
     // Page roles come from the core single-source layout table
     // (ROM::GetROMPageRole - same names on /state/paging, CLI, Lua, Python)
@@ -488,11 +488,11 @@ void EmulatorAPI::getStateMemoryROM(const HttpRequestPtr& /*req*/,
         mapping["bank0_access"] = "read-only";
 
         // Add title for currently mapped ROM
-        uint8_t* activePagePtr = memory.ROMPageHostAddress(memory.GetROMPage());
+        uint8_t* activePagePtr = memory.ROMPageHostAddress(static_cast<uint8_t>(memory.GetROMPage()));
         if (activePagePtr && rom)
         {
             std::string sig = rom->CalculateSignature(activePagePtr, 0x4000);
-            std::string title = rom->GetROMPageTitle(memory.GetROMPage());
+            std::string title = rom->GetROMPageTitle(static_cast<uint8_t>(memory.GetROMPage()));
             mapping["bank0_rom_title"] = title.empty() ? "Unknown ROM" : title;
             mapping["bank0_rom_signature"] = sig;
         }
@@ -1230,7 +1230,7 @@ void EmulatorAPI::readPage(const HttpRequestPtr& req, std::function<void(const H
 
     uint32_t windowSize = static_cast<uint32_t>(length);
     if (offset + length > PAGE_SIZE)
-        windowSize = PAGE_SIZE - offset;
+        windowSize = static_cast<uint32_t>(PAGE_SIZE - offset);
     const uint8_t* window = pagePtr + offset;
 
     // format=binary: the window raw (without it the JSON answer stays as it was)
@@ -1428,7 +1428,7 @@ void EmulatorAPI::writePage(const HttpRequestPtr& req, std::function<void(const 
             bytesWritten++;
         }
         if (isRAM)
-            memory->MarkRamPageEdited(page);
+            memory->MarkRamPageEdited(static_cast<uint16_t>(page));
     });
     if (!refused.empty())
     {
@@ -1742,7 +1742,7 @@ void EmulatorAPI::getStatePaging(const HttpRequestPtr& /*req*/, std::function<vo
         if (memory.IsBank0ROM())
         {
             bank["type"] = "ROM";
-            uint8_t romPage = memory.GetROMPage();
+            uint8_t romPage = static_cast<uint8_t>(memory.GetROMPage());
             bank["page"] = static_cast<int>(romPage);
             bank["read_write"] = "read-only";
 

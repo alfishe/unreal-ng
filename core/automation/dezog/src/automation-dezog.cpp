@@ -60,7 +60,9 @@ uint32_t AutomationDezog::resolveTargetWaitMs(uint32_t requested)
         {
             try
             {
-                long value = std::stol(env);
+                // long long: on Windows long is 32 bits, and a 32-bit long against the uint32_t limits is a
+                // signed / unsigned compare
+                long long value = std::stoll(env);
                 if (value >= MIN_TARGET_WAIT_MS && value <= MAX_TARGET_WAIT_MS)
                     result = static_cast<uint32_t>(value);
                 else

@@ -1344,7 +1344,7 @@ public:
     void setEmulator(Emulator* emulator) { _emulator = emulator; }
     void setLuaState(sol::state* lua) { _lua = lua; }
 
-    void unregisterType(sol::state& lua)
+    void unregisterType(sol::state& /*lua*/)
     {
         // No specific cleanup needed
     }

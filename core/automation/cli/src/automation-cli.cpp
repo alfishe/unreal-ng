@@ -152,7 +152,7 @@ void AutomationCLI::stop()
                 std::ostringstream shutdownMsg;
                 shutdownMsg << NEWLINE << "Server is shutting down. Goodbye!" << NEWLINE;
                 std::string msg = shutdownMsg.str();
-                send(clientSocket, msg.c_str(), msg.length(), 0);
+                send(clientSocket, msg.c_str(), static_cast<SocketLength>(msg.length()), 0);
                 shutdownSocket(clientSocket);
             }
             catch (const std::exception& e)
@@ -424,7 +424,7 @@ void AutomationCLI::handleClientConnection(SOCKET clientSocket)
         timeout.tv_sec = 0;        // 0 seconds
         timeout.tv_usec = 100000;  // 100ms timeout
 
-        int selectResult = select(clientSocket + 1, &readSet, nullptr, nullptr, &timeout);
+        int selectResult = select(static_cast<int>(clientSocket + 1), &readSet, nullptr, nullptr, &timeout);
 
         if (selectResult == SOCKET_ERROR)
         {
@@ -506,7 +506,7 @@ void AutomationCLI::handleClientConnection(SOCKET clientSocket)
                 }
 
                 // Echo the newline
-                send(clientSocket, NEWLINE, strlen(NEWLINE), 0);
+                send(clientSocket, NEWLINE, static_cast<SocketLength>(strlen(NEWLINE)), 0);
 
                 if (!lineBuffer.empty())
                 {
@@ -526,16 +526,16 @@ void AutomationCLI::handleClientConnection(SOCKET clientSocket)
 
                         // Send newline and prompt for next command
                         std::string promptStr = std::string(NEWLINE) + "> ";
-                        send(clientSocket, promptStr.c_str(), promptStr.length(), 0);
+                        send(clientSocket, promptStr.c_str(), static_cast<SocketLength>(promptStr.length()), 0);
                     }
                     catch (const std::exception& e)
                     {
                         std::string errorMsg = "Error: " + std::string(e.what()) + NEWLINE;
-                        send(clientSocket, errorMsg.c_str(), errorMsg.length(), 0);
+                        send(clientSocket, errorMsg.c_str(), static_cast<SocketLength>(errorMsg.length()), 0);
 
                         // Send newline and prompt even after error
                         std::string promptStr = std::string(NEWLINE) + "> ";
-                        send(clientSocket, promptStr.c_str(), promptStr.length(), 0);
+                        send(clientSocket, promptStr.c_str(), static_cast<SocketLength>(promptStr.length()), 0);
                     }
                 }
                 else
@@ -631,7 +631,7 @@ void AutomationCLI::SendResponse(SOCKET clientSocket, const std::string& message
     }
 
     // Send the complete output
-    send(clientSocket, output.c_str(), output.length(), 0);
+    send(clientSocket, output.c_str(), static_cast<SocketLength>(output.length()), 0);
 
 // Flush the socket to ensure the output is sent immediately
 #ifdef _WIN32

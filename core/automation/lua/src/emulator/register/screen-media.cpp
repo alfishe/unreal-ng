@@ -808,7 +808,10 @@ void LuaEmulator::RegisterScreenAndMedia(sol::state& lua)
     lua.set_function("media_read_bytes", [this](sol::this_state s, const std::string& slot, const std::string& path,
                                                 sol::optional<std::string> volume) -> std::tuple<sol::object, sol::object> {
         sol::state_view view(s);
-        MediaRequest request{"read", slot, path, {}};
+        MediaRequest request;
+        request.verb = "read";
+        request.selector = slot;
+        request.path = path;
         if (volume && !volume->empty())
             request.options["volume"] = *volume;
         Emulator* emulator = effectiveEmulator();

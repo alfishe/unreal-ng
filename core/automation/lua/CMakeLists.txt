@@ -118,9 +118,20 @@ endif()
 target_include_directories(${PROJECT_NAME}
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
-        $<BUILD_INTERFACE:${SOL2_INCLUDE_DIR}>
         $<INSTALL_INTERFACE:include>
 )
+# sol2 is third-party: a system include, its header's warnings (gcc's -Warray-bounds in sol.hpp) are not ours
+target_include_directories(${PROJECT_NAME} SYSTEM PUBLIC $<BUILD_INTERFACE:${SOL2_INCLUDE_DIR}>)
+
+# The project's warning flags (cmake/UnrealWarnings.cmake)
+unreal_warnings(${PROJECT_NAME})
+# gcc's -Warray-bounds misfires inside sol2 once inlined into our bindings: table.get<sol::optional<std::string>>("key")
+# reads "partly outside array bounds of 'const char [6]'" at sol.hpp's lua_getfield(L, tableindex, &key[0]). It is a
+# middle-end warning, so the SYSTEM include does not hide it
+# (docs/guidelines/cross-platform-compatibility.md#gcc-false-positives)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU")
+    target_compile_options(${PROJECT_NAME} PRIVATE -Wno-array-bounds)
+endif ()
 
 # Add alias for namespaced usage in this build
 add_library(unrealng::${PROJECT_NAME} ALIAS ${PROJECT_NAME})

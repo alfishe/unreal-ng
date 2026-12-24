@@ -30,12 +30,8 @@ set_target_properties(unreal-runner PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE
 # configs/ and rom/ beside the binary
 add_dependencies(unreal-runner runtime-data)
 
-# The core's own warning flags (core/src/CMakeLists.txt): -Wall -Wextra -Werror on gcc / clang, the default on MSVC
-if (NOT MSVC)
-    foreach (target unreal-runner-lib unreal-runner)
-        target_compile_options(${target} PRIVATE -Wall -Wextra -Werror)
-    endforeach ()
-endif ()
+# The project's warning flags (cmake/UnrealWarnings.cmake)
+unreal_warnings(unreal-runner-lib unreal-runner)
 
 # The tests (apps/unreal-runner/tests): core/tests calls this once gtest exists, as for the other side test binaries
 function(unrealrunner_add_tests)

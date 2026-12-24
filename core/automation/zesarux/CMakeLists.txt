@@ -62,4 +62,7 @@ if (ZESARUX_HAS_DEZOG)
     endif ()
 endif ()
 
+# The project's warning flags (cmake/UnrealWarnings.cmake)
+unreal_warnings(${PROJECT_NAME})
+
 message("<< <${PROJECT_NAME}>")

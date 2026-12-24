@@ -98,7 +98,7 @@ std::string stateToString(EmulatorStateEnum state)
 
 /// @brief GET /
 /// @brief Root redirect to OpenAPI documentation
-void EmulatorAPI::rootRedirect(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback) const
+void EmulatorAPI::rootRedirect(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback) const
 {
     // Load HTML page from disk
     std::string html = loadHtmlFile("index.html");

@@ -64,7 +64,8 @@ std::map<std::string, std::string> OptionsOf(const Json::Value& json)
     std::map<std::string, std::string> options;
     if (!json.isObject())
         return options;
-    for (const std::string& name : capture::RecordingControl::OptionsFor("start"))
+    const std::string action = "start";  // a named string: OptionsFor returns a reference (gcc -Wdangling-reference)
+    for (const std::string& name : capture::RecordingControl::OptionsFor(action))
     {
         if (!json.isMember(name) || json[name].isNull())
             continue;

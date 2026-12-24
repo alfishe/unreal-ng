@@ -1250,8 +1250,6 @@ void CLIProcessor::HandleStateAudioBeeper(const ClientSession& session, Emulator
         return;
     }
 
-    Beeper& beeper = soundManager->getBeeper();
-
     // Note: Beeper doesn't have public methods to check current state
     // This is a simplified implementation
     ss << "Device: Beeper (ULA integrated)" << NEWLINE;

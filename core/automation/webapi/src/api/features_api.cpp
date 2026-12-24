@@ -45,7 +45,7 @@ extern void addCorsHeaders(HttpResponsePtr& resp);
 
 /// @brief GET /api/v1/emulator/{id}/features
 /// @brief Get all features for an emulator
-void EmulatorAPI::getFeatures(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::getFeatures(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                               const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -112,7 +112,7 @@ void EmulatorAPI::getFeatures(const HttpRequestPtr& req, std::function<void(cons
 
 /// @brief GET /api/v1/emulator/{id}/feature/{name}
 /// @brief Get a specific feature state
-void EmulatorAPI::getFeature(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::getFeature(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                              const std::string& id, const std::string& name) const
 {
     auto manager = EmulatorManager::GetInstance();

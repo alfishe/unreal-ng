@@ -458,3 +458,9 @@ if (TARGET automation_webapi AND NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOU
     endif ()
     target_link_libraries(automation_webapi PRIVATE automation_webapi_hubs)
 endif ()
+
+# The project's warning flags (cmake/UnrealWarnings.cmake)
+unreal_warnings(automation_webapi)
+if (TARGET automation_webapi_hubs)
+    unreal_warnings(automation_webapi_hubs)
+endif ()

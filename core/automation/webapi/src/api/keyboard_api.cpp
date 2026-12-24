@@ -700,7 +700,7 @@ void EmulatorAPI::keyType(const HttpRequestPtr& req, std::function<void(const Ht
 
 /// @brief POST /api/v1/emulator/{id}/keyboard/release_all
 /// @brief Release all pressed keys
-void EmulatorAPI::keyReleaseAll(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::keyReleaseAll(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                 const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -747,7 +747,7 @@ void EmulatorAPI::keyReleaseAll(const HttpRequestPtr& req, std::function<void(co
 
 /// @brief POST /api/v1/emulator/{id}/keyboard/abort
 /// @brief Abort current key sequence
-void EmulatorAPI::keyAbort(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::keyAbort(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                            const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -793,7 +793,7 @@ void EmulatorAPI::keyAbort(const HttpRequestPtr& req, std::function<void(const H
 
 /// @brief GET /api/v1/emulator/{id}/keyboard/status
 /// @brief Get keyboard injection status
-void EmulatorAPI::keyStatus(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::keyStatus(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                             const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -847,7 +847,7 @@ void EmulatorAPI::keyStatus(const HttpRequestPtr& req, std::function<void(const 
 
 /// @brief GET /api/v1/emulator/{id}/keyboard/keys
 /// @brief List all recognized key names
-void EmulatorAPI::keyList(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::keyList(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                           const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();

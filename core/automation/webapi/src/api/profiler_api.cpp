@@ -32,7 +32,7 @@ extern void addCorsHeaders(HttpResponsePtr& resp);
 
 // Helper to get opcode profiler
 static OpcodeProfiler* getOpcodeProfiler(EmulatorContext* context, Z80*& z80,
-    std::function<void(const HttpResponsePtr&)>& callback, const std::string& id)
+    std::function<void(const HttpResponsePtr&)>& callback, const std::string& /*id*/)
 {
     if (!context || !context->pCore)
     {
@@ -62,7 +62,7 @@ static OpcodeProfiler* getOpcodeProfiler(EmulatorContext* context, Z80*& z80,
 }
 
 /// @brief POST /api/v1/emulator/{id}/profiler/opcode/start
-void EmulatorAPI::opcodeProfilerStart(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::opcodeProfilerStart(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                        const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -105,7 +105,7 @@ void EmulatorAPI::opcodeProfilerStart(const HttpRequestPtr& req, std::function<v
 }
 
 /// @brief POST /api/v1/emulator/{id}/profiler/opcode/stop
-void EmulatorAPI::opcodeProfilerStop(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::opcodeProfilerStop(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                       const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -145,7 +145,7 @@ void EmulatorAPI::opcodeProfilerStop(const HttpRequestPtr& req, std::function<vo
 }
 
 /// @brief POST /api/v1/emulator/{id}/profiler/opcode/pause
-void EmulatorAPI::opcodeProfilerPause(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::opcodeProfilerPause(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                        const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -182,7 +182,7 @@ void EmulatorAPI::opcodeProfilerPause(const HttpRequestPtr& req, std::function<v
 }
 
 /// @brief POST /api/v1/emulator/{id}/profiler/opcode/resume
-void EmulatorAPI::opcodeProfilerResume(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::opcodeProfilerResume(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                         const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -219,7 +219,7 @@ void EmulatorAPI::opcodeProfilerResume(const HttpRequestPtr& req, std::function<
 }
 
 /// @brief POST /api/v1/emulator/{id}/profiler/opcode/clear
-void EmulatorAPI::opcodeProfilerClear(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::opcodeProfilerClear(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                        const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -258,7 +258,7 @@ void EmulatorAPI::opcodeProfilerClear(const HttpRequestPtr& req, std::function<v
 
 /// @brief GET /api/v1/emulator/{id}/profiler/opcode/status
 /// @brief Get profiler status
-void EmulatorAPI::getProfilerStatus(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::getProfilerStatus(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                     const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -510,7 +510,7 @@ static std::string sessionStateToString(ProfilerSessionState state)
 
 // Helper to get memory tracker for memory profiler operations
 static MemoryAccessTracker* getMemoryTracker(EmulatorContext* context, 
-    std::function<void(const HttpResponsePtr&)>& callback, const std::string& id)
+    std::function<void(const HttpResponsePtr&)>& callback, const std::string& /*id*/)
 {
     if (!context || !context->pMemory)
     {
@@ -527,7 +527,7 @@ static MemoryAccessTracker* getMemoryTracker(EmulatorContext* context,
 }
 
 /// @brief POST /api/v1/emulator/{id}/profiler/memory/start
-void EmulatorAPI::memoryProfilerStart(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::memoryProfilerStart(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                        const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -571,7 +571,7 @@ void EmulatorAPI::memoryProfilerStart(const HttpRequestPtr& req, std::function<v
 }
 
 /// @brief POST /api/v1/emulator/{id}/profiler/memory/stop
-void EmulatorAPI::memoryProfilerStop(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::memoryProfilerStop(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                       const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -607,7 +607,7 @@ void EmulatorAPI::memoryProfilerStop(const HttpRequestPtr& req, std::function<vo
 }
 
 /// @brief POST /api/v1/emulator/{id}/profiler/memory/pause
-void EmulatorAPI::memoryProfilerPause(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::memoryProfilerPause(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                        const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -643,7 +643,7 @@ void EmulatorAPI::memoryProfilerPause(const HttpRequestPtr& req, std::function<v
 }
 
 /// @brief POST /api/v1/emulator/{id}/profiler/memory/resume
-void EmulatorAPI::memoryProfilerResume(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::memoryProfilerResume(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                         const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -679,7 +679,7 @@ void EmulatorAPI::memoryProfilerResume(const HttpRequestPtr& req, std::function<
 }
 
 /// @brief POST /api/v1/emulator/{id}/profiler/memory/clear
-void EmulatorAPI::memoryProfilerClear(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::memoryProfilerClear(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                        const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -715,7 +715,7 @@ void EmulatorAPI::memoryProfilerClear(const HttpRequestPtr& req, std::function<v
 }
 
 /// @brief GET /api/v1/emulator/{id}/profiler/memory/status
-void EmulatorAPI::getMemoryProfilerStatus(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::getMemoryProfilerStatus(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                            const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -1300,7 +1300,7 @@ void EmulatorAPI::memoryProfilerSave(const HttpRequestPtr& req,
 // ============================================================================
 
 /// @brief POST /api/v1/emulator/{id}/profiler/calltrace/start
-void EmulatorAPI::calltraceProfilerStart(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::calltraceProfilerStart(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                           const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -1343,7 +1343,7 @@ void EmulatorAPI::calltraceProfilerStart(const HttpRequestPtr& req, std::functio
 }
 
 /// @brief POST /api/v1/emulator/{id}/profiler/calltrace/stop
-void EmulatorAPI::calltraceProfilerStop(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::calltraceProfilerStop(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                          const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -1385,7 +1385,7 @@ void EmulatorAPI::calltraceProfilerStop(const HttpRequestPtr& req, std::function
 }
 
 /// @brief POST /api/v1/emulator/{id}/profiler/calltrace/pause
-void EmulatorAPI::calltraceProfilerPause(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::calltraceProfilerPause(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                           const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -1421,7 +1421,7 @@ void EmulatorAPI::calltraceProfilerPause(const HttpRequestPtr& req, std::functio
 }
 
 /// @brief POST /api/v1/emulator/{id}/profiler/calltrace/resume
-void EmulatorAPI::calltraceProfilerResume(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::calltraceProfilerResume(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                            const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -1457,7 +1457,7 @@ void EmulatorAPI::calltraceProfilerResume(const HttpRequestPtr& req, std::functi
 }
 
 /// @brief POST /api/v1/emulator/{id}/profiler/calltrace/clear
-void EmulatorAPI::calltraceProfilerClear(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::calltraceProfilerClear(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                           const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -1494,7 +1494,7 @@ void EmulatorAPI::calltraceProfilerClear(const HttpRequestPtr& req, std::functio
 
 
 /// @brief GET /api/v1/emulator/{id}/profiler/calltrace/status
-void EmulatorAPI::getCalltraceProfilerStatus(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::getCalltraceProfilerStatus(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                                const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -1653,7 +1653,7 @@ static bool getUnifiedProfilerComponents(std::shared_ptr<Emulator> emulator, Z80
 }
 
 /// @brief POST /api/v1/emulator/{id}/profiler/start
-void EmulatorAPI::unifiedProfilerStart(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::unifiedProfilerStart(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                         const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -1717,7 +1717,7 @@ void EmulatorAPI::unifiedProfilerStart(const HttpRequestPtr& req, std::function<
 }
 
 /// @brief POST /api/v1/emulator/{id}/profiler/stop
-void EmulatorAPI::unifiedProfilerStop(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::unifiedProfilerStop(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                        const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -1769,7 +1769,7 @@ void EmulatorAPI::unifiedProfilerStop(const HttpRequestPtr& req, std::function<v
 }
 
 /// @brief POST /api/v1/emulator/{id}/profiler/pause
-void EmulatorAPI::unifiedProfilerPause(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::unifiedProfilerPause(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                         const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -1821,7 +1821,7 @@ void EmulatorAPI::unifiedProfilerPause(const HttpRequestPtr& req, std::function<
 }
 
 /// @brief POST /api/v1/emulator/{id}/profiler/resume
-void EmulatorAPI::unifiedProfilerResume(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::unifiedProfilerResume(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                          const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -1873,7 +1873,7 @@ void EmulatorAPI::unifiedProfilerResume(const HttpRequestPtr& req, std::function
 }
 
 /// @brief POST /api/v1/emulator/{id}/profiler/clear
-void EmulatorAPI::unifiedProfilerClear(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::unifiedProfilerClear(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                         const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -1925,7 +1925,7 @@ void EmulatorAPI::unifiedProfilerClear(const HttpRequestPtr& req, std::function<
 }
 
 /// @brief GET /api/v1/emulator/{id}/profiler/status
-void EmulatorAPI::getUnifiedProfilerStatus(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::getUnifiedProfilerStatus(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                              const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -2003,7 +2003,7 @@ void EmulatorAPI::getUnifiedProfilerStatus(const HttpRequestPtr& req, std::funct
 /// @brief Work-vs-idle t-state accounting per frame. Halted (HALT bus) t-states
 ///        are counted in Z80::Z80Step and rolled up per frame in
 ///        Core::AdjustFrameCounters; active cost is the frame budget minus halted.
-void EmulatorAPI::getFrameCost(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::getFrameCost(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();

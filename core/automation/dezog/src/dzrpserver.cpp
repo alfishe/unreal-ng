@@ -393,7 +393,7 @@ bool Server::sendAll(SOCKET socket, const std::vector<uint8_t>& data)
     {
         ssize_t sent = send(socket,
                             reinterpret_cast<const char*>(data.data() + totalSent),
-                            data.size() - totalSent, 0);
+                            static_cast<SocketLength>(data.size() - totalSent), 0);
         if (sent <= 0)
             return false;
         totalSent += static_cast<size_t>(sent);
@@ -979,7 +979,7 @@ void Server::notifyPause(BreakReason reason, uint16_t addr, uint8_t bank,
     {
         ssize_t sent = send(m_clientSocket,
                             reinterpret_cast<const char*>(data.data() + totalSent),
-                            data.size() - totalSent, 0);
+                            static_cast<SocketLength>(data.size() - totalSent), 0);
         if (sent <= 0)
             return;
         totalSent += static_cast<size_t>(sent);

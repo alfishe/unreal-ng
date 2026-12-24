@@ -151,7 +151,7 @@ void CLIProcessor::HandleStepIn(const ClientSession& session, const std::vector<
     std::vector<uint8_t> buffer(Z80Disassembler::MAX_INSTRUCTION_LENGTH);
     for (size_t i = 0; i < buffer.size(); i++)
     {
-        buffer[i] = memory->DirectReadFromZ80Memory(initialPC + i);
+        buffer[i] = memory->DirectReadFromZ80Memory(static_cast<uint16_t>(initialPC + i));
     }
     std::string instructionBefore = disassembler->disassembleSingleCommandWithRuntime(buffer, initialPC, &commandLen,
                                                                                       z80State, memory, &decodedBefore);
@@ -184,7 +184,7 @@ void CLIProcessor::HandleStepIn(const ClientSession& session, const std::vector<
     // Disassemble the next instruction to be executed
     for (size_t i = 0; i < Z80Disassembler::MAX_INSTRUCTION_LENGTH; i++)
     {
-        buffer[i] = memory->DirectReadFromZ80Memory(newPC + i);
+        buffer[i] = memory->DirectReadFromZ80Memory(static_cast<uint16_t>(newPC + i));
     }
 
     DecodedInstruction decodedAfter;
@@ -322,7 +322,7 @@ void CLIProcessor::HandleStepOver(const ClientSession& session, const std::vecto
     std::vector<uint8_t> buffer(Z80Disassembler::MAX_INSTRUCTION_LENGTH);
     for (size_t i = 0; i < buffer.size(); i++)
     {
-        buffer[i] = memory->DirectReadFromZ80Memory(initialPC + i);
+        buffer[i] = memory->DirectReadFromZ80Memory(static_cast<uint16_t>(initialPC + i));
     }
     std::string instructionBefore = disassembler->disassembleSingleCommandWithRuntime(buffer, initialPC, &commandLen,
                                                                                       z80State, memory, &decodedBefore);
@@ -371,7 +371,7 @@ void CLIProcessor::HandleStepOver(const ClientSession& session, const std::vecto
     // Disassemble the next instruction to be executed
     for (size_t i = 0; i < Z80Disassembler::MAX_INSTRUCTION_LENGTH; i++)
     {
-        buffer[i] = memory->DirectReadFromZ80Memory(newPC + i);
+        buffer[i] = memory->DirectReadFromZ80Memory(static_cast<uint16_t>(newPC + i));
     }
 
     DecodedInstruction decodedAfter;
@@ -591,7 +591,7 @@ void CLIProcessor::HandleSteps(const ClientSession& session, const std::vector<s
     std::vector<uint8_t> buffer(Z80Disassembler::MAX_INSTRUCTION_LENGTH);
     for (size_t i = 0; i < buffer.size(); i++)
     {
-        buffer[i] = memory->DirectReadFromZ80Memory(initialPC + i);
+        buffer[i] = memory->DirectReadFromZ80Memory(static_cast<uint16_t>(initialPC + i));
     }
     std::string instructionBefore = disassembler->disassembleSingleCommandWithRuntime(buffer, initialPC, &commandLen,
                                                                                       z80State, memory, &decodedBefore);
@@ -624,7 +624,7 @@ void CLIProcessor::HandleSteps(const ClientSession& session, const std::vector<s
     // Disassemble the next instruction to be executed
     for (size_t i = 0; i < Z80Disassembler::MAX_INSTRUCTION_LENGTH; i++)
     {
-        buffer[i] = memory->DirectReadFromZ80Memory(newPC + i);
+        buffer[i] = memory->DirectReadFromZ80Memory(static_cast<uint16_t>(newPC + i));
     }
 
     DecodedInstruction decodedAfter;

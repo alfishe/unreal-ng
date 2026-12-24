@@ -465,7 +465,7 @@ void CLIProcessor::ProcessCommand(ClientSession& session, const std::string& com
     }
 }
 
-std::shared_ptr<Emulator> CLIProcessor::GetSelectedEmulator(const ClientSession& session)
+std::shared_ptr<Emulator> CLIProcessor::GetSelectedEmulator(const ClientSession& /*session*/)
 {
     auto* emulatorManager = EmulatorManager::GetInstance();
     if (!emulatorManager)
@@ -686,7 +686,7 @@ void CLIProcessor::onBreakpointsChanged()
 }
 
 // Command handler implementations
-void CLIProcessor::HandleHelp(const ClientSession& session, const std::vector<std::string>& args)
+void CLIProcessor::HandleHelp(const ClientSession& session, const std::vector<std::string>& /*args*/)
 {
     std::ostringstream oss;
     oss << "Available commands:" << NEWLINE;

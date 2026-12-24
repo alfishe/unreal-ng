@@ -342,7 +342,7 @@ Json::Value ZXPolyStatusJson(const ZXPolyGroup::Status& status)
 
 /// @brief GET /api/v1/emulator
 /// @brief List all emulators
-void EmulatorAPI::get(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback) const
+void EmulatorAPI::get(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback) const
 {
     auto manager = EmulatorManager::GetInstance();
     auto emulatorIds = manager->GetEmulatorIds();
@@ -377,7 +377,7 @@ void EmulatorAPI::get(const HttpRequestPtr& req, std::function<void(const HttpRe
 
 /// @brief GET /api/v1/emulator/models
 /// @brief Get available emulator models
-void EmulatorAPI::getModels(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback) const
+void EmulatorAPI::getModels(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback) const
 {
     Json::Value ret;
     Json::Value modelsArray(Json::arrayValue);
@@ -514,7 +514,7 @@ void EmulatorAPI::getMachines(const HttpRequestPtr& req, std::function<void(cons
 
 /// @brief GET /api/v1/emulator/status
 /// @brief Get overall emulator status
-void EmulatorAPI::status(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback) const
+void EmulatorAPI::status(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback) const
 {
     auto manager = EmulatorManager::GetInstance();
     auto emulatorIds = manager->GetEmulatorIds();
@@ -767,7 +767,7 @@ void EmulatorAPI::createMachinePreset(const HttpRequestPtr& req,
 
 /// @brief GET /api/v1/emulator/{id}
 /// @brief Get emulator details
-void EmulatorAPI::getEmulator(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::getEmulator(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                               const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -829,7 +829,7 @@ void EmulatorAPI::getZXPolyStatus(const HttpRequestPtr& req,
 
 /// @brief DELETE /api/v1/emulator/{id}
 /// @brief Remove an emulator
-void EmulatorAPI::removeEmulator(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::removeEmulator(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                  const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -1009,7 +1009,7 @@ void EmulatorAPI::startEmulator(const HttpRequestPtr& req,
 
 /// @brief POST /api/v1/emulator/{id}/start
 /// @brief Start an existing emulator
-void EmulatorAPI::startExistingEmulator(const HttpRequestPtr& req,
+void EmulatorAPI::startExistingEmulator(const HttpRequestPtr& /*req*/,
                                         std::function<void(const HttpResponsePtr&)>&& callback,
                                         const std::string& id) const
 {
@@ -1070,7 +1070,7 @@ void EmulatorAPI::startExistingEmulator(const HttpRequestPtr& req,
 
 /// @brief POST /api/v1/emulator/{id}/stop
 /// @brief Stop an emulator
-void EmulatorAPI::stopEmulator(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::stopEmulator(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -1647,7 +1647,7 @@ void EmulatorAPI::switchModel(const HttpRequestPtr& req, std::function<void(cons
 }
 
 /// @brief Helper method to handle emulator actions with common error handling
-void EmulatorAPI::handleEmulatorAction(const HttpRequestPtr& req,
+void EmulatorAPI::handleEmulatorAction(const HttpRequestPtr& /*req*/,
                                        std::function<void(const HttpResponsePtr&)>&& callback, const std::string& id,
                                        std::function<std::string(std::shared_ptr<Emulator>)> action) const
 {

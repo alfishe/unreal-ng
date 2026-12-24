@@ -345,7 +345,7 @@ void CLIProcessor::DumpPhysicalPage(const ClientSession& session, Memory* memory
                 session.SendResponse("Invalid ROM page (max " + std::to_string(MAX_ROM_PAGES - 1) + ")" + std::string(NEWLINE));
                 return;
             }
-            pagePtr = memory->ROMPageHostAddress(page);
+            pagePtr = memory->ROMPageHostAddress(static_cast<uint8_t>(page));
             typeName = "ROM";
             break;
         case 2:  // Cache
@@ -557,7 +557,7 @@ void CLIProcessor::WriteToPhysicalPage(const ClientSession& session, Memory* mem
                 session.SendResponse("Invalid ROM page" + std::string(NEWLINE));
                 return;
             }
-            pagePtr = memory->ROMPageHostAddress(page);
+            pagePtr = memory->ROMPageHostAddress(static_cast<uint8_t>(page));
             typeName = "ROM";
             break;
         case 2:  // Cache
@@ -741,7 +741,7 @@ void CLIProcessor::HandleMemorySave(const ClientSession& session, Memory* memory
                 break;
             case 1:
                 if (page >= MAX_ROM_PAGES) { session.SendResponse("Invalid ROM page" + std::string(NEWLINE)); return; }
-                pagePtr = memory->ROMPageHostAddress(page);
+                pagePtr = memory->ROMPageHostAddress(static_cast<uint8_t>(page));
                 typeName = "ROM";
                 break;
             case 2:
@@ -893,7 +893,7 @@ void CLIProcessor::HandleMemoryLoad(const ClientSession& session, Memory* memory
                 break;
             case 1:
                 if (page >= MAX_ROM_PAGES) { session.SendResponse("Invalid ROM page" + std::string(NEWLINE)); return; }
-                pagePtr = memory->ROMPageHostAddress(page);
+                pagePtr = memory->ROMPageHostAddress(static_cast<uint8_t>(page));
                 typeName = "ROM";
                 break;
             case 2:

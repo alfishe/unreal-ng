@@ -176,7 +176,7 @@ void EmulatorAPI::basicInject(const HttpRequestPtr& req,
 
 /// @brief GET /api/v1/emulator/:id/basic/extract
 /// @brief Extract the current BASIC program from memory
-void EmulatorAPI::basicExtract(const HttpRequestPtr& req,
+void EmulatorAPI::basicExtract(const HttpRequestPtr& /*req*/,
                                std::function<void(const HttpResponsePtr&)>&& callback,
                                const std::string& id) const
 {
@@ -229,7 +229,7 @@ void EmulatorAPI::basicExtract(const HttpRequestPtr& req,
 
 /// @brief POST /api/v1/emulator/:id/basic/clear
 /// @brief Clear the BASIC program in memory (equivalent to NEW command)
-void EmulatorAPI::basicClear(const HttpRequestPtr& req,
+void EmulatorAPI::basicClear(const HttpRequestPtr& /*req*/,
                              std::function<void(const HttpResponsePtr&)>&& callback,
                              const std::string& id) const
 {
@@ -280,7 +280,7 @@ void EmulatorAPI::basicClear(const HttpRequestPtr& req,
 
 /// @brief GET /api/v1/emulator/:id/basic/state
 /// @brief Get the current BASIC environment state
-void EmulatorAPI::basicState(const HttpRequestPtr& req,
+void EmulatorAPI::basicState(const HttpRequestPtr& /*req*/,
                              std::function<void(const HttpResponsePtr&)>&& callback,
                              const std::string& id) const
 {

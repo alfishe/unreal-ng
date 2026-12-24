@@ -334,10 +334,11 @@ Rgb RenderBackKey(const std::string& parentTitle, int depth, bool pressed, int s
     const int s = g.s;
     const draw::Color bg{24, 24, 36}, fg{230, 230, 240};
     Rgb im(s, s, bg.r, bg.g, bg.b);
-    const int w = std::max(2, g(9));
-    draw::Line(im, g(58), g(44), g(34), g(66), w, fg);  // "<"
-    draw::Line(im, g(34), g(66), g(58), g(88), w, fg);
-    draw::Line(im, g(40), g(66), g(108), g(66), w, fg);
+    const auto gf = [&g](int v) { return static_cast<float>(g(v)); };  // the float coordinates draw::Line takes
+    const float w = static_cast<float>(std::max(2, g(9)));
+    draw::Line(im, gf(58), gf(44), gf(34), gf(66), w, fg);  // "<"
+    draw::Line(im, gf(34), gf(66), gf(58), gf(88), w, fg);
+    draw::Line(im, gf(40), gf(66), gf(108), gf(66), w, fg);
     const std::string t = DisplayText(parentTitle);
     const int sc = FitScale(t, s - g(16), g.Font(3));
     draw::Text(im, std::max(2, (s - draw::TextWidth(t, sc)) / 2), g(100), t, sc, fg);

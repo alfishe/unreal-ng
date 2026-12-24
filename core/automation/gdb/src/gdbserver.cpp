@@ -36,7 +36,9 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#pragma comment(lib, "ws2_32.lib")
+#ifdef _MSC_VER
+#pragma comment(lib, "ws2_32.lib")  // MSVC only: gcc warns on the pragma, ws2_32 is on the link line anyway
+#endif
 #else
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -108,7 +110,7 @@ bool GDBServer::start(uint16_t port, const std::string& bindAddress)
     }
 #endif
 
-    _serverSocket = socket(AF_INET, SOCK_STREAM, 0);
+    _serverSocket = static_cast<int>(socket(AF_INET, SOCK_STREAM, 0));
     if (_serverSocket < 0)
     {
         std::cerr << "GDBServer: Failed to create socket" << std::endl;
@@ -251,7 +253,7 @@ void GDBServer::acceptLoop()
         if (ready == 0)
             continue;
 
-        int clientSocket = accept(_serverSocket, (struct sockaddr*)&clientAddr, &clientLen);
+        int clientSocket = static_cast<int>(accept(_serverSocket, (struct sockaddr*)&clientAddr, &clientLen));
 
         if (clientSocket < 0)
         {
@@ -261,8 +263,9 @@ void GDBServer::acceptLoop()
         }
         SetNoInherit(clientSocket);
 
-        std::cout << "GDBServer: Client connected from "
-                  << inet_ntoa(clientAddr.sin_addr) << std::endl;
+        char host[INET_ADDRSTRLEN] = {};
+        inet_ntop(AF_INET, &clientAddr.sin_addr, host, sizeof(host));  // not inet_ntoa: deprecated (MSVC C4996)
+        std::cout << "GDBServer: Client connected from " << host << std::endl;
 
         // Handle client in a new thread
         std::thread clientThread(&GDBServer::handleClient, this, clientSocket);

@@ -1081,16 +1081,16 @@ void RegisterCaptureMediaImpl(ToolRegistry& registry)
                     }
 
                     // every_nth:"auto" — sample digests frame-by-frame to find the quantum
-                    const unsigned sampleFrames = 10;
+                    constexpr unsigned sampleFrames = 10;  // a constant: the lambdas use it without a capture
                     const unsigned maxQuantum = 8;
                     auto digests = std::make_shared<std::vector<std::string>>();
                     auto sample = std::make_shared<std::function<void()>>();
                     // Weak self-reference, the pending call holds it (BUGS.md 2026-10-11 #7)
-                    *sample = [&caller, id, sampleFrames, digests, weakSelf = std::weak_ptr<std::function<void()>>(sample),
+                    *sample = [&caller, id, digests, weakSelf = std::weak_ptr<std::function<void()>>(sample),
                                startRecording]() {
                         const auto sample = weakSelf.lock();
                         caller.Call("GET", Endpoint(id, "/state/screen/digest"), nullptr,
-                                    [&caller, id, sampleFrames, digests, sample, startRecording](int status, Json::Value body) mutable {
+                                    [&caller, id, digests, sample, startRecording](int status, Json::Value body) mutable {
                                 if (status != 200)
                                 {
                                     startRecording(1, "screen digest unavailable — recording at 50 fps");

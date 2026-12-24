@@ -73,7 +73,7 @@ void CLIProcessor::HandleSnapshot(const ClientSession& session, const std::vecto
 
 void CLIProcessor::HandleSnapshotLoad(const ClientSession& session,
                                       std::shared_ptr<Emulator> emulator,
-                                      EmulatorContext* context,
+                                      EmulatorContext* /*context*/,
                                       const std::vector<std::string>& args)
 {
     if (args.size() < 2)

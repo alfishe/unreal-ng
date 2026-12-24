@@ -4,20 +4,13 @@
 # UNREAL_STREAMDECK.
 
 # Build settings are the project's: the C++ standard, build type, LTO and the macOS deployment target come from the
-# root CMakeLists.txt; the warnings are the core's (core/src/CMakeLists.txt), applied to our sources, not to 3rdparty.
+# root CMakeLists.txt; the warnings are the project's (cmake/UnrealWarnings.cmake), applied to our sources, not to
+# 3rdparty.
 
 set(SD_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(SD_3RDPARTY ${SD_DIR}/3rdparty)
 
-if (CMAKE_CXX_COMPILER_ID MATCHES "GNU")
-    set(SD_WARNINGS -Wall -Wextra -Werror -Wno-format-security -Werror=unused-result -Werror=format-security
-        -Wno-error=deprecated-declarations)
-    if (CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 14)
-        list(APPEND SD_WARNINGS -Wno-free-nonheap-object -Wno-stringop-overflow -Wno-error=array-bounds)
-    endif ()
-elseif (CMAKE_CXX_COMPILER_ID MATCHES "AppleClang" OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    set(SD_WARNINGS -Wall -Wextra -Werror)
-endif ()
+set(SD_WARNINGS ${UNREAL_WARNINGS})  # the project's (cmake/UnrealWarnings.cmake): MSVC /W3 too
 
 # Windows 10 API level for the whole companion: cpp-httplib refuses anything lower, and MinGW's headers default to
 # Windows 7 (0x0601); MSVC's SDK leaves it undefined (= the SDK's own, Windows 10)

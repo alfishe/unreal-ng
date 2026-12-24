@@ -156,7 +156,7 @@ void EmulatorAPI::putStateScreenOverscan(const HttpRequestPtr& req,
 
 /// @brief GET /api/v1/emulator/{id}/state/screen/mode
 /// @brief Get video mode details
-void EmulatorAPI::getStateScreenMode(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::getStateScreenMode(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                      const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -200,7 +200,7 @@ void EmulatorAPI::getStateScreenMode(const HttpRequestPtr& req, std::function<vo
 
 /// @brief GET /api/v1/emulator/{id}/state/screen/flash
 /// @brief Get flash state
-void EmulatorAPI::getStateScreenFlash(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::getStateScreenFlash(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                       const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -291,7 +291,7 @@ void EmulatorAPI::getStateScreenAttributes(const HttpRequestPtr& req, std::funct
 /// @brief Current raster beam position — t-state, line, dot, zone — plus
 ///        frame timing derived from the machine model. Zone boundaries follow
 ///        the canonical Screen::InitRaster calculation (RasterState).
-void EmulatorAPI::getBeamPosition(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::getBeamPosition(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                   const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();

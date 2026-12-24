@@ -24,7 +24,8 @@ We enforce a strict **zero-warnings** policy. All builds must compile without tr
 ### Warning levels
 
 `core/src/CMakeLists.txt` sets them for core and the libraries declared under it (coordinator, recording,
-controllers, swsignature):
+controllers, swsignature); the other targets take the same flags from `cmake/UnrealWarnings.cmake`
+(`unreal_warnings(<target>...)`, PRIVATE):
 
 | Compiler | Level | Errors |
 |----------|-------|--------|
@@ -41,8 +42,17 @@ instructions); if a value can really be out of range, fix the type instead.
 
 Third-party libraries keep their own level: the `/W3` is set after their `add_subdirectory` calls (an inherited
 level would clash with theirs: D9025 "overriding '/W3' with '/W4'"), and the vendored sources compiled into core
-itself turn off only the codes they trip, per file (lodepng). The rest of the tree (automation, unreal-qt, the tests)
-still builds at MSVC's default `/W1`.
+itself turn off only the codes they trip, per file (lodepng). `unreal_warnings` goes on our targets only, never on a
+vendored library's, and a vendored header our code includes is a `SYSTEM` include (sol2), so its warnings stay out of
+our build.
+
+| Covered | Not yet (MSVC `/W1`; gcc / clang without `-Wall`, or a set of their own) |
+|---------|-------------------------------------------------------------|
+| core/src, core/automation (all planes but Python), apps/unreal-runner, companions/streamdeck | unreal-qt, unreal-videowall, unreal-screen-viewer, debuggers, guicontrol, shared, core/tests |
+
+Unused parameters are commented out (`const HttpRequestPtr& /*req*/`). Winsock takes `int` lengths where POSIX takes
+`size_t`: `static_cast<SocketLength>(...)` (`core/automation/cli/include/platform-sockets.h`) is explicit on Windows
+and a no-op on POSIX.
 
 ### GCC false positives
 
@@ -53,7 +63,8 @@ region of size 0", an offset near 2^63 (`9223372036854775800`), "between 9223372
 libstdc++ (`new_allocator.h`, `move.h`, `_M_realloc_append`) and none in our code. The same unit compiles clean with
 clang, MSVC and other gcc versions or targets.
 
-Such a warning is turned off in `core/src/CMakeLists.txt` for exactly the compiler that misfires, never in general:
+Such a warning is turned off in `core/src/CMakeLists.txt` (or the one target's CMakeLists) for exactly the compiler
+that misfires, never in general:
 the others keep it, and a real overflow still fails their builds. Each entry names the compiler, the target, the
 optimization level and the units it was seen on.
 
@@ -62,6 +73,7 @@ optimization level and the units it was seen on.
 | 14+ | any | `-O3` | `-Wfree-nonheap-object`, `-Wstringop-overflow` | std::vector growth: `foldertapebuilder.cpp`, `portdecoder.cpp` (mingw cross build) |
 | 14+ | any | `-O2` | `-Warray-bounds` stays a warning, not an error | std::string concatenation, `std::copy` (RelWithDebInfo) |
 | 13 | aarch64 | `-O3` | `-Wfree-nonheap-object`, `-Wstringop-overflow` | loops over a `std::vector<uint8_t>` it vectorizes: `szxformat.cpp` (`PagesOf`), unreal-asm `compress.cpp` (`std::reverse`) and `sync/reader.cpp`; gcc 13 on x86-64 is clean |
+| 13+ | any | `-O3` | `-Warray-bounds`, for `automation_lua` only (`core/automation/lua/CMakeLists.txt`) | sol2 inlined into the bindings: `table.get<sol::optional<std::string>>("key")` reads "partly outside array bounds of 'const char [6]'" at `sol.hpp`'s `lua_getfield(L, tableindex, &key[0])` (gcc 13 x86-64, MinGW gcc 16); a middle-end warning, so the `SYSTEM` include does not hide it |
 
 A new compiler or target fails this way: reproduce it on a build host (the Linux build host has the aarch64 cross
 gcc), compile every unit with it to get the whole list, and add a row here and a condition there that covers only

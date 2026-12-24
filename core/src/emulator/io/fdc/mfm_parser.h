@@ -283,7 +283,7 @@ private:
                     {
                         // CRC covers DAM byte + data
                         result.dataCrcCalculated = CRCHelper::_byteswap_ushort(
-                            CRCHelper::crcWD1793(const_cast<uint8_t*>(&data[dpos + 3]), 1 + dataSize));
+                            CRCHelper::crcWD1793(const_cast<uint8_t*>(&data[dpos + 3]), static_cast<uint16_t>(1 + dataSize)));
                         size_t crcPos = result.dataOffset + dataSize;
                         result.dataCrcExpected = (data[crcPos] << 8) | data[crcPos + 1];
                         result.dataCrcValid = (result.dataCrcExpected == result.dataCrcCalculated);
@@ -428,7 +428,7 @@ private:
         for (size_t i = 0; i < pr.sectors.size(); i++)
         {
             const auto& s = pr.sectors[i];
-            int sectorNo = i + 1;
+            int sectorNo = static_cast<int>(i + 1);
 
             if (!s.found)
             {

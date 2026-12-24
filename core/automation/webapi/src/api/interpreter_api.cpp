@@ -276,7 +276,7 @@ void InterpreterAPI::stopPythonExecution(const HttpRequestPtr& req,
 #else // ENABLE_PYTHON_AUTOMATION not defined
 
 // Python automation disabled - provide helpful error messages
-void InterpreterAPI::executePythonCode(const HttpRequestPtr& req,
+void InterpreterAPI::executePythonCode(const HttpRequestPtr& /*req*/,
                                        std::function<void(const HttpResponsePtr&)>&& callback) const
 {
     Json::Value response;
@@ -296,7 +296,7 @@ void InterpreterAPI::executePythonFile(const HttpRequestPtr& req,
     executePythonCode(req, std::move(callback));
 }
 
-void InterpreterAPI::getPythonStatus(const HttpRequestPtr& req,
+void InterpreterAPI::getPythonStatus(const HttpRequestPtr& /*req*/,
                                      std::function<void(const HttpResponsePtr&)>&& callback) const
 {
     Json::Value response;
@@ -513,7 +513,7 @@ void InterpreterAPI::executeLuaFile(const HttpRequestPtr& req,
     callback(resp);
 }
 
-void InterpreterAPI::getLuaStatus(const HttpRequestPtr& req,
+void InterpreterAPI::getLuaStatus(const HttpRequestPtr& /*req*/,
                                   std::function<void(const HttpResponsePtr&)>&& callback) const
 {
     auto* automation = &Automation::GetInstance();
@@ -548,7 +548,7 @@ void InterpreterAPI::getLuaStatus(const HttpRequestPtr& req,
     callback(resp);
 }
 
-void InterpreterAPI::stopLuaExecution(const HttpRequestPtr& req,
+void InterpreterAPI::stopLuaExecution(const HttpRequestPtr& /*req*/,
                                        std::function<void(const HttpResponsePtr&)>&& callback) const
 {
     Json::Value response;

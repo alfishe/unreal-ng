@@ -223,7 +223,7 @@ void EmulatorAPI::inspectSnapshot(const HttpRequestPtr& req, std::function<void(
 }
 
 /// @brief GET /api/v1/emulator/:id/snapshot/info
-void EmulatorAPI::getSnapshotInfo(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::getSnapshotInfo(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                   const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -367,7 +367,7 @@ void EmulatorAPI::saveSnapshot(const HttpRequestPtr& req, std::function<void(con
 
 /// @brief GET /api/v1/emulator/:id/snapshot/formats
 /// @brief Which snapshot formats this machine can be saved in right now, and why not
-void EmulatorAPI::getSnapshotFormats(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::getSnapshotFormats(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                      const std::string& id) const
 {
     auto emulator = EmulatorManager::GetInstance()->GetEmulator(id);

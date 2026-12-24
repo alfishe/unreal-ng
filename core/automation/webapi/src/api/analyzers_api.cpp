@@ -43,7 +43,7 @@ extern void addCorsHeaders(HttpResponsePtr& resp);
 
 /// @brief GET /api/v1/emulator/{id}/analyzers
 /// @brief Get all registered analyzers for an emulator
-void EmulatorAPI::getAnalyzers(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::getAnalyzers(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                 const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -111,7 +111,7 @@ void EmulatorAPI::getAnalyzers(const HttpRequestPtr& req, std::function<void(con
 
 /// @brief GET /api/v1/emulator/{id}/analyzer/{name}
 /// @brief Get a specific analyzer status
-void EmulatorAPI::getAnalyzer(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::getAnalyzer(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                const std::string& id, const std::string& name) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -567,7 +567,7 @@ void EmulatorAPI::getAnalyzerEvents(const HttpRequestPtr& req, std::function<voi
 
 /// @brief DELETE /api/v1/emulator/{id}/analyzer/{name}/events
 /// @brief Clear events from an analyzer
-void EmulatorAPI::clearAnalyzerEvents(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::clearAnalyzerEvents(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                        const std::string& id, const std::string& name) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -1153,7 +1153,7 @@ void EmulatorAPI::startCoverage(const HttpRequestPtr& req, std::function<void(co
 
 /// @brief POST /api/v1/emulator/{id}/coverage/stop
 /// @brief Deactivate the coverage analyzer. Recorded data is retained for reading
-void EmulatorAPI::stopCoverage(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::stopCoverage(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -1208,7 +1208,7 @@ void EmulatorAPI::stopCoverage(const HttpRequestPtr& req, std::function<void(con
 
 /// @brief POST /api/v1/emulator/{id}/coverage/clear
 /// @brief Reset recorded coverage data (best effort: pause the emulator first for a clean reset)
-void EmulatorAPI::clearCoverage(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::clearCoverage(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                                 const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -2076,7 +2076,7 @@ void EmulatorAPI::audioCapture(const HttpRequestPtr& req, std::function<void(con
 }
 
 /// @brief GET /api/v1/emulator/{id}/audio/capture/status
-void EmulatorAPI::audioCaptureStatus(const HttpRequestPtr& req,
+void EmulatorAPI::audioCaptureStatus(const HttpRequestPtr& /*req*/,
                                      std::function<void(const HttpResponsePtr&)>&& callback, const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();

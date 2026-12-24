@@ -139,7 +139,7 @@ uint8_t CLIProcessor::ParseDriveParameter(const std::string& driveStr, std::stri
 }
 
 void CLIProcessor::HandleDiskInsert(const ClientSession& session, std::shared_ptr<Emulator> emulator,
-                                    EmulatorContext* context, const std::vector<std::string>& args)
+                                    EmulatorContext* /*context*/, const std::vector<std::string>& args)
 {
     if (args.size() < 3)
     {

@@ -106,5 +106,8 @@ if (TARGET unreal-mcp-bridge)
     add_dependencies(${PROJECT_NAME} unreal-mcp-bridge)
 endif ()
 
+# The project's warning flags (cmake/UnrealWarnings.cmake)
+unreal_warnings(automation_mcp_core ${PROJECT_NAME})
+
 message("<< <${PROJECT_NAME}>")
 

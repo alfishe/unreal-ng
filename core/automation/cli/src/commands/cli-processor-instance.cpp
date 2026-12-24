@@ -186,7 +186,7 @@ std::function<void(CONFIG&)> CreateOverride(const std::optional<RamPowerOn>& mod
 }  // namespace
 
 // HandleStatus - lines 495-543
-void CLIProcessor::HandleStatus(const ClientSession& session, const std::vector<std::string>& args)
+void CLIProcessor::HandleStatus(const ClientSession& session, const std::vector<std::string>& /*args*/)
 {
     std::string status;
 
@@ -243,7 +243,7 @@ void CLIProcessor::HandleStatus(const ClientSession& session, const std::vector<
 }
 
 // HandleList - lines 545-613
-void CLIProcessor::HandleList(const ClientSession& session, const std::vector<std::string>& args)
+void CLIProcessor::HandleList(const ClientSession& session, const std::vector<std::string>& /*args*/)
 {
     auto* emulatorManager = EmulatorManager::GetInstance();
     if (!emulatorManager)
@@ -442,7 +442,7 @@ void CLIProcessor::HandleSelect(const ClientSession& session, const std::vector<
     session.SendResponse(ss.str());
 }
 
-void CLIProcessor::HandleExit(const ClientSession& session, const std::vector<std::string>& args)
+void CLIProcessor::HandleExit(const ClientSession& session, const std::vector<std::string>& /*args*/)
 {
     std::stringstream ss;
     ss << "Goodbye!" << NEWLINE;
@@ -452,7 +452,7 @@ void CLIProcessor::HandleExit(const ClientSession& session, const std::vector<st
     const_cast<ClientSession&>(session).MarkForClosure();
 }
 
-void CLIProcessor::HandleDummy(const ClientSession& session, const std::vector<std::string>& args)
+void CLIProcessor::HandleDummy(const ClientSession& /*session*/, const std::vector<std::string>& /*args*/)
 {
     // This is a silent command used for initialization
     // It doesn't send any response to the client
@@ -1362,7 +1362,7 @@ void CLIProcessor::HandleMachines(const ClientSession& session, const std::vecto
 }
 
 // HandleModels - List available ZX Spectrum models
-void CLIProcessor::HandleModels(const ClientSession& session, const std::vector<std::string>& args)
+void CLIProcessor::HandleModels(const ClientSession& session, const std::vector<std::string>& /*args*/)
 {
     auto* emulatorManager = EmulatorManager::GetInstance();
     if (!emulatorManager)

@@ -29,5 +29,8 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
 )
 
+# The project's warning flags (cmake/UnrealWarnings.cmake)
+unreal_warnings(${PROJECT_NAME})
+
 message("<< <${PROJECT_NAME}>")
 

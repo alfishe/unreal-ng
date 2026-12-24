@@ -257,4 +257,7 @@ endforeach ()
 message(STATUS "</<${PROJECT_NAME} diagnostics>")
 # </Diagnostics>
 
+# The project's warning flags (cmake/UnrealWarnings.cmake)
+unreal_warnings(${PROJECT_NAME})
+
 message("<< <${PROJECT_NAME}>")

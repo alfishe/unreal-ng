@@ -473,11 +473,12 @@ void Server::acceptLoop()
 
 void Server::sessionLoop(SOCKET clientSocket)
 {
+    const int session = static_cast<int>(clientSocket);  // the handlers below take the socket as an int
     m_pending.clear();  // nothing of a previous connection's answer
     // Welcome banner + prompt (DeZog waits for the prompt after connect)
-    sendLine(clientSocket, "Welcome to " + m_config.serverName +
-                               " - ZEsarUX ZRCP " + SERVER_VERSION + " compatible debug server");
-    sendPrompt(clientSocket);
+    sendLine(session,
+             "Welcome to " + m_config.serverName + " - ZEsarUX ZRCP " + SERVER_VERSION + " compatible debug server");
+    sendPrompt(session);
 
     std::string recvBuffer;
     char tempBuf[4096];
@@ -490,7 +491,7 @@ void Server::sessionLoop(SOCKET clientSocket)
         // The user took control back at the GUI (execution arbiter design §6a): the client is told why, then dropped
         if (m_debug->controlTakenBack())
         {
-            sendLine(clientSocket,
+            sendLine(session,
                      "Error. revoked_by_user: the user took control back (at the GUI or from a companion); this "
                      "debug session has ended. Do not reconnect without asking the user.");
             std::cout << "[ZRCP] The user took control back: closing the session\n";
@@ -516,9 +517,9 @@ void Server::sessionLoop(SOCKET clientSocket)
             if (!line.empty() && line.back() == '\r')
                 line.pop_back();
 
-            if (!handleCommand(clientSocket, line))
+            if (!handleCommand(session, line))
                 return;  // quit (prompt already sent)
-            if (!sendPrompt(clientSocket))
+            if (!sendPrompt(session))
                 return;
         }
     }
@@ -1837,7 +1838,7 @@ bool Server::flushPending(int sock)
     size_t sent = 0;
     while (sent < text.size())
     {
-        const ssize_t n = send(sock, text.data() + sent, text.size() - sent, 0);
+        const ssize_t n = send(sock, text.data() + sent, static_cast<SocketLength>(text.size() - sent), 0);
         if (n <= 0)
             return false;
         sent += static_cast<size_t>(n);

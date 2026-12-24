@@ -276,7 +276,7 @@ void LuaEmulator::RegisterGsAndTimeTravel(sol::state& lua)
 
     // ttd_file_info(path) - a .ttd file's header, sections and recorded machine,
     // read without loading it: {ok, error | path, file_bytes, ..., machine, sections}
-    lua.set_function("ttd_file_info", [this](sol::this_state ts, const std::string& path) -> sol::object {
+    lua.set_function("ttd_file_info", [](sol::this_state ts, const std::string& path) -> sol::object {
         return StateNodeToLua(ts, TtdScriptValue(ttd::TTDControl(nullptr).Execute({"file-info", {{"path", path}}})));
     });
 

@@ -736,7 +736,7 @@ int Run(const Options& o, std::ostream& out, std::ostream& err)
         if (capture == nullptr || context->pSoundManager == nullptr)
             return fail(kExitIo, "io", "audio capture is not available on this machine");
         analyzers->activate("audiocapture");
-        if (!capture->startStreamCapture(audio, context->pSoundManager->getCoreRate(), 0, AudioSourceType::MasterMix,
+        if (!capture->startStreamCapture(audio, static_cast<uint32_t>(context->pSoundManager->getCoreRate()), 0, AudioSourceType::MasterMix,
                                          error))
             return fail(kExitIo, "io", "cannot write '" + audio + "': " + error);
     }

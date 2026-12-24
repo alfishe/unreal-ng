@@ -19,12 +19,17 @@
 #include <io.h>
 
 
+#ifdef _MSC_VER  // MSVC only: gcc (MinGW) warns on the pragma, the libraries are on its link line
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "iphlpapi.lib")
+#endif
 
 // Platform-specific defines
 #define SOCKET_CLOSE_GRACEFUL 1
 #define SOCKET_ERROR_AGAIN WSAEWOULDBLOCK
+
+// send / recv / select lengths: int on Winsock, size_t on POSIX (a cast to it is explicit on Windows, a no-op on POSIX)
+using SocketLength = int;
 
 #ifndef _WIN32
 // Platform-specific defines for non-Windows
@@ -143,6 +148,7 @@ inline bool setSocketNonBlocking(SOCKET sock)
 
 // UNIX socket type
 typedef int SOCKET;
+using SocketLength = size_t;  // see the Windows branch
 #define INVALID_SOCKET (-1)
 #define SOCKET_ERROR (-1)
 

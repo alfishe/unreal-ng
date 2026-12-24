@@ -680,7 +680,7 @@ void LuaEmulator::RegisterTimeTravelAndWindow(sol::state& lua)
             if (i == 0 && memory.IsBank0ROM())
             {
                 bank["type"] = "ROM";
-                uint8_t romPage = memory.GetROMPage();
+                uint8_t romPage = static_cast<uint8_t>(memory.GetROMPage());
                 bank["page"] = static_cast<int>(romPage);
                 if (rom)
                 {

@@ -95,20 +95,6 @@ static std::shared_ptr<Emulator> getEmulatorOrError(
     return emulator;
 }
 
-/// 409 revoked_by_user when the direct run this call made was cut short because the user took control back from the
-/// automation session (execution arbiter design §6a): the client must stop, not retry. True when it answered
-static bool ReplyIfControlTakenBack(const std::shared_ptr<Emulator>& emulator,
-                                    std::function<void(const HttpResponsePtr&)>& callback)
-{
-    if (!emulator->LastDirectRunAborted())
-        return false;
-    auto resp = HttpResponse::newHttpJsonResponse(webapi_session::RevokedBody());
-    resp->setStatusCode(HttpStatusCode::k409Conflict);
-    addCorsHeaders(resp);
-    callback(resp);
-    return true;
-}
-
 /// 409 "Run-control held by <surface>" when another surface (GDB) holds run control: the one rule for every call
 /// that advances the CPU (debugger additions tdd §5, F5). True when it answered
 static bool RunControlHeldReply(const HttpRequestPtr& req, const std::shared_ptr<Emulator>& emulator,
@@ -2505,7 +2491,7 @@ void EmulatorAPI::getMemoryPage(const HttpRequestPtr& req, std::function<void(co
     }
 
     // Clamp to page boundary (offset <= PAGE_SIZE - 1 here, no underflow)
-    if (offset + len > PAGE_SIZE) len = PAGE_SIZE - offset;
+    if (offset + len > PAGE_SIZE) len = static_cast<unsigned>(PAGE_SIZE - offset);
     // ?cpu=gs / ms: the sound card CPU's own page (CpuView::PageRead)
     if (webapi_cpu::CardPageReply(emulator, req, callback, false, typeStr, pageStr, offset, len)) return;
     

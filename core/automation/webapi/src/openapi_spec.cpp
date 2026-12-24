@@ -121,7 +121,7 @@ void buildSchemas(Json::Value& schemas)
 /// Any changes to API endpoints, parameters, or responses MUST be manually reflected here.
 /// Failure to update this specification will result in documentation being out of sync
 /// with the actual API implementation.
-void EmulatorAPI::getOpenAPISpec(const HttpRequestPtr& req,
+void EmulatorAPI::getOpenAPISpec(const HttpRequestPtr& /*req*/,
                                  std::function<void(const HttpResponsePtr&)>&& callback) const
 {
     Json::Value spec;

@@ -334,7 +334,7 @@ void CLIProcessor::HandlePaging(const ClientSession& session, const std::vector<
     ss << "  #0  0x0000-0x3FFF  ";
     if (memory.IsBank0ROM())
     {
-        uint8_t romPage = memory.GetROMPage();
+        uint8_t romPage = static_cast<uint8_t>(memory.GetROMPage());
         ss << "ROM p" << (int)romPage;
         if (rom)
         {

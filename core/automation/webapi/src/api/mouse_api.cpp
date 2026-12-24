@@ -504,7 +504,7 @@ void EmulatorAPI::mouseWheel(const HttpRequestPtr& req, std::function<void(const
 }
 
 /// @brief POST /api/v1/emulator/{id}/mouse/release_all
-void EmulatorAPI::mouseReleaseAll(const HttpRequestPtr& req,
+void EmulatorAPI::mouseReleaseAll(const HttpRequestPtr& /*req*/,
                                   std::function<void(const HttpResponsePtr&)>&& callback, const std::string& id) const
 {
     DebugMouseManager* mouse = findMouseManager(id, callback);
@@ -593,7 +593,7 @@ void EmulatorAPI::mouseStatus(const HttpRequestPtr& req, std::function<void(cons
 }
 
 /// @brief GET /api/v1/emulator/{id}/mouse/buttons
-void EmulatorAPI::mouseButtonList(const HttpRequestPtr& req,
+void EmulatorAPI::mouseButtonList(const HttpRequestPtr& /*req*/,
                                   std::function<void(const HttpResponsePtr&)>&& callback, const std::string& id) const
 {
     if (!findEmulator(id, callback))

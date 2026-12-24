@@ -224,7 +224,7 @@ void CLIProcessor::ShowPythonHelp(const ClientSession& session)
 #else
 // Python automation is disabled
 
-void CLIProcessor::HandlePython(const ClientSession& session, const std::vector<std::string>& args)
+void CLIProcessor::HandlePython(const ClientSession& session, const std::vector<std::string>& /*args*/)
 {
     std::ostringstream oss;
     oss << "Error: Python automation is not available" << NEWLINE;

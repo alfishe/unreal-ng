@@ -186,6 +186,9 @@ install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/include/
 )
 
 
+# The project's warning flags (cmake/UnrealWarnings.cmake)
+unreal_warnings(${PROJECT_NAME})
+
 # <Diagnostics>
 message(STATUS "<${PROJECT_NAME} diagnostics>")
 message(STATUS "  PROJECT_NAME: ${PROJECT_NAME}")

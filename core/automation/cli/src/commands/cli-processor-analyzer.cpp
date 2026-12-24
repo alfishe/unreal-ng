@@ -201,7 +201,6 @@ void CLIProcessor::HandleBasic(const ClientSession& session, const std::vector<s
             return;
         }
 
-        Keyboard* keyboard = context->pKeyboard;
         Memory* memory = emulator->GetMemory();
         std::stringstream ss;
 

@@ -80,7 +80,7 @@ void CLIProcessor::HandleCapture(const ClientSession& session, const std::vector
     }
 }
 
-void CLIProcessor::HandleCaptureOCR(const ClientSession& session, std::shared_ptr<Emulator> emulator)
+void CLIProcessor::HandleCaptureOCR(const ClientSession& session, std::shared_ptr<Emulator> /*emulator*/)
 {
     // Get emulator ID from EmulatorManager
     auto manager = EmulatorManager::GetInstance();

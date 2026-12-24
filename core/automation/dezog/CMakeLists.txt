@@ -109,4 +109,12 @@ if (BUILD_DEZOG_EMULATOR_HOST AND DEZOG_HAS_CORE)
 endif ()
 
 
+# The project's warning flags (cmake/UnrealWarnings.cmake)
+unreal_warnings(${PROJECT_NAME})
+foreach (target IN ITEMS dezog-test-server dezog-emulator-host)
+    if (TARGET ${target})
+        unreal_warnings(${target})
+    endif ()
+endforeach ()
+
 message("<< <${PROJECT_NAME}>")

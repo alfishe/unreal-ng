@@ -45,4 +45,7 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
     ENABLE_GDB_AUTOMATION
 )
 
+# The project's warning flags (cmake/UnrealWarnings.cmake)
+unreal_warnings(${PROJECT_NAME})
+
 message("<< <${PROJECT_NAME}>")

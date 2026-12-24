@@ -25,7 +25,9 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#pragma comment(lib, "ws2_32.lib")
+#ifdef _MSC_VER
+#pragma comment(lib, "ws2_32.lib")  // MSVC only: gcc warns on the pragma, ws2_32 is on the link line anyway
+#endif
 #else
 #include <netinet/in.h>
 #include <sys/socket.h>

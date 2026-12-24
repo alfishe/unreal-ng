@@ -11,8 +11,11 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#pragma comment(lib, "ws2_32.lib")
+#ifdef _MSC_VER
+#pragma comment(lib, "ws2_32.lib")  // MSVC only: gcc warns on the pragma, ws2_32 is on the link line anyway
+#endif
 using SocketHandle = SOCKET;
+using SendLength = int;  // send()'s length: int on Winsock, size_t on POSIX
 constexpr SocketHandle kInvalidSocket = INVALID_SOCKET;
 #define BRIDGE_CLOSE closesocket
 #define BRIDGE_GET_LAST_ERROR WSAGetLastError()
@@ -24,6 +27,7 @@ constexpr SocketHandle kInvalidSocket = INVALID_SOCKET;
 #include <sys/types.h>
 #include <unistd.h>
 using SocketHandle = int;
+using SendLength = size_t;
 constexpr SocketHandle kInvalidSocket = -1;
 #define BRIDGE_CLOSE close
 #define BRIDGE_GET_LAST_ERROR errno
@@ -163,7 +167,7 @@ bool SendAll(SocketHandle sock, const char* data, size_t length)
     {
         // Chunk to int range; MCP requests are single lines, never near 2 GiB
         size_t remaining = length - sent;
-        int chunk = static_cast<int>(send(sock, data + sent, remaining > 1u << 30 ? 1u << 30 : remaining, 0));
+        int chunk = static_cast<int>(send(sock, data + sent, static_cast<SendLength>(remaining > 1u << 30 ? 1u << 30 : remaining), 0));
         if (chunk <= 0)
         {
             return false;

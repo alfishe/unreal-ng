@@ -52,7 +52,8 @@ Rgb Balance(Size sz, int value, int frame)
     GradV(im, 0, 0, sz.w, sz.h, {10, 10, 30}, {22, 22, 48});
     const int x0 = 130, x1 = sz.w - 130, cx = sz.w / 2, tw = x1 - x0;
     const int ty = 46, th = 24, cy = ty + th / 2;
-    RoundRect(im, x0, ty, tw, th, 6, {8, 8, 16});
+    RoundRect(im, static_cast<float>(x0), static_cast<float>(ty), static_cast<float>(tw), static_cast<float>(th), 6,
+              {8, 8, 16});
     const int len = static_cast<int>(std::abs(value) / 100.f * (tw / 2));
     if (value < 0)
         GradH(im, cx - len, ty + 2, len, th - 4, kBBlue, kBCyan);
@@ -67,9 +68,10 @@ Rgb Balance(Size sz, int value, int frame)
     FillRect(im, cx - 1, ty - 12, 3, th + 24, kBWhite);  // centre mark
     const int kx = cx + value * (tw / 2) / 100;
     const float pulse = 1.f + 0.08f * std::sin(frame * 0.5f);
-    Disc(im, kx, cy, 15 * pulse, {0, 0, 0});
-    Disc(im, kx, cy, 13 * pulse, kBWhite);
-    Disc(im, kx, cy, 8, value == 0 ? kBGreen : (value < 0 ? kBCyan : kBMagenta));
+    const float knobX = static_cast<float>(kx), knobY = static_cast<float>(cy);
+    Disc(im, knobX, knobY, 15 * pulse, {0, 0, 0});
+    Disc(im, knobX, knobY, 13 * pulse, kBWhite);
+    Disc(im, knobX, knobY, 8, value == 0 ? kBGreen : (value < 0 ? kBCyan : kBMagenta));
     TextShadow(im, 38, 30, "L", 7, kBCyan, kBlack);
     TextShadow(im, sz.w - 38 - 30, 30, "R", 7, kBMagenta, kBlack);
     const std::string r = value == 0 ? "CENTER" : sdb::Format("{} {}%", value < 0 ? "LEFT" : "RIGHT", std::abs(value));
@@ -267,16 +269,17 @@ Rgb TtdScene(Size sz, const Ttd& t, int frame)
         TextCentered(im, sz.w / 2, 7, sdb::Format("FRAME {} OF {}", pos, total), 2, kBCyan);
     }
     const Color badge = t.live ? kBGreen : kBMagenta;
-    RoundRect(im, sz.w - 150, 4, 126, 22, 5, badge);
+    RoundRect(im, static_cast<float>(sz.w - 150), 4, 126, 22, 5, badge);
     TextCentered(im, sz.w - 87, 8, !t.badge.empty() ? t.badge : (t.live ? "LIVE" : (t.reverse ? "REVERSE" : "REPLAY")),
                  2, kBlack);
 
     // rail: visited (bright) | recorded but ahead (dim)
-    RoundRect(im, x0 - 3, ty - 3, tw + 6, th + 6, 8, {30, 30, 52});
+    RoundRect(im, static_cast<float>(x0 - 3), static_cast<float>(ty - 3), static_cast<float>(tw + 6),
+              static_cast<float>(th + 6), 8, {30, 30, 52});
     GradH(im, x0, ty, frameX(pos) - x0, th, {20, 40, 140}, kBCyan);
     GradH(im, frameX(pos), ty, x1 - frameX(pos), th, {20, 24, 48}, {28, 34, 70});
-    for (int f : t.hits)
-        Disc(im, frameX(f), ty + th / 2, 4, kBMagenta);  // watch / exception hits
+    for (int f : t.hits)  // watch / exception hits
+        Disc(im, static_cast<float>(frameX(f)), static_cast<float>(ty + th / 2), 4, kBMagenta);
     for (int f : t.checkpoints)
     {  // snapshot checkpoints
         const float cx = static_cast<float>(frameX(f));
@@ -286,7 +289,7 @@ Rgb TtdScene(Size sz, const Ttd& t, int frame)
     for (int f : t.breakpoints)
     {  // breakpoints
         FillRect(im, frameX(f) - 1, ty, 3, th, kBRed);
-        Disc(im, frameX(f), ty + th + 8, 4, kBRed);
+        Disc(im, static_cast<float>(frameX(f)), static_cast<float>(ty + th + 8), 4, kBRed);
     }
     // cursor with pulsing glow
     const int cx = frameX(pos);
@@ -343,7 +346,7 @@ Rgb Registers(Size sz, const std::vector<Reg>& regs, int flags, int tileW, int f
         Text(t, 10, 8, Clip(r.name, 3), 3, pal[i % 6]);
         if (changed)
         {
-            RoundRect(t, tileW - 62, 8, 52, 18, 4, kBYellow);
+            RoundRect(t, static_cast<float>(tileW - 62), 8, 52, 18, 4, kBYellow);
             TextCentered(t, tileW - 36, 12, "NEW", 2, kBlack);
         }
         const std::string hex = sdb::Format("{:04X}", r.value & 0xFFFF);
@@ -396,7 +399,7 @@ Rgb Disasm(Size sz, const std::vector<AsmLine>& lines, int pc, const std::vector
         Text(im, codeW + 40, 50, std::to_string(tstates), 2, kBCyan);
     }
     const bool atBp = std::find(bps.begin(), bps.end(), pcAddr) != bps.end();
-    RoundRect(im, codeW + 18, 72, panelW - 36, 22, 5,
+    RoundRect(im, static_cast<float>(codeW + 18), 72, static_cast<float>(panelW - 36), 22, 5,
               atBp ? (frame % 8 < 4 ? kBRed : Color{150, 0, 0}) : Color{30, 34, 70});
     TextCentered(im, codeW + panelW / 2, 77, atBp ? "BREAKPOINT" : "STEPPING", 2, kBWhite);
     return im;
@@ -421,7 +424,8 @@ Rgb Memory(Size sz, int addr, const std::vector<int>& bytes, const std::vector<i
             const int x = 76 + c * 36;
             if (h)
             {
-                RoundRect(im, x - 3, y + 1, 34, 20, 3, frame % 6 < 3 ? kBRed : Color{150, 0, 0});
+                RoundRect(im, static_cast<float>(x - 3), static_cast<float>(y + 1), 34, 20, 3,
+                          frame % 6 < 3 ? kBRed : Color{150, 0, 0});
             }
             Text(im, x, y + 5, have ? sdb::Format("{:02X}", bytes[idx] & 0xFF) : "--", 2,
                  h ? kBWhite : (have ? kBWhite : kGrey));
@@ -450,8 +454,10 @@ Rgb CallStack(Size sz, const std::vector<Frame>& fr, int cur, int frame)
     {
         const int x = x0 + i * (bw + gap);
         const bool top = i == 0, is = i == cur;
-        RoundRect(im, x, y, bw, bh, 10, is ? kBYellow : (top ? Color{40, 90, 200} : Color{40, 44, 76}));
-        RoundRect(im, x + 3, y + 3, bw - 6, bh - 6, 8, is ? Color{70, 60, 0} : Color{14, 16, 34});
+        RoundRect(im, static_cast<float>(x), static_cast<float>(y), static_cast<float>(bw), static_cast<float>(bh), 10,
+                  is ? kBYellow : (top ? Color{40, 90, 200} : Color{40, 44, 76}));
+        RoundRect(im, static_cast<float>(x + 3), static_cast<float>(y + 3), static_cast<float>(bw - 6),
+                  static_cast<float>(bh - 6), 8, is ? Color{70, 60, 0} : Color{14, 16, 34});
         TextCentered(im, x + bw / 2, y + 10, sdb::Format("{:04X}", fr[i].addr & 0xFFFF), 4, is ? kBYellow : kBWhite);
         TextCentered(im, x + bw / 2, y + 46, Clip(fr[i].name, 10), 2, is ? kBWhite : kBCyan);
         if (i + 1 < static_cast<int>(fr.size()) && i < 4)

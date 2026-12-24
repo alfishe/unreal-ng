@@ -15,7 +15,7 @@ void TargetResolver::Resolve(const std::string& target, IApiCaller& caller, Reso
     {
         // Explicit id — validate it against the running instances
         caller.Call("GET", "/api/v1/emulator/" + target, nullptr,
-                    [target, done](int status, Json::Value body) {
+                    [target, done](int status, Json::Value /*body*/) {
                         if (status == 200)
                         {
                             done(true, target);

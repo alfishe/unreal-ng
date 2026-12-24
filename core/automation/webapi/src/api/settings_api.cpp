@@ -55,7 +55,7 @@ Json::Value AllowedJson(const std::string& name)
 
 /// @brief GET /api/v1/emulator/{id}/settings
 /// @brief Get all settings for an emulator
-void EmulatorAPI::getSettings(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::getSettings(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                               const std::string& id) const
 {
     auto manager = EmulatorManager::GetInstance();
@@ -145,7 +145,7 @@ void EmulatorAPI::getSettings(const HttpRequestPtr& req, std::function<void(cons
 
 /// @brief GET /api/v1/emulator/{id}/settings/{name}
 /// @brief Get a specific setting value
-void EmulatorAPI::getSetting(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& callback,
+void EmulatorAPI::getSetting(const HttpRequestPtr& /*req*/, std::function<void(const HttpResponsePtr&)>&& callback,
                              const std::string& id, const std::string& name) const
 {
     auto manager = EmulatorManager::GetInstance();
