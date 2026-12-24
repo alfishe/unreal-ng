@@ -462,6 +462,51 @@ void DrawVisibleLine(EveChip& chip, uint32_t screenLine)
     RememberLine(chip, screenLine, run.fromPlan);
 }
 
+// A line of a frame left undrawn (EveSetFrameDrop): the chip ends up as drawing it would leave it, with nothing put
+// out - its frame buffer row, kept-line record and step signature stay those of the last frame drawn. The handles
+// become what the recorded walk leaves when the walk holds (as a kept line's); else, and on the lines of REG_TAG and
+// REG_TOUCH_TAG, the line is run into the line buffers (it may record the walk). Its cost is not measured.
+void SkipLine(EveChip& chip, uint32_t screenLine, uint32_t logicalLine)
+{
+    if (screenLine < kMaxLines)
+        chip.lineCosts[screenLine].valid = 0;
+    if (kLinePlanUsable && chip.linePlanEnabled && !TagLineAt(chip, logicalLine) &&
+        PlanMatches(chip, *chip.linePlan))
+    {
+        std::memcpy(chip.state.handles, chip.linePlan->endHandles, sizeof(chip.state.handles));
+        return;
+    }
+    LineRun run;
+    PrepareRun(chip, run, logicalLine, screenLine == 0);
+    ExecuteLine<LineMode::Draw>(run);
+    if constexpr (kContextReset != ContextReset::PerLine)
+        chip.state.context = run.ctx;
+    UpdateTag(chip, run, logicalLine);
+}
+
+// The lines of a frame left undrawn up to `due` (a portrait frame: every logical line at its first catch-up)
+void SkipLinesTo(EveChip& chip, uint32_t due)
+{
+    if (Portrait(chip))
+    {
+        if (chip.drawnLines == 0 && due > 0)
+        {
+            const uint32_t logicalLines = RegGet(chip, Reg::Hsize) < kMaxLines ? RegGet(chip, Reg::Hsize) : kMaxLines;
+            for (uint32_t line = 0; line < logicalLines; ++line)
+                SkipLine(chip, line, line);
+        }
+        if (chip.drawnLines < due)
+            chip.drawnLines = due;
+        return;
+    }
+    while (chip.drawnLines < due)
+    {
+        const uint32_t screenLine = chip.drawnLines++;
+        bool mirrorX = false;
+        SkipLine(chip, screenLine, LogicalLine(chip, screenLine, mirrorX));
+    }
+}
+
 
 } // namespace
 
@@ -1761,6 +1806,11 @@ void DrawLinesTo(EveChip& chip, uint32_t due, bool draw)
             chip.drawnLines = due;
         return;
     }
+    if (chip.frameSkipped)
+    {
+        SkipLinesTo(chip, due);
+        return;
+    }
     if (Portrait(chip))
     {
         // Portrait frames are drawn whole and transposed: no screen line is kept
@@ -1811,10 +1861,29 @@ void DrawLinesTo(EveChip& chip, uint32_t due, bool draw)
     }
 }
 
+// Whether the frame starting now is left undrawn (EveSetFrameDrop)
+bool SkipFrame(EveChip& chip)
+{
+    switch (chip.frameDrop)
+    {
+    case EVE_DROP_WHEN_BEHIND:
+        return chip.asyncDrawing && AsyncRendererBehind(chip);
+    case EVE_DRAW_REQUESTED:
+    {
+        const bool requested = chip.frameRequested;
+        chip.frameRequested = false;
+        return !requested;
+    }
+    default:
+        return false;
+    }
+}
+
 void FrameStart(EveChip& chip)
 {
     chip.drawnLines = 0;
     chip.overflowLines = 0;
+    chip.frameSkipped = SkipFrame(chip);
     if (chip.asyncDrawing)
         AsyncFrameStart(chip);
 }

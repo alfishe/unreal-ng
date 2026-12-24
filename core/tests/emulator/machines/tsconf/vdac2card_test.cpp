@@ -307,6 +307,44 @@ TEST_F(Vdac2Card_Test, MonitorShowsTheFt812PictureWhileMselIsSet)
     EXPECT_EQ(&screen->GetFramebufferDescriptor(), &screen->GetNativeFramebufferDescriptor());
 }
 
+/// Turbo with the drawing on the renderer thread: the frames the renderer is behind on are left undrawn (the
+/// emulation does not wait for it), the drawn ones are still presented; out of turbo, or measuring every frame,
+/// every frame is drawn. How many are drawn depends on the host's load: a frame starting while two drawn frames
+/// are unfinished is left undrawn, so at least one of the frames run (or one queued before) is presented
+TEST_F(Vdac2Card_Test, TurboLeavesFramesUndrawnWhileTheRendererIsBehind)
+{
+    constexpr uint64_t kFramesLatched = 1;
+    Screen* screen = _context->pScreen;
+    ASSERT_NE(screen, nullptr);
+
+    Boot();
+    StartSmallScanWithSwapInterrupt();
+    _decoder->WriteRegister(TsConfReg::VConfig, kMsel);
+    Tick(TsConfEngine::kFrameTacts - _position);
+    ASSERT_TRUE(Card()->IsShowing());
+    ASSERT_TRUE(Card()->DrawingOnThread());
+    EXPECT_FALSE(Card()->DroppingWhenBehind()) << "every frame drawn at normal speed";
+
+    _context->config.turbo_mode = true;
+    const uint64_t before = Card()->LatchedFrames();
+    Tick(4 * kSmallFrameTacts);
+    Read32(kRegId);  // any access brings the chip to now
+    EXPECT_TRUE(Card()->DroppingWhenBehind());
+    EXPECT_TRUE(TestWait::For([&] { return Card()->LatchedFrames() >= before + kFramesLatched; }))
+        << "frames left undrawn never leave the monitor without the drawn ones";
+
+    Card()->SetMeasureAlways(true);
+    Tick(1);
+    Read32(kRegId);
+    EXPECT_FALSE(Card()->DroppingWhenBehind()) << "measure-always measures every frame";
+    Card()->SetMeasureAlways(false);
+
+    _context->config.turbo_mode = false;
+    Tick(1);
+    Read32(kRegId);
+    EXPECT_FALSE(Card()->DroppingWhenBehind());
+}
+
 /// A capture started on a running chip replays into a fresh chip: the state
 /// record restores it, then every byte's answer and every frame count match
 /// (vdac2-test-corpus.md §4)

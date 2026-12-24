@@ -183,6 +183,25 @@ void EveFramesBarrierTo(EveChip* chip, uint64_t frameEnds);
 /* Frame ends queued for the renderer since asynchronous drawing started (0 when off) */
 uint64_t EveQueuedFrameEnds(const EveChip* chip);
 
+/* Frames left undrawn. A frame the host will not show need not be drawn: its colour pixels never reach the frame
+   buffer (which keeps the last frame drawn), while everything else the drawing does happens as it would - the
+   bitmap handles, REG_TAG and the touch's tag (their lines are drawn, without putting them out), INT_TAG. Its line
+   costs and frame metrics read valid = 0 (as with EveSetOutput drawing = 0); onFrame gets drawn = 0. The frames
+   that are drawn are exactly the frames of EVE_DRAW_EVERY_FRAME.
+   EVE_DROP_WHEN_BEHIND: with EveSetAsyncDrawing on, a frame starting while the renderer still has two drawn frames
+   to finish is not drawn (a host running faster than the renderer draws: turbo, fast forward); a frame that is not
+   drawn does not hold the producer back. Without the renderer every frame is drawn.
+   EVE_DRAW_REQUESTED: only a frame starting after EveRequestFrame is drawn (one request, one frame), with or
+   without the renderer. */
+typedef enum EveFrameDrop
+{
+    EVE_DRAW_EVERY_FRAME = 0,
+    EVE_DROP_WHEN_BEHIND = 1,
+    EVE_DRAW_REQUESTED = 2
+} EveFrameDrop;
+void EveSetFrameDrop(EveChip* chip, EveFrameDrop drop);
+void EveRequestFrame(EveChip* chip);
+
 /* Sound: the mix of the sound effect (REG_SOUND, REG_PLAY, REG_VOL_SOUND) and the sample
    playback (REG_PLAYBACK_*, REG_VOL_PB) as signed 16-bit mono samples at
    EVE_AUDIO_SAMPLE_RATE, made as time moves. Off until the host gives a capacity in samples

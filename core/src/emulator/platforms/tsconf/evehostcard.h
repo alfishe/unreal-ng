@@ -169,6 +169,8 @@ public:
     uint64_t LatchedFrames() const { return _latchedFrames.load(); }
     /// The chip draws on its renderer thread now (Params::drawThread, not while capturing or in a TTD replay)
     bool DrawingOnThread() const { return _async; }
+    /// Frames left undrawn while the renderer is behind (turbo: DropWhenBehindWanted)
+    bool DroppingWhenBehind() const { return _dropWhenBehind; }
     /// Threads drawing the FT812's lines (Params::drawThreads, or the count chosen by the host's cores)
     uint32_t DrawThreads() const { return _drawThreads; }
 
@@ -334,6 +336,10 @@ private:
     /// (it hashes the frame buffer at the frame event) and a TTD replay (it composes pictures from it)
     bool AsyncWanted() const;
     void ConfigureAsync();
+    /// Turbo with the renderer on: the frames that start while the renderer is behind are left undrawn
+    /// (EVE_DROP_WHEN_BEHIND) and OnFrameEnd does not wait for it, so the drawing does not hold the emulation back.
+    /// Not for a capture, a TTD replay (both draw on this thread) or measure-always (it measures every frame)
+    bool DropWhenBehindWanted() const;
     /// The renderer finished a frame (on its thread): present it as OnChipFrame does
     static void OnRendererFrame(void* user, uint64_t frame, int drawn);
 
@@ -373,20 +379,26 @@ private:
     /// The renderer's frame ends queued at the previous machine frame end: OnFrameEnd waits for those only, so the
     /// renderer draws the frames of the machine frame just run while the next one runs (MainLoop::Park settles all)
     uint64_t _frameEndsAtLastEnd = 0;
+    bool _dropWhenBehind = false;  // EveSetFrameDrop(EVE_DROP_WHEN_BEHIND) is set (DropWhenBehindWanted)
     static void SettleFrames(void* card);
     /// Screen::CatchUpExternalPicture: the picture of this moment, the FT812 frame in flight drawn up to the CPU
     static void CatchUpPicture(void* card);
     std::atomic<bool> _asyncPresent{false};  // _showing as of the last output setup, for the renderer
     // Where in the machine's time each FT812 frame ended, by its EveCompletedFrames count: written on the emulation
     // thread before the chip steps that end it (so before the frame end is queued), read by the renderer. The
-    // renderer is at most a few frames behind (the library's frames-ahead limit), well inside the ring. Raw values
-    // (a store each per write: it runs at every advance); the renderer divides
+    // renderer is at most a few frames behind (the library's frames-ahead limit), well inside the ring; with frames
+    // left undrawn in turbo, at most kTurboFramesBehind plus one machine frame's (OnFrameEnd). Raw values (a store
+    // each per write: it runs at every advance); the renderer divides
     struct FrameStamp
     {
         std::atomic<uint64_t> frameNumber{0};
         std::atomic<uint64_t> position{0};  // Z80::t (low 32 bits) and the machine frame's length (high 32 bits)
     };
-    static constexpr size_t kFrameStamps = 8;
+    static constexpr size_t kFrameStamps = 64;
+    /// Frame ends the renderer may be behind at a machine frame end while frames are left undrawn (turbo): far more
+    /// than it is behind at any emulation speed (the library holds the producer back after two drawn frames, and
+    /// the frames it leaves undrawn are cheap), half the stamps' ring
+    static constexpr uint64_t kTurboFramesBehind = kFrameStamps / 2;
     FrameStamp _frameStamps[kFrameStamps];
 
     // [VDAC2] CaptureFile: the bus traffic as an .evr replay stream; while

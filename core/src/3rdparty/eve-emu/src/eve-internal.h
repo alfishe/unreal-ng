@@ -968,6 +968,12 @@ struct EveChip
     uint32_t heightCapacity;
     int drawing;
 
+    // Frames left undrawn (EveSetFrameDrop): the policy, a host's pending request (EVE_DRAW_REQUESTED) and the
+    // decision for the frame in flight, made at its start (a shadow takes it with the frame start)
+    uint8_t frameDrop = 0;
+    bool frameRequested = false;
+    bool frameSkipped = false;
+
     // Drawing on the renderer thread (eve-async.cpp, EveSetAsyncDrawing): the chip queues what it would draw,
     // a shadow chip draws it. Declared last: the renderer stops before anything else goes
     EveConfig config;                      // as created: the shadow is made from it
@@ -1176,6 +1182,8 @@ void AsyncCatchUpPoint(EveChip& chip);
 void AsyncTakeTouchLooks(EveChip& chip);
 void AsyncFrameStart(EveChip& chip);
 void AsyncFrameEnd(EveChip& chip);
+// The renderer still has as many drawn frames to finish as the producer may run ahead (EVE_DROP_WHEN_BEHIND)
+bool AsyncRendererBehind(const EveChip& chip);
 void AsyncSwapped(EveChip& chip, bool changed);
 // The drawing state is stale (DrawingInvalidate): the next operation carries all of RAM_G and the list
 void AsyncInvalidate(EveChip& chip);
