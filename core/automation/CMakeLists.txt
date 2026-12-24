@@ -11,6 +11,9 @@ message(">> <${PROJECT_NAME}>")
 # Set paths
 get_filename_component(ROOT_DIR ../../ ABSOLUTE BASE_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set (DATA_PATH ${ROOT_DIR}/data)
+# unreal_warnings() for the planes below: included here too, unreal-qt and unreal-videowall add this directory from
+# roots of their own
+include(${ROOT_DIR}/cmake/UnrealWarnings.cmake)
 
 option(ENABLE_AUTOMATION "Allow automation" ON)
 # Define options for each automation module

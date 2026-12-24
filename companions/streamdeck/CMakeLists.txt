@@ -10,6 +10,7 @@
 set(SD_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(SD_3RDPARTY ${SD_DIR}/3rdparty)
 
+include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/UnrealWarnings.cmake)
 set(SD_WARNINGS ${UNREAL_WARNINGS})  # the project's (cmake/UnrealWarnings.cmake): MSVC /W3 too
 
 # Windows 10 API level for the whole companion: cpp-httplib refuses anything lower, and MinGW's headers default to

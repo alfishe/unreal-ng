@@ -5,6 +5,8 @@
 #                (CMP0092), so without this MSVC builds at its default /W1
 # Third-party code keeps its own level: call this for our targets only, never for a vendored library's.
 # docs/guidelines/cross-platform-compatibility.md#warning-levels
+# Every CMakeLists that calls it includes this file itself (unreal-qt and unreal-videowall are roots of their own);
+# including it again only sets the same list and function again.
 
 set(UNREAL_WARNINGS)
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU")

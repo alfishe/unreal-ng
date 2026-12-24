@@ -398,6 +398,11 @@ taking them from the master cache (97 misses before, 14 after, MinGW). Keep chec
 - **A header edited while a build runs**: objects compiled from the old header get a newer mtime and ninja never
   rebuilds them (struct layout mismatch, garbage reads). A test that passes on a clean build of the same base but fails
   here: `touch` the edited headers and rebuild.
+- **A CMake change green here, red in CI's build-linux**: `unreal-qt/CMakeLists.txt` and
+  `unreal-videowall/CMakeLists.txt` are roots of their own (build-linux configures `unreal-qt/` for core-tests), so
+  a module or function the top-level CMakeLists.txt includes does not exist there ("Unknown CMake command
+  unreal_warnings", 2026-12-24). A `cmake/` module is included by the CMakeLists that uses it; before landing a CMake
+  change, configure those roots too (`cd unreal-qt && cmake -B ../cmake-build-qtroot -G Ninja -DTESTS=ON`).
 - Distrust a baseline built after failed configures (a worktree once produced an `unreal-qt-tests` binary that crashed
   in `TrafficWindow_Test`); rebuild clean before comparing.
 - Before / after comparisons of the test suite: run `core-tests` in shards with `--gtest_output=json` per shard and diff

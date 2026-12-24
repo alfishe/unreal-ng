@@ -31,6 +31,7 @@ set_target_properties(unreal-runner PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE
 add_dependencies(unreal-runner runtime-data)
 
 # The project's warning flags (cmake/UnrealWarnings.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/UnrealWarnings.cmake)
 unreal_warnings(unreal-runner-lib unreal-runner)
 
 # The tests (apps/unreal-runner/tests): core/tests calls this once gtest exists, as for the other side test binaries
