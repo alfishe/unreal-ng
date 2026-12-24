@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <initializer_list>
 #include <memory>
+#include <type_traits>
 
 namespace EveLib
 {
@@ -551,6 +552,36 @@ void BlendDefault(LineRun& run, int32_t x, uint32_t rgba)
     }
 }
 
+// A 16-bit direct format's texel by its table; a run of consecutive texels (a span drawn at
+// one texel per pixel) by Simd::Decode16, the same values when channels widen by repeating
+// their bits
+struct Fetch16
+{
+    const uint8_t* row;
+    const uint32_t* table;
+    Simd::Format16 format;
+    uint32_t operator()(uint32_t u) const
+    {
+        return table[row[2 * u] | (static_cast<uint32_t>(row[2 * u + 1]) << kBitsPerByte)];
+    }
+    static constexpr bool kDecodesRuns = kExpandByReplication;
+    void Run(uint32_t* out, uint32_t u, uint32_t count) const { Simd::Decode16(out, row + 2 * u, count, format); }
+};
+
+// x' advancing one texel per pixel (A = 1.0 in the span's 1/256 texel steps)
+constexpr int64_t kOneTexelStep = int64_t{1} << kFixedShift;
+
+template <typename Fetch, typename = void>
+struct DecodesRuns
+{
+    static constexpr bool value = false;
+};
+template <typename Fetch>
+struct DecodesRuns<Fetch, std::enable_if_t<Fetch::kDecodesRuns>>
+{
+    static constexpr bool value = true;
+};
+
 // The texels of a span: x' starts at sx and steps by a (1/256 texel) per pixel; BORDER
 // leaves texels outside [0, width) transparent, REPEAT wraps them as the general path does
 template <typename Fetch>
@@ -582,6 +613,16 @@ void DecodeSpanWith(uint32_t* out, uint32_t count, int64_t sx, int64_t a, int32_
                     const int64_t limit = base * (int64_t{1} << kFixedShift); // lowest sx of the piece
                     n = std::min<uint64_t>(n, static_cast<uint64_t>((sx - limit) / -a + 1));
                 }
+                if constexpr (DecodesRuns<Fetch>::value)
+                {
+                    if (a == kOneTexelStep)
+                    {
+                        fetch.Run(out + i, static_cast<uint32_t>((sx >> kFixedShift) - base), static_cast<uint32_t>(n));
+                        i += static_cast<uint32_t>(n);
+                        sx += a * static_cast<int64_t>(n);
+                        continue;
+                    }
+                }
                 for (const uint32_t end = i + static_cast<uint32_t>(n); i < end; ++i, sx += a)
                     out[i] = fetch(static_cast<uint32_t>((sx >> kFixedShift) - base));
             }
@@ -607,6 +648,14 @@ void DecodeSpanWith(uint32_t* out, uint32_t count, int64_t sx, int64_t a, int32_
     while (end > begin && !inside(end - 1))
         out[--end] = 0;
     sx += a * static_cast<int64_t>(begin);
+    if constexpr (DecodesRuns<Fetch>::value)
+    {
+        if (a == kOneTexelStep && begin < end)
+        {
+            fetch.Run(out + begin, static_cast<uint32_t>(sx >> kFixedShift), end - begin);
+            return;
+        }
+    }
     for (uint32_t i = begin; i < end; ++i, sx += a)
         out[i] = fetch(static_cast<uint32_t>(sx >> kFixedShift));
 }
@@ -659,7 +708,10 @@ void WithRowFetch(LineRun& run, const BitmapHandle& h, const uint8_t* row, Sink 
     }
     if (const uint32_t* table16 = TableFor(h.format))
     {
-        sink([row, table16](uint32_t u) { return table16[row[2 * u] | (static_cast<uint32_t>(row[2 * u + 1]) << kBitsPerByte)]; });
+        const Simd::Format16 format = h.format == kFormatArgb4    ? Simd::Format16::Argb4
+                                      : h.format == kFormatRgb565 ? Simd::Format16::Rgb565
+                                                                  : Simd::Format16::Argb1555;
+        sink(Fetch16{row, table16, format});
         return;
     }
     if (const uint32_t* table8 = ByteTableFor(h.format))

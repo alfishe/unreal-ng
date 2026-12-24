@@ -63,8 +63,8 @@ uint8_t Saturate(uint32_t value)
     return static_cast<uint8_t>(value > kChannelMax ? kChannelMax : value);
 }
 
-// The blends a span takes in a tight loop when no test can reject a pixel; false for the
-// others (the general loop then runs). Exact: Multiply(x, 255) == x and Multiply(x, 0) == 0
+// The blends of a span when no test can reject a pixel (every pair of factors with
+// Multiply's rounding); false otherwise (the general loop then runs). Exact: Multiply(x, 255) == x and Multiply(x, 0) == 0
 bool BlendSpanFast(LineRun& run, int32_t first, const uint32_t* rgba, uint32_t count)
 {
     const GraphicsContext& ctx = run.ctx;
@@ -109,6 +109,11 @@ bool BlendSpanFast(LineRun& run, int32_t first, const uint32_t* rgba, uint32_t c
                     if (ctx.colorMask & mask[c])
                         dst[c] = static_cast<uint8_t>((rgba[i] >> shift[c]) & kChannelMax);
         }
+    }
+    else if (kMultiplyRoundDiv255)
+    {
+        // Any other pair of factors: per channel min(src x sf + dst x df, 255)
+        Simd::BlendFactors(dst, rgba, count, src, dstFactor, ctx.colorMask);
     }
     else
         return false;
@@ -187,7 +192,7 @@ void ShadeSpan(LineRun& run, int32_t first, const uint32_t* rgba, uint32_t count
     }
 #endif
     const uint8_t mask[kChannels] = {kMaskRed, kMaskGreen, kMaskBlue, kMaskAlpha};
-    // SIMD-CANDIDATE: the blend of a span, four channels per pixel.
+    // Per pixel: an alpha test or the stencil can reject pixels (otherwise BlendSpanFast).
     for (uint32_t i = 0; i < count; ++i)
     {
         const int32_t x = first + static_cast<int32_t>(i);

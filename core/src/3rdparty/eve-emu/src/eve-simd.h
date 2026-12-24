@@ -187,8 +187,252 @@ inline void BlendSrcAlpha(uint8_t* dst, const uint32_t* texels, uint32_t count)
     }
 }
 
-/// floor(t / 255) for t <= 65152 is (t + 1 + (t >> 8)) >> 8: the rounded 8-bit product of
-/// Multiply ((x * y + 127) / 255) without a division
+/// The 16-bit direct formats Decode16 reads
+enum class Format16 : uint8_t
+{
+    Argb4,
+    Rgb565,
+    Argb1555
+};
+
+/// `count` consecutive 16-bit texels (little-endian, from `row`) to packed texels (R in
+/// bits 31..24, G 23..16, B 15..8, A 7..0), each channel widened by repeating its bits
+/// (4 bits: x * 17; 5: x << 3 | x >> 2; 6: x << 2 | x >> 4; 1: 0 or 255; no alpha: 255)
+inline void Decode16(uint32_t* out, const uint8_t* row, uint32_t count, Format16 format)
+{
+    constexpr uint32_t kShift4 = 4, kShift5Up = 3, kShift5Down = 2, kShift6Up = 2, kShift6Down = 4;
+    constexpr uint32_t kMask4 = 0xF, kMask5 = 0x1F, kMask6 = 0x3F, kTopBit = 0x8000, kOpaque = 0xFF;
+    uint32_t i = 0;
+#if defined(EVE_SIMD_NEON)
+    const uint16x8_t m4 = vdupq_n_u16(kMask4), m5 = vdupq_n_u16(kMask5), m6 = vdupq_n_u16(kMask6);
+    for (; i + 8 <= count; i += 8)
+    {
+        const uint16x8_t v = vreinterpretq_u16_u8(vld1q_u8(row + 2 * i));
+        uint16x8_t r, g, b, a;
+        if (format == Format16::Argb4)
+        {
+            a = vshrq_n_u16(v, 12);
+            r = vandq_u16(vshrq_n_u16(v, 8), m4);
+            g = vandq_u16(vshrq_n_u16(v, 4), m4);
+            b = vandq_u16(v, m4);
+            a = vsliq_n_u16(a, a, kShift4);
+            r = vsliq_n_u16(r, r, kShift4);
+            g = vsliq_n_u16(g, g, kShift4);
+            b = vsliq_n_u16(b, b, kShift4);
+        }
+        else
+        {
+            const bool is565 = format == Format16::Rgb565;
+            r = is565 ? vshrq_n_u16(v, 11) : vandq_u16(vshrq_n_u16(v, 10), m5);
+            g = is565 ? vandq_u16(vshrq_n_u16(v, 5), m6) : vandq_u16(vshrq_n_u16(v, 5), m5);
+            b = vandq_u16(v, m5);
+            r = vorrq_u16(vshlq_n_u16(r, kShift5Up), vshrq_n_u16(r, kShift5Down));
+            b = vorrq_u16(vshlq_n_u16(b, kShift5Up), vshrq_n_u16(b, kShift5Down));
+            g = is565 ? vorrq_u16(vshlq_n_u16(g, kShift6Up), vshrq_n_u16(g, kShift6Down))
+                      : vorrq_u16(vshlq_n_u16(g, kShift5Up), vshrq_n_u16(g, kShift5Down));
+            a = is565 ? vdupq_n_u16(kOpaque) : vtstq_u16(v, vdupq_n_u16(kTopBit));
+        }
+        // Bytes in memory A, B, G, R per texel
+        uint8x8x4_t t;
+        t.val[0] = vmovn_u16(a);
+        t.val[1] = vmovn_u16(b);
+        t.val[2] = vmovn_u16(g);
+        t.val[3] = vmovn_u16(r);
+        vst4_u8(reinterpret_cast<uint8_t*>(out + i), t);
+    }
+#elif defined(EVE_SIMD_SSE2)
+    const __m128i m4 = _mm_set1_epi16(kMask4), m5 = _mm_set1_epi16(kMask5), m6 = _mm_set1_epi16(kMask6);
+    const __m128i lowByte = _mm_set1_epi16(kOpaque);
+    for (; i + 8 <= count; i += 8)
+    {
+        const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(row + 2 * i));
+        __m128i r, g, b, a;
+        if (format == Format16::Argb4)
+        {
+            a = _mm_srli_epi16(v, 12);
+            r = _mm_and_si128(_mm_srli_epi16(v, 8), m4);
+            g = _mm_and_si128(_mm_srli_epi16(v, 4), m4);
+            b = _mm_and_si128(v, m4);
+            a = _mm_or_si128(a, _mm_slli_epi16(a, kShift4));
+            r = _mm_or_si128(r, _mm_slli_epi16(r, kShift4));
+            g = _mm_or_si128(g, _mm_slli_epi16(g, kShift4));
+            b = _mm_or_si128(b, _mm_slli_epi16(b, kShift4));
+        }
+        else
+        {
+            const bool is565 = format == Format16::Rgb565;
+            r = is565 ? _mm_srli_epi16(v, 11) : _mm_and_si128(_mm_srli_epi16(v, 10), m5);
+            g = _mm_and_si128(_mm_srli_epi16(v, 5), is565 ? m6 : m5);
+            b = _mm_and_si128(v, m5);
+            r = _mm_or_si128(_mm_slli_epi16(r, kShift5Up), _mm_srli_epi16(r, kShift5Down));
+            b = _mm_or_si128(_mm_slli_epi16(b, kShift5Up), _mm_srli_epi16(b, kShift5Down));
+            g = is565 ? _mm_or_si128(_mm_slli_epi16(g, kShift6Up), _mm_srli_epi16(g, kShift6Down))
+                      : _mm_or_si128(_mm_slli_epi16(g, kShift5Up), _mm_srli_epi16(g, kShift5Down));
+            a = is565 ? lowByte : _mm_and_si128(_mm_srai_epi16(v, 15), lowByte);
+        }
+        // Per texel: the low 16 bits A | B << 8, the high G | R << 8
+        const __m128i ab = _mm_or_si128(a, _mm_slli_epi16(b, 8));
+        const __m128i gr = _mm_or_si128(g, _mm_slli_epi16(r, 8));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + i), _mm_unpacklo_epi16(ab, gr));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + i + 4), _mm_unpackhi_epi16(ab, gr));
+    }
+#endif
+    for (; i < count; ++i)
+    {
+        const uint32_t v = row[2 * i] | (static_cast<uint32_t>(row[2 * i + 1]) << 8);
+        uint32_t r, g, b, a;
+        if (format == Format16::Argb4)
+        {
+            a = v >> 12;
+            r = (v >> 8) & kMask4;
+            g = (v >> 4) & kMask4;
+            b = v & kMask4;
+            a |= a << kShift4;
+            r |= r << kShift4;
+            g |= g << kShift4;
+            b |= b << kShift4;
+        }
+        else
+        {
+            const bool is565 = format == Format16::Rgb565;
+            r = is565 ? v >> 11 : (v >> 10) & kMask5;
+            b = v & kMask5;
+            r = (r << kShift5Up) | (r >> kShift5Down);
+            b = (b << kShift5Up) | (b >> kShift5Down);
+            if (is565)
+            {
+                g = (v >> 5) & kMask6;
+                g = (g << kShift6Up) | (g >> kShift6Down);
+            }
+            else
+            {
+                g = (v >> 5) & kMask5;
+                g = (g << kShift5Up) | (g >> kShift5Down);
+            }
+            a = is565 || (v & kTopBit) ? kOpaque : 0;
+        }
+        out[i] = (r << 24) | (g << 16) | (b << 8) | a;
+    }
+}
+
+/// A blend with any pair of factors (the BLEND_FUNC codes: 0 ZERO, 1 ONE, 2 SRC_ALPHA,
+/// 3 DST_ALPHA, 4 ONE_MINUS_SRC_ALPHA, 5 ONE_MINUS_DST_ALPHA, others ZERO) of `count` texels
+/// onto pixels R, G, B, A at `dst`, on the channels COLOR_MASK lets through (`channels`: 8 R,
+/// 4 G, 2 B, 1 A): min(src x sf + dst x df, 255) per channel with the rounded products
+/// (x * y + 127) / 255; both factors from the source alpha and the destination alpha before
+/// the write
+// A channel's full value (outside BlendFactors: MSVC will not use a local constant in a
+// lambda that captures nothing)
+constexpr uint32_t kBlendChannelMax = 255;
+
+inline void BlendFactors(uint8_t* dst, const uint32_t* texels, uint32_t count, uint8_t srcFactor, uint8_t dstFactor,
+                         uint8_t channels)
+{
+    constexpr uint32_t kMax = kBlendChannelMax;
+    enum : uint8_t { kZero, kOne, kSrcAlpha, kDstAlpha, kOneMinusSrcAlpha, kOneMinusDstAlpha };
+    uint32_t i = 0;
+#if defined(EVE_SIMD_NEON)
+    const uint16x8_t half = vdupq_n_u16(127);
+    const auto factor8 = [](uint8_t code, uint8x8_t sa, uint8x8_t da) {
+        switch (code)
+        {
+        case kOne: return vdup_n_u8(kBlendChannelMax);
+        case kSrcAlpha: return sa;
+        case kDstAlpha: return da;
+        case kOneMinusSrcAlpha: return vmvn_u8(sa);
+        case kOneMinusDstAlpha: return vmvn_u8(da);
+        default: return vdup_n_u8(0);
+        }
+    };
+    for (; i + 8 <= count; i += 8)
+    {
+        const uint8x8x4_t s = vld4_u8(reinterpret_cast<const uint8_t*>(texels + i)); // A, B, G, R
+        uint8x8x4_t d = vld4_u8(dst + 4 * i);                                          // R, G, B, A
+        const uint8x8_t sf = factor8(srcFactor, s.val[0], d.val[3]);
+        const uint8x8_t df = factor8(dstFactor, s.val[0], d.val[3]);
+        const uint8x8_t src[4] = {s.val[3], s.val[2], s.val[1], s.val[0]};
+        for (int c = 0; c < 4; ++c)
+            if (channels & (8u >> c))
+                d.val[c] = vqadd_u8(MultiplyRound8(src[c], sf, half), MultiplyRound8(d.val[c], df, half));
+        vst4_u8(dst + 4 * i, d);
+    }
+#elif defined(EVE_SIMD_SSE2)
+    // Four pixels a pass: texels reordered to R, G, B, A with shifts, two pixels per register
+    // as 16-bit channels; the alphas spread over their pixel's four lanes
+    constexpr int kSpreadAlpha = 0xFF; // lane 3 of each pixel into all four
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i half = _mm_set1_epi16(127);
+    const __m128i one = _mm_set1_epi16(1);
+    const __m128i full = _mm_set1_epi16(kMax);
+    const __m128i byte1 = _mm_set1_epi32(0xFF00), byte2 = _mm_set1_epi32(0xFF0000);
+    uint32_t keepBytes = 0; // the bytes of a pixel COLOR_MASK keeps
+    for (uint32_t c = 0; c < 4; ++c)
+        if (!(channels & (8u >> c)))
+            keepBytes |= 0xFFu << (8 * c);
+    const __m128i keep = _mm_set1_epi32(static_cast<int>(keepBytes));
+    const auto factor16 = [&](uint8_t code, __m128i sa, __m128i da) {
+        switch (code)
+        {
+        case kOne: return full;
+        case kSrcAlpha: return sa;
+        case kDstAlpha: return da;
+        case kOneMinusSrcAlpha: return _mm_sub_epi16(full, sa);
+        case kOneMinusDstAlpha: return _mm_sub_epi16(full, da);
+        default: return zero;
+        }
+    };
+    const auto multiply = [&](__m128i x, __m128i y) {
+        const __m128i t = _mm_add_epi16(_mm_mullo_epi16(x, y), half);
+        return _mm_srli_epi16(_mm_add_epi16(_mm_add_epi16(t, one), _mm_srli_epi16(t, 8)), 8);
+    };
+    for (; i + 4 <= count; i += 4)
+    {
+        const __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i*>(texels + i));
+        const __m128i rgba = _mm_or_si128(_mm_or_si128(_mm_srli_epi32(x, 24), _mm_slli_epi32(x, 24)),
+                                          _mm_or_si128(_mm_and_si128(_mm_srli_epi32(x, 8), byte1),
+                                                       _mm_and_si128(_mm_slli_epi32(x, 8), byte2)));
+        const __m128i dq = _mm_loadu_si128(reinterpret_cast<const __m128i*>(dst + 4 * i));
+        __m128i res[2];
+        for (int h = 0; h < 2; ++h)
+        {
+            const __m128i s16 = h == 0 ? _mm_unpacklo_epi8(rgba, zero) : _mm_unpackhi_epi8(rgba, zero);
+            const __m128i d16 = h == 0 ? _mm_unpacklo_epi8(dq, zero) : _mm_unpackhi_epi8(dq, zero);
+            const __m128i sa = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s16, kSpreadAlpha), kSpreadAlpha);
+            const __m128i da = _mm_shufflehi_epi16(_mm_shufflelo_epi16(d16, kSpreadAlpha), kSpreadAlpha);
+            res[h] = _mm_add_epi16(multiply(s16, factor16(srcFactor, sa, da)), multiply(d16, factor16(dstFactor, sa, da)));
+        }
+        const __m128i out = _mm_packus_epi16(res[0], res[1]);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + 4 * i),
+                         _mm_or_si128(_mm_and_si128(dq, keep), _mm_andnot_si128(keep, out)));
+    }
+#endif
+    // The tail (and builds without SIMD): per pixel
+    const auto factor = [](uint8_t code, uint32_t sa, uint32_t da) -> uint32_t {
+        switch (code)
+        {
+        case kOne: return kBlendChannelMax;
+        case kSrcAlpha: return sa;
+        case kDstAlpha: return da;
+        case kOneMinusSrcAlpha: return kBlendChannelMax - sa;
+        case kOneMinusDstAlpha: return kBlendChannelMax - da;
+        default: return 0;
+        }
+    };
+    for (; i < count; ++i)
+    {
+        const uint32_t p = texels[i];
+        uint8_t* d = dst + 4 * i;
+        const uint32_t sa = p & kMax;
+        const uint32_t sf = factor(srcFactor, sa, d[3]), df = factor(dstFactor, sa, d[3]);
+        const uint32_t src[4] = {p >> 24, (p >> 16) & kMax, (p >> 8) & kMax, sa};
+        for (uint32_t c = 0; c < 4; ++c)
+            if (channels & (8u >> c))
+            {
+                const uint32_t v = (src[c] * sf + 127) / kMax + (d[c] * df + 127) / kMax;
+                d[c] = static_cast<uint8_t>(v > kMax ? kMax : v);
+            }
+    }
+}
 
 /// Each texel's channels times COLOR_RGB / COLOR_A: (x * y + 127) / 255 per channel, in
 /// place. Texels packed R in bits 31..24, G 23..16, B 15..8, A 7..0
