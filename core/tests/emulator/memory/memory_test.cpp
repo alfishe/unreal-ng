@@ -3,6 +3,7 @@
 #include "common/dumphelper.h"
 #include "common/stringhelper.h"
 #include <cstdlib>  // For abs(int)
+#include <stdexcept>
 
 /// region <SetUp / TearDown>
 
@@ -476,6 +477,21 @@ TEST_F(Memory_Test, RomSwitchTracker_RecordsRuntime128KPath)
         << "ROM switch through SetROM48k was not recorded";
     EXPECT_EQ(_memory->_romSwitchTracker.currentPage,
               _memory->GetROMPageFromAddress(_memory->base_sos_rom));
+}
+
+// SetROMPage bounded the page by MAX_RAM_PAGES (256): a page of MAX_ROM_PAGES (128) .. 255 has no host address
+// (ROMPageHostAddress returns nullptr), went into bank 0's read pointer and the next read at #0000 crashed
+TEST_F(Memory_Test, SetROMPage_RefusesAPagePastTheRomAndKeepsBankZero)
+{
+    _memory->SetROMPage(MAX_ROM_PAGES - 1, false);
+    const uint8_t* lastRom = _memory->MapZ80AddressToPhysicalAddress(0x0000);
+    ASSERT_NE(lastRom, nullptr);
+
+    for (uint16_t page : {MAX_ROM_PAGES, static_cast<uint16_t>(MAX_ROM_PAGES + 1), static_cast<uint16_t>(MAX_RAM_PAGES - 1)})
+    {
+        EXPECT_THROW(_memory->SetROMPage(page, false), std::logic_error) << "page " << page;
+        EXPECT_EQ(_memory->MapZ80AddressToPhysicalAddress(0x0000), lastRom) << "page " << page;
+    }
 }
 
 TEST_F(Memory_Test, RomSwitchTracker_RecordsSetROMPagePath)

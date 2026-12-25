@@ -1208,7 +1208,8 @@ void Memory::SetROMPage(uint16_t page, bool updatePorts)
     /// endregion </Override submodule>
 
     /// region <Sanity check>
-    if (page == MEMORY_UNMAPPABLE || page >= MAX_RAM_PAGES)
+    // A ROM page past MAX_ROM_PAGES has no host address: bank 0 would read through a null pointer
+    if (page == MEMORY_UNMAPPABLE || page >= MAX_ROM_PAGES)
     {
         std::string message = StringHelper::Format(
             "Memory::SetROMPage - Invalid bank: %04X provided. MAX_ROM_PAGES: %04X", page, MAX_ROM_PAGES);
