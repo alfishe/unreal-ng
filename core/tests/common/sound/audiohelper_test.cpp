@@ -22,37 +22,26 @@ void AudioHelper_Test::TearDown()
 /// endregion </SetUp / TearDown>
 
 
+// A square wave at about 337 Hz is found at its frequency whatever the sampling rate (it was always taken as 48 kHz:
+// at 44.1 kHz the same wave read as 369 Hz)
 TEST_F(AudioHelper_Test, DetectBaseFrequencyFFTTest)
 {
-    // Sampling rate and number of samples
-    const double samplingRate = 48000;
+    constexpr int N = 65536;  // the detector's window
     const double frequency = 337;
-    const int N = 65536;
 
-    /// region <Check if data size is power of 2>
-    const int check = N & (N - 1);
-    if (check != 0)
+    for (uint32_t samplingRate : {48000u, 44100u, 22050u})
     {
-        FAIL() << "N must be power of 2";
-        assert("N must be power of 2");
+        // A whole number of samples per period: the wave's own frequency is the rate over it
+        const int period = static_cast<int>(samplingRate / frequency);
+        AudioSamplesArray pcmInput(N);
+        for (int n = 0; n < N; n++)
+            pcmInput[n] = (n % period < period / 2) ? 1.0f : -1.0f;
+
+        const double expected = static_cast<double>(samplingRate) / period;
+        const double binWidth = static_cast<double>(samplingRate) / N;
+        EXPECT_NEAR(AudioHelper::detectBaseFrequencyFFT(pcmInput, samplingRate), expected, binWidth + 0.5)
+            << samplingRate << " Hz sampling";
     }
-    /// endregion </Check if data size is power of 2>
-
-    AudioSamplesArray pcmInput(N);
-
-    /// region <Generate input signal>
-
-
-    for (int n = 0; n < N; n++)
-    {
-        //pcmInput[n] = sin(((float)n / samplingRate) * frequency * 2.0f * M_PI);
-
-        pcmInput[n] = (n % (int)(samplingRate / frequency) < (int)(samplingRate / frequency / 2.0)) ? 1.0 : -1.0;
-    }
-    /// endregion </Generate input signal>
-
-    uint32_t detectedFrequency = AudioHelper::detectBaseFrequencyFFT(pcmInput, samplingRate);
-    std::cout << "Frequency: " << detectedFrequency << " Hz" << std::endl;
 }
 
 // The FFT takes 65536 samples: fewer give no frequency (they were read past the end of the input)

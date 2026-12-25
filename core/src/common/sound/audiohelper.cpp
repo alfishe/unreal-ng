@@ -5,12 +5,12 @@
 /// @param samples Mono audio samples in IEEE Float32 format
 /// @param sampleRate Sampling rate in Hz
 /// @return Determined base frequency (in Hz)
-uint32_t AudioHelper::detectBaseFrequencyFFT(AudioSamplesArray samples, [[maybe_unused]] uint32_t sampleRate)
+uint32_t AudioHelper::detectBaseFrequencyFFT(AudioSamplesArray samples, uint32_t sampleRate)
 {
     uint32_t result = std::numeric_limits<uint32_t>().max();
 
-    // Sampling rate and number of samples
-    const double samplingRate = 48000;
+    // Sampling rate (the caller's: it was always taken as 48000) and number of samples
+    const double samplingRate = sampleRate;
     constexpr int N = 65536;
 
     /// region <Sanity checks>
@@ -19,7 +19,7 @@ uint32_t AudioHelper::detectBaseFrequencyFFT(AudioSamplesArray samples, [[maybe_
 
     // The FFT reads N samples: a shorter input was read past its end (the assert here was on a string literal and
     // never fired)
-    if (samples.size() < static_cast<size_t>(N))
+    if (samples.size() < static_cast<size_t>(N) || sampleRate == 0)
         return result;
 
     /// endregion </Sanity checks>
