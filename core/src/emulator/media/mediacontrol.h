@@ -57,8 +57,8 @@ struct MediaRequest
     /// before. The GUI's async insert worker is the one caller that sets
     /// them, to abort a large or slow/network folder scan off the UI thread
     /// and report progress back to it
-    std::function<bool()> cancelRequested;
-    std::function<void(uint64_t entriesScanned, uint64_t bytesScanned)> onProgress;
+    std::function<bool()> cancelRequested{};
+    std::function<void(uint64_t entriesScanned, uint64_t bytesScanned)> onProgress{};
 };
 
 struct MediaReply

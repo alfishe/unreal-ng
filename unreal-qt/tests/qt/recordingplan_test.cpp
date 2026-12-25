@@ -112,7 +112,9 @@ TEST(RecordingPlan_Test, EveryFormatOfTheCatalogMakesAPlanThatIsSelfConsistent)
                                           WindowSourceTakes(container, codec) && (window || codec == "prores"))
                                     << at;
                                 if (codec == "prores")
+                                {
                                     EXPECT_TRUE(plan.windowSource) << at;
+                                }
                                 // A fixed frame only for the formats that take it
                                 EXPECT_EQ(plan.profile, ProfileTakes(codec) ? profile : QString("native")) << at;
                                 // The sound: none when off or when the container carries none; else one the container
@@ -146,7 +148,9 @@ TEST(RecordingPlan_Test, EveryFormatOfTheCatalogMakesAPlanThatIsSelfConsistent)
                                 else
                                     EXPECT_TRUE(free.capture) << at;
                                 if (!free.profile)
+                                {
                                     EXPECT_TRUE(free.size) << at << ": no profile, the size factor is free";
+                                }
                                 EXPECT_EQ(free.source, WindowSourceTakes(container, codec) && codec != "prores") << at;
                                 // Without the window recorder nothing is a window source
                                 EXPECT_FALSE(ControlsFor(container, codec, window, profile, false).windowSource) << at;

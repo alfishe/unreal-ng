@@ -288,7 +288,6 @@ void EmulatorBinding::onMessageCenterEvent(int id, Message* message)
             {
                 return;  // This state change is from a different emulator
             }
-            EmulatorStateEnum previousState = m_state;
             m_state = newState;
 
             bool wasReady = m_isReady;

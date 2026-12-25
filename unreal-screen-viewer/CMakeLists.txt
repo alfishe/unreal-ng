@@ -7,6 +7,7 @@ message(">> unreal-screen-viewer CMakeLists.txt")
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/MacOSDeploymentTarget.cmake)
 
 project(unreal-screen-viewer LANGUAGES CXX)
+include(${CMAKE_CURRENT_LIST_DIR}/../cmake/UnrealWarnings.cmake)
 
 # C++ standard is inherited from root CMakeLists.txt (C++20)
 
@@ -58,6 +59,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 # Create the executable
 add_executable(${PROJECT_NAME} ${SOURCES})
+unreal_warnings(${PROJECT_NAME})
 
 # The GUI control plane (guicontrol/): the window `main` and its view `screen`
 if (NOT TARGET guicontrol-widgets)

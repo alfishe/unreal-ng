@@ -58,7 +58,9 @@ protected:
         std::function<void(CONFIG&)> slotOverride;
         std::string error;
         if (!cards.empty())
+        {
             ASSERT_TRUE(SlotControl::CreateOverride(cards, slotOverride, error)) << error;
+        }
         _machine = EmulatorManager::GetInstance()->CreateEmulatorWithModel(id, model, LoggerLevel::LogError, &error,
                                                                           slotOverride);
         ASSERT_NE(_machine, nullptr) << error;

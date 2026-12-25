@@ -118,7 +118,7 @@ BreakpointDialog::BreakpointDialog(std::shared_ptr<Emulator> emulator, QWidget* 
 
     // Subscribe to breakpoint change notifications with thread safety
     MessageCenter& messageCenter = MessageCenter::DefaultMessageCenter();
-    m_breakpointObserverId = messageCenter.AddObserver(NC_BREAKPOINT_CHANGED, [this](int code, Message* message) {
+    m_breakpointObserverId = messageCenter.AddObserver(NC_BREAKPOINT_CHANGED, [this](int /*code*/, Message* /*message*/) {
         // Use mutex to ensure thread-safe access to the dialog
         QMutexLocker locker(&m_mutex);
 
@@ -1002,7 +1002,7 @@ void BreakpointDialog::manageGroups()
     QMessageBox::information(this, "Manage Groups", "This feature will be implemented soon.");
 }
 
-void BreakpointDialog::filterByGroup(const QString& group)
+void BreakpointDialog::filterByGroup(const QString& /*group*/)
 {
     applyFilters();
 }

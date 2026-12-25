@@ -1398,9 +1398,6 @@ void DebuggerWindow::updateState()
 /// Loads up debugger state (including breakpoints)
 void DebuggerWindow::loadState()
 {
-    DebugManager& dbgManager = *_emulator->GetDebugManager();
-    BreakpointManager& brkManager = *_emulator->GetBreakpointManager();
-
     // Note: debug instrumentation (DebugOn) is NOT switched on here. MainWindow
     // enables it only while this window is visible, so a hidden debugger costs
     // the emulator nothing (fast memory interface, no breakpoint dispatch).
@@ -1519,7 +1516,7 @@ void DebuggerWindow::dispatchToMainThread(std::function<void()> callback)
 
 /// region <Event handlers / Slots>
 
-void DebuggerWindow::handleEmulatorStateChanged(int id, Message* message)
+void DebuggerWindow::handleEmulatorStateChanged(int /*id*/, Message* message)
 {
     if (message == nullptr || message->obj == nullptr)
         return;
@@ -1779,7 +1776,7 @@ void DebuggerWindow::onStopBannerLink(const QString& link)
         showBreakpointManager();
 }
 
-void DebuggerWindow::handleCPUStepMessage(int id, Message* message)
+void DebuggerWindow::handleCPUStepMessage(int /*id*/, Message* /*message*/)
 {
     qDebug() << "DebuggerWindow::handleCPUStepMessage()";
 
@@ -1790,7 +1787,7 @@ void DebuggerWindow::handleCPUStepMessage(int id, Message* message)
     }
 }
 
-void DebuggerWindow::handleLabelChanged(int id, Message* message)
+void DebuggerWindow::handleLabelChanged(int /*id*/, Message* /*message*/)
 {
     qDebug() << "DebuggerWindow::handleLabelChanged() - Refreshing disassembler view due to label changes";
 

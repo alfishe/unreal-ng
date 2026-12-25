@@ -14,7 +14,7 @@ class QClickableLabel : public QLabel
 
     /// region <Constructors / destructors>
 public:
-    explicit QClickableLabel(QWidget* parent = Q_NULLPTR, Qt::WindowFlags f = Qt::WindowFlags()) : QLabel(parent) {};
+    explicit QClickableLabel(QWidget* parent = Q_NULLPTR, Qt::WindowFlags /*f*/ = Qt::WindowFlags()) : QLabel(parent) {};
     virtual ~QClickableLabel() = default;
     /// endregion </Constructors / destructors>
 

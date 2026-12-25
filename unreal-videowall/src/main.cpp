@@ -39,12 +39,12 @@ static void setApplicationIcon(QApplication& app)
 #endif
 }
 
+#ifdef Q_OS_MACOS
 /// Clear macOS saved application state to prevent crash on startup after previous crash
 /// macOS saves window state and may try to restore it, which can cause QuartzCore crashes
 /// if the saved state is corrupted or incompatible with current app version
 static void clearMacOSSavedState()
 {
-#ifdef Q_OS_MACOS
     // Delete saved state directory for this app
     // This must be called AFTER QApplication exists (QStandardPaths requires it)
     QString savedStatePath = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
@@ -55,8 +55,8 @@ static void clearMacOSSavedState()
         qDebug() << "Clearing macOS saved application state:" << savedStatePath;
         savedStateDir.removeRecursively();
     }
-#endif
 }
+#endif
 
 int main(int argc, char* argv[])
 {

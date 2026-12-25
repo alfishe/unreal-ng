@@ -4,7 +4,7 @@
 
 #include <QDebug>
 
-HudOverlayWrapper::HudOverlayWrapper(QWidget* parent, bool useGPU)
+HudOverlayWrapper::HudOverlayWrapper(QWidget* parent, bool /*useGPU*/)
     : QObject(parent)
     , _useGPU(false)  // Always use software HUD - composites properly over QOpenGLWidget
 {

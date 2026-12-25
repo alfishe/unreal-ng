@@ -75,7 +75,7 @@ VideoWallWindow::VideoWallWindow(QWidget* parent) : QMainWindow(parent)
     createDefaultPresets();
 
     _instanceCreatedObserverId = MessageCenter::DefaultMessageCenter().AddObserver(NC_EMULATOR_INSTANCE_CREATED,
-        [this](int topic, Message* message) {
+        [this](int /*topic*/, Message* message) {
             if (!message || !message->obj) return;
             auto* textPayload = dynamic_cast<SimpleTextPayload*>(message->obj);
             if (!textPayload) return;
@@ -101,7 +101,7 @@ VideoWallWindow::VideoWallWindow(QWidget* parent) : QMainWindow(parent)
         });
 
     _instanceDestroyedObserverId = MessageCenter::DefaultMessageCenter().AddObserver(NC_EMULATOR_INSTANCE_DESTROYED,
-        [this](int topic, Message* message) {
+        [this](int /*topic*/, Message* message) {
             if (!message || !message->obj) return;
             auto* textPayload = dynamic_cast<SimpleTextPayload*>(message->obj);
             if (!textPayload) return;
@@ -1411,7 +1411,7 @@ void VideoWallWindow::resizeGridIntelligently(QSize screenSize)
 
         for (int i = 0; i < tilesToRemove; i++)
         {
-            int lastIndex = tiles.size() - 1;
+            int lastIndex = static_cast<int>(tiles.size()) - 1;
             if (lastIndex >= 0)
             {
                 EmulatorTile* tile = tiles[lastIndex];
@@ -1971,7 +1971,6 @@ void VideoWallWindow::handleGpuAccelerationToggled(bool enabled)
     // Save current state
     std::vector<std::string> emulatorIds;
     int audioBoundIndex = -1;
-    bool singleSyncMode = _singleSyncMode;
     std::string syncEmulatorId;
 
     if (_useGPU && _tileGridWrapper)

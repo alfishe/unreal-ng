@@ -272,13 +272,6 @@ bool HardwareProbeOf(const WindowRecordingRequest& request, QString& ffmpeg, boo
 
 constexpr int kMaxQueuedFrames = 10;  // the encoder behind by this many pictures: the next one waits for room (video sync)
 
-QImage ToImage(const WindowViewGrab& grab)
-{
-    QImage image(grab.rgba.data(), grab.width, grab.height, static_cast<qsizetype>(grab.width) * 4,
-                 QImage::Format_RGBA8888);
-    return image.copy();  // own the pixels: the grab goes away
-}
-
 /// What the writer needs to finish the file
 struct MuxJob
 {

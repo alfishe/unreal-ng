@@ -87,7 +87,9 @@ protected:
         std::function<void(CONFIG&)> slotOverride;
         std::string error;
         if (!cards.empty())
+        {
             ASSERT_TRUE(SlotControl::CreateOverride(cards, slotOverride, error)) << error;
+        }
         _emulator = EmulatorManager::GetInstance()->CreateEmulatorWithModel("card-panes-test", model, LoggerLevel::LogError,
                                                                            &error, slotOverride);
         ASSERT_NE(_emulator, nullptr) << error;
@@ -257,7 +259,9 @@ TEST_F(CardPanes_Test, WithoutTheCardEachSaysWhy)
         pane.pane->refresh(_context, false);
         EXPECT_FALSE(pane.pane->status().isEmpty()) << pane.title.toStdString();
         if (pane.pane->table())
+        {
             EXPECT_EQ(pane.pane->table()->rowCount(), 0) << pane.title.toStdString();
+        }
     }
 }
 
@@ -427,7 +431,9 @@ TEST_F(CardPanes_Test, TheDmaPaneTracesTheZxDmaBytes)
     ASSERT_NE(trace, nullptr);
     for (const CardPanes::Pane& pane : panes)
         if (&pane != &panes[7])
+        {
             EXPECT_EQ(pane.trace, nullptr) << pane.title.toStdString();
+        }
 
     StartZxDma(*_emulator, _context, card);
     ASSERT_EQ(card->zxDma().mode(), NeoGSZxDma::Mode::Divert);
@@ -469,9 +475,11 @@ TEST_F(CardPanes_Test, TheDmaPaneTracesTheZxDmaBytes)
         EXPECT_EQ(trace->cell(k, ZxDmaTraceView::Direction), "read");
         EXPECT_EQ(trace->cell(k, ZxDmaTraceView::HostPc), "#8009") << "the LDIR";
         if (k > 0)  // each read returns the byte the previous one fetched
+        {
             EXPECT_EQ(trace->cell(k, ZxDmaTraceView::Value),
                       QStringLiteral("#%1").arg(TraceCardByte(k - 1), 2, 16, QLatin1Char('0')).toUpper())
                 << "row " << k;
+        }
     }
 
     // A second refresh after more bytes appends only the new ones; one with none adds nothing
@@ -537,7 +545,9 @@ TEST_F(CardPanes_Test, ACardAddressMapsToTheCardCpusWindow)
     _emulator.reset();
     ASSERT_NO_FATAL_FAILURE(Create("PENTAGON", {{"zxbus.1", "gs"}}));
     if (!CardPanes::NeoGSFitted(_context))
+    {
         EXPECT_FALSE(CardPanes::CardCpuAddress(_context, 0x1234).has_value()) << "the classic card has no ZX-DMA";
+    }
 }
 
 /// Without a NeoGS the DMA pane shows no board, so no Trace ▸; the report says why

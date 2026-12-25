@@ -122,6 +122,8 @@ TEST_F(NextPanes_Test, AnotherMachineSaysWhy)
         pane.pane->refresh(_context, false);
         EXPECT_EQ(pane.pane->status(), "not a ZX Spectrum Next") << pane.title.toStdString();
         if (pane.pane->table())
+        {
             EXPECT_EQ(pane.pane->table()->rowCount(), 0);
+        }
     }
 }

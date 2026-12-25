@@ -64,7 +64,7 @@ void LogWindow::reset()
 void LogWindow::Out(const char* line, size_t len)
 {
     m_logMessagesCount++;
-    m_logMessagesSize += len;
+    m_logMessagesSize += static_cast<int>(len);
     m_logStream.write(line, len);
     m_logStream << std::endl;
 

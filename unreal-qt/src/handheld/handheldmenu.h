@@ -117,7 +117,7 @@ private:
         bool picker = false;  ///< opens a picker (a chevron on the right)
         std::function<void()> activate;
         /// Left / right change the value (◀▶ on the row) instead of leaving the page
-        std::function<void(int)> adjust;
+        std::function<void(int)> adjust{};
         bool header = false;  ///< a group caption, never focused
         /// A slider row (the Sound page's mixer): the level 0..1 on a track, the live peak under it (-1: none)
         double level = -1;

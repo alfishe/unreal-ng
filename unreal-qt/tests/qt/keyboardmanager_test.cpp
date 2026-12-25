@@ -34,7 +34,9 @@ namespace
 const std::string kTarget = "keyboardmanager-test";
 
 /// A host key event with the platform's native code of the physical key (KeyboardManager reads it first)
-QKeyEvent HostKey(QEvent::Type type, int qtKey, quint32 macVirtualKey, quint32 windowsScanCode, quint32 linuxEvdev,
+/// (each OS reads its own code: the other two are unused)
+QKeyEvent HostKey(QEvent::Type type, int qtKey, [[maybe_unused]] quint32 macVirtualKey,
+                  [[maybe_unused]] quint32 windowsScanCode, [[maybe_unused]] quint32 linuxEvdev,
                   Qt::KeyboardModifiers modifiers = Qt::NoModifier)
 {
 #if defined(Q_OS_MACOS)

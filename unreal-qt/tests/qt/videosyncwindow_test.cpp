@@ -117,8 +117,10 @@ TEST(VideoSyncWindow_Test, TheCellsStayPutWhileTheValuesChange)
     // The widest numbers fit their cells: nothing cut
     for (QLabel* label : window.findChildren<QLabel*>())
         if (label->alignment() & Qt::AlignRight && !label->text().isEmpty() && !label->isHidden())
+        {
             EXPECT_LE(label->fontMetrics().horizontalAdvance(label->text()), label->width())
                 << label->text().toStdString();
+        }
     Grab(window, "videosync-busy.png");
 
     // No machine: the display tile alone, its values empty

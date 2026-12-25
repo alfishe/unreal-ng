@@ -166,7 +166,7 @@ void TileGrid::updateLayout()
     else
     {
         // Fallback to automatic calculation
-        TileLayoutManager::GridLayout layout = TileLayoutManager::calculateLayout(_tiles.size());
+        TileLayoutManager::GridLayout layout = TileLayoutManager::calculateLayout(static_cast<int>(_tiles.size()));
         cols = layout.cols;
         rows = layout.rows;
     }
@@ -239,7 +239,7 @@ void TileGrid::setSyncEmulatorId(const std::string& emulatorId)
 void TileGrid::subscribeToNotifications()
 {
     _videoFrameObserverId = MessageCenter::DefaultMessageCenter().AddObserver(NC_VIDEO_FRAME_REFRESH,
-        [this](int id, Message* message) {
+        [this](int /*id*/, Message* message) {
             if (message && message->obj) {
                 auto* payload = dynamic_cast<EmulatorFramePayload*>(message->obj);
                 if (payload && payload->_emulatorId.toString() == _syncEmulatorId) {

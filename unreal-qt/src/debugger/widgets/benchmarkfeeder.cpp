@@ -181,7 +181,7 @@ void BenchmarkFeeder::drawPongElements(uint8_t* buffer, double time)
 
     // Bounce off paddles
     float paddleLeftEdge = 12 + paddleW;
-    float paddleRightEdge = _width - 12 - paddleW;
+    float paddleRightEdge = static_cast<float>(_width - 12 - paddleW);
 
     if (_ballX < paddleLeftEdge + 4 && _ballVX < 0)
     {
@@ -295,8 +295,8 @@ void BenchmarkFeeder::drawParticles(uint8_t* buffer, double /*time*/)
 void BenchmarkFeeder::drawGradientOverlay(uint8_t* buffer, double time)
 {
     // Light source traces a lissajous curve across the screen
-    float lx = _width * (0.5f + 0.35f * std::sin(time * 0.6f));
-    float ly = _height * (0.5f + 0.35f * std::sin(time * 0.9f + 1.5f));
+    float lx = static_cast<float>(_width * (0.5f + 0.35f * std::sin(time * 0.6f)));
+    float ly = static_cast<float>(_height * (0.5f + 0.35f * std::sin(time * 0.9f + 1.5f)));
 
     int radius = std::min(_width, _height) / 2;
     int radiusSq = radius * radius;
@@ -312,10 +312,8 @@ void BenchmarkFeeder::drawGradientOverlay(uint8_t* buffer, double time)
     // Process 2×2 blocks within the bounding box only.
     // No sqrt: compare squared distance against radiusSq and use
     // an integer approximation for the quadratic falloff.
-    // falloff = (1 - dist/radius)^2, but we avoid division by
-    // precomputing the inverse radius and using integer math.
+    // falloff = (1 - dist/radius)^2 in fixed point, integer math only.
     const int FALLOFF_SCALE = 256;  // Fixed-point scale
-    int invRadius = FALLOFF_SCALE / radius;
 
     for (int y = y0; y < y1; y += 2)
     {
@@ -330,9 +328,7 @@ void BenchmarkFeeder::drawGradientOverlay(uint8_t* buffer, double time)
                 continue;
 
             // Integer quadratic falloff: (1 - dist/radius)^2
-            // dist = sqrt(distSq) — but we approximate via
-            // falloff ≈ ((radiusSq - distSq) * invRadius) / (radius * FALLOFF_SCALE)
-            // Simpler: use the squared-distance ratio directly.
+            // dist = sqrt(distSq) — instead use the squared-distance ratio directly.
             // (radiusSq - distSq) / radiusSq gives (1 - d²/r²)² ≈ (1-d/r)^4,
             // which is slightly sharper but visually equivalent.
             int ratio = FALLOFF_SCALE - (distSq * FALLOFF_SCALE) / radiusSq;
@@ -456,7 +452,7 @@ void BenchmarkFeeder::blendPixel(uint8_t* buffer, int x, int y,
 }
 
 void BenchmarkFeeder::addLight(uint8_t* buffer, int x, int y,
-                                uint8_t r, uint8_t g, uint8_t b, int intensity)
+                                uint8_t /*r*/, uint8_t g, uint8_t b, int intensity)
 {
     if (x < 0 || x >= _width || y < 0 || y >= _height)
         return;

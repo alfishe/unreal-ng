@@ -150,7 +150,7 @@ void DisassemblerTextView::paintEvent(QPaintEvent *e)
     QPainter painter(this->viewport());
     painter.setFont(this->font());
     //m_renderer->setFirstVisibleLine(firstvisible);
-    this->paintLines(&painter, first, last);
+    this->paintLines(&painter, static_cast<int>(first), static_cast<int>(last));
 }
 
 void DisassemblerTextView::resizeEvent(QResizeEvent *e)
@@ -243,7 +243,7 @@ void DisassemblerTextView::wheelEvent(QWheelEvent *e)
     QAbstractScrollArea::wheelEvent(e);
 }
 
-void DisassemblerTextView::keyPressEvent(QKeyEvent *e)
+void DisassemblerTextView::keyPressEvent(QKeyEvent */*e*/)
 {
     /*
     auto lock = REDasm::s_lock_safe_ptr(this->currentDocument());
@@ -392,9 +392,9 @@ bool DisassemblerTextView::event(QEvent* e)
     return QAbstractScrollArea::event(e);
 }
 
-void DisassemblerTextView::paintLines(QPainter *painter, int first, int last)
+void DisassemblerTextView::paintLines(QPainter */*painter*/, int /*first*/, int /*last*/)
 {
-    int count = (last - first) + 1;
+    //int count = (last - first) + 1;
     //m_renderer->render(first, count, painter);
 }
 
@@ -412,7 +412,7 @@ bool DisassemblerTextView::isLineVisible(size_t line) const
 bool DisassemblerTextView::isColumnVisible(size_t column, size_t *xpos)
 {
     QScrollBar* hscrollbar = this->horizontalScrollBar();
-    int lastxpos = hscrollbar->value() + this->width();
+    const size_t lastxpos = static_cast<size_t>(hscrollbar->value() + this->width());
 
 #if QT_VERSION >= QT_VERSION_CHECK(5, 11, 0)
     int adv = fontMetrics().horizontalAdvance(" ");
@@ -428,7 +428,7 @@ bool DisassemblerTextView::isColumnVisible(size_t column, size_t *xpos)
         return false;
     }
 
-    if (*xpos < this->width())
+    if (*xpos < static_cast<size_t>(this->width()))
     {
         *xpos = 0;
         return false;
@@ -450,7 +450,7 @@ QRect DisassemblerTextView::lineRect(size_t line)
 
     QRect vprect = viewport()->rect();
     QFontMetrics fm = fontMetrics();
-    int offset = line - firstVisibleLine();
+    int offset = static_cast<int>(line - firstVisibleLine());
     return QRect(vprect.x(), offset * fm.height(), vprect.width(), fm.height());
 }
 
@@ -478,9 +478,9 @@ void DisassemblerTextView::adjustScrollBars()
     if (!m_disassembler)
         return;
 
+    /*
     QScrollBar* vscrollbar = this->verticalScrollBar();
 
-    /*
     auto lock = REDasm::s_lock_safe_ptr(this->currentDocument());
 
     if (static_cast<int>(lock->size()) <= this->visibleLines())
@@ -533,7 +533,7 @@ void DisassemblerTextView::ensureColumnVisible()
     hscrollbar->setValue(xpos);
 }
 
-void DisassemblerTextView::showPopup(const QPoint& pos)
+void DisassemblerTextView::showPopup(const QPoint& /*pos*/)
 {
     /*
     std::string word = m_renderer->getWordFromPos(pos);

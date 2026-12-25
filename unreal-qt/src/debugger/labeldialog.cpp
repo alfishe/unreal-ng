@@ -187,7 +187,7 @@ void LabelDialog::applyUIDataToLabel()
     else
     {
         bool ok = false;
-        uint16_t bank;
+        uint16_t bank = 0;
 
         // Try hex if has prefix or hex chars
         if (bankStr.startsWith("0X") || bankStr.startsWith("$") || bankStr.startsWith("#") ||

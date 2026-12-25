@@ -48,7 +48,7 @@ static void setApplicationIcon(QApplication& app)
 #endif
 }
 
-void registerFonts(QApplication& app)
+void registerFonts(QApplication& /*app*/)
 {
     //return;
     /// region <Load monospace font>

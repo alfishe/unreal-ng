@@ -326,7 +326,7 @@ void TileGridGL::updateLayout()
     }
     else
     {
-        TileLayoutManager::GridLayout layout = TileLayoutManager::calculateLayout(_emulators.size());
+        TileLayoutManager::GridLayout layout = TileLayoutManager::calculateLayout(static_cast<int>(_emulators.size()));
         _currentCols = layout.cols;
         _currentRows = layout.rows;
     }
@@ -889,7 +889,7 @@ bool TileGridGL::event(QEvent* event)
 void TileGridGL::subscribeToNotifications()
 {
     _videoFrameObserverId = MessageCenter::DefaultMessageCenter().AddObserver(NC_VIDEO_FRAME_REFRESH,
-        [this](int id, Message* message) {
+        [this](int /*id*/, Message* message) {
             if (message && message->obj)
             {
                 auto* payload = dynamic_cast<EmulatorFramePayload*>(message->obj);

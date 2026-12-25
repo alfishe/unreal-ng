@@ -43,7 +43,9 @@ protected:
         std::function<void(CONFIG&)> slotOverride;
         std::string error;
         if (!cards.empty())
+        {
             ASSERT_TRUE(SlotControl::CreateOverride(cards, slotOverride, error)) << error;
+        }
         _emulator = EmulatorManager::GetInstance()->CreateEmulatorWithModel("breakpoint-card-events-test", model,
                                                                            LoggerLevel::LogError, &error, slotOverride);
         ASSERT_NE(_emulator, nullptr) << error;

@@ -201,10 +201,9 @@ void HudOverlayGL::paintGL()
     float uiScale = _scaleFactor;
 
     const auto& elements = snap->elements;
-    auto now = HudClock::now();
 
     // Calculate layout positions
-    QRect indicatorArea, toastArea;
+    QRect indicatorArea;
     int margin = static_cast<int>(8 * uiScale);
 
     // Indicators area (top-right by default)

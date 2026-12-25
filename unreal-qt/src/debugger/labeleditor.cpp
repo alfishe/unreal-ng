@@ -30,7 +30,6 @@ static const QString LABEL_FILTERS =
 static const char* SETTINGS_GROUP = "LabelEditor";
 static const char* SETTINGS_RECENT_FILES = "RecentFiles";
 static const char* SETTINGS_GEOMETRY = "Geometry";
-static const char* SETTINGS_STATE = "State";
 
 LabelEditor::LabelEditor(LabelManager* labelManager, QWidget* parent)
     : QDialog(parent), _labelManager(labelManager), ui(nullptr), _currentLabel()
@@ -497,7 +496,7 @@ bool LabelEditor::saveToFile(const QString& filePath)
     }
 }
 
-QString LabelEditor::getSaveFileNameWithFormat(QString* selectedFormat)
+QString LabelEditor::getSaveFileNameWithFormat(QString* /*selectedFormat*/)
 {
     QString selectedFilter;
     QString filePath = QFileDialog::getSaveFileName(

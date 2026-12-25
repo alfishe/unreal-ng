@@ -7,6 +7,7 @@
 #include <string>
 
 class Emulator;
+class EmulatorContext;
 class QLabel;
 class QListWidget;
 class QPlainTextEdit;
@@ -47,7 +48,7 @@ private:
     /// The instance (looked up by id: a destroyed one is gone, not dangling), its context and its watch. The context
     /// is valid while the caller holds the shared_ptr: looked up for one handler, never kept, never across a dialog
     std::shared_ptr<Emulator> instance() const;
-    static struct EmulatorContext* context(const std::shared_ptr<Emulator>& emulator);
+    static EmulatorContext* context(const std::shared_ptr<Emulator>& emulator);
     static class AsmSyncService* service(const std::shared_ptr<Emulator>& emulator);
     void startWatch();
     void stopOwnWatch();

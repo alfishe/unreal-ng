@@ -2267,10 +2267,6 @@ void MainWindow::toggleEmulatorStartStop()
         // Clear log
         logWindow->reset();
 
-        size_t size = sizeof(AutomationWebAPI);
-        size_t sizeAutomation = sizeof(Automation);
-        EmulatorManager* test = EmulatorManager::GetInstance();
-
         // Create a new emulator instance (use local var - adoptEmulator will set _emulator)
         //
         // The symbolic id is not decoration: it identifies the instance in the
@@ -2358,7 +2354,7 @@ void MainWindow::toggleEmulatorStartStop()
             /// endregion </Setup logging>
 
             /// region <Setup breakpoints>
-            BreakpointManager& breakpointManager = *newEmulator->GetBreakpointManager();
+            // BreakpointManager& breakpointManager = *newEmulator->GetBreakpointManager();
             // breakpointManager.AddExecutionBreakpoint(0x05ED);   // LD_SAMPLE in SOS48
             // breakpointManager.AddExecutionBreakpoint(0x05FA);   // LD_SAMPLE - pilot edge detected
             // breakpointManager.AddExecutionBreakpoint(0x0562);   // LD_BYTES - first IN A,($FE)
@@ -2768,7 +2764,7 @@ void MainWindow::handleFullScreenShortcutLinux()
     }
 }
 
-void MainWindow::handleMessageScreenRefresh(int id, Message* message)
+void MainWindow::handleMessageScreenRefresh(int /*id*/, Message* message)
 {
     // NC_VIDEO_FRAME_REFRESH is now a PER-INSTANCE event carrying emulator ID.
     // We only process frames from OUR adopted emulator, ignoring frames from
@@ -2977,7 +2973,7 @@ void MainWindow::handleVideoModeChanged(int id, Message* message)
         Qt::QueuedConnection);
 }
 
-void MainWindow::handleFileOpenRequest(int id, Message* message)
+void MainWindow::handleFileOpenRequest(int /*id*/, Message* message)
 {
     if (!_emulator)
     {
@@ -3713,7 +3709,7 @@ void MainWindow::dropFiles(const QStringList& paths, bool mountOnly)
     const int placed = std::min(static_cast<int>(paths.size()), static_cast<int>(drives.size()));
     for (int i = placed - 1; i >= 0; i--)  // drive A last: its autostart boots the whole set
         placeMedium(paths[i], classes[static_cast<size_t>(i)], mountOnly, LoadOrigin::Drop, drives[static_cast<size_t>(i)]);
-    if (paths.size() > drives.size())
+    if (static_cast<size_t>(paths.size()) > drives.size())
         refuseFile(paths[placed], tr("this machine has %n floppy drive(s)", nullptr, static_cast<int>(drives.size())),
                    LoadOrigin::Drop);
 }

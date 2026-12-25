@@ -54,7 +54,7 @@ class TestTimingHelper
 {
     /// region <Constants>
 public:
-    static constexpr size_t Z80_FREQUENCY = 3.5 * 1'000'000;
+    static constexpr size_t Z80_FREQUENCY = 3'500'000;
     static constexpr size_t TSTATES_PER_MS = Z80_FREQUENCY / 1000;
     /// endregion </Constants>
 
@@ -81,10 +81,8 @@ public:
     void forward(size_t tStates)
     {
         Z80* z80 = _context->pCore->GetZ80();
-        uint32_t frameTStates = z80->t; // Store original in-frame t-state counter
-
         _context->emulatorState.t_states += tStates;
-        z80->t += tStates;
+        z80->t += static_cast<uint32_t>(tStates);
     }
     /// endregion </Methods>
 
