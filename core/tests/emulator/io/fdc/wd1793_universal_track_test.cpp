@@ -428,7 +428,8 @@ TEST_F(WD1793_UniversalTrack_Test, WriteSector_RecomputesDataCrc)
     EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_CRCERR);
 }
 
-/// W7: WRITE SECTOR with a0 = 1 writes a deleted data mark; READ SECTOR reports it in status bit 5
+/// W7: WRITE SECTOR with a0 = 1 writes a deleted data mark; READ SECTOR reports it in status bit 5 (the write's own
+/// bit 5 is Write Fault and stays clear)
 TEST_F(WD1793_UniversalTrack_Test, WriteSector_DeletedFlag_WritesF8)
 {
     DiskImage image(1, 1);
@@ -441,6 +442,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteSector_DeletedFlag_WritesF8)
     issue(fdc, 0xA1);  // deleted data mark
     EXPECT_EQ(runWriteUntilIdle(fdc, data, 1000), 256u);
     waitIdle(fdc);
+    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_WRITEFAULT) << "no write fault after writing a deleted data mark";
 
     DiskImage::Sector* sector = track->getSector(2);
     EXPECT_EQ(sector->dataAddressMark(), 0xF8);
