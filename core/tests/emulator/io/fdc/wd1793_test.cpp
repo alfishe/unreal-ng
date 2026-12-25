@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
@@ -534,6 +535,69 @@ TEST_F(WD1793_Ports_Test, SectorRegisterWrittenDuringSeekIsUsedByTheRetriedRead)
         for (int i = 0; i < 256; i++)
             ASSERT_EQ(got[i], static_cast<uint8_t>(((r.cyl << 4) | (r.sec - 1)) ^ i)) << where << " byte " << i;
     }
+}
+
+/// The track register holds any byte: it is compared with the C of the ID fields, it is not the head's
+/// position. ZX-Format's protection keeps its key sector #F7 with C = #A4 on a cylinder of its own and reads
+/// and writes it with #A4 in the track register; a debug clamp (a value past MAX_CYLINDERS became 79) made
+/// both commands end with RECORD NOT FOUND, so PF7 could not write the key and the ZF7 / ZF8 copiers spun
+TEST_F(WD1793_Ports_Test, TheTrackRegisterHoldsAnyByteForIdFieldsOfAnyCylinder)
+{
+    DiskImage::TrackFormatSpec spec = DiskImage::TrackFormatSpec::trdos();
+    spec.sectorNumbers = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0xF7};
+    spec.sectorCylinders.assign(spec.sectorNumbers.size(), 0);
+    spec.sectorCylinders.back() = 0xA4;
+    DiskImage::Track* track = _disk->getTrackForCylinderAndSide(0, 0);
+    track->formatTrack(0, 0, spec);
+    uint8_t key[256];
+    for (int i = 0; i < 256; i++)
+        key[i] = static_cast<uint8_t>(0xF7 ^ i);
+    track->writeSectorData(0xF7 - 1, key, sizeof(key));
+
+    _fdc->portDeviceOutMethod(0xFF, 0x3C);             // drive A, side 0
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE
+    RunUntilNotBusy();
+    ASSERT_FALSE(Busy());
+
+    for (uint8_t value : {uint8_t{0xA4}, uint8_t{MAX_CYLINDERS}, uint8_t{0xFF}})
+    {
+        _fdc->portDeviceOutMethod(WD1793::PORT_3F, value);
+        EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_3F), value) << "the byte written is the byte read";
+    }
+
+    // READ SECTOR #F7 with T = #A4: the head stays on cylinder 0, the ID field matches
+    _fdc->portDeviceOutMethod(WD1793::PORT_3F, 0xA4);
+    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 0xF7);
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);
+    std::vector<uint8_t> got;
+    for (uint64_t spent = 0; spent < 2 * Z80_FREQUENCY && Busy(); spent += 50)
+    {
+        Advance(50);
+        if (Drq())
+            got.push_back(_fdc->portDeviceInMethod(WD1793::PORT_7F));
+    }
+    ASSERT_FALSE(Busy());
+    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F) & 0x7F, 0) << "READ SECTOR #F7 with T = #A4";
+    ASSERT_EQ(got.size(), 256u);
+    EXPECT_TRUE(std::equal(got.begin(), got.end(), key));
+    EXPECT_EQ(_fdc->getDrive()->getTrack(), 0) << "the register is not the head";
+
+    // WRITE SECTOR #F7 with T = #A4 (PF7 writing the key)
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xA0);
+    int written = 0;
+    for (uint64_t spent = 0; spent < 2 * Z80_FREQUENCY && Busy(); spent += 50)
+    {
+        Advance(50);
+        if (Drq())
+            _fdc->portDeviceOutMethod(WD1793::PORT_7F, static_cast<uint8_t>(0x5A ^ written++));
+    }
+    ASSERT_FALSE(Busy());
+    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F) & 0x7F, 0) << "WRITE SECTOR #F7 with T = #A4";
+    const DiskImage::Sector* sector = track->getSector(0xF7 - 1);
+    ASSERT_NE(sector, nullptr);
+    EXPECT_EQ(sector->cylinder(), 0xA4);
+    for (int i = 0; i < 256; i++)
+        ASSERT_EQ(sector->data[i], static_cast<uint8_t>(0x5A ^ i)) << "byte " << i;
 }
 
 /// The error bits of a Type II command reach the CPU: after INTRQ the status read on #1F shows
