@@ -541,6 +541,70 @@ TEST_F(WD1793_Ports_Test, SectorRegisterWrittenDuringSeekIsUsedByTheRetriedRead)
 /// position. ZX-Format's protection keeps its key sector #F7 with C = #A4 on a cylinder of its own and reads
 /// and writes it with #A4 in the track register; a debug clamp (a value past MAX_CYLINDERS became 79) made
 /// both commands end with RECORD NOT FOUND, so PF7 could not write the key and the ZF7 / ZF8 copiers spun
+// Status bit 1 is the index pulse in the Type I layout only; in the Type II / III one it is DRQ. The index handler
+// tested the masked command parameters for a Type I command (bit 7 always 0, so always "Type I"): every index pulse
+// of a READ SECTOR's search set DRQ in the status the debugger reads (PeekRegister), the command history and the
+// completion observers got. The CPU's read recomputed the bit, so only those saw it
+TEST_F(WD1793_Ports_Test, AnIndexPulseIsNoDrqInTheTypeTwoStatus)
+{
+    DiskImage::Track* track = _disk->getTrackForCylinderAndSide(0, 0);
+    track->formatTrack(0, 0, DiskImage::TrackFormatSpec::trdos());
+
+    _fdc->portDeviceOutMethod(0xFF, 0x3C);             // drive A, side 0
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE
+    RunUntilNotBusy();
+    ASSERT_FALSE(Busy());
+
+    // READ SECTOR #F0: no such sector, the search sees several index pulses before Record Not Found
+    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 0xF0);
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);
+    int samples = 0;
+    int drqSeen = 0;
+    for (uint64_t spent = 0; spent < 2 * Z80_FREQUENCY && Busy(); spent += 50)
+    {
+        Advance(50);
+        samples++;
+        if (_fdc->PeekRegister(WD1793::REG_COMMAND_STATUS) & WD1793::WDS_DRQ)
+            drqSeen++;
+    }
+    ASSERT_FALSE(Busy());
+    EXPECT_GT(samples, static_cast<int>(Z80_FREQUENCY / FDD_RPS / 50)) << "the search ran past an index pulse";
+    EXPECT_NE(_fdc->PeekRegister(WD1793::REG_COMMAND_STATUS) & WD1793::WDS_NOTFOUND, 0);
+    EXPECT_EQ(drqSeen, 0) << "no byte was found, so no DRQ";
+}
+
+// A byte the CPU writes serves DRQ: the status loses the bit at once, not at the CPU's next status read. The data
+// write tested the masked command parameters for a Type II / III command (never one), so the debugger's status
+// (PeekRegister) kept DRQ set through a whole WRITE SECTOR
+TEST_F(WD1793_Ports_Test, AByteWrittenServesDrqInTheStatus)
+{
+    DiskImage::Track* track = _disk->getTrackForCylinderAndSide(0, 0);
+    track->formatTrack(0, 0, DiskImage::TrackFormatSpec::trdos());
+
+    _fdc->portDeviceOutMethod(0xFF, 0x3C);             // drive A, side 0
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE
+    RunUntilNotBusy();
+    ASSERT_FALSE(Busy());
+
+    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 1);
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xA0);  // WRITE SECTOR 1
+    int written = 0;
+    int drqLeft = 0;
+    for (uint64_t spent = 0; spent < 2 * Z80_FREQUENCY && Busy(); spent += 50)
+    {
+        Advance(50);
+        if (!Drq())
+            continue;
+        _fdc->portDeviceOutMethod(WD1793::PORT_7F, static_cast<uint8_t>(written++));
+        if (_fdc->PeekRegister(WD1793::REG_COMMAND_STATUS) & WD1793::WDS_DRQ)
+            drqLeft++;
+    }
+    ASSERT_FALSE(Busy());
+    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F) & 0x7F, 0);
+    EXPECT_EQ(written, 256);
+    EXPECT_EQ(drqLeft, 0) << "each byte written served the request";
+}
+
 TEST_F(WD1793_Ports_Test, TheTrackRegisterHoldsAnyByteForIdFieldsOfAnyCylinder)
 {
     DiskImage::TrackFormatSpec spec = DiskImage::TrackFormatSpec::trdos();

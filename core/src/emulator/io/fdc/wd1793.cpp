@@ -841,8 +841,10 @@ void WD1793::processFDDIndexStrobe()
     // Update previous index state for edge detection in the next call
     _prevIndex = _index;
 
-    // Update status register for Type 1 commands
-    if (isType1Command(_lastCmdValue))
+    // Status bit 1 is the index pulse in the Type I layout (getStatusRegister's choice: a Type I command, or Force
+    // Interrupt) and DRQ in every other one. _lastCmdValue holds the masked parameters, bit 7 always 0: tested here,
+    // each index pulse of a Type II / III command went into its DRQ bit
+    if ((_commandRegister & 0x80) == 0 || _lastDecodedCmd == WD_CMD_FORCE_INTERRUPT)
     {
         if (_index)
         {
@@ -4025,8 +4027,9 @@ void WD1793::WriteRegister(uint8_t reg, uint8_t value)
                 // Reset Data Request bit (DRQ) in Beta128 register
                 clearDrq();
 
-                // Reset Data Request bit in status register (only if Type 2 or Type 3 command was executed)
-                if (isType2Command(_lastCmdValue) || isType3Command(_lastCmdValue))
+                // Reset Data Request bit in status register (only if Type 2 or Type 3 command was executed). The
+                // command register, not _lastCmdValue (the masked parameters never read as either type)
+                if (isType2Command(_commandRegister) || isType3Command(_commandRegister))
                 {
                     _statusRegister &= ~WDS_DRQ;
                 }
