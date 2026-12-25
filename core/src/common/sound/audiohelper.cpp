@@ -11,23 +11,16 @@ uint32_t AudioHelper::detectBaseFrequencyFFT(AudioSamplesArray samples, [[maybe_
 
     // Sampling rate and number of samples
     const double samplingRate = 48000;
-    const int N = 65536;
+    constexpr int N = 65536;
 
     /// region <Sanity checks>
 
-    /// region <Check if data size is power of 2>
-    const int check = N & (N - 1);
-    if (check != 0)
-    {
-        assert("N must be power of 2");
-    }
+    static_assert((N & (N - 1)) == 0, "N must be power of 2");
 
-    if (samples.size() < N)
-    {
-        assert("There must be at least N = 65536 samples provided");
-    }
-
-    /// endregion </Check if data size is power of 2>
+    // The FFT reads N samples: a shorter input was read past its end (the assert here was on a string literal and
+    // never fired)
+    if (samples.size() < static_cast<size_t>(N))
+        return result;
 
     /// endregion </Sanity checks>
 

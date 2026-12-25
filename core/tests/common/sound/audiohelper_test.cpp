@@ -1,6 +1,7 @@
 #include "audiohelper_test.h"
 
 #include <cmath>
+#include <limits>
 #include <string>
 #include <vector>
 #include <common/dumphelper.h>
@@ -52,6 +53,17 @@ TEST_F(AudioHelper_Test, DetectBaseFrequencyFFTTest)
 
     uint32_t detectedFrequency = AudioHelper::detectBaseFrequencyFFT(pcmInput, samplingRate);
     std::cout << "Frequency: " << detectedFrequency << " Hz" << std::endl;
+}
+
+// The FFT takes 65536 samples: fewer give no frequency (they were read past the end of the input)
+TEST_F(AudioHelper_Test, DetectBaseFrequencyFFTNeedsAFullWindow)
+{
+    for (size_t count : {size_t{0}, size_t{1000}, size_t{65535}})
+    {
+        AudioSamplesArray pcmInput(count, 0.5f);
+        EXPECT_EQ(AudioHelper::detectBaseFrequencyFFT(pcmInput, 48000), std::numeric_limits<uint32_t>::max())
+            << count << " samples";
+    }
 }
 
 TEST_F(AudioHelper_Test, DetectBaseFrequencyZeroCrossTest)
