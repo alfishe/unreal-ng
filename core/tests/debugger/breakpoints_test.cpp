@@ -151,9 +151,8 @@ TEST_F(BreakpointManager_test, executionBreakpoint)
 
     emulator->RunSingleCPUCycle(false);
 
-    // Wait for async callback to execute (max 200ms)
-    TestWait::For([&breakpointTriggered] { return breakpointTriggered.load(); },
-                  std::chrono::milliseconds(200));
+    // Wait for the async callback: For returns as soon as it ran (the default bound, scaled: a loaded host delays it)
+    TestWait::For([&breakpointTriggered] { return breakpointTriggered.load(); });
 
     // Remove observer BEFORE checking result to prevent callback accessing invalid memory
     messageCenter.RemoveObserverById(NC_EXECUTION_BREAKPOINT, handlerId);
@@ -231,9 +230,8 @@ TEST_F(BreakpointManager_test, memoryReadBreakpoint)
 
     emulator->RunNCPUCycles(50);
 
-    // Wait for async callback to execute (max 200ms)
-    TestWait::For([&breakpointTriggered] { return breakpointTriggered.load(); },
-                  std::chrono::milliseconds(200));
+    // Wait for the async callback: For returns as soon as it ran (the default bound, scaled: a loaded host delays it)
+    TestWait::For([&breakpointTriggered] { return breakpointTriggered.load(); });
 
     // Remove observer BEFORE checking result to prevent callback accessing invalid memory
     messageCenter.RemoveObserverById(NC_EXECUTION_BREAKPOINT, handlerId);
@@ -311,9 +309,8 @@ TEST_F(BreakpointManager_test, memoryWriteBreakpoint)
 
     emulator->RunNCPUCycles(50, false);
 
-    // Wait for async callback to execute (max 200ms)
-    TestWait::For([&breakpointTriggered] { return breakpointTriggered.load(); },
-                  std::chrono::milliseconds(200));
+    // Wait for the async callback: For returns as soon as it ran (the default bound, scaled: a loaded host delays it)
+    TestWait::For([&breakpointTriggered] { return breakpointTriggered.load(); });
 
     // Remove observer BEFORE checking result to prevent callback accessing invalid memory
     messageCenter.RemoveObserverById(NC_EXECUTION_BREAKPOINT, handlerId);
@@ -390,9 +387,8 @@ TEST_F(BreakpointManager_test, portInBreakpoint)
     // Start emulator async so _isRunning is true (required for Pause/Resume to work)
     emulator->StartAsync();
 
-    // Wait for async callback to execute (max 200ms)
-    TestWait::For([&breakpointTriggered] { return breakpointTriggered.load(); },
-                  std::chrono::milliseconds(200));
+    // Wait for the async callback: For returns as soon as it ran (the default bound, scaled: a loaded host delays it)
+    TestWait::For([&breakpointTriggered] { return breakpointTriggered.load(); });
 
     // Remove observer BEFORE checking result to prevent callback accessing invalid memory
     messageCenter.RemoveObserverById(NC_EXECUTION_BREAKPOINT, handlerId);
@@ -458,9 +454,8 @@ TEST_F(BreakpointManager_test, portOutBreakpoint)
 
     emulator->RunNCPUCycles(20, false);
 
-    // Wait for async callback to execute (max 200ms)
-    TestWait::For([&breakpointTriggered] { return breakpointTriggered.load(); },
-                  std::chrono::milliseconds(200));
+    // Wait for the async callback: For returns as soon as it ran (the default bound, scaled: a loaded host delays it)
+    TestWait::For([&breakpointTriggered] { return breakpointTriggered.load(); });
 
     // Remove observer BEFORE checking result to prevent callback accessing invalid memory
     messageCenter.RemoveObserverById(NC_EXECUTION_BREAKPOINT, handlerId);
@@ -1151,9 +1146,8 @@ TEST_F(BreakpointManager_test, ROMPagingBeforeBreakpointDispatch)
     // 5. Breakpoint matches and fires
     emulator->RunNCPUCycles(60, false);
 
-    // Wait for async callback (max 200ms)
-    TestWait::For([&breakpointTriggered] { return breakpointTriggered.load(); },
-                  std::chrono::milliseconds(200));
+    // Wait for the async callback: For returns as soon as it ran (the default bound, scaled: a loaded host delays it)
+    TestWait::For([&breakpointTriggered] { return breakpointTriggered.load(); });
 
     // Remove observer before checking result
     messageCenter.RemoveObserverById(NC_EXECUTION_BREAKPOINT, handlerId);

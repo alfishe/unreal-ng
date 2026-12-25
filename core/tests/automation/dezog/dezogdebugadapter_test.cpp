@@ -558,7 +558,7 @@ TEST_F(DezogDebugAdapter_test, BreakpointOnOtherEmulatorIsIgnored)
     other->GetContext()->config.reset_rom = RM_SOS;
     other->Reset();
     other->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return other->GetState() == StateRun; }, std::chrono::milliseconds(500)));
+    ASSERT_TRUE(TestWait::For([&] { return other->GetState() == StateRun; }));
     other->EnableTurboMode();
     other->Pause();
 
@@ -1096,7 +1096,7 @@ TEST_F(DezogHistory_test, HistoryStaysCoherentAfterPreSessionFreeRun128K)
     ASSERT_NE(emulator, nullptr);
     emulator->Reset();
     emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return emulator->GetState() == StateRun; }, std::chrono::milliseconds(500)));
+    ASSERT_TRUE(TestWait::For([&] { return emulator->GetState() == StateRun; }));
     emulator->EnableTurboMode();
 
     DezogDebugAdapter adapter(emulator);

@@ -733,7 +733,7 @@ TEST(Emulator_DirectRunBreakpoint_Test, StepFromABreakpointPauseNeverParksTheCal
     emulator->StartAsync();
     Z80State* z80 = emulator->GetZ80State();
     ASSERT_TRUE(TestWait::For([&] { return emulator->IsPaused() && emulator->WaitForPauseConfirmation(50) && z80->pc == kLdA2; }, std::chrono::seconds(2)));
-    EXPECT_TRUE(TestWait::For([&] { return pauseCause.load() >= 0; }, std::chrono::milliseconds(500)));
+    EXPECT_TRUE(TestWait::For([&] { return pauseCause.load() >= 0; }));
     EXPECT_EQ(pauseCause.load(), static_cast<int>(PauseCause::Breakpoint));
     EXPECT_EQ(pauseAddress.load(), kLdA2);
 
@@ -749,7 +749,7 @@ TEST(Emulator_DirectRunBreakpoint_Test, StepFromABreakpointPauseNeverParksTheCal
     EXPECT_TRUE(done) << "the step parked on the breakpoint";
     EXPECT_EQ(z80->pc, kLdA2 + 2);
     EXPECT_FALSE(emulator->LastDirectStop().hit);
-    EXPECT_TRUE(TestWait::For([&] { return stepPayloads.load() > 0; }, std::chrono::milliseconds(500)));
+    EXPECT_TRUE(TestWait::For([&] { return stepPayloads.load() > 0; }));
     EXPECT_EQ(stepStopped.load(), 0);
     EXPECT_EQ(emulator->GetBreakpointManager()->GetBreakpointById(id) != nullptr, true);
 
