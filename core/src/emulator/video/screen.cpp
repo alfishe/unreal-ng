@@ -789,7 +789,6 @@ void Screen::SetActiveScreen(SpectrumScreenEnum screen)
         default:
             MLOGERROR("Screen::SetActiveScreen - Invalid screen mode specified %d. Only 0=Normal, 1=Shadow are valid",
                       screen);
-            assert("Invalid screen");
             break;
     }
 

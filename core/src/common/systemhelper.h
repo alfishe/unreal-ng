@@ -95,8 +95,6 @@ public:
 
 		#if defined __linux__ && defined __x86_64__
 
-		assert("GetCPUFrequency() not implemented for Linux");
-
 
 		// See: https://stackoverflow.com/questions/11706563/how-can-i-programmatically-find-the-cpu-frequency-with-c
 		unsigned cpuInfo[4];

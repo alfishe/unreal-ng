@@ -1,8 +1,6 @@
 #include "fdd.h"
 
 #include <cstring>
-#include "common/filehelper.h"
-#include "loaders/disk/loader_trd.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/emulator.h"
 #include "emulator/cpu/core.h"
@@ -17,23 +15,6 @@ FDD::FDD(EmulatorContext* context) : _context(context)
     // with a random track "like an unknown real drive"; that leaked as
     // garbage into every state report and TTD snapshot of an untouched drive.)
     setTrack(0);
-
-    // TODO: remove debug
-    /// region <Debug image initialization>
-    if (false)
-    {
-        std::string filepath = "../../../tests/loaders/trd/EyeAche.trd";
-        filepath = FileHelper::AbsolutePath(filepath);
-        LoaderTRD trdLoader(_context, filepath);
-        [[maybe_unused]] bool imageLoaded = trdLoader.loadImage();
-
-        DiskImage *diskImage = trdLoader.getImage();
-        /// endregion </Load disk image>
-
-        _diskImage = diskImage;
-        _diskInserted = true;
-    }
-    /// endregion </Debug Image initialization>
 }
 
 FDD::~FDD()

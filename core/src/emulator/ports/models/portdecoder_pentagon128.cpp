@@ -348,7 +348,6 @@ void PortDecoder_Pentagon128::SetROMPage(uint8_t page)
     if (page > 3)
     {
         MLOGERROR("PortDecoder_Pentagon128::SetROMPage - Invalid ROM page number %d", page);
-        assert("Invalid ROM page");
     }
 
     _memory->SetROMPage(page, false);

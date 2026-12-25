@@ -1036,11 +1036,6 @@ uint8_t WD1793::getStatusRegister()
             _statusRegister &= ~WDS_INDEX;
         };
 
-        if (_index)
-            _index = _index ? _index : false;
-        else
-            _index = _index ? _index : false;
-
         // NOT READY (bit 7) - same logic for Type I commands
         if (isReady())
         {
@@ -1119,10 +1114,6 @@ uint8_t WD1793::getStatusRegister()
     }
 
     // BUSY (bit 0) is driven by an FDC state machine and set directly during command processing
-
-    if (_lastDecodedCmd == WD_CMD_SEEK && _trackRegister > 0 && _trackRegister == _dataRegister &&
-        _selectedDrive->isTrack00())
-        (void)_statusRegister;
 
     return _statusRegister;
 }
@@ -2900,11 +2891,6 @@ void WD1793::processStep()
         {
             // Check if position verification was requested
             type1CommandVerify();
-        }
-        else
-        {
-            // int a = a;
-            // throw std::logic_error("Only Type 1 commands can have S_STEP state");
         }
     }
 
