@@ -132,6 +132,41 @@ TEST(VideoSyncWindow_Test, TheCellsStayPutWhileTheValuesChange)
     EXPECT_TRUE(window.tileShown("display"));
 }
 
+// The state pill is as wide as its widest word, so the mode beside it stays put whatever the state says. It was as
+// wide as its text: a refresh a second after the last one (a loaded machine running the test above) turned it Uneven
+// and the mode moved by the difference. Steady and Not measured show without a second between them: each show starts
+// a new measurement
+TEST(VideoSyncWindow_Test, TheStateKeepsItsWidthWhateverItSays)
+{
+    WindowDisplaySettings now = Quiet();
+    VideoSyncWindow window([&now]() { return now; });
+    window.show();
+    QApplication::processEvents();
+    ASSERT_EQ(window.readout("state"), "Steady");
+
+    QLabel* state = nullptr;
+    for (QLabel* label : window.findChildren<QLabel*>())
+        if (label->text() == "Steady")
+            state = label;
+    ASSERT_NE(state, nullptr);
+    const QRect steady = state->geometry();
+    const QLabel* mode = nullptr;
+    for (const QLabel* label : window.findChildren<QLabel*>())
+        if (label->text() == window.readout("mode"))
+            mode = label;
+    ASSERT_NE(mode, nullptr);
+    const QRect modeBefore = mode->geometry();
+
+    window.hide();
+    now.present.timedAt.clear();  // no screen or paint times
+    window.show();
+    QApplication::processEvents();
+    ASSERT_EQ(window.readout("state"), "Not measured");
+
+    EXPECT_EQ(state->geometry(), steady);
+    EXPECT_EQ(mode->geometry(), modeBefore);
+}
+
 TEST(VideoSyncWindow_Test, VrrShowsOnlyWhatJudgesIt)
 {
     WindowDisplaySettings now = Quiet();

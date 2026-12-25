@@ -352,6 +352,19 @@ void VideoSyncWindow::applyColors()
                                        palette().color(QPalette::Active, QPalette::HighlightedText).name()));
     else
         _state->setStyleSheet(pill.arg(chipColor.name(), text.name()));
+
+    // The pill as wide as its widest word: the mode beside it keeps its place whether the state says Steady, Uneven or
+    // Not measured (it moved by the difference when a refresh a second after the last one turned it Uneven)
+    _state->ensurePolished();
+    const QString said = _state->text();
+    int width = 0;
+    for (const QString& word : {tr("Not measured"), tr("Uneven"), tr("Steady")})
+    {
+        _state->setText(word);
+        width = std::max(width, _state->sizeHint().width());
+    }
+    _state->setText(said);
+    _state->setFixedWidth(width);
 }
 
 void VideoSyncWindow::changeEvent(QEvent* event)
