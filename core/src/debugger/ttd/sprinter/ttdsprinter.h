@@ -59,7 +59,7 @@ public:
     static constexpr size_t kFixedSize = 175;
     /// Longest module name the blob keeps (the registry looks the module up by it)
     static constexpr size_t kModuleNameSize = 32;
-    /// The module state room of every blob before TMK (Game's 16 bytes): the least room a blob has
+    /// The module state room of every blob before TMK (Game's 16 bytes then): the least room a blob has
     static constexpr size_t kMinModuleRoom = 16;
 
     explicit TTDSprinterPld(PortDecoder_Sprinter& decoder) : _decoder(decoder) {}

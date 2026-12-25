@@ -245,8 +245,8 @@ StateNode VideoSummary(PortDecoder_Sprinter& decoder, EmulatorContext* context)
     // Whose rules draw the picture: the square kinds below are Standard's classification
     v["renderer"] = decoder.ActiveModule().Descriptor().name;
     if (decoder.BeamVideo())
-        v["renderer_note"] = "Game configuration: every square is graphics 320 with the grid offset (pld.game); the "
-                             "kinds below classify the mode bytes by the Standard rules";
+        v["renderer_note"] = "Game configuration: squares show any 8 x 8 bytes of a 1024 x 256 screen with the grid offset "
+                             "(pld.game); the kinds below classify the mode bytes by the Standard rules";
     // The picture's mode by the summary the GUI status bar shows (SprinterPicture: border / blank squares
     // frame a picture, a Spectrum screen is its ZX-40 squares)
     const SprinterPicture shown = SprinterPicture::Of(vram.Data(), modePage);
@@ -265,12 +265,14 @@ StateNode VideoSummary(PortDecoder_Sprinter& decoder, EmulatorContext* context)
     v["border"] = int(pld.Cell(SprinterCode::Border) & 0x07);
     StateNode hold = StateNode::Object();
     hold["value"] = Hex8(pld.hold);
-    hold["x_pixels"] = (7 - static_cast<int>(pld.hold & 0x0F)) * 2;
-    hold["y_lines"] = 7 - static_cast<int>(pld.hold >> 4);
+    SprinterVideoInputs shift;
+    shift.SetHold(pld.hold);
+    hold["x_pixels"] = shift.holdX;  // the renderer's rule: 8 pixels and 2 lines a unit
+    hold["y_lines"] = shift.holdY;
     v["hold"] = hold;
 
     // The frame INT positions the mode table places (base T-states, 3.5 MHz)
-    const std::vector<uint32_t> positions = SprinterIntSource::ComputePositions(vram, modePage, lines);
+    const std::vector<uint32_t> positions = decoder.GetIntSource().ListFor(modePage, lines);
     StateNode ints = StateNode::Array();
     for (size_t i = 0; i < positions.size() && i < 8; i++)
         ints.push(positions[i]);
@@ -629,14 +631,19 @@ StateNode GameVideo(PortDecoder_Sprinter& decoder)
     if (!game)
         return g;
     const SprinterGameVideoState& v = game->Video().State();
-    g["grid_offset"] = Hex8(v.offset);
-    g["grid_offset_x"] = int(v.offset & 0x0F);
-    g["grid_offset_y"] = int(v.offset >> 4);
-    g["frame_start_offset"] = Hex8(v.frameOffset);
+    const SprinterPldState& pld = decoder.GetPldState();
+    g["grid_offset"] = Hex8(v.beam.offset);
+    g["grid_offset_x"] = int(v.beam.offset & 0x0F);
+    g["grid_offset_y"] = int(v.beam.offset >> 4);
+    g["frame_start_offset"] = Hex8(v.frameStart.offset);
     g["beam_t"] = static_cast<uint64_t>(v.beamT);
-    g["picture"] = "every square graphics 320 x 256 colors from any byte corner of the 1024 x 256 virtual screen "
-                   "(Mode0 bits 1-0 + Mode1 = column, Mode2 = row, bits 7-6 = palette); Mode0 bit 2: Mode3 becomes the "
-                   "grid offset after the square (X bits 3-0 x 2 pixels, Y bits 7-4 lines); no text squares";
+    g["blanked"] = (pld.rgMod & 0x04) != 0;  // RGMOD bit 2
+    g["picture"] = "squares of 8 x 8 bytes from any corner of the 1024 x 256 virtual screen (Mode0 bits 1-0 + Mode1 = "
+                   "column, Mode2 = row, bits 7-6 = palette, bit 5 = 1: 320 points of 256 colors, 0: 640 points of 16); "
+                   "Mode0 bit 2: Mode3 becomes the grid offset at the end of a beam cell (X bits 3-0 x 2 pixels, Y bits "
+                   "7-4 lines); INT after each of the 8 lines of a blank + INT square";
+    g["sound"] = "no AY and no beeper in this configuration: Covox and Covox-Blaster only";
+    g["mouse"] = "no Kempston mouse view in this configuration (code #58 reads #FF); the serial mouse on SIO B works";
     return g;
 }
 
@@ -947,8 +954,9 @@ StateNode Sprinter(EmulatorContext* context)
         r["cache_on"] = pld.cacheOn != 0;
         StateNode allMode = StateNode::Object();
         allMode["value"] = Hex8(pld.allMode);
-        allMode["zx_screen_shadow"] = (pld.allMode & 0x01) == 0;
-        allMode["keyboard_int"] = (pld.allMode & 0x09) == 0x09;
+        const SprinterAllModeRules rules = decoder->ActiveModule().AllModeRules();
+        allMode["zx_screen_shadow"] = rules.ShadowOn(pld.allMode);
+        allMode["keyboard_int"] = rules.KeyboardIntOn(pld.allMode);
         r["all_mode"] = allMode;
         r["port_y"] = Hex8(pld.portY);
         StateNode rgMod = StateNode::Object();
@@ -1261,8 +1269,10 @@ StateNode SprinterVideo(EmulatorContext* context, const SprinterVideoQuery& quer
     ret["text_page"] = int((pld.pn >> 3) & 1);
     StateNode hold = StateNode::Object();
     hold["value"] = Hex8(pld.hold);
-    hold["x_pixels"] = (7 - static_cast<int>(pld.hold & 0x0F)) * 2;
-    hold["y_lines"] = 7 - static_cast<int>(pld.hold >> 4);
+    SprinterVideoInputs shift;
+    shift.SetHold(pld.hold);
+    hold["x_pixels"] = shift.holdX;  // the renderer's rule: 8 pixels and 2 lines a unit
+    hold["y_lines"] = shift.holdY;
     ret["hold"] = hold;
     StateNode frame = StateNode::Object();
     frame["lines_requested"] = pld.frameLines ? 312 : 320;
@@ -1273,7 +1283,7 @@ StateNode SprinterVideo(EmulatorContext* context, const SprinterVideoQuery& quer
     ret["border"] = int(pld.Cell(SprinterCode::Border) & 0x07);
     StateNode allMode = StateNode::Object();
     allMode["value"] = Hex8(pld.allMode);
-    allMode["zx_screen_shadow"] = (pld.allMode & 0x01) == 0;
+    allMode["zx_screen_shadow"] = decoder->ActiveModule().AllModeRules().ShadowOn(pld.allMode);
     ret["all_mode"] = allMode;
     ret["columns"] = int(columns);
     ret["rows"] = int(rows);
@@ -2343,7 +2353,7 @@ StateNode SprinterZxMode(EmulatorContext* context, bool deep)
     // The INT position
     auto* screen = dynamic_cast<ScreenSprinter*>(context->pScreen);
     const uint16_t lines = screen ? screen->FrameLines() : (pld.frameLines ? 312 : 320);
-    const std::vector<uint32_t> ints = SprinterIntSource::ComputePositions(decoder->GetVideoRam(), pld.rgMod & 0x01, lines);
+    const std::vector<uint32_t> ints = decoder->GetIntSource().ListFor(pld.rgMod & 0x01, lines);
     std::string intKind = "none";
     if (!ints.empty())
     {
