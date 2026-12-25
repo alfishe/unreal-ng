@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include "emulator/emulatorcontext.h"
+#include "emulator/ports/models/sprinter/sprinterpldstate.h"
 #include "emulator/sound/sprinter/covoxblaster.h"
 #include "emulator/video/sprinter/sprintervideoram.h"
 
@@ -20,6 +21,15 @@ void SprinterIntSource::SetCovoxBlaster(CovoxBlaster* cbl)
     _cbl = cbl;
     if (_cbl)
         _cbl->SetChangeCounter(&changeCount);  // its changes count as this source's
+}
+
+void SprinterIntSource::SetBeamVideo(SprinterBeamVideo* beam, const SprinterPldState* pld)
+{
+    if (beam == _beam && pld == _pld)
+        return;
+    _beam = beam;
+    _pld = pld;
+    Invalidate();
 }
 
 void SprinterIntSource::Reset()
@@ -83,12 +93,39 @@ std::vector<uint32_t> SprinterIntSource::ComputePositions(const SprinterVideoRam
     return positions;
 }
 
+SprinterVideoInputs SprinterIntSource::BeamInputs(uint8_t modePage, uint16_t frameLines) const
+{
+    SprinterVideoInputs in;
+    in.vram = _vram.Data();
+    in.modePage = modePage;
+    in.lines = frameLines;
+    in.SetHold(_pld ? _pld->hold : uint8_t{0x77});
+    return in;
+}
+
+std::vector<uint32_t> SprinterIntSource::ListFor(uint8_t modePage, uint16_t frameLines) const
+{
+    if (_beam)
+        return static_cast<const SprinterBeamVideo*>(_beam)->IntPositions(BeamInputs(modePage, frameLines));
+    return ComputePositions(_vram, modePage, frameLines);
+}
+
 const std::vector<uint32_t>& SprinterIntSource::Positions()
 {
-    if (_dirty)
+    if (_beam)
+    {
+        if (_dirty || _dirtyRows || _beam->IntListStale())
+        {
+            _beam->IntPositions(BeamInputs(_modePage, _frameLines), _dirty ? ~uint64_t{0} : _dirtyRows, _positions);
+            _dirty = false;
+            _dirtyRows = 0;
+        }
+    }
+    else if (_dirty)
     {
         _positions = ComputePositions(_vram, _modePage, _frameLines);
         _dirty = false;
+        _dirtyRows = 0;
     }
     return _positions;
 }

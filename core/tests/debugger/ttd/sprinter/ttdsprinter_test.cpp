@@ -1035,9 +1035,9 @@ TEST_F(TTDSprinterMachine_Test, ExactRestore_AcceleratorArmedAndInIntSuspendWind
 
 /// endregion </Exact restore on the real BIOS>
 
-/// The Game PLD configuration (sprinterpldgame.h) in the TTD: the module and its 16-byte state travel in the PLD blob,
+/// The Game PLD configuration (sprinterpldgame.h) in the TTD: the module and its 48-byte state travel in the PLD blob,
 /// every checkpoint holds beam_t 0 of its own frame (the frame start closed the frame before), and a replay ends every
-/// frame with the same blobs - with ScreenHQ off as recorded and with it on (the grid-offset register runs on every
+/// frame with the same blobs - with ScreenHQ off as recorded and with it on (the picture's registers run on every
 /// catch-up whether the frame is drawn or not). BIOS 3.04 runs its POST on the Game logic (it returns through page
 /// #41 into nothing, restarts and clears cell #EE): any deterministic program will do. Boot-bound: ~40 frames
 TEST_F(TTDSprinterMachine_Test, GameModule_ReplaysBitExactWithAnyRendering)
@@ -1062,7 +1062,7 @@ TEST_F(TTDSprinterMachine_Test, GameModule_ReplaysBitExactWithAnyRendering)
     ASSERT_GE(_ttd->GetCheckpointCount(), 21u);
 
     // The blob: module name at 139, state room (u16) at 171, used (u16) at 173, the state from 175
-    // (offset, frame offset, 2 reserved, beam_t u32, frame u64)
+    // (SprinterGameVideoState: the registers twice, beam_t u32, 4 reserved, frame u64)
     for (size_t idx = 0; idx < _ttd->GetCheckpointCount(); idx++)
     {
         const std::vector<uint8_t> blob = BlobOf(idx, ttd::PeripheralId::SprinterPld);

@@ -4,9 +4,11 @@
 #include <vector>
 
 #include "emulator/cpu/z80.h"
+#include "emulator/video/sprinter/sprintervideorenderer.h"
 
 class SprinterVideoRam;
 class CovoxBlaster;
+struct SprinterPldState;
 
 /// The Sprinter's /INT (Sprinter tdd-video §5): not a fixed position but the
 /// mode table in video RAM decides it.
@@ -32,6 +34,9 @@ class CovoxBlaster;
 /// Mode0 = #FD and a = 46 without. Beam row scr_b = 32, column scr_a = 52: MAME's
 /// INT is on line 32 x 8 + 7 = 263 at pixel 52 x 16 = 832, base T-state
 /// 263 x 224 + 832 / 4 = 59 120; the PLD's edge is 10 T earlier, at 59 110.
+///
+/// The Game configuration has its own rule (sprintergamevideo.h): an INT after each of the 8 lines of such a square, one
+/// CT5 period later, at the place the grid offsets give it. Its picture gives the list (SetBeamVideo).
 ///
 /// One INT per pulse: the acknowledge ends it (unverified - MAME keeps the line
 /// for the full 32 T; see the Sprinter TODO). Positions are base T-states (3.5
@@ -85,6 +90,17 @@ public:
         changeCount++;
         _dirty = true;
     }
+    /// A mode byte at video RAM address `addr` changed (SprinterVideoRam::SetIntModeListener)
+    void NoteModeByte(uint32_t addr)
+    {
+        changeCount++;
+        if (_beam)
+            _dirtyRows |= uint64_t{1} << ((addr >> 2) & 63);
+        else
+            _dirty = true;
+    }
+    /// The configuration's beam-ordered picture gives the INT list (Game), null = Standard's rule. `pld` holds HOLD
+    void SetBeamVideo(SprinterBeamVideo* beam, const SprinterPldState* pld);
     /// RGMOD bit 0 and the frame height (320 or 312 lines)
     void SetModePage(uint8_t page);
     void SetFrameLines(uint16_t lines);
@@ -92,6 +108,9 @@ public:
 
     /// INT start positions in base T-states of the frame, ascending
     const std::vector<uint32_t>& Positions();
+
+    /// The same list for a frame height, built anew by the active configuration's rule (reports; nothing changes)
+    std::vector<uint32_t> ListFor(uint8_t modePage, uint16_t frameLines) const;
 
     /// region <State (TTD): the inputs of the INT list and the PLD's INT flip-flop; the list itself is rebuilt>
     uint8_t ModePage() const { return _modePage; }
@@ -109,11 +128,13 @@ public:
     }
     /// endregion
 
-    /// MAME's list for a given mode page and height (tests, the debugger)
+    /// Standard's list (MAME's walk, the PLD's edge) for a given mode page and height
     static std::vector<uint32_t> ComputePositions(const SprinterVideoRam& vram, uint8_t modePage, uint16_t frameLines);
 
 private:
     uint32_t Multiplier() const;
+    /// What the Game picture needs to place its INTs
+    SprinterVideoInputs BeamInputs(uint8_t modePage, uint16_t frameLines) const;
     /// The pulse covering base T-state `raster` of frame `frame` (id = frame x length + start), or -1
     int64_t PulseAt(uint64_t frame, uint32_t raster);
 
@@ -121,6 +142,9 @@ private:
     const SprinterVideoRam& _vram;
     std::vector<uint32_t> _positions;
     bool _dirty = true;
+    SprinterBeamVideo* _beam = nullptr;       ///< the Game configuration's picture
+    const SprinterPldState* _pld = nullptr;   ///< HOLD, for _beam
+    uint64_t _dirtyRows = 0;                  ///< mode table rows written since the list was built (_beam)
     uint8_t _modePage = 0;
     uint16_t _frameLines = 320;
     int64_t _ackedPulse = -1;

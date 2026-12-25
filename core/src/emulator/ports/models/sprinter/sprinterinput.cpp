@@ -18,7 +18,7 @@ SprinterInput::SprinterInput(EmulatorContext* context, Z84Lib::Z84C15& chip, Spr
     _mouse.SetBaseClock(baseHz);
     _keyboard.SetClock([this]() { return Now(); });
 
-    // The keyboard's clock and data reach SIO A; with ALL_MODE bits 0 and 3 the PLD raises an INT per byte
+    // The keyboard's clock and data reach SIO A; with its ALL_MODE bits set the PLD raises an INT per byte
     _keyboard.SetByteSink([this](uint8_t value, [[maybe_unused]] uint64_t at) {
         if (!_chip.sio.Receive(0, value))
             _keyboardOverruns++;
@@ -280,7 +280,7 @@ void SprinterInput::ReleaseAllPcKeys()
 
 bool SprinterInput::KeyboardIntEnabled() const
 {
-    return (_pld.allMode & 0x09) == 0x09;
+    return _allModeRules.KeyboardIntOn(_pld.allMode);
 }
 
 void SprinterInput::BeforeAllModeWrite()

@@ -116,8 +116,9 @@ uint64_t HashOf(const TTDSerializable& device)
 //  175+M  2  accelerator state: bytes (u16)
 //  177+M  A  accelerator state (PortDecoder_Sprinter::SaveAccelState)
 // The WD1793's command in flight (its rate-retry search included) is the Wd1793Context blob
-// The blob is variable-size: M follows the active module, so a Standard or Game session keeps the 16-byte room every
-// blob had before TMK (772 bytes) and its bytes do not change, and a blob of any room loads
+// The blob is variable-size: M follows the active module, so a Standard session keeps the 16-byte room every blob had
+// before TMK (772 bytes) and its bytes do not change, and a blob of any room loads. Game's state was 16 bytes until
+// 2026-12 (the grid offset), 48 since (the picture's registers): the module reads both (LoadOlderState)
 
 size_t TTDSprinterPld::ModuleStateRoom() const
 {
@@ -228,8 +229,13 @@ void TTDSprinterPld::TTDLoadState(const uint8_t* src)
     const size_t room = r.U16();
     const size_t used = r.U16();
     SprinterPldConfiguration& module = d.ActiveModule();
-    if (used && used <= room && used == module.StateSize())
-        module.LoadState(r.p);
+    if (used && used <= room)
+    {
+        if (used == module.StateSize())
+            module.LoadState(r.p);
+        else
+            module.LoadOlderState(r.p, used);  // a recording of an earlier version of the module
+    }
     r.p += room;
 
     const size_t accel = r.U16();
