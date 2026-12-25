@@ -849,9 +849,11 @@ TEST_F(TTDControl_Test, TheStatusOfARunningRecordingFollowsIt)
     // on the emulation thread stalls it on the symbolizer for longer than the status waits for a fresh publish
     ASSERT_TRUE(TestWait::For([&] { return _context->pCore->BoundaryFrame() >= first + 15; },
                               std::chrono::milliseconds(5000)));
+    // The machine's frame when the status is asked for: the answer is at most a few frames older. Read after the
+    // answer, a loaded host that held this thread back let the machine run on (17 answered, 26 read a moment later)
+    const int64_t asked = static_cast<int64_t>(_context->pCore->BoundaryFrame());
     const TTDReply status = Run("status");
-    const int64_t live = static_cast<int64_t>(_context->pCore->BoundaryFrame());
-    EXPECT_GE(Int(status, "current_end_frame"), live - 5) << "within a few frames of the running machine";
+    EXPECT_GE(Int(status, "current_end_frame"), asked - 5) << "within a few frames of the running machine";
     _emulator->Pause();
 }
 
