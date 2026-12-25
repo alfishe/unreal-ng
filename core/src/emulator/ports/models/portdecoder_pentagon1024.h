@@ -51,6 +51,9 @@ public:
     /// A 48K / 128K snapshot: #EFF7 bit 2 = 1 (memory above 128K absent), so #7FFD bit 5 is the lock again and the
     /// pages are 0-7. The reset leaves the 1 MB paging on, where a locked 128K file would map page 32 + n
     void EnterSpectrum128Paging(uint16_t pc) override;
+    /// The inverse of switchRAMPage: with the extension enabled page bit 5 goes to #7FFD bit 5 as well, without it
+    /// the Pentagon 128 three bits
+    void SetRAMPage(uint8_t page) override;
     /// endregion </Interface methods>
 
 protected:

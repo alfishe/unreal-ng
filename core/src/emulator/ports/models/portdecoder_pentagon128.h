@@ -38,7 +38,7 @@ public:
     uint8_t DecodePortIn(uint16_t port, uint16_t pc) override;
     void DecodePortOut(uint16_t port, uint8_t value, uint16_t pc) override;
 
-    void SetRAMPage(uint8_t oage) override;
+    void SetRAMPage(uint8_t page) override;
     void SetROMPage(uint8_t page) override;
     /// endregion </Interface methods>
 

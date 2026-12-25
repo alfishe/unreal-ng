@@ -204,6 +204,29 @@ void PortDecoder_Pentagon1024::Port_7FFD_Out(uint16_t port, uint8_t value, uint1
     }
 }
 
+/// A page mapped from outside (a debugger's slot 3): #7FFD says the same page, as switchRAMPage reads it back.
+/// Extension enabled (#EFF7 bit 2 = 0): page bits [0:2] -> #7FFD bits [0:2], [3:4] -> [6:7], bit 5 -> bit 5; screen
+/// (bit 3) and ROM (bit 4) stay. Disabled: the Pentagon 128 three bits, bit 5 is the lock again
+void PortDecoder_Pentagon1024::SetRAMPage(uint8_t page)
+{
+    if (_state->pEFF7 & 0x04)
+    {
+        PortDecoder_Pentagon128::SetRAMPage(page);
+        return;
+    }
+
+    if (page > 63)
+    {
+        MLOGERROR("PortDecoder_Pentagon1024::SetRAMPage - Invalid RAM page number %d, only pages 0-63 fit #7FFD", page);
+    }
+
+    uint8_t portValue = _state->p7FFD & 0b0001'1000;
+    portValue |= page & 0b0000'0111;            // Page bits [0:2] -> bits [0:2]
+    portValue |= (page & 0b0001'1000) << 3;     // Page bits [3:4] -> bits [6:7]
+    portValue |= page & 0b0010'0000;            // Page bit 5 -> bit 5
+    _state->p7FFD = portValue;
+}
+
 /// Pentagon 1024K RAM page switching.
 /// Uses 6-bit bank index when extended memory enabled: bits [0:2] + bit 5 + [6:7] from #7FFD.
 /// When extended memory disabled (#EFF7 bit 2 = 1): only 3-bit bank (128K mode).

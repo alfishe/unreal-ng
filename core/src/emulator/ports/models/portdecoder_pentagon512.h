@@ -16,6 +16,12 @@ public:
     virtual ~PortDecoder_Pentagon512() = default;
     /// endregion </Constructors / Destructors>
 
+    /// region <Interface methods>
+public:
+    /// The inverse of switchRAMPage: page bits [0:2] go to #7FFD bits [0:2], bits [3:4] to bits [6:7]
+    void SetRAMPage(uint8_t page) override;
+    /// endregion </Interface methods>
+
 protected:
     virtual void switchRAMPage(uint8_t value) override;
 };

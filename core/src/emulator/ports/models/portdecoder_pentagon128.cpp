@@ -327,19 +327,19 @@ void PortDecoder_Pentagon128::DecodePortOut(uint16_t port, uint8_t value, uint16
     OnPortOutComplete(port, value, pc, disp);
 }
 
-/// Actualize port(s) state according selected RAM page
-/// Note: Pentagon 128K has 8 RAM pages (16KiB each)
+/// Actualize port(s) state according selected RAM page (a page mapped from outside, e.g. a debugger's slot 3)
+/// Note: Pentagon 128K has 8 RAM pages (16KiB each): #7FFD bits [0:2]
 /// \param page Page number [0..7]
 void PortDecoder_Pentagon128::SetRAMPage(uint8_t page)
 {
     if (page > 7)
     {
-        MLOGERROR("PortDecoder_Pentagon128::SetRAMPage - Invalid RAM page number %d", page);
-        assert("Invalid RAM page");
+        MLOGERROR("PortDecoder_Pentagon128::SetRAMPage - Invalid RAM page number %d, only pages 0-7 fit #7FFD", page);
     }
 
+    // Only bits [0:2]: the rest of a larger page number landed on the screen, ROM and lock bits
     uint8_t portValue = _state->p7FFD & 0b1111'1000;
-    portValue = portValue | page;
+    portValue = portValue | (page & 0b0000'0111);
     _state->p7FFD = portValue;  // keeps screen, ROM and the lock bit
 }
 

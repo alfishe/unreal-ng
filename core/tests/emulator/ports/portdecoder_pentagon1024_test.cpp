@@ -2,6 +2,7 @@
 #include "gtest/gtest.h"
 
 #include <memory>
+#include <string>
 
 #include "emulator/emulatorcontext.h"
 #include "emulator/memory/memory.h"
@@ -432,3 +433,60 @@ TEST(PortDecoder_Pentagon1024_Trace_Test, SessionNameRulesAndRuleIndices)
 }
 
 /// endregion </Port trace attribution>
+
+/// region <A page mapped from outside>
+
+/// DeZog's "set slot 3" maps a page through Memory::SetRAMPageToBank3(page, true), and the decoder writes it back into
+/// #7FFD. The Pentagon 512 / 1024 decoders inherited the Pentagon 128 one, which ORed the whole page number into
+/// bits [0:2]: page 13 turned the shadow screen on, page 45 locked the port of a Pentagon 512. The port now says the
+/// page the way switchRAMPage reads it, and leaves screen, ROM and the lock alone
+TEST(PortDecoder_Pentagon_ExternalPage_Test, APageMappedFromOutsideIsWhatThePortSays)
+{
+    struct Case
+    {
+        uint32_t ramKb;
+        uint8_t eff7;
+        uint8_t page;
+        uint8_t expected7FFD;
+    };
+    const Case cases[] = {
+        {128, 0x00, 5, 0x15},    // bits [0:2]
+        {512, 0x00, 13, 0x55},   // 0b01101: 5 | bit 6
+        {512, 0x00, 31, 0xD7},   // 0b11111: 7 | bits 6, 7
+        {1024, 0x00, 45, 0x75},  // 0b101101: 5 | bit 6 | bit 5 (the sixth page bit while #EFF7 bit 2 = 0)
+        {1024, 0x04, 6, 0x16},   // the extension off: the Pentagon 128 three bits
+    };
+
+    EmulatorManager* manager = EmulatorManager::GetInstance();
+    for (const Case& c : cases)
+    {
+        SCOPED_TRACE("Pentagon " + std::to_string(c.ramKb) + "K, page " + std::to_string(c.page));
+        std::shared_ptr<Emulator> emulator =
+            manager->CreateEmulatorWithModelAndRAM("pentagon-external-page", "PENTAGON", c.ramKb, LoggerLevel::LogError);
+        ASSERT_NE(emulator, nullptr);
+        EmulatorContext* context = emulator->GetContext();
+        PortDecoder* decoder = context->pPortDecoder;
+        Memory* memory = context->pMemory;
+
+        if (c.ramKb == 1024)
+            decoder->DecodePortOut(0xEFF7, c.eff7, 0x0000);
+        decoder->DecodePortOut(0x7FFD, 0x10, 0x0000);  // ROM bit, normal screen, page 0, unlocked
+        ASSERT_EQ(context->emulatorState.p7FFD, 0x10);
+
+        memory->SetRAMPageToBank3(c.page, true);
+
+        EXPECT_EQ(memory->GetRAMPageForBank3(), c.page);
+        EXPECT_EQ(context->emulatorState.p7FFD, c.expected7FFD);
+        EXPECT_FALSE(decoder->IsPagingLocked());
+
+        // Mapping from the port again lands on the same page
+        decoder->UpdateModelMemoryBanks();
+        EXPECT_EQ(memory->GetRAMPageForBank3(), c.page);
+
+        const std::string id = emulator->GetId();
+        emulator.reset();
+        manager->RemoveEmulator(id);
+    }
+}
+
+/// endregion </A page mapped from outside>
