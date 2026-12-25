@@ -110,8 +110,13 @@ public:
             UpdatePen(PenAddress(pen));
     }
 
-    /// Called when a write changes a mode byte to or from the blank + INT pattern
-    void SetIntModeListener(std::function<void()> listener) { _onIntModeChange = std::move(listener); }
+    /// Called with the address when a write changes a mode byte to or from the blank + INT pattern; with
+    /// SetIntModeWatchesOffsets also for every other Mode0 / Mode3 byte
+    void SetIntModeListener(std::function<void(uint32_t)> listener) { _onIntModeChange = std::move(listener); }
+    /// The Game configuration's INT follows the grid offsets: any Mode0 or Mode3 byte its beam may read (both words of a
+    /// square, rows 0-41) can move it
+    void SetIntModeWatchesOffsets(bool on) { _intModeWatchesOffsets = on; }
+    static constexpr uint32_t kOffsetTableEnd = kModeTableColumn + 4 * 42;
     /// Called before a write changes any byte (the renderer catches up with the beam)
     void SetBeforeChangeListener(std::function<void()> listener) { _beforeChange = std::move(listener); }
     /// Called after a write changed a mode table byte (#300-#39F) or a palette byte (#3E0-#3FF):
@@ -123,8 +128,10 @@ private:
     void TableWrite(uint32_t addr, uint8_t old, uint8_t value)
     {
         const uint32_t column = addr & (kRowBytes - 1);
-        if (IsIntModeByte(addr) && (((old & 0xFC) == 0xFC) || ((value & 0xFC) == 0xFC)) && _onIntModeChange)
-            _onIntModeChange();
+        if (_onIntModeChange &&
+            ((IsIntModeByte(addr) && (((old & 0xFC) == 0xFC) || ((value & 0xFC) == 0xFC))) ||
+             (_intModeWatchesOffsets && column < kOffsetTableEnd && ((addr & 3) == 0 || (addr & 3) == 3))))
+            _onIntModeChange(addr);
         const bool palette = column >= kPaletteColumn;
         if (palette)
             UpdatePen(addr);
@@ -147,7 +154,8 @@ private:
 
     std::unique_ptr<uint8_t[]> _data;
     std::unique_ptr<uint32_t[]> _palette;
-    std::function<void()> _onIntModeChange;
+    std::function<void(uint32_t)> _onIntModeChange;
+    bool _intModeWatchesOffsets = false;
     std::function<void()> _beforeChange;
     std::function<void(uint32_t, bool)> _onTableWrite;
 };

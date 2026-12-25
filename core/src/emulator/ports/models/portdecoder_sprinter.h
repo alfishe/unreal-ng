@@ -344,6 +344,8 @@ private:
     void LoadFastRamImage();
     /// A load ended: the cells get the configuration's initial contents (hook 5, Standard's by default)
     void ApplyInitialCells();
+    /// The configuration that starts has neither AY nor beeper (SprinterPldConfiguration::HasAyAndBeeper)
+    void SilenceAyAndBeeper();
     /// A load begins: remember the module that ran (SprinterPldState::moduleBeforeLoad)
     void NoteModuleBeforeLoad();
     static constexpr uint8_t kNoModule = 0xFF;

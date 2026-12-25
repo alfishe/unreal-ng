@@ -6,6 +6,8 @@
 
 #include <gtest/gtest.h>
 
+#include <vector>
+
 #include "emulator/video/sprinter/sprintervideoram.h"
 
 TEST(SprinterVideoRam_Test, ModeAddress_RowAndColumn)
@@ -24,7 +26,7 @@ TEST(SprinterVideoRam_Test, Write_NotifiesOnlyBlankIntChanges)
 {
     SprinterVideoRam vram;
     int notified = 0;
-    vram.SetIntModeListener([&] { notified++; });
+    vram.SetIntModeListener([&](uint32_t) { notified++; });
     const uint32_t mode0 = SprinterVideoRam::ModeAddress(3, 4, 0);
 
     vram.Write(mode0, 0x10);
@@ -42,4 +44,21 @@ TEST(SprinterVideoRam_Test, Write_NotifiesOnlyBlankIntChanges)
     EXPECT_EQ(vram.Read(mode0), 0xFC);
     vram.Write(SprinterVideoRam::kSize + 5, 0x42);
     EXPECT_EQ(vram.Read(5), 0x42) << "256 KB wraps";
+}
+
+// The Game configuration's INT follows the grid offsets: every Mode0 and Mode3 byte its beam may read counts
+TEST(SprinterVideoRam_Test, Write_NotifiesOffsetBytesOnRequest)
+{
+    SprinterVideoRam vram;
+    std::vector<uint32_t> notified;
+    vram.SetIntModeListener([&](uint32_t addr) { notified.push_back(addr); });
+    vram.SetIntModeWatchesOffsets(true);
+    const uint32_t mode0 = SprinterVideoRam::ModeAddress(3, 41, 1);
+    vram.Write(mode0, 0x24);
+    vram.Write(mode0 + 1, 0x11);
+    vram.Write(mode0 + 2, 0x22);
+    vram.Write(mode0 + 3, 0x33);
+    vram.Write(mode0 + 3 - SprinterVideoRam::kRowBytes, 0x44);  // the word of a square's second half
+    vram.Write(mode0 + 4, 0x24);                                // row 42: past what the beam can reach
+    EXPECT_EQ(notified, (std::vector<uint32_t>{mode0, mode0 + 3, mode0 + 3 - SprinterVideoRam::kRowBytes}));
 }
