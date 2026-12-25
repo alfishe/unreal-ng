@@ -2,12 +2,12 @@
 
 #include "emulator/memory/hostbusoverlay.h"
 #include "emulator/memory/memory.h"
+#include "emulator/ports/models/sprinter/sprinterpldstate.h"
 
 class PortDecoder_Sprinter;
 class SprinterVideoRam;
 class MemoryWaitOverlay;
 class Z80;
-struct SprinterPldState;
 
 /// Sprinter Sp2000 memory (Sprinter tdd-ports-memory §5).
 ///
@@ -75,6 +75,8 @@ public:
     /// The decoder that owns the PLD state (null before it exists: the windows
     /// then show the loader layout)
     void AttachDecoder(PortDecoder_Sprinter* decoder);
+    /// When the Spectrum screen shadow is on (the active configuration's rule)
+    void SetAllModeRules(const SprinterAllModeRules& rules) { _allModeRules = rules; }
     /// endregion </Model overrides>
 
     /// region <Bank mapping (used by the configuration modules)>
@@ -173,6 +175,7 @@ private:
 
     PortDecoder_Sprinter* _decoder = nullptr;
     const SprinterPldState* _pld = nullptr;
+    SprinterAllModeRules _allModeRules;
     /// Window 3 in ISA mode: the slot and space its page selects (StandardUpdateBanks)
     uint8_t _isaSpace = 0;   ///< SprinterIsaBus::Space
     uint8_t _isaSlot = 0;

@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "emulator/ports/models/sprinter/sprinterpldstate.h"
+
 /// @file sprinterpldconfiguration.h
 /// @brief The extension point for Sprinter PLD configurations (Sprinter
 /// tdd-ports-memory §6.1, decision D11).
@@ -18,7 +20,8 @@
 ///   2. memory mapping (its own bank rule),
 ///   3. video (renderer + INT source) - phase S2,
 ///   4. accelerator - phase S5,
-///   5. the cells' initial contents (the embedded RAM's, set when a load changes the configuration).
+///   5. the cells' initial contents (the embedded RAM's, set when a load changes the configuration),
+///   6. what ALL_MODE enables, and whether the PLD has the AY and the beeper at all.
 /// Every hook a module does not override falls through to Standard, which is
 /// itself a module (SprinterPldStandard): the decoder reaches the standard
 /// behavior only through this interface.
@@ -41,7 +44,6 @@ class SprinterAccelerator;
 class SprinterBeamVideo;
 class SprinterMemory;
 class SprinterVideoRenderer;
-struct SprinterPldState;
 
 /// Reset kinds a module reacts to (tdd-ports-memory §7)
 enum class SprinterResetKind : uint8_t
@@ -114,8 +116,8 @@ public:
 
     /// region <Hook 3: video>
     /// The renderer of the module's picture (ScreenSprinter draws every span
-    /// through it); null = Standard's. The INT source stays Standard's
-    /// SprinterIntSource until a module needs its own rule (tdd-video §1)
+    /// through it); null = Standard's. The INT source is SprinterIntSource; a module with a
+    /// beam-ordered picture gives it the INT positions (SprinterBeamVideo::IntPositions), else Standard's rule holds
     virtual const SprinterVideoRenderer* VideoRenderer() const { return nullptr; }
     /// A picture with state in beam order (the Game module's grid offset); null = a stateless picture
     /// (Standard). ScreenSprinter runs it on every catch-up, the decoder closes its frames (sprintervideorenderer.h)
@@ -145,6 +147,14 @@ public:
     }
     /// endregion </Hook 5>
 
+    /// region <Hook 6: parts of the logic a configuration has differently or not at all>
+    /// The ALL_MODE bits that turn on the Spectrum screen shadow and the keyboard INT
+    virtual SprinterAllModeRules AllModeRules() const { return {}; }
+    /// The configuration has the AY and the beeper. False: a load of it silences both; its codes are the module's
+    /// (ReadCode / WriteCode)
+    virtual bool HasAyAndBeeper() const { return true; }
+    /// endregion </Hook 6>
+
     /// region <Lifecycle and state>
     /// The module became active (after a load, always followed by a CPU reset)
     virtual void OnActivate(SprinterPldState& pld) { (void)pld; }
@@ -153,6 +163,13 @@ public:
     virtual size_t StateSize() const { return 0; }
     virtual void SaveState(uint8_t* dst) const { (void)dst; }
     virtual void LoadState(const uint8_t* src) { (void)src; }
+    /// A blob of another size than StateSize(): one an older version of the module saved. False: not known, the state
+    /// stays as it is
+    virtual bool LoadOlderState(const uint8_t* src, size_t size)
+    {
+        (void)src; (void)size;
+        return false;
+    }
     /// endregion </Lifecycle and state>
 };
 
