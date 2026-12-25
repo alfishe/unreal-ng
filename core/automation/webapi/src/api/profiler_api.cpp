@@ -2072,6 +2072,10 @@ void EmulatorAPI::getFrameCost(const HttpRequestPtr& /*req*/, std::function<void
     ret["frame_tstates"] = frameBudget;
     ret["tstates_per_line"] = config.t_line;
     ret["frames_per_second"] = config.intfq;
+    // The machine frame's length in time: the base clock's T-states of a frame, whatever turbo the CPU runs at
+    ret["cpu_hz"] = state.current_z80_frequency;
+    ret["base_cpu_hz"] = state.base_z80_frequency;
+    ret["frame_seconds"] = state.base_z80_frequency ? static_cast<double>(config.frame) / state.base_z80_frequency : 0.0;
     ret["last_frame"] = last;
     ret["average"] = average;
     ret["current_frame_halted"] = state.tstates_halted_current;

@@ -10,6 +10,8 @@ def test_frame_cost_and_profiler_status(s):
     for action in ('frame_cost', 'profile_status'):
         r = s.call('analyze_performance', {'action': action})
         expect('=' in r.text, f'{action}: fields in the text', r.text)
+    r = s.call('analyze_performance', {'action': 'frame_cost'})
+    expect('frame_seconds' in r.text, 'frame_cost: the frame length in time', r.text)
 
 
 def test_coverage_over_a_run(s):

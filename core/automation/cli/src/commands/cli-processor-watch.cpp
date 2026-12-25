@@ -40,7 +40,8 @@ bool KeyValues(const std::vector<std::string>& args, size_t from, std::vector<st
 
 const char* kRunUntilUsage =
     "Usage: run_until [max_frames] key=value ...   (whole frames until the rules hold at a frame end; leaves it paused)\n"
-    "  if=<expr>          frame-end condition: M(x), W(x), registers, FRAME, x@prev, labels ('M(#5C3A)<M(#5C3A)@prev')\n"
+    "  if=<expr>          frame-end condition: M(x), W(x), PM(page,offset), registers, FRAME, x@prev, labels\n"
+    "                  ('M(#5C3A)<M(#5C3A)@prev', 'PW(9,#3345)>=1200')\n"
     "  text=<text>        the text is on screen (ROM-font OCR; the text layer in text modes)\n"
     "  screen=changed     the screen differs from the start; screen=stable [stable_frames=N, default 25]: still N frames\n"
     "  event=<name>       a game event of the profile fires\n"
