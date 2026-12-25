@@ -6,7 +6,8 @@
 # UNREAL_LTO=1); a benchmarks build (-DBENCHMARKS=ON) has it on by default, as its numbers are about the shipped code.
 # Release configuration only, never with a sanitizer. The MinGW release package goes without it: gcc's whole-program
 # stage runs on one thread there and the link of core-tests took over 40 minutes (gcc 15.2, 2026-10-13).
-# Included by the root CMakeLists.txt and by unreal-qt/CMakeLists.txt, after Sanitize.cmake and before any target.
+# Included by the root CMakeLists.txt, unreal-qt/CMakeLists.txt and unreal-videowall/CMakeLists.txt, after
+# Sanitize.cmake and before any target.
 include_guard(GLOBAL)
 
 set(UNREAL_LTO_DEFAULT OFF)

@@ -9,7 +9,8 @@
 # (CMAKE_LINKER_TYPE): on the Windows build host (64 threads, MSVC 14.44, LLVM lld-link) core-tests linked in 9.5 s
 # instead of 21-24 s, unreal-qt in 2.8 s instead of 7-12 s, every program of the build in 9-26 s instead of 42 s
 # (2026-11-28).
-# Included by the root CMakeLists.txt and by unreal-qt/CMakeLists.txt, after Lto.cmake and before any target.
+# Included by the root CMakeLists.txt, unreal-qt/CMakeLists.txt and unreal-videowall/CMakeLists.txt, after Lto.cmake
+# and before any target.
 include_guard(GLOBAL)
 
 option(UNREAL_LLD "Link with lld (gcc / clang off Apple, builds without LTO)" ON)

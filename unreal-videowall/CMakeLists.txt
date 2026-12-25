@@ -7,6 +7,12 @@ message(">> unreal-videowall CMakeLists.txt")
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/MacOSDeploymentTarget.cmake)
 
 project(unreal-videowall LANGUAGES CXX)
+
+# The build tools of the other roots, before any target: LTO (off by default), the linker (lld) and the compiler cache.
+# A no-op under the root CMakeLists.txt (include_guard), which has included them already
+include(${CMAKE_CURRENT_LIST_DIR}/../cmake/Lto.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/../cmake/Linker.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/../cmake/Ccache.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/UnrealWarnings.cmake)
 
 # Define automation options - use defaults if not already set by parent CMakeLists.txt

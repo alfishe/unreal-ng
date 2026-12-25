@@ -827,3 +827,53 @@ jobs:
         with:
           key: debuggers-mingw
           token: ${{ github.token }}
+
+  # ========================================
+  # The video wall as its own root (unreal-videowall/CMakeLists.txt, as an IDE or a developer opens it): the core,
+  # automation and recording configured by that file, without the root CMakeLists.txt. No other job builds it (the
+  # root build has it under BUILD_QT_APPS, which the core jobs turn off), and on its own it did not configure until
+  # 2026-12-25 (buildinfo.h, C++20, the core before automation) while every job was green. A build only: the video
+  # wall has no tests
+  # ========================================
+  build-videowall-linux:
+    needs: throttle
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: ci-videowall-linux-${{ github.event_name == 'push' && 'master' || github.run_id }}
+      cancel-in-progress: false
+    container:
+      image: ghcr.io/alfishe/unreal-ng:qt6.9.3-ubuntu24.04
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - uses: ./.github/actions/ccache
+        with:
+          key: videowall-linux
+
+      - name: Configure
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          cmake -S unreal-videowall -B build-vw -G Ninja \
+            -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
+            -DUNREAL_CCACHE_SIZE=1G
+
+      - name: Build
+        run: cmake --build build-vw --parallel --target unreal-videowall
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache -d scratch/ccache -s
+
+      - name: Save the compiler cache
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: ./.github/actions/ccache-save
+        with:
+          key: videowall-linux
+          token: ${{ github.token }}

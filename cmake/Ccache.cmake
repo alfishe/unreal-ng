@@ -23,7 +23,8 @@
 # They go on the launcher's command line (ccache KEY=VALUE compiler), above any ccache.conf. Before, ccache came from
 # jsoncpp's CMakeLists.txt with none of these and one cache per user: 6-10 % hits on the build hosts.
 # -DUNREAL_CCACHE=OFF compiles without it. Details: tools/build/README.md, section "Compiler cache".
-# Included by the root CMakeLists.txt and by unreal-qt/CMakeLists.txt, after project() and before any target.
+# Included by the root CMakeLists.txt, unreal-qt/CMakeLists.txt and unreal-videowall/CMakeLists.txt, after project()
+# and before any target.
 include_guard(GLOBAL)
 
 option(UNREAL_CCACHE "Compile through ccache when it is installed" ON)
