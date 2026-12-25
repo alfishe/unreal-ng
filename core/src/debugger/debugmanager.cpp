@@ -31,6 +31,7 @@
 #include "debugger/watch/framewatch.h"
 #include "debugger/markup/memorymarkup.h"
 #include "debugger/interrupts/intdiagnostics.h"
+#include "debugger/waits/pollmonitor.h"
 #include "debugger/invariants/invariants.h"
 #include "emulator/sound/chips/gs/generalsoundcard.h"
 
@@ -54,6 +55,7 @@ DebugManager::DebugManager(EmulatorContext* context)
     _markup = std::make_unique<markup::MemoryMarkup>(_context);
     _invariants = std::make_unique<invariants::Engine>(_context);
     _intDiagnostics = std::make_unique<interrupts::IntDiagnostics>(_context);
+    _pollMonitor = std::make_unique<PollMonitor>();
     _gsTarget = std::make_unique<GSCardTarget>(_context);
     _msTarget = std::make_unique<GSCardTarget>(_context, DebugCpuId::MultiSoundGS, [context]() -> GeneralSoundCard* {
         SlotManager* slots = context->pSlotManager;
@@ -257,6 +259,9 @@ DebugManager::~DebugManager()
     _scriptCallbacks.reset();  // its taps go before the breakpoints
     _invariants.reset();       // so do the invariants' taps
     _intDiagnostics.reset();   // out of the CPU (the core outlives this manager)
+    if (_context && _context->pPollMonitor == _pollMonitor.get())
+        _context->pPollMonitor = nullptr;  // the sources stop reporting (the core outlives this manager)
+    _pollMonitor.reset();
     _frameWatches.reset();
     _timeline.reset();
     _shuttingDown = true;      // the targets' breakpoints going away leave the features as they are

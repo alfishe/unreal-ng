@@ -3,6 +3,9 @@
 
 #include "tsconffixture.h"
 
+#include "emulator/memory/tsconf/tsconfmemory.h"
+
+#include <array>
 #include <fstream>
 #include <sstream>
 
@@ -118,6 +121,39 @@ TEST_F(TsConfMemory_Test, CCH1_HitReturnsTheCachedWord)
     Ram(3, 0x0010) = 0x55;
     Reg(TsConfReg::Page2, 0x03);
     EXPECT_EQ(Peek(0x8010), 0x55) << "another page is another tag";
+}
+
+/// The DRAM accounting the CPU profile books per instruction: a RAM read is a DRAM read or a cache hit, a RAM write a
+/// DRAM write; ROM is neither; a halted CPU's fetches run as time count as the reads would
+TEST_F(TsConfMemory_Test, DramCountersFollowTheCache)
+{
+    const CpuDramCounters* dram = _memory->GetCpuDramCounters();
+    ASSERT_NE(dram, nullptr);
+    const CpuDramCounters before = *dram;
+    auto delta = [&]() {
+        return std::array<uint64_t, 3>{dram->reads - before.reads, dram->writes - before.writes,
+                                       dram->hits - before.hits};
+    };
+    Reg(TsConfReg::CacheConfig, 0x04);  // W2
+    Peek(0x8000);
+    EXPECT_EQ(delta(), (std::array<uint64_t, 3>{1, 0, 0})) << "a miss fills the word";
+    Peek(0x8000);
+    Peek(0x8001);
+    EXPECT_EQ(delta(), (std::array<uint64_t, 3>{1, 0, 2})) << "both bytes of the word hit";
+    Peek(0xC000);
+    Peek(0xC000);
+    EXPECT_EQ(delta(), (std::array<uint64_t, 3>{3, 0, 2})) << "W3 is not cached: each read a DRAM cycle";
+    Poke(0x8000, 0x11);
+    EXPECT_EQ(delta(), (std::array<uint64_t, 3>{3, 1, 2})) << "a write";
+    Peek(0x0000);
+    EXPECT_EQ(delta(), (std::array<uint64_t, 3>{3, 1, 2})) << "ROM is a separate chip";
+
+    auto* ts = static_cast<TsConfMemory*>(_memory);
+    EXPECT_TRUE(ts->CountIdleFetches(0x8000, 5)) << "the write dropped the entry";
+    Peek(0x8000);
+    EXPECT_FALSE(ts->CountIdleFetches(0x8000, 7)) << "filled again: hits";
+    EXPECT_FALSE(ts->CountIdleFetches(0x0010, 9)) << "ROM";
+    EXPECT_EQ(delta(), (std::array<uint64_t, 3>{9, 1, 9}));
 }
 
 /// CCH-1 companion: windows without the enable bit read RAM

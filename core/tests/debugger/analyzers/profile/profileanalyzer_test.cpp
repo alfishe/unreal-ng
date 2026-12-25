@@ -793,3 +793,153 @@ TEST_F(ProfilePaths_Test, ChecksMarksAndCliWord)
     ASSERT_TRUE(CliCpuProfile::ParseArgs({"start", "paths"}, op, options, json, error));
     EXPECT_EQ(options["paths"], "true");
 }
+
+namespace
+{
+
+/// The profile on TS-Conf: the CPU cache's DRAM reads, writes and hits per executed instruction
+class ProfileDram_Test : public ::testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        _emulator = EmulatorManager::GetInstance()->CreateEmulatorWithModel("profile-dram", "TSL", LoggerLevel::LogError);
+        ASSERT_NE(_emulator, nullptr);
+        _context = _emulator->GetContext();
+        _analyzer = _context->pDebugManager->GetAnalyzerManager()->getAnalyzer<ProfileAnalyzer>(ProfileAnalyzer::kId);
+        ASSERT_NE(_analyzer, nullptr);
+    }
+    void TearDown() override
+    {
+        if (_emulator)
+            EmulatorManager::GetInstance()->RemoveEmulator(_emulator->GetUUID());
+    }
+    /// At $8000 (W2, RAM page 2 after reset): DI; LD BC,$2BAF; LD A,cache; OUT (C),A (CACHE_CONFIG), then the loop
+    /// LD A,($C000); LD ($C002),A; JR loop
+    void Program(uint8_t cache)
+    {
+        const uint8_t code[] = {0xF3, 0x01, 0xAF, 0x2B, 0x3E, cache, 0xED, 0x79,  // setup, $8000-$8007
+                                0x3A, 0x00, 0xC0,                                 // $8008 LD A,($C000)
+                                0x32, 0x02, 0xC0,                                 // $800B LD ($C002),A
+                                0x18, 0xF8};                                      // $800E JR $8008
+        uint16_t address = 0x8000;
+        for (uint8_t b : code)
+            _context->pMemory->DirectWriteToZ80Memory(address++, b);
+        _context->pCore->GetZ80()->pc = 0x8000;
+        for (int i = 0; i < 4 + 3; ++i)  // the setup and one pass of the loop (it fills the cache)
+            _emulator->RunSingleCPUCycle(true);
+    }
+    void Loop(int passes)
+    {
+        for (int i = 0; i < passes * 3; ++i)
+            _emulator->RunSingleCPUCycle(true);
+    }
+    static Json::Value Content(const profile::Reply& reply)
+    {
+        Json::Value doc;
+        const StateNode* content = reply.body.find("content");
+        if (!content)
+            return doc;
+        Json::CharReaderBuilder builder;
+        std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
+        std::string errors;
+        reader->parse(content->s.data(), content->s.data() + content->s.size(), &doc, &errors);
+        return doc;
+    }
+    static const profile::CellView* Cell(const profile::Snapshot& s, uint16_t address)
+    {
+        for (const profile::CellView& c : s.cells)
+            if (c.address == address)
+                return &c;
+        return nullptr;
+    }
+
+    std::shared_ptr<Emulator> _emulator;
+    EmulatorContext* _context = nullptr;
+    ProfileAnalyzer* _analyzer = nullptr;
+};
+
+}  // namespace
+
+/// The loop in a cached window: its fetches hit, the data read from W3 (not cached) and the write take DRAM
+/// cycles; with the cache off every fetch is a DRAM read too. Each instruction carries its own
+TEST_F(ProfileDram_Test, EachInstructionCarriesItsDramCycles)
+{
+    for (const uint8_t cache : {uint8_t(0x04), uint8_t(0x00)})
+    {
+        SCOPED_TRACE(cache ? "W2 cached" : "cache off");
+        Program(cache);
+        ASSERT_TRUE(profile::Execute(*_emulator, "start", {{"frames", "false"}, {"reset", "true"}}).Ok());
+        constexpr int n = 50;
+        Loop(n);
+        ASSERT_TRUE(profile::Execute(*_emulator, "stop", {}).Ok());
+
+        const profile::Snapshot s = _analyzer->Read("", true);
+        ASSERT_TRUE(s.totals.dram);
+        const profile::CellView* load = Cell(s, 0x8008);
+        const profile::CellView* store = Cell(s, 0x800B);
+        const profile::CellView* jump = Cell(s, 0x800E);
+        ASSERT_TRUE(load && store && jump);
+        EXPECT_EQ(load->count, uint64_t(n));
+        const uint64_t fetchHits = cache ? 3 : 0;
+        EXPECT_EQ(load->dramReads, n * (1 + 3 - fetchHits)) << "the data read, the fetches the cache did not answer";
+        EXPECT_EQ(load->cacheHits, n * fetchHits);
+        EXPECT_EQ(load->dramWrites, 0u);
+        EXPECT_EQ(store->dramReads, n * (3 - fetchHits));
+        EXPECT_EQ(store->dramWrites, uint64_t(n));
+        EXPECT_EQ(jump->dramReads, n * (cache ? 0u : 2u));
+        EXPECT_EQ(jump->cacheHits, n * (cache ? 2u : 0u));
+        EXPECT_EQ(s.totals.dramReads, load->dramReads + store->dramReads + jump->dramReads);
+        EXPECT_EQ(s.totals.cacheHits, load->cacheHits + store->cacheHits + jump->cacheHits);
+
+        // The table names them per execution
+        const profile::Reply table = profile::Execute(*_emulator, "export", {{"format", "instructions"}});
+        ASSERT_TRUE(table.Ok()) << table.message;
+        EXPECT_NE(table.text.find("DRAM: "), std::string::npos) << table.text;
+        EXPECT_NE(table.text.find(cache ? "1.00   0.00    3.00" : "4.00   0.00    0.00"), std::string::npos)
+            << table.text;
+    }
+}
+
+/// A mark's window counts the DRAM cycles after it; the json export adds the columns, the kit keeps L1's; a machine
+/// without a CPU cache has none
+TEST_F(ProfileDram_Test, MarksExportsAndOtherMachines)
+{
+    Program(0x04);
+    ASSERT_TRUE(profile::Execute(*_emulator, "start", {{"frames", "false"}, {"reset", "true"}}).Ok());
+    Loop(10);
+    std::string error;
+    ASSERT_TRUE(_analyzer->Mark("m", error)) << error;
+    Loop(20);
+    const profile::Snapshot since = _analyzer->Read("m", true);
+    EXPECT_EQ(Cell(since, 0x8008)->dramReads, 20u);
+    EXPECT_EQ(since.sinceDramReads, 20u) << "the loads' W3 reads; every fetch hits";
+    EXPECT_EQ(since.sinceDramWrites, 20u);
+
+    const profile::Reply json = profile::Execute(*_emulator, "export", {{"format", "json"}});
+    ASSERT_TRUE(json.Ok());
+    Json::Value doc = Content(json);
+    ASSERT_TRUE(doc.isMember("instruction_columns"));
+    ASSERT_GT(doc["instructions"].size(), 0u);
+    for (const Json::Value& row : doc["instructions"])
+        EXPECT_EQ(row.size(), 10u);
+    const profile::Reply kit = profile::Execute(*_emulator, "export", {{"format", "kit"}});
+    doc = Content(kit);
+    ASSERT_GT(doc["instructions"].size(), 0u);
+    for (const Json::Value& row : doc["instructions"])
+        EXPECT_EQ(row.size(), 7u) << "L1's columns";
+    const profile::Reply report = profile::Execute(*_emulator, "report", {});
+    EXPECT_NE(report.text.find("DRAM: "), std::string::npos);
+    ASSERT_TRUE(profile::Execute(*_emulator, "stop", {}).Ok());
+
+    auto other = EmulatorManager::GetInstance()->CreateEmulatorWithModel("profile-dram-48", "48K", LoggerLevel::LogError);
+    ASSERT_NE(other, nullptr);
+    ASSERT_TRUE(profile::Execute(*other, "start", {{"frames", "false"}}).Ok());
+    for (int i = 0; i < 10; ++i)
+        other->RunSingleCPUCycle(true);
+    const profile::Reply plain = profile::Execute(*other, "report", {});
+    EXPECT_EQ(plain.text.find("DRAM"), std::string::npos);
+    EXPECT_EQ(plain.body.find("dram_reads"), nullptr);
+    ASSERT_TRUE(profile::Execute(*other, "stop", {}).Ok());
+    EmulatorManager::GetInstance()->RemoveEmulator(other->GetUUID());
+}

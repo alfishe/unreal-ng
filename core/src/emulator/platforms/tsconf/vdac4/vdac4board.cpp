@@ -220,6 +220,7 @@ Vdac4Board::Vdac4Board(EmulatorContext* context, Vdac4Tang& tang, std::function<
     };
     _esp = std::make_unique<Vdac4Esp>(std::move(monotonic), espConfig);
     _esp->SetRuntime(_runtime.get());
+    _esp->SpiSlave().SetPollContext(context);  // the wait accounting sees the Z80's RDBUF polls
     _esp->SetTang(_link.get());
     _esp->Firmware().SetLog([this](const std::string& line) { Log(line); });
     _usbDrive = std::make_unique<Vdac4UsbDrive>();

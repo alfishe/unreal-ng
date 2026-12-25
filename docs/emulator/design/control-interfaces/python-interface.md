@@ -2483,6 +2483,12 @@ emu.cpuprofile("frames", last=20, top=4)               # {frames [{frame, tstate
 emu.cpuprofile("export", format="kit", path="work/p1/profile-l1.json")  # for kit/fig_budget.py
 entries = emu.cpuprofile("export", format="entries")["content"]
 emu.cpuprofile("stop")                                 # the counters stay readable
+
+# Wait accounting (docs/emulator/analysis/waits.md): the CPU time in poll loops, per status
+emu.waits("start", max_gap=2000)                       # or ports="0x00FE/0x00FF", sources="all"
+w = emu.waits("report", top=5)                         # {wait_share, top [{source, name, wait_tstates, pcs, ...}], text}
+emu.frame_cost()["last"]["tstates_wait"]               # while on: the last frame's wait (and tstates_work)
+emu.waits("stop")
 ```
 
 ### Enumerations

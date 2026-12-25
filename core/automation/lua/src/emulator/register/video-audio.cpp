@@ -4,6 +4,7 @@
 
 #include "debugger/analyzers/peephole/peepholecontrol.h"
 #include "debugger/interrupts/irqcontrol.h"
+#include "debugger/waits/waitscontrol.h"
 #include "debugger/invariants/invariantcontrol.h"
 #include "emulator/state/statenodejson.h"
 
@@ -53,7 +54,7 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
     });
 
     // Halt/active cost of the last frame plus session averages
-    lua.set_function("frame_cost", [this]() -> sol::table {
+    lua.set_function("frame_cost", [this](sol::this_state ts) -> sol::table {
         sol::state_view lua_view(*_lua);
         sol::table result = lua_view.create_table();
         Emulator* emulator = effectiveEmulator();
@@ -82,6 +83,18 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
         average["tstates_halted"] = static_cast<uint64_t>(state.tstates_halted_total);
         average["tstates_active"] = static_cast<uint64_t>(state.tstates_frame_total - state.tstates_halted_total);
         result["average"] = average;
+        // The wait accounting while it is on (waits("start")): the poll loops' part of the active time
+        const StateNode waitsNode = waits::FrameCostNode(*emulator);
+        if (waitsNode.kind == StateNode::Kind::Object)
+        {
+            uint64_t wait = 0;
+            for (const auto& [key, value] : waitsNode.members)
+                if (key == "last_frame_wait_tstates")
+                    wait = std::min<uint64_t>(static_cast<uint64_t>(value.i), lastActive);
+            last["tstates_wait"] = wait;
+            last["tstates_work"] = lastActive - wait;
+            result["waits"] = StateNodeToLua(ts, waitsNode);
+        }
         return result;
     });
 
@@ -317,6 +330,27 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
                 options = SymbolOptions(*opts, verb == "start" ? "file" : "");
             reply = irq::Execute(*emulator, verb, options);
         }
+        StateNode value = reply.ToValue();
+        if (!reply.Ok())
+        {
+            value = StateNode::Object();
+            value["ok"] = false;
+            value["error"] = reply.message;
+        }
+        return StateNodeToLua(ts, value);
+    });
+    // The wait accounting through waits::Execute (waitscontrol.h): waits(op, opts) with op start | stop | clear |
+    // status | report; start {max_gap=, sources="ft812,tsconf", ports="0x27AF,0x00FE/0x00FF"}, report {top=}. The
+    // answer: the reply's fields plus text; a refusal: ok = false, error = why
+    lua.set_function("waits", [this](sol::this_state ts, sol::optional<std::string> op,
+                                     sol::optional<sol::object> opts) -> sol::object {
+        const std::string verb = op.value_or("status");
+        Emulator* emulator = effectiveEmulator();
+        waits::Reply reply;
+        if (!emulator)
+            reply.error = waits::Error::NotAvailable, reply.message = "no emulator";
+        else
+            reply = waits::Execute(*emulator, verb, opts ? SymbolOptions(*opts, "") : waits::Options{});
         StateNode value = reply.ToValue();
         if (!reply.Ok())
         {
