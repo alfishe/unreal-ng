@@ -455,6 +455,18 @@ TEST_F(Memory_Test, GetRAMPageForBank_UpdatesOnBankChange)
     EXPECT_EQ(_memory->GetRAMPageForBank(1), 3);
 }
 
+// GetMemoryBankMode logged a window number past 3 and then read _bank_mode[bank] anyway (its assert was on a string
+// literal, always true): the mode of a window that does not exist is BANK_INVALID
+TEST_F(Memory_Test, GetMemoryBankMode_AWindowPastThreeIsInvalid)
+{
+    _memory->DefaultBanksFor48k();
+    EXPECT_EQ(_memory->GetMemoryBankMode(0), BANK_ROM);
+    EXPECT_EQ(_memory->GetMemoryBankMode(3), BANK_RAM);
+
+    for (uint8_t bank : {uint8_t{4}, uint8_t{5}, uint8_t{0xFF}})
+        EXPECT_EQ(_memory->GetMemoryBankMode(bank), BANK_INVALID) << "window " << int(bank);
+}
+
 /// endregion </GetRAMPageForBank Tests>
 /// region <ROM page switch tracking (HUD notifications)>
 

@@ -2018,15 +2018,14 @@ void Memory::RecordROMPageSwitch()
 
 /// region <Helper methods>
 
-//
-//
-//
+/// The mode of Z80 window `bank` [0:3]; BANK_INVALID for any other number
 MemoryBankModeEnum Memory::GetMemoryBankMode(uint8_t bank)
 {
     if (bank >= 4)
     {
+        // assert("...") on a string literal never fires: the read went on past the four-entry array
         LOGERROR("Memory::GetMemoryBankMode() - Z80 memory bank can only be [0:3]. Found: %d", bank);
-        assert("Invalid Z80 bank");
+        return BANK_INVALID;
     }
 
     return _bank_mode[bank];
