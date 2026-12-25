@@ -1,7 +1,9 @@
 # VDAC2 / VDAC4 debugging and profiling
 
-Status 2026-12-25: items 4, 3 and 6 done on the branch; items 1, 2 and 5 wait for eve-emu API (asked of the eve-emu session). Owner's order: all seven items, one at a time, each with tests,
-quality and regression checks, committed to the branch after a successful iteration.
+Status 2026-12-25 (checklist [TODO.md](TODO.md), PLAN.md #130): items 4, 3 and 6 landed on master; items 1, 2, 5 and 7 wait for eve-emu (the swap observer, the
+display list walk, the RAM_G hazard ranges and `eve-replay --png`, accepted for eve-emu main, in that order of
+priority). Owner's order: all seven items, one at a time, each with tests, quality and regression checks, committed
+to the branch after a successful iteration.
 
 ## Why
 
@@ -124,11 +126,11 @@ eve-replay writes frame N of an `.evr` as PNG (`--png N file`), next to `--scene
 
 | # | State |
 |---|---|
-| 1 | waits for the eve-emu swap observer |
-| 2a | waits for the eve-emu walk |
+| 1 | waits for the eve-emu swap observer (accepted for eve-emu main, first) |
+| 2a | waits for the eve-emu walk (`EveWalkDisplayList`, accepted, second) |
 | 2b | after 1 |
-| 3 | done on the branch: `waits` ([waits.md](../../emulator/analysis/waits.md)), `frame_cost` wait / work and its HALT time restored |
-| 4 | done: `PM` / `PW` ([conditional-breakpoints.md](../../features/conditional-breakpoints.md#operands)), `frame_cost` `frame_seconds`, [tools/profiling/progress](../../../tools/profiling/progress/README.md) (R-Type VDAC2 base vs light checked against the port's own `rate.py`) |
-| 5 | waits for eve-emu (sampled RAM_G blocks) |
-| 6 | done on the branch: the DRAM reads / writes / cache hits per instruction in `cpuprofile` ([cpu-profile.md](../../emulator/analysis/cpu-profile.md#dram-and-the-cache-ts-conf)), export `instructions` |
-| 7 | planned |
+| 3 | landed: `waits` ([waits.md](../../emulator/analysis/waits.md)), `frame_cost` wait / work and its HALT time restored |
+| 4 | landed: `PM` / `PW` ([conditional-breakpoints.md](../../features/conditional-breakpoints.md#operands)), `frame_cost` `frame_seconds`, [tools/profiling/progress](../../../tools/profiling/progress/README.md) (R-Type VDAC2 base vs light checked against the port's own `rate.py`) |
+| 5 | waits for eve-emu (RAM_G hazard ranges, accepted, fourth) |
+| 6 | landed: the DRAM reads / writes / cache hits per instruction in `cpuprofile` ([cpu-profile.md](../../emulator/analysis/cpu-profile.md#dram-and-the-cache-ts-conf)), export `instructions` |
+| 7 | waits for eve-emu (`eve-replay --png N FILE` / `--png FROM TO DIR`, accepted, third) |
