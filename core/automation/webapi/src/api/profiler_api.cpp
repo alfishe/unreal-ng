@@ -9,6 +9,7 @@
 #include <debugger/memory/memorycounters.h>
 #include <debugger/memory/memoryread.h>
 #include <debugger/memory/memorywatch.h>
+#include <debugger/waits/waitscontrol.h>
 #include <drogon/HttpResponse.h>
 #include <emulator/cpu/opcode_profiler.h>
 #include <emulator/cpu/z80.h>
@@ -17,6 +18,7 @@
 #include <emulator/memory/memoryaccesstracker.h>
 #include <json/json.h>
 
+#include "../common/statenode_json.h"
 #include "../emulator_api.h"
 
 using namespace drogon;
@@ -2079,6 +2081,18 @@ void EmulatorAPI::getFrameCost(const HttpRequestPtr& /*req*/, std::function<void
     ret["last_frame"] = last;
     ret["average"] = average;
     ret["current_frame_halted"] = state.tstates_halted_current;
+
+    // The wait accounting while it is on (waits start): the poll loops' part of the active time, the rest is work
+    const StateNode waitsNode = waits::FrameCostNode(*emulator);
+    if (waitsNode.kind == StateNode::Kind::Object)
+    {
+        Json::Value waitsJson = StateNodeToJson(waitsNode);
+        const uint64_t wait = std::min<uint64_t>(waitsJson["last_frame_wait_tstates"].asUInt64(), lastActive);
+        ret["last_frame"]["tstates_wait"] = static_cast<Json::UInt64>(wait);
+        ret["last_frame"]["tstates_work"] = static_cast<Json::UInt64>(lastActive - wait);
+        ret["last_frame"]["wait_percent"] = frameBudget ? wait * 100.0 / frameBudget : 0.0;
+        ret["waits"] = waitsJson;
+    }
 
     auto resp = HttpResponse::newHttpJsonResponse(ret);
     addCorsHeaders(resp);

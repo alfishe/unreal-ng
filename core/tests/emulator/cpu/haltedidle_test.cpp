@@ -229,6 +229,13 @@ protected:
             static const char* kWhat[] = {"picture", "sound", "CPU (registers, R, T, frame) or TS-Conf state"};
             ASSERT_EQ(_inOneGo.trace[i], _perStep.trace[i]) << kWhat[i % 3] << " differs at checkpoint " << i / 3;
         }
+        // The frame cost (GET /frame_cost): the idle fetches in one go are as much halted time as one per step
+        const EmulatorState& ia = _inOneGo.context->emulatorState;
+        const EmulatorState& ib = _perStep.context->emulatorState;
+        EXPECT_EQ(ia.tstates_halted_total, ib.tstates_halted_total) << "halted T-states";
+        EXPECT_EQ(ia.tstates_halted_last, ib.tstates_halted_last) << "halted T-states of the last frame";
+        EXPECT_EQ(ia.tstates_halted_current, ib.tstates_halted_current) << "halted T-states of the frame in flight";
+        EXPECT_EQ(ia.frame_cost_frames, ib.frame_cost_frames);
         Memory* a = _inOneGo.context->pMemory;
         Memory* b = _perStep.context->pMemory;
         for (uint16_t page = 0; page < 8; page++)
@@ -283,6 +290,32 @@ protected:
         run.context->pPortDecoder->DecodePortOut(static_cast<uint16_t>((reg << 8) | 0xAF), value, 0);
     }
 };
+
+// The frame cost (GET /frame_cost): a frame of EI : HALT is mostly halted, a busy loop not at all; every frame end
+// rolls the frame in flight up
+TEST_F(HaltedIdle_Test, FrameCostCountsTheHaltedTime)
+{
+    Start(_inOneGo, "48K", true, nullptr, 0x8000);
+    ASSERT_FALSE(HasFatalFailure());
+    const EmulatorState& state = _inOneGo.context->emulatorState;
+    const uint32_t frame = _inOneGo.context->config.frame;
+    const uint64_t framesBefore = state.frame_cost_frames;
+    const uint64_t totalBefore = state.tstates_frame_total;
+    _inOneGo.emulator->RunNFrames(3, true);
+    EXPECT_EQ(state.frame_cost_frames, framesBefore + 3);
+    EXPECT_EQ(state.tstates_frame_total, totalBefore + 3ull * frame);
+    EXPECT_GT(state.tstates_halted_last, frame * 9ull / 10) << "the ROM's interrupt handler is the frame's only work";
+    EXPECT_LT(state.tstates_halted_last, frame);
+    EXPECT_LT(state.tstates_halted_current, frame);
+
+    // JR $: no HALT, no halted time
+    _inOneGo.context->pMemory->DirectWriteToZ80Memory(0x8000, 0x18);
+    _inOneGo.context->pMemory->DirectWriteToZ80Memory(0x8001, 0xFE);
+    _inOneGo.z80->halted = 0;
+    _inOneGo.z80->pc = 0x8000;
+    _inOneGo.emulator->RunNFrames(2, true);
+    EXPECT_EQ(state.tstates_halted_last, 0u);
+}
 
 // The HALT in fast memory: every model whose plain step runs it (no machine engine, no interrupt source)
 TEST_F(HaltedIdle_Test, HaltLoopPentagon) { Compare("PENTAGON", nullptr, 0x8000, true); }

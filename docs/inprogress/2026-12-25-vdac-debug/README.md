@@ -1,6 +1,6 @@
 # VDAC2 / VDAC4 debugging and profiling
 
-Status 2026-12-25: item 4 done on the branch; items 1, 2 and 5 wait for eve-emu API (asked of the eve-emu session). Owner's order: all seven items, one at a time, each with tests,
+Status 2026-12-25: items 4 and 3 done on the branch; items 1, 2 and 5 wait for eve-emu API (asked of the eve-emu session). Owner's order: all seven items, one at a time, each with tests,
 quality and regression checks, committed to the branch after a successful iteration.
 
 ## Why
@@ -59,10 +59,23 @@ Needs a swap observer in eve-emu (asked of the eve-emu session 2026-12-25: `EveS
 
 ### 3. Wait accounting
 
-`frame_cost` and the CPU profile split the active time into work and waits. A wait is the time between polls of one
-status that return the same answer: the FT812 registers `REG_DLSWAP`, `REG_CMD_READ` / `REG_CMDB_SPACE`,
-`REG_INT_FLAGS` (VDAC2, seen on the card's SPI transactions), the TS-Conf DMA status, on VDAC4 the ESP link status.
-Per frame and per kind.
+`frame_cost` splits the active time into work and waits. A wait is one poll loop: reads of one status by the same
+instruction (PC and page), no further apart than twice the loop's period (learned as the shortest interval) and
+`max_gap`, that did not change, up to the read that sees the change. The first rule (any two close reads of a status)
+counted the work between two R-Type DMAs as wait, since the next transfer's setup reads the idle `DMA_STATUS` again:
+7.1 % at `max_gap` 4096, 3.3 % at 1024; with the loop rule 3.5 % and 3.3 % (the 41 T loops at three PCs). The
+statuses: the FT812 registers (`REG_DLSWAP`, `REG_CMD_READ`,
+`REG_CMDB_SPACE`, `REG_INT_FLAGS`, ...: decoded from the card's SPI transactions), the TS-Conf registers (`DMA_STATUS`
+#27AF), on VDAC4 the ESP link's RDBUF markers, ports the user names. Per frame and per status, with the PCs
+([waits.md](../../emulator/analysis/waits.md)). `PollMonitor` (`core/src/debugger/waits/`), owned by DebugManager, in
+`EmulatorContext::pPollMonitor` only while on; the `waits` verb on every plane. The report gives each PC with its
+physical page and a label of that page only (`LabelManager::CodeWhereOnPage`): R-Type's loops in RAM at #0000 had
+been named after the 48K ROM's labels there.
+
+Found on the way: `frame_cost` counted no HALT time at all since the frame rollup went missing (the plain HALT path
+never added to `tstates_halted_current`, and nothing rolled it up per frame): restored in `Z80` (the halted fetch and
+the idle fetches run in one go) and `Core::AdjustFrameCounters`; `HaltedIdle_Test` checks per step = in one go. The benchmarks build was broken on master
+(`scorpionpagingbenchmark.cpp` lost `PortDecoder` with an include cleanup): fixed.
 
 ### 4. Physical memory in conditions
 
@@ -93,7 +106,7 @@ eve-replay writes frame N of an `.evr` as PNG (`--png N file`), next to `--scene
 | 1 | waits for the eve-emu swap observer |
 | 2a | waits for the eve-emu walk |
 | 2b | after 1 |
-| 3 | planned |
+| 3 | done on the branch: `waits` ([waits.md](../../emulator/analysis/waits.md)), `frame_cost` wait / work and its HALT time restored |
 | 4 | done: `PM` / `PW` ([conditional-breakpoints.md](../../features/conditional-breakpoints.md#operands)), `frame_cost` `frame_seconds`, [tools/profiling/progress](../../../tools/profiling/progress/README.md) (R-Type VDAC2 base vs light checked against the port's own `rate.py`) |
 | 5 | waits for eve-emu (sampled RAM_G blocks) |
 | 6-7 | planned |

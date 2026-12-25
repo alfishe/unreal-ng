@@ -33,6 +33,7 @@
 #include <debugger/plan/plancontrol.h>
 #include <debugger/analyzers/peephole/peepholecontrol.h>
 #include <debugger/interrupts/irqcontrol.h>
+#include <debugger/waits/waitscontrol.h>
 #include <debugger/invariants/invariantcontrol.h>
 #include <emulator/emulator.h>
 #include <emulator/state/statenodejson.h>
@@ -4395,6 +4396,23 @@ namespace PythonBindings
             }, "Frame INT diagnostics (irqcontrol.h): op start (file='path' | config=dict or JSON, events='missed,"
                "guard_busy,late', max_events=256, late_t=200) | stop | reset (the counters too) | status | report "
                "(top=20). The reply's fields plus text; a refusal: ok = False, error = why",
+               py::arg("op") = "status")
+            .def("waits", [](Emulator& self, const std::string& op, const py::kwargs& kwargs) -> py::object {
+                waits::Options options;
+                for (const auto& [key, value] : kwargs)
+                    options[py::str(key).cast<std::string>()] = TtdOptionTextPy(value);
+                const waits::Reply reply = waits::Execute(self, op, options);
+                StateNode value = reply.ToValue();
+                if (!reply.Ok())
+                {
+                    value = StateNode::Object();
+                    value["ok"] = false;
+                    value["error"] = reply.message;
+                }
+                return StateNodeToPy(value);
+            }, "Wait accounting, the time in poll loops (waitscontrol.h): op start (max_gap=4096, sources='ft812,tsconf,"
+               "vdac4_link' | 'all' | ...,'port', ports='0x27AF,0x00FE/0x00FF') | stop | clear | status | report (top=20). "
+               "The reply's fields plus text; a refusal: ok = False, error = why",
                py::arg("op") = "status")
             .def("jobs", [](Emulator& self, const std::string& action, const py::kwargs& kwargs) -> py::object {
                 jobs::Options options;
@@ -9000,8 +9018,20 @@ namespace PythonBindings
             average["tstates_halted"] = static_cast<uint64_t>(state.tstates_halted_total);
             average["tstates_active"] = static_cast<uint64_t>(state.tstates_frame_total - state.tstates_halted_total);
             d["average"] = average;
+            // The wait accounting while it is on (waits('start')): the poll loops' part of the active time
+            const StateNode waitsNode = waits::FrameCostNode(self);
+            if (waitsNode.kind == StateNode::Kind::Object)
+            {
+                uint64_t wait = 0;
+                for (const auto& [key, value] : waitsNode.members)
+                    if (key == "last_frame_wait_tstates")
+                        wait = std::min<uint64_t>(static_cast<uint64_t>(value.i), lastActive);
+                last["tstates_wait"] = wait;
+                last["tstates_work"] = lastActive - wait;
+                d["waits"] = StateNodeToPy(waitsNode);
+            }
             return d;
-        }, "Halt/active cost of the last frame plus session averages")
+        }, "Halt/active cost of the last frame plus session averages (and the poll loops' wait while waits is on)")
 
         .def("coverage_start", [](Emulator& self, bool keep) -> py::dict {
             py::dict d;

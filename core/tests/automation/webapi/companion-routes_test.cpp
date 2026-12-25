@@ -90,6 +90,7 @@ const std::set<std::string> kDebugRoutes = {
     "POST /invariants/{op}",
     "POST /peephole/{op}",
     "POST /irq/{op}",
+    "POST /waits/{op}",
     "POST /debug/boards/{board}/actions/{action}",
     "POST /history/{device}/clear",
     "POST /history/{device}/config",

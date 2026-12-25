@@ -331,6 +331,34 @@ std::string LabelManager::CodeWhere(uint16_t address, uint16_t maxBack) const
     return "";
 }
 
+std::string LabelManager::CodeWhereOnPage(uint16_t address, bool rom, uint16_t page, uint16_t maxBack) const
+{
+    for (uint32_t back = 0; back <= maxBack && back <= address; ++back)
+    {
+        const uint16_t at = static_cast<uint16_t>(address - back);
+        std::shared_ptr<Label> label;
+        // Labels of several pages at one address: the one of this page; else the address's only label, if it fits
+        if (const auto shared = _view->shared.find(at); shared != _view->shared.end())
+        {
+            for (auto it = shared->second.rbegin(); it != shared->second.rend() && !label; ++it)
+                if (it->rom == rom && (it->label->bank == UINT16_MAX || it->label->bank == page))
+                    label = it->label;
+        }
+        else if (auto it = _view->byAddress.find(at); it != _view->byAddress.end())
+        {
+            const std::shared_ptr<Label>& candidate = it->second;
+            if (candidate->isROM() == rom && (candidate->bank == UINT16_MAX || candidate->bank == page))
+                label = candidate;
+        }
+        if (!label || label->name.empty() || TypeIs(label->type, "const") || TypeIs(label->type, "port"))
+            continue;
+        if (NamesData(*label))
+            return "";
+        return back == 0 ? label->name : label->name + "+" + std::to_string(back);
+    }
+    return "";
+}
+
 std::vector<std::shared_ptr<Label>> LabelManager::GetAllLabelsAtAddress(uint16_t address) const
 {
     std::vector<std::shared_ptr<Label>> result;

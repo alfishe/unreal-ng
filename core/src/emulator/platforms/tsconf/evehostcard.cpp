@@ -20,6 +20,7 @@
 
 #include "common/filehelper.h"
 #include "common/modulelogger.h"
+#include "debugger/waits/pollmonitor.h"
 #include "emulator/cpu/core.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/video/screen.h"
@@ -1172,6 +1173,10 @@ void EveHostCard::select(bool selected)
     EveSelect(_chip, selected ? 1 : 0);
     if (CaptureLive())
         _capture.Select(EveTotalClocks(_chip), selected);
+    if (_pollOpen && !selected) [[unlikely]]
+        PollDeselect();
+    _pollOpen = selected && _context && _context->pPollMonitor && _pinnedNow == kNotPinned;
+    _pollBytes = 0;
     if (_history.On() && !(_context && _context->ttdReplayActive)) [[unlikely]]
     {
         if (!selected && _transactionBytes != 0)
@@ -1198,6 +1203,8 @@ uint8_t EveHostCard::exchange(uint8_t mosi)
         _capture.Byte(EveTotalClocks(_chip), mosi, miso);
     if (_history.On()) [[unlikely]]
         HistoryByte(mosi, miso);
+    if (_pollOpen) [[unlikely]]
+        PollByte(mosi, miso);
     // A register write can raise INT_N at once (INT_EN with flags pending)
     // or release it (the REG_INT_FLAGS read)
     SampleInt(_time.position);
@@ -1205,9 +1212,34 @@ uint8_t EveHostCard::exchange(uint8_t mosi)
     return miso;
 }
 
+void EveHostCard::PollByte(uint8_t mosi, uint8_t miso)
+{
+    // 3 address bytes (bits 23:22 00: a read), a dummy byte, then the data, least significant first
+    const uint32_t index = _pollBytes++;
+    if (index < 3)
+        _pollAddress = (_pollAddress << 8) | mosi;
+    else if (index == 3)
+        _pollValue = 0;
+    else if (index < 8)
+        _pollValue |= static_cast<uint32_t>(miso) << (8 * (index - 4));
+}
+
+void EveHostCard::PollDeselect()
+{
+    // A register read of 1..4 data bytes: REG_* (#302000..) and the media FIFO / tracker registers (#309000..)
+    const uint32_t address = _pollAddress & 0x3FFFFF;
+    const bool read = (_pollAddress & 0xC00000) == 0;
+    const bool reg = (address >= 0x302000 && address < 0x303000) || (address >= 0x309000 && address < 0x30A000);
+    // Through the Z-Controller a read clocks one byte more than it keeps (an IN of #57 returns the previous
+    // exchange and starts the next): 1..4 data bytes are 2..5 exchanges after the dummy
+    if (read && reg && _pollBytes >= 5 && _pollBytes <= 9)
+        ReportPollRead(*_context, PollSource::Ft812Register, address, _pollValue);
+    _pollAddress = 0;
+}
+
 void EveHostCard::Transaction(const uint8_t* mosi, uint8_t* miso, size_t count)
 {
-    if (!_chip || (_capture.IsOpen() && CaptureLive()) || _history.On())
+    if (!_chip || (_capture.IsOpen() && CaptureLive()) || _history.On() || (_context && _context->pPollMonitor))
     {
         // Not the virtual calls: a subclass's select / exchange is its own bus, not this chip's
         EveHostCard::select(true);

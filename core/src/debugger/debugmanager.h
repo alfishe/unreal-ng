@@ -59,6 +59,7 @@ protected:
     std::unique_ptr<markup::MemoryMarkup> _markup;
     std::unique_ptr<invariants::Engine> _invariants;  ///< live invariants (invariants.h): taps only while loaded
     std::unique_ptr<interrupts::IntDiagnostics> _intDiagnostics;  ///< frame INT event capture (intdiagnostics.h): in the CPU only while started
+    std::unique_ptr<class PollMonitor> _pollMonitor;  ///< wait accounting (pollmonitor.h): in the context only while on
     // The card CPU in the General Sound slot (gs-debugger design §3.2): its breakpoints and hooks
     std::unique_ptr<class GSCardTarget> _gsTarget;
     // The General Sound of a MultiSound slot card (the `ms` CPU)
@@ -111,6 +112,8 @@ public:
     markup::MemoryMarkup* GetMemoryMarkup() { return _markup.get(); }
     invariants::Engine* GetInvariants() { return _invariants.get(); }
     interrupts::IntDiagnostics* GetIntDiagnostics() { return _intDiagnostics.get(); }
+    /// The wait accounting (debugger/waits/pollmonitor.h, waits::Execute)
+    PollMonitor* GetPollMonitor() { return _pollMonitor.get(); }
     /// The General Sound slot's card CPU (exists for the machine's lifetime; Available() while a card with a CPU is
     /// fitted)
     GSCardTarget* GetGSTarget() { return _gsTarget.get(); }

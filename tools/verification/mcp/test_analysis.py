@@ -31,5 +31,32 @@ def test_coverage_over_a_run(s):
     expect(r.is_error, 'an unknown format is refused', r.text[:300])
 
 
+
+def test_waits_count_a_poll_loop(s):
+    """di; loop: in a,(#FE); jr loop at 0x8000: all of the frame is a poll of port #xxFE (the port source); frame_cost
+    then says the active time is wait, not work"""
+    s.fresh_machine()
+    s.call('control_execution', {'action': 'pause'})
+    s.call('memory_access', {'action': 'write', 'address': '0x8000', 'hex': 'F3 DB FE 18 FC'})
+    s.call('invoke_api', {'method': 'PUT', 'path': '/api/v1/emulator/{id}/registers/pc', 'body': {'value': 0x8000}})
+    r = s.call('analyze_performance', {'action': 'waits', 'op': 'start', 'ports': '0x00FE/0x00FF', 'max_gap': 200})
+    expect(r.structured.get('on') is True and 'Wait accounting started' in r.text, 'started', r.text)
+    s.call('control_execution', {'action': 'run_frames', 'frames': 3})
+    r = s.call('analyze_performance', {'action': 'waits', 'op': 'report', 'top': 3})
+    top = (r.structured or {}).get('top') or [{}]
+    expect(top[0].get('source') == 'port' and top[0].get('address', 0) & 0xFF == 0xFE, 'the port is the top status',
+           r.text)
+    expect(top[0].get('wait_share', 0) > 0.9, 'nearly all the time is the poll', r.text)
+    expect('#8001' in r.text, 'the IN is the PC', r.text)
+    r = s.call('analyze_performance', {'action': 'frame_cost'})
+    expect('tstates_wait' in r.text and 'tstates_work' in r.text, 'frame_cost: wait and work while on', r.text)
+    r = s.call('analyze_performance', {'action': 'waits', 'op': 'stop'})
+    expect(r.structured.get('on') is False, 'stopped', r.text)
+    r = s.call('analyze_performance', {'action': 'frame_cost'})
+    expect('tstates_wait' not in r.text, 'frame_cost: no wait once off', r.text)
+    r = s.call('analyze_performance', {'action': 'waits', 'op': 'pause'}, ok=False)
+    expect(r.is_error and 'start, stop, clear' in r.text, 'an unknown op is refused', r.text)
+
+
 if __name__ == '__main__':
     sys.exit(main(globals()))

@@ -863,6 +863,24 @@ same counters as metrics `irq:<field>` (`raised`, `accepted`, `retriggered`, `mi
 `missed_ei_shadow`, `missed_iff1_set`, `missed_nmi`, `masked`, `guard_busy`, `late`), counted from the plan's start.
 WebSocket: the routes as `call`s, topic `debug.irq`.
 
+#### Wait accounting (`waits`)
+
+The CPU time a program spends polling a status until it changes: an FT812 register over the VDAC2 SPI (`REG_DLSWAP`,
+`REG_CMD_READ`, ...), a TS-Conf register (`DMA_STATUS` #27AF), the VDAC4 ESP link's markers, ports you name. The frame
+cost counts such a loop as work; with `waits` on, `frame_cost` adds the last frame's `tstates_wait` and `tstates_work`
+([reference](../../analysis/waits.md), `core/src/debugger/waits/`). Off, every source tests one pointer.
+
+| Verb | CLI | WebAPI | MCP `analyze_performance` | Python | Lua |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| start counting | `waits start [max_gap=T sources=ft812,tsconf,vdac4_link,port,all ports=0x27AF,0x00FE/0x00FF]` | `POST /waits/start` `{max_gap?, sources?, ports?}` | `action: waits`, `op: start`, `max_gap?`, `sources?`, `ports?` | `emu.waits("start", max_gap=2000)` | `waits("start", {ports = "0x00FE/0x00FF"})` |
+| stop (the counters stay) | `waits stop` | `POST /waits/stop` | `op: stop` | `emu.waits("stop")` | `waits("stop")` |
+| zero the counters | `waits clear` | `POST /waits/clear` | `op: clear` | `emu.waits("clear")` | `waits("clear")` |
+| the totals and the last frame | `waits status` | `GET /waits/status` | `op: status` | `emu.waits("status")` | `waits("status")` |
+| the statuses with most wait | `waits report [top=N]` | `GET /waits/report?top=` | `op: report`, `top?` | `emu.waits("report", top=10)` | `waits("report", {top = 10})` |
+
+A status row: `source, address, name, reads, wait_intervals, wait_tstates, wait_share, last_frame_wait_tstates,
+longest_wait_tstates, last_value, pcs [{pc, page, page_name, count, loop_tstates, where?}]`. WebSocket: the routes as `call`s.
+
 #### Picture and sound comparison (`unreal-ssim`, `unreal-wavcmp`)
 
 Offline tools beside the emulator binaries ([design](../../../inprogress/2026-12-10-inspeccy-borrowings/07-compare-tools.md)),

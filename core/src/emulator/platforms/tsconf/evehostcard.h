@@ -351,6 +351,14 @@ private:
     Vdac2Record _transaction;
     uint32_t _transactionBytes = 0;   ///< bytes of the open transaction (0: none open)
     void HistoryByte(uint8_t mosi, uint8_t miso);
+    /// The wait accounting (pollmonitor.h): the open transaction decoded while it is on, from the CPU's side only
+    /// (not the VDAC4 ESP's job). A register read of 1..4 bytes is reported at the deselect
+    bool _pollOpen = false;
+    uint32_t _pollBytes = 0;
+    uint32_t _pollAddress = 0;
+    uint32_t _pollValue = 0;
+    void PollByte(uint8_t mosi, uint8_t miso);
+    void PollDeselect();
     std::vector<uint8_t> _rom;
     EveChip* _chip = nullptr;
     Time _time;

@@ -19,6 +19,7 @@
 #include "debugger/breakpoints/breakpointmanager.h"
 #include "debugger/debugmanager.h"
 #include "debugger/targets/gscardtarget.h"
+#include "debugger/waits/pollmonitor.h"
 #include "debugger/ttd/atm/ttdevoavrvolatile.h"
 #include "debugger/ttd/atm/ttdevoflash.h"
 #include "debugger/ttd/atm/ttdevomouse.h"
@@ -676,6 +677,9 @@ uint8_t PortDecoder_TSConf::DecodePortIn(uint16_t port, uint16_t pc)
     {
         case PortArm::TsRegister:
             result = ReadRegister(static_cast<uint8_t>(port >> 8));
+            // The wait accounting: a status register polled (DMA_STATUS #27AF bit 7, STATUS #00AF)
+            if (_context->pPollMonitor) [[unlikely]]
+                ReportPollRead(*_context, PollSource::TsConfRegister, port >> 8, result, pc);
             break;
         case PortArm::KeyboardBorder:
             result = Default_Port_FE_In(port, pc);
