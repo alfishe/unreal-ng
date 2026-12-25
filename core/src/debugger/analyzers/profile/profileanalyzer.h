@@ -11,6 +11,8 @@
 ///   - the shadow stack (stack=true, the default): CALL / RST / an interrupt push a frame, RET / RETI / RETN pop it by
 ///     the stack slot, so each routine has self (top of the stack) and inclusive (on the stack) T-states; JP entries,
 ///     tail calls, PUSH + RET dispatch, discarded return addresses and patched returns are counted, not hidden;
+///   - on a machine with a CPU cache (TS-Conf: Memory::GetCpuDramCounters), per executed byte the DRAM reads, the
+///     DRAM writes and the cache hits of its executions, booked with its T-states (a second array of cells per page);
 ///   - beam bins (beam=true): a routine's self T-states per 1/64 of the frame (where in the frame it runs);
 ///   - the per-frame series (frames=true, the default): every frame's self / inclusive per active routine, in a ring
 ///     (the last few thousand frames) and optionally streamed to a JSONL file by a writer thread;
@@ -45,6 +47,7 @@
 #include "emulator/platform.h"
 
 class AnalyzerManager;
+struct CpuDramCounters;
 class EmulatorContext;
 class Memory;
 class Z80;
@@ -136,6 +139,10 @@ struct Totals
     uint64_t streamed = 0;        ///< series frames written to the stream
     uint32_t pathNodes = 0;       ///< call path nodes used (paths=true; root and [overflow] included)
     uint64_t pathOverflows = 0;   ///< pushes booked to [overflow] (the trie was full)
+    bool dram = false;            ///< the machine has a CPU cache (TS-Conf): the DRAM counters below are kept
+    uint64_t dramReads = 0;       ///< CPU RAM reads that took a DRAM cycle (misses, windows with the cache off)
+    uint64_t dramWrites = 0;      ///< CPU RAM writes
+    uint64_t cacheHits = 0;       ///< CPU RAM reads the cache answered
 };
 
 /// One executed byte's counters
@@ -145,6 +152,9 @@ struct CellView
     uint16_t page;
     uint64_t count;
     uint64_t tstates;
+    uint64_t dramReads = 0;   ///< (a machine with a CPU cache) the DRAM reads of its executions
+    uint64_t dramWrites = 0;
+    uint64_t cacheHits = 0;
 };
 
 /// One frame of the per-frame series
@@ -161,6 +171,7 @@ struct Snapshot
     Totals totals;
     std::string since;  ///< "" (since the start) or the mark's name
     uint64_t sinceFrames = 0, sinceT = 0, sinceInstructions = 0, sinceAcknowledges = 0, sinceAcknowledgeT = 0;
+    uint64_t sinceDramReads = 0, sinceDramWrites = 0, sinceCacheHits = 0;
     std::vector<RoutineView> routines;  ///< index = id; [0] is the root (code outside any routine found)
     std::vector<CellView> cells;        ///< only when asked for
     std::vector<PathView> paths;        ///< only when asked for (paths=true): index = node id
@@ -221,6 +232,13 @@ private:
         std::atomic<uint64_t> count{0};  ///< bits 0-39 executions, 40-63 the routine id + 1 of an entry here
         std::atomic<uint64_t> t{0};
     };
+    /// A byte's DRAM counters (a machine with a CPU cache), beside its Cell
+    struct DramCell
+    {
+        std::atomic<uint64_t> reads{0};
+        std::atomic<uint64_t> writes{0};
+        std::atomic<uint64_t> hits{0};
+    };
     struct Routine
     {
         uint32_t phys = 0;
@@ -263,7 +281,9 @@ private:
     struct Baseline
     {
         uint64_t frames = 0, t = 0, instructions = 0, acknowledges = 0, acknowledgeT = 0;
+        uint64_t dramReads = 0, dramWrites = 0, cacheHits = 0;
         std::map<uint32_t, std::vector<std::pair<uint64_t, uint64_t>>> pages;  ///< page -> count, t per byte
+        std::map<uint32_t, std::vector<std::array<uint64_t, 3>>> dram;        ///< page -> reads, writes, hits per byte
         std::vector<std::array<uint64_t, 2 + profile::EntryKinds>> routines;   ///< self, inclusive, entries
         std::vector<uint64_t> paths;                                          ///< self per path node
     };
@@ -282,6 +302,11 @@ private:
     static void Inc(std::atomic<uint64_t>& a) { Add(a, 1); }
 
     Cell* AllocPage(uint32_t page, uint16_t pc);
+    /// The DRAM cells of the byte at phys (a machine with a CPU cache), its page allocated at first use
+    DramCell* DramCellAt(uint32_t phys);
+    /// The machine's DRAM counters since the last booking go to the previous instruction's byte (_lastDram); none
+    /// after a discontinuity (_lastDram null): the counters are taken as they are now
+    void BookDram();
     Routine* RoutinePtr(uint32_t id) const
     {
         return &_chunks[id / kChunk].load(std::memory_order_acquire)[id % kChunk];
@@ -331,6 +356,13 @@ private:
     std::atomic<Cell*> _pages[MAX_PAGES] = {};
     int8_t _pageWindow[MAX_PAGES];
     std::atomic<uint32_t> _pagesAllocated{0};
+    std::atomic<DramCell*> _dramPages[MAX_PAGES] = {};
+    const CpuDramCounters* _dram = nullptr;  ///< the memory's counters (null: no CPU cache on this machine)
+    DramCell* _lastDram = nullptr;           ///< the previous instruction's DRAM cells
+    uint64_t _dramSeenReads = 0, _dramSeenWrites = 0, _dramSeenHits = 0;  ///< the counters at the last booking
+    std::atomic<uint64_t> _dramReads{0};
+    std::atomic<uint64_t> _dramWrites{0};
+    std::atomic<uint64_t> _cacheHits{0};
     std::atomic<Routine*> _chunks[profile::kMaxRoutines / kChunk] = {};
     std::atomic<uint32_t> _routineCount{1};  ///< [0] the root
 

@@ -283,7 +283,24 @@ StateNode TotalsNode(const Totals& t)
         n["path_nodes"] = static_cast<unsigned>(t.pathNodes);
         n["path_overflows"] = t.pathOverflows;
     }
+    if (t.dram)
+    {
+        n["dram_reads"] = t.dramReads;
+        n["dram_writes"] = t.dramWrites;
+        n["cache_hits"] = t.cacheHits;
+    }
     return n;
+}
+
+/// "DRAM: R reads, W writes, H cache hits (x% of the RAM reads)": a machine with a CPU cache
+std::string DramText(uint64_t reads, uint64_t writes, uint64_t hits)
+{
+    char line[160];
+    const uint64_t ramReads = reads + hits;
+    std::snprintf(line, sizeof(line), "DRAM: %" PRIu64 " read(s), %" PRIu64 " write(s), %" PRIu64
+                  " cache hit(s) (%.1f%% of the RAM reads)\n", reads, writes, hits,
+                  ramReads ? 100.0 * static_cast<double>(hits) / static_cast<double>(ramReads) : 0.0);
+    return line;
 }
 
 std::string TotalsText(const Totals& t)
@@ -413,10 +430,18 @@ Reply Report(Emulator& emulator, ProfileAnalyzer& analyzer, const Options& optio
     window["instructions"] = s.sinceInstructions;
     window["acknowledges"] = s.sinceAcknowledges;
     window["acknowledge_tstates"] = s.sinceAcknowledgeT;
+    if (s.totals.dram)
+    {
+        window["dram_reads"] = s.sinceDramReads;
+        window["dram_writes"] = s.sinceDramWrites;
+        window["cache_hits"] = s.sinceCacheHits;
+    }
     StateNode list = StateNode::Array();
     std::ostringstream text;
     text << "CPU profile since " << (s.since.empty() ? "the start" : "mark " + s.since) << ": " << s.sinceFrames
          << " frame(s), " << s.sinceT << " T, " << s.totals.routines << " routine(s) found\n";
+    if (s.totals.dram)
+        text << DramText(s.sinceDramReads, s.sinceDramWrites, s.sinceCacheHits);
     if (!s.totals.settings.stack)
         text << "(the call stack is off: no routines; export format=kit has the per-instruction profile)\n";
     else
@@ -660,13 +685,78 @@ std::string FlameExport(const Snapshot& s, const Namer& namer, bool speedscope, 
     return StateNodeToJsonText(doc);
 }
 
+/// The executed instructions as a table, most T-states first: where, the code, executions, T-states (per
+/// execution), and on a machine with a CPU cache the DRAM reads, writes and cache hits (per execution)
+std::string InstructionsText(Emulator& emulator, ProfileAnalyzer& analyzer, const Snapshot& s)
+{
+    std::vector<const CellView*> rows;
+    for (const CellView& c : s.cells)
+        rows.push_back(&c);
+    std::sort(rows.begin(), rows.end(), [](const CellView* a, const CellView* b) {
+        if (a->tstates != b->tstates)
+            return a->tstates > b->tstates;
+        return a->page != b->page ? a->page < b->page : a->address < b->address;
+    });
+    LabelManager* labels = nullptr;
+    if (DebugManager* debug = emulator.GetDebugManager())
+        labels = debug->GetLabelManager();
+    std::ostringstream out;
+    out << "CPU profile instructions" << (s.since.empty() ? "" : " since mark " + s.since) << ": " << rows.size()
+        << ", " << s.sinceT << " T\n";
+    if (s.totals.dram)
+        out << DramText(s.sinceDramReads, s.sinceDramWrites, s.sinceCacheHits);
+    char header[200];
+    std::snprintf(header, sizeof(header), "  %-5s  %-8s  %-8s %10s  %14s  %6s  %6s", "addr", "page", "code", "count",
+                  "T-states", "share", "T/x");
+    out << header;
+    if (s.totals.dram)
+    {
+        // per execution: the DRAM reads, the DRAM writes, the cache hits
+        std::snprintf(header, sizeof(header), "   %6s  %5s  %6s", "DRAM r", "w", "hits");
+        out << header;
+    }
+    out << "  label\n";
+    for (const CellView* c : rows)
+    {
+        const double count = c->count ? static_cast<double>(c->count) : 1.0;
+        char line[256];
+        std::snprintf(line, sizeof(line), "  %-5s  %-8s  %-8s %10" PRIu64 "  %14" PRIu64 "  %5.1f%%  %6.1f",
+                      Hex4(c->address).c_str(), PageName(c->page).c_str(), CodeAt(emulator, analyzer, *c).c_str(),
+                      c->count, c->tstates,
+                      s.sinceT ? 100.0 * static_cast<double>(c->tstates) / static_cast<double>(s.sinceT) : 0.0,
+                      static_cast<double>(c->tstates) / count);
+        out << line;
+        if (s.totals.dram)
+        {
+            std::snprintf(line, sizeof(line), "   %6.2f  %5.2f  %6.2f", static_cast<double>(c->dramReads) / count,
+                          static_cast<double>(c->dramWrites) / count, static_cast<double>(c->cacheHits) / count);
+            out << line;
+        }
+        std::string where;
+        if (labels)
+        {
+            const bool rom = c->page >= MAX_RAM_PAGES + MAX_CACHE_PAGES + MAX_MISC_PAGES;
+            const bool ram = c->page < MAX_RAM_PAGES;
+            if (rom || ram)
+                where = labels->CodeWhereOnPage(c->address, rom,
+                                                static_cast<uint16_t>(rom ? c->page - (MAX_RAM_PAGES + MAX_CACHE_PAGES +
+                                                                                       MAX_MISC_PAGES)
+                                                                          : c->page));
+        }
+        out << (where.empty() ? "" : "  " + where) << "\n";
+    }
+    return out.str();
+}
+
 Reply Export(Emulator& emulator, ProfileAnalyzer& analyzer, const Options& options)
 {
     const auto formatIt = options.find("format");
     const std::string format = formatIt == options.end() ? "kit" : formatIt->second;
     const bool flame = format == "folded" || format == "speedscope";
-    if (format != "kit" && format != "json" && format != "entries" && format != "sym" && format != "ann" && !flame)
-        return Refuse(Error::BadRequest, "format must be kit, json, entries, sym, ann, folded or speedscope");
+    if (format != "kit" && format != "json" && format != "entries" && format != "sym" && format != "ann" &&
+        format != "instructions" && !flame)
+        return Refuse(Error::BadRequest,
+                      "format must be kit, json, instructions, entries, sym, ann, folded or speedscope");
     if (flame && !analyzer.ReadTotals().settings.paths)
         return Refuse(Error::Conflict, "the call paths are off: start with paths=true (and stack=true)");
     std::string since;
@@ -676,7 +766,7 @@ Reply Export(Emulator& emulator, ProfileAnalyzer& analyzer, const Options& optio
         if (!analyzer.HasMark(since))
             return Refuse(Error::NotFound, "no mark '" + since + "'");
     }
-    const bool cells = format == "kit" || format == "json";
+    const bool cells = format == "kit" || format == "json" || format == "instructions";
     const Snapshot s = analyzer.Read(since, cells, flame);
     const Namer namer(emulator, s);
     std::string content;
@@ -736,7 +826,19 @@ Reply Export(Emulator& emulator, ProfileAnalyzer& analyzer, const Options& optio
         doc["routines"] = std::move(routines);
         if (!s.routines.empty())
             doc["root_tstates"] = s.routines[0].self;
-        // instructions: [z80 "$ADDR", page, code hex, class, count, tstates, smc]
+        // instructions: [z80 "$ADDR", page, code hex, class, count, tstates, smc]; json on a machine with a CPU
+        // cache (TS-Conf) adds dram_reads, dram_writes, cache_hits (the kit keeps L1's columns)
+        const bool dramColumns = format == "json" && s.totals.dram;
+        if (dramColumns)
+        {
+            doc["instruction_columns"] = StateNode::Array();
+            for (const char* name : {"address", "page", "code", "class", "count", "tstates", "smc", "dram_reads",
+                                     "dram_writes", "cache_hits"})
+                doc["instruction_columns"].push(name);
+            replay["dram_reads"] = s.sinceDramReads;
+            replay["dram_writes"] = s.sinceDramWrites;
+            replay["cache_hits"] = s.sinceCacheHits;
+        }
         StateNode rows = StateNode::Array();
         for (const CellView& c : s.cells)
         {
@@ -749,6 +851,12 @@ Reply Export(Emulator& emulator, ProfileAnalyzer& analyzer, const Options& optio
             row.push(c.count);
             row.push(c.tstates);
             row.push(false);
+            if (dramColumns)
+            {
+                row.push(c.dramReads);
+                row.push(c.dramWrites);
+                row.push(c.cacheHits);
+            }
             rows.push(std::move(row));
         }
         doc["instructions"] = std::move(rows);
@@ -756,6 +864,8 @@ Reply Export(Emulator& emulator, ProfileAnalyzer& analyzer, const Options& optio
     }
     else if (flame)
         content = FlameExport(s, namer, format == "speedscope", since);
+    else if (format == "instructions")
+        content = InstructionsText(emulator, analyzer, s);
     else if (format == "entries")
     {
         StateNode list = StateNode::Array();
@@ -837,7 +947,7 @@ Reply Export(Emulator& emulator, ProfileAnalyzer& analyzer, const Options& optio
     else
     {
         reply.body["content"] = content;
-        reply.text = format == "sym" || format == "ann" || format == "folded" ? content
+        reply.text = format == "sym" || format == "ann" || format == "folded" || format == "instructions" ? content
                                                         : "CPU profile export (" + format + ", " +
                                                               std::to_string(content.size()) + " bytes) in \"content\"\n";
     }

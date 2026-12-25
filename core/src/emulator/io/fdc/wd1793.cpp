@@ -1634,8 +1634,10 @@ void WD1793::cmdRestore(uint8_t value)
 
     startType1Command();
 
-    // We're not sure about the current head position at this moment. Will be determined during step positioning
+    // We're not sure about the current head position at this moment. Will be determined during step positioning.
+    // The chip runs RESTORE as a SEEK to track 0: TR = FF and DR = 00 first (FD1793 die model, word 052)
     _trackRegister = 0xFF;
+    _dataRegister = 0x00;
 
     // Direction must always be out (towards Track 0)
     _stepDirectionIn = false;
@@ -3344,21 +3346,8 @@ void WD1793::processWriteByte()
             _statusRegister &= ~WDS_DRQ;
             clearDrq();
 
-            /// region <Set WDS_RECORDTYPE bit depending on Data Address Mark>
-
-            // Use the data mark type that was set when the command was issued
-            // Status bit 5:
-            // 1 - Deleted Data Mark (F8)
-            // 0 - Data Mark (FB)
-            if (_useDeletedDataMark)
-            {
-                _statusRegister |= WDS_RECORDTYPE;
-            }
-            else
-            {
-                _statusRegister &= ~WDS_RECORDTYPE;
-            }
-            /// endregion </Set WDS_RECORDTYPE bit depending on Data Address Mark>
+            // Status bit 5 of a write is Write Fault (/WF low while writing), not the mark written: a deleted data
+            // mark (a0 = 1) leaves it clear, as the record type is reported by READ SECTOR only (FD1793 die model)
 
             // The controller writes the data address mark before the data and two CRC bytes after it
             if (_currentSector && _currentSector->hasData)
@@ -3655,22 +3644,17 @@ void WD1793::processReadCRC()
     
     // Get the sector we just read (matched by the ID search of this command)
     DiskImage::Sector* sector = _currentSector;
-    bool deletedDataMark = sector && sector->hasData && sector->dataAddressMark() == 0xF8;
     if (sector && sector->hasData)
     {
-        // Set Status Bit 5 based on Data Address Mark type
-        // 0xF8 = Deleted Data Mark -> Bit 5 = 1
-        // 0xFB = Normal Data Mark  -> Bit 5 = 0
-        if (deletedDataMark)
+        // Status bit 5, the record type: F8 and F9 are deleted data marks, FA and FB normal ones (the chip tells them
+        // by bit 1 of the mark). Set only: the command start clears it, so in a multi-sector read one deleted sector
+        // keeps it set to the end of the command (FD1793 die model)
+        if ((sector->dataAddressMark() & 0xFE) == 0xF8)
         {
             _statusRegister |= WDS_RECORDTYPE;
             MLOGINFO("Read sector %d: Deleted Data Mark detected", _sectorRegister);
         }
-        else
-        {
-            _statusRegister &= ~WDS_RECORDTYPE;
-        }
-        
+
         // Verify CRC
         crcValid = sector->isDataCRCValid();
         if (!crcValid)
@@ -3687,18 +3671,8 @@ void WD1793::processReadCRC()
         return;
     }
 
-    // A Deleted Data Mark terminates a multiple-sector READ: the current record completes
-    // (CRC verified above), INTRQ is raised and no follow-up sector is fetched (endCommand()
-    // clears the pending FIFO follow-up). TR-DOS writes the last sector of every file with
-    // a deleted mark and its LOAD routine issues one multi-sector read, polling only INTRQ.
-    if (deletedDataMark && _lastDecodedCmd == WD_CMD_READ_SECTOR && (_commandRegister & CMD_MULTIPLE))
-    {
-        MLOGINFO("Read sector %d: Deleted Data Mark terminates multiple-sector read", _sectorRegister);
-        transitionFSM(WDSTATE::S_END_COMMAND);
-        return;
-    }
-
-    // CRC OK - continue with multi-sector or end command
+    // CRC OK - continue with multi-sector or end command. A deleted data mark does not end a multi-sector read: the
+    // chip reads on (FD1793 die model, microcode words 215-229)
     if (!_operationFIFO.empty())
     {
         // More sectors to read (multi-sector mode)

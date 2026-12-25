@@ -377,9 +377,9 @@ void SprinterMemory::OnWrite(uint16_t addr, uint8_t value)
             break;
     }
 
-    // Spectrum screen shadow (ALL_MODE bit 0 = 0): window 1, or window 3 with
+    // Spectrum screen shadow (ALL_MODE bit 0 = 0; Game: bit 3 = 1): window 1, or window 3 with
     // Spectrum page 5 / 7; #6000-#7FFF only with PORT_Y bit 7; PORT_Y bit 6 = 1 disables
-    if (!(_pld->allMode & 0x01) && _vram && _bank_mode[bank] == BANK_RAM)
+    if (_allModeRules.ShadowOn(_pld->allMode) && _vram && _bank_mode[bank] == BANK_RAM)
     {
         const bool spectrumScreen = (addr & 0x4000) && (!(addr & 0x8000) || (_pld->pg3 & 0x3D) == 0x35);
         if (spectrumScreen && !((addr & 0x2000) && !(_pld->portY & 0x80)) && !(_pld->portY & 0x40))

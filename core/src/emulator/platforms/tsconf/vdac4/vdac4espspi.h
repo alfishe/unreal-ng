@@ -42,6 +42,7 @@
 
 #include "emulator/io/spi/spidevice.h"
 
+class EmulatorContext;
 class Vdac4EspStateWriter;
 class Vdac4EspStateReader;
 
@@ -107,6 +108,9 @@ public:
 
     /// Diagnostics: windows with a command the slave ignores
     uint32_t BadCommands() const { return _badCommands; }
+    /// The machine whose wait accounting (pollmonitor.h) sees the buffer reads (RDBUF): the Z80 polls a marker
+    /// there until the ESP answers. Null: none
+    void SetPollContext(EmulatorContext* context) { _pollContext = context; }
 
     void Save(Vdac4EspStateWriter& out) const;
     bool Load(Vdac4EspStateReader& in);
@@ -132,5 +136,7 @@ private:
     uint32_t _byteIndex = 0;  // bytes of the current window
     uint8_t _command = 0;
     uint8_t _address = 0;
+    uint8_t _firstRead = 0;   // the first data byte of an RDBUF window (the marker a poll waits on)
     uint32_t _badCommands = 0;
+    EmulatorContext* _pollContext = nullptr;
 };

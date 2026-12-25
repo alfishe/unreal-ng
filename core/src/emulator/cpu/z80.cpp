@@ -548,6 +548,7 @@ bool Z80::RunHaltedIdle(bool skipBreakpoints)
     uint32_t hookUntil = hook ? t : UINT32_MAX;  // the end of the stretch the step hook allows
     uint32_t hookFetches = 0;  // fetches run as time since the hook last saw a step
     uint32_t fetches = 0;
+    uint32_t skippedT = 0;  // the T-states of the fetches run as time (the real ones count in their own step)
     for (;;)
     {
         // The first boundary the step loop would treat differently: the INT pulse, the frame end, the driver's limit
@@ -597,12 +598,14 @@ bool Z80::RunHaltedIdle(bool skipBreakpoints)
             // Every fetch from here starts on this phase: those that start before the target
             const uint32_t n = (target - t + len - 1) / len;
             t += n * len;
+            skippedT += n * len;
             fetches += n;
             hookFetches += n;
         }
         else
         {
             t += len;
+            skippedT += len;
             fetches++;
             hookFetches++;
         }
@@ -615,6 +618,7 @@ bool Z80::RunHaltedIdle(bool skipBreakpoints)
         NoteHaltedIdleRefused();
         return false;
     }
+    _context->emulatorState.tstates_halted_current += skippedT;  // frame cost: the fetches run as time are idle
     if (hook)
     {
         if (hookFetches)
@@ -819,7 +823,10 @@ void Z80::Z80Step(bool skipBreakpoints)
         }
         else
         {
+            // Frame cost accounting (GET /frame_cost): the halted fetch's T-states are idle time
+            const uint32_t before = cpu.t;
             HaltedM1();
+            state.tstates_halted_current += cpu.t - before;
         }
     }
     else

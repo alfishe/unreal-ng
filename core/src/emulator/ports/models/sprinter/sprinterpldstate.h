@@ -67,6 +67,18 @@ namespace SprinterCode
     constexpr uint8_t Page3 = 0xF0;        ///< #F0-#FF: the cell of the current Spectrum page
 }
 
+/// What the ALL_MODE bits (code #C3) enable besides the accelerator (bit 0) and the original waits (bit 2 = 0): a
+/// configuration's logic decides (SprinterPldConfiguration::AllModeRules). The defaults are Standard's
+struct SprinterAllModeRules
+{
+    uint8_t shadowMask = 0x01;       ///< the Spectrum screen shadow is on while (ALL_MODE & mask) == value
+    uint8_t shadowValue = 0x00;
+    uint8_t keyboardIntBits = 0x09;  ///< the keyboard INT is on while all of these bits are 1
+
+    bool ShadowOn(uint8_t allMode) const { return (allMode & shadowMask) == shadowValue; }
+    bool KeyboardIntOn(uint8_t allMode) const { return (allMode & keyboardIntBits) == keyboardIntBits; }
+};
+
 struct SprinterPldState
 {
     /// Internal cells #C0-#FF (index = code - #C0). #C0/#C1 hold the raw #1FFD /

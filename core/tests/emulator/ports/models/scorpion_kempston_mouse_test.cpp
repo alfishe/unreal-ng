@@ -72,6 +72,18 @@ bool EnterServiceMonitor(const std::shared_ptr<Emulator>& emulator)
     }
     return false;
 }
+
+/// A host move posted through MessageCenter, taken by the mouse counters before the caller runs frames: the message
+/// center delivers on its own worker thread, and frames run before the delivery never see the move (a loaded host
+/// once delivered all four moves after the 40 frames: the pointer stayed put)
+bool MoveMouse(const std::shared_ptr<Emulator>& emulator, int dx, int dy)
+{
+    const Mouse* mouse = emulator->GetContext()->pMouse;
+    const uint8_t x = static_cast<uint8_t>(mouse->GetX() + dx);
+    const uint8_t y = static_cast<uint8_t>(mouse->GetY() + dy);
+    MessageCenter::DefaultMessageCenter().Post(MC_MOUSE_MOVE, MouseEvent::Move(dx, dy, emulator->GetId()));
+    return TestWait::For([&] { return mouse->GetX() == x && mouse->GetY() == y; });
+}
 }  // namespace
 
 /// Port level: the idle button register passes the ProfROM detection mask, and
@@ -132,7 +144,7 @@ TEST(ScorpionKempstonMouse_Test, ProfRomServiceMonitorPointerFollowsMouse)
     // The ProfROM negates Y, so the pointer's screen Y must grow
     for (int step = 0; step < 4; step++)
     {
-        MessageCenter::DefaultMessageCenter().Post(MC_MOUSE_MOVE, MouseEvent::Move(6, -4, target));
+        ASSERT_TRUE(MoveMouse(emulator, 6, -4)) << "move " << step << " was not delivered";
         emulator->RunNFrames(10);
     }
 
@@ -146,7 +158,7 @@ TEST(ScorpionKempstonMouse_Test, ProfRomServiceMonitorPointerFollowsMouse)
     // Left and up returns it
     for (int step = 0; step < 4; step++)
     {
-        MessageCenter::DefaultMessageCenter().Post(MC_MOUSE_MOVE, MouseEvent::Move(-6, 4, target));
+        ASSERT_TRUE(MoveMouse(emulator, -6, 4)) << "move " << step << " was not delivered";
         emulator->RunNFrames(10);
     }
     EXPECT_LT(ProfRomVar(emulator, OFF_POINTER_X), endX);

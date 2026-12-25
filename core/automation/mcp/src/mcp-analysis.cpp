@@ -36,6 +36,9 @@
 //                                       → GET|POST|DELETE /profiler/memory/watches, DELETE /profiler/memory/watches/{name}
 //   cpuprofile {op, ...}                → POST /cpuprofile/{op} (the CPU time per routine, profilecontrol.h; the
 //                                        answer's text is the core's)
+//   waits {op, max_gap, sources, ports, top}
+//                                       → POST /waits/{start|stop|clear}, GET /waits/{status|report} (the time in
+//                                        poll loops, waitscontrol.h; the answer's text is the core's)
 //   section_timer {op, sections, break_if, extra, recursive, frame_t, capacity, stack, opcodes, opcode_pairs, spans_file,
 //                  kind, pair, name, offset, limit}
 //                                       → POST /section-timer {action, ...} (start / stop / clear / add / update /
@@ -719,7 +722,7 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
     for (const char* action : {"coverage_start", "coverage_stop", "coverage_read", "coverage_gaps", "coverage_clear", "coverage_export", "frame_cost",
                                "profile_start", "profile_stop", "profile_status", "profile_report", "porttrace", "gs_porttrace",
                                "vdac2_line_budget", "vdac2_line_budget_set", "profiler", "gs_trace", "aylog", "pchist",
-                               "analyzers", "memory_counters", "memory_watch", "cpuprofile", "section_timer"})
+                               "analyzers", "memory_counters", "memory_watch", "cpuprofile", "waits", "section_timer"})
     {
         schema["properties"]["action"]["enum"].append(action);
     }
@@ -750,8 +753,14 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
         "paths? = self per call path, ring_kib?, stream? = a JSONL file, reset?), stop, reset, mark (name: a baseline; drop?), status, report "
         "(since? = a mark, top?, sort? self | inclusive | calls, callers?, beam?: self / inclusive T-states, permille, "
         "callers, JP entries / dispatches / abandoned frames said per routine), frames (last?, top?: the per-frame "
-        "series), export (format kit | json | entries | sym | ann | folded | speedscope (flame graphs, paths=true), "
+        "series), export (format kit | json | instructions (a table per instruction; on TS-Conf with the DRAM reads, writes and cache hits) | entries | sym | ann | folded | speedscope (flame graphs, paths=true), "
         "path?, since?). "
+        "waits counts the CPU time spent polling a status until it changes, which frame_cost counts as work: FT812 "
+        "registers over the VDAC2 SPI (REG_DLSWAP, REG_CMD_READ, ...), TS-Conf registers (DMA_STATUS #27AF), the "
+        "VDAC4 ESP link's markers, ports you name: op start (max_gap? = CPU T-states between two reads of one loop, "
+        "4096; sources? ft812,tsconf,vdac4_link,port,all; ports? \"0x27AF,0x00FE/0x00FF\"), stop, clear, status, report "
+        "(top?: the statuses with most wait, their share of the time, the last frame, the longest wait, the PCs). "
+        "While on, frame_cost adds last_frame.tstates_wait / tstates_work. "
         "section_timer times code sections between markers at full speed (exec taps, no stop per marker; "
         "interrupts accounted exactly, net = gross minus the interrupts inside). It needs the feature sectiontimer "
         "(emulator_control action feature, name sectiontimer, enabled true: starts the timer with the default "
@@ -843,11 +852,12 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
     schema["properties"]["end"]["description"] = "coverage_gaps / coverage_export window end (default 0xFFFF)";
     schema["properties"]["format"]["type"] = "string";
     schema["properties"]["format"]["enum"] = Json::Value(Json::arrayValue);
-    for (const char* format : {"skoolkit-map", "kit", "json", "entries", "sym", "ann", "folded", "speedscope"})
+    for (const char* format : {"skoolkit-map", "kit", "json", "instructions", "entries", "sym", "ann", "folded", "speedscope"})
         schema["properties"]["format"]["enum"].append(format);
     schema["properties"]["format"]["description"] =
         "coverage_export: the file format (default skoolkit-map); cpuprofile export: kit (the L1 subset kit/fig_budget.py "
-        "reads), json, entries, sym, ann, or folded / speedscope (flame graphs of the call paths: start with paths=true)";
+        "reads), json, instructions (a table per executed instruction, on TS-Conf with the DRAM reads / writes / cache "
+        "hits), entries, sym, ann, or folded / speedscope (flame graphs of the call paths: start with paths=true)";
     schema["properties"]["path"]["type"] = "string";
     schema["properties"]["path"]["description"] =
         "coverage_export / cpuprofile export: the file to write (on the emulator's host); without it the content comes "
@@ -918,13 +928,22 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
     for (const char* name : {"ring_kib", "top", "last"})
         schema["properties"][name]["type"] = "integer";
     schema["properties"]["ring_kib"]["description"] = "cpuprofile start: the series ring's size in KiB (default 4096)";
-    schema["properties"]["top"]["description"] = "cpuprofile report: rows (default 24); frames: routines per frame (8)";
+    schema["properties"]["top"]["description"] =
+        "cpuprofile report: rows (default 24); frames: routines per frame (8); waits report: statuses (20)";
     schema["properties"]["last"]["description"] = "cpuprofile frames: the last N frames (default 50)";
     for (const char* name : {"since", "sort", "stream"})
         schema["properties"][name]["type"] = "string";
     schema["properties"]["since"]["description"] = "cpuprofile report / export: the time after this mark";
     schema["properties"]["sort"]["description"] = "cpuprofile report: self (default), inclusive or calls";
     schema["properties"]["stream"]["description"] = "cpuprofile start: a JSONL file the per-frame series is appended to";
+    schema["properties"]["max_gap"]["type"] = "integer";
+    schema["properties"]["max_gap"]["description"] =
+        "waits start: CPU T-states between two reads of one poll loop (default 4096)";
+    schema["properties"]["sources"]["type"] = "string";
+    schema["properties"]["sources"]["description"] =
+        "waits start: ft812, tsconf, vdac4_link, port, all, comma-separated (default ft812,tsconf,vdac4_link)";
+    schema["properties"]["ports"]["type"] = "string";
+    schema["properties"]["ports"]["description"] = "waits start: ports to count, port[/mask], e.g. \"0x00FE/0x00FF\"";
     schema["required"].append("action");
 
     registry.Register(
@@ -1490,6 +1509,32 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
                 return;
             }
 
+            if (action == "waits")
+            {
+                const std::string op = args.get("op", "status").asString();
+                if (op != "start" && op != "stop" && op != "clear" && op != "status" && op != "report")
+                {
+                    done(ToolResult::Error("waits op: start, stop, clear, status or report"));
+                    return;
+                }
+                Json::Value body(Json::objectValue);
+                for (const char* name : {"max_gap", "sources", "ports", "top"})
+                    if (args.isMember(name) && !args[name].isNull())
+                        body[name] = args[name];
+                const bool get = op == "status" || op == "report";
+                std::string path = "/waits/" + op;
+                if (get && body.isMember("top"))
+                    path += "?top=" + body["top"].asString();
+                ResolveAndForward(args, get ? "GET" : "POST", path, get ? nullptr : &body, caller, "Waits: " + op,
+                                  [done](ToolResult result) {
+                                      if (!result.isError && result.structured.isObject() &&
+                                          result.structured.isMember("text"))
+                                          result.text += "\n" + result.structured["text"].asString();
+                                      done(std::move(result));
+                                  });
+                return;
+            }
+
             if (action == "section_timer")
             {
                 const std::string op = args.get("op", "status").asString();
@@ -1677,7 +1722,7 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
                                             "'. Valid: coverage_start, coverage_stop, coverage_read, coverage_gaps, coverage_clear, "
                                             "frame_cost, profile_start, profile_stop, profile_status, profile_report, porttrace, "
                                             "gs_porttrace, vdac2_line_budget, vdac2_line_budget_set, profiler, gs_trace, aylog, "
-                                            "pchist, analyzers, memory_counters, memory_watch, cpuprofile"));
+                                            "pchist, analyzers, memory_counters, memory_watch, cpuprofile, waits"));
         });
 }
 

@@ -344,8 +344,9 @@ joystick (MAN §9 p. 21, §10). MAME implements the rewrite on the operand fetch
   T `12 + 4a` of the line in MAME's (and unreal-ng's) picture coordinates, so the edge is at T `14 + 4a`;
   MAME's `scr_a = a + 6` gives T `24 + 4a`. In the Spectrum mode the PLD's edge makes INT to the first
   Spectrum cell 17 990 T, the Pentagon's 17 988 within 2 T (research-zx-mode §7.1).
-- HOLD register (`#CB`) shifts the picture by up to 7 squares horizontally (2-pixel steps) and 7 lines
-  vertically (MAME `sprinter.cpp:850-852`).
+- HOLD register (`#CB`) shifts the picture by 8 beam pixels (half a square) per unit of bits 3-0 and by 2 lines per unit
+  of bits 7-4, `#77` = no shift (PLD `SINC_HOLD`, `SP2_ACEX.TDF:795-815`; MAME `sprinter.cpp:850-852` has 2 pixels and 1
+  line).
 
 ### 6.2 Video RAM and how the CPU writes it
 

@@ -10,6 +10,7 @@
 #include "debugger/breakpoints/breakpointmanager.h"
 #include "debugger/debugmanager.h"
 #include "debugger/targets/gscardtarget.h"  // GSReportHostEvent (border_change)
+#include "debugger/waits/pollmonitor.h"
 #include "debugger/ttd/timetravelcontroller.h"  // Phase 4 — RecordIoWrite hot-path call
 #include "emulator/cpu/core.h"
 #include "emulator/emulator.h"
@@ -382,6 +383,11 @@ void PortDecoder::OnPortInComplete(uint16_t port, uint8_t result, [[maybe_unused
         _portHistories.Record(port, result, false, _state && (_state->flags & CF_TRDOS), pc);
     if (_accessWatch.On()) [[unlikely]]
         _accessWatch.Record(port, result, false, _state && (_state->flags & CF_TRDOS), pc);
+
+    // 5. The wait accounting's user ports (one pointer test while it is off)
+    if (PollMonitor* polls = _context->pPollMonitor) [[unlikely]]
+        if (polls->WatchesPort(port))
+            ReportPollRead(*_context, PollSource::Port, port, result, pc);
 }
 
 void PortDecoder::DecodePortOut(uint16_t addr, [[maybe_unused]] uint8_t value, [[maybe_unused]] uint16_t pc)

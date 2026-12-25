@@ -38,6 +38,8 @@ ProfileAnalyzer::~ProfileAnalyzer()
     StopStream();
     for (auto& page : _pages)
         delete[] page.load(std::memory_order_relaxed);
+    for (auto& page : _dramPages)
+        delete[] page.load(std::memory_order_relaxed);
     for (auto& chunk : _chunks)
         delete[] chunk.load(std::memory_order_relaxed);
 }
@@ -82,6 +84,12 @@ void ProfileAnalyzer::Reset()
                 cells[i].count.store(0, std::memory_order_relaxed);
                 cells[i].t.store(0, std::memory_order_relaxed);
             }
+    for (auto& page : _dramPages)
+        if (DramCell* cells = page.load(std::memory_order_relaxed))
+            for (uint32_t i = 0; i < kPageCells; ++i)
+                for (auto* a : {&cells[i].reads, &cells[i].writes, &cells[i].hits})
+                    a->store(0, std::memory_order_relaxed);
+    _lastDram = nullptr;
     // the routines go: their ids live in the cells' high bits, cleared above
     const uint32_t routines = _chunks[0].load(std::memory_order_relaxed) ? _routineCount.load(std::memory_order_relaxed) : 0;
     for (uint32_t id = 0; id < routines; ++id)
@@ -100,7 +108,7 @@ void ProfileAnalyzer::Reset()
     _topSince.store(0, std::memory_order_relaxed);
     _top.store(0, std::memory_order_relaxed);
     for (auto* a : {&_now, &_instructions, &_acks, &_ackT, &_frames, &_discontinuities, &_stackOverflows,
-                    &_routineOverflows, &_streamed, &_streamLost})
+                    &_routineOverflows, &_streamed, &_streamLost, &_dramReads, &_dramWrites, &_cacheHits})
         a->store(0, std::memory_order_relaxed);
     _ringHead.store(0, std::memory_order_relaxed);
     _indexHead.store(0, std::memory_order_relaxed);
@@ -116,6 +124,7 @@ void ProfileAnalyzer::onActivate(AnalyzerManager* manager)
 {
     _manager = manager;
     _memory = _context ? _context->pMemory : nullptr;
+    _dram = _memory ? _memory->GetCpuDramCounters() : nullptr;
     _pathsOn = _settings.paths && _settings.stack;
     if (_pathsOn && !_paths)
     {
@@ -151,6 +160,7 @@ void ProfileAnalyzer::onActivate(AnalyzerManager* manager)
     }
     _started = false;  // a stop and a start between: the time between is not the CPU's
     _lastCell = nullptr;
+    _lastDram = nullptr;
     ClearStack();
     _active.store(true, std::memory_order_release);
     // The idle stretch of a halted CPU is one delta booked to its HALT: the CPU may run it in one go
@@ -218,6 +228,34 @@ ProfileAnalyzer::Cell* ProfileAnalyzer::AllocPage(uint32_t page, uint16_t pc)
     _pages[page].store(cells, std::memory_order_release);
     _pagesAllocated.fetch_add(1, std::memory_order_relaxed);
     return cells;
+}
+
+ProfileAnalyzer::DramCell* ProfileAnalyzer::DramCellAt(uint32_t phys)
+{
+    DramCell* page = _dramPages[phys >> 14].load(std::memory_order_relaxed);
+    if (!page) [[unlikely]]
+    {
+        page = new DramCell[kPageCells];
+        _dramPages[phys >> 14].store(page, std::memory_order_release);
+    }
+    return page + (phys & 0x3FFF);
+}
+
+void ProfileAnalyzer::BookDram()
+{
+    const uint64_t reads = _dram->reads, writes = _dram->writes, hits = _dram->hits;
+    if (_lastDram)
+    {
+        Add(_lastDram->reads, reads - _dramSeenReads);
+        Add(_lastDram->writes, writes - _dramSeenWrites);
+        Add(_lastDram->hits, hits - _dramSeenHits);
+        Add(_dramReads, reads - _dramSeenReads);
+        Add(_dramWrites, writes - _dramSeenWrites);
+        Add(_cacheHits, hits - _dramSeenHits);
+    }
+    _dramSeenReads = reads;
+    _dramSeenWrites = writes;
+    _dramSeenHits = hits;
 }
 
 /// region <Routines and the shadow stack>
@@ -516,6 +554,8 @@ bool ProfileAnalyzer::CatchUp()
     }
     Add(_lastCell->t, d);
     Add(_now, d);
+    if (_dram)
+        BookDram();
     if (_settings.beam && _settings.stack)
         Add(RoutinePtr(Top())->beam[(uint64_t(lastStart) * _beamMul) >> 32], d);
     if (wrapped)
@@ -561,6 +601,7 @@ void ProfileAnalyzer::Discontinuity()
     Inc(_discontinuities);
     ClearStack();
     _lastCell = nullptr;
+    _lastDram = nullptr;
 }
 
 /// endregion
@@ -792,6 +833,12 @@ void ProfileAnalyzer::Step(void* context, Z80* cpu, uint16_t pc)
         Inc(p._instructions);
     }
     p._lastCell = cell;
+    if (p._dram) [[unlikely]]
+    {
+        // the previous instruction's DRAM cycles and cache hits (its reads, its writes, its fetches), then this one's
+        p.BookDram();
+        p._lastDram = p.DramCellAt(off);
+    }
 
     if constexpr (kStack)
     {
@@ -844,6 +891,17 @@ bool ProfileAnalyzer::Mark(const std::string& name, std::string& error)
     b.instructions = Load(_instructions);
     b.acknowledges = Load(_acks);
     b.acknowledgeT = Load(_ackT);
+    b.dramReads = Load(_dramReads);
+    b.dramWrites = Load(_dramWrites);
+    b.cacheHits = Load(_cacheHits);
+    for (uint32_t page = 0; page < MAX_PAGES; ++page)
+        if (const DramCell* cells = _dramPages[page].load(std::memory_order_acquire))
+        {
+            auto& copy = b.dram[page];
+            copy.resize(kPageCells);
+            for (uint32_t i = 0; i < kPageCells; ++i)
+                copy[i] = {Load(cells[i].reads), Load(cells[i].writes), Load(cells[i].hits)};
+        }
     for (uint32_t page = 0; page < MAX_PAGES; ++page)
         if (const Cell* cells = _pages[page].load(std::memory_order_acquire))
         {
@@ -929,6 +987,10 @@ Totals ProfileAnalyzer::ReadTotals() const
     t.streamed = Load(_streamed);
     t.pathNodes = _paths ? _pathCount.load(std::memory_order_acquire) : 0;
     t.pathOverflows = Load(_pathOverflows);
+    t.dram = _context && _context->pMemory && _context->pMemory->GetCpuDramCounters();
+    t.dramReads = Load(_dramReads);
+    t.dramWrites = Load(_dramWrites);
+    t.cacheHits = Load(_cacheHits);
     return t;
 }
 
@@ -954,6 +1016,9 @@ Snapshot ProfileAnalyzer::Read(const std::string& since, bool cells, bool paths)
     s.sinceInstructions = s.totals.instructions - (base ? base->instructions : 0);
     s.sinceAcknowledges = s.totals.acknowledges - (base ? base->acknowledges : 0);
     s.sinceAcknowledgeT = s.totals.acknowledgeT - (base ? base->acknowledgeT : 0);
+    s.sinceDramReads = s.totals.dramReads - (base ? base->dramReads : 0);
+    s.sinceDramWrites = s.totals.dramWrites - (base ? base->dramWrites : 0);
+    s.sinceCacheHits = s.totals.cacheHits - (base ? base->cacheHits : 0);
 
     if (_chunks[0].load(std::memory_order_acquire))
     {
@@ -1026,6 +1091,11 @@ Snapshot ProfileAnalyzer::Read(const std::string& since, bool cells, bool paths)
             if (base)
                 if (auto it = base->pages.find(page); it != base->pages.end())
                     basePage = &it->second;
+            const DramCell* d = _dramPages[page].load(std::memory_order_acquire);
+            const std::vector<std::array<uint64_t, 3>>* baseDram = nullptr;
+            if (base && d)
+                if (auto it = base->dram.find(page); it != base->dram.end())
+                    baseDram = &it->second;
             const uint16_t window = static_cast<uint16_t>((_pageWindow[page] & 3) << 14);
             for (uint32_t i = 0; i < kPageCells; ++i)
             {
@@ -1036,8 +1106,22 @@ Snapshot ProfileAnalyzer::Read(const std::string& since, bool cells, bool paths)
                     count -= std::min(count, (*basePage)[i].first);
                     t -= std::min(t, (*basePage)[i].second);
                 }
-                if (count || t)
-                    s.cells.push_back(CellView{static_cast<uint16_t>(window | i), static_cast<uint16_t>(page), count, t});
+                if (!count && !t)
+                    continue;
+                CellView v{static_cast<uint16_t>(window | i), static_cast<uint16_t>(page), count, t};
+                if (d)
+                {
+                    v.dramReads = Load(d[i].reads);
+                    v.dramWrites = Load(d[i].writes);
+                    v.cacheHits = Load(d[i].hits);
+                    if (baseDram)
+                    {
+                        v.dramReads -= std::min(v.dramReads, (*baseDram)[i][0]);
+                        v.dramWrites -= std::min(v.dramWrites, (*baseDram)[i][1]);
+                        v.cacheHits -= std::min(v.cacheHits, (*baseDram)[i][2]);
+                    }
+                }
+                s.cells.push_back(v);
             }
         }
     }

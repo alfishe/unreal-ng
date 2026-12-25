@@ -334,7 +334,8 @@ TEST_F(ScreenSprinter_Test, RgmodMidFrame_LinesAfterTheBeamUsePage1)
     EXPECT_EQ(Pld().rgMod, 0x01);
 }
 
-// T-VID-7: HOLD #77 = no shift; #00 moves the picture 14 pixels right and 14 lines down (2 lines per high-nibble unit)
+// T-VID-7: HOLD #77 = no shift; #00 moves the picture 56 pixels right and 14 lines down (8 pixels per low-nibble unit, 2
+// lines per high-nibble unit: the PLD's counters)
 TEST_F(ScreenSprinter_Test, Hold_00Vs77)
 {
     SetMode(0, 0, 0, 0x60, 0x01, 0x00);  // palette 1, source column 8
@@ -346,9 +347,9 @@ TEST_F(ScreenSprinter_Test, Hold_00Vs77)
 
     WriteCode(SprinterCode::Hold, 0x00);
     Render();
-    EXPECT_EQ(Pixel(48 + 14, 16 + 14), PenColor(0x199));
-    EXPECT_NE(Pixel(48 + 13, 16 + 14), PenColor(0x199));
-    EXPECT_NE(Pixel(48 + 14, 16 + 13), PenColor(0x199));
+    EXPECT_EQ(Pixel(48 + 56, 16 + 14), PenColor(0x199));
+    EXPECT_NE(Pixel(48 + 55, 16 + 14), PenColor(0x199));
+    EXPECT_NE(Pixel(48 + 56, 16 + 13), PenColor(0x199));
 
     // One high-nibble unit is 2 lines: HOLD #67 is 2 lines down of #77, #87 is 2 lines up (RRAID.EXE's scroll)
     WriteCode(SprinterCode::Hold, 0x67);
@@ -867,10 +868,10 @@ TEST_F(ScreenSprinterTemporal_Test, SpectrumWindow_LauncherTableAndNativeMode)
     EXPECT_EQ(window.width, 352);
     EXPECT_EQ(window.height, 288);
 
-    // HOLD moves the picture two pixels left: the window follows
+    // HOLD moves the picture eight pixels left: the window follows
     WriteCode(SprinterCode::Hold, 0x78);
     ASSERT_TRUE(_screen->SpectrumWindow(_screen->CurrentInputs(), window, why)) << why;
-    EXPECT_EQ(window.x0, 14);
+    EXPECT_EQ(window.x0, 8);
     // ... one line down: no 48-line top border inside the 288 lines any more
     WriteCode(SprinterCode::Hold, 0x67);
     EXPECT_FALSE(_screen->SpectrumWindow(_screen->CurrentInputs(), window, why));
