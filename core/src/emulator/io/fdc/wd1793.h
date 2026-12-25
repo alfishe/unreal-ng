@@ -773,6 +773,9 @@ protected:
     // WD1793 state getters - moved to public section
     WD_COMMANDS _lastDecodedCmd = WD_CMD_RESTORE;  // Last command executed (decoded)
     uint8_t _lastCmdValue = 0x00;                  // Last command parameters (already masked)
+    /// _lastCmdValue of a Force Interrupt that cut a Type II / III command short (FI has parameters in bits 3..0
+    /// only): the status keeps that command's layout, the chip clears BUSY and leaves the other bits
+    static constexpr uint8_t FI_KEEPS_COMMAND_STATUS = 0x80;
     WDSTATE _state = S_IDLE;
 
     WDSTATE _state2 = S_IDLE;
@@ -1094,6 +1097,10 @@ public:
     void WriteRegister(uint8_t reg, uint8_t value);
     /// What ReadRegister would return, without its side effects (no INTRQ / DRQ clear, no state advance): debugger
     uint8_t PeekRegister(uint8_t reg) const;
+    /// The status register shows the Type I layout (index, track 0, head loaded in bits 1, 2, 5): after a Type I
+    /// command, and after a Force Interrupt that found no command running or a Type I one. A Force Interrupt that cut a
+    /// Type II / III command short leaves that command's layout (FD1793 die model)
+    bool HasTypeOneStatus() const;
 
     WdVariant Variant() const
     {

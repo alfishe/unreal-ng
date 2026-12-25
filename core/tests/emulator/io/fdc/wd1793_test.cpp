@@ -605,6 +605,45 @@ TEST_F(WD1793_Ports_Test, AByteWrittenServesDrqInTheStatus)
     EXPECT_EQ(drqLeft, 0) << "each byte written served the request";
 }
 
+// A Force Interrupt during a Type II / III command clears BUSY and leaves the other status bits, in that command's
+// layout (FD1793 die model): bit 1 stays the DRQ of the byte waiting in the data register, bit 2 Lost Data. With no
+// command running it gives the Type I layout. The emulator switched to the Type I layout and dropped DRQ: after a
+// D0 that cut a READ SECTOR short, bit 2 read as track 0 and the waiting byte's DRQ was gone
+TEST_F(WD1793_Ports_Test, AForceInterruptDuringAReadKeepsTheReadsStatus)
+{
+    DiskImage::Track* track = _disk->getTrackForCylinderAndSide(0, 0);
+    track->formatTrack(0, 0, DiskImage::TrackFormatSpec::trdos());
+
+    _fdc->portDeviceOutMethod(0xFF, 0x3C);             // drive A, side 0
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE: the head on track 0, TR00 active
+    RunUntilNotBusy();
+    ASSERT_FALSE(Busy());
+
+    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 1);
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);  // READ SECTOR 1
+    for (uint64_t spent = 0; spent < 2 * Z80_FREQUENCY && !Drq(); spent += 10)
+        Advance(10);
+    ASSERT_TRUE(Drq()) << "the first byte is waiting";
+
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);  // Force Interrupt, no interrupt
+    EXPECT_FALSE(Busy());
+    EXPECT_TRUE(Drq()) << "the waiting byte keeps its request";
+    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F), WD1793::WDS_DRQ)
+        << "the READ SECTOR layout: DRQ in bit 1, no Lost Data (not track 0) in bit 2";
+
+    _fdc->portDeviceInMethod(WD1793::PORT_7F);  // the CPU takes the byte
+    EXPECT_FALSE(Drq());
+    for (uint64_t spent = 0; spent < Z80_FREQUENCY / FDD_RPS + 1000; spent += 50)
+    {
+        Advance(50);
+        ASSERT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F), 0) << "an index pulse is no DRQ in this layout";
+    }
+
+    // With no command running, Force Interrupt gives the Type I layout: track 0 in bit 2
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);
+    EXPECT_NE(_fdc->portDeviceInMethod(WD1793::PORT_1F) & WD1793::WDS_TRK00, 0);
+}
+
 TEST_F(WD1793_Ports_Test, TheTrackRegisterHoldsAnyByteForIdFieldsOfAnyCylinder)
 {
     DiskImage::TrackFormatSpec spec = DiskImage::TrackFormatSpec::trdos();
