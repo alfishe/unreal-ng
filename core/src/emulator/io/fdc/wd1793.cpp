@@ -4009,15 +4009,9 @@ void WD1793::WriteRegister(uint8_t reg, uint8_t value)
 
             break;
         case REG_TRACK:  // Write to Track Register
+            // Any byte: the chip compares it with the C of the ID fields, it is not a head position (copy
+            // protections write C = #A4 here to reach their key sector; the head is the drive's, fdd.cpp)
             _trackRegister = value;
-
-            // TODO: remove debug
-            if (_trackRegister >= MAX_CYLINDERS)
-            {
-                //_trackRegister = _trackRegister;
-
-                _trackRegister = 79;
-            }
             MLOGINFO(StringHelper::Format("  #3F - Set track: 0x%02X", _trackRegister).c_str());
 
             // Track register was mutated after the process() call above — publish the new value
