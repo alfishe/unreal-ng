@@ -4331,7 +4331,7 @@ namespace PythonBindings
             }, "CPU time per routine (profilecontrol.h): op start (stack=True, beam=False, frames=True, paths=False, ring_kib=4096, "
                "stream='series.jsonl', reset=False) | stop | reset | mark (name='level2', drop=False) | status | report "
                "(since='level2', top=24, sort='self' | 'inclusive' | 'calls', callers=True, beam=False) | frames (last=50, "
-               "top=8) | export (format='kit' | 'json' | 'entries' | 'sym' | 'ann' | 'folded' | 'speedscope', path=, since=). The reply's fields "
+               "top=8) | export (format='kit' | 'json' | 'instructions' | 'entries' | 'sym' | 'ann' | 'folded' | 'speedscope', path=, since=). The reply's fields "
                "plus text; a refusal: ok = False, error = why",
                py::arg("op") = "status")
             .def("invariants", [](Emulator& self, const std::string& op, const py::kwargs& kwargs) -> py::object {

@@ -753,7 +753,7 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
         "paths? = self per call path, ring_kib?, stream? = a JSONL file, reset?), stop, reset, mark (name: a baseline; drop?), status, report "
         "(since? = a mark, top?, sort? self | inclusive | calls, callers?, beam?: self / inclusive T-states, permille, "
         "callers, JP entries / dispatches / abandoned frames said per routine), frames (last?, top?: the per-frame "
-        "series), export (format kit | json | entries | sym | ann | folded | speedscope (flame graphs, paths=true), "
+        "series), export (format kit | json | instructions (a table per instruction; on TS-Conf with the DRAM reads, writes and cache hits) | entries | sym | ann | folded | speedscope (flame graphs, paths=true), "
         "path?, since?). "
         "waits counts the CPU time spent polling a status until it changes, which frame_cost counts as work: FT812 "
         "registers over the VDAC2 SPI (REG_DLSWAP, REG_CMD_READ, ...), TS-Conf registers (DMA_STATUS #27AF), the "
@@ -852,11 +852,12 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
     schema["properties"]["end"]["description"] = "coverage_gaps / coverage_export window end (default 0xFFFF)";
     schema["properties"]["format"]["type"] = "string";
     schema["properties"]["format"]["enum"] = Json::Value(Json::arrayValue);
-    for (const char* format : {"skoolkit-map", "kit", "json", "entries", "sym", "ann", "folded", "speedscope"})
+    for (const char* format : {"skoolkit-map", "kit", "json", "instructions", "entries", "sym", "ann", "folded", "speedscope"})
         schema["properties"]["format"]["enum"].append(format);
     schema["properties"]["format"]["description"] =
         "coverage_export: the file format (default skoolkit-map); cpuprofile export: kit (the L1 subset kit/fig_budget.py "
-        "reads), json, entries, sym, ann, or folded / speedscope (flame graphs of the call paths: start with paths=true)";
+        "reads), json, instructions (a table per executed instruction, on TS-Conf with the DRAM reads / writes / cache "
+        "hits), entries, sym, ann, or folded / speedscope (flame graphs of the call paths: start with paths=true)";
     schema["properties"]["path"]["type"] = "string";
     schema["properties"]["path"]["description"] =
         "coverage_export / cpuprofile export: the file to write (on the emulator's host); without it the content comes "

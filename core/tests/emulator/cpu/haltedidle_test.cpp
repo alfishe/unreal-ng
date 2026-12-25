@@ -238,6 +238,16 @@ protected:
         EXPECT_EQ(ia.frame_cost_frames, ib.frame_cost_frames);
         Memory* a = _inOneGo.context->pMemory;
         Memory* b = _perStep.context->pMemory;
+        // The CPU cache's DRAM accounting (the CPU profile's per-instruction columns, TS-Conf): the idle fetches in
+        // one go count as the reads one per step
+        if (const CpuDramCounters* da = a->GetCpuDramCounters())
+        {
+            const CpuDramCounters* db = b->GetCpuDramCounters();
+            ASSERT_NE(db, nullptr);
+            EXPECT_EQ(da->reads, db->reads) << "DRAM reads";
+            EXPECT_EQ(da->writes, db->writes) << "DRAM writes";
+            EXPECT_EQ(da->hits, db->hits) << "cache hits";
+        }
         for (uint16_t page = 0; page < 8; page++)
             EXPECT_EQ(Fnv(a->RAMPageAddress(page), PAGE_SIZE), Fnv(b->RAMPageAddress(page), PAGE_SIZE)) << "RAM page " << page;
         const SoundManager* sa = _inOneGo.context->pSoundManager;

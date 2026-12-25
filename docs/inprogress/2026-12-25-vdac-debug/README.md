@@ -1,6 +1,6 @@
 # VDAC2 / VDAC4 debugging and profiling
 
-Status 2026-12-25: items 4 and 3 done on the branch; items 1, 2 and 5 wait for eve-emu API (asked of the eve-emu session). Owner's order: all seven items, one at a time, each with tests,
+Status 2026-12-25: items 4, 3 and 6 done on the branch; items 1, 2 and 5 wait for eve-emu API (asked of the eve-emu session). Owner's order: all seven items, one at a time, each with tests,
 quality and regression checks, committed to the branch after a successful iteration.
 
 ## Why
@@ -92,8 +92,29 @@ Z80 PC. Needs the ranges a list reads from eve-emu (asked as the second request,
 
 ### 6. TS-Conf cache misses
 
-Per executed byte in the CPU profile on TS-Conf: cache misses next to T-states, from the cache model
-(`tsconfstate.h` `cacheTag`).
+Per executed byte in the CPU profile on TS-Conf: the DRAM reads (misses and windows with the cache off), the DRAM
+writes and the cache hits of its executions, next to the T-states. `TsConfMemory` counts them on every CPU RAM
+access (`Memory::GetCpuDramCounters`, monotonic; the idle fetches a halted CPU runs as time through
+`CountIdleFetches`); the profile books their deltas per instruction as it books the T-states, in a second array of
+cells per page, marks included. Out: `report` / `status` totals and a `DRAM:` line, the `json` export's three more
+columns (`instruction_columns`), and a new export format `instructions` (a text table per instruction, most T-states
+first, with the DRAM columns per execution and the page's label) on every plane
+([cpu-profile.md](../../emulator/analysis/cpu-profile.md#dram-and-the-cache-ts-conf)). R-Type at 14 MHz: 70.8 % of
+the RAM reads come from the cache. Idea, not done: per-routine DRAM self totals (the stack's self booking with a
+second counter).
+
+Cost of the counting (always on in TS-Conf's memory model, one add an access): A/B `BM_HostFrame_` with LTO on the
+macOS build host, the item 3 commit against this one, 20 rounds of all machines, then 40 rounds of TS-Conf only
+(ABAB..BABA, load 57 -> 23):
+
+| Benchmark | min B/A | median B/A | paired | pairs B > A |
+|---|---|---|---|---|
+| TSConf_Fast | +2.1 % | -0.9 % | -0.4 % | 11/20 |
+| TSConf_Debug | -0.5 % | +0.7 % | -0.4 % | 9/20 |
+| TSConf35_Fast | -0.9 % | -0.6 % | +1.1 % | 8/20 |
+| TSConf14_256C_Fast | +1.1 % | +5.2 % | +3.5 % | 11/20 (rounds 1730..2640 on both sides) |
+
+No shift whose sign holds; the other machines are within the noise.
 
 ### 7. A picture of frame N
 
@@ -109,4 +130,5 @@ eve-replay writes frame N of an `.evr` as PNG (`--png N file`), next to `--scene
 | 3 | done on the branch: `waits` ([waits.md](../../emulator/analysis/waits.md)), `frame_cost` wait / work and its HALT time restored |
 | 4 | done: `PM` / `PW` ([conditional-breakpoints.md](../../features/conditional-breakpoints.md#operands)), `frame_cost` `frame_seconds`, [tools/profiling/progress](../../../tools/profiling/progress/README.md) (R-Type VDAC2 base vs light checked against the port's own `rate.py`) |
 | 5 | waits for eve-emu (sampled RAM_G blocks) |
-| 6-7 | planned |
+| 6 | done on the branch: the DRAM reads / writes / cache hits per instruction in `cpuprofile` ([cpu-profile.md](../../emulator/analysis/cpu-profile.md#dram-and-the-cache-ts-conf)), export `instructions` |
+| 7 | planned |
