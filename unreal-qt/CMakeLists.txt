@@ -57,65 +57,12 @@ set (SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src)
 # Include CMake helper functions file
 include(${ROOT_DIR}/cmake/func.cmake)
 
-# Build fingerprint (version / git branch / git commit / build type), generated
-# to ${CMAKE_BINARY_DIR}/generated/emulator/buildinfo.h. The root CMakeLists.txt
-# does the same thing for a root-level build; this standalone copy is needed
-# because CI (and any dev who runs `cmake -B build` from inside unreal-qt/)
-# never executes the root CMakeLists.txt, so its configure_file() never runs.
+# Build fingerprint (generated/emulator/buildinfo.h, cmake/BuildInfo.cmake) when unreal-qt/ is the root: CI (and any
+# dev who runs `cmake -B build` from inside unreal-qt/) never executes the root CMakeLists.txt. unreal-qt's project()
+# has no VERSION: the root project's 1.0.0
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-    find_package(Git QUIET)
-
-    # unreal-qt's own project() call carries no VERSION; match the root
-    # CMakeLists.txt's project(unreal VERSION 1.0.0) for a standalone build.
     set(UNREAL_BUILD_VERSION "1.0.0")
-
-    set(UNREAL_GIT_BRANCH "unknown")
-    set(UNREAL_GIT_COMMIT "unknown")
-
-    if (GIT_FOUND)
-        execute_process(
-            COMMAND ${GIT_EXECUTABLE} branch --show-current
-            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-            RESULT_VARIABLE UNREAL_GIT_BRANCH_RESULT
-            OUTPUT_VARIABLE UNREAL_GIT_BRANCH
-            OUTPUT_STRIP_TRAILING_WHITESPACE
-            ERROR_QUIET
-        )
-        execute_process(
-            COMMAND ${GIT_EXECUTABLE} rev-parse --short HEAD
-            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-            RESULT_VARIABLE UNREAL_GIT_COMMIT_RESULT
-            OUTPUT_VARIABLE UNREAL_GIT_COMMIT
-            OUTPUT_STRIP_TRAILING_WHITESPACE
-            ERROR_QUIET
-        )
-        if (UNREAL_GIT_BRANCH STREQUAL "")
-            set(UNREAL_GIT_BRANCH "unknown")
-        endif()
-        if (UNREAL_GIT_COMMIT STREQUAL "")
-            set(UNREAL_GIT_COMMIT "unknown")
-        endif()
-    endif()
-
-    # Same rule as the root CMakeLists.txt: the Release default below has to
-    # be in place before the build type is recorded, and multi-config
-    # generators get the configuration at build time
-    get_property(UNREAL_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
-    if (NOT UNREAL_MULTI_CONFIG AND NOT CMAKE_BUILD_TYPE)
-        set(CMAKE_BUILD_TYPE Release)
-    endif ()
-    if (UNREAL_MULTI_CONFIG)
-        set(UNREAL_BUILD_TYPE "MultiConfig")
-        add_compile_definitions([[UNREAL_BUILD_CONFIG="$<CONFIG>"]])
-    else()
-        set(UNREAL_BUILD_TYPE "${CMAKE_BUILD_TYPE}")
-    endif()
-
-    configure_file(
-        ${ROOT_DIR}/core/src/emulator/buildinfo.h.in
-        ${CMAKE_BINARY_DIR}/generated/emulator/buildinfo.h
-        @ONLY
-    )
+    include(${ROOT_DIR}/cmake/BuildInfo.cmake)
 endif ()
 
 # Add core library if not already defined by parent build

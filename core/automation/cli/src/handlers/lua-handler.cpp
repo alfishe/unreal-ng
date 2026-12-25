@@ -210,14 +210,14 @@ void CLIProcessor::ShowLuaHelp(const ClientSession& session)
 #else
 // Lua automation is disabled
 
-void CLIProcessor::HandleLua(const ClientSession& session, const std::vector<std::string>& args)
+void CLIProcessor::HandleLua(const ClientSession& session, const std::vector<std::string>& /*args*/)
 {
     std::ostringstream oss;
     oss << "Error: Lua automation is not available" << NEWLINE;
     oss << "Lua automation was disabled during compilation" << NEWLINE;
     oss << "Rebuild with ENABLE_LUA_AUTOMATION=ON to enable" << NEWLINE;
 
-    session.SendResponse(ClientSession::FormatForTerminal(oss.str());
+    session.SendResponse(ClientSession::FormatForTerminal(oss.str()));
 }
 
 #endif // ENABLE_LUA_AUTOMATION

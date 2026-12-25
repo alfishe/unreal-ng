@@ -564,7 +564,7 @@ void InterpreterAPI::stopLuaExecution(const HttpRequestPtr& /*req*/,
 #else // ENABLE_LUA_AUTOMATION not defined
 
 // Lua automation disabled - provide helpful error messages
-void InterpreterAPI::executeLuaCode(const HttpRequestPtr& req,
+void InterpreterAPI::executeLuaCode(const HttpRequestPtr& /*req*/,
                                     std::function<void(const HttpResponsePtr&)>&& callback) const
 {
     Json::Value response;
@@ -584,7 +584,7 @@ void InterpreterAPI::executeLuaFile(const HttpRequestPtr& req,
     executeLuaCode(req, std::move(callback));
 }
 
-void InterpreterAPI::getLuaStatus(const HttpRequestPtr& req,
+void InterpreterAPI::getLuaStatus(const HttpRequestPtr& /*req*/,
                                   std::function<void(const HttpResponsePtr&)>&& callback) const
 {
     Json::Value response;

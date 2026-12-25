@@ -34,8 +34,9 @@ if (NOT DEFINED ENABLE_RECORDING)
     option(ENABLE_RECORDING "Enable audio/video recording support" ON)
 endif()
 
-# C++ standard - use parent CMakeLists.txt setting when included from parent
-# (C++20 is now set globally in root CMakeLists.txt for all compilers)
+# C++20, as the root CMakeLists.txt sets it for the whole tree: the core needs it when unreal-videowall/ is the root
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # MSVC: Define WIN32_LEAN_AND_MEAN and NOMINMAX to prevent winsock header conflicts
 if(MSVC)
@@ -52,6 +53,19 @@ set (SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 # Include CMake helper functions file
 include(${ROOT_DIR}/cmake/func.cmake)
+
+# Build fingerprint (generated/emulator/buildinfo.h, cmake/BuildInfo.cmake) when unreal-videowall/ is the root: core
+# and automation include it
+if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(UNREAL_BUILD_VERSION "1.0.0")
+    include(${ROOT_DIR}/cmake/BuildInfo.cmake)
+endif ()
+
+# Core library first (skip if the target exists from a parent build): automation's subprojects (DeZog's adapter,
+# ZEsarUX) build their emulator-bound parts only when unrealng::core already exists
+if (NOT TARGET unrealng::core)
+    add_subdirectory("${ROOT_DIR}/core/src" core)
+endif()
 
 # Add automation if enabled (skip if target already exists from parent build)
 if (ENABLE_AUTOMATION)
@@ -95,11 +109,6 @@ message("CORE_LIBRARY_PATH: ${CORE_LIBRARY_PATH}")
 include_directories(
     ${SOURCE_DIR}/
 )
-
-# Build core library (skip if target already exists from parent build)
-if (NOT TARGET unrealng::core)
-    add_subdirectory("${ROOT_DIR}/core/src" core)
-endif()
 
 # All sources in /src and subfolders will be compiled
 file (GLOB_RECURSE CPP_FILES ${SOURCE_DIR}/*.cpp)

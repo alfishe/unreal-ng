@@ -67,71 +67,10 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Pgo.cmake)
 validate_toolchain_dependencies()
 
 # ========================================
-# Build fingerprint (version / git branch / git commit / build type)
+# Build fingerprint (version / git branch / git commit / build type): generated/emulator/buildinfo.h
 # ========================================
-# Captured at CONFIGURE time and baked into core/src/emulator/buildinfo.h
-# (generated copy: ${CMAKE_BINARY_DIR}/generated/emulator/buildinfo.h).
-# A branch switch or new commit requires a CMake reconfigure to refresh the
-# values - acceptable for a triage fingerprint (see P0-4 in
-# docs/inprogress/2026-09-14-automation-triage-gaps/recommendations.md).
-# Falls back to "unknown" when git is unavailable (source tarballs, minimal
-# Windows environments) so builds never break on a missing VCS.
-find_package(Git QUIET)
-
 set(UNREAL_BUILD_VERSION "${PROJECT_VERSION}")
-
-set(UNREAL_GIT_BRANCH "unknown")
-set(UNREAL_GIT_COMMIT "unknown")
-
-if (GIT_FOUND)
-    execute_process(
-        COMMAND ${GIT_EXECUTABLE} branch --show-current
-        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-        RESULT_VARIABLE UNREAL_GIT_BRANCH_RESULT
-        OUTPUT_VARIABLE UNREAL_GIT_BRANCH
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-        ERROR_QUIET
-    )
-    execute_process(
-        COMMAND ${GIT_EXECUTABLE} rev-parse --short HEAD
-        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-        RESULT_VARIABLE UNREAL_GIT_COMMIT_RESULT
-        OUTPUT_VARIABLE UNREAL_GIT_COMMIT
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-        ERROR_QUIET
-    )
-    # Detached HEAD yields an empty --show-current: keep "unknown" rather than
-    # reporting a misleading branch name. The short commit still identifies the
-    # build.
-    if (UNREAL_GIT_BRANCH STREQUAL "")
-        set(UNREAL_GIT_BRANCH "unknown")
-    endif()
-    if (UNREAL_GIT_COMMIT STREQUAL "")
-        set(UNREAL_GIT_COMMIT "unknown")
-    endif()
-endif()
-
-# Default to Release mode. It has to come before the build type is recorded
-# below: a build configured without -DCMAKE_BUILD_TYPE is a Release build and
-# must say so. Multi-config generators (Visual Studio, Xcode, Ninja
-# Multi-Config) pick the configuration at build time, so they get it as a
-# compile definition that buildinfo.h prefers
-get_property(UNREAL_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
-if (NOT UNREAL_MULTI_CONFIG AND NOT CMAKE_BUILD_TYPE)
-	set(CMAKE_BUILD_TYPE Release)
-endif ()
-if (UNREAL_MULTI_CONFIG)
-    set(UNREAL_BUILD_TYPE "MultiConfig")
-    add_compile_definitions([[UNREAL_BUILD_CONFIG="$<CONFIG>"]])
-else()
-    set(UNREAL_BUILD_TYPE "${CMAKE_BUILD_TYPE}")
-endif()
-
-configure_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/core/src/emulator/buildinfo.h.in
-    ${CMAKE_BINARY_DIR}/generated/emulator/buildinfo.h
-    @ONLY
-)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/BuildInfo.cmake)
 
 # NOTE: Python dependency checks (including MSYS2 requirements for MinGW)
 # are handled by DependencyCheck.cmake via run_dependency_checks()
