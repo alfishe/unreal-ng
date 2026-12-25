@@ -55,26 +55,36 @@ TEST_F(AudioHelper_Test, DetectBaseFrequencyFFTNeedsAFullWindow)
     }
 }
 
+// Half a second of a square wave at about 440 Hz: its rising edges over the time give its frequency
 TEST_F(AudioHelper_Test, DetectBaseFrequencyZeroCrossTest)
 {
-    // Sampling rate and number of samples
-    const double samplingRate = 48000;
+    const uint32_t samplingRate = 48000;
     const double frequency = 440;
-    const int N = samplingRate * 0.5;
+    const int N = static_cast<int>(samplingRate / 2);
 
+    // A whole number of samples per period: the wave's own frequency is the rate over it
+    const int period = static_cast<int>(samplingRate / frequency);
     AudioSamplesArray pcmInput(N);
-
-    /// region <Generate input signal>
     for (int n = 0; n < N; n++)
+        pcmInput[n] = (n % period < period / 2) ? 1.0f : -1.0f;
+
+    // Each period has one rising edge, the first wave starts high: N / period - 1 or N / period of them in the window
+    const double expected = static_cast<double>(samplingRate) / period;
+    EXPECT_NEAR(AudioHelper::detectBaseFrequencyZeroCross(pcmInput, samplingRate), expected, 2.0 * samplingRate / N);
+}
+
+// Fewer than two samples have no crossing, a rate of 0 no time base: no frequency, not a read past the input (an
+// empty one was read 4294967295 samples on)
+TEST_F(AudioHelper_Test, DetectBaseFrequencyZeroCrossNeedsTwoSamplesAndARate)
+{
+    for (size_t count : {size_t{0}, size_t{1}})
     {
-        //pcmInput[n] = sin(((float)n / samplingRate) * frequency * 2.0f * M_PI);
-
-        pcmInput[n] = (n % (int)(samplingRate / frequency) < (int)(samplingRate / frequency / 2.0)) ? 1.0 : -1.0;
+        AudioSamplesArray pcmInput(count, -1.0f);
+        EXPECT_EQ(AudioHelper::detectBaseFrequencyZeroCross(pcmInput, 48000), std::numeric_limits<uint32_t>::max())
+            << count << " samples";
     }
-    /// endregion </Generate input signal>
-
-    uint32_t detectedFrequency = AudioHelper::detectBaseFrequencyZeroCross(pcmInput, samplingRate);
-    std::cout << "Frequency: " << detectedFrequency << " Hz" << std::endl;
+    AudioSamplesArray pcmInput{-1.0f, 1.0f};
+    EXPECT_EQ(AudioHelper::detectBaseFrequencyZeroCross(pcmInput, 0), std::numeric_limits<uint32_t>::max());
 }
 
 TEST_F(AudioHelper_Test, convertInt16ToFloat)

@@ -64,8 +64,12 @@ uint32_t AudioHelper::detectBaseFrequencyFFT(AudioSamplesArray samples, uint32_t
 uint32_t AudioHelper::detectBaseFrequencyZeroCross(AudioSamplesArray samples, uint32_t sampleRate)
 {
     uint32_t result = std::numeric_limits<uint32_t>().max();
-    //uint32_t N = sampleRate; // Use only 1 second of samples
     uint32_t N = static_cast<uint32_t>(samples.size());
+
+    // A crossing needs two samples, a time base a rate: no frequency otherwise. N - 1 of an empty input was 4294967295,
+    // and the loop below read that far past the end
+    if (N < 2 || sampleRate == 0)
+        return result;
 
     // Count rising edges only
     int risingEdges = 0;
