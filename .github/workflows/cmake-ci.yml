@@ -54,10 +54,13 @@ jobs:
           set -eu
           interval=$(( MIN_INTERVAL * 60 ))
           if [ "$interval" -le 0 ]; then echo "throttle off"; exit 0; fi
-          # At most 3 GitHub API requests: the newest 3 master push runs (this run is among them), then build-linux
-          # start times of at most 2 other runs, newest first; the first run whose build-linux started decides (any
-          # conclusion, a cancelled run counts if the build job began). Each request is retried twice. A GitHub API
-          # error is no reason to block the build: after the retries give up, build at once.
+          # At most 6 GitHub API requests: the newest 6 master push runs (this run is among them), then build-linux
+          # start times of at most 5 other runs, newest first; the first run whose build-linux started decides (any
+          # conclusion, a cancelled run counts if the build job began). A skipped build-linux (its run's throttle was
+          # cancelled by a newer push) carries a started_at too but built nothing: counted, every push during a wait
+          # moved the next build an interval further (2026-12-25: 17:38 -> 18:38 -> 19:07). Skipped, it is passed
+          # over, and 5 runs back reach a real build behind a burst of cancelled ones. Each request is retried twice.
+          # A GitHub API error is no reason to block the build: after the retries give up, build at once.
           api() {
             for attempt in 1 2 3; do
               if gh api "$@"; then return 0; fi
@@ -67,12 +70,13 @@ jobs:
           }
           no_throttle() { echo "::warning::GitHub API unavailable ($1), building without the throttle"; exit 0; }
 
-          runs=$(api "repos/$GITHUB_REPOSITORY/actions/workflows/cmake-ci.yml/runs?branch=master&event=push&per_page=3" \
+          runs=$(api "repos/$GITHUB_REPOSITORY/actions/workflows/cmake-ci.yml/runs?branch=master&event=push&per_page=6" \
                    --jq ".workflow_runs[] | select(.id != ($GITHUB_RUN_ID | tonumber)) | .id") || no_throttle "run list"
+          built='[.jobs[] | select(.name == "build-linux" and .started_at != null and .conclusion != "skipped")
+                 | .started_at][0] // empty'
           last=0
           for run in $runs; do
-            started=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
-                        --jq '[.jobs[] | select(.name == "build-linux" and .started_at != null) | .started_at][0] // empty') \
+            started=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq "$built") \
               || no_throttle "jobs of run $run"
             [ -n "$started" ] || continue
             last=$(date -u -d "$started" +%s)
