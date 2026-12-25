@@ -1625,8 +1625,10 @@ void WD1793::cmdRestore(uint8_t value)
 
     startType1Command();
 
-    // We're not sure about the current head position at this moment. Will be determined during step positioning
+    // We're not sure about the current head position at this moment. Will be determined during step positioning.
+    // The chip runs RESTORE as a SEEK to track 0: TR = FF and DR = 00 first (FD1793 die model, word 052)
     _trackRegister = 0xFF;
+    _dataRegister = 0x00;
 
     // Direction must always be out (towards Track 0)
     _stepDirectionIn = false;

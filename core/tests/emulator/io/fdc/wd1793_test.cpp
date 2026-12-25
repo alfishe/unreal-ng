@@ -330,6 +330,27 @@ TEST_F(WD1793_Ports_Test, Beta128_Status_INTRQ)
     EXPECT_EQ(_fdc->getTrackRegister(), 0);
 }
 
+/// RESTORE is a SEEK to track 0 on the chip: it loads TR with FF and DR with 00 first (FD1793 die model, word 052),
+/// so DR reads 00 after it, from another track and from track 0 alike
+TEST_F(WD1793_Ports_Test, RestoreLeavesTheDataRegisterAtZero)
+{
+    _fdc->portDeviceOutMethod(WD1793::PORT_7F, 3);
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x10);  // SEEK 3: the head off track 0
+    RunUntilNotBusy();
+    ASSERT_EQ(_fdc->getDrive()->getTrack(), 3);
+
+    for (const char* from : {"track 3", "track 0"})
+    {
+        _fdc->portDeviceOutMethod(WD1793::PORT_7F, 0x5A);
+        _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x00);  // RESTORE
+        RunUntilNotBusy();
+        ASSERT_FALSE(Busy()) << from;
+        EXPECT_EQ(_fdc->getDrive()->getTrack(), 0) << from;
+        EXPECT_EQ(_fdc->getTrackRegister(), 0) << from;
+        EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_7F), 0x00) << "RESTORE from " << from;
+    }
+}
+
 /// The head moves by step pulses only; the track register is the controller's
 /// belief. A SEEK to where the track register already says the head is issues
 /// no step, whatever the real position (TR-DOS keeps TR = n with the head at
