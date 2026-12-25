@@ -2,8 +2,9 @@
 
 How PLD configurations work in general, on the hardware, in MAME and here: [pld-configurations.md](pld-configurations.md).
 
-**Status:** implemented 2026-10-03 (branch `sprinter-pld-game`). Closes gap V10 of
-[mame-gap-analysis.md](mame-gap-analysis.md) and the GAME_00 / LDConf rows of [demo-status.md](demo-status.md).
+**Status:** implemented 2026-10-03 (branch `sprinter-pld-game`); rewritten 2026-12-25 to the logic of the decompiled
+bitstream (section 2). Closes gap V10 of [mame-gap-analysis.md](mame-gap-analysis.md) and the GAME_00 / LDConf rows of
+[demo-status.md](demo-status.md).
 
 Most of the Sprinter is one programmable logic chip (the PLD). The BIOS loads its standard logic at power-on, but a
 program may load other logic (a *bitstream*) at any time: the machine then becomes a slightly different machine. The
@@ -41,19 +42,27 @@ on the new logic and then loads the ROM's bitstream again (`Reload_proc` with bl
 
 ## 2. What it changes against Standard
 
-There are **no sources** of this configuration in any of the PLD source trees (`sprinter200x-altera-1k30`,
-`sprinter-computer-hard`, `sp97-flex`; only the bitstreams and the loader program are in `special/`), and a
-bitstream cannot be read back into logic. The table is derived from three independent sources and says which:
+The author's own source of this configuration is in none of the PLD source trees (`sprinter200x-altera-1k30`,
+`sprinter-computer-hard`, `sp97-flex`; only the bitstreams and the loader program are in `special/`). A source
+reconstructed by Tolik-Trek, the author of the BIOS, is public under the name SCROLL
+(<https://github.com/Tolik-Trek/Scroll_CNF>); its registers, memory and outputs match the bitstream's. The
+bitstream is the logic, and it can be read back: on 2026-12-25 the 59 215 bytes were turned into a netlist of all 1 317
+cells (the decompiler of the Sprinter core for MiSTer, `tools/acex`; checked on a bitstream whose compiler report is
+known) and simulated beside a hardware description of the same rules: every pin, the whole video RAM and every pixel
+equal over random programs, mode tables and speeds. The rules below are that logic. The author's description
+(`RELOAD.ASZ`) agrees with it; MAME is only a comparison and differs where the last column says so.
 
-| Area | Game | Source |
+| Area | Game | Standard; MAME |
 |---|---|---|
-| Cells `#C0-#FF` after the load | Standard's, except **cell `#EE` = `#41`** | MAME (`m_ram_pages[0x2e] = 0x41`, `sprinter.cpp:1162`); the BIOS (3.04 page 8 `#02ED`, 3.07 `EXP.asm` `Reset_Handler`: `SET_PORTS #EE <- 0` and the old value back - non-zero = "return to the program in page `#41`"); the program, which relies on that return |
-| Picture | every square graphics 320 x 256 colors from any byte corner of a 1024 x 256 virtual screen, with the per-square **grid offset** (section 3); no text squares | `RELOAD.ASZ` (the author's description of the mode bytes); MAME `screen_update_game` |
-| Port codes, port table | Standard's (the table is RAM page `#40`, written by the BIOS) | the program uses `PAGE3`, `PORT_Y`, `#FE`, code `#2E` exactly as on Standard; MAME has no other decoding |
-| Memory windows, fast RAM | Standard's | the program maps video RAM with `PAGE3 = #50`; MAME uses `update_memory` unchanged |
-| Accelerator | Standard's | `RELOAD.ASZ` fills the mode table and draws the grid with `LD D,D` / `LD C,C` / `LD E,E` / `LD L,L` exactly as on Standard |
-| Sound, keyboard, mouse, IDE, floppy, CMOS | Standard's | the program and DSS run on (DSS and the BIOS work, "except their screen functions", `RELOAD.ASZ`) |
-| Frame INT | Standard's (blank + INT squares of the mode table) | the program waits with `EI : HALT`; MAME keeps its INT |
+| Cells `#C0-#FF` after the load | Standard's, except **cell `#EE` = `#41`**: the BIOS (3.04 page 8 `#02ED`, 3.07 `EXP.asm` `Reset_Handler`) then returns to the program in page `#41` | `#EE` = 0; MAME sets it too (`sprinter.cpp:1162`) |
+| Picture | squares of 8 x 8 bytes from any corner of a 1024 x 256 virtual screen, 320 points of 256 colors or 640 of 16, with the per-square **grid offset** (section 3) | MAME: 320 points only, another place, other edges |
+| `RGMOD` bit 2 | blanks the picture | ignored |
+| Frame INT | after **each** of the 8 lines of a blank + INT square, 4 T after the first CT5 edge without the mark | after the last line only; MAME keeps Standard's |
+| AY, beeper | **not there**: codes `#90` / `#91` do nothing, `#52` reads `#FF`, port `#FE` has no bit 4. Covox and Covox-Blaster are Standard's | both; MAME plays them |
+| Kempston mouse view | **not there**: code `#58` reads `#FF`, buttons included. The serial mouse on the Z84C15's SIO B is not the PLD's and works | the board mouse's counters |
+| Spectrum screen shadow | on while `ALL_MODE` bit 3 = 1 (so after a reset); `PORT_Y` bits 7-6 as in Standard | on while bit 0 = 0 |
+| Keyboard INT | `ALL_MODE` bit 0 | bits 0 and 3 |
+| Port codes, port table, memory windows, fast RAM, accelerator, Covox, keyboard, IDE, floppy, CMOS | Standard's | the same |
 
 Why cell `#EE` comes "with the bitstream": cells `#C0-#FF` live in the PLD's embedded RAM (`DCP.TDF`, `MEM`), whose
 contents are part of the bitstream (`DCP.MIF`), so a load sets them. Standard's `DCP.MIF` gives the table the emulator
@@ -69,49 +78,57 @@ The mode table is the Standard one (square `(a, b)`: row `1 + 2a + #80 x RGMOD.0
 
 ```text
 Mode0  bits 7-6  palette (pens palette x 256 + byte)
-       bits 7-5 = %111: border (pen #400 + 9 x border), with bits 3-2 = %11: blank (#400)
-       bit 2    grid offset: Mode3 becomes the offset when the beam leaves this square
+       bit 5     1: 320 points of 256 colors, 0: 640 points of 16 (the high nibble first); a 640 square has a
+                 second word for its right half, one video RAM row above the first
+       bit 4     text square: glyph and attribute from the same picture bytes (no use, no program sets it)
+       bits 7-4 = %1111: border (pen #400 + 9 x border), with bits 3-2 = %11: blank (#400)
+       bit 2    grid offset: Mode3 is loaded into the offset register (below)
        bits 1-0 source column bits 9-8
 Mode1  source column bits 7-0       (any byte: the corner need not be a multiple of 8)
 Mode2  source row
 Mode3  grid offset: bits 3-0 X (2 beam pixels = one 320 pixel each), bits 7-4 Y (lines)
 ```
 
-A square shows 8 x 8 pixels of the virtual screen from its corner, one byte per two beam pixels; columns wrap at
-1 024 and rows at 256.
+A square shows 8 x 8 bytes of the virtual screen from its corner; columns wrap at 1 024 and rows at 256.
 
-The **grid offset** is one register in beam order. With offset `(ox, oy)` the beam pixel `(x, y)` is drawn from
-square coordinates `a16 = (x + 2 ox - 48 - holdX) mod 896`, `b8 = (y + oy - 16 - holdY) mod lines`. When the beam
-finishes a square whose Mode0 has bit 2, Mode3 is loaded; the new offset acts from the next square on and stays until
-another such square - across squares, lines and frames ("if bit 2 was not set, the offset REMAINS what was set
-before"). Blank squares (`%1111 11xx`) have bit 2 too: the blanking squares load their Mode3, which is why
-`RELOAD.ASZ` clears every Mode3 "including border and blank!". The beam reaches square 55 just before square 0
-(`a16` wraps), so square 55 sets the next line's square 0 ("the offset of square 0 ... is set in the 55th").
+The PLD works in *slots* of one 320 pixel (2 beam pixels), 448 a line. With the offset register `(ox, oy)` slot `s` of
+line counter `v` stands at `X = s + ox`, `Y = v + oy` in the grid of squares:
 
-**Worked example.** `RELOAD.ASZ` sets square 37 of rows 4-29 to Mode0 = `#65` (palette 1, bit 2, column bit 8) with
-Mode3 = `#88`. When the beam leaves square 37 the offset becomes X 8, Y 8 - 16 beam pixels and 8 lines - so square
-38 is fetched one column right and one row down: the right part of the picture shows the grid shifted by one square
-in both directions. Squares 40-55 of the row are blank with Mode3 = 0: they set the offset back to 0 before the next
-line starts.
+- both sums have 9 bits and **do not wrap** at the end of the line (448) or the frame (320): with an offset the mode
+  table's columns 56 and 57 and rows 40 and 41 are read;
+- the low three bits of X are one slot late. Slot `s` shows pixel `(s - 1 + ox) mod 8`; in the slot that shows pixel 7
+  the word of square `(X / 8, Y / 8)` is read and used from the next slot on (640 points: the second word at pixel 3);
+- **the offset register** is loaded from Mode3 at the end of a character cell of the *beam* (`s mod 8 = 7`) while a
+  square with Mode0 bit 2 is on, not at the end of the square. It stays until the next such square - across squares,
+  lines, frames and a CPU reset ("if bit 2 was not set, the offset REMAINS what was set before"). Blank squares
+  (`%1111 11xx`) have bit 2 too, which is why `RELOAD.ASZ` clears every Mode3 "including border and blank!";
+- the kind of a square (border, palette, points) reaches the picture one slot late: the first slot of a border
+  square still shows a picture byte in the text palette, the first slot after a border the border's byte;
+- the line counter steps after slot 391: the blanking squares 49-55 read the next line's row.
 
-**The register is machine state.** It depends on every square the beam passed, the blanking included, so the
-emulator runs it on every catch-up of the screen, drawn or not (`SprinterBeamVideo`, `ScreenSprinter::DrawTo`), and
+Slot `s` is drawn at beam pixel `2s + 32` (HOLD `#77`): the same square stands **14 beam pixels further left** than in
+Standard.
+
+**Worked example.** `RELOAD.ASZ` sets square 37 of rows 4-29 to Mode0 = `#65` (palette 1, 320 points, bit 2, column bit
+8) with Mode3 = `#88`. The word is read in slot 296 and is on in slots 297-304; the register is loaded at the end of
+slot 303. Slot 304 shows the square's last pixel and reads the word of `X / 8 = (304 + 8) / 8 = 39`, one row lower: the
+right part of the picture shows the grid shifted by one square in both directions. Squares 40-55 of the row are blank
+with Mode3 = 0: they set the offset back to 0 before the next line starts.
+
+**The frame INT.** The PLD samples the mark (a blank + INT square, `%1111 11x1`) at every CT5 edge (4 T apart). Standard
+gives the INT at the first edge without it on the eighth line of the row; Game at the second, on **every** line. GAME_00
+marks squares of one row, so its `EI : HALT` loop gets eight INTs a frame, 224 T apart, unless the program works longer
+than a line with interrupts off.
+
+**The registers are machine state.** They depend on every square the beam passed, the blanking included, so the
+emulator runs them on every catch-up of the screen, drawn or not (`SprinterBeamVideo`, `ScreenSprinter::DrawTo`), and
 every frame start closes the previous frame (`ScreenSprinter::InitFrame`). A turbo-skipped frame, ScreenHQ
-off or a TTD replay therefore end with the same register; it travels in the TTD blob (below).
+off or a TTD replay therefore end with the same registers; they travel in the TTD blob (below).
 
-**Where MAME differs** (deliberately; [mame-gap-analysis.md](mame-gap-analysis.md) V10 / V11):
-
-- MAME restarts every line with `lookback_scroll`, which never looks at another square (gap analysis §3 item 8):
-  the offset does not carry from square 55 to the next line's square 0.
-- MAME switches the offset in the middle of an offset square when the physical square boundary falls inside it;
-  the author says it acts "on the next square".
-- MAME's source address runs on into the next row at column 1 024; here it wraps inside the virtual screen.
-- Mode0 bits 5-4 (the author: "graphics / text, must be 0" and "640 / 320 points") are not modeled; MAME draws every
-  square 320, and GAME_00 uses only `#61`, `#62`, `#65`, `#66` (bit 5 set, bit 4 clear), `#F8` and `#FC-#FE`.
-
-Measured: MAME's frame 1000 of GAME_00 drawn again from MAME's own video RAM of that moment differs in 1.0 % of the
-graphics pixels (the mid-square switch at the edges of the offset areas); the closest frame of our own run of
-GAME_00 differs from MAME's screenshot in 0.8 % of the pixels.
+**Where MAME differs** ([mame-gap-analysis.md](mame-gap-analysis.md) V10 / V11): it draws the squares on Standard's place,
+restarts every line with `lookback_scroll` (the offset does not carry over), wraps at 896 pixels and 320 lines, runs
+on into the next row at source column 1 024, draws every square 320 and keeps Standard's INT, AY and beeper. MAME's frame
+1000 of GAME_00, moved by the 14 pixels, differs from ours (from MAME's own video RAM) at the edges of the offset areas.
 
 ## 4. Implementation
 
@@ -119,7 +136,9 @@ GAME_00 differs from MAME's screenshot in 0.8 % of the pixels.
 |---|---|
 | The module (descriptor, cells, picture, state) | `core/src/emulator/ports/models/sprinter/sprinterpldgame.{h,cpp}` |
 | The picture and the grid-offset register | `core/src/emulator/video/sprinter/sprintergamevideo.{h,cpp}` |
-| Hook 3b `BeamVideo()` (a picture with state), hook 5 `InitialCells()` | `sprinterpldconfiguration.h`, `sprintervideorenderer.h` (`SprinterBeamVideo`) |
+| Hook 3b `BeamVideo()` (a picture with state, its INT places), hook 5 `InitialCells()`, hook 6 `AllModeRules()` / `HasAyAndBeeper()` | `sprinterpldconfiguration.h`, `sprintervideorenderer.h` (`SprinterBeamVideo`) |
+| The INT list: per line, only the lines whose mode words or starting registers changed run again | `SprinterGameVideo::IntPositions`, `sprinterintsource.{h,cpp}` |
+| No AY, no beeper, no mouse: the module's `ReadCode` / `WriteCode`; AY and beeper silenced at the load | `sprinterpldgame.cpp`, `portdecoder_sprinter.cpp` (`SilenceAyAndBeeper`) |
 | Registry: Standard (0), Game (1) | `sprinterpldconfiguration.cpp` |
 | Cells set when a load changes the configuration, the picture started at the load's frame and T | `portdecoder_sprinter.cpp` (`NoteModuleBeforeLoad`, `ApplyInitialCells`, `PerformPendingReset`) |
 | Drawing through the module's picture (catch-up, batch, indexed frame, screen state), the frame closed at its start | `screensprinter.cpp` (`DrawTo`, `DrawRange`, `IndexedFrame`, `InitFrame`) |
@@ -134,15 +153,15 @@ before, a reload of Standard keeps them as before, the Standard picture and ever
 (the full test suite and the TTD corpus pass unchanged but for the blob's module room). No hot path changed: the
 per-access code is untouched, and `ScreenSprinter::DrawTo` asks one cached pointer per catch-up.
 
-**TTD.** The module travels by name in the `SprinterPld` blob (id 25) with its 16-byte state
-(`SprinterGameVideoState`; the blob holds the frame-start state: the offset as the frame began and the frame number,
-the beam position 0); the blob's module room grew from 0 to 16 bytes, so `testdata/machines/sprinter/ttd/boot.ttd`
-was re-recorded. The frame start (`ScreenSprinter::InitFrame`, before the checkpoint) closes the previous frame, so a
-checkpoint holds the register after every square of the frame before, whatever was drawn: the blob is the same with
-ScreenHQ on or off, turbo-skipped frames or a replay (`TTDSprinterMachine_Test.GameModule_ReplaysBitExactWithAnyRendering`).
-How far the screen has caught up inside a frame is not in the blob: it depends on when the screen last drew (a
-seek's repaint runs a few T), and running from the frame start gives the same register again. Found with the TTD of the GAME_00 run: the first version closed the frame in the decoder's frame-end hook,
-which runs after the checkpoint, so a seek restored `beam_t` 71 680 and the first frame after a restore was not drawn.
+**TTD.** The module travels by name in the `SprinterPld` blob (id 25) with its 48-byte state (`SprinterGameVideoState`; the
+blob holds the frame-start state: the picture's registers as the frame began and the frame number, the beam position 0).
+Recordings made before 2026-12-25 have 16 bytes, the grid offset alone: they load (`SprinterPldGame::LoadOlderState`),
+but replay with the present logic. The frame start (`ScreenSprinter::InitFrame`, before the checkpoint) closes the
+previous frame, so a checkpoint holds the registers after every square of the frame before, whatever was drawn: the blob
+is the same with ScreenHQ on or off, turbo-skipped frames or a replay
+(`TTDSprinterMachine_Test.GameModule_ReplaysBitExactWithAnyRendering`). How far the screen has caught up inside a frame is
+not in the blob: it depends on when the screen last drew (a seek's repaint runs a few T), and running from the frame
+start gives the same registers again.
 
 ## 5. Reports and automation
 
@@ -150,7 +169,7 @@ All five automation surfaces render the same core reports, so they all carry it:
 
 | Report | Field |
 |---|---|
-| `GET /state/sprinter` (CLI `state sprinter`, Lua / Python `sprinter_state()`, MCP aspect `sprinter`) | `pld.module`, `pld.selected_by` (`full_hash`, `head_hash`, `unknown_bitstream`, `watchdog`, `loading`), `pld.why`, `pld.cell_EE`, `pld.game` (the grid-offset register), `video.renderer` |
+| `GET /state/sprinter` (CLI `state sprinter`, Lua / Python `sprinter_state()`, MCP aspect `sprinter`) | `pld.module`, `pld.selected_by` (`full_hash`, `head_hash`, `unknown_bitstream`, `watchdog`, `loading`), `pld.why`, `pld.cell_EE`, `pld.game` (the grid-offset register, `blanked`, the sound note), `video.int_positions` (Game's list), `video.renderer` |
 | `GET /state/sprinter/bios` (CLI `state sprinter bios`, `sprinter_bios()`, MCP `sprinter_bios`) | `pld` (module, why, hashes, cell `#EE`) |
 | `GET /state/sprinter/zx-mode` (CLI `state sprinter zx`, `sprinter_zx_mode()`, MCP `sprinter_zx_mode`) | `pld` |
 | PLD journal (`/state/sprinter/pld-journal`, `sprinter_pld_journal`) | `pld_load` and `pld_configured` (module, hashes, "matched by the full hash" / "by MAME's head hash only" / "unknown bitstream, Standard runs") |
@@ -162,11 +181,16 @@ Recipe: [.recipe/machines/sprinter.md](../../../.recipe/machines/sprinter.md) "P
 
 | Test | What |
 |---|---|
-| `SprinterGameVideo_Test.*` | the square rules, the grid offset in beam order (next square, across lines and frames, blank squares, square 55), any catch-up cadence gives the same register and pixels, MAME's frame from MAME's video RAM |
-| `SprinterPldGame_Test.*` | selection by full / head hash, unknown stream → Standard, cells `#EE`, back to Standard by reload and by RESET, the reports, the screen, the TTD blob |
+| `SprinterGameVideo_Test.*` | the square rules (corner, wrap, 640 points with two words, border and blank one slot late, `RGMOD` bit 2), the grid offset (the beam's cell, across lines and frames, no wrap, blank squares), the INT after each line and with HOLD, the kept INT list against a fresh one, any catch-up cadence gives the same registers and pixels, MAME's frame from MAME's video RAM |
+| `SprinterPldGame_Test.*` | selection by full / head hash, unknown stream → Standard, cells `#EE`, back to Standard by reload and by RESET, no AY, no beeper and no mouse, the `ALL_MODE` bits, eight INTs, the reports, the screen, the TTD blob of today and the older one |
 | `SprinterGameConfig_Test.RealHdd_Game00ReloadsThePld` (`UNREAL_SPRINTER_HDD`) | GAME_00.EXE from the MAME pack's disk: Game by the full hash, the BIOS returns into the program, the grid scrolls, the closest frame against MAME's capture |
 | `SprinterGameConfig_Test.RealHdd_Test005AndTest010` (`UNREAL_SPRINTER_HDD`) | the two other GAME_00 programs reach the Game module and run on it |
 | `SprinterGameConfig_Test.RealHdd_LdconfStartBat` (`UNREAL_SPRINTER_HDD`) | LDConf's `START.BAT`: Game for `SCROLL.EXE`, then Standard again |
+
+**Against the logic itself** (2026-12-25, outside this repo): the renderer beside a Verilator model of the PLD's video
+block, which equals the bitstream's netlist: 42 whole frames with random mode tables (640 points, text, border, blank, any
+offset, 320 and 312 lines, HOLD, the mode page, `RGMOD` bit 2) and the video RAM of GAME_00: 0 of 211 968 pixels differ
+in each, and every INT edge (up to 905 a frame) stands on its place.
 
 MAME references: `testdata/machines/sprinter/reference/game/` (README there). TEST_005 and TEST_010 were compared by
 eye with MAME's frame 1000 of the same programs (disk copies whose `SYSTEM.BAT` starts them): the same scenes, the
@@ -175,10 +199,6 @@ same palettes (TEST_005's is dark on MAME too), the scroll at another position. 
 
 ## 7. Open
 
-- Mode0 bits 5-4 (640 points, text): no known program sets them; a capture from a real board or the configuration's
-  sources would settle them.
-- Whether the PLD's `/RESET` clears the grid-offset register (the emulator keeps it over a soft reset and clears it at
-  a load); no program depends on it.
 - The RESET button and the embedded RAM: on the chip any configuration load sets the cells from the bitstream, yet
   the launchers' reset intercept in cell `#EE` survives the RESET button (owner-checked, `SprinterZxResetFn_Test`),
   while the emulator models that button as a PLD reload (tdd-ports-memory §7). Either the board's button does not

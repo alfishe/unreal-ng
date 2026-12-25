@@ -3466,8 +3466,8 @@ TEST_F(WD1793_Test, FSM_CMD_Write_Sector_MultiSector)
     }
 }
 
-/// Test Write Sector with Deleted Data Mark (a0=1)
-/// Per WD1793 datasheet: WDS_RECORDTYPE (bit 5) reflects written data mark type
+/// Test Write Sector with Deleted Data Mark (a0=1): the sector gets an F8 mark, and status bit 5, Write Fault in the
+/// write layout, stays clear (the record type is a READ SECTOR bit)
 TEST_F(WD1793_Test, FSM_CMD_Write_Sector_DeletedDataMark)
 {
     static constexpr size_t const TEST_DURATION_TSTATES = Z80_FREQUENCY;
@@ -3548,9 +3548,12 @@ TEST_F(WD1793_Test, FSM_CMD_Write_Sector_DeletedDataMark)
     EXPECT_EQ(fdc._state, WD1793::S_IDLE) << "FDC should be in IDLE state";
     EXPECT_EQ(byteIndex, TRD_SECTORS_SIZE_BYTES) << "All bytes should have been written";
 
-    // Verify WDS_RECORDTYPE (bit 5) is set for deleted data mark
-    EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_RECORDTYPE)
-        << "WDS_RECORDTYPE should be set for deleted data mark (F8)";
+    const DiskImage::Sector* written = diskImage.getTrack(0)->getSector(0);
+    ASSERT_NE(written, nullptr);
+    EXPECT_EQ(written->dataAddressMark(), 0xF8) << "a0 = 1 writes a deleted data mark";
+    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_WRITEFAULT)
+        << "status bit 5 of a write is Write Fault, not the mark written (status " << std::hex
+        << static_cast<int>(fdc._statusRegister) << ")";
 }
 /// endregion </WRITE_SECTOR>
 

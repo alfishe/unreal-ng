@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 class SprinterVideoRam;
 
@@ -20,10 +21,11 @@ class SprinterVideoRam;
 ///   a16 = (x - 48 - holdX) mod 896   a = a16 / 16   (column 0..55, 16 pixels)
 ///   b8  = (y - 16 - holdY) mod lines b = b8 / 8     (row 0..39, 8 lines)
 ///
-/// with HOLD (code #CB) = v: holdX = (7 - (v & #0F)) x 2, holdY = (7 - (v >> 4)) x 2
-/// (#77 = no shift). The horizontal step is MAME's (sprinter.cpp:850-851). The vertical step is 2 lines, not
-/// MAME's 1: the PLD preloads the vertical sync counter with (HOLD[7..4], 0) and counts one per line
-/// (SP2_ACEX.TDF:795-815), so a high-nibble unit is 2 lines. RRAID.EXE scrolls with that
+/// with HOLD (code #CB) = v: holdX = (7 - (v & #0F)) x 8, holdY = (7 - (v >> 4)) x 2
+/// (#77 = no shift). Both steps are the PLD's, not MAME's (2 pixels and 1 line, sprinter.cpp:850-851): SINC_HOLD
+/// (SP2_ACEX.TDF:795-815) is preloaded with HOLD[3..0] and counts CT4, which rises every 4 slots of 2 beam
+/// pixels, and with (HOLD[7..4], 0) and counts lines - so a low-nibble unit is 8 beam pixels, a high-nibble unit
+/// 2 lines (checked on the simulated source and on the shipped bitstream, 2026-12-25). RRAID.EXE scrolls with that
 /// (it steps HOLD by 2 lines and puts the second mode page 1 line lower).
 ///
 /// A square (mode bytes m0 m1 m2 at row 1 + 2a + #80 x RGMOD.0, column #300 + 4b;
@@ -60,6 +62,7 @@ struct SprinterVideoInputs
     int32_t holdX = 0;                 ///< pixels, from HOLD
     int32_t holdY = 0;                 ///< lines, from HOLD
     uint16_t lines = 320;              ///< frame height: 320 or 312
+    bool screenOff = false;            ///< RGMOD bit 2: blank picture (the Game configuration only)
 
     /// The pixel byte of one text / Spectrum square the video logic has already latched while the CPU
     /// rewrote it in video RAM. The PLD loads a symbol square's font byte into its shift register once,
@@ -79,7 +82,7 @@ struct SprinterVideoInputs
     /// HOLD (code #CB) as picture offsets
     void SetHold(uint8_t hold)
     {
-        holdX = (7 - static_cast<int32_t>(hold & 0x0F)) * 2;
+        holdX = (7 - static_cast<int32_t>(hold & 0x0F)) * 8;
         holdY = (7 - static_cast<int32_t>(hold >> 4)) * 2;
     }
 };
@@ -251,6 +254,14 @@ public:
                         uint16_t* planeB) const = 0;
     /// The pen of every visible pixel (736 x 288) of the frame drawn from its start with the video RAM of now
     virtual void FramePens(const SprinterVideoInputs& in, uint16_t* pens) const = 0;
+
+    /// The frame INT of the picture (SprinterIntSource): the state of the frame start changed since IntPositions
+    virtual bool IntListStale() const = 0;
+    /// The base T of every INT edge of the frame, ascending, from the state of the frame start with the mode table of
+    /// now. `dirtyRows`: bit b = a mode word of row b changed since the last call (all ones: everything may have)
+    virtual void IntPositions(const SprinterVideoInputs& in, uint64_t dirtyRows, std::vector<uint32_t>& positions) = 0;
+    /// The same list built anew, nothing kept (reports on another thread)
+    virtual std::vector<uint32_t> IntPositions(const SprinterVideoInputs& in) const = 0;
 };
 
 /// The standard configuration's picture. A configuration module with its own

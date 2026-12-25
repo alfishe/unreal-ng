@@ -29,8 +29,8 @@ The Standard module supplies `ScreenSprinter` and `SprinterIntSource`; a later m
 example Game) can return its own renderer and INT source, and anything it does not override stays
 Standard. **As built (S2):** hook 3 is `SprinterPldConfiguration::VideoRenderer()`, returning a
 `SprinterVideoRenderer` (null = Standard's); `ScreenSprinter` stays the one `Screen` and asks the
-active module for the renderer of every span. The INT-source half of the hook is not built yet:
-no module needs another INT rule, and `SprinterIntSource` stays Standard's. **Game (2026-10-03):** its
+active module for the renderer of every span. `SprinterIntSource` stays the one INT source; a module whose
+picture runs in beam order gives it the INT places (`SprinterBeamVideo::IntPositions`, 2026-12-25). **Game (2026-10-03):** its
 picture has state in beam order (the grid offset), so it is also a `SprinterBeamVideo` that `ScreenSprinter`
 runs on every catch-up and closes at every frame start ([game-configuration.md](game-configuration.md) §3). The switch happens when a module is activated, which is always followed by a CPU reset,
 so a frame is never drawn half by one renderer and half by another. Both `ScreenSprinter` and
@@ -176,7 +176,7 @@ compares with MAME and with the Pentagon's own `intstart` (`core/src/emulator/co
 |---|---|---|
 | RGMOD bit 0 | code `#C5` | switches the mode page (the whole screen) at the current beam position |
 | PORT_Y | code `#C4` | only affects where CPU writes go, not the display |
-| HOLD | code `#CB` | picture offset: x = `(7 − (v & #0F)) × 2`, y = `(7 − (v >> 4)) × 2` (x as MAME `:850-851`; y is **2 lines per unit**, MAME has 1: the PLD preloads the vertical sync counter with `(HOLD[7..4], 0)`, `SP2_ACEX.TDF:795-815`; found with RRAID.EXE, 2026-10-03) |
+| HOLD | code `#CB` | picture offset: x = `(7 − (v & #0F)) × 8`, y = `(7 − (v >> 4)) × 2`. Both units are the PLD's (`SINC_HOLD`, `SP2_ACEX.TDF:795-815`): x is **8 beam pixels per unit**, the counter is preloaded with `HOLD[3..0]` and counts `CT4` (MAME `:850-851` has 2 pixels, and so had we until 2026-12-25; checked on the simulated source and on the bitstreams of 3.06 and Game); y is **2 lines per unit**, MAME has 1: the vertical counter is preloaded with `(HOLD[7..4], 0)` (found with RRAID.EXE, 2026-10-03) |
 | frame 320/312 | codes `#2C`/`#2D` | next frame |
 | border | code `#C2` | border squares |
 

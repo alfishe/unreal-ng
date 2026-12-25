@@ -3333,21 +3333,8 @@ void WD1793::processWriteByte()
             _statusRegister &= ~WDS_DRQ;
             clearDrq();
 
-            /// region <Set WDS_RECORDTYPE bit depending on Data Address Mark>
-
-            // Use the data mark type that was set when the command was issued
-            // Status bit 5:
-            // 1 - Deleted Data Mark (F8)
-            // 0 - Data Mark (FB)
-            if (_useDeletedDataMark)
-            {
-                _statusRegister |= WDS_RECORDTYPE;
-            }
-            else
-            {
-                _statusRegister &= ~WDS_RECORDTYPE;
-            }
-            /// endregion </Set WDS_RECORDTYPE bit depending on Data Address Mark>
+            // Status bit 5 of a write is Write Fault (/WF low while writing), not the mark written: a deleted data
+            // mark (a0 = 1) leaves it clear, as the record type is reported by READ SECTOR only (FD1793 die model)
 
             // The controller writes the data address mark before the data and two CRC bytes after it
             if (_currentSector && _currentSector->hasData)

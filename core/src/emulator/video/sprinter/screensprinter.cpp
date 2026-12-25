@@ -44,6 +44,7 @@ SprinterVideoInputs ScreenSprinter::CurrentInputs() const
         in.vram = vram.Data();
         in.palette = vram.Palette();
         in.modePage = static_cast<uint8_t>(pld.rgMod & 1);
+        in.screenOff = (pld.rgMod & 4) != 0;
         in.textPage = static_cast<uint8_t>((pld.pn >> 3) & 1);
         in.SetHold(pld.hold);
     }
@@ -523,13 +524,13 @@ ScreenState ScreenSprinter::DescribeScreenState() const
     // A few words for a status line ("Spectrum 256x192, screen 5", "text 80", "320x256 256c (mixed)")
     s.videoModeBrief = picture.Brief(in.textPage);
 
-    // Another PLD configuration draws by its own rules (the Game module: every square graphics 320 with the
-    // grid offset); the status bar and every screen report say which one
+    // Another PLD configuration draws by its own rules (the Game module: squares from any corner of a 1024 x 256
+    // screen with the grid offset); the status bar and every screen report say which one
     if (const PortDecoder_Sprinter* decoder = Decoder(); decoder && decoder->BeamVideo())
     {
         const std::string module = decoder->ActiveModule().Descriptor().name;
-        s.videoMode = StringHelper::Format("Sprinter %u lines, mode page %u, PLD configuration %s: every square graphics "
-                                           "320 x 256 colors with the per-square grid offset",
+        s.videoMode = StringHelper::Format("Sprinter %u lines, mode page %u, PLD configuration %s: graphics squares "
+                                           "from any byte of a 1024 x 256 screen with the per-square grid offset",
                                            static_cast<unsigned>(_frameLines), static_cast<unsigned>(in.modePage), module.c_str());
         s.videoModeBrief = "PLD " + module + ": 320x256 256c";
     }
