@@ -57,7 +57,7 @@ the CPU reset follows.
 | Unknown bitstream | runs as Standard, and the PLD journal and reports say so: `unknown PLD bitstream, full hash ..., head hash ..., using Standard`, `pld.selected_by` (example: LDConf's `STREAM.300/303/305`) | §6.1 there |
 | Loader timing | 142 T per byte: the Z84C15 wait generator (WCR / MWBR) is modeled | [mame-gap-analysis.md](mame-gap-analysis.md) C7 |
 | RESET button | reloads the PLD, as on the board | §7 there, gap B3 |
-| Game scroll | the grid offset is one register in beam order: Mode3 of a square whose Mode0 has bit 2 is loaded when the beam leaves that square and acts from the next square on, across squares, lines and frames (the author's description in `RELOAD.ASZ`); it is machine state, so it also runs in turbo-skipped frames, with ScreenHQ off and in TTD replay | [game-configuration.md](game-configuration.md) §3 |
+| Game scroll | the grid offset is one register in beam order: Mode3 of a square whose Mode0 has bit 2 is loaded at the end of a character cell of the beam and stays across squares, lines and frames (the decompiled bitstream; the author's `RELOAD.ASZ` agrees); it is machine state, so it also runs in turbo-skipped frames, with ScreenHQ off and in TTD replay | [game-configuration.md](game-configuration.md) §3 |
 | Cells at a load | set from the new module's `InitialCells` only when the load **changes** the configuration (power-on, Standard -> Game, Game -> Standard); a reload of the running configuration keeps them, because the launchers' `/ret-fn` reset intercept (cell `#EE`) must survive the RESET button (`SprinterZxResetFn_Test`) | [game-configuration.md](game-configuration.md) §2, §7 |
 | TTD | the module id (saved by name) and the module's state are in the checkpoint and the snapshot; a replay across a reload restores the right module | §6.1 there |
 | Visibility | the PLD journal (`pld_load`, `pld_configured ... module Game ... matched by the full hash`), the ZX-mode report and the BIOS report name the loaded module and why | [tdd-zx-mode.md](tdd-zx-mode.md) §12 |
@@ -78,18 +78,15 @@ return to `DCP.MIF`'s, and the machine is Standard.
 - **unreal-ng follows the PLD sources, the board and the author's descriptions,** because it needs the real load
   time (1.9 s at 3.5 MHz; programs and tests see it), deterministic TTD (the module and its state must be
   recorded), and a RESET button that behaves like the board's.
-- **For Game nobody has the PLD sources** (none of `sprinter200x-altera-1k30`, `sprinter-computer-hard`, `sp97-flex`
-  has it; only the bitstreams and the loader program are in `special/`). Both models are reconstructions. The
-  difference is measurable: MAME's frame 1000 of GAME_00 redrawn by our renderer from MAME's own video RAM differs
-  in 1.0 % of the graphics pixels, and our own run differs from MAME's screenshot in 0.8 % - exactly at the edges of
-  the scrolled areas, where MAME switches the offset mid-square.
+- **For Game the author's PLD source has not turned up** (none of `sprinter200x-altera-1k30`, `sprinter-computer-hard`, `sp97-flex`
+  has it; only the bitstreams and the loader program are in `special/`). MAME's model is a reconstruction. Ours was one
+  too until 2026-12-25; since then it follows the bitstream itself, decompiled into a netlist and simulated
+  ([game-configuration.md](game-configuration.md) §2, §6).
 
 ## 5. Open items
 
 - The cells-at-load rule (only on a change of configuration) needs a board check: does the RESET button's reload
   restore `DCP.MIF`'s cell `#EE` on the hardware, and how does `/ret-fn` survive it there?
-- Mode0 bits 5-4 of the Game configuration ("graphics / text, must be 0", "640 / 320 points") are not modeled; MAME
-  draws every square 320 and GAME_00 uses only `#61`, `#62`, `#65`, `#66`, `#F8`, `#FC-#FE`.
 - ~~DooM and Video configurations~~ - **closed 2026-10-03, not planned**: Sprinter 97 bitstreams only, their
   functions are in the Sp2000's Standard; the full account is §6.
 - LDConf `STREAM.300/303/305`: unknown bitstreams, run as Standard.

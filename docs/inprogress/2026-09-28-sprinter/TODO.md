@@ -428,13 +428,13 @@ Overview of everything open, owner-approved 2026-10-03: [open-items-2026-10-03.m
   `SprinterVideoRenderer_Test`; [sprinter-cpu-and-peripherals.md](../../emulator/design/core/sprinter-cpu-and-peripherals.md)
   §8.5). A square cache across frames (MAME's tilemap, invalidated by video RAM writes) is the next step if the
   renderer shows up again.
-- Hook 3, second half: a configuration module's own INT source (with the first module that needs
-  it; Game does not: its INT is Standard's, the program waits with EI / HALT on the mode table's INT).
+- [x] Hook 3, second half: a configuration's own INT places. Game's are its picture's (`SprinterBeamVideo::IntPositions`,
+  2026-12-25: an INT after each of the 8 lines of a marked square).
 - [x] S7: the `SprinterPld` TTD serializer, fast RAM and the video RAM in TTD (`3d95cbe4e`, 2026-10-02,
   [s7-ttd-outcome.md](s7-ttd-outcome.md)).
 - ~~After v1: DooM and Video PLD configuration modules~~ - not planned (2026-10-03): Sprinter 97
   (FLEX) bitstreams only, their functions are in the Sp2000's Standard
-  ([pld-configurations.md](pld-configurations.md) §6). Game: done 2026-10-03, [game-configuration.md](game-configuration.md); its open points there §7:
-  Mode0 bits 5-4, whether `/RESET` clears the grid offset).
+  ([pld-configurations.md](pld-configurations.md) §6). Game: done 2026-10-03, brought to the decompiled bitstream's logic
+  2026-12-25: [game-configuration.md](game-configuration.md).
 - LDConf's `STREAM.300` / `.303` / `.305` (other Standard core builds?) run as Standard with "unknown bitstream";
   name them once their source is known.

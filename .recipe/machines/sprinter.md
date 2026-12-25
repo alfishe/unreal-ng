@@ -270,8 +270,9 @@ Checked live 2026-10-02 (the `sprinter-ctc-trg` work, since merged to master).
 A program can load other logic into the PLD (code `#2E`) - the machine then becomes another
 machine. The emulator picks a configuration module by the loaded bitstream's hash: **Standard**
 (the BIOS's own, any of the 3.04 / 3.06 / 3.07 ROM builds) or **Game** (`GAME_00.ACX` = LDConf's
-`GC.BIN`, full hash `#C0FA3055`): every square graphics 320 x 256 colors with a per-square grid
-offset, and cell `#EE` = `#41` so the BIOS returns into the program. A stream nobody knows runs
+`GC.BIN`, full hash `#C0FA3055`): squares from any byte of a 1024 x 256 screen with a per-square grid
+offset, an INT after each line of a marked square, no AY, beeper or Kempston mouse, and cell `#EE` = `#41` so the BIOS
+returns into the program. A stream nobody knows runs
 Standard. Design: [game-configuration.md](../../docs/inprogress/2026-09-28-sprinter/game-configuration.md).
 
 On the MAME pack's disk (BIOS 3.07 or 3.06, `sp_hdd_sys.chd`, Flex Navigator on C:\ as in 3b),
@@ -297,7 +298,7 @@ curl -s "$E/state/sprinter/pld-journal?kinds=pld_load,pld_configured&limit=4" | 
 curl -s $E/state/sprinter/bios | jq -c '.pld | {module, selected_by}'   # the BIOS and ZX-mode reports too
 #   → {"module":"Game","selected_by":"full_hash"}
 curl -s $E/state/screen | jq -r .video_mode                              # the GUI status bar: "PLD Game: 320x256 256c"
-#   → Sprinter 320 lines, mode page 0, PLD configuration Game: every square graphics 320 x 256 colors with the per-square grid offset
+#   → Sprinter 320 lines, mode page 0, PLD configuration Game: graphics squares from any byte of a 1024 x 256 screen with the per-square grid offset
 curl -s -X POST $E/ttd/stop
 ```
 

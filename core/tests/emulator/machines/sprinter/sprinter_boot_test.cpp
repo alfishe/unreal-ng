@@ -2113,7 +2113,8 @@ protected:
         return static_cast<double>(differ) / static_cast<double>(a.size());
     }
 
-    /// A MAME capture of testdata/machines/sprinter/reference/game/ as framebuffer colors; empty when missing
+    /// A MAME capture of testdata/machines/sprinter/reference/game/ as framebuffer colors; empty when missing. MAME draws
+    /// the Game squares on Standard's place, the PLD 14 beam pixels further left (sprintergamevideo.h): moved there
     static std::vector<uint32_t> MameCapture(const std::string& name)
     {
         const std::string path =
@@ -2125,6 +2126,11 @@ protected:
         std::vector<uint32_t> colors(static_cast<size_t>(width) * height);
         for (size_t i = 0; i < colors.size(); i++)
             colors[i] = rgba[i * 4] | (rgba[i * 4 + 1] << 8) | (static_cast<uint32_t>(rgba[i * 4 + 2]) << 16);
+        for (size_t y = 0; y < height; y++)
+        {
+            const auto line = colors.begin() + static_cast<std::ptrdiff_t>(y * width);
+            std::rotate(line, line + 14, line + width);
+        }
         return colors;
     }
 

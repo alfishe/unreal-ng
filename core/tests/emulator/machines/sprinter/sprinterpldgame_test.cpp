@@ -1,5 +1,6 @@
 // The Game PLD configuration module (sprinterpldgame.h; Sprinter mame-gap-analysis V10, game-configuration.md):
-// chosen by the loaded bitstream's identity, what it changes against Standard (cell #EE, the picture), the way back
+// chosen by the loaded bitstream's identity, what it changes against Standard (cell #EE, the picture and its INT, no
+// AY, no beeper and no mouse, the Spectrum shadow and the keyboard INT by other ALL_MODE bits), the way back
 // to Standard (a reload, the RESET button), why the reports say it runs, and its state in the TTD blob.
 //
 // The loads are synthetic: the test puts the sink one write before the end with the hashes of the stream it wants
@@ -16,9 +17,11 @@
 #include "emulator/ports/models/sprinter/sprinterpldconfig.h"
 #include "emulator/ports/models/sprinter/sprinterpldgame.h"
 #include "emulator/ports/models/sprinter/sprinterpldstandard.h"
+#include "emulator/sound/soundmanager.h"
 #include "emulator/state/devicestate.h"
 #include "emulator/video/sprinter/screensprinter.h"
 #include "emulator/video/sprinter/sprintergamevideo.h"
+#include "emulator/video/sprinter/sprinterintsource.h"
 #include "emulator/video/sprinter/sprintervideoram.h"
 
 namespace
@@ -193,7 +196,8 @@ TEST_F(SprinterPldGame_Test, Screen_DrawsTheGamePicture)
     screen->RenderFrameBatch();
     const FramebufferDescriptor& fb = screen->GetFramebufferDescriptor();
     const uint32_t* pixels = reinterpret_cast<const uint32_t*>(fb.memoryBuffer);
-    EXPECT_EQ(pixels[16 * fb.width + 48 + 2], vram.Pen((0x05 + 1) ^ 0xA5)) << "column 5 + 1";
+    // Square 0 starts at beam x 34 (Standard: 48), the slot of its first pixel
+    EXPECT_EQ(pixels[16 * fb.width + 34 + 2], vram.Pen((0x05 + 1) ^ 0xA5)) << "column 5 + 1";
 
     // The GUI status bar and /state/screen name the configuration (DescribeScreenState)
     EXPECT_EQ(screen->DescribeScreenState().videoModeBrief, "PLD Game: 320x256 256c");
@@ -202,23 +206,137 @@ TEST_F(SprinterPldGame_Test, Screen_DrawsTheGamePicture)
     uint16_t width = 0, height = 0;
     std::string encoding;
     ASSERT_TRUE(screen->IndexedFrame(pens, width, height, encoding));
-    EXPECT_EQ(pens[16 * width + 48 + 2], (0x05 + 1) ^ 0xA5);
+    EXPECT_EQ(pens[16 * width + 34 + 2], (0x05 + 1) ^ 0xA5);
 
     auto& game = dynamic_cast<SprinterPldGame&>(_decoder->ActiveModule());
     _context->emulatorState.frame_counter++;
     screen->InitFrame();  // the frame start closes the frame the register ran in
     EXPECT_EQ(game.Video().State().beamT, 0u);
     EXPECT_EQ(game.Video().State().frame, _context->emulatorState.frame_counter);
-    EXPECT_EQ(game.Video().State().frameOffset, 0x12) << "square (0, 0) set the register; nothing cleared it";
+    EXPECT_EQ(game.Video().State().frameStart.offset, 0x12) << "square (0, 0) set the register; nothing cleared it";
 }
 
-// TTD: the module travels by name with its 16-byte state (the grid offset at the frame start and the frame)
+// No AY and no beeper: the AY's codes do nothing and read #FF, a chip that sounds when the configuration loads falls
+// silent, port #FE has no bit 4 (the border color and the tape output stay)
+TEST_F(SprinterPldGame_Test, NoAyAndNoBeeper)
+{
+    SetCodeAll(0xFFFD, false, SprinterCode::AyAddress);
+    SetCodeAll(0xBFFD, false, SprinterCode::AyData);
+    SetCodeAll(0xFFFD, true, SprinterCode::AyRead);
+    SetCodeAll(0x00FE, false, SprinterCode::Border);
+    OpenDcp();
+    Out(0xFFFD, 8);
+    Out(0xBFFD, 0x0F);
+    ASSERT_EQ(In(0xFFFD), 0x0F) << "Standard has the AY";
+
+    LoadGame();
+    OpenDcp();
+    EXPECT_EQ(In(0xFFFD), 0xFF);
+    Out(0xFFFD, 8);
+    Out(0xBFFD, 0x0A);
+    EXPECT_EQ(In(0xFFFD), 0xFF);
+    _context->pSoundManager->getBeeper().TakeEarEdges();
+    Out(0x00FE, 0x1D);
+    Out(0x00FE, 0x0D);
+    EXPECT_EQ(_context->pSoundManager->getBeeper().TakeEarEdges(), 0u) << "bit 4 is not there";
+    EXPECT_EQ(_context->emulatorState.pFE, 0x0D);
+
+    LoadStandard();
+    OpenDcp();
+    Out(0xFFFD, 8);
+    EXPECT_EQ(In(0xFFFD), 0x00) << "volume A was cleared at the Game load and Game's write did not reach the chip";
+    Out(0x00FE, 0x10);
+    EXPECT_EQ(_context->pSoundManager->getBeeper().TakeEarEdges(), 1u);
+}
+
+// No mouse block: the Kempston view of the board's mouse (code #58) reads #FF - buttons, X and Y
+TEST_F(SprinterPldGame_Test, NoKempstonMouseView)
+{
+    const uint16_t ports[] = {0xFADF, 0xFBDF, 0xFFDF};
+    for (uint16_t port : ports)
+        SetCodeAll(port, true, SprinterCode::KempstonMouse);
+    OpenDcp();
+    ASSERT_NE(In(0xFBDF), 0xFF) << "Standard shows the X counter";
+    LoadGame();
+    OpenDcp();
+    for (uint16_t port : ports)
+        EXPECT_EQ(In(port), 0xFF) << std::hex << port;
+}
+
+// The Spectrum screen shadow and the keyboard INT hang on other ALL_MODE bits than in Standard
+TEST_F(SprinterPldGame_Test, AllModeBits_ShadowBit3KeyboardIntBit0)
+{
+    SetCodeAll(0x204E, false, SprinterCode::AllMode);
+    SprinterVideoRam& vram = _decoder->GetVideoRam();
+    const auto shadow = [&](uint8_t allMode, uint8_t value) {
+        Out(0x204E, allMode);
+        Poke(0x4123, value);
+        return vram.Read(SprinterMemory::ZxShadowAddress(0x4123, 0, Pld().pg3)) == value;
+    };
+    LoadGame();
+    OpenDcp();
+    EXPECT_EQ(Pld().allMode, 0xFF);
+    EXPECT_TRUE(shadow(0xFF, 0x11)) << "on after the reset";
+    EXPECT_TRUE(shadow(0x08, 0x22));
+    EXPECT_FALSE(shadow(0xF7, 0x33)) << "bit 3 = 0: off";
+    EXPECT_FALSE(shadow(0x00, 0x44)) << "Standard's ZX mode value does not turn it on";
+    Out(0x204E, 0x01);
+    EXPECT_TRUE(_decoder->GetInput().KeyboardIntEnabled()) << "bit 0 alone";
+    Out(0x204E, 0x08);
+    EXPECT_FALSE(_decoder->GetInput().KeyboardIntEnabled());
+
+    LoadStandard();
+    OpenDcp();
+    EXPECT_TRUE(shadow(0x00, 0x55));
+    EXPECT_FALSE(shadow(0xFF, 0x66));
+    Out(0x204E, 0x01);
+    EXPECT_FALSE(_decoder->GetInput().KeyboardIntEnabled()) << "Standard: bits 0 and 3";
+}
+
+// The frame INT is the Game picture's: eight a frame where Standard has one, and it follows the mode table, HOLD and
+// the configuration
+TEST_F(SprinterPldGame_Test, FrameInt_AfterEveryLineOfTheMarkedRow)
+{
+    SprinterVideoRam& vram = _decoder->GetVideoRam();
+    SetCodeAll(0x00CB, false, SprinterCode::Hold);
+    for (uint8_t a = 40; a < 46; a++)
+        vram.Write(SprinterVideoRam::ModeAddress(a, 30, 0), 0xFD);
+    SprinterIntSource& ints = _decoder->GetIntSource();
+    ASSERT_EQ(ints.Positions().size(), 1u);
+    const uint32_t last = ints.Positions()[0];
+
+    LoadGame();
+    std::vector<uint32_t> expected;
+    for (uint32_t line = 0; line < 8; line++)
+        expected.push_back(last - (7 - line) * SprinterIntSource::kLineTStates);
+    EXPECT_EQ(ints.Positions(), expected) << "the last of them stands where Standard's does";
+    EXPECT_TRUE(ints.IsIntAsserted(expected[0]));
+    EXPECT_EQ(ints.AcknowledgeInterrupt(expected[0]), 0xFF);
+    EXPECT_FALSE(ints.IsIntAsserted(expected[0] + 1));
+    EXPECT_EQ(ints.NextAssertT(expected[0] + 1), expected[1]) << "the next line's";
+    EXPECT_EQ(Member(Member(DeviceState::Sprinter(_context), "video"), "int_count").i, 8);
+
+    const uint32_t before = ints.changeCount;
+    vram.Write(SprinterVideoRam::ModeAddress(45, 30, 0), 0xFC);  // the marks end one square earlier
+    EXPECT_NE(ints.changeCount, before) << "a cached \"no INT until\" is asked again";
+    EXPECT_EQ(ints.Positions().at(0), expected[0] - 4);
+    OpenDcp();
+    Out(0x00CB, 0x76);  // HOLD X one unit: 8 beam pixels, 2 T
+    EXPECT_EQ(ints.Positions().at(0), expected[0] - 4 + 2);
+
+    LoadStandard();
+    EXPECT_EQ(ints.Positions().size(), 1u);
+}
+
+// TTD: the module travels by name with its 48-byte state (the picture's registers at the frame start and the frame)
 TEST_F(SprinterPldGame_Test, Ttd_TheGameStateTravelsInThePldBlob)
 {
     LoadGame();
     auto& game = dynamic_cast<SprinterPldGame&>(_decoder->ActiveModule());
-    game.Video().State().offset = 0x5A;
-    game.Video().State().frameOffset = 0x21;
+    game.Video().State().beam.offset = 0x5A;
+    game.Video().State().frameStart.offset = 0x21;
+    game.Video().State().frameStart.row = 0x13F;
+    game.Video().State().frameStart.mode[0] = 0xFC;
     game.Video().State().beamT = 1234;
     game.Video().State().frame = 0x123456789ULL;
 
@@ -236,13 +354,38 @@ TEST_F(SprinterPldGame_Test, Ttd_TheGameStateTravelsInThePldBlob)
     serializer.TTDLoadState(saved.data());
     EXPECT_EQ(_decoder->ActiveModule().Descriptor().name, "Game");
     EXPECT_EQ(_decoder->BeamVideo(), &game.Video()) << "the restored module's picture runs";
-    // The blob holds the frame-start state: the register as the frame began, beam position 0 (the screen runs the
+    // The blob holds the frame-start state: the registers as the frame began, beam position 0 (the screen runs the
     // frame from its start again; how far it had caught up is not machine state)
-    EXPECT_EQ(game.Video().State().offset, 0x21);
-    EXPECT_EQ(game.Video().State().frameOffset, 0x21);
+    EXPECT_EQ(game.Video().State().beam.offset, 0x21);
+    EXPECT_EQ(game.Video().State().beam.row, 0x13F);
+    EXPECT_EQ(game.Video().State().frameStart.offset, 0x21);
+    EXPECT_EQ(game.Video().State().frameStart.mode[0], 0xFC);
     EXPECT_EQ(game.Video().State().beamT, 0u);
     EXPECT_EQ(game.Video().State().frame, 0x123456789ULL);
     std::vector<uint8_t> again(serializer.TTDStateSize());
     serializer.TTDSaveState(again.data());
     EXPECT_EQ(again, saved);
+}
+
+// A recording made before 2026-12-25 has the 16-byte state of the older Game picture: the grid offset is taken over
+TEST_F(SprinterPldGame_Test, Ttd_LoadsTheOlderGameState)
+{
+    LoadGame();
+    auto& game = dynamic_cast<SprinterPldGame&>(_decoder->ActiveModule());
+    ttd::TTDSprinterPld serializer(*_decoder);
+    std::vector<uint8_t> blob;
+    serializer.TTDSaveStateTo(blob);
+    // The module state room (u16) at 171, used (u16) at 173, the state from 175: 48 bytes become 16
+    constexpr size_t kState = ttd::TTDSprinterPld::kFixedSize;
+    ASSERT_EQ(blob[kState - 2], sizeof(SprinterGameVideoState));
+    std::vector<uint8_t> older(blob.begin(), blob.begin() + kState);
+    older[kState - 4] = older[kState - 2] = 16;
+    const uint8_t state[16] = {0x35, 0x35, 0, 0, 0, 0, 0, 0, 0x44, 0x33, 0x22, 0x11, 0, 0, 0, 0};
+    older.insert(older.end(), state, state + 16);
+    older.insert(older.end(), blob.begin() + kState + sizeof(SprinterGameVideoState), blob.end());
+    game.Video().SetState(SprinterGameVideoState{});
+    serializer.TTDLoadState(older.data());
+    EXPECT_EQ(game.Video().State().frameStart.offset, 0x35);
+    EXPECT_EQ(game.Video().State().beam.offset, 0x35);
+    EXPECT_EQ(game.Video().State().frame, 0x11223344u);
 }
