@@ -330,6 +330,32 @@ TEST_F(WD1793_Ports_Test, Beta128_Status_INTRQ)
     EXPECT_EQ(_fdc->getTrackRegister(), 0);
 }
 
+/// Force Interrupt with I3 (D8): the chip sets INTRQ again every F1 period, so a status read does not clear it; the
+/// next command write does, any command, not only D0 (FD1793 die model). A status read cleared it at once
+TEST_F(WD1793_Ports_Test, AnImmediateInterruptOutlastsStatusReads)
+{
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD8);
+    ASSERT_TRUE(Intrq());
+    for (int read = 0; read < 3; read++)
+    {
+        _fdc->portDeviceInMethod(WD1793::PORT_1F);
+        Advance(100);
+        EXPECT_TRUE(Intrq()) << "after status read " << read;
+    }
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);
+    EXPECT_FALSE(Intrq()) << "the next command clears it, D0 sets none";
+
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD8);
+    ASSERT_TRUE(Intrq());
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE
+    EXPECT_FALSE(Intrq()) << "any command write clears it";
+    RunUntilNotBusy();
+    ASSERT_FALSE(Busy());
+    EXPECT_TRUE(Intrq()) << "the RESTORE's own completion";
+    _fdc->portDeviceInMethod(WD1793::PORT_1F);
+    EXPECT_FALSE(Intrq()) << "which a status read clears";
+}
+
 /// The head moves by step pulses only; the track register is the controller's
 /// belief. A SEEK to where the track register already says the head is issues
 /// no step, whatever the real position (TR-DOS keeps TR = n with the head at

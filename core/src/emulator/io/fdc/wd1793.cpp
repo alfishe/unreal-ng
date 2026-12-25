@@ -3906,8 +3906,10 @@ uint8_t WD1793::ReadRegister(uint8_t reg)
                           statusText().c_str(), pc, memBankName().c_str());
             }
 
-            // Reset INTRQ (Interrupt request) flag - status register is read
-            clearIntrq();
+            // Reset INTRQ (Interrupt request) flag - status register is read. Not after a Force Interrupt with I3: the
+            // chip sets INTRQ again every F1 period, so only the next command write clears it (FD1793 die model)
+            if (_lastDecodedCmd != WD_CMD_FORCE_INTERRUPT || !(_lastCmdValue & WD_FORCE_INTERRUPT_IMMEDIATE))
+                clearIntrq();
             break;
         case REG_TRACK:  // Return the current track number
             result = _trackRegister;
