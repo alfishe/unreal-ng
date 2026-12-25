@@ -27,12 +27,6 @@ QString Str(const StateNode& node, const char* key)
     return v != nullptr && v->kind == StateNode::Kind::String ? QString::fromStdString(v->s) : QString();
 }
 
-bool Flag(const StateNode& node, const char* key)
-{
-    const StateNode* v = node.find(key);
-    return v != nullptr && ((v->kind == StateNode::Kind::Bool && v->b) || (v->kind == StateNode::Kind::Int && v->i));
-}
-
 /// What Studio's GET /api/v1/connection says its deck is: "mirrors deck A1B2C3 (Stream Deck + XL)"; a link that is
 /// not joined adds its state ("connecting", "waiting", "failed: ...")
 QString ConnectionText(const StateNode& c)

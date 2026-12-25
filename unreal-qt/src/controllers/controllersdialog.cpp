@@ -651,7 +651,7 @@ void ControllersDialog::refreshTestPanel(bool full)
             _test->setThresholds(control, read);
         }
         std::vector<QStringList> rows;
-        const auto yes = [this](bool on) { return on ? tr("yes") : QStringLiteral("—"); };
+        const auto yes = [](bool on) { return on ? tr("yes") : QStringLiteral("—"); };
         for (const EndpointInfo& endpoint : _host->Service().Endpoints(device))
             rows.push_back({QString::fromStdString(endpoint.backend), QString::fromStdString(endpoint.name),
                             QString::fromStdString(endpoint.role), QString::number(endpoint.controls),

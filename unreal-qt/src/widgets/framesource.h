@@ -29,7 +29,7 @@ using NextFrameSourceFn =
 struct ScreenFrames
 {
     FrameSourceFn at;
-    NextFrameSourceFn next;  ///< empty: no serials or no times (a ZX-Poly display): no smooth motion
+    NextFrameSourceFn next{};  ///< empty: no serials or no times (a ZX-Poly display): no smooth motion
     smoothmotion::Mode smooth = smoothmotion::Mode::Off;  ///< [VIDEO] SmoothMotion
     bool onCpu = false;  ///< [VIDEO] EffectsDevice = cpu: the GPU screen runs smooth motion on the CPU reference
     PresentPolicy policy = PresentPolicy::Auto;  ///< [VIDEO] PresentPolicy: the native presenter's

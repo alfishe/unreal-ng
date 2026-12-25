@@ -453,7 +453,9 @@ TEST(PresentSlot_Test, AWideLeadFillsThePoolAndLosesNoFrame)
             EXPECT_EQ(guarded.blockedNs, 0) << hz << " Hz, lag " << lag;
             EXPECT_LE(guarded.maxLag, plain.maxLag) << hz << " Hz, lag " << lag;
             if (lag == 1 && hz > 59)
+            {
                 EXPECT_GT(plain.blockedNs, 0) << hz << " Hz: the case is the one measured (the pool full)";
+            }
         }
 }
 

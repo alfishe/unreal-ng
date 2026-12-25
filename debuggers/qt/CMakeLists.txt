@@ -5,6 +5,7 @@
 # Memory in namespace ecatshim), the adapter and main see unreal-ng's core, whose classes of the same names would
 # clash with them.
 find_package(Qt6 COMPONENTS Widgets Network REQUIRED)
+include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/UnrealWarnings.cmake)
 
 set(ECAT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/ecat)
 
@@ -67,3 +68,5 @@ add_executable(unreal-debugger main.cpp latencycheck.cpp resources/ecat.qrc)
 set_target_properties(unreal-debugger PROPERTIES AUTOMOC ON AUTORCC ON RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 target_link_libraries(unreal-debugger PRIVATE unreal-debugger-plane unreal-debugger-adapter Qt6::Widgets)
 add_dependencies(unreal-debugger runtime-data)
+# Our halves at the project's level; the views are eCat3's code (bankstrip and pagedmemory aside) and keep their own
+unreal_warnings(unreal-debugger-adapter unreal-debugger-plane unreal-debugger)

@@ -1069,8 +1069,8 @@ WindowPresentStats DeviceScreenGLWindow::presentStats() const
         if (out.vrrSupport.empty())
         {
             // macOS reports the display's range; Windows has no query, the presenter watches the vblanks
-            const bool range = s.maxRefreshHz - s.minRefreshHz > s.minRefreshHz * 0.01;
 #ifdef __APPLE__
+            const bool range = s.maxRefreshHz - s.minRefreshHz > s.minRefreshHz * 0.01;
             out.vrrSupport = range ? "yes" : "no";
             out.vrrReason = range ? "" : "the display has a fixed refresh (NSScreen)";
 #else

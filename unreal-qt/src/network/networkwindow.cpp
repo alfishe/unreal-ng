@@ -329,7 +329,7 @@ void NetworkWindow::buildUi()
     scroll->setWidget(_settingsPage);
     tabs->addTab(scroll, tr("Settings"));
 
-    auto why = [this](QWidget* parentWidget) {
+    auto why = [](QWidget* parentWidget) {
         auto* label = new QLabel(parentWidget);
         label->setWordWrap(true);
         label->setStyleSheet(QStringLiteral("color: palette(mid);"));

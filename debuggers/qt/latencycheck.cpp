@@ -199,7 +199,7 @@ public:
         int over_50 = 0, over_16 = 0;
         uint64_t ticks = 0;
         qint64 start_ms = 0, end_ms = 0;
-        std::vector<std::string> actions;
+        std::vector<std::string> actions{};
     };
     std::vector<Phase> phases;
 

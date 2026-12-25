@@ -57,7 +57,7 @@ void EmulatorTile::prepareForDeletion()
     hide();
 }
 
-void EmulatorTile::paintEvent(QPaintEvent* event)
+void EmulatorTile::paintEvent(QPaintEvent* /*event*/)
 {
     if (_isSynchronousMode) return;
 

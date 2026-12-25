@@ -98,9 +98,9 @@ void DisassemblerColumnView::paintEvent(QPaintEvent*)
 
     QPainter painter(this);
     QFontMetrics fm = this->fontMetrics();
-    int w = fm.horizontalAdvance(" "), h = fm.height(), x = this->width() - (w * 2);
 
     /*
+    int w = fm.horizontalAdvance(" "), h = fm.height(), x = this->width() - (w * 2);
     for (auto it = m_paths.begin(); it != m_paths.end(); it++, x -= w)
     {
         const ArrowPath& path = *it;

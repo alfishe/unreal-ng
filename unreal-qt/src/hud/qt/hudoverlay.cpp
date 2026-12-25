@@ -944,7 +944,7 @@ void HudOverlay::drawAugmentation(QPainter& painter, const HudElement& el, const
     painter.restore();
 }
 
-void HudOverlay::drawIndicator(QPainter& painter, const HudElement& el, const QRect& rect, float pulseAlpha, const HudTheme& theme, float uiScale)
+void HudOverlay::drawIndicator(QPainter& painter, const HudElement& el, const QRect& rect, float /*pulseAlpha*/, const HudTheme& theme, float uiScale)
 {
     painter.save();
 

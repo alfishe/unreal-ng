@@ -923,7 +923,7 @@ uint8_t BreakpointEditor::selectedAccess(BreakpointTypeEnum type) const
     return access;
 }
 
-void BreakpointEditor::onAddressChanged(const QString& text)
+void BreakpointEditor::onAddressChanged(const QString& /*text*/)
 {
     validateInput();
 }
@@ -949,29 +949,31 @@ bool BreakpointEditor::validateAddress(const QString& text, uint16_t& address)
         return false;
         
     bool ok = false;
+    unsigned value = 0;  // parsed wider than the address, so 0x10000 and up fail instead of wrapping
     
     if (text.startsWith("0x", Qt::CaseInsensitive))
     {
         // Hex format with 0x prefix
-        address = text.mid(2).toUInt(&ok, 16);
+        value = text.mid(2).toUInt(&ok, 16);
     }
     else if (text.startsWith("$"))
     {
         // Hex format with $ prefix
-        address = text.mid(1).toUInt(&ok, 16);
+        value = text.mid(1).toUInt(&ok, 16);
     }
     else if (text.startsWith("#"))
     {
         // Hex format with # prefix
-        address = text.mid(1).toUInt(&ok, 16);
+        value = text.mid(1).toUInt(&ok, 16);
     }
     else
     {
         // Decimal format
-        address = text.toUInt(&ok, 10);
+        value = text.toUInt(&ok, 10);
     }
     
-    return ok && address <= 0xFFFF;
+    address = static_cast<uint16_t>(value);
+    return ok && value <= 0xFFFF;
 }
 
 void BreakpointEditor::onAccept()

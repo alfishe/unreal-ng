@@ -125,12 +125,9 @@ void LogViewer::resizeEvent(QResizeEvent* event)
 
 void LogViewer::wheelEvent(QWheelEvent* event)
 {
-    int degrees = event->angleDelta().y() / 8;
-    int steps = degrees / 15;
-
     if (event->modifiers() == Qt::ControlModifier)
     {
-        //setZoom(steps);
+        //setZoom(event->angleDelta().y() / 8 / 15);
     }
     else
     {

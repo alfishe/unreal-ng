@@ -238,7 +238,7 @@ void Memory16KBWidget::updateMemoryImage()
         }
         else
         {
-            int pageNumber = memory->GetPhysicalOffsetForZ80Bank(_bankIndex) / BANK_SIZE;
+            int pageNumber = static_cast<int>(memory->GetPhysicalOffsetForZ80Bank(_bankIndex) / BANK_SIZE);
             pageInfo = QString("RAM %1").arg(pageNumber);
         }
 

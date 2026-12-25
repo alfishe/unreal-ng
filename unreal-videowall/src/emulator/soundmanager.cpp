@@ -8,7 +8,15 @@
 #define MA_LOG_LEVEL 4
 #define MA_NO_DECODING
 #define MINIAUDIO_IMPLEMENTATION
+// Third-party code compiled in this file: its own warnings stay out of the project's -Werror
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-but-set-variable"
+#endif
 #include <3rdparty/miniaudio/miniaudio.h>
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 #include "soundmanager.h"
 

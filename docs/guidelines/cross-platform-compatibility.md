@@ -48,11 +48,16 @@ our build.
 
 | Covered | Not yet (MSVC `/W1`; gcc / clang without `-Wall`, or a set of their own) |
 |---------|-------------------------------------------------------------|
-| core/src, core/automation (all planes but Python), apps/unreal-runner, companions/streamdeck | unreal-qt, unreal-videowall, unreal-screen-viewer, debuggers, guicontrol, shared, core/tests |
+| core/src, core/automation (all planes but Python), apps/unreal-runner, companions/streamdeck, unreal-qt (the app, unreal-qt-tests, hud-core-tests, crt-render, unreal-gui-catalogue), unreal-videowall, unreal-screen-viewer, debuggers/qt (adapter, plane, unreal-debugger) | core/tests, apps/ttd-studio; a set of their own: guicontrol (the same plus `/WX`), shared/websocket (`/W4`, no `-Werror`), debuggers/tui (frozen); eCat3's views in debuggers/qt (vendored) |
 
 Unused parameters are commented out (`const HttpRequestPtr& /*req*/`). Winsock takes `int` lengths where POSIX takes
 `size_t`: `static_cast<SocketLength>(...)` (`core/automation/cli/include/platform-sockets.h`) is explicit on Windows
-and a no-op on POSIX.
+and a no-op on POSIX. An aggregate initialized without its last members (`Row{icon, label, value, picker, activate}`)
+gives those members a default member initializer (`std::function<void(int)> adjust{};`): gcc and clang then say
+nothing about them. A vendored implementation compiled inside one of our files (miniaudio's in `soundmanager.cpp`)
+turns off the one warning it trips around its `#include` (`#pragma GCC diagnostic push` / `pop`). Vulkan's idiom
+`VkFoo info{VK_STRUCTURE_TYPE_FOO}` zero-fills the rest of the struct on purpose: gcc's
+`-Wmissing-field-initializers` is off for `unreal-qt/src/gpu/vulkan*.cpp` only (`unreal-qt/CMakeLists.txt`).
 
 ### GCC false positives
 

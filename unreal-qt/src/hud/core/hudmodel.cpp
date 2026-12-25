@@ -20,7 +20,6 @@ namespace HudCategory
     constexpr const char* AudioBeeper = "audio-beeper";
     constexpr const char* AudioCovox = "audio-covox";
     constexpr const char* AudioAY = "audio-ay";
-    constexpr const char* AudioTurboSound = "audio-turbosound";
     constexpr const char* AudioTSFM = "audio-tsfm";
     constexpr const char* AudioFM = "audio-fm";
     constexpr const char* AudioGeneralSound = "audio-generalsound";
@@ -1172,7 +1171,6 @@ void HudModel::onRecording(int, Message* message)
     // - Video or VideoAudio: video recording (with or without embedded audio) → show video indicator
     // - Audio: audio-only recording → show audio indicator
     bool isVideoRecording = (p->type == RecordingType::Video || p->type == RecordingType::VideoAudio);
-    bool isAudioOnly = (p->type == RecordingType::Audio);
 
     if (p->recording)
     {

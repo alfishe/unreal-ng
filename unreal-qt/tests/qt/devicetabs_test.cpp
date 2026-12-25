@@ -162,7 +162,9 @@ TEST_F(DeviceTabs_Test, OnlyTheBoardInFrontIsRead)
     EXPECT_EQ(front->reads(), 3);
     for (int i = 0; i < _devices->count(); i++)
         if (_devices->tabs()->widget(i) != front)
+        {
             EXPECT_EQ(qobject_cast<BoardPane*>(_devices->tabs()->widget(i))->reads(), 0) << i;
+        }
 
     BoardPane* sprinter = _devices->pane("sprinter");
     _devices->tabs()->setCurrentWidget(sprinter);

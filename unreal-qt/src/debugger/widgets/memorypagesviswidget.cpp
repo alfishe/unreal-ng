@@ -284,7 +284,7 @@ void MemoryPagesVisWidget::updatePageDisplay()
     }
 }
 
-QColor MemoryPagesVisWidget::getColorForPage(bool isROM, bool isAccessed, bool isMapped)
+QColor MemoryPagesVisWidget::getColorForPage(bool isROM, bool isAccessed, bool /*isMapped*/)
 {
     if (isAccessed)
         return isROM ? QColor(200, 190, 160) : QColor(200, 200, 200);

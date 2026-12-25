@@ -384,7 +384,9 @@ TEST_F(TtdWidget_Branches_Test, ContinueRecIsOffUntilTheRecordingStops)
     Refresh(w);
     QPushButton* cont = Button(w, QStringLiteral("Continue Rec"));
     if (cont)   // the scrubber row may stay hidden while recording; if it shows, the button is off
+    {
         EXPECT_FALSE(cont->isEnabled()) << "nothing to continue while the recording runs";
+    }
     _ttd->StopRecording();
     Refresh(w);
     cont = Button(w, QStringLiteral("Continue Rec"));

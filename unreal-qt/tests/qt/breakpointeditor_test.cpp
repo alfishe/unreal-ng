@@ -100,6 +100,27 @@ TEST_F(BreakpointEditor_Test, ConditionIsCheckedWhileTypedAndTheReasonShown)
     EXPECT_TRUE(Status(editor).contains("<u> </u>")) << "the place past the end";
 }
 
+TEST_F(BreakpointEditor_Test, AnAddressPastSixteenBitsIsRefusedNotWrapped)
+{
+    BreakpointEditor editor(_emulator, BreakpointEditor::Add);
+    QLineEdit* address = Edit(editor, "Enter address");
+    QPushButton* ok = ByText<QPushButton>(editor, "OK");
+    ASSERT_NE(address, nullptr);
+    ASSERT_NE(ok, nullptr);
+    const QString invalid = "Invalid address format. Use 0xNNNN, $NNNN, #NNNN, or decimal.";
+    for (const char* text : {"0x10000", "$12345", "#FFFFF", "65536"})
+    {
+        address->setText(text);
+        EXPECT_FALSE(ok->isEnabled()) << text << " is not a 16-bit address (it used to wrap to its low 16 bits)";
+        EXPECT_NE(ByText<QLabel>(editor, invalid), nullptr) << text;
+    }
+    for (const char* text : {"0xFFFF", "$FFFF", "#FFFF", "65535"})
+    {
+        address->setText(text);
+        EXPECT_TRUE(ok->isEnabled()) << text;
+    }
+}
+
 TEST_F(BreakpointEditor_Test, OkTakesTheConditionAndEditShowsIt)
 {
     BreakpointManager* manager = _emulator->GetBreakpointManager();

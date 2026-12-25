@@ -114,7 +114,7 @@ DebugVisualizationWindow::DebugVisualizationWindow(std::shared_ptr<Emulator> emu
             [this](int id, Message* message) { this->handleCPUStepMessage(id, message); });
 
         _frameRefreshObserverId = messageCenter.AddObserver(NC_VIDEO_FRAME_REFRESH,
-            [this](int id, Message* message) {
+            [this](int /*id*/, Message* /*message*/) {
                 _frameDirty.store(true, std::memory_order_relaxed);
             });
     }
@@ -182,7 +182,7 @@ void DebugVisualizationWindow::setEmulator(std::shared_ptr<Emulator> emulator)
             [this](int id, Message* message) { this->handleCPUStepMessage(id, message); });
 
         _frameRefreshObserverId = messageCenter.AddObserver(NC_VIDEO_FRAME_REFRESH,
-            [this](int id, Message* message) {
+            [this](int /*id*/, Message* /*message*/) {
                 _frameDirty.store(true, std::memory_order_relaxed);
             });
 
@@ -245,18 +245,18 @@ void DebugVisualizationWindow::updateState()
     });
 }
 
-void DebugVisualizationWindow::dispatchToMainThread(std::function<void()> callback)
+void DebugVisualizationWindow::dispatchToMainThread(std::function<void()> /*callback*/)
 {
     // Execute in main thread using Qt's event loop
     QMetaObject::invokeMethod(this, "executeInMainThread", Qt::QueuedConnection);
 }
 
-void DebugVisualizationWindow::handleEmulatorStateChanged(int id, Message* message)
+void DebugVisualizationWindow::handleEmulatorStateChanged(int /*id*/, Message* /*message*/)
 {
     updateState();
 }
 
-void DebugVisualizationWindow::handleCPUStepMessage(int id, Message* message)
+void DebugVisualizationWindow::handleCPUStepMessage(int /*id*/, Message* /*message*/)
 {
     // Update on CPU step (when in debug mode)
     updateState();

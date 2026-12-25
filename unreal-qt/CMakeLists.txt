@@ -15,6 +15,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/../cmake/Linker.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/Ccache.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/Autogen.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/Pgo.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/../cmake/UnrealWarnings.cmake)
 
 # Automation options follow the root CMakeLists.txt (single source of truth).
 # option() never overrides an existing cache entry: in a root-level build the values
@@ -290,6 +291,12 @@ if (UNREAL_VULKAN_FOUND AND NOT TARGET unreal_vulkan)
 endif ()
 if (UNREAL_VULKAN_FOUND)
     set(UNREAL_VULKAN_LIBRARIES unreal_vulkan)
+    # Vulkan's idiom VkFoo info{VK_STRUCTURE_TYPE_FOO} zero-fills the rest of the struct on purpose; gcc's
+    # -Wmissing-field-initializers names every member left out (clang and MSVC say nothing)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU")
+        set_source_files_properties(src/gpu/vulkandevice.cpp src/gpu/vulkanpresenter.cpp src/gpu/vulkansurface.cpp
+            PROPERTIES COMPILE_OPTIONS -Wno-missing-field-initializers)
+    endif ()
 endif ()
 
 set (SOURCES ${CPP_FILES})
@@ -319,6 +326,7 @@ set_source_files_properties(src/widgets/crtrenderer.cpp src/widgets/crtbeammodel
     PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>")
 
 add_executable(${PROJECT_NAME} ${CPP_FILES} ${UI_HEADERS} ${APP_ICON_MACOS})
+unreal_warnings(${PROJECT_NAME})
 # The executable the PGO training runs (cmake/Pgo.cmake; MSVC instruments at this link)
 unreal_pgo_target(${PROJECT_NAME})
 
@@ -467,6 +475,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE guicontrol-widgets)
 # in the repository beside catalogue.json for the Stream Deck tools that run without a build. A cross build keeps it
 if (NOT CMAKE_CROSSCOMPILING)
     add_executable(unreal-gui-catalogue tools/guicatalogue.cpp src/guiplane/unrealqtinterface.cpp)
+    unreal_warnings(unreal-gui-catalogue)
     target_include_directories(unreal-gui-catalogue PRIVATE ${SOURCE_DIR})
     target_link_libraries(unreal-gui-catalogue PRIVATE guicontrol)
     set_target_properties(unreal-gui-catalogue PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
@@ -711,6 +720,7 @@ if (TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/network/core/*.cpp"
     )
     add_executable(hud-core-tests ${HUD_TEST_SOURCES})
+    unreal_warnings(hud-core-tests)
     set_target_properties(hud-core-tests PROPERTIES
         AUTOMOC OFF
         AUTOUIC OFF
@@ -1101,6 +1111,7 @@ if (TESTS)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/vulkandevice.h")
     endif()
     add_executable(unreal-qt-tests ${UNREAL_QT_TEST_SOURCES})
+    unreal_warnings(unreal-qt-tests)
     # The tests boot machines from bin/configs and bin/rom: built alone (a sanitizer run) nothing else copies them
     add_dependencies(unreal-qt-tests runtime-data)
     set_target_properties(unreal-qt-tests PROPERTIES
@@ -1154,6 +1165,7 @@ if (TESTS)
         "${ROOT_DIR}/core/src/common/threadpool.cpp"  # ForRows' workers (crtrows.h)
         "${ROOT_DIR}/core/src/common/threadhelper.cpp"
     )
+    unreal_warnings(crt-render)
     set_target_properties(crt-render PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
     target_include_directories(crt-render PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${ROOT_DIR}/core/src")
     target_link_libraries(crt-render PRIVATE Qt6::Gui)

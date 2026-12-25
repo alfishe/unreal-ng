@@ -546,7 +546,8 @@ struct VulkanPresenter::Impl
     {
         VkSwapchainKHR chain;
         VkResult r;
-        bool timedPresent = false;  ///< this present asked for its timing (a slot of the timing queue)
+        /// this present asked for its timing (a slot of the timing queue); unused by headers without VK_EXT_present_timing
+        [[maybe_unused]] bool timedPresent = false;
         // The timing queue: results taken off it before each present, so it never fills
         // (VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT: counted dropped below)
         if (timed.load(std::memory_order_relaxed))

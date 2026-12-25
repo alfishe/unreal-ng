@@ -7,6 +7,7 @@ message(">> unreal-videowall CMakeLists.txt")
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/MacOSDeploymentTarget.cmake)
 
 project(unreal-videowall LANGUAGES CXX)
+include(${CMAKE_CURRENT_LIST_DIR}/../cmake/UnrealWarnings.cmake)
 
 # Define automation options - use defaults if not already set by parent CMakeLists.txt
 if (NOT DEFINED ENABLE_AUTOMATION)
@@ -125,6 +126,7 @@ if (APPLE)
 endif ()
 
 add_executable(${PROJECT_NAME} ${CPP_FILES} ${APP_ICON_MACOS})
+unreal_warnings(${PROJECT_NAME})
 
 # Application icon as a Qt resource (window / taskbar icon on Windows and Linux).
 # AUTORCC is off, so the .qrc is compiled explicitly.

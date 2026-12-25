@@ -841,7 +841,7 @@ void RecordingWidget::onQualityChanged(int index)
     updateStatusLabel();
 }
 
-void RecordingWidget::onRegionChanged(int index)
+void RecordingWidget::onRegionChanged(int /*index*/)
 {
     _settings.captureRegion = _regionCombo->currentData().toInt();
     saveSettings();

@@ -30,16 +30,6 @@ static constexpr size_t kMaxRecordPictures = 8;
 // Frames a recording still holds when the next paint comes: a few, the writer's queue in flight
 static constexpr size_t kMaxComposerSpares = 4;
 
-static inline bool isFloatsEqual(float x, float y, float epsilon = 0.01f)
-{
-    bool result = false;
-
-    if (fabsf(x - y) < epsilon)
-        result = true;
-
-    return result;
-}
-
 DeviceScreen::DeviceScreen(QWidget* parent) : QWidget(parent), ui(new Ui::DeviceScreen)
 {
     ui->setupUi(this);
