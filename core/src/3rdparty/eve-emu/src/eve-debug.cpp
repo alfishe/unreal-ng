@@ -168,6 +168,12 @@ uint32_t EveWalkDisplayList(const EveChip* chip, int active, EveDlStepCallback o
     return WalkDisplayList(*chip, active != 0, onStep, user);
 }
 
+uint32_t EveWalkDisplayListWords(const EveChip* chip, const uint32_t* words, size_t count, uint32_t macro0,
+                                 uint32_t macro1, EveDlStepCallback onStep, void* user)
+{
+    return WalkDisplayListWords(*chip, words, count, macro0, macro1, onStep, user);
+}
+
 int EveDisassemble(uint32_t word, char* text, size_t size)
 {
     return Disassemble(word, text, size);

@@ -131,6 +131,7 @@ constexpr uint32_t kFixedShift = 8;         // transform coefficients: 8 fractio
 constexpr int32_t kFixedOneTransform = 256; // 1.0 in 8.8
 constexpr uint32_t kContextStackDepth = 4;  // SAVE_CONTEXT levels [PG §4.39]
 constexpr uint32_t kCallStackDepth = 4;     // CALL levels [PG §4.19]
+constexpr uint32_t kMacroRegisters = 2;     // REG_MACRO_0 / 1, MACRO(0 / 1)
 constexpr uint32_t kMaxLineWidth = 4096;    // HSIZE is 12 bits
 constexpr uint32_t kBilinearColumns = kMaxLineWidth + 2; // texel columns a BILINEAR fast span may sample
 // BILINEAR scratch: two column rows, four gathered taps per pixel, the x fractions (bytes)
@@ -212,6 +213,7 @@ struct LineRun
     uint32_t commandIndex;
     uint32_t commandWord;
     LinePlan* recording;   // set while a line's walk is recorded (ExecuteLine)
+    const uint32_t* macros; // kMacroRegisters words of REG_MACRO_0 / 1 given by the host (EveWalkDisplayListWords); null: the chip's
     // The tag buffer is read for this line: REG_TAG's line (REG_TAG_Y) or a probe. On
     // every other line nothing reads it and nothing in the pixel pipeline tests it, so
     // its writes are skipped (WritesTag)
@@ -404,6 +406,11 @@ inline bool ScissorSpan(const LineRun& run, int32_t& first, int32_t& last)
 // Screen line -> logical line under REG_ROTATE; sets whether x is mirrored.
 uint32_t LogicalLine(const EveChip& chip, uint32_t screenLine, bool& mirrorX);
 void OutputLine(EveChip& chip, uint32_t screenLine, const uint8_t* color, uint32_t width, bool mirrorX);
+// OutputLine into `row` (`count` pixels) with the output registers given: REG_SWIZZLE and REG_CSPREAD bit 0
+void OutputRow(uint32_t* row, uint32_t count, const uint8_t* color, uint32_t width, bool mirrorX, uint32_t swizzle,
+               bool spread);
+// Such a row is the line's pixels as ARGB8888, alpha opaque, nothing moved or swapped
+bool PlainOutput(bool mirrorX, uint32_t swizzle, bool spread);
 bool Portrait(const EveChip& chip);           // REG_ROTATE swaps the axes
 // The touch engine (eve-touch.cpp): the touch's point as a logical line and column, when
 // held; the scan's lookup of its tag.

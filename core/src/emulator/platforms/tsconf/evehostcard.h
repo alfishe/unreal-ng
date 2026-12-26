@@ -119,6 +119,7 @@ public:
         uint32_t model = 0;                      ///< EveModel (0 = EVE_MODEL_FT812)
         bool drawThread = false;                 ///< draw on the library's renderer thread (EveSetAsyncDrawing)
         uint32_t drawThreads = 1;                ///< threads drawing lines (EveSetDrawThreads); 0: by the host's cores
+        bool gpu = false;                        ///< draw on the GPU where it can (EveSetGpuDrawing); the CPU otherwise
     };
 
     /// `rasterInFrame` returns the raster tact inside the current frame
@@ -223,6 +224,11 @@ public:
     /// the frame in flight if asked (that one brings the chip up to the machine's
     /// position: emulation thread or a stopped machine only)
     void ReadFrameMetrics(Vdac2Control::FrameMetrics& out, bool withLines, bool inFlight);
+    /// The GPU's statistics for ReadFrameMetrics (read there from a copy: it may run on any thread, the renderer's
+    /// too), the device it found or why the CPU took over into the log once. On the thread that drives the card, or
+    /// with the machine stopped; it never waits for the renderer (its counts as of the last operation it finished).
+    /// OnFrameEnd calls it every kGpuCheckFrames machine frames
+    void CheckGpu();
     /// The metrics of the picture the monitor shows now (line-budget-metrics.md
     /// §3.3): kept when the card publishes a picture - an FT812 frame latched to
     /// the Screen (while measure-always is on), a TTD-composed picture (a frame
@@ -357,8 +363,20 @@ private:
     /// (EVE_DROP_WHEN_BEHIND) and OnFrameEnd does not wait for it, so the drawing does not hold the emulation back.
     /// Not for a capture, a TTD replay (both draw on this thread) or measure-always (it measures every frame)
     bool DropWhenBehindWanted() const;
+    /// The lines that replay the display list's recorded walk drawn on the GPU (Params::gpu, EveSetGpuDrawing): the
+    /// same picture; the CPU where the build, the machine (no Vulkan GPU) or the chip (the VDAC4 profile) has none,
+    /// and while measuring every frame (the line costs are the CPU's measure)
+    bool GpuWanted() const;
+    void ConfigureGpu();
+    /// Without the renderer the GPU's lines reach _chipFrame at a barrier: before this thread reads the frame
+    void TakeGpuLines();
     /// The renderer finished a frame (on its thread): present it as OnChipFrame does
     static void OnRendererFrame(void* user, uint64_t frame, int drawn);
+    /// A thread the library started (EveSetThreadStart: the renderer, a line worker, the GPU device's), on itself:
+    /// named, and the Supporting role (threadhelper.h) - the emulation waits for the renderer and the line workers
+    /// every frame, and a busy macOS wakes a default-QoS thread tens of milliseconds late; one band below the GUI
+    /// thread, which presents the picture
+    static void OnLibraryThread(void* user, const char* role);
 
     EmulatorContext* _context;
     Params _params;
@@ -421,6 +439,15 @@ private:
     /// renderer draws the frames of the machine frame just run while the next one runs (MainLoop::Park settles all)
     uint64_t _frameEndsAtLastEnd = 0;
     bool _dropWhenBehind = false;  // EveSetFrameDrop(EVE_DROP_WHEN_BEHIND) is set (DropWhenBehindWanted)
+    std::atomic<bool> _gpu{false}; // EveSetGpuDrawing is on (GpuWanted)
+    std::string _gpuUnavailable;   // why EveSetGpuDrawing refused it (not asked again; written under _gpuStatsLock)
+    bool _gpuDeviceLogged = false;
+    bool _gpuFailureLogged = false;
+    uint32_t _gpuCheckFrames = 0;  // machine frames since CheckGpu
+    mutable std::mutex _gpuStatsLock;
+    Vdac2Control::FrameMetrics::GpuDraw _gpuStats;  // as of the last CheckGpu (wanted, on, why filled at the read)
+    /// Machine frames between two CheckGpu (about five seconds at 50 Hz: the log learns the device or a failure)
+    static constexpr uint32_t kGpuCheckFrames = 256;
     static void SettleFrames(void* card);
     /// Screen::CatchUpExternalPicture: the picture of this moment, the FT812 frame in flight drawn up to the CPU
     static void CatchUpPicture(void* card);

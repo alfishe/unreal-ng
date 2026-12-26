@@ -648,6 +648,10 @@ void SoundChip_TurboSound::portDeviceOutMethod(uint16_t port, uint8_t value)
             break;
         case PORT_BFFD:
         {
+            // A deselected chip (select #10-#FF, e.g. the #FF / #FE chip switch itself) drops the write
+            if (!_currentChip->isSelected())
+                return;
+
             // SSG register: the CPU sees it now, the generators on the tick
             // of this T-state (SsgWriteQueue)
             _lastSeenT = nowT();

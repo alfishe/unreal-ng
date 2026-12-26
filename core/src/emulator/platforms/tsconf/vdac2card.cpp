@@ -23,6 +23,7 @@ EveHostCard::Params Vdac2Params(const EmulatorContext* context)
         params.lineBudgetMargin = context->config.vdac2_line_budget_margin;
         params.drawThread = context->config.vdac2_ft_draw_thread;
         params.drawThreads = context->config.vdac2_ft_draw_threads;
+        params.gpu = context->config.vdac2_ft_gpu;
     }
     // UNREAL_VDAC2_FT_DRAW_THREAD=0/1 overrides [VDAC2] FtDrawThread (A/B runs of one build)
     if (const char* env = std::getenv("UNREAL_VDAC2_FT_DRAW_THREAD"); env && *env)
@@ -30,6 +31,9 @@ EveHostCard::Params Vdac2Params(const EmulatorContext* context)
     // UNREAL_VDAC2_FT_DRAW_THREADS=N overrides [VDAC2] FtDrawThreads
     if (const char* env = std::getenv("UNREAL_VDAC2_FT_DRAW_THREADS"); env && *env)
         params.drawThreads = static_cast<uint32_t>(std::strtoul(env, nullptr, 10));
+    // UNREAL_VDAC2_FT_GPU=0/1 overrides [VDAC2] FtGpu
+    if (const char* env = std::getenv("UNREAL_VDAC2_FT_GPU"); env && *env)
+        params.gpu = std::strcmp(env, "0") != 0;
     return params;
 }
 }  // namespace

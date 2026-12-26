@@ -12,6 +12,13 @@
 
 #include <iterator>
 
+namespace
+{
+// The #FE row of the Pentagon decode table (pentagonPortMasksMatches below, checked there): an IN on an even address
+// of the #7FFD decode is the ULA's
+constexpr uint8_t kFeRuleIndex = 3;
+}  // namespace
+
 /// region <Constructors / Destructors>
 
 PortDecoder_Pentagon128::PortDecoder_Pentagon128(EmulatorContext* context) : PortDecoder(context)
@@ -128,6 +135,15 @@ uint8_t PortDecoder_Pentagon128::DecodePortIn(uint16_t port, uint16_t pc)
         decodedPort = 0x0000; // FDC not on the bus: leave the port undecoded
     }
 
+    // #7FFD is a write-only latch: nothing answers its read (UnrealSpeccy io.cpp has no #7FFD read on the Pentagon
+    // either). An even address of its decode is the ULA's, A0 = 0 (the keyboard and EAR); an odd one is nobody's
+    if (decodedPort == 0x7FFD)
+    {
+        const bool even = (port & 0x0001) == 0;
+        decodedPort = even ? 0x00FE : 0x0000;
+        disp.decodeRuleIndex = even ? kFeRuleIndex : PortTraceRule::kNoMatch;
+    }
+
     // Full-decode low-byte claim override (see portdecoder.h): a registered
     // card owns this cycle, so the motherboard decode stands down instead of
     // double-delivering into paging or AY state (the observer was already
@@ -173,11 +189,6 @@ uint8_t PortDecoder_Pentagon128::DecodePortIn(uint16_t port, uint16_t pc)
             case 0x00FE:
                 // FE port must be passed as non-decoded since keyboard handler uses it
                 result = Default_Port_FE_In(port, pc);
-                _lastPortDecoded = true;
-                disp.wasHandledInline = true;
-                break;
-            case 0x7FFD:
-                result = _context->emulatorState.p7FFD;
                 _lastPortDecoded = true;
                 disp.wasHandledInline = true;
                 break;
@@ -280,6 +291,10 @@ void PortDecoder_Pentagon128::DecodePortOut(uint16_t port, uint8_t value, uint16
                 break;
             case 0x7FFD:
                 Port_7FFD_Out(decodedPort, value, pc);
+                // The ULA decodes A0 alone: an even address of the #7FFD decode (#7FFC) is its write too
+                // (UnrealSpeccy io.cpp: the intro to Navy SEALs by rst7 writes #FC to both)
+                if ((port & 0x0001) == 0)
+                    Default_Port_FE_Out(0x00FE, value, pc);
                 disp.wasHandledInline = true;
                 break;
             default:
@@ -488,6 +503,7 @@ static constexpr PortMatch const pentagonPortMasksMatches[] =
         //{ 0b0000'0000'1001'1111, 0b0000'0000'0000'0011, 0x005F },   // Beta128 #005F    Match value: (131, 0x0083)
         //{ 0b0000'0000'1001'1111, 0b0000'0000'0000'0011, 0x007F },   // Beta128 #007F    Match value: (131, 0x0083)
 };
+static_assert(pentagonPortMasksMatches[kFeRuleIndex].resolvedPort == 0x00FE, "kFeRuleIndex names the #FE row");
 
 DecodeResult PortDecoder_Pentagon128::decodePortEx(uint16_t port)
 {

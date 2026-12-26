@@ -60,7 +60,9 @@ protected:
 // eviction from the front), stops and invalidates, cycle after cycle.
 // Runtime: ~30 recorded frames on the automation thread (~0.15 s). With the old
 // live read (GetSessionInfo from this thread) it crashes about one run in five;
-// more cycles did not raise that rate
+// more cycles did not raise that rate. The automation thread starts once the UI
+// thread polls and waits for a poll in every cycle while it records: on a loaded
+// host it could otherwise run all its cycles before the first poll
 TEST_F(TtdSessionObserver_Test, PollWhileAutomationRecordsStopsAndInvalidates)
 {
     auto emulator = _manager->CreateEmulator();  // the UI keeps its shared_ptr, as MainWindow does
@@ -71,8 +73,11 @@ TEST_F(TtdSessionObserver_Test, PollWhileAutomationRecordsStopsAndInvalidates)
     constexpr int kCycles = 10;
     std::atomic<bool> done{false};
     std::atomic<bool> failed{false};
+    std::atomic<bool> noPoll{false};
+    std::atomic<uint64_t> reads{0};
     std::thread automation([&] {
-        for (int cycle = 0; cycle < kCycles && !failed; ++cycle)
+        noPoll = !TestWait::For([&] { return reads.load() > 0; });
+        for (int cycle = 0; cycle < kCycles && !failed && !noPoll; ++cycle)
         {
             if (!ttd->StartRecording())
             {
@@ -81,6 +86,8 @@ TEST_F(TtdSessionObserver_Test, PollWhileAutomationRecordsStopsAndInvalidates)
             }
             ttd->SetHistoryLimit(cycle % 2 ? 2 : 0, 0);  // odd cycles evict checkpoints from the front
             emulator->RunNFrames(3);                     // this thread drives the machine: it records
+            const uint64_t polled = reads.load();
+            noPoll = !TestWait::For([&] { return reads.load() > polled; });  // the UI read this recording
             ttd->StopRecording();
             ttd->InvalidateSession("automation cycle");
         }
@@ -88,7 +95,6 @@ TEST_F(TtdSessionObserver_Test, PollWhileAutomationRecordsStopsAndInvalidates)
         done = true;
     });
 
-    std::atomic<uint64_t> reads{0};
     uint64_t torn = 0;
     while (!done.load(std::memory_order_acquire))
     {
@@ -99,8 +105,9 @@ TEST_F(TtdSessionObserver_Test, PollWhileAutomationRecordsStopsAndInvalidates)
     automation.join();
 
     EXPECT_FALSE(failed.load()) << "StartRecording refused";
+    EXPECT_FALSE(noPoll.load()) << "the UI thread did not poll";
     EXPECT_EQ(torn, 0u);
-    EXPECT_GT(reads.load(), 0u);
+    EXPECT_GT(reads.load(), static_cast<uint64_t>(kCycles)) << "a poll before the cycles and one in each";
 
     const std::optional<ttd::TTDSessionInfo> last = TtdSessionObserver::Read(emulator.get());
     ASSERT_TRUE(last.has_value());

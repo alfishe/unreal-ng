@@ -147,6 +147,11 @@ if (ENABLE_VDAC2 AND NOT TARGET eve::emu)
     set(EVE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(EVE_BUILD_BENCHMARKS OFF CACHE BOOL "" FORCE)
     set(EVE_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+    # The FT812's drawing on the GPU ([VDAC2] FtGpu): built where the Vulkan headers and a GLSL compiler (glslc or
+    # glslangValidator: the Vulkan SDK, or the distribution's / Homebrew's packages) are found, left out elsewhere;
+    # the Vulkan loader is looked for at run time, and without one the CPU draws. -DEVE_GPU=OFF leaves it out,
+    # -DEVE_GPU=ON requires it
+    set(EVE_GPU AUTO CACHE STRING "FT812 drawing on the GPU: AUTO, ON or OFF (eve-emu docs/gpu.md)")
     message(STATUS ">>> VDAC2: eve-emu from ${EVE_EMU_DIR}")
     add_subdirectory(${EVE_EMU_DIR} ${CMAKE_BINARY_DIR}/eve-emu)
 endif()

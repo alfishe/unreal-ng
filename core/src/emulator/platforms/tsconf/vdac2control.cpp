@@ -110,6 +110,8 @@ bool GetFrameMetrics(EmulatorContext* context, FrameMetrics& metrics, bool withL
     // stopped machine, where nothing else drives the card
     Emulator* emulator = context->pEmulator;
     const bool stopped = !emulator || emulator->IsPaused() || !emulator->IsRunning();
+    if (stopped)
+        card->CheckGpu();  // the GPU's statistics of now (running, those of the last check, a few seconds old)
     card->ReadFrameMetrics(metrics, withLines, inFlight && stopped);
     return true;
 }

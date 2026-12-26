@@ -59,17 +59,21 @@ stated design choices of `src/eve-tunables.h` (see "Open" below).
   library while timing, coprocessor and registers stay on the caller's thread (the picture,
   line costs, metrics, `REG_TAG` and the touch's tag are those of drawing on the caller's thread; frame
   barriers wait for the renderer); `EveSetDrawThreads` spreads a frame's lines over up to 64
-  threads with the same result; `EveWriteRamGWords` stores a run of RAM_G words as that many
+  threads with the same result; `EveSetThreadStart` lets the host name and schedule every thread the
+  library starts (the chip's thread waits for the renderer and the line workers each frame); `EveWriteRamGWords` stores a run of RAM_G words as that many
   one-word write transactions would; `EveSetOutputAfterLoad` sets the output after a state
   load without drawing the loaded frame's owed lines into the old buffer;
   `EveGetHostDrawStats` reports the host's time per frame and line; `EveSetFrameDrop` leaves the
   frames the host does not show undrawn (on request, or while the renderer is behind) with the
-  tags and handles moving on as drawn. `EveSetSwapObserver` tells the host each display list
+  tags and handles moving on as drawn; `EveSetGpuDrawing` (a build with `EVE_GPU`) draws the
+  lines that replay the display list's recorded walk with a Vulkan compute shader, the picture
+  bit for bit the CPU's; without the renderer thread a host calls `EveDrawingBarrier` before it
+  reads a whole frame ([docs/gpu.md](docs/gpu.md)). `EveSetSwapObserver` tells the host each display list
   swap when it is asked for (by the host or the coprocessor, with `CMD_SWAP`'s firmware-time
   clock) and when it is applied (line, frame, or at once with no scan; whether the words
   changed), on the caller's thread. `EveWalkDisplayList` walks the shown or the pending list as a
   line does (calls, macros, saved contexts), read-only, with each word's state: vertex position,
-  translate, transform, handle and its bitmap parameters, and why the walk stopped. SSE2 versions of the
+  translate, transform, handle and its bitmap parameters, and why the walk stopped; `EveWalkDisplayListWords` walks a list the host kept the same way. SSE2 versions of the
   bilinear and source-alpha blends on x86-64.
 
 ## Open
@@ -137,6 +141,7 @@ target_link_libraries(my-target PRIVATE eve::emu)
 | `EVE_WARNINGS_AS_ERRORS` | `ON` | `-Werror` / `/WX` for the library's own sources |
 | `EVE_BUILD_TOOLS` | `ON` stand-alone, `OFF` as a subproject | `eve-replay` (below) |
 | `EVE_SIMD` | `ON` | NEON / SSE2 kernels (`src/eve-simd.h`); `OFF` builds the plain C++ fallback, with the same results byte for byte |
+| `EVE_GPU` | `OFF` | drawing on the GPU when the host asks for it (`EveSetGpuDrawing`): `ON` needs the Vulkan headers and `glslc` or `glslangValidator` to build (the shader is compiled and embedded), `AUTO` builds it when they are found and leaves it out otherwise; the Vulkan loader is opened at run time, so a machine without one draws on the CPU |
 
 The public compile definitions `EVE_HAS_BUILTIN_INFLATE`, `EVE_HAS_BUILTIN_PNG` and
 `EVE_HAS_BUILTIN_JPEG` (0 / 1) tell a host at compile time which decoders it must supply;
@@ -187,6 +192,7 @@ drawn picture, then reports the speed against the chip's real time:
 ./build/eve-replay game.evr --rom testdata/rom/ft81x.rom             # check + time
 ./build/eve-replay game.evr --rom testdata/rom/ft81x.rom --no-hash   # time the drawing only
 ./build/eve-replay game.evr --no-draw                                # timing model only
+./build/eve-replay game.evr --rom testdata/rom/ft81x.rom --gpu       # drawn on the GPU (EVE_GPU)
 ./build/eve-replay game.evr --rom testdata/rom/ft81x.rom --png 300 f300.png      # frame 300 as a PNG
 ./build/eve-replay game.evr --rom testdata/rom/ft81x.rom --png 120 180 frames/   # frames 120..180
 ```

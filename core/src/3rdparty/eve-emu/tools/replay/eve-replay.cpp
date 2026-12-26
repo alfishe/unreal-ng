@@ -7,11 +7,12 @@
 // and every drawn frame's hash. The run also measures how fast the library is against the
 // chip's real time - the reference workload for performance work.
 //
-//   eve-replay <capture.evr> [--rom <ft81x.rom>] [--frames N] [--threads N] [--async] [--hashes FILE] [--no-draw] [--draw-every N] [--no-hash] [--all-mismatches] [--quiet] [--profile FROM TO]
+//   eve-replay <capture.evr> [--rom <ft81x.rom>] [--frames N] [--threads N] [--async] [--gpu] [--hashes FILE] [--no-draw] [--draw-every N] [--no-hash] [--all-mismatches] [--quiet] [--profile FROM TO]
 //              [--png N FILE | --png FROM TO DIR] [--scene N DIR]
 //
 //   --threads N  lines drawn by N threads; --async  drawn on the library's renderer thread
-//   (EveSetAsyncDrawing), each frame checked once the renderer is idle
+//   (EveSetAsyncDrawing), each frame checked once the renderer is idle; --gpu  the lines that replay the recorded
+//   walk drawn on the GPU (EveSetGpuDrawing; a library built with EVE_GPU), its work reported at the end
 //   --no-draw  the chip draws nothing (timing only); --draw-every N  only every Nth frame is drawn
 //   (EveSetFrameDrop EVE_DRAW_REQUESTED, a host showing that many fewer frames), the others pass with their
 //   REG_TAG and handles only and are not checked; --no-hash  draws, but skips the picture
@@ -397,6 +398,7 @@ int main(int argc, char** argv)
     bool quiet = false;
     uint32_t threads = 1;       // --threads N: lines drawn by N threads (EveSetDrawThreads)
     bool async = false;         // --async: drawn on the renderer thread (EveSetAsyncDrawing)
+    bool gpu = false;           // --gpu: drawn on the GPU (EveSetGpuDrawing)
     const char* hashesPath = nullptr; // --hashes FILE: every drawn frame's picture hash, one per line
     bool allMismatches = false; // --all-mismatches: every picture mismatch, not only the first
     bool hashes = true;
@@ -427,6 +429,8 @@ int main(int argc, char** argv)
             hashesPath = argv[++i];
         else if (!std::strcmp(argv[i], "--async"))
             async = true;
+        else if (!std::strcmp(argv[i], "--gpu"))
+            gpu = true;
         else if (!std::strcmp(argv[i], "--threads") && i + 1 < argc)
             threads = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         else if (!std::strcmp(argv[i], "--draw-every") && i + 1 < argc)
@@ -456,7 +460,7 @@ int main(int argc, char** argv)
     }
     if (!capturePath)
     {
-        std::fprintf(stderr, "usage: eve-replay <capture.evr> [--rom ft81x.rom] [--frames N] [--threads N] [--async] [--hashes FILE] [--no-draw] [--draw-every N] [--no-hash] [--all-mismatches] [--quiet] [--profile FROM TO] [--png N FILE | --png FROM TO DIR]\n");
+        std::fprintf(stderr, "usage: eve-replay <capture.evr> [--rom ft81x.rom] [--frames N] [--threads N] [--async] [--gpu] [--hashes FILE] [--no-draw] [--draw-every N] [--no-hash] [--all-mismatches] [--quiet] [--profile FROM TO] [--png N FILE | --png FROM TO DIR]\n");
         return 2;
     }
 
@@ -508,6 +512,11 @@ int main(int argc, char** argv)
     }
 
     EveSetDrawThreads(chip, threads);
+    if (gpu && !EveSetGpuDrawing(chip, 1))
+    {
+        std::fprintf(stderr, "eve-replay: %s\n", EveLastError());
+        return 2;
+    }
     if (drawEvery > 1)
     {
         EveSetFrameDrop(chip, EVE_DRAW_REQUESTED);
@@ -630,8 +639,8 @@ int main(int argc, char** argv)
                 frameCountMismatches++;
                 noteBad();
             }
-            if (async)
-                EveDrawingBarrier(chip); // the frame in the buffer, the renderer idle
+            if (async || (gpu && (hashes || hashesFile || sceneDir || png.Wants(frames))))
+                EveDrawingBarrier(chip); // the frame in the buffer (the renderer idle, the GPU's lines read back)
             // A frame left undrawn (--draw-every) has the picture of the last one drawn: not checked
             bool shown = true;
             if (drawEvery > 1)
@@ -748,6 +757,19 @@ int main(int argc, char** argv)
                 wall > 0 ? static_cast<double>(frames) / wall : 0.0);
     std::printf("cpu:      %.3f s of this process: %.2fx real time (the figure to compare on a loaded machine)\n", cpu,
                 cpu > 0 ? chipSeconds / cpu : 0.0);
+    if (gpu)
+    {
+        constexpr double kNsPerMs = 1e6;
+        EveGpuDrawingStats g{};
+        EveGetGpuDrawingStats(chip, &g);
+        const double n = frames ? static_cast<double>(frames) : 1.0;
+        std::printf("gpu:      %s: %llu lines (%.1f a frame) in %llu runs, %llu submissions, %.1f pages and %.1f lines "
+                    "read back a frame, %.3f ms waiting a frame\n",
+                    g.device, static_cast<unsigned long long>(g.lines), static_cast<double>(g.lines) / n,
+                    static_cast<unsigned long long>(g.dispatches), static_cast<unsigned long long>(g.submissions),
+                    static_cast<double>(g.pages) / n, static_cast<double>(g.linesRead) / n,
+                    static_cast<double>(g.waitNs) / kNsPerMs / n);
+    }
 #ifdef EVE_PROFILE
     if (!profileReported && frames >= profileFrom)
         PrintProfile(profileFrom, frames, frames - profileFrom + 1);

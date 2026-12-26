@@ -1,5 +1,6 @@
 // eve-emu - line executor, context, flow control, line cost, drawing in step with the
 // beam (spec §5.1, §5.2, §6.1-6.3, arch §8.4).
+#include "eve-gpu.h"
 #include "eve-profile.h"
 #include "eve-render.h"
 #include <algorithm>
@@ -322,6 +323,7 @@ void PrepareRun(EveChip& chip, LineRun& run, uint32_t logicalLine, bool firstLin
     run.decodedSlot = 0;
     run.savedCount = 0;
     run.recording = nullptr;
+    run.macros = nullptr;
     run.tagLive = probe || TagLineAt(chip, logicalLine);
     run.keepLine = -1;
     run.pixelsKept = false;
@@ -377,6 +379,7 @@ void DrawPortraitFrame(EveChip& chip)
         UpdateTag(chip, run, line);
         OutputPortraitLine(chip, line, run.color, run.width);
     }
+    GpuLineFromCpu(chip, UINT32_MAX); // every screen line has the CPU's pixels now
 }
 
 constexpr bool kLinePlanUsable = kContextReset == ContextReset::PerLine;
@@ -454,6 +457,7 @@ void DrawVisibleLine(EveChip& chip, uint32_t screenLine)
     if (!run.pixelsKept)
     {
         OutputLine(chip, screenLine, run.color, run.width, mirrorX);
+        GpuLineFromCpu(chip, screenLine);
         // Drawn without a signature (REG_TAG's line, no recorded walk): an older one no
         // longer describes the frame buffer
         if (!run.remembered && screenLine < chip.linePlan->lines.size())
@@ -537,6 +541,9 @@ struct LineWorkers
     std::atomic<uint64_t> cursor{0};
     std::atomic<uint32_t> linesLeft{0};
     std::atomic<uint32_t> overflow{0};
+    // EveSetThreadStart as the workers were started
+    EveThreadStartCallback threadStart = nullptr;
+    void* threadStartUser = nullptr;
 };
 
 void LineWorkersDelete::operator()(LineWorkers* workers) const
@@ -577,6 +584,7 @@ void DrawWorkerLine(EveChip& chip, LineScratch& scratch, uint32_t screenLine, ui
     if (!run.pixelsKept)
     {
         OutputLine(chip, screenLine, run.color, run.width, mirrorX);
+        GpuLineFromCpu(chip, screenLine);
         if (!run.remembered && screenLine < plan.lines.size())
             plan.lines[screenLine].valid = false;
     }
@@ -626,6 +634,8 @@ void DrawClaimedLines(LineWorkers& w, LineScratch& scratch, uint64_t batch, EveC
 
 void WorkerLoop(LineWorkers* w, size_t index)
 {
+    if (w->threadStart)
+        w->threadStart(w->threadStartUser, "lines");
     uint64_t seen = 0;
     for (;;)
     {
@@ -667,6 +677,8 @@ bool EnsureLineWorkers(EveChip& chip)
         if (!w->scratch.back() || !w->scratch.back()->Ok())
             return false;
     }
+    w->threadStart = chip.threadStart;
+    w->threadStartUser = chip.threadStartUser;
     for (uint32_t i = 0; i < wanted; ++i)
         w->threads.emplace_back(WorkerLoop, w.get(), static_cast<size_t>(i + 1));
     chip.lineWorkers = std::move(w);
@@ -736,6 +748,37 @@ void DrawLinesParallel(EveChip& chip, uint32_t last)
         if (stats)
             stats->work[tagLine] = LineTicksNs(LineTicks() - before);
     }
+}
+
+// Lines drawnLines..last-1 (all below kMaxLines, every one replaying the plan: LinesIndependent) on the GPU. Here only
+// what drawing them does besides the pixels, as for a frame left undrawn (SkipLine): the handles become the walk's,
+// REG_TAG's and the touch's lines are run into the line buffers for their tags; their costs are not measured, and
+// the frame buffer's rows are the GPU's now (no kept line, no signature). false: the GPU did not take them
+bool DrawLinesGpu(EveChip& chip, uint32_t last)
+{
+    if (Portrait(chip) || !GpuQueueLines(chip, chip.drawnLines, last, LineWidth(chip)))
+        return false;
+    LinePlan& plan = *chip.linePlan;
+    for (uint32_t line = chip.drawnLines; line < last; ++line)
+    {
+        chip.lineCosts[line].valid = 0;
+        chip.lineKept[line].valid = false;
+        if (line < plan.lines.size())
+            plan.lines[line].valid = false;
+        bool mirrorX = false;
+        const uint32_t logicalLine = LogicalLine(chip, line, mirrorX);
+        if (TagLineAt(chip, logicalLine))
+        {
+            LineRun run;
+            PrepareRun(chip, run, logicalLine, line == 0);
+            ExecuteLine<LineMode::Draw>(run);
+            UpdateTag(chip, run, logicalLine);
+        }
+    }
+    std::memcpy(chip.state.handles, plan.endHandles, sizeof(chip.state.handles));
+    chip.drawnLines = last;
+    chip.gpuLinesInFrame = true;
+    return true;
 }
 
 } // namespace
@@ -1479,7 +1522,8 @@ Flow ExecuteWord(LineRun& run, uint32_t word, uint32_t& target, uint32_t* stack,
     case kOpMacro:
     {
         // The word in REG_MACRO_0 / 1 executes as if it were in the list.
-        const uint32_t macro = RegGet(chip, Field(word, 0, 0) ? Reg::Macro1 : Reg::Macro0);
+        const uint32_t macro = run.macros != nullptr ? run.macros[Field(word, 0, 0)]
+                                                     : RegGet(chip, Field(word, 0, 0) ? Reg::Macro1 : Reg::Macro0);
         if ((macro >> kOpcodeShift) == kOpMacro)
             break; // a macro that calls itself does nothing
         return ExecuteWord<Mode>(run, macro, target, stack, depth, index);
@@ -1545,22 +1589,26 @@ uint32_t WalkStopReason(uint32_t word)
 
 } // namespace
 
-// EveWalkDisplayList: the StateOnly walk of one line over a copy of the handles, a step per word.
+// EveWalkDisplayList(Words): the StateOnly walk of one line over a copy of the handles, a step per word.
 static_assert(sizeof(EveDlStep::transform) / sizeof(int32_t) == kTransformCoefficients, "EveDlStep holds the context's transform");
-uint32_t WalkDisplayList(const EveChip& chip, bool active, EveDlStepCallback onStep, void* user)
+// The list as words: words[0..count) stand for RAM_DL, the rest of it reads as 0 (DISPLAY)
+uint32_t WalkDisplayListWords(const EveChip& chip, const uint32_t* words, size_t count, uint32_t macro0,
+                              uint32_t macro1, EveDlStepCallback onStep, void* user)
 {
+    const size_t given = words != nullptr ? std::min<size_t>(count, kDlWords) : 0;
+    const uint32_t macros[kMacroRegisters] = {macro0, macro1};
     const EveChip& drawn = DrawingChip(chip);
     BitmapHandle handles[kHandleCount];
     std::memcpy(handles, drawn.state.handles, sizeof(handles));
     LineRun run{};
     run.chip = const_cast<EveChip*>(&chip); // StateOnly only reads it (REG_MACRO); the handles are the copy
     run.handles = handles;
+    run.macros = macros;
     run.primitive = kPrimNone;
     if constexpr (kContextReset == ContextReset::Never)
         run.ctx = drawn.state.context;
     else
         ContextDefaults(run.ctx);
-    const uint8_t* list = active ? ActiveDl(chip) : chip.regions[RegionDl0 + (chip.state.scan.activeDl ^ 1)].base;
     uint32_t stack[kCallStackDepth] = {};
     uint32_t depth = 0;
     uint32_t pc = 0;
@@ -1570,13 +1618,13 @@ uint32_t WalkDisplayList(const EveChip& chip, bool active, EveDlStepCallback onS
             return EVE_WALK_COMMAND_LIMIT;
         if (pc >= kDlWords)
             return EVE_WALK_END_OF_LIST;
-        const uint32_t word = LoadLe32(list + kDlWordBytes * pc);
+        const uint32_t word = pc < given ? words[pc] : 0;
         uint32_t target = pc + 1;
         const Flow flow = ExecuteWord<LineMode::StateOnly>(run, word, target, stack, depth, pc);
         EveDlStep step{};
         step.index = pc;
         step.fromMacro = (word >> kOpcodeShift) == kOpMacro;
-        step.word = step.fromMacro ? RegGet(chip, Field(word, 0, 0) ? Reg::Macro1 : Reg::Macro0) : word;
+        step.word = step.fromMacro ? macros[Field(word, 0, 0)] : word;
         const uint32_t kind = step.word >> kVertexKindShift;
         step.vertex = kind == kVertex2f || kind == kVertex2ii;
         step.depth = static_cast<uint8_t>(depth);
@@ -1604,6 +1652,17 @@ uint32_t WalkDisplayList(const EveChip& chip, bool active, EveDlStepCallback onS
             return EVE_WALK_STOPPED;
         pc = flow == Flow::Jump ? target : pc + 1;
     }
+}
+
+// The shown or the pending list in RAM_DL, with the chip's REG_MACRO_0 / 1
+uint32_t WalkDisplayList(const EveChip& chip, bool active, EveDlStepCallback onStep, void* user)
+{
+    const uint8_t* list = active ? ActiveDl(chip) : chip.regions[RegionDl0 + (chip.state.scan.activeDl ^ 1)].base;
+    uint32_t words[kDlWords];
+    for (uint32_t i = 0; i < kDlWords; ++i)
+        words[i] = LoadLe32(list + kDlWordBytes * i);
+    return WalkDisplayListWords(chip, words, kDlWords, RegGet(chip, Reg::Macro0), RegGet(chip, Reg::Macro1), onStep,
+                                user);
 }
 
 // A snapshot line (REG_RENDERMODE 1, REG_SNAPSHOT): logical line `line` of the active list
@@ -1904,6 +1963,9 @@ void DrawLinesTo(EveChip& chip, uint32_t due, bool draw)
         const bool parallel = (chip.drawThreads > 1 || chip.lineWorkers) && EnsureLineWorkers(chip);
         while (chip.drawnLines < due)
         {
+            if (chip.gpuDrawing && chip.drawnLines < parallelEnd && LinesIndependent(chip) &&
+                DrawLinesGpu(chip, parallelEnd))
+                continue;
             if (parallel && chip.drawnLines + chip.parallelMinLines <= parallelEnd && LinesIndependent(chip))
                 DrawLinesParallel(chip, parallelEnd);
             else
@@ -1917,7 +1979,14 @@ void DrawLinesTo(EveChip& chip, uint32_t due, bool draw)
     uint64_t before = LineTicks();
     while (chip.drawnLines < due)
     {
-        // The rest of the lines side by side once each replays the plan (the first line after a change records it)
+        // The rest of the lines on the GPU, or side by side, once each replays the plan (the first line after a
+        // change records it)
+        if (chip.gpuDrawing && chip.drawnLines < parallelEnd && LinesIndependent(chip) &&
+            DrawLinesGpu(chip, parallelEnd))
+        {
+            before = LineTicks();
+            continue;
+        }
         if (parallel && chip.drawnLines + chip.parallelMinLines <= parallelEnd && LinesIndependent(chip))
         {
             DrawLinesParallel(chip, parallelEnd);
@@ -1954,6 +2023,7 @@ bool SkipFrame(EveChip& chip)
 void FrameStart(EveChip& chip)
 {
     chip.drawnLines = 0;
+    chip.gpuLinesInFrame = false;
     chip.overflowLines = 0;
     chip.frameSkipped = SkipFrame(chip);
     if (chip.asyncDrawing)
@@ -1974,6 +2044,7 @@ void DrawingInvalidate(EveChip& chip)
 {
     ++chip.ramGWrites;  // memory restored or reset: decoded palettes no longer hold
     ++chip.dlVersion;   // and the recorded walk
+    GpuInvalidate(chip); // and RAM_G as the GPU has it
     // The current frame is drawn again from line 0 by the next catch-up (arch §7.4).
     chip.drawnLines = 0;
     for (uint32_t i = 0; i < kMaxLines; ++i)
@@ -2059,6 +2130,7 @@ void PublishHostDrawStats(EveChip& chip, uint32_t lines, bool valid)
 
 void FoldFrameMetrics(EveChip& chip)
 {
+    GpuSubmit(chip); // the frame's lines drawn on the GPU: into the frame buffer when it is next needed
     FrameMetricsState& m = chip.state.metrics;
     const uint32_t lines = VisibleLines(chip);
     const uint32_t hard = LineBudget(chip);
@@ -2094,7 +2166,9 @@ void FoldFrameMetrics(EveChip& chip)
     if (lines < kMetricsLines)
         std::memset(&m.lineClocks[lines], 0, (kMetricsLines - lines) * sizeof(m.lineClocks[0]));
     m.valid = valid ? 1 : 0;
-    PublishHostDrawStats(chip, lines, valid);
+    // What drawing cost the host counts a frame drawn partly on the GPU (whose lines' costs were not measured)
+    const bool drawn = chip.drawing != 0 && lines > 0 && !chip.frameSkipped;
+    PublishHostDrawStats(chip, lines, valid || (drawn && chip.gpuLinesInFrame));
 }
 
 uint32_t FrameLinesDue(const EveChip& chip)

@@ -170,6 +170,31 @@ TEST_F(SoundChipTurboSound_Test, DefaultClockAndRequestValidation)
     EXPECT_EQ(device->GetPsgClock(), PSG_CLOCK_RATE) << "queued on the render timeline, not reached yet";
 }
 
+/// The #FF / #FE chip switch is a select of #10-#FF to the chip it picks, so that chip is deselected until a register
+/// select: a data write right after the switch is dropped, as on two real chips sharing the bus
+TEST_F(SoundChipTurboSound_Test, TheChipSwitchLeavesTheChipDeselectedUntilARegisterSelect)
+{
+    SoundManager sound(_context);
+    SoundChip_TurboSound* device = Device(sound);
+    ASSERT_NE(device, nullptr);
+
+    for (int chip = 0; chip < 2; chip++)
+    {
+        SCOPED_TRACE(testing::Message() << "chip " << chip);
+        device->portDeviceOutMethod(0xFFFD, chip == 0 ? 0xFF : 0xFE);
+        device->portDeviceOutMethod(0xBFFD, 0x12);
+        EXPECT_EQ(device->portDeviceInMethod(0xFFFD), 0xFF) << "nothing drives the bus";
+
+        const uint8_t* regs = device->getChip(chip)->getRegisters();
+        for (int reg = 0; reg < 16; reg++)
+            EXPECT_EQ(regs[reg], 0) << "R" << reg << " took a write the deselected chip drops";
+
+        Poke(device, AY_A_FINE, 0x34);
+        EXPECT_EQ(regs[AY_A_FINE], 0x34) << "a register select selects the chip again";
+        EXPECT_EQ(device->portDeviceInMethod(0xFFFD), 0x34);
+    }
+}
+
 /// A tone renders at 6/7 of its pitch at 1.5 MHz, in both output paths (HQ FIR decimation, LQ boxcar)
 TEST_F(SoundChipTurboSound_Test, TonePitchFollowsTheClock)
 {

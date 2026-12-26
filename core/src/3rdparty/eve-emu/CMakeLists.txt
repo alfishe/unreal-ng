@@ -28,6 +28,8 @@ option(EVE_BUILD_BENCHMARKS "Build eve-emu benchmarks" OFF)
 option(EVE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors in eve-emu sources" ON)
 option(EVE_BUILD_TOOLS "Build eve-emu tools (eve-replay)" ${EVE_TOP_LEVEL})
 option(EVE_SIMD "Use the NEON / SSE2 kernels (OFF: the plain C++ fallback, same results)" ON)
+set(EVE_GPU OFF CACHE STRING "Drawing on the GPU when the host asks for it (EveSetGpuDrawing): ON (the Vulkan headers and a GLSL compiler, glslc or glslangValidator, are required to build), AUTO (built when they are found, else left out), OFF; the Vulkan loader is looked for at run time")
+set_property(CACHE EVE_GPU PROPERTY STRINGS OFF ON AUTO)
 
 foreach(kind INFLATE PNG JPEG)
     if(NOT EVE_DECODER_${kind} STREQUAL "BUILTIN" AND NOT EVE_DECODER_${kind} STREQUAL "EXTERNAL")
@@ -80,6 +82,7 @@ set(EVE_SOURCES
     src/eve-timing.cpp
     src/eve-dl.cpp
     src/eve-async.cpp
+    src/eve-gpu.cpp
     src/eve-aa-table.cpp
     src/eve-raster.cpp
     src/eve-bitmap.cpp
@@ -133,6 +136,50 @@ find_package(Threads REQUIRED)
 target_link_libraries(eve-emu PUBLIC Threads::Threads)
 if(NOT EVE_SIMD)
     target_compile_definitions(eve-emu PRIVATE EVE_NO_SIMD=1)
+endif()
+
+# --- Drawing on the GPU (EVE_GPU): eve-gpu.comp compiled to SPIR-V and embedded ------------
+# AUTO without the headers or a compiler builds the library without it: EveSetGpuDrawing then returns 0 and the CPU
+# draws, as on a machine without a Vulkan loader
+string(TOUPPER "${EVE_GPU}" EVE_GPU_MODE)
+set(EVE_GPU_BUILT OFF)
+if(EVE_GPU)
+    find_package(Vulkan QUIET)
+    find_path(EVE_VULKAN_INCLUDE_DIR vulkan/vulkan.h HINTS ${Vulkan_INCLUDE_DIRS} ENV VULKAN_SDK PATH_SUFFIXES include)
+    find_program(EVE_GLSLC glslc HINTS ENV VULKAN_SDK PATH_SUFFIXES bin)
+    find_program(EVE_GLSLANG glslangValidator HINTS ENV VULKAN_SDK PATH_SUFFIXES bin)
+    set(EVE_GPU_MISSING "")
+    if(NOT EVE_VULKAN_INCLUDE_DIR)
+        set(EVE_GPU_MISSING "the Vulkan headers (vulkan/vulkan.h)")
+    elseif(EVE_GLSLC)
+        set(EVE_GPU_COMPILE ${EVE_GLSLC} --target-env=vulkan1.1 -O)
+    elseif(EVE_GLSLANG)
+        set(EVE_GPU_COMPILE ${EVE_GLSLANG} -V --target-env vulkan1.1)
+    else()
+        set(EVE_GPU_MISSING "a GLSL compiler (glslc or glslangValidator)")
+    endif()
+    if(NOT EVE_GPU_MISSING)
+        set(EVE_GPU_BUILT ON)
+    elseif(EVE_GPU_MODE STREQUAL "AUTO")
+        message(STATUS "eve-emu: drawing on the GPU left out (EVE_GPU=AUTO): ${EVE_GPU_MISSING} not found")
+    else()
+        message(FATAL_ERROR "EVE_GPU: ${EVE_GPU_MISSING} not found (EVE_GPU=AUTO builds without it)")
+    endif()
+endif()
+if(EVE_GPU_BUILT)
+    message(STATUS "eve-emu: drawing on the GPU built in (${EVE_VULKAN_INCLUDE_DIR}, ${EVE_GPU_COMPILE})")
+    set(EVE_GPU_DIR ${CMAKE_CURRENT_BINARY_DIR}/eve-gpu)
+    add_custom_command(OUTPUT ${EVE_GPU_DIR}/eve-gpu-spirv.h
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${EVE_GPU_DIR}
+        COMMAND ${EVE_GPU_COMPILE} -o ${EVE_GPU_DIR}/eve-gpu.spv ${CMAKE_CURRENT_SOURCE_DIR}/src/eve-gpu.comp
+        COMMAND ${CMAKE_COMMAND} -DINPUT=${EVE_GPU_DIR}/eve-gpu.spv -DOUTPUT=${EVE_GPU_DIR}/eve-gpu-spirv.h
+                -DNAME=kGpuSpirv -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedSpirv.cmake
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/eve-gpu.comp ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedSpirv.cmake
+        COMMENT "eve-gpu.comp -> eve-gpu-spirv.h")
+    target_sources(eve-emu PRIVATE ${EVE_GPU_DIR}/eve-gpu-spirv.h)
+    target_include_directories(eve-emu PRIVATE ${EVE_VULKAN_INCLUDE_DIR} ${EVE_GPU_DIR})
+    target_compile_definitions(eve-emu PRIVATE EVE_HAS_GPU=1)
+    target_link_libraries(eve-emu PUBLIC ${CMAKE_DL_LIBS})
 endif()
 target_compile_definitions(eve-emu PUBLIC
     EVE_HAS_BUILTIN_INFLATE=$<STREQUAL:${EVE_DECODER_INFLATE},BUILTIN>

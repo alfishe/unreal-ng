@@ -19,6 +19,7 @@
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/io/fdc/upd765.h"
+#include "emulator/io/fdc/wd1793.h"
 #include "emulator/ports/models/portdecoder_p2666.h"
 #include "emulator/ports/portdecoder.h"
 #include "emulator/sound/chips/neogs/soundchip_neogs.h"
@@ -283,6 +284,24 @@ TEST_F(DeviceState_Test, FdcReportListsControllerAndDrives)
     const std::string text = DeviceState::ToText(fdc);
     EXPECT_NE(text.find("fsm_state: S_IDLE"), std::string::npos);
     EXPECT_NE(text.find("drives:"), std::string::npos);
+}
+
+/// The status bits are decoded by the layout the chip shows: a Force Interrupt of an idle chip (TR-DOS's D0) shows the
+/// Type I bits, as after a RESTORE; it was decoded as Type II (drq, lost_data) for any command past STEP OUT
+TEST_F(DeviceState_Test, FdcStatusBitsAfterAForceInterruptOfAnIdleChipAreTypeOne)
+{
+    WD1793* wd = _context->pBetaDisk;
+    ASSERT_NE(wd, nullptr);
+    wd->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);
+
+    const StateNode fdc = DeviceState::Fdc(_context);
+    EXPECT_EQ(At(fdc, "last_command").s, "force_interrupt");
+    const StateNode& bits = At(fdc, "status_bits");
+    EXPECT_NE(bits.find("index"), nullptr);
+    EXPECT_NE(bits.find("track0"), nullptr);
+    EXPECT_NE(bits.find("head_loaded"), nullptr);
+    EXPECT_EQ(bits.find("drq"), nullptr) << "not the Type II layout";
+    EXPECT_EQ(bits.find("record_type"), nullptr);
 }
 
 /// The Pentagon 2.666 LE has no floppy controller: the report is its FPGA's WD1793 imitation on the RAM disk (the

@@ -18,6 +18,9 @@
 
 #include <eve/eve.h>
 
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 
@@ -290,7 +293,8 @@ TEST_F(Vdac2Card_Test, MonitorShowsTheFt812PictureWhileMselIsSet)
     Read32(kRegId);  // any access brings the chip to now
     // With the drawing on the renderer thread ([VDAC2] FtDrawThread, default) a frame is latched once the renderer
     // drew its last line, a little after the chip got there
-    EXPECT_TRUE(TestWait::For([&] { return Card()->LatchedFrames() >= before + 3; })) << "one latch per FT812 frame";
+    EXPECT_TRUE(TestWait::For([&] { return Card()->LatchedFrames() >= before + 3; }))
+        << "one latch per FT812 frame";
 
     std::vector<uint8_t> presented(shown.memoryBufferSize);
     ASSERT_TRUE(screen->CopyPresentedFramebuffer(presented.data(), presented.size()));
@@ -305,6 +309,95 @@ TEST_F(Vdac2Card_Test, MonitorShowsTheFt812PictureWhileMselIsSet)
     EXPECT_FALSE(Card()->IsShowing());
     EXPECT_FALSE(screen->IsExternalPictureActive());
     EXPECT_EQ(&screen->GetFramebufferDescriptor(), &screen->GetNativeFramebufferDescriptor());
+}
+
+/// [VDAC2] FtGpu: the lines the GPU draws (on the renderer thread, the default) give the CPU's picture. Where the
+/// build or the machine has no GPU for it the CPU draws and the metrics say why: the same picture either way
+TEST_F(Vdac2Card_Test, GpuDrawingShowsTheCpuPicture)
+{
+    constexpr uint32_t kFramesShown = 4;           // FT812 frames drawn with the list
+    constexpr uint32_t kDlColorBlue = 0x020000FF;  // CLEAR_COLOR_RGB(0, 0, 255)
+    constexpr uint32_t kDlColorGreen = 0x0400FF00; // COLOR_RGB(0, 255, 0)
+    constexpr uint32_t kDlBeginRects = 0x1F000009; // BEGIN(RECTS)
+    constexpr uint32_t kDlEnd = 0x21000000;        // END
+    constexpr uint32_t kSubpixels = 16;            // VERTEX2F units a pixel
+    constexpr uint32_t kVertexXShift = 15;
+    // The card's GPU device made on its own thread: tens to hundreds of milliseconds alone, seconds when many test
+    // processes share one GPU (12 at once took 7 s on the Linux build host, 2026-12-25)
+    constexpr std::chrono::milliseconds kGpuDeviceWait{30000};
+    const auto vertex = [&](uint32_t x, uint32_t y) {
+        constexpr uint32_t kDlVertex2f = 0x40000000;
+        return kDlVertex2f | ((x * kSubpixels) << kVertexXShift) | (y * kSubpixels);
+    };
+    struct Shown
+    {
+        std::vector<uint8_t> pixels;
+        Vdac2Control::FrameMetrics::GpuDraw gpu;
+    };
+    if (const char* env = std::getenv("UNREAL_VDAC2_FT_GPU"); env && *env)
+        GTEST_SKIP() << "UNREAL_VDAC2_FT_GPU overrides [VDAC2] FtGpu";
+    const auto show = [&](bool gpu) {
+        Shown out;
+        _context->config.vdac2_ft_gpu = gpu;
+        _context->config.ts_vdac = 0;
+        _decoder->reset();  // remove the card, so the next reset creates it with the setting
+        _context->config.ts_vdac = 7;
+        _decoder->reset();
+        _position = 0;
+        _z80->t = 0;
+        Screen* screen = _context->pScreen;
+        EXPECT_NE(screen, nullptr);
+        if (!screen)
+            return out;
+        Boot();
+        StartSmallScanWithSwapInterrupt();
+        const std::vector<uint32_t> list = {kDlColorBlue, kDlClear,        kDlColorGreen, kDlBeginRects,
+                                            vertex(5, 4), vertex(30, 15), kDlEnd,        kDlDisplay};
+        for (size_t i = 0; i < list.size(); ++i)
+            Write32(kRamDl + static_cast<uint32_t>(4 * i), list[i]);
+        Write32(kRegDlswap, kDlswapFrame);
+        _decoder->WriteRegister(TsConfReg::VConfig, kMsel);
+        Tick(TsConfEngine::kFrameTacts - _position);
+        Vdac2Control::FrameMetrics m;
+        if (gpu)
+        {
+            // The card's device is made on a thread of its own and the CPU draws until it is there: frames on until
+            // the GPU drew lines, or the card says why it does not
+            EXPECT_TRUE(TestWait::For(
+                [&] {
+                    Tick(kSmallFrameTacts);
+                    Read32(kRegId);
+                    Card()->CheckGpu();
+                    Card()->ReadFrameMetrics(m, false, false);
+                    return m.gpu.lines > 0 || !m.gpu.on || !m.gpu.why.empty();
+                },
+                kGpuDeviceWait))
+                << "no GPU device within " << kGpuDeviceWait.count() << " ms";
+        }
+        const uint64_t before = Card()->LatchedFrames();
+        Tick(kFramesShown * kSmallFrameTacts);
+        Read32(kRegId);  // any access brings the chip to now
+        EXPECT_TRUE(
+            TestWait::For([&] { return Card()->LatchedFrames() >= before + kFramesShown - 1; }));
+        out.pixels.resize(screen->GetFramebufferDescriptor().memoryBufferSize);
+        EXPECT_TRUE(screen->CopyPresentedFramebuffer(out.pixels.data(), out.pixels.size()));
+        Card()->CheckGpu();
+        Card()->ReadFrameMetrics(m, false, false);
+        out.gpu = m.gpu;
+        return out;
+    };
+    const Shown cpu = show(false);
+    const Shown gpu = show(true);
+    EXPECT_FALSE(cpu.gpu.wanted);
+    EXPECT_FALSE(cpu.gpu.on);
+    EXPECT_TRUE(gpu.gpu.wanted);
+    ASSERT_FALSE(cpu.pixels.empty());
+    EXPECT_TRUE(cpu.pixels == gpu.pixels) << "the GPU's picture is the CPU's";
+    if (gpu.gpu.on && gpu.gpu.why.empty())
+        EXPECT_GT(gpu.gpu.lines, 0u) << "lines drawn on the GPU (" << gpu.gpu.device << ")";
+    else
+        EXPECT_FALSE(gpu.gpu.why.empty()) << "the CPU drew: the metrics say why";
+    std::printf("[ GPU      ] %s\n", gpu.gpu.why.empty() ? gpu.gpu.device.c_str() : gpu.gpu.why.c_str());
 }
 
 /// Turbo with the drawing on the renderer thread: the frames the renderer is behind on are left undrawn (the

@@ -1,4 +1,5 @@
 // eve-emu - rotate, swizzle, CSPREAD shift, host frame buffer (spec §6.8).
+#include "eve-gpu.h"
 #include "eve-render.h"
 #include "eve-simd.h"
 
@@ -61,14 +62,25 @@ void OutputLine(EveChip& chip, uint32_t screenLine, const uint8_t* color, uint32
 {
     if (chip.framebuffer == nullptr || screenLine >= chip.heightCapacity)
         return;
-    const uint32_t swizzle = RegGet(chip, Reg::Swizzle);
-    const uint8_t* order = kSwizzleOrder[(swizzle >> kSwizzleOrderShift) & kSwizzleOrderMask];
-    const bool reverse = (swizzle & kSwizzleReverseBits) != 0;
-    const bool spread = (RegGet(chip, Reg::Cspread) & 1) != 0;
     uint32_t* row = chip.framebuffer + static_cast<size_t>(screenLine) * chip.stridePixels;
     const uint32_t count = width < chip.widthCapacity ? width : chip.widthCapacity;
+    OutputRow(row, count, color, width, mirrorX, RegGet(chip, Reg::Swizzle), (RegGet(chip, Reg::Cspread) & 1) != 0);
+}
+
+bool PlainOutput(bool mirrorX, uint32_t swizzle, bool spread)
+{
+    const uint8_t* order = kSwizzleOrder[(swizzle >> kSwizzleOrderShift) & kSwizzleOrderMask];
+    const bool reverse = (swizzle & kSwizzleReverseBits) != 0;
+    return !mirrorX && !spread && !reverse && order[0] == kRed && order[1] == kGreen && order[2] == kBlue;
+}
+
+void OutputRow(uint32_t* row, uint32_t count, const uint8_t* color, uint32_t width, bool mirrorX, uint32_t swizzle,
+               bool spread)
+{
+    const uint8_t* order = kSwizzleOrder[(swizzle >> kSwizzleOrderShift) & kSwizzleOrderMask];
+    const bool reverse = (swizzle & kSwizzleReverseBits) != 0;
     // The usual case - no mirror, no shift, pins in order: a straight conversion
-    if (!mirrorX && !spread && !reverse && order[0] == kRed && order[1] == kGreen && order[2] == kBlue)
+    if (PlainOutput(mirrorX, swizzle, spread))
     {
         Simd::RgbaToArgb(color, row, count);
         return;
@@ -154,9 +166,14 @@ void SwitchOutput(EveChip* chip, uint32_t* framebuffer, uint32_t stridePixels, u
         heightCapacity != chip->heightCapacity || on != chip->drawing)
     {
         ++chip->outputVersion; // kept lines live in the old buffer
-        if (framebuffer != chip->framebuffer || widthCapacity != chip->widthCapacity ||
-            heightCapacity != chip->heightCapacity)
-            AsyncWait(*chip);  // the renderer is done with the old buffer when this returns
+        if (framebuffer != chip->framebuffer || stridePixels != chip->stridePixels ||
+            widthCapacity != chip->widthCapacity || heightCapacity != chip->heightCapacity)
+        {
+            // The renderer, and the GPU, are done with the old buffer when this returns
+            AsyncWait(*chip);
+            AsyncFlushGpu(*chip);
+            GpuFlush(*chip);
+        }
     }
     chip->framebuffer = framebuffer;
     chip->stridePixels = stridePixels;

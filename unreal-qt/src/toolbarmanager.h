@@ -105,6 +105,11 @@ private:
     QString _remoteBrief;                    // the line before the ticking time
     QList<QPair<class QToolButton*, QAction*>> _remoteButtons;  // the bar's buttons and their actions
     QTimer* _remoteTick = nullptr;           // once a second while the bar shows a session, stopped when hidden
+    /// A bar shown for a session goes only this long after it ended without another one: a client that connects for
+    /// each command (a CLI script, an agent's tool calls) starts the next session meanwhile, and the bar's row coming
+    /// and going with every command would change the window around the picture as often
+    static constexpr int kRemoteBarLingerMs = 3000;
+    QTimer* _remoteLinger = nullptr;         // from a session's end until the bar goes; a new session stops it
     qint64 _remoteSinceMs = 0;
     void updateRemoteElapsed();
     void updateRemoteTick();

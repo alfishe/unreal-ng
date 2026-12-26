@@ -61,3 +61,28 @@ TEST_P(PortDecoderUlaPort_Test, OutToFeReachesTheBeeper)
 }
 
 INSTANTIATE_TEST_SUITE_P(StockSpectrums, PortDecoderUlaPort_Test, ::testing::Values("48K", "PLUS2A", "PLUS3"));
+
+/// The 128K machines: the ULA decodes A0 alone, the paging latch A15 = 0, A1 = 0, so an OUT to an even address of the
+/// #7FFD decode writes both (UnrealSpeccy io.cpp: the intro to Navy SEALs by rst7 writes #FC to both); an odd one
+/// pages only. Both decoders took the first match and left the border and the beeper alone
+class PortDecoderUlaPort128_Test : public PortDecoderUlaPort_Test
+{
+};
+
+TEST_P(PortDecoderUlaPort128_Test, AnEvenPagingAddressIsTheUlasWriteToo)
+{
+    Create(GetParam());
+    ASSERT_FALSE(HasFatalFailure());
+
+    _context->pPortDecoder->DecodePortOut(0x00FE, 0x00, 0x8000);
+    _context->pPortDecoder->DecodePortOut(0x7FFD, 0x13, 0x8000);  // RAM 3, ROM 1: odd, paging only
+    EXPECT_EQ(_context->emulatorState.p7FFD, 0x13);
+    EXPECT_EQ(_context->emulatorState.pFE, 0x00) << "an odd address is not the ULA's";
+
+    _context->pPortDecoder->DecodePortOut(0x7FFC, 0x15, 0x8000);  // RAM 5, ROM 1 and border 5
+    EXPECT_EQ(_context->emulatorState.p7FFD, 0x15);
+    EXPECT_EQ(_context->emulatorState.pFE, 0x15);
+    EXPECT_EQ(_context->emulatorState.border_attr, 0x05);
+}
+
+INSTANTIATE_TEST_SUITE_P(Machines128, PortDecoderUlaPort128_Test, ::testing::Values("128K", "PENTAGON", "PLUS3"));

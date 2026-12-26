@@ -25,8 +25,8 @@
 /// design.md §8): the file read into a controller of its own answers what the session answers after a load, and
 /// what the recording answered live except the facts the file does not keep (the HALT waits).
 ///
-/// Runtime justification: the synthetic phase program records 96 frames once for the suite (as ttdtimeline_test);
-/// the branch tests record 30 + 15 frames of a small loop each.
+/// Runtime justification: the synthetic phase program records 96 frames once for the suite (as ttdtimeline_test),
+/// and 12 for the machine the file is loaded into; the branch tests record 30 + 15 frames of a small loop each.
 namespace
 {
 /// Every fact of a timeline as text, for an exact comparison; @p halt false leaves out what a file cannot keep
@@ -173,20 +173,28 @@ TEST_F(TTDTimelineFile_Test, FileAnswersAsTheRecording)
     EXPECT_EQ(file.events.size(), live.events.size());
 }
 
-/// Loading the file and asking the session gives the very answer the file gave unloaded
+/// Loading the file and asking the session gives the very answer the file gave unloaded. The file is loaded into a
+/// machine of its own: loaded into the suite's, it took the live recording the other tests ask about (in a shuffled
+/// order FileAnswersAsTheRecording then found the loaded session, which does not know the HALT waits)
 TEST_F(TTDTimelineFile_Test, FileAnswersAsTheLoadedSession)
 {
     ASSERT_TRUE(_s && _s->Ok());
     ASSERT_FALSE(_file.empty());
     const ttd::TTDTimelineResult file = _s->ttd->QueryTimelineInFile(_file, Options());
     ASSERT_TRUE(file.error.empty()) << file.error;
+    // The reader's own recording is replaced by the load: the shortest the program records (3 frames a phase)
+    constexpr unsigned kReaderPhaseFrames = 3;
+    constexpr unsigned kReaderCycles = 1;
+    const std::unique_ptr<ttd::bench::TimelineSession> reader =
+        ttd::bench::RecordTimelineProgram(kReaderPhaseFrames, kReaderCycles);
+    ASSERT_TRUE(reader && reader->Ok());
     std::string err;
-    ASSERT_TRUE(_s->ttd->DeserializeSessionFile(_file, err)) << err;
-    const ttd::TTDTimelineResult loaded = _s->ttd->QueryTimeline(Options());
+    ASSERT_TRUE(reader->ttd->DeserializeSessionFile(_file, err)) << err;
+    const ttd::TTDTimelineResult loaded = reader->ttd->QueryTimeline(Options());
     ASSERT_TRUE(loaded.error.empty()) << loaded.error;
     EXPECT_EQ(DumpTimeline(file), DumpTimeline(loaded));
     // The defaults (phases only) too
-    EXPECT_EQ(DumpTimeline(_s->ttd->QueryTimelineInFile(_file, {})), DumpTimeline(_s->ttd->QueryTimeline({})));
+    EXPECT_EQ(DumpTimeline(reader->ttd->QueryTimelineInFile(_file, {})), DumpTimeline(reader->ttd->QueryTimeline({})));
 }
 
 /// A reader with no machine of the recorded model has no port map: `ports` is missing with the reason, the rest is

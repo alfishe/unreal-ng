@@ -181,6 +181,7 @@ ToolBarManager::ToolBarManager(MainWindow* mainWindow, MenuManager* menuManager,
     _dismissAction = new QAction(tr("Dismiss"), this);
     connect(_dismissAction, &QAction::triggered, this, [this]() {
         _remoteDismissed = true;
+        _remoteLinger->stop();
         setRemoteBarShown(false);
     });
 
@@ -198,6 +199,11 @@ ToolBarManager::ToolBarManager(MainWindow* mainWindow, MenuManager* menuManager,
     _remoteTick = new QTimer(this);
     _remoteTick->setInterval(1000);
     connect(_remoteTick, &QTimer::timeout, this, &ToolBarManager::updateRemoteElapsed);
+    _remoteLinger = new QTimer(this);
+    _remoteLinger->setSingleShot(true);
+    _remoteLinger->setInterval(kRemoteBarLingerMs);
+    // No session came back meanwhile (one would have stopped it) and nothing else keeps the bar
+    connect(_remoteLinger, &QTimer::timeout, this, [this]() { setRemoteBarShown(false); });
     // The tick runs only while the bar is seen: hidden (the session ended, dismissed, the window closing) stops it
     connect(_remoteBar, &QToolBar::visibilityChanged, this, &ToolBarManager::updateRemoteTick);
     mainWindow->addToolBarBreak(Qt::TopToolBarArea);
@@ -253,7 +259,15 @@ void ToolBarManager::setRemoteControl(bool active, const QString& brief, const Q
     _dismissAction->setVisible(!active);
     for (const auto& [button, action] : _remoteButtons)
         button->setVisible(action->isVisible());
-    setRemoteBarShown(active || (cooldowns && !_takenBackFrom.isEmpty() && !_remoteDismissed));
+    const bool shown = active || (cooldowns && !_takenBackFrom.isEmpty() && !_remoteDismissed);
+    // A session ended: the bar stays for kRemoteBarLingerMs (another refresh meanwhile does not extend it)
+    if (shown || _remoteBar->isHidden())
+    {
+        _remoteLinger->stop();
+        setRemoteBarShown(shown);
+    }
+    else if (!_remoteLinger->isActive())
+        _remoteLinger->start();
     updateRemoteElapsed();
     updateRemoteTick();
 }

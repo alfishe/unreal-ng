@@ -20,6 +20,7 @@
 
 #include "common/filehelper.h"
 #include "common/modulelogger.h"
+#include "common/threadhelper.h"
 #include "debugger/waits/pollmonitor.h"
 #include "emulator/cpu/core.h"
 #include "emulator/memory/memory.h"
@@ -77,8 +78,10 @@ EveHostCard::EveHostCard(EmulatorContext* context, std::function<uint32_t()> ras
         uint32_t threads = _params.drawThreads;
         if (threads == 0)
             threads = std::clamp<uint32_t>(std::thread::hardware_concurrency() / 2, 1, 4);
+        EveSetThreadStart(_chip, &EveHostCard::OnLibraryThread, nullptr);  // before any of them starts
         EveSetDrawThreads(_chip, threads);
         _drawThreads = threads;
+        ConfigureGpu();
         _chipFrames = EveCompletedFrames(_chip);
         SetLineBudgetMargin(_params.lineBudgetMargin);
         EveSetLineBudgetMargin(_chip, _lineBudgetMargin.load());
@@ -207,6 +210,11 @@ void EveHostCard::OnFrameEnd()
             EveFramesBarrierTo(_chip, _frameEndsAtLastEnd);
         _frameEndsAtLastEnd = queued;
     }
+    if (_gpu.load() && ++_gpuCheckFrames >= kGpuCheckFrames)
+    {
+        _gpuCheckFrames = 0;
+        CheckGpu();
+    }
 }
 
 void EveHostCard::SettleFrames(void* card)
@@ -271,6 +279,8 @@ void EveHostCard::AdvanceTo(uint64_t absoluteRaster)
         _dropWhenBehind = !_dropWhenBehind;
         EveSetFrameDrop(_chip, _dropWhenBehind ? EVE_DROP_WHEN_BEHIND : EVE_DRAW_EVERY_FRAME);
     }
+    if (_gpu.load() != GpuWanted())
+        ConfigureGpu();
     if (_async)
         StampNextFrame();
 
@@ -614,6 +624,8 @@ void EveHostCard::OnChipFrame()
         // The frame a capture started in is recorded as not drawn: the lines above the start were drawn before the
         // saved state (or not at all), so a replay from that state cannot draw them
         const bool drawn = _drawing && !_captureInFlight;
+        if (drawn)
+            TakeGpuLines();
         _capture.Frame(EveTotalClocks(_chip), _chipFrames, drawn, _pictureWidth, _pictureHeight,
                        drawn ? Vdac2Capture::HashPicture(_chipFrame.data(), _chipFrame.size()) : 0);
     }
@@ -639,6 +651,7 @@ void EveHostCard::OnChipFrame()
 
     // Not from a throwaway TTD replay (it composes a position's picture and publishes it itself): a latch there
     // would push frames nobody asked to see into the present queue, as MainLoop's native latch gate explains
+    TakeGpuLines();
     PresentPicture();
     _latchedFrames++;
     if (_measureAlways.load())
@@ -688,6 +701,71 @@ void EveHostCard::ConfigureAsync()
     _frameEndsAtLastEnd = 0;  // the renderer's counts start again
     if (Screen* screen = _context ? _context->pScreen : nullptr)
         screen->SetExternalSettle(want ? &EveHostCard::SettleFrames : nullptr, this);
+}
+
+bool EveHostCard::GpuWanted() const
+{
+    return _params.gpu && _chip && _gpuUnavailable.empty() && !_measureAlways.load();
+}
+
+void EveHostCard::ConfigureGpu()
+{
+    const bool want = GpuWanted();
+    const bool on = EveSetGpuDrawing(_chip, want ? 1 : 0) != 0;
+    if (want && !on)
+    {
+        // No GPU drawing in this build, on this machine or for this chip: the CPU draws, as with FtGpu=0
+        const std::string why = EveLastError();
+        {
+            std::lock_guard<std::mutex> lock(_gpuStatsLock);
+            _gpuUnavailable = why;
+        }
+        MLOGINFO("%s: the FT812 draws on the CPU: %s", _params.name, why.c_str());
+    }
+    else if (on && !_gpu.load() && !_gpuDeviceLogged)
+        MLOGINFO("%s: the FT812 draws on the GPU where it can (FtGpu)", _params.name);
+    _gpu.store(on);
+}
+
+void EveHostCard::TakeGpuLines()
+{
+    if (_gpu.load() && !_async)
+        EveDrawingBarrier(_chip);
+}
+
+void EveHostCard::CheckGpu()
+{
+    if (!_chip)
+        return;
+    EveGpuDrawingStats stats{};
+    EveGetGpuDrawingStats(_chip, &stats);
+    {
+        std::lock_guard<std::mutex> lock(_gpuStatsLock);
+        _gpuStats.device = stats.device;
+        _gpuStats.lines = stats.lines;
+        _gpuStats.linesRead = stats.linesRead;
+        _gpuStats.pages = stats.pages;
+        _gpuStats.submissions = stats.submissions;
+        _gpuStats.waitNs = stats.waitNs;
+        _gpuStats.why = stats.failure;
+    }
+    if (!_gpuDeviceLogged && stats.device[0])
+    {
+        _gpuDeviceLogged = true;
+        MLOGINFO("%s: the FT812's GPU: %s", _params.name, stats.device);
+    }
+    if (!_gpuFailureLogged && stats.failure[0])
+    {
+        _gpuFailureLogged = true;
+        MLOGWARNING("%s: the FT812's GPU failed (%s): the CPU draws", _params.name, stats.failure);
+    }
+}
+
+void EveHostCard::OnLibraryThread(void*, const char* role)
+{
+    const std::string name = std::string("FT812 ") + role;  // at most 15 characters (Linux): "FT812 renderer"
+    ThreadHelper::setThreadName(name.c_str());
+    ThreadHelper::setSupportingPriority();
 }
 
 void EveHostCard::OnRendererFrame(void* user, uint64_t frame, int drawn)
@@ -830,6 +908,17 @@ void EveHostCard::ReadFrameMetrics(Vdac2Control::FrameMetrics& out, bool withLin
         out.host.maxLineNs.resize(EveGetHostDrawMaxLines(_chip, out.host.maxLineNs.data(), out.host.maxLineNs.size()));
     }
     out.host.lineNs = std::move(lineNs);
+    {
+        // A copy (CheckGpu): this may run on the renderer thread (KeepPresentedMetrics), which must not wait for itself
+        std::lock_guard<std::mutex> lock(_gpuStatsLock);
+        out.gpu = _gpuStats;
+        if (!_gpuUnavailable.empty())
+            out.gpu.why = _gpuUnavailable;
+    }
+    out.gpu.wanted = _params.gpu;
+    out.gpu.on = _gpu.load();
+    if (out.gpu.why.empty() && _params.gpu && _measureAlways.load())
+        out.gpu.why = "measuring every frame: the CPU draws (it measures the line costs)";
     if (!inFlight)
         return;
     Synchronize();
@@ -1491,6 +1580,7 @@ void EveHostCard::StopDisplayLog() {}
 void EveHostCard::SetLineBudgetMargin(uint32_t percent) { _lineBudgetMargin.store(percent > 50 ? 50 : percent); }
 void EveHostCard::SetMeasureAlways(bool on) { _measureAlways.store(on); }
 void EveHostCard::ReadFrameMetrics(Vdac2Control::FrameMetrics& out, bool, bool) { out = Vdac2Control::FrameMetrics{}; }
+void EveHostCard::CheckGpu() {}
 bool EveHostCard::PresentedFrameMetrics(Vdac2Control::FrameMetrics&) const { return false; }
 void EveHostCard::select(bool) {}
 uint8_t EveHostCard::exchange(uint8_t) { return 0xFF; }

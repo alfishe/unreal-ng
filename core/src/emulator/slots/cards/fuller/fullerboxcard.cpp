@@ -211,6 +211,8 @@ void FullerBoxCard::portDeviceOutMethod(uint16_t port, uint8_t value)
             _chip->setRegister(value);
             break;
         case kPortData & 0xE0:
+            if (!_chip->isSelected())
+                break;  // a select of #10-#FF deselected the chip: the write is dropped
             AdvanceTo(Now());  // the generators run with the old value up to the write
             _chip->writeCurrentRegister(value);
             if (_context && _context->chipRegisterWatch) [[unlikely]]
@@ -234,7 +236,7 @@ uint8_t FullerBoxCard::Peek(uint16_t port, bool& drives) const
     switch (port & 0x00E0)
     {
         case kPortSelect & 0xE0:
-            return _chip->readRegisterOnBus(_chip->getCurrentRegisterIndex());
+            return _chip->isSelected() ? _chip->readRegisterOnBus(_chip->getCurrentRegisterIndex()) : 0xFF;
         case kPortStick & 0xE0:
             return StickByte(_context && _context->pControllerManager ? _context->pControllerManager->OwnedState(this)
                                                                        : 0);

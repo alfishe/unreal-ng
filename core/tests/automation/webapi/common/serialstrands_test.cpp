@@ -19,6 +19,14 @@
 
 using namespace std::chrono_literals;
 
+namespace
+{
+/// The bound of every wait here: each one waits for strand threads to start, run and end, and on Windows that churn is
+/// slow (MinGW full suite: a run of 30 items took 2.6 s with the waits scaled, beyond the 2 s default, and failed as
+/// "lost" without). A hang guard: a passing run never comes near it
+constexpr std::chrono::milliseconds kThreadChurn = 30s;
+}  // namespace
+
 TEST(SerialStrands_Test, OneKeyRunsInTheOrderQueued)
 {
     SerialStrands strands(5ms);
@@ -31,7 +39,7 @@ TEST(SerialStrands_Test, OneKeyRunsInTheOrderQueued)
             order.push_back(i);  // one strand: never two items at once
             done.fetch_add(1);
         });
-    ASSERT_TRUE(TestWait::ForAtLeast(done, kItems));
+    ASSERT_TRUE(TestWait::ForAtLeast(done, kItems, kThreadChurn));
     for (int i = 0; i < kItems; ++i)
         ASSERT_EQ(order[i], i) << "item " << i;
 }
@@ -53,11 +61,11 @@ TEST(SerialStrands_Test, AnotherKeyRunsWhileOneWaits)
     for (int i = 0; i < 100; ++i)
         strands.Run("emu-b", [&]() { otherDone.fetch_add(1); });
 
-    ASSERT_TRUE(TestWait::ForAtLeast(blockedStarted, 1));
-    EXPECT_TRUE(TestWait::ForAtLeast(otherDone, 100)) << "emu-b waited for emu-a";
+    ASSERT_TRUE(TestWait::ForAtLeast(blockedStarted, 1, kThreadChurn));
+    EXPECT_TRUE(TestWait::ForAtLeast(otherDone, 100, kThreadChurn)) << "emu-b waited for emu-a";
     EXPECT_EQ(behindDone.load(), 0) << "emu-a's second call overtook its first";
     release.set_value();
-    EXPECT_TRUE(TestWait::ForAtLeast(behindDone, 1));
+    EXPECT_TRUE(TestWait::ForAtLeast(behindDone, 1, kThreadChurn));
     EXPECT_EQ(blockedDone.load(), 1);
 }
 
@@ -69,13 +77,13 @@ TEST(SerialStrands_Test, ThreadsEndWhenIdleAndComeBack)
     for (int k = 0; k < kKeys; ++k)
         for (int i = 0; i < 10; ++i)
             strands.Run("emu-" + std::to_string(k), [&]() { done.fetch_add(1); });
-    ASSERT_TRUE(TestWait::ForAtLeast(done, kKeys * 10));
-    EXPECT_TRUE(TestWait::For([&]() { return strands.ActiveStrands() == 0; })) << strands.ActiveStrands() << " left";
+    ASSERT_TRUE(TestWait::ForAtLeast(done, kKeys * 10, kThreadChurn));
+    EXPECT_TRUE(TestWait::For([&]() { return strands.ActiveStrands() == 0; }, kThreadChurn)) << strands.ActiveStrands() << " left";
 
     // A key whose strand ended gets a new one
     strands.Run("emu-0", [&]() { done.fetch_add(1); });
-    EXPECT_TRUE(TestWait::ForAtLeast(done, kKeys * 10 + 1));
-    EXPECT_TRUE(TestWait::For([&]() { return strands.ActiveStrands() == 0; }));
+    EXPECT_TRUE(TestWait::ForAtLeast(done, kKeys * 10 + 1, kThreadChurn));
+    EXPECT_TRUE(TestWait::For([&]() { return strands.ActiveStrands() == 0; }, kThreadChurn));
 }
 
 TEST(SerialStrands_Test, WhatTheWorkCapturedGoesOnceItRan)
@@ -87,8 +95,8 @@ TEST(SerialStrands_Test, WhatTheWorkCapturedGoesOnceItRan)
     std::atomic<int> done{0};
     for (int i = 0; i < 100; ++i)
         strands.Run("emu", [token, &done]() { done.fetch_add(1); });
-    ASSERT_TRUE(TestWait::ForAtLeast(done, 100));
-    EXPECT_TRUE(TestWait::For([&]() { return token.use_count() == 1; })) << token.use_count() - 1 << " copies held";
+    ASSERT_TRUE(TestWait::ForAtLeast(done, 100, kThreadChurn));
+    EXPECT_TRUE(TestWait::For([&]() { return token.use_count() == 1; }, kThreadChurn)) << token.use_count() - 1 << " copies held";
     EXPECT_EQ(strands.ActiveStrands(), 1u);
 }
 
@@ -107,7 +115,7 @@ TEST(SerialStrands_Test, TheDestructorRunsWhatIsQueuedAndJoins)
         });
         for (int i = 0; i < 50; ++i)
             strands.Run(i % 2 ? "emu" : "other", [&, token]() { done.fetch_add(1); });
-        ASSERT_TRUE(TestWait::ForAtLeast(started, 1));
+        ASSERT_TRUE(TestWait::ForAtLeast(started, 1, kThreadChurn));
         go.store(true);
     }
     EXPECT_EQ(done.load(), 51) << "each queued item answers its caller";
@@ -138,7 +146,7 @@ TEST(SerialStrands_Test, RunRacingTheIdleExitLosesNothing)
             std::this_thread::yield();
         }
     });
-    ASSERT_TRUE(TestWait::For([&]() { return otherStarted.load(); }));
+    ASSERT_TRUE(TestWait::For([&]() { return otherStarted.load(); }, kThreadChurn));
     std::atomic<int> mineDone{0};
     int left = 0;
     for (int i = 0; i < kMine; ++i)
@@ -146,7 +154,7 @@ TEST(SerialStrands_Test, RunRacingTheIdleExitLosesNothing)
         if (i % 2 == 0)
         {
             hold.store(true);
-            if (TestWait::For([&]() { return strands.ActiveStrands() == 0; }))
+            if (TestWait::For([&]() { return strands.ActiveStrands() == 0; }, kThreadChurn))
                 ++left;
             hold.store(false);
         }
@@ -154,7 +162,7 @@ TEST(SerialStrands_Test, RunRacingTheIdleExitLosesNothing)
             done.fetch_add(1);
             mineDone.fetch_add(1);
         });
-        if (!TestWait::ForAtLeast(mineDone, i + 1))
+        if (!TestWait::ForAtLeast(mineDone, i + 1, kThreadChurn))
         {
             mineFinished.store(true);
             other.join();
@@ -164,9 +172,9 @@ TEST(SerialStrands_Test, RunRacingTheIdleExitLosesNothing)
     mineFinished.store(true);
     other.join();
     const int total = kMine + otherQueued.load();
-    EXPECT_TRUE(TestWait::ForAtLeast(done, total)) << done.load() << " of " << total;
+    EXPECT_TRUE(TestWait::ForAtLeast(done, total, kThreadChurn)) << done.load() << " of " << total;
     EXPECT_EQ(done.load(), total) << "an item ran twice";
-    EXPECT_TRUE(TestWait::For([&]() { return strands.ActiveStrands() == 0; }));
+    EXPECT_TRUE(TestWait::For([&]() { return strands.ActiveStrands() == 0; }, kThreadChurn));
     EXPECT_EQ(left, kMine / 2) << "the strand stayed with its queue empty";
     EXPECT_GT(otherQueued.load(), 0);
 }

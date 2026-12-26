@@ -208,6 +208,10 @@ void PortDecoder_Spectrum128::DecodePortOut(uint16_t port, uint8_t value, uint16
     if (isPort_7FFD)
     {
         Port_7FFD_Out(port, value, pc);
+        // The ULA decodes A0 alone: an even address of the #7FFD decode (#7FFC) is its write too
+        // (UnrealSpeccy io.cpp: the intro to Navy SEALs by rst7 writes #FC to both)
+        if (IsPort_FE(port))
+            Default_Port_FE_Out(port, value, pc);
         disp.decodedPort = 0x7FFD;
         disp.wasDecoded = true;
         disp.wasHandledInline = true;

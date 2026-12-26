@@ -420,8 +420,12 @@ protected:
     NoiseGenerator _noiseGenerator;
     EnvelopeGenerator _envelopeGenerator;
 
-    // Currently selected register (value of #BFFD)
+    // Register address latch (DA3-DA0 of the last select that matched the chip select)
     uint8_t _currentRegister;
+
+    // Chip select: a select (#FFFD) with any of DA7-DA4 set deselects the chip until the next select of #00-#0F;
+    // /RESET does not change it (AY die model, GI and Yamaha data sheets; docs/sound/ay-8910-emulation.md)
+    bool _selected = true;
 
     // Current AY tick
     size_t _tick;
@@ -559,10 +563,14 @@ public:
     void setVolume(uint8_t volume, uint8_t channel);
 
     // Emulate physical interface with ports #BFFD, #FFFD
+    /// Register select (#FFFD): #00-#0F selects that register, #10-#FF deselects the chip (isSelected)
     void setRegister(uint8_t regAddr);
-    /// What the CPU reads for the selected register (readRegisterOnBus)
+    /// What the CPU reads for the selected register (readRegisterOnBus); #FF (nothing drives the bus) while deselected
     uint8_t readCurrentRegister();
+    /// Data write (#BFFD) to the selected register; dropped while deselected
     void writeCurrentRegister(uint8_t value);
+    /// False after a select of #10-#FF: reads float, data writes are dropped
+    bool isSelected() const { return _selected; }
 
     /// The value a bus read of register regAddr returns (IN #FFFD, the YM2203 data read).
     /// An I/O port in input mode (R7 bit 6 for R14 / port A, bit 7 for R15 / port B, 0 = input)

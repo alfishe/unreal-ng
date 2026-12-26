@@ -12,6 +12,10 @@
 /// |             | (cadenced playback only, not turbo)  |                          | CAP_SYS_NICE)      |                    |
 /// | Interactive | per-frame hand-off to the UI         | QoS USER_INTERACTIVE     | default            | default            |
 /// |             | (MessageCenter worker)               |                          |                    |                    |
+/// | Supporting  | threads the emulation waits for each | QoS USER_INITIATED       | default            | default            |
+/// |             | frame that yield to the GUI thread   |                          |                    |                    |
+/// |             | presenting the picture (the FT812's  |                          |                    |                    |
+/// |             | renderer and line workers)           |                          |                    |                    |
 /// | Normal      | everything else: other instances,    | timeshare, default QoS   | default            | NORMAL             |
 /// |             | turbo, automation, encoders, tests   |                          |                    |                    |
 ///
@@ -45,6 +49,14 @@ public:
    /// Mark the CALLING thread latency-sensitive but not real-time (the
    /// Interactive role above). Best effort, never fatal
    static void setInteractivePriority();
+
+   /// Mark the CALLING thread as one the emulation waits for that yields to
+   /// the GUI thread (the Supporting role above): above default work, so a
+   /// parallel build does not delay it tens of milliseconds, below the main
+   /// thread that presents the picture. As Interactive, four FT812 drawing
+   /// threads took the main thread's turns on a busy host: the sound held,
+   /// the frames came late more often. Best effort, never fatal
+   static void setSupportingPriority();
 
    /// Restore the CALLING thread to default (timeshare) scheduling
    static void setNormalPriority();
