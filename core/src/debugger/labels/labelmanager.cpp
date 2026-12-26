@@ -359,6 +359,16 @@ std::string LabelManager::CodeWhereOnPage(uint16_t address, bool rom, uint16_t p
     return "";
 }
 
+std::string LabelManager::CodeWhereOnPhysPage(uint16_t address, uint32_t physPage, uint16_t maxBack) const
+{
+    constexpr uint32_t kRomBase = MAX_RAM_PAGES + MAX_CACHE_PAGES + MAX_MISC_PAGES;
+    if (physPage < MAX_RAM_PAGES)
+        return CodeWhereOnPage(address, false, static_cast<uint16_t>(physPage), maxBack);
+    if (physPage >= kRomBase)
+        return CodeWhereOnPage(address, true, static_cast<uint16_t>(physPage - kRomBase), maxBack);
+    return "";
+}
+
 std::vector<std::shared_ptr<Label>> LabelManager::GetAllLabelsAtAddress(uint16_t address) const
 {
     std::vector<std::shared_ptr<Label>> result;

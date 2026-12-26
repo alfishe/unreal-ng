@@ -732,17 +732,7 @@ std::string InstructionsText(Emulator& emulator, ProfileAnalyzer& analyzer, cons
                           static_cast<double>(c->dramWrites) / count, static_cast<double>(c->cacheHits) / count);
             out << line;
         }
-        std::string where;
-        if (labels)
-        {
-            const bool rom = c->page >= MAX_RAM_PAGES + MAX_CACHE_PAGES + MAX_MISC_PAGES;
-            const bool ram = c->page < MAX_RAM_PAGES;
-            if (rom || ram)
-                where = labels->CodeWhereOnPage(c->address, rom,
-                                                static_cast<uint16_t>(rom ? c->page - (MAX_RAM_PAGES + MAX_CACHE_PAGES +
-                                                                                       MAX_MISC_PAGES)
-                                                                          : c->page));
-        }
+        const std::string where = labels ? labels->CodeWhereOnPhysPage(c->address, c->page) : std::string();
         out << (where.empty() ? "" : "  " + where) << "\n";
     }
     return out.str();

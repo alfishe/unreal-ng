@@ -17,10 +17,17 @@
 ///     reads   80  80  80  00 ...work... 00 ...work... 80  80  00     (one PC, a 41 T loop)
 ///     wait      ==========                              ======
 ///
+/// A reading instruction is a site with its callers: the innermost kCallers calls (CALL / RST) open when it read,
+/// from a shadow call stack the monitor keeps from the CPU's calls and returns (Z80::AddFlowHook) while it is on. A
+/// status read inside a shared routine (the SPI transfer every FT812 read goes through) then tells apart the loops that
+/// call it, and the report names them. The stack follows the stack slots, so a routine left by a jump, an SP reload
+/// or an interrupt's return drops the frames it abandoned; the calls open when the monitor starts are not known.
+///
 /// Time is the CPU's monotonic T-state count (EmulatorState::cpu_t_states + Z80::t). The total per frame counts each
 /// T-state once when two statuses are polled in one loop (the per-status numbers each count their own).
 ///
-/// Cost: off, the sources test one pointer (EmulatorContext::pPollMonitor); on, a locked map update per read.
+/// Cost: off, the sources test one pointer (EmulatorContext::pPollMonitor) and no flow hook listens; on, a locked map
+/// update per read and a few stores per CALL / RST / RET.
 /// The emulation thread reports, any thread reads (Snapshot).
 
 #include <cstdint>
@@ -43,6 +50,8 @@ enum class PollSource : uint8_t
 const char* PollSourceName(PollSource source);
 
 class EmulatorContext;
+class Memory;
+class Z80;
 
 /// A source's report (behind its `if (context->pPollMonitor)` test): the time and the PC from the main CPU, nothing
 /// during a time travel replay (it re-runs time already counted) or while the source is off. `pc` < 0: the
@@ -55,6 +64,8 @@ public:
     static constexpr uint32_t kDefaultMaxGap = 4096;  ///< CPU T-states between two reads of one poll loop
     static constexpr size_t kTopPcs = 8;
     static constexpr size_t kMaxKeys = 4096;          ///< statuses tracked; reads of more are counted, not split
+    static constexpr size_t kCallers = 3;             ///< the callers a site keeps, innermost first
+    static constexpr size_t kMaxFrames = 64;          ///< the shadow call stack's depth (the outermost dropped)
 
     /// A port the user watches: (port & mask) == (value & mask)
     struct PortRule
@@ -72,11 +83,20 @@ public:
         std::vector<PortRule> ports;
     };
 
-    /// A reading instruction of a status
+    /// A call open at a read: the CALL / RST instruction's address and the physical page it ran from
+    struct Caller
+    {
+        uint16_t pc = 0;
+        uint32_t page = 0;
+        bool operator==(const Caller& other) const { return pc == other.pc && page == other.page; }
+    };
+
+    /// A reading instruction of a status, with its callers
     struct PcView
     {
         uint16_t pc = 0;
         uint32_t page = 0;     ///< the physical page the instruction ran from (Memory::ExecPhysOffset >> 14)
+        std::vector<Caller> callers;  ///< innermost first, kCallers at most; none: called before the monitor started
         uint64_t count = 0;    ///< its reads that ended a wait interval
         uint32_t loopT = 0;    ///< the shortest interval between two of its reads (the poll loop's period); 0: none
     };
@@ -110,9 +130,12 @@ public:
         std::vector<KeyView> keys;   ///< most wait first
     };
 
-    /// Off -> on: the counters start from zero. The caller holds the CPU (Emulator::CpuHold)
-    void Start(const Settings& settings);
+    /// Off -> on: the counters start from zero; `cpu` (may be null) gives the callers, `memory` their pages. The
+    /// caller holds the CPU (Emulator::CpuHold)
+    void Start(const Settings& settings, Z80* cpu = nullptr, Memory* memory = nullptr);
+    /// The CPU held too: the flow hook goes
     void Stop();
+    ~PollMonitor();
     /// Forget the counters; stays on or off
     void Clear();
     bool IsOn() const { return _on; }
@@ -127,13 +150,40 @@ public:
     /// A frame of `frameT` CPU T-states closed (Core::AdjustFrameCounters)
     void FrameEnd(uint64_t frameT);
 
+    /// The shadow call stack (the flow hook; the emulation thread): a CALL / RST at `at` pushed its return address
+    /// to `slot`; a return popped the one at `slot`
+    void Call(uint16_t at, uint16_t slot);
+    void Return(uint16_t slot);
+    /// Its open calls (tests)
+    size_t Depth() const { return _depth; }
+
     Snapshot GetSnapshot() const;
 
 private:
+    /// A reading instruction and its callers: a site's identity
+    struct Site
+    {
+        uint16_t pc = 0;
+        uint8_t depth = 0;
+        uint32_t page = 0;
+        Caller callers[kCallers]{};
+        bool operator==(const Site& other) const;
+    };
+    struct SiteHash
+    {
+        size_t operator()(const Site& site) const;
+    };
+
     struct PcState
     {
         uint64_t count = 0;
         uint32_t loopT = UINT32_MAX;
+    };
+
+    struct Frame
+    {
+        uint16_t slot = 0;
+        Caller caller;
     };
 
     struct KeyState
@@ -148,21 +198,24 @@ private:
         uint64_t lastTime = 0;
         uint32_t lastValue = 0;
         uint32_t prevValue = 0;
-        uint64_t lastPc = 0;  ///< (page << 16) | pc of the last read
+        Site lastSite;        ///< the last read's
         uint8_t history = 0;  ///< reads seen since the chain started (saturates at 2)
         /// A chain's first interval that saw a change: wait if the status then holds or the loop ends (a poll of two
         /// reads), none if it changes again (a value that changes at every read)
         bool pending = false;
         uint64_t pendingFrom = 0;
         uint64_t pendingGap = 0;
-        uint64_t pendingWhere = 0;
-        std::unordered_map<uint64_t, PcState> pcs;  ///< by (page << 16) | pc
+        Site pendingSite;
+        std::unordered_map<Site, PcState, SiteHash> pcs;
     };
 
     void ResetCounters();
     /// An interval of `key` that is wait: its counters and the total (each T-state once over all statuses)
     void Book(KeyState& key, PcState& site, uint64_t from, uint64_t gap);
     void ConfirmPending(KeyState& key);
+    /// The read's site: `pc` on `page` with the innermost open calls
+    Site SiteOf(uint16_t pc, uint32_t page) const;
+    void Unhook();
 
     mutable std::mutex _mutex;
     bool _on = false;
@@ -177,4 +230,10 @@ private:
     uint64_t _lastFrameT = 0;
     uint64_t _reads = 0;
     uint64_t _untracked = 0;
+
+    // The shadow call stack: the emulation thread's only (the flow hook, Read); reset with the CPU held (Start)
+    Z80* _cpu = nullptr;
+    Memory* _memory = nullptr;
+    Frame _stack[kMaxFrames]{};
+    size_t _depth = 0;
 };

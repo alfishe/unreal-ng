@@ -132,9 +132,10 @@ std::string PageName(uint32_t page)
     return "ROM " + std::to_string(page - MAX_RAM_PAGES - MAX_CACHE_PAGES - MAX_MISC_PAGES);
 }
 
-std::string WhereText(LabelManager* labels, uint16_t address)
+/// The label of a PC that ran from `page` (a label of another page, a ROM's for RAM paged in at #0000, is none)
+std::string WhereText(LabelManager* labels, uint16_t address, uint32_t page)
 {
-    return labels ? labels->CodeWhere(address) : std::string();
+    return labels ? labels->CodeWhereOnPhysPage(address, page) : std::string();
 }
 
 const char* Tracking(EmulatorContext& context)
@@ -358,7 +359,7 @@ Reply Report(const Parts& p, Emulator& emulator, const Options& options)
     for (size_t i = snapshot.events.size() - shown; i < snapshot.events.size(); ++i)
     {
         const interrupts::Event& e = snapshot.events[i];
-        const std::string label = WhereText(labels, e.pc);
+        const std::string label = WhereText(labels, e.pc, e.page);
         StateNode n = StateNode::Object();
         n["index"] = e.index;
         n["kind"] = interrupts::EventKindName(e.kind);
@@ -407,7 +408,7 @@ Reply Report(const Parts& p, Emulator& emulator, const Options& options)
     for (size_t i = 0; i < places; ++i)
     {
         const interrupts::Bucket& b = snapshot.buckets[i];
-        const std::string label = WhereText(labels, b.pc);
+        const std::string label = WhereText(labels, b.pc, b.page);
         StateNode n = StateNode::Object();
         n["pc"] = Hex4(b.pc);
         n["page"] = static_cast<uint64_t>(b.page);

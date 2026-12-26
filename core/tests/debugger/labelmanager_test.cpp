@@ -188,6 +188,14 @@ TEST_F(LabelManager_test, CodeWhereOnPageTakesOnlyTheLabelsOfThatPage)
     EXPECT_EQ(_labelManager->CodeWhereOnPage(0xC1F1, false, 13), "") << "another page at #C000";
     EXPECT_EQ(_labelManager->CodeWhereOnPage(0x8004, false, 2), "Main+4");
     EXPECT_EQ(_labelManager->CodeWhere(0x0C14), "PO_TABLE") << "CodeWhere goes by the address alone";
+
+    // The page as the debugger records a PC's (Memory::ExecPhysOffset >> 14): RAM pages, cache, misc, then ROM
+    constexpr uint32_t kRom0 = MAX_RAM_PAGES + MAX_CACHE_PAGES + MAX_MISC_PAGES;
+    EXPECT_EQ(_labelManager->CodeWhereOnPhysPage(0x0C14, kRom0 + 1), "PO_TABLE");
+    EXPECT_EQ(_labelManager->CodeWhereOnPhysPage(0x0C14, 8), "") << "RAM page 8 at #0000 (irq, peephole, waits)";
+    EXPECT_EQ(_labelManager->CodeWhereOnPhysPage(0xC1F1, 12), "Mixer+241");
+    EXPECT_EQ(_labelManager->CodeWhereOnPhysPage(0xC1F1, 13), "");
+    EXPECT_EQ(_labelManager->CodeWhereOnPhysPage(0x8004, MAX_RAM_PAGES), "") << "a cache page: no label names it";
 }
 
 TEST_F(LabelManager_test, AddAndGetLabel)

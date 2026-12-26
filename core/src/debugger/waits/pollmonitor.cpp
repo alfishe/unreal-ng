@@ -39,11 +39,41 @@ void ReportPollRead(EmulatorContext& context, PollSource source, uint32_t addres
     monitor->Read(source, address, value, at, page, now);
 }
 
-void PollMonitor::Start(const Settings& settings)
+namespace
+{
+void OnFlow(void* context, Z80*, Z80::FlowEvent event, uint16_t, uint16_t slot, uint16_t ret)
+{
+    auto* monitor = static_cast<PollMonitor*>(context);
+    switch (event)
+    {
+        case Z80::FlowEvent::Call:
+            monitor->Call(static_cast<uint16_t>(ret - 3), slot);  // CALL nn, CALL cc,nn: 3 bytes
+            break;
+        case Z80::FlowEvent::Rst:
+            monitor->Call(static_cast<uint16_t>(ret - 1), slot);
+            break;
+        case Z80::FlowEvent::Ret:
+            monitor->Return(slot);
+            break;
+    }
+}
+}  // namespace
+
+PollMonitor::~PollMonitor()
+{
+    Unhook();
+}
+
+void PollMonitor::Start(const Settings& settings, Z80* cpu, Memory* memory)
 {
     std::lock_guard<std::mutex> lock(_mutex);
     _settings = settings;
     ResetCounters();
+    Unhook();
+    _depth = 0;
+    _memory = memory;
+    if (cpu && cpu->AddFlowHook(&OnFlow, this))
+        _cpu = cpu;
     _on = true;
 }
 
@@ -51,6 +81,70 @@ void PollMonitor::Stop()
 {
     std::lock_guard<std::mutex> lock(_mutex);
     _on = false;
+    Unhook();
+}
+
+void PollMonitor::Unhook()
+{
+    if (_cpu)
+        _cpu->RemoveFlowHook(this);
+    _cpu = nullptr;
+}
+
+void PollMonitor::Call(uint16_t at, uint16_t slot)
+{
+    // The stack grows down: frames at or below the new slot were abandoned (a jump out, an SP reload)
+    while (_depth > 0 && _stack[_depth - 1].slot <= slot)
+        _depth--;
+    if (_depth == kMaxFrames)
+    {
+        std::move(_stack + 1, _stack + kMaxFrames, _stack);  // the outermost goes: the report keeps the innermost
+        _depth--;
+    }
+    Frame& frame = _stack[_depth++];
+    frame.slot = slot;
+    frame.caller.pc = at;
+    frame.caller.page = _memory ? static_cast<uint32_t>(_memory->ExecPhysOffset(at) >> 14) : 0;
+}
+
+void PollMonitor::Return(uint16_t slot)
+{
+    // Frames below the popped slot were abandoned; the one at it returns (none: an interrupt's return, a RET to a
+    // pushed address)
+    while (_depth > 0 && _stack[_depth - 1].slot < slot)
+        _depth--;
+    if (_depth > 0 && _stack[_depth - 1].slot == slot)
+        _depth--;
+}
+
+bool PollMonitor::Site::operator==(const Site& other) const
+{
+    if (pc != other.pc || page != other.page || depth != other.depth)
+        return false;
+    for (size_t i = 0; i < depth; i++)
+        if (!(callers[i] == other.callers[i]))
+            return false;
+    return true;
+}
+
+size_t PollMonitor::SiteHash::operator()(const Site& site) const
+{
+    uint64_t h = (static_cast<uint64_t>(site.page) << 24) ^ (static_cast<uint64_t>(site.pc) << 4) ^ site.depth;
+    for (size_t i = 0; i < site.depth; i++)
+        h = h * 0x100000001B3ull ^ ((static_cast<uint64_t>(site.callers[i].page) << 16) | site.callers[i].pc);
+    return static_cast<size_t>(h ^ (h >> 29));
+}
+
+PollMonitor::Site PollMonitor::SiteOf(uint16_t pc, uint32_t page) const
+{
+    Site site;
+    site.pc = pc;
+    site.page = page;
+    const size_t depth = std::min(_depth, kCallers);
+    site.depth = static_cast<uint8_t>(depth);
+    for (size_t i = 0; i < depth; i++)
+        site.callers[i] = _stack[_depth - 1 - i].caller;
+    return site;
 }
 
 void PollMonitor::Clear()
@@ -100,13 +194,13 @@ void PollMonitor::Read(PollSource source, uint32_t address, uint32_t value, uint
     }
     KeyState& key = it->second;
     key.reads++;
-    const uint64_t where = (static_cast<uint64_t>(page) << 16) | pc;
+    const Site where = SiteOf(pc, page);
     PcState& site = key.pcs[where];
 
     // One poll loop: the same instruction again, soon (max_gap); time going back (a reset, a snapshot, a time travel
     // restore) or another instruction starts a new chain
     const bool chained = key.history != 0 && now >= key.lastTime && now - key.lastTime <= _settings.maxGap &&
-                         where == key.lastPc;
+                         where == key.lastSite;
     const uint64_t gap = chained ? now - key.lastTime : 0;
     if (chained && gap < site.loopT)
         site.loopT = static_cast<uint32_t>(gap);
@@ -122,7 +216,7 @@ void PollMonitor::Read(PollSource source, uint32_t address, uint32_t value, uint
         key.prevValue = value;
         key.lastValue = value;
         key.lastTime = now;
-        key.lastPc = where;
+        key.lastSite = where;
         return;
     }
     const bool same = value == key.lastValue;
@@ -142,7 +236,7 @@ void PollMonitor::Read(PollSource source, uint32_t address, uint32_t value, uint
         key.pending = true;
         key.pendingFrom = key.lastTime;
         key.pendingGap = gap;
-        key.pendingWhere = where;
+        key.pendingSite = where;
     }
     if (!same)
     {
@@ -154,7 +248,7 @@ void PollMonitor::Read(PollSource source, uint32_t address, uint32_t value, uint
     key.prevValue = key.lastValue;
     key.lastValue = value;
     key.lastTime = now;
-    key.lastPc = where;
+    key.lastSite = where;
     if (key.history < 2)
         key.history++;
 }
@@ -182,7 +276,7 @@ void PollMonitor::ConfirmPending(KeyState& key)
     if (!key.pending)
         return;
     key.pending = false;
-    const auto site = key.pcs.find(key.pendingWhere);  // there since the pending read (no insertion: no rehash)
+    const auto site = key.pcs.find(key.pendingSite);  // there since the pending read (no insertion: no rehash)
     if (site != key.pcs.end())
         Book(key, site->second, key.pendingFrom, key.pendingGap);
     if (key.runT > key.longestWaitT)
@@ -241,8 +335,9 @@ PollMonitor::Snapshot PollMonitor::GetSnapshot() const
         for (const auto& [where, site] : key.pcs)
         {
             PcView pv;
-            pv.pc = static_cast<uint16_t>(where & 0xFFFF);
-            pv.page = static_cast<uint32_t>(where >> 16);
+            pv.pc = where.pc;
+            pv.page = where.page;
+            pv.callers.assign(where.callers, where.callers + where.depth);
             pv.count = site.count;
             pv.loopT = site.loopT == UINT32_MAX ? 0 : site.loopT;
             view.pcs.push_back(pv);
@@ -250,7 +345,17 @@ PollMonitor::Snapshot PollMonitor::GetSnapshot() const
         std::sort(view.pcs.begin(), view.pcs.end(), [](const PcView& a, const PcView& b) {
             if (a.count != b.count)
                 return a.count > b.count;
-            return a.page != b.page ? a.page < b.page : a.pc < b.pc;
+            if (a.page != b.page)
+                return a.page < b.page;
+            if (a.pc != b.pc)
+                return a.pc < b.pc;
+            if (a.callers.size() != b.callers.size())
+                return a.callers.size() < b.callers.size();
+            for (size_t i = 0; i < a.callers.size(); i++)
+                if (!(a.callers[i] == b.callers[i]))
+                    return a.callers[i].page != b.callers[i].page ? a.callers[i].page < b.callers[i].page
+                                                                  : a.callers[i].pc < b.callers[i].pc;
+            return false;
         });
         if (view.pcs.size() > kTopPcs)
             view.pcs.resize(kTopPcs);

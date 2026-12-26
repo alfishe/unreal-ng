@@ -79,6 +79,28 @@ never added to `tstates_halted_current`, and nothing rolled it up per frame): re
 the idle fetches run in one go) and `Core::AdjustFrameCounters`; `HaltedIdle_Test` checks per step = in one go. The benchmarks build was broken on master
 (`scorpionpagingbenchmark.cpp` lost `PortDecoder` with an include cleanup): fixed.
 
+Follow-ups after the landing (the three gaps the item 3 / 6 report named):
+
+- `frame_cost` on the instruction engines (Sprinter's Z84C15, the Next's Z80N) counted no HALT time: the halted step
+  went through the engine, past the native HALT path. Now `Z80::EngineStep` books a halted step's T-states (the
+  engine's idle cycles in one go included); `Z84C15Engine_Test` / `Z80NEngine_Test` `HaltedCyclesCountAsIdleTime`, and
+  the long `SprinterIdleCycles_Test` checks per step = in one go.
+- The callers of a status read: `waits` keeps a shadow call stack from the CPU's CALL / RST / RET while on, and each
+  reading instruction is kept with its innermost three open calls. `Z80::AddFlowHook` / `RemoveFlowHook` let the CPU
+  time profile and the wait accounting listen at once (one listener: its own hook, more: a fan-out; the storage last
+  in `Z80`, see the A/B). R-Type: the FT812 coprocessor wait is one loop called from #2DE5 (RAM 8); the other reads of
+  `REG_CMD_READ` / `REG_CMDB_SPACE` come from a dozen call sites once each, which the PC-only site had counted as
+  wait (83 456 T, now 19 430 T).
+- Labels by page in `irq` (events and the places pulses were lost), `peephole` and the profile's instruction table:
+  `LabelManager::CodeWhereOnPhysPage`, the same rule as `waits` (`IntDiagnostics_Test.ReportLabelsGoByThePage`).
+
+A/B (`BM_HostFrame_` + `BM_NextFrame_Plain`, LTO, macOS build host, base d3dbba052): 20 rounds of all, then 40 of
+Pentagon / 48K / Sprinter / Next. The first build put the listener array in the middle of `Z80`: Pentagon_Fast
++3.3 % minimum, 15 of 20 pairs slower (no code of its path changed: the members after it moved). With the array last
+(load 99 -> 39): minima -1.1 .. +1.0 %, paired -1.1 .. +2.0 %, pairs slower 6..14 of 20 (Pentagon_Fast +0.8 %,
+Sprinter +1.0 %, the Next 0.0 .. -0.7 %): noise. The benchmarks build was broken on master again
+(`sprintervideoram_benchmark.cpp`: the INT mode listener takes a `uint32_t` now): fixed.
+
 ### 4. Physical memory in conditions
 
 `PM(page, offset)` and `PW(page, offset)` in the condition language (`breakpointcondition.cpp`): `run_until`,

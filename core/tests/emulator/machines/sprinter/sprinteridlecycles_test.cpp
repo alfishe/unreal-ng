@@ -290,6 +290,12 @@ TEST_F(SprinterIdleCycles_Test, HaltedCtcLoop_RunsAsOneCyclePerStep)
     EXPECT_EQ(perStep.engine->IdleCyclesRunInOneGo(), 0u);
     EXPECT_GT(inOneGo.engine->IdleCyclesRunInOneGo() - before, 150u * 30000u) << "about 35 000 idle cycles in each of ~185 frames";
     ExpectSameTrace(perStep, inOneGo);
+    // The frame cost (GET /frame_cost): the idle cycles are idle time, whether they ran one by one or in one go
+    const EmulatorState& a = perStep.context->emulatorState;
+    const EmulatorState& b = inOneGo.context->emulatorState;
+    EXPECT_GT(a.tstates_halted_last, a.tstates_frame_total / a.frame_cost_frames / 2) << "the frame is mostly halted";
+    EXPECT_EQ(b.tstates_halted_last, a.tstates_halted_last);
+    EXPECT_EQ(b.tstates_halted_current, a.tstates_halted_current);
 }
 
 // Running code (no HALT): the INT question at every boundary answered from the kept "no" between source events

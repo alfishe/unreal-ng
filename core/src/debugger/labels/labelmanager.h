@@ -147,6 +147,9 @@ public:
     /// CodeWhere for code that ran from a known page (a PC recorded with it): only a label of that page, or of any
     /// page of its kind (ROM below #4000, RAM above), names it; a ROM label is no name for RAM paged in at #0000
     std::string CodeWhereOnPage(uint16_t address, bool rom, uint16_t page, uint16_t maxBack = 0xFF) const;
+    /// CodeWhereOnPage for a page as the debugger records a PC's (Memory::ExecPhysOffset >> 14: RAM pages, then
+    /// cache, misc, ROM): no name on a cache or misc page (no label names them)
+    std::string CodeWhereOnPhysPage(uint16_t address, uint32_t physPage, uint16_t maxBack = 0xFF) const;
     /// A label that names data rather than an instruction ("data"; constants and ports name no place at all)
     static bool NamesData(const Label& label);
 

@@ -169,7 +169,7 @@ void ProfileAnalyzer::onActivate(AnalyzerManager* manager)
     if (_settings.stack && _context && _context->pCore)
     {
         _hookedCpu = _context->pCore->GetZ80();
-        _hookedCpu->SetFlowHook(&OnFlow, this);
+        _hookedCpu->AddFlowHook(&OnFlow, this);
     }
     if (!_settings.stream.empty())
     {
@@ -199,8 +199,7 @@ void ProfileAnalyzer::onDeactivate()
     }
     if (_hookedCpu)
     {
-        if (_hookedCpu->flowHookContext == this)
-            _hookedCpu->SetFlowHook(nullptr, nullptr);
+        _hookedCpu->RemoveFlowHook(this);
         _hookedCpu = nullptr;
     }
     _active.store(false, std::memory_order_release);

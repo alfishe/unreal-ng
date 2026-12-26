@@ -17,6 +17,7 @@
 #include "emulator/cpu/z80.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
+#include "debugger/labels/labelmanager.h"
 #include "emulator/memory/memory.h"
 
 namespace
@@ -140,6 +141,29 @@ TEST_F(IntDiagnostics_Test, MissedPulsesAreRecordedWithTheCpuState)
     ASSERT_EQ(At(report.body, "locations").items.size(), 1u);
     EXPECT_EQ(At(At(report.body, "locations").items[0], "count").i, static_cast<int64_t>(kFrames));
     EXPECT_NE(report.text.find("Where the CPU was when pulses were lost"), std::string::npos) << report.text;
+}
+
+/// The report names a PC by the labels of the page it ran from: a label of another page at the same address is none
+TEST_F(IntDiagnostics_Test, ReportLabelsGoByThePage)
+{
+    LabelManager* labels = _context->pDebugManager->GetLabelManager();
+    ASSERT_NE(labels, nullptr);
+    labels->AddLabel("Paged", 0x8000, 7, 0x0000, "code");  // RAM page 7 at $8000 (not the case here)
+    Start({0xF3, 0x76}, {0xC9});
+    ASSERT_TRUE(Irq("start").Ok());
+    _emulator->RunNFrames(2, true);
+    irq::Reply report = Irq("report", {{"top", "1"}});
+    ASSERT_TRUE(report.Ok()) << report.message;
+    ASSERT_EQ(At(report.body, "events").items.size(), 1u);
+    EXPECT_EQ(At(report.body, "events").items[0].find("label"), nullptr) << "page 7's label for code of page 2";
+    EXPECT_EQ(At(At(report.body, "locations").items[0], "label").kind, StateNode::Kind::Null);
+
+    labels->AddLabel("Main", 0x8000, 2, 0x0000, "code");
+    report = Irq("report", {{"top", "1"}});
+    ASSERT_TRUE(report.Ok()) << report.message;
+    EXPECT_EQ(At(At(report.body, "events").items[0], "label").s.rfind("Main", 0), 0u) << report.text;
+    EXPECT_EQ(At(At(report.body, "locations").items[0], "label").s.rfind("Main", 0), 0u);
+    Irq("stop");
 }
 
 /// DI; JR $: a busy loop with interrupts off - missed_di at the loop's address

@@ -7,6 +7,7 @@
 #include "debugger/debugmanager.h"
 #include "debugger/labels/labelmanager.h"
 #include "debugger/waits/pollmonitor.h"
+#include "emulator/cpu/core.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/platform.h"
@@ -190,14 +191,7 @@ std::string PageName(uint32_t page)
 /// The label of a PC that ran from `page`: none for a page labels cannot name (cache, misc)
 std::string WhereOnPage(const LabelManager* labels, uint16_t pc, uint32_t page)
 {
-    if (!labels)
-        return {};
-    if (page < MAX_RAM_PAGES)
-        return labels->CodeWhereOnPage(pc, false, static_cast<uint16_t>(page));
-    if (page >= MAX_RAM_PAGES + MAX_CACHE_PAGES + MAX_MISC_PAGES)
-        return labels->CodeWhereOnPage(pc, true,
-                                       static_cast<uint16_t>(page - MAX_RAM_PAGES - MAX_CACHE_PAGES - MAX_MISC_PAGES));
-    return {};
+    return labels ? labels->CodeWhereOnPhysPage(pc, page) : std::string();
 }
 
 std::string Percent(uint64_t part, uint64_t whole)
@@ -277,7 +271,7 @@ Reply Report(Emulator& emulator, const PollMonitor::Snapshot& s, const Options& 
     const size_t rows = std::min<size_t>(s.keys.size(), top);
     if (rows)
         text << "  status                          reads     wait T   share  last frame   longest  value     PCs (page, label, "
-                "loop T, waiting reads)\n";
+                "< callers, loop T, waiting reads)\n";
     for (size_t i = 0; i < rows; i++)
     {
         const PollMonitor::KeyView& k = s.keys[i];
@@ -306,11 +300,28 @@ Reply Report(Emulator& emulator, const PollMonitor::Snapshot& s, const Options& 
             const std::string where = WhereOnPage(labels, site.pc, site.page);
             if (!where.empty())
                 entry["where"] = where;
+            // The calls open at the read, innermost first: which loop called the shared routine that read
+            StateNode callers = StateNode::Array();
+            std::string callerText;
+            for (const PollMonitor::Caller& caller : site.callers)
+            {
+                StateNode c = StateNode::Object();
+                c["pc"] = static_cast<uint64_t>(caller.pc);
+                c["page"] = static_cast<uint64_t>(caller.page);
+                c["page_name"] = PageName(caller.page);
+                const std::string callerWhere = WhereOnPage(labels, caller.pc, caller.page);
+                if (!callerWhere.empty())
+                    c["where"] = callerWhere;
+                callers.push(std::move(c));
+                callerText += " < " + Hex(caller.pc, 4) + (caller.page == site.page ? "" : " " + PageName(caller.page)) +
+                              (callerWhere.empty() ? "" : " " + callerWhere);
+            }
+            entry["callers"] = std::move(callers);
             pcs.push(std::move(entry));
             if (pcText.size() < 80 && site.count)
                 pcText += (pcText.empty() ? "" : "; ") + Hex(site.pc, 4) + " " + PageName(site.page) +
-                          (where.empty() ? "" : " " + where) + " loop " + std::to_string(site.loopT) + " T x" +
-                          std::to_string(site.count);
+                          (where.empty() ? "" : " " + where) + callerText + " loop " + std::to_string(site.loopT) +
+                          " T x" + std::to_string(site.count);
         }
         row["pcs"] = std::move(pcs);
         list.push(std::move(row));
@@ -440,7 +451,7 @@ Reply Execute(Emulator& emulator, const std::string& op, const Options& options)
         {
             Emulator::CpuHold hold(emulator, "waits start");
             context->pPollMonitor = nullptr;
-            monitor->Start(settings);
+            monitor->Start(settings, context->pCore ? context->pCore->GetZ80() : nullptr, context->pMemory);
             context->pPollMonitor = monitor;
         }
         Reply reply = Status(monitor->GetSnapshot());

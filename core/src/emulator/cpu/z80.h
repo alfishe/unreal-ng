@@ -1180,14 +1180,16 @@ public:
     /// instruction: cpu->t is the next instruction's start (before its M1 contention)
     using FlowHook = void (*)(void* context, Z80* cpu, FlowEvent event, uint16_t target, uint16_t slot, uint16_t ret);
     /// Null when nobody listens. Only the handlers of those instructions test it (and EngineStep, which decodes the
-    /// engine's instruction after it ran): no other opcode pays. Set with the CPU held (Emulator::CpuHold)
+    /// engine's instruction after it ran): no other opcode pays. The one listener's own hook, or FanOutFlow for more
     FlowHook flowHook = nullptr;
     void* flowHookContext = nullptr;
-    void SetFlowHook(FlowHook hook, void* context)
-    {
-        flowHookContext = context;
-        flowHook = hook;
-    }
+    /// The listeners (the CPU time profile's call stack, the wait accounting's callers), each by its context. Add and
+    /// remove with the CPU held (Emulator::CpuHold). Add: false when kFlowListeners already listen; again for a context
+    /// that listens: its hook replaced
+    static constexpr size_t kFlowListeners = 4;
+    bool AddFlowHook(FlowHook hook, void* context);
+    void RemoveFlowHook(void* context);
+    bool HasFlowHook(const void* context) const;
     void NoteFlow(FlowEvent event, uint16_t target, uint16_t slot, uint16_t ret)
     {
         if (flowHook || _intFrameCount) [[unlikely]]
@@ -1222,6 +1224,10 @@ public:
 private:
     IntFrame _intFrames[kIntFrames]{};
     uint8_t _intFrameCount = 0;
+
+    /// flowHook / flowHookContext from the listeners
+    void UpdateFlowDispatch();
+    static void FanOutFlow(void* context, Z80* cpu, FlowEvent event, uint16_t target, uint16_t slot, uint16_t ret);
     void ReportInterruptAccepted(uint8_t kind);
     void NoteFlowWatched(FlowEvent event, uint16_t target, uint16_t slot, uint16_t ret);
     /// endregion </Interrupt events>
@@ -1248,4 +1254,13 @@ private:
     /// An acknowledge while the machine's own pulse was up (not only a device line)
     void PulseAccepted();
     /// endregion </Frame INT pulse statistics>
+
+    /// The flow hook's listeners (AddFlowHook): last in the object, so no member a step touches moves
+    struct FlowListener
+    {
+        FlowHook hook = nullptr;
+        void* context = nullptr;
+    };
+    FlowListener _flowListeners[kFlowListeners]{};
+    size_t _flowListenerCount = 0;
 };

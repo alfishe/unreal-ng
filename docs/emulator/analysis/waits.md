@@ -36,19 +36,23 @@ R-Type on the TS-Conf VDAC2 card (the game's SD folder, 1500 frames in, then 300
 top=8`):
 
 ```
-Waits on (sources ft812,tsconf,vdac4_link, max_gap 4096 T): 300 frame(s), 84329 status read(s) of 5 status(es); wait 3107863 T = 3.6% of the time, last frame 7123 T = 2.5%
-  status                          reads     wait T   share  last frame   longest  value     PCs (page, label, loop T, waiting reads)
-  tsconf       DMA_STATUS            82756    3042817    3.5%        7123      4349  #00       #C1F1 RAM 12 loop 41 T x47101; #0C14 RAM 8 loop 41 T x11750; #3B7C RAM 90 loop 28 T x11625
-  ft812        REG_CMD_READ            492      83456    0.1%           0      3917  #7C       #C17B RAM 12 loop 2422 T x30
-  ft812        REG_CMDB_SPACE          492      83402    0.1%           0      3910  #FFC      #C17B RAM 12 loop 2422 T x30
+Waits on (sources ft812,tsconf,vdac4_link, max_gap 4096 T): 300 frame(s), 84329 status read(s) of 5 status(es); wait 3048075 T = 3.5% of the time, last frame 7123 T = 2.5%
+  status                          reads     wait T   share  last frame   longest  value     PCs (page, label, < callers, loop T, waiting reads)
+  tsconf       DMA_STATUS            82756    3042817    3.5%        7123      4349  #00       #C1F1 RAM 12 < #D642 < #D48E < #CCE5 loop 41 T x20097; #0C14 RAM 8 < #E628 RAM 77 loop 41 T x11750
+  ft812        REG_CMD_READ            492      19430    0.0%           0      3917  #7C       #C17B RAM 12 < #DB88 < #2DE5 RAM 8 < #E0D0 RAM 75 loop 2737 T x6
+  ft812        REG_CMDB_SPACE          492      19388    0.0%           0      3910  #FFC      #C17B RAM 12 < #2DE5 RAM 8 < #E0D0 RAM 75 < #E059 RAM 75 loop 2730 T x6
   ft812        REG_FRAMES              470          0    0.0%           0         0  #830
   ft812        REG_DLSWAP              119          0    0.0%           0         0  #00
 ```
 
 The game never halts (`frame_cost`: 0 % halted), and 3.5 % of its time is the 41 T loops on the DMA's busy bit, at
-three places. The FT812 side waits for the coprocessor rarely (`REG_CMD_READ` / `REG_CMDB_SPACE` read in one loop
-through the SPI routine at `#C17B`: each status counts its own wait, the total once); `REG_DLSWAP` and `REG_FRAMES`
-are read but never waited on. `frame_cost` then says `tstates_wait 7123`, `tstates_work 279597` for the last frame.
+several places (the text shows the first two; `pcs` has up to 8). Every FT812 read goes through the SPI routine at
+`#C17B`; the callers tell the coprocessor wait apart: one loop called from `#2DE5` (RAM 8) polls `REG_CMD_READ`
+(through the helper at `#DB88`) and `REG_CMDB_SPACE`, about 2730 T a turn (each status counts its own wait, the total
+once). The other reads of those registers come from a dozen call sites, each once in a while: no loop. Before the
+callers were kept they were all one site `#C17B`, and two checks from different places close together counted as
+wait: 83 456 T instead of 19 430. `REG_DLSWAP` and `REG_FRAMES` are read but never waited on. `frame_cost` then says
+`tstates_wait 7123`, `tstates_work 279597` for the last frame.
 
 ## What counts as wait
 
@@ -57,7 +61,8 @@ value read, the reading instruction's PC and the physical page it ran from, and 
 (`cpu_t_states + Z80::t`, the T-states of the closed frames plus the position in this one). Two reads of the same
 status bound an interval. The interval is wait when it is one poll loop's:
 
-- the same instruction (PC and page) read both times; another instruction starts a new chain,
+- the same instruction (PC and page) read both times, called from the same places (the callers below); another
+  instruction or another caller starts a new chain,
 - they are no further apart than twice the shortest interval seen between two reads of that instruction (the loop's
   period, `loop T` in the report), and at most `max_gap` CPU T-states (4096),
 - the status did not change between them, or had not changed in the interval before: the read that sees the change
@@ -79,8 +84,17 @@ wait, the totals count each T-state once.
 A wait that crosses the frame end goes to the frame it ended in; a frame's share is capped at the frame's length.
 
 The PC of an FT812 register read is the instruction that ends the SPI transaction (the deselect), usually inside the
-program's one SPI routine: it says which routine, not which caller. Labels name a PC only when they belong to its
-page (a ROM label is no name for RAM paged in at #0000).
+program's one SPI routine: it says which routine, not which loop. The callers say that: while waits is on the monitor
+keeps a shadow call stack from the CPU's CALL / RST / RET (the same flow events the CPU time profile's call stack
+follows; both may listen at once), and each reading instruction is kept with the innermost three calls open when it
+read, the CALL or RST instruction's address and page. Two loops that call the shared routine are then two rows of
+`pcs`, each with its own loop period. The stack follows the stack slots: a routine left by a jump, an SP reload or
+an interrupt's return drops the frames it abandoned at the next call or return; the calls already open when waits
+starts are not known (a loop entered before the start shows fewer callers until it calls again). One status read
+from two call sites in one loop is two sites, so neither chains: such a loop is no wait.
+
+Labels name a PC only when they belong to its page (a ROM label is no name for RAM paged in at #0000); the callers
+are named the same way.
 
 ## Sources
 
@@ -104,7 +118,7 @@ shows it.
 | `stop` | | stops; the counters stay readable |
 | `clear` | | zeroes the counters, stays on or off |
 | `status` | | on / off, the settings, `frames`, `frame_tstates`, `wait_tstates`, `wait_share`, `last_frame_wait_tstates`, `last_frame_tstates`, `current_frame_wait_tstates`, `reads`, `statuses`, `untracked_reads` |
-| `report` | `top` (1..1000, 20) | status plus `top` rows, most wait first: `source, address, name, reads, wait_intervals, wait_tstates, wait_share, last_frame_wait_tstates, longest_wait_tstates, last_value, pcs [{pc, page, page_name, count, loop_tstates, where?}]` (the 8 instructions that read it, most waiting reads first, with their page, loop period and label) |
+| `report` | `top` (1..1000, 20) | status plus `top` rows, most wait first: `source, address, name, reads, wait_intervals, wait_tstates, wait_share, last_frame_wait_tstates, longest_wait_tstates, last_value, pcs [{pc, page, page_name, count, loop_tstates, where?, callers [{pc, page, page_name, where?}]}]` (the 8 sites that read it, most waiting reads first: the instruction with its page, loop period, label and callers, innermost first; the text shows them as `< #C0A3`, the page only when it differs) |
 
 At most 4096 statuses are kept; reads of more count in `untracked_reads`.
 

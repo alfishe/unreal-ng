@@ -222,6 +222,29 @@ TEST_F(Z80NEngine_Test, CpuStateCaptureRestoreReplaysExactly)
 }
 
 // IM2 through the host's source: the vector the host gives, the pushes through the host's memory
+// The frame cost (GET /frame_cost): a halted CPU's idle cycles through the engine are idle time; the HALT itself and
+// the instructions before it are work
+TEST_F(Z80NEngine_Test, HaltedCyclesCountAsIdleTime)
+{
+    Load(0x8000, {0xF3, 0x00, 0x76});  // DI; NOP; HALT
+    _z80->pc = 0x8000;
+    _z80->t = 1000;
+    _z80->halted = 0;
+    EmulatorState& state = _context->emulatorState;
+    state.tstates_halted_current = 0;
+    for (int i = 0; i < 3; i++)
+        _z80->EngineStep();
+    ASSERT_EQ(_z80->halted & 1, 1);
+    EXPECT_EQ(state.tstates_halted_current, 0u) << "DI, NOP and the HALT are work";
+
+    const uint32_t haltedAt = _z80->t;
+    for (int i = 0; i < 5; i++)
+        _z80->EngineStep();
+    EXPECT_GT(_z80->t, haltedAt);
+    EXPECT_EQ(state.tstates_halted_current, _z80->t - haltedAt) << "every idle cycle's T-states";
+    EXPECT_EQ(_z80->halted & 1, 1);
+}
+
 TEST_F(Z80NEngine_Test, InterruptAcknowledgeGoesThroughTheEngine)
 {
     Load(0x80FE, {0x00, 0x90});  // vector table: I = #80, vector #FE -> #9000

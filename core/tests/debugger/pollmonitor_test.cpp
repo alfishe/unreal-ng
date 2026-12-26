@@ -194,6 +194,127 @@ TEST(PollMonitor_Test, PortRulesMatchByMask)
     EXPECT_FALSE(monitor.WatchesPort(0x00FD));
 }
 
+// The shadow call stack: a shared routine's read is told apart by its caller, so two loops that call it are two
+// sites (a loop's reads stay one chain); the frames a routine abandons go with the next call or return
+TEST(PollMonitor_Test, ASharedRoutineIsSplitByItsCallers)
+{
+    PollMonitor monitor;
+    Start(monitor);
+    // Loop A at #8000 calls the routine at #9000, which reads the status; then loop B at #8100 does
+    for (uint64_t i = 0; i < 3; i++)
+    {
+        monitor.Call(0x8000, 0xBEFE);
+        monitor.Read(kTs, 0x27, 0x80, 0x9000, 2, 100 + i * 40);
+        monitor.Return(0xBEFE);
+    }
+    for (uint64_t i = 0; i < 3; i++)
+    {
+        monitor.Call(0x8100, 0xBEFE);
+        monitor.Read(kTs, 0x27, 0x80, 0x9000, 2, 300 + i * 40);
+        monitor.Return(0xBEFE);
+    }
+    EXPECT_EQ(monitor.Depth(), 0u);
+    const PollMonitor::Snapshot s = monitor.GetSnapshot();
+    const PollMonitor::KeyView* key = Find(s, kTs, 0x27);
+    ASSERT_NE(key, nullptr);
+    ASSERT_EQ(key->pcs.size(), 2u) << "one site per caller";
+    for (const PollMonitor::PcView& site : key->pcs)
+    {
+        EXPECT_EQ(site.pc, 0x9000);
+        ASSERT_EQ(site.callers.size(), 1u);
+        EXPECT_EQ(site.count, 2u) << "each loop's own chain";
+        EXPECT_EQ(site.loopT, 40u);
+    }
+    EXPECT_NE(key->pcs[0].callers[0].pc, key->pcs[1].callers[0].pc);
+    EXPECT_EQ(key->waitT, 160u) << "the switch from loop A to loop B is no wait";
+}
+
+TEST(PollMonitor_Test, TheShadowStackFollowsTheStackSlots)
+{
+    PollMonitor monitor;
+    Start(monitor);
+    monitor.Call(0x8000, 0xBEFE);  // main -> a
+    monitor.Call(0x9000, 0xBEFC);  // a -> b
+    monitor.Call(0x9100, 0xBEFA);  // b -> c
+    EXPECT_EQ(monitor.Depth(), 3u);
+    monitor.Return(0xBEF6);  // an interrupt's return below every frame: none of them returns
+    EXPECT_EQ(monitor.Depth(), 3u);
+    monitor.Return(0xBEFC);  // b returns: c, abandoned below it, goes too
+    EXPECT_EQ(monitor.Depth(), 1u);
+    monitor.Call(0x9000, 0xBEFC);
+    monitor.Call(0x9200, 0xBEFA);
+    monitor.Call(0x8004, 0xBEFE);  // SP reloaded, a call at a slot at or above them: they were abandoned
+    EXPECT_EQ(monitor.Depth(), 1u);
+    monitor.Read(kTs, 0x27, 0, 0x9300, 2, 10);
+    const PollMonitor::Snapshot s = monitor.GetSnapshot();
+    ASSERT_EQ(s.keys.size(), 1u);
+    ASSERT_EQ(s.keys[0].pcs.size(), 1u);
+    ASSERT_EQ(s.keys[0].pcs[0].callers.size(), 1u);
+    EXPECT_EQ(s.keys[0].pcs[0].callers[0].pc, 0x8004);
+
+    // Deeper than the stack keeps: the innermost stay, the report keeps kCallers of them
+    for (uint16_t i = 0; i < PollMonitor::kMaxFrames + 10; i++)
+        monitor.Call(static_cast<uint16_t>(0xA000 + i), static_cast<uint16_t>(0xBE00 - 2 * i));
+    EXPECT_EQ(monitor.Depth(), PollMonitor::kMaxFrames);
+    monitor.Read(kTs, 0x28, 0, 0x9300, 2, 20);
+    const PollMonitor::Snapshot deep = monitor.GetSnapshot();
+    const PollMonitor::KeyView* key = Find(deep, kTs, 0x28);
+    ASSERT_NE(key, nullptr);
+    ASSERT_EQ(key->pcs[0].callers.size(), PollMonitor::kCallers);
+    const uint16_t last = static_cast<uint16_t>(0xA000 + PollMonitor::kMaxFrames + 9);
+    for (size_t i = 0; i < PollMonitor::kCallers; i++)
+        EXPECT_EQ(key->pcs[0].callers[i].pc, last - i) << "innermost first";
+}
+
+// The CPU's flow events reach every listener: the CPU time profile's call stack and the wait accounting at once
+TEST(PollMonitor_Test, TwoFlowListenersBothHearTheCalls)
+{
+    Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator("48K", LoggerLevel::LogError);
+    ASSERT_NE(emulator, nullptr);
+    Z80* z80 = emulator->GetContext()->pCore->GetZ80();
+    struct Count
+    {
+        int calls = 0;
+        int returns = 0;
+    };
+    Count a;
+    Count b;
+    const Z80::FlowHook hook = [](void* context, Z80*, Z80::FlowEvent event, uint16_t, uint16_t, uint16_t) {
+        auto* count = static_cast<Count*>(context);
+        (event == Z80::FlowEvent::Ret ? count->returns : count->calls)++;
+    };
+    ASSERT_TRUE(z80->AddFlowHook(hook, &a));
+    EXPECT_EQ(z80->flowHookContext, &a) << "one listener: its own hook, no fan-out";
+    ASSERT_TRUE(z80->AddFlowHook(hook, &b));
+    EXPECT_TRUE(z80->HasFlowHook(&a));
+    EXPECT_TRUE(z80->HasFlowHook(&b));
+
+    // CALL #8010 : HALT ... #8010: RET
+    Memory* memory = emulator->GetContext()->pMemory;
+    const uint8_t code[] = {0xCD, 0x10, 0x80, 0x76};
+    for (uint16_t i = 0; i < sizeof(code); i++)
+        memory->DirectWriteToZ80Memory(static_cast<uint16_t>(0x8000 + i), code[i]);
+    memory->DirectWriteToZ80Memory(0x8010, 0xC9);
+    z80->pc = 0x8000;
+    z80->sp = 0xBF00;
+    z80->iff1 = z80->iff2 = 0;
+    z80->halted = 0;
+    z80->Z80Step();
+    z80->Z80Step();
+    EXPECT_EQ(z80->pc, 0x8003);
+    EXPECT_EQ(a.calls, 1);
+    EXPECT_EQ(a.returns, 1);
+    EXPECT_EQ(b.calls, 1);
+    EXPECT_EQ(b.returns, 1);
+
+    z80->RemoveFlowHook(&a);
+    EXPECT_FALSE(z80->HasFlowHook(&a));
+    EXPECT_EQ(z80->flowHookContext, &b);
+    z80->RemoveFlowHook(&b);
+    EXPECT_EQ(z80->flowHook, nullptr) << "nobody listens: the instructions test one null pointer";
+    EmulatorTestHelper::CleanupEmulator(emulator);
+}
+
 namespace
 {
 
@@ -286,6 +407,48 @@ TEST_F(Waits_Test, AUserPortIsCounted)
     EXPECT_GT(s.keys.front().waitT, 0u);
     EXPECT_EQ(s.settings.maxGap, 100u);
     waits::Execute(*_emulator, "stop");
+}
+
+// A status read in a shared routine: the report names the loop that called it (the shadow call stack from the CPU)
+TEST_F(Waits_Test, TheCallerOfASharedReadIsNamed)
+{
+    // loop: CALL rd : JR loop ... rd (#8010): IN A,(#FE) : RET
+    Start("48K", {0xCD, 0x10, 0x80, 0x18, 0xFB});
+    if (HasFatalFailure())
+        return;
+    _context->pMemory->DirectWriteToZ80Memory(0x8010, 0xDB);
+    _context->pMemory->DirectWriteToZ80Memory(0x8011, 0xFE);
+    _context->pMemory->DirectWriteToZ80Memory(0x8012, 0xC9);
+    const waits::Reply started = waits::Execute(*_emulator, "start", {{"ports", "0x00FE/0x00FF"}});
+    ASSERT_TRUE(started.Ok()) << started.message;
+    Z80* z80 = _context->pCore->GetZ80();
+    EXPECT_NE(z80->flowHook, nullptr) << "the monitor listens to the calls while on";
+    _emulator->RunNFrames(2, true);
+
+    const waits::Reply report = waits::Execute(*_emulator, "report");
+    ASSERT_TRUE(report.Ok()) << report.message;
+    const PollMonitor::Snapshot s = _context->pDebugManager->GetPollMonitor()->GetSnapshot();
+    ASSERT_FALSE(s.keys.empty());
+    const PollMonitor::KeyView& top = s.keys.front();
+    EXPECT_EQ(top.source, PollSource::Port);
+    EXPECT_GT(top.waitT, 0u);
+    ASSERT_EQ(top.pcs.size(), 1u);
+    EXPECT_EQ(top.pcs[0].pc, 0x8010) << "the IN in the routine";
+    ASSERT_EQ(top.pcs[0].callers.size(), 1u);
+    EXPECT_EQ(top.pcs[0].callers[0].pc, kCode) << "the loop's CALL";
+    EXPECT_EQ(top.pcs[0].callers[0].page, top.pcs[0].page);
+    EXPECT_NE(report.text.find("#8010 RAM 2 < #8000"), std::string::npos) << report.text;
+    const StateNode* rows = report.body.find("top");
+    ASSERT_TRUE(rows && rows->size() >= 1);
+    const StateNode* pcs = rows->items[0].find("pcs");
+    ASSERT_TRUE(pcs && pcs->size() == 1);
+    const StateNode* callers = pcs->items[0].find("callers");
+    ASSERT_TRUE(callers && callers->size() == 1) << "the callers in the answer's body";
+    const StateNode* callerPc = callers->items[0].find("pc");
+    ASSERT_NE(callerPc, nullptr);
+
+    waits::Execute(*_emulator, "stop");
+    EXPECT_EQ(z80->flowHook, nullptr) << "stopped: no listener left";
 }
 
 // The verb's refusals

@@ -363,9 +363,10 @@ void SiteFindings(const Site& s, const std::unordered_map<uint32_t, const Site*>
     }
 }
 
-std::string WhereText(LabelManager* labels, uint16_t address)
+/// The label of a PC that ran from `page` (a label of another page, a ROM's for RAM paged in at #0000, is none)
+std::string WhereText(LabelManager* labels, uint16_t address, uint32_t page)
 {
-    return labels ? labels->CodeWhere(address) : std::string();
+    return labels ? labels->CodeWhereOnPhysPage(address, page) : std::string();
 }
 
 StateNode StatusNode(const Totals& t)
@@ -536,7 +537,7 @@ Reply Report(Emulator& emulator, AnalyzerManager& manager, PeepholeAnalyzer& ana
         const Finding& f = findings[i];
         const Site& s = *f.site;
         const uint32_t page = (s.key - 1) >> 14;
-        const std::string where = WhereText(labels, s.pc);
+        const std::string where = WhereText(labels, s.pc, page);
         StateNode n = StateNode::Object();
         n["rule"] = f.rule;
         n["address"] = Hex4(s.pc);

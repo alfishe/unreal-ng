@@ -20,7 +20,7 @@ constexpr uint32_t kWritesPerIteration = 64 * 1024;
 void Wire(SprinterVideoRam& vram, uint64_t& notes)
 {
     vram.SetBeforeChangeListener([]() {});
-    vram.SetIntModeListener([]() {});
+    vram.SetIntModeListener([](uint32_t) {});
     vram.SetTableWriteListener([&notes](uint32_t, bool) { notes++; });
 }
 }  // namespace

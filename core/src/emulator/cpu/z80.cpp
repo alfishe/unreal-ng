@@ -945,6 +945,11 @@ void Z80::EngineStep(bool skipBreakpoints)
             tracker.GetCallTraceBuffer()->LogIfControlFlow(_context, _memory, m1_pc, _context->emulatorState.frame_counter);
     }
 
+    // Frame cost accounting (GET /frame_cost): a halted CPU's idle cycles are idle time, as Z80Step counts them
+    // (the engine's idle cycles in one go included). The HALT instruction itself and the INT acknowledge that wakes
+    // the CPU are work
+    const bool haltedStep = (halted & 1) && !prefixPending;
+    const uint32_t tBefore = t;
     if (flowHook || _intFrameCount) [[unlikely]]
     {
         // The engines' libraries have no flow hook: the instruction is decoded after it ran (FlowEvent)
@@ -956,6 +961,8 @@ void Z80::EngineStep(bool skipBreakpoints)
     {
         _engine->ExecuteStep();
     }
+    if (haltedStep) [[unlikely]]
+        _context->emulatorState.tstates_halted_current += t - tBefore;
 
     if (_feature_opcodeprofiler_enabled && _opcodeProfiler)
         _opcodeProfiler->LogExecution(m1_pc, prefix, opcode, f, a, static_cast<uint32_t>(_context->emulatorState.frame_counter), t);
@@ -2555,6 +2562,69 @@ void Z80::ReportInterruptAccepted(uint8_t kind)
 
 /// A control-flow event with a listener or an open interrupt frame: a return that pops an open frame's slot is
 /// int_return; frames below the popped slot were left without a return and are dropped
+bool Z80::AddFlowHook(FlowHook hook, void* context)
+{
+    for (size_t i = 0; i < _flowListenerCount; i++)
+    {
+        if (_flowListeners[i].context == context)
+        {
+            _flowListeners[i].hook = hook;
+            UpdateFlowDispatch();
+            return true;
+        }
+    }
+    if (!hook || _flowListenerCount == kFlowListeners)
+        return false;
+    _flowListeners[_flowListenerCount++] = {hook, context};
+    UpdateFlowDispatch();
+    return true;
+}
+
+void Z80::RemoveFlowHook(void* context)
+{
+    for (size_t i = 0; i < _flowListenerCount; i++)
+    {
+        if (_flowListeners[i].context == context)
+        {
+            // Keep the order: the listeners hear an event in the order they were added
+            for (size_t j = i + 1; j < _flowListenerCount; j++)
+                _flowListeners[j - 1] = _flowListeners[j];
+            _flowListeners[--_flowListenerCount] = {};
+            break;
+        }
+    }
+    UpdateFlowDispatch();
+}
+
+bool Z80::HasFlowHook(const void* context) const
+{
+    for (size_t i = 0; i < _flowListenerCount; i++)
+        if (_flowListeners[i].context == context)
+            return true;
+    return false;
+}
+
+void Z80::UpdateFlowDispatch()
+{
+    if (_flowListenerCount == 1)
+    {
+        flowHook = _flowListeners[0].hook;
+        flowHookContext = _flowListeners[0].context;
+    }
+    else
+    {
+        flowHook = _flowListenerCount ? &Z80::FanOutFlow : nullptr;
+        flowHookContext = _flowListenerCount ? this : nullptr;
+    }
+}
+
+void Z80::FanOutFlow(void* context, Z80* cpu, FlowEvent event, uint16_t target, uint16_t slot, uint16_t ret)
+{
+    const Z80* self = static_cast<const Z80*>(context);
+    for (size_t i = 0; i < self->_flowListenerCount; i++)
+        self->_flowListeners[i].hook(self->_flowListeners[i].context, cpu, event, target, slot, ret);
+}
+
 void Z80::NoteFlowWatched(FlowEvent event, uint16_t target, uint16_t slot, uint16_t ret)
 {
     if (flowHook)
