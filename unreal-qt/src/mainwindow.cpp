@@ -906,8 +906,18 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         _remoteControl->exempt(widget);
     connect(_toolBarManager, &ToolBarManager::takeBackControlRequested, _remoteControl, &RemoteControlGuard::takeBack);
     connect(_toolBarManager, &ToolBarManager::allowRetakeRequested, _remoteControl, &RemoteControlGuard::allowAgain);
-    // The bar takes its row from the picture's height: the window grows by it (and back), the picture keeps its zoom
-    connect(_toolBarManager, &ToolBarManager::remoteBarShownChanged, this, [this]() { scheduleRefit(); });
+    // The bar takes its row from the picture's height: the window grows by it (and back), the picture keeps its zoom.
+    // At once, the screen presenting none of the steps: the bar in and the window not grown yet is a smaller space for
+    // a refresh, the picture at its zoom (half the size at 2x with integer scaling)
+    connect(_toolBarManager, &ToolBarManager::remoteBarShownChanged, this, [this](bool shown) {
+        if (!shown)
+            _remoteControlAnnounced.clear();  // the client's next session is news again
+        if (_screenWrapper)
+            _screenWrapper->holdPresents(true);
+        refitWindowToPicture();
+        if (_screenWrapper)
+            _screenWrapper->holdPresents(false);
+    });
     connect(_remoteControl, &RemoteControlGuard::sessionChanged, this, [this](bool active) {
         updateRemoteControlUi();
         if (!active)
@@ -916,6 +926,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     connect(_remoteControl, &RemoteControlGuard::controlTakenBack, this, [this](const QString& who) {
         if (_toolBarManager)
             _toolBarManager->noteControlTakenBack(who);
+        _remoteControlAnnounced.clear();  // the client coming back (allowed again) is news
         updateRemoteControlUi();
         if (statusBar())
             statusBar()->showMessage(tr("Control taken back from %1").arg(who), 10000);
@@ -6236,9 +6247,12 @@ void MainWindow::updateRemoteControlUi()
     if (!_remoteControl)
         return;
     const bool active = _remoteControl->active();
-    // A session starts: one toast says who and from where
+    // A client starts: one toast says who and from where. One that connects for each command (a CLI script, an agent's
+    // tool calls: a new port every time) stays the same client while the bar shows it: told once, by its name and host
+    // (the bar's line), not by the port
     const QString who = _remoteControl->who();
-    if (active && who != _remoteControlAnnounced && _hudModel)
+    const QString client = _remoteControl->brief();
+    if (active && client != _remoteControlAnnounced && _hudModel)
     {
         HudToastRequest toast;
         toast.title = tr("Remote control").toStdString();
@@ -6251,7 +6265,8 @@ void MainWindow::updateRemoteControlUi()
         toast.dedupKey = "remote-control";
         _hudModel->notify(toast);
     }
-    _remoteControlAnnounced = active ? who : QString();
+    if (active)
+        _remoteControlAnnounced = client;
     if (_toolBarManager)
         _toolBarManager->setRemoteControl(active, _remoteControl->brief(), _remoteControl->describe(),
                                           _remoteControl->hasCooldowns(), _remoteControl->sinceMs());

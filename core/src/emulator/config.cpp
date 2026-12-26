@@ -1385,6 +1385,10 @@ bool Config::ParseConfig(IniFile& inimanager)
 	// (EveSetDrawThreads); 1 (default) = one, 0 = by the host's cores; the same picture either way
 	config.vdac2_ft_draw_threads =
 		static_cast<uint8_t>(std::clamp<long>(inimanager.GetLongValue(vdac2, "FtDrawThreads", 1), 0, 64));
+	// [VDAC2] FtGpu: the FT812's lines that replay its display list's recorded walk drawn by a Vulkan compute shader
+	// (1, default) or all on the CPU (0); the same picture either way. The CPU draws where the build (no Vulkan
+	// headers or GLSL compiler), the machine (no Vulkan GPU) or a failing GPU leaves no choice (eve-emu docs/gpu.md)
+	config.vdac2_ft_gpu = inimanager.GetLongValue(vdac2, "FtGpu", 1) != 0;
 	// [VDAC2] CaptureFile: a debug capture of everything on the FT812's bus, for
 	// replaying the chip alone (vdac2-test-corpus.md §4); empty = off
 	CopyStringValue(inimanager.GetValue(vdac2, "CaptureFile", ""), config.vdac2_capture_path,

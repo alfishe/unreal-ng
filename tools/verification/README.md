@@ -33,6 +33,19 @@ tools/verification/webapi_ttd_under_load.py --qt <unreal-qt binary> [--cycles 3]
 
 ---
 
+### Live quality (`live-quality/`)
+
+[`live-quality/live_quality.py`](live-quality/README.md): a game in the real unreal-qt window at normal speed, input as
+clients send it (one session, a connection per command, none); fails on flashes in the presented frames and the window,
+the window's picture changing size, long emulation frames, dropped or late presents and audio underruns.
+
+```bash
+python3 -I tools/verification/live-quality/live_quality.py --bin <unreal-qt> --model <model> --snapshot <file> \
+    [--media slot=path] [--input session|per-command|none] [--env KEY=VALUE] --out scratch/live-quality/<run>
+```
+
+---
+
 ### unreal-asm
 
 [`unreal-asm/`](unreal-asm/README.md): the assembler source library's conversions against the original assemblers

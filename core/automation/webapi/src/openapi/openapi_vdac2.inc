@@ -57,7 +57,12 @@
             "drawing cost this host (wall time on the drawing thread, not chip state) {frame, valid, lines, total_us, "
             "worst_line, worst_line_us, frames, avg_us, max_us, max_frame, max_worst_line, max_worst_line_us, cpu_us, avg_cpu_us, max_cpu_us, max_cpu_frame "
             "(the drawing thread's CPU time: preemption left out; summary since host_reset)}, with lines=1 "
-            "host.line_ns and host.max_line_ns (the dearest frame's lines)";
+            "host.line_ns and host.max_line_ns (the dearest frame's lines); gpu: the drawing on the GPU ([VDAC2] "
+            "FtGpu) {wanted, on, device, lines, lines_read, pages, submissions, wait_ms (since the card was made; a few "
+            "seconds old while the machine runs), "
+            "why (why the CPU draws instead: the build, the machine, the VDAC4 profile, measure_always, a GPU "
+            "failure; empty while the GPU draws)} - the line costs of the lines it draws are not measured, so a "
+            "frame drawn partly there is not valid";
         const std::string metricsPath = "/api/v1/emulator/{id}/vdac2/metrics";
         Json::Value& get = paths[metricsPath]["get"];
         get["summary"] = "VDAC2 FT812 line budget metrics";

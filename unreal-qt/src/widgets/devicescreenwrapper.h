@@ -116,6 +116,10 @@ public:
     void setIntegerScale(bool on);
     bool integerScale() const { return _integerScale; }
 
+    /// @brief A window change in steps runs: the screen presents none of them, then the result at once
+    /// (DeviceScreenGLWindow::holdPresents; the software screen paints once its layout is done anyway)
+    void holdPresents(bool hold);
+
     /// @brief Check if a viewport is currently set
     bool hasViewport() const { return _hasViewport; }
 

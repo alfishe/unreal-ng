@@ -161,6 +161,10 @@ public:
     PictureView::Mode pictureView() const { return _pictureView; }
     /// View > Integer Scaling: any size shows the picture at the largest whole multiple of device pixels that fits
     void setIntegerScale(bool on);
+    /// A window change in steps (the remote control bar takes its row, then the window grows by it): while held, a
+    /// resize or an expose presents nothing, so no step between reaches the screen (the picture at the zoom of a
+    /// smaller space for a refresh: half the size at 2x). Released, the window presents at once
+    void holdPresents(bool hold);
     QImage grabFramebuffer();
     /// The window as it draws now (picture, letterbox, CRT shader, HUD), rendered afresh into an image in device
     /// pixels. QOpenGLWindow::grabFramebuffer only reads the back buffer, which after a swap may hold an older frame
@@ -393,6 +397,7 @@ private:
     int _glSwapsInSecond = 0;
     bool _glSwapUnpaced = false;                  ///< GL way: more swaps than the display has refreshes (sticky)
     bool _presentPending = false;                 ///< native way: a forced present asked for
+    bool _presentsHeld = false;                   ///< native way: a window change in steps runs (holdPresents)
     bool _presentHidden = false;                  ///< native way: occluded or minimized, nothing drawn (a slow poll)
     bool _toldWaiting = false;                    ///< native way: "waits for its surface" told for this stall
     PresenterRecovery _recovery;                  ///< native way: restarts, retries, the fall back to GL

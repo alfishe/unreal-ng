@@ -1,0 +1,713 @@
+// eve-emu - drawing on the GPU (eve-gpu.cpp): one invocation per pixel of a landscape frame, from the recorded walk of the display list
+// (eve-render.h LinePlan): the steps that may reach the pixel's line, in order, each through the general path of its
+// primitive (eve-bitmap.cpp DrawBitmap, eve-raster.cpp, eve-pixel.cpp Shade / ClearLine) in integer arithmetic,
+// so that the picture equals the CPU's bit for bit. The tag buffer is left to the CPU (REG_TAG needs one line).
+// Each step comes with a head the CPU worked out (eve-gpu.cpp Pack): the lines it may reach (its row or extent
+// test and the scissor's rows) and the pixels (the bitmap's columns, a shape's reach, the scissor's columns), so a
+// pixel outside it costs two comparisons.
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+// --- Constants (eve-render.h, eve-tunables.h, eve-internal.h) ---------------------------------------------------
+
+const int kSubpixel = 16;
+const int kSubpixelShift = 4;
+const int kPixelCenter = 0;
+const int kFixedShift = 8;
+const int kFixedOne = 256;
+const int kBilinearOffset = 0;
+const uint kChannelMax = 255u;
+const uint kAddressMask = 0x3FFFFFu;
+const uint kMemoryBytes = 0x300000u; // RAM_G at 0, the ROM at its addresses, zeros between
+const uint kPageShift = 12u;          // Memory holds 4 KB pages in slots
+const uint kPageWordShift = 10u;      // words of a slot: 1 << kPageWordShift
+const uint kPageMask = 0xFFFu;
+const uint kNoTable = 0xFFFFFFFFu;    // lineTables: the line is not drawn by this dispatch
+const uint kPlanBandShift = 4u;
+const uint kBandCount = 256u;
+
+const uint kPrimBitmaps = 1u, kPrimPoints = 2u, kPrimLines = 3u, kPrimLineStrip = 4u;
+const uint kPrimEdgeStripR = 5u, kPrimEdgeStripL = 6u, kPrimEdgeStripA = 7u, kPrimEdgeStripB = 8u, kPrimRects = 9u;
+
+const uint kFormatArgb1555 = 0u, kFormatL1 = 1u, kFormatL4 = 2u, kFormatL8 = 3u, kFormatRgb332 = 4u;
+const uint kFormatArgb2 = 5u, kFormatArgb4 = 6u, kFormatRgb565 = 7u, kFormatText8x8 = 9u, kFormatTextVga = 10u;
+const uint kFormatBargraph = 11u, kFormatPaletted565 = 14u, kFormatPaletted4444 = 15u, kFormatPaletted8 = 16u;
+const uint kFormatL2 = 17u;
+
+const uint kMaskRed = 8u, kMaskGreen = 4u, kMaskBlue = 2u, kMaskAlpha = 1u;
+const uint kClearColor = 4u, kClearStencil = 2u;
+
+const uint kStepClear = 1u;
+const uint kStepTransparentKeeps = 2u; // a pixel of alpha 0 changes nothing: it is not shaded
+
+const uint kTextCell = 8u, kText8x8Height = 8u, kTextVgaHeight = 16u, kTextVgaCellBytes = 2u, kHighCharacters = 0x80u;
+
+const uint kAntialiasReach = 14u, kThinLimit = 62u, kInner = 14u;
+const int kHalfRamp = 16; // kAntialiasReach + the span margin of eve-raster.cpp
+
+// The line unit's short mantissa (eve-raster.cpp)
+const int kShortMantissaBits = 15;
+const int kShortOne = 1 << 14;
+const int kShortCarry = 1 << 15;
+const int kShortExponentBias = 126;
+const int kReciprocalExponent = 127;
+const uint kReciprocalIndexShift = 8u;
+const uint kReciprocalFractionMask = 255u;
+const uint kReciprocalFirst = 64u;
+const int kUnusedExponent = -32;
+
+// --- Inputs ---------------------------------------------------------------------------------------------------------
+
+// The head: x = kStepClear | primitive << 8 | clear mask << 16, y / z = the first / last line center it may reach
+// (1/16 pixel), w = its first pixel | the pixel after its last << 16
+struct Step
+{
+    uint context;
+    int vx, vy;
+    int px, py;         // the previous vertex
+    uint base;          // the source with the cell's offset
+    uint format;        // format | filter << 8 | wrapX << 16 | wrapY << 24
+    uint stride, layoutWidth, layoutHeight;
+    uint fontSource0, fontSource1; // text formats: the sources of the ROM font handles it reads
+};
+
+struct Context
+{
+    uint clearColorRgb, colorRgb, paletteSource;
+    int transform[6];
+    uint pointSize, lineWidth;
+    uint scissorX, scissorY, scissorWidth, scissorHeight;
+    uint clearColorA, colorA, alphaFunc, alphaRef;
+    uint stencilFunc, stencilRef, stencilFuncMask, stencilWriteMask, stencilFail, stencilPass;
+    uint blendSrc, blendDst, clearStencil, colorMask;
+};
+
+layout(std430, binding = 0) readonly buffer Steps { Step steps[]; };
+layout(std430, binding = 7) readonly buffer Heads { uvec4 heads[]; };
+layout(std430, binding = 1) readonly buffer Contexts { Context contexts[]; };
+layout(std430, binding = 2) readonly buffer Bands { uint bandFirst[kBandCount + 1u]; uint bandSteps[]; };
+// Pages of 4 KB in slots: a line reads page p of the chip's memory in slot pageSlots[its table + p]. A page written
+// while lines queued before still read it goes to a slot of its own, so the lines of a whole frame read each what the
+// memory held at their catch-up, in one dispatch
+layout(std430, binding = 3) readonly buffer Memory { uint memoryWords[]; };
+layout(std430, binding = 10) readonly buffer PageTables { uint pageSlots[]; };
+// Per screen line: its table's first word in pageSlots, or kNoTable
+layout(std430, binding = 11) readonly buffer LineTables { uint lineTables[]; };
+// AntialiasAlpha: rows r = 1 ... 61 at thinOffsets[r - 1] (alpha at d = 0 ... r + 14), then the 29 edge values
+layout(std430, binding = 4) readonly buffer Antialias { uint thinOffsets[61]; uint edgeAlpha[29]; uint thinAlpha[]; };
+// A part per command buffer (push.outputBase): every pixel drawn, so a changed line is read back whole from its part
+layout(std430, binding = 5) writeonly buffer Output { uint pixels[]; };
+layout(std430, binding = 6) readonly buffer Reciprocals { int reciprocals[65]; };
+// The picture as last drawn (the GPU's own memory): a line with a pixel that differs from it is marked in its command
+// buffer's part of lineChanged (push.changedBase), so the host reads back only the lines that changed. A line the
+// host marked before the dispatch (the frame buffer does not hold the GPU's picture of it) is read back whatever it
+// draws
+layout(std430, binding = 8) buffer Previous { uint previous[]; };
+layout(std430, binding = 9) buffer Changed { uint lineChanged[]; };
+
+layout(push_constant) uniform Push
+{
+    uint width;     // pixels of a line (REG_HSIZE)
+    uint firstLine; // the dispatch's first screen line
+    uint lines;
+    uint stride;    // Output and Previous pixels per line
+    uint vsize;     // REG_VSIZE: an inverted frame (REG_ROTATE bit 0) draws logical line vsize - 1 - screen line
+    uint inverted;
+    uint outputBase;  // the command buffer's part of Output (pixels) and of Changed (lines)
+    uint changedBase;
+} push;
+
+// --- Memory ---------------------------------------------------------------------------------------------------------
+
+uint table; // the line's page table (main)
+
+uint ReadByte(uint address)
+{
+    address &= kAddressMask;
+    if (address >= kMemoryBytes)
+        return 0u;
+    const uint slot = pageSlots[table + (address >> kPageShift)];
+    return (memoryWords[(slot << kPageWordShift) + ((address & kPageMask) >> 2)] >> ((address & 3u) * 8u)) & 0xFFu;
+}
+
+uint Read16(uint address)
+{
+    return ReadByte(address) | (ReadByte(address + 1u) << 8);
+}
+
+// --- Texels (eve-bitmap.cpp) ----------------------------------------------------------------------------------------
+
+// n bits to 8 by repeating them (kExpandByReplication)
+uint Expand(uint value, uint bits)
+{
+    switch (bits)
+    {
+    case 1u: return value * 255u;
+    case 2u: return value * 85u;
+    case 3u: return (value << 5) | (value << 2) | (value >> 1);
+    case 4u: return value * 17u;
+    case 5u: return (value << 3) | (value >> 2);
+    case 6u: return (value << 2) | (value >> 4);
+    default: return value;
+    }
+}
+
+uint Channel(uint pixel, uint shift, uint bits)
+{
+    return Expand((pixel >> shift) & ((1u << bits) - 1u), bits);
+}
+
+uvec4 Direct(uint pixel, uvec4 shifts, uvec4 bits)
+{
+    return uvec4(Channel(pixel, shifts.x, bits.x), Channel(pixel, shifts.y, bits.y), Channel(pixel, shifts.z, bits.z),
+                 bits.w != 0u ? Channel(pixel, shifts.w, bits.w) : kChannelMax);
+}
+
+const uvec4 kArgb1555Shift = uvec4(10u, 5u, 0u, 15u), kArgb1555Bits = uvec4(5u, 5u, 5u, 1u);
+const uvec4 kRgb332Shift = uvec4(5u, 2u, 0u, 0u), kRgb332Bits = uvec4(3u, 3u, 2u, 0u);
+const uvec4 kArgb2Shift = uvec4(4u, 2u, 0u, 6u), kArgb2Bits = uvec4(2u, 2u, 2u, 2u);
+const uvec4 kArgb4Shift = uvec4(8u, 4u, 0u, 12u), kArgb4Bits = uvec4(4u, 4u, 4u, 4u);
+const uvec4 kRgb565Shift = uvec4(11u, 5u, 0u, 0u), kRgb565Bits = uvec4(5u, 6u, 5u, 0u);
+
+uvec4 Luminance(uint l)
+{
+    return uvec4(kChannelMax, kChannelMax, kChannelMax, l);
+}
+
+uint BitsPerPixel(uint format)
+{
+    if (format == kFormatL1) return 1u;
+    if (format == kFormatL2) return 2u;
+    if (format == kFormatL4) return 4u;
+    if (format == kFormatArgb1555 || format == kFormatArgb4 || format == kFormatRgb565 || format == kFormatTextVga)
+        return 16u;
+    return 8u;
+}
+
+uvec4 Packed(uint row, uint x, uint bits)
+{
+    const uint perByte = 8u / bits;
+    const uint shift = 8u - bits * (1u + x % perByte);
+    return Luminance(Expand((ReadByte(row + x / perByte) >> shift) & ((1u << bits) - 1u), bits));
+}
+
+uvec4 Glyph(uint fontSource0, uint fontSource1, uint character, uint gx, uint gy, uint height)
+{
+    const bool high = character >= kHighCharacters;
+    const uint index = high ? character - kHighCharacters : character;
+    const uint row = ReadByte((high ? fontSource1 : fontSource0) + index * height + gy);
+    return Luminance(((row >> (7u - gx)) & 1u) != 0u ? kChannelMax : 0u);
+}
+
+uvec4 VgaColor(uint index)
+{
+    const uint bright = (index & 8u) != 0u ? 0x55u : 0u;
+    const uint r = ((index & 4u) != 0u ? 0xAAu : 0u) + bright;
+    const uint g = index == 6u ? 0x55u : ((index & 2u) != 0u ? 0xAAu : 0u) + bright;
+    const uint b = ((index & 1u) != 0u ? 0xAAu : 0u) + bright;
+    return uvec4(r, g, b, kChannelMax);
+}
+
+uvec4 Texel(Step s, uint paletteSource, int tx, int ty)
+{
+    const uint base = s.base;
+    const uint stride = s.stride;
+    const uint format = s.format & 0xFFu;
+    const uint x = uint(tx);
+    const uint y = uint(ty);
+    const uint row = base + y * stride;
+    switch (format)
+    {
+    case kFormatArgb1555:
+        return Direct(Read16(row + 2u * x), kArgb1555Shift, kArgb1555Bits);
+    case kFormatL1:
+    case kFormatL2:
+    case kFormatL4:
+    case kFormatL8:
+        return Packed(row, x, BitsPerPixel(format));
+    case kFormatRgb332:
+        return Direct(ReadByte(row + x), kRgb332Shift, kRgb332Bits);
+    case kFormatArgb2:
+        return Direct(ReadByte(row + x), kArgb2Shift, kArgb2Bits);
+    case kFormatArgb4:
+        return Direct(Read16(row + 2u * x), kArgb4Shift, kArgb4Bits);
+    case kFormatRgb565:
+        return Direct(Read16(row + 2u * x), kRgb565Shift, kRgb565Bits);
+    case kFormatPaletted565:
+        return Direct(Read16(paletteSource + 2u * ReadByte(row + x)), kRgb565Shift, kRgb565Bits);
+    case kFormatPaletted4444:
+        return Direct(Read16(paletteSource + 2u * ReadByte(row + x)), kArgb4Shift, kArgb4Bits);
+    case kFormatPaletted8:
+    {
+        const uint v = ReadByte(paletteSource + 4u * ReadByte(row + x));
+        return uvec4(v, v, v, v);
+    }
+    case kFormatText8x8:
+    {
+        const uint character = ReadByte(base + (y / kText8x8Height) * stride + x / kTextCell);
+        return Glyph(s.fontSource0, s.fontSource1, character, x % kTextCell, y % kText8x8Height, kText8x8Height);
+    }
+    case kFormatTextVga:
+    {
+        const uint cell = base + (y / kTextVgaHeight) * stride + (x / kTextCell) * kTextVgaCellBytes;
+        const uint character = ReadByte(cell);
+        const uvec4 glyph = Glyph(s.fontSource0, s.fontSource1, character, x % kTextCell, y % kTextVgaHeight,
+                                  kTextVgaHeight);
+        const uint attributes = ReadByte(cell + 1u);
+        uvec4 vga = VgaColor((glyph.a != 0u ? attributes : attributes >> 4) & 0xFu);
+        vga.a = glyph.a;
+        return vga;
+    }
+    case kFormatBargraph:
+        return Luminance(ty > int(ReadByte(base + x)) ? kChannelMax : 0u);
+    default:
+        return uvec4(0u);
+    }
+}
+
+uvec4 WrappedTexel(Step s, uint paletteSource, int tx, int ty)
+{
+    const uint format = s.format & 0xFFu;
+    const uint layoutWidth = s.layoutWidth;
+    uint layoutHeight = s.layoutHeight;
+    if (format == kFormatText8x8)
+        layoutHeight *= kText8x8Height;
+    else if (format == kFormatTextVga)
+        layoutHeight *= kTextVgaHeight;
+    if (layoutWidth == 0u || layoutHeight == 0u)
+        return uvec4(0u);
+    const int w = int(layoutWidth);
+    const int h = int(layoutHeight);
+    if (((s.format >> 16) & 0xFFu) != 0u)
+        tx = tx & (w - 1);
+    else if (tx < 0 || tx >= w)
+        return uvec4(0u);
+    if (format == kFormatBargraph)
+        return Texel(s, paletteSource, tx, ty);
+    if (((s.format >> 24) & 0xFFu) != 0u)
+        ty = ty & (h - 1);
+    else if (ty < 0 || ty >= h)
+        return uvec4(0u);
+    return Texel(s, paletteSource, tx, ty);
+}
+
+// --- The pixel pipeline (eve-pixel.cpp) -----------------------------------------------------------------------------
+
+uint Multiply(uint a, uint b)
+{
+    // (a b + 127) / 255 (kMultiplyRoundDiv255): x / 255 = (x + 1 + (x >> 8)) >> 8 for every x it can be
+    const uint x = a * b + 127u;
+    return (x + 1u + (x >> 8)) >> 8;
+}
+
+bool Compare(uint func, uint value, uint reference)
+{
+    switch (func)
+    {
+    case 0u: return false;
+    case 1u: return value < reference;
+    case 2u: return value <= reference;
+    case 3u: return value > reference;
+    case 4u: return value >= reference;
+    case 5u: return value == reference;
+    case 6u: return value != reference;
+    default: return true;
+    }
+}
+
+uint StencilResult(uint op, uint value, uint reference)
+{
+    switch (op)
+    {
+    case 0u: return 0u;
+    case 1u: return value;
+    case 2u: return reference;
+    case 3u: return (value + 1u) & 0xFFu; // kStencilCountWraps
+    case 4u: return (value - 1u) & 0xFFu;
+    case 5u: return ~value & 0xFFu;
+    default: return value;                 // 6, 7: not kStencilWrapOps
+    }
+}
+
+uint Factor(uint factor, uint srcAlpha, uint dstAlpha)
+{
+    switch (factor)
+    {
+    case 0u: return 0u;
+    case 1u: return kChannelMax;
+    case 2u: return srcAlpha;
+    case 3u: return dstAlpha;
+    case 4u: return kChannelMax - srcAlpha;
+    case 5u: return kChannelMax - dstAlpha;
+    default: return 0u;
+    }
+}
+
+// The pixel's line buffers
+uvec4 color;
+uint stencil;
+
+void Shade(Context ctx, uvec4 src)
+{
+    if (!Compare(ctx.alphaFunc, src.a, ctx.alphaRef))
+        return;
+    const bool pass = Compare(ctx.stencilFunc, stencil & ctx.stencilFuncMask, ctx.stencilRef & ctx.stencilFuncMask);
+    const uint updated = StencilResult(pass ? ctx.stencilPass : ctx.stencilFail, stencil, ctx.stencilRef);
+    stencil = ((stencil & ~ctx.stencilWriteMask) | (updated & ctx.stencilWriteMask)) & 0xFFu;
+    if (!pass)
+        return;
+    const uint sf = Factor(ctx.blendSrc, src.a, color.a);
+    const uint df = Factor(ctx.blendDst, src.a, color.a);
+    uvec4 result;
+    for (int c = 0; c < 4; ++c)
+        result[c] = min(Multiply(src[c], sf) + Multiply(color[c], df), kChannelMax);
+    if ((ctx.colorMask & kMaskRed) != 0u) color.r = result.r;
+    if ((ctx.colorMask & kMaskGreen) != 0u) color.g = result.g;
+    if ((ctx.colorMask & kMaskBlue) != 0u) color.b = result.b;
+    if ((ctx.colorMask & kMaskAlpha) != 0u) color.a = result.a;
+}
+
+void Clear(Context ctx, uint mask)
+{
+    if ((mask & kClearColor) != 0u)
+    {
+        const uvec4 clear = uvec4((ctx.clearColorRgb >> 16) & 0xFFu, (ctx.clearColorRgb >> 8) & 0xFFu,
+                                  ctx.clearColorRgb & 0xFFu, ctx.clearColorA);
+        if ((ctx.colorMask & kMaskRed) != 0u) color.r = clear.r;
+        if ((ctx.colorMask & kMaskGreen) != 0u) color.g = clear.g;
+        if ((ctx.colorMask & kMaskBlue) != 0u) color.b = clear.b;
+        if ((ctx.colorMask & kMaskAlpha) != 0u) color.a = clear.a;
+    }
+    if ((mask & kClearStencil) != 0u)
+        stencil = ((stencil & ~ctx.stencilWriteMask) | (ctx.clearStencil & ctx.stencilWriteMask)) & 0xFFu;
+}
+
+// --- Bitmaps (eve-bitmap.cpp DrawBitmap, the general path) ----------------------------------------------------------
+
+// The head holds the line within the bitmap's rows and the pixel within its columns and the scissor. x' = A x + B y + C
+// with x = 16 px - vx: 16 A px is a whole number of 16ths, so x' = A px + ((B rely - A vx) >> 4) + C exactly as the
+// CPU's ((A relx + B rely) >> 4) + C; the same for y'.
+void DrawBitmap(Step s, Context ctx, int x, int lineSubpixel, bool transparentKeeps)
+{
+    const int64_t rely = int64_t(lineSubpixel - s.vy);
+    const int64_t a = ctx.transform[0], b = ctx.transform[1], c = ctx.transform[2];
+    const int64_t d = ctx.transform[3], e = ctx.transform[4], f = ctx.transform[5];
+    const int64_t sx = a * x + ((b * rely - a * s.vx) >> kSubpixelShift) + c;
+    const int64_t sy = d * x + ((e * rely - d * s.vx) >> kSubpixelShift) + f;
+    uvec4 t;
+    if (((s.format >> 8) & 0xFFu) == 0u)
+        t = WrappedTexel(s, ctx.paletteSource, int(sx >> kFixedShift), int(sy >> kFixedShift));
+    else
+    {
+        const int64_t bx = sx - kBilinearOffset;
+        const int64_t by = sy - kBilinearOffset;
+        const int tx = int(bx >> kFixedShift);
+        const int ty = int(by >> kFixedShift);
+        const uint fx = uint(bx - int64_t(tx) * kFixedOne);
+        const uint fy = uint(by - int64_t(ty) * kFixedOne);
+        const uvec4 t00 = WrappedTexel(s, ctx.paletteSource, tx, ty);
+        const uvec4 t10 = WrappedTexel(s, ctx.paletteSource, tx + 1, ty);
+        const uvec4 t01 = WrappedTexel(s, ctx.paletteSource, tx, ty + 1);
+        const uvec4 t11 = WrappedTexel(s, ctx.paletteSource, tx + 1, ty + 1);
+        const uint w11 = (fx * fy) >> kFixedShift;
+        const uint w00 = uint(kFixedOne) - fx - fy + w11, w10 = fx - w11, w01 = fy - w11;
+        t = ((t00 * w00) >> kFixedShift) + ((t10 * w10) >> kFixedShift) + ((t01 * w01) >> kFixedShift) +
+            ((t11 * w11) >> kFixedShift);
+    }
+    const uint alpha = Multiply(t.a, ctx.colorA);
+    if (alpha == 0u && transparentKeeps)
+        return;
+    Shade(ctx, uvec4(Multiply(t.r, (ctx.colorRgb >> 16) & 0xFFu), Multiply(t.g, (ctx.colorRgb >> 8) & 0xFFu),
+                     Multiply(t.b, ctx.colorRgb & 0xFFu), alpha));
+}
+
+// --- Points, lines, rectangles, edge strips (eve-raster.cpp) --------------------------------------------------------
+
+uint AntialiasAlpha(uint radius, uint distance)
+{
+    if (radius == 0u || distance > radius + kAntialiasReach)
+        return 0u;
+    if (radius < kThinLimit)
+        return thinAlpha[thinOffsets[radius - 1u] + distance];
+    if (distance + kInner <= radius)
+        return kChannelMax;
+    return edgeAlpha[radius + kAntialiasReach - distance];
+}
+
+uint64_t FullCoverageBelow(uint radius)
+{
+    if (radius < kThinLimit)
+        return 0ul;
+    const uint64_t edge = uint64_t(radius - kInner + 1u);
+    return edge * edge;
+}
+
+// floor(sqrt(value)) exactly
+uint IntSqrt(uint64_t value)
+{
+    uint64_t root = uint64_t(sqrt(float(value)));
+    while (root * root > value)
+        --root;
+    while ((root + 1ul) * (root + 1ul) <= value)
+        ++root;
+    return uint(root);
+}
+
+void ShadeCovered(Context ctx, uint coverage)
+{
+    if (coverage == 0u)
+        return;
+    Shade(ctx, uvec4((ctx.colorRgb >> 16) & 0xFFu, (ctx.colorRgb >> 8) & 0xFFu, ctx.colorRgb & 0xFFu,
+                     Multiply(ctx.colorA, coverage)));
+}
+
+void DrawPoint(Step s, Context ctx, int x, uint y)
+{
+    // The CPU visits the pixels within the radius plus kHalfRamp; beyond them the alpha is 0
+    const int64_t iy = int64_t(y) * kSubpixel + kPixelCenter - s.vy;
+    const int64_t ix = int64_t(x) * kSubpixel + kPixelCenter - s.vx;
+    const int64_t outer = int64_t(ctx.pointSize) + kHalfRamp;
+    if (abs(iy) > outer)
+        return;
+    const uint64_t squared = uint64_t(ix * ix) + uint64_t(iy * iy);
+    const uint64_t full = FullCoverageBelow(ctx.pointSize);
+    ShadeCovered(ctx, squared < full ? kChannelMax : AntialiasAlpha(ctx.pointSize, IntSqrt(squared)));
+}
+
+struct Short
+{
+    int mantissa;
+    int exponent;
+};
+
+// |value| as float(value) has it, cut to a 15-bit mantissa (eve-raster.cpp ToShort), in integers
+Short ToShort(int value)
+{
+    if (value == 0)
+        return Short(kShortOne, -kShortExponentBias);
+    uint m = value < 0 ? uint(-value) : uint(value); // INT_MIN: 2^31
+    int msb = findMSB(m);
+    uint mantissa24;
+    if (msb <= 23)
+        mantissa24 = m << uint(23 - msb);
+    else
+    {
+        const uint shift = uint(msb - 23);
+        mantissa24 = m >> shift;
+        const uint rest = m & ((1u << shift) - 1u);
+        const uint halfway = 1u << (shift - 1u);
+        if (rest > halfway || (rest == halfway && (mantissa24 & 1u) != 0u))
+            ++mantissa24;
+        if (mantissa24 == (1u << 24))
+        {
+            mantissa24 >>= 1;
+            ++msb;
+        }
+    }
+    const int biased = msb + 127;
+    return Short(int((mantissa24 & 0xFFFE00u) >> 9u), biased - kShortExponentBias);
+}
+
+Short ShortProduct(Short a, int bMantissa, int exponent)
+{
+    int m = (a.mantissa * bMantissa) >> (kShortMantissaBits - 1);
+    if (m < kShortCarry)
+        --exponent;
+    else
+        m >>= 1;
+    return Short(m, exponent);
+}
+
+Short Reciprocal(int value)
+{
+    const Short v = ToShort(value);
+    const int exponent = v.exponent + kShortExponentBias;
+    if (v.mantissa == kShortOne)
+        return Short(v.mantissa, kReciprocalExponent + 1 - exponent);
+    const uint index = uint(v.mantissa) >> kReciprocalIndexShift;
+    const int low = reciprocals[index - kReciprocalFirst];
+    const int high = reciprocals[index - kReciprocalFirst + 1u];
+    const int fraction = int(uint(v.mantissa) & kReciprocalFractionMask);
+    return Short(low + (((high - low) * fraction) >> kReciprocalIndexShift), kReciprocalExponent - exponent);
+}
+
+int64_t ShortMagnitude(Short v)
+{
+    if (v.exponent < 0)
+        return 0l;
+    return (int64_t(v.mantissa) << (uint(v.exponent) & 63u)) >> kShortMantissaBits;
+}
+
+int Sign(int value)
+{
+    return int(value > 0) - int(value < 0);
+}
+
+int FootCoordinate(int a, int b, Short quotient, int sign, int dot, int length2, Short dotShort)
+{
+    if (quotient.exponent == kUnusedExponent || dot <= 0)
+        return a;
+    if (dot >= length2)
+        return b;
+    const Short along = ShortProduct(dotShort, quotient.mantissa, dotShort.exponent + quotient.exponent);
+    return a + int(ShortMagnitude(along) * Sign(dot) * sign);
+}
+
+uint SegmentDistance(int ax, int ay, int bx, int by, int px, int py)
+{
+    const int dx = bx - ax, dy = by - ay;
+    const int length2 = dx * dx + dy * dy;
+    const Short reciprocal = Reciprocal(length2);
+    const Short xs = ToShort(dx), ys = ToShort(dy);
+    const Short quotientX = ShortProduct(xs, reciprocal.mantissa, xs.exponent + reciprocal.exponent);
+    const Short quotientY = ShortProduct(ys, reciprocal.mantissa, ys.exponent + reciprocal.exponent);
+    const int signX = Sign(dx) * Sign(length2);
+    const int signY = Sign(dy) * Sign(length2);
+    const int qx = px - ax, qy = py - ay;
+    const int dot = qx * dx + qy * dy;
+    const Short dotShort = ToShort(dot);
+    const int fx = FootCoordinate(ax, bx, quotientX, signX, dot, length2, dotShort);
+    const int fy = FootCoordinate(ay, by, quotientY, signY, dot, length2, dotShort);
+    const int ex = px - fx, ey = py - fy;
+    const int distance2 = ex * ex + ey * ey;
+    return distance2 > 0 ? IntSqrt(uint64_t(distance2)) : 0u;
+}
+
+int EdgeX(int ax, int ay, int bx, int by, int y)
+{
+    const int dx = bx - ax, dy = by - ay, rise = y - ay;
+    const Short ds = ToShort(dx), rs = ToShort(rise);
+    const Short reciprocal = Reciprocal(dy);
+    const Short product = ShortProduct(ds, rs.mantissa, ds.exponent + rs.exponent);
+    const Short quotient = ShortProduct(product, reciprocal.mantissa, product.exponent + reciprocal.exponent);
+    return ax + int(ShortMagnitude(quotient) * Sign(rise) * Sign(dy) * Sign(dx));
+}
+
+void DrawLine(Context ctx, int ax, int ay, int bx, int by, int x, uint y)
+{
+    // Beyond the capsule of radius + kHalfRamp (what the CPU visits) the alpha is 0
+    const int iy = int(y) * kSubpixel + kPixelCenter;
+    const int ix = x * kSubpixel + kPixelCenter;
+    const int reach = int(ctx.lineWidth) + kHalfRamp;
+    if (iy < min(ay, by) - reach || iy > max(ay, by) + reach)
+        return;
+    ShadeCovered(ctx, AntialiasAlpha(ctx.lineWidth, SegmentDistance(ax, ay, bx, by, ix, iy)));
+}
+
+void DrawRect(Context ctx, int ax, int ay, int bx, int by, int x, uint y)
+{
+    const int64_t r = ctx.lineWidth;
+    const int64_t x0 = min(ax, bx), x1 = max(ax, bx), y0 = min(ay, by), y1 = max(ay, by);
+    const int64_t py = int64_t(y) * kSubpixel + kPixelCenter;
+    const int64_t dy = py < y0 ? y0 - py : (py > y1 ? py - y1 : 0l);
+    if (dy > r + kHalfRamp)
+        return;
+    const int64_t px = int64_t(x) * kSubpixel + kPixelCenter;
+    const int64_t ix = px < x0 ? x0 - px : (px > x1 ? px - x1 : 0l);
+    ShadeCovered(ctx, AntialiasAlpha(ctx.lineWidth, IntSqrt(uint64_t(ix * ix + dy * dy))));
+}
+
+void DrawEdge(Context ctx, int ax, int ay, int bx, int by, uint primitive, int x, uint y)
+{
+    const int64_t py = int64_t(y) * kSubpixel;
+    const int64_t dx = int64_t(bx) - ax, dy = int64_t(by) - ay;
+    const int left = min(ax, bx) >> kSubpixelShift, right = max(ax, bx) >> kSubpixelShift;
+    const bool above = py < min(ay, by), below = py >= max(ay, by);
+    int first = left, last = right;
+    if (above || below)
+    {
+        if (!(above && primitive == kPrimEdgeStripA) && !(below && primitive == kPrimEdgeStripB))
+            return;
+    }
+    else
+    {
+        const int edge = EdgeX(ax, ay, bx, by, int(py)) >> kSubpixelShift;
+        const bool down = (dx > 0) == (dy > 0);
+        if (primitive == kPrimEdgeStripR)
+        {
+            first = min(edge, right - 1);
+            last = int(push.width);
+        }
+        else if (primitive == kPrimEdgeStripL)
+        {
+            first = 0;
+            last = min(edge, right - 1);
+        }
+        else if ((primitive == kPrimEdgeStripA) == down)
+            first = edge;
+        else
+            last = edge;
+    }
+    if (x < first || x >= last)
+        return;
+    ShadeCovered(ctx, kChannelMax);
+}
+
+// --- The frame ------------------------------------------------------------------------------------------------------
+
+void main()
+{
+    const int x = int(gl_GlobalInvocationID.x);
+    const uint screenLine = push.firstLine + gl_GlobalInvocationID.y;
+    if (x >= int(push.width) || gl_GlobalInvocationID.y >= push.lines)
+        return;
+    table = lineTables[screenLine];
+    if (table == kNoTable)
+        return; // between the queued lines: its pixels are as they were
+    const uint line = push.inverted != 0u && screenLine < push.vsize ? push.vsize - 1u - screenLine : screenLine;
+    color = uvec4(0u);
+    stencil = 0u;
+    const int lineSubpixel = int(line) * kSubpixel + kPixelCenter;
+    const uint band = min(line, 4095u) >> kPlanBandShift;
+    for (uint i = bandFirst[band]; i < bandFirst[band + 1u]; ++i)
+    {
+        const uint index = bandSteps[i];
+        const uvec4 head = heads[index];
+        if (lineSubpixel < int(head.y) || lineSubpixel > int(head.z) || x < int(head.w & 0xFFFFu) ||
+            x >= int(head.w >> 16))
+            continue;
+        const Step s = steps[index];
+        const Context ctx = contexts[s.context];
+        if ((head.x & kStepClear) != 0u)
+        {
+            Clear(ctx, (head.x >> 16) & 0xFFu);
+            continue;
+        }
+        // A line, strip or rectangle step that draws nothing has an empty head
+        const uint primitive = (head.x >> 8) & 0xFFu;
+        switch (primitive)
+        {
+        case kPrimBitmaps:
+            DrawBitmap(s, ctx, x, lineSubpixel, (head.x & kStepTransparentKeeps) != 0u);
+            break;
+        case kPrimPoints:
+            DrawPoint(s, ctx, x, line);
+            break;
+        case kPrimLines:
+        case kPrimLineStrip:
+            DrawLine(ctx, s.px, s.py, s.vx, s.vy, x, line);
+            break;
+        case kPrimEdgeStripR:
+        case kPrimEdgeStripL:
+        case kPrimEdgeStripA:
+        case kPrimEdgeStripB:
+            DrawEdge(ctx, s.px, s.py, s.vx, s.vy, primitive, x, line);
+            break;
+        case kPrimRects:
+            DrawRect(ctx, s.px, s.py, s.vx, s.vy, x, line);
+            break;
+        default:
+            break;
+        }
+    }
+    const uint value = 0xFF000000u | (color.r << 16) | (color.g << 8) | color.b;
+    const uint at = screenLine * push.stride + uint(x);
+    pixels[push.outputBase + at] = value;
+    if (previous[at] != value)
+    {
+        previous[at] = value;
+        lineChanged[push.changedBase + screenLine] = 1u; // every writer stores the same value
+    }
+}

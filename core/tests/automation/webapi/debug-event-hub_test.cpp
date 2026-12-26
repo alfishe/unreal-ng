@@ -29,6 +29,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -532,15 +534,43 @@ TEST_F(DebugEventHub_Test, EditedNamesWhatAToolChanged)
 }
 
 /// A script writing memory byte by byte: one NC_DEBUG_EDITED waits in the message queue at a time, the edits come
-/// merged (their count, one range); with nobody taking them (no hub) the queue sees at most ten a second
+/// merged (their count, one range); with nobody taking them (no hub) the queue sees at most ten a second.
+/// The message thread is held from the first notification until the script is done, so the hub cannot take the edits
+/// meanwhile: how many merge no longer depends on the threads' speeds (a hub as fast as the script, on a busy host,
+/// took them six at a time)
 TEST_F(DebugEventHub_Test, EditsUnderLoadAreMergedAndTheQueueStaysShort)
 {
     Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator("48K", LoggerLevel::LogError);
     ASSERT_NE(emulator, nullptr);
     std::atomic<int> posted{0};
+    std::atomic<bool> held{false};
+    std::mutex holdMutex;
+    std::condition_variable holdChanged;
+    bool holding = true;
+    constexpr auto kHoldLimit = std::chrono::seconds(30);  // a failed test never leaves the message thread stuck
     MessageCenter& messageCenter = MessageCenter::DefaultMessageCenter();
-    const uint64_t observer =
-        messageCenter.AddObserver(NC_DEBUG_EDITED, [&posted](int, Message*) { posted.fetch_add(1); });
+    const uint64_t observer = messageCenter.AddObserver(NC_DEBUG_EDITED, [&](int, Message*) {
+        posted.fetch_add(1);
+        std::unique_lock<std::mutex> lock(holdMutex);
+        held.store(true);
+        holdChanged.wait_for(lock, kHoldLimit, [&] { return !holding; });
+    });
+    auto release = [&] {
+        {
+            std::lock_guard<std::mutex> lock(holdMutex);
+            holding = false;
+        }
+        holdChanged.notify_all();
+    };
+    // On every way out, a failed assertion too: the message thread let go, then nothing here is called again
+    struct OnExit
+    {
+        std::function<void()> run;
+        ~OnExit() { run(); }
+    } unsubscribe{[&] {
+        release();
+        messageCenter.RemoveObserverById(NC_DEBUG_EDITED, observer);
+    }};
     Inbox inbox;
     _hub.HandleMessage(&inbox, R"({"op":"subscribe","id":"s","emulator":")" + emulator->GetId() + R"(","topics":["debug"]})",
                        inbox.Sender());
@@ -560,20 +590,28 @@ TEST_F(DebugEventHub_Test, EditsUnderLoadAreMergedAndTheQueueStaysShort)
 
     constexpr int kEdits = 20000;
     Memory* memory = emulator->GetContext()->pMemory;
-    const auto start = std::chrono::steady_clock::now();
-    for (int i = 0; i < kEdits; i++)
-    {
+    auto edit = [&](int i) {
         const uint16_t address = static_cast<uint16_t>(0x8000 + (i % 0x4000));
-        ASSERT_TRUE(emulator->EditMemoryFromTool(Emulator::ToolEdit::Of("load", "memory", address, 1), [&] {
+        return emulator->EditMemoryFromTool(Emulator::ToolEdit::Of("load", "memory", address, 1), [&] {
             memory->DirectWriteToZ80Memory(address, static_cast<uint8_t>(i));
-        }).empty());
-    }
+        });
+    };
+    const auto start = std::chrono::steady_clock::now();
+    ASSERT_TRUE(edit(0).empty());
+    ASSERT_TRUE(TestWait::For([&] { return held.load(); }, std::chrono::seconds(5)))
+        << "the first edit's notification reached the message thread";
+    for (int i = 1; i < kEdits; i++)
+        ASSERT_TRUE(edit(i).empty());
     const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start);
-    ASSERT_TRUE(TestWait::For([&] { return counted() == kEdits; }, std::chrono::seconds(2)));
+    release();
+    ASSERT_TRUE(TestWait::For([&] { return counted() == kEdits; }, std::chrono::seconds(5)));
+    ASSERT_TRUE(TestWait::DrainMessageCenter(messageCenter))
+        << "the notifications posted while the message thread was held";
     const std::vector<Json::Value> events = edits();
     std::cout << "        " << kEdits << " edits in " << elapsed.count() << " us: " << events.size() << " events, "
               << posted.load() << " notifications" << std::endl;
-    EXPECT_LT(events.size(), static_cast<size_t>(kEdits / 10)) << "merged, not one event an edit";
+    // The hub took the first edit (or none: it sees the notification after this observer), then the rest at once
+    EXPECT_LE(events.size(), 2u) << "merged, not one event an edit";
     EXPECT_LE(static_cast<int>(events.size()), posted.load()) << "an event per notification at most";
     for (const Json::Value& event : events)
     {
@@ -590,9 +628,9 @@ TEST_F(DebugEventHub_Test, EditsUnderLoadAreMergedAndTheQueueStaysShort)
         ASSERT_TRUE(emulator->EditMemoryFromTool(Emulator::ToolEdit::Of("load", "memory", 0x8000, 1), [] {}).empty());
     const auto unheard =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - unheardStart);
-    ASSERT_TRUE(TestWait::For([&] { return posted.load() > before; }, std::chrono::seconds(2)));
+    ASSERT_TRUE(TestWait::DrainMessageCenter(messageCenter));
+    EXPECT_GE(posted.load() - before, 1) << "the first edit notifies";
     EXPECT_LE(posted.load() - before, 1 + static_cast<int>(unheard.count() / 100) + 1);
-    messageCenter.RemoveObserverById(NC_DEBUG_EDITED, observer);
     EmulatorTestHelper::CleanupEmulator(emulator);
 }
 

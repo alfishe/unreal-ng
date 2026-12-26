@@ -1,5 +1,6 @@
 // eve-emu - line executor, context, flow control, line cost, drawing in step with the
 // beam (spec §5.1, §5.2, §6.1-6.3, arch §8.4).
+#include "eve-gpu.h"
 #include "eve-profile.h"
 #include "eve-render.h"
 #include <algorithm>
@@ -377,6 +378,7 @@ void DrawPortraitFrame(EveChip& chip)
         UpdateTag(chip, run, line);
         OutputPortraitLine(chip, line, run.color, run.width);
     }
+    GpuLineFromCpu(chip, UINT32_MAX); // every screen line has the CPU's pixels now
 }
 
 constexpr bool kLinePlanUsable = kContextReset == ContextReset::PerLine;
@@ -454,6 +456,7 @@ void DrawVisibleLine(EveChip& chip, uint32_t screenLine)
     if (!run.pixelsKept)
     {
         OutputLine(chip, screenLine, run.color, run.width, mirrorX);
+        GpuLineFromCpu(chip, screenLine);
         // Drawn without a signature (REG_TAG's line, no recorded walk): an older one no
         // longer describes the frame buffer
         if (!run.remembered && screenLine < chip.linePlan->lines.size())
@@ -537,6 +540,9 @@ struct LineWorkers
     std::atomic<uint64_t> cursor{0};
     std::atomic<uint32_t> linesLeft{0};
     std::atomic<uint32_t> overflow{0};
+    // EveSetThreadStart as the workers were started
+    EveThreadStartCallback threadStart = nullptr;
+    void* threadStartUser = nullptr;
 };
 
 void LineWorkersDelete::operator()(LineWorkers* workers) const
@@ -577,6 +583,7 @@ void DrawWorkerLine(EveChip& chip, LineScratch& scratch, uint32_t screenLine, ui
     if (!run.pixelsKept)
     {
         OutputLine(chip, screenLine, run.color, run.width, mirrorX);
+        GpuLineFromCpu(chip, screenLine);
         if (!run.remembered && screenLine < plan.lines.size())
             plan.lines[screenLine].valid = false;
     }
@@ -626,6 +633,8 @@ void DrawClaimedLines(LineWorkers& w, LineScratch& scratch, uint64_t batch, EveC
 
 void WorkerLoop(LineWorkers* w, size_t index)
 {
+    if (w->threadStart)
+        w->threadStart(w->threadStartUser, "lines");
     uint64_t seen = 0;
     for (;;)
     {
@@ -667,6 +676,8 @@ bool EnsureLineWorkers(EveChip& chip)
         if (!w->scratch.back() || !w->scratch.back()->Ok())
             return false;
     }
+    w->threadStart = chip.threadStart;
+    w->threadStartUser = chip.threadStartUser;
     for (uint32_t i = 0; i < wanted; ++i)
         w->threads.emplace_back(WorkerLoop, w.get(), static_cast<size_t>(i + 1));
     chip.lineWorkers = std::move(w);
@@ -736,6 +747,37 @@ void DrawLinesParallel(EveChip& chip, uint32_t last)
         if (stats)
             stats->work[tagLine] = LineTicksNs(LineTicks() - before);
     }
+}
+
+// Lines drawnLines..last-1 (all below kMaxLines, every one replaying the plan: LinesIndependent) on the GPU. Here only
+// what drawing them does besides the pixels, as for a frame left undrawn (SkipLine): the handles become the walk's,
+// REG_TAG's and the touch's lines are run into the line buffers for their tags; their costs are not measured, and
+// the frame buffer's rows are the GPU's now (no kept line, no signature). false: the GPU did not take them
+bool DrawLinesGpu(EveChip& chip, uint32_t last)
+{
+    if (Portrait(chip) || !GpuQueueLines(chip, chip.drawnLines, last, LineWidth(chip)))
+        return false;
+    LinePlan& plan = *chip.linePlan;
+    for (uint32_t line = chip.drawnLines; line < last; ++line)
+    {
+        chip.lineCosts[line].valid = 0;
+        chip.lineKept[line].valid = false;
+        if (line < plan.lines.size())
+            plan.lines[line].valid = false;
+        bool mirrorX = false;
+        const uint32_t logicalLine = LogicalLine(chip, line, mirrorX);
+        if (TagLineAt(chip, logicalLine))
+        {
+            LineRun run;
+            PrepareRun(chip, run, logicalLine, line == 0);
+            ExecuteLine<LineMode::Draw>(run);
+            UpdateTag(chip, run, logicalLine);
+        }
+    }
+    std::memcpy(chip.state.handles, plan.endHandles, sizeof(chip.state.handles));
+    chip.drawnLines = last;
+    chip.gpuLinesInFrame = true;
+    return true;
 }
 
 } // namespace
@@ -1832,6 +1874,9 @@ void DrawLinesTo(EveChip& chip, uint32_t due, bool draw)
         const bool parallel = (chip.drawThreads > 1 || chip.lineWorkers) && EnsureLineWorkers(chip);
         while (chip.drawnLines < due)
         {
+            if (chip.gpuDrawing && chip.drawnLines < parallelEnd && LinesIndependent(chip) &&
+                DrawLinesGpu(chip, parallelEnd))
+                continue;
             if (parallel && chip.drawnLines + chip.parallelMinLines <= parallelEnd && LinesIndependent(chip))
                 DrawLinesParallel(chip, parallelEnd);
             else
@@ -1845,7 +1890,14 @@ void DrawLinesTo(EveChip& chip, uint32_t due, bool draw)
     uint64_t before = LineTicks();
     while (chip.drawnLines < due)
     {
-        // The rest of the lines side by side once each replays the plan (the first line after a change records it)
+        // The rest of the lines on the GPU, or side by side, once each replays the plan (the first line after a
+        // change records it)
+        if (chip.gpuDrawing && chip.drawnLines < parallelEnd && LinesIndependent(chip) &&
+            DrawLinesGpu(chip, parallelEnd))
+        {
+            before = LineTicks();
+            continue;
+        }
         if (parallel && chip.drawnLines + chip.parallelMinLines <= parallelEnd && LinesIndependent(chip))
         {
             DrawLinesParallel(chip, parallelEnd);
@@ -1882,6 +1934,7 @@ bool SkipFrame(EveChip& chip)
 void FrameStart(EveChip& chip)
 {
     chip.drawnLines = 0;
+    chip.gpuLinesInFrame = false;
     chip.overflowLines = 0;
     chip.frameSkipped = SkipFrame(chip);
     if (chip.asyncDrawing)
@@ -1902,6 +1955,7 @@ void DrawingInvalidate(EveChip& chip)
 {
     ++chip.ramGWrites;  // memory restored or reset: decoded palettes no longer hold
     ++chip.dlVersion;   // and the recorded walk
+    GpuInvalidate(chip); // and RAM_G as the GPU has it
     // The current frame is drawn again from line 0 by the next catch-up (arch §7.4).
     chip.drawnLines = 0;
     for (uint32_t i = 0; i < kMaxLines; ++i)
@@ -1987,6 +2041,7 @@ void PublishHostDrawStats(EveChip& chip, uint32_t lines, bool valid)
 
 void FoldFrameMetrics(EveChip& chip)
 {
+    GpuSubmit(chip); // the frame's lines drawn on the GPU: into the frame buffer when it is next needed
     FrameMetricsState& m = chip.state.metrics;
     const uint32_t lines = VisibleLines(chip);
     const uint32_t hard = LineBudget(chip);
@@ -2022,7 +2077,9 @@ void FoldFrameMetrics(EveChip& chip)
     if (lines < kMetricsLines)
         std::memset(&m.lineClocks[lines], 0, (kMetricsLines - lines) * sizeof(m.lineClocks[0]));
     m.valid = valid ? 1 : 0;
-    PublishHostDrawStats(chip, lines, valid);
+    // What drawing cost the host counts a frame drawn partly on the GPU (whose lines' costs were not measured)
+    const bool drawn = chip.drawing != 0 && lines > 0 && !chip.frameSkipped;
+    PublishHostDrawStats(chip, lines, valid || (drawn && chip.gpuLinesInFrame));
 }
 
 uint32_t FrameLinesDue(const EveChip& chip)

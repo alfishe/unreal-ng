@@ -2,6 +2,8 @@
 
 #include "common/threadhelper.h"
 
+#include <thread>
+
 #ifdef __APPLE__
 #include <mach/mach.h>
 #include <mach/thread_policy.h>
@@ -61,6 +63,22 @@ TEST(ThreadHelper_Test, NormalPriorityReleasesTheRealtimePolicy)
 
     ThreadHelper::setNormalPriority();
     EXPECT_FALSE(HasTimeConstraintPolicy()) << "the drop must return the thread to timeshare scheduling";
+}
+#endif
+
+#ifdef __APPLE__
+/// @brief The Supporting role sits one band below the GUI thread (user-interactive): the FT812's drawing threads,
+/// which the emulation waits for, must not take the turns of the main thread that presents the picture
+TEST(ThreadHelper_Test, SupportingIsOneBandBelowTheGuiThread)
+{
+    qos_class_t qos = QOS_CLASS_UNSPECIFIED;
+    std::thread worker([&qos] {
+        ThreadHelper::setSupportingPriority();
+        int relative = 0;
+        pthread_get_qos_class_np(pthread_self(), &qos, &relative);
+    });
+    worker.join();
+    EXPECT_EQ(qos, QOS_CLASS_USER_INITIATED);
 }
 #endif
 
