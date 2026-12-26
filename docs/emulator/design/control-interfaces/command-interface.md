@@ -897,10 +897,13 @@ the chip has no observer.
 | forget the events | `displaylog clear` | `POST /displaylog/clear` | `op: clear` | `emu.displaylog("clear")` | `displaylog("clear")` |
 | the totals and the hold histogram | `displaylog status` | `GET /displaylog/status` | `op: status` | `emu.displaylog("status")` | `displaylog("status")` |
 | the newest events | `displaylog report [last=N]` | `GET /displaylog/report?last=` | `op: report`, `last?` | `emu.displaylog("report", last=64)` | `displaylog("report", {last = 64})` |
+| the shown list walked | `displaylog list [which=shown\|pending max=N vertices=true]` | `GET /displaylog/list?which=&max=&vertices=` | `op: list`, `which?`, `max?`, `vertices?` | `emu.displaylog("list", vertices=True)` | `displaylog("list", {which = "pending"})` |
 
 An event: `seq, kind (requested / applied), source (host / coprocessor / state), mode (line / frame), clock, hz,
 chip_frame, line, list, machine_frame, frame_tact`; applied adds `changed, unscanned, mid_frame, held?, latency_clocks?`,
-a host request by the Z80 `pc, page, page_name, where?`. WebSocket: the routes as `call`s.
+a host request by the Z80 `pc, page, page_name, where?`. A list step: `index, word, text, depth, primitive, handle,
+cell, translate_x, translate_y`, a vertex adds `x, y` (1/16 px, translate applied), `format, source, stride,
+layout_height, width, height, transform`. WebSocket: the routes as `call`s.
 
 #### Picture and sound comparison (`unreal-ssim`, `unreal-wavcmp`)
 

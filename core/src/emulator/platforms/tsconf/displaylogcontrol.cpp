@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 
 #include "debugger/debugmanager.h"
 #include "debugger/labels/labelmanager.h"
@@ -11,7 +12,12 @@
 #include "emulator/emulatorcontext.h"
 #include "emulator/platform.h"
 #include "emulator/platforms/tsconf/evehostcard.h"
+#include "emulator/ports/models/portdecoder_tsconf.h"
 #include "emulator/platforms/tsconf/vdac2control.h"
+
+#ifdef ENABLE_VDAC2
+#include <eve/eve.h>
+#endif
 
 namespace displaylog
 {
@@ -60,7 +66,7 @@ StateNode Reply::ToValue() const
 
 const std::vector<std::string>& Operations()
 {
-    static const std::vector<std::string> kOps = {"start", "stop", "clear", "status", "report"};
+    static const std::vector<std::string> kOps = {"start", "stop", "clear", "status", "report", "list"};
     return kOps;
 }
 
@@ -72,6 +78,7 @@ const std::vector<std::string>& OptionsFor(const std::string& op)
         {"clear", {}},
         {"status", {}},
         {"report", {"last"}},
+        {"list", {"which", "max", "vertices"}},
     };
     static const std::vector<std::string> kNone;
     auto it = kOptions.find(op);
@@ -83,6 +90,8 @@ namespace
 
 constexpr uint64_t kDefaultLast = 32;
 constexpr uint64_t kMaxLast = 100000;
+constexpr uint64_t kDefaultMaxSteps = 2048;
+constexpr uint64_t kMaxSteps = 65536;
 
 Reply Refuse(Error error, std::string message)
 {
@@ -303,6 +312,136 @@ Reply Report(Emulator& emulator, const EveDisplayLog::Snapshot& snapshot)
     return reply;
 }
 
+const char* PrimitiveName(uint8_t primitive)
+{
+    static const char* kNames[] = {"-",           "BITMAPS",     "POINTS",      "LINES",       "LINE_STRIP",
+                                   "EDGE_STRIP_R", "EDGE_STRIP_L", "EDGE_STRIP_A", "EDGE_STRIP_B", "RECTS"};
+    return primitive < std::size(kNames) ? kNames[primitive] : "?";
+}
+
+std::string FormatName(uint8_t format)
+{
+    static const char* kNames[] = {"ARGB1555", "L1",       "L4",       "L8",          "RGB332",       "ARGB2",
+                                   "ARGB4",    "RGB565",   "PALETTED", "TEXT8X8",     "TEXTVGA",      "BARGRAPH",
+                                   nullptr,    nullptr,    "PALETTED565", "PALETTED4444", "PALETTED8", "L2"};
+    if (format < std::size(kNames) && kNames[format])
+        return kNames[format];
+    return "format " + std::to_string(format);
+}
+
+std::string WordText(uint32_t word)
+{
+#ifdef ENABLE_VDAC2
+    char text[96];
+    EveDisassemble(word, text, sizeof(text));
+    return text;
+#else
+    return Hex(word, 8);
+#endif
+}
+
+/// 1/16 pixel as pixels: 165 -> "10.3125"
+std::string Sixteenths(int32_t value)
+{
+    char buffer[32];
+    std::snprintf(buffer, sizeof(buffer), "%g", static_cast<double>(value) / 16.0);
+    return buffer;
+}
+
+const char* EndName(EveDisplayListWalk::End end)
+{
+    switch (end)
+    {
+        case EveDisplayListWalk::End::Display:
+            return "display";
+        case EveDisplayListWalk::End::EndOfList:
+            return "end_of_list";
+        case EveDisplayListWalk::End::CallOverflow:
+            return "call_overflow";
+        case EveDisplayListWalk::End::ReturnAtTop:
+            return "return_at_top";
+        case EveDisplayListWalk::End::CommandLimit:
+            return "command_limit";
+        case EveDisplayListWalk::End::Truncated:
+            return "truncated";
+    }
+    return "?";
+}
+
+Reply List(const EveDisplayListWalk& walk, bool shown, bool verticesOnly)
+{
+    Reply reply;
+    StateNode& body = reply.body;
+    body["which"] = shown ? "shown" : "pending";
+    body["end"] = EndName(walk.end);
+    uint64_t vertices = 0;
+    int maxDepth = 0;
+    for (const EveDisplayListStep& s : walk.steps)
+    {
+        vertices += s.vertex ? 1 : 0;
+        maxDepth = std::max<int>(maxDepth, s.depth);
+    }
+    body["steps"] = static_cast<uint64_t>(walk.steps.size());
+    body["vertices"] = vertices;
+    body["max_depth"] = maxDepth;
+    std::string& text = reply.text;
+    text += std::string("Display list (") + (shown ? "shown" : "pending") + "): " + std::to_string(walk.steps.size()) +
+            " steps, " + std::to_string(vertices) + " vertices, call depth up to " + std::to_string(maxDepth) +
+            ", ends with " + EndName(walk.end) + "\n";
+    text += "  index  d  word      instruction                         x / y (px)          handle cell  bitmap\n";
+    StateNode steps = StateNode::Array();
+    for (const EveDisplayListStep& s : walk.steps)
+    {
+        if (verticesOnly && !s.vertex)
+            continue;
+        StateNode node = StateNode::Object();
+        node["index"] = static_cast<uint64_t>(s.index);
+        node["word"] = static_cast<uint64_t>(s.word);
+        node["text"] = WordText(s.word);
+        node["depth"] = static_cast<uint64_t>(s.depth);
+        if (s.fromMacro)
+            node["from_macro"] = true;
+        node["primitive"] = PrimitiveName(s.primitive);
+        node["handle"] = static_cast<uint64_t>(s.handle);
+        node["cell"] = static_cast<uint64_t>(s.cell);
+        node["translate_x"] = static_cast<int64_t>(s.translateX);
+        node["translate_y"] = static_cast<int64_t>(s.translateY);
+        if (s.vertex)
+        {
+            node["vertex"] = true;
+            node["x"] = static_cast<int64_t>(s.x);
+            node["y"] = static_cast<int64_t>(s.y);
+            node["vertex_format"] = static_cast<uint64_t>(s.vertexFormat);
+            node["format"] = FormatName(s.format);
+            node["source"] = static_cast<uint64_t>(s.source);
+            node["stride"] = static_cast<uint64_t>(s.stride);
+            node["layout_height"] = static_cast<uint64_t>(s.layoutHeight);
+            node["width"] = static_cast<uint64_t>(s.width);
+            node["height"] = static_cast<uint64_t>(s.height);
+            StateNode transform = StateNode::Array();
+            for (int32_t t : s.transform)
+                transform.push(static_cast<int64_t>(t));
+            node["transform"] = std::move(transform);
+        }
+        steps.push(std::move(node));
+
+        char line[224];
+        const std::string instruction = std::string(s.depth * 2u, ' ') + WordText(s.word) + (s.fromMacro ? " (macro)" : "");
+        std::snprintf(line, sizeof(line), "  %5u  %u  %08X  %-34s", s.index, s.depth, s.word, instruction.c_str());
+        text += line;
+        if (s.vertex)
+        {
+            const std::string at = Sixteenths(s.x) + ", " + Sixteenths(s.y);
+            std::snprintf(line, sizeof(line), "  %-18s  %6u %4u  %s %ux%u at %s", at.c_str(), s.handle, s.cell,
+                          FormatName(s.format).c_str(), s.width, s.height, Hex(s.source, 6).c_str());
+            text += line;
+        }
+        text += "\n";
+    }
+    body["steps_shown"] = std::move(steps);
+    return reply;
+}
+
 }  // namespace
 
 Reply Execute(Emulator& emulator, const std::string& op, const Options& options)
@@ -354,6 +493,36 @@ Reply Execute(Emulator& emulator, const std::string& op, const Options& options)
     }
     if (op == "status")
         return Status(card->DisplayLogSnapshot(0));
+    if (op == "list")
+    {
+        bool shown = true;
+        if (auto it = options.find("which"); it != options.end())
+        {
+            if (it->second != "shown" && it->second != "pending")
+                return Refuse(Error::BadRequest, "which must be shown or pending");
+            shown = it->second == "shown";
+        }
+        uint64_t max = kDefaultMaxSteps;
+        if (auto it = options.find("max"); it != options.end())
+            if (!ParseUnsigned(it->second, max) || max == 0 || max > kMaxSteps)
+                return Refuse(Error::BadRequest, "max must be 1.." + std::to_string(kMaxSteps) + " steps");
+        bool verticesOnly = false;
+        if (auto it = options.find("vertices"); it != options.end())
+        {
+            if (it->second != "true" && it->second != "false" && it->second != "1" && it->second != "0")
+                return Refuse(Error::BadRequest, "vertices must be true or false");
+            verticesOnly = it->second == "true" || it->second == "1";
+        }
+        EveDisplayListWalk walk;
+        {
+            Emulator::CpuHold hold(emulator, "displaylog list");
+            // The card's "now" is the engine's accounted position: brought up to the CPU first
+            if (auto* decoder = dynamic_cast<PortDecoder_TSConf*>(emulator.GetContext()->pPortDecoder))
+                decoder->CatchUpEngine();
+            card->WalkDisplayList(shown, static_cast<size_t>(max), walk);
+        }
+        return List(walk, shown, verticesOnly);
+    }
     uint64_t last = kDefaultLast;
     if (auto it = options.find("last"); it != options.end())
         if (!ParseUnsigned(it->second, last) || last > kMaxLast)

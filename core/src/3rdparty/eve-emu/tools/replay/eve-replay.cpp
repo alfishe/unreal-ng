@@ -7,13 +7,20 @@
 // and every drawn frame's hash. The run also measures how fast the library is against the
 // chip's real time - the reference workload for performance work.
 //
-//   eve-replay <capture.evr> [--rom <ft81x.rom>] [--frames N] [--threads N] [--async] [--hashes FILE] [--no-draw] [--no-hash] [--all-mismatches] [--quiet] [--profile FROM TO]
-//              [--scene N DIR]
+//   eve-replay <capture.evr> [--rom <ft81x.rom>] [--frames N] [--threads N] [--async] [--hashes FILE] [--no-draw] [--draw-every N] [--no-hash] [--all-mismatches] [--quiet] [--profile FROM TO]
+//              [--png N FILE | --png FROM TO DIR] [--scene N DIR]
 //
 //   --threads N  lines drawn by N threads; --async  drawn on the library's renderer thread
 //   (EveSetAsyncDrawing), each frame checked once the renderer is idle
-//   --no-draw  the chip draws nothing (timing only); --no-hash  draws, but skips the picture
+//   --no-draw  the chip draws nothing (timing only); --draw-every N  only every Nth frame is drawn
+//   (EveSetFrameDrop EVE_DRAW_REQUESTED, a host showing that many fewer frames), the others pass with their
+//   REG_TAG and handles only and are not checked; --no-hash  draws, but skips the picture
 //   check (its hashing is the harness's cost, not the library's)
+//
+//   --png N FILE: after the capture's frame N (1-based, frame records as --scene), writes the output picture
+//   as an RGB PNG into FILE and stops; --png FROM TO DIR: frames FROM..TO into DIR/frame-NNNNNN.png (the
+//   capture's frame number), stopping after TO. The picture is the output buffer at the frame record: with
+//   --draw-every, an undrawn frame's file holds the last frame drawn. Not with --no-draw
 //
 //   eve-replay-profile (the same tool on a library built with EVE_PROFILE) also takes
 //   --scene N DIR: after the capture's frame N (1-based), writes the chip's state as a still
@@ -26,6 +33,7 @@
 // with opaque black when (re)sized, resized after a frame end when the mode changed.
 
 #include <eve/eve.h>
+#include <miniz.h>
 
 #ifdef EVE_PROFILE
 #include <algorithm>
@@ -38,8 +46,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <future>
+#include <memory>
 #include <string>
 #include <vector>
+#if defined(__APPLE__)
+#include <mach/mach_time.h>
+#endif
 
 namespace
 {
@@ -178,6 +192,69 @@ uint64_t HashPicture(const uint32_t* pixels, size_t count)
     return hash;
 }
 
+// The time in EveAdvance is read around every call (a capture makes millions): on macOS
+// steady_clock reads mach_continuous_time (about 17 ns a read), mach_absolute_time the counter
+// itself (about 6). Ticks, summed, then converted once.
+uint64_t AdvanceTicks()
+{
+#if defined(__APPLE__)
+    return mach_absolute_time();
+#else
+    return static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+#endif
+}
+
+double AdvanceTicksSeconds(uint64_t ticks)
+{
+#if defined(__APPLE__)
+    mach_timebase_info_data_t base{};
+    mach_timebase_info(&base);
+    constexpr double kNsPerSecond = 1e9;
+    return static_cast<double>(ticks) * base.numer / base.denom / kNsPerSecond;
+#else
+    using Tick = std::chrono::steady_clock::duration;
+    return std::chrono::duration<double>(Tick(static_cast<Tick::rep>(ticks))).count();
+#endif
+}
+
+// The capture's hash is a byte-wise chain, run serially: a picture equal to the last one
+// hashed (a game draws the same frame for several) takes its hash, the compare and the copy
+// costing a fraction of the chain; a new one is hashed on a thread of its own while the
+// replay goes on, its result taken in frame order (PendingFrame)
+class PictureHasher
+{
+public:
+    std::shared_future<uint64_t> operator()(const std::vector<uint32_t>& pixels)
+    {
+        if (last_ && last_->size() == pixels.size() &&
+            std::memcmp(last_->data(), pixels.data(), pixels.size() * sizeof(uint32_t)) == 0)
+            return hash_;
+        last_ = std::make_shared<const std::vector<uint32_t>>(pixels);
+        std::shared_ptr<const std::vector<uint32_t>> picture = last_;
+        hash_ = std::async(std::launch::async, [picture]() { return HashPicture(picture->data(), picture->size()); }).share();
+        return hash_;
+    }
+
+private:
+    std::shared_ptr<const std::vector<uint32_t>> last_;
+    std::shared_future<uint64_t> hash_;
+};
+
+// A frame whose picture hash is still being computed: what its checks need
+struct PendingFrame
+{
+    std::shared_future<uint64_t> hash;
+    uint64_t count;    // the capture's frame count
+    uint64_t frames;   // its frame record's number
+    uint64_t clock;
+    uint64_t expected; // the capture's hash
+    bool write;        // to --hashes
+    bool compare;
+};
+
+// Hashes in flight before the replay waits for the oldest (each holds a picture's copy)
+constexpr size_t kHashesInFlight = 8;
+
 struct Output
 {
     std::vector<uint32_t> pixels;
@@ -206,6 +283,66 @@ struct Output
         return resized;
     }
 };
+
+// eve-replay --png: the frames to write and where
+struct PngRequest
+{
+    uint64_t from = 0, to = 0;  // capture frame records, 1-based; 0: none
+    const char* path = nullptr; // FILE for one frame, DIR for a range
+    bool range = false;
+
+    bool Wants(uint64_t frame) const { return from != 0 && frame >= from && frame <= to; }
+    std::string FileFor(uint64_t frame) const
+    {
+        if (!range)
+            return path;
+        constexpr int kFrameDigits = 6;
+        char name[32];
+        std::snprintf(name, sizeof(name), "/frame-%0*llu.png", kFrameDigits, static_cast<unsigned long long>(frame));
+        return std::string(path) + name;
+    }
+};
+
+bool IsNumber(const char* text)
+{
+    if (!*text)
+        return false;
+    for (; *text; ++text)
+        if (*text < '0' || *text > '9')
+            return false;
+    return true;
+}
+
+// The ARGB8888 output as an RGB PNG (miniz, best speed: a range of frames is written as it replays)
+bool WritePng(const std::vector<uint32_t>& pixels, uint16_t width, uint16_t height, const std::string& file)
+{
+    constexpr int kChannels = 3;
+    constexpr mz_uint kLevel = MZ_BEST_SPEED;
+    std::vector<uint8_t> rgb(static_cast<size_t>(width) * height * kChannels);
+    for (size_t i = 0; i < pixels.size() && i * kChannels < rgb.size(); ++i)
+    {
+        rgb[i * kChannels + 0] = static_cast<uint8_t>(pixels[i] >> 16);
+        rgb[i * kChannels + 1] = static_cast<uint8_t>(pixels[i] >> 8);
+        rgb[i * kChannels + 2] = static_cast<uint8_t>(pixels[i]);
+    }
+    size_t size = 0;
+    void* png = tdefl_write_image_to_png_file_in_memory_ex(rgb.data(), width, height, kChannels, &size, kLevel, MZ_FALSE);
+    if (!png)
+    {
+        std::fprintf(stderr, "eve-replay: cannot encode the PNG for %s\n", file.c_str());
+        return false;
+    }
+    bool ok = false;
+    if (FILE* f = std::fopen(file.c_str(), "wb"))
+    {
+        ok = std::fwrite(png, 1, size, f) == size;
+        ok = std::fclose(f) == 0 && ok;
+    }
+    mz_free(png);
+    if (!ok)
+        std::fprintf(stderr, "eve-replay: cannot write %s\n", file.c_str());
+    return ok;
+}
 
 } // namespace
 
@@ -263,8 +400,10 @@ int main(int argc, char** argv)
     const char* hashesPath = nullptr; // --hashes FILE: every drawn frame's picture hash, one per line
     bool allMismatches = false; // --all-mismatches: every picture mismatch, not only the first
     bool hashes = true;
+    uint64_t drawEvery = 0;     // --draw-every N: one frame in N drawn (0: every frame)
     uint64_t sceneFrame = 0;
     const char* sceneDir = nullptr;
+    PngRequest png;
     for (int i = 1; i < argc; i++)
     {
         if (!std::strcmp(argv[i], "--rom") && i + 1 < argc)
@@ -290,8 +429,23 @@ int main(int argc, char** argv)
             async = true;
         else if (!std::strcmp(argv[i], "--threads") && i + 1 < argc)
             threads = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+        else if (!std::strcmp(argv[i], "--draw-every") && i + 1 < argc)
+            drawEvery = std::strtoull(argv[++i], nullptr, 10);
         else if (!std::strcmp(argv[i], "--no-hash"))
             hashes = false;
+        else if (!std::strcmp(argv[i], "--png") && i + 2 < argc)
+        {
+            // FROM TO DIR when the second is a number too and a third follows; else N FILE
+            png.range = i + 3 < argc && IsNumber(argv[i + 2]);
+            png.from = std::strtoull(argv[++i], nullptr, 10);
+            png.to = png.range ? std::strtoull(argv[++i], nullptr, 10) : png.from;
+            png.path = argv[++i];
+            if (png.from == 0 || png.to < png.from)
+            {
+                std::fprintf(stderr, "eve-replay: --png frames are 1-based, FROM <= TO\n");
+                return 2;
+            }
+        }
         else if (!std::strcmp(argv[i], "--scene") && i + 2 < argc)
         {
             sceneFrame = std::strtoull(argv[++i], nullptr, 10);
@@ -302,9 +456,16 @@ int main(int argc, char** argv)
     }
     if (!capturePath)
     {
-        std::fprintf(stderr, "usage: eve-replay <capture.evr> [--rom ft81x.rom] [--frames N] [--threads N] [--async] [--hashes FILE] [--no-draw] [--no-hash] [--all-mismatches] [--quiet] [--profile FROM TO]\n");
+        std::fprintf(stderr, "usage: eve-replay <capture.evr> [--rom ft81x.rom] [--frames N] [--threads N] [--async] [--hashes FILE] [--no-draw] [--draw-every N] [--no-hash] [--all-mismatches] [--quiet] [--profile FROM TO] [--png N FILE | --png FROM TO DIR]\n");
         return 2;
     }
+
+    if (png.from && !draw)
+    {
+        std::fprintf(stderr, "eve-replay: --png needs the drawing (not with --no-draw)\n");
+        return 2;
+    }
+    uint64_t pngWritten = 0;
 
     std::vector<uint8_t> file;
     if (!ReadFile(capturePath, file) || file.size() < kHeaderSize || std::memcmp(file.data(), "EVR1", 4) != 0)
@@ -347,6 +508,11 @@ int main(int argc, char** argv)
     }
 
     EveSetDrawThreads(chip, threads);
+    if (drawEvery > 1)
+    {
+        EveSetFrameDrop(chip, EVE_DRAW_REQUESTED);
+        EveRequestFrame(chip);
+    }
     if (async && EveSetAsyncDrawing(chip, 1, nullptr, nullptr) != 0)
     {
         std::fprintf(stderr, "eve-replay: %s\n", EveLastError());
@@ -361,25 +527,52 @@ int main(int argc, char** argv)
     uint64_t base = 0;  // chip clock of the stream's clock 0 (a state record sets it)
     uint64_t bytes = 0, selects = 0, frames = 0, drawnCompared = 0;
     uint64_t misoMismatches = 0, frameCountMismatches = 0, hashMismatches = 0;
+    PictureHasher hashPicture;
     uint64_t firstBadClock = 0;
     bool ended = false;
     size_t pos = headerSize;
     const auto start = std::chrono::steady_clock::now();
     const std::clock_t cpuStart = std::clock();
-    double advanceSeconds = 0;
+    uint64_t advanceTicks = 0;
 
     auto advanceTo = [&](uint64_t target) {
         const uint64_t now = EveTotalClocks(chip) - base;
         if (target > now)
         {
-            const auto t0 = std::chrono::steady_clock::now();
+            const uint64_t t0 = AdvanceTicks();
             EveAdvance(chip, target - now);
-            advanceSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            advanceTicks += AdvanceTicks() - t0;
         }
     };
-    auto noteBad = [&]() {
-        if (!firstBadClock)
-            firstBadClock = clock;
+    auto noteBadAt = [&](uint64_t at) {
+        if (!firstBadClock || at < firstBadClock)
+            firstBadClock = at;
+    };
+    auto noteBad = [&]() { noteBadAt(clock); };
+    // The frames' picture checks, in frame order, as their hashes come (all at the end)
+    std::deque<PendingFrame> pending;
+    auto checkFrames = [&](size_t keep) {
+        while (pending.size() > keep)
+        {
+            const PendingFrame& f = pending.front();
+            const uint64_t picture = f.hash.get();
+            if (f.write)
+                std::fprintf(hashesFile, "%llu %016llx\n", static_cast<unsigned long long>(f.frames),
+                             static_cast<unsigned long long>(picture));
+            if (f.compare && picture != f.expected)
+            {
+                if (allMismatches)
+                    std::fprintf(stderr, "picture mismatch: frame %llu (#%llu of the capture) at clock %llu\n",
+                                 static_cast<unsigned long long>(f.count), static_cast<unsigned long long>(f.frames),
+                                 static_cast<unsigned long long>(f.clock));
+                if (!hashMismatches && !quiet)
+                    std::fprintf(stderr, "first picture mismatch: frame %llu at clock %llu\n",
+                                 static_cast<unsigned long long>(f.count), static_cast<unsigned long long>(f.clock));
+                hashMismatches++;
+                noteBadAt(f.clock);
+            }
+            pending.pop_front();
+        }
     };
 
     while (pos < file.size() && !ended)
@@ -439,24 +632,32 @@ int main(int argc, char** argv)
             }
             if (async)
                 EveDrawingBarrier(chip); // the frame in the buffer, the renderer idle
-            if (hashesFile && draw)
-                std::fprintf(hashesFile, "%llu %016llx\n", static_cast<unsigned long long>(frames),
-                             static_cast<unsigned long long>(HashPicture(output.pixels.data(), output.pixels.size())));
-            if (hashes && draw && drawn && w == output.width && h == output.height)
+            // A frame left undrawn (--draw-every) has the picture of the last one drawn: not checked
+            bool shown = true;
+            if (drawEvery > 1)
             {
+                EveFrameMetrics metrics{};
+                EveGetFrameMetrics(chip, &metrics, nullptr, 0);
+                shown = metrics.valid != 0;
+                if (frames % drawEvery == 0)
+                    EveRequestFrame(chip); // the next frame to start
+            }
+            const bool write = hashesFile && draw && shown;
+            const bool compare = hashes && draw && shown && drawn && w == output.width && h == output.height;
+            if (compare)
                 drawnCompared++;
-                if (HashPicture(output.pixels.data(), output.pixels.size()) != hash)
-                {
-                    if (allMismatches)
-                        std::fprintf(stderr, "picture mismatch: frame %llu (#%llu of the capture) at clock %llu\n",
-                                     static_cast<unsigned long long>(count), static_cast<unsigned long long>(frames),
-                                     static_cast<unsigned long long>(clock));
-                    if (!hashMismatches && !quiet)
-                        std::fprintf(stderr, "first picture mismatch: frame %llu at clock %llu\n",
-                                     static_cast<unsigned long long>(count), static_cast<unsigned long long>(clock));
-                    hashMismatches++;
-                    noteBad();
-                }
+            if (write || compare)
+            {
+                pending.push_back({hashPicture(output.pixels), count, frames, clock, hash, write, compare});
+                checkFrames(kHashesInFlight);
+            }
+            if (png.Wants(frames))
+            {
+                if (!WritePng(output.pixels, output.width, output.height, png.FileFor(frames)))
+                    return 2;
+                ++pngWritten;
+                if (frames == png.to)
+                    ended = true;
             }
             if (sceneDir && frames == sceneFrame)
             {
@@ -519,6 +720,19 @@ int main(int argc, char** argv)
         }
     }
 
+    checkFrames(0);
+    if (png.from)
+    {
+        std::printf("png:      %llu frame(s) written\n", static_cast<unsigned long long>(pngWritten));
+        if (pngWritten != png.to - png.from + 1)
+        {
+            std::fprintf(stderr, "eve-replay: the capture has %llu frames, --png asked up to %llu\n",
+                         static_cast<unsigned long long>(frames), static_cast<unsigned long long>(png.to));
+            EveSetAsyncDrawing(chip, 0, nullptr, nullptr);
+            EveDestroy(chip);
+            return 2;
+        }
+    }
     const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     const double cpu = static_cast<double>(std::clock() - cpuStart) / CLOCKS_PER_SEC;
     const double chipSeconds = static_cast<double>(EveTotalClocks(chip) - base) /
@@ -530,7 +744,7 @@ int main(int argc, char** argv)
                 static_cast<unsigned long long>(misoMismatches), static_cast<unsigned long long>(frameCountMismatches),
                 static_cast<unsigned long long>(hashMismatches), firstBadClock ? " (see first above)" : "");
     std::printf("time:     %.3f s wall (%.3f s in EveAdvance) for %.3f s of chip time: %.2fx real time, %.1f frames/s\n",
-                wall, advanceSeconds, chipSeconds, wall > 0 ? chipSeconds / wall : 0.0,
+                wall, AdvanceTicksSeconds(advanceTicks), chipSeconds, wall > 0 ? chipSeconds / wall : 0.0,
                 wall > 0 ? static_cast<double>(frames) / wall : 0.0);
     std::printf("cpu:      %.3f s of this process: %.2fx real time (the figure to compare on a loaded machine)\n", cpu,
                 cpu > 0 ? chipSeconds / cpu : 0.0);

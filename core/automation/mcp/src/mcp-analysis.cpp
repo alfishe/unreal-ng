@@ -39,8 +39,10 @@
 //   waits {op, max_gap, sources, ports, top}
 //                                       → POST /waits/{start|stop|clear}, GET /waits/{status|report} (the time in
 //                                        poll loops, waitscontrol.h; the answer's text is the core's)
-//   displaylog {op, capacity, last}     → POST /displaylog/{start|stop|clear}, GET /displaylog/{status|report} (the
-//                                        FT812's display list swaps, displaylogcontrol.h; the text is the core's)
+//   displaylog {op, capacity, last, which, max, vertices}
+//                                       → POST /displaylog/{start|stop|clear}, GET /displaylog/{status|report|list}
+//                                        (the FT812's display list swaps and the shown list walked,
+//                                        displaylogcontrol.h; the text is the core's)
 //   section_timer {op, sections, break_if, extra, recursive, frame_t, capacity, stack, opcodes, opcode_pairs, spans_file,
 //                  kind, pair, name, offset, limit}
 //                                       → POST /section-timer {action, ...} (start / stop / clear / add / update /
@@ -768,7 +770,10 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
         "(host or coprocessor CMD_SWAP, the Z80 PC of a host write) and each apply (FT812 frame and line, whether the "
         "words changed, how many FT812 frames the list before was shown, the request-to-apply clocks, a line swap "
         "inside the picture): op start (capacity? = events kept, 4096), stop, clear, status (totals, the hold "
-        "histogram), report (last? = the newest events, 32). "
+        "histogram), report (last? = the newest events, 32), list (the shown list as the chip's drawing walks it, CALL / "
+        "RETURN / JUMP and MACRO followed: each word's text and the state it leaves, a vertex's final position in "
+        "1/16 px with its handle, cell and bitmap; which? shown | pending, max? steps (2048), vertices? = only the "
+        "vertices; works with the log off). "
         "section_timer times code sections between markers at full speed (exec taps, no stop per marker; "
         "interrupts accounted exactly, net = gross minus the interrupts inside). It needs the feature sectiontimer "
         "(emulator_control action feature, name sectiontimer, enabled true: starts the timer with the default "
@@ -954,6 +959,12 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
         "waits start: ft812, tsconf, vdac4_link, port, all, comma-separated (default ft812,tsconf,vdac4_link)";
     schema["properties"]["ports"]["type"] = "string";
     schema["properties"]["ports"]["description"] = "waits start: ports to count, port[/mask], e.g. \"0x00FE/0x00FF\"";
+    schema["properties"]["which"]["type"] = "string";
+    schema["properties"]["which"]["description"] = "displaylog list: shown (default) or pending";
+    schema["properties"]["max"]["type"] = "integer";
+    schema["properties"]["max"]["description"] = "displaylog list: steps kept (2048)";
+    schema["properties"]["vertices"]["type"] = "boolean";
+    schema["properties"]["vertices"]["description"] = "displaylog list: only the vertices";
     schema["required"].append("action");
 
     registry.Register(
@@ -1522,18 +1533,33 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
             if (action == "displaylog")
             {
                 const std::string op = args.get("op", "status").asString();
-                if (op != "start" && op != "stop" && op != "clear" && op != "status" && op != "report")
+                if (op != "start" && op != "stop" && op != "clear" && op != "status" && op != "report" && op != "list")
                 {
-                    done(ToolResult::Error("displaylog op: start, stop, clear, status or report"));
+                    done(ToolResult::Error("displaylog op: start, stop, clear, status, report or list"));
                     return;
                 }
                 Json::Value body(Json::objectValue);
                 if (op == "start" && args.isMember("capacity") && !args["capacity"].isNull())
                     body["capacity"] = args["capacity"];
-                const bool get = op == "status" || op == "report";
+                const bool get = op == "status" || op == "report" || op == "list";
                 std::string path = "/displaylog/" + op;
-                if (op == "report" && args.isMember("last") && !args["last"].isNull())
-                    path += "?last=" + args["last"].asString();
+                std::string query;
+                auto add = [&](const char* name) {
+                    if (!args.isMember(name) || args[name].isNull())
+                        return;
+                    const Json::Value& v = args[name];
+                    query += (query.empty() ? "?" : "&") + std::string(name) + "=" +
+                             (v.isBool() ? std::string(v.asBool() ? "true" : "false") : v.asString());
+                };
+                if (op == "report")
+                    add("last");
+                if (op == "list")
+                {
+                    add("which");
+                    add("max");
+                    add("vertices");
+                }
+                path += query;
                 ResolveAndForward(args, get ? "GET" : "POST", path, get ? nullptr : &body, caller,
                                   "Display log: " + op, [done](ToolResult result) {
                                       if (!result.isError && result.structured.isObject() &&

@@ -1,11 +1,12 @@
-# FT812 display log
+# FT812 display log and display list
 
 Which display list the FT812 shows in each scan, since when, and who asked for it. A game on the TS-Conf VDAC2 or
 VDAC4 card builds a list, writes `REG_DLSWAP` (or the coprocessor's `CMD_SWAP` does) and the chip shows the new list
 from its next frame (a frame swap) or the next line (a line swap). A jerk is a list held for more FT812 frames than
 its neighbors, a swap that showed the same words again, or a line swap landing inside the picture. `displaylog`
 records each swap as it is asked for and as it is applied, in the machine's time, and counts how long each list was
-shown.
+shown. `displaylog list` walks the shown (or pending) list as the chip's drawing does and gives every word its
+state: a vertex's final position, handle, cell and bitmap.
 
 | | |
 |:--|:--|
@@ -19,6 +20,7 @@ shown.
 - [Quick start](#quick-start)
 - [Events](#events)
 - [Totals](#totals)
+- [The list walked](#the-list-walked)
 - [Operations](#operations)
 - [Limits](#limits)
 
@@ -85,6 +87,36 @@ Each event has:
 `hold_mean`, `hold_max` and the event that ended it (`hold_max_seq`); `latency_count`, `latency_mean_clocks`,
 `latency_max_clocks` and `hz`; `events` and `dropped` (overwritten in the ring: the totals still count them).
 
+## The list walked
+
+`displaylog list` walks a list from word 0 as a line of the drawing does: the graphics context reset, the bitmap
+handles as the drawing left them, `CALL` / `RETURN` / `JUMP` and `MACRO` followed, up to `DISPLAY` (or the end of
+`RAM_DL`, a call stack overflow, a `RETURN` at the top, the per-line command limit). It is eve-emu's own walk
+(`EveWalkDisplayList`), read-only, over the chip's own line executor: no second state machine that could drift from
+the drawing. The chip is brought up to the CPU first. It works with the log off.
+
+R-Type, the shown list (`displaylog list`, then `displaylog list vertices=true`; columns cut):
+
+```
+Display list (shown): 193 steps, 102 vertices, call depth up to 1, ends with display
+  index  d  word      instruction                         x / y (px)          handle cell  bitmap
+      3  0  1F000001  BEGIN(BITMAPS)
+      4  0  1E000079  JUMP(121)
+    121  0  1B000000  SCISSOR_XY(0, 0)
+    123  0  0500000E  BITMAP_HANDLE(14)
+    125  0  077C0100  BITMAP_LAYOUT(PALETTED4444, 512, 256)
+    137  0  40000000  VERTEX2F(0, 0)                      0, 0                    14    0  PALETTED4444 1024x717 at #079A80
+    153  0  2C01FD00  VERTEX_TRANSLATE_Y(-768)
+    158  0  8DB7A2DA  VERTEX2II(109, 378, 5, 90)          621, 330                 5   90  PALETTED4444 87x96 at #09A924
+```
+
+A step: `index` (the `RAM_DL` word), `word`, `text`, `depth` (call depth after it), `from_macro`, `primitive` (the
+`BEGIN` in effect), `handle`, `cell`, `translate_x` / `translate_y` (1/16 px); a vertex adds `vertex`, `x` / `y` (1/16
+px: its format and the translate applied), `vertex_format`, `format`, `source`, `stride`, `layout_height`, `width`,
+`height` (0 read as 2048) and `transform` (A..F). The answer: `which`, `end` (`display`, `end_of_list`,
+`call_overflow`, `return_at_top`, `command_limit`, `truncated` at `max`), `steps`, `vertices`, `max_depth`,
+`steps_shown`.
+
 ## Operations
 
 | Op | Options | |
@@ -94,6 +126,7 @@ Each event has:
 | `clear` | | forget the events and the totals, on or off |
 | `status` | | the totals |
 | `report` | `last` (0 .. 100000, 32) | the totals and the newest events |
+| `list` | `which` (`shown`, `pending`), `max` (1 .. 65536 steps, 2048), `vertices` (`true`: only the vertices) | the list walked |
 
 A machine without the card answers 409 (`No VDAC2 Card`), an option that does not parse 400.
 

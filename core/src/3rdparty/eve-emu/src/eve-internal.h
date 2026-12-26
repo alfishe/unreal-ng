@@ -276,13 +276,15 @@ struct BitmapHandle
     uint8_t heightHigh;        // BITMAP_SIZE_H, 2 bits
 };
 
+constexpr uint32_t kTransformCoefficients = 6; // BITMAP_TRANSFORM_A...F
+
 // The graphics context (spec §6.3, [PG §4.1 Table 5]).
 struct GraphicsContext
 {
     uint32_t clearColorRgb;    // 0xRRGGBB
     uint32_t colorRgb;
     uint32_t paletteSource;
-    int32_t transform[6];      // A, B, D, E: 8.8; C, F: 15.8
+    int32_t transform[kTransformCoefficients]; // A, B, D, E: 8.8; C, F: 15.8
     int32_t translateX, translateY; // 1/16 pixel
     uint16_t pointSize;        // radius, 1/16 pixel
     uint16_t lineWidth;        // 1/16 pixel
@@ -1168,6 +1170,7 @@ void DrawLinesTo(EveChip& chip, uint32_t due, bool draw);
 void FrameStart(EveChip& chip);               // new frame: nothing drawn yet
 void DisplayListSwapped(EveChip& chip, bool changed); // a new active list (changed: other words)
 const uint8_t* DrawSnapshotLine(EveChip& chip, uint32_t line, uint32_t& width); // RGBA, probe buffers
+uint32_t WalkDisplayList(const EveChip& chip, bool active, EveDlStepCallback onStep, void* user); // read-only
 // REG_RENDERMODE 1 and REG_SNAPSHOT 1: line REG_SNAPY in REG_SNAPFORMAT into RAM_SCREENSHOT,
 // REG_SNAPSHOT back to 0 (eve-copro-mem.cpp).
 void HostSnapshot(EveChip& chip);

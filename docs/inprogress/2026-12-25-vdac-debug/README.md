@@ -70,6 +70,11 @@ gained two tests of a flag, the chip a null observer test per swap).
   needs it). The walk is the library's own (`EveWalkDisplayList` over its state-only line executor, asked of the
   eve-emu session), not a second state machine on the host that could drift from it. Every plane:
   `Vdac2Control::GetDisplayList`, WebAPI `GET /vdac2/display_list`, MCP, CLI, Lua, Python.
+  Done as the `list` operation of `displaylog` (every plane at once, and 2b lands in the same log): `EveHostCard::
+  WalkDisplayList` (eve-emu 88cb56c vendored with b01ea45), the chip and the TS-Conf engine brought up to the CPU
+  first (the card's "now" is the engine's accounted position, a port access behind otherwise);
+  `Vdac2DisplayLog_Test.TheWalkFollowsCallsAndPlacesTheVertices` (a translate inside a CALL moves the vertices
+  there and after the RETURN). R-Type's shown list: 193 steps, 102 vertices, a JUMP over words 5..120.
 - **2b (after 1)**: the list of any logged scan: the log keeps each distinct list once (by content hash), so the list
   shown in frame N decodes as in 2a.
 
@@ -163,10 +168,10 @@ eve-replay writes frame N of an `.evr` as PNG (`--png N file`), next to `--scene
 | # | State |
 |---|---|
 | 1 | done on the branch: `displaylog` ([display-log.md](../../emulator/analysis/display-log.md)), eve-emu b98ed81 vendored; open: the callers of a host request, `eve-replay --display-log` |
-| 2a | waits for the eve-emu walk (`EveWalkDisplayList`, accepted, second) |
+| 2a | done on the branch: `displaylog list` ([display-log.md](../../emulator/analysis/display-log.md#the-list-walked)), eve-emu 88cb56c vendored |
 | 2b | after 1 |
 | 3 | landed: `waits` ([waits.md](../../emulator/analysis/waits.md)), `frame_cost` wait / work and its HALT time restored |
 | 4 | landed: `PM` / `PW` ([conditional-breakpoints.md](../../features/conditional-breakpoints.md#operands)), `frame_cost` `frame_seconds`, [tools/profiling/progress](../../../tools/profiling/progress/README.md) (R-Type VDAC2 base vs light checked against the port's own `rate.py`) |
 | 5 | waits for eve-emu (RAM_G hazard ranges, accepted, fourth) |
 | 6 | landed: the DRAM reads / writes / cache hits per instruction in `cpuprofile` ([cpu-profile.md](../../emulator/analysis/cpu-profile.md#dram-and-the-cache-ts-conf)), export `instructions` |
-| 7 | waits for eve-emu (`eve-replay --png N FILE` / `--png FROM TO DIR`, accepted, third) |
+| 7 | eve-emu b01ea45 vendored (`eve-replay --png`); the unreal-ng side next |

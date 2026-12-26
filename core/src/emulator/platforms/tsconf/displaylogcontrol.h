@@ -12,6 +12,10 @@
 ///   status              on / off, the totals: requests by source, applies, unchanged swaps, the hold histogram
 ///   report [last]       status plus the newest `last` events (32): machine frame and tact, the chip's frame and
 ///                       line, the list's version, how long the list before was held, the Z80 PC that asked
+///   list [which max vertices]  the shown (or pending: which=pending) list as the chip's drawing walks it, CALL /
+///                       RETURN / JUMP and MACRO followed: per word its text and the state it leaves; a vertex with
+///                       its final position, handle, cell, the handle's bitmap. max: steps (2048); vertices=true:
+///                       only the vertices. Works with the log off
 ///
 /// @code
 ///   displaylog::Reply reply = displaylog::Execute(emulator, "report", {{"last", "64"}});
@@ -52,7 +56,7 @@ struct Reply
     int HttpStatus() const { return ErrorHttpStatus(error); }
 };
 
-/// "start", "stop", "clear", "status", "report"
+/// "start", "stop", "clear", "status", "report", "list"
 const std::vector<std::string>& Operations();
 const std::vector<std::string>& OptionsFor(const std::string& op);
 

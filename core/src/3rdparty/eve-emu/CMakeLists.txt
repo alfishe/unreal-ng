@@ -180,8 +180,17 @@ endif()
 # --- Tools ------------------------------------------------------------------------------
 # eve-replay: replays an .evr bus capture, checks every answer and picture, measures speed
 if(EVE_BUILD_TOOLS)
+    # miniz's deflate for the tools that write PNG (eve-replay --png); the library holds only its inflate
+    add_library(eve-tool-miniz STATIC
+        ${PROJECT_SOURCE_DIR}/vendor/miniz/miniz.c
+        ${PROJECT_SOURCE_DIR}/vendor/miniz/miniz_tdef.c
+        ${PROJECT_SOURCE_DIR}/vendor/miniz/miniz_tinfl.c)
+    target_include_directories(eve-tool-miniz SYSTEM PUBLIC ${PROJECT_SOURCE_DIR}/vendor/miniz ${PROJECT_SOURCE_DIR}/vendor/config)
+    target_compile_definitions(eve-tool-miniz PUBLIC MINIZ_NO_STDIO MINIZ_NO_TIME MINIZ_NO_ARCHIVE_APIS MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
+    target_compile_options(eve-tool-miniz PRIVATE ${EVE_VENDOR_FLAGS})
+
     add_executable(eve-replay tools/replay/eve-replay.cpp)
-    target_link_libraries(eve-replay PRIVATE eve::emu)
+    target_link_libraries(eve-replay PRIVATE eve::emu eve-tool-miniz)
     target_compile_options(eve-replay PRIVATE ${EVE_WARNING_FLAGS})
 
     # eve-replay-profile: eve-replay on a library built with the profiling counters
@@ -201,7 +210,7 @@ if(EVE_BUILD_TOOLS)
         EVE_HAS_BUILTIN_JPEG=$<STREQUAL:${EVE_DECODER_JPEG},BUILTIN>)
     set_target_properties(eve-emu-profile PROPERTIES CXX_EXTENSIONS OFF)
     add_executable(eve-replay-profile EXCLUDE_FROM_ALL tools/replay/eve-replay.cpp)
-    target_link_libraries(eve-replay-profile PRIVATE eve-emu-profile)
+    target_link_libraries(eve-replay-profile PRIVATE eve-emu-profile eve-tool-miniz)
     target_compile_options(eve-replay-profile PRIVATE ${EVE_WARNING_FLAGS})
     # eve-tests-profile: the golden cases on the library with the profiling counters (not
     # built by default): per case, the pixels the fast paths left to the general path

@@ -197,7 +197,8 @@ void CLIProcessor::HandleVdac2(const ClientSession& session, const std::vector<s
 // status / report with name=value options; --json answers the reply
 void CLIProcessor::HandleDisplayLog(const ClientSession& session, const std::vector<std::string>& args)
 {
-    static const char* kUsage = "Usage: displaylog start [capacity=N] | stop | clear | status | report [last=N] [--json]";
+    static const char* kUsage = "Usage: displaylog start [capacity=N] | stop | clear | status | report [last=N] | "
+                                "list [which=shown|pending max=N vertices=true] [--json]";
     auto emulator = GetSelectedEmulator(session);
     if (!emulator)
     {

@@ -1532,7 +1532,79 @@ void StatePass(EveChip& chip)
         chip.state.context = run.ctx;
 }
 
+// The opcode a stopping word ended the walk with, as an EVE_WALK_ reason.
+uint32_t WalkStopReason(uint32_t word)
+{
+    switch (word >> kOpcodeShift)
+    {
+    case kOpCall: return EVE_WALK_CALL_OVERFLOW;
+    case kOpReturn: return EVE_WALK_RETURN_AT_TOP;
+    default: return EVE_WALK_DISPLAY;
+    }
+}
+
 } // namespace
+
+// EveWalkDisplayList: the StateOnly walk of one line over a copy of the handles, a step per word.
+static_assert(sizeof(EveDlStep::transform) / sizeof(int32_t) == kTransformCoefficients, "EveDlStep holds the context's transform");
+uint32_t WalkDisplayList(const EveChip& chip, bool active, EveDlStepCallback onStep, void* user)
+{
+    const EveChip& drawn = DrawingChip(chip);
+    BitmapHandle handles[kHandleCount];
+    std::memcpy(handles, drawn.state.handles, sizeof(handles));
+    LineRun run{};
+    run.chip = const_cast<EveChip*>(&chip); // StateOnly only reads it (REG_MACRO); the handles are the copy
+    run.handles = handles;
+    run.primitive = kPrimNone;
+    if constexpr (kContextReset == ContextReset::Never)
+        run.ctx = drawn.state.context;
+    else
+        ContextDefaults(run.ctx);
+    const uint8_t* list = active ? ActiveDl(chip) : chip.regions[RegionDl0 + (chip.state.scan.activeDl ^ 1)].base;
+    uint32_t stack[kCallStackDepth] = {};
+    uint32_t depth = 0;
+    uint32_t pc = 0;
+    for (uint32_t executed = 0;; ++executed)
+    {
+        if (executed == kMaxCommandsPerLine)
+            return EVE_WALK_COMMAND_LIMIT;
+        if (pc >= kDlWords)
+            return EVE_WALK_END_OF_LIST;
+        const uint32_t word = LoadLe32(list + kDlWordBytes * pc);
+        uint32_t target = pc + 1;
+        const Flow flow = ExecuteWord<LineMode::StateOnly>(run, word, target, stack, depth, pc);
+        EveDlStep step{};
+        step.index = pc;
+        step.fromMacro = (word >> kOpcodeShift) == kOpMacro;
+        step.word = step.fromMacro ? RegGet(chip, Field(word, 0, 0) ? Reg::Macro1 : Reg::Macro0) : word;
+        const uint32_t kind = step.word >> kVertexKindShift;
+        step.vertex = kind == kVertex2f || kind == kVertex2ii;
+        step.depth = static_cast<uint8_t>(depth);
+        step.primitive = run.primitive;
+        step.handle = step.vertex ? run.previous.handle : run.ctx.handle;
+        step.cell = step.vertex ? run.previous.cell : run.ctx.cell;
+        step.vertexX = step.vertex ? run.previous.x : 0;
+        step.vertexY = step.vertex ? run.previous.y : 0;
+        step.vertexFormat = run.ctx.vertexFormat;
+        step.translateX = run.ctx.translateX;
+        step.translateY = run.ctx.translateY;
+        for (uint32_t i = 0; i < kTransformCoefficients; ++i)
+            step.transform[i] = run.ctx.transform[i];
+        const BitmapHandle& h = handles[step.handle];
+        step.format = h.format;
+        step.source = h.source;
+        step.stride = HandleStride(h);
+        step.layoutHeight = HandleLayoutHeight(h);
+        step.width = HandleWidth(h);
+        step.height = HandleHeight(h);
+        const bool stopAsked = onStep != nullptr && onStep(user, &step) != 0;
+        if (flow == Flow::Stop)
+            return WalkStopReason(step.word);
+        if (stopAsked)
+            return EVE_WALK_STOPPED;
+        pc = flow == Flow::Jump ? target : pc + 1;
+    }
+}
 
 // A snapshot line (REG_RENDERMODE 1, REG_SNAPSHOT): logical line `line` of the active list
 // drawn apart from the scan, in the probe buffers. R, G, B, A bytes per pixel.

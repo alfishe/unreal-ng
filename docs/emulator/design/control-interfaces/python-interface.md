@@ -2493,6 +2493,7 @@ emu.waits("stop")
 # FT812 display log (docs/emulator/analysis/display-log.md): the VDAC2 / VDAC4 card's display list swaps
 emu.displaylog("start", capacity=8192)
 d = emu.displaylog("report", last=16)                  # {applied, unchanged, hold, events_shown [{kind, held, pc, ...}], text}
+emu.displaylog("list", vertices=True)["steps_shown"]  # the shown list walked: each vertex's x, y (1/16 px), handle, bitmap
 emu.displaylog("stop")
 ```
 

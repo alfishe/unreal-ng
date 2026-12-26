@@ -203,6 +203,9 @@ public:
     void ClearDisplayLog() { _displayLog.Clear(); }
     /// The log's state and its newest `last` events. Any thread
     EveDisplayLog::Snapshot DisplayLogSnapshot(size_t last) const { return _displayLog.GetSnapshot(last); }
+    /// Walk the shown (or the pending) display list as the drawing does, up to `max` steps, the chip brought up to the
+    /// owner's position first. The emulation thread or with the CPU held; false without a chip
+    bool WalkDisplayList(bool shown, size_t max, EveDisplayListWalk& out);
     /// endregion
 
     /// region <Line budget metrics (line-budget-metrics.md, line-budget-model.md)>

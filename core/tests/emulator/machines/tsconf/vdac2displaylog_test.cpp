@@ -110,6 +110,8 @@ TEST(EveDisplayLog_Test, TheRingKeepsTheNewestAndCountsTheRest)
 
 #include "vdac2cardfixture.h"
 
+#include <iterator>
+
 #include "_helpers/emulatortesthelper.h"
 #include "emulator/emulator.h"
 #include "emulator/platforms/tsconf/displaylogcontrol.h"
@@ -300,6 +302,62 @@ TEST_F(Vdac2DisplayLog_Test, AReplayAddsNothing)
     EXPECT_TRUE(Log().entries.empty());
 }
 
+// The walk follows CALL / RETURN as the drawing does and gives each vertex its final position: a translate set inside
+// the subroutine moves the vertex there and the one after the RETURN (CALL keeps no graphics state). The pending list
+// is walked before it is shown, the shown one after the swap
+TEST_F(Vdac2DisplayLog_Test, TheWalkFollowsCallsAndPlacesTheVertices)
+{
+    Boot();
+    if (HasFatalFailure())
+        return;
+    StartSmallScanWithSwapInterrupt();
+    Tick(kSmallFrameTacts + 1);
+    constexpr uint32_t kBeginBitmaps = 0x1F000001;
+    constexpr uint32_t kReturn = 0x24000000;
+    auto call = [](uint32_t index) { return 0x1D000000u | index; };
+    auto translateX = [](int32_t sixteenths) { return 0x2B000000u | (static_cast<uint32_t>(sixteenths) & 0x1FFFF); };
+    auto vertex2f = [](int32_t x, int32_t y) {
+        return 0x40000000u | ((static_cast<uint32_t>(x) & 0x7FFF) << 15) | (static_cast<uint32_t>(y) & 0x7FFF);
+    };
+    const uint32_t list[] = {kDlClear,          kBeginBitmaps,    call(5), vertex2f(16, 32), kDlDisplay,
+                             translateX(160),   vertex2f(16, 32), kReturn};
+    for (size_t i = 0; i < std::size(list); i++)
+        Write32(kRamDl + static_cast<uint32_t>(4 * i), list[i]);
+
+    EveDisplayListWalk walk;
+    ASSERT_TRUE(Card()->WalkDisplayList(false, 100, walk));
+    std::vector<uint32_t> order;
+    for (const EveDisplayListStep& step : walk.steps)
+        order.push_back(step.index);
+    EXPECT_EQ(order, (std::vector<uint32_t>{0, 1, 2, 5, 6, 7, 3, 4}));
+    EXPECT_EQ(walk.end, EveDisplayListWalk::End::Display);
+    ASSERT_EQ(walk.steps.size(), 8u);
+    const EveDisplayListStep& inside = walk.steps[4];
+    EXPECT_TRUE(inside.vertex);
+    EXPECT_EQ(inside.depth, 1);
+    EXPECT_EQ(inside.x, 16 + 160);
+    EXPECT_EQ(inside.y, 32);
+    EXPECT_EQ(inside.primitive, 1) << "BITMAPS";
+    const EveDisplayListStep& after = walk.steps[6];
+    EXPECT_TRUE(after.vertex);
+    EXPECT_EQ(after.depth, 0);
+    EXPECT_EQ(after.x, 16 + 160) << "the translate outlives the RETURN";
+
+    // The shown list is still the scan's own until the swap
+    ASSERT_TRUE(Card()->WalkDisplayList(true, 100, walk));
+    EXPECT_EQ(walk.steps.size(), 2u) << "CLEAR, DISPLAY";
+    Write32(kRegDlswap, kDlswapFrame);
+    Tick(kSmallFrameTacts + 1);
+    _decoder->CatchUpEngine();  // the card's "now" is the engine's position (displaylog list catches it up too)
+    ASSERT_TRUE(Card()->WalkDisplayList(true, 100, walk));
+    EXPECT_EQ(walk.steps.size(), 8u);
+
+    // A cap stops the walk there
+    ASSERT_TRUE(Card()->WalkDisplayList(true, 3, walk));
+    EXPECT_EQ(walk.steps.size(), 3u);
+    EXPECT_EQ(walk.end, EveDisplayListWalk::End::Truncated);
+}
+
 // The verb: a machine without the card is refused (409), options are checked, the report carries the events
 TEST(DisplayLogControl_Test, TheVerbChecksTheCardAndTheOptions)
 {
@@ -323,6 +381,12 @@ TEST(DisplayLogControl_Test, TheVerbChecksTheCardAndTheOptions)
     const StateNode value = report.ToValue();
     EXPECT_NE(value.find("events_shown"), nullptr);
     EXPECT_NE(value.find("hold"), nullptr);
+    EXPECT_EQ(displaylog::Execute(*emulator, "list", {{"which", "next"}}).HttpStatus(), 400);
+    EXPECT_EQ(displaylog::Execute(*emulator, "list", {{"max", "0"}}).HttpStatus(), 400);
+    const displaylog::Reply walked = displaylog::Execute(*emulator, "list", {{"which", "pending"}, {"max", "16"}});
+    ASSERT_TRUE(walked.Ok()) << walked.message;
+    EXPECT_NE(walked.text.find("Display list (pending)"), std::string::npos) << walked.text;
+    EXPECT_NE(walked.ToValue().find("steps_shown"), nullptr);
     const displaylog::Reply stopped = displaylog::Execute(*emulator, "stop");
     ASSERT_TRUE(stopped.Ok());
     EXPECT_NE(stopped.text.find("Display log: off"), std::string::npos) << stopped.text;

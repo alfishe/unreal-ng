@@ -18,6 +18,48 @@
 #include <mutex>
 #include <vector>
 
+/// One word of a display list as the chip's drawing walks it (EveWalkDisplayList's EveDlStep, without eve.h here): the
+/// state the word leaves
+struct EveDisplayListStep
+{
+    uint32_t index = 0;         ///< RAM_DL word index
+    uint32_t word = 0;          ///< the word executed (a MACRO: the REG_MACRO word it ran, fromMacro)
+    uint8_t depth = 0;          ///< call depth after the word
+    bool fromMacro = false;
+    uint8_t primitive = 0;      ///< BEGIN in effect, 0 none
+    bool vertex = false;        ///< VERTEX2F / VERTEX2II
+    uint8_t handle = 0;         ///< a vertex: the handle it draws (VERTEX2II its own); else BITMAP_HANDLE
+    uint8_t cell = 0;
+    uint8_t vertexFormat = 0;
+    uint8_t format = 0;         ///< the handle's BITMAP_LAYOUT format
+    int32_t x = 0;              ///< a vertex: its position in 1/16 pixel, format and translate applied
+    int32_t y = 0;
+    int32_t translateX = 0;     ///< VERTEX_TRANSLATE_X / Y, 1/16 pixel
+    int32_t translateY = 0;
+    int32_t transform[6] = {};  ///< BITMAP_TRANSFORM_A..F (A, B, D, E 8.8; C, F 15.8)
+    uint32_t source = 0;        ///< the handle's BITMAP_SOURCE
+    uint32_t stride = 0;
+    uint32_t layoutHeight = 0;
+    uint32_t width = 0;         ///< BITMAP_SIZE(_H), 0 read as 2048
+    uint32_t height = 0;
+};
+
+/// A display list walked from word 0 to where the drawing stops
+struct EveDisplayListWalk
+{
+    enum class End : uint8_t
+    {
+        Display = 0,       ///< DISPLAY
+        EndOfList = 1,     ///< ran off the end of RAM_DL
+        CallOverflow = 2,  ///< CALL with the call stack full
+        ReturnAtTop = 3,   ///< RETURN at depth 0
+        CommandLimit = 4,  ///< the per-line command limit
+        Truncated = 5,     ///< `max` steps kept, the walk stopped there
+    };
+    End end = End::Display;
+    std::vector<EveDisplayListStep> steps;
+};
+
 class EveDisplayLog
 {
 public:

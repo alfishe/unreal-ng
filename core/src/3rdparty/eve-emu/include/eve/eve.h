@@ -335,6 +335,40 @@ typedef struct EvePixelSource
 uint8_t EvePeek(const EveChip* chip, uint32_t address); /* no clear-on-read */
 size_t EveGetDisplayList(const EveChip* chip, int active, uint32_t* words, size_t max);
 int EveDisassemble(uint32_t word, char* text, size_t size); /* length written */
+
+/* EveWalkDisplayList: one line's walk of a display list, word by word, with the state each word leaves; read-only.
+   `active` 1 walks the list being shown, 0 the pending one (the one EveGetDisplayList returns). The walk is the
+   drawing's own (CALL / RETURN / JUMP, MACRO, SAVE / RESTORE_CONTEXT, the per-line command limit), started as a line
+   starts: the graphics context reset, the bitmap handles as the drawing left them. A step per word executed, the
+   stopping word included; a MACRO step carries the REG_MACRO word it ran (fromMacro = 1) at the MACRO's index.
+   onStep returning non-zero stops the walk. Returns an EVE_WALK_ reason. Called with the chip paused or on the
+   thread that advances it (a swap observer may call it); with drawing on a renderer thread it first waits for it. */
+#define EVE_WALK_DISPLAY 0u        /* DISPLAY */
+#define EVE_WALK_END_OF_LIST 1u    /* ran off the end of RAM_DL */
+#define EVE_WALK_CALL_OVERFLOW 2u  /* CALL with the call stack full */
+#define EVE_WALK_RETURN_AT_TOP 3u  /* RETURN at depth 0 */
+#define EVE_WALK_COMMAND_LIMIT 4u  /* the per-line command limit */
+#define EVE_WALK_STOPPED 5u        /* onStep asked to stop */
+typedef struct EveDlStep
+{
+    uint32_t index;     /* RAM_DL word index */
+    uint32_t word;      /* the word executed (for MACRO: the REG_MACRO word, fromMacro = 1) */
+    uint8_t depth;      /* call depth after the word */
+    uint8_t fromMacro;
+    uint8_t primitive;  /* BEGIN in effect after the word, 0 none */
+    uint8_t vertex;     /* 1: a VERTEX2F / VERTEX2II */
+    uint8_t handle, cell;   /* a vertex: the ones it selects (VERTEX2II its own); else BITMAP_HANDLE / CELL */
+    uint8_t vertexFormat;
+    uint8_t format;         /* the handle's BITMAP_LAYOUT format */
+    int32_t vertexX, vertexY;       /* a vertex: its position in 1/16 pixel, format and translate applied; else 0 */
+    int32_t translateX, translateY; /* VERTEX_TRANSLATE_X / Y, 1/16 pixel */
+    int32_t transform[6];           /* BITMAP_TRANSFORM_A..F, signed: A, B, D, E 8.8, C, F 15.8 */
+    uint32_t source;                /* the handle's BITMAP_SOURCE */
+    uint32_t stride, layoutHeight;  /* BITMAP_LAYOUT(_H) */
+    uint32_t width, height;         /* BITMAP_SIZE(_H), 0 read as 2048 */
+} EveDlStep;
+typedef int (*EveDlStepCallback)(void* user, const EveDlStep* step);
+uint32_t EveWalkDisplayList(const EveChip* chip, int active, EveDlStepCallback onStep, void* user);
 void EveGetCoprocessor(const EveChip* chip, EveCoproView* out);
 void EveGetLineCost(const EveChip* chip, uint32_t line, EveLineCost* out);
 /* The metrics of the last completed frame; lineClocks (may be NULL) receives the cost of up to

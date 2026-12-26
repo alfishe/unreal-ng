@@ -1693,6 +1693,7 @@ waits("stop")
 -- FT812 display log (docs/emulator/analysis/display-log.md): the VDAC2 / VDAC4 card's display list swaps
 displaylog("start", {capacity = 8192})
 local d = displaylog("report", {last = 16})       -- {applied, unchanged, hold = {...}, events_shown = {{kind, held, pc, ...}}, text}
+displaylog("list", {which = "pending", max = 256})  -- the list walked: {end, steps, steps_shown = {{index, text, x, y, ...}}, text}
 displaylog("stop")
 watch_add{text = "GAME OVER", label = "over"}  -- {id, watch, text}; a hit pauses at that frame end
 watches()                                       -- {count, watches = {...}, text}

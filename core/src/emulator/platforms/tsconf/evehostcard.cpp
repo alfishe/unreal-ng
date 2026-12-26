@@ -360,6 +360,52 @@ void EveHostCard::StopDisplayLog()
     _displayLog.Stop();
 }
 
+bool EveHostCard::WalkDisplayList(bool shown, size_t max, EveDisplayListWalk& out)
+{
+    out = EveDisplayListWalk{};
+    if (!_chip)
+        return false;
+    WaitChipIdle();
+    Synchronize();
+    struct Context
+    {
+        EveDisplayListWalk* out;
+        size_t max;
+    } context{&out, max};
+    auto onStep = [](void* user, const EveDlStep* s) -> int {
+        auto* c = static_cast<Context*>(user);
+        if (c->out->steps.size() >= c->max)
+            return 1;
+        EveDisplayListStep step;
+        step.index = s->index;
+        step.word = s->word;
+        step.depth = s->depth;
+        step.fromMacro = s->fromMacro != 0;
+        step.primitive = s->primitive;
+        step.vertex = s->vertex != 0;
+        step.handle = s->handle;
+        step.cell = s->cell;
+        step.vertexFormat = s->vertexFormat;
+        step.format = s->format;
+        step.x = s->vertexX;
+        step.y = s->vertexY;
+        step.translateX = s->translateX;
+        step.translateY = s->translateY;
+        std::copy(std::begin(s->transform), std::end(s->transform), std::begin(step.transform));
+        step.source = s->source;
+        step.stride = s->stride;
+        step.layoutHeight = s->layoutHeight;
+        step.width = s->width;
+        step.height = s->height;
+        c->out->steps.push_back(step);
+        return 0;
+    };
+    const uint32_t reason = EveWalkDisplayList(_chip, shown ? 1 : 0, onStep, &context);
+    out.end = reason == EVE_WALK_STOPPED ? EveDisplayListWalk::End::Truncated
+                                         : static_cast<EveDisplayListWalk::End>(std::min<uint32_t>(reason, 4));
+    return true;
+}
+
 void EveHostCard::OnSwap(void* user, const EveSwapEvent* event)
 {
     static_cast<EveHostCard*>(user)->RecordSwap(*event);
@@ -1436,6 +1482,11 @@ bool EveHostCard::StartCapture(const std::string&, std::string* error)
 }
 bool EveHostCard::StopCapture() { return false; }
 void EveHostCard::StartDisplayLog(size_t) {}
+bool EveHostCard::WalkDisplayList(bool, size_t, EveDisplayListWalk& out)
+{
+    out = EveDisplayListWalk{};
+    return false;
+}
 void EveHostCard::StopDisplayLog() {}
 void EveHostCard::SetLineBudgetMargin(uint32_t percent) { _lineBudgetMargin.store(percent > 50 ? 50 : percent); }
 void EveHostCard::SetMeasureAlways(bool on) { _measureAlways.store(on); }

@@ -67,7 +67,9 @@ stated design choices of `src/eve-tunables.h` (see "Open" below).
   tags and handles moving on as drawn. `EveSetSwapObserver` tells the host each display list
   swap when it is asked for (by the host or the coprocessor, with `CMD_SWAP`'s firmware-time
   clock) and when it is applied (line, frame, or at once with no scan; whether the words
-  changed), on the caller's thread. SSE2 versions of the
+  changed), on the caller's thread. `EveWalkDisplayList` walks the shown or the pending list as a
+  line does (calls, macros, saved contexts), read-only, with each word's state: vertex position,
+  translate, transform, handle and its bitmap parameters, and why the walk stopped. SSE2 versions of the
   bilinear and source-alpha blends on x86-64.
 
 ## Open
@@ -185,7 +187,12 @@ drawn picture, then reports the speed against the chip's real time:
 ./build/eve-replay game.evr --rom testdata/rom/ft81x.rom             # check + time
 ./build/eve-replay game.evr --rom testdata/rom/ft81x.rom --no-hash   # time the drawing only
 ./build/eve-replay game.evr --no-draw                                # timing model only
+./build/eve-replay game.evr --rom testdata/rom/ft81x.rom --png 300 f300.png      # frame 300 as a PNG
+./build/eve-replay game.evr --rom testdata/rom/ft81x.rom --png 120 180 frames/   # frames 120..180
 ```
+
+`--png` frames are the capture's frame records, 1-based as `--scene`; the replay stops after the last one.
+`tools/verify/replaypng.py` checks the PNGs against the frames' `--hashes` lines.
 
 The `cpu:` line is the figure to compare on a busy machine. Captures are local files (a
 game's capture is ~0.5 MB per second of play); results and method:
