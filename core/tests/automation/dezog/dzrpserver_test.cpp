@@ -654,6 +654,9 @@ TEST_F(DZRPServer_test, ClientDropWhileRunningCleansUpAndReconnects)
     // Stale breakpoints are gone and the emulator is not left stuck on the hit
     EXPECT_EQ(_emulator->GetBreakpointManager()->GetBreakpointsCount(), 0u);
     EXPECT_FALSE(_emulator->IsPaused());
+    // ... and the machine runs again: a resume the next PAUSE overtook before it reached the machine would leave the
+    // hit the current stop, which the next session would then rightly be told
+    EXPECT_TRUE(TestWait::For([&] { return _emulator->LastStop().resumed; }, kServerWait)) << "the machine resumed";
 
     // Fresh session works as if nothing happened
     TestDzrpClient second;

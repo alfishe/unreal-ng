@@ -230,6 +230,28 @@ TEST_F(DebugSnapshot_Test, PausedAndRunningMachines)
     _emulator->Stop();
 }
 
+// A stop knows whether the machine ran since: a late event of it (a breakpoint's, delivered after a resume and a new
+// pause request whose stop the machine has not recorded yet) is stale (DezogDebugAdapter::onBreakpointMessage)
+TEST_F(DebugSnapshot_Test, AStopKnowsWhetherTheMachineRanSince)
+{
+    _emulator->StartAsync();
+    ASSERT_TRUE(TestWait::For([&] { return _emulator->IsRunning(); }));
+    _emulator->Pause();
+    ASSERT_TRUE(TestWait::For([&] { return _emulator->IsEmulationParked(); }));
+    const uint64_t stop = _emulator->LastStop().serial;
+    EXPECT_FALSE(_emulator->LastStop().resumed) << "StartAsync is no resume";
+
+    _emulator->Resume();
+    EXPECT_TRUE(TestWait::For([&] { return _emulator->LastStop().resumed; })) << "the resume reached the machine";
+    EXPECT_EQ(_emulator->LastStop().serial, stop) << "a resume is no stop";
+
+    _emulator->Pause();
+    ASSERT_TRUE(TestWait::For([&] { return _emulator->IsEmulationParked(); }));
+    EXPECT_EQ(_emulator->LastStop().serial, stop + 1);
+    EXPECT_FALSE(_emulator->LastStop().resumed) << "a new stop";
+    _emulator->Stop();
+}
+
 // --- Long-poll (debugger additions tdd §6) ----------------------------------------------------------------------
 
 TEST_F(DebugSnapshot_Test, WaitTimesOutWithoutAChange)

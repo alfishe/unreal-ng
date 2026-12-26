@@ -291,8 +291,11 @@ void DezogDebugAdapter::onBreakpointMessage(int /*id*/, Message* message)
     if (emulator->IsRunning() && !emulator->IsPaused())
         return;
     // Paused again since: the cleanup resumed that stop and the next session paused the machine itself; its PAUSE
-    // answer is the stop now, not this hit (DZRPServer_test.ClientDropWhileRunningCleansUpAndReconnects, 1 in ~400)
-    if (payload->stopSerial != 0 && payload->stopSerial != emulator->LastStop().serial)
+    // answer is the stop now, not this hit (DZRPServer_test.ClientDropWhileRunningCleansUpAndReconnects, 1 in ~400).
+    // The new pause records its stop at the machine's next boundary, after IsPaused() already says paused: until
+    // then the stop is still this hit's, but resumed
+    const Emulator::DebugStop stop = emulator->LastStop();
+    if (payload->stopSerial != 0 && (payload->stopSerial != stop.serial || stop.resumed))
         return;
 
     const uint16_t address = payload->address;
