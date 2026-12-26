@@ -7,6 +7,8 @@ This document describes the AY-3-8910 Programmable Sound Generator (PSG) emulati
 - [AY-3-8910 Datasheet (General Instrument)](http://map.grauw.nl/resources/sound/generalinstrument_ay-3-8910.pdf)
 - [World of Spectrum AY Documentation](https://worldofspectrum.org/faq/reference/ay.htm)
 - [Ayumi - Accurate AY Emulator](https://github.com/true-grue/ayumi)
+- [AY-3-8910 die model (lvd2)](https://github.com/lvd2/ay-3-8910_reverse_engineered): gate-level Verilog traced from the decapped die
+- [AY vs YM: Register Select and Read-Back](https://github.com/alfishe/speccy-bootcamp/blob/main/06_sound/synthesis/ay_vs_ym.md#register-select-and-read-back): the full matrix, the simulation bench and the emulator survey behind the section below
 
 ---
 
@@ -107,6 +109,40 @@ Bit 0: Tone A enable (0=on, 1=off)
 ```
 
 **Note:** Enable bits are active-low (0 = enabled, 1 = disabled).
+
+### Register Select and Read-Back (AY-3-8910 vs YM2149)
+
+The one register-level difference between the chips, and one bus behavior they share. Measured on the AY die model
+over all 256 select values, cross-checked with the GI and Yamaha data sheets and MAME's hardware-tested notes; the
+matrix and the bench are in the knowledge-base article linked under References.
+
+**Select (`OUT #FFFD`), both chips alike:**
+
+| Value selected | Next read (`IN #FFFD`) | Next data write (`OUT #BFFD`) |
+|---|---|---|
+| `#00`-`#0F` | the register | the register |
+| `#10`-`#FF` | nothing drives the bus (the machine's idle value, usually `#FF`) | dropped: no register changes, not even the one selected before |
+
+- DA7-DA4 (with A9 A8 = `01`) are a mask-programmed chip select. Any of DA7-DA4 set **deselects** the chip until the next
+  select of `#00`-`#0F`. There is no mirroring (`#13` is not R3) and there are no registers above R15.
+- /RESET clears the registers and the address latch but does **not** reselect a deselected chip.
+
+**Read-back of the unused bits, the chips differ:**
+
+| Register | R0 | R1 | R2 | R3 | R4 | R5 | R6 | R7 | R8 | R9 | R10 | R11 | R12 | R13 | R14 | R15 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| AY-3-8910 reads after writing `#FF` | `FF` | `0F` | `FF` | `0F` | `FF` | `0F` | `1F` | `FF` | `1F` | `1F` | `1F` | `FF` | `FF` | `0F` | `FF`* | `FF`* |
+| YM2149 reads after writing `#FF` | `FF` | `FF` | `FF` | `FF` | `FF` | `FF` | `FF` | `FF` | `FF` | `FF` | `FF` | `FF` | `FF` | `FF` | `FF`* | `FF`* |
+
+\* R14 / R15 read the port pins when R7 makes the port an input, the latch when it makes it an output.
+
+The AY stores only the implemented bits; the YM stores all 8 and returns them (the generators use only the implemented
+ones on both). So the usual detect routine (select R1, write `#05`, read it back) finds either chip, and writing `#55`
+tells them apart: the AY returns `#05`, the YM `#55`.
+
+**Emulator status:** unreal-ng does not model either point yet: a select of `#10`-`#FF` is ignored (the previous
+register stays selected and takes the next write) and reads return all 8 bits on both chip models. Both are being
+fixed, one change each.
 
 ---
 
