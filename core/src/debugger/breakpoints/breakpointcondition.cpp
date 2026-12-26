@@ -639,7 +639,7 @@ public:
 private:
     struct Token
     {
-        enum Kind { End, Number, Name, Operator, Open, Close } kind = End;
+        enum Kind { End, Number, Name, Operator, Open, Close, Comma } kind = End;
         std::string text;
         int64_t value = 0;
         size_t column = 0;
@@ -647,7 +647,7 @@ private:
 
     struct Node
     {
-        enum Kind { Const, Reg8, Reg16, Var, Mem8, Mem16, NextReg, Unary, Binary, LogicalAnd, LogicalOr, Prev } kind = Const;
+        enum Kind { Const, Reg8, Reg16, Var, Mem8, Mem16, NextReg, PhysMem8, PhysMem16, Unary, Binary, LogicalAnd, LogicalOr, Prev } kind = Const;
         Op op = Op::Const;
         uint8_t arg = 0;
         int64_t value = 0;
@@ -677,6 +677,13 @@ private:
         if (_pos >= _text.size())
             return;
         const char c = _text[_pos];
+        if (c == ',')
+        {
+            _token.kind = Token::Comma;
+            _token.text = ",";
+            _pos++;
+            return;
+        }
         if (c == '(' || c == ')')
         {
             _token.kind = c == '(' ? Token::Open : Token::Close;
@@ -956,6 +963,7 @@ private:
                                             : "the condition ends after '" + PreviousText() + "': a value is missing");
                 return -1;
             case Token::Close: Fail("a value is missing before ')'"); return -1;
+            case Token::Comma: Fail("a value is missing before ','"); return -1;
             case Token::Operator: Fail("a value is missing before '" + token.text + "'"); return -1;
             case Token::Number:
             {
@@ -986,6 +994,30 @@ private:
             Node node;
             node.kind = upper == "M" ? Node::Mem8 : Node::Mem16;
             node.left = ParseBinary(1);
+            Expect(open);
+            return Add(node);
+        }
+        // PM(page, offset), PW(page, offset): physical RAM, page * 16K + offset (the machine's: not another CPU's)
+        if ((upper == "PM" || upper == "PW") && _token.kind == Token::Open)
+        {
+            if (_trigger & BRK_COND_TARGET)
+            {
+                Fail(upper + " reads the main machine's RAM; this breakpoint is on another CPU", token.column);
+                return -1;
+            }
+            const size_t open = _token.column;
+            Next();
+            Node node;
+            node.kind = upper == "PM" ? Node::PhysMem8 : Node::PhysMem16;
+            node.left = ParseBinary(1);
+            if (_error.empty() && _token.kind != Token::Comma)
+            {
+                Fail(upper + " takes a RAM page and an offset: " + upper + "(page, offset), like " + upper +
+                     "(9, #3345)");
+                return -1;
+            }
+            Next();
+            node.right = ParseBinary(1);
             Expect(open);
             return Add(node);
         }
@@ -1166,6 +1198,8 @@ private:
             case Node::Mem8: return "M(" + Print(n.left, true) + ")";
             case Node::Mem16: return "W(" + Print(n.left, true) + ")";
             case Node::NextReg: return "NR(" + Print(n.left, true) + ")";
+            case Node::PhysMem8: return "PM(" + Print(n.left, true) + ", " + Print(n.right, true) + ")";
+            case Node::PhysMem16: return "PW(" + Print(n.left, true) + ", " + Print(n.right, true) + ")";
             case Node::Prev: return Print(n.left, false) + "@prev";
             case Node::Unary: return std::string(OpText(n.op)) + Print(n.left, false);
             default:
@@ -1200,6 +1234,12 @@ private:
                 Emit(n.left, code, depth, maxDepth);
                 Push(code, Instruction{n.kind == Node::Mem8 ? Op::Mem8 : n.kind == Node::Mem16 ? Op::Mem16 : Op::NextReg},
                      depth, maxDepth, 0);
+                return;
+            case Node::PhysMem8:
+            case Node::PhysMem16:
+                Emit(n.left, code, depth, maxDepth);
+                Emit(n.right, code, depth, maxDepth);
+                Push(code, Instruction{n.kind == Node::PhysMem8 ? Op::PhysMem8 : Op::PhysMem16}, depth, maxDepth, -1);
                 return;
             case Node::Unary:
                 Emit(n.left, code, depth, maxDepth);
@@ -1421,6 +1461,31 @@ BreakpointConditionResult BreakpointConditionProgram::EvaluateCode(const Breakpo
                         return fail("no memory");
                     v |= high << 8;
                 }
+                stack[sp - 1] = v;
+                break;
+            }
+            case Op::PhysMem8:
+            case Op::PhysMem16:
+            {
+                // page * 16K + offset; the offset may run on into the next pages, never past the model's RAM
+                const int64_t page = stack[sp - 2];
+                const int64_t offset = stack[sp - 1];
+                sp--;
+                if (!x.memory)
+                    return fail("PM / PW: no machine memory here");
+                const int64_t pages = static_cast<int64_t>(x.memory->GetRamMask()) + 1;
+                const int64_t bytes = in.op == Op::PhysMem16 ? 2 : 1;
+                if (page < 0 || offset < 0 || page >= pages || offset > pages * PAGE_SIZE ||
+                    page * PAGE_SIZE + offset + bytes > pages * PAGE_SIZE)
+                    return fail("PM / PW: outside the machine's RAM pages");
+                const int64_t linear = page * PAGE_SIZE + offset;
+                auto byteAt = [&x](int64_t at) -> int64_t {
+                    const uint8_t* base = x.memory->RAMPageAddress(static_cast<uint16_t>(at / PAGE_SIZE));
+                    return base ? base[at % PAGE_SIZE] : 0;
+                };
+                int64_t v = byteAt(linear);
+                if (in.op == Op::PhysMem16)
+                    v |= byteAt(linear + 1) << 8;
                 stack[sp - 1] = v;
                 break;
             }

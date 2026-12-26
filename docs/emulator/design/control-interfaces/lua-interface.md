@@ -1686,6 +1686,10 @@ peephole("stop")
 irq("start", {version = 1, events = {"missed", "late"}, late_t = 100, guards = {{name = "busy", at = "$5C78"}}})
 local q = irq("report", {top = 10})               -- {missed, missed_by_reason, events = {{kind, pc, frame, ...}}, locations, ...}
 irq("stop")
+-- Wait accounting (command-interface.md, "Wait accounting"): the CPU time in poll loops, per status
+waits("start", {max_gap = 2000})                  -- or {ports = "0x00FE/0x00FF"}, {sources = "all"}
+local w = waits("report", {top = 5})              -- {wait_share, top = {{source, name, wait_tstates, pcs, ...}}, text}
+waits("stop")
 watch_add{text = "GAME OVER", label = "over"}  -- {id, watch, text}; a hit pauses at that frame end
 watches()                                       -- {count, watches = {...}, text}
 watch_remove(1)                                 -- or watch_remove("all")

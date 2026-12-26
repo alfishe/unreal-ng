@@ -502,6 +502,10 @@ POST /api/v1/emulator/{id}/irq/start           Frame INT event capture (body: {c
 POST /api/v1/emulator/{id}/irq/stop            Stop the capture (its events stay readable); /irq/reset also zeroes the frame INT counters
 GET  /api/v1/emulator/{id}/irq/status          {tracking, accepted_total, raised, accepted, retriggered, missed, missed_by_reason, masked, latency, capture {active, events, max_events, late_t, counts, recorded, omitted, bucket_overflow, guards}, text}
 GET  /api/v1/emulator/{id}/irq/report?top=     The status plus events [{index, kind, frame, t, pc, page, page_name, label?, sp, iff1, iff2, im, halted, latency?, guards?}] and locations [{pc, page, page_name, label?, count}], text
+POST /api/v1/emulator/{id}/waits/start         Wait accounting, the CPU time in poll loops (body: {max_gap?, sources?: [ft812, tsconf, vdac4_link, port] or "all", ports?: ["0x27AF", "0x00FE/0x00FF"]}): 400 an option that does not parse
+POST /api/v1/emulator/{id}/waits/stop          Stop counting (the counters stay readable); /waits/clear zeroes them
+GET  /api/v1/emulator/{id}/waits/status        {on, settings, frames, frame_tstates, wait_tstates, wait_share, last_frame_wait_tstates, last_frame_tstates, current_frame_wait_tstates, reads, statuses, untracked_reads, text}
+GET  /api/v1/emulator/{id}/waits/report?top=   The status plus top [{source, address, name, reads, wait_intervals, wait_tstates, wait_share, last_frame_wait_tstates, longest_wait_tstates, last_value, pcs [{pc, page, page_name, count, loop_tstates, where?}]}], text (docs/emulator/analysis/waits.md)
 GET  /api/v1/emulator/{id}/watches           Armed frame watches: {count, watches: [{id, label?, spec, then, once, armed_frame, hits, last_hit?, error?}], text}; armed_frame = the frame of the watch's baseline (the first frame end after arming), 0 before it
 POST /api/v1/emulator/{id}/watches           Arm a frame watch (the run_until rules plus "label"?, "then"?: "pause"|"notify", "once"?: true): 201 {id, watch, text}; 400 a bad spec or 16 armed. A hit: watch_hit on debug.events, debug/wait wakes, then=pause pauses (stop reason "watch")
 DELETE /api/v1/emulator/{id}/watches/{watch} One watch by id, or "all": {removed: [ids], text}; 404 unknown
@@ -700,7 +704,7 @@ GET  /api/v1/emulator/{id}/state/sprinter/bios    BIOS images, the one loaded (C
 POST /api/v1/emulator/{id}/sprinter/bios          {"bios": "3.04|3.06|3.07|<file>", "fast_start", "accel_int_suspend", "reset": true} - select; the image loads at the reset
 GET  /api/v1/emulator/{id}/video/temporal     ZX DLSS de-flicker status: algorithm ("" = off), active, inactive_reason, applicable, correcting, showing_processed, video_delay_frames, video_delay_ms, audio_extra_delay_frames, processed, corrected_frames, written, shown_raw, late, restarts, last_ms, average_ms, shown_frame and last_frame {pattern, period2..period5, field, field_stage, whole_paper, scene_average}, algorithms[], default_algorithm (fields: command-interface.md, video temporal)
 PUT  /api/v1/emulator/{id}/video/temporal     {"algorithm": "mod-tpgwafsd"} switches it on, "" or "off" switches it off (POST too); answers the new status; 400 {error, message, algorithms[]} on an unknown name or a bad body
-GET  /api/v1/emulator/{id}/frame_cost         Per-frame halt/run cost accounting
+GET  /api/v1/emulator/{id}/frame_cost         Per-frame halt/run cost accounting (with waits on: last_frame.tstates_wait / tstates_work, waits {...})
 GET  /api/v1/emulator/{id}/state/audio/ay      AY/SSG chips overview (core DeviceState report), active_chip (the one the ports talk to), each chip's latched_register
 GET  /api/v1/emulator/{id}/state/audio/ay/{n}  One AY/SSG chip, registers and channels decoded, latched_register (+ name), selected
 GET  /api/v1/emulator/{id}/state/audio/fm      TurboSound FM board latches + both YM2203 summaries (404 without TSFM)

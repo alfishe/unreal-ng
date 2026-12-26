@@ -184,6 +184,46 @@ TEST_F(BreakpointCondition_Test, MemoryAndPages)
     EXPECT_TRUE(Holds("PG0 == #FF && PG1 == 5 && PG2 == 2 && PG3 == 0 && ROMPG != #FF"));
 }
 
+TEST_F(BreakpointCondition_Test, PhysicalRamByPageAndOffset)
+{
+    // A game's counter in a page that is not paged in (48K: RAM 5, 2, 0 in the windows), and words across pages
+    _context->config.ramsize = 128;  // 8 pages of 16K
+    _memory->RAMPageAddress(7)[0x10] = 0x5A;
+    _memory->RAMPageAddress(6)[0x3345] = 0xB0;
+    _memory->RAMPageAddress(6)[0x3346] = 0x04;
+    _memory->RAMPageAddress(0)[0x3FFF] = 0x34;
+    _memory->RAMPageAddress(1)[0x0000] = 0x12;
+    EXPECT_TRUE(Holds("PM(7, #10) == #5A")) << "page 7 is not in any window";
+    EXPECT_TRUE(Holds("PW(6, #3345) == 1200")) << "a little-endian word";
+    EXPECT_TRUE(Holds("PW(0, #3FFF) == #1234")) << "a word across two pages";
+    EXPECT_TRUE(Holds("PM(0, #4000) == PM(1, 0) && PM(1, 0) == #12")) << "an offset past #3FFF runs into the next page";
+    EXPECT_TRUE(Holds("PM(3 + 4, 8 * 2) == #5A")) << "page and offset are expressions";
+    EXPECT_EQ(Compile("pw(6,#3345)>=1200")->Canonical(), "PW(6, #3345) >= #4B0");
+    EXPECT_EQ(Compile(Compile("pm(7, #10) == 90")->Canonical())->Canonical(), "PM(7, #10) == #5A");
+
+    // Outside the model's RAM, a negative page or offset, no machine memory: errors at run time
+    std::string why;
+    EXPECT_EQ(Compile("PM(8, 0) == 0")->Evaluate(Context(), &why), Result::Error);
+    EXPECT_EQ(why, "PM / PW: outside the machine's RAM pages");
+    EXPECT_EQ(Compile("PW(7, #3FFF) == 0")->Evaluate(Context(), &why), Result::Error) << "the high byte is past the RAM";
+    EXPECT_EQ(Compile("PM(7, #3FFF) == 0")->Evaluate(Context(), &why), Result::False) << "the last byte is inside";
+    EXPECT_EQ(Compile("PM(0 - 1, 0) == 0")->Evaluate(Context(), &why), Result::Error);
+    EXPECT_EQ(Compile("PM(0, 0 - 1) == 0")->Evaluate(Context(), &why), Result::Error);
+    EXPECT_EQ(Compile("PM(0, #7FFFFFFFFFFFFFFF) == 0")->Evaluate(Context(), &why), Result::Error) << "no overflow";
+    BreakpointConditionContext noMemory = Context();
+    noMemory.memory = nullptr;
+    EXPECT_EQ(Compile("PM(0, 0) == 0")->Evaluate(noMemory, &why), Result::Error);
+    EXPECT_EQ(why, "PM / PW: no machine memory here");
+
+    // Two arguments, the main machine's RAM only
+    EXPECT_EQ(Refused("PM(9) == 0"), "PM takes a RAM page and an offset: PM(page, offset), like PM(9, #3345) at column 5");
+    EXPECT_NE(Refused("PW(9, 1, 2) == 0").find("a ')' is missing"), std::string::npos);
+    EXPECT_NE(Refused("A == 1, 2").find("',' follows a complete value"), std::string::npos);
+    EXPECT_EQ(Refused("PM(, 1) == 0"), "a value is missing before ',' at column 4");
+    EXPECT_NE(Refused("PW(9, 0) == 0", BRK_COND_ANY | BRK_COND_TARGET).find("reads the main machine's RAM"),
+              std::string::npos);
+}
+
 TEST_F(BreakpointCondition_Test, AccessOperandsAndAliases)
 {
     BreakpointConditionAccess write;

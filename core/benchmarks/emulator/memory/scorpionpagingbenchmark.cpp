@@ -3,6 +3,7 @@
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/emulatormanager.h"
+#include "emulator/ports/portdecoder.h"
 
 /// Scorpion ZS-256 memory-subsystem baselines (testing-plan §7, Task 7).
 ///
