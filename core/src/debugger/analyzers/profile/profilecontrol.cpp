@@ -835,9 +835,11 @@ Reply Export(Emulator& emulator, ProfileAnalyzer& analyzer, const Options& optio
             for (const char* name : {"address", "page", "code", "class", "count", "tstates", "smc", "dram_reads",
                                      "dram_writes", "cache_hits"})
                 doc["instruction_columns"].push(name);
-            replay["dram_reads"] = s.sinceDramReads;
-            replay["dram_writes"] = s.sinceDramWrites;
-            replay["cache_hits"] = s.sinceCacheHits;
+            // Looked up again: `replay` above dangles once doc gained members (pages, routines, the columns)
+            StateNode& replayNow = doc["replay"];
+            replayNow["dram_reads"] = s.sinceDramReads;
+            replayNow["dram_writes"] = s.sinceDramWrites;
+            replayNow["cache_hits"] = s.sinceCacheHits;
         }
         StateNode rows = StateNode::Array();
         for (const CellView& c : s.cells)
