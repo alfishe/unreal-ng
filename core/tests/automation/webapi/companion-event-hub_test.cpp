@@ -215,6 +215,8 @@ TEST_F(CompanionEventHub_Test, ARevokedCompanionIsToldAndClosed)
 TEST_F(CompanionEventHub_Test, ANotificationRefreshes)
 {
     _hub.Start();
+    // What earlier tests posted reaches the started hub first (the tests run shuffled too): not this test's refresh
+    ASSERT_TRUE(TestWait::DrainMessageCenter(MessageCenter::DefaultMessageCenter()));
     Inbox inbox;
     Connect(inbox);
     SetView({Entry("e0", "paused")});
@@ -226,6 +228,9 @@ TEST_F(CompanionEventHub_Test, ANotificationRefreshes)
 TEST_F(CompanionEventHub_Test, TimeTravelsStateRefreshesTheOtherReadoutAreasDoNot)
 {
     _hub.Start();
+    // What earlier tests posted reaches the started hub first (a Lua test's readout change, run before this one in a
+    // shuffled order, was built here as a third refresh): only this test's notifications count
+    ASSERT_TRUE(TestWait::DrainMessageCenter(MessageCenter::DefaultMessageCenter()));
     Inbox inbox;
     Connect(inbox);
     const int built = _built;
@@ -233,6 +238,7 @@ TEST_F(CompanionEventHub_Test, TimeTravelsStateRefreshesTheOtherReadoutAreasDoNo
     NotifyReadoutsChanged("e0", "audio");  // the mixer: not in `me`
     NotifyReadoutsChanged("e0", "ttd");    // a history appeared: rewind, the speed lock
     ASSERT_TRUE(TestWait::For([&] { return inbox.Messages().size() == 2; }, std::chrono::seconds(2)));
+    ASSERT_TRUE(TestWait::DrainMessageCenter(MessageCenter::DefaultMessageCenter()));
     EXPECT_EQ(inbox.Last()["emulator"]["state"].asString(), "paused");
     EXPECT_EQ(_built, built + 1) << "built for time travel's change only";
 }
