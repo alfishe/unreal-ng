@@ -232,6 +232,15 @@ protected:
 
     static companion::CompanionRegistry& Companions() { return companion::CompanionRegistry::Instance(); }
 
+    /// Start the hub's observers once the notifications posted before (this test's instance created, an earlier
+    /// test's leftovers, a board withdrawn) are delivered: one arriving late would run a Tick on the center's worker
+    /// beside the test's own, take the value a subscribe is due and send it after the test looked at its inbox
+    void StartHub()
+    {
+        ASSERT_TRUE(TestWait::DrainMessageCenter(MessageCenter::DefaultMessageCenter()));
+        _hub->Start();
+    }
+
     void Add(ActionInfo info, Executor run, ActionRules rules = {})
     {
         _handles.push_back(_registry->Register(std::move(info), std::move(run), std::move(rules)));
@@ -592,7 +601,7 @@ TEST_F(WsHub_Test, DeltasQueuedBehindARunningOneMergeAndEveryRidGetsTheMergedRes
 
 TEST_F(WsHub_Test, TheBoundInstancesContextIsPushedBySetterAndByTheDefaultFollowingTheHistory)
 {
-    _hub->Start();
+    StartHub();
     Inbox inbox;
     Join(inbox);
     std::string error;
@@ -619,7 +628,7 @@ TEST_F(WsHub_Test, TheBoundInstancesContextIsPushedBySetterAndByTheDefaultFollow
 TEST_F(WsHub_Test, ActivityIsTheOtherSurfacesActionsOnTheBoundInstanceAtMostTwentyASecond)
 {
     _registry->SetActivityFeed(&ActivityFeed::Instance());
-    _hub->Start();
+    StartHub();
     Inbox watcher;
     Connect(watcher);
     Send(watcher, R"({"op":"join","v":1,"name":"deck","model":"plusxl","serial":"W","features":["activity"],)"
@@ -803,7 +812,7 @@ TEST_F(WsHub_Test, AChangeWithoutFramesReachesTheSurfaceThroughItsProducersNotif
     // The real notifications, a stopped machine (no frame ever comes) and the host clock: a value arrives only when
     // its producer told the hub; the test's Tick() stands in for the hub's timer
     _hub->SetClock({});
-    _hub->Start();
+    StartHub();
     Inbox inbox;
     Join(inbox);
     Send(inbox, R"({"op":"subscribe","readouts":["audio.mute","run.state","media.recent"],"max_hz":50})");
@@ -844,7 +853,7 @@ TEST_F(WsHub_Test, ControllersDevicesPushesWhatTheOwnerPublishesAndNothingElse)
     monitoring::HostDevices& board = monitoring::HostDevices::Instance();
     board.Withdraw();
     _hub->SetClock({});
-    _hub->Start();
+    StartHub();
     Inbox inbox;
     Connect(inbox);
     Send(inbox, R"({"op":"subscribe","topics":["controllers.devices"],"max_hz":50})");
