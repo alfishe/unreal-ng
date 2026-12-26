@@ -1586,7 +1586,9 @@ StateNode WdControllerNode(const WD1793& fdc, const char* controller)
 
     const WD1793::WD_COMMANDS lastCmd = fdc.getLastDecodedCommand();
     ret["last_command"] = WdCommandName(lastCmd);
-    const bool type1 = lastCmd <= WD1793::WD_CMD_STEP_OUT;
+    // The layout the chip shows: Type I after RESTORE...STEP OUT and after a Force Interrupt of an idle chip (TR-DOS
+    // sends D0 all the time), Type II / III after a read or a write, also when a Force Interrupt ended it
+    const bool type1 = fdc.HasTypeOneStatus();
     StateNode sb = StateNode::Object();
     sb["busy"] = (status & 0x01) != 0;
     if (type1)

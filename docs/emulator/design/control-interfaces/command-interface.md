@@ -1492,7 +1492,9 @@ it ended": a channel with `key_on` true and an operator in `decay` with
 `decay_rate` 0 holds its level until keyed off.
 
 **Beta Disk report**: `registers` (command, track, sector, data, status),
-`last_command`, `status_bits` decoded for the last command's type (busy,
+`last_command`, `status_bits` decoded by the layout the status shows (Type I
+after RESTORE / SEEK / STEP and after a Force Interrupt of an idle chip, Type
+II / III after a read or write, a Force Interrupt that ended one included: busy,
 index / drq, track0 / lost_data, crc_error, record_not_found, head_loaded
 / record_type, write_protected, not_ready), `fsm_state`, `signals`
 (intrq, drq), `beta128_register`, `density`, `selected_drive`, `side`, and
