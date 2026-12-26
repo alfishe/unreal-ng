@@ -486,6 +486,12 @@ void DeviceScreenWrapper::setPictureView(PictureView::Mode mode)
     emit pictureGeometryChanged();
 }
 
+void DeviceScreenWrapper::holdPresents(bool hold)
+{
+    if (_gpuWindow)
+        _gpuWindow->holdPresents(hold);
+}
+
 void DeviceScreenWrapper::setIntegerScale(bool on)
 {
     _integerScale = on;

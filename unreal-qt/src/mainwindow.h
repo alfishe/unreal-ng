@@ -675,7 +675,7 @@ private:
     class StreamDeckDialog* _streamDeckDialog = nullptr;            ///< Tools > Stream Deck...
     class QShortcut* _fullScreenShortcut = nullptr;
     bool _hudShownForRemoteControl = false;
-    QString _remoteControlAnnounced;  // the session the "Remote control" toast was shown for  // the HUD was off and is shown for the session
+    QString _remoteControlAnnounced;  // the client (name and host) the "Remote control" toast was shown for, until the bar goes
     TtdWidget* _ttdWidget = nullptr;
     int _lastTtdWidgetHeight = 0;
     bool _adjustingTtdHeight = false;

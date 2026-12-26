@@ -402,8 +402,15 @@ showed the same address.
     the window colour, "Control taken back from ...", Allow Automation Again, Dismiss. Both actions are also in
     the Run menu; the full address and time in the tooltip. The line takes no width of its own: a window narrower
     than it cuts it with "..." (a wider window would refit the picture a zoom step up, 2x overscan to 3x).
+    A session's end hides the bar only after 3 s without another session (`kRemoteBarLingerMs`): a client that
+    connects for each command (a CLI script, an agent's tool calls) keeps it, where its row coming and going with
+    every command refitted the window as often. The window grows by the row (and back) at once, the screen
+    presenting none of the steps (`DeviceScreenGLWindow::holdPresents`): the bar in and the window not grown yet
+    showed the picture at the smaller space's zoom for a refresh, half the size at 2x with integer scaling
+    (2026-12-25).
   - **HUD:** one of its own indicators (the antenna, the client's name), a toast when a session starts (who, from
-    where) and on take-back. Turned off in the settings, the HUD shows only the session's elements
+    where) and on take-back. The start's toast once per client while the bar shows it (its name and host, not the
+    port): a client that connects for each command got one every command (2026-12-25). Turned off in the settings, the HUD shows only the session's elements
     (`HudModel::setAlwaysShownPrefix("remote")`); turned on, everything as set plus the session.
   - **Who:** every session carries its peer (`TakeRunControl(..., peer)`, the execution report's `session.peer`):
     the WebAPI's HTTP peer, the MCP agent's (with its `initialize` clientInfo as the default name), the CLI / GDB /

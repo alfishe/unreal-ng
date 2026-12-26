@@ -423,6 +423,13 @@ void DeviceScreenGLWindow::doneCurrent()
         _context->doneCurrent();
 }
 
+void DeviceScreenGLWindow::holdPresents(bool hold)
+{
+    _presentsHeld = hold;
+    if (!hold && _presentPending && _native && isExposed() && !_isShuttingDown)
+        renderNative(true);
+}
+
 void DeviceScreenGLWindow::update()
 {
     if (_isShuttingDown)
@@ -3627,7 +3634,9 @@ bool DeviceScreenGLWindow::event(QEvent* event)
             {
                 if (syncWatched() && !_syncTimer->isActive() && !_isShuttingDown)
                     _syncTimer->start();
-                if (_native)
+                if (_native && _presentsHeld)
+                    _presentPending = true;  // presented when the change is done (holdPresents)
+                else if (_native)
                     renderNative(true);
                 else
                 {
@@ -3637,7 +3646,9 @@ bool DeviceScreenGLWindow::event(QEvent* event)
             }
             break;
         case QEvent::Resize:
-            if (_native && isExposed())
+            if (_native && isExposed() && _presentsHeld)
+                _presentPending = true;  // presented when the change is done (holdPresents)
+            else if (_native && isExposed())
                 renderNative(true);
             break;
         default:
