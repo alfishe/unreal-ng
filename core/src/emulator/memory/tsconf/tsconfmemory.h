@@ -48,6 +48,10 @@ public:
     }
     /// A CPU read at addr takes a DRAM cycle now: a RAM window and not a cache hit (CacheRead)
     bool ReadTakesDram(uint16_t addr) const;
+    /// A halted CPU's `count` idle fetches at `fetch` run as time (TsConfEngine::OnIdleFetches): counted as the reads
+    /// would count them. True when each takes a DRAM cycle (ReadTakesDram)
+    bool CountIdleFetches(uint16_t fetch, uint32_t count);
+    const CpuDramCounters* GetCpuDramCounters() const override { return &_dram; }
     uint8_t MemoryReadDebug(uint16_t addr, bool isExecution) override;
 
     void AttachState(TsConfState* state) { _ts = state; }
@@ -121,4 +125,5 @@ private:
     Z80* _waitCpu = nullptr;
     TsConfArbiter* _arbiter = nullptr;
     bool _nextIsM1 = false;
+    CpuDramCounters _dram;  ///< the CPU's DRAM cycles and cache hits (the CPU profile's per-instruction columns)
 };

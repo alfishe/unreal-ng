@@ -35,7 +35,7 @@ that show how it was read and numbers from 10 up with `#`: `a==7&&b>3` is shown 
 | Level | Operators |
 |:--|:--|
 | 1 | unary `!` `~` `-` |
-| 2 | `M(x)` `W(x)` `a->b` |
+| 2 | `M(x)` `W(x)` `PM(p, o)` `PW(p, o)` `a->b` |
 | 3 | `*` `/` `%` |
 | 4 | `+` `-` |
 | 5 | `<<` `>>` |
@@ -80,6 +80,7 @@ the label: `.PC` is the label `PC`, not the register.
 | `Z NZ CY NC PE PO FM FP FH FN` | flags: 1 when the condition holds |
 | `M(x)`, `a->b` | the byte at `x`, at `a + b` (read without side effects) |
 | `W(x)` | the little-endian word at `x` |
+| `PM(p, o)`, `PW(p, o)` | the byte / little-endian word of physical RAM at offset `o` of the 16K RAM page `p` (address `p * #4000 + o`: an offset past `#3FFF` runs into the next pages), whatever is paged in; outside the model's RAM the condition fails at run time. The main machine's RAM only: refused on another CPU's breakpoint |
 | `RD`, `WR` | read / write address of the access (aliases `MRA`, `MWA`, `RADDR`, `WADDR`) |
 | `MDT` | the byte read or written (aliases `MRV`, `MWV`) |
 | `IN`, `OUT` | the port of an IN / OUT (aliases `PRA`, `PWA`, `RPORT`, `WPORT`) |
@@ -274,6 +275,7 @@ operands are the card's:
 
 - the registers and flags are the card CPU's at the access;
 - `M(x)` / `W(x)` read the card's memory as its CPU sees it now, without side effects;
+- `PM` / `PW` (the main machine's RAM) are refused;
 - `PG0`..`PG3` are the card's RAM page in each 16K window (`#FF` for ROM or flash), `ROMPG` its ROM / flash page at
   `#0000`;
 - `FRAME` and `HITS` are as on the machine (`FRAME` is the machine's frame counter);

@@ -115,7 +115,7 @@
         frames["responses"]["409"]["description"] = "The series is off";
 
         Json::Value& exportOp = route("export", "post");
-        exportOp["summary"] = "Export the profile (kit, json, entries, sym, ann)";
+        exportOp["summary"] = "Export the profile (kit, json, instructions, entries, sym, ann, folded, speedscope)";
         exportOp["tags"].append("Profiler Commands");
         exportOp["description"] =
             "kit: the L1 subset kit/fig_budget.py reads (pages, routines.profile, instructions); json: the full "
@@ -126,7 +126,7 @@
             Json::Value& schema = exportOp["requestBody"]["content"]["application/json"]["schema"];
             schema["type"] = "object";
             schema["properties"]["format"]["type"] = "string";
-            for (const char* format : {"kit", "json", "entries", "sym", "ann", "folded", "speedscope"})
+            for (const char* format : {"kit", "json", "instructions", "entries", "sym", "ann", "folded", "speedscope"})
                 schema["properties"]["format"]["enum"].append(format);
             schema["properties"]["path"]["type"] = "string";
             schema["properties"]["since"]["type"] = "string";

@@ -81,7 +81,7 @@ public:
 struct BreakpointConditionContext
 {
     const Z80Registers* cpu = nullptr;
-    Memory* memory = nullptr;              ///< M(x) / W(x): DirectReadFromZ80Memory, no side effects
+    Memory* memory = nullptr;              ///< M(x) / W(x): DirectReadFromZ80Memory, no side effects; PM / PW: RAM pages
     const IDebugTarget* target = nullptr;  ///< another CPU's memory and pages (when `memory` is null): Peek, MapAddress
     const EmulatorState* state = nullptr;  ///< FRAME, FD, DOS, the paging latches, CPUSPEED
     const IBreakpointConditionMachine* machine = nullptr;  ///< NR(x), HC, VC, CPC
@@ -104,6 +104,7 @@ public:
     enum class Op : uint8_t
     {
         Const, Reg8, Reg16, Var, Mem8, Mem16, NextReg,
+        PhysMem8, PhysMem16,  ///< PM(page, offset) / PW(page, offset): physical RAM (16K pages), page and offset popped
         Neg, Not, BitNot,
         Mul, Div, Mod, Add, Sub, Shl, Shr,
         Lt, Gt, Le, Ge, Eq, Ne,

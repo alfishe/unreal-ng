@@ -233,6 +233,7 @@ set(COMMON_SOURCES
     src/api/invariants_api.cpp
     src/api/peephole_api.cpp
     src/api/irq_api.cpp
+    src/api/waits_api.cpp
     src/api/debug_api.cpp
     src/api/capture_api.cpp
     src/api/recording_api.cpp

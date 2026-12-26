@@ -463,8 +463,8 @@ uint32_t TsConfEngine::IdleFetchesUntil(uint16_t fetch, uint32_t t)
 
 void TsConfEngine::OnIdleFetches(uint16_t fetch, uint32_t count)
 {
-    // Each one a DRAM read, as TsConfMemory::CacheRead counts it
-    if (_memory && _memory->ReadTakesDram(fetch))
+    // Each one a DRAM read (or a cache hit), as TsConfMemory::CacheRead counts it
+    if (_memory && _memory->CountIdleFetches(fetch, count))
         _ts.cpuAccesses += count;
 }
 

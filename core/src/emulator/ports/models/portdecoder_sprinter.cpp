@@ -89,7 +89,7 @@ PortDecoder_Sprinter::PortDecoder_Sprinter(EmulatorContext* context) : PortDecod
     _rtc.SetCenturyRegister(0x32);
     BindRtc(_rtc);
 
-    _vram.SetIntModeListener([this]() { _intSource.Invalidate(); });
+    _vram.SetIntModeListener([this](uint32_t addr) { _intSource.NoteModeByte(addr); });
 
     // The Covox-Blaster: its half-ring INT is a PLD source (vector #FF); SoundManager mixes it
     _intSource.SetCovoxBlaster(&_cbl);
@@ -543,9 +543,26 @@ void PortDecoder_Sprinter::PerformPendingReset()
             break;
     }
     RefreshAccelerator();
-    if (kind == SprinterResetKind::Configured && _beamVideo)
-        _beamVideo->Start(_state->frame_counter, BaseTstate());  // the new configuration's picture runs from here
+    if (kind == SprinterResetKind::Configured)
+    {
+        if (_beamVideo)
+            _beamVideo->Start(_state->frame_counter, BaseTstate());  // the new configuration's picture runs from here
+        if (!ActiveModule().HasAyAndBeeper())
+            SilenceAyAndBeeper();
+    }
     RefreshStepHook();
+}
+
+void PortDecoder_Sprinter::SilenceAyAndBeeper()
+{
+    SoundManager* sound = _context->pSoundManager;
+    if (!sound)
+        return;
+    if (ITurboSoundDevice* ay = sound->getTurboSound())
+        ay->reset();
+    // The beeper's level falls to 0 with the bit; the tape output bit stays as the border register has it
+    const uint32_t t = _context->pCore && _context->pCore->GetZ80() ? _context->pCore->GetZ80()->t : 0;
+    sound->getBeeper().handlePortOut(static_cast<uint8_t>(_state->pFE & 0xEF), _state->AudioTstate(t));
 }
 
 void PortDecoder_Sprinter::NoteModuleBeforeLoad()
@@ -660,7 +677,15 @@ void PortDecoder_Sprinter::RefreshAccelerator()
     if (_cpuEngine)
         _cpuEngine->SetBusAgent(accelerator);
     // The module's picture with state (hook 3) follows the module too; Standard has none
-    _beamVideo = _pld.configState == SprinterConfigState::Configured ? ActiveModule().BeamVideo() : nullptr;
+    const bool configured = _pld.configState == SprinterConfigState::Configured;
+    _beamVideo = configured ? ActiveModule().BeamVideo() : nullptr;
+    // ... and so do its frame INT and what ALL_MODE enables
+    _intSource.SetBeamVideo(_beamVideo, &_pld);
+    _vram.SetIntModeWatchesOffsets(_beamVideo != nullptr);
+    const SprinterAllModeRules rules = configured ? ActiveModule().AllModeRules() : SprinterAllModeRules{};
+    _input.SetAllModeRules(rules);
+    if (_sprinterMemory)
+        _sprinterMemory->SetAllModeRules(rules);
 }
 
 /// The step hook runs only while a load is in progress (the watchdog) or a CPU
@@ -1507,7 +1532,7 @@ void PortDecoder_Sprinter::StandardWriteCode(uint8_t code, uint16_t port, uint8_
                 JournalEvent("all_mode", _pc, port, value, _pld.allMode,
                              StringHelper::Format("ALL_MODE #%02X -> #%02X: %s, original waits %s, keyboard INT %s", _pld.allMode,
                                                   value, (value & 0x01) ? "Sprinter screen / PC keyboard" : "ZX screen shadow + ZX keyboard (ZX mode)",
-                                                  (value & 0x04) ? "off" : "on", (value & 0x09) == 0x09 ? "on" : "off"));
+                                                  (value & 0x04) ? "off" : "on", ActiveModule().AllModeRules().KeyboardIntOn(value) ? "on" : "off"));
             _input.BeforeAllModeWrite();
             _pld.allMode = value;
             ApplyOrigWaits();   // bit 2: the original waits
@@ -1519,6 +1544,8 @@ void PortDecoder_Sprinter::StandardWriteCode(uint8_t code, uint16_t port, uint8_
                 JournalEvent("hold", _pc, port, value, _pld.hold, StringHelper::Format("HOLD #%02X -> #%02X (picture shift)", _pld.hold, value));
             CatchUpScreen();
             _pld.hold = value;
+            if (_beamVideo)
+                _intSource.Invalidate();  // the Game picture's INT moves with it
             NoteVideoLatches();
             return;
         case SprinterCode::PortY:

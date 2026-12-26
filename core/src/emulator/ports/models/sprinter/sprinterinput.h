@@ -68,6 +68,7 @@
 #include "emulator/io/keyboard/ps2keyboardstream.h"
 #include "emulator/io/mouse/imousesink.h"
 #include "emulator/io/mouse/msserialmouse.h"
+#include "emulator/ports/models/sprinter/sprinterpldstate.h"
 
 class EmulatorContext;
 class SprinterIntSource;
@@ -125,11 +126,13 @@ public:
     bool WantsHostOverlayKeys() const override { return true; }
     /// endregion
 
-    /// ALL_MODE (bits 0 and 3: the keyboard INT) is about to change: bytes that
+    /// ALL_MODE (bits 0 and 3, Game: bit 0: the keyboard INT) is about to change: bytes that
     /// arrived before the write are delivered under the old value. Call before
     /// storing the new value, then NotifyStepHookChange
     void BeforeAllModeWrite();
     bool KeyboardIntEnabled() const;
+    /// The active configuration's ALL_MODE bits (SprinterPldConfiguration::AllModeRules)
+    void SetAllModeRules(const SprinterAllModeRules& rules) { _allModeRules = rules; }
 
     /// Before an access to the Z84C15 port `lowByte`: the SIO channel it
     /// touches receives what arrived by now
@@ -202,6 +205,7 @@ private:
     Z84Lib::Z84C15& _chip;
     SprinterIntSource& _intSource;
     const SprinterPldState& _pld;
+    SprinterAllModeRules _allModeRules;
     Ps2KeyboardStream _keyboard;
     MsSerialMouse _mouse;
     uint64_t _keyboardOverruns = 0;

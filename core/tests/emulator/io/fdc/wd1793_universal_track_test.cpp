@@ -339,6 +339,63 @@ TEST_F(WD1793_UniversalTrack_Test, ReadSector_Multi_StopsAtFirstMissingNumber)
     EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_NOTFOUND) << "past-end overrun terminates cleanly, no RNF";
 }
 
+/// W5: a deleted data mark does not end a multi-sector read: the chip reads on, and status bit 5 once set by the
+/// deleted sector stays set to the end of the command (FD1793 die model, microcode words 215-229)
+TEST_F(WD1793_UniversalTrack_Test, ReadSector_Multi_ReadsOnPastADeletedMark)
+{
+    DiskImage image(1, 1, Spec::plus3());  // sectors 1..9
+    DiskImage::Track* track = image.getTrack(0);
+    for (uint8_t s = 0; s < 9; s++)
+    {
+        std::vector<uint8_t> data(512, static_cast<uint8_t>(0xA0 + s));
+        track->writeSectorData(s, data.data(), data.size());
+    }
+    DiskImage::Sector* deleted = track->getSector(6);  // number 7
+    deleted->setDataAddressMark(0xF8);
+    deleted->recalculateDataCRC();
+
+    WD1793TestCUT fdc(_context);
+    prepare(fdc, image, 0);
+    fdc._sectorRegister = 7;
+    issue(fdc, 0x80 | WD1793::CMD_MULTIPLE);
+
+    std::vector<uint8_t> read = runReadUntilIdle(fdc, 1000);
+
+    ASSERT_EQ(read.size(), 3u * 512u) << "sectors 7 (deleted), 8, 9";
+    EXPECT_EQ(read[512], 0xA7);
+    EXPECT_EQ(read[1024], 0xA8);
+    EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_RECORDTYPE) << "bit 5 stays set after the normal sectors 8 and 9";
+    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_CRCERR);
+}
+
+/// The chip tells the data marks by bit 1: F8 and F9 are deleted (status bit 5 = 1), FA and FB normal (FD1793 die
+/// model, data sheet: "status bit 5 = 1 for F8 / F9")
+TEST_F(WD1793_UniversalTrack_Test, ReadSector_F9IsADeletedMarkAndFANormal)
+{
+    DiskImage image(1, 1, Spec::plus3());  // sectors 1..9
+    DiskImage::Track* track = image.getTrack(0);
+    const std::pair<uint8_t, uint8_t> marks[] = {{0, 0xF9}, {1, 0xFA}, {2, 0xF8}, {3, 0xFB}};  // index, mark
+    for (const auto& [index, mark] : marks)
+    {
+        track->getSector(index)->setDataAddressMark(mark);
+        track->getSector(index)->recalculateDataCRC();
+    }
+
+    WD1793TestCUT fdc(_context);
+    prepare(fdc, image, 0);
+    size_t clk = 1000;
+    const std::pair<uint8_t, bool> expected[] = {{1, true}, {2, false}, {3, true}, {4, false}};  // number, deleted
+    for (const auto& [number, deleted] : expected)
+    {
+        fdc._sectorRegister = number;
+        issue(fdc, 0x80);
+        EXPECT_EQ(runReadUntilIdle(fdc, clk).size(), 512u) << "sector " << int(number);
+        clk = fdc._time + 1000;
+        EXPECT_EQ((fdc._statusRegister & WD1793::WDS_RECORDTYPE) != 0, deleted) << "sector " << int(number);
+        EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_CRCERR) << "sector " << int(number);
+    }
+}
+
 /// W5: a missing sector number inside the track (a gap below the last number) is a genuine
 /// Record Not Found - the chip keeps searching for the absent ID
 TEST_F(WD1793_UniversalTrack_Test, ReadSector_Multi_MissingNumberInsideTrack_ReturnsRNF)
@@ -428,7 +485,8 @@ TEST_F(WD1793_UniversalTrack_Test, WriteSector_RecomputesDataCrc)
     EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_CRCERR);
 }
 
-/// W7: WRITE SECTOR with a0 = 1 writes a deleted data mark; READ SECTOR reports it in status bit 5
+/// W7: WRITE SECTOR with a0 = 1 writes a deleted data mark; READ SECTOR reports it in status bit 5 (the write's own
+/// bit 5 is Write Fault and stays clear)
 TEST_F(WD1793_UniversalTrack_Test, WriteSector_DeletedFlag_WritesF8)
 {
     DiskImage image(1, 1);
@@ -441,6 +499,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteSector_DeletedFlag_WritesF8)
     issue(fdc, 0xA1);  // deleted data mark
     EXPECT_EQ(runWriteUntilIdle(fdc, data, 1000), 256u);
     waitIdle(fdc);
+    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_WRITEFAULT) << "no write fault after writing a deleted data mark";
 
     DiskImage::Sector* sector = track->getSector(2);
     EXPECT_EQ(sector->dataAddressMark(), 0xF8);

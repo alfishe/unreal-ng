@@ -183,7 +183,9 @@ curl -s "$BASE/emulator/$EMU_ID/frame_cost" | jq .
 ```
 
 Fields: `frame`, `frame_tstates` (frame budget including the current CPU
-frequency multiplier), `tstates_per_line`, `frames_per_second`,
+frequency multiplier), `tstates_per_line`, `frames_per_second`, `cpu_hz` (the
+CPU clock now), `base_cpu_hz`, `frame_seconds` (the frame's length in time,
+the same at any turbo: frames x `frame_seconds` is machine time),
 `current_frame_halted`, and two blocks `last_frame` and `average`, each with
 `tstates_total`, `tstates_halted`, `tstates_active`, `halted_percent`,
 `active_percent` (`average` also has `frames`). "Halted" is time spent in the

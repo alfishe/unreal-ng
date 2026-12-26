@@ -499,8 +499,7 @@ uint8_t WD1793::Status1772(uint8_t status) const
         status |= WDS_MOTORON_1772;
     }
 
-    const bool type1 = isType1Command(_commandRegister) || _lastDecodedCmd == WD_CMD_FORCE_INTERRUPT;
-    if (type1)
+    if (HasTypeOneStatus())
     {
         status &= static_cast<uint8_t>(~WDS_SPINUP_1772);
         if (_time >= _spinUpDoneAt)
@@ -841,10 +840,8 @@ void WD1793::processFDDIndexStrobe()
     // Update previous index state for edge detection in the next call
     _prevIndex = _index;
 
-    // Status bit 1 is the index pulse in the Type I layout (getStatusRegister's choice: a Type I command, or Force
-    // Interrupt) and DRQ in every other one. _lastCmdValue holds the masked parameters, bit 7 always 0: tested here,
-    // each index pulse of a Type II / III command went into its DRQ bit
-    if ((_commandRegister & 0x80) == 0 || _lastDecodedCmd == WD_CMD_FORCE_INTERRUPT)
+    // Status bit 1 is the index pulse in the Type I layout and DRQ in every other one
+    if (HasTypeOneStatus())
     {
         if (_index)
         {
@@ -967,11 +964,16 @@ void WD1793::unloadHead()
     MLOGINFO("< Head unloaded");
 }
 
+bool WD1793::HasTypeOneStatus() const
+{
+    if (_lastDecodedCmd == WD_CMD_FORCE_INTERRUPT)
+        return (_lastCmdValue & FI_KEEPS_COMMAND_STATUS) == 0;
+    return isType1Command(_commandRegister);
+}
+
 uint8_t WD1793::getStatusRegister()
 {
-    bool isType1Command = (_commandRegister & 0x80) == 0;
-
-    if (isType1Command || _lastDecodedCmd == WD_CMD_FORCE_INTERRUPT)
+    if (HasTypeOneStatus())
     {
         // Type I or type IV command
 
@@ -1087,6 +1089,9 @@ uint8_t WD1793::getStatusRegister()
             case WD_CMD_WRITE_TRACK:
                 _statusRegister &= 0b1110'0111;  // Reset bit3 and bit4 as stated in the datasheet
                 _statusRegister |= (_write_protect ? WDS_WRITEPROTECTED : 0) | (_write_fault ? WDS_WRITEFAULT : 0);
+                break;
+            case WD_CMD_FORCE_INTERRUPT:
+                // It cut a Type II / III command short: that command's bits stay as they were
                 break;
             default:
                 throw std::logic_error("Unknown FDC command");
@@ -1373,12 +1378,16 @@ void WD1793::processWD93Command(uint8_t value)
             return;
         }
 
+        // A Force Interrupt that cuts a Type II / III command short leaves its status layout (read before the
+        // registers below change)
+        const bool keepsCommandStatus = command == WD_CMD_FORCE_INTERRUPT && _state != S_IDLE && !HasTypeOneStatus();
+
         // Persist information about command
         if (command != WD_CMD_FORCE_INTERRUPT)
             _commandDrive = _selectedDrive;
         _commandRegister = value;
         _lastDecodedCmd = command;
-        _lastCmdValue = commandValue;
+        _lastCmdValue = commandValue | (keepsCommandStatus ? FI_KEEPS_COMMAND_STATUS : 0);
 
         // The command history: one flag check while it is off
         if (_commandHistory.On() && !_context->ttdReplayActive) [[unlikely]]
@@ -1625,8 +1634,10 @@ void WD1793::cmdRestore(uint8_t value)
 
     startType1Command();
 
-    // We're not sure about the current head position at this moment. Will be determined during step positioning
+    // We're not sure about the current head position at this moment. Will be determined during step positioning.
+    // The chip runs RESTORE as a SEEK to track 0: TR = FF and DR = 00 first (FD1793 die model, word 052)
     _trackRegister = 0xFF;
+    _dataRegister = 0x00;
 
     // Direction must always be out (towards Track 0)
     _stepDirectionIn = false;
@@ -2059,12 +2070,14 @@ void WD1793::cmdForceInterrupt(uint8_t value)
     _rawDataBuffer = nullptr;
     _writeTrackEscapeNext = false;
 
-    // Terminate any current command - always happens regardless of I0-I3 flags
+    // Terminate any current command - always happens regardless of I0-I3 flags. A Type II / III command cut short
+    // keeps its other status bits, DRQ among them: the CPU may still take the byte waiting in the data register
     _state = S_IDLE;
     _state2 = S_IDLE;
     _delayTStates = 0;
     _statusRegister &= ~WDS_BUSY;
-    clearDrq();
+    if (!(_lastCmdValue & FI_KEEPS_COMMAND_STATUS))
+        clearDrq();
 
     // Clear operations FIFO
     std::queue<FSMEvent> emptyQueue;
@@ -3333,21 +3346,8 @@ void WD1793::processWriteByte()
             _statusRegister &= ~WDS_DRQ;
             clearDrq();
 
-            /// region <Set WDS_RECORDTYPE bit depending on Data Address Mark>
-
-            // Use the data mark type that was set when the command was issued
-            // Status bit 5:
-            // 1 - Deleted Data Mark (F8)
-            // 0 - Data Mark (FB)
-            if (_useDeletedDataMark)
-            {
-                _statusRegister |= WDS_RECORDTYPE;
-            }
-            else
-            {
-                _statusRegister &= ~WDS_RECORDTYPE;
-            }
-            /// endregion </Set WDS_RECORDTYPE bit depending on Data Address Mark>
+            // Status bit 5 of a write is Write Fault (/WF low while writing), not the mark written: a deleted data
+            // mark (a0 = 1) leaves it clear, as the record type is reported by READ SECTOR only (FD1793 die model)
 
             // The controller writes the data address mark before the data and two CRC bytes after it
             if (_currentSector && _currentSector->hasData)
@@ -3644,22 +3644,17 @@ void WD1793::processReadCRC()
     
     // Get the sector we just read (matched by the ID search of this command)
     DiskImage::Sector* sector = _currentSector;
-    bool deletedDataMark = sector && sector->hasData && sector->dataAddressMark() == 0xF8;
     if (sector && sector->hasData)
     {
-        // Set Status Bit 5 based on Data Address Mark type
-        // 0xF8 = Deleted Data Mark -> Bit 5 = 1
-        // 0xFB = Normal Data Mark  -> Bit 5 = 0
-        if (deletedDataMark)
+        // Status bit 5, the record type: F8 and F9 are deleted data marks, FA and FB normal ones (the chip tells them
+        // by bit 1 of the mark). Set only: the command start clears it, so in a multi-sector read one deleted sector
+        // keeps it set to the end of the command (FD1793 die model)
+        if ((sector->dataAddressMark() & 0xFE) == 0xF8)
         {
             _statusRegister |= WDS_RECORDTYPE;
             MLOGINFO("Read sector %d: Deleted Data Mark detected", _sectorRegister);
         }
-        else
-        {
-            _statusRegister &= ~WDS_RECORDTYPE;
-        }
-        
+
         // Verify CRC
         crcValid = sector->isDataCRCValid();
         if (!crcValid)
@@ -3676,18 +3671,8 @@ void WD1793::processReadCRC()
         return;
     }
 
-    // A Deleted Data Mark terminates a multiple-sector READ: the current record completes
-    // (CRC verified above), INTRQ is raised and no follow-up sector is fetched (endCommand()
-    // clears the pending FIFO follow-up). TR-DOS writes the last sector of every file with
-    // a deleted mark and its LOAD routine issues one multi-sector read, polling only INTRQ.
-    if (deletedDataMark && _lastDecodedCmd == WD_CMD_READ_SECTOR && (_commandRegister & CMD_MULTIPLE))
-    {
-        MLOGINFO("Read sector %d: Deleted Data Mark terminates multiple-sector read", _sectorRegister);
-        transitionFSM(WDSTATE::S_END_COMMAND);
-        return;
-    }
-
-    // CRC OK - continue with multi-sector or end command
+    // CRC OK - continue with multi-sector or end command. A deleted data mark does not end a multi-sector read: the
+    // chip reads on (FD1793 die model, microcode words 215-229)
     if (!_operationFIFO.empty())
     {
         // More sectors to read (multi-sector mode)
@@ -4029,9 +4014,8 @@ void WD1793::WriteRegister(uint8_t reg, uint8_t value)
                 // Reset Data Request bit (DRQ) in Beta128 register
                 clearDrq();
 
-                // Reset Data Request bit in status register (only if Type 2 or Type 3 command was executed). The
-                // command register, not _lastCmdValue (the masked parameters never read as either type)
-                if (isType2Command(_commandRegister) || isType3Command(_commandRegister))
+                // Reset Data Request bit in status register (bit 1 is DRQ in every layout but the Type I one)
+                if (!HasTypeOneStatus())
                 {
                     _statusRegister &= ~WDS_DRQ;
                 }
@@ -4420,7 +4404,7 @@ std::string WD1793::dumpIndexStrobeData(bool skipNoTransitions)
 //    8   1   _drive
 //    9   1   _sideUp
 //   10   1   _lastDecodedCmd (WD_COMMANDS)
-//   11   1   _lastCmdValue
+//   11   1   _lastCmdValue (bit 7 of a Force Interrupt: FI_KEEPS_COMMAND_STATUS)
 //   12   1   _state (WDSTATE)
 //   13   1   _state2 (WDSTATE)
 //   14   8   _delayTStates (int64)
