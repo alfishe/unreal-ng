@@ -5,6 +5,7 @@
 #include "debugger/analyzers/peephole/peepholecontrol.h"
 #include "debugger/interrupts/irqcontrol.h"
 #include "debugger/waits/waitscontrol.h"
+#include "emulator/platforms/tsconf/displaylogcontrol.h"
 #include "debugger/invariants/invariantcontrol.h"
 #include "emulator/state/statenodejson.h"
 
@@ -351,6 +352,27 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
             reply.error = waits::Error::NotAvailable, reply.message = "no emulator";
         else
             reply = waits::Execute(*emulator, verb, opts ? SymbolOptions(*opts, "") : waits::Options{});
+        StateNode value = reply.ToValue();
+        if (!reply.Ok())
+        {
+            value = StateNode::Object();
+            value["ok"] = false;
+            value["error"] = reply.message;
+        }
+        return StateNodeToLua(ts, value);
+    });
+    // The FT812 display log through displaylog::Execute (displaylogcontrol.h): displaylog(op, opts) with op start |
+    // stop | clear | status | report; start {capacity=}, report {last=}. The answer: the reply's fields plus text; a
+    // refusal: ok = false, error = why
+    lua.set_function("displaylog", [this](sol::this_state ts, sol::optional<std::string> op,
+                                          sol::optional<sol::object> opts) -> sol::object {
+        const std::string verb = op.value_or("status");
+        Emulator* emulator = effectiveEmulator();
+        displaylog::Reply reply;
+        if (!emulator)
+            reply.error = displaylog::Error::NoCard, reply.message = "no emulator";
+        else
+            reply = displaylog::Execute(*emulator, verb, opts ? SymbolOptions(*opts, "") : displaylog::Options{});
         StateNode value = reply.ToValue();
         if (!reply.Ok())
         {

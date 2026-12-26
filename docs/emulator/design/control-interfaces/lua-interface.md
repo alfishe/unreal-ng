@@ -1690,6 +1690,10 @@ irq("stop")
 waits("start", {max_gap = 2000})                  -- or {ports = "0x00FE/0x00FF"}, {sources = "all"}
 local w = waits("report", {top = 5})              -- {wait_share, top = {{source, name, wait_tstates, pcs, ...}}, text}
 waits("stop")
+-- FT812 display log (docs/emulator/analysis/display-log.md): the VDAC2 / VDAC4 card's display list swaps
+displaylog("start", {capacity = 8192})
+local d = displaylog("report", {last = 16})       -- {applied, unchanged, hold = {...}, events_shown = {{kind, held, pc, ...}}, text}
+displaylog("stop")
 watch_add{text = "GAME OVER", label = "over"}  -- {id, watch, text}; a hit pauses at that frame end
 watches()                                       -- {count, watches = {...}, text}
 watch_remove(1)                                 -- or watch_remove("all")

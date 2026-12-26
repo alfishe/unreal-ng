@@ -3,8 +3,9 @@
 Design and status: [README.md](README.md) (the status table there is the source). PLAN.md row #130. Items 4, 3 and 6
 landed on master on 2026-12-25.
 
-- [ ] 1. FT812 display log: the list shown each scan, how long it was held, the swap request and its landing (needs
-  the eve-emu swap observer)
+- [x] 1. FT812 display log (`displaylog`): each swap asked for and applied, how long each list was held (eve-emu
+  b98ed81 vendored); on branch `vdac-debug`
+- [ ] 1b. The callers of a host swap request (the PC is the game's shared SPI routine), and `eve-replay --display-log`
 - [ ] 2a. The shown display list decoded with the state at every vertex, CALL and MACRO expanded (needs eve-emu
   `EveWalkDisplayList`)
 - [ ] 2b. The display log's entries carry the decoded list (after 1)

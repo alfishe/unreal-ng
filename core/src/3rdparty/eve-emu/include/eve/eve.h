@@ -152,6 +152,37 @@ void EveSetOutputAfterLoad(EveChip* chip, uint32_t* framebuffer, uint32_t stride
                            uint32_t widthCapacity, uint32_t heightCapacity, int drawing);
 uint64_t EveCompletedFrames(const EveChip* chip); /* frames fully scanned out */
 
+/* Display list swaps as they happen, for a host that logs which list each scan shows. EVE_SWAP_REQUESTED:
+   REG_DLSWAP written with DLSWAP_LINE (1) or DLSWAP_FRAME (2) (a write of 0 or 3 asks for nothing); EVE_SWAP_APPLIED:
+   the pending list became the shown one, at the end of a line (DLSWAP_LINE), at the frame event (DLSWAP_FRAME) or at
+   once when no picture is being scanned (`unscanned`: the request then, or a timing change that stopped the scan).
+   A frame scanned with no swap tells nothing (EveCompletedFrames counts it).
+   Called on the thread that advances the chip (the SPI and EveAdvance calls), never on the renderer, in the order
+   the events happen; with no observer nothing is made. The callback may read the chip (EveGetDisplayList, EvePeek,
+   the registers) but must neither write it nor move its time. Host configuration, not saved with the state, kept
+   across EveReset; onSwap NULL turns it off. */
+#define EVE_SWAP_REQUESTED 0u
+#define EVE_SWAP_APPLIED 1u
+#define EVE_SWAP_FROM_HOST 0u        /* a host write of REG_DLSWAP */
+#define EVE_SWAP_FROM_COPROCESSOR 1u /* CMD_SWAP, or a command that swaps itself (CMD_LOGO, CMD_CALIBRATE, ...) */
+#define EVE_SWAP_FROM_STATE 2u       /* applied: a swap that was pending in a state loaded (EveLoadState) */
+typedef struct EveSwapEvent
+{
+    uint8_t kind;      /* EVE_SWAP_REQUESTED, EVE_SWAP_APPLIED */
+    uint8_t mode;      /* the request's: 1 = DLSWAP_LINE, 2 = DLSWAP_FRAME */
+    uint8_t source;    /* who wrote REG_DLSWAP: EVE_SWAP_FROM_* */
+    uint8_t changed;   /* applied: the shown list's words differ from the ones shown before */
+    uint8_t unscanned; /* applied at once, with no picture being scanned */
+    uint32_t line;     /* the scan line (applied by DLSWAP_LINE: the line at whose end) */
+    uint64_t clock;    /* EveTotalClocks at the event. CMD_SWAP's request with firmware timing
+                          (EveSetCoprocessorTiming): the clock of its write of REG_DLSWAP in firmware time, which is
+                          late in the command and may be ahead of EveTotalClocks at the call */
+    uint64_t frame;    /* REG_FRAMES at the event (64 bits; applied by DLSWAP_FRAME: before the frame's increment) */
+    uint64_t dlVersion; /* the shown list's version after the event: the same version, the same words */
+} EveSwapEvent;
+typedef void (*EveSwapCallback)(void* user, const EveSwapEvent* event);
+void EveSetSwapObserver(EveChip* chip, EveSwapCallback onSwap, void* user);
+
 /* Drawing on a thread of its own. On: the chip keeps all its timing, coprocessor and registers on the
    caller's thread and queues what it would draw, with a copy of the inputs of that moment; a renderer thread
    draws it into the frame buffer. The picture, the line costs, the metrics, REG_TAG and the touch's tag (REG_TOUCH_TAG,

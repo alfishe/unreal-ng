@@ -34,6 +34,7 @@
 #include <debugger/analyzers/peephole/peepholecontrol.h>
 #include <debugger/interrupts/irqcontrol.h>
 #include <debugger/waits/waitscontrol.h>
+#include <emulator/platforms/tsconf/displaylogcontrol.h>
 #include <debugger/invariants/invariantcontrol.h>
 #include <emulator/emulator.h>
 #include <emulator/state/statenodejson.h>
@@ -4413,6 +4414,23 @@ namespace PythonBindings
             }, "Wait accounting, the time in poll loops (waitscontrol.h): op start (max_gap=4096, sources='ft812,tsconf,"
                "vdac4_link' | 'all' | ...,'port', ports='0x27AF,0x00FE/0x00FF') | stop | clear | status | report (top=20). "
                "The reply's fields plus text; a refusal: ok = False, error = why",
+               py::arg("op") = "status")
+            .def("displaylog", [](Emulator& self, const std::string& op, const py::kwargs& kwargs) -> py::object {
+                displaylog::Options options;
+                for (const auto& [key, value] : kwargs)
+                    options[py::str(key).cast<std::string>()] = TtdOptionTextPy(value);
+                const displaylog::Reply reply = displaylog::Execute(self, op, options);
+                StateNode value = reply.ToValue();
+                if (!reply.Ok())
+                {
+                    value = StateNode::Object();
+                    value["ok"] = false;
+                    value["error"] = reply.message;
+                }
+                return StateNodeToPy(value);
+            }, "The FT812 display log of the TS-Conf VDAC2 / VDAC4 card (displaylogcontrol.h): op start (capacity=4096) | "
+               "stop | clear | status | report (last=32): each display list swap asked for and applied, how long each "
+               "list was shown. The reply's fields plus text; a refusal: ok = False, error = why",
                py::arg("op") = "status")
             .def("jobs", [](Emulator& self, const std::string& action, const py::kwargs& kwargs) -> py::object {
                 jobs::Options options;

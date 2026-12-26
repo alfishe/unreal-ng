@@ -22,6 +22,7 @@
 #include "common/modulelogger.h"
 #include "debugger/waits/pollmonitor.h"
 #include "emulator/cpu/core.h"
+#include "emulator/memory/memory.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/video/screen.h"
 
@@ -288,6 +289,8 @@ void EveHostCard::AdvanceTo(uint64_t absoluteRaster)
 
         // The clocks this interval holds, and the remainder it leaves
         const uint64_t startRemainder = _time.remainder;
+        if (_displayLogOn)
+            SetAnchor(start, startRemainder);
         const uint64_t scaled = chunk * hz + startRemainder;
         _time.remainder = scaled % kRasterHz;
         const uint64_t due = scaled / kRasterHz;
@@ -313,7 +316,108 @@ void EveHostCard::AdvanceTo(uint64_t absoluteRaster)
             SampleInt(start + tacts);
         }
     }
+    if (_displayLogOn)
+        SetAnchor(_time.position, _time.remainder);
     PlanNextEvent();
+}
+
+void EveHostCard::SetAnchor(uint64_t raster, uint64_t remainder)
+{
+    _anchor.raster = raster;
+    _anchor.clock = EveTotalClocks(_chip);
+    _anchor.remainder = remainder;
+    _anchor.hz = EveSystemClockHz(_chip);
+}
+
+uint64_t EveHostCard::RasterOfClock(uint64_t clock) const
+{
+    // Before the anchor (never by much) or a stopped clock: the anchor's tact
+    if (_anchor.hz == 0 || clock <= _anchor.clock)
+        return _anchor.raster;
+    const uint64_t need = (clock - _anchor.clock) * kRasterHz;
+    const uint64_t tacts = need > _anchor.remainder ? (need - _anchor.remainder + _anchor.hz - 1) / _anchor.hz : 0;
+    return _anchor.raster + tacts;
+}
+
+void EveHostCard::StartDisplayLog(size_t capacity)
+{
+    if (!_chip)
+        return;
+    WaitChipIdle();
+    _displayLog.Start(capacity);
+    SetAnchor(_time.position, _time.remainder);
+    _displayLogOn = true;
+    EveSetSwapObserver(_chip, &EveHostCard::OnSwap, this);
+}
+
+void EveHostCard::StopDisplayLog()
+{
+    if (!_chip)
+        return;
+    WaitChipIdle();
+    EveSetSwapObserver(_chip, nullptr, nullptr);
+    _displayLogOn = false;
+    _displayLog.Stop();
+}
+
+void EveHostCard::OnSwap(void* user, const EveSwapEvent* event)
+{
+    static_cast<EveHostCard*>(user)->RecordSwap(*event);
+}
+
+void EveHostCard::RecordSwap(const EveSwapEvent& event)
+{
+    // A TTD replay runs history again: its swaps were logged when they happened
+    if (!CaptureLive())
+        return;
+    EveDisplayLog::Entry entry;
+    entry.kind = event.kind == EVE_SWAP_APPLIED ? EveDisplayLog::Kind::Applied : EveDisplayLog::Kind::Requested;
+    entry.source = event.source == EVE_SWAP_FROM_COPROCESSOR ? EveDisplayLog::Source::Coprocessor
+                   : event.source == EVE_SWAP_FROM_STATE     ? EveDisplayLog::Source::State
+                                                             : EveDisplayLog::Source::Host;
+    entry.mode = event.mode;
+    entry.changed = event.changed != 0;
+    entry.unscanned = event.unscanned != 0;
+    entry.line = event.line;
+    entry.clock = event.clock;
+    entry.chipFrame = event.frame;
+    entry.list = event.dlVersion;
+    entry.hz = EveSystemClockHz(_chip);
+    if (entry.kind == EveDisplayLog::Kind::Applied && entry.mode == EveDisplayLog::kModeLine && !entry.unscanned)
+    {
+        // At the end of a visible line that is not the last: the lines below show the new list
+        EveTiming timing{};
+        EveGetTiming(_chip, &timing);
+        entry.midFrame = event.line >= timing.voffset && event.line + 1u < static_cast<uint32_t>(timing.voffset) + timing.vsize;
+    }
+
+    // The machine's time of the chip's clock: the card's frame base is the current machine frame's tact 0
+    const uint64_t raster = RasterOfClock(event.clock);
+    const uint64_t frameCounter = _context ? _context->emulatorState.frame_counter : 0;
+    if (raster >= _time.frameBase)
+    {
+        entry.machineFrame = frameCounter;
+        entry.frameTact = static_cast<uint32_t>(std::min<uint64_t>(raster - _time.frameBase, UINT32_MAX));
+    }
+    else
+    {
+        const uint64_t back = (_time.frameBase - raster + kFrameTacts - 1) / kFrameTacts;
+        entry.machineFrame = frameCounter >= back ? frameCounter - back : 0;
+        entry.frameTact = static_cast<uint32_t>(raster + back * kFrameTacts - _time.frameBase);
+    }
+
+    // A host request on the CPU's side (not the VDAC4 ESP's job): the instruction whose SPI write asked
+    if (entry.kind == EveDisplayLog::Kind::Requested && entry.source == EveDisplayLog::Source::Host &&
+        _pinnedNow == kNotPinned && _context && _context->pCore)
+    {
+        if (const Z80* z80 = _context->pCore->GetZ80())
+        {
+            entry.pc = z80->m1_pc;
+            entry.page = _context->pMemory ? static_cast<uint32_t>(_context->pMemory->ExecPhysOffset(entry.pc) >> 14) : 0;
+            entry.pcKnown = true;
+        }
+    }
+    _displayLog.Record(entry);
 }
 
 void EveHostCard::SampleInt(uint64_t at)
@@ -1331,6 +1435,8 @@ bool EveHostCard::StartCapture(const std::string&, std::string* error)
     return false;
 }
 bool EveHostCard::StopCapture() { return false; }
+void EveHostCard::StartDisplayLog(size_t) {}
+void EveHostCard::StopDisplayLog() {}
 void EveHostCard::SetLineBudgetMargin(uint32_t percent) { _lineBudgetMargin.store(percent > 50 ? 50 : percent); }
 void EveHostCard::SetMeasureAlways(bool on) { _measureAlways.store(on); }
 void EveHostCard::ReadFrameMetrics(Vdac2Control::FrameMetrics& out, bool, bool) { out = Vdac2Control::FrameMetrics{}; }

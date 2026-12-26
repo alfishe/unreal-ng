@@ -377,9 +377,11 @@ bool CoreBegin(EveChip& chip)
     switch (c.command)
     {
     case kCmdSwap:
+        chip.swapToldLater = chip.firmwareTiming; // its write's firmware clock is known after it
         WriteRegister32(chip, Reg::Dlswap, 2);
         if (chip.firmwareTiming)
             FirmwareSwapRequested(chip);
+        chip.swapToldLater = false;
         return true;
     case kCmdStop:
         chip.state.animation.kind = kAnimationNone;

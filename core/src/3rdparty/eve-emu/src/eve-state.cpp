@@ -137,6 +137,7 @@ int EveLoadState(EveChip* chip, const void* in, size_t size)
     state.version = kStateVersion;
     state.size = sizeof(ControlState);
     chip->state = state;
+    chip->swapSource = EVE_SWAP_FROM_STATE; // the swap pending in it, if any, was asked for before the load
     StateLoaded(*chip);
     AudioStateLoaded(*chip, withoutSound);
     return 0;

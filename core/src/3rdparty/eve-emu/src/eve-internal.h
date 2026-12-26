@@ -846,6 +846,14 @@ struct EveChip
     uint32_t pinInputs;
     uint64_t pinChanges;
 
+    // The swap observer (host configuration, not saved): EveSetSwapObserver. swapSource: who wrote REG_DLSWAP for
+    // the swap pending (its applied event tells it); swapToldLater: CMD_SWAP with firmware timing, whose request
+    // FirmwareSwapRequested tells at its write's firmware clock.
+    EveSwapCallback swapObserver;
+    void* swapObserverUser;
+    uint8_t swapSource;
+    bool swapToldLater;
+
     // Firmware timing (host configuration, not saved): EveSetCoprocessorTiming.
     bool firmwareTiming;
     uint64_t charge;      // firmware clocks of the step being applied
@@ -1087,6 +1095,8 @@ void RaiseInterrupt(EveChip& chip, uint32_t bits);
 bool IntAsserted(const EveChip& chip);
 void RequestSwap(EveChip& chip, uint32_t mode);
 void ApplySwap(EveChip& chip);
+// The swap observer's event (nothing without an observer): EVE_SWAP_REQUESTED or EVE_SWAP_APPLIED at `clock`
+void TellSwap(EveChip& chip, uint8_t kind, uint32_t mode, bool changed, bool unscanned, uint64_t clock);
 void TimingChanged(EveChip& chip);
 void GetTiming(const EveChip& chip, EveTiming& out);
 

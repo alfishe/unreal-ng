@@ -62,7 +62,12 @@ stated design choices of `src/eve-tunables.h` (see "Open" below).
   threads with the same result; `EveWriteRamGWords` stores a run of RAM_G words as that many
   one-word write transactions would; `EveSetOutputAfterLoad` sets the output after a state
   load without drawing the loaded frame's owed lines into the old buffer;
-  `EveGetHostDrawStats` reports the host's time per frame and line. SSE2 versions of the
+  `EveGetHostDrawStats` reports the host's time per frame and line; `EveSetFrameDrop` leaves the
+  frames the host does not show undrawn (on request, or while the renderer is behind) with the
+  tags and handles moving on as drawn. `EveSetSwapObserver` tells the host each display list
+  swap when it is asked for (by the host or the coprocessor, with `CMD_SWAP`'s firmware-time
+  clock) and when it is applied (line, frame, or at once with no scan; whether the words
+  changed), on the caller's thread. SSE2 versions of the
   bilinear and source-alpha blends on x86-64.
 
 ## Open

@@ -1360,6 +1360,9 @@ void FirmwareSwapRequested(EveChip& chip)
     // (its own clocks are still in the step's charge)
     const uint64_t publish = chip.state.totalClocks + chip.state.timing.charged + chip.charge;
     chip.swapRequestClock = publish > kSwapWriteBeforePublish ? publish - kSwapWriteBeforePublish : 0;
+    // The request waits for the scan (a swap done at once was told by RequestSwap): told at that clock
+    if (chip.swapToldLater && chip.state.scan.dlswapPending != 0)
+        TellSwap(chip, EVE_SWAP_REQUESTED, chip.state.scan.dlswapPending, false, false, chip.swapRequestClock);
 }
 
 void FirmwareSwapWaitBegins(EveChip& chip)

@@ -16,9 +16,6 @@
 namespace Vdac2Control
 {
 
-namespace
-{
-
 EveHostCard* FindCard(EmulatorContext* context, std::string* error)
 {
     auto fail = [error](const char* text) -> EveHostCard* {
@@ -43,8 +40,6 @@ EveHostCard* FindCard(EmulatorContext* context, std::string* error)
     return card;
 #endif
 }
-
-} // namespace
 
 bool HasCard(EmulatorContext* context, std::string* error)
 {

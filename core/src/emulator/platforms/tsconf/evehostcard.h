@@ -59,6 +59,7 @@
 
 #include "debugger/ttd/ttddisplayparticipant.h"
 #include "emulator/io/spi/spidevice.h"
+#include "emulator/platforms/tsconf/evedisplaylog.h"
 #include "emulator/platforms/tsconf/tsconfhistory.h"
 #include "emulator/platforms/tsconf/vdac2capture.h"
 
@@ -72,6 +73,7 @@ struct TTDTimeField;
 class EmulatorContext;
 class ModuleLogger;
 struct EveChip;
+struct EveSwapEvent;
 
 class EveHostCard : public SpiDevice, public ttd::ITTDDisplayParticipant
 {
@@ -189,6 +191,18 @@ public:
     bool CaptureLive() const;
     /// The .evr header's chip model for this card's chip
     uint32_t CaptureChipModel() const;
+    /// endregion
+
+    /// region <Display log (evedisplaylog.h, docs/emulator/analysis/display-log.md)>
+    /// Start logging the display list swaps into an empty ring of `capacity` events (the chip's swap observer on).
+    /// The emulation thread, or with the CPU held: on the VDAC4 the ESP's job is waited for first
+    void StartDisplayLog(size_t capacity);
+    /// Stop logging (the observer off); the log stays readable
+    void StopDisplayLog();
+    /// Forget the logged events and totals (stays on or off). Any thread
+    void ClearDisplayLog() { _displayLog.Clear(); }
+    /// The log's state and its newest `last` events. Any thread
+    EveDisplayLog::Snapshot DisplayLogSnapshot(size_t last) const { return _displayLog.GetSnapshot(last); }
     /// endregion
 
     /// region <Line budget metrics (line-budget-metrics.md, line-budget-model.md)>
@@ -359,6 +373,22 @@ private:
     uint32_t _pollValue = 0;
     void PollByte(uint8_t mosi, uint8_t miso);
     void PollDeselect();
+    /// The display log: the chip's swap observer while it is on (the thread that advances the chip)
+    EveDisplayLog _displayLog;
+    bool _displayLogOn = false;
+    static void OnSwap(void* user, const EveSwapEvent* event);
+    void RecordSwap(const EveSwapEvent& event);
+    /// Where the chip's clock meets the raster while the log is on: `clock` was reached at raster tact `raster` with
+    /// `remainder` (Time::remainder) at `hz`, so a clock c is at raster + ceil(((c - clock) x kRasterHz - remainder) / hz)
+    struct ClockAnchor
+    {
+        uint64_t raster = 0;
+        uint64_t clock = 0;
+        uint64_t remainder = 0;
+        uint64_t hz = 0;
+    } _anchor;
+    void SetAnchor(uint64_t raster, uint64_t remainder);
+    uint64_t RasterOfClock(uint64_t clock) const;
     std::vector<uint8_t> _rom;
     EveChip* _chip = nullptr;
     Time _time;

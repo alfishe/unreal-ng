@@ -222,6 +222,7 @@ CLIProcessor::CLIProcessor() : _emulator(nullptr), _isFirstCommand(true)
 
                         // TS-Conf VDAC2 card (FT812): bus capture
                         {"vdac2", &CLIProcessor::HandleVdac2},
+                        {"displaylog", &CLIProcessor::HandleDisplayLog},  // FT812 display log: start/stop/clear/status/report
                         // TS-Conf VDAC4 board: Tang, ESP, app state and the ESP log
                         {"vdac4", &CLIProcessor::HandleVdac4},
                         {"bus", &CLIProcessor::HandleBus},
@@ -818,6 +819,8 @@ void CLIProcessor::HandleHelp(const ClientSession& session, const std::vector<st
     oss << "TS-Conf VDAC2 card (FT812):" << NEWLINE;
     oss << "  vdac2 capture <start <path>|stop|status>" << NEWLINE;
     oss << "                                - FT812 bus to an .evr replay stream (chip selects, bytes, clocks, frame hashes)" << NEWLINE;
+    oss << "  displaylog start [capacity=]|stop|clear|status|report [last=]" << NEWLINE;
+    oss << "                                - FT812 display list swaps asked and applied, how long each list was shown (VDAC2, VDAC4)" << NEWLINE;
     oss << NEWLINE;
     oss << "TS-Conf VDAC4 board (Tang FT812 core + ESP32-S3):" << NEWLINE;
     oss << "  vdac4 state [log N] | vdac4 log [N] | vdac4 esp-memory <address> [size] [app]" << NEWLINE;

@@ -284,6 +284,7 @@ private:
 
     // TS-Conf VDAC2 card (FT812) command handlers: bus capture
     void HandleVdac2(const ClientSession& session, const std::vector<std::string>& args);
+    void HandleDisplayLog(const ClientSession& session, const std::vector<std::string>& args);  // FT812 display log (displaylogcontrol.h)
     // Bus analyzer (cli-processor-bus.cpp)
     void HandleBus(const ClientSession& session, const std::vector<std::string>& args);
     void ShowBusHelp(const ClientSession& session);

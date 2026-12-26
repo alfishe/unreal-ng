@@ -47,6 +47,20 @@ A ring of the FT812's display events while the log is on (off by default, a null
 Needs a swap observer in eve-emu (asked of the eve-emu session 2026-12-25: `EveSetSwapObserver`, events at
 `RequestSwap` / `ApplySwap`). The same log from an `.evr` offline in eve-replay (`--display-log`).
 
+Done (eve-emu b98ed81 vendored, the VDAC4 `ApplySwap` merged by hand): `EveDisplayLog`
+(`core/src/emulator/platforms/tsconf/evedisplaylog.h`), a ring with totals the card fills from the observer while
+`displaylog start` has it on; the verb on every plane ([display-log.md](../../emulator/analysis/display-log.md)).
+Instead of an entry per scanned frame, each changed apply says how many FT812 frames the list before was shown
+(`held`, a histogram in the totals) and a line swap inside the visible lines is `mid_frame`: the same facts without
+60 entries a second. The machine's time of an event comes from the card's clock-to-raster anchor (set at each
+advance chunk while on); `Vdac2DisplayLog_Test.TheApplyIsAtTheTactOfTheSwapInterrupt` checks it against the SWAP
+interrupt's tact. R-Type VDAC2: 117 frame swaps in 300 machine frames, all changed, held 3.09 FT812 frames on average
+(1..7), the request waiting up to one FT812 frame for the frame event. Open: the request's PC is the game's shared
+SPI routine (`#C17B`), its callers are not logged; the offline `--display-log` in eve-replay.
+A/B with the log off (R-Type VDAC2, the wall time of `run_frames 1500` after a 200-frame warm-up, 12 runs ABAB BABA,
+macOS build host at load 59 -> 41; base cc50b60aa): minimum -1.0 %, B slower in 6 of 12 pairs: noise (the advance
+gained two tests of a flag, the chip a null observer test per swap).
+
 ### 2. Display list contents
 
 - **2a**: the active or pending list as the chip walks it: from word 0, `CALL` / `RETURN` / `JUMP` and `MACRO`
@@ -148,7 +162,7 @@ eve-replay writes frame N of an `.evr` as PNG (`--png N file`), next to `--scene
 
 | # | State |
 |---|---|
-| 1 | waits for the eve-emu swap observer (accepted for eve-emu main, first) |
+| 1 | done on the branch: `displaylog` ([display-log.md](../../emulator/analysis/display-log.md)), eve-emu b98ed81 vendored; open: the callers of a host request, `eve-replay --display-log` |
 | 2a | waits for the eve-emu walk (`EveWalkDisplayList`, accepted, second) |
 | 2b | after 1 |
 | 3 | landed: `waits` ([waits.md](../../emulator/analysis/waits.md)), `frame_cost` wait / work and its HALT time restored |

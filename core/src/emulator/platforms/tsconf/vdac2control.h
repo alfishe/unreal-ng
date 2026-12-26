@@ -21,6 +21,7 @@
 #include <vector>
 
 class EmulatorContext;
+class EveHostCard;
 
 namespace Vdac2Control
 {
@@ -89,6 +90,8 @@ struct FrameMetrics
 
 /// The machine has a VDAC2 card; `error` says why not
 bool HasCard(EmulatorContext* context, std::string* error = nullptr);
+/// The card (VDAC2 or the VDAC4's Tang), null with `error` saying why there is none
+EveHostCard* FindCard(EmulatorContext* context, std::string* error = nullptr);
 
 /// Start a capture into `path` (replaces a capture in progress)
 bool StartCapture(EmulatorContext* context, const std::string& path, std::string* error = nullptr);

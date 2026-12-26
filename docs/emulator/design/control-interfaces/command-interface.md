@@ -881,6 +881,27 @@ cost counts such a loop as work; with `waits` on, `frame_cost` adds the last fra
 A status row: `source, address, name, reads, wait_intervals, wait_tstates, wait_share, last_frame_wait_tstates,
 longest_wait_tstates, last_value, pcs [{pc, page, page_name, count, loop_tstates, where?}]`. WebSocket: the routes as `call`s.
 
+#### FT812 display log (`displaylog`)
+
+Each display list swap of the TS-Conf VDAC2 / VDAC4 card's FT812 as it is asked for (a host write of `REG_DLSWAP`
+with the Z80 PC, or the coprocessor's `CMD_SWAP`) and as it is applied (the FT812 frame and line, whether the words
+changed, the list's version), in the machine's time; per apply how many FT812 frames the list before was shown. Where
+a game's jerks come from: a list held longer than its neighbors, a swap that showed the same words, a line swap inside
+the picture ([reference](../../analysis/display-log.md), `core/src/emulator/platforms/tsconf/evedisplaylog.h`). Off,
+the chip has no observer.
+
+| Verb | CLI | WebAPI | MCP `analyze_performance` | Python | Lua |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| start logging | `displaylog start [capacity=N]` | `POST /displaylog/start` `{capacity?}` | `action: displaylog`, `op: start`, `capacity?` | `emu.displaylog("start", capacity=8192)` | `displaylog("start", {capacity = 8192})` |
+| stop (the events stay) | `displaylog stop` | `POST /displaylog/stop` | `op: stop` | `emu.displaylog("stop")` | `displaylog("stop")` |
+| forget the events | `displaylog clear` | `POST /displaylog/clear` | `op: clear` | `emu.displaylog("clear")` | `displaylog("clear")` |
+| the totals and the hold histogram | `displaylog status` | `GET /displaylog/status` | `op: status` | `emu.displaylog("status")` | `displaylog("status")` |
+| the newest events | `displaylog report [last=N]` | `GET /displaylog/report?last=` | `op: report`, `last?` | `emu.displaylog("report", last=64)` | `displaylog("report", {last = 64})` |
+
+An event: `seq, kind (requested / applied), source (host / coprocessor / state), mode (line / frame), clock, hz,
+chip_frame, line, list, machine_frame, frame_tact`; applied adds `changed, unscanned, mid_frame, held?, latency_clocks?`,
+a host request by the Z80 `pc, page, page_name, where?`. WebSocket: the routes as `call`s.
+
 #### Picture and sound comparison (`unreal-ssim`, `unreal-wavcmp`)
 
 Offline tools beside the emulator binaries ([design](../../../inprogress/2026-12-10-inspeccy-borrowings/07-compare-tools.md)),

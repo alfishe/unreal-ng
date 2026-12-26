@@ -39,6 +39,8 @@
 //   waits {op, max_gap, sources, ports, top}
 //                                       → POST /waits/{start|stop|clear}, GET /waits/{status|report} (the time in
 //                                        poll loops, waitscontrol.h; the answer's text is the core's)
+//   displaylog {op, capacity, last}     → POST /displaylog/{start|stop|clear}, GET /displaylog/{status|report} (the
+//                                        FT812's display list swaps, displaylogcontrol.h; the text is the core's)
 //   section_timer {op, sections, break_if, extra, recursive, frame_t, capacity, stack, opcodes, opcode_pairs, spans_file,
 //                  kind, pair, name, offset, limit}
 //                                       → POST /section-timer {action, ...} (start / stop / clear / add / update /
@@ -722,7 +724,8 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
     for (const char* action : {"coverage_start", "coverage_stop", "coverage_read", "coverage_gaps", "coverage_clear", "coverage_export", "frame_cost",
                                "profile_start", "profile_stop", "profile_status", "profile_report", "porttrace", "gs_porttrace",
                                "vdac2_line_budget", "vdac2_line_budget_set", "profiler", "gs_trace", "aylog", "pchist",
-                               "analyzers", "memory_counters", "memory_watch", "cpuprofile", "waits", "section_timer"})
+                               "analyzers", "memory_counters", "memory_watch", "cpuprofile", "waits", "displaylog",
+                               "section_timer"})
     {
         schema["properties"]["action"]["enum"].append(action);
     }
@@ -761,6 +764,11 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
         "4096; sources? ft812,tsconf,vdac4_link,port,all; ports? \"0x27AF,0x00FE/0x00FF\"), stop, clear, status, report "
         "(top?: the statuses with most wait, their share of the time, the last frame, the longest wait, the PCs). "
         "While on, frame_cost adds last_frame.tstates_wait / tstates_work. "
+        "displaylog logs the FT812's display list swaps on the TS-Conf VDAC2 / VDAC4 card: each REG_DLSWAP request "
+        "(host or coprocessor CMD_SWAP, the Z80 PC of a host write) and each apply (FT812 frame and line, whether the "
+        "words changed, how many FT812 frames the list before was shown, the request-to-apply clocks, a line swap "
+        "inside the picture): op start (capacity? = events kept, 4096), stop, clear, status (totals, the hold "
+        "histogram), report (last? = the newest events, 32). "
         "section_timer times code sections between markers at full speed (exec taps, no stop per marker; "
         "interrupts accounted exactly, net = gross minus the interrupts inside). It needs the feature sectiontimer "
         "(emulator_control action feature, name sectiontimer, enabled true: starts the timer with the default "
@@ -818,7 +826,8 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
     schema["properties"]["depth"]["description"] = "pchist read: entries, newest first (default 64)";
     schema["properties"]["capacity"]["type"] = "integer";
     schema["properties"]["capacity"]["description"] =
-        "aylog start: the ring's capacity in register writes; section_timer start: passes kept one by one (100000)";
+        "aylog start: the ring's capacity in register writes; section_timer start: passes kept one by one (100000); "
+        "displaylog start: events kept (4096)";
     for (const char* name : {"sections", "break_if", "extra"})
     {
         schema["properties"][name]["type"] = "array";
@@ -930,7 +939,8 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
     schema["properties"]["ring_kib"]["description"] = "cpuprofile start: the series ring's size in KiB (default 4096)";
     schema["properties"]["top"]["description"] =
         "cpuprofile report: rows (default 24); frames: routines per frame (8); waits report: statuses (20)";
-    schema["properties"]["last"]["description"] = "cpuprofile frames: the last N frames (default 50)";
+    schema["properties"]["last"]["description"] =
+        "cpuprofile frames: the last N frames (default 50); displaylog report: the newest N events (32)";
     for (const char* name : {"since", "sort", "stream"})
         schema["properties"][name]["type"] = "string";
     schema["properties"]["since"]["description"] = "cpuprofile report / export: the time after this mark";
@@ -1509,6 +1519,31 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
                 return;
             }
 
+            if (action == "displaylog")
+            {
+                const std::string op = args.get("op", "status").asString();
+                if (op != "start" && op != "stop" && op != "clear" && op != "status" && op != "report")
+                {
+                    done(ToolResult::Error("displaylog op: start, stop, clear, status or report"));
+                    return;
+                }
+                Json::Value body(Json::objectValue);
+                if (op == "start" && args.isMember("capacity") && !args["capacity"].isNull())
+                    body["capacity"] = args["capacity"];
+                const bool get = op == "status" || op == "report";
+                std::string path = "/displaylog/" + op;
+                if (op == "report" && args.isMember("last") && !args["last"].isNull())
+                    path += "?last=" + args["last"].asString();
+                ResolveAndForward(args, get ? "GET" : "POST", path, get ? nullptr : &body, caller,
+                                  "Display log: " + op, [done](ToolResult result) {
+                                      if (!result.isError && result.structured.isObject() &&
+                                          result.structured.isMember("text"))
+                                          result.text += "\n" + result.structured["text"].asString();
+                                      done(std::move(result));
+                                  });
+                return;
+            }
+
             if (action == "waits")
             {
                 const std::string op = args.get("op", "status").asString();
@@ -1722,7 +1757,8 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
                                             "'. Valid: coverage_start, coverage_stop, coverage_read, coverage_gaps, coverage_clear, "
                                             "frame_cost, profile_start, profile_stop, profile_status, profile_report, porttrace, "
                                             "gs_porttrace, vdac2_line_budget, vdac2_line_budget_set, profiler, gs_trace, aylog, "
-                                            "pchist, analyzers, memory_counters, memory_watch, cpuprofile, waits"));
+                                            "pchist, analyzers, memory_counters, memory_watch, cpuprofile, waits, displaylog, "
+                                            "section_timer"));
         });
 }
 

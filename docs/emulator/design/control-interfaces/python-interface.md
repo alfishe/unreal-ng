@@ -2489,6 +2489,11 @@ emu.waits("start", max_gap=2000)                       # or ports="0x00FE/0x00FF
 w = emu.waits("report", top=5)                         # {wait_share, top [{source, name, wait_tstates, pcs, ...}], text}
 emu.frame_cost()["last"]["tstates_wait"]               # while on: the last frame's wait (and tstates_work)
 emu.waits("stop")
+
+# FT812 display log (docs/emulator/analysis/display-log.md): the VDAC2 / VDAC4 card's display list swaps
+emu.displaylog("start", capacity=8192)
+d = emu.displaylog("report", last=16)                  # {applied, unchanged, hold, events_shown [{kind, held, pc, ...}], text}
+emu.displaylog("stop")
 ```
 
 ### Enumerations

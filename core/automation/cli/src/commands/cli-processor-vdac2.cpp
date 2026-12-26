@@ -10,6 +10,8 @@
  *   vdac2 metrics margin <percent>     soft budget, percent below the line period (0..50)
  *   vdac2 metrics always on|off        draw and measure every frame
  *
+ * and `displaylog` (displaylogcontrol.h): the FT812's display list swaps, start / stop / clear / status / report.
+ *
  * Design: docs/inprogress/2026-10-01-tsconf-vdac2/ (vdac2-test-corpus.md §4: the format).
  * Every surface goes through Vdac2Control, so all of them answer the same.
  */
@@ -20,7 +22,10 @@
 #include <sstream>
 
 #include "emulator/emulatorcontext.h"
+#include "emulator/platforms/tsconf/displaylogcontrol.h"
 #include "emulator/platforms/tsconf/vdac2control.h"
+#include "emulator/emulator.h"
+#include "emulator/state/statenodejson.h"
 
 void CLIProcessor::ShowVdac2Help(const ClientSession& session)
 {
@@ -186,4 +191,48 @@ void CLIProcessor::HandleVdac2(const ClientSession& session, const std::vector<s
             << status.lastClock;
     out << NEWLINE;
     session.SendResponse(out.str());
+}
+
+// HandleDisplayLog - the FT812 display log through displaylog::Execute (displaylogcontrol.h): start / stop / clear /
+// status / report with name=value options; --json answers the reply
+void CLIProcessor::HandleDisplayLog(const ClientSession& session, const std::vector<std::string>& args)
+{
+    static const char* kUsage = "Usage: displaylog start [capacity=N] | stop | clear | status | report [last=N] [--json]";
+    auto emulator = GetSelectedEmulator(session);
+    if (!emulator)
+    {
+        session.SendResponse("No emulator selected.");
+        return;
+    }
+    std::vector<std::string> words;
+    bool json = false;
+    for (const std::string& w : args)
+        if (w == "--json")
+            json = true;
+        else
+            words.push_back(w);
+    const std::string op = words.empty() ? "status" : words[0];
+    if (op == "help")
+    {
+        session.SendResponse(std::string(kUsage) + NEWLINE);
+        return;
+    }
+    displaylog::Options options;
+    for (size_t i = 1; i < words.size(); ++i)
+    {
+        const size_t eq = words[i].find('=');
+        if (eq == std::string::npos || eq == 0)
+        {
+            session.SendResponse("Error: unexpected word '" + words[i] + "'" + NEWLINE + kUsage + NEWLINE);
+            return;
+        }
+        options[words[i].substr(0, eq)] = words[i].substr(eq + 1);
+    }
+    const displaylog::Reply reply = displaylog::Execute(*emulator, op, options);
+    if (json)
+    {
+        session.SendResponse(StateNodeToJsonText(reply.ToValue()) + NEWLINE);
+        return;
+    }
+    session.SendResponse((reply.Ok() ? reply.text : "Error: " + reply.message) + NEWLINE);
 }
