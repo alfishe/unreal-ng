@@ -2035,6 +2035,7 @@ void Emulator::OnIntentEdgeGate(const execution::IntentEdge& edge, bool parked)
                                                      : DebugStop::Reason::Pause;
         _lastStop.breakpoint = _pendingPauseCause;
         _lastStop.serial++;
+        _lastStop.resumed = false;
         {
             std::lock_guard<std::mutex> causes(_edgeCausesMutex);
             _edgeCauses.emplace_back(edge.seq, _pendingPauseCause);
@@ -2045,11 +2046,14 @@ void Emulator::OnIntentEdgeGate(const execution::IntentEdge& edge, bool parked)
 
     // Run: before the loop can execute again. The registers at the stop (the debugger's "previous stop"), only from
     // a parked machine
-    if (_z80 && parked)
     {
         std::lock_guard<std::mutex> lock(_prevStopMutex);
-        _prevStopState = *static_cast<Z80State*>(_z80);
-        _hasPrevStop = true;
+        _lastStop.resumed = true;  // the stop is over: its late events are stale (DezogDebugAdapter)
+        if (_z80 && parked)
+        {
+            _prevStopState = *static_cast<Z80State*>(_z80);
+            _hasPrevStop = true;
+        }
     }
     NoteDebugChange();
     // A resumed machine runs paced to real time and is heard: a host output hold whose reason is not in effect
@@ -3890,6 +3894,7 @@ Emulator::DirectStepScope::~DirectStepScope()
             _emulator._lastStop.reason = _emulator._directStop.hit ? DebugStop::Reason::Breakpoint : DebugStop::Reason::Step;
             _emulator._lastStop.breakpoint = _emulator._directStop;
             _emulator._lastStop.serial++;
+            _emulator._lastStop.resumed = false;
         }
         // What the run left mid-frame on a screen that catches up on its own events (Screen::CatchesUpOnEvents),
         // and a card's picture up to where the run stopped (Screen::CatchUpExternalPicture)

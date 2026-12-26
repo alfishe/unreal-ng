@@ -256,6 +256,9 @@ public:
         /// time travel move, an edit, a late delivery of the stop's own event) finds it unchanged: a debugger brings
         /// a processor's view to the front once per stop, not once per event
         uint64_t serial = 0;
+        /// The machine was resumed since this stop (a Run reached the emulation thread): an event of the stop that
+        /// comes after it is stale, also while a pause asked for meanwhile has not recorded its own stop yet
+        bool resumed = false;
     };
 
 private:
