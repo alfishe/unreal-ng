@@ -368,14 +368,16 @@ TEST_F(FullDecodeClaim_Pentagon_Test, Claimed_CanonicalAYWriteStillWorks)
     EXPECT_EQ(ay.outPorts[1], (std::pair<uint16_t, uint8_t>(0xBFFD, 0x38)));
 }
 
-TEST_F(FullDecodeClaim_Pentagon_Test, Claimed_Canonical7FFDReadStillWorks)
+// #7FFD is write-only (portdecoder_pentagon128_test): with the card's claims fitted an IN on it is still nobody's,
+// the card does not take it
+TEST_F(FullDecodeClaim_Pentagon_Test, Claimed_Canonical7FFDReadIsNotTheCards)
 {
     RegisterMoonSoundClaims(_portDecoder, &_card);
 
-    uint8_t result = _portDecoder->DecodePortIn(0x7FFD, 0x0000);
+    _portDecoder->DecodePortIn(0x7FFD, 0x0000);
 
-    EXPECT_EQ(result, _context->emulatorState.p7FFD);
-    EXPECT_TRUE(_portDecoder->WasLastPortDecoded());
+    EXPECT_FALSE(_portDecoder->WasLastPortDecoded());
+    EXPECT_TRUE(_card.inPorts.empty());
 }
 
 // The FM status poll (`in a,(#C4)`, dirty high byte) must return the card's

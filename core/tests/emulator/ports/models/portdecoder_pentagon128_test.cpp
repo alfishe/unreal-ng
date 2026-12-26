@@ -3,6 +3,8 @@
 
 #include "portdecoder_pentagon128_test.h"
 #include <common/stringhelper.h>
+#include "_helpers/emulatortesthelper.h"
+#include "emulator/emulator.h"
 #include <emulator/sound/covox.h>
 #include <vector>
 
@@ -349,34 +351,47 @@ TEST_F(PortDecoder_Pentagon128_Test, DecodePortOut_Beta128Ports_TRDosOn_WritesFo
     }
 }
 
-TEST_F(PortDecoder_Pentagon128_Test, DecodePortIn_Keyboard_UnaffectedByTrdosGate)
+TEST_F(PortDecoder_Pentagon128_Test, DecodePortIn_Ay_UnaffectedByTrdosGate)
 {
-    // The gate must be scoped to the Beta128 port set only: the ULA keeps answering
+    // The gate must be scoped to the Beta128 port set only: the AY keeps answering
     _context->emulatorState.flags &= ~CF_TRDOS;
+    MockFdcDevice ay;
+    ay.statusByte = 0x3C;
+    _portDecoder->RegisterPortHandler(0xFFFD, &ay);
 
-    _portDecoder->DecodePortIn(0x7FFE, 0x0000);
-
+    EXPECT_EQ(_portDecoder->DecodePortIn(0xFFFD, 0x0000), 0x3C);
     EXPECT_TRUE(_portDecoder->WasLastPortDecoded());
+    EXPECT_EQ(ay.inPorts.size(), 1u);
 }
 
 /// #7FFD is a write-only latch: an IN on it is nobody's (Z80::in() then serves the floating bus), and an even address
 /// of its decode (A15 = 0, A2 = 1, A1 = 0, A0 = 0) is the ULA's keyboard read (UnrealSpeccy io.cpp: no #7FFD read on
-/// the Pentagon, #FE on A0 = 0). The decoder returned the paging latch for both
-TEST_F(PortDecoder_Pentagon128_Test, DecodePortIn_7FFDIsWriteOnly)
+/// the Pentagon, #FE on A0 = 0). The decoder returned the paging latch for both. A whole machine: the keyboard, the
+/// tape and the memory the bare fixture lacks
+TEST(PortDecoder_Pentagon128_Machine_Test, DecodePortIn_7FFDIsWriteOnly)
 {
-    _portDecoder->DecodePortOut(0x7FFD, 0x17, 0x0000);  // RAM 7, screen 0, ROM 1
-    ASSERT_EQ(_context->emulatorState.p7FFD, 0x17);
+    Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator("PENTAGON", LoggerLevel::LogError);
+    ASSERT_NE(emulator, nullptr);
+    EmulatorContext* context = emulator->GetContext();
+    PortDecoder* ports = context->pPortDecoder;
+    ASSERT_NE(ports, nullptr);
+
+    ports->DecodePortOut(0x7FFD, 0x17, 0x0000);  // RAM 7, screen 0, ROM 1
+    ASSERT_EQ(context->emulatorState.p7FFD, 0x17);
 
     for (uint16_t port : {uint16_t{0x7FFD}, uint16_t{0x00FD}, uint16_t{0x3FF5}})
     {
-        _portDecoder->DecodePortIn(port, 0x0000);
-        EXPECT_FALSE(_portDecoder->WasLastPortDecoded()) << std::hex << port << ": nothing answers";
+        ports->DecodePortIn(port, 0x0000);
+        EXPECT_FALSE(ports->WasLastPortDecoded()) << std::hex << port << ": nothing answers";
     }
 
-    const uint8_t keyboard = _portDecoder->DecodePortIn(0x7FFE, 0x0000);
-    EXPECT_EQ(_portDecoder->DecodePortIn(0x7FFC, 0x0000), keyboard) << "the keyboard row #7F, as #7FFE";
-    EXPECT_TRUE(_portDecoder->WasLastPortDecoded());
-    EXPECT_EQ(_context->emulatorState.p7FFD, 0x17) << "a read leaves the latch";
+    const uint8_t keyboard = ports->DecodePortIn(0x7FFE, 0x0000);
+    EXPECT_EQ(ports->DecodePortIn(0x7FFC, 0x0000), keyboard) << "the keyboard row #7F, as #7FFE";
+    EXPECT_TRUE(ports->WasLastPortDecoded());
+    EXPECT_NE(keyboard, 0x17) << "no key pressed: not the latch";
+    EXPECT_EQ(context->emulatorState.p7FFD, 0x17) << "a read leaves the latch";
+
+    EmulatorTestHelper::CleanupEmulator(emulator);
 }
 
 TEST_F(PortDecoder_Pentagon128_Test, DecodePort_Beta128AddressMatching_StateIndependent)

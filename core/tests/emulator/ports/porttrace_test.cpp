@@ -108,7 +108,7 @@ TEST_F(PortTrace_Test, RecorderNotInstantiatedWhileFeatureOff)
 
     // I/O works normally with the feature off
     _portDecoder->DecodePortOut(0xFFFD, 0xFE, 0x1234);
-    uint8_t result = _portDecoder->DecodePortIn(0x7FFE, 0x1234);
+    uint8_t result = _portDecoder->DecodePortIn(0x7FFD, 0x1234);
     (void)result;
 
     EXPECT_EQ(_portDecoder->getPortTraceRecorder(), nullptr);
@@ -256,46 +256,23 @@ TEST_F(PortTrace_Test, AyMirrorResolvedWithRawPortPreserved)
     EXPECT_EQ(event.deviceId, PortDeviceId::AY_FFFD);
 }
 
-TEST_F(PortTrace_Test, InlineHandledInKeyboardRead)
-{
-    PortDiagnosticRecorder* recorder = enablePortTrace();
-    recorder->start();
-
-    // IN from #7FFE (a keyboard row) is handled inline by the decoder
-    _portDecoder->DecodePortIn(0x7FFE, 0x3000);
-
-    ASSERT_EQ(recorder->eventCount(), 1u) << "inline handling must not double-record";
-    PortTraceEvent event = recorder->getAll()[0];
-    EXPECT_FALSE(event.isOut());
-    EXPECT_EQ(event.decodedPort, 0x00FE);
-    EXPECT_EQ(event.decodeRuleIndex, 3) << "FE is rule #3 in the Pentagon decode table";
-    EXPECT_TRUE(event.wasHandledInline());
-    EXPECT_TRUE(event.wasDecoded());
-    EXPECT_EQ(event.deviceId, PortDeviceId::ULA_FE);
-}
-
-/// #7FFD is write-only: an IN on its decode is recorded as the hardware serves it, the ULA's (keyboard) on an even
-/// address, nobody's on an odd one
-TEST_F(PortTrace_Test, AnInOnTheWriteOnly7FFDIsRecordedAsTheHardwareServesIt)
+/// #7FFD is write-only: an IN on its odd addresses is nobody's, so the trace records it unmapped (it was the
+/// decoder's inline paging read-back). The even addresses are the ULA's (portdecoder_pentagon128_test)
+TEST_F(PortTrace_Test, AnInOnTheWriteOnly7FFDIsRecordedUnmapped)
 {
     PortDiagnosticRecorder* recorder = enablePortTrace();
     recorder->start();
 
     _portDecoder->DecodePortIn(0x7FFD, 0x3000);
-    _portDecoder->DecodePortIn(0x7FFC, 0x3000);
 
-    ASSERT_EQ(recorder->eventCount(), 2u);
-    const PortTraceEvent odd = recorder->getAll()[0];
-    EXPECT_EQ(odd.decodedPort, 0x0000) << "unmapped signature";
-    EXPECT_EQ(odd.decodeRuleIndex, PortTraceRule::kNoMatch);
-    EXPECT_FALSE(odd.wasDecoded());
-    EXPECT_EQ(odd.deviceId, PortDeviceId::None);
-
-    const PortTraceEvent even = recorder->getAll()[1];
-    EXPECT_EQ(even.decodedPort, 0x00FE);
-    EXPECT_EQ(even.decodeRuleIndex, 3) << "the FE row";
-    EXPECT_TRUE(even.wasDecoded());
-    EXPECT_EQ(even.deviceId, PortDeviceId::ULA_FE);
+    ASSERT_EQ(recorder->eventCount(), 1u);
+    const PortTraceEvent event = recorder->getAll()[0];
+    EXPECT_FALSE(event.isOut());
+    EXPECT_EQ(event.decodedPort, 0x0000) << "unmapped signature";
+    EXPECT_EQ(event.decodeRuleIndex, PortTraceRule::kNoMatch);
+    EXPECT_FALSE(event.wasHandledInline());
+    EXPECT_FALSE(event.wasDecoded());
+    EXPECT_EQ(event.deviceId, PortDeviceId::None);
 }
 
 TEST_F(PortTrace_Test, UnmappedPortRecordedAsUnmapped)
@@ -427,7 +404,7 @@ TEST_F(PortTrace_Test, ExcludeAlwaysWinsOverInclude)
 
     recorder->start();
     _portDecoder->DecodePortOut(0xFFFD, 0xFE, 0x1000);
-    _portDecoder->DecodePortIn(0x7FFE, 0x1000);
+    _portDecoder->DecodePortIn(0x7FFD, 0x1000);
 
     auto events = recorder->getAll();
     ASSERT_EQ(events.size(), 1u);
@@ -584,13 +561,15 @@ TEST_F(PortTrace_Test, GetLastReturnsTail)
 TEST_F(PortTrace_Test, ActivitySummaryCountsPerFrame)
 {
     enablePortTrace();
+    MockPortDevice ay;
+    _portDecoder->RegisterPortHandler(0xFFFD, &ay);
 
     _context->emulatorState.frame_counter = 100;
 
     // Summary counts even without an active capture session (feature-on only)
     _portDecoder->DecodePortOut(0xFFFD, 0xFE, 0x1000);  // decoded OUT
     _portDecoder->DecodePortOut(0x0001, 0x55, 0x1000);  // unmapped OUT
-    _portDecoder->DecodePortIn(0x7FFE, 0x1000);         // decoded IN (keyboard)
+    _portDecoder->DecodePortIn(0xFFFD, 0x1000);         // decoded IN (the AY register read)
 
     const PortActivitySummary& summary = _portDecoder->getActivitySummary();
     EXPECT_EQ(summary.frameNumber, 100u);
@@ -759,12 +738,12 @@ TEST_F(PortTrace_Test, CompressedExportRoundTrip)
     PortDiagnosticRecorder* recorder = enablePortTrace();
     recorder->start();
 
-    // Realistic mixed traffic: AY sequence, keyboard reads, unmapped, aliases
+    // Realistic mixed traffic: AY sequence, unmapped reads and writes, aliases
     for (int i = 0; i < 200; i++)
     {
         _portDecoder->DecodePortOut(0xFFFD, static_cast<uint8_t>(i & 0x0F), 0x8000 + i);
         _portDecoder->DecodePortOut(0xBFFD, static_cast<uint8_t>(i), 0x8005 + i);
-        _portDecoder->DecodePortIn(0x7FFE, 0x9000);
+        _portDecoder->DecodePortIn(0x7FFD, 0x9000);
         if (i % 7 == 0)
             _portDecoder->DecodePortOut(0x0001, static_cast<uint8_t>(i), 0xA000);
     }
