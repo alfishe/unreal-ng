@@ -104,11 +104,18 @@ zeroing registers `0x0D` down to `0x01` (data `0x00`), FM register ranges
 
 ## Behaviour on the current legacy TurboSound device
 
-Legacy `#FFFD` reads return the selected AY register, not a status word.
-The player parks in a WaitStatus loop as soon as the selected register holds
-a value with bit 7 set.
+Since 2026-12-26 the AY models its chip select: the control word `0xF8` is a
+select of `#F8`, whose DA7-DA4 fail the select, so the AY deselects itself and
+`IN #FFFD` reads the floating bus, `#FF` (bit 7 "busy"). The first poll of the
+pair helper (`0x628B`) spins for good: traffic is the control word alone (frames
+0-7: 1, 0, 0, 0, 0, 0, 0, 0 writes). This is what two real AY / YM chips do
+([AY select and read-back](../../../sound/ay-8910-emulation.md#register-select-and-read-back-ay-3-8910-vs-ym2149)).
 
-Since 2026-10-04 the AY resets to the datasheet state, every register 0
+Before that, legacy `#FFFD` reads returned the selected AY register, not a
+status word, and the player parked in a WaitStatus loop as soon as the
+selected register held a value with bit 7 set.
+
+From 2026-10-04 to 2026-12-26 the AY resets to the datasheet state, every register 0
 ([ay-reset note](../../2026-10-04-ay-reset/TODO.md)), so every poll of the
 reset sequence reads "not busy": the sequence runs to the end on both chips
 (the FM addresses do not move the AY's selection, the AY selection stays at

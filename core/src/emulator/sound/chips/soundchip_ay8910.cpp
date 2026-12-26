@@ -365,7 +365,7 @@ void SoundChip_AY8910::reset()
 {
     // Reset whole registers array (the register file and the generator-side register view)
     memset(&_registers, 0x00, sizeof(_registers));
-    _currentRegister = 0;
+    _currentRegister = 0;  // the address latch clears; the chip select (_selected) survives /RESET (AY die model)
     std::memcpy(_appliedRegisters, _registers, sizeof(_registers));
     refreshIoPortPins();
 
@@ -491,18 +491,23 @@ void SoundChip_AY8910::setVolume(uint8_t volume, uint8_t channel)
     _toneGenerators[channel].setVolume(volume);
 }
 
+/// DA7-DA4 are a mask-programmed chip select (0000, with A9 A8 = 01): a match latches DA3-DA0 as the register
+/// address, a mismatch deselects the chip, which then floats the bus on reads and drops data writes until the next
+/// matching select. No mirroring: #13 is not R3. Measured on the AY die model over all 256 values; the YM2149 data
+/// sheet says the same (docs/sound/ay-8910-emulation.md, "Register Select and Read-Back")
 void SoundChip_AY8910::setRegister(uint8_t regAddr)
 {
-    // Only valid register can be selected
-    if (regAddr <= 0x0F)
+    _selected = (regAddr & 0xF0) == 0;
+    if (_selected)
         _currentRegister = regAddr;
 }
 
 uint8_t SoundChip_AY8910::readCurrentRegister()
 {
-    uint8_t result = readRegisterOnBus(_currentRegister);
+    if (!_selected)
+        return 0xFF;  // nothing drives the bus
 
-    return result;
+    return readRegisterOnBus(_currentRegister);
 }
 
 uint8_t SoundChip_AY8910::readRegisterOnBus(uint8_t regAddr) const
@@ -529,6 +534,9 @@ uint8_t SoundChip_AY8910::readRegisterOnBus(uint8_t regAddr) const
 
 void SoundChip_AY8910::writeCurrentRegister(uint8_t value)
 {
+    if (!_selected)
+        return;
+
     writeRegister(_currentRegister, value);
 }
 
@@ -754,7 +762,7 @@ double SoundChip_AY8910::getChannelVolume(uint8_t channel) const
 
 uint8_t SoundChip_AY8910::portDeviceInMethod([[maybe_unused]] uint16_t port)
 {
-    return readRegisterOnBus(_currentRegister);
+    return readCurrentRegister();
 }
 
 void SoundChip_AY8910::portDeviceOutMethod(uint16_t port, uint8_t value)
@@ -1033,7 +1041,7 @@ std::string SoundChip_AY8910::dumpAY8910VolumeState(uint8_t channel)
 //   Offset  Size  Field
 //   ------  ----  ----------------------------------------
 //   0       16    _registers[0..15]
-//   16       1    _currentRegister
+//   16       1    _currentRegister (bits 3-0), | 0x10 while deselected (!_selected)
 //   17       2    tone[0]._period
 //   19       2    tone[0]._counter
 //   21       1    tone[0]._volume
@@ -1133,7 +1141,7 @@ void SoundChip_AY8910::TTDSaveState(uint8_t* dst) const
 
     // --- CPU-visible state ---
     std::memcpy(cur, _registers, 16); cur += 16;
-    put_u8(cur, _currentRegister);
+    put_u8(cur, static_cast<uint8_t>(_currentRegister | (_selected ? 0x00 : 0x10)));
 
     // --- Tone generators (audio phase) ---
     // Inlined (not a free helper) so the friend access to protected generator
@@ -1175,7 +1183,11 @@ void SoundChip_AY8910::TTDLoadState(const uint8_t* src)
 
     // --- CPU-visible state ---
     std::memcpy(_registers, cur, 16); cur += 16;
-    _currentRegister = get_u8(cur);
+    {
+        const uint8_t select = get_u8(cur);
+        _currentRegister = select & 0x0F;
+        _selected = (select & 0xF0) == 0;
+    }
 
     // --- Tone generators (audio phase) ---
     for (size_t i = 0; i < 3; ++i)

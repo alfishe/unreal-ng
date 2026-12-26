@@ -284,6 +284,76 @@ TEST_F(SoundChip_AY8910_Test, OutputPortReadsItsLatchInputPortReadsPins)
     EXPECT_EQ(chip.readRegisterOnBus(0x10), 0xFF) << "no register 16";
 }
 
+// DA7-DA4 of a select are a chip select: any of them set deselects the chip, which then floats the bus and drops data
+// writes until the next select of #00-#0F. The AY die model shows it for all 240 such values (and the YM2149 data
+// sheet says the same): no mirroring, and the register selected before does not take the write
+TEST_F(SoundChip_AY8910_Test, ASelectAbove15DeselectsTheChip)
+{
+    SoundChip_AY8910& chip = *_soundChip;
+    chip.reset();
+
+    for (int select = 0x10; select <= 0xFF; select++)
+    {
+        SCOPED_TRACE(testing::Message() << "select #" << std::hex << select);
+        chip.portDeviceOutMethod(0xFFFD, AY_B_COARSE);
+        chip.portDeviceOutMethod(0xBFFD, 0x03);
+        ASSERT_TRUE(chip.isSelected());
+
+        chip.portDeviceOutMethod(0xFFFD, static_cast<uint8_t>(select));
+        EXPECT_FALSE(chip.isSelected());
+        EXPECT_EQ(chip.portDeviceInMethod(0xFFFD), 0xFF) << "nothing drives the bus";
+        chip.portDeviceOutMethod(0xBFFD, 0x0A);
+        EXPECT_EQ(chip.readRegister(AY_B_COARSE), 0x03) << "the register selected before keeps its value";
+        for (uint8_t reg = 0; reg < 16; reg++)
+            EXPECT_NE(chip.readRegister(reg), 0x0A) << "R" << int(reg) << " took the write: a mirror";
+    }
+
+    // The next select of #00-#0F selects again
+    chip.portDeviceOutMethod(0xFFFD, AY_A_FINE);
+    EXPECT_TRUE(chip.isSelected());
+    chip.portDeviceOutMethod(0xBFFD, 0x5A);
+    EXPECT_EQ(chip.portDeviceInMethod(0xFFFD), 0x5A);
+}
+
+// /RESET clears the registers and the address latch but leaves the chip select alone (AY die model)
+TEST_F(SoundChip_AY8910_Test, ResetDoesNotReselectADeselectedChip)
+{
+    SoundChip_AY8910& chip = *_soundChip;
+    chip.portDeviceOutMethod(0xFFFD, 0x13);
+    chip.reset();
+
+    EXPECT_FALSE(chip.isSelected());
+    EXPECT_EQ(chip.portDeviceInMethod(0xFFFD), 0xFF);
+    chip.portDeviceOutMethod(0xBFFD, 0x33);
+    EXPECT_EQ(chip.readRegister(AY_A_FINE), 0x00) << "the write after the reset is dropped";
+}
+
+// The TTD state keeps the chip select in the register byte (bit 4), so a restore lands deselected too
+TEST_F(SoundChip_AY8910_Test, TtdStateKeepsTheChipSelect)
+{
+    SoundChip_AY8910& chip = *_soundChip;
+    std::vector<uint8_t> state(chip.TTDStateSize());
+
+    chip.portDeviceOutMethod(0xFFFD, AY_C_FINE);
+    chip.portDeviceOutMethod(0xFFFD, 0xFE);
+    chip.TTDSaveState(state.data());
+    chip.portDeviceOutMethod(0xFFFD, AY_A_FINE);
+    ASSERT_TRUE(chip.isSelected());
+
+    chip.TTDLoadState(state.data());
+    EXPECT_FALSE(chip.isSelected());
+    chip.portDeviceOutMethod(0xBFFD, 0x44);
+    EXPECT_EQ(chip.readRegister(AY_A_FINE), 0x00);
+    EXPECT_EQ(chip.readRegister(AY_C_FINE), 0x00);
+
+    chip.portDeviceOutMethod(0xFFFD, AY_C_FINE);
+    chip.TTDSaveState(state.data());
+    chip.portDeviceOutMethod(0xFFFD, 0x20);
+    chip.TTDLoadState(state.data());
+    EXPECT_TRUE(chip.isSelected());
+    EXPECT_EQ(chip.getCurrentRegister(), AY_C_FINE);
+}
+
 /// endregion </Reset state and I/O ports>
 
 /// region <Generators period/frequency tests>

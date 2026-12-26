@@ -255,14 +255,16 @@ public:
 
     /// region <Bus interface (the chip side of a board's port decode)>
     /// Address write to chip `index`: the address latch, ymfm's address (prescaler side effect 0x2D-0x2F) and the
-    /// SSG register select (< 0x10 selects, >= 0x10 keeps the previous register)
+    /// SSG register select (< 0x10 selects; >= 0x10 is an FM address and leaves the SSG half alone: the YM2203 has no
+    /// AY-style DA7-DA4 chip select, its SSG data path is gated by the address)
     void writeAddress(int index, uint8_t value)
     {
         Ym2203Chip& c = *_chips[index];
         c.address = value;
         c.fm.write_address(value);
         c.fmIdleKnown = false;
-        c.ssg.setRegister(value);
+        if (value < 0x10)
+            c.ssg.setRegister(value);
     }
 
     /// Data write to chip `index` at the synced position: SSG register (the CPU sees it now, the generators on the

@@ -140,9 +140,13 @@ The AY stores only the implemented bits; the YM stores all 8 and returns them (t
 ones on both). So the usual detect routine (select R1, write `#05`, read it back) finds either chip, and writing `#55`
 tells them apart: the AY returns `#05`, the YM `#55`.
 
-**Emulator status:** unreal-ng does not model either point yet: a select of `#10`-`#FF` is ignored (the previous
-register stays selected and takes the next write) and reads return all 8 bits on both chip models. Both are being
-fixed, one change each.
+**Emulator status:**
+- The select is modeled (`SoundChip_AY8910::setRegister`, `isSelected`): `#10`-`#FF` deselects the chip, reads give
+  `#FF`, data writes are dropped (also through TurboSound and the Fuller Box), /RESET keeps the select state, and the
+  TTD state carries it as bit 4 of the register byte. The TurboSound `#FF` / `#FE` chip switch therefore leaves the
+  picked chip deselected until a register select, as two real chips on one bus do. The ZX Next and Pentagon 2666
+  front ends keep their own FPGA decode (`nextaudio.cpp`, `p2666audio.cpp`).
+- The read-back masks are not modeled yet: reads return all 8 bits on both chip models.
 
 ---
 
