@@ -100,6 +100,16 @@ void ThreadHelper::setInteractivePriority()
     // Linux / Windows: stock scheduling (see the role table in the header)
 }
 
+void ThreadHelper::setSupportingPriority()
+{
+#ifdef __APPLE__
+    // User-initiated QoS: one band below the main thread's user-interactive,
+    // above default (timeshare decay, coalesced timers)
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+#endif
+    // Linux / Windows: stock scheduling (see the role table in the header)
+}
+
 void ThreadHelper::setNormalPriority()
 {
 #ifdef __APPLE__
