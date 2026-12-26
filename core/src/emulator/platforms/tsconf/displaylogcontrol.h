@@ -15,7 +15,8 @@
 ///   list [which max vertices]  the shown (or pending: which=pending) list as the chip's drawing walks it, CALL /
 ///                       RETURN / JUMP and MACRO followed: per word its text and the state it leaves; a vertex with
 ///                       its final position, handle, cell, the handle's bitmap. max: steps (2048); vertices=true:
-///                       only the vertices. Works with the log off
+///                       only the vertices. Works with the log off. event=N: the list logged event N left shown;
+///                       frame=N: the list shown in FT812 frame N (REG_FRAMES); both from the lists the log keeps
 ///
 /// @code
 ///   displaylog::Reply reply = displaylog::Execute(emulator, "report", {{"last", "64"}});

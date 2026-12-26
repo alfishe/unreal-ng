@@ -897,7 +897,7 @@ the chip has no observer.
 | forget the events | `displaylog clear` | `POST /displaylog/clear` | `op: clear` | `emu.displaylog("clear")` | `displaylog("clear")` |
 | the totals and the hold histogram | `displaylog status` | `GET /displaylog/status` | `op: status` | `emu.displaylog("status")` | `displaylog("status")` |
 | the newest events | `displaylog report [last=N]` | `GET /displaylog/report?last=` | `op: report`, `last?` | `emu.displaylog("report", last=64)` | `displaylog("report", {last = 64})` |
-| the shown list walked | `displaylog list [which=shown\|pending max=N vertices=true]` | `GET /displaylog/list?which=&max=&vertices=` | `op: list`, `which?`, `max?`, `vertices?` | `emu.displaylog("list", vertices=True)` | `displaylog("list", {which = "pending"})` |
+| the shown list walked | `displaylog list [which=shown\|pending \| event=N \| frame=N] [max=N vertices=true]` | `GET /displaylog/list?which=&event=&frame=&max=&vertices=` | `op: list`, `which?`, `event?`, `frame?`, `max?`, `vertices?` | `emu.displaylog("list", vertices=True)` | `displaylog("list", {which = "pending"})` |
 
 An event: `seq, kind (requested / applied), source (host / coprocessor / state), mode (line / frame), clock, hz,
 chip_frame, line, list, machine_frame, frame_tact`; applied adds `changed, unscanned, mid_frame, held?, latency_clocks?`,

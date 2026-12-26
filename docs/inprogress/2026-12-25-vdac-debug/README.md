@@ -1,8 +1,8 @@
 # VDAC2 / VDAC4 debugging and profiling
 
-Status 2026-12-25 (checklist [TODO.md](TODO.md), PLAN.md #130): items 4, 3 and 6 landed on master; items 1, 2, 5 and 7 wait for eve-emu (the swap observer, the
-display list walk, the RAM_G hazard ranges and `eve-replay --png`, accepted for eve-emu main, in that order of
-priority). Owner's order: all seven items, one at a time, each with tests, quality and regression checks, committed
+Status 2026-12-26 (checklist [TODO.md](TODO.md), PLAN.md #130): items 4, 3 and 6 landed on master; items 1, 2 and 7
+done on branch `vdac-debug` (eve-emu `gpu-render` `b602dad` vendored on top of master's GPU drawing); item 5 waits for
+eve-emu's `RAM_G` access tracking (in progress there); 1b open. Owner's order: all seven items, one at a time, each with tests, quality and regression checks, committed
 to the branch after a successful iteration.
 
 ## Why
@@ -77,6 +77,15 @@ gained two tests of a flag, the chip a null observer test per swap).
   there and after the RETURN). R-Type's shown list: 193 steps, 102 vertices, a JUMP over words 5..120.
 - **2b (after 1)**: the list of any logged scan: the log keeps each distinct list once (by content hash), so the list
   shown in frame N decodes as in 2a.
+  Done: each apply copies `RAM_DL` (trailing `DISPLAY` words cut) and `REG_MACRO_0` / `1` into the log, once per
+  distinct contents, kept while an event in the ring refers to it (256 MB cap); `displaylog list frame=N` /
+  `event=N` walk it with eve-emu's `EveWalkDisplayListWords` (`3ff6dbf`, vendored with the `gpu-render` tip `b602dad`
+  on top of master's GPU drawing). The copy,
+  not a walk, at the swap: a walk there waits for the renderer thread at every swap. The handles a kept list's vertex
+  reports are the drawing's current ones. `EveDisplayLog_Test.EachDistinctListIsKeptOnceWhileTheRingRefersToIt`,
+  `Vdac2DisplayLog_Test.AnEarlierFramesListWalksAsItWasShown`. R-Type VDAC2, 300 frames logged: 135 distinct lists
+  kept (115.5 KB); `list frame=1879` found the apply that showed it (event 118) and walked its 219 words to 168
+  steps, 87 vertices.
 
 ### 3. Wait accounting
 
@@ -163,15 +172,22 @@ No shift whose sign holds; the other machines are within the noise.
 
 eve-replay writes frame N of an `.evr` as PNG (`--png N file`), next to `--scene`.
 
+Done: eve-emu `b01ea45` (with `b602dad`); unreal-ng builds `eve-replay` into `bin/` from the vendored
+`tools/replay/eve-replay.cpp` and miniz (its own targets in `core/src/CMakeLists.txt`: `EVE_BUILD_TOOLS` also wants
+eve-emu's tools the copy leaves out); [display-log.md](../../emulator/analysis/display-log.md#a-picture-of-frame-n)
+shows the capture and the `--png` call. Owner's choice 2026-12-26: build the tool, not a replay inside the core.
+R-Type VDAC2: a 61-frame capture, `bin/eve-replay --png 30` and `--png 40 45 DIR` wrote 1024 x 768 RGB pictures of
+the game, the replay with 0 answer, frame-count and picture mismatches.
+
 ## Status
 
 | # | State |
 |---|---|
 | 1 | done on the branch: `displaylog` ([display-log.md](../../emulator/analysis/display-log.md)), eve-emu b98ed81 vendored; open: the callers of a host request, `eve-replay --display-log` |
 | 2a | done on the branch: `displaylog list` ([display-log.md](../../emulator/analysis/display-log.md#the-list-walked)), eve-emu 88cb56c vendored |
-| 2b | after 1 |
+| 2b | done on the branch: `displaylog list frame=` / `event=` ([display-log.md](../../emulator/analysis/display-log.md#an-earlier-frames-list)) |
 | 3 | landed: `waits` ([waits.md](../../emulator/analysis/waits.md)), `frame_cost` wait / work and its HALT time restored |
 | 4 | landed: `PM` / `PW` ([conditional-breakpoints.md](../../features/conditional-breakpoints.md#operands)), `frame_cost` `frame_seconds`, [tools/profiling/progress](../../../tools/profiling/progress/README.md) (R-Type VDAC2 base vs light checked against the port's own `rate.py`) |
 | 5 | waits for eve-emu (RAM_G hazard ranges, accepted, fourth) |
 | 6 | landed: the DRAM reads / writes / cache hits per instruction in `cpuprofile` ([cpu-profile.md](../../emulator/analysis/cpu-profile.md#dram-and-the-cache-ts-conf)), export `instructions` |
-| 7 | eve-emu b01ea45 vendored (`eve-replay --png`); the unreal-ng side next |
+| 7 | done on the branch: `bin/eve-replay --png` ([display-log.md](../../emulator/analysis/display-log.md#a-picture-of-frame-n)) |

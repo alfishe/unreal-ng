@@ -207,6 +207,14 @@ public:
     /// Walk the shown (or the pending) display list as the drawing does, up to `max` steps, the chip brought up to the
     /// owner's position first. The emulation thread or with the CPU held; false without a chip
     bool WalkDisplayList(bool shown, size_t max, EveDisplayListWalk& out);
+    /// The list the log kept for event `seq` (byFrame false) or for FT812 frame `at` (byFrame true). Any thread
+    std::optional<EveDisplayLog::ListAt> DisplayLogList(bool byFrame, uint64_t at) const
+    {
+        return byFrame ? _displayLog.ListOfFrame(at) : _displayLog.ListOfEvent(at);
+    }
+    /// Walk a kept list as the drawing would now (the bitmap handles are the drawing's current ones), up to `max`
+    /// steps. The emulation thread or with the CPU held; false without a chip
+    bool WalkKeptList(const EveDisplayLog::KeptList& list, size_t max, EveDisplayListWalk& out);
     /// endregion
 
     /// region <Line budget metrics (line-budget-metrics.md, line-budget-model.md)>
@@ -399,6 +407,7 @@ private:
     bool _displayLogOn = false;
     static void OnSwap(void* user, const EveSwapEvent* event);
     void RecordSwap(const EveSwapEvent& event);
+    std::vector<uint32_t> _swapWords;  ///< RecordSwap's copy of the shown list (RAM_DL words)
     /// Where the chip's clock meets the raster while the log is on: `clock` was reached at raster tact `raster` with
     /// `remainder` (Time::remainder) at `hz`, so a clock c is at raster + ceil(((c - clock) x kRasterHz - remainder) / hz)
     struct ClockAnchor

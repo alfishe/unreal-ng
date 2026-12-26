@@ -370,20 +370,17 @@ void EveHostCard::StopDisplayLog()
     _displayLog.Stop();
 }
 
-bool EveHostCard::WalkDisplayList(bool shown, size_t max, EveDisplayListWalk& out)
+namespace
 {
-    out = EveDisplayListWalk{};
-    if (!_chip)
-        return false;
-    WaitChipIdle();
-    Synchronize();
-    struct Context
+// EveWalkDisplayList(Words)'s steps into an EveDisplayListWalk, up to `max`
+struct WalkSink
+{
+    EveDisplayListWalk* out;
+    size_t max;
+
+    static int OnStep(void* user, const EveDlStep* s)
     {
-        EveDisplayListWalk* out;
-        size_t max;
-    } context{&out, max};
-    auto onStep = [](void* user, const EveDlStep* s) -> int {
-        auto* c = static_cast<Context*>(user);
+        auto* c = static_cast<WalkSink*>(user);
         if (c->out->steps.size() >= c->max)
             return 1;
         EveDisplayListStep step;
@@ -409,10 +406,48 @@ bool EveHostCard::WalkDisplayList(bool shown, size_t max, EveDisplayListWalk& ou
         step.height = s->height;
         c->out->steps.push_back(step);
         return 0;
-    };
-    const uint32_t reason = EveWalkDisplayList(_chip, shown ? 1 : 0, onStep, &context);
-    out.end = reason == EVE_WALK_STOPPED ? EveDisplayListWalk::End::Truncated
-                                         : static_cast<EveDisplayListWalk::End>(std::min<uint32_t>(reason, 4));
+    }
+
+    static EveDisplayListWalk::End EndOf(uint32_t reason)
+    {
+        return reason == EVE_WALK_STOPPED ? EveDisplayListWalk::End::Truncated
+                                          : static_cast<EveDisplayListWalk::End>(std::min<uint32_t>(reason, 4));
+    }
+};
+
+// FT81x REG_MACRO_0 / 1 (the chip's register table)
+constexpr uint32_t kRegMacro0 = 0x3020D8;
+constexpr uint32_t kRegMacro1 = 0x3020DC;
+
+uint32_t PeekWord(const EveChip* chip, uint32_t address)
+{
+    return static_cast<uint32_t>(EvePeek(chip, address)) | static_cast<uint32_t>(EvePeek(chip, address + 1)) << 8 |
+           static_cast<uint32_t>(EvePeek(chip, address + 2)) << 16 |
+           static_cast<uint32_t>(EvePeek(chip, address + 3)) << 24;
+}
+} // namespace
+
+bool EveHostCard::WalkDisplayList(bool shown, size_t max, EveDisplayListWalk& out)
+{
+    out = EveDisplayListWalk{};
+    if (!_chip)
+        return false;
+    WaitChipIdle();
+    Synchronize();
+    WalkSink sink{&out, max};
+    out.end = WalkSink::EndOf(EveWalkDisplayList(_chip, shown ? 1 : 0, &WalkSink::OnStep, &sink));
+    return true;
+}
+
+bool EveHostCard::WalkKeptList(const EveDisplayLog::KeptList& list, size_t max, EveDisplayListWalk& out)
+{
+    out = EveDisplayListWalk{};
+    if (!_chip)
+        return false;
+    WaitChipIdle();
+    WalkSink sink{&out, max};
+    out.end = WalkSink::EndOf(EveWalkDisplayListWords(_chip, list.words.data(), list.words.size(), list.macro0,
+                                                      list.macro1, &WalkSink::OnStep, &sink));
     return true;
 }
 
@@ -473,7 +508,15 @@ void EveHostCard::RecordSwap(const EveSwapEvent& event)
             entry.pcKnown = true;
         }
     }
-    _displayLog.Record(entry);
+    if (entry.kind != EveDisplayLog::Kind::Applied)
+    {
+        _displayLog.Record(entry);
+        return;
+    }
+    // The list it shows, kept by the log once per distinct list (a copy of RAM_DL: no wait for the renderer)
+    _swapWords.resize(EveDisplayLog::kDlWords);
+    const size_t count = EveGetDisplayList(_chip, 1, _swapWords.data(), _swapWords.size());
+    _displayLog.Record(entry, _swapWords.data(), count, PeekWord(_chip, kRegMacro0), PeekWord(_chip, kRegMacro1));
 }
 
 void EveHostCard::SampleInt(uint64_t at)
@@ -1572,6 +1615,11 @@ bool EveHostCard::StartCapture(const std::string&, std::string* error)
 bool EveHostCard::StopCapture() { return false; }
 void EveHostCard::StartDisplayLog(size_t) {}
 bool EveHostCard::WalkDisplayList(bool, size_t, EveDisplayListWalk& out)
+{
+    out = EveDisplayListWalk{};
+    return false;
+}
+bool EveHostCard::WalkKeptList(const EveDisplayLog::KeptList&, size_t, EveDisplayListWalk& out)
 {
     out = EveDisplayListWalk{};
     return false;

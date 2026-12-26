@@ -5,6 +5,8 @@
 
 #include "emulator/platforms/tsconf/evedisplaylog.h"
 
+#include <iterator>
+
 namespace
 {
 
@@ -104,6 +106,48 @@ TEST(EveDisplayLog_Test, TheRingKeepsTheNewestAndCountsTheRest)
     s = log.GetSnapshot(100);
     EXPECT_TRUE(s.entries.empty());
     EXPECT_EQ(s.totals.events, 0u);
+}
+
+// Each apply's list is kept once per distinct contents (the trailing DISPLAY words cut, the macros counted) while an
+// event in the ring refers to it; the list of an event or of an FT812 frame is the newest apply at or before it
+TEST(EveDisplayLog_Test, EachDistinctListIsKeptOnceWhileTheRingRefersToIt)
+{
+    EveDisplayLog log;
+    log.Start(3);
+    const uint32_t a[] = {0x02010000, 0x26000007, 0, 0};
+    const uint32_t aShort[] = {0x02010000, 0x26000007};
+    const uint32_t b[] = {0x02020000, 0x26000007, 0};
+    log.Record(Apply(100, 5, true), a, std::size(a));                  // 1: shown from frame 6
+    log.Record(Apply(200, 7, false), aShort, std::size(aShort));       // 2: the same words, zeros cut
+    log.Record(Apply(300, 9, true), a, std::size(a), 0x40000000, 0);   // 3: other macros: another list
+    EveDisplayLog::Snapshot s = log.GetSnapshot(10);
+    ASSERT_EQ(s.entries.size(), 3u);
+    EXPECT_NE(s.entries[0].listId, 0u);
+    EXPECT_EQ(s.entries[1].listId, s.entries[0].listId);
+    EXPECT_NE(s.entries[2].listId, s.entries[0].listId);
+    EXPECT_EQ(s.totals.listsKept, 2u);
+    EXPECT_EQ(s.totals.listBytes, 4u * 2 + 4u * 2);
+
+    auto atFrame = log.ListOfFrame(7);
+    ASSERT_TRUE(atFrame.has_value());
+    EXPECT_EQ(atFrame->seq, 1u) << "frame 7: event 2's frame swap shows from frame 8";
+    EXPECT_EQ(atFrame->shownFrom, 6u);
+    EXPECT_EQ(atFrame->list.words, (std::vector<uint32_t>{0x02010000, 0x26000007}));
+    EXPECT_EQ(log.ListOfFrame(8)->seq, 2u);
+    EXPECT_EQ(log.ListOfFrame(1000)->list.macro0, 0x40000000u);
+    EXPECT_FALSE(log.ListOfFrame(5).has_value()) << "before the first apply";
+    log.Record(Request(350));
+    EXPECT_EQ(log.ListOfEvent(4)->seq, 3u) << "a request leaves the last apply's list shown";
+
+    // The ring drops events 1 and 2: their list goes with them
+    log.Record(Apply(400, 11, true), b, std::size(b));
+    s = log.GetSnapshot(10);
+    EXPECT_EQ(s.totals.listsKept, 2u) << "the macro list and b";
+    EXPECT_FALSE(log.ListOfEvent(2).has_value());
+    EXPECT_EQ(log.ListOfFrame(12)->list.words.size(), 2u);
+
+    log.Clear();
+    EXPECT_EQ(log.GetSnapshot(0).totals.listsKept, 0u);
 }
 
 #ifdef ENABLE_VDAC2
@@ -358,6 +402,53 @@ TEST_F(Vdac2DisplayLog_Test, TheWalkFollowsCallsAndPlacesTheVertices)
     EXPECT_EQ(walk.end, EveDisplayListWalk::End::Truncated);
 }
 
+// The log keeps the list each apply showed: walked later, the list of an earlier FT812 frame (or event) gives the
+// steps the shown list gave while it was shown; the verb finds it by frame and by event
+TEST_F(Vdac2DisplayLog_Test, AnEarlierFramesListWalksAsItWasShown)
+{
+    Boot();
+    if (HasFatalFailure())
+        return;
+    StartSmallScanWithSwapInterrupt();
+    Tick(kSmallFrameTacts + 1);
+    Read32(kRegId);
+    Card()->StartDisplayLog(64);
+    WriteList(5);
+    Write32(kRegDlswap, kDlswapFrame);
+    Tick(kSmallFrameTacts + 1);
+    _decoder->CatchUpEngine();
+    EveDisplayListWalk shownThen;
+    ASSERT_TRUE(Card()->WalkDisplayList(true, 100, shownThen));
+    ASSERT_EQ(shownThen.steps.size(), 3u) << "CLEAR_COLOR_RGB, CLEAR, DISPLAY";
+    Tick(kSmallFrameTacts);
+    WriteList(6);
+    Write32(kRegDlswap, kDlswapFrame);
+    Tick(kSmallFrameTacts + 1);
+    Read32(kRegId);
+
+    const EveDisplayLog::Snapshot s = Log();
+    ASSERT_EQ(s.entries.size(), 4u) << Dump(s);
+    const EveDisplayLog::Entry& first = s.entries[1];
+    const EveDisplayLog::Entry& second = s.entries[3];
+    ASSERT_NE(first.listId, 0u);
+    ASSERT_NE(second.listId, first.listId);
+    const uint64_t secondFrom = EveDisplayLog::ShownFrom(second);
+    const auto kept = Card()->DisplayLogList(true, secondFrom - 1);
+    ASSERT_TRUE(kept.has_value());
+    EXPECT_EQ(kept->seq, first.seq);
+    EXPECT_EQ(Card()->DisplayLogList(true, secondFrom)->seq, second.seq);
+
+    EveDisplayListWalk walked;
+    ASSERT_TRUE(Card()->WalkKeptList(kept->list, 100, walked));
+    EXPECT_EQ(walked.end, EveDisplayListWalk::End::Display);
+    ASSERT_EQ(walked.steps.size(), shownThen.steps.size());
+    for (size_t i = 0; i < walked.steps.size(); i++)
+    {
+        EXPECT_EQ(walked.steps[i].index, shownThen.steps[i].index);
+        EXPECT_EQ(walked.steps[i].word, shownThen.steps[i].word);
+    }
+}
+
 // The verb: a machine without the card is refused (409), options are checked, the report carries the events
 TEST(DisplayLogControl_Test, TheVerbChecksTheCardAndTheOptions)
 {
@@ -387,6 +478,11 @@ TEST(DisplayLogControl_Test, TheVerbChecksTheCardAndTheOptions)
     ASSERT_TRUE(walked.Ok()) << walked.message;
     EXPECT_NE(walked.text.find("Display list (pending)"), std::string::npos) << walked.text;
     EXPECT_NE(walked.ToValue().find("steps_shown"), nullptr);
+    EXPECT_EQ(displaylog::Execute(*emulator, "list", {{"frame", "x"}}).HttpStatus(), 400);
+    EXPECT_EQ(displaylog::Execute(*emulator, "list", {{"frame", "1"}, {"event", "1"}}).HttpStatus(), 400);
+    const displaylog::Reply noList = displaylog::Execute(*emulator, "list", {{"event", "999"}});
+    EXPECT_EQ(noList.HttpStatus(), 400) << "no apply logged yet";
+    EXPECT_NE(noList.message.find("keeps no list"), std::string::npos) << noList.message;
     const displaylog::Reply stopped = displaylog::Execute(*emulator, "stop");
     ASSERT_TRUE(stopped.Ok());
     EXPECT_NE(stopped.text.find("Display log: off"), std::string::npos) << stopped.text;

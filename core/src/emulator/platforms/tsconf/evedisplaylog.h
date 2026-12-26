@@ -8,7 +8,9 @@
 ///
 /// What a game's jerks come from: a list held for more FT812 frames than its neighbors (the game was late), a swap
 /// that changed nothing (the same list asked for again), a line swap landing inside the visible lines (two lists in
-/// one picture). The log keeps the last `capacity` events and the totals of all of them.
+/// one picture). The log keeps the last `capacity` events and the totals of all of them, and the words of each list an
+/// apply showed, once per distinct list (by content hash) while an event in the ring refers to it: the list shown in
+/// FT812 frame N decodes later as the shown one does now.
 ///
 /// Thread: Record runs on the thread that advances the chip (the emulation thread, the VDAC4's ESP worker); the reads
 /// run on any thread. A mutex guards both (a few events per FT812 frame).
@@ -16,6 +18,8 @@
 #include <array>
 #include <cstdint>
 #include <mutex>
+#include <optional>
+#include <unordered_map>
 #include <vector>
 
 /// One word of a display list as the chip's drawing walks it (EveWalkDisplayList's EveDlStep, without eve.h here): the
@@ -85,6 +89,19 @@ public:
 
     static constexpr size_t kDefaultCapacity = 4096;
     static constexpr size_t kMaxCapacity = 1 << 20;
+    static constexpr size_t kDlWords = 2048;  ///< RAM_DL: 8 KB
+    /// The kept lists' words at most (a full RAM_DL is 8 KB); past it a new list is not kept (`listsNotKept`)
+    static constexpr size_t kMaxKeptBytes = size_t{256} << 20;
+
+    /// A list's words as an apply showed them: RAM_DL from word 0, the trailing zero words (DISPLAY) cut, and the
+    /// REG_MACRO_0 / 1 its MACRO words run
+    struct KeptList
+    {
+        uint64_t id = 0;               ///< content hash of words and macros, never 0
+        std::vector<uint32_t> words;
+        uint32_t macro0 = 0;
+        uint32_t macro1 = 0;
+    };
 
     struct Entry
     {
@@ -107,6 +124,7 @@ public:
         uint32_t page = 0;         ///< physical page of the PC (Memory::ExecPhysOffset >> 14)
         int64_t held = -1;         ///< applied, changed: FT812 frames the list before was shown; -1 = the first
         int64_t latencyClocks = -1;///< applied: chip clocks since its request; -1 = no request seen
+        uint64_t listId = 0;       ///< applied: the kept list it showed (KeptList::id); 0 = not kept
     };
 
     struct Totals
@@ -130,6 +148,18 @@ public:
         uint32_t hz = 0;            ///< the chip's system clock at the last apply (latencies in time)
         uint64_t events = 0;        ///< all recorded
         uint64_t dropped = 0;       ///< overwritten in the ring (the totals still count them)
+        uint64_t listsKept = 0;     ///< distinct lists kept now (referred to by events in the ring)
+        uint64_t listBytes = 0;     ///< their words' bytes
+        uint64_t listsNotKept = 0;  ///< applies whose list was not kept (kMaxKeptBytes reached)
+    };
+
+    /// A kept list and the apply that showed it
+    struct ListAt
+    {
+        uint64_t seq = 0;        ///< the applied event
+        uint64_t shownFrom = 0;  ///< the first FT812 frame (REG_FRAMES) it was shown in
+        Entry entry;
+        KeptList list;
     };
 
     struct Snapshot
@@ -148,14 +178,35 @@ public:
     void Clear();
     bool IsOn() const;
 
-    /// One event, its derived fields (held, latency, midFrame given) filled here; nothing while off
-    void Record(Entry entry);
+    /// One event, its derived fields (held, latency, listId; midFrame given) filled here; nothing while off. An
+    /// apply passes the words it showed (RAM_DL, any length: the trailing zero words are cut here) and REG_MACRO_0 / 1
+    void Record(Entry entry, const uint32_t* words = nullptr, size_t count = 0, uint32_t macro0 = 0,
+                uint32_t macro1 = 0);
+
+    /// The list event `seq` left shown: that of the newest apply at or before it with its list kept
+    std::optional<ListAt> ListOfEvent(uint64_t seq) const;
+    /// The list shown in FT812 frame `frame` (REG_FRAMES): the newest apply shown from that frame or before it
+    /// (a line swap inside the frame shows its list in the lines below)
+    std::optional<ListAt> ListOfFrame(uint64_t frame) const;
+
+    /// The first FT812 frame an apply's list is shown in: a frame swap's is the next one (its chipFrame is before
+    /// the frame's increment), a line swap's the one being scanned
+    static uint64_t ShownFrom(const Entry& entry);
 
     /// The state and the newest `last` events
     Snapshot GetSnapshot(size_t last) const;
 
 private:
     void ResetLocked();
+    uint64_t KeepLocked(const uint32_t* words, size_t count, uint32_t macro0, uint32_t macro1);
+    void ReleaseLocked(uint64_t id);
+    std::optional<ListAt> ListAtLocked(const Entry& entry) const;
+
+    struct Kept
+    {
+        KeptList list;
+        size_t refs = 0;  ///< events in the ring that refer to it
+    };
 
     mutable std::mutex _mutex;
     bool _on = false;
@@ -169,4 +220,5 @@ private:
     uint64_t _lastChangedFrame = 0;  ///< the first FT812 frame the last changed list was shown in
     bool _requestPending = false;
     uint64_t _requestClock = 0;      ///< the newest request not yet applied
+    std::unordered_map<uint64_t, Kept> _kept;
 };

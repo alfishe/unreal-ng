@@ -6,7 +6,8 @@ from its next frame (a frame swap) or the next line (a line swap). A jerk is a l
 its neighbors, a swap that showed the same words again, or a line swap landing inside the picture. `displaylog`
 records each swap as it is asked for and as it is applied, in the machine's time, and counts how long each list was
 shown. `displaylog list` walks the shown (or pending) list as the chip's drawing does and gives every word its
-state: a vertex's final position, handle, cell and bitmap.
+state: a vertex's final position, handle, cell and bitmap; the log keeps the words of each list an apply showed, so
+the list of an earlier FT812 frame walks the same way (`list frame=N`, `list event=N`).
 
 | | |
 |:--|:--|
@@ -21,6 +22,7 @@ state: a vertex's final position, handle, cell and bitmap.
 - [Events](#events)
 - [Totals](#totals)
 - [The list walked](#the-list-walked)
+- [A picture of frame N](#a-picture-of-frame-n)
 - [Operations](#operations)
 - [Limits](#limits)
 
@@ -85,7 +87,8 @@ Each event has:
 `requested` by source, `applied`, `changed`, `unchanged`, `unscanned`, `line_swaps`, `frame_swaps`, `mid_frame`;
 `hold`: the changed applies by `held`, 1 .. 7 and 8 or more (0, two line swaps in one frame, counts with 1),
 `hold_mean`, `hold_max` and the event that ended it (`hold_max_seq`); `latency_count`, `latency_mean_clocks`,
-`latency_max_clocks` and `hz`; `events` and `dropped` (overwritten in the ring: the totals still count them).
+`latency_max_clocks` and `hz`; `events` and `dropped` (overwritten in the ring: the totals still count them);
+`lists_kept`, `list_bytes`, `lists_not_kept` ([an earlier frame's list](#an-earlier-frames-list)).
 
 ## The list walked
 
@@ -117,7 +120,43 @@ px: its format and the translate applied), `vertex_format`, `format`, `source`, 
 `call_overflow`, `return_at_top`, `command_limit`, `truncated` at `max`), `steps`, `vertices`, `max_depth`,
 `steps_shown`.
 
-## Operations
+### An earlier frame's list
+
+While the log is on, each apply copies the list it shows (`RAM_DL` from word 0, the trailing zero words cut: they
+are `DISPLAY`) and `REG_MACRO_0` / `1`, and the log keeps it once per distinct list, by a hash of its contents, as
+long as an event in the ring refers to it (at most 256 MB of words; past that an apply's list is not kept,
+`lists_not_kept`). The copy is a read of `RAM_DL`: no wait for the renderer thread. An applied event names its list
+(`list_id` in the report); the status counts `lists_kept` and `list_bytes`.
+
+- `displaylog list frame=N`: the list shown in FT812 frame N (`REG_FRAMES`, the report's `FT frame` column): the
+  newest apply shown from frame N or before. A frame swap's list is shown from the frame after its event's; a line
+  swap's from the frame it landed in (with a line swap inside the picture, the frame shows the list before it
+  above that line).
+- `displaylog list event=N`: the list event N of the report left shown (the newest apply at or before it).
+
+The walk is the same as above, over the kept words (eve-emu's `EveWalkDisplayListWords`). The answer adds `event`,
+`list_id`, `words`, `shown_from`, `machine_frame` and `frame_tact`. One limit: the bitmap handles a vertex reports
+are the drawing's current ones, not those of the frame the list was shown in; a list that sets its handles itself
+(most do) is not affected.
+
+## A picture of frame N
+
+What frame N looked like, from an FT812 bus capture: `vdac2 capture start <file.evr>` records every byte on the
+chip's bus and a record at each frame end, and `eve-replay` (eve-emu's replayer, built with the emulator into
+`bin/`) plays it into a chip of its own and writes the picture:
+
+```
+vdac2 capture start scratch/rtype.evr      # REST POST /vdac2/capture/start {path}, MCP capture_media vdac2_capture_start
+vdac2 capture stop
+bin/eve-replay scratch/rtype.evr --png 120 scratch/frame120.png             # frame record 120 (1-based)
+bin/eve-replay scratch/rtype.evr --png 100 140 scratch/frames               # frames 100..140: frame-000100.png ...
+```
+
+N counts the capture's frame records from 1 (one per FT812 frame end while capturing), not `REG_FRAMES`. The
+picture is the chip's output (HSIZE x VSIZE, RGB) at that record, drawn by the same library the card runs. The run
+also checks every answer byte and every frame's hash against the capture, as `eve-replay` always does: a mismatch
+means the replay is not the frame the game showed.
+
 
 | Op | Options | |
 |:--|:--|:--|
@@ -126,7 +165,7 @@ px: its format and the translate applied), `vertex_format`, `format`, `source`, 
 | `clear` | | forget the events and the totals, on or off |
 | `status` | | the totals |
 | `report` | `last` (0 .. 100000, 32) | the totals and the newest events |
-| `list` | `which` (`shown`, `pending`), `max` (1 .. 65536 steps, 2048), `vertices` (`true`: only the vertices) | the list walked |
+| `list` | `which` (`shown`, `pending`) or `event` (a report's event) or `frame` (an FT812 frame), `max` (1 .. 65536 steps, 2048), `vertices` (`true`: only the vertices) | the list walked: the current one, or one the log kept |
 
 A machine without the card answers 409 (`No VDAC2 Card`), an option that does not parse 400.
 

@@ -1694,6 +1694,7 @@ waits("stop")
 displaylog("start", {capacity = 8192})
 local d = displaylog("report", {last = 16})       -- {applied, unchanged, hold = {...}, events_shown = {{kind, held, pc, ...}}, text}
 displaylog("list", {which = "pending", max = 256})  -- the list walked: {end, steps, steps_shown = {{index, text, x, y, ...}}, text}
+displaylog("list", {frame = 1234})  -- the list shown in FT812 frame 1234, from the lists the log keeps
 displaylog("stop")
 watch_add{text = "GAME OVER", label = "over"}  -- {id, watch, text}; a hit pauses at that frame end
 watches()                                       -- {count, watches = {...}, text}

@@ -8,9 +8,29 @@ landed on master on 2026-12-25.
 - [ ] 1b. The callers of a host swap request (the PC is the game's shared SPI routine), and `eve-replay --display-log`
 - [x] 2a. The shown display list decoded with the state at every vertex, CALL and MACRO expanded (`displaylog list`,
   eve-emu 88cb56c vendored); on branch `vdac-debug`
-- [ ] 2b. The display log's entries carry the decoded list (after 1)
+- [x] 2b. The display log keeps each shown list: `displaylog list frame=N` / `event=N`; on branch `vdac-debug`
 - [x] 3. Wait accounting (`waits`), `frame_cost` wait / work, the HALT time restored
 - [x] 4. `PM` / `PW` physical RAM in conditions, the progress compare of two builds
 - [ ] 5. RAM_G write hazard under the shown list (needs eve-emu RAM_G hazard ranges)
 - [x] 6. TS-Conf DRAM reads, writes and cache hits per instruction in `cpuprofile`, export `instructions`
-- [ ] 7. A picture of frame N of an `.evr` (eve-emu b01ea45 vendored: `eve-replay --png`; the unreal-ng side next)
+- [x] 7. A picture of frame N of an `.evr`: `bin/eve-replay <file> --png N out.png` built with the emulator; on branch
+  `vdac-debug`
+
+## Asked by the R-Type port (2026-12-26), not scheduled
+
+The owner decides what is taken up.
+
+- [ ] R1. SPI / DMA conflicts: the bus analyzer's `dma_collision` already reports CPU `#57` / `#77` accesses during an
+  SPI DMA (pc, frame); missing: the PC's physical page, DMA register writes (`#1AAF..#28AF`) while a DMA is active,
+  a break on a finding
+- [ ] R2. Two `.evr` captures compared picture by picture (per swap: the list up to `DISPLAY`, the coprocessor bytes,
+  the `RAM_G` writes), aligned by best match; the port's prototype `streamcmp.py` (in the port's own repository,
+  `scratch/tools/`: best offset within +-60 pictures by brute force; a `RAM_G` write on the other side of a swap
+  shows as two differing pictures)
+- [ ] R3. `RAM_G` writes into memory the shown or pending list reads, the bitmap size from `BITMAP_SIZE` (the rows
+  drawn), not the layout height: item 5 with the capture as input
+- [ ] R4. Input at a condition (a memory word reaches a value, a PC hit the N-th time) instead of a frame number
+- [ ] R5. Key names: the "Unknown key" error lists the valid names; `escape`, `altgr`, `alt` accepted as aliases
+- [ ] R6. Seen by the port, not looked into: with interleaved CPU / DMA bytes reaching the FT812 (a build broken on
+  purpose), `run_frames` did not return within 10 s (about 4 s per 200 frames otherwise): find out whether the chip
+  or the card spins on such a stream

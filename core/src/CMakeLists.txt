@@ -154,6 +154,31 @@ if (ENABLE_VDAC2 AND NOT TARGET eve::emu)
     set(EVE_GPU AUTO CACHE STRING "FT812 drawing on the GPU: AUTO, ON or OFF (eve-emu docs/gpu.md)")
     message(STATUS ">>> VDAC2: eve-emu from ${EVE_EMU_DIR}")
     add_subdirectory(${EVE_EMU_DIR} ${CMAKE_BINARY_DIR}/eve-emu)
+
+    # eve-replay: eve-emu's replayer of an .evr capture (`vdac2 capture`), in bin/ next to the emulator. `--png N FILE`
+    # writes the picture of frame N (docs/emulator/analysis/display-log.md#a-picture-of-frame-n). Declared here, not by
+    # EVE_BUILD_TOOLS: that also builds eve-emu's tools the vendored copy leaves out. The same targets and flags as
+    # eve-emu's own CMakeLists (miniz's deflate for the PNG at the vendored level, the tool at eve-emu's warning level).
+    if (NOT TARGET eve-replay)
+        if (MSVC)
+            set(UNREAL_EVE_VENDOR_FLAGS /W0)
+            set(UNREAL_EVE_TOOL_FLAGS /W4)
+        else()
+            set(UNREAL_EVE_VENDOR_FLAGS -w)
+            set(UNREAL_EVE_TOOL_FLAGS -Wall -Wextra -Wshadow -Wconversion)
+        endif()
+        add_library(eve-tool-miniz STATIC
+            ${EVE_EMU_DIR}/vendor/miniz/miniz.c
+            ${EVE_EMU_DIR}/vendor/miniz/miniz_tdef.c
+            ${EVE_EMU_DIR}/vendor/miniz/miniz_tinfl.c)
+        target_include_directories(eve-tool-miniz SYSTEM PUBLIC ${EVE_EMU_DIR}/vendor/miniz ${EVE_EMU_DIR}/vendor/config)
+        target_compile_definitions(eve-tool-miniz PUBLIC
+            MINIZ_NO_STDIO MINIZ_NO_TIME MINIZ_NO_ARCHIVE_APIS MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
+        target_compile_options(eve-tool-miniz PRIVATE ${UNREAL_EVE_VENDOR_FLAGS})
+        add_executable(eve-replay ${EVE_EMU_DIR}/tools/replay/eve-replay.cpp)
+        target_link_libraries(eve-replay PRIVATE eve::emu eve-tool-miniz)
+        target_compile_options(eve-replay PRIVATE ${UNREAL_EVE_TOOL_FLAGS})
+    endif()
 endif()
 
 # unreal-disk - floppy disk images (track / sector model, format drivers, TR-DOS file system), in-house at

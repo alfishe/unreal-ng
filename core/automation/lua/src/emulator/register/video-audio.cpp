@@ -362,7 +362,7 @@ void LuaEmulator::RegisterVideoAndAudio(sol::state& lua)
         return StateNodeToLua(ts, value);
     });
     // The FT812 display log through displaylog::Execute (displaylogcontrol.h): displaylog(op, opts) with op start |
-    // stop | clear | status | report | list; start {capacity=}, report {last=}, list {which=, max=, vertices=}. The
+    // stop | clear | status | report | list; start {capacity=}, report {last=}, list {which=, event=, frame=, max=, vertices=}. The
     // answer: the reply's fields plus text; a
     // refusal: ok = false, error = why
     lua.set_function("displaylog", [this](sol::this_state ts, sol::optional<std::string> op,

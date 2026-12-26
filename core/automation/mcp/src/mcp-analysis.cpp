@@ -39,7 +39,7 @@
 //   waits {op, max_gap, sources, ports, top}
 //                                       → POST /waits/{start|stop|clear}, GET /waits/{status|report} (the time in
 //                                        poll loops, waitscontrol.h; the answer's text is the core's)
-//   displaylog {op, capacity, last, which, max, vertices}
+//   displaylog {op, capacity, last, which, event, frame, max, vertices}
 //                                       → POST /displaylog/{start|stop|clear}, GET /displaylog/{status|report|list}
 //                                        (the FT812's display list swaps and the shown list walked,
 //                                        displaylogcontrol.h; the text is the core's)
@@ -773,7 +773,8 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
         "histogram), report (last? = the newest events, 32), list (the shown list as the chip's drawing walks it, CALL / "
         "RETURN / JUMP and MACRO followed: each word's text and the state it leaves, a vertex's final position in "
         "1/16 px with its handle, cell and bitmap; which? shown | pending, max? steps (2048), vertices? = only the "
-        "vertices; works with the log off). "
+        "vertices; works with the log off; event? = the list a logged event left shown, frame? = the list shown in "
+        "that FT812 frame (REG_FRAMES), from the lists the log keeps). "
         "section_timer times code sections between markers at full speed (exec taps, no stop per marker; "
         "interrupts accounted exactly, net = gross minus the interrupts inside). It needs the feature sectiontimer "
         "(emulator_control action feature, name sectiontimer, enabled true: starts the timer with the default "
@@ -961,6 +962,10 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
     schema["properties"]["ports"]["description"] = "waits start: ports to count, port[/mask], e.g. \"0x00FE/0x00FF\"";
     schema["properties"]["which"]["type"] = "string";
     schema["properties"]["which"]["description"] = "displaylog list: shown (default) or pending";
+    schema["properties"]["event"]["type"] = "integer";
+    schema["properties"]["event"]["description"] = "displaylog list: the list this logged event left shown";
+    schema["properties"]["frame"]["type"] = "integer";
+    schema["properties"]["frame"]["description"] = "displaylog list: the list shown in this FT812 frame (REG_FRAMES)";
     schema["properties"]["max"]["type"] = "integer";
     schema["properties"]["max"]["description"] = "displaylog list: steps kept (2048)";
     schema["properties"]["vertices"]["type"] = "boolean";
@@ -1556,6 +1561,8 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
                 if (op == "list")
                 {
                     add("which");
+                    add("event");
+                    add("frame");
                     add("max");
                     add("vertices");
                 }

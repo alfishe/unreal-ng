@@ -78,7 +78,7 @@ const std::vector<std::string>& OptionsFor(const std::string& op)
         {"clear", {}},
         {"status", {}},
         {"report", {"last"}},
-        {"list", {"which", "max", "vertices"}},
+        {"list", {"which", "event", "frame", "max", "vertices"}},
     };
     static const std::vector<std::string> kNone;
     auto it = kOptions.find(op);
@@ -114,6 +114,13 @@ std::string Hex(uint32_t value, int digits)
 {
     char buffer[16];
     std::snprintf(buffer, sizeof(buffer), "#%0*X", digits, value);
+    return buffer;
+}
+
+std::string ListId(uint64_t id)
+{
+    char buffer[24];
+    std::snprintf(buffer, sizeof(buffer), "%016llx", static_cast<unsigned long long>(id));
     return buffer;
 }
 
@@ -195,6 +202,9 @@ void Totals(const EveDisplayLog::Snapshot& snapshot, Reply& reply)
     body["latency_mean_clocks"] = t.latencyCount ? t.latencySum / t.latencyCount : 0;
     body["latency_max_clocks"] = t.latencyMax;
     body["hz"] = static_cast<uint64_t>(t.hz);
+    body["lists_kept"] = t.listsKept;
+    body["list_bytes"] = t.listBytes;
+    body["lists_not_kept"] = t.listsNotKept;
 
     std::string& text = reply.text;
     text += std::string("Display log: ") + (snapshot.on ? "on" : "off") + ", " + std::to_string(t.events) +
@@ -224,6 +234,12 @@ void Totals(const EveDisplayLog::Snapshot& snapshot, Reply& reply)
         };
         text += "Request to apply: mean " + std::to_string(mean) + " clocks" + ms(mean) + ", longest " +
                 std::to_string(t.latencyMax) + ms(t.latencyMax) + "\n";
+    }
+    if (t.listsKept || t.listsNotKept)
+    {
+        text += "Lists kept: " + std::to_string(t.listsKept) + " distinct, " +
+                Fixed(static_cast<double>(t.listBytes) / 1024.0, 1) + " KB";
+        text += t.listsNotKept ? ", " + std::to_string(t.listsNotKept) + " not kept (memory cap)\n" : "\n";
     }
 }
 
@@ -268,6 +284,8 @@ Reply Report(Emulator& emulator, const EveDisplayLog::Snapshot& snapshot)
                 node["held"] = e.held;
             if (e.latencyClocks >= 0)
                 node["latency_clocks"] = e.latencyClocks;
+            if (e.listId != 0)
+                node["list_id"] = ListId(e.listId);
         }
         if (e.pcKnown)
         {
@@ -368,12 +386,28 @@ const char* EndName(EveDisplayListWalk::End end)
     return "?";
 }
 
-Reply List(const EveDisplayListWalk& walk, bool shown, bool verticesOnly)
+Reply List(const EveDisplayListWalk& walk, const std::string& which, const EveDisplayLog::ListAt* kept,
+           bool verticesOnly)
 {
     Reply reply;
     StateNode& body = reply.body;
-    body["which"] = shown ? "shown" : "pending";
+    body["which"] = which;
     body["end"] = EndName(walk.end);
+    std::string& text = reply.text;
+    if (kept)
+    {
+        const EveDisplayLog::Entry& e = kept->entry;
+        body["event"] = kept->seq;
+        body["list_id"] = ListId(kept->list.id);
+        body["words"] = static_cast<uint64_t>(kept->list.words.size());
+        body["shown_from"] = kept->shownFrom;
+        body["machine_frame"] = e.machineFrame;
+        body["frame_tact"] = static_cast<uint64_t>(e.frameTact);
+        text += "Kept list " + ListId(kept->list.id) + " (" + std::to_string(kept->list.words.size()) +
+                " words), applied by event " + std::to_string(kept->seq) + ", shown from FT812 frame " +
+                std::to_string(kept->shownFrom) + " (machine frame " + std::to_string(e.machineFrame) + " +" +
+                std::to_string(e.frameTact) + "); the bitmap handles are the drawing's current ones\n";
+    }
     uint64_t vertices = 0;
     int maxDepth = 0;
     for (const EveDisplayListStep& s : walk.steps)
@@ -384,8 +418,7 @@ Reply List(const EveDisplayListWalk& walk, bool shown, bool verticesOnly)
     body["steps"] = static_cast<uint64_t>(walk.steps.size());
     body["vertices"] = vertices;
     body["max_depth"] = maxDepth;
-    std::string& text = reply.text;
-    text += std::string("Display list (") + (shown ? "shown" : "pending") + "): " + std::to_string(walk.steps.size()) +
+    text += "Display list (" + which + "): " + std::to_string(walk.steps.size()) +
             " steps, " + std::to_string(vertices) + " vertices, call depth up to " + std::to_string(maxDepth) +
             ", ends with " + EndName(walk.end) + "\n";
     text += "  index  d  word      instruction                         x / y (px)          handle cell  bitmap\n";
@@ -449,7 +482,7 @@ Reply Execute(Emulator& emulator, const std::string& op, const Options& options)
     const auto& ops = Operations();
     if (std::find(ops.begin(), ops.end(), op) == ops.end())
         return Refuse(Error::BadRequest,
-                      "displaylog operation '" + op + "' is unknown (start, stop, clear, status, report)");
+                      "displaylog operation '" + op + "' is unknown (start, stop, clear, status, report, list)");
     const auto& allowed = OptionsFor(op);
     for (const auto& [name, _] : options)
         if (std::find(allowed.begin(), allowed.end(), name) == allowed.end())
@@ -513,7 +546,29 @@ Reply Execute(Emulator& emulator, const std::string& op, const Options& options)
                 return Refuse(Error::BadRequest, "vertices must be true or false");
             verticesOnly = it->second == "true" || it->second == "1";
         }
+        const auto event = options.find("event");
+        const auto frame = options.find("frame");
+        if ((event != options.end()) + (frame != options.end()) + (options.count("which") != 0) > 1)
+            return Refuse(Error::BadRequest, "give one of which, event, frame");
         EveDisplayListWalk walk;
+        if (event != options.end() || frame != options.end())
+        {
+            const bool byFrame = frame != options.end();
+            uint64_t at = 0;
+            if (!ParseUnsigned(byFrame ? frame->second : event->second, at))
+                return Refuse(Error::BadRequest, byFrame ? "frame must be an FT812 frame number (REG_FRAMES)"
+                                                         : "event must be an event number of the report");
+            const auto kept = card->DisplayLogList(byFrame, at);
+            const std::string which = (byFrame ? "frame " : "event ") + std::to_string(at);
+            if (!kept)
+                return Refuse(Error::BadRequest, "the display log keeps no list for " + which +
+                                                     " (not logged, or older than the events kept)");
+            {
+                Emulator::CpuHold hold(emulator, "displaylog list");
+                card->WalkKeptList(kept->list, static_cast<size_t>(max), walk);
+            }
+            return List(walk, which, &*kept, verticesOnly);
+        }
         {
             Emulator::CpuHold hold(emulator, "displaylog list");
             // The card's "now" is the engine's accounted position: brought up to the CPU first
@@ -521,7 +576,7 @@ Reply Execute(Emulator& emulator, const std::string& op, const Options& options)
                 decoder->CatchUpEngine();
             card->WalkDisplayList(shown, static_cast<size_t>(max), walk);
         }
-        return List(walk, shown, verticesOnly);
+        return List(walk, shown ? "shown" : "pending", nullptr, verticesOnly);
     }
     uint64_t last = kDefaultLast;
     if (auto it = options.find("last"); it != options.end())

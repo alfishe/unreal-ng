@@ -920,6 +920,8 @@ TEST_F(ProfileDram_Test, MarksExportsAndOtherMachines)
     ASSERT_TRUE(json.Ok());
     Json::Value doc = Content(json);
     ASSERT_TRUE(doc.isMember("instruction_columns"));
+    EXPECT_TRUE(doc["replay"].isMember("dram_reads")) << "the replay totals carry the DRAM counts";
+    EXPECT_TRUE(doc["replay"].isMember("frames"));
     ASSERT_GT(doc["instructions"].size(), 0u);
     for (const Json::Value& row : doc["instructions"])
         EXPECT_EQ(row.size(), 10u);
