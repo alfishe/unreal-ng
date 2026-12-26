@@ -93,6 +93,16 @@ void CLIProcessor::HandleVdac2Metrics(const ClientSession& session, EmulatorCont
         << "  Over soft:     " << m.linesOverSoft << " line(s)" << NEWLINE << "  Over hard:     " << m.linesOverHard
         << " line(s) (broken on a real card)" << NEWLINE << "  Lines:         " << m.lines << ", total " << m.totalClocks
         << " clocks" << NEWLINE << "  Measure always: " << (m.measureAlways ? "on" : "off") << NEWLINE;
+    // The drawing on the GPU ([VDAC2] FtGpu): its device and work, or why the CPU draws
+    out << "  GPU:           ";
+    if (!m.gpu.wanted)
+        out << "off (FtGpu=0)";
+    else if (!m.gpu.why.empty())
+        out << "the CPU draws: " << m.gpu.why;
+    else
+        out << (m.gpu.device.empty() ? std::string("on, nothing drawn there yet") : m.gpu.device) << ", " << m.gpu.lines
+            << " line(s) drawn, " << m.gpu.linesRead << " read back";
+    out << NEWLINE;
     if (withLines)
     {
         out << "  Line costs:";

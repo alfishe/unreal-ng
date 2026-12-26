@@ -697,6 +697,7 @@ struct CONFIG
 	uint8_t vdac2_line_budget_margin = 10;	// [VDAC2] LineBudgetMargin: the soft line budget, percent below HCYCLE x PCLK (0..50; line-budget-model.md)
 	bool vdac2_ft_draw_thread = true;	// [VDAC2] FtDrawThread: the FT812's drawing on its renderer thread (same picture)
 	uint8_t vdac2_ft_draw_threads = 1;	// [VDAC2] FtDrawThreads: threads drawing the FT812's lines (EveSetDrawThreads); 0 = by the host's cores
+	bool vdac2_ft_gpu = true;		// [VDAC2] FtGpu: the FT812's lines drawn on the GPU where they can (EveSetGpuDrawing; same picture, the CPU otherwise)
 	char vdac2_rom_path[FILENAME_MAX] = "rom/ft81x.rom";	// [VDAC2] RomImage: the FT812's ROM fonts (FT81x ROM 0x1E0000-0x2FFFFF, extracted by tools/machines/tsconf/vdac2/)
 	bool ts_vdac4 = false;			// [MISC] TS_VDAC4: the VDAC4 board on the VDAC2 firmware build (ts_vdac = 7): Tang FPGA (FT812 core) + ESP32-S3 (docs/inprogress/2026-11-15-tsconf-vdac4/design.md §4)
 	uint8_t vdac4_ramg_mb = 2;		// [VDAC4] RamG: RAM_G at power-on, 2 or 3 (MB); the ESP / apps switch it through FT_CFG

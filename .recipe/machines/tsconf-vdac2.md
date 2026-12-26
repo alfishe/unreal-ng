@@ -194,6 +194,16 @@ $E scratch/game.evr --no-hash --quiet --threads 1         # timing: "time: ... s
 - Profile with `sample <pid> 2 -file scratch/s.txt` while it runs (top of stack: `DrawBitmapFast`, the blends).
 - The emulator's own setting: `[VDAC2]`/`[VDAC4] FtDrawThreads` (1 by default, 0 = half the cores, at most 4), env
   `UNREAL_VDAC2_FT_DRAW_THREADS` / `UNREAL_VDAC4_FT_DRAW_THREADS` (docs/emulator/environment-variables.md).
+- Drawing on the GPU: `[VDAC2] FtGpu` (1 by default; env `UNREAL_VDAC2_FT_GPU`), `eve-replay --gpu` (a library
+  configured with `-DEVE_GPU=ON` or `AUTO`). Built where the Vulkan headers and `glslc` / `glslangValidator` are found
+  (`EVE_GPU=AUTO`, the default in unreal-ng; the configure log says `eve-emu: drawing on the GPU built in` or `left
+  out`); at run time it needs a Vulkan 1.1 GPU with 64-bit integers in shaders (MoltenVK on macOS). Otherwise, for the
+  VDAC4 profile, while measuring every frame and after a GPU failure the CPU draws; the log says which (`the FT812
+  draws on the CPU: ...`, `the FT812's GPU: <device>`, `the FT812's GPU failed (...)`), and `GET /vdac2/metrics`
+  reports it (`gpu`, a few seconds old while running). The card's Vulkan device and pipeline are made on a thread of
+  their own from the first lines on (tens to hundreds of milliseconds, seconds when many test processes share a GPU);
+  the CPU draws the frames until it is there, so the emulation never waits for it. Design, checks and speed:
+  `core/src/3rdparty/eve-emu/docs/gpu.md`.
 
 ## Pitfalls
 

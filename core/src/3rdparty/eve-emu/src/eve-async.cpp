@@ -11,6 +11,7 @@
 // The drawing's own state (bitmap handles, the graphics context, line costs, frame metrics, REG_TAG, the kept
 // lines and caches) lives in the shadow while the renderer runs. The readers of it (EveSaveState, the line costs,
 // the metrics, EveProbePixel, a host read of REG_TAG) wait for the renderer first.
+#include "eve-gpu.h"
 #include "eve-render.h"
 
 #include <condition_variable>
@@ -75,6 +76,7 @@ struct Op
     bool bitmapFastPath = true, rasterSpanFill = true, linePlanEnabled = true, lineKeepEnabled = true;
     uint32_t lineBudgetMargin = 0;
     uint32_t drawThreads = 0, parallelMinLines = 0;
+    bool gpuDrawing = false;
     uint8_t touchEngine = 0, touchSampled = 0; // the touch's point is looked up (TouchTagPoint)
     std::vector<uint32_t> pages;   // RAM_G pages changed since the previous operation
     std::vector<uint8_t> pageBytes;
@@ -123,6 +125,10 @@ struct AsyncDrawing
     // The shadow's lookups of the touch's tag, in order (written by the renderer while it draws; the producer
     // takes them only once it is idle)
     std::vector<TouchLook> touchLooks;
+    // The shadow's GPU statistics after the operation the renderer finished last (kept while its GPU drawing is on
+    // and cleared once when it goes off): EveGetGpuDrawingStats reads them without waiting for the renderer
+    EveGpuDrawingStats gpuStats{};
+    bool gpuStatsKept = false;
     bool busy = false;
     bool sleeping = false; // the renderer waits for `work` and nobody woke it since
     bool stop = false;
@@ -192,6 +198,7 @@ void CaptureInputs(EveChip& chip, AsyncDrawing& a, Op& op)
     op.lineBudgetMargin = chip.lineBudgetMargin;
     op.drawThreads = chip.drawThreads;
     op.parallelMinLines = chip.parallelMinLines;
+    op.gpuDrawing = chip.gpuDrawing;
     op.touchEngine = chip.state.touch.engine;
     op.touchSampled = chip.state.touch.sampled;
 
@@ -335,6 +342,16 @@ void ApplyInputs(EveChip& s, const Op& op)
     s.lineBudgetMargin = op.lineBudgetMargin;
     s.drawThreads = op.drawThreads;
     s.parallelMinLines = op.parallelMinLines;
+    if (s.gpuDrawing != op.gpuDrawing)
+    {
+        // Off: the lines queued go out and the device goes; on: a device is tried again
+        GpuFlush(s);
+        s.gpu.reset();
+        s.gpuOpening.reset();
+        s.gpuFailed = false;
+        s.gpuFailure.clear();
+        s.gpuDrawing = op.gpuDrawing;
+    }
     s.state.touch.engine = op.touchEngine;
     s.state.touch.sampled = op.touchSampled;
     ApplyPages(s, op);
@@ -374,6 +391,7 @@ void Apply(AsyncDrawing& a, const Op& op)
         break;
     case OpKind::FrameEnd:
         FoldFrameMetrics(s);
+        GpuComplete(s); // the frame whole in the frame buffer for the host
         if (a.onFrame)
             a.onFrame(a.user, op.completed, s.drawing && !s.frameSkipped ? 1 : 0);
         break;
@@ -387,6 +405,8 @@ void Apply(AsyncDrawing& a, const Op& op)
 
 void RendererLoop(AsyncDrawing* a)
 {
+    if (a->shadow->threadStart)
+        a->shadow->threadStart(a->shadow->threadStartUser, "renderer");
     for (;;)
     {
         std::unique_ptr<Op> op;
@@ -418,6 +438,12 @@ void RendererLoop(AsyncDrawing* a)
                 a->tagSeen = RegGet(*a->shadow, Reg::Tag);
             if (++a->opsApplied == a->tagMark)
                 a->tagAtMark = a->tagSeen;
+            if (a->shadow->gpuDrawing || a->gpuStatsKept)
+            {
+                a->gpuStats = EveGpuDrawingStats{};
+                GpuAddStats(*a->shadow, a->gpuStats);
+                a->gpuStatsKept = a->shadow->gpuDrawing;
+            }
             a->free.push_back(std::move(op));
         }
         a->done.notify_all();
@@ -510,6 +536,30 @@ void AsyncWait(const EveChip& chip)
     a->done.wait(guard, [&] { return a->queue.empty() && !a->busy; });
 }
 
+void AsyncFlushGpu(EveChip& chip)
+{
+    AsyncDrawing* a = chip.async.get();
+    if (!a || !chip.asyncDrawing)
+        return;
+    AsyncWait(chip);
+    GpuFlush(*a->shadow); // the renderer is idle: this thread may drive its device
+}
+
+bool AsyncAddGpuStats(const EveChip& chip, EveGpuDrawingStats& out)
+{
+    AsyncDrawing* a = chip.async.get();
+    if (!a)
+        return false;
+    std::lock_guard<std::mutex> guard(a->lock);
+    // Idle, the renderer cannot start an operation while this holds the lock: the shadow as it is (this thread may
+    // have changed it since, AsyncFlushGpu)
+    if (!a->busy && a->queue.empty())
+        GpuAddStats(*a->shadow, out);
+    else
+        GpuMergeStats(a->gpuStats, out);
+    return true;
+}
+
 bool AsyncDrawingStatePending(const EveChip& chip, bool metrics)
 {
     return chip.async && (chip.async->syncPending & (metrics ? SyncMetrics : SyncHandles)) != 0;
@@ -596,6 +646,10 @@ int EveSetAsyncDrawing(EveChip* chip, int on, EveFrameCallback onFrame, void* us
         // The drawing's state comes back: the shadow's handles, context, metrics and line costs. A part the
         // chip took itself (a reset, a state load, an invalidation) that no operation handed on yet stays the chip's
         AsyncWait(*chip);
+        // Its lines queued for the GPU into the frame buffer; this thread draws there from now on, so none of the
+        // renderer's GPU picture is kept when it draws again
+        GpuFlush(*chip->async->shadow);
+        GpuLineFromCpu(*chip->async->shadow, UINT32_MAX);
         if (chip->touchLookPending)
             AsyncTakeTouchLooks(*chip); // lines drawn ahead: drawn now as far as this thread is concerned
         const EveChip& s = *chip->async->shadow;
@@ -644,6 +698,8 @@ int EveSetAsyncDrawing(EveChip* chip, int on, EveFrameCallback onFrame, void* us
             return 1;
         a->shadow->vdac4State = chip->vdac4State;
         a->shadow->hostStats = chip->hostStats; // the renderer measures for the owner
+        a->shadow->threadStart = chip->threadStart;
+        a->shadow->threadStartUser = chip->threadStartUser;
         a->shadow->touchLooks = &a->touchLooks;
         try
         {
@@ -660,6 +716,10 @@ int EveSetAsyncDrawing(EveChip* chip, int on, EveFrameCallback onFrame, void* us
     AsyncDrawing& a = *chip->async;
     a.onFrame = onFrame;
     a.user = user;
+    // The lines this thread queued for the GPU into the frame buffer; the renderer has a device of its own
+    GpuFlush(*chip);
+    chip->gpu.reset();
+    chip->gpuOpening.reset();
     // Everything, as the chip has it now; the next operation carries it
     a.syncPending = SyncMemory | SyncHandles | SyncMetrics | SyncLineState;
     chip->asyncDrawing = true;
@@ -667,24 +727,50 @@ int EveSetAsyncDrawing(EveChip* chip, int on, EveFrameCallback onFrame, void* us
     return 0;
 }
 
+void EveSetThreadStart(EveChip* chip, EveThreadStartCallback onStart, void* user)
+{
+    if (!chip)
+        return;
+    chip->threadStart = onStart;
+    chip->threadStartUser = user;
+    if (AsyncDrawing* a = chip->async.get())
+    {
+        // The renderer reads its shadow's when it starts line workers: idle now, it sees these with the next operation
+        AsyncWait(*chip);
+        a->shadow->threadStart = onStart;
+        a->shadow->threadStartUser = user;
+    }
+}
+
 int EveAsyncDrawing(const EveChip* chip)
 {
     return chip->asyncDrawing ? 1 : 0;
 }
 
+// EveDrawingBarrier puts every line drawn on the GPU so far into the frame buffer, those of the frame in flight too
+// (they go to the GPU at its end otherwise): the renderer's (idle once it is waited for) or this thread's. The
+// frames barriers, without the renderer, the frames ended (the renderer does that before onFrame)
 void EveDrawingBarrier(EveChip* chip)
 {
     AsyncSyncTag(*chip);
+    if (chip->asyncDrawing)
+        AsyncFlushGpu(*chip);
+    else
+        GpuFlush(*chip);
 }
 
 void EveFramesBarrier(EveChip* chip)
 {
     AsyncFramesBarrier(*chip);
+    if (!chip->asyncDrawing)
+        GpuComplete(*chip);
 }
 
 void EveFramesBarrierTo(EveChip* chip, uint64_t frameEnds)
 {
     AsyncFramesBarrierTo(*chip, frameEnds);
+    if (!chip->asyncDrawing)
+        GpuComplete(*chip);
 }
 
 uint64_t EveQueuedFrameEnds(const EveChip* chip)

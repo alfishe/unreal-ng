@@ -85,6 +85,21 @@ struct FrameMetrics
         std::vector<uint32_t> maxLineNs;  ///< its lines (only when asked for lines)
         std::vector<uint32_t> lineNs;  ///< per line of `frame` (only when asked for lines)
     } host;
+
+    // The drawing on the GPU ([VDAC2] FtGpu, EveGetGpuDrawingStats; not chip state). The line costs of the lines it
+    // draws are not measured: a frame drawn partly there reads valid = false (measure-always draws on the CPU)
+    struct GpuDraw
+    {
+        bool wanted = false;         ///< FtGpu is set
+        bool on = false;             ///< lines go to the GPU where they can
+        std::string device;          ///< its name ("" before it drew)
+        uint64_t lines = 0;          ///< lines drawn there since the card was made
+        uint64_t linesRead = 0;      ///< of them read back (their pixels changed)
+        uint64_t pages = 0;          ///< 4 KB pages of RAM_G sent
+        uint64_t submissions = 0;    ///< command buffers submitted
+        uint64_t waitNs = 0;         ///< waiting for it
+        std::string why;             ///< why the CPU draws instead ("" while it draws there)
+    } gpu;
 };
 
 /// The machine has a VDAC2 card; `error` says why not

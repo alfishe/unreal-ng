@@ -404,6 +404,11 @@ inline bool ScissorSpan(const LineRun& run, int32_t& first, int32_t& last)
 // Screen line -> logical line under REG_ROTATE; sets whether x is mirrored.
 uint32_t LogicalLine(const EveChip& chip, uint32_t screenLine, bool& mirrorX);
 void OutputLine(EveChip& chip, uint32_t screenLine, const uint8_t* color, uint32_t width, bool mirrorX);
+// OutputLine into `row` (`count` pixels) with the output registers given: REG_SWIZZLE and REG_CSPREAD bit 0
+void OutputRow(uint32_t* row, uint32_t count, const uint8_t* color, uint32_t width, bool mirrorX, uint32_t swizzle,
+               bool spread);
+// Such a row is the line's pixels as ARGB8888, alpha opaque, nothing moved or swapped
+bool PlainOutput(bool mirrorX, uint32_t swizzle, bool spread);
 bool Portrait(const EveChip& chip);           // REG_ROTATE swaps the axes
 // The touch engine (eve-touch.cpp): the touch's point as a logical line and column, when
 // held; the scan's lookup of its tag.

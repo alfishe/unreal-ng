@@ -168,10 +168,12 @@ uint64_t EveCompletedFrames(const EveChip* chip); /* frames fully scanned out */
 typedef void (*EveFrameCallback)(void* user, uint64_t frame, int drawn);
 int EveSetAsyncDrawing(EveChip* chip, int on, EveFrameCallback onFrame, void* user);
 int EveAsyncDrawing(const EveChip* chip);
-/* Wait until the renderer has drawn everything queued (no-op when off) */
+/* Wait until the renderer has drawn everything queued. The lines drawn on the GPU (EveSetGpuDrawing) go into the
+   frame buffer, those of the frame in flight too (a host that shows a frame stopped inside it); otherwise, with the
+   renderer off, a no-op */
 void EveDrawingBarrier(EveChip* chip);
-/* Wait until the renderer has finished every frame queued (onFrame called for each; no-op when
-   off): the lines of the next frame may still be drawing. REG_TAG reads as after
+/* Wait until the renderer has finished every frame queued (onFrame called for each; off: as EveDrawingBarrier):
+   the lines of the next frame may still be drawing. REG_TAG reads as after
    EveDrawingBarrier: the renderer keeps the tag of this point, the chip takes it when its
    register is read (a host read, EvePeek, EveGetRegion of "REG") */
 void EveFramesBarrier(EveChip* chip);
@@ -343,6 +345,51 @@ void EveResetHostDrawStats(EveChip* chip);
  * metrics are the same as on one thread. With the renderer on (EveSetAsyncDrawing) the renderer's lines. A host
  * setting, not chip state (never saved). Returns the count in effect. */
 uint32_t EveSetDrawThreads(EveChip* chip, uint32_t threads);
+/* The threads the library starts for a chip: the renderer (EveSetAsyncDrawing, role "renderer"), the line workers
+ * (EveSetDrawThreads, "lines"; the renderer's own with it on) and the thread that makes a GPU device
+ * (EveSetGpuDrawing, "gpu"). `onStart` is called on each of them as it starts, before any work, so a host can name it
+ * and set its scheduling: the thread that runs the chip waits for the renderer and the line workers every frame, and
+ * a busy host that leaves them at the default priority stalls it (macOS wakes a default-QoS thread tens of
+ * milliseconds late under load). Threads started before the call keep what they had. NULL: none. A host setting, not
+ * chip state (never saved). */
+typedef void (*EveThreadStartCallback)(void* user, const char* role);
+void EveSetThreadStart(EveChip* chip, EveThreadStartCallback onStart, void* user);
+/* Drawing on the GPU: a library built with EVE_GPU, and a Vulkan 1.1 device with 64-bit integers in shaders (the
+ * Vulkan loader is looked for when this is turned on; none: the CPU draws). On: the lines that replay the display
+ * list's recorded walk with the bitmap handles as they found them (most frames of most programs) are drawn by a
+ * compute shader, the picture bit for bit the CPU's; the other lines, and a portrait orientation, on the CPU as
+ * before. A frame's lines drawn on the GPU go to the GPU at the frame end, and reach the frame buffer without the
+ * caller waiting for them: with the renderer before onFrame; without it when the host calls a barrier
+ * (EveDrawingBarrier, EveFramesBarrier) or at the latest when the third frame after it goes to the GPU. A host without the
+ * renderer that reads whole frames calls EveDrawingBarrier first; one that shows a frame stopped inside it, with the
+ * renderer or without, too (it puts the lines drawn so far there).
+ * The handles, REG_TAG and the touch's tag are as the CPU's drawing leaves them; the line costs of the lines drawn
+ * on the GPU are not measured (EveGetLineCost and the frame metrics read valid = 0, as for a frame left undrawn).
+ * With EveSetAsyncDrawing on, the renderer thread drives the GPU. A host setting, not chip state (never saved).
+ * The first call looks for the device (once per process, tens of milliseconds); the device for the drawing is made on
+ * a thread of its own from the first lines on, and the CPU draws until it is there.
+ * Returns 1 when on; 0 when off or not available (EveLastError says why). Later the CPU takes over by itself: a device
+ * that cannot be made, a GPU call that fails, a frame the GPU does not finish in time (the reason in
+ * EveGetGpuDrawingStats' `failure`). */
+int EveSetGpuDrawing(EveChip* chip, int on);
+typedef struct EveGpuDrawingStats
+{
+    char device[256];     /* the GPU's name ("" before it drew) */
+    uint64_t lines;       /* lines drawn on the GPU */
+    uint64_t dispatches;  /* runs of lines */
+    uint64_t submissions; /* command buffers submitted (a frame end, the frame buffer changing, a full staging area) */
+    uint64_t pages;       /* 4 KB pages of RAM_G sent */
+    uint64_t linesRead;   /* lines whose pixels changed, read back */
+    uint64_t waitNs;      /* waiting for the GPU (wall time) */
+    char failure[256];    /* "" while the GPU draws or its device is being made; else why the CPU draws instead: the
+                             device could not be made, a GPU call failed or the GPU did not finish a frame in time (the lines of
+                             the frames then on the GPU keep the frame buffer's pixels until the CPU draws them). Not
+                             tried again until the host sets EveSetGpuDrawing again */
+} EveGpuDrawingStats;
+/* What the GPU drew since the chip was created. Never waits for the renderer: its counts are as of the last operation
+   it finished, exact once it is idle (after a barrier). 1 when GPU drawing is on (also after a failure: see
+   `failure`) */
+int EveGetGpuDrawingStats(const EveChip* chip, EveGpuDrawingStats* out);
 /* The frame in flight: visible lines the scan has passed so far, as of the last catch-up
  * (EveSetOutput catches up). Lines 0..n-1 of EveGetLineCost belong to this frame: valid
  * when drawn and measured, not valid when passed without drawing; lines from n on still

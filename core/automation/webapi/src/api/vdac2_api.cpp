@@ -143,6 +143,19 @@ void sendMetrics(EmulatorContext* context, bool withLines, bool inFlight,
                 host["max_line_ns"].append(ns);
         }
     }
+    {
+        // The drawing on the GPU ([VDAC2] FtGpu): not chip state
+        Json::Value& gpu = body["gpu"];
+        gpu["wanted"] = m.gpu.wanted;
+        gpu["on"] = m.gpu.on;
+        gpu["device"] = m.gpu.device;
+        gpu["lines"] = static_cast<Json::UInt64>(m.gpu.lines);
+        gpu["lines_read"] = static_cast<Json::UInt64>(m.gpu.linesRead);
+        gpu["pages"] = static_cast<Json::UInt64>(m.gpu.pages);
+        gpu["submissions"] = static_cast<Json::UInt64>(m.gpu.submissions);
+        gpu["wait_ms"] = static_cast<double>(m.gpu.waitNs) / 1e6;
+        gpu["why"] = m.gpu.why;
+    }
     if (inFlight)
     {
         Json::Value& flight = body["in_flight"];

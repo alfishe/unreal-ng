@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -795,6 +796,19 @@ struct LineWorkersDelete
 // Fewer lines due than this: drawn on the calling thread (waking the workers costs more)
 constexpr uint32_t kParallelMinLines = 8;
 
+// Lines drawn by a GPU (EveSetGpuDrawing, eve-gpu.h)
+struct GpuDrawing; // eve-gpu.cpp
+struct GpuDrawingDelete
+{
+    void operator()(GpuDrawing* gpu) const;
+};
+// The device for them being made on a thread of its own (eve-gpu.cpp); deleting it waits for that thread
+struct GpuOpening;
+struct GpuOpeningDelete
+{
+    void operator()(GpuOpening* opening) const;
+};
+
 } // namespace EveLib
 
 // --- The chip context (one allocation in EveCreate) -------------------------------------
@@ -951,6 +965,16 @@ struct EveChip
     uint32_t parallelMinLines = EveLib::kParallelMinLines;
     uint64_t parallelLines = 0;                     // lines that went to a parallel batch (tests)
     std::unique_ptr<EveLib::LineWorkers, EveLib::LineWorkersDelete> lineWorkers;
+    // Lines drawn by a GPU (EveSetGpuDrawing): the host's setting, the device of the thread that draws (made on a
+    // thread of its own from its first lines on, the CPU drawing until it is there; a renderer's shadow has its own),
+    // a device that could not be made (not tried again until the host sets it again) and why, lines of the frame in
+    // flight drawn there (their costs are not measured)
+    bool gpuDrawing = false;
+    std::unique_ptr<EveLib::GpuDrawing, EveLib::GpuDrawingDelete> gpu;
+    std::unique_ptr<EveLib::GpuOpening, EveLib::GpuOpeningDelete> gpuOpening;
+    bool gpuFailed = false;
+    std::string gpuFailure;
+    bool gpuLinesInFrame = false;
     std::unique_ptr<uint8_t[]> probeColor;   // the same for EveProbePixel
     std::unique_ptr<uint8_t[]> probeStencil;
     std::unique_ptr<uint8_t[]> probeTag;
@@ -988,6 +1012,9 @@ struct EveChip
     std::vector<EveLib::TouchLook>* touchLooks = nullptr;
     std::unique_ptr<EveLib::AsyncDrawing, EveLib::AsyncDrawingDelete> async;
     std::shared_ptr<EveLib::HostDrawStats> hostStats; // EveGetHostDrawStats (EveCreate; the shadow shares it)
+    // EveSetThreadStart: called on every thread the chip starts (the renderer's shadow has the owner's)
+    EveThreadStartCallback threadStart = nullptr;
+    void* threadStartUser = nullptr;
 };
 
 namespace EveLib
@@ -1193,6 +1220,12 @@ void AsyncTakeDrawingState(EveChip& chip, bool metrics);
 void AsyncWait(const EveChip& chip);
 // The chip whose drawing state (handles, line costs, metrics, kept lines) is current: the shadow after a wait
 const EveChip& DrawingChip(const EveChip& chip);
+// The renderer's lines queued for the GPU into the frame buffer (EveSetOutput with another buffer, EveSetGpuDrawing off):
+// waits for the renderer (no-op off)
+void AsyncFlushGpu(EveChip& chip);
+// The renderer's GPU statistics added to `out` without waiting for it: its shadow's as they are when it is idle, else
+// as of the last operation it finished (false: the renderer was never on)
+bool AsyncAddGpuStats(const EveChip& chip, EveGpuDrawingStats& out);
 // The renderer has not yet taken this thread's handles and context (metrics: its metrics block), handed on by
 // AsyncTakeDrawingState with the next operation: until then this thread's copy is the drawing's state
 bool AsyncDrawingStatePending(const EveChip& chip, bool metrics);
