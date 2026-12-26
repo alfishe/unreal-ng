@@ -5,6 +5,8 @@
 #include <algorithm>
 
 #include "vdac4espstate.h"
+#include "debugger/waits/pollmonitor.h"
+#include "emulator/emulatorcontext.h"
 
 namespace
 {
@@ -48,6 +50,11 @@ void Vdac4EspSpi::select(bool selected)
             if (_send.queued && !_send.done)
                 _send.done = true;
             break;
+        case kCmdReadBuffer:
+            // The wait accounting: a marker polled (the answer's 3C at 0, the pending A5 / 5A at 60)
+            if (_pollContext && _pollContext->pPollMonitor && _byteIndex > kDataStart) [[unlikely]]
+                ReportPollRead(*_pollContext, PollSource::Vdac4Link, _address, _firstRead);
+            break;
         default:
             break;
     }
@@ -83,7 +90,12 @@ uint8_t Vdac4EspSpi::exchange(uint8_t mosi)
             _buffer[(_address + data) % kBufferSize] = mosi;
             return kIdleMiso;
         case kCmdReadBuffer:
-            return _buffer[(_address + data) % kBufferSize];
+        {
+            const uint8_t value = _buffer[(_address + data) % kBufferSize];
+            if (data == 0)
+                _firstRead = value;
+            return value;
+        }
         case kCmdWriteDma:
             if (_receive.queued && !_receive.done && _receive.position < _receive.length)
                 _receive.data[_receive.position++] = mosi;

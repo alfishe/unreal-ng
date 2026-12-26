@@ -16,6 +16,7 @@ profile, run the program, read the report. No TTD recording, no L1 build, no cod
 - [What is counted](#what-is-counted)
 - [Routines without a map](#routines-without-a-map)
 - [Attribution notes](#attribution-notes)
+- [DRAM and the cache (TS-Conf)](#dram-and-the-cache-ts-conf)
 - [Marks and windows](#marks-and-windows)
 - [The per-frame series](#the-per-frame-series)
 - [Operations](#operations)
@@ -116,6 +117,46 @@ Each report row carries what the rules above did for that routine, so a share th
 | `patched_returns` | returns to an address other than the one pushed |
 | `notes` | the same as text, only when one is non-zero |
 
+## DRAM and the cache (TS-Conf)
+
+On a machine with a CPU cache in front of its DRAM (TS-Conf: 256 one-word entries, `CACHE_CONFIG` per window), each
+executed byte also carries the DRAM reads, the DRAM writes and the cache hits of its executions: what the cache saved
+and where it missed, without working it out from the T-states. The memory model counts them
+(`Memory::GetCpuDramCounters`, `TsConfMemory`: a RAM read is a DRAM read, a miss or a window with the cache off, or a
+hit; a RAM write is a DRAM write; ROM is neither), the profile books their deltas at each instruction start to the
+instruction before, as it books the T-states. A halted CPU's fetches run in one go count as the reads would
+(`TsConfMemory::CountIdleFetches`). An interrupt's two stack writes go to the instruction it interrupted (the
+acknowledge T-states go to the handler). Other machines have no such counters and show none of this.
+
+```text
+cpuprofile start reset
+run frames 100
+cpuprofile report 6
+cpuprofile export instructions
+```
+
+R-Type on the VDAC2 card, 14 MHz, 100 frames in the game:
+
+```text
+CPU profile since the start: 100 frame(s), 28672003 T, 366 routine(s) found
+DRAM: 1637245 read(s), 565252 write(s), 3968710 cache hit(s) (70.8% of the RAM reads)
+...
+CPU profile instructions: 18217, 28672003 T
+DRAM: 1637245 read(s), 565252 write(s), 3968710 cache hit(s) (70.8% of the RAM reads)
+  addr   page      code          count        T-states   share     T/x   DRAM r      w    hits  label
+  $C1F1  RAM 12    ED78           7427           91182    0.3%    12.3     0.14   0.00    1.86
+  $C1F5  RAM 12    20F7           7427           85819    0.3%    11.6     0.09   0.00    1.91
+  $D7AB  RAM 12    EDB0           3840           80361    0.3%    20.9     0.27   1.00    2.73
+  ...
+  $DC3A  RAM 12    7E             6258           62784    0.2%    10.0     1.01   0.00    0.99
+```
+
+The columns after `T/x` are per execution: `LD A,(HL)` at `$DC3A` reads its operand from DRAM every time (its fetch
+hits); the `LDIR` at `$D7AB` writes once per iteration, and 0.27 of its three reads an iteration (two fetches, the
+byte) go to DRAM. `IN A,(C)` / `JR NZ` at `$C1F1` are the DMA poll loop [waits](waits.md) finds. The `json` export carries
+the counts (`dram_reads, dram_writes, cache_hits` after L1's seven columns, named in `instruction_columns`); `report`
+and `status` the window's and the profile's totals.
+
 ## Marks and windows
 
 The counters are cumulative from `start` (or `reset`). `mark <name>` copies them as a baseline (at most 8; a mark of
@@ -143,10 +184,10 @@ writer could not keep up with count in `frames_lost`. Each routine is introduced
 | `stop` | | the status |
 | `reset` | | the status (a fresh window, marks dropped) |
 | `mark` | `name`, `drop` | the status; 404 dropping an unknown mark, 409 past 8 |
-| `status` | | `active, settings, start_frame, frames, tstates, instructions, acknowledges, acknowledge_tstates, discontinuities, stack_overflows, routine_overflows, frame_tstates, pages, routines, depth, frames_kept, frames_streamed, frames_lost, marks` |
-| `report` | `since` (a mark), `top` (24), `sort` (self, inclusive, calls), `callers` (true), `beam` | the status plus `window {frames, tstates, instructions, acknowledges, acknowledge_tstates}` and `routines [{id, name, entry, page, page_name, kinds, self, inclusive, self_permille, inclusive_permille, calls, rsts, interrupts, dispatches_in, jump_ins, dispatches_out, abandoned, patched_returns, max_depth, on_stack, notes, callers [{id, name, entries}], callers_more, beam}]` |
+| `status` | | `active, settings, start_frame, frames, tstates, instructions, acknowledges, acknowledge_tstates, discontinuities, stack_overflows, routine_overflows, frame_tstates, pages, routines, depth, frames_kept, frames_streamed, frames_lost, marks`; on TS-Conf `dram_reads, dram_writes, cache_hits` |
+| `report` | `since` (a mark), `top` (24), `sort` (self, inclusive, calls), `callers` (true), `beam` | the status plus `window {frames, tstates, instructions, acknowledges, acknowledge_tstates}` (on TS-Conf with `dram_reads, dram_writes, cache_hits`) and `routines [{id, name, entry, page, page_name, kinds, self, inclusive, self_permille, inclusive_permille, calls, rsts, interrupts, dispatches_in, jump_ins, dispatches_out, abandoned, patched_returns, max_depth, on_stack, notes, callers [{id, name, entries}], callers_more, beam}]` |
 | `frames` | `last` (50), `top` (8) | `frames [{frame, tstates, active, routines [[id, self, inclusive]]}]`, `names {id: name}`; 409 with the series off |
-| `export` | `format` (kit, json, entries, sym, ann, folded, speedscope), `path`, `since` | `format, routines, instructions, bytes` and `path` or `content` |
+| `export` | `format` (kit, json, instructions, entries, sym, ann, folded, speedscope), `path`, `since` | `format, routines, instructions, bytes` and `path` or `content` |
 
 Every answer has `text`, the lines the CLI prints. Refusals: 400 a bad option or value, 404 an unknown mark, 409 not
 possible now, 503 no debug manager.
@@ -156,7 +197,8 @@ possible now, 503 no debug manager.
 | Format | Content |
 |:--|:--|
 | `kit` | the subset of L1's `l1.json` the case kit's figure scripts read (`kit/fig_budget.py`): `replay {first_frame, last_frame, frames, instructions, tstates, interrupts, acknowledge_tstates, frame_tstates}`, `pages`, `routines [{entry, page, name, kinds, profile {tstates, tstates_inclusive, tstates_permille, entries, ...}}]`, `instructions [["$ADDR", page, code, class, count, tstates, smc]]` (code: the instruction's bytes now; class `halt` or empty; smc false) |
-| `json` | the same document with `format: "unreal-ng cpu profile"` |
+| `json` | the same document with `format: "unreal-ng cpu profile"`; on TS-Conf each instruction row adds `dram_reads, dram_writes, cache_hits`, `instruction_columns` names the ten columns and `replay` has the window's totals |
+| `instructions` | text: every executed instruction, most T-states first: address, page, code, executions, T-states, share, T-states per execution, on TS-Conf the DRAM reads, writes and cache hits per execution, and the label of its page. The answer's text is the content |
 | `entries` | the routine entries found: `{entry, page, page_name, name, kinds, calls, rsts, interrupts, dispatches_in, jump_ins, callers [{entry, page, entries}]}` |
 | `sym` | `name = $ADDR ; page, kinds, entries` lines |
 | `ann` | an `.ann` seed: `$ADDR c name ; page, kinds, entries` lines |
@@ -181,6 +223,10 @@ stretch runs in one go). A frame record costs ~1 µs, a mark 10-20 µs. Memory: 
 routine, the ring. Paths: off, one predictable branch per CALL / RST / RET / interrupt (none per instruction, not
 measurable); on, one hash lookup per push and one add per self booking, +0.05-0.31 % of a profiled frame (measured in
 [03 §6.1](../../inprogress/2026-12-10-inspeccy-borrowings/03-span-statistics.md#61-implementation-step-10-2026-12-11)).
+
+DRAM columns (TS-Conf): the memory model counts on every CPU RAM access whether a profile runs or not (one add, next
+to the DRAM budget's own); on, the profile adds one test and three adds an instruction and 384 KiB per executed page
+(the A/B in [the plan](../../inprogress/2026-12-25-vdac-debug/README.md#6-ts-conf-cache-misses)).
 
 ## Threads and other subsystems
 

@@ -330,6 +330,53 @@ TEST_F(WD1793_Ports_Test, Beta128_Status_INTRQ)
     EXPECT_EQ(_fdc->getTrackRegister(), 0);
 }
 
+/// RESTORE is a SEEK to track 0 on the chip: it loads TR with FF and DR with 00 first (FD1793 die model, word 052),
+/// so DR reads 00 after it, from another track and from track 0 alike
+TEST_F(WD1793_Ports_Test, RestoreLeavesTheDataRegisterAtZero)
+{
+    _fdc->portDeviceOutMethod(WD1793::PORT_7F, 3);
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x10);  // SEEK 3: the head off track 0
+    RunUntilNotBusy();
+    ASSERT_EQ(_fdc->getDrive()->getTrack(), 3);
+
+    for (const char* from : {"track 3", "track 0"})
+    {
+        _fdc->portDeviceOutMethod(WD1793::PORT_7F, 0x5A);
+        _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x00);  // RESTORE
+        RunUntilNotBusy();
+        ASSERT_FALSE(Busy()) << from;
+        EXPECT_EQ(_fdc->getDrive()->getTrack(), 0) << from;
+        EXPECT_EQ(_fdc->getTrackRegister(), 0) << from;
+        EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_7F), 0x00) << "RESTORE from " << from;
+    }
+}
+
+/// Force Interrupt with I3 (D8): the chip sets INTRQ again every F1 period, so a status read does not clear it; the
+/// next command write does, any command, not only D0 (FD1793 die model). A status read cleared it at once
+TEST_F(WD1793_Ports_Test, AnImmediateInterruptOutlastsStatusReads)
+{
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD8);
+    ASSERT_TRUE(Intrq());
+    for (int read = 0; read < 3; read++)
+    {
+        _fdc->portDeviceInMethod(WD1793::PORT_1F);
+        Advance(100);
+        EXPECT_TRUE(Intrq()) << "after status read " << read;
+    }
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);
+    EXPECT_FALSE(Intrq()) << "the next command clears it, D0 sets none";
+
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD8);
+    ASSERT_TRUE(Intrq());
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE
+    EXPECT_FALSE(Intrq()) << "any command write clears it";
+    RunUntilNotBusy();
+    ASSERT_FALSE(Busy());
+    EXPECT_TRUE(Intrq()) << "the RESTORE's own completion";
+    _fdc->portDeviceInMethod(WD1793::PORT_1F);
+    EXPECT_FALSE(Intrq()) << "which a status read clears";
+}
+
 /// The head moves by step pulses only; the track register is the controller's
 /// belief. A SEEK to where the track register already says the head is issues
 /// no step, whatever the real position (TR-DOS keeps TR = n with the head at
@@ -603,6 +650,45 @@ TEST_F(WD1793_Ports_Test, AByteWrittenServesDrqInTheStatus)
     EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F) & 0x7F, 0);
     EXPECT_EQ(written, 256);
     EXPECT_EQ(drqLeft, 0) << "each byte written served the request";
+}
+
+// A Force Interrupt during a Type II / III command clears BUSY and leaves the other status bits, in that command's
+// layout (FD1793 die model): bit 1 stays the DRQ of the byte waiting in the data register, bit 2 Lost Data. With no
+// command running it gives the Type I layout. The emulator switched to the Type I layout and dropped DRQ: after a
+// D0 that cut a READ SECTOR short, bit 2 read as track 0 and the waiting byte's DRQ was gone
+TEST_F(WD1793_Ports_Test, AForceInterruptDuringAReadKeepsTheReadsStatus)
+{
+    DiskImage::Track* track = _disk->getTrackForCylinderAndSide(0, 0);
+    track->formatTrack(0, 0, DiskImage::TrackFormatSpec::trdos());
+
+    _fdc->portDeviceOutMethod(0xFF, 0x3C);             // drive A, side 0
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE: the head on track 0, TR00 active
+    RunUntilNotBusy();
+    ASSERT_FALSE(Busy());
+
+    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 1);
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);  // READ SECTOR 1
+    for (uint64_t spent = 0; spent < 2 * Z80_FREQUENCY && !Drq(); spent += 10)
+        Advance(10);
+    ASSERT_TRUE(Drq()) << "the first byte is waiting";
+
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);  // Force Interrupt, no interrupt
+    EXPECT_FALSE(Busy());
+    EXPECT_TRUE(Drq()) << "the waiting byte keeps its request";
+    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F), WD1793::WDS_DRQ)
+        << "the READ SECTOR layout: DRQ in bit 1, no Lost Data (not track 0) in bit 2";
+
+    _fdc->portDeviceInMethod(WD1793::PORT_7F);  // the CPU takes the byte
+    EXPECT_FALSE(Drq());
+    for (uint64_t spent = 0; spent < Z80_FREQUENCY / FDD_RPS + 1000; spent += 50)
+    {
+        Advance(50);
+        ASSERT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F), 0) << "an index pulse is no DRQ in this layout";
+    }
+
+    // With no command running, Force Interrupt gives the Type I layout: track 0 in bit 2
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);
+    EXPECT_NE(_fdc->portDeviceInMethod(WD1793::PORT_1F) & WD1793::WDS_TRK00, 0);
 }
 
 TEST_F(WD1793_Ports_Test, TheTrackRegisterHoldsAnyByteForIdFieldsOfAnyCylinder)

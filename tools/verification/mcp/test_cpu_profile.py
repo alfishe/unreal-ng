@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """analyze_performance cpuprofile: the CPU time profile of a small CALL loop as an agent reads it (the routine found
-without labels and its share in the text, a mark, the per-frame series, the kit export), and the refusals"""
+without labels and its share in the text, a mark, the per-frame series, the kit export), the refusals, and on TS-Conf
+the DRAM reads, writes and cache hits per instruction"""
 
 import json
 import re
@@ -89,6 +90,30 @@ def test_stop_and_refusals(s):
     expect(r.structured['frames'] == 2, 'a stop closes the last frame: two frames run, two in the window', r.structured)
     r = profile(s, 'frames', last=1)
     expect(len(r.structured['frames']) == 1, 'the series stays readable after stop', r.structured)
+
+
+def test_tsconf_dram_per_instruction(s):
+    """TS-Conf: the cache's DRAM reads, writes and hits per executed instruction, in the report and the instructions
+    table. DI; CACHE_CONFIG = 4 (W2 cached); loop: LD A,($C000) (W3, not cached); LD ($C002),A; JR loop"""
+    s.fresh_machine('TSL')
+    s.call('control_execution', {'action': 'pause'})
+    s.call('memory_access', {'action': 'write', 'address': '0x8000',
+                             'hex': 'F3 01 AF 2B 3E 04 ED 79 3A 00 C0 32 02 C0 18 F8'})
+    s.call('invoke_api', {'method': 'PUT', 'path': '/api/v1/emulator/{id}/registers/pc', 'body': {'value': 0x8000}})
+    s.call('control_execution', {'action': 'step_n', 'count': 7})  # the setup and one pass (fills the cache)
+    profile(s, 'start', reset=True)
+    s.call('control_execution', {'action': 'run_frames', 'frames': 2})
+    r = profile(s, 'report', top=3)
+    expect(re.search(r'^DRAM: \d+ read\(s\), \d+ write\(s\), \d+ cache hit\(s\)', r.text, re.M),
+           'the window\'s DRAM line in the report', r.text)
+    window = r.structured['window']
+    expect(window['cache_hits'] > window['dram_reads'] > 0, 'the fetches hit, the W3 loads miss', window)
+    r = profile(s, 'export', format='instructions')
+    row = re.search(r'^  \$8008 .* 1\.00   0\.00    3\.00', r.text, re.M)
+    expect(row, 'LD A,($C000): one DRAM read (the operand), three hits (its fetches) an execution', r.text[:1500])
+    row = re.search(r'^  \$800B .* 0\.00   1\.00    3\.00', r.text, re.M)
+    expect(row, 'LD ($C002),A: one DRAM write, three hits', r.text[:1500])
+    profile(s, 'stop')
 
 
 if __name__ == '__main__':

@@ -23,6 +23,7 @@
 #include "emulator/memory/tsconf/tsconfmemory.h"
 #include "emulator/io/rtc/ds12887.h"
 #include "emulator/ports/portdecoder.h"
+#include "debugger/waits/pollmonitor.h"
 #include "emulator/video/videocontroller.h"
 #include "emulator/video/zx/screenzx.h"
 #include "3rdparty/message-center/messagecenter.h"
@@ -1207,6 +1208,17 @@ void Core::AdjustFrameCounters()
     _state->frame_counter++;
     _state->cpu_t_states += scaledFrame;
     PublishBoundaryFrame();
+
+    // Frame cost rollup (GET /frame_cost): active = budget - halted. A halted fetch that crosses the frame end is
+    // booked whole to the frame it started in
+    const uint32_t halted = std::min(_state->tstates_halted_current, scaledFrame);
+    _state->tstates_halted_last = halted;
+    _state->tstates_halted_total += halted;
+    _state->tstates_frame_total += scaledFrame;
+    _state->frame_cost_frames++;
+    _state->tstates_halted_current = 0;
+    if (PollMonitor* polls = _context->pPollMonitor) [[unlikely]]
+        polls->FrameEnd(scaledFrame);  // the wait accounting's frame rollup
 
     // Re-adjust Core frame t-state counter and interrupt position
     _z80->t -= scaledFrame;

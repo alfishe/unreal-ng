@@ -55,7 +55,9 @@
     paths["/api/v1/emulator/{id}/frame_cost"]["get"]["tags"].append("Profiler Commands");
     paths["/api/v1/emulator/{id}/frame_cost"]["get"]["description"] =
         "Per-frame accounting of active vs halted t-states (HALT bus time is rolled "
-        "up per frame). Useful to quantify demo/game CPU load without a full profiler run.";
+        "up per frame). Useful to quantify demo/game CPU load without a full profiler run. frame_tstates is the "
+        "budget at the current CPU clock (cpu_hz); frame_seconds is the frame's length in time (the base clock's "
+        "T-states of a frame / base_cpu_hz), whatever turbo the CPU runs at.";
     paths["/api/v1/emulator/{id}/frame_cost"]["get"]["parameters"][0]["name"] = "id";
     paths["/api/v1/emulator/{id}/frame_cost"]["get"]["parameters"][0]["in"] = "path";
     paths["/api/v1/emulator/{id}/frame_cost"]["get"]["parameters"][0]["required"] = true;

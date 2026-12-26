@@ -63,6 +63,16 @@ struct MemoryPageDescriptor
 //  Write callback - to MemoryWrite data into memory cell (byte)
 typedef uint8_t (Memory::*MemoryReadCallback)(uint16_t addr, bool isExecution);
 typedef void (Memory::*MemoryWriteCallback)(uint16_t addr, uint8_t val);
+/// A CPU cache's DRAM accounting (TS-Conf): the CPU's RAM accesses that took a DRAM cycle and the reads the cache
+/// answered, monotonic over the machine's life (never reset, not saved). The CPU profile books their deltas per
+/// instruction (cpu-profile.md, "DRAM and the cache")
+struct CpuDramCounters
+{
+    uint64_t reads = 0;   ///< CPU RAM reads that took a DRAM cycle (a miss, or a window with the cache off)
+    uint64_t writes = 0;  ///< CPU RAM writes (each one a DRAM cycle)
+    uint64_t hits = 0;    ///< CPU RAM reads the cache answered (no DRAM cycle)
+};
+
 struct MemoryInterface
 {
     MemoryInterface() = delete;                        // Disable default constructor. C++ 11 feature
@@ -494,6 +504,8 @@ public:
         (void)addr;
         return true;
     }
+    /// The model's DRAM accounting (a CPU cache in front of DRAM: TS-Conf); null for a machine without one
+    virtual const CpuDramCounters* GetCpuDramCounters() const { return nullptr; }
     virtual uint8_t MemoryReadDebug(uint16_t addr, bool isExecution);
     void MemoryWriteFast(uint16_t addr, uint8_t value);
     void MemoryWriteDebug(uint16_t addr, uint8_t value);
