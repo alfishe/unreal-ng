@@ -146,7 +146,10 @@ tells them apart: the AY returns `#05`, the YM `#55`.
   TTD state carries it as bit 4 of the register byte. The TurboSound `#FF` / `#FE` chip switch therefore leaves the
   picked chip deselected until a register select, as two real chips on one bus do. The ZX Next and Pentagon 2666
   front ends keep their own FPGA decode (`nextaudio.cpp`, `p2666audio.cpp`).
-- The read-back masks are not modeled yet: reads return all 8 bits on both chip models.
+- The read-back masks follow the chip model (`readRegisterOnBus`): `AYChipModel::AY8910` reads the unused bits as 0,
+  `YM2149` (also the YM2203's SSG half) returns all 8. The register file keeps the written byte either way (what the
+  debugger and snapshots show); only the bus read masks. The Pentagon 2666 front end keeps its own masked read
+  (`p2666audio.cpp`, from its FPGA source).
 
 ---
 

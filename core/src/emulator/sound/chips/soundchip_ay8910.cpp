@@ -517,7 +517,15 @@ uint8_t SoundChip_AY8910::readRegisterOnBus(uint8_t regAddr) const
         return 0xFF;
 
     if (regAddr < AY_PORTA)
-        return _registers[regAddr];
+    {
+        // The AY-3-8910 stores only the implemented bits: the others read 0 (AY die model; MAME, tested on hardware).
+        // The YM2149 (and the YM2203's SSG) keeps all 8 bits and returns them (MAME: "no anomaly"; the ZX Next's
+        // ym2149.vhd masks in AY mode only). docs/sound/ay-8910-emulation.md, "Register Select and Read-Back"
+        static constexpr uint8_t kAyImplementedBits[AY_PORTA] = {0xFF, 0x0F, 0xFF, 0x0F, 0xFF, 0x0F, 0x1F,
+                                                                 0xFF, 0x1F, 0x1F, 0x1F, 0xFF, 0xFF, 0x0F};
+        const uint8_t value = _registers[regAddr];
+        return _chipModel == AYChipModel::AY8910 ? static_cast<uint8_t>(value & kAyImplementedBits[regAddr]) : value;
+    }
 
     // I/O ports. R7 bit 6 = 1 makes port A (R14) an output, bit 7 = 1 port B (R15); 0 = input:
     // an input reads its pins (pulled up), an output its latch

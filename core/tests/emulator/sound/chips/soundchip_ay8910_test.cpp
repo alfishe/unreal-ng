@@ -274,7 +274,9 @@ TEST_F(SoundChip_AY8910_Test, OutputPortReadsItsLatchInputPortReadsPins)
     EXPECT_EQ(chip.readRegister(AY_PORTA), 0x5A);
     EXPECT_EQ(chip.readRegister(AY_PORTB), 0x81);
 
-    // Every other register reads back unchanged through the bus, whatever the port directions
+    // Every other register reads back through the bus whatever the port directions (the AY's unused bits as 0: see
+    // UnusedRegisterBitsReadZeroOnTheAyAndAsWrittenOnTheYm)
+    chip.setChipModel(AYChipModel::YM2149);
     for (uint8_t reg = 0; reg < AY_PORTA; reg++)
     {
         const uint8_t value = static_cast<uint8_t>(0x10 + reg);
@@ -282,6 +284,40 @@ TEST_F(SoundChip_AY8910_Test, OutputPortReadsItsLatchInputPortReadsPins)
         EXPECT_EQ(chip.readRegisterOnBus(reg), value) << "R" << int(reg);
     }
     EXPECT_EQ(chip.readRegisterOnBus(0x10), 0xFF) << "no register 16";
+}
+
+// The AY-3-8910 has no storage for a register's unimplemented bits: they read 0 (AY die model over R0-R15; MAME,
+// tested on hardware). The YM2149 keeps all 8 bits and returns them. So the usual detect (R1 = #05) finds both, and
+// R1 = #55 tells them apart
+TEST_F(SoundChip_AY8910_Test, UnusedRegisterBitsReadZeroOnTheAyAndAsWrittenOnTheYm)
+{
+    SoundChip_AY8910& chip = *_soundChip;
+    chip.reset();
+    chip.writeRegister(AY_MIXER_CONTROL, 0xFF);  // both ports outputs: R14 / R15 read their latches
+
+    // What the die model reads after writing #FF to each register
+    static constexpr uint8_t kAyReadsAfterFF[16] = {0xFF, 0x0F, 0xFF, 0x0F, 0xFF, 0x0F, 0x1F, 0xFF,
+                                                    0x1F, 0x1F, 0x1F, 0xFF, 0xFF, 0x0F, 0xFF, 0xFF};
+    for (AYChipModel model : {AYChipModel::AY8910, AYChipModel::YM2149})
+    {
+        chip.setChipModel(model);
+        const bool ay = model == AYChipModel::AY8910;
+        SCOPED_TRACE(ay ? "AY-3-8910" : "YM2149");
+        for (uint8_t reg = 0; reg < 16; reg++)
+        {
+            chip.portDeviceOutMethod(0xFFFD, reg);
+            chip.portDeviceOutMethod(0xBFFD, 0xFF);
+            chip.portDeviceOutMethod(0xFFFD, reg);
+            EXPECT_EQ(chip.portDeviceInMethod(0xFFFD), ay ? kAyReadsAfterFF[reg] : 0xFF) << "R" << int(reg);
+        }
+        EXPECT_EQ(chip.readRegister(AY_A_COARSE), 0xFF) << "the register file keeps the byte; only the bus read masks";
+
+        chip.portDeviceOutMethod(0xFFFD, AY_A_COARSE);
+        chip.portDeviceOutMethod(0xBFFD, 0x05);
+        EXPECT_EQ(chip.portDeviceInMethod(0xFFFD), 0x05) << "the detect routine finds either chip";
+        chip.portDeviceOutMethod(0xBFFD, 0x55);
+        EXPECT_EQ(chip.portDeviceInMethod(0xFFFD), ay ? 0x05 : 0x55) << "the high nibble of R1 tells AY from YM";
+    }
 }
 
 // DA7-DA4 of a select are a chip select: any of them set deselects the chip, which then floats the bus and drops data
