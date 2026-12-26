@@ -19,6 +19,7 @@
 #include <debugger/analyzers/profile/profilecontrol.h>
 #include <debugger/analyzers/peephole/peepholecontrol.h>
 #include <debugger/interrupts/irqcontrol.h>
+#include <debugger/waits/waitscontrol.h>
 #include <debugger/invariants/invariantcontrol.h>
 #include <debugger/analyzers/sectiontimer/sectiontimeranalyzer.h>
 #include <debugger/debugmanager.h>
@@ -741,6 +742,19 @@ void CLIProcessor::HandleFrameCost(const ClientSession& session, const std::vect
        << NEWLINE;
     ss << "    Active:   " << lastActive << " (" << (frameBudget ? lastActive * 100.0 / frameBudget : 0.0) << "%)"
        << NEWLINE;
+    // The wait accounting while it is on (waits start): the poll loops' part of the active time
+    const StateNode waitsNode = waits::FrameCostNode(*emulator);
+    if (waitsNode.kind == StateNode::Kind::Object)
+    {
+        uint64_t wait = 0;
+        for (const auto& [key, value] : waitsNode.members)
+            if (key == "last_frame_wait_tstates")
+                wait = std::min<uint64_t>(static_cast<uint64_t>(value.i), lastActive);
+        ss << "    Wait:     " << wait << " (" << (frameBudget ? wait * 100.0 / frameBudget : 0.0) << "%, polling)"
+           << NEWLINE;
+        ss << "    Work:     " << lastActive - wait << " (" << (frameBudget ? (lastActive - wait) * 100.0 / frameBudget : 0.0)
+           << "%)" << NEWLINE;
+    }
     ss << "  Session (" << frames << " frames):" << NEWLINE;
     ss << "    Total:    " << state.tstates_frame_total << " t-states" << NEWLINE;
     ss << "    Halted:   " << totalHalted << " (" << (state.tstates_frame_total ? totalHalted * 100.0 / state.tstates_frame_total : 0.0)
@@ -986,6 +1000,52 @@ void CLIProcessor::HandleIrq(const ClientSession& session, const std::vector<std
         options[words[i].substr(0, eq)] = words[i].substr(eq + 1);
     }
     const irq::Reply reply = irq::Execute(*emulator, op, options);
+    if (json)
+    {
+        session.SendResponse(StateNodeToJsonText(reply.ToValue()) + NEWLINE);
+        return;
+    }
+    session.SendResponse((reply.Ok() ? reply.text : "Error: " + reply.message) + NEWLINE);
+}
+
+// HandleWaits - the wait accounting through waits::Execute (waitscontrol.h): start / stop / clear / status / report
+// with name=value options; --json answers the reply
+void CLIProcessor::HandleWaits(const ClientSession& session, const std::vector<std::string>& args)
+{
+    static const char* kUsage =
+        "Usage: waits start [max_gap=T sources=ft812,tsconf,vdac4_link,port,all ports=0x27AF,0x00FE/0x00FF] | stop | "
+        "clear | status | report [top=N] [--json]";
+    auto emulator = GetSelectedEmulator(session);
+    if (!emulator)
+    {
+        session.SendResponse("No emulator selected.");
+        return;
+    }
+    std::vector<std::string> words;
+    bool json = false;
+    for (const std::string& w : args)
+        if (w == "--json")
+            json = true;
+        else
+            words.push_back(w);
+    const std::string op = words.empty() ? "status" : words[0];
+    if (op == "help")
+    {
+        session.SendResponse(std::string(kUsage) + NEWLINE);
+        return;
+    }
+    waits::Options options;
+    for (size_t i = 1; i < words.size(); ++i)
+    {
+        const size_t eq = words[i].find('=');
+        if (eq == std::string::npos || eq == 0)
+        {
+            session.SendResponse("Error: unexpected word '" + words[i] + "'" + NEWLINE + kUsage + NEWLINE);
+            return;
+        }
+        options[words[i].substr(0, eq)] = words[i].substr(eq + 1);
+    }
+    const waits::Reply reply = waits::Execute(*emulator, op, options);
     if (json)
     {
         session.SendResponse(StateNodeToJsonText(reply.ToValue()) + NEWLINE);

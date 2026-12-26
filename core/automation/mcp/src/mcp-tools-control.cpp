@@ -316,11 +316,12 @@ void RegisterControlExecution(ToolRegistry& registry)
         "address)";
     schema["properties"]["condition"]["type"] = "string";
     schema["properties"]["condition"]["description"] =
-        "For run_until / watch_add: a frame-end condition (M(x), W(x), registers, FRAME, x@prev, labels: "
-        "'M(#5C3A) < M(#5C3A)@prev'). Optional for bp_add of execution / read / write / port_in / port_out, and for "
+        "For run_until / watch_add: a frame-end condition (M(x), W(x), PM(page, offset), registers, FRAME, x@prev, "
+        "labels: 'M(#5C3A) < M(#5C3A)@prev').Optional for bp_add of execution / read / write / port_in / port_out, and for "
         "bp_condition ('' clears): stop "
         "only when this holds. Unreal language: registers (A, HL, IX, SP, A', I, R, IFF1), flags (Z, NZ, CY), M(addr) "
-        "byte, W(addr) word, the access (RD, WR, VAL, PORT, ADDR), FRAME, T, PG0-PG3, labels; == != < > <= >= && || "
+        "byte, W(addr) word, PM(page, offset) / PW(page, offset) physical RAM (16K pages), the access (RD, WR, VAL, "
+        "PORT, ADDR), FRAME, T, PG0-PG3, labels; == != < > <= >= && || "
         "! & | ^ ~ + - * / % << >>; comparisons bind tighter than & | ^; numbers decimal, hex written #FF, $FF or "
         "0xFF. Refused with the reason and its column; hit policies count only the hits where it "
         "holds (bp_list: hits = condition true, matched = every match)";

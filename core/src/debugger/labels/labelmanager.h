@@ -144,6 +144,9 @@ public:
     /// `maxBack` bytes, "+N" past it. A data label there says the map puts the address in data (a ROM's work area a
     /// program reused for its own code: 128K "STRIP2" at #5B84): no name. Constants and ports name no place: skipped.
     std::string CodeWhere(uint16_t address, uint16_t maxBack = 0xFF) const;
+    /// CodeWhere for code that ran from a known page (a PC recorded with it): only a label of that page, or of any
+    /// page of its kind (ROM below #4000, RAM above), names it; a ROM label is no name for RAM paged in at #0000
+    std::string CodeWhereOnPage(uint16_t address, bool rom, uint16_t page, uint16_t maxBack = 0xFF) const;
     /// A label that names data rather than an instruction ("data"; constants and ports name no place at all)
     static bool NamesData(const Label& label);
 

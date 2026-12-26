@@ -128,9 +128,11 @@ uint8_t TsConfMemory::CacheRead(uint16_t addr, uint8_t normal, bool& dram)
     if (_ts->cacheTag[index] == tag && ((_ts->regs[TsConfReg::CacheConfig] >> bank) & 1))
     {
         const uint16_t word = _ts->cacheWord[index];
+        _dram.hits++;
         return static_cast<uint8_t>((addr & 1) ? (word >> 8) : word);  // a hit takes no DRAM cycle
     }
     _ts->cpuAccesses++;
+    _dram.reads++;
     dram = true;
 
     // A DRAM read fills the whole word
@@ -147,6 +149,15 @@ bool TsConfMemory::ReadTakesDram(uint16_t addr) const
         return false;
     const uint8_t index = static_cast<uint8_t>(addr >> 1);
     return _ts->cacheTag[index] != CacheTag(WindowPage(bank), addr) || !((_ts->regs[TsConfReg::CacheConfig] >> bank) & 1);
+}
+
+bool TsConfMemory::CountIdleFetches(uint16_t fetch, uint32_t count)
+{
+    if (!_ts || _bank_mode[fetch >> 14] != BANK_RAM)
+        return false;  // ROM: a separate chip
+    const bool dram = ReadTakesDram(fetch);
+    (dram ? _dram.reads : _dram.hits) += count;
+    return dram;
 }
 
 /// 14 MHz: a CPU access that goes to DRAM waits for the arbiter
@@ -210,6 +221,7 @@ void TsConfMemory::AfterWrite(uint16_t addr)
     if (_ts)
     {
         _ts->cpuAccesses++;
+        _dram.writes++;
         const uint8_t index = static_cast<uint8_t>(addr >> 1);
         if (_ts->cacheTag[index] == CacheTag(WindowPage(bank), addr))
             _ts->cacheTag[index] = 0;

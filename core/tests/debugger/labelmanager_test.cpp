@@ -174,6 +174,22 @@ TEST_F(LabelManager_test, CodeWhereNamesCodeNotData)
     EXPECT_FALSE(LabelManager::NamesData(*_labelManager->GetLabelByName("SWAP")));
 }
 
+/// A PC recorded with the page it ran from: a ROM label (below #4000) is no name for RAM paged in there, a label of
+/// another page is none either; a label of any page (bank #FFFF) of the right kind is
+TEST_F(LabelManager_test, CodeWhereOnPageTakesOnlyTheLabelsOfThatPage)
+{
+    _labelManager->AddLabel("PO_TABLE", 0x0C14, UINT16_MAX, 0x0C14, "code");   // a ROM routine, any ROM page
+    _labelManager->AddLabel("Mixer", 0xC100, 12, 0x0100, "code");               // RAM page 12 at #C000
+    _labelManager->AddLabel("Main", 0x8000, UINT16_MAX, 0x8000, "code");        // RAM, any page
+
+    EXPECT_EQ(_labelManager->CodeWhereOnPage(0x0C14, true, 0), "PO_TABLE");
+    EXPECT_EQ(_labelManager->CodeWhereOnPage(0x0C14, false, 8), "") << "RAM page 8 at #0000 is not the ROM";
+    EXPECT_EQ(_labelManager->CodeWhereOnPage(0xC1F1, false, 12), "Mixer+241");
+    EXPECT_EQ(_labelManager->CodeWhereOnPage(0xC1F1, false, 13), "") << "another page at #C000";
+    EXPECT_EQ(_labelManager->CodeWhereOnPage(0x8004, false, 2), "Main+4");
+    EXPECT_EQ(_labelManager->CodeWhere(0x0C14), "PO_TABLE") << "CodeWhere goes by the address alone";
+}
+
 TEST_F(LabelManager_test, AddAndGetLabel)
 {
     // Test adding a single label

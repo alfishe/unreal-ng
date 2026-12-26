@@ -361,6 +361,20 @@ def test_run_until_stops_at_the_frame_end(s):
     expect(r.is_error, 'a condition that does not compile is refused', r.text)
 
 
+def test_run_until_reads_a_physical_page(s):
+    """PM(page, offset): the counter at 0x9000 is RAM page 2 offset 0x1000 on 48K and 128K, read by its page"""
+    counter_program(s)
+    r = s.call('control_execution', {'action': 'run_until', 'condition': 'PM(2, #1000) >= 10', 'max_frames': 100})
+    expect(r.structured.get('met') is True, 'met', r.text)
+    value = s.call('memory_access', {'action': 'read', 'address': '0x9000', 'length': 1}).text
+    expect(re.search(r'\b0A\b', value), 'the page byte is the counter (10 at the stop)', value)
+    r = s.call('control_execution', {'action': 'run_until', 'condition': 'PW(2, #1000) == M(#9000) + 256 * M(#9001)',
+                                     'max_frames': 1})
+    expect(r.structured.get('met') is True, 'PW is the word of the page', r.text)
+    r = s.call('control_execution', {'action': 'run_until', 'condition': 'PM(2) == 0'}, ok=False)
+    expect(r.is_error and 'PM(page, offset)' in r.text, 'one argument is refused with the form', r.text)
+
+
 def test_a_watch_pauses_the_running_machine(s):
     counter_program(s)
     r = s.call('control_execution', {'action': 'watch_add', 'condition': 'M(#9000) >= 30', 'label': 'thirty'})

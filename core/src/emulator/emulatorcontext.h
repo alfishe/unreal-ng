@@ -19,6 +19,7 @@
 using unreal::UUID;
 
 class Core;
+class PollMonitor;
 class Tape;
 class Emulator;
 class Joystick;
@@ -349,6 +350,11 @@ public:
     /// The machine tells its events (GSReportHostEvent: interrupts, NMI, the DivMMC automap, esxDOS calls, the DMA):
     /// set by the main CPU's breakpoint manager while an event breakpoint is active (platform-debugging P5)
     bool machineEventWatch = false;
+
+    /// The wait accounting (debugger/waits/pollmonitor.h) while it is on, else null: the status reads it counts (FT812
+    /// registers over the VDAC2 SPI, TS-Conf registers, the VDAC4 ESP link, user ports) and the frame end test it.
+    /// Owned by DebugManager; set and cleared while the CPU is held (waits::Execute)
+    PollMonitor* pPollMonitor = nullptr;
 
     /// A beam breakpoint is active on the main CPU: the machines without their own beam watch (TS-Conf's engine) look
     /// at the raster after every step (platform-debugging P6). Set by the main CPU's breakpoint manager

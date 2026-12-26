@@ -1,0 +1,136 @@
+# VDAC2 / VDAC4 debugging and profiling
+
+Status 2026-12-25 (checklist [TODO.md](TODO.md), PLAN.md #130): items 4, 3 and 6 landed on master; items 1, 2, 5 and 7 wait for eve-emu (the swap observer, the
+display list walk, the RAM_G hazard ranges and `eve-replay --png`, accepted for eve-emu main, in that order of
+priority). Owner's order: all seven items, one at a time, each with tests, quality and regression checks, committed
+to the branch after a successful iteration.
+
+## Why
+
+A game port for VDAC2 / VDAC4 (R-Type) was profiled with what the core has: the CPU profile by instruction
+([cpu-profile.md](../../emulator/analysis/cpu-profile.md)), the FT812 bus capture (`.evr`), the line budget, frame
+stepping and memory reads. That covered about 80 % of the work. The agent wrote the rest as scripts of its own on top
+of `.evr` files and screenshots. This plan moves that rest into the core, on every automation plane, so the next
+port needs none of it:
+
+| # | Missing | The agent's workaround | Value |
+|---|---|---|---|
+| 1 | FT812 display log: which list each scan shows, how long it was held, when its swap was asked for | `.evr` parsers (`evr.py`, `held.py`) | very high: every finding on stutter and waves came from it |
+| 2 | The shown list's contents: commands, vertices, translations, CALL expanded | `scroll.py`, `wave.py` | very high |
+| 3 | Waits apart from work: DMA polling, `REG_DLSWAP`, the coprocessor FIFO. `frame_cost` sees only HALT | by hand from markers | high: a wait looks like work |
+| 4 | Two builds compared at equal game progress, not equal time: `run_until` cannot read a physical page | `rate.py`, `ratecmp.py` | high |
+| 5 | A write into `RAM_G` under the list being shown | `hazard.py` | medium |
+| 6 | TS-Conf cache misses per instruction | from average T-states | medium |
+| 7 | The picture of frame N of an `.evr` (eve-replay gives hashes only) | screenshots frame by frame | convenience |
+
+## Where it goes
+
+Both boards host the chip through `EveHostCard` (`core/src/emulator/platforms/tsconf/evehostcard.h`): VDAC2 directly
+on the Z-Controller SPI, VDAC4 through the ESP's job (`Vdac4Board`). `Vdac2Control` finds the card on either
+(`PortDecoder_TSConf::GetEveCard`), so the FT812 items live there and serve both. The library (eve-emu) is the
+owner's separate repository, vendored as is except the VDAC4 profile
+([VENDORED.md](../../../core/src/3rdparty/eve-emu/VENDORED.md)): library API changes are made in eve-emu by its own
+session and vendored here, never patched in the copy.
+
+## Items
+
+### 1. Display log
+
+A ring of the FT812's display events while the log is on (off by default, a null observer when off):
+
+- **swap requested**: clock, the machine frame and T, the Z80 PC, mode (line / frame), source (host write of
+  `REG_DLSWAP` or the coprocessor's `CMD_SWAP`);
+- **swap applied**: clock, the FT812 frame and line it landed at, whether the list changed, the list's id;
+- **scan**: per FT812 frame, the list(s) it showed (two when a line swap landed mid-frame) and how many frames the
+  list has been held.
+
+Needs a swap observer in eve-emu (asked of the eve-emu session 2026-12-25: `EveSetSwapObserver`, events at
+`RequestSwap` / `ApplySwap`). The same log from an `.evr` offline in eve-replay (`--display-log`).
+
+### 2. Display list contents
+
+- **2a**: the active or pending list as the chip walks it: from word 0, `CALL` / `RETURN` / `JUMP` and `MACRO`
+  followed, up to `DISPLAY`; per step the index, the word, its text (`EveDisassemble`), the call depth and the state
+  in effect: for a vertex its final position (format and translation applied), the handle, the cell, the bitmap
+  transform and the handle's source, layout and size (a vertex inside a CALLed subroutine is where the scroll analysis
+  needs it). The walk is the library's own (`EveWalkDisplayList` over its state-only line executor, asked of the
+  eve-emu session), not a second state machine on the host that could drift from it. Every plane:
+  `Vdac2Control::GetDisplayList`, WebAPI `GET /vdac2/display_list`, MCP, CLI, Lua, Python.
+- **2b (after 1)**: the list of any logged scan: the log keeps each distinct list once (by content hash), so the list
+  shown in frame N decodes as in 2a.
+
+### 3. Wait accounting
+
+`frame_cost` splits the active time into work and waits. A wait is one poll loop: reads of one status by the same
+instruction (PC and page), no further apart than twice the loop's period (learned as the shortest interval) and
+`max_gap`, that did not change, up to the read that sees the change. The first rule (any two close reads of a status)
+counted the work between two R-Type DMAs as wait, since the next transfer's setup reads the idle `DMA_STATUS` again:
+7.1 % at `max_gap` 4096, 3.3 % at 1024; with the loop rule 3.5 % and 3.3 % (the 41 T loops at three PCs). The
+statuses: the FT812 registers (`REG_DLSWAP`, `REG_CMD_READ`,
+`REG_CMDB_SPACE`, `REG_INT_FLAGS`, ...: decoded from the card's SPI transactions), the TS-Conf registers (`DMA_STATUS`
+#27AF), on VDAC4 the ESP link's RDBUF markers, ports the user names. Per frame and per status, with the PCs
+([waits.md](../../emulator/analysis/waits.md)). `PollMonitor` (`core/src/debugger/waits/`), owned by DebugManager, in
+`EmulatorContext::pPollMonitor` only while on; the `waits` verb on every plane. The report gives each PC with its
+physical page and a label of that page only (`LabelManager::CodeWhereOnPage`): R-Type's loops in RAM at #0000 had
+been named after the 48K ROM's labels there.
+
+Found on the way: `frame_cost` counted no HALT time at all since the frame rollup went missing (the plain HALT path
+never added to `tstates_halted_current`, and nothing rolled it up per frame): restored in `Z80` (the halted fetch and
+the idle fetches run in one go) and `Core::AdjustFrameCounters`; `HaltedIdle_Test` checks per step = in one go. The benchmarks build was broken on master
+(`scorpionpagingbenchmark.cpp` lost `PortDecoder` with an include cleanup): fixed.
+
+### 4. Physical memory in conditions
+
+`PM(page, offset)` and `PW(page, offset)` in the condition language (`breakpointcondition.cpp`): `run_until`,
+breakpoint conditions, watches, on every machine. Then `tools/profiling/progress/progress.py`: records the counters a user names
+(page, offset, size) while a build runs and compares builds over the span of progress they share; machine time from
+`frame_cost`'s new `frame_seconds` (the frame's length at any turbo: `frame_tstates` counts the current clock's
+T-states, 4 times as many at 14 MHz).
+
+### 5. RAM_G write hazard
+
+An event when the host (SPI) or the coprocessor writes `RAM_G` bytes the shown list reads while it is shown, with the
+Z80 PC. Needs the ranges a list reads from eve-emu (asked as the second request, feasibility first).
+
+### 6. TS-Conf cache misses
+
+Per executed byte in the CPU profile on TS-Conf: the DRAM reads (misses and windows with the cache off), the DRAM
+writes and the cache hits of its executions, next to the T-states. `TsConfMemory` counts them on every CPU RAM
+access (`Memory::GetCpuDramCounters`, monotonic; the idle fetches a halted CPU runs as time through
+`CountIdleFetches`); the profile books their deltas per instruction as it books the T-states, in a second array of
+cells per page, marks included. Out: `report` / `status` totals and a `DRAM:` line, the `json` export's three more
+columns (`instruction_columns`), and a new export format `instructions` (a text table per instruction, most T-states
+first, with the DRAM columns per execution and the page's label) on every plane
+([cpu-profile.md](../../emulator/analysis/cpu-profile.md#dram-and-the-cache-ts-conf)). R-Type at 14 MHz: 70.8 % of
+the RAM reads come from the cache. Idea, not done: per-routine DRAM self totals (the stack's self booking with a
+second counter).
+
+Cost of the counting (always on in TS-Conf's memory model, one add an access): A/B `BM_HostFrame_` with LTO on the
+macOS build host, the item 3 commit against this one, 20 rounds of all machines, then 40 rounds of TS-Conf only
+(ABAB..BABA, load 57 -> 23):
+
+| Benchmark | min B/A | median B/A | paired | pairs B > A |
+|---|---|---|---|---|
+| TSConf_Fast | +2.1 % | -0.9 % | -0.4 % | 11/20 |
+| TSConf_Debug | -0.5 % | +0.7 % | -0.4 % | 9/20 |
+| TSConf35_Fast | -0.9 % | -0.6 % | +1.1 % | 8/20 |
+| TSConf14_256C_Fast | +1.1 % | +5.2 % | +3.5 % | 11/20 (rounds 1730..2640 on both sides) |
+
+No shift whose sign holds; the other machines are within the noise.
+
+### 7. A picture of frame N
+
+eve-replay writes frame N of an `.evr` as PNG (`--png N file`), next to `--scene`.
+
+## Status
+
+| # | State |
+|---|---|
+| 1 | waits for the eve-emu swap observer (accepted for eve-emu main, first) |
+| 2a | waits for the eve-emu walk (`EveWalkDisplayList`, accepted, second) |
+| 2b | after 1 |
+| 3 | landed: `waits` ([waits.md](../../emulator/analysis/waits.md)), `frame_cost` wait / work and its HALT time restored |
+| 4 | landed: `PM` / `PW` ([conditional-breakpoints.md](../../features/conditional-breakpoints.md#operands)), `frame_cost` `frame_seconds`, [tools/profiling/progress](../../../tools/profiling/progress/README.md) (R-Type VDAC2 base vs light checked against the port's own `rate.py`) |
+| 5 | waits for eve-emu (RAM_G hazard ranges, accepted, fourth) |
+| 6 | landed: the DRAM reads / writes / cache hits per instruction in `cpuprofile` ([cpu-profile.md](../../emulator/analysis/cpu-profile.md#dram-and-the-cache-ts-conf)), export `instructions` |
+| 7 | waits for eve-emu (`eve-replay --png N FILE` / `--png FROM TO DIR`, accepted, third) |
