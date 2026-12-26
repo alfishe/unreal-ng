@@ -291,6 +291,10 @@ void PortDecoder_Pentagon128::DecodePortOut(uint16_t port, uint8_t value, uint16
                 break;
             case 0x7FFD:
                 Port_7FFD_Out(decodedPort, value, pc);
+                // The ULA decodes A0 alone: an even address of the #7FFD decode (#7FFC) is its write too
+                // (UnrealSpeccy io.cpp: the intro to Navy SEALs by rst7 writes #FC to both)
+                if ((port & 0x0001) == 0)
+                    Default_Port_FE_Out(0x00FE, value, pc);
                 disp.wasHandledInline = true;
                 break;
             default:
