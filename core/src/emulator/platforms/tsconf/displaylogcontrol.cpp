@@ -255,6 +255,37 @@ void Totals(const EveDisplayLog::Snapshot& snapshot, Reply& reply)
     }
 }
 
+/// The calls open at a PC, innermost first: which code called the shared routine whose SPI write it was
+StateNode CallersNode(const CodeCaller* callers, size_t count, const LabelManager* labels)
+{
+    StateNode node = StateNode::Array();
+    for (size_t i = 0; i < count; i++)
+    {
+        StateNode c = StateNode::Object();
+        c["pc"] = static_cast<uint64_t>(callers[i].pc);
+        c["page"] = static_cast<uint64_t>(callers[i].page);
+        c["page_name"] = PageName(callers[i].page);
+        const std::string where = labels ? labels->CodeWhereOnPhysPage(callers[i].pc, callers[i].page) : std::string();
+        if (!where.empty())
+            c["where"] = where;
+        node.push(std::move(c));
+    }
+    return node;
+}
+
+/// " < #2DE5 RAM 8 label" per caller (the page left out when it is the PC's own)
+std::string CallersText(const CodeCaller* callers, size_t count, uint32_t page, const LabelManager* labels)
+{
+    std::string text;
+    for (size_t i = 0; i < count; i++)
+    {
+        const std::string where = labels ? labels->CodeWhereOnPhysPage(callers[i].pc, callers[i].page) : std::string();
+        text += " < " + Hex(callers[i].pc, 4) + (callers[i].page == page ? "" : " " + PageName(callers[i].page)) +
+                (where.empty() ? "" : " " + where);
+    }
+    return text;
+}
+
 Reply Status(const EveDisplayLog::Snapshot& snapshot)
 {
     Reply reply;
@@ -324,6 +355,7 @@ Reply Report(Emulator& emulator, const EveDisplayLog::Snapshot& snapshot)
                     const std::string at = labels ? labels->CodeWhereOnPhysPage(w.pc, w.page) : std::string();
                     if (!at.empty())
                         writer["where"] = at;
+                    writer["callers"] = CallersNode(w.callers.data(), w.callerCount, labels);
                 }
                 writers.push(std::move(writer));
             }
@@ -337,6 +369,7 @@ Reply Report(Emulator& emulator, const EveDisplayLog::Snapshot& snapshot)
             where = labels ? labels->CodeWhereOnPhysPage(e.pc, e.page) : std::string();
             if (!where.empty())
                 node["where"] = where;
+            node["callers"] = CallersNode(e.callers.data(), e.callerCount, labels);
         }
         events.push(std::move(node));
 
@@ -365,7 +398,8 @@ Reply Report(Emulator& emulator, const EveDisplayLog::Snapshot& snapshot)
         std::snprintf(line, sizeof(line), "%-5s %-8s ", held.c_str(), latency.c_str());
         text += line;
         if (e.pcKnown)
-            text += Hex(e.pc, 4) + " " + PageName(e.page) + (where.empty() ? "" : " " + where);
+            text += Hex(e.pc, 4) + " " + PageName(e.page) + (where.empty() ? "" : " " + where) +
+                    CallersText(e.callers.data(), e.callerCount, e.page, labels);
         if (e.kind == EveDisplayLog::Kind::Hazard)
         {
             text += "RAM_G blocks read and written: host " + std::to_string(e.hostHazards) + ", coprocessor " +
@@ -381,6 +415,7 @@ Reply Report(Emulator& emulator, const EveDisplayLog::Snapshot& snapshot)
                     const std::string at = labels->CodeWhereOnPhysPage(w.pc, w.page);
                     if (!at.empty())
                         text += " " + at;
+                    text += CallersText(w.callers.data(), w.callerCount, w.page, labels);
                 }
             }
             if (e.writerCount > EveDisplayLog::kHazardWriters)

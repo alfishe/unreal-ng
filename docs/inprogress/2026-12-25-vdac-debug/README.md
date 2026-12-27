@@ -1,7 +1,8 @@
 # VDAC2 / VDAC4 debugging and profiling
 
 Status 2026-12-26 (checklist [TODO.md](TODO.md), PLAN.md #130): items 4, 3 and 6 landed on master; items 1, 2, 5 and 7
-done on branch `vdac-debug` (eve-emu `gpu-render` `1bd0912` vendored on top of master's GPU drawing); 1b open.
+done on branch `vdac-debug` (eve-emu `gpu-render` `1bd0912` vendored on top of master's GPU drawing); 1b: the callers done,
+`eve-replay --display-log` waits for eve-emu.
 Owner's order: all seven items, one at a time, each with tests, quality and regression checks, committed
 to the branch after a successful iteration.
 
@@ -55,8 +56,16 @@ Instead of an entry per scanned frame, each changed apply says how many FT812 fr
 60 entries a second. The machine's time of an event comes from the card's clock-to-raster anchor (set at each
 advance chunk while on); `Vdac2DisplayLog_Test.TheApplyIsAtTheTactOfTheSwapInterrupt` checks it against the SWAP
 interrupt's tact. R-Type VDAC2: 117 frame swaps in 300 machine frames, all changed, held 3.09 FT812 frames on average
-(1..7), the request waiting up to one FT812 frame for the frame event. Open: the request's PC is the game's shared
-SPI routine (`#C17B`), its callers are not logged; the offline `--display-log` in eve-replay.
+(1..7), the request waiting up to one FT812 frame for the frame event.
+
+1b. The callers: the request's PC is the game's shared SPI routine (`#C17B`). Done: the shadow call stack of `waits`
+moved into `ShadowCallStack` (`core/src/debugger/shadowcallstack.h`, `PollMonitor` keeps its API over it); the card
+hooks one to the Z80 while the log is on (a flow listener: nothing while off) and keeps the innermost three calls
+with a request's PC and with each `RAM_G` writer's (`callers` in the report, ` < #C0F9 < #069F RAM 8` in the text).
+R-Type: all 104 requests with a PC come from `#C0F9` < `#069F`; the hazard writers `#2D1E` from `#29E7` < `#C03E`
+< `#0685` (the DMA bursts' path too) and from `#2805` < `#2760` < `#C905`. Tests: the request and the hazard tests
+of `Vdac2DisplayLog_Test` drive the calls through the Z80's flow events. Open: `eve-replay --display-log` (the same
+log from an `.evr` offline), asked of eve-emu 2026-12-26.
 A/B with the log off (R-Type VDAC2, the wall time of `run_frames 1500` after a 200-frame warm-up, 12 runs ABAB BABA,
 macOS build host at load 59 -> 41; base cc50b60aa): minimum -1.0 %, B slower in 6 of 12 pairs: noise (the advance
 gained two tests of a flag, the chip a null observer test per swap).
@@ -195,7 +204,7 @@ the game, the replay with 0 answer, frame-count and picture mismatches.
 
 | # | State |
 |---|---|
-| 1 | done on the branch: `displaylog` ([display-log.md](../../emulator/analysis/display-log.md)), eve-emu b98ed81 vendored; open: the callers of a host request, `eve-replay --display-log` |
+| 1 | done on the branch: `displaylog` ([display-log.md](../../emulator/analysis/display-log.md)), eve-emu b98ed81 vendored; 1b: the callers done, `eve-replay --display-log` waits for eve-emu |
 | 2a | done on the branch: `displaylog list` ([display-log.md](../../emulator/analysis/display-log.md#the-list-walked)), eve-emu 88cb56c vendored |
 | 2b | done on the branch: `displaylog list frame=` / `event=` ([display-log.md](../../emulator/analysis/display-log.md#an-earlier-frames-list)) |
 | 3 | landed: `waits` ([waits.md](../../emulator/analysis/waits.md)), `frame_cost` wait / work and its HALT time restored |

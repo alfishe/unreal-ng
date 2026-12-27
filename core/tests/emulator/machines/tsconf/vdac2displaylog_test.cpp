@@ -218,7 +218,7 @@ protected:
 
 }  // namespace
 
-// A frame swap the Z80 asks for: the request with the PC and the machine's time of the write, then the apply at the
+// A frame swap the Z80 asks for: the request with the PC, its callers and the machine's time of the write, then the apply at the
 // FT812's frame event, changed, after less than a frame; the next changed list shows how many frames the first was
 // held, and asking for the same words again is an unchanged apply
 TEST_F(Vdac2DisplayLog_Test, AHostFrameSwapIsLoggedAskedAndApplied)
@@ -232,6 +232,9 @@ TEST_F(Vdac2DisplayLog_Test, AHostFrameSwapIsLoggedAskedAndApplied)
 
     Card()->StartDisplayLog(64);
     WriteList(1);
+    // The Z80's calls as its CALL handler reports them: main at #8000 -> #8100 -> the SPI routine
+    _z80->NoteFlow(Z80::FlowEvent::Call, 0x8100, 0xBEFE, 0x8003);
+    _z80->NoteFlow(Z80::FlowEvent::Call, 0x8120, 0xBEFC, 0x8103);
     _z80->m1_pc = 0x8123;
     const uint32_t askedAt = _position;
     Write32(kRegDlswap, kDlswapFrame);
@@ -246,6 +249,9 @@ TEST_F(Vdac2DisplayLog_Test, AHostFrameSwapIsLoggedAskedAndApplied)
     EXPECT_EQ(asked.mode, EveDisplayLog::kModeFrame);
     ASSERT_TRUE(asked.pcKnown);
     EXPECT_EQ(asked.pc, 0x8123);
+    ASSERT_EQ(asked.callerCount, 2u) << "the calls open at the write, innermost first";
+    EXPECT_EQ(asked.callers[0].pc, 0x8100);
+    EXPECT_EQ(asked.callers[1].pc, 0x8000);
     EXPECT_EQ(asked.machineFrame, _context->emulatorState.frame_counter);
     EXPECT_EQ(asked.frameTact, askedAt);
     const EveDisplayLog::Entry& applied = s.entries[1];
@@ -507,6 +513,7 @@ TEST_F(Vdac2DisplayLog_Test, AHostWriteUnderTheShownBitmapIsAHazard)
     EXPECT_EQ(s.totals.framesUnknown, 0u) << "every frame drawn while the check runs";
     EXPECT_EQ(s.totals.hazardFrames, 0u) << Dump(s);
 
+    _z80->NoteFlow(Z80::FlowEvent::Rst, 0x0010, 0xBEFE, 0x9001);  // RST #10 at #9000
     _z80->m1_pc = 0x9123;
     Write32(kRamG + 0x1010, 0x01020304);   // under the bitmap
     Write32(kRamG + 0x80000, 0x05060708);  // read by no line
@@ -529,6 +536,8 @@ TEST_F(Vdac2DisplayLog_Test, AHostWriteUnderTheShownBitmapIsAHazard)
     EXPECT_EQ(hazard->writers[0].length, 4u);
     EXPECT_TRUE(hazard->writers[0].pcKnown);
     EXPECT_EQ(hazard->writers[0].pc, 0x9123);
+    ASSERT_EQ(hazard->writers[0].callerCount, 1u);
+    EXPECT_EQ(hazard->writers[0].callers[0].pc, 0x9000);
     EXPECT_FALSE(hazard->writers[0].dma);
 
     // Off: the chip's tracking ends with the log

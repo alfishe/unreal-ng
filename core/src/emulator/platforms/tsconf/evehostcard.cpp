@@ -368,6 +368,8 @@ void EveHostCard::StartDisplayLog(size_t capacity, bool hazards)
     auto* decoder = _context ? dynamic_cast<PortDecoder_TSConf*>(_context->pPortDecoder) : nullptr;
     _tsDma = decoder ? &decoder->GetDma() : nullptr;
     _displayLog.Start(capacity, hazards);
+    // The callers of a request's / a write's PC: the Z80's open calls from now on (the CPU is held here)
+    _calls.Start(_context && _context->pCore ? _context->pCore->GetZ80() : nullptr, _context ? _context->pMemory : nullptr);
     SetAnchor(_time.position, _time.remainder);
     _displayLogOn = true;
     EveSetSwapObserver(_chip, &EveHostCard::OnSwap, this);
@@ -389,6 +391,7 @@ void EveHostCard::StopDisplayLog()
         _ramGWrites.clear();
     }
     _displayLogOn = false;
+    _calls.Stop();
     _displayLog.Stop();
 }
 
@@ -425,6 +428,8 @@ void EveHostCard::HazardByte(uint8_t mosi)
                 _ramGWrite.page =
                     _context->pMemory ? static_cast<uint32_t>(_context->pMemory->ExecPhysOffset(_ramGWrite.pc) >> 14) : 0;
                 _ramGWrite.pcKnown = true;
+                _ramGWrite.callerCount =
+                    static_cast<uint8_t>(_calls.Innermost(_ramGWrite.callers.data(), _ramGWrite.callers.size()));
             }
         }
     }
@@ -603,6 +608,7 @@ void EveHostCard::RecordSwap(const EveSwapEvent& event)
             entry.pc = z80->m1_pc;
             entry.page = _context->pMemory ? static_cast<uint32_t>(_context->pMemory->ExecPhysOffset(entry.pc) >> 14) : 0;
             entry.pcKnown = true;
+            entry.callerCount = static_cast<uint8_t>(_calls.Innermost(entry.callers.data(), entry.callers.size()));
         }
     }
     if (entry.kind != EveDisplayLog::Kind::Applied)

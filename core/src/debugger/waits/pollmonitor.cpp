@@ -39,29 +39,9 @@ void ReportPollRead(EmulatorContext& context, PollSource source, uint32_t addres
     monitor->Read(source, address, value, at, page, now);
 }
 
-namespace
-{
-void OnFlow(void* context, Z80*, Z80::FlowEvent event, uint16_t, uint16_t slot, uint16_t ret)
-{
-    auto* monitor = static_cast<PollMonitor*>(context);
-    switch (event)
-    {
-        case Z80::FlowEvent::Call:
-            monitor->Call(static_cast<uint16_t>(ret - 3), slot);  // CALL nn, CALL cc,nn: 3 bytes
-            break;
-        case Z80::FlowEvent::Rst:
-            monitor->Call(static_cast<uint16_t>(ret - 1), slot);
-            break;
-        case Z80::FlowEvent::Ret:
-            monitor->Return(slot);
-            break;
-    }
-}
-}  // namespace
-
 PollMonitor::~PollMonitor()
 {
-    Unhook();
+    _stack.Stop();
 }
 
 void PollMonitor::Start(const Settings& settings, Z80* cpu, Memory* memory)
@@ -69,11 +49,7 @@ void PollMonitor::Start(const Settings& settings, Z80* cpu, Memory* memory)
     std::lock_guard<std::mutex> lock(_mutex);
     _settings = settings;
     ResetCounters();
-    Unhook();
-    _depth = 0;
-    _memory = memory;
-    if (cpu && cpu->AddFlowHook(&OnFlow, this))
-        _cpu = cpu;
+    _stack.Start(cpu, memory);  // no free flow listener: the sites have no callers
     _on = true;
 }
 
@@ -81,40 +57,7 @@ void PollMonitor::Stop()
 {
     std::lock_guard<std::mutex> lock(_mutex);
     _on = false;
-    Unhook();
-}
-
-void PollMonitor::Unhook()
-{
-    if (_cpu)
-        _cpu->RemoveFlowHook(this);
-    _cpu = nullptr;
-}
-
-void PollMonitor::Call(uint16_t at, uint16_t slot)
-{
-    // The stack grows down: frames at or below the new slot were abandoned (a jump out, an SP reload)
-    while (_depth > 0 && _stack[_depth - 1].slot <= slot)
-        _depth--;
-    if (_depth == kMaxFrames)
-    {
-        std::move(_stack + 1, _stack + kMaxFrames, _stack);  // the outermost goes: the report keeps the innermost
-        _depth--;
-    }
-    Frame& frame = _stack[_depth++];
-    frame.slot = slot;
-    frame.caller.pc = at;
-    frame.caller.page = _memory ? static_cast<uint32_t>(_memory->ExecPhysOffset(at) >> 14) : 0;
-}
-
-void PollMonitor::Return(uint16_t slot)
-{
-    // Frames below the popped slot were abandoned; the one at it returns (none: an interrupt's return, a RET to a
-    // pushed address)
-    while (_depth > 0 && _stack[_depth - 1].slot < slot)
-        _depth--;
-    if (_depth > 0 && _stack[_depth - 1].slot == slot)
-        _depth--;
+    _stack.Stop();
 }
 
 bool PollMonitor::Site::operator==(const Site& other) const
@@ -140,10 +83,7 @@ PollMonitor::Site PollMonitor::SiteOf(uint16_t pc, uint32_t page) const
     Site site;
     site.pc = pc;
     site.page = page;
-    const size_t depth = std::min(_depth, kCallers);
-    site.depth = static_cast<uint8_t>(depth);
-    for (size_t i = 0; i < depth; i++)
-        site.callers[i] = _stack[_depth - 1 - i].caller;
+    site.depth = static_cast<uint8_t>(_stack.Innermost(site.callers, kCallers));
     return site;
 }
 

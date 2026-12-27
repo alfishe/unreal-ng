@@ -22,6 +22,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "debugger/shadowcallstack.h"
+
 /// One word of a display list as the chip's drawing walks it (EveWalkDisplayList's EveDlStep, without eve.h here): the
 /// state the word leaves
 struct EveDisplayListStep
@@ -92,6 +94,9 @@ public:
     /// into a hazard block
     static constexpr uint32_t kRamGBlockBytes = 256;
     static constexpr size_t kHazardWriters = 4;
+    /// A Z80 PC's callers kept (the innermost open calls): a host request's and a RAM_G write's PC is often a shared
+    /// SPI routine
+    static constexpr size_t kCallers = 3;
 
     /// A host write into RAM_G over SPI (one chip select's data), as the card saw it
     struct RamGWrite
@@ -102,6 +107,8 @@ public:
         uint32_t page = 0;
         bool pcKnown = false;  ///< the Z80's (not the VDAC4 ESP's)
         bool dma = false;      ///< an SPI DMA was running: the bytes are the DMA's, the PC only where the CPU was
+        uint8_t callerCount = 0;  ///< the callers known (calls open before the log started are not)
+        std::array<CodeCaller, kCallers> callers{};  ///< innermost first: who called the PC's routine
     };
 
     static constexpr size_t kDefaultCapacity = 4096;
@@ -139,6 +146,8 @@ public:
         uint32_t hz = 0;           ///< the chip's system clock at the event (0: stopped)
         uint16_t pc = 0;
         uint32_t page = 0;         ///< physical page of the PC (Memory::ExecPhysOffset >> 14)
+        uint8_t callerCount = 0;   ///< pcKnown: the callers known (calls open before the log started are not)
+        std::array<CodeCaller, kCallers> callers{};  ///< innermost first: who called the PC's routine
         int64_t held = -1;         ///< applied, changed: FT812 frames the list before was shown; -1 = the first
         int64_t latencyClocks = -1;///< applied: chip clocks since its request; -1 = no request seen
         uint64_t listId = 0;       ///< applied: the kept list it showed (KeptList::id); 0 = not kept

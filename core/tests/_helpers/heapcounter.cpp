@@ -30,7 +30,9 @@ void* operator new(size_t size)
     void* p = std::malloc(size ? size : 1);
     if (!p)
         throw std::bad_alloc();
-    if (g_counting.load(std::memory_order_relaxed))
+    // The thread that called Start only: another thread's work (a thread an earlier test left, the EmulatorManager
+    // watchdog) allocating or freeing inside the window is not the code under test
+    if (g_counting.load(std::memory_order_relaxed) && g_thread.load(std::memory_order_relaxed) == std::this_thread::get_id())
     {
         const int64_t now = g_net.fetch_add(static_cast<int64_t>(BlockSize(p)), std::memory_order_relaxed) +
                             static_cast<int64_t>(BlockSize(p));
@@ -38,8 +40,7 @@ void* operator new(size_t size)
         while (now > peak && !g_peak.compare_exchange_weak(peak, now, std::memory_order_relaxed))
         {
         }
-        if (g_thread.load(std::memory_order_relaxed) == std::this_thread::get_id())
-            g_allocations.fetch_add(1, std::memory_order_relaxed);
+        g_allocations.fetch_add(1, std::memory_order_relaxed);
     }
     return p;
 }
@@ -51,7 +52,8 @@ void* operator new[](size_t size)
 
 void operator delete(void* p) noexcept
 {
-    if (p && g_counting.load(std::memory_order_relaxed))
+    if (p && g_counting.load(std::memory_order_relaxed) &&
+        g_thread.load(std::memory_order_relaxed) == std::this_thread::get_id())
         g_net.fetch_sub(static_cast<int64_t>(BlockSize(p)), std::memory_order_relaxed);
     std::free(p);
 }

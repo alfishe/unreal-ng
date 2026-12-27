@@ -57,6 +57,7 @@
 #include <string>
 #include <vector>
 
+#include "debugger/shadowcallstack.h"
 #include "debugger/ttd/ttddisplayparticipant.h"
 #include "emulator/io/spi/spidevice.h"
 #include "emulator/platforms/tsconf/evedisplaylog.h"
@@ -517,4 +518,7 @@ private:
     uint32_t _ramGHeader = 0;             ///< its first three bytes
     TsConfDma* _tsDma = nullptr;          ///< the TS-Conf DMA (an SPI transfer running), when the decoder has one
     static constexpr size_t kMaxRamGWritesPerFrame = 65536;
+
+    /// The Z80's open calls while the display log is on: the callers of a host request's and a RAM_G write's PC
+    ShadowCallStack _calls;
 };

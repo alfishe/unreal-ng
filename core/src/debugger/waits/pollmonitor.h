@@ -37,6 +37,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "debugger/shadowcallstack.h"
+
 /// Where a status read comes from
 enum class PollSource : uint8_t
 {
@@ -65,7 +67,7 @@ public:
     static constexpr size_t kTopPcs = 8;
     static constexpr size_t kMaxKeys = 4096;          ///< statuses tracked; reads of more are counted, not split
     static constexpr size_t kCallers = 3;             ///< the callers a site keeps, innermost first
-    static constexpr size_t kMaxFrames = 64;          ///< the shadow call stack's depth (the outermost dropped)
+    static constexpr size_t kMaxFrames = ShadowCallStack::kMaxFrames;  ///< the shadow call stack's depth
 
     /// A port the user watches: (port & mask) == (value & mask)
     struct PortRule
@@ -84,12 +86,7 @@ public:
     };
 
     /// A call open at a read: the CALL / RST instruction's address and the physical page it ran from
-    struct Caller
-    {
-        uint16_t pc = 0;
-        uint32_t page = 0;
-        bool operator==(const Caller& other) const { return pc == other.pc && page == other.page; }
-    };
+    using Caller = CodeCaller;
 
     /// A reading instruction of a status, with its callers
     struct PcView
@@ -152,10 +149,10 @@ public:
 
     /// The shadow call stack (the flow hook; the emulation thread): a CALL / RST at `at` pushed its return address
     /// to `slot`; a return popped the one at `slot`
-    void Call(uint16_t at, uint16_t slot);
-    void Return(uint16_t slot);
+    void Call(uint16_t at, uint16_t slot) { _stack.Call(at, slot); }
+    void Return(uint16_t slot) { _stack.Return(slot); }
     /// Its open calls (tests)
-    size_t Depth() const { return _depth; }
+    size_t Depth() const { return _stack.Depth(); }
 
     Snapshot GetSnapshot() const;
 
@@ -178,12 +175,6 @@ private:
     {
         uint64_t count = 0;
         uint32_t loopT = UINT32_MAX;
-    };
-
-    struct Frame
-    {
-        uint16_t slot = 0;
-        Caller caller;
     };
 
     struct KeyState
@@ -215,7 +206,6 @@ private:
     void ConfirmPending(KeyState& key);
     /// The read's site: `pc` on `page` with the innermost open calls
     Site SiteOf(uint16_t pc, uint32_t page) const;
-    void Unhook();
 
     mutable std::mutex _mutex;
     bool _on = false;
@@ -232,8 +222,5 @@ private:
     uint64_t _untracked = 0;
 
     // The shadow call stack: the emulation thread's only (the flow hook, Read); reset with the CPU held (Start)
-    Z80* _cpu = nullptr;
-    Memory* _memory = nullptr;
-    Frame _stack[kMaxFrames]{};
-    size_t _depth = 0;
+    ShadowCallStack _stack;
 };

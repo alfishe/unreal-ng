@@ -47,20 +47,20 @@ Held (FT812 frames each list was shown):  1: 3  2: 35  3: 43  4: 24  5: 7  6: 3 
 Request to apply: mean 580222 clocks, longest 1081585
    event  kind       source       mode   machine frame +tact   FT frame  line  list    held  latency  PC
      228  applied    host         frame           1788 +37263       2082   804  821     4     1010106
-     229  requested  host         frame           1791 +4939        2086    66  821     -     -        #C17B RAM 12
+     229  requested  host         frame           1791 +4939        2086    66  821     -     -        #C17B RAM 12 < #C0F9 < #069F RAM 8
      230  applied    host         frame           1791 +59187       2086   804  822     4     991948
-     231  requested  host         frame           1795 +10753       2091    16  822     -     -        #C17B RAM 12
+     231  requested  host         frame           1795 +10753       2091    16  822     -     -        #C17B RAM 12 < #C0F9 < #069F RAM 8
      232  applied    host         frame           1795 +68672       2091   804  823     5     1059075
-     233  requested  host         frame           1797 +34517       2093   678  823     -     -        #C17B RAM 12
+     233  requested  host         frame           1797 +34517       2093   678  823     -     -        #C17B RAM 12 < #C0F9 < #069F RAM 8
      234  applied    host         frame           1797 +43794       2093   804  824     2     169622
-     235  requested  host         frame           1799 +36707       2096   241  824     -     -        #C17B RAM 12
+     235  requested  host         frame           1799 +36707       2096   241  824     -     -        #C17B RAM 12 < #C0F9 < #069F RAM 8
 ```
 
 The game shows a new list every 3.1 FT812 frames on average (about 19 fps at the FT812's 60 Hz), but unevenly: 2 to 5
 frames apart in a row, up to 7. Every swap carries new words. A request waits for the next frame event, which is up to
 one FT812 frame (about 1 M clocks at 60 MHz) away; the line 804 of each apply is the frame event, the end of the last
 visible line. The PC is the game's shared SPI write routine (the same `#C17B` that [waits](waits.md) shows for the
-reads); the log does not name its callers yet.
+reads); its callers name who asked: `#C0F9` on the same page, called from `#069F` in RAM 8.
 
 ## Events
 
@@ -77,6 +77,7 @@ Each event has:
 | `list` | the shown list's version after the event: the same version, the same words |
 | `machine_frame`, `frame_tact` | the machine's frame (`frame_counter`) and the raster tact in it (3.5 MHz, 71680 a frame), from the card's clock conversion |
 | `pc`, `page`, `page_name`, `where` | a host request by the Z80: the instruction whose SPI write asked, its physical page, the page's label |
+| `callers` | with `pc`: the calls open at the write, innermost first, three at most (`pc` of the `CALL` / `RST`, `page`, `page_name`, `where`); in the text ` < #2DE5 RAM 8` each (the page left out when it is the PC's own). Calls opened before `displaylog start` are not known |
 | `changed` | applied: the words differ from the ones shown before |
 | `unscanned` | applied at once with no picture being scanned (the scan off, or a timing change stopped it) |
 | `mid_frame` | applied by a line swap at the end of a visible line that is not the last: two lists in one picture |
@@ -152,7 +153,7 @@ select's address and length) to name them, with the Z80 PC of the instruction th
 A frame with a hazard is an event of kind `hazard`: `host_hazards` and `copro_hazards` (blocks read and written by
 each), `read_blocks`, `host_write_blocks`, `copro_write_blocks`, `first_hazard` (its `RAM_G` address),
 `writer_count` and the first four host writes into a hazard block (`writers`: `address`, `length`, `pc`, `page`,
-`page_name`, `where`, `dma`). `dma` true: an SPI DMA was running, so the bytes are the DMA's and the PC only where
+`page_name`, `where`, `callers` as a request's, `dma`). `dma` true: an SPI DMA was running, so the bytes are the DMA's and the PC only where
 the CPU was. The status adds `frames_checked`, `frames_unknown`, `hazard_frames`, `host_hazard_blocks`,
 `copro_hazard_blocks`:
 
@@ -161,16 +162,17 @@ R-Type VDAC2, 300 machine frames with the check on (`displaylog report`; columns
 ```
 RAM_G hazards: 362 frames checked, 87 with a hazard; blocks read and written in one frame: host 844, coprocessor 42
    8  hazard  host         1857 +67587   2192  RAM_G blocks read and written: host 48, coprocessor 0, first at #08FA00
-                                                 written #08FA80 +8 by #2D1E RAM 8
-                                                 written #08FC80 +8 by #2D1E RAM 8
+                                                 written #08FA80 +8 by #2D1E RAM 8 < #29E7 < #C03E RAM 12 < #0685
+                                                 written #08FC80 +8 by #2D1E RAM 8 < #29E7 < #C03E RAM 12 < #0685
   16  hazard  host         1864 +39755   2200  RAM_G blocks read and written: host 24, coprocessor 2, first at #060900
-                                                 written #090A88 +56 by #2D11 RAM 8 (SPI DMA)
+                                                 written #090A88 +56 by #2D11 RAM 8 (SPI DMA) < #29E7 < #C03E RAM 12 < #0685
 ```
 
 The unit is the 256-byte block, as the chip tracks it: a write beside the bytes a frame drew from, in the same
 block, counts too. The R-Type writes above, 8 bytes every 512 (a column of a bitmap 512 bytes wide), may be such a
 neighbor: check the writer's address against the drawn rectangle (`displaylog list`, the vertex and its bitmap)
-before calling it a tear.
+before calling it a tear. The callers tell the two writers apart: the same `#2D1E` runs from `#29E7` (the path
+of the DMA bursts too) and from `#2805` < `#2760` < `#C905`.
 
 What the check costs while on: every frame is drawn, on the CPU (the GPU's lines mark no reads), and with the
 renderer thread the card waits for it once a frame to read the maps; the host's SPI transfers go byte by byte.
@@ -214,6 +216,8 @@ A machine without the card answers 409 (`No VDAC2 Card`), an option that does no
 - A TTD replay runs history again: its swaps are not logged (they were when they happened). A seek that loads a
   state with a swap pending logs that apply with source `state`.
 - On the VDAC4 the host is the ESP: its requests carry no Z80 PC.
-- The PC of a host request is the instruction whose SPI write asked: often a shared write routine. Its callers are
-  not logged (an open item of the plan).
+- The callers come from a shadow call stack of the Z80's `CALL` / `RST` / `RET` while the log is on (the one
+  [waits](waits.md) keeps): calls opened before the start, and code that returns through a pushed address or jumps
+  out of a routine, leave fewer or no callers until the next call or return. During an SPI DMA they are where the
+  CPU was.
 - Off, the chip has no observer: nothing is made per swap.
