@@ -71,6 +71,7 @@ capture_media   {"action":"screenshot"}                      # the FT812 picture
 capture_media   {"action":"vdac2_capture_start","filename":"scratch/rtype.evr"}
 capture_media   {"action":"vdac2_capture_status"}
 capture_media   {"action":"vdac2_capture_stop"}
+# Two builds' captures of one scene, picture by picture: tools/vdac/evrcmp/evrcmp.py a.evr b.evr
 
 # Line budget: what each FT812 line cost against the clocks it has (last finished frame)
 analyze_performance {"action":"vdac2_line_budget"}

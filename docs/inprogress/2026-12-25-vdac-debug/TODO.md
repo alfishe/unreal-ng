@@ -20,16 +20,16 @@ landed on master on 2026-12-25.
 
 The owner decides what is taken up.
 
-- [ ] R1. SPI / DMA conflicts: the bus analyzer's `dma_collision` already reports CPU `#57` / `#77` accesses during an
-  SPI DMA (pc, frame); missing: the PC's physical page, DMA register writes (`#1AAF..#28AF`) while a DMA is active,
-  a break on a finding
-- [ ] R2. Two `.evr` captures compared picture by picture (per swap: the list up to `DISPLAY`, the coprocessor bytes,
-  the `RAM_G` writes), aligned by best match; the port's prototype `streamcmp.py` (in the port's own repository,
-  `scratch/tools/`: best offset within +-60 pictures by brute force; a `RAM_G` write on the other side of a swap
-  shows as two differing pictures)
-- [ ] R3. `RAM_G` writes into memory the shown or pending list reads, the bitmap size from `BITMAP_SIZE` (the rows
+- [x] R1. SPI / DMA conflicts: each bus finding carries the PC's physical page and label; new rule
+  `dma_register_while_busy` (a DMA register written while the SPI DMA runs); a breakpoint on the machine event
+  `bus_finding` stops at the instruction
+- [x] R2. Two `.evr` captures compared picture by picture (per swap: the list up to `DISPLAY`, the coprocessor bytes,
+  the `RAM_G` writes), aligned by best match: [`tools/vdac/evrcmp`](../../../tools/vdac/evrcmp/README.md) (the port's
+  `streamcmp.py` made a tool: the same offset and verdict on R-Type's builds, each differing picture described)
+- [ ] R3 (asked of eve-emu: `eve-replay --hazards`). `RAM_G` writes into memory the shown or pending list reads, the bitmap size from `BITMAP_SIZE` (the rows
   drawn), not the layout height: item 5 with the capture as input
-- [ ] R4. Input at a condition (a memory word reaches a value, a PC hit the N-th time) instead of a frame number
+- [x] R4. Input at a condition: the key schedule's gates `if(COND)` (a frame-end condition) and `bp(ID)#N` (N more
+  hits of a breakpoint; a counting one is the N-th pass of the PC); the items after a gate count from it (every plane)
 - [x] R5. Key names: the "Unknown key" error guesses a near name and lists the valid ones (every plane); `escape`,
   `alt`, `altgr`, `ctrl` accepted for the PC keys
 - [ ] R6. Seen by the port, not looked into: with interleaved CPU / DMA bytes reaching the FT812 (a build broken on

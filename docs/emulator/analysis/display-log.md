@@ -196,6 +196,9 @@ picture is the chip's output (HSIZE x VSIZE, RGB) at that record, drawn by the s
 also checks every answer byte and every frame's hash against the capture, as `eve-replay` always does: a mismatch
 means the replay is not the frame the game showed.
 
+Two captures of two builds, picture by picture (the list, the coprocessor bytes, the `RAM_G` writes between two
+swaps, aligned by the best match): [`tools/vdac/evrcmp`](../../../tools/vdac/evrcmp/README.md).
+
 
 | Op | Options | |
 |:--|:--|:--|
