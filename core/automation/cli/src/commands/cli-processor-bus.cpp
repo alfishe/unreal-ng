@@ -63,7 +63,7 @@ void CLIProcessor::ShowBusHelp(const ClientSession& session)
         << "Kinds: select, deselect, byte, early, truncated, command, read, write, reg_read, reg_write, ata_command, data" << NEWLINE
         << "       (groups spi, sd, ata)." << NEWLINE
         << "Rules: early_access, select_mid_byte, deselect_mid_command, command_while_busy, command_drops_answer," << NEWLINE
-        << "       crc_error, dma_collision, ata_data_without_drq, ata_command_drops_data, ata_write_while_busy." << NEWLINE;
+        << "       crc_error, dma_collision, ata_data_without_drq, ata_command_drops_data, ata_write_while_busy, dma_register_while_busy." << NEWLINE;
     session.SendResponse(out.str());
 }
 

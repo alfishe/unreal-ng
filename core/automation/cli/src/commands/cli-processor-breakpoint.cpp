@@ -778,6 +778,8 @@ void CLIProcessor::HandleEventBreakpoint(const ClientSession& session, const std
            << "  1 data, 2 custom, 3 tone, 4 pulses), tape_end (0 the signal ran out, 1 the fast load took the last)" << NEWLINE
            << "Machine (the main CPU, the screen): border_change (the new color; a change only; TS-Conf: the BORDER" << NEWLINE
            << "  palette index), video_mode (the new video mode; the Next / Sprinter: their own mode code, at the frame start)" << NEWLINE
+           << "  bus_finding (a bus analyzer check found something, its checks on; value = the rule: 6 dma_collision," << NEWLINE
+           << "  10 dma_register_while_busy, ...)" << NEWLINE
            << "Machine (the main CPU, every model): int_accept (after the acknowledge; the mode 0-2, 3 an NMI)," << NEWLINE
            << "  int_return (the return that popped the address it pushed; the same kind)" << NEWLINE
            << "--value / --vmask filter the event's byte." << NEWLINE << "Examples:" << NEWLINE

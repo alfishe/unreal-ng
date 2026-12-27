@@ -94,6 +94,7 @@ enum class BusRule : uint8_t
     AtaDataWithoutDrq,   ///< ATA: the data register accessed while DRQ was clear
     AtaCommandDropsData, ///< ATA: a command written while DRQ was set (a transfer not finished)
     AtaWriteWhileBusy,   ///< ATA: a task-file register written while BSY was set
+    DmaRegisterWhileBusy,///< TS-Conf: a DMA register (#1AAF..#28AF) written while an SPI DMA was running
     Count,
 };
 
@@ -112,6 +113,9 @@ struct BusFinding
     uint32_t frame = 0;
     uint32_t t = 0;
     uint16_t pc = 0;
+    uint16_t arg = 0;       ///< the rule's detail: dma_register_while_busy the register (#1A..#28)
+    uint32_t page = 0;      ///< the physical page the PC ran from (Memory::ExecPhysOffset >> 14), when pageKnown
+    bool pageKnown = false;
     BusRule rule = BusRule::EarlyAccess;
     BusSource source = BusSource::Cpu;
     uint8_t slot = 0;

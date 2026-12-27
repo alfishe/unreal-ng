@@ -282,7 +282,7 @@ class Emulator:
 
     def bus_findings(self, bus, rules=None, since=None, limit=None) -> dict:
         """The checks' findings (early_access, select_mid_byte, deselect_mid_command, command_while_busy, command_drops_answer,
-        crc_error, dma_collision, ata_data_without_drq, ata_command_drops_data, ata_write_while_busy) with severity, pc, event_seq and what each means on the real hardware"""
+        crc_error, dma_collision, ata_data_without_drq, ata_command_drops_data, ata_write_while_busy, dma_register_while_busy) with severity, pc, event_seq and what each means on the real hardware"""
 
     def bus_control(self, bus, enabled=None, checks=None, clear=False, capacity=0, protocol_only=None) -> dict:
         """Switch a bus's trace and checks, clear, resize; protocol_only leaves out single bytes, data words and status reads;

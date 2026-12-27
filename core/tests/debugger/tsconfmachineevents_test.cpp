@@ -11,6 +11,7 @@
 #include "_helpers/emulatortesthelper.h"
 #include "base/featuremanager.h"
 #include "debugger/breakpoints/breakpointmanager.h"
+#include "emulator/bus/bustap.h"
 #include "emulator/cpu/core.h"
 #include "emulator/cpu/z80.h"
 #include "emulator/emulator.h"
@@ -19,6 +20,7 @@
 #include "emulator/platforms/tsconf/tsconfstate.h"
 #include "emulator/ports/models/portdecoder_tsconf.h"
 #include "emulator/sound/chips/gs/gsdebughooks.h"
+#include "emulator/state/devicestate.h"
 
 namespace
 {
@@ -244,4 +246,48 @@ TEST(TsConfMachineEventNames_Test, TheDmasEventsAreTheMainCpus)
         EXPECT_TRUE(GSCardEventIsHostSide(kind)) << name;
         EXPECT_STREQ(GSCardEventName(kind), name);
     }
+}
+
+// The bus analyzer (R1 of the VDAC debugging plan): a DMA register written while the SPI DMA still runs is a finding
+// with the register, the PC and the PC's physical page; a breakpoint on the machine event bus_finding stops at it
+TEST_F(TsConfMachineEvents_Test, ADmaRegisterWrittenDuringAnSpiDmaIsAFindingThatStops)
+{
+    // SPI -> RAM, 256 words into RAM page #14, then the source address written at once (the driver did not wait)
+    LoadProgram({{TsConfReg::DmaDAl, 0x00},
+                 {TsConfReg::DmaDAh, 0x00},
+                 {TsConfReg::DmaDAx, kDestinationPage},
+                 {TsConfReg::DmaLen, 0xFF},
+                 {TsConfReg::DmaNum, 0x00},
+                 {TsConfReg::DmaCtrl, 0x02},
+                 {TsConfReg::DmaSAl, 0x10}});
+    BusTap& tap = _ports->SpiTap();
+    tap.Control(1, 1, false);
+    const uint16_t id = AddEvent(GSCardEvent::BusFinding, static_cast<int>(BusRule::DmaRegisterWhileBusy));
+    _emulator->RunNFrames(1, false);
+    const Emulator::DebugStop stop = _emulator->LastStop();
+    EXPECT_EQ(stop.breakpoint.breakpointId, id);
+    EXPECT_EQ(stop.breakpoint.kind, BreakpointHitKind::Event);
+
+    BusFindingQuery all;
+    const std::vector<BusFinding> findings = tap.Findings(all);
+    ASSERT_EQ(findings.size(), 1u);
+    const BusFinding& f = findings.front();
+    EXPECT_EQ(f.rule, BusRule::DmaRegisterWhileBusy);
+    EXPECT_EQ(f.arg, TsConfReg::DmaSAl);
+    EXPECT_EQ(f.value, 0x10);
+    const uint16_t lastOut = static_cast<uint16_t>(kCode + 1 + 6 * 7 + 5);  // DI, six register writes, LD BC / LD A
+    EXPECT_EQ(f.pc, lastOut) << "the OUT of the seventh write";
+    ASSERT_TRUE(f.pageKnown);
+    EXPECT_EQ(f.page, static_cast<uint32_t>(_context->pMemory->ExecPhysOffset(lastOut) >> 14));
+
+    const StateNode report = DeviceState::BusFindings(_context, "zc.spi", BusFindingQuery{});
+    const StateNode& node = report.find("findings")->items.at(0);
+    EXPECT_EQ(node.find("rule")->s, "dma_register_while_busy");
+    EXPECT_EQ(node.find("register")->s, "0x1A");
+    ASSERT_NE(node.find("page_name"), nullptr);
+    EXPECT_EQ(node.find("page_name")->s.rfind("RAM ", 0), 0u) << node.find("page_name")->s;
+    const std::string text = DeviceState::BusText(report);
+    EXPECT_NE(text.find("dma_register_while_busy"), std::string::npos) << text;
+    EXPECT_NE(text.find("register=0x1A"), std::string::npos) << text;
+    EXPECT_NE(text.find("(RAM "), std::string::npos) << text;
 }

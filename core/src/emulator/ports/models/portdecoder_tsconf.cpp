@@ -888,7 +888,14 @@ void PortDecoder_TSConf::WriteRegister(uint8_t reg, uint8_t value)
     if (IsVideoRegister(reg))
         FlushVideo();
     else if (reg >= TsConfReg::DmaSAl && reg <= TsConfReg::DmaNum)
+    {
         CatchUpEngine();  // the DMA runs up to the write
+        // The bus analyzer: a DMA register written while an SPI DMA still runs (#1A..#1F, #26..#28; not the
+        // registers between them)
+        const bool dmaRegister = reg <= TsConfReg::DmaDAx || reg >= TsConfReg::DmaLen;
+        if (dmaRegister && _spiTap.Checking() && _dma.SpiBusy()) [[unlikely]]
+            _spiTap.DmaRegisterWhileBusy(reg, value);
+    }
     else if (reg == TsConfReg::IntMask || reg == TsConfReg::HsInt || reg == TsConfReg::VsIntL || reg == TsConfReg::VsIntH)
     {
         // The interrupt events up to the write happened under the old mask / position (the controller evaluates

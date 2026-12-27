@@ -2244,7 +2244,7 @@ namespace PythonBindings
                "(its registers in hit.regs); kind 'event' with event= a card event (int, nmi, reset, page, "
                "card_command, card_data, card_reply, dac_fetch, clock_change, dma_start, dma_done, gscfg0: cpu 'gs' "
                "by default) or a machine event (cpu_int, cpu_nmi, machine_reset, divmmc_map, zxndma_done, tsdma_done, "
-               "pld_write, fdc_command, fdc_done, fdc_step, fdc_rnf, tape_block_start, tape_end, border_change, video_mode, int_accept, int_return, host_command, ...: the main CPU's), hit['arg'] its detail; kind "
+               "pld_write, fdc_command, fdc_done, fdc_step, fdc_rnf, tape_block_start, tape_end, border_change, video_mode, bus_finding, int_accept, int_return, host_command, ...: the main CPU's), hit['arg'] its detail; kind "
                "'chipreg' with chip= (ay, fm, saa, opl4, opl4wave, dac, cbl), address the register, to=, unit=: the "
                "main CPU's write of a sound chip's register (hit['arg'] the unit). value= / vmask= match an event's "
                "or a register's byte. A sync chunk on a card read or port_in may return a byte: the "
@@ -4160,7 +4160,7 @@ namespace PythonBindings
                 return id;
             }, "Add a General Sound / NeoGS protocol event breakpoint: the card's (int, nmi, reset, page, card_command, "
                "card_data, card_reply) stop the machine at the card's next instruction, the host's (host_command, "
-               "host_data, host_reply) after the main CPU's access, the machine's events (the ZX Next's cpu_int, cpu_reti, cpu_nmi, cpu_retn, machine_reset, divmmc_map, divmmc_unmap, esxdos_call, zxndma_start, zxndma_done; TS-Conf's cpu_int, tsdma_start, tsdma_done; the Sprinter's cpu_int, cpu_reti, pld_read, pld_write, pld_event; every WD1793's and the +3 uPD765's fdc_command, fdc_done, fdc_step, fdc_crc_error, fdc_rnf; the tape's tape_block_start, tape_block_end, tape_end; the screen's border_change, video_mode; every model's int_accept, int_return) on "
+               "host_data, host_reply) after the main CPU's access, the machine's events (the ZX Next's cpu_int, cpu_reti, cpu_nmi, cpu_retn, machine_reset, divmmc_map, divmmc_unmap, esxdos_call, zxndma_start, zxndma_done; TS-Conf's cpu_int, tsdma_start, tsdma_done; the Sprinter's cpu_int, cpu_reti, pld_read, pld_write, pld_event; every WD1793's and the +3 uPD765's fdc_command, fdc_done, fdc_step, fdc_crc_error, fdc_rnf; the tape's tape_block_start, tape_block_end, tape_end; the screen's border_change, video_mode; the bus analyzer's bus_finding; every model's int_accept, int_return) on "
                "the main CPU; value / vmask filter the byte; cpu defaults to the kind's side. Returns the id; ValueError with the reason when refused",
                py::arg("kind"), py::arg("value") = -1, py::arg("vmask") = -1, py::arg("hits") = "", py::arg("cpu") = "")
             .def("bp_chipreg", [](Emulator& self, const std::string& chipName, int32_t reg, int32_t end, int32_t unit,
@@ -5562,7 +5562,7 @@ namespace PythonBindings
                 return BusReplyToPy(DeviceState::BusFindings(self.GetContext(), bus, query));
             }, py::arg("bus"), py::arg("rules") = py::none(), py::arg("since") = py::none(), py::arg("limit") = py::none(),
                "What the bus checks found (early_access, select_mid_byte, deselect_mid_command, command_while_busy, "
-               "command_drops_answer, crc_error, dma_collision, ata_data_without_drq, ata_command_drops_data, ata_write_while_busy) "
+               "command_drops_answer, crc_error, dma_collision, ata_data_without_drq, ata_command_drops_data, ata_write_while_busy, dma_register_while_busy) "
                "with severity, PC and what it means on the real hardware")
             .def("bus_control", [](Emulator& self, const std::string& bus, py::object enabled, py::object checks, bool clear,
                                    size_t capacity, py::object protocolOnly) -> py::object {
@@ -7108,7 +7108,9 @@ namespace PythonBindings
                 if (!ctx || !ctx->pDebugManager->GetKeyboardManager()) return "no keyboard manager";
                 return ctx->pDebugManager->GetKeyboardManager()->QueueSchedule({schedule});
             }, "Queue timed keys the frames that run next play: '10:p*20, 40:o*30' (p pressed after 10 frames, held "
-               "20). '' when queued, else what is wrong (nothing queued)", py::arg("schedule"))
+               "20). Gates wait for the machine: 'if(W(#8000)==3), 0:space*4' (a frame-end condition), 'bp(3)#5, 2:space' (5 "
+               "more hits of breakpoint 3); the items after a gate count from it. '' when queued, else what is wrong "
+               "(nothing queued)", py::arg("schedule"))
             .def("key_macro", [](Emulator& self, const std::string& macroName) -> bool {
                 auto* ctx = self.GetContext();
                 if (!ctx || !ctx->pDebugManager->GetKeyboardManager()) return false;

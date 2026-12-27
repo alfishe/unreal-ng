@@ -62,7 +62,7 @@
         paths[findingsPath]["get"]["tags"].append("Bus analyzer");
         paths[findingsPath]["get"]["description"] =
             "What the checks found: early_access, select_mid_byte, deselect_mid_command, command_while_busy, "
-            "command_drops_answer, crc_error, dma_collision, ata_data_without_drq, ata_command_drops_data, ata_write_while_busy - each "
+            "command_drops_answer, crc_error, dma_collision, ata_data_without_drq, ata_command_drops_data, ata_write_while_busy, dma_register_while_busy - each "
             "with severity, the PC and what it means on the real hardware.";
         busParams(findingsPath, "get");
         param(findingsPath, "get", "rules", "query", "string", false, "Comma list of rule names");

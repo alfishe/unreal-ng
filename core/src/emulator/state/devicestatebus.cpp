@@ -9,6 +9,8 @@
 #include <sstream>
 
 #include "common/stringhelper.h"
+#include "debugger/debugmanager.h"
+#include "debugger/labels/labelmanager.h"
 #include "emulator/bus/busexport.h"
 #include "emulator/bus/busmanager.h"
 #include "emulator/bus/bustap.h"
@@ -154,7 +156,19 @@ StateNode EventNode(const BusTraceEvent& e)
     return ev;
 }
 
-StateNode FindingNode(const BusFinding& f)
+/// "RAM 12", "ROM 2": a physical page (Memory::ExecPhysOffset >> 14)
+std::string PageName(uint32_t page)
+{
+    if (page < MAX_RAM_PAGES)
+        return "RAM " + std::to_string(page);
+    if (page < MAX_RAM_PAGES + MAX_CACHE_PAGES)
+        return "CACHE " + std::to_string(page - MAX_RAM_PAGES);
+    if (page < MAX_RAM_PAGES + MAX_CACHE_PAGES + MAX_MISC_PAGES)
+        return "MISC";
+    return "ROM " + std::to_string(page - MAX_RAM_PAGES - MAX_CACHE_PAGES - MAX_MISC_PAGES);
+}
+
+StateNode FindingNode(const BusFinding& f, const LabelManager* labels)
 {
     StateNode n = StateNode::Object();
     n["seq"] = f.seq;
@@ -162,6 +176,17 @@ StateNode FindingNode(const BusFinding& f)
     n["frame"] = int64_t(f.frame);
     n["t"] = int64_t(f.t);
     n["pc"] = Hex16(f.pc);
+    if (f.pageKnown)
+    {
+        // The PC's physical page and label: which copy of the code (a routine paged in at #C000 runs from many pages)
+        n["page"] = int64_t(f.page);
+        n["page_name"] = PageName(f.page);
+        const std::string where = labels ? labels->CodeWhereOnPhysPage(f.pc, f.page) : std::string();
+        if (!where.empty())
+            n["where"] = where;
+    }
+    if (f.rule == BusRule::DmaRegisterWhileBusy)
+        n["register"] = Hex8(f.arg);
     n["source"] = BusSourceName(f.source);
     n["slot"] = f.slot == BusTap::kNoSlot ? StateNode("none") : StateNode(int(f.slot));
     n["rule"] = BusRuleName(f.rule);
@@ -267,8 +292,13 @@ void EventLineText(std::ostringstream& out, const StateNode& e)
 void FindingLineText(std::ostringstream& out, const StateNode& f)
 {
     out << "#" << Str(f, "seq") << " " << Str(f, "severity") << " " << Str(f, "rule") << " f" << Str(f, "frame") << " t" << Str(f, "t")
-        << " pc=" << Str(f, "pc") << " " << Str(f, "source") << " slot=" << Str(f, "slot") << " value=" << Str(f, "value") << " event=#"
-        << Str(f, "event_seq") << " - " << Str(f, "detail");
+        << " pc=" << Str(f, "pc");
+    if (f.find("page_name"))
+        out << " (" << Str(f, "page_name") << (f.find("where") ? " " + Str(f, "where") : std::string()) << ")";
+    out << " " << Str(f, "source") << " slot=" << Str(f, "slot");
+    if (f.find("register"))
+        out << " register=" << Str(f, "register");
+    out << " value=" << Str(f, "value") << " event=#" << Str(f, "event_seq") << " - " << Str(f, "detail");
 }
 /// endregion
 }  // namespace
@@ -354,12 +384,13 @@ StateNode BusFindings(EmulatorContext* context, const std::string& bus, const Bu
     BusManager* manager = Manager(context);
     if (!manager)
         return Unavailable("no bus manager (no emulator instance)");
+    const LabelManager* labels = context->pDebugManager ? context->pDebugManager->GetLabelManager() : nullptr;
     StateNode n;
     const bool found = manager->With(bus, [&](BusTap& tap) {
         n = Header(tap);
         StateNode findings = StateNode::Array();
         for (const BusFinding& f : tap.Findings(query))
-            findings.push(FindingNode(f));
+            findings.push(FindingNode(f, labels));
         n["findings"] = std::move(findings);
     });
     return found ? n : NoBus(*manager, bus);

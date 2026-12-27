@@ -592,7 +592,7 @@ void LuaEmulator::RegisterInputAndBreakpoints(sol::state& lua)
     });
     // bp_event(kind, {value=, vmask=, hits=, cpu=}) stops on a General Sound / NeoGS protocol event: the card's (int, nmi,
     // reset, page, card_command, card_data, card_reply, dac_fetch, clock_change, dma_start, dma_done, gscfg0) on the gs
-    // CPU, the host's (host_command, host_data, host_reply) and the machine's (cpu_int, cpu_reti, cpu_nmi, cpu_retn, machine_reset, divmmc_map, divmmc_unmap, esxdos_call, zxndma_start, zxndma_done, tsdma_start, tsdma_done, pld_read, pld_write, pld_event, fdc_command, fdc_done, fdc_step, fdc_crc_error, fdc_rnf, tape_block_start, tape_block_end, tape_end, border_change, video_mode,
+    // CPU, the host's (host_command, host_data, host_reply) and the machine's (cpu_int, cpu_reti, cpu_nmi, cpu_retn, machine_reset, divmmc_map, divmmc_unmap, esxdos_call, zxndma_start, zxndma_done, tsdma_start, tsdma_done, pld_read, pld_write, pld_event, fdc_command, fdc_done, fdc_step, fdc_crc_error, fdc_rnf, tape_block_start, tape_block_end, tape_end, border_change, video_mode, bus_finding,
     // int_accept, int_return) on the main one; cpu defaults to the kind's side. The id; -1 and the reason when refused
     lua.set_function("bp_event", [this](const std::string& kindName, sol::optional<sol::table> options)
                                      -> std::tuple<int, sol::optional<std::string>> {

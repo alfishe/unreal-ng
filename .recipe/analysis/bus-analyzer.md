@@ -36,7 +36,7 @@ zc.spi (spi): Z-Controller SPI (#57 data, #77 chip selects): SD card, VDAC2 FT81
 #812 f1520 t31002 pc=0x8A3C cpu slot=0 command CMD17 arg=0x00000800 r1=0x00
 #813 f1520 t31002 pc=0x8A3C cpu slot=0 read block=2048
 #814 f1520 t31040 pc=0x8A41 cpu slot=0 byte mosi=0xFF miso=0x00 (read)
-#2 error dma_collision f1521 t120 pc=0x6012 cpu slot=0 value=0xFF event=#1530 - the CPU accessed the SPI ports while ...
+#2 error dma_collision f1521 t120 pc=0x6012 (RAM 5) cpu slot=0 value=0xFF event=#1530 - the CPU accessed the SPI ports while ...
 ```
 
 - `seq` grows forever; pass `since` for incremental reads. `slot=none`: a byte with no device selected.
@@ -62,6 +62,13 @@ zc.spi (spi): Z-Controller SPI (#57 data, #77 chip selects): SD card, VDAC2 FT81
 | `ata_data_without_drq` | error | ATA: the data register accessed while DRQ was clear (status not checked, an error ignored) |
 | `ata_command_drops_data` | warning | ATA: a command written while DRQ was set (a sector left unread or half written) |
 | `ata_write_while_busy` | error | ATA: a task-file register written while BSY (e.g. right after a software reset, without the wait) |
+| `dma_register_while_busy` | warning | TS-Conf: a DMA register (`#1AAF..#1FAF`, `#26AF..#28AF`) written while an SPI DMA runs: the address registers move its live counters, DMA_LEN applies at its next block, DMA_CTRL abandons it; `register` names which |
+
+Each finding has the PC's physical page (`page`, `page_name`, the label as `where`): a routine paged in at `#C000`
+runs from many pages. To stop at the instruction, a breakpoint on the machine event `bus_finding` (value = the rule's
+number: 6 `dma_collision`, 10 `dma_register_while_busy`, ...): CLI `bevent bus_finding --value 6`, REST
+`POST .../breakpoints {"type":"event","event":"bus_finding","value":6}`, MCP the breakpoint tool's type event. The checks
+must be on (`bus zc.spi on` with checks).
 
 ATA kinds: `reg_read` / `reg_write` (`register` status / sector_count / lba_low ..., `value`), `ata_command` (`READ
 SECTORS (#20)`, `IDENTIFY DEVICE (#EC)` ...), `data` (one word; status polls and data are many events: filter with

@@ -65,7 +65,12 @@
             "Items F:KEY[+KEY...][*H]: the key(s) pressed F frames from the start of the schedule and held H frames "
             "(default 2), e.g. \"10:p*20, 40:o*30, 80:caps+1\". The frames that run next play it: run_frames, "
             "run_until, resume. Keys queued before go first; a press may wait a few frames for the ROM's key rules "
-            "(a repeated key 5 frames released, two KSTATE slots). A bad item queues nothing.";
+            "(a repeated key 5 frames released, two KSTATE slots). A bad item queues nothing. Gates wait for the machine "
+            "instead of a frame number, checked at every frame end, and the items after a gate count their frames from "
+            "the frame end where it opened: if(COND) a frame-end condition (the breakpoint condition language: "
+            "W(x), PW(page, offset), registers, labels), bp(ID)#N N more hits of breakpoint ID (default 1; a counting "
+            "one, stop false, is 'the PC got there the N-th time'). E.g. \"if(PW(5,#100)==3), 0:space*4, 30:enter\". "
+            "A gate never met waits until the schedule is dropped (release_all, the end of run_until).";
         Json::Value& keys = op["requestBody"]["content"]["application/json"]["schema"]["properties"]["keys"];
         keys["oneOf"][0]["type"] = "string";
         keys["oneOf"][1]["type"] = "array";

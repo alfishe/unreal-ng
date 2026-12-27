@@ -61,6 +61,7 @@ const std::vector<EventKindRow>& EventRows()
         {GSCardEvent::FdcRecordNotFound, EventScope::FloppyController, "a sector command found no sector (WD1793: record not found; uPD765: ST1 ND or MA)", "the command byte", "WD1793: track << 8 | sector register; uPD765: ST1 << 8 | ST2"},
         {GSCardEvent::BorderChange, EventScope::Every, "a port write changed the border color (not every #FE write; TS-Conf: its BORDER register, #FE or #nnAF)", "the new color (TS-Conf: the palette index)", "the old color"},
         {GSCardEvent::VideoModeChange, EventScope::Every, "the screen's video mode changed (models with modes; the Next and the Sprinter by their own code, at the frame start)", "the new mode: VideoModeEnum; the Next: the layer setup (ScreenNext::ModeCode); the Sprinter: the picture's kind (ScreenSprinter::ModeCode)", "the old mode"},
+        {GSCardEvent::BusFinding, EventScope::Every, "a bus analyzer check found something (its checks on: bus <id> enable checks=1; the main CPU's buses)", "the rule: 0 early_access, 1 select_mid_byte, 2 deselect_mid_command, 3 command_while_busy, 4 command_drops_answer, 5 crc_error, 6 dma_collision, 7 ata_data_without_drq, 8 ata_command_drops_data, 9 ata_write_while_busy, 10 dma_register_while_busy", "the device slot (255: none)"},
     };
     return rows;
 }

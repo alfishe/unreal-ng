@@ -156,6 +156,8 @@ void CLIProcessor::ShowKeyHelp(const ClientSession& session)
     ss << "  tap <key> [frames]    - Tap a key or a chord (press, hold, release)" << NEWLINE;
     ss << "  combo <key1> <key2>.. - Tap multiple keys simultaneously" << NEWLINE;
     ss << "  schedule <F:KEY*H>... - Timed keys the frames that run next play: pressed F frames on, held H (default 2)" << NEWLINE;
+    ss << "                          gates: if(COND) waits for a frame-end condition, bp(ID)#N for N more hits of a" << NEWLINE;
+    ss << "                          breakpoint (bp ADDR --count); the items after a gate count from it" << NEWLINE;
     ss << "  macro <name>          - Execute predefined macro sequence" << NEWLINE;
     ss << "  type <text>           - Type text with auto modifier handling" << NEWLINE;
     ss << "  list                  - List all recognized key names" << NEWLINE;

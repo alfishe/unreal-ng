@@ -65,7 +65,8 @@ void RegisterTypeInput(ToolRegistry& registry)
     schema["properties"]["keys"]["items"]["type"] = "string";
     schema["properties"]["keys"]["description"] =
         "Key names for 'combo' and 'set': a list, one name per item ([\"w\", \"o\"]); 'set': the complete held state, [] = none; "
-        "'schedule': items F:KEY[+KEY][*H] (pressed F frames on, held H, default 2), e.g. [\"10:p*20\", \"40:caps+1\"]";
+        "'schedule': items F:KEY[+KEY][*H] (pressed F frames on, held H, default 2), e.g. [\"10:p*20\", \"40:caps+1\"]"
+        "; a gate if(COND) (a frame-end condition) or bp(ID)#N (N more hits of breakpoint ID) waits for the machine, the items after it count from there, e.g. [\"if(PW(5,#100)==3)\", \"0:space*4\", \"30:enter\"]";
     schema["properties"]["name"]["type"] = "string";
     schema["properties"]["name"]["description"] = "Macro name for 'macro'";
     schema["properties"]["frames"]["type"] = "integer";

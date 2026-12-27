@@ -5,6 +5,7 @@
 #include "emulator/io/keyboard/pckey.h"
 
 #include <deque>
+#include <memory>
 #include <vector>
 #include <queue>
 #include <string>
@@ -15,6 +16,7 @@
 
 class EmulatorContext;
 class Keyboard;
+struct KeyboardGate;
 
 /// region <Types>
 
@@ -31,7 +33,8 @@ struct KeyboardSequenceEvent
         COMBO_RELEASE,  ///< Release multiple keys. frames = wait after releasing
         COMBO_TAP,      ///< Press multiple + hold + release. frames = hold duration
         WAIT,           ///< Pause for N frames (no key action)
-        RELEASE_ALL     ///< Release all currently pressed keys
+        RELEASE_ALL,    ///< Release all currently pressed keys
+        WAIT_UNTIL      ///< Wait, checked at every frame end, until `gate` opens (a key schedule's if(...) / bp(...))
     };
 
     Action action = Action::TAP;
@@ -42,6 +45,8 @@ struct KeyboardSequenceEvent
     /// (pckey::FromZxKey). Set when the ZX keys do not say which PC keys were
     /// meant: typed text ('&' is Symbol Shift + 6 on the ZX, Shift + 7 on a PC)
     std::vector<PcKey> pcKeys;
+    /// WAIT_UNTIL: what it waits for (shared by the copies of the event)
+    std::shared_ptr<KeyboardGate> gate;
     
     // Convenience constructors
     KeyboardSequenceEvent() = default;
@@ -108,6 +113,13 @@ private:
     
     /// Frame countdown for current event timing
     uint16_t _frameCountdown = 0;
+
+    /// The WAIT_UNTIL in progress: checked at every frame end (OnFrame), the countdown held at 1 meanwhile
+    std::shared_ptr<KeyboardGate> _gate;
+    /// The gate holds now (primes it first); a condition that fails at run time drops the rest of the queue
+    bool GateOpen();
+    /// A schedule item "if(COND)" / "bp(ID)[#N]" compiled; null with `error`
+    std::shared_ptr<KeyboardGate> MakeGate(const std::string& entry, std::string& error) const;
     
     /// Keys currently held by pending tap operations (sequence based)
     std::vector<ZXKeysEnum> _tapHeldKeys;
@@ -198,13 +210,22 @@ public:
     /// Queues a timed key schedule the frames that run next play (run_frames, run_until, resume): each item is
     /// "F:KEY[+KEY...][*H]", the key(s) pressed F frames from the start of the schedule and held H frames (default
     /// DEFAULT_HOLD_FRAMES), e.g. {"10:p*20", "40:o*30", "80:caps+1"}. An item may hold several items separated by
-    /// commas or blanks. A press may wait a few frames for the ROM's key rules (REPRESS_RELEASED_FRAMES, two KSTATE
-    /// slots); keys queued before start first.
+    /// commas or blanks (not inside parentheses). A press may wait a few frames for the ROM's key rules
+    /// (REPRESS_RELEASED_FRAMES, two KSTATE slots); keys queued before start first.
+    /// A gate waits for the machine instead of a frame number, checked at every frame end; the items after it count
+    /// their frames from the frame end where it opened:
+    ///   - "if(COND)": a frame-end condition (the conditional-breakpoint language: W(x), PW(p, o), registers, FRAME,
+    ///     labels), e.g. "if(PW(5,#100)==3), 0:space*4, 30:enter";
+    ///   - "bp(ID)[#N]": breakpoint ID got N more hits (default 1) since the gate began to wait; a counting
+    ///     breakpoint (`--count`: no stop) is "the PC got there the N-th time", e.g. "bp(3)#5, 2:fire".
+    /// A gate never met waits until the schedule is dropped (ReleaseAllKeys, the end of run_until); a condition that
+    /// fails at run time drops the rest.
     /// @return "" when queued; otherwise what is wrong, and nothing was queued
     std::string QueueSchedule(const std::vector<std::string>& items);
 
     /// Most items a schedule takes, and the furthest frame it reaches
     static constexpr size_t MAX_SCHEDULE_ITEMS = 256;
+    static constexpr size_t MAX_SCHEDULE_GATES = 16;
     static constexpr uint32_t MAX_SCHEDULE_FRAMES = 200000;
     
     /// Release all currently pressed keys and drop a queued sequence (a key schedule, typed text, taps): it would

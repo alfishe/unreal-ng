@@ -63,6 +63,7 @@ EventWords WordsOf(GSCardEvent kind)
         case GSCardEvent::FdcRecordNotFound: return {"the disk controller misses", "the disk controller missed", "a sector", "a sector, command %1"};
         case GSCardEvent::BorderChange: return {"the border changes", "the border changed", "its color", "to color %1"};
         case GSCardEvent::VideoModeChange: return {"the screen switches", "the screen switched", "its video mode", "to video mode %1"};
+        case GSCardEvent::BusFinding: return {"the bus analyzer finds", "the bus analyzer found", "a driver fault", "fault rule %1"};
         case GSCardEvent::Count: break;
     }
     return {"event", "event", "unknown", ""};

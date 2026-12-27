@@ -1,11 +1,26 @@
 #include "debugkeyboardmanager.h"
 #include "debugger/ttd/timetravelhooks.h"  // ITimeTravelHooks (input journal capture, Phase 2 Item 3)
 #include "debugger/ttd/ttdinputjournal.h"
+#include "common/stringhelper.h"
+#include "debugger/breakpoints/breakpointmanager.h"
+#include "debugger/debugmanager.h"
+#include "debugger/watch/framewatch.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/io/keyboard/keyboard.h"
 
 #include <algorithm>
 #include <cctype>
+
+/// A key schedule's gate (QueueSchedule): a frame-end condition, or a breakpoint's hits
+struct KeyboardGate
+{
+    std::string text;                         ///< the item as written ("if(W(#8000)==3)", "bp(2)#5")
+    std::unique_ptr<framewatch::Probe> probe;  ///< if(COND)
+    uint16_t breakpointId = 0;                 ///< bp(ID)#N
+    uint32_t hits = 1;
+    uint32_t baseHits = 0;                     ///< the breakpoint's hits when the gate began to wait
+    bool started = false;
+};
 
 /// region <Static Member Initialization>
 
@@ -241,6 +256,7 @@ bool DebugKeyboardManager::ReleaseAllKeys()
     while (!_eventQueue.empty())
         _eventQueue.pop();
     _frameCountdown = 0;
+    _gate.reset();
     _currentSequenceName.reset();
     ReleaseAllKeysKeepingSequence();
     return dropped;
@@ -513,23 +529,28 @@ std::string DebugKeyboardManager::QueueSchedule(const std::vector<std::string>& 
 {
     using Action = KeyboardSequenceEvent::Action;
 
-    // Split every item at commas and blanks: "10:p*20, 40:o" and {"10:p*20", "40:o"} are the same schedule
-    std::vector<std::string> entries;
+    // Split at commas and blanks outside parentheses: "10:p*20, 40:o" and {"10:p*20", "40:o"} are the same schedule,
+    // "if(PW(5, #100) == 3)" one item, also when a command line split it into several words
+    std::string all;
     for (const std::string& item : items)
+        all += item + " ";
+    std::vector<std::string> entries;
+    std::string current;
+    int depth = 0;
+    for (const char c : all)
     {
-        std::string current;
-        for (const char c : item + ",")
+        if (depth == 0 && (c == ',' || c == ' ' || c == '\t' || c == ';'))
         {
-            if (c == ',' || c == ' ' || c == '\t' || c == ';')
-            {
-                if (!current.empty())
-                    entries.push_back(current);
-                current.clear();
-            }
-            else
-                current += c;
+            if (!current.empty())
+                entries.push_back(current);
+            current.clear();
+            continue;
         }
+        depth += c == '(' ? 1 : c == ')' && depth > 0 ? -1 : 0;
+        current += c;
     }
+    if (depth != 0)
+        return "'" + std::string(StringHelper::Trim(current)) + "': a parenthesis is not closed";
     if (entries.empty())
         return "an empty schedule: give items like \"10:p*20\" (press p after 10 frames, hold it 20)";
     if (entries.size() > MAX_SCHEDULE_ITEMS)
@@ -542,20 +563,39 @@ std::string DebugKeyboardManager::QueueSchedule(const std::vector<std::string>& 
         return true;
     };
 
-    // Each key's press and release on the schedule's frame axis
+    // Each key's press and release on the frame axis of its segment (the schedule's start, or the gate before it)
     struct Change
     {
         uint32_t frame;
         bool press;
         ZXKeysEnum key;
     };
-    std::vector<Change> changes;
-    std::map<ZXKeysEnum, std::vector<std::pair<uint32_t, uint32_t>>> held;  // per key: [press, release) windows
+    struct Segment
+    {
+        std::shared_ptr<KeyboardGate> gate;  ///< null: the schedule's start
+        std::vector<Change> changes;
+        std::map<ZXKeysEnum, std::vector<std::pair<uint32_t, uint32_t>>> held;  // per key: [press, release) windows
+    };
+    std::vector<Segment> segments(1);
     for (const std::string& entry : entries)
     {
+        const std::string lower = StringHelper::ToLower(entry);
+        if (lower.rfind("if(", 0) == 0 || lower.rfind("bp(", 0) == 0)
+        {
+            if (segments.size() > MAX_SCHEDULE_GATES)
+                return "at most " + std::to_string(MAX_SCHEDULE_GATES) + " gates (if(...) / bp(...)) in a schedule";
+            std::string error;
+            std::shared_ptr<KeyboardGate> gate = MakeGate(entry, error);
+            if (!gate)
+                return "'" + entry + "': " + error;
+            segments.push_back(Segment{std::move(gate), {}, {}});
+            continue;
+        }
+
         const size_t colon = entry.find(':');
         const size_t star = entry.find('*');
-        const std::string usage = "'" + entry + "': write F:KEY[+KEY][*H], e.g. 10:p*20 (after 10 frames, held 20)";
+        const std::string usage = "'" + entry + "': write F:KEY[+KEY][*H], e.g. 10:p*20 (after 10 frames, held 20), or a "
+                                  "gate if(COND) / bp(ID)#N";
         if (colon == std::string::npos || (star != std::string::npos && star < colon))
             return usage;
         uint32_t start = 0;
@@ -582,25 +622,29 @@ std::string DebugKeyboardManager::QueueSchedule(const std::vector<std::string>& 
                 break;
             from = plus + 1;
         }
+        Segment& segment = segments.back();
         for (ZXKeysEnum key : keys)
         {
-            for (const auto& [pressAt, releaseAt] : held[key])
+            for (const auto& [pressAt, releaseAt] : segment.held[key])
             {
                 if (start < releaseAt && pressAt < start + hold)
                     return "'" + entry + "': that key is already held then (frames " + std::to_string(pressAt) + ".." +
                            std::to_string(releaseAt) + ")";
             }
-            held[key].emplace_back(start, start + hold);
-            changes.push_back({start, true, key});
-            changes.push_back({start + hold, false, key});
+            segment.held[key].emplace_back(start, start + hold);
+            segment.changes.push_back({start, true, key});
+            segment.changes.push_back({start + hold, false, key});
         }
     }
+    // The schedule's start may have no keys (it begins with a gate); a gate must be followed by some
+    if (segments.front().changes.empty())
+        segments.erase(segments.begin());
+    for (const Segment& segment : segments)
+    {
+        if (segment.changes.empty())
+            return "'" + segment.gate->text + "': no keys after the gate";
+    }
 
-    // In frame order, releases of a frame before its presses; each group of one frame is one event that waits the
-    // frames up to the next group (a sequence event with 0 frames would never be followed)
-    std::stable_sort(changes.begin(), changes.end(), [](const Change& a, const Change& b) {
-        return a.frame != b.frame ? a.frame < b.frame : (!a.press && b.press);
-    });
     KeyboardSequence sequence;
     sequence.name = "schedule";
     const auto wait = [&sequence](uint32_t frames) {
@@ -611,35 +655,133 @@ std::string DebugKeyboardManager::QueueSchedule(const std::vector<std::string>& 
             frames -= chunk;
         }
     };
-    wait(changes.front().frame);
-    for (size_t i = 0; i < changes.size();)
+    for (Segment& segment : segments)
     {
-        const uint32_t frame = changes[i].frame;
-        std::vector<ZXKeysEnum> released;
-        std::vector<ZXKeysEnum> pressed;
-        for (; i < changes.size() && changes[i].frame == frame; i++)
-            (changes[i].press ? pressed : released).push_back(changes[i].key);
-        const uint32_t next = i < changes.size() ? changes[i].frame : frame + 1;
-        // The group's events: a release and a press in the same frame are one frame apart (the press after it)
-        const uint32_t gap = next - frame;
-        if (!released.empty())
+        if (segment.gate)
         {
-            const uint32_t after = pressed.empty() ? gap : 1;
-            sequence.events.emplace_back(Action::COMBO_RELEASE, released,
-                                         static_cast<uint16_t>(std::min<uint32_t>(after, UINT16_MAX)));
-            if (pressed.empty())
-                wait(after > UINT16_MAX ? after - UINT16_MAX : 0);
+            KeyboardSequenceEvent gate(Action::WAIT_UNTIL, std::vector<ZXKeysEnum>{}, 0);
+            gate.gate = segment.gate;
+            sequence.events.push_back(std::move(gate));
         }
-        if (!pressed.empty())
+        // In frame order, releases of a frame before its presses; each group of one frame is one event that waits
+        // the frames up to the next group (a sequence event with 0 frames would never be followed)
+        std::vector<Change>& changes = segment.changes;
+        std::stable_sort(changes.begin(), changes.end(), [](const Change& a, const Change& b) {
+            return a.frame != b.frame ? a.frame < b.frame : (!a.press && b.press);
+        });
+        wait(changes.front().frame);
+        for (size_t i = 0; i < changes.size();)
         {
-            const uint32_t after = released.empty() ? gap : (gap > 1 ? gap - 1 : 1);
-            sequence.events.emplace_back(Action::COMBO_PRESS, pressed,
-                                         static_cast<uint16_t>(std::min<uint32_t>(after, UINT16_MAX)));
-            wait(after > UINT16_MAX ? after - UINT16_MAX : 0);
+            const uint32_t frame = changes[i].frame;
+            std::vector<ZXKeysEnum> released;
+            std::vector<ZXKeysEnum> pressed;
+            for (; i < changes.size() && changes[i].frame == frame; i++)
+                (changes[i].press ? pressed : released).push_back(changes[i].key);
+            const uint32_t next = i < changes.size() ? changes[i].frame : frame + 1;
+            // The group's events: a release and a press in the same frame are one frame apart (the press after it)
+            const uint32_t gap = next - frame;
+            if (!released.empty())
+            {
+                const uint32_t after = pressed.empty() ? gap : 1;
+                sequence.events.emplace_back(Action::COMBO_RELEASE, released,
+                                             static_cast<uint16_t>(std::min<uint32_t>(after, UINT16_MAX)));
+                if (pressed.empty())
+                    wait(after > UINT16_MAX ? after - UINT16_MAX : 0);
+            }
+            if (!pressed.empty())
+            {
+                const uint32_t after = released.empty() ? gap : (gap > 1 ? gap - 1 : 1);
+                sequence.events.emplace_back(Action::COMBO_PRESS, pressed,
+                                             static_cast<uint16_t>(std::min<uint32_t>(after, UINT16_MAX)));
+                wait(after > UINT16_MAX ? after - UINT16_MAX : 0);
+            }
         }
     }
     QueueSequence(sequence);
     return {};
+}
+
+std::shared_ptr<KeyboardGate> DebugKeyboardManager::MakeGate(const std::string& entry, std::string& error) const
+{
+    auto gate = std::make_shared<KeyboardGate>();
+    gate->text = entry;
+    const size_t close = entry.rfind(')');
+    const std::string inside = close == std::string::npos ? std::string() : entry.substr(3, close - 3);
+    const std::string tail = close == std::string::npos ? std::string() : entry.substr(close + 1);
+    if (StringHelper::ToLower(entry.substr(0, 3)) == "if(")
+    {
+        if (inside.empty() || !tail.empty())
+        {
+            error = "write if(COND), e.g. if(PW(5,#100)==3)";
+            return nullptr;
+        }
+        framewatch::Spec spec;
+        spec.condition = inside;
+        gate->probe = framewatch::Probe::Create(_context, spec, /*dryRun=*/false, error);
+        if (!gate->probe)
+            return nullptr;
+        return gate;
+    }
+    // bp(ID)[#N]
+    const auto number = [](const std::string& text, uint32_t& value) {
+        if (text.empty() || text.size() > 9 || text.find_first_not_of("0123456789") != std::string::npos)
+            return false;
+        value = static_cast<uint32_t>(std::stoul(text));
+        return true;
+    };
+    uint32_t id = 0;
+    uint32_t hits = 1;
+    if (!number(inside, id) || id == 0 || id >= BRK_INVALID ||
+        !(tail.empty() || (tail[0] == '#' && number(tail.substr(1), hits) && hits > 0)))
+    {
+        error = "write bp(ID) or bp(ID)#N: N more hits of breakpoint ID (a counting one: bp ADDR --count)";
+        return nullptr;
+    }
+    BreakpointManager* breakpoints = _context && _context->pDebugManager ? _context->pDebugManager->GetBreakpointsManager() : nullptr;
+    if (!breakpoints || !breakpoints->GetBreakpointById(static_cast<uint16_t>(id)))
+    {
+        error = "no breakpoint " + std::to_string(id) + " (set one first, e.g. bp 0x8000 --count)";
+        return nullptr;
+    }
+    gate->breakpointId = static_cast<uint16_t>(id);
+    gate->hits = hits;
+    return gate;
+}
+
+bool DebugKeyboardManager::GateOpen()
+{
+    KeyboardGate& gate = *_gate;
+    if (gate.probe)
+    {
+        framewatch::Hit hit;
+        if (gate.probe->Check(hit))
+            return true;
+        if (gate.probe->Failed())
+        {
+            LOGWARNING("Key schedule: the gate '%s' failed (%s): the rest of the schedule is dropped", gate.text.c_str(),
+                       gate.probe->Failure().c_str());
+            _gate.reset();
+            AbortSequence();
+        }
+        return false;
+    }
+    BreakpointManager* breakpoints = _context && _context->pDebugManager ? _context->pDebugManager->GetBreakpointsManager() : nullptr;
+    const BreakpointSnapshot bp = breakpoints ? breakpoints->GetBreakpointById(gate.breakpointId) : nullptr;
+    if (!bp)
+    {
+        LOGWARNING("Key schedule: breakpoint %u of the gate '%s' is gone: the rest of the schedule is dropped",
+                   gate.breakpointId, gate.text.c_str());
+        _gate.reset();
+        AbortSequence();
+        return false;
+    }
+    if (!gate.started)
+    {
+        gate.started = true;
+        gate.baseHits = bp->hitCount;
+    }
+    const uint32_t hitsNow = bp->hitCount;
+    return hitsNow - gate.baseHits >= gate.hits;
 }
 
 void DebugKeyboardManager::TapCombo(const std::vector<ZXKeysEnum>& keys, uint16_t holdFrames)
@@ -774,6 +916,7 @@ bool DebugKeyboardManager::AbortSequence()
     _tapHeldPcKeys.clear();
     
     _frameCountdown = 0;
+    _gate.reset();
     _inTapHoldPhase = false;
     _currentSequenceName.reset();
     return pending;
@@ -1295,6 +1438,17 @@ void DebugKeyboardManager::OnFrame()
         return;
     }
 
+    // A schedule's gate: the next event waits until it opens (the countdown stays at 1 meanwhile)
+    if (_gate)
+    {
+        if (!GateOpen())
+            return;
+        _gate.reset();
+        _frameCountdown = 0;
+        ProcessNextEvent();
+        return;
+    }
+
     // Decrement countdown if active
     if (_frameCountdown > 0)
     {
@@ -1723,6 +1877,22 @@ void DebugKeyboardManager::ExecuteEvent(const KeyboardSequenceEvent& event)
         case KeyboardSequenceEvent::Action::RELEASE_ALL:
             ReleaseAllKeysKeepingSequence();
             _frameCountdown = event.frames;
+            break;
+
+        case KeyboardSequenceEvent::Action::WAIT_UNTIL:
+            _gate = event.gate;
+            _frameCountdown = 1;  // the sequence runs; OnFrame checks the gate instead of counting
+            // The baseline now: x@prev of the condition, the breakpoint's hits so far
+            if (_gate->probe)
+                _gate->probe->Prime();
+            else if (BreakpointManager* breakpoints = _context && _context->pDebugManager ? _context->pDebugManager->GetBreakpointsManager() : nullptr)
+            {
+                if (const BreakpointSnapshot bp = breakpoints->GetBreakpointById(_gate->breakpointId))
+                {
+                    _gate->baseHits = bp->hitCount;
+                    _gate->started = true;
+                }
+            }
             break;
     }
 }

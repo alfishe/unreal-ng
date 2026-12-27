@@ -181,7 +181,7 @@ void RegisterBusAnalyzer(ToolRegistry& registry)
     schema["properties"]["rules"]["type"] = "string";
     schema["properties"]["rules"]["description"] =
         "findings: comma list of early_access, select_mid_byte, deselect_mid_command, command_while_busy, command_drops_answer, "
-        "crc_error, dma_collision, ata_data_without_drq, ata_command_drops_data, ata_write_while_busy";
+        "crc_error, dma_collision, ata_data_without_drq, ata_command_drops_data, ata_write_while_busy, dma_register_while_busy";
     schema["properties"]["slot"]["type"] = "integer";
     schema["properties"]["slot"]["description"] = "events: one device slot; sd_timing: the card's slot (default the first)";
     schema["properties"]["since"]["type"] = "integer";
@@ -218,7 +218,8 @@ void RegisterBusAnalyzer(ToolRegistry& registry)
         "(chip select, byte MOSI / MISO, early access, truncated byte) and SD protocol events (command + argument + R1, block "
         "read / written) with frame, T, PC and source (cpu, dma, card_cpu, card_dma), and checks the driver: early_access, "
         "select_mid_byte, deselect_mid_command, command_while_busy, command_drops_answer, crc_error, dma_collision (CPU on the "
-        "ports during a TS-Conf SPI DMA). Off until enabled; observing changes nothing. sd_timing makes the SD card answer "
+        "ports during a TS-Conf SPI DMA), dma_register_while_busy (a DMA register written during it); each finding with "
+        "the PC's physical page, and a breakpoint on the machine event bus_finding stops there. Off until enabled; observing changes nothing. sd_timing makes the SD card answer "
         "with realistic or worst-case delays to harden a driver. Actions: list, enable, disable, clear, events, findings, "
         "sd_timing, export.",
         std::move(schema),

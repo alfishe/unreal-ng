@@ -13,7 +13,7 @@ static_assert(sizeof(kKindNames) / sizeof(kKindNames[0]) == static_cast<size_t>(
 
 constexpr const char* kRuleNames[] = {
     "early_access", "select_mid_byte", "deselect_mid_command", "command_while_busy", "command_drops_answer", "crc_error",
-    "dma_collision", "ata_data_without_drq", "ata_command_drops_data", "ata_write_while_busy",
+    "dma_collision", "ata_data_without_drq", "ata_command_drops_data", "ata_write_while_busy", "dma_register_while_busy",
 };
 static_assert(sizeof(kRuleNames) / sizeof(kRuleNames[0]) == static_cast<size_t>(BusRule::Count));
 }  // namespace
@@ -98,6 +98,7 @@ BusSeverity BusRuleSeverity(BusRule rule)
         case BusRule::DeselectMidCommand:
         case BusRule::CommandDropsAnswer:
         case BusRule::CrcError:
+        case BusRule::DmaRegisterWhileBusy:
         default:
             return BusSeverity::Warning;
     }
@@ -142,6 +143,10 @@ const char* BusRuleDetail(BusRule rule)
                    "or not fully written)";
         case BusRule::AtaWriteWhileBusy:
             return "wrote a task-file register while BSY was set: a real drive ignores it (the driver did not wait for BSY to fall)";
+        case BusRule::DmaRegisterWhileBusy:
+            return "wrote a DMA register while an SPI DMA was running: the address registers move the running transfer's "
+                   "counters, DMA_LEN applies at its next block, DMA_CTRL abandons it and starts another (DMA_STATUS not "
+                   "waited for)";
         default:
             return "";
     }

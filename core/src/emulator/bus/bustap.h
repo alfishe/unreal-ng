@@ -99,14 +99,17 @@ public:
     void SpiTruncated(uint8_t slot);
     /// The CPU accessed the SPI ports while an SPI DMA was running
     void DmaCollision(bool write, uint8_t value);
+    /// The CPU wrote DMA register `reg` (TS-Conf #1A..#28) while an SPI DMA was running
+    void DmaRegisterWhileBusy(uint8_t reg, uint8_t value);
     void SdCommand(uint8_t slot, uint8_t index, bool app, uint32_t argument, bool crcValid, uint8_t r1);
     void SdBlock(uint8_t slot, bool write, uint64_t block, bool ok);
     /// ATA (the channel; `unit` = the selected one)
     void AtaRegister(uint8_t unit, uint8_t reg, uint8_t value, bool write);
     void AtaCommand(uint8_t unit, uint8_t command);
     void AtaData(uint8_t unit, uint16_t word, bool write);
-    /// A check failed (only when Checking)
-    void Finding(BusRule rule, uint8_t slot, uint8_t value = 0);
+    /// A check failed (only when Checking): kept with the PC and its physical page, and told as the machine event
+    /// bus_finding (GSCardEvent::BusFinding: a breakpoint on it stops at the instruction)
+    void Finding(BusRule rule, uint8_t slot, uint8_t value = 0, uint16_t arg = 0);
     /// endregion
 
     /// A machine reset: the frame counter restarts

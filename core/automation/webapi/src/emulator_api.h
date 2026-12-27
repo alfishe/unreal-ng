@@ -2562,7 +2562,7 @@ void findMemory(const drogon::HttpRequestPtr& req, std::function<void(const drog
     void keyCombo(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
                   const std::string& id) const;
     /// @brief POST /api/v1/emulator/{id}/keyboard/schedule - body {"keys": "10:p*20, 40:o*30"} (or an array of items):
-    /// timed keys the frames that run next play (F:KEY[+KEY][*H]: pressed F frames on, held H); 400 names a bad item
+    /// timed keys the frames that run next play (F:KEY[+KEY][*H]: pressed F frames on, held H; gates if(COND) / bp(ID)#N); 400 names a bad item
     void keySchedule(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,
                      const std::string& id) const;
     void keyMacro(const drogon::HttpRequestPtr& req, std::function<void(const drogon::HttpResponsePtr&)>&& callback,

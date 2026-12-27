@@ -540,7 +540,8 @@ void LuaEmulator::RegisterDiskAndTape(sol::state& lua)
         return true;
     });
 
-    // Timed keys the frames that run next play: "10:p*20, 40:o*30"; "" when queued, else what is wrong
+    // Timed keys the frames that run next play: "10:p*20, 40:o*30", gates "if(W(#8000)==3), 0:space" / "bp(3)#5, 2:space";
+    // "" when queued, else what is wrong
     lua.set_function("key_schedule", [this](const std::string& schedule) -> std::string {
         Emulator* emulator = effectiveEmulator();
         EmulatorContext* ctx = emulator ? emulator->GetContext() : nullptr;

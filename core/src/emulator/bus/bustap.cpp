@@ -4,9 +4,11 @@
 
 #include <algorithm>
 
+#include "debugger/targets/gscardtarget.h"
 #include "emulator/bus/busmanager.h"
 #include "emulator/cpu/core.h"
 #include "emulator/emulatorcontext.h"
+#include "emulator/memory/memory.h"
 
 BusTap::BusTap(std::string id, BusProtocol protocol, std::string label)
     : _baseId(id), _id(std::move(id)), _protocol(protocol), _label(std::move(label))
@@ -110,24 +112,36 @@ void BusTap::Record(BusEventKind kind, uint8_t slot, uint8_t a, uint8_t b, uint8
     _trace.Append(e);
 }
 
-void BusTap::Finding(BusRule rule, uint8_t slot, uint8_t value)
+void BusTap::Finding(BusRule rule, uint8_t slot, uint8_t value, uint16_t arg)
 {
     if (!_checking.load(std::memory_order_relaxed))
         return;
-    std::lock_guard<std::mutex> lock(_mutex);
-    BusStamp stamp;
-    if (!Stamp(stamp))
-        return;
-    BusFinding f;
-    f.epoch = _epoch;
-    f.frame = stamp.frame;
-    f.t = stamp.t;
-    f.pc = stamp.pc;
-    f.rule = rule;
-    f.source = _source;
-    f.slot = slot;
-    f.value = value;
-    _trace.AddFinding(f);
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        BusStamp stamp;
+        if (!Stamp(stamp))
+            return;
+        BusFinding f;
+        f.epoch = _epoch;
+        f.frame = stamp.frame;
+        f.t = stamp.t;
+        f.pc = stamp.pc;
+        f.arg = arg;
+        if (_context && _context->pMemory && !_stamp)
+        {
+            f.page = static_cast<uint32_t>(_context->pMemory->ExecPhysOffset(stamp.pc) >> 14);
+            f.pageKnown = true;
+        }
+        f.rule = rule;
+        f.source = _source;
+        f.slot = slot;
+        f.value = value;
+        _trace.AddFinding(f);
+    }
+    // Out of the lock: a breakpoint on the event parks the machine inside this instruction. The main CPU's buses
+    // only: a bus stamped by its own clock (a card's, SetStamp) is not the main CPU's instruction
+    if (_context && !_stamp)
+        GSReportHostEvent(_context, GSCardEvent::BusFinding, static_cast<uint8_t>(rule), slot);
 }
 
 /// region <SPI>
@@ -159,6 +173,11 @@ void BusTap::DmaCollision(bool write, uint8_t value)
 {
     Record(BusEventKind::SpiEarly, 0, value, 0, static_cast<uint8_t>(write ? BusEventFlag::Write : BusEventFlag::Read));
     Finding(BusRule::DmaCollision, 0, value);
+}
+
+void BusTap::DmaRegisterWhileBusy(uint8_t reg, uint8_t value)
+{
+    Finding(BusRule::DmaRegisterWhileBusy, kNoSlot, value, reg);
 }
 
 /// endregion </SPI>

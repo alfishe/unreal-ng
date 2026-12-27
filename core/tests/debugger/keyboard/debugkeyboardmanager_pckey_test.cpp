@@ -7,12 +7,15 @@
 
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/testpathhelper.h"
+#include "base/featuremanager.h"
+#include "debugger/breakpoints/breakpointmanager.h"
 #include "debugger/debugmanager.h"
 #include "debugger/keyboard/debugkeyboardmanager.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/io/keyboard/keyboard.h"
 #include "emulator/io/keyboard/pckey.h"
+#include "emulator/memory/memory.h"
 #include "emulator/memory/atm/evoavr.h"
 #include "emulator/ports/models/portdecoder_atm3.h"
 
@@ -173,6 +176,81 @@ TEST(DebugKeyboardManagerSchedule_Test, ABadItemQueuesNothingAndSaysWhy)
     EXPECT_NE(keys->QueueSchedule({"10:p*20", "15:p"}).find("already held"), std::string::npos);
     EXPECT_NE(keys->QueueSchedule({" , "}).find("empty schedule"), std::string::npos);
     EXPECT_FALSE(keys->IsSequenceRunning()) << "a refused schedule queues nothing";
+
+    EmulatorTestHelper::CleanupEmulator(emulator);
+}
+
+/// A schedule's gate (VDAC debugging R4): if(COND) waits for a frame-end condition, the items after it count their
+/// frames from the frame end where it held
+TEST(DebugKeyboardManagerSchedule_Test, AConditionGateWaitsForTheMachine)
+{
+    Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator("48K", LoggerLevel::LogError);
+    ASSERT_NE(emulator, nullptr);
+    EmulatorContext* context = emulator->GetContext();
+    DebugKeyboardManager* keys = emulator->GetDebugManager()->GetKeyboardManager();
+    ASSERT_NE(keys, nullptr);
+    context->pMemory->DirectWriteToZ80Memory(0x8000, 0);
+
+    ASSERT_EQ(keys->QueueSchedule({"1:o, if(M(#8000) == 7), 0:p*2, 3:caps"}), "");
+    std::string p, o, caps;
+    for (int frame = 1; frame <= 12; frame++)
+    {
+        if (frame == 6)
+            context->pMemory->DirectWriteToZ80Memory(0x8000, 7);  // holds at the end of frame 6
+        emulator->RunNFrames(1);
+        p += MatrixDown(context, ZXKEY_P) ? 'P' : '.';
+        o += MatrixDown(context, ZXKEY_O) ? 'O' : '.';
+        caps += MatrixDown(context, ZXKEY_CAPS_SHIFT) ? 'C' : '.';
+    }
+    EXPECT_EQ(o, "OO..........") << "before the gate: from the schedule's start";
+    EXPECT_EQ(p, ".....PP.....") << "0 frames after the gate opened";
+    EXPECT_EQ(caps, "........CC..") << "3 frames after it";
+    EXPECT_FALSE(keys->IsSequenceRunning());
+
+    // Never met: it waits, and release_all drops it
+    ASSERT_EQ(keys->QueueSchedule({"if(M(#8000) == 8), 0:p"}), "");
+    emulator->RunNFrames(5);
+    EXPECT_TRUE(keys->IsSequenceRunning());
+    EXPECT_FALSE(MatrixDown(context, ZXKEY_P));
+    EXPECT_TRUE(keys->ReleaseAllKeys());
+    EXPECT_FALSE(keys->IsSequenceRunning());
+
+    EmulatorTestHelper::CleanupEmulator(emulator);
+}
+
+/// bp(ID)#N: N more hits of a breakpoint; a counting one (no stop) on the 48K ROM's IM 1 handler is once a frame
+TEST(DebugKeyboardManagerSchedule_Test, ABreakpointGateWaitsForTheNthHit)
+{
+    Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator("48K", LoggerLevel::LogError);
+    ASSERT_NE(emulator, nullptr);
+    EmulatorContext* context = emulator->GetContext();
+    DebugKeyboardManager* keys = emulator->GetDebugManager()->GetKeyboardManager();
+    ASSERT_NE(keys, nullptr);
+    emulator->GetFeatureManager()->setFeature(Features::kBreakpoints, true);
+    emulator->DebugOn();
+    emulator->RunNFrames(100);  // the ROM is up: interrupts on
+    BreakpointSpec spec;
+    spec.address = 0x0038;
+    spec.stop = false;
+    std::string error;
+    const uint16_t id = emulator->GetBreakpointManager()->AddBreakpoint(spec, error);
+    ASSERT_NE(id, BRK_INVALID) << error;
+
+    ASSERT_EQ(keys->QueueSchedule({"bp(" + std::to_string(id) + ")#4, 0:p*2"}), "");
+    std::string p;
+    for (int frame = 1; frame <= 8; frame++)
+    {
+        emulator->RunNFrames(1);
+        p += MatrixDown(context, ZXKEY_P) ? 'P' : '.';
+    }
+    EXPECT_EQ(p, "...PP...") << "the fourth interrupt from now";
+
+    EXPECT_NE(keys->QueueSchedule({"bp(999), 0:p"}).find("no breakpoint 999"), std::string::npos);
+    EXPECT_NE(keys->QueueSchedule({"bp(" + std::to_string(id) + ")#0, 0:p"}).find("bp(ID)#N"), std::string::npos);
+    EXPECT_NE(keys->QueueSchedule({"if(NOSUCH + 1), 0:p"}), "");
+    EXPECT_NE(keys->QueueSchedule({"if(M(#8000)==1)"}).find("no keys after the gate"), std::string::npos);
+    EXPECT_NE(keys->QueueSchedule({"if(M(#8000)==1, 0:p"}).find("not closed"), std::string::npos);
+    EXPECT_FALSE(keys->IsSequenceRunning());
 
     EmulatorTestHelper::CleanupEmulator(emulator);
 }

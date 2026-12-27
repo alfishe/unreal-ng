@@ -602,6 +602,7 @@ can fire on this machine. An event row: `name`, `id`, `cpu` (the default CPU of 
 | the Sprinter | `pld_read`, `pld_write`, `pld_event` |
 | a floppy controller: a WD1793 / WD1772 (Beta Disk with TR-DOS, MGT +D / DISCiPLE) or the +3's uPD765 | `fdc_command`, `fdc_done`, `fdc_step`, `fdc_crc_error`, `fdc_rnf` |
 | every model | `int_accept`, `int_return`, `tape_block_start`, `tape_block_end`, `tape_end`, `border_change`, `video_mode` |
+| a bus analyzer with its checks on (the main CPU's buses) | `bus_finding` (value: the rule's number, 6 `dma_collision`, 10 `dma_register_while_busy`; at the instruction that did it) |
 
 A chip is fitted as its report says: `ay` (an AY of the machine or TurboSound, the Next, a MultiSound), `fm` (TS-FM, a
 MultiSound), `saa` (a MultiSound), `opl4` / `opl4wave` (MoonSound), `dac` (a Covox / SounDrive, a MultiSound; not the

@@ -114,6 +114,9 @@ enum class GSCardEvent : uint8_t
                        ///< number never changes, which tell their own code, compared at each frame start (a switch
                        ///< and back inside one frame is not told): the Next its layer setup (ScreenNext::ModeCode),
                        ///< the Sprinter its picture's kind (ScreenSprinter::ModeCode)
+    BusFinding,        ///< a bus analyzer check found something (its checks on; the main CPU's buses): `value` the
+                       ///< rule (BusRule: 0 early_access .. 10 dma_register_while_busy), `port` the device slot (255
+                       ///< none). Told at the instruction that did it, after the finding is kept
     Count
 };
 
@@ -171,6 +174,7 @@ inline const char* GSCardEventName(GSCardEvent kind)
         case GSCardEvent::FdcRecordNotFound: return "fdc_rnf";
         case GSCardEvent::BorderChange: return "border_change";
         case GSCardEvent::VideoModeChange: return "video_mode";
+        case GSCardEvent::BusFinding: return "bus_finding";
         case GSCardEvent::Count: break;
     }
     return "unknown";

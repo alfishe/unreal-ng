@@ -78,6 +78,9 @@ type_input {"action":"route","route":"ps2"}
   presses the key(s) F frames from the start and holds them H frames (default 2). The next
   `run_frames` / `run_until` / resume plays it, so a game's input (move right 20 frames, fire,
   move left) is one `schedule` and one run instead of a press, a run and a release per key.
+  Input at a moment of the game rather than a frame number: a gate item. `if(COND)` waits for a frame-end condition,
+  `bp(ID)#N` for N more hits of a breakpoint (a counting one, `bp 0x8A3C --count`: the N-th pass of that code); the
+  items after it count their frames from there: `["if(W(#8000)==3)", "0:space*4", "30:enter"]`.
   Pair it with `run_until` and a frame-end condition to prove a fix in one run
   (`{"action":"run_until","condition":"M(#816B) != 1 && M(#816B) != 255","max_frames":3000}`:
   stops at the first frame where it holds, else says it never did).
