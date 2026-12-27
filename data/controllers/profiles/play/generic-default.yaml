@@ -10,3 +10,4 @@ layers:
     button.0: { retro: "auto:fire" }
     button.1: { retro: "auto:fire2" }
     button.2: { retro: "auto:fire3" }
+    button.3: { retro: "auto:fire4" }

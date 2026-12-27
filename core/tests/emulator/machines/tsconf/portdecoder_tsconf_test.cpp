@@ -381,6 +381,14 @@ TEST_F(PortDecoder_TSConf_Test, JOY5_JoystickAtPort1F)
     _context->pJoystick->SetState(Joystick::kDown | Joystick::kFire);
     EXPECT_EQ(In(0x001F), 0x14);
 
+    // All 8 bits reach the guest ([V] zports.v KJOY, KEMPSTON_8BIT): D5 C, D6 A, D7 START of a Sega pad
+    for (const uint8_t state : {0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0xE0, 0xFF})
+    {
+        _context->pJoystick->SetState(state);
+        EXPECT_EQ(In(0x001F), state);
+    }
+    _context->pJoystick->SetState(Joystick::kDown | Joystick::kFire);
+
     Reg(TsConfReg::FddVirt, 0x80);
     EXPECT_EQ(_decoder->ClassifyPort(0x001F), PortDecoder_TSConf::PortArm::Fdc);
     EXPECT_NE(In(0x001F), 0x14) << "the VG93 answers, not the joystick";

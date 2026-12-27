@@ -2,7 +2,9 @@
 
 Hold, release, set and tap joystick buttons from an agent or a script. The Kempston
 joystick is one byte, active high (right `0x01`, left `0x02`, down `0x04`, up `0x08`, fire `0x10`,
-`b5`..`b7` free); the guest reads it with `IN #1F`. Worked example: up and fire held reads `0x18`.
+`b5`..`b7` extra buttons: C, A, START of a Sega pad on `TSL` and `ATM3`); the guest
+reads it with `IN #1F`. Worked example: up and fire held reads `0x18`. The pad's picture with the bit numbers:
+[8-bit Kempston](../../docs/ports/ports.md#8-bit-kempston-sega-mega-drive--genesis-pad).
 
 Which machines let the guest see it (the others accept the input with a warning):
 
