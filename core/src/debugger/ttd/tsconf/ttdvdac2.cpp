@@ -154,6 +154,7 @@ size_t TTDVdac2::TTDStateSize() const { return _card.TtdStateSize(); }
 void TTDVdac2::TTDSaveState(uint8_t* dst) const { _card.TtdSaveState(dst); }
 void TTDVdac2::TTDLoadState(const uint8_t* src) { _card.TtdLoadState(src); }
 uint64_t TTDVdac2::TTDHashState() const { return _card.TtdStateHash(); }
+void TTDVdac2::TTDMaskNonState(uint8_t* state, size_t size) const { _card.TtdMaskNonState(state, size); }
 
 TTDDeviceDescriptor TTDVdac2::TTDDescribe() const
 {

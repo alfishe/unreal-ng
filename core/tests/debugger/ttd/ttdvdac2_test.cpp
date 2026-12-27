@@ -38,6 +38,7 @@
 #include "_helpers/testtier.h"
 #include "base/featuremanager.h"
 #include "debugger/ttd/timetravelcontroller.h"
+#include "debugger/ttd/tsconf/ttdvdac2.h"
 #include "emulator/cpu/core.h"
 #include "emulator/cpu/z80.h"
 #include "emulator/emulator.h"
@@ -274,6 +275,42 @@ TEST_F(TTDVdac2Card_Test, ChipBlobsAreRecorded)
     EXPECT_NE(std::find(ids.begin(), ids.end(), ttd::TTDDeviceType::Vdac2), ids.end());
     EXPECT_GT(_card->TtdMemorySize(), 1024u * 1024u) << "RAM_G and the other regions, whole";
     EXPECT_GT(_card->TtdStateSize(), 0u);
+}
+
+/// The chip's line cost metrics measure the drawing, not the chip: lines drawn on the GPU (its Vulkan device made on a
+/// thread of its own, seconds late on a busy host) and frames left undrawn are not measured, while a TTD replay draws
+/// every line. The blob keeps the block (a restore puts it back); the state hash and the replay check leave it out, so
+/// the host's GPU and load cannot make a position diverge
+TEST_F(TTDVdac2Card_Test, TheMetricsBlockIsNoMachineState)
+{
+    std::vector<uint8_t> state(_card->TtdStateSize());
+    ASSERT_FALSE(state.empty());
+    _card->TtdSaveState(state.data());
+    const uint64_t hash = _card->TtdStateHash();
+
+    // The block filled with other values: the chip's record ends the blob
+    size_t offset = 0;
+    size_t size = 0;
+    EveStateMetricsRange(&offset, &size);
+    const size_t chipAt = state.size() - EveStateSize(_card->Chip());
+    ASSERT_LE(chipAt + offset + size, state.size());
+    std::vector<uint8_t> other = state;
+    std::memset(other.data() + chipAt + offset, 0x01, size);
+    ASSERT_TRUE(_card->TtdLoadState(other.data()));
+    EveFrameMetrics metrics{};
+    EveGetFrameMetrics(_card->Chip(), &metrics, nullptr, 0);
+    ASSERT_EQ(metrics.frame, 0x0101010101010101ull) << "precondition: the blob's block is the chip's now";
+    EXPECT_EQ(_card->TtdStateHash(), hash) << "the metrics block reached the state hash";
+
+    ttd::TTDVdac2 device(*_card);
+    ASSERT_NE(state, other);
+    device.TTDMaskNonState(state.data(), state.size());
+    device.TTDMaskNonState(other.data(), other.size());
+    EXPECT_EQ(state, other) << "the replay check compares the metrics block";
+
+    // The rest is state: the card's time moves on with the machine
+    _emulator->RunNFrames(1, true);
+    EXPECT_NE(_card->TtdStateHash(), hash);
 }
 
 /// Seek by frame number: picture of the frame's end, and state, memory and the

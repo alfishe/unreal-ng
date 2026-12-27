@@ -69,6 +69,7 @@ public:
     std::string TTDDeviceName() const override { return "Vdac2"; }
     PeripheralId TTDPeripheralId() const override { return PeripheralId::Vdac2; }
     uint64_t TTDHashState() const override;
+    void TTDMaskNonState(uint8_t* state, size_t size) const override;
     TTDDeviceDescriptor TTDDescribe() const override;
 
 private:
