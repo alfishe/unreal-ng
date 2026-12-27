@@ -357,6 +357,9 @@ make it so:
 - **The RAM starts zeroed.** The shipped configs fill it with noise at power-on, as real hardware does.
 - **The machine runs only when the runner runs it.** There is no emulation thread, no real-time pacing and no host
   input.
+- **Every frame is drawn.** Turbo mode (turbo tape warps every load through the signal path) draws one frame in N
+  elsewhere, N from the host's measured speed; the runner turns that off (`MainLoop::SetRenderEveryFrame`), so the
+  screenshot of a run that ends during a load shows its last frame whatever the host's load.
 
 A different build may emulate differently: that is what [bisecting](#14-scripts-ci-mass-runs-and-bisecting) looks
 for.
