@@ -11,7 +11,8 @@ landed on master on 2026-12-25.
 - [x] 2b. The display log keeps each shown list: `displaylog list frame=N` / `event=N`; on branch `vdac-debug`
 - [x] 3. Wait accounting (`waits`), `frame_cost` wait / work, the HALT time restored
 - [x] 4. `PM` / `PW` physical RAM in conditions, the progress compare of two builds
-- [ ] 5. RAM_G write hazard under the shown list (needs eve-emu RAM_G hazard ranges)
+- [x] 5. RAM_G write hazard under the shown list: `displaylog start hazards=true` (eve-emu `1bd0912`); on branch
+  `vdac-debug`
 - [x] 6. TS-Conf DRAM reads, writes and cache hits per instruction in `cpuprofile`, export `instructions`
 - [x] 7. A picture of frame N of an `.evr`: `bin/eve-replay <file> --png N out.png` built with the emulator; on branch
   `vdac-debug`

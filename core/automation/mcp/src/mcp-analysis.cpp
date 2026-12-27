@@ -39,7 +39,7 @@
 //   waits {op, max_gap, sources, ports, top}
 //                                       → POST /waits/{start|stop|clear}, GET /waits/{status|report} (the time in
 //                                        poll loops, waitscontrol.h; the answer's text is the core's)
-//   displaylog {op, capacity, last, which, event, frame, max, vertices}
+//   displaylog {op, capacity, hazards, last, which, event, frame, max, vertices}
 //                                       → POST /displaylog/{start|stop|clear}, GET /displaylog/{status|report|list}
 //                                        (the FT812's display list swaps and the shown list walked,
 //                                        displaylogcontrol.h; the text is the core's)
@@ -769,7 +769,8 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
         "displaylog logs the FT812's display list swaps on the TS-Conf VDAC2 / VDAC4 card: each REG_DLSWAP request "
         "(host or coprocessor CMD_SWAP, the Z80 PC of a host write) and each apply (FT812 frame and line, whether the "
         "words changed, how many FT812 frames the list before was shown, the request-to-apply clocks, a line swap "
-        "inside the picture): op start (capacity? = events kept, 4096), stop, clear, status (totals, the hold "
+        "inside the picture): op start (capacity? = events kept, 4096; hazards? = also RAM_G blocks the frame's drawing "
+        "read and the host or the coprocessor wrote in the same frame, with the host writes' PC), stop, clear, status (totals, the hold "
         "histogram), report (last? = the newest events, 32), list (the shown list as the chip's drawing walks it, CALL / "
         "RETURN / JUMP and MACRO followed: each word's text and the state it leaves, a vertex's final position in "
         "1/16 px with its handle, cell and bitmap; which? shown | pending, max? steps (2048), vertices? = only the "
@@ -962,6 +963,10 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
     schema["properties"]["ports"]["description"] = "waits start: ports to count, port[/mask], e.g. \"0x00FE/0x00FF\"";
     schema["properties"]["which"]["type"] = "string";
     schema["properties"]["which"]["description"] = "displaylog list: shown (default) or pending";
+    schema["properties"]["hazards"]["type"] = "boolean";
+    schema["properties"]["hazards"]["description"] =
+        "displaylog start: also the RAM_G hazards (each frame's drawing reads against the same frame's host / "
+        "coprocessor writes, with the PC of the host writes; every frame drawn while on)";
     schema["properties"]["event"]["type"] = "integer";
     schema["properties"]["event"]["description"] = "displaylog list: the list this logged event left shown";
     schema["properties"]["frame"]["type"] = "integer";
@@ -1546,6 +1551,8 @@ void RegisterAnalyzePerformanceImpl(ToolRegistry& registry)
                 Json::Value body(Json::objectValue);
                 if (op == "start" && args.isMember("capacity") && !args["capacity"].isNull())
                     body["capacity"] = args["capacity"];
+                if (op == "start" && args.isMember("hazards") && !args["hazards"].isNull())
+                    body["hazards"] = args["hazards"];
                 const bool get = op == "status" || op == "report" || op == "list";
                 std::string path = "/displaylog/" + op;
                 std::string query;

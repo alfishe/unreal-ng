@@ -150,6 +150,31 @@ TEST(EveDisplayLog_Test, EachDistinctListIsKeptOnceWhileTheRingRefersToIt)
     EXPECT_EQ(log.GetSnapshot(0).totals.listsKept, 0u);
 }
 
+// A hazard event counts its blocks in the totals and leaves the hold and latency chain alone
+TEST(EveDisplayLog_Test, HazardEventsCountTheirBlocks)
+{
+    EveDisplayLog log;
+    log.Start(8, true);
+    log.CountHazardFrame(true);
+    log.CountHazardFrame(false);
+    Entry hazard;
+    hazard.kind = Kind::Hazard;
+    hazard.hostHazards = 2;
+    hazard.coproHazards = 1;
+    log.Record(Request(100));
+    log.Record(hazard);
+    log.Record(Apply(150, 5, true));
+    const EveDisplayLog::Snapshot s = log.GetSnapshot(10);
+    EXPECT_TRUE(s.totals.hazardsOn);
+    EXPECT_EQ(s.totals.framesChecked, 2u);
+    EXPECT_EQ(s.totals.framesUnknown, 1u);
+    EXPECT_EQ(s.totals.hazardFrames, 1u);
+    EXPECT_EQ(s.totals.hostHazardBlocks, 2u);
+    EXPECT_EQ(s.totals.coproHazardBlocks, 1u);
+    EXPECT_EQ(s.entries[2].latencyClocks, 50) << "the hazard between the request and its apply changes nothing";
+    EXPECT_EQ(s.totals.applied, 1u);
+}
+
 #ifdef ENABLE_VDAC2
 
 #include "vdac2cardfixture.h"
@@ -449,6 +474,71 @@ TEST_F(Vdac2DisplayLog_Test, AnEarlierFramesListWalksAsItWasShown)
     }
 }
 
+// The RAM_G hazard check: a host write into a block the shown list's bitmap is drawn from, in the same frame, is a
+// hazard event naming the write and its PC; a write into a block no line reads is not
+TEST_F(Vdac2DisplayLog_Test, AHostWriteUnderTheShownBitmapIsAHazard)
+{
+    Boot();
+    if (HasFatalFailure())
+        return;
+    StartSmallScanWithSwapInterrupt();
+    Tick(kSmallFrameTacts + 1);
+    // A 16 x 16 L8 bitmap from RAM_G #1000 at the picture's top left
+    const uint32_t list[] = {kDlClear,
+                             0x05000000,                                   // BITMAP_HANDLE(0)
+                             0x01000000 | 0x1000,                          // BITMAP_SOURCE(#1000)
+                             0x07000000 | (3u << 19) | (16u << 9) | 16u,   // BITMAP_LAYOUT(L8, 16, 16)
+                             0x08000000 | (16u << 9) | 16u,                // BITMAP_SIZE(NEAREST, BORDER, BORDER, 16, 16)
+                             0x1F000001,                                   // BEGIN(BITMAPS)
+                             0x80000000,                                   // VERTEX2II(0, 0, 0, 0)
+                             0x21000000,                                   // END
+                             kDlDisplay};
+    for (size_t i = 0; i < std::size(list); i++)
+        Write32(kRamDl + static_cast<uint32_t>(4 * i), list[i]);
+    Write32(kRegDlswap, kDlswapFrame);
+    Tick(kSmallFrameTacts + 1);
+    Read32(kRegId);
+
+    Card()->StartDisplayLog(64, true);
+    Tick(3 * kSmallFrameTacts);
+    Read32(kRegId);
+    EveDisplayLog::Snapshot s = Log();
+    EXPECT_GE(s.totals.framesChecked, 1u) << "a whole frame passed with the check on";
+    EXPECT_EQ(s.totals.framesUnknown, 0u) << "every frame drawn while the check runs";
+    EXPECT_EQ(s.totals.hazardFrames, 0u) << Dump(s);
+
+    _z80->m1_pc = 0x9123;
+    Write32(kRamG + 0x1010, 0x01020304);   // under the bitmap
+    Write32(kRamG + 0x80000, 0x05060708);  // read by no line
+    Tick(kSmallFrameTacts + 1);
+    Read32(kRegId);
+    s = Log();
+    ASSERT_EQ(s.totals.hazardFrames, 1u) << Dump(s);
+    EXPECT_EQ(s.totals.hostHazardBlocks, 1u);
+    const EveDisplayLog::Entry* hazard = nullptr;
+    for (const EveDisplayLog::Entry& e : s.entries)
+        if (e.kind == EveDisplayLog::Kind::Hazard)
+            hazard = &e;
+    ASSERT_NE(hazard, nullptr);
+    EXPECT_EQ(hazard->hostHazards, 1u);
+    EXPECT_EQ(hazard->coproHazards, 0u);
+    EXPECT_EQ(hazard->firstHazard, 0x1000u);
+    EXPECT_GE(hazard->hostWriteBlocks, 2u) << "both writes counted as written";
+    ASSERT_EQ(hazard->writerCount, 1u) << "only the write into a block read";
+    EXPECT_EQ(hazard->writers[0].address, 0x1010u);
+    EXPECT_EQ(hazard->writers[0].length, 4u);
+    EXPECT_TRUE(hazard->writers[0].pcKnown);
+    EXPECT_EQ(hazard->writers[0].pc, 0x9123);
+    EXPECT_FALSE(hazard->writers[0].dma);
+
+    // Off: the chip's tracking ends with the log
+    Card()->StopDisplayLog();
+    Write32(kRamG + 0x1010, 0);
+    Tick(2 * kSmallFrameTacts);
+    Read32(kRegId);
+    EXPECT_EQ(Log().totals.hazardFrames, 1u);
+}
+
 // The verb: a machine without the card is refused (409), options are checked, the report carries the events
 TEST(DisplayLogControl_Test, TheVerbChecksTheCardAndTheOptions)
 {
@@ -464,6 +554,7 @@ TEST(DisplayLogControl_Test, TheVerbChecksTheCardAndTheOptions)
     EXPECT_EQ(displaylog::Execute(*emulator, "begin").HttpStatus(), 400);
     EXPECT_EQ(displaylog::Execute(*emulator, "status", {{"last", "4"}}).HttpStatus(), 400);
     EXPECT_EQ(displaylog::Execute(*emulator, "start", {{"capacity", "0"}}).HttpStatus(), 400);
+    EXPECT_EQ(displaylog::Execute(*emulator, "start", {{"hazards", "maybe"}}).HttpStatus(), 400);
     const displaylog::Reply started = displaylog::Execute(*emulator, "start", {{"capacity", "128"}});
     ASSERT_TRUE(started.Ok()) << started.message;
     EXPECT_NE(started.text.find("Display log: on"), std::string::npos) << started.text;

@@ -324,6 +324,7 @@ void PrepareRun(EveChip& chip, LineRun& run, uint32_t logicalLine, bool firstLin
     run.savedCount = 0;
     run.recording = nullptr;
     run.macros = nullptr;
+    run.ramGReads = probe || !chip.ramGAccess ? nullptr : chip.ramGAccess->reads;
     run.tagLive = probe || TagLineAt(chip, logicalLine);
     run.keepLine = -1;
     run.pixelsKept = false;
@@ -402,7 +403,7 @@ bool LineKeepable(const EveChip& chip, uint32_t screenLine, uint32_t logicalLine
 {
     if constexpr (!kLinePlanUsable)
         return false;
-    return chip.lineKeepEnabled && chip.linePlanEnabled && screenLine < kMaxLines &&
+    return LinesKept(chip) && chip.linePlanEnabled && screenLine < kMaxLines &&
            !TagLineAt(chip, logicalLine) && LineInputsUnchanged(chip, chip.lineKept[screenLine]);
 }
 
@@ -441,7 +442,7 @@ void DrawVisibleLine(EveChip& chip, uint32_t screenLine)
         return;
     LineRun run;
     PrepareRun(chip, run, logicalLine, screenLine == 0);
-    if (screenLine < kMaxLines && chip.lineKeepEnabled && !run.tagLive)
+    if (screenLine < kMaxLines && LinesKept(chip) && !run.tagLive)
         run.keepLine = static_cast<int32_t>(screenLine);
 #ifdef EVE_PROFILE
     const uint64_t lineStart = ProfileNow();
@@ -577,7 +578,7 @@ void DrawWorkerLine(EveChip& chip, LineScratch& scratch, uint32_t screenLine, ui
     std::memcpy(scratch.handles, plan.startHandles, sizeof(scratch.handles));
     LineRun run;
     PrepareRun(chip, run, logicalLine, screenLine == 0, false, &scratch);
-    if (chip.lineKeepEnabled && !run.tagLive)
+    if (LinesKept(chip) && !run.tagLive)
         run.keepLine = static_cast<int32_t>(screenLine);
     ExecuteLine<LineMode::Draw>(run);
     FinishRun(chip, run, screenLine, &overflow);
@@ -1274,7 +1275,7 @@ void ReplayPlan(LineRun& run, LinePlan& plan)
         return;
     }
     LineRepeat* repeat = run.repeat;
-    const bool keyed = repeat && !run.tagLive && run.chip->lineRepeatEnabled && LineKeys(run, plan, repeat->next);
+    const bool keyed = repeat && !run.tagLive && run.chip->lineRepeatEnabled && !run.chip->ramGAccess && LineKeys(run, plan, repeat->next);
     if (keyed && SameRepeatInputs(*repeat, run, plan) && repeat->keys == repeat->next)
     {
         std::memcpy(run.color, repeat->color.get(), static_cast<size_t>(run.width) * kChannels);
@@ -1963,7 +1964,7 @@ void DrawLinesTo(EveChip& chip, uint32_t due, bool draw)
         const bool parallel = (chip.drawThreads > 1 || chip.lineWorkers) && EnsureLineWorkers(chip);
         while (chip.drawnLines < due)
         {
-            if (chip.gpuDrawing && chip.drawnLines < parallelEnd && LinesIndependent(chip) &&
+            if (GpuLines(chip) && chip.drawnLines < parallelEnd && LinesIndependent(chip) &&
                 DrawLinesGpu(chip, parallelEnd))
                 continue;
             if (parallel && chip.drawnLines + chip.parallelMinLines <= parallelEnd && LinesIndependent(chip))
@@ -1981,7 +1982,7 @@ void DrawLinesTo(EveChip& chip, uint32_t due, bool draw)
     {
         // The rest of the lines on the GPU, or side by side, once each replays the plan (the first line after a
         // change records it)
-        if (chip.gpuDrawing && chip.drawnLines < parallelEnd && LinesIndependent(chip) &&
+        if (GpuLines(chip) && chip.drawnLines < parallelEnd && LinesIndependent(chip) &&
             DrawLinesGpu(chip, parallelEnd))
         {
             before = LineTicks();
@@ -2166,6 +2167,8 @@ void FoldFrameMetrics(EveChip& chip)
     if (lines < kMetricsLines)
         std::memset(&m.lineClocks[lines], 0, (kMetricsLines - lines) * sizeof(m.lineClocks[0]));
     m.valid = valid ? 1 : 0;
+    if (chip.ramGAccess)
+        FoldRamGReads(chip, valid);
     // What drawing cost the host counts a frame drawn partly on the GPU (whose lines' costs were not measured)
     const bool drawn = chip.drawing != 0 && lines > 0 && !chip.frameSkipped;
     PublishHostDrawStats(chip, lines, valid || (drawn && chip.gpuLinesInFrame));

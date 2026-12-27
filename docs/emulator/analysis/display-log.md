@@ -22,6 +22,7 @@ the list of an earlier FT812 frame walks the same way (`list frame=N`, `list eve
 - [Events](#events)
 - [Totals](#totals)
 - [The list walked](#the-list-walked)
+- [RAM_G hazards](#ram_g-hazards)
 - [A picture of frame N](#a-picture-of-frame-n)
 - [Operations](#operations)
 - [Limits](#limits)
@@ -139,6 +140,42 @@ The walk is the same as above, over the kept words (eve-emu's `EveWalkDisplayLis
 are the drawing's current ones, not those of the frame the list was shown in; a list that sets its handles itself
 (most do) is not affected.
 
+## RAM_G hazards
+
+`displaylog start hazards=true` also checks each FT812 frame for bitmap data changed under the drawing: a `RAM_G`
+block (256 bytes) the frame's drawing read (the texels its bitmaps sample, their palettes, a text's characters and
+font) that the host or the coprocessor wrote between the same two frame events. Such a write may land before or
+after the scan reaches the block: half a sprite old, half new. The chip's own access tracking (eve-emu
+`EveSetRamGAccessTracking`) gives the blocks; the card follows the host's `RAM_G` writes over SPI (each chip
+select's address and length) to name them, with the Z80 PC of the instruction that sent the first data byte.
+
+A frame with a hazard is an event of kind `hazard`: `host_hazards` and `copro_hazards` (blocks read and written by
+each), `read_blocks`, `host_write_blocks`, `copro_write_blocks`, `first_hazard` (its `RAM_G` address),
+`writer_count` and the first four host writes into a hazard block (`writers`: `address`, `length`, `pc`, `page`,
+`page_name`, `where`, `dma`). `dma` true: an SPI DMA was running, so the bytes are the DMA's and the PC only where
+the CPU was. The status adds `frames_checked`, `frames_unknown`, `hazard_frames`, `host_hazard_blocks`,
+`copro_hazard_blocks`:
+
+R-Type VDAC2, 300 machine frames with the check on (`displaylog report`; columns cut):
+
+```
+RAM_G hazards: 362 frames checked, 87 with a hazard; blocks read and written in one frame: host 844, coprocessor 42
+   8  hazard  host         1857 +67587   2192  RAM_G blocks read and written: host 48, coprocessor 0, first at #08FA00
+                                                 written #08FA80 +8 by #2D1E RAM 8
+                                                 written #08FC80 +8 by #2D1E RAM 8
+  16  hazard  host         1864 +39755   2200  RAM_G blocks read and written: host 24, coprocessor 2, first at #060900
+                                                 written #090A88 +56 by #2D11 RAM 8 (SPI DMA)
+```
+
+The unit is the 256-byte block, as the chip tracks it: a write beside the bytes a frame drew from, in the same
+block, counts too. The R-Type writes above, 8 bytes every 512 (a column of a bitmap 512 bytes wide), may be such a
+neighbor: check the writer's address against the drawn rectangle (`displaylog list`, the vertex and its bitmap)
+before calling it a tear.
+
+What the check costs while on: every frame is drawn, on the CPU (the GPU's lines mark no reads), and with the
+renderer thread the card waits for it once a frame to read the maps; the host's SPI transfers go byte by byte.
+Off, none of it.
+
 ## A picture of frame N
 
 What frame N looked like, from an FT812 bus capture: `vdac2 capture start <file.evr>` records every byte on the
@@ -160,7 +197,7 @@ means the replay is not the frame the game showed.
 
 | Op | Options | |
 |:--|:--|:--|
-| `start` | `capacity` (1 .. 1048576, 4096) | an empty ring, the observer on |
+| `start` | `capacity` (1 .. 1048576, 4096), `hazards` (`true`: the [RAM_G hazards](#ram_g-hazards) too) | an empty ring, the observer on |
 | `stop` | | the observer off; the events stay readable |
 | `clear` | | forget the events and the totals, on or off |
 | `status` | | the totals |
@@ -171,6 +208,9 @@ A machine without the card answers 409 (`No VDAC2 Card`), an option that does no
 
 ## Limits
 
+- RAM_G hazards: 256-byte blocks (a neighbor in the block counts), the first 1 MB of `RAM_G` (the VDAC4's larger
+  memory above it is not tracked), no PC for the coprocessor's writes nor for the VDAC4 ESP's; a frame not drawn
+  has unknown reads (`frames_unknown`; the check draws every frame, so only around a mode change).
 - A TTD replay runs history again: its swaps are not logged (they were when they happened). A seek that loads a
   state with a swap pending logs that apply with source `state`.
 - On the VDAC4 the host is the ESP: its requests carry no Z80 PC.

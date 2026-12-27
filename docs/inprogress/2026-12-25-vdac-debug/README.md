@@ -1,8 +1,8 @@
 # VDAC2 / VDAC4 debugging and profiling
 
-Status 2026-12-26 (checklist [TODO.md](TODO.md), PLAN.md #130): items 4, 3 and 6 landed on master; items 1, 2 and 7
-done on branch `vdac-debug` (eve-emu `gpu-render` `b602dad` vendored on top of master's GPU drawing); item 5 waits for
-eve-emu's `RAM_G` access tracking (in progress there); 1b open. Owner's order: all seven items, one at a time, each with tests, quality and regression checks, committed
+Status 2026-12-26 (checklist [TODO.md](TODO.md), PLAN.md #130): items 4, 3 and 6 landed on master; items 1, 2, 5 and 7
+done on branch `vdac-debug` (eve-emu `gpu-render` `1bd0912` vendored on top of master's GPU drawing); 1b open.
+Owner's order: all seven items, one at a time, each with tests, quality and regression checks, committed
 to the branch after a successful iteration.
 
 ## Why
@@ -142,6 +142,18 @@ T-states, 4 times as many at 14 MHz).
 An event when the host (SPI) or the coprocessor writes `RAM_G` bytes the shown list reads while it is shown, with the
 Z80 PC. Needs the ranges a list reads from eve-emu (asked as the second request, feasibility first).
 
+Done: `displaylog start hazards=true` ([display-log.md](../../emulator/analysis/display-log.md#ram_g-hazards)). eve-emu's
+`RAM_G` access tracking (`77a5050`, vendored with the `gpu-render` tip `1bd0912`) gives per frame the 256-byte blocks
+the drawing read and the host and the coprocessor wrote; the card reads them at each frame event and follows the
+host's `RAM_G` writes over SPI (address, length, the Z80 PC of the first data byte, an SPI DMA running) to name the
+writes into a hazard block. While on: every frame drawn, on the CPU, the renderer waited for once a frame, the SPI
+transfers byte by byte; off: one flag test in the byte path (the handlers out of line, their state at the end of
+the card). A/B on .20, R-Type VDAC2 1500 frames, the emulator's CPU time, 32 runs ABAB BABA: eve-emu `1bd0912` alone
++0.00% (paired median), the check's code off +0.26% (22 of 32 pairs slower, load about 24: at the noise). `Vdac2DisplayLog_Test.AHostWriteUnderTheShownBitmapIsAHazard`
+(a write under the shown bitmap is one, a write nowhere drawn is not). R-Type VDAC2, 300 machine frames: 362 FT812
+frames checked, 87 with a hazard (host 844 blocks, coprocessor 42); the host writes are 8 bytes every 512 by `#2D1E`
+and DMA bursts started at `#2D11` (RAM 8), to be told apart from block neighbors against the drawn rectangle.
+
 ### 6. TS-Conf cache misses
 
 Per executed byte in the CPU profile on TS-Conf: the DRAM reads (misses and windows with the cache off), the DRAM
@@ -188,6 +200,6 @@ the game, the replay with 0 answer, frame-count and picture mismatches.
 | 2b | done on the branch: `displaylog list frame=` / `event=` ([display-log.md](../../emulator/analysis/display-log.md#an-earlier-frames-list)) |
 | 3 | landed: `waits` ([waits.md](../../emulator/analysis/waits.md)), `frame_cost` wait / work and its HALT time restored |
 | 4 | landed: `PM` / `PW` ([conditional-breakpoints.md](../../features/conditional-breakpoints.md#operands)), `frame_cost` `frame_seconds`, [tools/profiling/progress](../../../tools/profiling/progress/README.md) (R-Type VDAC2 base vs light checked against the port's own `rate.py`) |
-| 5 | waits for eve-emu (RAM_G hazard ranges, accepted, fourth) |
+| 5 | done on the branch: `displaylog start hazards=true` ([display-log.md](../../emulator/analysis/display-log.md#ram_g-hazards)), eve-emu `1bd0912` vendored |
 | 6 | landed: the DRAM reads / writes / cache hits per instruction in `cpuprofile` ([cpu-profile.md](../../emulator/analysis/cpu-profile.md#dram-and-the-cache-ts-conf)), export `instructions` |
 | 7 | done on the branch: `bin/eve-replay --png` ([display-log.md](../../emulator/analysis/display-log.md#a-picture-of-frame-n)) |

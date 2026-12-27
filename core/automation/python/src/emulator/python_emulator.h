@@ -4428,7 +4428,7 @@ namespace PythonBindings
                     value["error"] = reply.message;
                 }
                 return StateNodeToPy(value);
-            }, "The FT812 display log of the TS-Conf VDAC2 / VDAC4 card (displaylogcontrol.h): op start (capacity=4096) | "
+            }, "The FT812 display log of the TS-Conf VDAC2 / VDAC4 card (displaylogcontrol.h): op start (capacity=4096, hazards=True: also the RAM_G hazards) | "
                "stop | clear | status | report (last=32): each display list swap asked for and applied, how long each "
                "list was shown; list (which='shown' | 'pending' or event=N or frame=N, max=2048, vertices=True): the list walked as the chip draws it, event / frame from the lists the log keeps. The reply's fields plus text; a refusal: ok = False, error = why",
                py::arg("op") = "status")

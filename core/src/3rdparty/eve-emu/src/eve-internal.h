@@ -12,6 +12,7 @@
 #include "eve-video-timing.h"
 #include "eve-png-timing.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -718,6 +719,31 @@ constexpr uint32_t kVdac4StateMagic = 0x34434456; // "VDC4"
 constexpr uint32_t kVdac43dTrisBytes = kVdac43dMaxTris * static_cast<uint32_t>(sizeof(Vdac43dTri));
 constexpr uint32_t kVdac43dRegionSize = kVdac43dTrisBytes + kVdac43dCacheWords * 4;
 
+// EveSetRamGAccessTracking: per frame, the RAM_G blocks the drawing read and the host and the coprocessor wrote.
+// The reads are those of the drawing chip (the renderer's shadow with drawing on its thread), ORed by every line
+// worker; the writes are the chip's own. Each set is copied at the frame's end and started again
+constexpr uint32_t kRamGAccessBlockShift = 8;
+constexpr uint32_t kRamGAccessBlocks = kRamGSize >> kRamGAccessBlockShift;
+constexpr uint32_t kRamGAccessWords = kRamGAccessBlocks / 64;
+static_assert(kRamGAccessBlocks == EVE_RAMG_BLOCKS && (1u << kRamGAccessBlockShift) == EVE_RAMG_BLOCK_BYTES,
+              "the public block map");
+struct RamGAccess
+{
+    std::atomic<uint64_t> reads[kRamGAccessWords] = {};
+    uint64_t hostWrites[kRamGAccessWords] = {};
+    uint64_t coproWrites[kRamGAccessWords] = {};
+    // The last completed frame
+    uint64_t lastReads[kRamGAccessWords] = {};
+    uint64_t lastReadsFrame = 0;   // completed frames when it was folded; 0: none yet
+    bool lastDrawn = false;
+    uint64_t lastHostWrites[kRamGAccessWords] = {};
+    uint64_t lastCoproWrites[kRamGAccessWords] = {};
+    uint64_t lastWritesFrame = 0;
+    uint64_t enabledAt = 0;        // completed frames when tracking was turned on: the next frame is partial
+};
+// Marks RAM_G [start, end) read (addresses past RAM_G are ROM: not counted)
+void MarkRamGReads(std::atomic<uint64_t>* reads, uint64_t start, uint64_t end);
+
 struct PaletteCache
 {
     bool valid;
@@ -966,6 +992,7 @@ struct EveChip
     std::unique_ptr<uint64_t[]> ramGPageChanges;
     std::unique_ptr<uint64_t[]> ramGBlockChanges;
     bool lineKeepEnabled = true;           // false: every line is drawn (tests compare both)
+    std::unique_ptr<EveLib::RamGAccess> ramGAccess; // EveSetRamGAccessTracking on: every line is drawn
     uint64_t drawRegChanges = 0;
     uint64_t outputVersion = 1;
     // Lines drawn by worker threads (EveSetDrawThreads): lines that replay one recorded walk whose start and end
@@ -1067,6 +1094,10 @@ const uint8_t* ActiveDl(const EveChip& chip);
 Region& PendingDlRegion(EveChip& chip);
 // A RAM_G byte (address < ramGLimit) as a host write stores it, the lines due drawn before (CatchUp) by the caller
 void StoreRamG(EveChip& chip, uint32_t address, uint8_t value);
+// EveSetRamGAccessTracking: the frame's writes (at the frame event) and reads (when its drawing is folded) become
+// the last frame's
+void FoldRamGWrites(EveChip& chip);
+void FoldRamGReads(EveChip& chip, bool drawn);
 Region& ActiveDlRegion(EveChip& chip);
 uint8_t RomByte(const EveChip& chip, uint32_t address);
 uint8_t RomImageByte(const EveChip& chip, uint32_t address); // the image, even while blank

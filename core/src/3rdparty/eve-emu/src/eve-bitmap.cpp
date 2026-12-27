@@ -1076,6 +1076,106 @@ bool DrawBitmapFast(LineRun& run, const BitmapHandle& h, uint32_t base, uint32_t
     return true;
 }
 
+// --- RAM_G reads (EveSetRamGAccessTracking) -------------------------------------------------------
+
+// One axis of a span's texel range [lo, hi] put on the layout's [0, side): up to two ranges, a REPEAT may wrap.
+// REPEAT keeps the coordinate's low bits (Repeat): a contiguous range only for a power-of-two side; with any other
+// the whole side is counted
+uint32_t AxisRanges(int64_t lo, int64_t hi, int64_t side, bool repeat, int64_t (&out)[2][2])
+{
+    if (side <= 0 || hi < lo)
+        return 0;
+    if (repeat)
+    {
+        const bool powerOfTwo = (side & (side - 1)) == 0;
+        if (!powerOfTwo || hi - lo + 1 >= side)
+        {
+            out[0][0] = 0;
+            out[0][1] = side - 1;
+            return 1;
+        }
+        const int64_t from = lo & (side - 1), to = from + (hi - lo);
+        out[0][0] = from;
+        out[0][1] = std::min(to, side - 1);
+        if (to < side)
+            return 1;
+        out[1][0] = 0;
+        out[1][1] = to - side;
+        return 2;
+    }
+    lo = std::max<int64_t>(lo, 0);
+    hi = std::min<int64_t>(hi, side - 1);
+    if (lo > hi)
+        return 0; // BORDER: nothing read
+    out[0][0] = lo;
+    out[0][1] = hi;
+    return 1;
+}
+
+// The RAM_G a bitmap span [first, last) reads: the texels at its two ends bound the rest (the mapping is affine), one
+// more column and row for BILINEAR; the palette; a text layout's characters and its two fonts
+void MarkBitmapReads(const LineRun& run, const BitmapHandle& h, const Vertex& v, uint32_t base, uint32_t stride,
+                     uint32_t layoutWidth, uint32_t layoutHeight, uint32_t bpp, int64_t rely, int32_t first,
+                     int32_t last)
+{
+    std::atomic<uint64_t>* reads = run.ramGReads;
+    const GraphicsContext& ctx = run.ctx;
+    if (h.format == kFormatText8x8 || h.format == kFormatTextVga || h.format == kFormatBargraph)
+    {
+        MarkRamGReads(reads, base, base + static_cast<uint64_t>(stride) * std::max<uint32_t>(layoutHeight, 1));
+        if (h.format != kFormatBargraph)
+        {
+            const uint32_t font = h.format == kFormatText8x8 ? kFont8x8 : kFont8x16;
+            const uint32_t glyphHeight = h.format == kFormatText8x8 ? kText8x8Height : kTextVgaHeight;
+            for (uint32_t half = 0; half < 2; ++half)
+            {
+                const uint64_t source = run.handles[font + half].source;
+                MarkRamGReads(reads, source, source + static_cast<uint64_t>(kHighCharacters) * glyphHeight);
+            }
+        }
+        return;
+    }
+    if (h.format == kFormatPaletted565 || h.format == kFormatPaletted4444 || h.format == kFormatPaletted8)
+    {
+        const uint64_t entryBytes = h.format == kFormatPaletted8 ? kPalette32Bytes : kPalette16Bytes;
+        MarkRamGReads(reads, ctx.paletteSource, ctx.paletteSource + entryBytes * kPaletteEntries);
+    }
+    const int64_t a = ctx.transform[0], b = ctx.transform[1], c = ctx.transform[2];
+    const int64_t d = ctx.transform[3], e = ctx.transform[4], f = ctx.transform[5];
+    const int64_t offset = h.filter ? kBilinearOffset : 0;
+    const int64_t extra = h.filter ? 1 : 0; // BILINEAR reads the next texel too
+    int64_t tx[2], ty[2];
+    for (int end = 0; end < 2; ++end)
+    {
+        const int32_t x = end == 0 ? first : last - 1;
+        const int64_t rel = static_cast<int64_t>(x) * kSubpixel + kPixelCenter - v.x;
+        tx[end] = ((((a * rel + b * rely) >> kSubpixelShift) + c) - offset) >> kFixedShift;
+        ty[end] = ((((d * rel + e * rely) >> kSubpixelShift) + f) - offset) >> kFixedShift;
+    }
+    int64_t cols[2][2], rows[2][2];
+    const uint32_t colRanges = AxisRanges(std::min(tx[0], tx[1]), std::max(tx[0], tx[1]) + extra, layoutWidth,
+                                          h.wrapX != 0, cols);
+    const uint32_t rowRanges = AxisRanges(std::min(ty[0], ty[1]), std::max(ty[0], ty[1]) + extra, layoutHeight,
+                                          h.wrapY != 0, rows);
+    for (uint32_t r = 0; r < rowRanges; ++r)
+    {
+        // Whole rows are one range
+        if (colRanges == 1 && cols[0][0] == 0 && cols[0][1] == static_cast<int64_t>(layoutWidth) - 1)
+        {
+            MarkRamGReads(reads, base + static_cast<uint64_t>(rows[r][0]) * stride,
+                          base + static_cast<uint64_t>(rows[r][1] + 1) * stride);
+            continue;
+        }
+        for (int64_t row = rows[r][0]; row <= rows[r][1]; ++row)
+            for (uint32_t k = 0; k < colRanges; ++k)
+            {
+                const uint64_t rowStart = base + static_cast<uint64_t>(row) * stride;
+                MarkRamGReads(reads, rowStart + static_cast<uint64_t>(cols[k][0]) * bpp / kBitsPerByte,
+                              rowStart + (static_cast<uint64_t>(cols[k][1] + 1) * bpp + kBitsPerByte - 1) / kBitsPerByte);
+            }
+    }
+}
+
 } // namespace
 
 void BlendSpan(LineRun& run, int32_t first, const uint32_t* texels, uint32_t count)
@@ -1189,6 +1289,9 @@ void DrawBitmap(LineRun& run, const Vertex& v)
     const uint32_t colorR = (ctx.colorRgb >> kRedShift) & kChannelMax;
     const uint32_t colorG = (ctx.colorRgb >> kGreenShift) & kChannelMax;
     const uint32_t colorB = ctx.colorRgb & kChannelMax;
+    if constexpr (Mode == LineMode::Draw)
+        if (run.ramGReads != nullptr)
+            MarkBitmapReads(run, h, v, base, stride, layoutWidth, layoutHeight, bpp, rely, first, last);
     if constexpr (Mode == LineMode::Draw)
     {
         if (run.chip->bitmapFastPath &&

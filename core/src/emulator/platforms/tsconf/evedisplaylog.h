@@ -71,6 +71,7 @@ public:
     {
         Requested = 0,  ///< REG_DLSWAP written with DLSWAP_LINE or DLSWAP_FRAME
         Applied = 1,    ///< the pending list became the shown one
+        Hazard = 2,     ///< a frame whose drawing read RAM_G blocks the host or the coprocessor wrote in it
     };
 
     enum class Source : uint8_t
@@ -86,6 +87,22 @@ public:
 
     /// The hold histogram's buckets: 1, 2, ..., kHoldBuckets - 1 frames, and kHoldBuckets or more
     static constexpr size_t kHoldBuckets = 8;
+
+    /// RAM_G hazards: 256-byte blocks (EVE_RAMG_BLOCK_BYTES); an event names the first kHazardWriters host writes
+    /// into a hazard block
+    static constexpr uint32_t kRamGBlockBytes = 256;
+    static constexpr size_t kHazardWriters = 4;
+
+    /// A host write into RAM_G over SPI (one chip select's data), as the card saw it
+    struct RamGWrite
+    {
+        uint32_t address = 0;  ///< RAM_G byte address of the first data byte
+        uint32_t length = 0;   ///< data bytes
+        uint16_t pc = 0;
+        uint32_t page = 0;
+        bool pcKnown = false;  ///< the Z80's (not the VDAC4 ESP's)
+        bool dma = false;      ///< an SPI DMA was running: the bytes are the DMA's, the PC only where the CPU was
+    };
 
     static constexpr size_t kDefaultCapacity = 4096;
     static constexpr size_t kMaxCapacity = 1 << 20;
@@ -125,6 +142,16 @@ public:
         int64_t held = -1;         ///< applied, changed: FT812 frames the list before was shown; -1 = the first
         int64_t latencyClocks = -1;///< applied: chip clocks since its request; -1 = no request seen
         uint64_t listId = 0;       ///< applied: the kept list it showed (KeptList::id); 0 = not kept
+        /// hazard: blocks the frame's drawing read and the host / the coprocessor wrote in the same frame, the
+        /// blocks read and written, the first hazard block's address, and the host writes into hazard blocks
+        uint32_t hostHazards = 0;
+        uint32_t coproHazards = 0;
+        uint32_t readBlocks = 0;
+        uint32_t hostWriteBlocks = 0;
+        uint32_t coproWriteBlocks = 0;
+        uint32_t firstHazard = 0;
+        uint32_t writerCount = 0;  ///< host writes that touched a hazard block (the first kHazardWriters kept)
+        std::array<RamGWrite, kHazardWriters> writers{};
     };
 
     struct Totals
@@ -151,6 +178,12 @@ public:
         uint64_t listsKept = 0;     ///< distinct lists kept now (referred to by events in the ring)
         uint64_t listBytes = 0;     ///< their words' bytes
         uint64_t listsNotKept = 0;  ///< applies whose list was not kept (kMaxKeptBytes reached)
+        bool hazardsOn = false;     ///< the RAM_G hazard check runs (start hazards=true)
+        uint64_t framesChecked = 0; ///< frames whose RAM_G access was read
+        uint64_t framesUnknown = 0; ///< of them not drawn: the reads unknown (writes still counted)
+        uint64_t hazardFrames = 0;  ///< frames with a hazard
+        uint64_t hostHazardBlocks = 0;
+        uint64_t coproHazardBlocks = 0;
     };
 
     /// A kept list and the apply that showed it
@@ -170,8 +203,10 @@ public:
         std::vector<Entry> entries;  ///< oldest first, at most the `last` asked for
     };
 
-    /// Start (or restart) with an empty ring of `capacity` events
-    void Start(size_t capacity);
+    /// Start (or restart) with an empty ring of `capacity` events; `hazards`: the RAM_G hazard check counts too
+    void Start(size_t capacity, bool hazards = false);
+    /// A frame's RAM_G access was read: `drawn` false = its reads are unknown. A hazard is recorded as an event
+    void CountHazardFrame(bool drawn);
     /// Stop recording; what was recorded stays readable
     void Stop();
     /// Forget the events and the totals (stays on or off)
@@ -210,6 +245,7 @@ private:
 
     mutable std::mutex _mutex;
     bool _on = false;
+    bool _hazards = false;
     size_t _capacity = kDefaultCapacity;
     std::vector<Entry> _ring;
     size_t _next = 0;  ///< where the next event goes

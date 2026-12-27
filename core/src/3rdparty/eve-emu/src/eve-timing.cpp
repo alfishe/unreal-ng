@@ -43,6 +43,8 @@ void FrameEvent(EveChip& chip)
     TouchFrame(chip);
     AnimationFrame(chip); // the firmware polls REG_FRAMES while it waits
     ++scan.completedFrames;
+    if (chip.ramGAccess)
+        FoldRamGWrites(chip);
     if (chip.asyncDrawing)
         AsyncFrameEnd(chip); // the renderer folds the metrics of the lines it drew
     else

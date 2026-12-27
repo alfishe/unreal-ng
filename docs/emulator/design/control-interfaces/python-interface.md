@@ -2495,6 +2495,7 @@ emu.displaylog("start", capacity=8192)
 d = emu.displaylog("report", last=16)                  # {applied, unchanged, hold, events_shown [{kind, held, pc, ...}], text}
 emu.displaylog("list", vertices=True)["steps_shown"]  # the shown list walked: each vertex's x, y (1/16 px), handle, bitmap
 emu.displaylog("list", event=812)["list_id"]  # the list logged event 812 left shown (the report's event numbers)
+emu.displaylog("start", hazards=True)  # the RAM_G hazards too: report events of kind "hazard" with the writers' PC
 emu.displaylog("stop")
 ```
 

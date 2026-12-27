@@ -24,6 +24,8 @@
 #include "debugger/waits/pollmonitor.h"
 #include "emulator/cpu/core.h"
 #include "emulator/memory/memory.h"
+#include "emulator/platforms/tsconf/tsconfdma.h"
+#include "emulator/ports/models/portdecoder_tsconf.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/video/screen.h"
 
@@ -349,15 +351,28 @@ uint64_t EveHostCard::RasterOfClock(uint64_t clock) const
     return _anchor.raster + tacts;
 }
 
-void EveHostCard::StartDisplayLog(size_t capacity)
+void EveHostCard::StartDisplayLog(size_t capacity, bool hazards)
 {
     if (!_chip)
         return;
     WaitChipIdle();
-    _displayLog.Start(capacity);
+    if (hazards && EveSetRamGAccessTracking(_chip, 1) != 0)
+        hazards = false;  // out of memory: the log runs without the check
+    else if (!hazards && _hazardsOn)
+        EveSetRamGAccessTracking(_chip, 0);
+    _hazardsOn = hazards;
+    _byteWatch = _pollOpen || _hazardsOn;
+    _ramGAccess.assign(hazards ? sizeof(EveRamGAccess) : 0, 0);
+    _ramGWrites.clear();
+    _ramGBytes = 0;
+    auto* decoder = _context ? dynamic_cast<PortDecoder_TSConf*>(_context->pPortDecoder) : nullptr;
+    _tsDma = decoder ? &decoder->GetDma() : nullptr;
+    _displayLog.Start(capacity, hazards);
     SetAnchor(_time.position, _time.remainder);
     _displayLogOn = true;
     EveSetSwapObserver(_chip, &EveHostCard::OnSwap, this);
+    // Drawing follows Drawing() at the next advance (AdvanceTo); the frame then running is the partial one the
+    // chip's tracking leaves out
 }
 
 void EveHostCard::StopDisplayLog()
@@ -366,8 +381,103 @@ void EveHostCard::StopDisplayLog()
         return;
     WaitChipIdle();
     EveSetSwapObserver(_chip, nullptr, nullptr);
+    if (_hazardsOn)
+    {
+        EveSetRamGAccessTracking(_chip, 0);
+        _hazardsOn = false;
+        _byteWatch = _pollOpen;
+        _ramGWrites.clear();
+    }
     _displayLogOn = false;
     _displayLog.Stop();
+}
+
+void EveHostCard::HazardSelect(bool selected)
+{
+    // A write transaction's data into RAM_G (bits 23:22 10, an address below 1 MB) ends with the deselect
+    if (!selected && _ramGBytes > 3 && _ramGWrite.length != 0 && _ramGWrites.size() < kMaxRamGWritesPerFrame)
+        _ramGWrites.push_back(_ramGWrite);
+    _ramGBytes = 0;
+    _ramGHeader = 0;
+    _ramGWrite = {};
+}
+
+void EveHostCard::HazardByte(uint8_t mosi)
+{
+    const uint32_t index = _ramGBytes++;
+    if (index < 3)
+    {
+        _ramGHeader = (_ramGHeader << 8) | mosi;
+        return;
+    }
+    if ((_ramGHeader & 0xC00000) != 0x800000 || (_ramGHeader & 0x3FFFFF) >= EVE_RAMG_BLOCKS * EVE_RAMG_BLOCK_BYTES)
+        return;
+    if (index == 3)
+    {
+        // The first data byte: the instruction (or the DMA) that sends the data
+        _ramGWrite.address = _ramGHeader & 0x3FFFFF;
+        _ramGWrite.dma = _tsDma && _tsDma->SpiBusy();
+        if (_pinnedNow == kNotPinned && _context && _context->pCore)
+        {
+            if (const Z80* z80 = _context->pCore->GetZ80())
+            {
+                _ramGWrite.pc = z80->m1_pc;
+                _ramGWrite.page =
+                    _context->pMemory ? static_cast<uint32_t>(_context->pMemory->ExecPhysOffset(_ramGWrite.pc) >> 14) : 0;
+                _ramGWrite.pcKnown = true;
+            }
+        }
+    }
+    _ramGWrite.length++;
+}
+
+void EveHostCard::RecordRamGAccess()
+{
+    auto* access = reinterpret_cast<EveRamGAccess*>(_ramGAccess.data());
+    if (!CaptureLive() || EveGetRamGAccess(_chip, access) != 1)
+    {
+        _ramGWrites.clear();
+        return;
+    }
+    _displayLog.CountHazardFrame(access->drawn != 0);
+    if (access->drawn && (access->hostHazards != 0 || access->coproHazards != 0))
+    {
+        auto bit = [](const uint8_t* map, uint32_t block) { return (map[block / 8] >> (block % 8)) & 1; };
+        EveDisplayLog::Entry entry;
+        entry.kind = EveDisplayLog::Kind::Hazard;
+        entry.source = access->hostHazards != 0 ? EveDisplayLog::Source::Host : EveDisplayLog::Source::Coprocessor;
+        entry.clock = EveTotalClocks(_chip);
+        entry.chipFrame = access->frame;
+        entry.hz = EveSystemClockHz(_chip);
+        entry.hostHazards = access->hostHazards;
+        entry.coproHazards = access->coproHazards;
+        entry.readBlocks = access->readBlocks;
+        entry.hostWriteBlocks = access->hostWriteBlocks;
+        entry.coproWriteBlocks = access->coproWriteBlocks;
+        for (uint32_t block = 0; block < EVE_RAMG_BLOCKS; block++)
+            if (bit(access->read, block) && (bit(access->hostWrite, block) || bit(access->coproWrite, block)))
+            {
+                entry.firstHazard = block * EVE_RAMG_BLOCK_BYTES;
+                break;
+            }
+        for (const EveDisplayLog::RamGWrite& write : _ramGWrites)
+        {
+            const uint32_t first = write.address / EVE_RAMG_BLOCK_BYTES;
+            const uint32_t last = std::min<uint32_t>((write.address + write.length - 1) / EVE_RAMG_BLOCK_BYTES,
+                                                     EVE_RAMG_BLOCKS - 1);
+            bool hits = false;
+            for (uint32_t block = first; block <= last && !hits; block++)
+                hits = bit(access->read, block) && bit(access->hostWrite, block);
+            if (!hits)
+                continue;
+            if (entry.writerCount < entry.writers.size())
+                entry.writers[entry.writerCount] = write;
+            entry.writerCount++;
+        }
+        StampMachineTime(entry.clock, entry);
+        _displayLog.Record(entry);
+    }
+    _ramGWrites.clear();
 }
 
 namespace
@@ -482,20 +592,7 @@ void EveHostCard::RecordSwap(const EveSwapEvent& event)
         entry.midFrame = event.line >= timing.voffset && event.line + 1u < static_cast<uint32_t>(timing.voffset) + timing.vsize;
     }
 
-    // The machine's time of the chip's clock: the card's frame base is the current machine frame's tact 0
-    const uint64_t raster = RasterOfClock(event.clock);
-    const uint64_t frameCounter = _context ? _context->emulatorState.frame_counter : 0;
-    if (raster >= _time.frameBase)
-    {
-        entry.machineFrame = frameCounter;
-        entry.frameTact = static_cast<uint32_t>(std::min<uint64_t>(raster - _time.frameBase, UINT32_MAX));
-    }
-    else
-    {
-        const uint64_t back = (_time.frameBase - raster + kFrameTacts - 1) / kFrameTacts;
-        entry.machineFrame = frameCounter >= back ? frameCounter - back : 0;
-        entry.frameTact = static_cast<uint32_t>(raster + back * kFrameTacts - _time.frameBase);
-    }
+    StampMachineTime(event.clock, entry);
 
     // A host request on the CPU's side (not the VDAC4 ESP's job): the instruction whose SPI write asked
     if (entry.kind == EveDisplayLog::Kind::Requested && entry.source == EveDisplayLog::Source::Host &&
@@ -517,6 +614,24 @@ void EveHostCard::RecordSwap(const EveSwapEvent& event)
     _swapWords.resize(EveDisplayLog::kDlWords);
     const size_t count = EveGetDisplayList(_chip, 1, _swapWords.data(), _swapWords.size());
     _displayLog.Record(entry, _swapWords.data(), count, PeekWord(_chip, kRegMacro0), PeekWord(_chip, kRegMacro1));
+}
+
+void EveHostCard::StampMachineTime(uint64_t clock, EveDisplayLog::Entry& entry)
+{
+    // The machine's time of the chip's clock: the card's frame base is the current machine frame's tact 0
+    const uint64_t raster = RasterOfClock(clock);
+    const uint64_t frameCounter = _context ? _context->emulatorState.frame_counter : 0;
+    if (raster >= _time.frameBase)
+    {
+        entry.machineFrame = frameCounter;
+        entry.frameTact = static_cast<uint32_t>(std::min<uint64_t>(raster - _time.frameBase, UINT32_MAX));
+    }
+    else
+    {
+        const uint64_t back = (_time.frameBase - raster + kFrameTacts - 1) / kFrameTacts;
+        entry.machineFrame = frameCounter >= back ? frameCounter - back : 0;
+        entry.frameTact = static_cast<uint32_t>(raster + back * kFrameTacts - _time.frameBase);
+    }
 }
 
 void EveHostCard::SampleInt(uint64_t at)
@@ -652,6 +767,8 @@ bool EveHostCard::Drawing() const
         return true;  // a capture hashes every frame
     if (_measureAlways)
         return true;  // line metrics for every frame
+    if (_hazardsOn)
+        return true;  // the RAM_G hazard check: a frame's reads are known only when it is drawn
     if (_context && _context->ttdReplayActive)
         return true;  // a TTD replay composes the position's picture from what is drawn
     const Screen* screen = _context ? _context->pScreen : nullptr;
@@ -661,6 +778,8 @@ bool EveHostCard::Drawing() const
 void EveHostCard::OnChipFrame()
 {
     _chipFrames = EveCompletedFrames(_chip);
+    if (_hazardsOn) [[unlikely]]
+        RecordRamGAccess();
     EveSetLineBudgetMargin(_chip, _lineBudgetMargin.load());  // for the frame now starting
     if (_capture.IsOpen() && CaptureLive())
     {
@@ -1457,7 +1576,10 @@ void EveHostCard::select(bool selected)
         _capture.Select(EveTotalClocks(_chip), selected);
     if (_pollOpen && !selected) [[unlikely]]
         PollDeselect();
+    if (_hazardsOn) [[unlikely]]
+        HazardSelect(selected);
     _pollOpen = selected && _context && _context->pPollMonitor && _pinnedNow == kNotPinned;
+    _byteWatch = _pollOpen || _hazardsOn;
     _pollBytes = 0;
     if (_history.On() && !(_context && _context->ttdReplayActive)) [[unlikely]]
     {
@@ -1485,8 +1607,13 @@ uint8_t EveHostCard::exchange(uint8_t mosi)
         _capture.Byte(EveTotalClocks(_chip), mosi, miso);
     if (_history.On()) [[unlikely]]
         HistoryByte(mosi, miso);
-    if (_pollOpen) [[unlikely]]
-        PollByte(mosi, miso);
+    if (_byteWatch) [[unlikely]]
+    {
+        if (_pollOpen)
+            PollByte(mosi, miso);
+        if (_hazardsOn)
+            HazardByte(mosi);
+    }
     // A register write can raise INT_N at once (INT_EN with flags pending)
     // or release it (the REG_INT_FLAGS read)
     SampleInt(_time.position);
@@ -1521,7 +1648,8 @@ void EveHostCard::PollDeselect()
 
 void EveHostCard::Transaction(const uint8_t* mosi, uint8_t* miso, size_t count)
 {
-    if (!_chip || (_capture.IsOpen() && CaptureLive()) || _history.On() || (_context && _context->pPollMonitor))
+    if (!_chip || (_capture.IsOpen() && CaptureLive()) || _history.On() || (_context && _context->pPollMonitor) ||
+        _hazardsOn)
     {
         // Not the virtual calls: a subclass's select / exchange is its own bus, not this chip's
         EveHostCard::select(true);
@@ -1553,7 +1681,7 @@ void EveHostCard::Transaction(const uint8_t* mosi, uint8_t* miso, size_t count)
 void EveHostCard::WriteWords(uint32_t address, const uint8_t* words, size_t count)
 {
     // A capture or a history records the bytes of each transaction: those go as transactions
-    const bool pass = _chip && !(_capture.IsOpen() && CaptureLive()) && !_history.On();
+    const bool pass = _chip && !(_capture.IsOpen() && CaptureLive()) && !_history.On() && !_hazardsOn;
     size_t done = 0;
     while (done < count)
     {
@@ -1613,7 +1741,7 @@ bool EveHostCard::StartCapture(const std::string&, std::string* error)
     return false;
 }
 bool EveHostCard::StopCapture() { return false; }
-void EveHostCard::StartDisplayLog(size_t) {}
+void EveHostCard::StartDisplayLog(size_t, bool) {}
 bool EveHostCard::WalkDisplayList(bool, size_t, EveDisplayListWalk& out)
 {
     out = EveDisplayListWalk{};

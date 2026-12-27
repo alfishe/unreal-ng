@@ -69,11 +69,14 @@ struct TTDTimeField;
 }
 #include "emulator/platforms/tsconf/vdac2control.h"
 #include "emulator/platform.h"
+#include "sysdefs.h"
 
 class EmulatorContext;
 class ModuleLogger;
 struct EveChip;
 struct EveSwapEvent;
+
+class TsConfDma;
 
 class EveHostCard : public SpiDevice, public ttd::ITTDDisplayParticipant
 {
@@ -196,8 +199,10 @@ public:
 
     /// region <Display log (evedisplaylog.h, docs/emulator/analysis/display-log.md)>
     /// Start logging the display list swaps into an empty ring of `capacity` events (the chip's swap observer on).
+    /// `hazards`: also the RAM_G hazards, each frame's drawing reads against the writes of the same frame (the chip's
+    /// RAM_G access tracking on: every frame drawn, on the CPU; the card follows the host's writes to name their PC).
     /// The emulation thread, or with the CPU held: on the VDAC4 the ESP's job is waited for first
-    void StartDisplayLog(size_t capacity);
+    void StartDisplayLog(size_t capacity, bool hazards = false);
     /// Stop logging (the observer off); the log stays readable
     void StopDisplayLog();
     /// Forget the logged events and totals (stays on or off). Any thread
@@ -397,6 +402,8 @@ private:
     /// The wait accounting (pollmonitor.h): the open transaction decoded while it is on, from the CPU's side only
     /// (not the VDAC4 ESP's job). A register read of 1..4 bytes is reported at the deselect
     bool _pollOpen = false;
+    bool _byteWatch = false;  ///< _pollOpen || _hazardsOn: the byte path tests one flag
+    bool _hazardsOn = false;  ///< the RAM_G hazard check runs (here: Drawing() reads it at every advance)
     uint32_t _pollBytes = 0;
     uint32_t _pollAddress = 0;
     uint32_t _pollValue = 0;
@@ -408,6 +415,14 @@ private:
     static void OnSwap(void* user, const EveSwapEvent* event);
     void RecordSwap(const EveSwapEvent& event);
     std::vector<uint32_t> _swapWords;  ///< RecordSwap's copy of the shown list (RAM_DL words)
+    /// The RAM_G hazard check (StartDisplayLog hazards; its state at the end of the class, off the hot members): the
+    /// chip's per-frame access maps, read at each frame event, and the host's RAM_G writes since the last one (the
+    /// byte path follows each transaction). Out of line: the byte path keeps its size while the check is off
+    UNREAL_NOINLINE void HazardSelect(bool selected);
+    UNREAL_NOINLINE void HazardByte(uint8_t mosi);
+    UNREAL_NOINLINE void RecordRamGAccess();
+    /// The machine frame and raster tact of a chip clock (the clock-to-raster anchor; the log on)
+    void StampMachineTime(uint64_t clock, EveDisplayLog::Entry& entry);
     /// Where the chip's clock meets the raster while the log is on: `clock` was reached at raster tact `raster` with
     /// `remainder` (Time::remainder) at `hz`, so a clock c is at raster + ceil(((c - clock) x kRasterHz - remainder) / hz)
     struct ClockAnchor
@@ -493,4 +508,13 @@ private:
     mutable std::mutex _presentedLock;
     Vdac2Control::FrameMetrics _presented;
     bool _presentedKnown = false;
+
+    /// The RAM_G hazard check's state (HazardSelect, HazardByte, RecordRamGAccess)
+    std::vector<uint8_t> _ramGAccess;  ///< an EveRamGAccess
+    std::vector<EveDisplayLog::RamGWrite> _ramGWrites;
+    EveDisplayLog::RamGWrite _ramGWrite;  ///< the transaction being followed
+    uint32_t _ramGBytes = 0;              ///< its bytes so far
+    uint32_t _ramGHeader = 0;             ///< its first three bytes
+    TsConfDma* _tsDma = nullptr;          ///< the TS-Conf DMA (an SPI transfer running), when the decoder has one
+    static constexpr size_t kMaxRamGWritesPerFrame = 65536;
 };

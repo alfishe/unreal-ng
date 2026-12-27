@@ -6,7 +6,9 @@
 /// reply (the waitscontrol.h pattern). The log itself: evedisplaylog.h, kept by the VDAC2 / VDAC4 card.
 ///
 /// Operations:
-///   start  [capacity]   start logging the display list swaps into an empty ring of `capacity` events (4096)
+///   start  [capacity hazards]  start logging the display list swaps into an empty ring of `capacity` events (4096);
+///                       hazards=true: also each frame's RAM_G blocks its drawing read and the host or the coprocessor
+///                       wrote in the same frame (hazard events, the host writes' PC; every frame drawn, on the CPU)
 ///   stop                stop; the log stays readable
 ///   clear               forget the events and the totals (stays on or off)
 ///   status              on / off, the totals: requests by source, applies, unchanged swaps, the hold histogram

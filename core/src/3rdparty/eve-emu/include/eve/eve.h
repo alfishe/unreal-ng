@@ -377,6 +377,31 @@ uint32_t EveWalkDisplayList(const EveChip* chip, int active, EveDlStepCallback o
    those of the frame the words were shown in (with drawing on a renderer thread the walk waits for it). */
 uint32_t EveWalkDisplayListWords(const EveChip* chip, const uint32_t* words, size_t count, uint32_t macro0,
                                  uint32_t macro1, EveDlStepCallback onStep, void* user);
+
+/* RAM_G access per frame, in 256-byte blocks: what the drawing of the frame read (the bitmap texels its spans sample,
+   their palettes, a text layout's characters and its font), what the host wrote over SPI and what the coprocessor
+   wrote, between one frame event and the next. A block read and written in the same frame is a hazard: the write
+   may land before or after the scan reaches it. Off by default; on, every line is drawn (no kept or repeated lines)
+   on the CPU (EveSetGpuDrawing's lines are skipped while on) and the drawing marks its reads, which costs time. Rows are exact for every transform, columns are the span's
+   texel range (a bounding box under a rotation); a REPEAT wraps them. Host configuration, not chip state.
+   EveGetRamGAccess fills the last completed frame (with drawing on a renderer thread it first waits for it) and
+   returns 1, or 0 when tracking is off or no frame completed since it was turned on. Bits: block k is bit (k % 8)
+   of byte k / 8. */
+#define EVE_RAMG_BLOCK_BYTES 256u
+#define EVE_RAMG_BLOCKS 4096u /* 1 MB of RAM_G */
+typedef struct EveRamGAccess
+{
+    uint64_t frame;          /* EveCompletedFrames when the frame ended */
+    uint8_t drawn;           /* 1: the frame was drawn and its reads are known; 0: read[] is empty */
+    uint8_t reserved[3];
+    uint32_t readBlocks, hostWriteBlocks, coproWriteBlocks; /* blocks set in each map */
+    uint32_t hostHazards, coproHazards;                     /* blocks both read and written, by each writer */
+    uint8_t read[EVE_RAMG_BLOCKS / 8];
+    uint8_t hostWrite[EVE_RAMG_BLOCKS / 8];
+    uint8_t coproWrite[EVE_RAMG_BLOCKS / 8];
+} EveRamGAccess;
+int EveSetRamGAccessTracking(EveChip* chip, int on); /* 0 ok, -1 out of memory */
+int EveGetRamGAccess(const EveChip* chip, EveRamGAccess* out);
 void EveGetCoprocessor(const EveChip* chip, EveCoproView* out);
 void EveGetLineCost(const EveChip* chip, uint32_t line, EveLineCost* out);
 /* The metrics of the last completed frame; lineClocks (may be NULL) receives the cost of up to

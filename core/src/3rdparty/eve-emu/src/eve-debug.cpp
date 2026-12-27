@@ -3,12 +3,24 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <new>
 
 namespace EveLib
 {
 
 namespace
 {
+
+constexpr uint32_t kByteBits = 8;
+
+// Set bits (C++17 has no std::popcount)
+uint32_t BitCount(uint64_t v)
+{
+    uint32_t n = 0;
+    for (; v != 0; v &= v - 1)
+        ++n;
+    return n;
+}
 
 int Print(char* text, size_t size, const char* format, ...)
 {
@@ -166,6 +178,57 @@ size_t EveGetDisplayList(const EveChip* chip, int active, uint32_t* words, size_
 uint32_t EveWalkDisplayList(const EveChip* chip, int active, EveDlStepCallback onStep, void* user)
 {
     return WalkDisplayList(*chip, active != 0, onStep, user);
+}
+
+int EveSetRamGAccessTracking(EveChip* chip, int on)
+{
+    if (!on)
+    {
+        chip->ramGAccess.reset();
+        return 0;
+    }
+    if (!chip->ramGAccess)
+    {
+        chip->ramGAccess.reset(new (std::nothrow) RamGAccess());
+        if (!chip->ramGAccess)
+            return -1;
+        chip->ramGAccess->enabledAt = chip->state.scan.completedFrames;
+    }
+    return 0;
+}
+
+int EveGetRamGAccess(const EveChip* chip, EveRamGAccess* out)
+{
+    constexpr uint32_t kBytesPerWord = 8;
+    *out = EveRamGAccess{};
+    if (!chip->ramGAccess)
+        return 0;
+    const RamGAccess& w = *chip->ramGAccess;
+    // The frame that was running when tracking was turned on is partial
+    if (w.lastWritesFrame <= w.enabledAt + 1)
+        return 0;
+    const EveChip& drawn = DrawingChip(*chip);
+    const RamGAccess* r = drawn.ramGAccess.get();
+    const bool readsKnown = r != nullptr && r->lastReadsFrame == w.lastWritesFrame && r->lastDrawn;
+    out->frame = w.lastWritesFrame;
+    out->drawn = readsKnown ? 1 : 0;
+    for (uint32_t i = 0; i < kRamGAccessWords; ++i)
+    {
+        const uint64_t read = readsKnown ? r->lastReads[i] : 0;
+        const uint64_t host = w.lastHostWrites[i], copro = w.lastCoproWrites[i];
+        out->readBlocks += BitCount(read);
+        out->hostWriteBlocks += BitCount(host);
+        out->coproWriteBlocks += BitCount(copro);
+        out->hostHazards += BitCount(read & host);
+        out->coproHazards += BitCount(read & copro);
+        for (uint32_t b = 0; b < kBytesPerWord; ++b)
+        {
+            out->read[i * kBytesPerWord + b] = static_cast<uint8_t>(read >> (kByteBits * b));
+            out->hostWrite[i * kBytesPerWord + b] = static_cast<uint8_t>(host >> (kByteBits * b));
+            out->coproWrite[i * kBytesPerWord + b] = static_cast<uint8_t>(copro >> (kByteBits * b));
+        }
+    }
+    return 1;
 }
 
 uint32_t EveWalkDisplayListWords(const EveChip* chip, const uint32_t* words, size_t count, uint32_t macro0,

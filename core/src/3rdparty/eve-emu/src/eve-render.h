@@ -213,6 +213,7 @@ struct LineRun
     uint32_t commandIndex;
     uint32_t commandWord;
     LinePlan* recording;   // set while a line's walk is recorded (ExecuteLine)
+    std::atomic<uint64_t>* ramGReads; // EveSetRamGAccessTracking: the frame's read blocks (RamGAccess); null: off
     const uint32_t* macros; // kMacroRegisters words of REG_MACRO_0 / 1 given by the host (EveWalkDisplayListWords); null: the chip's
     // The tag buffer is read for this line: REG_TAG's line (REG_TAG_Y) or a probe. On
     // every other line nothing reads it and nothing in the pixel pipeline tests it, so
@@ -222,6 +223,18 @@ struct LineRun
     bool pixelsKept;       // the line's pixels were left in the frame buffer: no output
     bool remembered;       // RememberSteps wrote the line's signature
 };
+
+// Lines left in the frame buffer when unchanged (LineKept): not while RAM_G reads are tracked, every line must read
+inline bool LinesKept(const EveChip& chip)
+{
+    return chip.lineKeepEnabled && !chip.ramGAccess;
+}
+
+// Lines drawn on the GPU (EveSetGpuDrawing); RAM_G access tracking draws on the CPU, whose spans mark the reads
+inline bool GpuLines(const EveChip& chip)
+{
+    return chip.gpuDrawing && !chip.ramGAccess;
+}
 
 inline bool WritesTag(const LineRun& run)
 {

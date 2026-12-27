@@ -887,12 +887,13 @@ Each display list swap of the TS-Conf VDAC2 / VDAC4 card's FT812 as it is asked 
 with the Z80 PC, or the coprocessor's `CMD_SWAP`) and as it is applied (the FT812 frame and line, whether the words
 changed, the list's version), in the machine's time; per apply how many FT812 frames the list before was shown. Where
 a game's jerks come from: a list held longer than its neighbors, a swap that showed the same words, a line swap inside
-the picture ([reference](../../analysis/display-log.md), `core/src/emulator/platforms/tsconf/evedisplaylog.h`). Off,
-the chip has no observer.
+the picture ([reference](../../analysis/display-log.md), `core/src/emulator/platforms/tsconf/evedisplaylog.h`); with
+`hazards=true` also the `RAM_G` blocks a frame's drawing read that the host or the coprocessor wrote in the same frame,
+with the host writes' PC. Off, the chip has no observer.
 
 | Verb | CLI | WebAPI | MCP `analyze_performance` | Python | Lua |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| start logging | `displaylog start [capacity=N]` | `POST /displaylog/start` `{capacity?}` | `action: displaylog`, `op: start`, `capacity?` | `emu.displaylog("start", capacity=8192)` | `displaylog("start", {capacity = 8192})` |
+| start logging (`hazards`: the RAM_G hazards too) | `displaylog start [capacity=N hazards=true]` | `POST /displaylog/start` `{capacity?, hazards?}` | `action: displaylog`, `op: start`, `capacity?`, `hazards?` | `emu.displaylog("start", capacity=8192, hazards=True)` | `displaylog("start", {capacity = 8192, hazards = true})` |
 | stop (the events stay) | `displaylog stop` | `POST /displaylog/stop` | `op: stop` | `emu.displaylog("stop")` | `displaylog("stop")` |
 | forget the events | `displaylog clear` | `POST /displaylog/clear` | `op: clear` | `emu.displaylog("clear")` | `displaylog("clear")` |
 | the totals and the hold histogram | `displaylog status` | `GET /displaylog/status` | `op: status` | `emu.displaylog("status")` | `displaylog("status")` |

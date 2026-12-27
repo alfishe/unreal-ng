@@ -73,7 +73,7 @@ const std::vector<std::string>& Operations()
 const std::vector<std::string>& OptionsFor(const std::string& op)
 {
     static const std::map<std::string, std::vector<std::string>> kOptions = {
-        {"start", {"capacity"}},
+        {"start", {"capacity", "hazards"}},
         {"stop", {}},
         {"clear", {}},
         {"status", {}},
@@ -137,7 +137,7 @@ std::string PageName(uint32_t page)
 
 const char* KindName(EveDisplayLog::Kind kind)
 {
-    return kind == EveDisplayLog::Kind::Applied ? "applied" : "requested";
+    return kind == EveDisplayLog::Kind::Applied ? "applied" : kind == EveDisplayLog::Kind::Hazard ? "hazard" : "requested";
 }
 
 const char* SourceName(EveDisplayLog::Source source)
@@ -157,7 +157,7 @@ const char* SourceName(EveDisplayLog::Source source)
 
 const char* ModeName(uint8_t mode)
 {
-    return mode == EveDisplayLog::kModeLine ? "line" : mode == EveDisplayLog::kModeFrame ? "frame" : "?";
+    return mode == EveDisplayLog::kModeLine ? "line" : mode == EveDisplayLog::kModeFrame ? "frame" : "-";
 }
 
 std::string Fixed(double value, int decimals)
@@ -205,6 +205,12 @@ void Totals(const EveDisplayLog::Snapshot& snapshot, Reply& reply)
     body["lists_kept"] = t.listsKept;
     body["list_bytes"] = t.listBytes;
     body["lists_not_kept"] = t.listsNotKept;
+    body["hazards_on"] = t.hazardsOn;
+    body["frames_checked"] = t.framesChecked;
+    body["frames_unknown"] = t.framesUnknown;
+    body["hazard_frames"] = t.hazardFrames;
+    body["host_hazard_blocks"] = t.hostHazardBlocks;
+    body["copro_hazard_blocks"] = t.coproHazardBlocks;
 
     std::string& text = reply.text;
     text += std::string("Display log: ") + (snapshot.on ? "on" : "off") + ", " + std::to_string(t.events) +
@@ -235,6 +241,12 @@ void Totals(const EveDisplayLog::Snapshot& snapshot, Reply& reply)
         text += "Request to apply: mean " + std::to_string(mean) + " clocks" + ms(mean) + ", longest " +
                 std::to_string(t.latencyMax) + ms(t.latencyMax) + "\n";
     }
+    if (t.hazardsOn)
+        text += "RAM_G hazards: " + std::to_string(t.framesChecked) + " frames checked" +
+                (t.framesUnknown ? " (" + std::to_string(t.framesUnknown) + " not drawn: reads unknown)" : "") + ", " +
+                std::to_string(t.hazardFrames) + " with a hazard; blocks read and written in one frame: host " +
+                std::to_string(t.hostHazardBlocks) + ", coprocessor " + std::to_string(t.coproHazardBlocks) +
+                " (256-byte blocks: a write beside the drawn bytes of a block counts too)\n";
     if (t.listsKept || t.listsNotKept)
     {
         text += "Lists kept: " + std::to_string(t.listsKept) + " distinct, " +
@@ -287,6 +299,36 @@ Reply Report(Emulator& emulator, const EveDisplayLog::Snapshot& snapshot)
             if (e.listId != 0)
                 node["list_id"] = ListId(e.listId);
         }
+        if (e.kind == EveDisplayLog::Kind::Hazard)
+        {
+            node["host_hazards"] = static_cast<uint64_t>(e.hostHazards);
+            node["copro_hazards"] = static_cast<uint64_t>(e.coproHazards);
+            node["read_blocks"] = static_cast<uint64_t>(e.readBlocks);
+            node["host_write_blocks"] = static_cast<uint64_t>(e.hostWriteBlocks);
+            node["copro_write_blocks"] = static_cast<uint64_t>(e.coproWriteBlocks);
+            node["first_hazard"] = static_cast<uint64_t>(e.firstHazard);
+            node["writer_count"] = static_cast<uint64_t>(e.writerCount);
+            StateNode writers = StateNode::Array();
+            for (uint32_t i = 0; i < std::min<uint32_t>(e.writerCount, EveDisplayLog::kHazardWriters); i++)
+            {
+                const EveDisplayLog::RamGWrite& w = e.writers[i];
+                StateNode writer = StateNode::Object();
+                writer["address"] = static_cast<uint64_t>(w.address);
+                writer["length"] = static_cast<uint64_t>(w.length);
+                writer["dma"] = w.dma;
+                if (w.pcKnown)
+                {
+                    writer["pc"] = static_cast<uint64_t>(w.pc);
+                    writer["page"] = static_cast<uint64_t>(w.page);
+                    writer["page_name"] = PageName(w.page);
+                    const std::string at = labels ? labels->CodeWhereOnPhysPage(w.pc, w.page) : std::string();
+                    if (!at.empty())
+                        writer["where"] = at;
+                }
+                writers.push(std::move(writer));
+            }
+            node["writers"] = std::move(writers);
+        }
         if (e.pcKnown)
         {
             node["pc"] = static_cast<uint64_t>(e.pc);
@@ -324,6 +366,27 @@ Reply Report(Emulator& emulator, const EveDisplayLog::Snapshot& snapshot)
         text += line;
         if (e.pcKnown)
             text += Hex(e.pc, 4) + " " + PageName(e.page) + (where.empty() ? "" : " " + where);
+        if (e.kind == EveDisplayLog::Kind::Hazard)
+        {
+            text += "RAM_G blocks read and written: host " + std::to_string(e.hostHazards) + ", coprocessor " +
+                    std::to_string(e.coproHazards) + ", first at " + Hex(e.firstHazard, 6);
+            for (uint32_t i = 0; i < std::min<uint32_t>(e.writerCount, EveDisplayLog::kHazardWriters); i++)
+            {
+                const EveDisplayLog::RamGWrite& w = e.writers[i];
+                text += "\n" + std::string(60, ' ') + "written " + Hex(w.address, 6) + " +" + std::to_string(w.length) +
+                        (w.pcKnown ? " by " + Hex(w.pc, 4) + " " + PageName(w.page) : std::string()) +
+                        (w.dma ? " (SPI DMA)" : "");
+                if (w.pcKnown && labels)
+                {
+                    const std::string at = labels->CodeWhereOnPhysPage(w.pc, w.page);
+                    if (!at.empty())
+                        text += " " + at;
+                }
+            }
+            if (e.writerCount > EveDisplayLog::kHazardWriters)
+                text += "\n" + std::string(60, ' ') + "and " + std::to_string(e.writerCount - EveDisplayLog::kHazardWriters) +
+                        " more host writes";
+        }
         text += flags + "\n";
     }
     reply.body["events_shown"] = std::move(events);
@@ -499,9 +562,16 @@ Reply Execute(Emulator& emulator, const std::string& op, const Options& options)
             if (!ParseUnsigned(it->second, capacity) || capacity == 0 || capacity > EveDisplayLog::kMaxCapacity)
                 return Refuse(Error::BadRequest,
                               "capacity must be 1.." + std::to_string(EveDisplayLog::kMaxCapacity) + " events");
+        bool hazards = false;
+        if (auto it = options.find("hazards"); it != options.end())
+        {
+            if (it->second != "true" && it->second != "false" && it->second != "1" && it->second != "0")
+                return Refuse(Error::BadRequest, "hazards must be true or false");
+            hazards = it->second == "true" || it->second == "1";
+        }
         {
             Emulator::CpuHold hold(emulator, "displaylog start");
-            card->StartDisplayLog(static_cast<size_t>(capacity));
+            card->StartDisplayLog(static_cast<size_t>(capacity), hazards);
         }
         Reply reply = Status(card->DisplayLogSnapshot(0));
         reply.text = "Display log started. Run the program, then read the report.\n" + reply.text;

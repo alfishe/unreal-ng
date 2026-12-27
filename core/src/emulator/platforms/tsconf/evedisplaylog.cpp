@@ -4,12 +4,23 @@
 
 #include <algorithm>
 
-void EveDisplayLog::Start(size_t capacity)
+void EveDisplayLog::Start(size_t capacity, bool hazards)
 {
     std::lock_guard lock(_mutex);
     _capacity = std::clamp<size_t>(capacity, 1, kMaxCapacity);
+    _hazards = hazards;
     ResetLocked();
     _on = true;
+}
+
+void EveDisplayLog::CountHazardFrame(bool drawn)
+{
+    std::lock_guard lock(_mutex);
+    if (!_on)
+        return;
+    _totals.framesChecked++;
+    if (!drawn)
+        _totals.framesUnknown++;
 }
 
 void EveDisplayLog::Stop()
@@ -36,6 +47,7 @@ void EveDisplayLog::ResetLocked()
     _next = 0;
     _count = 0;
     _totals = Totals{};
+    _totals.hazardsOn = _hazards;
     _seq = 0;
     _haveChangedApply = false;
     _lastChangedFrame = 0;
@@ -121,7 +133,13 @@ void EveDisplayLog::Record(Entry entry, const uint32_t* words, size_t count, uin
     entry.latencyClocks = -1;
     entry.listId = 0;
     Totals& t = _totals;
-    if (entry.kind == Kind::Requested)
+    if (entry.kind == Kind::Hazard)
+    {
+        t.hazardFrames++;
+        t.hostHazardBlocks += entry.hostHazards;
+        t.coproHazardBlocks += entry.coproHazards;
+    }
+    else if (entry.kind == Kind::Requested)
     {
         t.requested[static_cast<size_t>(entry.source) % t.requested.size()]++;
         _requestPending = true;

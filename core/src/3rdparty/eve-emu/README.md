@@ -73,8 +73,13 @@ stated design choices of `src/eve-tunables.h` (see "Open" below).
   clock) and when it is applied (line, frame, or at once with no scan; whether the words
   changed), on the caller's thread. `EveWalkDisplayList` walks the shown or the pending list as a
   line does (calls, macros, saved contexts), read-only, with each word's state: vertex position,
-  translate, transform, handle and its bitmap parameters, and why the walk stopped; `EveWalkDisplayListWords` walks a list the host kept the same way. SSE2 versions of the
-  bilinear and source-alpha blends on x86-64.
+  translate, transform, handle and its bitmap parameters, and why the walk stopped;
+  `EveWalkDisplayListWords` walks a list the host kept the same way. `EveSetRamGAccessTracking`
+  keeps per frame the 256-byte RAM_G blocks the drawing read (the texels each line sampled, the
+  palette, the text's fonts) and the blocks the host and the coprocessor wrote;
+  `EveGetRamGAccess` returns the last whole frame's maps and the blocks written while read (a
+  host writing a bitmap the screen shows). While on, every line is drawn (no kept or repeated
+  lines). SSE2 versions of the bilinear and source-alpha blends on x86-64.
 
 ## Open
 

@@ -74,6 +74,7 @@ struct Op
     uint32_t ramGLimit = 0, romStart = 0;
     bool romBlank = false;
     bool bitmapFastPath = true, rasterSpanFill = true, linePlanEnabled = true, lineKeepEnabled = true;
+    bool ramGAccess = false; // EveSetRamGAccessTracking: the shadow marks its reads
     uint32_t lineBudgetMargin = 0;
     uint32_t drawThreads = 0, parallelMinLines = 0;
     bool gpuDrawing = false;
@@ -195,6 +196,7 @@ void CaptureInputs(EveChip& chip, AsyncDrawing& a, Op& op)
     op.rasterSpanFill = chip.rasterSpanFill;
     op.linePlanEnabled = chip.linePlanEnabled;
     op.lineKeepEnabled = chip.lineKeepEnabled;
+    op.ramGAccess = chip.ramGAccess != nullptr;
     op.lineBudgetMargin = chip.lineBudgetMargin;
     op.drawThreads = chip.drawThreads;
     op.parallelMinLines = chip.parallelMinLines;
@@ -339,6 +341,10 @@ void ApplyInputs(EveChip& s, const Op& op)
     s.rasterSpanFill = op.rasterSpanFill;
     s.linePlanEnabled = op.linePlanEnabled;
     s.lineKeepEnabled = op.lineKeepEnabled;
+    if (op.ramGAccess && !s.ramGAccess)
+        s.ramGAccess.reset(new (std::nothrow) RamGAccess()); // out of memory: the reads stay unknown (drawn 0)
+    else if (!op.ramGAccess)
+        s.ramGAccess.reset();
     s.lineBudgetMargin = op.lineBudgetMargin;
     s.drawThreads = op.drawThreads;
     s.parallelMinLines = op.parallelMinLines;
@@ -390,6 +396,7 @@ void Apply(AsyncDrawing& a, const Op& op)
         s.frameSkipped = op.flag != 0;
         break;
     case OpKind::FrameEnd:
+        s.state.scan.completedFrames = op.completed; // the frame's number for its RAM_G reads
         FoldFrameMetrics(s);
         GpuComplete(s); // the frame whole in the frame buffer for the host
         if (a.onFrame)
