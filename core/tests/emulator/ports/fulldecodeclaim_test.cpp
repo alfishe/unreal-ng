@@ -138,7 +138,7 @@ protected:
         return {
             { 0xFFFD, 0xC4 }, { 0xFFFD, 0xC5 },   // AY #FFFD (A1=0 aliases)
             { 0xBFFD, 0xC4 }, { 0xBFFD, 0xC5 },   // AY #BFFD
-            { 0x7FFD, 0xC4 }, { 0x7FFD, 0xC5 },   // Paging #7FFD (A2=1, A1=0)
+            { 0x7FFD, 0xC4 }, { 0x7FFD, 0xC5 },   // Paging #7FFD (A15=0, A1=0)
             { 0x00FE, 0xC4 }, { 0x00FE, 0xC6 }, { 0x00FE, 0x7E },  // ULA #FE (even)
             // #C7 no longer aliases into the Beta128 #FF system register: that
             // was the old loose A7/A1/A0 (0x83) decode mask, tightened to the

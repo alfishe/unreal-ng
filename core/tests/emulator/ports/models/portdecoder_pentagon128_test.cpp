@@ -69,18 +69,16 @@ void PortDecoder_Pentagon128_Test::TearDown()
 TEST_F(PortDecoder_Pentagon128_Test, IsPort_7FFD)
 {
     // Port: #7FFD
-    // Sensitivity: 0xxxxxxx xxxxx10x (A15=0, A2=1, A1=0)
-    // The mask includes bit2=1 to avoid conflict with SOUNDRIVE ports F1/F9 which have bit2=0
+    // Sensitivity: 0xxxxxxx xxxxxx0x (A15=0, A1=0): the board decodes no other address line (UnrealSpeccy io.cpp)
     static const uint16_t bit15_inv = 0b1000'0000'0000'0000;
-    static const uint16_t bit2_set  = 0b0000'0000'0000'0100;
     static const uint16_t bit1_inv  = 0b0000'0000'0000'0010;
     static char message[256];
 
     for (int i = 0; i <= 0xFFFF; i++)
     {
         uint16_t port = i & 0xFFFF;
-        // Reference: A15=0 AND A2=1 AND A1=0
-        bool referenceIs_7FFD = ((~port & bit15_inv) && (port & bit2_set) && (~port & bit1_inv));
+        // Reference: A15=0 AND A1=0
+        bool referenceIs_7FFD = ((~port & bit15_inv) && (~port & bit1_inv));
         bool is_7FFD = _portDecoder->IsPort_7FFD(port);
 
         if (referenceIs_7FFD != is_7FFD)
@@ -88,37 +86,23 @@ TEST_F(PortDecoder_Pentagon128_Test, IsPort_7FFD)
             snprintf(message, sizeof message, "port: #%04X. Expected: %d, returned: %d", port, referenceIs_7FFD, is_7FFD);
             FAIL() << message << std::endl;
         }
-
-#ifdef _DEBUG
-        if (is_7FFD)
-        {
-            snprintf(message, sizeof message, "port: #%04X. Expected: %d, returned: %d", port, referenceIs_7FFD, is_7FFD);
-            std::cout << message << std::endl;
-        }
-#endif // _DEBUG
     }
 }
 
-// Verify SOUNDRIVE ports F1/F9 are NOT decoded as 7FFD (they have bit2=0)
-TEST_F(PortDecoder_Pentagon128_Test, SoundrivePortsNotDecodedAs7FFD)
+// SOUNDRIVE mode 2 ports: #F1/#F9 (A1=0) fall in the #7FFD decode, which takes them unless a fitted card claims
+// them (DecodePortOut, see The7FFDDecodeIgnoresA2UnlessASoundriveTakesTheAddress); #F3/#FB (A1=1) match nothing
+TEST_F(PortDecoder_Pentagon128_Test, SoundrivePortsAndThe7FFDDecode)
 {
-    // SOUNDRIVE v1.05 ports: F1, F3, F9, FB
-    // F1 and F9 have bit2=0, so they must NOT match 7FFD decode
-    // F3 and FB have bit2=1, but they have bit1=1 so they also don't match
-    const uint16_t soundrivePorts[] = { 0x00F1, 0x00F3, 0x00F9, 0x00FB };
-
-    for (uint16_t port : soundrivePorts)
+    for (uint16_t port : { uint16_t{0x00F1}, uint16_t{0x00F9} })
     {
-        bool is7FFD = _portDecoder->IsPort_7FFD(port);
-        EXPECT_FALSE(is7FFD) << "SOUNDRIVE port 0x" << std::hex << port
-                             << " should NOT be decoded as 7FFD";
-
-        // SoundDrive/Covox is a self-decoding device (tryClaimOut), no longer
-        // present in the static decode table at all - a raw SOUNDRIVE port
-        // simply doesn't match any table rule
-        uint16_t decoded = _portDecoder->decodePort(port);
-        EXPECT_EQ(decoded, 0x0000) << "SOUNDRIVE port 0x" << std::hex << port
-                                    << " must not be resolved by the static decode table";
+        EXPECT_TRUE(_portDecoder->IsPort_7FFD(port)) << std::hex << port;
+        EXPECT_EQ(_portDecoder->decodePort(port), 0x7FFD) << std::hex << port;
+    }
+    for (uint16_t port : { uint16_t{0x00F3}, uint16_t{0x00FB} })
+    {
+        EXPECT_FALSE(_portDecoder->IsPort_7FFD(port)) << std::hex << port;
+        EXPECT_EQ(_portDecoder->decodePort(port), 0x0000)
+            << "SOUNDRIVE port 0x" << std::hex << port << " must not be resolved by the static decode table";
     }
 }
 
@@ -202,8 +186,8 @@ TEST_F(PortDecoder_Pentagon128_Test, SoundriveModeOnePortsRespectTrdosPrecedence
 // Verify 7FFD still works with various high byte combinations
 TEST_F(PortDecoder_Pentagon128_Test, Port7FFD_VariousAddresses)
 {
-    // These should all decode as 7FFD: A15=0, A2=1, A1=0
-    const uint16_t validAddresses[] = { 0x7FFD, 0x3FFD, 0x1FFD, 0x00FD, 0x04FD };
+    // These should all decode as 7FFD: A15=0, A1=0, whatever A2 says
+    const uint16_t validAddresses[] = { 0x7FFD, 0x3FFD, 0x1FFD, 0x00FD, 0x04FD, 0x7FF9, 0x00F8, 0x0000 };
 
     for (uint16_t port : validAddresses)
     {
@@ -365,7 +349,7 @@ TEST_F(PortDecoder_Pentagon128_Test, DecodePortIn_Ay_UnaffectedByTrdosGate)
 }
 
 /// #7FFD is a write-only latch: an IN on it is nobody's (Z80::in() then serves the floating bus), and an even address
-/// of its decode (A15 = 0, A2 = 1, A1 = 0, A0 = 0) is the ULA's keyboard read (UnrealSpeccy io.cpp: no #7FFD read on
+/// of its decode (A15 = 0, A1 = 0, A0 = 0) is the ULA's keyboard read (UnrealSpeccy io.cpp: no #7FFD read on
 /// the Pentagon, #FE on A0 = 0). The decoder returned the paging latch for both. A whole machine: the keyboard, the
 /// tape and the memory the bare fixture lacks
 TEST(PortDecoder_Pentagon128_Machine_Test, DecodePortIn_7FFDIsWriteOnly)
@@ -487,3 +471,41 @@ TEST_F(PortDecoder_Pentagon128_Test, DecodePortIn_Port33_NoCardFitted_TrdosActiv
 }
 
 /// endregion </GS host mailbox port gating (card-presence visibility)>
+/// The Pentagon decodes #7FFD on A15 = 0 and A1 = 0 alone (UnrealSpeccy io.cpp), so an address with A2 = 0 such as
+/// #3FF9 or #00F8 pages memory too. A fitted Soundrive in mode 2 owns #F1/#F9 and takes those writes instead: the card
+/// changes the base decode only while it is fitted. The decoder qualified #7FFD with A2 = 1 on every Pentagon, card or
+/// not. The 1024K decoder has its own #7FFD path, so both sizes
+TEST(PortDecoder_Pentagon128_Machine_Test, The7FFDDecodeIgnoresA2UnlessASoundriveTakesTheAddress)
+{
+    for (int ramSize : {128, 1024})
+    {
+        for (uint8_t soundrive : {uint8_t{0}, uint8_t{1}})
+        {
+            SCOPED_TRACE(testing::Message() << ramSize << "K, Soundrive " << int(soundrive));
+            Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator(
+                "PENTAGON", LoggerLevel::LogError, RamPowerOn::Zero, [&](CONFIG& config) {
+                    config.ramsize = ramSize;
+                    config.sound.sd = soundrive;
+                    config.sound.sdMode = 0;
+                    config.ide_scheme = IDE_NONE;  // the Nemo IDE takes every A2 = A1 = 0 address outside TR-DOS
+                });
+            ASSERT_NE(emulator, nullptr);
+            EmulatorContext* context = emulator->GetContext();
+            PortDecoder* ports = context->pPortDecoder;
+            ASSERT_NE(ports, nullptr);
+            ASSERT_EQ(context->config.sound.sd, soundrive);
+            ASSERT_EQ(context->config.ide_scheme, IDE_NONE);
+
+            ports->DecodePortOut(0x7FFD, 0x10, 0x0000);
+            ASSERT_EQ(context->emulatorState.p7FFD, 0x10);
+
+            ports->DecodePortOut(0x3FF9, 0x13, 0x0000);  // OUT (#F9),A with A = #3F: the Soundrive's right channel A
+            EXPECT_EQ(context->emulatorState.p7FFD, soundrive ? 0x10 : 0x13);
+
+            ports->DecodePortOut(0x00F8, 0x14, 0x0000);  // no card answers #F8: the board's #7FFD
+            EXPECT_EQ(context->emulatorState.p7FFD, 0x14);
+
+            EmulatorTestHelper::CleanupEmulator(emulator);
+        }
+    }
+}
