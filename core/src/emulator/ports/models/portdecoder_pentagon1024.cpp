@@ -95,6 +95,10 @@ void PortDecoder_Pentagon1024::DecodePortOut(uint16_t port, uint8_t value, uint1
     if (IsPort_7FFD(port))
     {
         Port_7FFD_Out(port, value, pc);
+        // The ULA decodes A0 alone: an even address of the #7FFD decode (#7FFC) is its write too, as on the
+        // Pentagon 128 (UnrealSpeccy io.cpp; the MiSTer core's ULA port takes every io_wr with A0 = 0)
+        if ((port & 0x0001) == 0)
+            Default_Port_FE_Out(0x00FE, value, pc);
 
         PortDecodeDisposition disp;
         disp.decodedPort = 0x7FFD;
