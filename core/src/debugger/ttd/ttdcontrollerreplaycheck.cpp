@@ -435,6 +435,16 @@ TTDReplayCheckResult TimeTravelController::QueryReplayCheck(const TTDReplayCheck
                 const std::vector<uint8_t>& b = d < replayed.deviceStates.size() ? replayed.deviceStates[d] : none;
                 TTDReplayCheckItem item;
                 item.differing = CountDiffering(a.data(), a.size(), b.data(), b.size(), item.firstOffset);
+                if (item.differing != 0 && a.size() == b.size() && entries[d].device)
+                {
+                    // Bytes that are no machine state (a measurement of the host's work) do not diverge
+                    std::vector<uint8_t> maskedA = a;
+                    std::vector<uint8_t> maskedB = b;
+                    entries[d].device->TTDMaskNonState(maskedA.data(), maskedA.size());
+                    entries[d].device->TTDMaskNonState(maskedB.data(), maskedB.size());
+                    item.differing =
+                        CountDiffering(maskedA.data(), maskedA.size(), maskedB.data(), maskedB.size(), item.firstOffset);
+                }
                 if (item.differing == 0)
                     continue;
                 item.section = "device";
