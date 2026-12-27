@@ -259,7 +259,16 @@ TEST_F(MemoryCounters_Test, RunningMachineCountsAndWatches)
     _emulator->StartAsync();
     ASSERT_TRUE(TestWait::For([&] { return _emulator->IsRunning(); }));
     // The 48K ROM scans the keyboard (IN #FE) every interrupt
-    const MemoryWatch::Result added = MemoryWatch::AddPort(_emulator.get(), "keys", 0xFE, 0x00FF, options);
+    // Busy is the tool's "try again": a host too loaded to bring the loop to a frame boundary within its 500 ms. The
+    // bound only stops a hang
+    MemoryWatch::Result added;
+    ASSERT_TRUE(TestWait::For(
+        [&] {
+            added = MemoryWatch::AddPort(_emulator.get(), "keys", 0xFE, 0x00FF, options);
+            return !added.busy;
+        },
+        std::chrono::seconds(60)))
+        << added.error;
     ASSERT_TRUE(added.ok) << added.error;
     EXPECT_EQ(added.moment, "frame") << "between two frames, without a pause";
 

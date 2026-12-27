@@ -1,10 +1,11 @@
-# The TS-Config Kempston is 8 bits wide: a Sega pad on the Evo reads R L D U B C A START (retro-devices.md §2). The
-# buttons sit as RetroArch's Genesis core has them: west A, south B, east C, menu START
+# The ZX-Evo Kempston is 8 bits wide in both FPGA configurations, TS-Config and BaseConf: a Sega pad reads
+# R L D U B C A START in bits 0-7 (retro-devices.md §2). The buttons sit as RetroArch's Genesis core has them:
+# west A, south B, east C, menu START
 schema: 1
 kind: play
 id: builtin/play/tsconf-sega-pad
-label: Sega pad (TS-Config)
-match: { machines: [TSL] }
+label: Sega pad (ZX-Evo)
+match: { machines: [TSL, ATM3] }
 layers:
   play:
     west:  { retro: "auto:a" }

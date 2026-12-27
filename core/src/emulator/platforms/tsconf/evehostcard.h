@@ -303,6 +303,8 @@ public:
     static uint8_t* TtdEncodeZeroRuns(const uint8_t* p, size_t size, uint8_t* out);
     /// Hashes of what each blob holds (divergence checks)
     uint64_t TtdStateHash() const;
+    /// Blank what TtdSaveState wrote that is no chip state: the chip's line cost metrics (EveStateMetricsRange)
+    void TtdMaskNonState(uint8_t* state, size_t size) const;
     uint64_t TtdMemoryHash() const;
 
     /// ITTDDisplayParticipant: the machine frames a replay needs before the target frame so that two FT812

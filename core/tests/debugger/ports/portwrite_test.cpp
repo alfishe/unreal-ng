@@ -132,7 +132,16 @@ TEST_F(PortWrite_Test, PausedAndRunningMachines)
     // A real run: the 128K ROM boots; booting is not awaited
     _emulator->StartAsync();
     ASSERT_TRUE(TestWait::For([&] { return _emulator->IsRunning(); }));
-    const PortWrite::Result running = PortWrite::Write(_emulator.get(), 0x00FE, 0x02, "test");
+    // Busy is the tool's "try again": a host too loaded to bring the loop to a frame boundary within its 500 ms (a
+    // parallel test run with a shard per core, MinGW 2026-12-27). The bound only stops a hang
+    PortWrite::Result running;
+    ASSERT_TRUE(TestWait::For(
+        [&] {
+            running = PortWrite::Write(_emulator.get(), 0x00FE, 0x02, "test");
+            return !running.busy;
+        },
+        std::chrono::seconds(60)))
+        << running.error;
     ASSERT_TRUE(running.ok) << running.error;
     EXPECT_EQ(running.moment, "frame") << "between two frames, without a pause";
     EXPECT_FALSE(_emulator->IsPaused());

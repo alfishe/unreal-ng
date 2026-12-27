@@ -109,6 +109,11 @@ An item without `=` continues the option before it, so `keys=` keeps its commas;
 | `light-gun` | trigger pointer.x pointer.y | per model: Gunstick (Kempston or Sinclair rows), Defender, Magnum (AY R14 or EAR), Stack (`#DF`), Trojan pen (`#FE` b6) | `model` | new; needs a beam-position query from the video timing |
 | `keyboard` | every ZX key; PC keys on PS/2 machines | the matrix, or the board's controller (EvoAvr, Atm2Kbc, ProfiXtKbc, NextExtendedInput) | `route` (existing `HostKeyboardRoute`) | exists: `io/keyboard/keyboard.{h,cpp}`, `pckey.h` |
 
+The 8-bit Kempston byte of a Sega pad (the numbers are the bit numbers; the table and the machines are in
+[ports.md](../../ports/ports.md#8-bit-kempston-sega-mega-drive--genesis-pad)):
+
+![Sega Genesis pad with the Kempston bit number of each button](assets/kempston-8bit-sega-pad.png)
+
 Per-board facts that are options with a board default, not separate kinds: the Kempston decode, the mouse button
 order (D0 = Right on the Kondratyev schematic, Next, Karabas-Pro; D0 = Left on Evo, Sprinter), Kempston gated off in
 TR-DOS, the Sprinter's FDC bits in `#1F` b7:6.
@@ -126,7 +131,7 @@ TR-DOS, the Sprinter's FDC bits in `#1F` b7:6.
 | Scorpion, ProfROM Scorpion (`MM_SCORP`, `MM_PROFSCORP`) | `keyboard`, `kempston` (decode `scorpion`, `#FF1F` exact for ProfROM), `kempston-mouse` | — | `portdecoder_scorpion256.h:59` |
 | Profi v3 / v5 (`MM_PROFI3`, `MM_PROFI`) | `keyboard` (XT controller), `kempston` (8255 port A, outside DOS / CP/M), `kempston-mouse` (CP/M off) | — | Refdata lacks the Kempston built-in |
 | ATM Turbo 2 / 2+ (`MM_ATM450`, `MM_ATM710`) | `keyboard` (Atm2Kbc) only; **no Kempston on the board** | a Kempston card on the ZX bus | Today the decoder answers no joystick; keep it so ([research §0.4](research-retro-hardware.md#0-findings-that-change-the-design)) |
-| ZX-Evo BaseConf (`MM_ATM3`) | `keyboard` (EvoAvr), `kempston` (full low byte outside shadow; 5-bit), `evo.db9-2` (second stick on the keyboard connector), `kempston-mouse` (EvoAvr) | — | `portdecoder_atm3.h:131`; NedoPC Sega key maps are an AVR feature: modelled as `keys-joystick` presets |
+| ZX-Evo BaseConf (`MM_ATM3`) | `keyboard` (EvoAvr), `kempston` (full low byte outside shadow; 8-bit, Sega A / C / START in b5-b7), `evo.db9-2` (second stick on the keyboard connector), `kempston-mouse` (EvoAvr) | — | `portdecoder_atm3.h:131`; NedoPC Sega key maps are an AVR feature: modelled as `keys-joystick` presets |
 | ZX-Evo TSConf (`MM_TSL`) | as BaseConf, `kempston` 8-bit (Sega A / C / START in b5-b7) | — | `portdecoder_tsconf.h:102`; masked by FDDVirt b7 |
 | Sprinter (`MM_SPRINTER`) | `keyboard` (PLD matrix + SIO A), `kempston` (`#1F` DOS off, `#FF` DOS on, b7:6 FDC), `serial-mouse` (SIO B, plus the PLD Kempston view, D0 = L) | — | Sega pads in MAME **[unc]**: not planned |
 | ZX Next (`MM_NEXT`) | `keyboard` (membrane + PS/2), `next.left`, `next.right` (DB9: `md6-pad` default), `kempston-mouse` | — | The mode of each DB9 is NR #05: [§4](#4-auto-which-connector-a-new-pad-drives) |

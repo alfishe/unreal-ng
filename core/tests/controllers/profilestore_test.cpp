@@ -274,6 +274,52 @@ TEST(ProfileStore_Test, PlayerLayers_TheNthPadConnectedGetsItsOwnKeys)
     EXPECT_EQ(Find(resolved, "", "play@2", "south"), nullptr) << "the layer is not a shift layer of the other pads";
 }
 
+/// Both ZX-Evo configurations read a Sega pad in all 8 bits of #1F: B 4, C 5, A 6, START 7 (joystick.h of the AVR)
+TEST(ProfileStore_Test, Evo_SegaPadByDefault)
+{
+    ProfileStore store;
+    ProfileContext context;
+    context.devices = {{"bt:045e:0b22:1", "Elite", "xbox-elite-2", "xbox", "fake"}};
+    const std::pair<const char*, uint16_t> expected[] = {{"south", 0x10}, {"east", 0x20}, {"west", 0x40}, {"menu", 0x80}};
+    for (const char* machine : {"tsl", "atm3"})
+    {
+        context.machine = machine;
+        const ResolvedProfiles resolved = store.Resolve(context);
+        for (const auto& [control, mask] : expected)
+        {
+            const Binding* binding = Find(resolved, "", "", control);
+            ASSERT_NE(binding, nullptr) << machine << " " << control;
+            EXPECT_EQ(binding->target.kind, TargetKind::Retro) << machine << " " << control;
+            EXPECT_EQ(binding->target.retro.mask, mask) << machine << " " << control;
+        }
+    }
+
+    context.machine = "pentagon";
+    const ResolvedProfiles pentagon = store.Resolve(context);
+    const Binding* menu = Find(pentagon, "", "", "menu");
+    ASSERT_NE(menu, nullptr);
+    EXPECT_EQ(menu->target.kind, TargetKind::Keys) << "ENTER elsewhere";
+}
+
+/// A DB9 adapter's first four buttons are the four Kempston fires
+TEST(ProfileStore_Test, GenericAdapter_FourFires)
+{
+    ProfileStore store;
+    ProfileContext context;
+    context.machine = "tsl";
+    context.devices = {{"usb:0079:0011:1", "USB Gamepad", "generic", "generic", "fake"}};
+    const ResolvedProfiles resolved = store.Resolve(context);
+    const std::pair<const char*, uint16_t> expected[] = {
+        {"button.0", kFire}, {"button.1", kFire2}, {"button.2", kFire3}, {"button.3", kFire4}};
+    for (const auto& [control, mask] : expected)
+    {
+        const Binding* binding = Find(resolved, "family:generic", "", control);
+        ASSERT_NE(binding, nullptr) << control;
+        EXPECT_EQ(binding->target.kind, TargetKind::Retro) << control;
+        EXPECT_EQ(binding->target.retro.mask, mask) << control;
+    }
+}
+
 TEST(ProfileStore_Test, Next_MegaDrivePadByDefault)
 {
     ProfileStore store;

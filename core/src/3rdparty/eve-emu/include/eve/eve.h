@@ -264,6 +264,11 @@ size_t EveReadAudio(EveChip* chip, int16_t* samples, size_t maxSamples); /* olde
 size_t EveStateSize(const EveChip* chip);          /* fixed for the chip's lifetime */
 void EveSaveState(const EveChip* chip, void* out); /* control state + in-flight header */
 int EveLoadState(EveChip* chip, const void* in, size_t size); /* 0 = ok */
+/* Where the metrics block (EveGetFrameMetrics) sits in the EveSaveState record. It measures the drawing, not the
+   chip: lines drawn on the GPU (EveSetGpuDrawing) or left undrawn are not measured, so the same chip state has other
+   metrics on another host or at another load. A host that compares states for determinism (a time-travel hash)
+   leaves these bytes out */
+void EveStateMetricsRange(size_t* offset, size_t* size);
 
 typedef struct EveRegion
 {

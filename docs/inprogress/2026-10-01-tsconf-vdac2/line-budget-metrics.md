@@ -162,10 +162,19 @@ large memories as whole blobs, `ttdsprinter.h`):
   "the FT812 frame" is the one in flight at the target moment, its lines due by then drawn,
   the rest from its previous frame. During the replay the chip draws every line (as while
   capturing), so nothing depends on whether the host looked at the picture.
+- **The metrics block is in the blob but no machine state** (2026-12-27): it measures the
+  drawing. Lines drawn on the GPU (`EveSetGpuDrawing`, added after this design) are not
+  measured, and whether a line goes there waits on the card's Vulkan device, made on a thread
+  of its own (seconds late on a busy host); a live frame left undrawn (turbo, a hidden
+  picture) is not measured either, while the replay draws every line. So one position had
+  other metrics live and after a seek, and the state hash said they diverged (a QC run under
+  load). The blob keeps the block (a restore puts it back); the state hash
+  (`EveHostCard::TtdStateHash`) and the replay check's device compare leave its bytes out
+  (`TTDSerializable::TTDMaskNonState`, the range from `EveStateMetricsRange`).
 - **Tests (core-tests, a VDAC2 SDK program from `testdata/machines/tsconf/vdac2-sdk`):**
   record, seek to frame N and to a T-state inside a frame, compare with a straight run
-  stopped at the same point: chip state blob, every region, registers, metrics block and
-  the FT812 picture byte for byte; restore round trip of both blobs; a recording after a
+  stopped at the same point: chip state blob (the metrics block aside, see above), every
+  region, registers, the metrics block's frame number and the FT812 picture byte for byte; restore round trip of both blobs; a recording after a
   seek continues identically.
 
 ## 4. Phases
