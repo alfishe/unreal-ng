@@ -71,6 +71,7 @@ Many peripherals for the 48K Spectrum use their own specific ports. The table li
         *   D3: Up
         *   D4: Fire
         *   D5-D7: Often unused, or used for additional buttons/mice on extended Kempston interfaces.
+            The ZX-Evo and the ZX Next put a Sega pad there: [8-bit Kempston](#8-bit-kempston-sega-mega-drive--genesis-pad).
     *   **WRITE:** Not used by standard Kempston joystick.
 
 *   **Other Ports (e.g., `#FB` for Printer, `#E7`/`#EF`/`#F7` for ZX Interface 1):**
@@ -1500,6 +1501,52 @@ A modern interface for SD/MMC cards, often including Kempston joystick and RS232
     *   **WRITE:** `RS232RegTX`. Writes a byte to be transmitted via RS232.
 
 **ZXMMC+ Summary:** A multi-function card combining storage, joystick, and serial communication, using distinct ports for each function.
+
+---
+
+## 8-bit Kempston: Sega Mega Drive / Genesis pad
+
+The extended Kempston interface returns a 3-button Sega pad in all 8 bits of port `#1F`, active high (1 = pressed, idle
+`#00`). The numbers in the picture are the bit numbers:
+
+![Sega Genesis pad with the Kempston bit number of each button](../inprogress/2026-10-17-controller-manager/assets/kempston-8bit-sega-pad.png)
+
+| Bit | Mask | Pad button | Typical use in a game | unreal-ng button name | Host pad (default) |
+|:--|:--|:--|:--|:--|:--|
+| 0 | `#01` | Right | right | `right` | d-pad, left stick |
+| 1 | `#02` | Left | left | `left` | d-pad, left stick |
+| 2 | `#04` | Down | down / duck | `down` | d-pad, left stick |
+| 3 | `#08` | Up | up | `up` | d-pad, left stick |
+| 4 | `#10` | B | fire | `fire` | `south` (Xbox A, Cross) |
+| 5 | `#20` | C | jump | `b5` | `east` (Xbox B, Circle) |
+| 6 | `#40` | A | additional fire | `b6` | `west` (Xbox X, Square) |
+| 7 | `#80` | START | pause / map | `b7` | `menu` |
+
+The use column is an example of a layout, not a rule: each program decides. On the pad the buttons run A B C from left
+to right, so their bits read 6 4 5: B keeps the bit of the classic one-button fire.
+
+**Which machines have it.** ZX-Evo in both FPGA configurations, TS-Conf (`TSL`) and BaseConf (`ATM3`): the AVR reads the
+pad and sends the byte to the FPGA, which returns it whole when built with `KEMPSTON_8BIT` (defined in every current
+build since July 2021; without it bits 5-7 read 0). The ZX Next has the same byte, with X Y Z MODE of a 6-button pad in
+NextReg `#B2`. The Evo's AVR does not read the extra buttons of a 6-button pad. A program should not expect bits 5-7 on
+any other machine, and should mask with `#1F` when it uses only the classic five.
+
+**When the port answers.** On TS-Conf outside TR-DOS and with `FDDVirt` bit 7 = 0, on BaseConf outside shadow mode;
+otherwise `#1F` is the floppy controller's status.
+
+```z80
+        in   a,(#1F)
+        bit  4,a        ; B: fire
+        jr   nz,fire
+        bit  7,a        ; START: pause
+        jr   nz,pause
+```
+
+**In unreal-ng.** The host pad column is the profile
+[tsconf-sega-pad.yaml](../../data/controllers/profiles/play/tsconf-sega-pad.yaml), chosen by itself on `TSL` and `ATM3`.
+A DB9 adapter's buttons 0-3 are bits 4-7 in order; adapters number their buttons differently, so check START on yours.
+Host keys for bits 5-7 are not bound by default: `[INPUT] JoystickKeys=up:kp8,...,b5:<key>,b6:<key>,b7:<key>`.
+Pressing the buttons from a script: [joystick recipe](../../.recipe/input/joystick.md).
 
 ---
 

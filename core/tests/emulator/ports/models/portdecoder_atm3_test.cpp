@@ -737,6 +737,13 @@ TEST_F(PortDecoder_ATM3_Test, JOY3_JoystickStateOutsideShadowFdcInside)
     EXPECT_EQ(fdc.lastPort, 0) << "the WD1793 must not see #1F outside shadow";
     EXPECT_TRUE(_portDecoder->WasLastPortDecoded());
 
+    // All 8 bits reach the guest (base/z80/zports.v KJOY): D5 C, D6 A, D7 START of a Sega pad
+    for (const uint8_t buttons : {0x20, 0x40, 0x80, 0xE0, 0xFF})
+    {
+        joystick.SetState(buttons);
+        EXPECT_EQ(_portDecoder->DecodePortIn(0x001F, 0x0000), buttons);
+    }
+
     SetShadow(state, true);
     EXPECT_EQ(_portDecoder->DecodePortIn(0x001F, 0x0000), static_cast<uint8_t>(0x1F ^ 0xFF)) << "VG93 in shadow";
     EXPECT_EQ(fdc.lastPort, 0x001F);
