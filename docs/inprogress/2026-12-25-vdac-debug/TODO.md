@@ -4,19 +4,17 @@ Design and status: [README.md](README.md) (the status table there is the source)
 landed on master on 2026-12-25.
 
 - [x] 1. FT812 display log (`displaylog`): each swap asked for and applied, how long each list was held (eve-emu
-  b98ed81 vendored); on branch `vdac-debug`
-- [x] 1b. The callers of a host swap request and of a RAM_G writer (`callers`, `ShadowCallStack`); on branch `vdac-debug`
+  b98ed81 vendored); landed
+- [x] 1b. The callers of a host swap request and of a RAM_G writer (`callers`, `ShadowCallStack`); landed
 - [ ] 1c. `eve-replay --display-log` (asked of eve-emu 2026-12-26), then vendor it
 - [x] 2a. The shown display list decoded with the state at every vertex, CALL and MACRO expanded (`displaylog list`,
-  eve-emu 88cb56c vendored); on branch `vdac-debug`
-- [x] 2b. The display log keeps each shown list: `displaylog list frame=N` / `event=N`; on branch `vdac-debug`
+  eve-emu 88cb56c vendored); landed
+- [x] 2b. The display log keeps each shown list: `displaylog list frame=N` / `event=N`; landed
 - [x] 3. Wait accounting (`waits`), `frame_cost` wait / work, the HALT time restored
 - [x] 4. `PM` / `PW` physical RAM in conditions, the progress compare of two builds
-- [x] 5. RAM_G write hazard under the shown list: `displaylog start hazards=true` (eve-emu `1bd0912`); on branch
-  `vdac-debug`
+- [x] 5. RAM_G write hazard under the shown list: `displaylog start hazards=true` (eve-emu `1bd0912`); landed
 - [x] 6. TS-Conf DRAM reads, writes and cache hits per instruction in `cpuprofile`, export `instructions`
-- [x] 7. A picture of frame N of an `.evr`: `bin/eve-replay <file> --png N out.png` built with the emulator; on branch
-  `vdac-debug`
+- [x] 7. A picture of frame N of an `.evr`: `bin/eve-replay <file> --png N out.png` built with the emulator; landed
 
 ## Asked by the R-Type port (2026-12-26), not scheduled
 

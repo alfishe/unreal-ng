@@ -1,8 +1,8 @@
 # VDAC2 / VDAC4 debugging and profiling
 
-Status 2026-12-26 (checklist [TODO.md](TODO.md), PLAN.md #130): items 4, 3 and 6 landed on master; items 1, 2, 5 and 7
-done on branch `vdac-debug` (eve-emu `gpu-render` `1bd0912` vendored on top of master's GPU drawing); 1b: the callers done,
-`eve-replay --display-log` waits for eve-emu.
+Status 2026-12-26 (checklist [TODO.md](TODO.md), PLAN.md #130): items 1, 2, 3, 4, 5, 6, 7 and the callers
+of 1b landed on master (eve-emu `gpu-render` `1bd0912` vendored on top of master's GPU drawing); left: `eve-replay
+--display-log`, which waits for eve-emu.
 Owner's order: all seven items, one at a time, each with tests, quality and regression checks, committed
 to the branch after a successful iteration.
 
@@ -204,11 +204,11 @@ the game, the replay with 0 answer, frame-count and picture mismatches.
 
 | # | State |
 |---|---|
-| 1 | done on the branch: `displaylog` ([display-log.md](../../emulator/analysis/display-log.md)), eve-emu b98ed81 vendored; 1b: the callers done, `eve-replay --display-log` waits for eve-emu |
-| 2a | done on the branch: `displaylog list` ([display-log.md](../../emulator/analysis/display-log.md#the-list-walked)), eve-emu 88cb56c vendored |
-| 2b | done on the branch: `displaylog list frame=` / `event=` ([display-log.md](../../emulator/analysis/display-log.md#an-earlier-frames-list)) |
+| 1 | landed: `displaylog` ([display-log.md](../../emulator/analysis/display-log.md)), eve-emu b98ed81 vendored; 1b: the callers done, `eve-replay --display-log` waits for eve-emu |
+| 2a | landed: `displaylog list` ([display-log.md](../../emulator/analysis/display-log.md#the-list-walked)), eve-emu 88cb56c vendored |
+| 2b | landed: `displaylog list frame=` / `event=` ([display-log.md](../../emulator/analysis/display-log.md#an-earlier-frames-list)) |
 | 3 | landed: `waits` ([waits.md](../../emulator/analysis/waits.md)), `frame_cost` wait / work and its HALT time restored |
 | 4 | landed: `PM` / `PW` ([conditional-breakpoints.md](../../features/conditional-breakpoints.md#operands)), `frame_cost` `frame_seconds`, [tools/profiling/progress](../../../tools/profiling/progress/README.md) (R-Type VDAC2 base vs light checked against the port's own `rate.py`) |
-| 5 | done on the branch: `displaylog start hazards=true` ([display-log.md](../../emulator/analysis/display-log.md#ram_g-hazards)), eve-emu `1bd0912` vendored |
+| 5 | landed: `displaylog start hazards=true` ([display-log.md](../../emulator/analysis/display-log.md#ram_g-hazards)), eve-emu `1bd0912` vendored |
 | 6 | landed: the DRAM reads / writes / cache hits per instruction in `cpuprofile` ([cpu-profile.md](../../emulator/analysis/cpu-profile.md#dram-and-the-cache-ts-conf)), export `instructions` |
-| 7 | done on the branch: `bin/eve-replay --png` ([display-log.md](../../emulator/analysis/display-log.md#a-picture-of-frame-n)) |
+| 7 | landed: `bin/eve-replay --png` ([display-log.md](../../emulator/analysis/display-log.md#a-picture-of-frame-n)) |
