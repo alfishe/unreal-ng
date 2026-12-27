@@ -1,6 +1,6 @@
 # VDAC2 / VDAC4 debugging and profiling
 
-Status 2026-12-27 (checklist [TODO.md](TODO.md), PLAN.md #130): items 1, 2, 3, 4, 5, 6, 7, the callers of 1b,
+Status 2026-12-27, finished (checklist [DONE.md](DONE.md), PLAN.md #130 retired): items 1, 2, 3, 4, 5, 6, 7, the callers of 1b,
 `eve-replay --display-log` (1c) and the R-Type port's requests R1-R6 landed on master (eve-emu `gpu-render` `1af1410`
 vendored on top of master's GPU drawing).
 Owner's order: all seven items, one at a time, each with tests, quality and regression checks, committed

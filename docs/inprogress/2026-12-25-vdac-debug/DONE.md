@@ -1,7 +1,7 @@
-# TODO — VDAC2 / VDAC4 debugging and profiling
+# DONE — VDAC2 / VDAC4 debugging and profiling
 
-Design and status: [README.md](README.md) (the status table there is the source). PLAN.md row #130. Items 4, 3 and 6
-landed on master on 2026-12-25.
+Finished 2026-12-27: every item below landed on master (last: `6d634cfb7`); PLAN.md row #130 retired. Design and
+status: [README.md](README.md) (the status table there is the source). Items 4, 3 and 6 landed on master on 2026-12-25.
 
 - [x] 1. FT812 display log (`displaylog`): each swap asked for and applied, how long each list was held (eve-emu
   b98ed81 vendored); landed
