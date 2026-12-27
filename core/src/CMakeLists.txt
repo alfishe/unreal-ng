@@ -167,6 +167,8 @@ if (ENABLE_VDAC2 AND NOT TARGET eve::emu)
             set(UNREAL_EVE_VENDOR_FLAGS -w)
             set(UNREAL_EVE_TOOL_FLAGS -Wall -Wextra -Wshadow -Wconversion)
         endif()
+        # miniz is C: a build configured from a C++-only project (unreal-qt/, as CI does) has not enabled it here
+        enable_language(C)
         add_library(eve-tool-miniz STATIC
             ${EVE_EMU_DIR}/vendor/miniz/miniz.c
             ${EVE_EMU_DIR}/vendor/miniz/miniz_tdef.c
