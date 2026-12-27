@@ -200,10 +200,21 @@ drawn picture, then reports the speed against the chip's real time:
 ./build/eve-replay game.evr --rom testdata/rom/ft81x.rom --gpu       # drawn on the GPU (EVE_GPU)
 ./build/eve-replay game.evr --rom testdata/rom/ft81x.rom --png 300 f300.png      # frame 300 as a PNG
 ./build/eve-replay game.evr --rom testdata/rom/ft81x.rom --png 120 180 frames/   # frames 120..180
+./build/eve-replay game.evr --no-draw --display-log swaps.tsv                  # the display list swap log
+./build/eve-replay game.evr --rom testdata/rom/ft81x.rom --hazards hits.tsv     # writes under shown bitmaps
 ```
 
 `--png` frames are the capture's frame records, 1-based as `--scene`; the replay stops after the last one.
 `tools/verify/replaypng.py` checks the PNGs against the frames' `--hashes` lines.
+`--display-log [FILE]` writes one row per display list swap requested or applied (EveSetSwapObserver: source, mode,
+clock, REG_FRAMES, line, list version; for an applied swap changed, unscanned, mid_frame, latency_clocks and held),
+as TSV into FILE or onto stdout, and prints a summary (counts, held frames with a histogram, latency);
+`--display-log-from FROM TO` keeps the frame records FROM..TO and stops after TO. The columns are in
+`tools/replay/eve-display-log.h`; `tools/verify/displaylog.py` re-derives the summary from the rows.
+`--hazards [FILE]` lists the host's and the coprocessor's writes into RAM_G bytes the shown or the pending list
+reads as bitmaps (EveSetRamGWriteObserver): one row per write range and bitmap hit (frame record, clock, writer,
+the range, which list, the bitmap's first vertex, handle and bytes), and a summary per writer; how a bitmap's rows
+are counted is in `tools/replay/eve-hazards.h`.
 
 The `cpu:` line is the figure to compare on a busy machine. Captures are local files (a
 game's capture is ~0.5 MB per second of play); results and method:

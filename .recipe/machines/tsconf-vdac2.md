@@ -190,6 +190,9 @@ $E scratch/game.evr --no-hash --quiet --threads 1         # timing: "time: ... s
 
 - The chip model comes from the capture header (VDAC4 captures replay as `EVE_MODEL_VDAC4`).
 - `--threads N` draws lines side by side (`EveSetDrawThreads`); the picture hashes must not change with N.
+- The emulator's build also puts `eve-replay` into `bin/`. Debugging a capture: `--png N file` (frame N's picture),
+  `--display-log [FILE]` (every swap asked for and applied), `--hazards [FILE]` (writes into bytes the shown or pending
+  list reads as bitmaps); [display-log.md](../../docs/emulator/analysis/display-log.md#the-log-and-the-hazards-from-a-capture).
 - Time on an idle machine: on a loaded host (load average far above the core count) the runs differ by 2x. A
   remote build host works: copy the library folder and the capture to your own scratch folder there.
 - Profile with `sample <pid> 2 -file scratch/s.txt` while it runs (top of stack: `DrawBitmapFast`, the blends).

@@ -24,6 +24,7 @@ the list of an earlier FT812 frame walks the same way (`list frame=N`, `list eve
 - [The list walked](#the-list-walked)
 - [RAM_G hazards](#ram_g-hazards)
 - [A picture of frame N](#a-picture-of-frame-n)
+- [The log and the hazards from a capture](#the-log-and-the-hazards-from-a-capture)
 - [Operations](#operations)
 - [Limits](#limits)
 
@@ -195,6 +196,27 @@ N counts the capture's frame records from 1 (one per FT812 frame end while captu
 picture is the chip's output (HSIZE x VSIZE, RGB) at that record, drawn by the same library the card runs. The run
 also checks every answer byte and every frame's hash against the capture, as `eve-replay` always does: a mismatch
 means the replay is not the frame the game showed.
+
+## The log and the hazards from a capture
+
+`eve-replay` gives the display log and the `RAM_G` hazards offline too, from the same `.evr`, without the emulator:
+
+```
+bin/eve-replay scratch/rtype.evr --no-draw --display-log scratch/swaps.tsv            # every swap asked for and applied
+bin/eve-replay scratch/rtype.evr --rom rom/ft81x.rom --hazards scratch/hazards.tsv    # writes under the lists' bitmaps
+```
+
+Without FILE the rows go to stdout; a summary is printed either way. `--display-log` rows: source, mode, clock,
+`REG_FRAMES`, line, list version, and for an applied swap changed, unscanned, mid_frame, latency_clocks and held;
+`--display-log-from FROM TO` keeps frame records FROM..TO. `--hazards` rows: record, clock, source (host or
+coprocessor), from, to (the write range, inclusive), list (shown or pending), dl_index, handle, bitmap_from,
+bitmap_to; the summary is one line per writer (`hazards: host: 560 of 621 write ranges hit a bitmap ...`).
+
+The capture's hazards are finer than [`hazards=true`](#ram_g-hazards) live: a write range is the run of stores by one
+writer within one frame record with no swap between them, matched against each bitmap of the shown and the pending
+list. A bitmap's bytes are the rows drawn, not the layout height: `BITMAP_SIZE`'s height when rows map 1:1, the rows
+reached plus one on each side under a scale, the whole layout under a rotation or a wrap. Columns are not narrowed;
+palettes and ROM fonts are not counted. The rows are the same with or without `--no-draw`.
 
 Two captures of two builds, picture by picture (the list, the coprocessor bytes, the `RAM_G` writes between two
 swaps, aligned by the best match): [`tools/vdac/evrcmp`](../../../tools/vdac/evrcmp/README.md).

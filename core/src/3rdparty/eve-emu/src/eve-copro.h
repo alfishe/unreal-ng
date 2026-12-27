@@ -118,6 +118,13 @@ constexpr int32_t kFixedOne = 0x10000; // 1.0 in 16.16
 // pieces of this many bytes, so REG_CMD_READ and memory move as the cost elapses. With all
 // costs zero a command runs in one piece.
 constexpr uint32_t kCoproStepBytes = 256;
+// A memory command longer than the whole address space (a garbage size, up to 4 GB: CMD_MEMSET, MEMZERO, MEMCPY,
+// APPEND, MEMCRC) runs at the firmware's clocks in both timings, in pieces of kHugeStepBytes, so the host's work
+// follows the chip time that passes (the real chip spends seconds to minutes on it) instead of walking the address
+// space many times over at once.
+constexpr uint64_t kHugeMemoryBytes = uint64_t{kAddressMask} + 1;
+constexpr uint32_t kHugeStepBytes = 4096;
+constexpr uint32_t kAppendListStart = 2; // CMD_APPEND keeps REG_CMD_DL from its start in the free parameter
 // Size of the buffer that takes decoder output before it is written to memory.
 constexpr uint32_t kWorkBufferSize = 4096;
 
@@ -390,6 +397,13 @@ bool FirmwarePublishesEachWord(uint32_t code);     // REG_CMD_READ moves per dat
 // The firmware's memcpy (CMD_MEMCPY's loop): `base` + bytes one by one, or words when the
 // addresses and the size are word aligned.
 uint64_t FirmwareCopyClocks(uint64_t base, uint32_t destination, uint32_t source, uint32_t count);
+// The memory command's size from its parameters (0: not one of those kHugeMemoryBytes counts) and whether it is huge
+uint32_t MemoryCommandSize(uint32_t command, const uint32_t* params);
+bool HugeMemoryCommand(uint32_t command, const uint32_t* params);
+// A huge memory command in flight: the firmware's clocks for its first `count` bytes (its base included; `begun`: its
+// parameters are set up, CMD_APPEND's list start kept), and the bytes of its next piece
+uint64_t HugeMemoryClocks(const EveChip& chip, uint64_t count, bool begun);
+uint32_t HugeStepUnits(const EveChip& chip);
 // CMD_INFLATE waited for a data word `waited` clocks: what is left of the clocks charged before.
 bool MediaFromFifo(const EveChip& chip);       // the command in flight reads the media FIFO
 uint64_t VideoStartClocks(EveChip& chip);     // a video command begins: its model too

@@ -8,7 +8,8 @@
 // chip's real time - the reference workload for performance work.
 //
 //   eve-replay <capture.evr> [--rom <ft81x.rom>] [--frames N] [--threads N] [--async] [--gpu] [--hashes FILE] [--no-draw] [--draw-every N] [--no-hash] [--all-mismatches] [--quiet] [--profile FROM TO]
-//              [--png N FILE | --png FROM TO DIR] [--scene N DIR]
+//              [--png N FILE | --png FROM TO DIR] [--display-log [FILE]] [--display-log-from FROM TO] [--hazards [FILE]]
+//              [--scene N DIR]
 //
 //   --threads N  lines drawn by N threads; --async  drawn on the library's renderer thread
 //   (EveSetAsyncDrawing), each frame checked once the renderer is idle; --gpu  the lines that replay the recorded
@@ -23,6 +24,14 @@
 //   capture's frame number), stopping after TO. The picture is the output buffer at the frame record: with
 //   --draw-every, an undrawn frame's file holds the last frame drawn. Not with --no-draw
 //
+//   --display-log [FILE]: the display list swap log (EveSetSwapObserver), one row per requested or applied swap, as
+//   TSV with a header line into FILE, or onto stdout without one (the next argument is FILE unless it starts with
+//   '-' or ends in .evr), and a summary (lines "display: ..."); columns in eve-display-log.h. Works with --no-draw.
+//   --display-log-from FROM TO: only the swaps before the frame records FROM..TO (1-based), stopping after TO
+//   --hazards [FILE]: host and coprocessor writes into RAM_G bytes the shown or the pending display list reads as
+//   bitmaps (EveSetRamGWriteObserver), one row per write range and bitmap hit, TSV into FILE or onto stdout (FILE as
+//   for --display-log), and a summary (lines "hazards: ..."); columns and the bitmaps' extent in eve-hazards.h
+//
 //   eve-replay-profile (the same tool on a library built with EVE_PROFILE) also takes
 //   --scene N DIR: after the capture's frame N (1-based), writes the chip's state as a still
 //   scene into DIR (tools/scene/eve-scene.h) and stops.
@@ -32,6 +41,9 @@
 //
 // The output buffer follows what the capturing host did: HSIZE x VSIZE ARGB8888, filled
 // with opaque black when (re)sized, resized after a frame end when the mode changed.
+
+#include "eve-display-log.h"
+#include "eve-hazards.h"
 
 #include <eve/eve.h>
 #include <miniz.h>
@@ -406,6 +418,21 @@ int main(int argc, char** argv)
     uint64_t sceneFrame = 0;
     const char* sceneDir = nullptr;
     PngRequest png;
+    bool displayLog = false;            // --display-log
+    const char* displayLogPath = nullptr; // its FILE; nullptr: stdout
+    uint64_t displayFrom = 0, displayTo = 0; // --display-log-from FROM TO
+    bool hazardLog = false;               // --hazards
+    const char* hazardPath = nullptr;     // its FILE; nullptr: stdout
+    // An optional FILE after an option: the next argument unless it starts with '-' or ends in .evr
+    const auto optionalFile = [&](int& i) -> const char* {
+        const char* next = i + 1 < argc ? argv[i + 1] : nullptr;
+        constexpr char kCaptureSuffix[] = ".evr";
+        const size_t suffix = sizeof(kCaptureSuffix) - 1;
+        const size_t length = next ? std::strlen(next) : 0;
+        if (next && next[0] != '-' && !(length >= suffix && !std::strcmp(next + length - suffix, kCaptureSuffix)))
+            return argv[++i];
+        return nullptr;
+    };
     for (int i = 1; i < argc; i++)
     {
         if (!std::strcmp(argv[i], "--rom") && i + 1 < argc)
@@ -450,6 +477,27 @@ int main(int argc, char** argv)
                 return 2;
             }
         }
+        else if (!std::strcmp(argv[i], "--display-log"))
+        {
+            displayLog = true;
+            displayLogPath = optionalFile(i);
+        }
+        else if (!std::strcmp(argv[i], "--hazards"))
+        {
+            hazardLog = true;
+            hazardPath = optionalFile(i);
+        }
+        else if (!std::strcmp(argv[i], "--display-log-from") && i + 2 < argc)
+        {
+            displayLog = true;
+            displayFrom = std::strtoull(argv[++i], nullptr, 10);
+            displayTo = std::strtoull(argv[++i], nullptr, 10);
+            if (displayFrom == 0 || displayTo < displayFrom)
+            {
+                std::fprintf(stderr, "eve-replay: --display-log-from frames are 1-based, FROM <= TO\n");
+                return 2;
+            }
+        }
         else if (!std::strcmp(argv[i], "--scene") && i + 2 < argc)
         {
             sceneFrame = std::strtoull(argv[++i], nullptr, 10);
@@ -460,7 +508,7 @@ int main(int argc, char** argv)
     }
     if (!capturePath)
     {
-        std::fprintf(stderr, "usage: eve-replay <capture.evr> [--rom ft81x.rom] [--frames N] [--threads N] [--async] [--gpu] [--hashes FILE] [--no-draw] [--draw-every N] [--no-hash] [--all-mismatches] [--quiet] [--profile FROM TO] [--png N FILE | --png FROM TO DIR]\n");
+        std::fprintf(stderr, "usage: eve-replay <capture.evr> [--rom ft81x.rom] [--frames N] [--threads N] [--async] [--gpu] [--hashes FILE] [--no-draw] [--draw-every N] [--no-hash] [--all-mismatches] [--quiet] [--profile FROM TO] [--png N FILE | --png FROM TO DIR] [--display-log [FILE]] [--display-log-from FROM TO] [--hazards [FILE]]\n");
         return 2;
     }
 
@@ -528,13 +576,62 @@ int main(int argc, char** argv)
         return 2;
     }
     FILE* hashesFile = hashesPath ? std::fopen(hashesPath, "w") : nullptr;
+    // The swap log: the observer runs on this thread, inside the SPI and EveAdvance calls
+    uint64_t frames = 0; // frame records replayed
+    EveReplay::DisplayLog swaps;
+    EveReplay::HazardLog hazards;
+    struct SwapContext
+    {
+        EveChip* chip;
+        EveReplay::DisplayLog* log;     // nullptr: no --display-log
+        EveReplay::HazardLog* hazards;  // nullptr: no --hazards
+        const uint64_t* frames;
+    } swapContext{chip, displayLog ? &swaps : nullptr, hazardLog ? &hazards : nullptr, &frames};
+    FILE* displayFile = nullptr;
+    if (displayLog)
+    {
+        displayFile = displayLogPath ? std::fopen(displayLogPath, "w") : stdout;
+        if (!displayFile)
+        {
+            std::fprintf(stderr, "eve-replay: cannot write '%s'\n", displayLogPath);
+            return 2;
+        }
+        swaps.Limit(displayFrom, displayTo);
+        swaps.Start(displayFile);
+    }
+    FILE* hazardFile = nullptr;
+    if (hazardLog)
+    {
+        hazardFile = hazardPath ? std::fopen(hazardPath, "w") : stdout;
+        if (!hazardFile)
+        {
+            std::fprintf(stderr, "eve-replay: cannot write '%s'\n", hazardPath);
+            return 2;
+        }
+        hazards.Start(hazardFile);
+        EveSetRamGWriteObserver(chip, [](void* user, uint32_t address, uint8_t source, uint64_t at) {
+            const SwapContext& c = *static_cast<const SwapContext*>(user);
+            c.hazards->Add(c.chip, address, source, at, *c.frames + 1);
+        }, &swapContext);
+    }
+    if (displayLog || hazardLog)
+        EveSetSwapObserver(chip, [](void* user, const EveSwapEvent* event) {
+            const SwapContext& c = *static_cast<const SwapContext*>(user);
+            if (c.hazards && event->kind == EVE_SWAP_APPLIED)
+                c.hazards->Flush(); // a write range does not go on across a swap
+            if (!c.log)
+                return;
+            EveTiming timing{};
+            EveGetTiming(c.chip, &timing);
+            c.log->Add(*event, *c.frames + 1, timing);
+        }, &swapContext);
     Output output;
     output.draw = draw;
     output.Configure(chip);
 
     uint64_t clock = 0;
     uint64_t base = 0;  // chip clock of the stream's clock 0 (a state record sets it)
-    uint64_t bytes = 0, selects = 0, frames = 0, drawnCompared = 0;
+    uint64_t bytes = 0, selects = 0, drawnCompared = 0;
     uint64_t misoMismatches = 0, frameCountMismatches = 0, hashMismatches = 0;
     PictureHasher hashPicture;
     uint64_t firstBadClock = 0;
@@ -628,6 +725,8 @@ int main(int argc, char** argv)
             const uint16_t h = static_cast<uint16_t>(le(pos + 11, 2));
             const uint64_t hash = le(pos + 13, 8);
             pos += 21;
+            if (hazardLog)
+                hazards.Flush(); // a write range ends at its frame record
             frames++;
             if (EveCompletedFrames(chip) != count)
             {
@@ -686,6 +785,8 @@ int main(int argc, char** argv)
 #endif
             if (frameLimit && frames >= frameLimit)
                 ended = true;
+            if (displayTo && frames >= displayTo)
+                ended = true;
             break;
         }
         case kPowerOn:
@@ -730,6 +831,35 @@ int main(int argc, char** argv)
     }
 
     checkFrames(0);
+    EveSetSwapObserver(chip, nullptr, nullptr);
+    if (hazardLog)
+    {
+        EveSetRamGWriteObserver(chip, nullptr, nullptr);
+        hazards.Flush();
+        if (hazardFile != stdout && std::fclose(hazardFile) != 0)
+        {
+            std::fprintf(stderr, "eve-replay: cannot write '%s'\n", hazardPath);
+            return 2;
+        }
+        hazards.Summary(stdout);
+    }
+    if (displayLog)
+    {
+        if (displayFile != stdout && std::fclose(displayFile) != 0)
+        {
+            std::fprintf(stderr, "eve-replay: cannot write '%s'\n", displayLogPath);
+            return 2;
+        }
+        swaps.Summary(stdout);
+        if (displayTo && frames < displayTo)
+        {
+            std::fprintf(stderr, "eve-replay: the capture has %llu frames, --display-log-from asked up to %llu\n",
+                         static_cast<unsigned long long>(frames), static_cast<unsigned long long>(displayTo));
+            EveSetAsyncDrawing(chip, 0, nullptr, nullptr);
+            EveDestroy(chip);
+            return 2;
+        }
+    }
     if (png.from)
     {
         std::printf("png:      %llu frame(s) written\n", static_cast<unsigned long long>(pngWritten));

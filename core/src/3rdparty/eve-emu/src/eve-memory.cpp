@@ -263,6 +263,10 @@ void FoldRamGReads(EveChip& chip, bool drawn)
 
 void StoreRamG(EveChip& chip, uint32_t address, uint8_t value)
 {
+    if (chip.ramGWriteObserver)
+        chip.ramGWriteObserver(chip.ramGWriteObserverUser, address,
+                               static_cast<uint8_t>(chip.coproBusy ? EVE_RAMG_WRITE_COPROCESSOR : EVE_RAMG_WRITE_HOST),
+                               chip.state.totalClocks);
     if (chip.ramGAccess)
     {
         constexpr uint32_t kWordShift = 6, kBitMask = 63;
@@ -324,6 +328,21 @@ void BusWrite(EveChip& chip, uint32_t address, uint8_t value)
         return;
     }
     // ROM and reserved addresses: writes are ignored (spec §1).
+}
+
+void BusWriteInStep(EveChip& chip, uint32_t address, uint8_t value, bool& caughtUp)
+{
+    address &= kAddressMask;
+    if (address < chip.ramGLimit)
+    {
+        if (chip.drawing && !caughtUp)
+            CatchUp(chip);
+        caughtUp = true;
+        StoreRamG(chip, address, value);
+        return;
+    }
+    caughtUp = false; // a register or list store may change what the scan draws next
+    BusWrite(chip, address, value);
 }
 
 uint8_t BusPeek(const EveChip& chip, uint32_t address)

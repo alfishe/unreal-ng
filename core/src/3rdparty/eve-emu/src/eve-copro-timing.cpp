@@ -7,6 +7,7 @@
 #include "eve-copro.h"
 #include "eve-render.h"
 
+#include <algorithm>
 #include <bitset>
 #include <cstdlib>
 
@@ -172,12 +173,18 @@ constexpr uint64_t kCopyWord = 5;
 constexpr uint64_t kCopyBlock = 32;
 constexpr uint32_t kCopyBlockWords = 60;
 
+// `modeCount`: the size that picks words or bytes (the whole command's); `count`: the bytes counted
+uint64_t CopyClocksAs(uint64_t base, uint32_t destination, uint32_t source, uint64_t modeCount, uint64_t count)
+{
+    if ((destination | source | modeCount) & kWordAlignMask)
+        return base + kCopyBytesExtra + kCopyByte * count;
+    const uint64_t words = count / kRingWordBytes;
+    return words == 0 ? base : base + kCopyWord * words + kCopyBlock * ((words + kCopyBlockWords - 1) / kCopyBlockWords);
+}
+
 uint64_t CopyClocks(uint64_t base, uint32_t destination, uint32_t source, uint32_t count)
 {
-    if ((destination | source | count) & kWordAlignMask)
-        return base + kCopyBytesExtra + kCopyByte * count;
-    const uint32_t words = count / kRingWordBytes;
-    return words == 0 ? base : base + kCopyWord * words + kCopyBlock * CeilDiv(words, kCopyBlockWords);
+    return CopyClocksAs(base, destination, source, count, count);
 }
 
 // CMD_SNAPSHOT / SNAPSHOT2: a fixed part, then per line a fixed part and the copy loop of
@@ -1459,10 +1466,66 @@ uint64_t FirmwareListFaultClocks(const EveChip& chip)
     }
 }
 
+uint32_t MemoryCommandSize(uint32_t command, const uint32_t* params)
+{
+    switch (command)
+    {
+    case kCmdMemset:
+    case kCmdMemcpy:
+        return params[2];
+    case kCmdMemzero:
+    case kCmdAppend:
+    case kCmdMemcrc:
+        return params[1];
+    default:
+        return 0;
+    }
+}
+
+bool HugeMemoryCommand(uint32_t command, const uint32_t* params)
+{
+    return MemoryCommandSize(command, params) > kHugeMemoryBytes;
+}
+
+uint64_t HugeMemoryClocks(const EveChip& chip, uint64_t count, bool begun)
+{
+    const CoproState& c = chip.state.copro;
+    const uint32_t* p = c.params;
+    const uint32_t total = MemoryCommandSize(c.command, p);
+    const uint32_t n = static_cast<uint32_t>(count);
+    switch (c.command)
+    {
+    case kCmdMemset:
+        return FillClocks(kMemsetBase, p[0], n);
+    case kCmdMemzero:
+        return FillClocks(kMemzeroBase, p[0], n);
+    case kCmdMemcpy:
+        return CopyClocksAs(kMemcpyBase, p[0], p[1], total, count);
+    case kCmdAppend:
+        return CopyClocksAs(kAppendBase, begun ? p[kAppendListStart] : RegGet(chip, Reg::CmdDl), p[0], total, count);
+    case kCmdMemcrc:
+        return CrcClocks(p[0], n);
+    default:
+        return 0;
+    }
+}
+
+// Pieces end at multiples of kHugeStepBytes (whole words): there the formulas' bytes before and after the words are
+// the same at every piece's end, so each piece's clocks are positive and together they are the whole command's
+uint32_t HugeStepUnits(const EveChip& chip)
+{
+    const CoproState& c = chip.state.copro;
+    const uint64_t done = c.done;
+    const uint64_t next = (done / kHugeStepBytes + 1) * kHugeStepBytes;
+    return static_cast<uint32_t>(std::min<uint64_t>(next, c.total) - done);
+}
+
 uint64_t FirmwareStartClocks(EveChip& chip)
 {
     const CoproState& c = chip.state.copro;
     const uint32_t* p = c.params;
+    if (HugeMemoryCommand(c.command, p))
+        return HugeMemoryClocks(chip, 0, false); // its pieces take the rest as they run (MemPlan)
     switch (c.command)
     {
     case kCmdDlstart:

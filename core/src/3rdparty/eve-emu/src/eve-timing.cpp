@@ -315,4 +315,10 @@ void EveSetSwapObserver(EveChip* chip, EveSwapCallback onSwap, void* user)
     chip->swapObserverUser = onSwap != nullptr ? user : nullptr;
 }
 
+void EveSetRamGWriteObserver(EveChip* chip, EveRamGWriteCallback onWrite, void* user)
+{
+    chip->ramGWriteObserver = onWrite;
+    chip->ramGWriteObserverUser = onWrite != nullptr ? user : nullptr;
+}
+
 } // extern "C"

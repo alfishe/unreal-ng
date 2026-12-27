@@ -893,6 +893,8 @@ struct EveChip
     // FirmwareSwapRequested tells at its write's firmware clock.
     EveSwapCallback swapObserver;
     void* swapObserverUser;
+    EveRamGWriteCallback ramGWriteObserver; // EveSetRamGWriteObserver (host configuration, not saved)
+    void* ramGWriteObserverUser;
     uint8_t swapSource;
     bool swapToldLater;
 
@@ -1083,6 +1085,9 @@ bool InitRegions(EveChip& chip);              // false: out of memory
 void ClearRegions(EveChip& chip);
 // Host or coprocessor byte write with every side effect (arch §8.2).
 void BusWrite(EveChip& chip, uint32_t address, uint8_t value);
+// BusWrite for a run of coprocessor stores in one step (no time passes between them): the drawing catches up once
+// before the first RAM_G store and again after any other store (`caughtUp` carries it), not before every byte
+void BusWriteInStep(EveChip& chip, uint32_t address, uint8_t value, bool& caughtUp);
 // Host or coprocessor byte read. sideEffects = false for inspection (no clear-on-read).
 uint8_t BusRead(EveChip& chip, uint32_t address);
 uint8_t BusPeek(const EveChip& chip, uint32_t address);

@@ -1,8 +1,8 @@
 # VDAC2 / VDAC4 debugging and profiling
 
-Status 2026-12-26 (checklist [TODO.md](TODO.md), PLAN.md #130): items 1, 2, 3, 4, 5, 6, 7 and the callers
-of 1b landed on master (eve-emu `gpu-render` `1bd0912` vendored on top of master's GPU drawing); left: `eve-replay
---display-log`, which waits for eve-emu.
+Status 2026-12-27 (checklist [TODO.md](TODO.md), PLAN.md #130): items 1, 2, 3, 4, 5, 6, 7, the callers of 1b,
+`eve-replay --display-log` (1c) and the R-Type port's requests R1-R6 landed on master (eve-emu `gpu-render` `1af1410`
+vendored on top of master's GPU drawing).
 Owner's order: all seven items, one at a time, each with tests, quality and regression checks, committed
 to the branch after a successful iteration.
 
@@ -64,8 +64,8 @@ hooks one to the Z80 while the log is on (a flow listener: nothing while off) an
 with a request's PC and with each `RAM_G` writer's (`callers` in the report, ` < #C0F9 < #069F RAM 8` in the text).
 R-Type: all 104 requests with a PC come from `#C0F9` < `#069F`; the hazard writers `#2D1E` from `#29E7` < `#C03E`
 < `#0685` (the DMA bursts' path too) and from `#2805` < `#2760` < `#C905`. Tests: the request and the hazard tests
-of `Vdac2DisplayLog_Test` drive the calls through the Z80's flow events. Open: `eve-replay --display-log` (the same
-log from an `.evr` offline), asked of eve-emu 2026-12-26.
+of `Vdac2DisplayLog_Test` drive the calls through the Z80's flow events. 1c: `eve-replay --display-log` (the same
+log from an `.evr` offline), eve-emu `17f681c`, landed.
 A/B with the log off (R-Type VDAC2, the wall time of `run_frames 1500` after a 200-frame warm-up, 12 runs ABAB BABA,
 macOS build host at load 59 -> 41; base cc50b60aa): minimum -1.0 %, B slower in 6 of 12 pairs: noise (the advance
 gained two tests of a flag, the chip a null observer test per swap).
@@ -204,7 +204,7 @@ the game, the replay with 0 answer, frame-count and picture mismatches.
 
 | # | State |
 |---|---|
-| 1 | landed: `displaylog` ([display-log.md](../../emulator/analysis/display-log.md)), eve-emu b98ed81 vendored; 1b: the callers done, `eve-replay --display-log` waits for eve-emu |
+| 1 | landed: `displaylog` ([display-log.md](../../emulator/analysis/display-log.md)), eve-emu b98ed81 vendored; 1b: the callers; 1c: `eve-replay --display-log` ([display-log.md](../../emulator/analysis/display-log.md#the-log-and-the-hazards-from-a-capture)) |
 | 2a | landed: `displaylog list` ([display-log.md](../../emulator/analysis/display-log.md#the-list-walked)), eve-emu 88cb56c vendored |
 | 2b | landed: `displaylog list frame=` / `event=` ([display-log.md](../../emulator/analysis/display-log.md#an-earlier-frames-list)) |
 | 3 | landed: `waits` ([waits.md](../../emulator/analysis/waits.md)), `frame_cost` wait / work and its HALT time restored |

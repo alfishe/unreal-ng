@@ -77,7 +77,10 @@ uint64_t EveTotalClocks(const EveChip* chip);   /* since creation; not REG_CLOCK
 /* How long coprocessor work takes. INSTANT (the default): every command completes as soon
    as it is in the ring. FIRMWARE: each step takes the system clocks the FT81x firmware
    spends on it (one firmware instruction per clock), and REG_CMD_READ, REG_CMDB_SPACE and
-   INT_CMDEMPTY move when it is done. Host configuration, not saved with the state. */
+   INT_CMDEMPTY move when it is done. In both, a memory command longer than the whole address space (a garbage
+   size: CMD_MEMSET, MEMZERO, MEMCPY, APPEND, MEMCRC up to 4 GB) runs at the firmware's clocks per byte, in pieces,
+   until it ends or REG_CPURESET stops it, as on the chip (instant timing still moves REG_CMD_READ at its start).
+   Host configuration, not saved with the state. */
 typedef enum EveCoprocessorTiming
 {
     EVE_COPRO_TIMING_INSTANT = 0,
@@ -182,6 +185,16 @@ typedef struct EveSwapEvent
 } EveSwapEvent;
 typedef void (*EveSwapCallback)(void* user, const EveSwapEvent* event);
 void EveSetSwapObserver(EveChip* chip, EveSwapCallback onSwap, void* user);
+
+/* RAM_G stores as they happen, for a host that looks for writes into what the display lists read: every byte the
+   host (SPI, EveWriteRamGWords) or the coprocessor stores into RAM_G, an equal value too, with EveTotalClocks at the
+   store. Called on the thread that advances the chip, in order; the callback may read the chip (EveWalkDisplayList,
+   EvePeek) but must neither write it nor move its time. A state load or EveMemoryRestored is not a store. Host
+   configuration, not saved with the state, kept across EveReset; onWrite NULL turns it off. */
+#define EVE_RAMG_WRITE_HOST 0u
+#define EVE_RAMG_WRITE_COPROCESSOR 1u
+typedef void (*EveRamGWriteCallback)(void* user, uint32_t address, uint8_t source, uint64_t clock);
+void EveSetRamGWriteObserver(EveChip* chip, EveRamGWriteCallback onWrite, void* user);
 
 /* Drawing on a thread of its own. On: the chip keeps all its timing, coprocessor and registers on the
    caller's thread and queues what it would draw, with a copy of the inputs of that moment; a renderer thread

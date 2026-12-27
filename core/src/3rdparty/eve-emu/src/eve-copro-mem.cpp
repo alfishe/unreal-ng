@@ -18,7 +18,6 @@ constexpr uint32_t kCrcPolynomial = 0xEDB88320;
 constexpr uint32_t kCrcInitial = 0xFFFFFFFF;
 constexpr uint32_t kByteValues = 256;
 constexpr uint32_t kMemwriteHeaderWords = 3; // the command word, address and size
-constexpr uint32_t kAppendListStart = 2;     // CMD_APPEND keeps REG_CMD_DL from its start in the free parameter
 constexpr uint32_t kBitsPerByte = 8;
 
 struct CrcTable
@@ -486,6 +485,18 @@ bool MemBegin(EveChip& chip)
     return false;
 }
 
+namespace
+{
+// A huge memory command's next piece: it waits the firmware's clocks for its bytes, in both timings
+StepPlan HugePlan(const EveChip& chip)
+{
+    const CoproState& c = chip.state.copro;
+    const uint32_t units = HugeStepUnits(chip);
+    const uint64_t cost = HugeMemoryClocks(chip, uint64_t{c.done} + units, true) - HugeMemoryClocks(chip, c.done, true);
+    return StepPlan{true, units, cost};
+}
+} // namespace
+
 StepPlan MemPlan(EveChip& chip)
 {
     CoproState& c = chip.state.copro;
@@ -512,6 +523,8 @@ StepPlan MemPlan(EveChip& chip)
     }
     case kCmdMemcrc:
     {
+        if (HugeMemoryCommand(c.command, c.params))
+            return HugePlan(chip);
         const uint32_t units = StepUnits(Remaining(c), chip.costs.memcrcPerByte);
         return StepPlan{true, units, Cost(units, chip.costs.memcrcPerByte)};
     }
@@ -522,6 +535,8 @@ StepPlan MemPlan(EveChip& chip)
         return StepPlan{true, 1, Cost(SnapshotLineBytes(chip), chip.costs.memoryPerByte)};
     default:
     {
+        if (HugeMemoryCommand(c.command, c.params))
+            return HugePlan(chip);
         const uint32_t units = StepUnits(Remaining(c), chip.costs.memoryPerByte);
         return StepPlan{true, units, Cost(units, chip.costs.memoryPerByte)};
     }
@@ -555,15 +570,19 @@ void MemApply(EveChip& chip, uint32_t units)
     case kCmdMemzero:
     {
         const uint8_t value = c.command == kCmdMemset ? static_cast<uint8_t>(c.params[1]) : 0;
+        bool caughtUp = false;
         for (uint32_t i = 0; i < units; ++i)
-            BusWrite(chip, destination + i, value);
+            BusWriteInStep(chip, destination + i, value, caughtUp);
         c.done += units;
         break;
     }
     case kCmdMemcpy:
         // Forward, byte by byte (spec V16): an overlapping copy reads bytes it changed.
+    {
+        bool caughtUp = false;
         for (uint32_t i = 0; i < units; ++i)
-            BusWrite(chip, destination + i, BusPeek(chip, c.params[1] + c.done + i));
+            BusWriteInStep(chip, destination + i, BusPeek(chip, c.params[1] + c.done + i), caughtUp);
+    }
         c.done += units;
         break;
     case kCmdMemcrc:
@@ -577,8 +596,12 @@ void MemApply(EveChip& chip, uint32_t units)
             WriteRingResult(chip, 2, ~c.crc);
         break;
     case kCmdAppend:
+    {
+        bool caughtUp = false;
         for (uint32_t i = 0; i < units; ++i)
-            BusWrite(chip, kRamDlBase + c.params[kAppendListStart] + c.done + i, BusPeek(chip, destination + i));
+            BusWriteInStep(chip, kRamDlBase + c.params[kAppendListStart] + c.done + i, BusPeek(chip, destination + i),
+                           caughtUp);
+    }
         c.done += units;
         break;
     case kCmdInflate:
