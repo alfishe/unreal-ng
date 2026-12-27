@@ -42,6 +42,7 @@
 #include "emulator/emulatormanager.h"
 #include "emulator/io/storage/chd/chdutil.h"
 #include "emulator/machinenames.h"
+#include "emulator/mainloop.h"
 #include "emulator/sound/soundmanager.h"
 #include "emulator/state/statenodejson.h"
 #include "emulator/video/screen.h"
@@ -567,6 +568,10 @@ int Run(const Options& o, std::ostream& out, std::ostream& err)
         return refuse(kExitIo, "the machine did not start: " + (error.empty() ? std::string("see the log") : error));
     const double startupMs = MsSince(started);
     EmulatorContext* context = emulator->GetContext();
+    // Every frame drawn: a turbo stretch (turbo tape warping a load) would draw one frame in N, N from the host's
+    // speed, and the screenshot would show whichever frame the host's load let through (docs §13)
+    if (MainLoop* loop = emulator->GetMainLoop())
+        loop->SetRenderEveryFrame(true);
     g_verbosity = o.verbosity;
     if (context->pModuleLogger != nullptr)
         context->pModuleLogger->SetLoggerOut(&MachineLog);

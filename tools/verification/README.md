@@ -284,6 +284,17 @@ emulator has a folder with a `run.sh` that follows a small contract, so adding o
 
 ---
 
+### MiSTer port sweep (`mister-ports/`)
+
+Sends an OUT to each of the 65536 addresses through the MiSTer ZX-Spectrum core's RTL (Verilator, the CPU replaced
+by a bus driver), on Pentagon 128 / 1024, 128K, +3 and Scorpion. Each latch's addresses become a mask / match in
+`testdata/ports/mister-zx-spectrum-sweep.txt`, which `MisterPortSweep_Test` compares with our decoders.
+
+*   **Use-case:** any change to a port decoder of these machines; a new core revision.
+*   **Usage:** `mister-ports/build.sh`, then `build/portsweep <machine>`; see [mister-ports/README.md](mister-ports/README.md).
+
+---
+
 ### SAA1099 co-simulation (`saa1099/`)
 
 Runs our SAA1099 model and the reference implementations (SAASound, MAME, the MiSTer RTL under Verilator) on

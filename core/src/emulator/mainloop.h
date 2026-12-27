@@ -148,6 +148,12 @@ public:
         return value;
     }
 
+    /// Every frame drawn in turbo mode too, as while recording: for a client that reads the picture after any frame
+    /// (unreal-runner's screenshots). Without it a turbo stretch (turbo tape warping a load) draws one frame in N, N
+    /// from the host's measured speed, so the picture a run ends with would depend on the host's load
+    void SetRenderEveryFrame(bool on) { _renderEveryFrame = on; }
+    bool IsRenderEveryFrame() const { return _renderEveryFrame; }
+
     /// Adaptive decimation (the default above). Tests that assert the fixed cadence get it off through the default.
     void SetTurboRenderAdaptive(bool adaptive) { _turboRenderAdaptive = adaptive; }
     bool IsTurboRenderAdaptive() const { return _turboRenderAdaptive; }
@@ -177,6 +183,7 @@ protected:
     bool _lastFrameRendered = true;
 
     bool _turboRenderAdaptive = AdaptiveDefault();
+    bool _renderEveryFrame = false;
     double _turboRenderMaxFps = 0.0;
     uint64_t _turboRenderDecimation = TURBO_RENDER_DECIMATION;
     double _turboMeasuredFps = 0.0;

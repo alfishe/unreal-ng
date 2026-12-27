@@ -366,6 +366,28 @@ TEST_F(TurboMode_Test, DirectRunAfterAPauseInsideASkippedTurboFrameRendersAgain)
     EXPECT_NE(hashes[2], hashes[1]) << "Direct-run frames after the pause did not refresh the presented image";
 }
 
+TEST_F(TurboMode_Test, RenderEveryFrameDrawsEachTurboFrame)
+{
+    // unreal-runner's screenshots: a turbo stretch must not leave the picture of an earlier frame (which one would
+    // follow the host's speed under adaptive decimation)
+    _emulator->EnableTurboMode();
+    _mainLoop->SetRenderEveryFrame(true);
+
+    std::vector<uint64_t> hashes{PresentedHash()};
+    const uint8_t borderColors[] = {2, 4, 1, 6};
+    for (uint8_t color : borderColors)
+    {
+        _screen->SetBorderColor(color);
+        _mainLoop->RunFrame();
+        hashes.push_back(PresentedHash());
+    }
+    _mainLoop->SetRenderEveryFrame(false);
+    _emulator->DisableTurboMode();
+
+    for (size_t i = 1; i < hashes.size(); i++)
+        EXPECT_NE(hashes[i], hashes[i - 1]) << "turbo frame " << i << " was not drawn";
+}
+
 // ---------------------------------------------------------------------------
 // Turbo mode forces low-quality sound DSP without touching the soundhq feature
 // ---------------------------------------------------------------------------

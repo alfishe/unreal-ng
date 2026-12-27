@@ -86,3 +86,29 @@ TEST_P(PortDecoderUlaPort128_Test, AnEvenPagingAddressIsTheUlasWriteToo)
 }
 
 INSTANTIATE_TEST_SUITE_P(Machines128, PortDecoderUlaPort128_Test, ::testing::Values("128K", "PENTAGON", "PLUS3"));
+
+/// The extended Pentagons: the 1024K decoder takes #7FFD on its own path (6-bit bank), which left the ULA alone, so an
+/// OUT to #7FFC paged without the border and the beeper. The 512K goes through the Pentagon 128 decode
+TEST(PortDecoderUlaPortPentagonRam_Test, AnEvenPagingAddressIsTheUlasWriteToo)
+{
+    for (uint32_t ramSize : {512u, 1024u})
+    {
+        SCOPED_TRACE(testing::Message() << "Pentagon " << ramSize << "K");
+        std::shared_ptr<Emulator> emulator = EmulatorManager::GetInstance()->CreateEmulatorWithModelAndRAM(
+            "ulaport", "PENTAGON", ramSize, LoggerLevel::LogError);
+        ASSERT_TRUE(emulator);
+        EmulatorContext* context = emulator->GetContext();
+
+        context->pPortDecoder->DecodePortOut(0x00FE, 0x00, 0x8000);
+        context->pPortDecoder->DecodePortOut(0x7FFD, 0x13, 0x8000);  // RAM 3, ROM 1: odd, paging only
+        EXPECT_EQ(context->emulatorState.p7FFD, 0x13);
+        EXPECT_EQ(context->emulatorState.pFE, 0x00) << "an odd address is not the ULA's";
+
+        context->pPortDecoder->DecodePortOut(0x7FFC, 0x15, 0x8000);  // RAM 5, ROM 1 and border 5
+        EXPECT_EQ(context->emulatorState.p7FFD, 0x15);
+        EXPECT_EQ(context->emulatorState.pFE, 0x15);
+        EXPECT_EQ(context->emulatorState.border_attr, 0x05);
+
+        EmulatorManager::GetInstance()->RemoveEmulator(emulator->GetUUID());
+    }
+}

@@ -1,0 +1,24 @@
+# The OUT port decode of the MiSTer ZX-Spectrum core, by tools/verification/mister-ports (its RTL under Verilator, the
+# CPU replaced by a bus driver): an OUT of #17 to each of the 65536 addresses, from a fresh latch, and which latch it
+# reached. Core: github.com/MiSTer-devel/ZX-Spectrum_MISTer at cbcd87a. Read by MisterPortSweep_Test.
+# machine  latch  addresses  mask  match  exact | except=<latch> (the addresses of that latch left out)
+p128	7FFD	16384	mask=8002	match=0000	exact
+p128	FE	32768	mask=0001	match=0000	exact
+p128	EFF7	0	never
+p128	1FFD	0	never
+p1024	7FFD	16384	mask=8002	match=0000	exact
+p1024	FE	32768	mask=0001	match=0000	exact
+p1024	EFF7	2048	mask=F008	match=E000	exact
+p1024	1FFD	0	never
+128k	7FFD	16384	mask=8002	match=0000	exact
+128k	FE	32768	mask=0001	match=0000	exact
+128k	EFF7	0	never
+128k	1FFD	0	never
+plus3	7FFD	8192	mask=C002	match=4000	exact
+plus3	FE	32768	mask=0001	match=0000	exact
+plus3	EFF7	0	never
+plus3	1FFD	2048	mask=F002	match=1000	exact
+scorpion	7FFD	14336	mask=8002	match=0000	except=1FFD
+scorpion	FE	32768	mask=0001	match=0000	exact
+scorpion	EFF7	0	never
+scorpion	1FFD	2048	mask=F002	match=1000	exact

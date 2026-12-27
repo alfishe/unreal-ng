@@ -824,11 +824,12 @@ protected:
 
 // Baseline (MoonSound off): the loose Pentagon-style #7FFD alias still pages,
 // same as Pentagon128's own NoClaim_LooseDecodePinned - no regression from
-// adding the override check ahead of the #7FFD/#EFF7 intercepts.
+// adding the override check ahead of the #7FFD/#EFF7 intercepts. An odd address (#04C5): an even one is the
+// ULA's write too, and this fixture has no core for the ULA's T-state
 TEST_F(FullDecodeClaim_Pentagon1024_Test, NoClaim_LooseDecodeStillPages)
 {
     ASSERT_EQ(_context->emulatorState.p7FFD, 0);
-    FunnelOut(_portDecoder, 0x04C4, 0x04);
+    FunnelOut(_portDecoder, 0x04C5, 0x04);
     EXPECT_EQ(_context->emulatorState.p7FFD, 0x04);
 }
 

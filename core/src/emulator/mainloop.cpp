@@ -642,9 +642,9 @@ void MainLoop::OnFrameStart()
 #ifdef ENABLE_RECORDING
         recording = _context->pRecordingManager && _context->pRecordingManager->IsRecording();
 #endif
-        UpdateTurboRenderDecimation(config.turbo_mode, config);
-        _renderThisFrame = !config.turbo_mode || recording ||
-                           (_state->frame_counter % _turboRenderDecimation == 0);
+        const bool decimate = config.turbo_mode && !_renderEveryFrame;
+        UpdateTurboRenderDecimation(decimate, config);  // not in turbo or not decimating: no wall-clock sample
+        _renderThisFrame = !decimate || recording || (_state->frame_counter % _turboRenderDecimation == 0);
 
         // The screen-side skip follows this frame's decision on every frame start, not only around RunFrame's CPU
         // cycle: a pause parks the loop inside that cycle, so a skipped turbo frame left the flag set, and the direct
