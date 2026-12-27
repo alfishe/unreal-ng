@@ -45,6 +45,11 @@ uint8_t PortDecoder_Pentagon1024::DecodePortIn(uint16_t port, uint16_t pc)
 
 void PortDecoder_Pentagon1024::DecodePortOut(uint16_t port, uint8_t value, uint16_t pc)
 {
+    // The IDE board decodes first (UnrealSpeccy io.cpp order), ahead of the #7FFD intercept below: the Nemo board's
+    // ports (A2 = A1 = 0) with A15 = 0 fall in the #7FFD decode (A15, A1), and a write the board takes is its alone
+    if (TryIdePortOut(port, value, pc))
+        return;
+
     // Full-decode low-byte claim override (see portdecoder.h): a registered
     // card (e.g. ZXM-MoonSound on #C4-#C7) owns this cycle. Must run BEFORE
     // the #7FFD intercept below - IsPort_7FFD is Pentagon128's loose partial

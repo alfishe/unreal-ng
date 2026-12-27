@@ -345,6 +345,43 @@ TEST(IdeMachines_Test, BoardsAnswerThroughTheMachineDecoders)
     MessageCenter::DisposeDefaultMessageCenter();
 }
 
+/// Pentagon 128 / 512 / 1024 with the Nemo board: a write the board decodes (A2 = A1 = 0) is the board's alone, also
+/// when the address has A15 = 0 and so falls in the #7FFD decode (A15, A1) and is even (the ULA's A0): UnrealSpeccy
+/// io.cpp tries the Nemo board before the ULA and #7FFD and returns. The 1024K intercepts #7FFD ahead of the
+/// Pentagon 128 decode, so it has to ask the board first too
+TEST(IdeMachines_Test, NemoWritesInThePagingDecodeAreTheBoardsAlone)
+{
+    for (uint32_t ramSize : {128u, 512u, 1024u})
+    {
+        SCOPED_TRACE(testing::Message() << "Pentagon " << ramSize << "K");
+        Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator(
+            "PENTAGON", LoggerLevel::LogError, RamPowerOn::Random, [ramSize](CONFIG& config) { config.ramsize = ramSize; });
+        ASSERT_NE(emulator, nullptr);
+        EmulatorContext& context = *emulator->GetContext();
+        ASSERT_EQ(context.config.ramsize, ramSize);
+        ASSERT_EQ(context.pIdeController->Scheme(), IDE_NEMO);
+
+        ScratchFolder folder("ide-nemo-paging");
+        MediaSource source;
+        source.path = Utf8(folder.File("hdd.img", std::string(1024 * 512, '\0')));
+        InsertOptions options;
+        options.immediate = true;
+        ASSERT_TRUE(context.pMediaManager->Insert("ide0.master", source, options).Ok());
+        OpenGate(context, IDE_NEMO);
+
+        const uint8_t p7FFD = context.emulatorState.p7FFD;
+        const uint8_t pFE = context.emulatorState.pFE;
+        // The sector count register at #0050: to a decoder that took it, RAM page 7 and border 7
+        context.pPortDecoder->DecodePortOut(0x0050, 0x07, 0x8000);
+        EXPECT_EQ(context.emulatorState.p7FFD, p7FFD) << "a Nemo register write paged memory";
+        EXPECT_EQ(context.emulatorState.pFE, pFE) << "a Nemo register write reached the ULA";
+        EXPECT_EQ(context.pPortDecoder->DecodePortIn(0x0050, 0x8000), 0x07) << "the board did not take the write";
+
+        EmulatorTestHelper::CleanupEmulator(emulator);
+    }
+    MessageCenter::DisposeDefaultMessageCenter();
+}
+
 /// device=cdrom / device=disk on insert: the unit's drive changes (only while
 /// it is empty); the other unit keeps its disk; the aliases follow
 TEST(IdeUnitKind_Test, InsertCanSwapTheDrive)
