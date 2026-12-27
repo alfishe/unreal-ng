@@ -280,12 +280,13 @@ TEST_F(PortTrace_Test, UnmappedPortRecordedAsUnmapped)
     PortDiagnosticRecorder* recorder = enablePortTrace();
     recorder->start();
 
-    // 0x0001 matches no Pentagon decode rule (odd address, no BDI/AY/COVOX pattern)
-    _portDecoder->DecodePortOut(0x0001, 0x55, 0x4000);
+    // 0x00EB matches no Pentagon decode rule (odd address, A1 = 1 keeps it off #7FFD, A7 = 1 off the BDI fallback,
+    // not #FF / #B3 / #BB, no Covox fitted)
+    _portDecoder->DecodePortOut(0x00EB, 0x55, 0x4000);
 
     ASSERT_EQ(recorder->eventCount(), 1u);
     PortTraceEvent event = recorder->getAll()[0];
-    EXPECT_EQ(event.rawPort, 0x0001);
+    EXPECT_EQ(event.rawPort, 0x00EB);
     EXPECT_EQ(event.decodedPort, 0x0000) << "unmapped signature";
     EXPECT_EQ(event.decodeRuleIndex, PortTraceRule::kNoMatch);
     EXPECT_EQ(event.deviceId, PortDeviceId::None);
@@ -384,7 +385,7 @@ TEST_F(PortTrace_Test, CompoundIncludeRuleIsAndWithinOrAcross)
     recorder->start();
     _portDecoder->DecodePortOut(0xFFFD, 0xFE, 0x1000);  // matches (port AND out)
     _portDecoder->DecodePortIn(0xFFFD, 0x1000);         // rejected (IN)
-    _portDecoder->DecodePortOut(0x0001, 0x55, 0x1000);  // rejected (other port)
+    _portDecoder->DecodePortOut(0x00EB, 0x55, 0x1000);  // rejected (other port)
 
     auto events = recorder->getAll();
     ASSERT_EQ(events.size(), 1u);
@@ -418,11 +419,11 @@ TEST_F(PortTrace_Test, UnmappedOnlyFilter)
 
     recorder->start();
     _portDecoder->DecodePortOut(0xFFFD, 0xFE, 0x1000);  // decoded — rejected
-    _portDecoder->DecodePortOut(0x0001, 0x55, 0x2000);  // unmapped — recorded
+    _portDecoder->DecodePortOut(0x00EB, 0x55, 0x2000);  // unmapped — recorded
 
     auto events = recorder->getAll();
     ASSERT_EQ(events.size(), 1u);
-    EXPECT_EQ(events[0].rawPort, 0x0001);
+    EXPECT_EQ(events[0].rawPort, 0x00EB);
     EXPECT_EQ(events[0].decodedPort, 0x0000);
 }
 
@@ -431,14 +432,14 @@ TEST_F(PortTrace_Test, LiveFilterReconfigurationWhileCapturing)
     PortDiagnosticRecorder* recorder = enablePortTrace();
     recorder->start();
 
-    _portDecoder->DecodePortOut(0x0001, 0x11, 0x1000);  // recorded (no filter yet)
+    _portDecoder->DecodePortOut(0x00EB, 0x11, 0x1000);  // recorded (no filter yet)
 
     // Narrow the filter WITHOUT stopping — earlier events stay in the buffer
     PortTraceFilterRule onlyFffd;
     onlyFffd.decodedPort = 0xFFFD;
     recorder->addIncludeRule(onlyFffd);
 
-    _portDecoder->DecodePortOut(0x0001, 0x22, 0x1000);  // now rejected
+    _portDecoder->DecodePortOut(0x00EB, 0x22, 0x1000);  // now rejected
     _portDecoder->DecodePortOut(0xFFFD, 0xFE, 0x1000);  // recorded
 
     auto events = recorder->getAll();
@@ -455,7 +456,7 @@ TEST_F(PortTrace_Test, PresetAyOnly)
     recorder->start();
     _portDecoder->DecodePortOut(0xFFFD, 0xFE, 0x1000);
     _portDecoder->DecodePortOut(0xBFFD, 0x20, 0x1000);
-    _portDecoder->DecodePortOut(0x0001, 0x55, 0x1000);
+    _portDecoder->DecodePortOut(0x00EB, 0x55, 0x1000);
 
     auto events = recorder->getAll();
     ASSERT_EQ(events.size(), 2u);
@@ -568,7 +569,7 @@ TEST_F(PortTrace_Test, ActivitySummaryCountsPerFrame)
 
     // Summary counts even without an active capture session (feature-on only)
     _portDecoder->DecodePortOut(0xFFFD, 0xFE, 0x1000);  // decoded OUT
-    _portDecoder->DecodePortOut(0x0001, 0x55, 0x1000);  // unmapped OUT
+    _portDecoder->DecodePortOut(0x00EB, 0x55, 0x1000);  // unmapped OUT
     _portDecoder->DecodePortIn(0xFFFD, 0x1000);         // decoded IN (the AY register read)
 
     const PortActivitySummary& summary = _portDecoder->getActivitySummary();
@@ -628,8 +629,9 @@ TEST_F(PortTrace_Test, DecodePortExRuleAttribution)
     // SOUNDRIVE/Covox is not in the static table at all - it's a
     // self-decoding device (Covox::tryClaimOut/In, PortDecoder::
     // DispatchSelfDecodingOut/In), tried from DecodePortOut/In()'s fallback
-    // once the table above has declined the raw port
-    EXPECT_EQ(_portDecoder->decodePortEx(0x00F1).port, 0x0000);
+    // once the table above has declined the raw port. #F1 (A15 = 0, A1 = 0) is the board's
+    // #7FFD decode: a fitted card takes the write in DecodePortOut before the paging
+    EXPECT_EQ(_portDecoder->decodePortEx(0x00F1).port, 0x7FFD);
     EXPECT_EQ(_portDecoder->decodePortEx(0x00FB).port, 0x0000);
 
     // Regression (nedodem2.trd Pentagon boot wedge): the Beta128 #FF rule needs the
@@ -649,15 +651,16 @@ TEST_F(PortTrace_Test, DecodePortExRuleAttribution)
     EXPECT_EQ(bdi.ruleIndex, PortTraceRule::kBdiFallback);
 
     // No match
-    DecodeResult none = _portDecoder->decodePortEx(0x0001);
+    DecodeResult none = _portDecoder->decodePortEx(0x00EB);
     EXPECT_EQ(none.port, 0x0000);
     EXPECT_EQ(none.ruleIndex, PortTraceRule::kNoMatch);
 
     // decodePort() delegation stays consistent with decodePortEx() - SOUNDRIVE
-    // ports are outside the static table, so neither resolves them
-    EXPECT_EQ(_portDecoder->decodePort(0x00F1), 0x0000);
+    // ports are outside the static table: #F1 (A15 = 0, A1 = 0) is the board's #7FFD
+    // decode (a fitted card takes it in DecodePortOut), #FB resolves to nothing
+    EXPECT_EQ(_portDecoder->decodePort(0x00F1), 0x7FFD);
     EXPECT_EQ(_portDecoder->decodePort(0x00FB), 0x0000);
-    EXPECT_EQ(_portDecoder->decodePort(0x0001), 0x0000);
+    EXPECT_EQ(_portDecoder->decodePort(0x00EB), 0x0000);
 }
 
 /// endregion </decodePortEx rule attribution>
@@ -676,7 +679,7 @@ TEST_F(PortTrace_Test, ExportAllFormats)
     recorder->start();
 
     _portDecoder->DecodePortOut(0xFEFD, 0xFE, 0x8000);  // AY mirror -> FFFD
-    _portDecoder->DecodePortOut(0x0001, 0x55, 0x8005);  // unmapped
+    _portDecoder->DecodePortOut(0x00EB, 0x55, 0x8005);  // unmapped
     _portDecoder->DecodePortOut(0x001F, 0x88, 0x3D00);  // Beta128-gated (CF_TRDOS off)
     recorder->stop();
     ASSERT_EQ(recorder->eventCount(), 3u);
@@ -745,7 +748,7 @@ TEST_F(PortTrace_Test, CompressedExportRoundTrip)
         _portDecoder->DecodePortOut(0xBFFD, static_cast<uint8_t>(i), 0x8005 + i);
         _portDecoder->DecodePortIn(0x7FFD, 0x9000);
         if (i % 7 == 0)
-            _portDecoder->DecodePortOut(0x0001, static_cast<uint8_t>(i), 0xA000);
+            _portDecoder->DecodePortOut(0x00EB, static_cast<uint8_t>(i), 0xA000);
     }
     recorder->stop();
 

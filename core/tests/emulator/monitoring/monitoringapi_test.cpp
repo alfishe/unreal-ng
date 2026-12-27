@@ -10,6 +10,8 @@
 #include "emulator/actions/readouts.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
+#include "emulator/memory/memory.h"
+#include "emulator/memory/memoryaccesstracker.h"
 #include "emulator/monitoring/clientstats.h"
 #include "emulator/monitoring/hostdevices.h"
 #include "emulator/monitoring/monitoringapi.h"
@@ -19,6 +21,7 @@
 
 #include <algorithm>
 #include <string>
+#include <vector>
 
 class MonitoringApi_Test : public ::testing::Test
 {
@@ -290,4 +293,26 @@ TEST_F(MonitoringApi_Test, HostClientsCountMcpToolCallsPerAction)
     const StateNode* search = tools->find("search_api");
     ASSERT_NE(search, nullptr);
     EXPECT_GE(Int(*search->find("actions"), "(none)"), 1);
+}
+
+/// debug.watches lists every published watch after the session field. The list used to be filled through a
+/// reference into the reply that the "session" member had moved (gcc 16 crashed on it)
+TEST_F(MonitoringApi_Test, DebugWatchesListsEveryPublishedWatch)
+{
+    MemoryAccessTracker& tracker = _emulator->GetContext()->pMemory->GetAccessTracker();
+    ASSERT_TRUE(tracker.AddMonitoredRegion("screen", 0x4000, 0x1800));
+    ASSERT_TRUE(tracker.AddMonitoredPort("ula", 0x00FE, MonitoringOptions(), 0x00FF));
+    tracker.PublishWatches();
+
+    const monitoring::Reply reply = monitoring::Call("debug.watches", Args());
+    ASSERT_TRUE(reply.Ok());
+    ASSERT_NE(reply.body.find("session"), nullptr);
+    const StateNode* watches = reply.body.find("watches");
+    ASSERT_NE(watches, nullptr);
+    ASSERT_EQ(watches->items.size(), 2u);
+    std::vector<std::string> names;
+    for (const StateNode& watch : watches->items)
+        names.push_back(watch.find("name")->s);
+    std::sort(names.begin(), names.end());
+    EXPECT_EQ(names, (std::vector<std::string>{"screen", "ula"}));
 }

@@ -48,7 +48,7 @@ void PortDecoder_Pentagon1024::DecodePortOut(uint16_t port, uint8_t value, uint1
     // Full-decode low-byte claim override (see portdecoder.h): a registered
     // card (e.g. ZXM-MoonSound on #C4-#C7) owns this cycle. Must run BEFORE
     // the #7FFD intercept below - IsPort_7FFD is Pentagon128's loose partial
-    // decode (A15,A2,A1 only), which the card's dirty FM-register writes
+    // decode (A15,A1 only), which the card's dirty FM-register writes
     // (e.g. #C4 with the register number in the high byte) alias into. Without
     // this check here, Pentagon1024's own #7FFD interception runs ahead of the
     // override in PortDecoder_Pentagon128::DecodePortOut and still pages RAM.
@@ -82,7 +82,16 @@ void PortDecoder_Pentagon1024::DecodePortOut(uint16_t port, uint8_t value, uint1
         return;
     }
 
-    // Intercept #7FFD to use our override with 6-bit bank selection and conditional lock
+    // Intercept #7FFD to use our override with 6-bit bank selection and conditional lock. A fitted self-decoding
+    // card that claims the address (Soundrive mode 2: #F1/#F9) takes the write instead, as on the Pentagon 128
+    if (IsPort_7FFD(port) && DispatchSelfDecodingOut(port, value))
+    {
+        PortDecodeDisposition disp;
+        disp.decodedPort = port;
+        disp.wasDecoded = true;
+        OnPortOutComplete(port, value, pc, disp);
+        return;
+    }
     if (IsPort_7FFD(port))
     {
         Port_7FFD_Out(port, value, pc);

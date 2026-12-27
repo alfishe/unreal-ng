@@ -789,10 +789,11 @@ StateNode Watches(Emulator& emulator)
     EmulatorContext* context = emulator.GetContext();
     StateNode node = StateNode::Object();
     node["available"] = context->pMemory != nullptr;
-    StateNode& list = node["watches"];
-    list = StateNode::Array();
+    node["watches"] = StateNode::Array();  // keeps the key order; filled below
     if (context->pMemory == nullptr)
         return node;
+    // A local list, stored at the end: a reference into node would dangle once node gains "session"
+    StateNode list = StateNode::Array();
     MemoryAccessTracker& tracker = context->pMemory->GetAccessTracker();
     node["session"] = SessionStateName(tracker.GetMemorySessionState());
     uint64_t revision = 0;
@@ -817,6 +818,7 @@ StateNode Watches(Emulator& emulator)
             entry["executes"] = static_cast<int64_t>(watch.executeCount);
         list.push(std::move(entry));
     }
+    node["watches"] = std::move(list);
     node["revision"] = static_cast<int64_t>(revision);
     return node;
 }

@@ -825,7 +825,7 @@ Reply Export(Emulator& emulator, ProfileAnalyzer& analyzer, const Options& optio
             for (const char* name : {"address", "page", "code", "class", "count", "tstates", "smc", "dram_reads",
                                      "dram_writes", "cache_hits"})
                 doc["instruction_columns"].push(name);
-            // Looked up again: `replay` no longer refers into doc once pages, routines and the columns were added
+            // Looked up again: `replay` above dangles once doc gained members (pages, routines, the columns)
             StateNode& replayNow = doc["replay"];
             replayNow["dram_reads"] = s.sinceDramReads;
             replayNow["dram_writes"] = s.sinceDramWrites;

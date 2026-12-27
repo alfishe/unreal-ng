@@ -838,11 +838,11 @@ std::vector<PortMapEntry> PortDecoder::getPortMapEntries() const
             }
             break;
         case MM_PENTAGON:
-            // pentagonPortMasksMatches (PortDecoder_Pentagon128/512/1024): paging row keeps
-            // the A2=1 qualifier; 512K uses bits [6:7] for 5-bit bank; 1024K adds #EFF7
+            // pentagonPortMasksMatches (PortDecoder_Pentagon128/512/1024): #7FFD = A15=0 & A1=0 (a fitted
+            // Soundrive takes its #F1/#F9); 512K uses bits [6:7] for 5-bit bank; 1024K adds #EFF7
             if (_context->config.ramsize >= 1024)
             {
-                entries.push_back({0x7FFD, 0x8006, 0x0004, "Memory paging (5-bit bank via bits [0:2]+[6:7])", nullptr,
+                entries.push_back({0x7FFD, 0x8002, 0x0000, "Memory paging (5-bit bank via bits [0:2]+[6:7])", nullptr,
                                    Tags(PortTag::Memory) | PortTag::Rom | PortTag::Screen, PagingLatch::P7FFD});
                 // #EFF7: bit 2 gates extended memory, bits 0-1,4 control video modes
                 entries.push_back({0xEFF7, 0x00FF, 0x00F7, "Pentagon 1024K features (bit2=extmem gate, video modes)", nullptr,
@@ -850,12 +850,12 @@ std::vector<PortMapEntry> PortDecoder::getPortMapEntries() const
             }
             else if (_context->config.ramsize >= 512)
             {
-                entries.push_back({0x7FFD, 0x8006, 0x0004, "Memory paging (incl. extended RAM bits [6:7])", nullptr,
+                entries.push_back({0x7FFD, 0x8002, 0x0000, "Memory paging (incl. extended RAM bits [6:7])", nullptr,
                                    Tags(PortTag::Memory) | PortTag::Rom | PortTag::Screen, PagingLatch::P7FFD});
             }
             else
             {
-                entries.push_back({0x7FFD, 0x8006, 0x0004, "Memory paging (RAM bank, shadow screen, ROM)", nullptr,
+                entries.push_back({0x7FFD, 0x8002, 0x0000, "Memory paging (RAM bank, shadow screen, ROM)", nullptr,
                                    Tags(PortTag::Memory) | PortTag::Rom | PortTag::Screen, PagingLatch::P7FFD});
             }
             // Advertise only what dispatch actually wires (SoundManager::
