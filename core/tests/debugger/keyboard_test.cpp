@@ -545,11 +545,37 @@ TEST_F(DebugKeyboardManager_test, SplitKeyChord_TheKeyPlusStaysAKey)
 
 TEST_F(DebugKeyboardManager_test, DescribeUnknownKey_SaysHowKeysAreWritten)
 {
+    const std::string names = ". " + DebugKeyboardManager::KnownKeyNamesText();
     EXPECT_EQ(DebugKeyboardManager::DescribeUnknownKey("nosuchkey"),
-              "Unknown key 'nosuchkey': a key is one name (a, enter, caps); keys held together are joined with '+' (w+o)");
+              "Unknown key 'nosuchkey': a key is one name (a, enter, caps); keys held together are joined with '+' (w+o)" +
+                  names);
     EXPECT_EQ(DebugKeyboardManager::DescribeUnknownKey("W O"),
               "Unknown key 'W O': a key is one name (a, enter, caps); keys held together are joined with '+' (w+o); "
-              "a space or a comma does not separate keys");
+              "a space or a comma does not separate keys" + names);
+}
+
+// The refusal lists the names and guesses a near one; every listed ZX name resolves, the PC aliases too
+TEST_F(DebugKeyboardManager_test, DescribeUnknownKey_ListsTheNamesAndGuesses)
+{
+    const std::string names = DebugKeyboardManager::KnownKeyNamesText();
+    EXPECT_EQ(names.rfind("ZX keys: a..z, 0..9, caps, symbol, enter", 0), 0u) << names;
+    EXPECT_NE(names.find("PC keys: f1..f12, esc"), std::string::npos) << names;
+    EXPECT_NE(names.find("ralt"), std::string::npos) << names;
+    EXPECT_NE(names.find("escape, alt, altgr"), std::string::npos) << names;
+    for (const std::string& name : DebugKeyboardManager::ZxKeyNames())
+        EXPECT_NE(DebugKeyboardManager::ResolveKeyName(name), ZXKEY_NONE) << name;
+
+    EXPECT_NE(DebugKeyboardManager::DescribeUnknownKey("entr").find("did you mean 'enter'? ZX keys:"), std::string::npos);
+    EXPECT_NE(DebugKeyboardManager::DescribeUnknownKey("Simbol").find("did you mean 'symbol'?"), std::string::npos);
+    EXPECT_EQ(DebugKeyboardManager::DescribeUnknownKey("nosuchkey").find("did you mean"), std::string::npos)
+        << "nothing near";
+
+    for (const char* alias : {"escape", "Escape", "alt", "altgr", "ctrl"})
+        EXPECT_TRUE(DebugKeyboardManager::IsKnownKeyName(alias)) << alias;
+    EXPECT_EQ(pckey::FromName("escape"), PcKey::Escape);
+    EXPECT_EQ(pckey::FromName("alt"), PcKey::LeftAlt);
+    EXPECT_EQ(pckey::FromName("altgr"), PcKey::RightAlt);
+    EXPECT_EQ(pckey::FromName("ctrl"), PcKey::LeftCtrl);
 }
 
 TEST_F(DebugKeyboardManager_test, ParseKeyChord_ChecksEveryName)

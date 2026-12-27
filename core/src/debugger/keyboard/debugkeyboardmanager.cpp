@@ -1046,11 +1046,98 @@ bool DebugKeyboardManager::ParseKeyChord(const std::string& text, std::vector<st
     return true;
 }
 
+namespace
+{
+/// Edits (insert, delete, replace) from one name to the other
+size_t EditDistance(const std::string& a, const std::string& b)
+{
+    std::vector<size_t> row(b.size() + 1);
+    for (size_t j = 0; j <= b.size(); j++)
+        row[j] = j;
+    for (size_t i = 1; i <= a.size(); i++)
+    {
+        size_t diagonal = row[0];
+        row[0] = i;
+        for (size_t j = 1; j <= b.size(); j++)
+        {
+            const size_t above = row[j];
+            row[j] = std::min({row[j] + 1, row[j - 1] + 1, diagonal + (a[i - 1] == b[j - 1] ? 0 : 1)});
+            diagonal = above;
+        }
+    }
+    return row[b.size()];
+}
+}  // namespace
+
+const std::vector<std::string>& DebugKeyboardManager::ZxKeyNames()
+{
+    // One name per key (the aliases resolve too: cs, ss, return, ...); a..z and 0..9 are written as ranges
+    static const std::vector<std::string> kNames = {
+        "caps",  "symbol",   "enter",    "space",     "up",       "down",  "left",  "right",    "delete",
+        "break", "edit",     "extend",   "graph",     "capslock", "truevideo", "invvideo", "dot", "comma",
+        "plus",  "minus",    "multiply", "divide",    "equal",    "quote", "semicolon", "apostrophe", "colon",
+        "question", "less",  "greater",  "underscore"};
+    return kNames;
+}
+
+std::string DebugKeyboardManager::KnownKeyNamesText()
+{
+    std::string text = "ZX keys: a..z, 0..9";
+    for (const std::string& name : ZxKeyNames())
+        text += ", " + name;
+    // The PC keys a machine's PS/2 controller gets (ZX-Evo), those a ZX name does not already take; f1..f12 a range
+    text += "; PC keys: ";
+    bool first = true;
+    bool functionKeys = false;
+    for (const std::string& name : pckey::AllNames())
+    {
+        if (ResolveKeyName(name) != ZXKEY_NONE)
+            continue;
+        const bool function = name.size() >= 2 && name[0] == 'f' && std::isdigit(static_cast<unsigned char>(name[1]));
+        if (function && functionKeys)
+            continue;
+        text += (first ? "" : ", ") + (function ? std::string("f1..f12") : name);
+        functionKeys = functionKeys || function;
+        first = false;
+    }
+    for (const std::string& alias : pckey::Aliases())
+        text += ", " + alias;
+    return text;
+}
+
 std::string DebugKeyboardManager::DescribeUnknownKey(const std::string& name)
 {
     std::string text = "Unknown key '" + name + "': a key is one name (a, enter, caps); keys held together are joined with '+' (w+o)";
     if (name.find_first_of(" ,") != std::string::npos)
         text += "; a space or a comma does not separate keys";
+
+    // The nearest known name, when it is close (a typo, another emulator's name for the key)
+    if (!_keyNamesInitialized)
+        InitializeKeyNameMap();
+    std::string lower = name;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::string nearest;
+    size_t best = 3;
+    auto consider = [&](const std::string& candidate) {
+        if (candidate.size() < 2)
+            return;
+        const size_t distance = EditDistance(lower, candidate);
+        if (distance < best)
+        {
+            best = distance;
+            nearest = candidate;
+        }
+    };
+    for (const auto& [candidate, key] : _keyNameMap)
+        consider(candidate);
+    for (const std::string& candidate : pckey::AllNames())
+        consider(candidate);
+    for (const std::string& candidate : pckey::Aliases())
+        consider(candidate);
+    const bool guessed = !nearest.empty() && lower.size() > best;
+    if (guessed)
+        text += "; did you mean '" + nearest + "'?";
+    text += (guessed ? " " : ". ") + KnownKeyNamesText();
     return text;
 }
 

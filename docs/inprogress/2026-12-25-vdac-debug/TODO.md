@@ -30,7 +30,8 @@ The owner decides what is taken up.
 - [ ] R3. `RAM_G` writes into memory the shown or pending list reads, the bitmap size from `BITMAP_SIZE` (the rows
   drawn), not the layout height: item 5 with the capture as input
 - [ ] R4. Input at a condition (a memory word reaches a value, a PC hit the N-th time) instead of a frame number
-- [ ] R5. Key names: the "Unknown key" error lists the valid names; `escape`, `altgr`, `alt` accepted as aliases
+- [x] R5. Key names: the "Unknown key" error guesses a near name and lists the valid ones (every plane); `escape`,
+  `alt`, `altgr`, `ctrl` accepted for the PC keys
 - [ ] R6. Seen by the port, not looked into: with interleaved CPU / DMA bytes reaching the FT812 (a build broken on
   purpose), `run_frames` did not return within 10 s (about 4 s per 200 frames otherwise): find out whether the chip
   or the card spins on such a stream

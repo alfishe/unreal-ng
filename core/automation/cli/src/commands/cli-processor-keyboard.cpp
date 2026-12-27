@@ -368,7 +368,11 @@ void CLIProcessor::HandleKeyCombo(const ClientSession& session, EmulatorContext*
         ZXKeysEnum key = DebugKeyboardManager::ResolveKeyName(args[i]);
         if (key == ZXKEY_NONE)
         {
-            session.SendResponse(std::string("Error: Unknown key '") + args[i] + "'. Use 'key list' to see available keys." + CLIProcessor::NEWLINE);
+            std::string names = "a..z, 0..9";
+            for (const std::string& name : DebugKeyboardManager::ZxKeyNames())
+                names += ", " + name;
+            session.SendResponse(std::string("Error: Unknown key '") + args[i] + "': key combo takes ZX keys (" + names +
+                                 "). Use 'key list' to see every name." + CLIProcessor::NEWLINE);
             return;
         }
         keys.push_back(key);

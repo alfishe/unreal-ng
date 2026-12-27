@@ -365,9 +365,15 @@ public:
     static bool ParseKeyChord(const std::string& text, std::vector<std::string>& keys, std::string& error);
 
     /// The refusal of a key name: what was refused and how keys are written - one name per key, '+' between keys
-    /// held together; a name with a space or a comma in it gets the note that those do not separate keys. The
-    /// caller adds where its plane lists the names
+    /// held together; a name with a space or a comma in it gets the note that those do not separate keys, a name
+    /// near a known one (two edits at most) the guess, and then the names (KnownKeyNamesText). The caller adds
+    /// where its plane lists the names
     static std::string DescribeUnknownKey(const std::string& name);
+    /// The valid names in one line: the ZX keys (ZxKeyNames, a..z and 0..9 as ranges) and the PC keys no ZX name
+    /// takes, with the PC aliases (pckey::Aliases)
+    static std::string KnownKeyNamesText();
+    /// One name per ZX key besides a..z and 0..9 (each resolves with ResolveKeyName; the aliases left out)
+    static const std::vector<std::string>& ZxKeyNames();
     
     /// Convert enum to display name
     /// @param key Key enum

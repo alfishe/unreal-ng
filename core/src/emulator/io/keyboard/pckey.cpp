@@ -215,6 +215,15 @@ namespace
         return Lookup(table, N, code);
     }
 
+    /// The names people write for the keys whose table name is short or sided (FromName)
+    struct Alias
+    {
+        const char* alias;
+        PcKey key;
+    };
+    constexpr Alias kAliases[] = {{"escape", PcKey::Escape}, {"alt", PcKey::LeftAlt}, {"altgr", PcKey::RightAlt},
+                                  {"ctrl", PcKey::LeftCtrl}};
+
     /// US layout: the unshifted and shifted character of each printable key
     struct CharKey
     {
@@ -260,7 +269,20 @@ PcKey FromName(const std::string& name)
         if (info.key != PcKey::None && lower == info.name)
             return info.key;
     }
+    for (const Alias& alias : kAliases)
+    {
+        if (lower == alias.alias)
+            return alias.key;
+    }
     return PcKey::None;
+}
+
+std::vector<std::string> Aliases()
+{
+    std::vector<std::string> names;
+    for (const Alias& alias : kAliases)
+        names.emplace_back(alias.alias);
+    return names;
 }
 
 std::vector<std::string> AllNames()

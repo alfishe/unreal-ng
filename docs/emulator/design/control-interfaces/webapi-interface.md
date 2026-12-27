@@ -1754,9 +1754,12 @@ curl -X POST http://localhost:8090/api/v1/emulator/{id}/keyboard/combo \
 Keys held together may also be written as one text with `+` between the names: `{"key": "ss+p"}` on `tap`, `press`
 and `release` (the keys of the chord go down and up together), and as an item of `keys`. A text that is a key name of
 its own stays one key (`+`, the extended keyboard's plus), and a `+` where a name starts is that key (`ss++`). A space
-or a comma does not separate keys. An unknown name is a 400 whose message says so: "Unknown key 'w o': a key is one
-name (a, enter, caps); keys held together are joined with '+' (w+o); a space or a comma does not separate keys. Use
-GET /api/v1/emulator/{id}/keyboard/keys for valid names".
+or a comma does not separate keys. An unknown name is a 400 whose message says so, guesses a near name (two edits at
+most) and lists the valid ones: "Unknown key 'entr': a key is one name (a, enter, caps); keys held together are joined
+with '+' (w+o); did you mean 'enter'? ZX keys: a..z, 0..9, caps, symbol, enter, ...; PC keys: f1..f12, esc, ...,
+escape, alt, altgr, ctrl. Use GET /api/v1/emulator/{id}/keyboard/keys for valid names". The same text comes from every
+plane (CLI, Lua, Python, MCP). The PC keys (a machine's PS/2 keyboard, the ZX-Evo) also take `escape` (`esc`), `alt`
+(`lalt`), `altgr` (`ralt`) and `ctrl` (`lctrl`).
 
 **Whole key state** (`/keyboard/set`): the keys given are held, every other injected key is released, in one call -
 a game's control state per step without a press and a release per key. `keys` is a list of names (an item may be a

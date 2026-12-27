@@ -99,9 +99,12 @@ namespace pckey
     /// Automation name: "a", "1", "f1", "up", "lshift", "kp_enter", ... (lower
     /// case); empty for None / out of range
     std::string Name(PcKey key);
-    /// Name -> key, case-insensitive; also accepts a "pc." / "pc:" prefix.
+    /// Name -> key, case-insensitive; also accepts a "pc." / "pc:" prefix and
+    /// the aliases "escape" (esc), "alt" (lalt), "altgr" (ralt), "ctrl" (lctrl).
     /// PcKey::None when unknown
     PcKey FromName(const std::string& name);
+    /// The aliases FromName accepts besides the table's names
+    std::vector<std::string> Aliases();
 
     /// Every automation name in table order (skips the empty None entry) -
     /// for listing endpoints (WebAPI GET /keyboard/keys) so PC-only keys like
