@@ -205,17 +205,21 @@ void PortDecoder_Spectrum128::DecodePortOut(uint16_t port, uint8_t value, uint16
         }
     }
 
-    //    ZX Spectrum 128 / +2
-    //    port: #7FFD
-    bool isPort_7FFD = IsPort_7FFD(port);
-    // A fitted self-decoding card (SounDrive mode 2: #F1 / #F9) that claims an address of the #7FFD decode takes the
-    // write: the card changes the base decode only while it is fitted
-    if (isPort_7FFD && DispatchSelfDecodingOut(port, value))
+    // A fitted self-decoding card (SounDrive mode 1 #0F/#1F/#4F/#5F, mode 2 #F1/#F3/#F9/#FB, Covox #FB) takes the
+    // writes to its addresses: the card changes the base decode only while it is fitted (#F1 / #F9 are also in the
+    // #7FFD and AY decodes). A Beta 128 keeps #1F / #5F while the TR-DOS ROM is paged in, as on the Pentagon.
+    // Without a card the claim bitmap test is the only cost
+    if (_selfDecodingClaims.IsClaimed(port) &&
+        !((_context->emulatorState.flags & CF_TRDOS) && IsBeta128Port(port & 0x00FF)) &&
+        DispatchSelfDecodingOut(port, value))
     {
         disp.decodedPort = port;
         disp.decodeRuleIndex = PortTraceRule::kNoMatch;
+        disp.wasDecoded = true;
     }
-    else if (isPort_7FFD)
+    //    ZX Spectrum 128 / +2
+    //    port: #7FFD
+    else if (IsPort_7FFD(port))
     {
         Port_7FFD_Out(port, value, pc);
         // The ULA decodes A0 alone: an even address of the #7FFD decode (#7FFC) is its write too

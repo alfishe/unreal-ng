@@ -14,6 +14,9 @@
 #include "emulator/io/fdc/wd1793.h"
 #include "emulator/memory/memory.h"
 #include "emulator/ports/portdecoder.h"
+#include "emulator/sound/chips/soundchip_ay8910.h"
+#include "emulator/sound/covox.h"
+#include "emulator/sound/soundmanager.h"
 
 namespace
 {
@@ -153,6 +156,85 @@ TEST(PortDecoderSpectrum128Machine_Test, The7FFDDecodeIgnoresA2UnlessASoundriveT
             z80->t = 100;
             z80->Z80Step();
             EXPECT_EQ(context->emulatorState.p7FFD, soundrive ? 0x14 : 0x3F);
+
+            EmulatorTestHelper::CleanupEmulator(emulator);
+        }
+    }
+}
+
+/// A fitted SounDrive (both port sets: SD=1, SDMode=0) hears every write to its addresses on the 128K / +2, written
+/// as OUT (n),A (the sample on A8-A15). The decoder handed it only #F1 / #F9 with A15 = 0 (inside the #7FFD decode):
+/// #F3 / #FB and the mode-1 set fell through to nothing, and #F1 / #F9 with A15 = 1 went to the AY. A Beta 128 keeps
+/// #1F / #5F while the TR-DOS ROM is paged in. Without the card those addresses stay the board's (#C0F9, #80F1: AY)
+TEST(PortDecoderSpectrum128Machine_Test, AFittedSoundriveHearsEveryWriteToItsPorts)
+{
+    for (const char* model : {"128K", "PLUS2"})
+    {
+        for (uint8_t soundrive : {uint8_t{0}, uint8_t{1}})
+        {
+            SCOPED_TRACE(testing::Message() << model << ", SounDrive " << int(soundrive));
+            SoundCardScope ay{TestSound::TurboSound};
+            Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator(
+                model, LoggerLevel::LogError, RamPowerOn::Zero, [&](CONFIG& config) {
+                    config.sound.sd = soundrive;
+                    config.sound.sdMode = 0;
+                    config.sound.covoxFB = 0;
+                    config.ide_scheme = IDE_NONE;
+                });
+            ASSERT_NE(emulator, nullptr);
+            EmulatorContext* context = emulator->GetContext();
+            PortDecoder* ports = context->pPortDecoder;
+            ASSERT_NE(ports, nullptr);
+            SoundChip_AY8910* chip = context->pSoundManager->getAYChip(0);
+            ASSERT_NE(chip, nullptr);
+
+            ports->DecodePortOut(0x7FFD, 0x10, 0x0000);
+            ports->DecodePortOut(0xFFFD, 7, 0x0000);  // AY register 7 selected
+            ASSERT_EQ(chip->getCurrentRegister(), 7);
+
+            // Mode 2: #FB, #F3 (A15 = 1, A14 = 0), #F9 inside the AY's #FFFD decode, #F1 inside its #BFFD decode
+            ports->DecodePortOut(0x31FB, 0x31, 0x0000);
+            ports->DecodePortOut(0x83F3, 0x32, 0x0000);
+            ports->DecodePortOut(0xC0F9, 0x0B, 0x0000);
+            ports->DecodePortOut(0x80F1, 0x66, 0x0000);
+            EXPECT_EQ(context->emulatorState.p7FFD, 0x10);
+            if (soundrive)
+            {
+                Covox* covox = context->pSoundManager->getCovox();
+                ASSERT_NE(covox, nullptr);
+                uint8_t latches[4];
+                covox->getDacLatches(latches);
+                EXPECT_EQ(latches[static_cast<int>(Covox::Channel::LeftA)], 0x66);
+                EXPECT_EQ(latches[static_cast<int>(Covox::Channel::LeftB)], 0x32);
+                EXPECT_EQ(latches[static_cast<int>(Covox::Channel::RightA)], 0x0B);
+                EXPECT_EQ(latches[static_cast<int>(Covox::Channel::RightB)], 0x31);
+                EXPECT_EQ(chip->getCurrentRegister(), 7) << "the card took #C0F9";
+                EXPECT_EQ(chip->getRegisters()[11], 0x00) << "the card took #80F1";
+
+                // Mode 1: #0F, #1F, #4F (A15 = 1), #5F
+                ports->DecodePortOut(0x000F, 0x41, 0x0000);
+                ports->DecodePortOut(0x001F, 0x42, 0x0000);
+                ports->DecodePortOut(0x804F, 0x43, 0x0000);
+                ports->DecodePortOut(0x005F, 0x44, 0x0000);
+                covox->getDacLatches(latches);
+                EXPECT_EQ(latches[static_cast<int>(Covox::Channel::LeftA)], 0x41);
+                EXPECT_EQ(latches[static_cast<int>(Covox::Channel::LeftB)], 0x42);
+                EXPECT_EQ(latches[static_cast<int>(Covox::Channel::RightA)], 0x43);
+                EXPECT_EQ(latches[static_cast<int>(Covox::Channel::RightB)], 0x44);
+
+                // TR-DOS paged in: the Beta 128 keeps #1F (a Force Interrupt for the WD1793)
+                ASSERT_NE(context->pBetaDisk, nullptr);
+                context->emulatorState.flags |= CF_TRDOS;
+                ports->DecodePortOut(0x001F, 0xD0, 0x0000);
+                context->emulatorState.flags &= ~CF_TRDOS;
+                covox->getDacLatches(latches);
+                EXPECT_EQ(latches[static_cast<int>(Covox::Channel::LeftB)], 0x42) << "the Beta 128 keeps #1F in TR-DOS";
+            }
+            else
+            {
+                EXPECT_EQ(chip->getCurrentRegister(), 11) << "#C0F9 is the board's #FFFD";
+                EXPECT_EQ(chip->getRegisters()[11], 0x66) << "#80F1 is the board's #BFFD";
+            }
 
             EmulatorTestHelper::CleanupEmulator(emulator);
         }

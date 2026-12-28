@@ -143,9 +143,13 @@ against (see Remainders).
   the mono latch of the one `Covox` (slot built-in `covox-dd`, on by
   default on the Scorpion family; 2026-11-03: no fifth latch, no per-port
   volume).
-- `PortDecoder_Spectrum128` (plain 128K models) does not decode any
-  Covox/SoundDrive ports at all, even though clone configs (e.g.
-  `spectrum128/unreal.ini`) ship `SD=1`. `PortDecoder_ATM710`/`ATM3`/the
+- ~~`PortDecoder_Spectrum128` (plain 128K models) does not decode any
+  Covox/SoundDrive ports at all~~ — done 2026-12-28: a fitted card takes
+  every write to its addresses on the 128K / +2 (mode 1, mode 2, #FB; #F1 /
+  #F9 also inside the #7FFD and AY decodes), a Beta 128 keeps #1F / #5F
+  in TR-DOS (`PortDecoderSpectrum128Machine_Test.
+  AFittedSoundriveHearsEveryWriteToItsPorts`). The shipped
+  `spectrum128/unreal.ini` fits no card. `PortDecoder_ATM710`/`ATM3`/the
   ProfROM path likely have the same gap `PortDecoder_Scorpion256` had
   before session 3 (raw-port catch-all with no self-decoding fallback
   wired in) — none of these were touched: no test content was available to
