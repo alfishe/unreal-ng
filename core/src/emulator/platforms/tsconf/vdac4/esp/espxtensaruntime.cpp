@@ -125,6 +125,36 @@ EspXtensaRuntime::EspXtensaRuntime(std::function<void(const int16_t*, size_t, ui
             return static_cast<int>(kZmError);
         return _appHost->DriveRead(file, offset, data, count, got);
     };
+    // The app's cache folder on the drive (cache_*, ABI 1.23): the drive only, like its reads
+    ports.cacheReady = [this]() { return _appHost != nullptr ? _appHost->CacheReady() : 0; };
+    ports.cacheOpen = [this](const std::string& app, const std::string& name, int mode, int& handle, uint32_t& size) {
+        handle = -1;
+        size = 0;
+        return _appHost != nullptr ? _appHost->CacheOpen(app, name, mode, handle, size) : static_cast<int>(kZmNotFound);
+    };
+    ports.cacheRead = [this](int handle, uint32_t offset, uint8_t* data, uint32_t count, uint32_t& got) {
+        got = 0;
+        return _appHost != nullptr ? _appHost->CacheRead(handle, offset, data, count, got) : static_cast<int>(kZmError);
+    };
+    ports.cacheWrite = [this](int handle, const uint8_t* data, uint32_t count) {
+        return _appHost != nullptr ? _appHost->CacheWrite(handle, data, count) : static_cast<int>(kZmError);
+    };
+    ports.cacheClose = [this](int handle, bool keep) {
+        return _appHost != nullptr ? _appHost->CacheClose(handle, keep) : static_cast<int>(kZmError);
+    };
+    ports.cacheRemove = [this](const std::string& app, const std::string& name) {
+        return _appHost != nullptr ? _appHost->CacheRemove(app, name) : static_cast<int>(kZmNotFound);
+    };
+    ports.cacheList = [this](const std::string& app, const std::string& dir, std::vector<EspCacheEntry>& out) {
+        out.clear();
+        if (_appHost == nullptr)
+            return static_cast<int>(kZmNotFound);
+        std::vector<Vdac4CacheEntry> entries;
+        const int result = _appHost->CacheList(app, dir, entries);
+        for (const Vdac4CacheEntry& entry : entries)
+            out.push_back({entry.name, entry.size, entry.stamp});
+        return result;
+    };
     ports.coreLoad = [this](const std::string& name, uint32_t& version) {
         if (_deferring || _appHost == nullptr)
             return static_cast<int>(kZmBusy);

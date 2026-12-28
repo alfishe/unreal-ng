@@ -141,6 +141,16 @@ void CaptureLive(Vdac4Board& board, const Vdac4Tang& tang, BoardState& state)
     state.usbBytes = data.driveBytes;
     state.usbMs = data.driveMs;
     state.usbFailures = data.driveFailures;
+    const vdac4::EspAppHost::CacheStats cache = board.Runtime().Host().GetCacheStats();
+    state.cacheOpen = static_cast<uint32_t>(board.UsbDrive().CacheOpenFiles());
+    state.cacheOpens = cache.opens;
+    state.cacheReads = cache.reads;
+    state.cacheReadBytes = cache.readBytes;
+    state.cacheWrites = cache.writes;
+    state.cacheWriteBytes = cache.writeBytes;
+    state.cacheKept = board.UsbDrive().GetCacheStats().kept;
+    state.cacheFailures = cache.failures;
+    state.cacheMs = cache.driveMs;
     state.psramFree = board.Runtime().Host().PsramFree();
     state.clockRestarts = board.ClockRestarts();
     state.clockOffsetUs = board.ClockOffsetNs() / 1000;

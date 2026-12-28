@@ -297,7 +297,7 @@ void EspAppHost::BuildCore()
     _memory.Write32(_core + 12 + 4 * ZmLog, RomSymbol("zm_rom_log"));
     _memory.Write32(_core + 12 + 4 * ZmFtOpen, RomSymbol("zm_rom_ft_open"));
 
-    _commandBuffer = _memory.HeapCapsMalloc(8192 + 16, EspMemory::kCapInternal);
+    _commandBuffer = _memory.HeapCapsMalloc(8192 + 16, EspMemory::kCapInternal);  // >= kCommandMaxBytes
     _argvBlock = _memory.HeapCapsMalloc(64, EspMemory::kCapInternal);
 
     _loop = NewTask("loopTask", kLoopPriority, true, kLoopStack, false);
@@ -731,6 +731,8 @@ bool EspAppHost::HandleTrap(Task& task, uint32_t pc)
             return HandleZm(task, slot);
         if (pc == kModuleReturnTrap)
             return ModuleEntryReturned(task);
+        if (pc == kCacheListReturnTrap)
+            return CacheListReturned(task);
     }
     else if (pc >= _romTrapBase)
     {
@@ -1226,6 +1228,19 @@ bool EspAppHost::HandleZm(Task& task, uint32_t slot)
             }
             return retInt(kZmOk);
         }
+        case ZmLinkBurstDma:
+            return retInt(LinkBurstDma(cpu.Arg(0), cpu.Arg(1), cpu.Arg(2)));
+        case ZmLinkBurstWait:
+            // The emulated transfer is over when link_burst_dma returns: nothing left to wait for
+            return retInt(kZmOk);
+        case ZmCacheReady:
+        case ZmCacheOpen:
+        case ZmCacheRead:
+        case ZmCacheWrite:
+        case ZmCacheClose:
+        case ZmCacheRemove:
+        case ZmCacheList:
+            return CacheCall(task, slot);
         case ZmUiAvailable:
             return ret(0);
         case ZmAppDone:
@@ -1764,6 +1779,17 @@ void EspAppHost::DataCloseAll()
                       static_cast<unsigned>(_data.driveFailures));
         Log(line);
     }
+    const CacheStats& cache = _data.cache;
+    if (cache.opens != 0 || cache.failures != 0)
+    {
+        char line[200];
+        std::snprintf(line, sizeof(line),
+                      "app %s: own cache on the USB drive: %u KB read, %u KB written in %u ms, %u opens (%u failed calls)",
+                      _app.name.c_str(), static_cast<unsigned>(cache.readBytes / 1024),
+                      static_cast<unsigned>(cache.writeBytes / 1024), static_cast<unsigned>(_data.cacheUs / 1000),
+                      static_cast<unsigned>(cache.opens), static_cast<unsigned>(cache.failures));
+        Log(line);
+    }
     const int blockIndex = _data.blockIndex;
     const uint32_t blockAt = _data.blockAt, blockLength = _data.blockLength;
     std::vector<uint8_t> block = std::move(_data.block);
@@ -1793,6 +1819,13 @@ EspAppHost::DataStats EspAppHost::GetDataStats() const
     stats.driveBytes = _data.driveBytes;
     stats.driveMs = _data.driveUs / 1000;
     stats.driveFailures = _data.driveFailures;
+    return stats;
+}
+
+EspAppHost::CacheStats EspAppHost::GetCacheStats() const
+{
+    CacheStats stats = _data.cache;
+    stats.driveMs = _data.cacheUs / 1000;
     return stats;
 }
 
@@ -2138,7 +2171,7 @@ void EspAppHost::Command(uint8_t command, const uint8_t* data, size_t size)
     }
     if (!OwnsCommand(command))
         return;
-    size = std::min<size_t>(size, 8192);
+    size = std::min<size_t>(size, kCommandMaxBytes);
     HostCall call;
     call.pc = _app.command;
     call.args[0] = command;
@@ -2237,7 +2270,10 @@ void EspAppHost::ForceCleanup()
     for (uint32_t header : _app.allocations)
         _memory.HeapCapsFree(header);
     for (auto& task : _tasks)
+    {
         task->opening.clear();
+        task->listing = Task::Listing{};
+    }
     CloseAllModules();
     ElfHost host(_memory);
     EspElfUnload(host, _app.image);
@@ -2463,6 +2499,318 @@ int EspAppHost::CodeRam(uint32_t bytes, uint32_t granted)
     if (out)
         _memory.Write32(granted, size);
     return kZmOk;
+}
+
+// link_burst_dma (0.1.176): the words in DMA transactions of ZM_LINK_DMA_WORDS, each starting at `address`, the
+// slave's address +4 a word inside one (the Quake II core's window 0x40000..0x7FFFC is one queue). The emulated
+// LINK takes them at once: ZM_LINK_NOWAIT changes nothing here and link_burst_wait has nothing to wait for
+int EspAppHost::LinkBurstDma(uint32_t address, uint32_t words, uint32_t count)
+{
+    if ((address & 3) != 0 || count == 0 || count > (UINT32_MAX >> 2) || _memory.Bytes(words, count * 4) == nullptr ||
+        !_ports.linkWrite)
+        return kZmError;
+    for (uint32_t i = 0; i < count; i++)
+        _ports.linkWrite(address + 4 * (i % kLinkDmaWords), _memory.Read32(words + 4 * i));
+    return kZmOk;
+}
+
+std::string EspAppHost::AppFolder() const
+{
+    return Upper(_app.name.substr(0, std::min<size_t>(_app.name.find('.'), 8)));
+}
+
+namespace
+{
+/// Cache handles: the firmware's static AppCacheFiles::Handle slots (DRAM outside the heaps), opaque to apps
+constexpr uint32_t kCacheHandleBase = 0x3FC80600u;
+constexpr uint32_t kCacheHandleStride = 248;  // sizeof(AppCacheFiles::Handle)
+/// A call's own drive traffic beyond its bytes (the directory entry, the FAT): sectors
+constexpr uint64_t kCacheCallSectors = 2;
+constexpr uint32_t kCacheSector = 512;
+constexpr size_t kCacheListMax = 4u << 20;
+
+int CacheSlot(uint32_t handle)
+{
+    if (handle < kCacheHandleBase || (handle - kCacheHandleBase) % kCacheHandleStride != 0)
+        return -1;
+    const uint32_t slot = (handle - kCacheHandleBase) / kCacheHandleStride;
+    return slot < static_cast<uint32_t>(EspAppHost::kMaxCacheFiles) ? static_cast<int>(slot) : -1;
+}
+
+uint64_t CacheSectors(uint64_t bytes)
+{
+    return (bytes + kCacheSector - 1) / kCacheSector * kCacheSector;
+}
+}  // namespace
+
+bool EspAppHost::DriveWait(Task& task, uint64_t bytes, int result)
+{
+    const uint64_t now = SliceNowUs();
+    const uint64_t takes = (bytes * 1'000'000 + kUsbDriveBytesPerSecond - 1) / kUsbDriveBytesPerSecond;
+    const uint64_t start = std::max(now, _data.driveBusyUs);
+    _data.driveBusyUs = start + takes;
+    _data.cacheUs += _data.driveBusyUs - now;
+    task.wakeUs = _data.driveBusyUs;
+    task.pendingReturn = static_cast<uint32_t>(result);
+    task.hasPending = true;
+    Block(task, TaskState::Sleeping);
+    return false;
+}
+
+// ModuleApp::coreCache* -> AppCacheFiles (0.1.193): the app's folder /SYSTEM/CACHE/<APP>/ on the USB drive. The
+// drive's answers come through the journal; each call then takes the drive for its bytes (whole sectors) and a
+// little of its own, after the transfers queued before it (data_read's reads share the drive)
+bool EspAppHost::CacheCall(Task& task, uint32_t slot)
+{
+    IEspCpu& cpu = *_cpu;
+    CacheStats& stats = _data.cache;
+    const uint64_t call = kCacheCallSectors * kCacheSector;
+    auto finish = [&](int result, uint64_t bytes) {
+        if (result == kZmError)
+            ++stats.failures;
+        return DriveWait(task, bytes, result);
+    };
+    auto put32 = [&](uint32_t address, uint32_t value) {
+        if (address != 0 && _memory.Bytes(address, 4) != nullptr)
+            _memory.Write32(address, value);
+    };
+    switch (slot)
+    {
+        case ZmCacheReady:
+        {
+            // A flag of the firmware, no transfer
+            const int ready = JournalResult([&]() { return _outer.cacheReady ? _outer.cacheReady() : 0; });
+            cpu.ReturnFromTrap(ready != 0 ? 1u : 0u);
+            return true;
+        }
+        case ZmCacheOpen:
+        {
+            const uint32_t namePointer = cpu.Arg(0);
+            const int mode = static_cast<int>(cpu.Arg(1));
+            const uint32_t file = cpu.Arg(2), size = cpu.Arg(3);
+            put32(file, 0);
+            put32(size, 0);
+            if (file == 0 || _memory.Bytes(file, 4) == nullptr || namePointer == 0 || (mode != 0 && mode != 1))
+                return finish(kZmError, 0);
+            const std::string name = _memory.ReadString(namePointer, 128);
+            int handle = -1;
+            uint32_t length = 0;
+            int result = JournalResult([&]() {
+                return _outer.cacheOpen ? _outer.cacheOpen(AppFolder(), name, mode, handle, length)
+                                        : static_cast<int>(kZmNotFound);
+            });
+            handle = JournalResult([&]() { return handle; });
+            length = static_cast<uint32_t>(JournalResult([&]() { return static_cast<int>(length); }));
+            if (result == kZmOk && (handle < 0 || handle >= kMaxCacheFiles))
+                result = kZmError;
+            if (result == kZmOk)
+            {
+                ++stats.opens;
+                put32(file, kCacheHandleBase + kCacheHandleStride * static_cast<uint32_t>(handle));
+                put32(size, length);
+            }
+            return finish(result, call);
+        }
+        case ZmCacheRead:
+        {
+            const int handle = CacheSlot(cpu.Arg(0));
+            const uint32_t offset = cpu.Arg(1), dest = cpu.Arg(2), count = cpu.Arg(3), got = cpu.Arg(4);
+            put32(got, 0);
+            if (handle < 0 || (count != 0 && _memory.Bytes(dest, count) == nullptr))
+                return finish(kZmError, 0);
+            std::vector<uint8_t> bytes;
+            const int result = JournalCacheData(bytes, count, [&](std::vector<uint8_t>& out) {
+                if (!_outer.cacheRead)
+                    return static_cast<int>(kZmError);
+                out.resize(count);
+                uint32_t n = 0;
+                const int r = _outer.cacheRead(handle, offset, out.data(), count, n);
+                out.resize(std::min(n, count));
+                return r;
+            });
+            if (!bytes.empty())
+                std::memcpy(_memory.Bytes(dest, static_cast<uint32_t>(bytes.size())), bytes.data(), bytes.size());
+            put32(got, static_cast<uint32_t>(bytes.size()));
+            if (result == kZmOk)
+            {
+                ++stats.reads;
+                stats.readBytes += bytes.size();
+            }
+            return finish(result, CacheSectors(bytes.size()) + call);
+        }
+        case ZmCacheWrite:
+        {
+            const int handle = CacheSlot(cpu.Arg(0));
+            const uint32_t data = cpu.Arg(1), count = cpu.Arg(2);
+            const uint8_t* bytes = count != 0 ? _memory.Bytes(data, count) : nullptr;
+            if (handle < 0 || (count != 0 && bytes == nullptr))
+                return finish(kZmError, 0);
+            const int result = JournalResult([&]() {
+                return _outer.cacheWrite ? _outer.cacheWrite(handle, bytes, count) : static_cast<int>(kZmError);
+            });
+            if (result == kZmOk)
+            {
+                ++stats.writes;
+                stats.writeBytes += count;
+            }
+            return finish(result, CacheSectors(count) + call);
+        }
+        case ZmCacheClose:
+        {
+            const int handle = CacheSlot(cpu.Arg(0));
+            const bool keep = cpu.Arg(1) != 0;
+            if (handle < 0)
+                return finish(kZmError, 0);
+            const int result = JournalResult([&]() {
+                return _outer.cacheClose ? _outer.cacheClose(handle, keep) : static_cast<int>(kZmError);
+            });
+            return finish(result, call);
+        }
+        case ZmCacheRemove:
+        {
+            const uint32_t namePointer = cpu.Arg(0);
+            if (namePointer == 0)
+                return finish(kZmError, 0);
+            const std::string name = _memory.ReadString(namePointer, 128);
+            const int result = JournalResult([&]() {
+                return _outer.cacheRemove ? _outer.cacheRemove(AppFolder(), name) : static_cast<int>(kZmNotFound);
+            });
+            return finish(result, call);
+        }
+        case ZmCacheList:
+        default:
+        {
+            const uint32_t dirPointer = cpu.Arg(0), each = cpu.Arg(1), context = cpu.Arg(2);
+            if (dirPointer == 0 || each == 0)
+                return finish(kZmError, 0);
+            const std::string dir = _memory.ReadString(dirPointer, 128);
+            // The files as one block through the journal: [size][stamp][name length][name] each
+            std::vector<uint8_t> block;
+            const int result = JournalCacheData(block, kCacheListMax, [&](std::vector<uint8_t>& out) {
+                std::vector<EspCacheEntry> entries;
+                const int r = _outer.cacheList ? _outer.cacheList(AppFolder(), dir, entries) : kZmNotFound;
+                for (const EspCacheEntry& entry : entries)
+                {
+                    const std::string name = entry.name.substr(0, 255);
+                    for (int i = 0; i < 4; ++i)
+                        out.push_back(static_cast<uint8_t>(entry.size >> (8 * i)));
+                    for (int i = 0; i < 4; ++i)
+                        out.push_back(static_cast<uint8_t>(entry.stamp >> (8 * i)));
+                    out.push_back(static_cast<uint8_t>(name.size()));
+                    out.insert(out.end(), name.begin(), name.end());
+                }
+                return r;
+            });
+            Task::Listing& listing = task.listing;
+            listing = Task::Listing{};
+            for (size_t at = 0; at + 9 <= block.size();)
+            {
+                EspCacheEntry entry;
+                for (int i = 0; i < 4; ++i)
+                    entry.size |= static_cast<uint32_t>(block[at + i]) << (8 * i);
+                for (int i = 0; i < 4; ++i)
+                    entry.stamp |= static_cast<uint32_t>(block[at + 4 + i]) << (8 * i);
+                const size_t length = block[at + 8];
+                if (at + 9 + length > block.size())
+                    break;
+                entry.name.assign(reinterpret_cast<const char*>(block.data() + at + 9), length);
+                listing.entries.push_back(std::move(entry));
+                at += 9 + length;
+            }
+            // FatFs reads the folder once: its entries, 32 bytes each, in whole sectors
+            listing.bytes = CacheSectors(32 * (listing.entries.size() + 2)) + call;
+            if (result != kZmOk || listing.entries.empty())
+            {
+                const uint64_t bytes = listing.bytes;
+                listing = Task::Listing{};
+                if (result == kZmOk)
+                    ++stats.lists;
+                return finish(result, bytes);
+            }
+            // The name and its call frame on the caller's stack, below a gap its window spills may use
+            listing.block = (cpu.StackPointer() - 64 - 272) & ~15u;
+            if (_memory.Bytes(listing.block, 272) == nullptr)
+            {
+                listing = Task::Listing{};
+                return finish(kZmError, 0);
+            }
+            listing.active = true;
+            listing.each = each;
+            listing.context = context;
+            listing.next = 0;
+            return CacheListNext(task);
+        }
+    }
+}
+
+// `each` returned to kCacheListReturnTrap: its frame goes (back in the caller's trap), then the next file
+bool EspAppHost::CacheListReturned(Task& task)
+{
+    if (!task.listing.active)
+    {
+        IEspCpu::Result fault;
+        fault.reason = IEspCpu::Stop::MemoryFault;
+        fault.pc = fault.faultAddress = kCacheListReturnTrap;
+        Fault(task, fault);
+        return false;
+    }
+    _cpu->CallResult();
+    return CacheListNext(task);
+}
+
+// Each file of a cache_list: each(context, name, size, stamp) on the caller's task, nested in its trap (it returns to
+// kCacheListReturnTrap); after the last, the call takes the drive for the folder's read
+bool EspAppHost::CacheListNext(Task& task)
+{
+    IEspCpu& cpu = *_cpu;
+    Task::Listing& listing = task.listing;
+    if (listing.next >= listing.entries.size())
+    {
+        const uint64_t bytes = listing.bytes;
+        listing = Task::Listing{};
+        ++_data.cache.lists;
+        return DriveWait(task, bytes, kZmOk);
+    }
+    const EspCacheEntry& entry = listing.entries[listing.next++];
+    _memory.WriteString(listing.block, entry.name);
+    const uint32_t args[4] = {listing.context, listing.block, entry.size, entry.stamp};
+    cpu.BeginCall(listing.each, args, 4, listing.block & ~15u, kCacheListReturnTrap);
+    return true;
+}
+
+int EspAppHost::JournalCacheData(std::vector<uint8_t>& bytes, size_t limit,
+                                 const std::function<int(std::vector<uint8_t>&)>& live)
+{
+    bytes.clear();
+    JournalState& j = _journal;
+    if (j.mode == JournalMode::Replay)
+    {
+        if (!JournalTakeToken(TokCacheData))
+            return kZmError;
+        const uint64_t z = JournalTakeVarint();
+        const uint64_t size = JournalTakeVarint();
+        if (j.diverged || size > j.bytes.size() - j.position || size > limit)
+        {
+            JournalDiverged("bad cache data");
+            return kZmError;
+        }
+        bytes.assign(j.bytes.begin() + static_cast<std::ptrdiff_t>(j.position),
+                     j.bytes.begin() + static_cast<std::ptrdiff_t>(j.position + size));
+        j.position += static_cast<size_t>(size);
+        return static_cast<int>(static_cast<int64_t>(z >> 1) ^ -static_cast<int64_t>(z & 1));
+    }
+    const int result = live(bytes);
+    if (bytes.size() > limit)
+        bytes.resize(limit);
+    if (j.mode == JournalMode::Record)
+    {
+        JournalPutToken(TokCacheData);
+        const int64_t v = result;
+        JournalPutVarint(static_cast<uint64_t>((v << 1) ^ (v >> 63)));
+        JournalPutVarint(bytes.size());
+        JournalPutBytes(bytes.data(), bytes.size());
+    }
+    return result;
 }
 
 int EspAppHost::JournalModule(const std::string& name, std::vector<uint8_t>& bytes)
@@ -2794,6 +3142,33 @@ void EspAppHost::SaveState(std::vector<uint8_t>& out) const
     w.U64(_data.driveBytes);
     w.U64(_data.driveUs);
     w.U64(_data.driveFailures);
+    // Tail (0.1.193 the app's cache on the USB drive): absent in older states, which used none
+    const CacheStats& cache = _data.cache;
+    w.U64(cache.opens);
+    w.U64(cache.reads);
+    w.U64(cache.readBytes);
+    w.U64(cache.writes);
+    w.U64(cache.writeBytes);
+    w.U64(cache.lists);
+    w.U64(cache.failures);
+    w.U64(_data.cacheUs);
+    for (const auto& task : _tasks)
+    {
+        const Task::Listing& l = task->listing;
+        w.Bool(l.active);
+        w.U32(l.each);
+        w.U32(l.context);
+        w.U32(l.block);
+        w.U32(l.next);
+        w.U64(l.bytes);
+        w.U32(static_cast<uint32_t>(l.entries.size()));
+        for (const EspCacheEntry& entry : l.entries)
+        {
+            w.String(entry.name);
+            w.U32(entry.size);
+            w.U32(entry.stamp);
+        }
+    }
 }
 
 bool EspAppHost::LoadState(const uint8_t* data, size_t size)
@@ -2856,7 +3231,7 @@ bool EspAppHost::LoadState(const uint8_t* data, size_t size)
             if (r.Bool())
             {
                 c.payload = std::make_shared<std::vector<uint8_t>>();
-                r.Blob(*c.payload, 8192);
+                r.Blob(*c.payload, kCommandMaxBytes);
             }
             t->calls.push_back(std::move(c));
         }
@@ -3023,6 +3398,38 @@ bool EspAppHost::LoadState(const uint8_t* data, size_t size)
             _data.driveBytes = r.U64();
             _data.driveUs = r.U64();
             _data.driveFailures = r.U64();
+            if (!r.AtEnd())
+            {
+                CacheStats& cache = _data.cache;
+                cache.opens = r.U64();
+                cache.reads = r.U64();
+                cache.readBytes = r.U64();
+                cache.writes = r.U64();
+                cache.writeBytes = r.U64();
+                cache.lists = r.U64();
+                cache.failures = r.U64();
+                _data.cacheUs = r.U64();
+                for (auto& task : _tasks)
+                {
+                    Task::Listing& l = task->listing;
+                    l.active = r.Bool();
+                    l.each = r.U32();
+                    l.context = r.U32();
+                    l.block = r.U32();
+                    l.next = r.U32();
+                    l.bytes = r.U64();
+                    const uint32_t count = r.U32();
+                    if (!r.Ok() || count > (1u << 20) || l.next > count)
+                        return fail();
+                    l.entries.resize(count);
+                    for (EspCacheEntry& entry : l.entries)
+                    {
+                        r.String(entry.name, 255);
+                        entry.size = r.U32();
+                        entry.stamp = r.U32();
+                    }
+                }
+            }
         }
         // A block shorter than its length, or a request past the block, is a broken state
         if (!r.Ok() || !r.AtEnd() || _data.blockLength > _data.block.size() || _data.count > kDataRequestMax ||

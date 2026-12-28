@@ -103,6 +103,73 @@ public:
     /// A state's table back (resolved again on the first read, on whatever drive is in then); the search restarts
     void RestoreFiles(const std::vector<OpenEntry>& files);
 
+    /// region <The app's own cache (0.1.193 AppCacheFiles, ABI 1.23 cache_*)>
+
+    /// The folder /usb/SYSTEM/CACHE/<APP>/ (the app's ELF name without ".ELF") holds files an app keeps between runs
+    /// (DOOM: its WADs and settings; TSafari: pages). Names are relative to it, with sub-folders: kCacheMaxDepth parts
+    /// of 1..kCacheMaxPart characters of A-Z a-z 0-9 _ - . $ (not "." or ".."), kCacheMaxName in all. A write goes to
+    /// "<name>.$$$" (missing folders made) and takes the real name only at CacheClose with keep. At most kCacheMaxOpen
+    /// handles; a drive change drops them. Results are zm codes (kZmOk 0, kZmError -1, kZmNotFound -3)
+    static constexpr size_t kCacheMaxOpen = 4;
+    static constexpr size_t kCacheMaxName = 96;
+    static constexpr size_t kCacheMaxPart = 32;
+    static constexpr int kCacheMaxDepth = 4;
+    static constexpr const char* kCacheTempSuffix = ".$$$";
+    static constexpr int kCacheOk = 0;
+    static constexpr int kCacheError = -1;
+    static constexpr int kCacheNotFound = -3;
+
+    /// AppCacheFiles::validName
+    static bool CacheNameValid(const std::string& name);
+    /// open: `write` false reads (`size` its length), true writes anew. kCacheNotFound: no such file (read) or no
+    /// drive; kCacheError: a bad name, no free handle, or the drive refused. `handle` 0..kCacheMaxOpen-1
+    int CacheOpen(const std::string& app, const std::string& name, bool write, int& handle, uint32_t& size);
+    /// Up to `count` bytes from `offset` (fewer only at the end of the file)
+    int CacheRead(int handle, uint32_t offset, uint8_t* dst, uint32_t count, uint32_t& got);
+    /// Append to a file open for writing; kCacheError when the drive is full or takes no writes
+    int CacheWrite(int handle, const uint8_t* data, uint32_t count);
+    /// Close; a write with `keep` replaces the real file (kCacheError when that fails), without it is deleted
+    int CacheClose(int handle, bool keep);
+    /// Delete a file of the app: kCacheNotFound when there is none, kCacheError when it is open
+    int CacheRemove(const std::string& app, const std::string& name);
+    /// The regular files of folder `dir` of the app ("" the app's folder): name, length, FAT time (date << 16 | time)
+    struct CacheEntry
+    {
+        std::string name;
+        uint32_t size = 0;
+        uint32_t stamp = 0;
+    };
+    int CacheList(const std::string& app, const std::string& dir, std::vector<CacheEntry>& out);
+    /// The app unloads: every handle closed, writes without replacing (their temporary files deleted)
+    void CacheCloseAll();
+    size_t CacheOpenFiles() const;
+
+    struct CacheStats
+    {
+        uint64_t reads = 0;        ///< CacheRead calls that gave bytes
+        uint64_t readBytes = 0;
+        uint64_t writes = 0;       ///< CacheWrite calls that took bytes
+        uint64_t writeBytes = 0;
+        uint64_t kept = 0;         ///< writes closed with keep that took the real name
+        uint64_t failures = 0;     ///< calls answered kCacheError
+    };
+    CacheStats GetCacheStats() const;
+
+    /// The open handles for the firmware's state: slot, write or read, firmware path, length so far
+    struct CacheOpenEntry
+    {
+        uint8_t slot = 0;
+        bool write = false;
+        std::string path;
+        uint32_t size = 0;
+    };
+    std::vector<CacheOpenEntry> CacheTable() const;
+    /// A state's handles back: reads resolve again on whatever drive is in; a write goes on only when its temporary
+    /// file is there with the length the state says, else the handle refuses writes (its close then fails)
+    void RestoreCache(const std::vector<CacheOpenEntry>& handles);
+
+    /// endregion
+
 private:
     struct Known
     {
@@ -124,7 +191,27 @@ private:
     /// A regular file at a firmware path ("/usb/..."), its length
     bool FileSizeLocked(const std::string& path, uint32_t& length);
     bool ResolveLocked(File& file);
+    /// Up to `count` bytes of a resolved file from `offset` (clamped to its length) through its extents
+    bool ReadLocked(File& file, uint32_t offset, uint8_t* dst, uint32_t count, uint32_t& got);
     void Log(const std::string& line);
+
+    struct CacheHandle
+    {
+        bool used = false;
+        bool write = false;
+        bool broken = false;       ///< a write whose temporary file did not come back with a restored state
+        File file;                 ///< the real path and its length (a write: bytes written so far)
+    };
+    /// usable(): false without a drive
+    bool CacheUsableLocked() const { return _ready && _device != nullptr; }
+    /// The firmware path of `name` of `app`; empty for a bad app or name
+    static std::string CachePath(const std::string& app, const std::string& name);
+    /// The reader again over what FatFs changed (it keeps a window of the FAT and directories)
+    void ReopenReaderLocked();
+    void CacheDropLocked(CacheHandle& handle, bool keep, int& result);
+
+    CacheHandle _cache[kCacheMaxOpen];
+    CacheStats _cacheStats;
 
     mutable std::mutex _lock;
     IBlockDevice* _device = nullptr;

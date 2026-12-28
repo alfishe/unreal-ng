@@ -103,6 +103,9 @@ void Vdac4UsbDrive::Attach(IBlockDevice* device)
     }
     for (File& file : _files)
         file.generation = 0;
+    // AppCacheFiles::usable: another mount closes every handle (their files were on the drive before)
+    for (CacheHandle& handle : _cache)
+        handle = CacheHandle{};
 }
 
 bool Vdac4UsbDrive::Ready() const
@@ -335,12 +338,24 @@ bool Vdac4UsbDrive::Read(int index, uint32_t offset, uint8_t* dst, uint32_t coun
     File& file = _files[static_cast<size_t>(index)];
     if (offset >= file.length || count == 0)
         return true;
-    count = std::min(count, file.length - offset);
-    if (!ResolveLocked(file) || _device == nullptr)
+    if (!ReadLocked(file, offset, dst, count, got))
     {
         ++_stats.failures;
         return false;
     }
+    ++_stats.reads;
+    _stats.bytes += got;
+    return true;
+}
+
+bool Vdac4UsbDrive::ReadLocked(File& file, uint32_t offset, uint8_t* dst, uint32_t count, uint32_t& got)
+{
+    got = 0;
+    if (offset >= file.length || count == 0)
+        return true;
+    count = std::min(count, file.length - offset);
+    if (!ResolveLocked(file) || _device == nullptr)
+        return false;
     uint8_t sector[kSectorBytes];
     uint64_t base = 0;  // the file offset at the start of the extent
     for (const FatChainExtent& extent : file.extents)
@@ -355,18 +370,12 @@ bool Vdac4UsbDrive::Read(int index, uint32_t offset, uint8_t* dst, uint32_t coun
             if (within == 0 && n == kSectorBytes)
             {
                 if (!_device->ReadSector(lba, dst + got))
-                {
-                    ++_stats.failures;
                     return false;
-                }
             }
             else
             {
                 if (!_device->ReadSector(lba, sector))
-                {
-                    ++_stats.failures;
                     return false;
-                }
                 std::memcpy(dst + got, sector + within, n);
             }
             got += n;
@@ -375,14 +384,7 @@ bool Vdac4UsbDrive::Read(int index, uint32_t offset, uint8_t* dst, uint32_t coun
         if (got >= count)
             break;
     }
-    if (got < count)
-    {
-        ++_stats.failures;
-        return false;
-    }
-    ++_stats.reads;
-    _stats.bytes += got;
-    return true;
+    return got == count;
 }
 
 Vdac4UsbDrive::Stats Vdac4UsbDrive::GetStats() const
@@ -528,5 +530,369 @@ void Vdac4UsbDrive::ElfRemove(const std::string& name)
         auto reader = std::make_unique<FatVolumeReader>();
         if (reader->Open(*_device))
             _reader = std::move(reader);
+    }
+}
+
+// --- The app's own cache (0.1.193 AppCacheFiles, ABI 1.23) ---------------------------------------------------------
+
+namespace
+{
+
+/// app_cache_files.cpp nameChar
+bool CacheChar(char c)
+{
+    return NameChar(c) || c == '.' || c == '$';
+}
+
+/// The last part of a path and the folder before it ("/A/B/C.TXT" -> "/A/B", "C.TXT")
+void SplitPath(const std::string& path, std::string& dir, std::string& name)
+{
+    const size_t slash = path.rfind('/');
+    dir = slash == 0 ? std::string("/") : path.substr(0, slash);
+    name = path.substr(slash + 1);
+}
+
+/// The folder at volume path `path`, made with its missing parents (the board's firmware makes /SYSTEM/CACHE at
+/// mount, AppCacheFiles::makeParents the app's folders)
+bool MakeFolders(unrealdisk::FatFs& fs, const std::string& path, unrealdisk::FatNode& out)
+{
+    out = fs.Root();
+    size_t at = 1;
+    while (at < path.size())
+    {
+        const size_t slash = path.find('/', at);
+        const std::string part = path.substr(at, slash == std::string::npos ? std::string::npos : slash - at);
+        unrealdisk::FatNode next;
+        if (fs.Find(out, part, next))
+        {
+            if (!next.IsDirectory())
+                return false;
+        }
+        else if (!fs.Create(out, part, true, next))
+            return false;
+        out = next;
+        if (slash == std::string::npos)
+            break;
+        at = slash + 1;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool Vdac4UsbDrive::CacheNameValid(const std::string& name)
+{
+    if (name.empty() || name.front() == '/' || name.size() > kCacheMaxName)
+        return false;
+    size_t part = 0;
+    int depth = 1;
+    bool dotsOnly = true;
+    for (size_t i = 0; i <= name.size(); ++i)
+    {
+        const char c = i < name.size() ? name[i] : '/';
+        if (c == '/')
+        {
+            if (part == 0 || (dotsOnly && part <= 2))
+                return false;
+            if (i < name.size() && ++depth > kCacheMaxDepth)
+                return false;
+            part = 0;
+            dotsOnly = true;
+        }
+        else
+        {
+            if (!CacheChar(c) || ++part > kCacheMaxPart)
+                return false;
+            if (c != '.')
+                dotsOnly = false;
+        }
+    }
+    return true;
+}
+
+std::string Vdac4UsbDrive::CachePath(const std::string& app, const std::string& name)
+{
+    if (!ValidApp(app) || !CacheNameValid(name))
+        return {};
+    return std::string(kRoot) + "/" + Upper(app) + "/" + name;
+}
+
+void Vdac4UsbDrive::ReopenReaderLocked()
+{
+    auto reader = std::make_unique<FatVolumeReader>();
+    if (_device != nullptr && reader->Open(*_device))
+        _reader = std::move(reader);
+    for (File& file : _files)
+        file.generation = 0;  // resolve again: the reader's extents were of the old one
+}
+
+int Vdac4UsbDrive::CacheOpen(const std::string& app, const std::string& name, bool write, int& handle, uint32_t& size)
+{
+    handle = -1;
+    size = 0;
+    std::lock_guard<std::mutex> guard(_lock);
+    if (!CacheUsableLocked())
+        return kCacheNotFound;
+    const std::string path = CachePath(app, name);
+    int slot = -1;
+    for (size_t i = 0; i < kCacheMaxOpen && slot < 0; ++i)
+        if (!_cache[i].used)
+            slot = static_cast<int>(i);
+    if (path.empty() || slot < 0)
+    {
+        ++_cacheStats.failures;
+        return kCacheError;
+    }
+    CacheHandle entry;
+    entry.used = true;
+    entry.write = write;
+    entry.file.path = path;
+    if (!write)
+    {
+        FatDirEntryInfo info;
+        if (_reader == nullptr || !_reader->Stat(VolumePath(path), info) || info.isDirectory)
+            return kCacheNotFound;
+        entry.file.length = info.size;
+    }
+    else
+    {
+        // fopen("<name>.$$$", "wb"): the folders made, an unfinished copy cut to nothing
+        if (!_device->IsWritable())
+        {
+            ++_cacheStats.failures;
+            return kCacheError;
+        }
+        unrealdisk::FatFs fs(*_device);
+        std::string dirPath, base;
+        SplitPath(VolumePath(path), dirPath, base);
+        unrealdisk::FatNode dir, temp;
+        bool ok = fs.Open() && MakeFolders(fs, dirPath, dir);
+        if (ok)
+            ok = fs.Find(dir, base + kCacheTempSuffix, temp) ? !temp.IsDirectory() && fs.Resize(temp, 0)
+                                                             : fs.Create(dir, base + kCacheTempSuffix, false, temp);
+        if (!ok)
+        {
+            ++_cacheStats.failures;
+            return kCacheError;
+        }
+    }
+    _cache[slot] = std::move(entry);
+    handle = slot;
+    size = _cache[slot].file.length;
+    return kCacheOk;
+}
+
+int Vdac4UsbDrive::CacheRead(int handle, uint32_t offset, uint8_t* dst, uint32_t count, uint32_t& got)
+{
+    got = 0;
+    std::lock_guard<std::mutex> guard(_lock);
+    const bool usable = CacheUsableLocked();
+    if (!usable || handle < 0 || handle >= static_cast<int>(kCacheMaxOpen) || !_cache[handle].used ||
+        _cache[handle].write || (count != 0 && dst == nullptr))
+    {
+        ++_cacheStats.failures;
+        return kCacheError;
+    }
+    File& file = _cache[handle].file;
+    if (offset >= file.length || count == 0)
+        return kCacheOk;
+    if (!ReadLocked(file, offset, dst, count, got))
+    {
+        ++_cacheStats.failures;
+        return kCacheError;
+    }
+    ++_cacheStats.reads;
+    _cacheStats.readBytes += got;
+    return kCacheOk;
+}
+
+int Vdac4UsbDrive::CacheWrite(int handle, const uint8_t* data, uint32_t count)
+{
+    std::lock_guard<std::mutex> guard(_lock);
+    const bool usable = CacheUsableLocked();
+    if (!usable || handle < 0 || handle >= static_cast<int>(kCacheMaxOpen) || !_cache[handle].used ||
+        !_cache[handle].write || _cache[handle].broken || (count != 0 && data == nullptr))
+    {
+        ++_cacheStats.failures;
+        return kCacheError;
+    }
+    if (count == 0)
+        return kCacheOk;
+    File& file = _cache[handle].file;
+    unrealdisk::FatFs fs(*_device);
+    unrealdisk::FatNode temp;
+    size_t written = 0;
+    if (!fs.Open() || !fs.Resolve(VolumePath(file.path + kCacheTempSuffix), temp) || temp.IsDirectory() ||
+        !fs.Write(temp, file.length, data, count, written) || written != count)
+    {
+        file.length = temp.size;  // what went in before the volume filled up
+        ++_cacheStats.failures;
+        return kCacheError;
+    }
+    file.length += count;
+    ++_cacheStats.writes;
+    _cacheStats.writeBytes += count;
+    return kCacheOk;
+}
+
+void Vdac4UsbDrive::CacheDropLocked(CacheHandle& handle, bool keep, int& result)
+{
+    if (handle.write && CacheUsableLocked())
+    {
+        unrealdisk::FatFs fs(*_device);
+        std::string dirPath, base;
+        SplitPath(VolumePath(handle.file.path), dirPath, base);
+        unrealdisk::FatNode dir, temp;
+        const bool found = fs.Open() && fs.Resolve(dirPath, dir) && fs.Find(dir, base + kCacheTempSuffix, temp);
+        if (keep && found && !handle.broken)
+        {
+            // FatFs renames over no existing file: the old copy goes first
+            unrealdisk::FatNode old, renamed;
+            if (fs.Find(dir, base, old))
+                fs.Remove(old);
+            if (fs.Rename(temp, dir, base, renamed))
+                ++_cacheStats.kept;
+            else
+            {
+                fs.Remove(temp);
+                result = kCacheError;
+            }
+        }
+        else
+        {
+            if (found)
+                fs.Remove(temp);
+            if (keep)
+                result = kCacheError;
+        }
+        ReopenReaderLocked();
+    }
+    else if (handle.write && keep)
+        result = kCacheError;
+    handle = CacheHandle{};
+}
+
+int Vdac4UsbDrive::CacheClose(int handle, bool keep)
+{
+    std::lock_guard<std::mutex> guard(_lock);
+    if (handle < 0 || handle >= static_cast<int>(kCacheMaxOpen) || !_cache[handle].used)
+    {
+        ++_cacheStats.failures;
+        return kCacheError;
+    }
+    int result = kCacheOk;
+    CacheDropLocked(_cache[handle], keep, result);
+    if (result != kCacheOk)
+        ++_cacheStats.failures;
+    return result;
+}
+
+int Vdac4UsbDrive::CacheRemove(const std::string& app, const std::string& name)
+{
+    std::lock_guard<std::mutex> guard(_lock);
+    if (!CacheUsableLocked())
+        return kCacheNotFound;
+    const std::string path = CachePath(app, name);
+    bool open = false;
+    for (const CacheHandle& handle : _cache)
+        open = open || (handle.used && handle.file.path == path);
+    if (path.empty() || open || !_device->IsWritable())
+    {
+        ++_cacheStats.failures;
+        return kCacheError;
+    }
+    unrealdisk::FatFs fs(*_device);
+    unrealdisk::FatNode node;
+    if (!fs.Open() || !fs.Resolve(VolumePath(path), node) || node.IsDirectory())
+        return kCacheNotFound;
+    if (!fs.Remove(node))
+    {
+        ++_cacheStats.failures;
+        return kCacheError;
+    }
+    ReopenReaderLocked();
+    return kCacheOk;
+}
+
+int Vdac4UsbDrive::CacheList(const std::string& app, const std::string& dir, std::vector<CacheEntry>& out)
+{
+    out.clear();
+    std::lock_guard<std::mutex> guard(_lock);
+    if (!CacheUsableLocked())
+        return kCacheNotFound;
+    if (!ValidApp(app) || (!dir.empty() && !CacheNameValid(dir)))
+    {
+        ++_cacheStats.failures;
+        return kCacheError;
+    }
+    const std::string path = std::string(kRoot) + "/" + Upper(app) + (dir.empty() ? "" : "/" + dir);
+    unrealdisk::FatFs fs(*_device);
+    unrealdisk::FatNode folder;
+    std::vector<unrealdisk::FatNode> nodes;
+    if (!fs.Open() || !fs.Resolve(VolumePath(path), folder) || !folder.IsDirectory() || !fs.List(folder, nodes))
+        return kCacheNotFound;
+    for (const unrealdisk::FatNode& node : nodes)
+        if (!node.IsDirectory())
+            out.push_back({node.name, node.size, (static_cast<uint32_t>(node.date) << 16) | node.time});
+    return kCacheOk;
+}
+
+void Vdac4UsbDrive::CacheCloseAll()
+{
+    std::lock_guard<std::mutex> guard(_lock);
+    for (CacheHandle& handle : _cache)
+    {
+        if (!handle.used)
+            continue;
+        int ignored = kCacheOk;
+        CacheDropLocked(handle, false, ignored);
+    }
+}
+
+size_t Vdac4UsbDrive::CacheOpenFiles() const
+{
+    std::lock_guard<std::mutex> guard(_lock);
+    return static_cast<size_t>(std::count_if(std::begin(_cache), std::end(_cache),
+                                             [](const CacheHandle& handle) { return handle.used; }));
+}
+
+Vdac4UsbDrive::CacheStats Vdac4UsbDrive::GetCacheStats() const
+{
+    std::lock_guard<std::mutex> guard(_lock);
+    return _cacheStats;
+}
+
+std::vector<Vdac4UsbDrive::CacheOpenEntry> Vdac4UsbDrive::CacheTable() const
+{
+    std::lock_guard<std::mutex> guard(_lock);
+    std::vector<CacheOpenEntry> table;
+    for (size_t i = 0; i < kCacheMaxOpen; ++i)
+        if (_cache[i].used)
+            table.push_back({static_cast<uint8_t>(i), _cache[i].write, _cache[i].file.path, _cache[i].file.length});
+    return table;
+}
+
+void Vdac4UsbDrive::RestoreCache(const std::vector<CacheOpenEntry>& handles)
+{
+    std::lock_guard<std::mutex> guard(_lock);
+    for (CacheHandle& handle : _cache)
+        handle = CacheHandle{};
+    for (const CacheOpenEntry& entry : handles)
+    {
+        if (entry.slot >= kCacheMaxOpen)
+            continue;
+        CacheHandle& handle = _cache[entry.slot];
+        handle.used = true;
+        handle.write = entry.write;
+        handle.file.path = entry.path;
+        handle.file.length = entry.size;
+        if (entry.write)
+        {
+            // The drive is not part of a state: a write goes on only over the same unfinished copy
+            FatDirEntryInfo info;
+            handle.broken = !CacheUsableLocked() || _reader == nullptr ||
+                            !_reader->Stat(VolumePath(entry.path + kCacheTempSuffix), info) || info.isDirectory ||
+                            info.size != entry.size;
+        }
     }
 }

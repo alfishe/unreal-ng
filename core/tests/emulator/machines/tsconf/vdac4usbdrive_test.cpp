@@ -236,3 +236,181 @@ TEST_F(Vdac4UsbDrive_Test, ElfFolderWriteReadFreshRemove)
     _drive.Attach(nullptr);
     EXPECT_FALSE(_drive.ElfWrite("A.ELF", reinterpret_cast<const uint8_t*>(second.data()), 1'000, stamp, 0));
 }
+
+// The app's own cache (0.1.193 AppCacheFiles, ABI 1.23 cache_*)
+
+namespace
+{
+
+/// A writable FAT16 volume of `folder` (no /SYSTEM/CACHE yet) on `drive`
+FatSourceImage WritableDrive(Vdac4UsbDrive& drive, ScratchFolder& folder)
+{
+    folder.File("README.TXT", "x");
+    FatSourceImage image = FolderToFatDisk(folder.Path(), FatType::Fat16, CodePage::Cp866, true, 1024 * 1024);
+    if (image.ok())
+        drive.Attach(image.disk.get());
+    return image;
+}
+
+std::vector<std::string> Names(const std::vector<Vdac4UsbDrive::CacheEntry>& entries)
+{
+    std::vector<std::string> names;
+    for (const Vdac4UsbDrive::CacheEntry& entry : entries)
+        names.push_back(entry.name);
+    return names;
+}
+
+}  // namespace
+
+/// A write goes to "<name>.$$$" (the folders made) and takes the real name at close with keep; a write closed without
+/// keep leaves the old file as it was; reads give the bytes; remove deletes; list shows regular files only
+TEST_F(Vdac4UsbDrive_Test, CacheWriteKeepReadListRemove)
+{
+    ScratchFolder imageFolder("vdac4usb-cache");
+    FatSourceImage image = WritableDrive(_drive, imageFolder);
+    ASSERT_TRUE(image.ok()) << image.error;
+    const std::string data = Pattern(8'001, 3);
+    const auto* bytes = reinterpret_cast<const uint8_t*>(data.data());
+    int file = -1;
+    uint32_t size = 7;
+    ASSERT_EQ(_drive.CacheOpen("doom", "IMG/A.WAD", true, file, size), Vdac4UsbDrive::kCacheOk);
+    EXPECT_EQ(size, 0u);
+    EXPECT_EQ(_drive.CacheWrite(file, bytes, 5'000), Vdac4UsbDrive::kCacheOk);
+    EXPECT_EQ(_drive.CacheWrite(file, bytes + 5'000, 3'001), Vdac4UsbDrive::kCacheOk);
+    std::vector<Vdac4UsbDrive::CacheEntry> list;
+    ASSERT_EQ(_drive.CacheList("DOOM", "IMG", list), Vdac4UsbDrive::kCacheOk);
+    EXPECT_EQ(Names(list), std::vector<std::string>{"A.WAD.$$$"});
+    int reader = -1;
+    EXPECT_EQ(_drive.CacheOpen("DOOM", "IMG/A.WAD", false, reader, size), Vdac4UsbDrive::kCacheNotFound)
+        << "the real name comes only at close";
+    ASSERT_EQ(_drive.CacheClose(file, true), Vdac4UsbDrive::kCacheOk);
+
+    ASSERT_EQ(_drive.CacheOpen("DOOM", "IMG/A.WAD", false, reader, size), Vdac4UsbDrive::kCacheOk);
+    EXPECT_EQ(size, 8'001u);
+    std::vector<uint8_t> out(9'000);
+    uint32_t got = 0;
+    ASSERT_EQ(_drive.CacheRead(reader, 4'000, out.data(), 9'000, got), Vdac4UsbDrive::kCacheOk);
+    EXPECT_EQ(got, 4'001u) << "fewer only at the end of the file";
+    EXPECT_EQ(std::string(out.begin(), out.begin() + got), data.substr(4'000));
+    EXPECT_EQ(_drive.CacheRemove("DOOM", "IMG/A.WAD"), Vdac4UsbDrive::kCacheError) << "open: not touched";
+    EXPECT_EQ(_drive.CacheClose(reader, false), Vdac4UsbDrive::kCacheOk);
+
+    // A new write closed without keep: the old file stays, the temporary one is gone
+    ASSERT_EQ(_drive.CacheOpen("DOOM", "IMG/A.WAD", true, file, size), Vdac4UsbDrive::kCacheOk);
+    EXPECT_EQ(_drive.CacheWrite(file, bytes, 10), Vdac4UsbDrive::kCacheOk);
+    EXPECT_EQ(_drive.CacheClose(file, false), Vdac4UsbDrive::kCacheOk);
+    ASSERT_EQ(_drive.CacheList("DOOM", "IMG", list), Vdac4UsbDrive::kCacheOk);
+    ASSERT_EQ(Names(list), std::vector<std::string>{"A.WAD"});
+    EXPECT_EQ(list[0].size, 8'001u);
+    ASSERT_EQ(_drive.CacheList("DOOM", "", list), Vdac4UsbDrive::kCacheOk);
+    EXPECT_TRUE(list.empty()) << "folders are not listed";
+
+    EXPECT_EQ(_drive.CacheRemove("DOOM", "IMG/A.WAD"), Vdac4UsbDrive::kCacheOk);
+    EXPECT_EQ(_drive.CacheRemove("DOOM", "IMG/A.WAD"), Vdac4UsbDrive::kCacheNotFound);
+    EXPECT_EQ(_drive.CacheOpen("DOOM", "IMG/A.WAD", false, reader, size), Vdac4UsbDrive::kCacheNotFound);
+    EXPECT_EQ(_drive.CacheList("DOOM", "NONE", list), Vdac4UsbDrive::kCacheNotFound);
+    const Vdac4UsbDrive::CacheStats stats = _drive.GetCacheStats();
+    EXPECT_EQ(stats.writes, 3u);
+    EXPECT_EQ(stats.writeBytes, 8'011u);
+    EXPECT_EQ(stats.kept, 1u);
+    EXPECT_EQ(stats.readBytes, 4'001u);
+}
+
+/// AppCacheFiles::validName and kMaxOpen: names stay in the app's folder; four handles at once; reads and writes
+/// only on their own kind of handle
+TEST_F(Vdac4UsbDrive_Test, CacheNamesAndHandles)
+{
+    ScratchFolder imageFolder("vdac4usb-cachenames");
+    FatSourceImage image = WritableDrive(_drive, imageFolder);
+    ASSERT_TRUE(image.ok()) << image.error;
+    for (const char* bad : {"", "/A", "A//B", "../A", "A/..", ".", "A B", "A\\B", "A/B/C/D/E",
+                            "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456"})
+        EXPECT_FALSE(Vdac4UsbDrive::CacheNameValid(bad)) << bad;
+    for (const char* good : {"A", "a.b.c", "$$$", "...A", "IMAGES/0K3F9QAB.IMG", "A/B/C/D",
+                             "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"})
+        EXPECT_TRUE(Vdac4UsbDrive::CacheNameValid(good)) << good;
+    int file = -1;
+    uint32_t size = 0;
+    EXPECT_EQ(_drive.CacheOpen("DOOM", "../X", true, file, size), Vdac4UsbDrive::kCacheError);
+    EXPECT_EQ(_drive.CacheOpen("TOOLONGAPP", "X", true, file, size), Vdac4UsbDrive::kCacheError);
+
+    int handles[4] = {};
+    for (int i = 0; i < 4; ++i)
+        ASSERT_EQ(_drive.CacheOpen("DOOM", "F" + std::to_string(i), true, handles[i], size), Vdac4UsbDrive::kCacheOk);
+    EXPECT_EQ(_drive.CacheOpenFiles(), 4u);
+    EXPECT_EQ(_drive.CacheOpen("DOOM", "F4", true, file, size), Vdac4UsbDrive::kCacheError) << "no free handle";
+    uint8_t byte = 0;
+    uint32_t got = 0;
+    EXPECT_EQ(_drive.CacheRead(handles[0], 0, &byte, 1, got), Vdac4UsbDrive::kCacheError) << "a write handle";
+    EXPECT_EQ(_drive.CacheClose(handles[0], true), Vdac4UsbDrive::kCacheOk);
+    ASSERT_EQ(_drive.CacheOpen("DOOM", "F0", false, file, size), Vdac4UsbDrive::kCacheOk);
+    EXPECT_EQ(size, 0u);
+    EXPECT_EQ(_drive.CacheWrite(file, &byte, 1), Vdac4UsbDrive::kCacheError) << "a read handle";
+
+    // The app unloads: the writes are not kept
+    _drive.CacheCloseAll();
+    EXPECT_EQ(_drive.CacheOpenFiles(), 0u);
+    std::vector<Vdac4UsbDrive::CacheEntry> list;
+    ASSERT_EQ(_drive.CacheList("DOOM", "", list), Vdac4UsbDrive::kCacheOk);
+    EXPECT_EQ(Names(list), std::vector<std::string>{"F0"});
+}
+
+/// No drive: open and list say not found; another drive closes the handles of the one before
+TEST_F(Vdac4UsbDrive_Test, CacheFollowsTheDrive)
+{
+    int file = -1;
+    uint32_t size = 0;
+    std::vector<Vdac4UsbDrive::CacheEntry> list;
+    EXPECT_EQ(_drive.CacheOpen("DOOM", "A", true, file, size), Vdac4UsbDrive::kCacheNotFound);
+    EXPECT_EQ(_drive.CacheList("DOOM", "", list), Vdac4UsbDrive::kCacheNotFound);
+    EXPECT_EQ(_drive.CacheRemove("DOOM", "A"), Vdac4UsbDrive::kCacheNotFound);
+    ScratchFolder imageFolder("vdac4usb-cachedrive");
+    FatSourceImage image = WritableDrive(_drive, imageFolder);
+    ASSERT_TRUE(image.ok()) << image.error;
+    ASSERT_EQ(_drive.CacheOpen("DOOM", "A", true, file, size), Vdac4UsbDrive::kCacheOk);
+    _drive.Attach(image.disk.get());  // out and in again: a new mount
+    const uint8_t byte = 1;
+    EXPECT_EQ(_drive.CacheWrite(file, &byte, 1), Vdac4UsbDrive::kCacheError);
+    EXPECT_EQ(_drive.CacheOpenFiles(), 0u);
+}
+
+/// A state's handles: a write goes on over its unfinished copy; without that copy it refuses writes and its close
+TEST_F(Vdac4UsbDrive_Test, CacheTableRestores)
+{
+    ScratchFolder imageFolder("vdac4usb-cachestate");
+    FatSourceImage image = WritableDrive(_drive, imageFolder);
+    ASSERT_TRUE(image.ok()) << image.error;
+    const std::string data = Pattern(3'000, 1);
+    const auto* bytes = reinterpret_cast<const uint8_t*>(data.data());
+    int file = -1;
+    uint32_t size = 0;
+    ASSERT_EQ(_drive.CacheOpen("DOOM", "S.CFG", true, file, size), Vdac4UsbDrive::kCacheOk);
+    ASSERT_EQ(_drive.CacheWrite(file, bytes, 1'000), Vdac4UsbDrive::kCacheOk);
+    const std::vector<Vdac4UsbDrive::CacheOpenEntry> table = _drive.CacheTable();
+    ASSERT_EQ(table.size(), 1u);
+    EXPECT_TRUE(table[0].write);
+    EXPECT_EQ(table[0].size, 1'000u);
+
+    Vdac4UsbDrive restored;
+    restored.Attach(image.disk.get());
+    restored.RestoreCache(table);
+    ASSERT_EQ(restored.CacheWrite(table[0].slot, bytes + 1'000, 2'000), Vdac4UsbDrive::kCacheOk);
+    ASSERT_EQ(restored.CacheClose(table[0].slot, true), Vdac4UsbDrive::kCacheOk);
+    int reader = -1;
+    ASSERT_EQ(restored.CacheOpen("DOOM", "S.CFG", false, reader, size), Vdac4UsbDrive::kCacheOk);
+    std::vector<uint8_t> out(3'000);
+    uint32_t got = 0;
+    ASSERT_EQ(restored.CacheRead(reader, 0, out.data(), 3'000, got), Vdac4UsbDrive::kCacheOk);
+    EXPECT_EQ(std::string(out.begin(), out.end()), data);
+
+    // Another drive has no such unfinished copy
+    Vdac4UsbDrive elsewhere;
+    ScratchFolder otherFolder("vdac4usb-cachestate2");
+    FatSourceImage other = WritableDrive(elsewhere, otherFolder);
+    ASSERT_TRUE(other.ok()) << other.error;
+    elsewhere.RestoreCache(table);
+    EXPECT_EQ(elsewhere.CacheOpenFiles(), 1u);
+    EXPECT_EQ(elsewhere.CacheWrite(table[0].slot, bytes, 1), Vdac4UsbDrive::kCacheError);
+    EXPECT_EQ(elsewhere.CacheClose(table[0].slot, true), Vdac4UsbDrive::kCacheError);
+    EXPECT_EQ(elsewhere.CacheOpenFiles(), 0u);
+}

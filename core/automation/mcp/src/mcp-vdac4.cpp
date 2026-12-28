@@ -55,6 +55,12 @@ std::string Vdac4StateText(const Json::Value& reply, size_t logLines)
         out << "\nUSB drive: " << (usb["ready"].asBool() ? "in" : "out") << ", " << usb["reads"].asUInt64()
             << " reads, " << usb["bytes"].asUInt64() / 1024 << " KB in " << usb["ms"].asUInt64() << " ms, failures "
             << usb["failures"].asUInt64() << ", open " << usb["open"].asUInt64();
+    const Json::Value& cache = usb["cache"];
+    if (cache["opens"].asUInt64() != 0 || cache["failures"].asUInt64() != 0)
+        out << "\nApp cache on the drive: " << cache["opens"].asUInt64() << " opens, "
+            << cache["read_bytes"].asUInt64() / 1024 << " KB read, " << cache["write_bytes"].asUInt64() / 1024
+            << " KB written (" << cache["kept"].asUInt64() << " files kept) in " << cache["ms"].asUInt64()
+            << " ms, failures " << cache["failures"].asUInt64() << ", open " << cache["open"].asUInt64();
     if (!esp["last_error"].asString().empty())
         out << "\nESP error: " << esp["last_error"].asString();
     out << "\nApp: ";

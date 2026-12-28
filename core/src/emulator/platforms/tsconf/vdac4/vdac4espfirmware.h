@@ -58,7 +58,7 @@ class Vdac4EspFirmware final : private IVdac4AppHost
 public:
     static constexpr const char* kVersion = "unreal-ng";
     /// SYS_INFO FW: (ZIFI_BUILD_VERSION): the board's form vdac4-A.B.C, then who made it
-    static constexpr const char* kFirmwareVersion = "vdac4-0.1.175-unreal-ng-hle";
+    static constexpr const char* kFirmwareVersion = "vdac4-0.1.193-unreal-ng-hle";
     /// core_store.cpp: cores from the Evo card it keeps track of; tang::kSlotBytes
     static constexpr size_t kEvoCores = 4;
     static constexpr uint32_t kMaxCoreBytes = 1024 * 1024;
@@ -75,6 +75,8 @@ public:
     static constexpr uint32_t kDriveStateMark = 0x31425355;
     /// State: the open files, then the modules on the USB drive ("USB2"; a "USB1" state has no modules)
     static constexpr uint32_t kDriveStateMark2 = 0x32425355;
+    /// "USB3": the same, then the app's cache handles on the drive (0.1.193)
+    static constexpr uint32_t kDriveStateMark3 = 0x33425355;
     /// module_app.cpp kMaxDriveModules: modules marked "on the USB drive" (the oldest mark goes when full)
     static constexpr size_t kMaxDriveModules = 16;
 
@@ -217,6 +219,13 @@ private:
     IVdac4TangLink* Tang() override { return _tang; }
     int DataFile(const std::string& app, const std::string& name, uint16_t& index, uint32_t& size) override;
     int DriveRead(uint8_t file, uint32_t offset, uint8_t* data, uint32_t count, uint32_t& got) override;
+    int CacheReady() override;
+    int CacheOpen(const std::string& app, const std::string& name, int mode, int& handle, uint32_t& size) override;
+    int CacheRead(int handle, uint32_t offset, uint8_t* data, uint32_t count, uint32_t& got) override;
+    int CacheWrite(int handle, const uint8_t* data, uint32_t count) override;
+    int CacheClose(int handle, bool keep) override;
+    int CacheRemove(const std::string& app, const std::string& name) override;
+    int CacheList(const std::string& app, const std::string& dir, std::vector<Vdac4CacheEntry>& out) override;
     int CoreLoad(const std::string& name, uint32_t& version) override;
     int CoreBack() override;
 

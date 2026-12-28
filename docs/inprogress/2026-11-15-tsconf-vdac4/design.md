@@ -380,7 +380,8 @@ Modules (`module_open`, e.g. `OGG.ELF`) use the same loader with `main(3, {name,
 
 ### 8.2 `zm_core_t`
 
-Filled as firmware ABI 1.16 (`size`, `abi_minor = 16`, `firmware = "unreal-ng"`):
+Filled as firmware ABI 1.16 (`size`, `abi_minor = 16`, `firmware = "unreal-ng"`); since 2026-12-27 ABI 1.23,
+`vdac4-0.1.193-unreal-ng-hle` (the later rows: [quake2.md](quake2.md) §2, §8.3, §8.7):
 
 | Group | HLE |
 |---|---|
@@ -393,6 +394,8 @@ Filled as firmware ABI 1.16 (`size`, `abi_minor = 16`, `firmware = "unreal-ng"`)
 | module_open / close, resource / release | §8.1 loader; resources from the module cache |
 | ft_open / write / read / host_cmd / close | `Vdac4Tang`: open = arm, boot to FT, wait for the load, `espHost` on, 1024×768@59 boot sequence (as `ft_host.cpp` `boot1024x768`); writes paced as one LINK burst |
 | core_load / core_back, link_read / write / burst, link_media | `Vdac4Tang` LINK (§5.4); `link_media` sets the media command range |
+| link_burst_dma / link_burst_wait (1.22) | the words in transactions of 256, each from the call's address (+4 a word inside one); the emulated LINK takes them at once, so `ZM_LINK_NOWAIT` changes nothing and the wait answers ZM_OK |
+| data_open / read / close (1.20), cache_* (1.23) | data files from the Evo card or the USB drive ([quake2.md](quake2.md) §8.3); the app's own folder on the USB drive ([quake2.md](quake2.md) §8.7) |
 | app_done, temperature, ui_available, wifi_*, net_*, sock_*, sd_*, sd2_*, handoff | app_done as firmware; temperature 450 (45.0 °C); the rest return ZM_NOT_FOUND / 0 |
 
 **Symbol table.** Union of the three firmware tables (R2 §5), served by an HLE ROM (§8.4).
@@ -549,7 +552,7 @@ emulation thread. The answer is the same JSON tree on every plane:
 |---|---|
 | `tang` | `personality` (`ts`, `loading`, `ft`, `q2`), `armed`, `esp_host`, `ram_g_3mb`, `ft_cfg`, `q2` (the Quake II core, [quake2.md](quake2.md): `frames`, `latched`, `commands`, `words`, `bad_words`, `bad_command`, `mark`, `width`, `height`, `queued`, `busy_ms`, `swap_wait_ms`, `overflows`) |
 | `esp` | `phase` (`off`, `booting`, `running`, `flushing`, `restart_wait`), `ms`, `boots`, `boot_nonce`, `last_step`, `last_error`, `resources`, `clock_restarts`, `clock_offset_us`, `psram_free`, `cores` (held in the BL616 cache: `name`, `size`, `usercode`) |
-| `data` | the app's data files from the Evo card: `files` (`app`, `name`, `size`, `index`), `open`, `reading`, `requests`, `repeats`, `failures`, `bytes`, `longest_ms`; `usb`: the USB drive of slot `usb.esp` (`ready`, `open`, `reads`, `bytes`, `ms`, `failures`; [quake2.md §8.3](quake2.md)) |
+| `data` | the app's data files from the Evo card: `files` (`app`, `name`, `size`, `index`), `open`, `reading`, `requests`, `repeats`, `failures`, `bytes`, `longest_ms`; `usb`: the USB drive of slot `usb.esp` (`ready`, `open`, `reads`, `bytes`, `ms`, `failures`; [quake2.md §8.3](quake2.md)) and `usb.cache`, the app's own folder on it (`open`, `opens`, `reads`, `read_bytes`, `writes`, `write_bytes`, `kept`, `failures`, `ms`; [quake2.md §8.7](quake2.md)) |
 | `app` | `running`, `module`, `name`, `version`, `command_first`, `command_last`, `error` |
 | `link` | `pending_from_z80`, `pending_to_z80`, `send_blocked`, `bad_checksums`, `resyncs`, `dropped_frames` |
 | `packets` | `count`, `recent` (the last 64: `command`, `length`, `ms`) |
