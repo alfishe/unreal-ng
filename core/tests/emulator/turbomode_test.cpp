@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <iterator>
 #include <thread>
 #include <vector>
 
@@ -386,6 +387,75 @@ TEST_F(TurboMode_Test, RenderEveryFrameDrawsEachTurboFrame)
 
     for (size_t i = 1; i < hashes.size(); i++)
         EXPECT_NE(hashes[i], hashes[i - 1]) << "turbo frame " << i << " was not drawn";
+}
+
+TEST_F(TurboMode_Test, DirectRunEndsOnADrawnFrame)
+{
+    // run_frames over MCP / WebAPI in turbo (or while turbo tape warps a load), then a screenshot: the picture must be
+    // the run's last frame, not the last one the decimation let through (up to N frames back, N from the host's speed)
+    _emulator->EnableTurboMode();
+
+    std::vector<uint64_t> hashes{PresentedHash()};
+    const unsigned frameCounts[] = {1, 2, 3, 7};
+    const uint8_t borderColors[] = {2, 4, 1, 6};
+    for (size_t i = 0; i < std::size(frameCounts); i++)
+    {
+        _screen->SetBorderColor(borderColors[i]);
+        _emulator->RunNFrames(frameCounts[i]);
+        hashes.push_back(PresentedHash());
+    }
+    // A T-state run ends inside a frame: the frame it ends in is drawn up to the stop (the live picture)
+    auto liveHash = [&] {
+        FrameSnapshot live;
+        EXPECT_TRUE(_screen->SnapshotLive(live, true, 0));
+        return Fnv1aHash(live.pixels.data(), live.pixels.size());
+    };
+    const uint64_t liveBefore = liveHash();
+    _screen->SetBorderColor(5);
+    _emulator->RunTStates(_context->config.frame + _context->config.frame / 2);
+    const uint64_t liveAfter = liveHash();
+    _emulator->DisableTurboMode();
+
+    for (size_t i = 1; i < hashes.size(); i++)
+        EXPECT_NE(hashes[i], hashes[i - 1]) << "run " << i << " (" << frameCounts[i - 1] << " frames) left an older picture";
+    EXPECT_NE(liveAfter, liveBefore) << "the T-state run's frames were not drawn";
+}
+
+TEST_F(TurboMode_Test, DirectRunDrawsTheSkippedFrameItEndsIn)
+{
+    // A running turbo machine paused inside a skipped frame, then run_frames 1 (MCP's usual "run a bit, look"): the
+    // run ends with that frame, so it is drawn although its start chose to skip it
+    _emulator->EnableTurboMode();
+    RunFramesAndCollectHashes(2);  // the loop's own frames: the one under way now is a skipped one
+    const uint64_t before = PresentedHash();
+    _screen->SetBorderColor(3);
+    _emulator->RunNFrames(1);
+    const uint64_t after = PresentedHash();
+    _emulator->DisableTurboMode();
+
+    EXPECT_NE(after, before) << "the frame the run ended with was not drawn";
+}
+
+TEST_F(TurboMode_Test, DirectRunFramesSkipsTheFramesNobodySees)
+{
+    // The other side: a long run_frames in turbo (boot-bound tests, warped loads) still draws only the frames it can
+    // end in, plus the decimation's own
+    _emulator->EnableTurboMode();
+    const uint64_t decimation = _mainLoop->GetTurboRenderDecimation();
+    uint64_t frames = 0;
+    uint64_t drawn = 0;
+    _mainLoop->SetFrameEndHook([&](bool rendered) {
+        frames++;
+        drawn += rendered ? 1 : 0;
+    });
+    _emulator->RunNFrames(static_cast<unsigned>(decimation * 2));
+    _mainLoop->SetFrameEndHook(nullptr);
+    _emulator->DisableTurboMode();
+
+    ASSERT_EQ(frames, decimation * 2);
+    // Two decimation frames and the run's last frame (one of them when they meet), not every frame
+    EXPECT_GE(drawn, 2u);
+    EXPECT_LE(drawn, 3u) << "a " << frames << "-frame turbo run drew " << drawn << " frames";
 }
 
 // ---------------------------------------------------------------------------

@@ -81,6 +81,13 @@ per frame is unchanged; every other mode is unaffected. Measured: core frame cos
 static-logger debug line was aligned with the gated `MLOGDEBUG` path — design r5) — see
 `docs/inprogress/2026-09-04-turbo-tape-loading/design.md` r4–r5.
 
+A **direct run** (run_frames, run_tstates, steps, run_to_*: `Emulator::DirectStepScope`) draws every frame it can
+end in, so a screenshot or the debugger after it shows the run's last frame, not the last one the decimation let
+through (which one would follow the host's speed under adaptive decimation): `run_frames N` draws its last two
+frames, a run whose end is not known in advance (a step, a run to a point, a T-state run) draws all of them. A frame
+a pause interrupted while it was skipped is drawn from the run's start when the run can end in it
+(`MainLoop::SetDirectRunDrawFrom`). TTD replay passes keep the decimation.
+
 **Audio Options**:
 - `turbo_mode_audio = false`: No audio generation (silent)
 - `turbo_mode_audio = true`: Audio generation continues (high pitch)
