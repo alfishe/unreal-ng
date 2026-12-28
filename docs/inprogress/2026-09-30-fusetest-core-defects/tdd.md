@@ -37,8 +37,10 @@ neither tests it once, as before. `PortDecoder_Spectrum128` (the 128K and the gr
 `reset()`: a port in its #7FFD decode goes through `Port_7FFD_Out` with the value's bits 0-5, which already ignores
 everything while the lock bit is set. The +2A / +3 decoder does not set it.
 
-`IsPort_7FFD` keeps its A2 term (A15 = 0, A2 = 1, A1 = 0). The HAL decodes A15 and A1 only; A2 was added so the
-SounDrive ports (#F1 / #F9, A2 = 0) do not page. It applies to reads and writes alike.
+`IsPort_7FFD` decodes A15 = 0 and A1 = 0 only, as the HAL (2026-12-27; it used to keep an A2 = 1 term so the
+SounDrive ports #F1 / #F9 would not page, card or not). A fitted self-decoding card that claims an address of the
+decode (SounDrive mode 2) takes the cycle instead, reads and writes alike: the card changes the base decode only while
+it is fitted. The MiSTer core's sweep agrees (`testdata/ports/mister-zx-spectrum-sweep.txt`, `mask=8002`).
 
 The grey +2's later "fixed HAL" boards (research.md claim 2) are not modeled: every +2 has the bug, as FUSE and the
 early boards.

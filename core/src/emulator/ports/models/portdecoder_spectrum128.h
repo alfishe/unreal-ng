@@ -62,9 +62,11 @@ public:
 public:
     bool IsPort_FE(uint16_t port);
 
-    /// The #7FFD decode: A15 = 0, A2 = 1, A1 = 0 (A2 keeps the SounDrive ports #F1 / #F9 out)
-    static constexpr uint16_t kPort7FFDMask = 0b1000'0000'0000'0110;
-    static constexpr uint16_t kPort7FFDMatch = 0b0000'0000'0000'0100;
+    /// The #7FFD decode: A15 = 0, A1 = 0 (the HAL10H8's BANK term, a PAL readout). A fitted self-decoding card that
+    /// claims an address of it (SounDrive mode 2: #F1 / #F9) takes the cycle instead: the card changes the base
+    /// decode only while it is fitted
+    static constexpr uint16_t kPort7FFDMask = 0b1000'0000'0000'0010;
+    static constexpr uint16_t kPort7FFDMatch = 0b0000'0000'0000'0000;
     bool IsPort_7FFD(uint16_t port);
 
     bool IsPort_BFFD(uint16_t port);
