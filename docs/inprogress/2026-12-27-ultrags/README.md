@@ -58,8 +58,9 @@ replaced by a port adapter.
 - **Determinism**: `dispatch` and `render` (128 frames = 2.67 ms) are scheduled from emulated time only.
 - **ISA card** `[ISA] Slot1|Slot2 = ULTRAGS` (`UltraGsBase=`, `UltraGsAlias=`), following the Wild Sound card:
   I/O cycles, side-effect-free peeks, RESET DRV, the config ports.
-- **Coexistence**: the default stays `Slot1=ZXBUS` with NeoGS. UltraGS may sit in the other slot (replacing the
-  NE2000) or replace the adapter. Patefon picks a card with `/SLOT`.
+- **Coexistence**: the default stays `Slot1=ZXBUS` with NeoGS. UltraGS replaces the adapter in slot 1: the
+  General Sound family belongs to one slot ([the rule](../../features/sprinter-slots.md#which-sound-card-goes-in-which-slot)).
+  The other slot is accepted too, for comparing cards. Patefon picks a card with `/SLOT`.
 - **Audio**: a new mixer source (48 kHz stereo, resampled), capture source (`ug`), multitrack name. OPL2 is in the same source: the firmware mixes it into its own output.
 - **TTD**: a new region id `ultrags.psram` (dirty pages), the card state in the `SprinterIsa` blob; `PeripheralId` stays frozen.
 - **Not reused**: `SoundChip_GeneralSound`. UltraGS has no GS Z80, so the GS debugger does not apply to it.

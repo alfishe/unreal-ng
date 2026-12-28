@@ -69,6 +69,37 @@ ay-socket = tsfm      ; TurboSound FM
 ay-socket = none      ; no AY
 ```
 
+## Which sound card goes in which slot
+
+Give each kind of sound one card. Two slots have separate port windows, so two cards never clash on the bus, and the
+emulator accepts every pair. But when both can do the same job, a program takes the one it finds first and the
+other stays silent or plays unasked.
+
+| Slot | Family | Cards |
+|---|---|---|
+| ISA slot 1 | samples and tracker music, the General Sound command set | `ZXBUS` with `neogs`, `gs` or `gs-lw`, **or** `ULTRAGS` |
+| ISA slot 2 | anything else | `NE2000` (shipped) and the other cards of [`[ISA]`](#isa-cards-isa) |
+
+Ultra GS replaces a General Sound, it does not add to one. What each can do:
+
+| | `gs` | `neogs` | `ULTRAGS` |
+|---|---|---|---|
+| General Sound music and effect commands | yes | yes | yes |
+| Program's own Z80 code, direct DAC output, Covox commands (`#01-#07`, `#10-#1F`) | yes | yes | no: GS error `#01` |
+| MOD with 4 channels | yes | yes | yes |
+| MOD with up to 32 channels, S3M by the card itself | no | no | yes |
+| PCM and IMA ADPCM files, streaming | no | no | yes |
+| MP3 decoder, SD card | no | yes | no |
+| FM | no | no | OPL2, 9 voices, `#388` / `#389` |
+| Memory | 128 KB to 2 MB | 2 or 4 MB | 8 MB |
+
+- Programs written for a General Sound look at `#B3` / `#BB`. Ultra GS answers there only with `SlotNGsAlias=1`; without
+  it they report no card.
+- `gs-lw` plays modules without the card's Z80, so it does not run a program's own code either.
+- FM follows the same rule: one FM synthesizer. On this machine only Ultra GS has one, because the adapter takes no
+  MoonSound. A build of the machine that has a MoonSound (an FPGA core) keeps it in slot 2 and gives it the FM; the
+  OPL2 of an Ultra GS in slot 1 is then left out.
+
 ## ISA slot 1 with the ZX-bus adapter: General Sound cards
 
 The program reaches the card through ISA slot 1 (window 3, page `#D4`): ISA I/O `#xxB3` / `#xxBB` / `#xx33` are
@@ -233,13 +264,16 @@ code to a General Sound need `gs` or `neogs`). The emulator runs the card's own 
 ```ini
 [ISA]
 Slot1=ULTRAGS
+Slot1GsAlias=1                       ; also answer on #B3 / #BB, for programs written for a General Sound
 ```
 
-Or keep the NeoGS and add it in the other slot: `Slot2=ULTRAGS` (instead of the NE2000). The Patefon player picks a
-card with `/SLOT:0|1`. S3M files must fit the firmware's profile: a non-zero "special" pointer in the header or a
-`Y` (panbrello) effect is refused, as on the real card. The mixer row is `Ultra GS` (capture source `ug`), the state
-report `ultrags` (CLI), `ultrags_state` (Lua / Python), `audio_ultrags` (MCP),
-`/state/audio/ultrags` (WebAPI). Design: [docs/inprogress/2026-12-27-ultrags/](../inprogress/2026-12-27-ultrags/README.md).
+It takes the place of the adapter and its NeoGS: leave out the `isa.1` lines of `[SLOTS]`. `Slot2=ULTRAGS` beside a
+NeoGS works too and is meant for comparing the two; see [which card goes in which
+slot](#which-sound-card-goes-in-which-slot). The Patefon player picks a card with `/SLOT:0|1`. S3M files must fit the
+firmware's profile: a non-zero "special" pointer in the header or a `Y` (panbrello) effect is refused, as on the real
+card. The mixer row is `Ultra GS` (capture source `ug`), the state report `ultrags` (CLI), `ultrags_state` (Lua /
+Python), `audio_ultrags` (MCP), `/state/audio/ultrags` (WebAPI). Design:
+[docs/inprogress/2026-12-27-ultrags/](../inprogress/2026-12-27-ultrags/README.md).
 
 ## At creation, without editing the file
 

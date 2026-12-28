@@ -121,6 +121,11 @@ Two ways; neither has been tried.
 2. **A rewrite in HDL** (mixer in logic, parser and sequencer elsewhere). Far more work, and the behaviour must
    then be checked against the firmware.
 
+**Slots.** Such a core chooses General Sound or UltraGS in slot 1 and keeps slot 2 for a MoonSound, so that no two
+cards offer the same thing ([the rule](../../features/sprinter-slots.md#which-sound-card-goes-in-which-slot)). There
+is one FM synthesizer: the MoonSound's when it is fitted, else it serves as the OPL2 of UltraGS. When it is not
+UltraGS's, `#388` does not answer and the `CAPS` reply leaves out the OPL2 bit (bit 13 of `features`).
+
 For a check against this emulator: the upstream programs `UGCFG`, `UGTEST` and `UGOPL`
 (`host/sprinter/ultrags` of the source tree), the Patefon player, and `UltraGsCard_Test` in
 `core/tests/emulator/sound/ultrags/`.
