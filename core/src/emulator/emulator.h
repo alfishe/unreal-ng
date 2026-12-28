@@ -295,8 +295,11 @@ private:
     class DirectStepScope
     {
     public:
-        /// `tag`: the command as the user knows it ("run_frames"): a pause queued behind it names it
-        DirectStepScope(Emulator& emulator, const char* tag);
+        /// `tag`: the command as the user knows it ("run_frames"): a pause queued behind it names it.
+        /// `endsAfterFrames`: the run ends that many frames ahead (run_frames N), so turbo decimation may skip the
+        /// frames before its last two; 0: it ends where nobody knows yet (a step, a run to a point), every frame is
+        /// drawn (MainLoop::SetDirectRunDrawFrom: a screenshot after the run shows its last frame)
+        DirectStepScope(Emulator& emulator, const char* tag, unsigned endsAfterFrames = 0);
         ~DirectStepScope();
         DirectStepScope(const DirectStepScope&) = delete;
         DirectStepScope& operator=(const DirectStepScope&) = delete;

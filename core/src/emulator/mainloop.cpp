@@ -644,25 +644,11 @@ void MainLoop::OnFrameStart()
 #endif
         const bool decimate = config.turbo_mode && !_renderEveryFrame;
         UpdateTurboRenderDecimation(decimate, config);  // not in turbo or not decimating: no wall-clock sample
-        _renderThisFrame = !decimate || recording || (_state->frame_counter % _turboRenderDecimation == 0);
-
-        // The screen-side skip follows this frame's decision on every frame start, not only around RunFrame's CPU
-        // cycle: a pause parks the loop inside that cycle, so a skipped turbo frame left the flag set, and the direct
-        // runs that follow (run_frames, steps) drew nothing at all - every later frame was latched with the old
-        // pixels until the machine ran free again
-        _screen->SetTurboRenderSkip(!_renderThisFrame);
-
-        // A rendered frame after skipped ones starts with a stale _prevTstate
-        // (InitFrame does not reset it). DrawPeriod would self-heal through
-        // the wrap-adjust + bounds check but lose the frame's first t-states;
-        // resetting the tracker makes the rendered frame complete from t=0.
-        if (_renderThisFrame && !_lastFrameRendered)
-            _screen->ResetPrevTstate();
-
-        // A screen that catches up on its own events is not drawn after every step, only on the frame's last
-        const bool onEvents = _screen->CatchesUpOnEvents();
-        _stepScreen = _renderThisFrame && !onEvents;
-        _tailScreen = _renderThisFrame && onEvents;
+        // A direct run's frames it can end in are drawn (SetDirectRunDrawFrom); a throwaway TTD replay pass is not
+        const bool directRunEnd = _state->frame_counter >= _directRunDrawFrom && !_context->ttdReplayActive;
+        _renderThisFrame =
+            !decimate || recording || directRunEnd || (_state->frame_counter % _turboRenderDecimation == 0);
+        ApplyRenderDecision();
     }
     /// endregion </Turbo render decimation>
 
@@ -994,6 +980,42 @@ uint64_t MainLoop::ComputeTurboRenderDecimation(double measuredFps, double targe
     if (n >= static_cast<double>(TURBO_RENDER_DECIMATION_MAX))
         return TURBO_RENDER_DECIMATION_MAX;
     return static_cast<uint64_t>(n);
+}
+
+void MainLoop::ApplyRenderDecision()
+{
+    // The screen-side skip follows this frame's decision on every frame start, not only around RunFrame's CPU
+    // cycle: a pause parks the loop inside that cycle, so a skipped turbo frame left the flag set, and the direct
+    // runs that follow (run_frames, steps) drew nothing at all - every later frame was latched with the old
+    // pixels until the machine ran free again
+    _screen->SetTurboRenderSkip(!_renderThisFrame);
+
+    // A rendered frame after skipped ones starts with a stale _prevTstate
+    // (InitFrame does not reset it). DrawPeriod would self-heal through
+    // the wrap-adjust + bounds check but lose the frame's first t-states;
+    // resetting the tracker makes the rendered frame complete from t=0.
+    if (_renderThisFrame && !_lastFrameRendered)
+        _screen->ResetPrevTstate();
+
+    // A screen that catches up on its own events is not drawn after every step, only on the frame's last
+    const bool onEvents = _screen->CatchesUpOnEvents();
+    _stepScreen = _renderThisFrame && !onEvents;
+    _tailScreen = _renderThisFrame && onEvents;
+}
+
+void MainLoop::SetDirectRunDrawFrom(uint64_t frame)
+{
+    _directRunDrawFrom = frame;
+    if (frame == kNoDirectRun || _renderThisFrame || !_state || !_screen || _context->ttdReplayActive ||
+        _state->frame_counter < frame)
+        return;
+
+    // The frame under way was skipped (a pause parked a running turbo machine inside it) and the run can end in it
+    // (run_frames 1, a step): it is drawn from here on. Its part before the stop is drawn at once with what the
+    // machine shows now (the beam tracker restarts at the frame's top); a frame of the decimation is drawn whole
+    _renderThisFrame = true;
+    _lastFrameRendered = false;  // ApplyRenderDecision: the beam tracker restarts
+    ApplyRenderDecision();
 }
 
 void MainLoop::UpdateTurboRenderDecimation(bool turboMode, const CONFIG& config)
