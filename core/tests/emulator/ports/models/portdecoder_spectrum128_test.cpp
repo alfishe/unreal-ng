@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include "_helpers/emulatortesthelper.h"
 #include "_helpers/soundcardscope.h"
 
 #include "emulator/cpu/core.h"
@@ -107,6 +108,55 @@ TEST_P(PortDecoderSpectrum128_Test, BFFDReadDoesNotReadTheAyRegister)
     EXPECT_EQ(_context->pPortDecoder->DecodePortIn(0xFFFD, 0x8000), 0x55) << "the register was written";
     _context->pPortDecoder->DecodePortIn(0xBFFD, 0x8000);
     EXPECT_FALSE(_context->pPortDecoder->WasLastPortDecoded()) << "nothing drives the bus: the floating bus";
+}
+
+/// The HAL10H8 decodes #7FFD on A15 = 0 and A1 = 0 alone (BANK = /A15 * /A1 * /IORQ * (/RD + /WR), a PAL readout), so
+/// an address with A2 = 0 such as #3FF9 or #00F8 pages memory too, written or read. A fitted SounDrive in mode 2 owns
+/// #F1 / #F9 and takes those cycles instead: the card changes the base decode only while it is fitted. The decoder
+/// qualified #7FFD with A2 = 1 on every 128K, card or not
+TEST(PortDecoderSpectrum128Machine_Test, The7FFDDecodeIgnoresA2UnlessASoundriveTakesTheAddress)
+{
+    for (const char* model : {"128K", "PLUS2"})
+    {
+        for (uint8_t soundrive : {uint8_t{0}, uint8_t{1}})
+        {
+            SCOPED_TRACE(testing::Message() << model << ", SounDrive " << int(soundrive));
+            Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator(
+                model, LoggerLevel::LogError, RamPowerOn::Zero, [&](CONFIG& config) {
+                    config.sound.sd = soundrive;
+                    config.sound.sdMode = 0;
+                    config.ide_scheme = IDE_NONE;
+                    config.floatbus = 1;
+                });
+            ASSERT_NE(emulator, nullptr);
+            EmulatorContext* context = emulator->GetContext();
+            PortDecoder* ports = context->pPortDecoder;
+            ASSERT_NE(ports, nullptr);
+            ASSERT_EQ(context->config.sound.sd, soundrive);
+
+            ports->DecodePortOut(0x7FFD, 0x10, 0x0000);
+            ASSERT_EQ(context->emulatorState.p7FFD, 0x10);
+
+            ports->DecodePortOut(0x3FF9, 0x13, 0x0000);  // OUT (#F9),A with A = #3F: the SounDrive's right channel A
+            EXPECT_EQ(context->emulatorState.p7FFD, soundrive ? 0x10 : 0x13);
+
+            ports->DecodePortOut(0x00F8, 0x14, 0x0000);  // no card answers #F8: the board's #7FFD
+            EXPECT_EQ(context->emulatorState.p7FFD, 0x14);
+
+            // A read clocks the latch the same way (the border's floating bus, #FF, six bits): IN A,(C) from #00F1
+            Z80* z80 = context->pCore->GetZ80();
+            context->pMemory->DirectWriteToZ80Memory(0x8000, 0xED);
+            context->pMemory->DirectWriteToZ80Memory(0x8001, 0x78);
+            z80->pc = 0x8000;
+            z80->bc = 0x00F1;
+            z80->iff1 = 0;
+            z80->t = 100;
+            z80->Z80Step();
+            EXPECT_EQ(context->emulatorState.p7FFD, soundrive ? 0x14 : 0x3F);
+
+            EmulatorTestHelper::CleanupEmulator(emulator);
+        }
+    }
 }
 
 INSTANTIATE_TEST_SUITE_P(Models, PortDecoderSpectrum128_Test, ::testing::Values("128k", "PLUS2"));

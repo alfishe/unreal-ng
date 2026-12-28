@@ -74,9 +74,6 @@ const char* const kEvenAyAddresses =
     "an even address of the AY decode (#FFFC, #BFFC: A15 = 1, A1 = 0, A0 = 0) reaches the AY only; the core writes the "
     "ULA too (its ULA port takes every write with A0 = 0, as UnrealSpeccy io.cpp): open, the owner's question on the "
     "order of the AY and #FE";
-const char* const kSpectrum128A2 =
-    "the 128K decoder qualifies #7FFD with A2 = 1 (kept for the SounDrive ports #F1 / #F9); the core decodes A15 and A1 "
-    "only: open, to be checked against the 128K hardware before changing";
 const char* const kEff7 =
     "#EFF7: ours the low byte #F7, the core A15..A12 = 1110 and A3 = 0, the Pentagon 1024SL article A3 and A12: open, "
     "the board's decode to be researched";
@@ -89,7 +86,6 @@ const KnownDifference kKnownDifferences[] = {
     {"p1024", "FE", "irregular 24576", kEvenAyAddresses},
     {"128k", "FE", "irregular 24576", kEvenAyAddresses},
     {"plus3", "FE", "irregular 24576", kEvenAyAddresses},
-    {"128k", "7FFD", "8006/0004", kSpectrum128A2},
     {"p1024", "EFF7", "00FF/00F7", kEff7},
     {"scorpion", "7FFD", "C027/4025", kScorpion},
     {"scorpion", "1FFD", "C027/0025", kScorpion},

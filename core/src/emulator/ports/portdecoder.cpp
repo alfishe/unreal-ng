@@ -733,8 +733,8 @@ std::vector<PortMapEntry> PortDecoder::getPortMapEntries() const
     {
         case MM_SPECTRUM128:
         case MM_PLUS2:
-            // IsPort_7FFD: A15=0, A2=1, A1=0 (bit 2 qualifier excludes SOUNDRIVE #F1/#F9)
-            entries.push_back({0x7FFD, 0x8006, 0x0004, "Memory paging (RAM bank, shadow screen, ROM)", nullptr,
+            // IsPort_7FFD: A15=0, A1=0 (the HAL10H8; a fitted SounDrive takes its #F1/#F9)
+            entries.push_back({0x7FFD, 0x8002, 0x0000, "Memory paging (RAM bank, shadow screen, ROM)", nullptr,
                                Tags(PortTag::Memory) | PortTag::Rom | PortTag::Screen, PagingLatch::P7FFD});
             break;
         case MM_PLUS3:

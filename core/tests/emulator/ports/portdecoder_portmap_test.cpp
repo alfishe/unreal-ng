@@ -102,8 +102,8 @@ TEST_F(PortDecoder_PortMap_Test, Spectrum128_PagingRowMatchesDecodeEquation)
     const std::vector<PortMapEntry> entries = decoder.getPortMapEntries();
     const PortMapEntry* paging = FindEntry(entries, 0x7FFD);
     ASSERT_NE(paging, nullptr);
-    EXPECT_EQ(paging->mask, 0x8006);
-    EXPECT_EQ(paging->match, 0x0004);
+    EXPECT_EQ(paging->mask, 0x8002);   // A15 = 0, A1 = 0: the HAL10H8
+    EXPECT_EQ(paging->match, 0x0000);
 }
 
 TEST_F(PortDecoder_PortMap_Test, Plus3_BothPagingLatchesListed)

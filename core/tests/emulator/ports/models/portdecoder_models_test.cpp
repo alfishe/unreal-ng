@@ -97,12 +97,12 @@ class PortDecoder_Scorpion256_Test : public PortDecoderModelFixture<PortDecoder_
 
 /// region <ZX-Spectrum 128k>
 
-// Port #7FFD - sensitivity 0xxxxxxx xxxxx10x; equation /IORQ /WR /A15 A2 /A1.
-// A2=1 is required to avoid clashing with the SOUNDRIVE ports (#F1/#F9 have A2=0).
+// Port #7FFD - sensitivity 0xxxxxxx xxxxxx0x; equation /IORQ (/RD + /WR) /A15 /A1 (the HAL10H8, a PAL readout).
+// A fitted SounDrive takes its #F1/#F9 (A2 = 0) in DecodePortOut, not in this equation
 TEST_F(PortDecoder_Spectrum128_Test, IsPort_7FFD)
 {
     ExpectDecodeMatchesEquation(
-        "#7FFD", [this](uint16_t port) { return _portDecoder->IsPort_7FFD(port); }, {0b1000'0000'0000'0110, 0b0000'0000'0000'0100});
+        "#7FFD", [this](uint16_t port) { return _portDecoder->IsPort_7FFD(port); }, {0b1000'0000'0000'0010, 0b0000'0000'0000'0000});
 }
 
 /// endregion </ZX-Spectrum 128k>

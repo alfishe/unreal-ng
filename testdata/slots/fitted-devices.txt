@@ -380,7 +380,7 @@ port 005F FFFF/005F Beta128 FDC sector
 port 007F FFFF/007F Beta128 FDC data
 port 00FE 0001/0000 Keyboard / Beeper / Border / MIC+EAR
 port 00FF 00FF/00FF Beta128 system register
-port 7FFD 8006/0004 Memory paging (RAM bank, shadow screen, ROM)
+port 7FFD 8002/0000 Memory paging (RAM bank, shadow screen, ROM)
 port BFFD C002/8000 AY / TurboSound data
 port FADF 023F/021F Kempston mouse buttons (+ wheel)
 port FBDF 023F/021F Kempston mouse X axis
@@ -400,7 +400,7 @@ port 005F FFFF/005F Beta128 FDC sector
 port 007F FFFF/007F Beta128 FDC data
 port 00FE 0001/0000 Keyboard / Beeper / Border / MIC+EAR
 port 00FF 00FF/00FF Beta128 system register
-port 7FFD 8006/0004 Memory paging (RAM bank, shadow screen, ROM)
+port 7FFD 8002/0000 Memory paging (RAM bank, shadow screen, ROM)
 port BFFD C002/8000 AY / TurboSound data
 port FADF 023F/021F Kempston mouse buttons (+ wheel)
 port FBDF 023F/021F Kempston mouse X axis

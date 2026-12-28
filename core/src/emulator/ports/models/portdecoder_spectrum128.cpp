@@ -72,7 +72,10 @@ void PortDecoder_Spectrum128::reset()
 
 void PortDecoder_Spectrum128::OnReadCycle(uint16_t port, uint8_t value)
 {
-    (void)port;  // the Z80 matched the #7FFD decode
+    // The Z80 matched the #7FFD decode. A fitted self-decoding card that claims the address (SounDrive mode 2:
+    // #F1 / #F9) keeps the base decode out of its cycles, reads as writes (DecodePortOut)
+    if (_selfDecodingClaims.IsClaimed(port))
+        return;
     // The 74LS174 holds bits 0-5; Port_7FFD_Out ignores the write while the lock bit is set
     Port_7FFD_Out(port, static_cast<uint8_t>(value & 0x3F), _context->pCore->GetZ80()->m1_pc);
 }
@@ -205,7 +208,14 @@ void PortDecoder_Spectrum128::DecodePortOut(uint16_t port, uint8_t value, uint16
     //    ZX Spectrum 128 / +2
     //    port: #7FFD
     bool isPort_7FFD = IsPort_7FFD(port);
-    if (isPort_7FFD)
+    // A fitted self-decoding card (SounDrive mode 2: #F1 / #F9) that claims an address of the #7FFD decode takes the
+    // write: the card changes the base decode only while it is fitted
+    if (isPort_7FFD && DispatchSelfDecodingOut(port, value))
+    {
+        disp.decodedPort = port;
+        disp.decodeRuleIndex = PortTraceRule::kNoMatch;
+    }
+    else if (isPort_7FFD)
     {
         Port_7FFD_Out(port, value, pc);
         // The ULA decodes A0 alone: an even address of the #7FFD decode (#7FFC) is its write too
@@ -303,14 +313,15 @@ bool PortDecoder_Spectrum128::IsPort_7FFD(uint16_t port)
 {
     //    ZX Spectrum 128 / +2A
     //    Port: #7FFD
-    //    Match pattern: 0xxxxxxx xxxxx10x  (A15=0, A2=1, A1=0)
+    //    Match pattern: 0xxxxxxx xxxxxx0x  (A15=0, A1=0)
     //    Full pattern:  01111111 11111101
-    //    The additional memory features of the 128K/+2 are controlled to by writes to port 0x7ffd.
-    //    As normal on Sinclair hardware, the port address is in fact only partially decoded.
-    //    Mask includes bit2=1 to avoid conflict with SOUNDRIVE ports F1/F9 which have bit2=0.
+    //    The additional memory features of the 128K/+2 are controlled by writes to port 0x7ffd.
+    //    As normal on Sinclair hardware, the port address is in fact only partially decoded: the HAL10H8's BANK
+    //    term is /A15 * /A1 * /IORQ * (/RD + /WR) (PAL readout, research.md claim 2). A fitted SounDrive in mode 2
+    //    (#F1/#F9, also A15=0 A1=0) takes those cycles itself: see DecodePortOut and OnReadCycle
     static const uint16_t port_7FFD_full    = 0b0111'1111'1111'1101;
-    static const uint16_t port_7FFD_mask    = kPort7FFDMask;   // A15, A2, A1
-    static const uint16_t port_7FFD_match   = kPort7FFDMatch;  // A15=0, A2=1, A1=0
+    static const uint16_t port_7FFD_mask    = kPort7FFDMask;   // A15, A1
+    static const uint16_t port_7FFD_match   = kPort7FFDMatch;  // A15=0, A1=0
 
     // Compile-time check
     static_assert((port_7FFD_full & port_7FFD_mask) == port_7FFD_match && "Mask pattern incorrect");
