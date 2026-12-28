@@ -183,6 +183,27 @@ checklist of spec §9). Benchmarks (`-DEVE_BUILD_BENCHMARKS=ON`, `./build/eve-be
 an R-Type-like 1024x768 frame takes about 5.5 ms with drawing and 3.4 us without on an
 Apple M1 Ultra.
 
+### The gate
+
+`tools/gate/gate.sh` is the full check of a build, run before every commit on each platform (macOS with Clang, Linux
+with GCC and Clang, Windows with MSVC under MSYS2 bash): every test, the tests shuffled side by side, random command
+streams against the firmware reference in every timing mode, the touch generators, six game captures replayed on the
+caller's thread and on the renderer, and the `eve-replay` `--png`, `--display-log` and `--hazards` checks. A missing
+input or any failed step is a failure (`GATE FAIL: ...`, exit code = the number of failures). It needs
+`EVE_ROM_PATH`, `EVE_FIRMWARE_DIR`, `EVE_CAPTURES` (the six `.evr` captures), `EVE_BUILD` (default `build-rel`) and
+Python 3 with Pillow (`PYTHON`). `tools/gate/sanitize.sh [cc c++]` runs the tests and two replays under
+AddressSanitizer and UndefinedBehaviorSanitizer (Linux, macOS); its suppressions cover vendored code only.
+
+```sh
+tools/gate/gate.sh                                     # macOS / Linux
+EVE_BUILD=$PWD/build-clang tools/gate/gate.sh           # another build
+tools/gate/sanitize.sh gcc g++
+```
+
+On Windows (MSVC build with Ninja in `build-rel`): `C:\msys64\usr\bin\env.exe MSYSTEM=MSYS /usr/bin/bash -l -c
+"cd <checkout> && tools/gate/gate.sh"`, with the paths in the environment as `R:/...` style and `PYTHON` set to the
+Windows Python.
+
 ## Replaying a bus capture: `eve-replay`
 
 A host can capture everything on the chip's bus into an `.evr` stream: every chip select

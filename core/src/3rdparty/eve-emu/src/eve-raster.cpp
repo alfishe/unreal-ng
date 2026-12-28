@@ -17,9 +17,11 @@ namespace EveLib
 namespace
 {
 
-// Reach of a shape beyond its radius, 1/16 pixel: the table's reach plus a margin for the
-// rounded-down foot of SegmentDistance (the table decides the alpha).
-constexpr double kSpanMargin = 2;
+// Reach of a shape beyond its radius, 1/16 pixel: the table's reach plus a margin for the foot of SegmentDistance,
+// which puts a pixel up to about 2.3 closer than it is for segments up to 2^15 (2048 pixels; longer ones wrap the
+// unit's 32-bit products): the vendor's emulator draws such a pixel past radius + 14 (testdata/golden/
+// probe-line-edge-*). The table decides the alpha.
+constexpr double kSpanMargin = 3;
 constexpr double kHalfRamp = kAntialiasReach + kSpanMargin;
 constexpr uint32_t kRedShift = 16, kGreenShift = 8;
 
@@ -310,6 +312,57 @@ uint32_t SegmentDistance(const SegmentUnit& u, int32_t px, int32_t py)
     return distance2 > 0 ? IntSqrt(static_cast<uint64_t>(distance2)) : 0;
 }
 
+// a * b as 128 bits (high, low)
+void Multiply128(uint64_t a, uint64_t b, uint64_t& high, uint64_t& low)
+{
+    constexpr uint64_t kLow32 = 0xFFFFFFFFu;
+    constexpr uint32_t kHalfBits = 32;
+    const uint64_t ll = (a & kLow32) * (b & kLow32), lh = (a & kLow32) * (b >> kHalfBits);
+    const uint64_t hl = (a >> kHalfBits) * (b & kLow32), hh = (a >> kHalfBits) * (b >> kHalfBits);
+    const uint64_t middle = (ll >> kHalfBits) + (lh & kLow32) + (hl & kLow32);
+    low = (middle << kHalfBits) | (ll & kLow32);
+    high = hh + (lh >> kHalfBits) + (hl >> kHalfBits) + (middle >> kHalfBits);
+}
+
+// a * a <= b * c, exactly
+bool SquareAtMost(uint64_t a, uint64_t b, uint64_t c)
+{
+    uint64_t squareHigh = 0, squareLow = 0, productHigh = 0, productLow = 0;
+    Multiply128(a, a, squareHigh, squareLow);
+    Multiply128(b, c, productHigh, productLow);
+    return squareHigh < productHigh || (squareHigh == productHigh && squareLow <= productLow);
+}
+
+} // namespace
+
+// Whether p lies in the closed capsule of `radius` around the segment ab (1/16 pixel), exactly: the pixels a line visits,
+// on the CPU and on the GPU (eve-gpu.comp InCapsule). Vertices stay below 2^19 in magnitude (VERTEX2F's 15 bits times
+// 16 plus VERTEX_TRANSLATE's 17), so the squares fit 64 bits; the cross product's square takes 128.
+bool InCapsule(int64_t ax, int64_t ay, int64_t bx, int64_t by, int64_t px, int64_t py, int64_t radius)
+{
+    const int64_t dx = bx - ax, dy = by - ay, qx = px - ax, qy = py - ay;
+    const int64_t radius2 = radius * radius;
+    const int64_t dot = qx * dx + qy * dy, length2 = dx * dx + dy * dy;
+    if (dot <= 0 || length2 == 0)
+        return qx * qx + qy * qy <= radius2;
+    if (dot >= length2)
+    {
+        const int64_t ex = px - bx, ey = py - by;
+        return ex * ex + ey * ey <= radius2;
+    }
+    const int64_t cross = qx * dy - qy * dx;
+    return SquareAtMost(static_cast<uint64_t>(cross < 0 ? -cross : cross), static_cast<uint64_t>(radius2),
+                        static_cast<uint64_t>(length2));
+}
+
+int64_t LineVisitRadius(uint32_t lineWidth)
+{
+    return static_cast<int64_t>(lineWidth) + static_cast<int64_t>(kHalfRamp);
+}
+
+namespace
+{
+
 // The x interval of a horizontal line y inside a capsule (segment ab, radius r).
 bool CapsuleInterval(double y, double ax, double ay, double bx, double by, double r, double& left, double& right)
 {
@@ -420,16 +473,31 @@ void DrawPoint(LineRun& run, const Vertex& v)
 template <LineMode Mode>
 void DrawLine(LineRun& run, const Vertex& a, const Vertex& b)
 {
-    const double r = run.ctx.lineWidth;
+    const int64_t radius = LineVisitRadius(run.ctx.lineWidth);
     const double y = PixelCenter(static_cast<int32_t>(run.y));
     double left = 0, right = 0;
-    if (!CapsuleInterval(y, a.x, a.y, b.x, b.y, r + kHalfRamp, left, right))
+    if (!CapsuleInterval(y, a.x, a.y, b.x, b.y, static_cast<double>(radius), left, right))
         return;
-    int32_t first = 0, last = 0;
-    if (!PixelRange(run, left, right, first, last))
+    const int32_t iy = static_cast<int32_t>(y);
+    // The pixels whose centres the interval holds, each end settled on the exact test (the interval is within a pixel of
+    // it): the same pixels as the GPU's
+    const auto inside = [&](int32_t x) {
+        return InCapsule(a.x, a.y, b.x, b.y, static_cast<int64_t>(PixelCenter(x)), iy, radius);
+    };
+    int32_t first = static_cast<int32_t>(std::ceil((left - kPixelCenter) / kSubpixel));
+    int32_t last = static_cast<int32_t>(std::floor((right - kPixelCenter) / kSubpixel)); // inclusive
+    while (inside(first - 1))
+        --first;
+    while (inside(last + 1))
+        ++last;
+    while (first <= last && !inside(first))
+        ++first;
+    while (last >= first && !inside(last))
+        --last;
+    ++last;
+    if (first >= last || !ScissorSpan(run, first, last))
         return;
     CountFill(run, first, last);
-    const int32_t iy = static_cast<int32_t>(y);
     const SegmentUnit unit = MakeSegmentUnit(a.x, a.y, b.x, b.y);
     ShadeCoveredRow<Mode>(run, first, last, [&](int32_t x) {
         return Coverage(run.ctx.lineWidth, SegmentDistance(unit, static_cast<int32_t>(PixelCenter(x)), iy));

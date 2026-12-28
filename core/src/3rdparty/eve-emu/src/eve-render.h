@@ -350,6 +350,10 @@ inline uint32_t HandleLayoutHeight(const BitmapHandle& h)
 // How far a point, line or rectangle of this radius (POINT_SIZE / LINE_WIDTH, 1/16 pixel)
 // can reach beyond its vertices, 1/16 pixel, rounded up: lines farther away are not drawn
 int64_t ShapeReach(uint32_t radius);
+// Whether p lies in the closed capsule of `radius` around the segment ab (1/16 pixel), exactly (eve-raster.cpp), and the
+// radius a line of LINE_WIDTH `lineWidth` visits: the pixels a line may change
+bool InCapsule(int64_t ax, int64_t ay, int64_t bx, int64_t by, int64_t px, int64_t py, int64_t radius);
+int64_t LineVisitRadius(uint32_t lineWidth);
 
 template <LineMode Mode>
 void DrawPoint(LineRun& run, const Vertex& v);

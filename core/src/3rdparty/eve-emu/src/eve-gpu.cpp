@@ -377,7 +377,6 @@ struct GpuContext
 constexpr uint32_t kStepClear = 1;
 constexpr uint32_t kStepTransparentKeeps = 2; // a pixel of alpha 0 changes nothing (TransparentKeeps)
 constexpr uint32_t kColumnShift = 16;
-constexpr int32_t kShapeMargin = 17; // eve-raster.cpp: a shape reaches its radius + kHalfRamp (16), rounded up
 constexpr uint32_t kBitsPerByte = 8, kTextCell = 8;
 constexpr uint32_t kPrimitiveShift = 8, kClearMaskShift = 16;
 constexpr uint32_t kFilterShift = 8, kWrapXShift = 16, kWrapYShift = 24;
@@ -486,7 +485,7 @@ void Pack(const LinePlan& plan, uint32_t width, PackedWalk& out)
     out.heads.clear();
     out.steps.clear();
     out.contexts.clear();
-    std::fill(out.reads.begin(), out.reads.end(), 0);
+    std::fill(out.reads.begin(), out.reads.end(), uint8_t{0});
     out.stepReads.clear();
     // The handles as the walk changes them: the ROM font handles a text step reads are those set by the steps before it
     BitmapHandle handles[kHandleCount];
@@ -519,8 +518,8 @@ void Pack(const LinePlan& plan, uint32_t width, PackedWalk& out)
             first = std::max(first, CeilDiv16(lo - kPixelCenter));
             last = std::min(last, FloorDiv16(hi - kPixelCenter) + 1);
         };
-        const int64_t pointReach = static_cast<int64_t>(c.pointSize) + kShapeMargin;
-        const int64_t lineReach = static_cast<int64_t>(c.lineWidth) + kShapeMargin;
+        const int64_t pointReach = ShapeReach(c.pointSize); // what eve-raster.cpp visits, rounded up
+        const int64_t lineReach = ShapeReach(c.lineWidth);
         const int64_t lowX = std::min(s.v.x, s.previous.x), highX = std::max(s.v.x, s.previous.x);
         if (!s.clear)
         {

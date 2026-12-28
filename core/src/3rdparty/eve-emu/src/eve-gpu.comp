@@ -45,7 +45,7 @@ const uint kStepTransparentKeeps = 2u; // a pixel of alpha 0 changes nothing: it
 const uint kTextCell = 8u, kText8x8Height = 8u, kTextVgaHeight = 16u, kTextVgaCellBytes = 2u, kHighCharacters = 0x80u;
 
 const uint kAntialiasReach = 14u, kThinLimit = 62u, kInner = 14u;
-const int kHalfRamp = 16; // kAntialiasReach + the span margin of eve-raster.cpp
+const int kHalfRamp = 17; // kAntialiasReach + the span margin of eve-raster.cpp (kSpanMargin 3)
 
 // The line unit's short mantissa (eve-raster.cpp)
 const int kShortMantissaBits = 15;
@@ -585,13 +585,52 @@ int EdgeX(int ax, int ay, int bx, int by, int y)
     return ax + int(ShortMagnitude(quotient) * Sign(rise) * Sign(dy) * Sign(dx));
 }
 
+// a * b as 128 bits (high, low)
+void Multiply128(uint64_t a, uint64_t b, out uint64_t high, out uint64_t low)
+{
+    const uint64_t kLow32 = 0xFFFFFFFFul;
+    const uint64_t ll = (a & kLow32) * (b & kLow32), lh = (a & kLow32) * (b >> 32);
+    const uint64_t hl = (a >> 32) * (b & kLow32), hh = (a >> 32) * (b >> 32);
+    const uint64_t middle = (ll >> 32) + (lh & kLow32) + (hl & kLow32);
+    low = (middle << 32) | (ll & kLow32);
+    high = hh + (lh >> 32) + (hl >> 32) + (middle >> 32);
+}
+
+// a * a <= b * c, exactly
+bool SquareAtMost(uint64_t a, uint64_t b, uint64_t c)
+{
+    uint64_t squareHigh, squareLow, productHigh, productLow;
+    Multiply128(a, a, squareHigh, squareLow);
+    Multiply128(b, c, productHigh, productLow);
+    return squareHigh < productHigh || (squareHigh == productHigh && squareLow <= productLow);
+}
+
+// Whether p lies in the closed capsule of `radius` around the segment ab, exactly (eve-raster.cpp InCapsule)
+bool InCapsule(int64_t ax, int64_t ay, int64_t bx, int64_t by, int64_t px, int64_t py, int64_t radius)
+{
+    const int64_t dx = bx - ax, dy = by - ay, qx = px - ax, qy = py - ay;
+    const int64_t radius2 = radius * radius;
+    const int64_t dot = qx * dx + qy * dy, length2 = dx * dx + dy * dy;
+    if (dot <= 0l || length2 == 0l)
+        return qx * qx + qy * qy <= radius2;
+    if (dot >= length2)
+    {
+        const int64_t ex = px - bx, ey = py - by;
+        return ex * ex + ey * ey <= radius2;
+    }
+    const int64_t cross = qx * dy - qy * dx;
+    return SquareAtMost(uint64_t(cross < 0l ? -cross : cross), uint64_t(radius2), uint64_t(length2));
+}
+
 void DrawLine(Context ctx, int ax, int ay, int bx, int by, int x, uint y)
 {
-    // Beyond the capsule of radius + kHalfRamp (what the CPU visits) the alpha is 0
+    // The pixels the CPU visits: the capsule of radius + kHalfRamp, exactly; beyond it nothing is drawn
     const int iy = int(y) * kSubpixel + kPixelCenter;
     const int ix = x * kSubpixel + kPixelCenter;
     const int reach = int(ctx.lineWidth) + kHalfRamp;
     if (iy < min(ay, by) - reach || iy > max(ay, by) + reach)
+        return;
+    if (!InCapsule(int64_t(ax), int64_t(ay), int64_t(bx), int64_t(by), int64_t(ix), int64_t(iy), int64_t(reach)))
         return;
     ShadeCovered(ctx, AntialiasAlpha(ctx.lineWidth, SegmentDistance(ax, ay, bx, by, ix, iy)));
 }
