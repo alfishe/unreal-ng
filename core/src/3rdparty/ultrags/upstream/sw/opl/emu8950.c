@@ -211,6 +211,9 @@ static uint32_t tll_table[8 * 16][1 << TL_BITS][4];
 #endif
 static int32_t rks_table[2][32][2];
 
+// unreal-ng: MSVC's and MinGW's <stdlib.h> define both already (warning C4005)
+#undef min
+#undef max
 #define min(i, j) (((i) < (j)) ? (i) : (j))
 #define max(i, j) (((i) > (j)) ? (i) : (j))
 

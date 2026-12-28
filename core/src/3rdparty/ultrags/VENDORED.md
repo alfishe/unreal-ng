@@ -42,6 +42,9 @@ names redirect the unchanged upstream code to the current card's struct:
 - `emu8950.c`: its scratch buffers became thread-local. Its `tll_base` / `rks_table` are built once and are the
   same for every card.
 
+One change is a warning fix, not state: `emu8950.c` undefines `min` / `max` before defining its own, because the
+Windows CRT headers have both (MSVC C4005).
+
 ## Re-vendoring
 
 1. Copy the files listed above from the new commit into `upstream/`.
