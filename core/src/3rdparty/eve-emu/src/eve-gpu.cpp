@@ -372,6 +372,7 @@ struct GpuContext
     uint32_t clearColorA, colorA, alphaFunc, alphaRef;
     uint32_t stencilFunc, stencilRef, stencilFuncMask, stencilWriteMask, stencilFail, stencilPass;
     uint32_t blendSrc, blendDst, clearStencil, colorMask;
+    int32_t lineOuterReach, lineInnerReach; // LineReachesOf(lineWidth)
 };
 
 constexpr uint32_t kStepClear = 1;
@@ -519,7 +520,10 @@ void Pack(const LinePlan& plan, uint32_t width, PackedWalk& out)
             last = std::min(last, FloorDiv16(hi - kPixelCenter) + 1);
         };
         const int64_t pointReach = ShapeReach(c.pointSize); // what eve-raster.cpp visits, rounded up
-        const int64_t lineReach = ShapeReach(c.lineWidth);
+        const int64_t rectReach = ShapeReach(c.lineWidth);
+        // what eve-raster.cpp LineRowPixels visits: wider for a longer segment
+        const int64_t lineReach = LineReach(c.lineWidth, static_cast<int64_t>(s.v.x) - s.previous.x,
+                                            static_cast<int64_t>(s.v.y) - s.previous.y);
         const int64_t lowX = std::min(s.v.x, s.previous.x), highX = std::max(s.v.x, s.previous.x);
         if (!s.clear)
         {
@@ -545,7 +549,7 @@ void Pack(const LinePlan& plan, uint32_t width, PackedWalk& out)
                 break;
             case kPrimRects:
                 draws = (s.vertexCount & 1) != 0;
-                reach(lowX - lineReach, highX + lineReach);
+                reach(lowX - rectReach, highX + rectReach);
                 break;
             case kPrimEdgeStripR:
             case kPrimEdgeStripL:
@@ -613,6 +617,7 @@ void Pack(const LinePlan& plan, uint32_t width, PackedWalk& out)
             g.transform[i] = c.transform[i];
         g.pointSize = c.pointSize;
         g.lineWidth = c.lineWidth;
+        LineReachesOf(c.lineWidth, g.lineOuterReach, g.lineInnerReach);
         g.scissorX = c.scissorX;
         g.scissorY = c.scissorY;
         g.scissorWidth = c.scissorWidth;
