@@ -430,6 +430,7 @@ const std::vector<ReportEntry>& CatalogEntries()
         {"ms-gs-heatmap", "MultiSound GS RAM heat map", "state/audio/gs/heatmap?cpu=ms", "gs heatmap --cpu ms", "gs_heatmap", "gs_analysis", &MsGsHeatmapReport, nullptr, &GsAnalysisSummary},
         {"midi", "MIDI synthesizer", "state/audio/midi", "midi", "midi_state", "audio_midi", &Midi, nullptr, nullptr},
         {"wildsound", "Wild Sound", "state/audio/wildsound", "wildsound", "wildsound_state", "audio_wildsound", &WildSound, nullptr, nullptr},
+        {"ultrags", "Ultra GS", "state/audio/ultrags", "ultrags", "ultrags_state", "audio_ultrags", &UltraGs, nullptr, nullptr},
         {"fdc", "Disk controller", "state/fdc", "state fdc", "fdc_state", "fdc", &Fdc, nullptr, nullptr},
         {"ide", "IDE board", "state/ide", "state ide", "ide_state", "ide", &Ide, nullptr, nullptr},
         {"cdaudio", "CD audio", "state/cdaudio", "state cdaudio", "cdaudio_state", "cdaudio", &BuildCdAudio, nullptr, nullptr},

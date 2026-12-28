@@ -52,6 +52,7 @@ enum class CardKind : uint8_t
     Modem = 6,        ///< ISA Hayes modem (network phase SN4)
     Dual16552 = 7,    ///< SprinterSerial: two 16550s (network phase SN4)
     WildSound = 8,    ///< Robus's ISA Wild Sound: two AY and an XM player on an STM32 (docs/inprogress/2026-10-09-wildsound)
+    UltraGs = 9,      ///< Ultra GS: PicoGUS / PicoMEM in firmware mode 8 (docs/inprogress/2026-12-27-ultrags)
 };
 
 /// NE2000 variants (network tdd §6.4)
@@ -84,6 +85,7 @@ struct SlotConfig
     char peerB[64];      ///< DUAL16552: COM2's line (ComPortSpec); empty = NONE
     uint8_t irqB;        ///< DUAL16552: J6 (COM2's INTR): 4 | 2 | 0 open
     uint8_t partialDecode;   ///< DUAL16552: 1 = D3 not fitted, J1 + J2 closed (A15-A10 not decoded)
+    uint8_t gsAlias;         ///< ULTRAGS: 1 = the card also answers on #B3 / #BB (its GSALIAS setting)
 };
 
 /// The SprinterESP card's fixed resources (rev 1.0.5 schematic: 74HC30 + 74HC27 decode A13-A3 = #3E8 >> 3, INTR to
@@ -106,6 +108,9 @@ constexpr uint16_t kSerialCom1Base = 0x3F8;
 constexpr uint16_t kSerialCom2Base = 0x2F8;
 constexpr uint8_t kSerialDefaultIrqA = 3;
 
+/// The Ultra GS card's factory I/O base (32 ports; #200..#3E0 in steps of #20 except #380)
+constexpr uint16_t kUltraGsDefaultBase = 0x2A0;
+
 /// The configured slots ([ISA] section)
 struct IsaConfig
 {
@@ -116,7 +121,7 @@ struct IsaConfig
 /// (the NeoGS in the Sprinter config; ISA phase I2), slot 2 = the NE2000 (RTL8019AS at #300, IRQ 3, automatic MAC)
 IsaConfig DefaultConfig();
 
-/// "NONE", "ZXBUS", "RAM", "NE2000", "EL3C509B", "SPRINTERESP", "MODEM", "DUAL16552"
+/// "NONE", "ZXBUS", "RAM", "NE2000", "EL3C509B", "SPRINTERESP", "MODEM", "DUAL16552", "WILDSOUND", "ULTRAGS"
 const char* KindName(CardKind kind);
 /// The lower-case form automation reports ("none", "zxbus", "ne2000", ...)
 std::string KindKey(CardKind kind);

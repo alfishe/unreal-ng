@@ -1164,7 +1164,8 @@ INSTANTIATE_TEST_SUITE_P(Populations, TTDSprinterIsa_Test,
                                            std::make_pair("modem", "sprinteresp"), std::make_pair("dual16552", "dual16552"),
                                            std::make_pair("dual16552", "sprinteresp"), std::make_pair("ne2000", "ne2000"),
                                            std::make_pair("zxbus", "zxbus"), std::make_pair("none", "none"),
-                                           std::make_pair("wildsound", "none"), std::make_pair("ne2000", "wildsound")),
+                                           std::make_pair("wildsound", "none"), std::make_pair("ne2000", "wildsound"),
+                                           std::make_pair("ultrags", "none"), std::make_pair("zxbus", "ultrags")),
                          [](const auto& info) { return std::string(info.param.first) + "_" + info.param.second; });
 
 /// The Wild Sound card's upload store is an engine region (wildsound.flash, about 1 MB, its card state in the

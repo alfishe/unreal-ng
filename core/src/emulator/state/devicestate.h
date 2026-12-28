@@ -117,6 +117,11 @@ StateNode Midi(EmulatorContext* context);
 /// (AyChipReport at 1 774 400 Hz). Unavailable, with how to fit one, without a card. Peeked: reading changes nothing
 StateNode WildSound(EmulatorContext* context);
 
+/// The Sprinter's ISA Ultra GS (docs/inprogress/2026-12-27-ultrags; built beside the card,
+/// io/sprinter/isa/cards/ultragsdevicestate.cpp): every fitted card - its slot and the slot report's `ultra_gs`
+/// object (base, status, sample memory, music position, voices). Unavailable without a card. Reading changes nothing
+StateNode UltraGs(EmulatorContext* context);
+
 /// Covox / SoundDrive: `Covox()` fitment (mono #FB or the quad SoundDrive),
 /// the ports this model's decoder routes to it (from its port map), the ports
 /// it shares with the Beta-128 interface and who wins them, the four DAC

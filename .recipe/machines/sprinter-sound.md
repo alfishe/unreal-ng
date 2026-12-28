@@ -173,3 +173,17 @@ invoke_api {"method":"GET","path":"/api/v1/emulator/{id}/audio/capture/result?wa
   the BIOS (seen on master too, 2026-10-09; not the card). Wait for Flex Navigator's panel before typing.
 - Against an openmpt123 render of PROSIAK.XM (linear interpolation) over 25 s: envelope correlation 0.97, no tempo
   drift.
+
+## Ultra GS ISA card with the Patefon player
+
+```bash
+# A DSS disk that starts Patefon with these modules (8.3 names; needs mtools)
+tools/machines/sprinter/patefon/make-patefon-disk.sh sp_hdd_sys.img PATEFON.EXE scratch/patefon.img SONG.MOD TUNE.S3M
+# Every card, slot and playlist entry: screen, audio and ISA journal digests (compare two runs of the script)
+tools/machines/sprinter/patefon/patefon-run.py --base http://localhost:8090 --disk scratch/patefon.img \
+    --out scratch/run/result.json --card ultrags --slot 1
+```
+
+By hand: `POST /start {"model":"SPRINTER","sprinter":{"isa_slot1":"ultrags"}}`, the disk on `ide0.master`, reset,
+900 frames to Patefon's window, `enter` plays the first entry; `GET /state/audio/ultrags` shows order / row, the
+capture source is `ug`. Arrow keys do not reach Patefon's list: use its buttons with the mouse.

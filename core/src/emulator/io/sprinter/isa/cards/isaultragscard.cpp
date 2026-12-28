@@ -1,0 +1,368 @@
+#include "emulator/io/sprinter/isa/cards/isaultragscard.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+
+#include "debugger/ttd/ttdserializable.h"
+#include "emulator/cpu/core.h"
+#include "emulator/cpu/z80.h"
+#include "emulator/emulatorcontext.h"
+#include "emulator/platform.h"
+#include "emulator/sound/soundmanager.h"
+
+namespace sprinterisa
+{
+namespace
+{
+constexpr uint16_t kConfigFirst = 0x1D0;
+constexpr uint16_t kOplFirst = 0x388;
+/// A fixed boot session id (the firmware takes a random one): a replay answers INFO the same
+constexpr uint64_t kSessionId = 0x554C5447535F3031ULL;
+/// Frames the card may hold before the mixer drops the excess (host-side drift, unheard turbo frames)
+constexpr uint32_t kMaxBuffered = 2048;
+constexpr uint32_t kKeepBuffered = 512;
+
+std::string Hex(unsigned value, int digits)
+{
+    char text[16];
+    std::snprintf(text, sizeof(text), "#%0*X", digits, value);
+    return text;
+}
+
+const char* MusicStateName(uint8_t state)
+{
+    static const char* const kNames[] = {"none", "playing", "paused", "ended", "failed"};
+    return state < 5 ? kNames[state] : "unknown";
+}
+}  // namespace
+
+IsaUltraGsCard::IsaUltraGsCard(EmulatorContext* context, uint16_t base, bool gsAliases)
+    : _context(context), _base(base), _gsAliases(gsAliases), _psram(new uint8_t[ULTRAGS_PSRAM_BYTES]())
+{
+    UltraGsConfig config{};
+    config.basePort = base;
+    config.mainVolume = 100;
+    config.oplVolume = 100;
+    config.gsAliases = gsAliases;
+    config.sessionId = kSessionId;
+    _card = UltraGsCreate(&config, _psram.get());
+
+    UltraGsStatus status{};
+    GetStatus(status);
+    _base = status.basePort;   // an invalid base falls back to #2A0, as on the card
+
+    _psramTracker.Bind(_psram.get(), ULTRAGS_PSRAM_BYTES);
+    if (_context && _context->pSoundManager)
+    {
+        _context->pSoundManager->attachSlotCard(this);
+        _audioAttached = true;
+    }
+}
+
+IsaUltraGsCard::~IsaUltraGsCard()
+{
+    DetachAudio();
+    UltraGsDestroy(_card);
+}
+
+void IsaUltraGsCard::DetachAudio()
+{
+    if (_audioAttached && _context && _context->pSoundManager)
+        _context->pSoundManager->detachSlotCard(this);
+    _audioAttached = false;
+}
+
+/// region <Time>
+
+uint64_t IsaUltraGsCard::FrameUs() const
+{
+    return _context && _context->config.frame_duration_us ? _context->config.frame_duration_us : 20000;
+}
+
+uint64_t IsaUltraGsCard::NowUs() const
+{
+    if (!_context)
+        return _testUs;
+    if (!_context->pCore || !_context->pCore->GetZ80() || _context->config.frame == 0)
+        return _baseUs;
+    const uint64_t frameT = static_cast<uint64_t>(_context->config.frame) *
+                            std::max<uint64_t>(_context->emulatorState.HostSpeedMultiplier(), 1);
+    const uint64_t t = _context->emulatorState.AudioTstate(_context->pCore->GetZ80()->t);
+    return _baseUs + t * FrameUs() / frameT;
+}
+
+void IsaUltraGsCard::FrameEnd()
+{
+    _baseUs += FrameUs();
+    UltraGsAdvance(_card, _baseUs);
+    CollectDirtyPages();
+}
+
+/// endregion </Time>
+
+/// region <ISA cycles>
+
+bool IsaUltraGsCard::IoRead(const IsaCycle& cycle, uint8_t& value)
+{
+    const uint16_t port = static_cast<uint16_t>(cycle.address & 0x3FF);
+    if (cycle.aen || !UltraGsDecodes(_card, port))
+        return false;
+    value = UltraGsRead(_card, NowUs(), port);
+    return true;
+}
+
+bool IsaUltraGsCard::IoWrite(const IsaCycle& cycle, uint8_t value)
+{
+    const uint16_t port = static_cast<uint16_t>(cycle.address & 0x3FF);
+    if (cycle.aen || !UltraGsDecodes(_card, port))
+        return false;
+    UltraGsWrite(_card, NowUs(), port, value);
+    return true;
+}
+
+bool IsaUltraGsCard::IoPeek(uint32_t address, uint8_t& value) const
+{
+    const uint16_t port = static_cast<uint16_t>(address & 0x3FF);
+    if (!UltraGsDecodes(_card, port))
+        return false;
+    value = UltraGsPeek(_card, port);
+    return true;
+}
+
+bool IsaUltraGsCard::IoRange(uint32_t& first, uint32_t& last) const
+{
+    first = _base;
+    last = _base + 31u;
+    return true;
+}
+
+std::vector<IIsaCard::AuxIoRange> IsaUltraGsCard::AuxIoRanges() const
+{
+    std::vector<AuxIoRange> out;
+    out.push_back({"PicoGUS configuration", kConfigFirst, kConfigFirst + 2u, 1, "unlock #CC, register select, data"});
+    out.push_back({"OPL2", kOplFirst, kOplFirst + 1u, 1, "AdLib address / data"});
+    UltraGsStatus status{};
+    GetStatus(status);
+    if (status.gsAliases)
+        out.push_back({"GS alias", 0xB3, 0xBB, 8, "General Sound data #B3, command / status #BB"});
+    return out;
+}
+
+const char* IsaUltraGsCard::RegisterName(bool io, uint32_t address, bool write) const
+{
+    if (!io)
+        return "";
+    const uint32_t port = address & 0x3FF;
+    if (port >= kConfigFirst && port <= kConfigFirst + 2u)
+        return "config";
+    if (port == kOplFirst || port == kOplFirst + 1u)
+        return "OPL2";
+    if (port == 0xB3)
+        return "GS data";
+    if (port == 0xBB)
+        return write ? "GS command" : "GS status";
+    if (port < _base || port > _base + 31u)
+        return "BULK alias";
+    switch (port - _base)
+    {
+        case 0x00: return "BULK data";
+        case 0x01: return "status";
+        case 0x02: return "control";
+        case 0x03: return write ? "request" : "reply";
+        case 0x04: return "snapshot index";
+        case 0x05: return "snapshot data";
+        case 0x06: return "error";
+        case 0x07: return "GS error";
+        case 0x08: return "API major";
+        case 0x09: return "API minor";
+        case 0x13: return "GS data";
+        case 0x1B: return write ? "GS command" : "GS status";
+        default: return "";
+    }
+}
+
+/// endregion </ISA cycles>
+
+/// region <Audio>
+
+void IsaUltraGsCard::SetOutputRate(uint32_t rate)
+{
+    _rate = rate ? rate : 44100;
+}
+
+void IsaUltraGsCard::MixerRows(std::vector<CardMixerRow>& out) const
+{
+    out.push_back({AudioSourceType::UltraGs, "Ultra GS", false});
+}
+
+const int16_t* IsaUltraGsCard::MixerBuffer(AudioSourceType type) const
+{
+    return type == AudioSourceType::UltraGs && !_output.empty() ? _output.data() : nullptr;
+}
+
+void IsaUltraGsCard::FrameEnd(size_t samples)
+{
+    // The bus's frame boundary came first (PortDecoder::OnFrameEnd), so the card stands at this frame's end
+    const uint64_t step = (static_cast<uint64_t>(ULTRAGS_SAMPLE_RATE) << 32) / _rate;
+    const size_t need = static_cast<size_t>((_resampler.phase + step * samples) >> 32);
+    _input.resize(need * 2);
+    const size_t got = need ? UltraGsFetch(_card, _input.data(), need) : 0;
+
+    _output.resize(samples * 2);
+    size_t used = 0;
+    for (size_t i = 0; i < samples; ++i)
+    {
+        _resampler.phase += step;
+        while (_resampler.phase >= (1ULL << 32))
+        {
+            _resampler.phase -= 1ULL << 32;
+            std::memcpy(_resampler.previous, _resampler.current, sizeof(_resampler.current));
+            if (used < got)
+            {
+                _resampler.current[0] = _input[used * 2];
+                _resampler.current[1] = _input[used * 2 + 1];
+                ++used;
+            }
+        }
+        const int64_t weight = static_cast<int64_t>(_resampler.phase >> 16);   // 0..65535
+        for (int c = 0; c < 2; ++c)
+            _output[i * 2 + c] = static_cast<int16_t>(
+                _resampler.previous[c] + (_resampler.current[c] - _resampler.previous[c]) * weight / 65536);
+    }
+
+    // Frames nobody will hear (turbo, a muted run) must not pile up as latency
+    UltraGsStatus status{};
+    GetStatus(status);
+    if (samples == 0 || status.framesBuffered > kMaxBuffered)
+    {
+        const uint32_t keep = samples == 0 ? 0 : kKeepBuffered;
+        int16_t drop[256 * 2];
+        for (uint32_t left = status.framesBuffered; left > keep;)
+        {
+            const size_t taken = UltraGsFetch(_card, drop, std::min<uint32_t>(left - keep, 256));
+            if (!taken)
+                break;
+            left -= static_cast<uint32_t>(taken);
+        }
+    }
+}
+
+/// endregion </Audio>
+
+/// region <TTD>
+
+void IsaUltraGsCard::CollectDirtyPages()
+{
+    if (!_regionsArmed)
+        return;
+    const uint64_t* words = UltraGsDirtyPages(_card);
+    for (uint32_t page = 0; page < ULTRAGS_PAGE_COUNT; ++page)
+        if (words[page / 64] & (1ULL << (page % 64)))
+            _psramTracker.MarkRange(static_cast<size_t>(page) * ULTRAGS_PAGE_BYTES, ULTRAGS_PAGE_BYTES);
+    UltraGsClearDirtyPages(_card);
+}
+
+void IsaUltraGsCard::TTDRegions(std::vector<ttd::TTDDeviceRegion>& out)
+{
+    _psramTracker.Bind(_psram.get(), ULTRAGS_PSRAM_BYTES);
+    ttd::TTDDeviceRegion r;
+    r.desc.id = ttd::TTDRegionId::UltraGsPsram;
+    r.desc.name = "ultrags.psram";
+    r.desc.ownerType = static_cast<uint16_t>(ttd::PeripheralId::SprinterIsa);
+    r.desc.ownerInstance = _regionInstance;
+    r.desc.memory = _psram.get();
+    r.desc.bytes = ULTRAGS_PSRAM_BYTES;
+    r.desc.pieces = _psramTracker.Pieces();
+    r.tracker = &_psramTracker;
+    out.push_back(r);
+}
+
+void IsaUltraGsCard::TTDArmRegions(bool on)
+{
+    _regionsArmed = on;
+    UltraGsClearDirtyPages(_card);
+}
+
+size_t IsaUltraGsCard::StateSize() const
+{
+    return sizeof(_baseUs) + sizeof(Resampler) + UltraGsStateSize(_card);
+}
+
+void IsaUltraGsCard::SaveState(uint8_t* dst) const
+{
+    std::memcpy(dst, &_baseUs, sizeof(_baseUs));
+    dst += sizeof(_baseUs);
+    std::memcpy(dst, &_resampler, sizeof(_resampler));
+    dst += sizeof(_resampler);
+    UltraGsSave(_card, dst, UltraGsStateSize(_card));
+}
+
+void IsaUltraGsCard::LoadState(const uint8_t* src)
+{
+    std::memcpy(&_baseUs, src, sizeof(_baseUs));
+    src += sizeof(_baseUs);
+    std::memcpy(&_resampler, src, sizeof(_resampler));
+    src += sizeof(_resampler);
+    UltraGsLoad(_card, src, UltraGsStateSize(_card));
+    ++_epoch;
+}
+
+/// endregion </TTD>
+
+std::string IsaUltraGsCard::SummaryNote() const
+{
+    UltraGsStatus s{};
+    GetStatus(s);
+    std::string note = std::string(" -> Ultra GS (music ") + MusicStateName(s.musicState);
+    if (s.musicState == 1 || s.musicState == 2)
+        note += std::string(": ") + (s.isS3m ? "S3M" : "MOD") + ", " + std::to_string(s.musicChannels) + " channels";
+    return note + ")";
+}
+
+void IsaUltraGsCard::Describe(StateNode& out) const
+{
+    UltraGsStatus s{};
+    GetStatus(s);
+    StateNode card = StateNode::Object();
+    card["card"] = "Ultra GS: PicoGUS firmware mode 8 (witchcraft2001/picogus, branch ultrags), 8 MiB sample memory, "
+                   "48 kHz, MOD / S3M and the General Sound music commands; docs/inprogress/2026-12-27-ultrags";
+    card["base"] = Hex(s.basePort, 3);
+    card["gs_alias"] = s.gsAliases;
+    card["bulk_alias"] = Hex(s.bulkAlias, 3);
+    card["mode"] = s.mode;
+    card["status"] = Hex(s.status, 2);
+    card["last_error"] = Hex(s.lastError, 2);
+    card["gs_status"] = Hex(s.gsStatus, 2);
+    card["gs_error"] = Hex(s.gsError, 2);
+    card["reset_drv_held"] = _resetHeld;
+
+    StateNode memory = StateNode::Object();
+    memory["pool_bytes"] = s.poolBytes;
+    memory["free_bytes"] = s.freeBytes;
+    memory["largest_free_bytes"] = s.largestFreeBytes;
+    memory["objects"] = s.objectCount;
+    memory["transfer_active"] = s.transferActive;
+    card["memory"] = memory;
+
+    StateNode music = StateNode::Object();
+    music["state"] = MusicStateName(s.musicState);
+    music["format"] = s.musicState == 0 ? "" : (s.isS3m ? "s3m" : "mod");
+    music["channels"] = s.musicChannels;
+    music["order"] = s.trackOrder;
+    music["song_length"] = s.songLength;
+    music["row"] = s.trackRow;
+    music["speed"] = s.trackSpeed;
+    music["bpm"] = s.trackBpm;
+    card["music"] = music;
+
+    card["voices_in_use"] = s.voicesInUse;
+    card["effects"] = s.effectCount;
+    card["music_volume"] = s.musicMaster;
+    card["effects_volume"] = s.effectsMaster;
+    card["main_volume"] = s.mainVolume;
+    card["frames_rendered"] = s.framesRendered;
+    out["ultra_gs"] = card;
+}
+
+}  // namespace sprinterisa

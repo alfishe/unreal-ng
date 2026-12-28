@@ -427,6 +427,7 @@ private:
     /// The ZX-bus adapters of [ISA] (phase I2), fitted when the decoder is built (before SoundManager attaches the GS)
     void FitZxBusAdapters();
     void FitWildSoundCards();
+    void FitUltraGsCards();
 
 public:
     void BeforeRelease() override;

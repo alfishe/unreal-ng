@@ -311,6 +311,7 @@ if (NOT TARGET ${PROJECT_NAME})
         $<$<BOOL:${ENABLE_RECORDING}>:recording>
         opl4
         sam2695
+        ultrags
         $<$<BOOL:${ENABLE_VDAC2}>:eve::emu>
     )
 

@@ -493,7 +493,7 @@ bool Config::ParseConfig(IniFile& inimanager)
 			if (sprinterisa::ParseKind(v, kind))
 				slot.kind = static_cast<uint8_t>(kind);
 			else
-				MLOGWARNING("Config: unknown [ISA] %s=%s (NONE | ZXBUS | RAM | NE2000 | EL3C509B | SPRINTERESP | MODEM | DUAL16552 | WILDSOUND), %s kept",
+				MLOGWARNING("Config: unknown [ISA] %s=%s (NONE | ZXBUS | RAM | NE2000 | EL3C509B | SPRINTERESP | MODEM | DUAL16552 | WILDSOUND | ULTRAGS), %s kept",
 				            prefix.c_str(), v, sprinterisa::KindName(static_cast<sprinterisa::CardKind>(slot.kind)));
 		}
 		const auto slotKind = static_cast<sprinterisa::CardKind>(slot.kind);
@@ -533,6 +533,13 @@ bool Config::ParseConfig(IniFile& inimanager)
 			slot.base = 0;
 			slot.irq = 0;
 		}
+		else if (kind == sprinterisa::CardKind::UltraGs)
+		{
+			// The card's own settings (UGCFG): the base and the #B3 / #BB alias; no IRQ
+			slot.base = sprinterisa::kUltraGsDefaultBase;
+			slot.irq = 0;
+		}
+		slot.gsAlias = inimanager.GetLongValue("ISA", (prefix + "GsAlias").c_str(), 0) ? 1 : 0;
 		if (const char* v = inimanager.GetValue("ISA", (prefix + "Base").c_str(), nullptr))
 		{
 			uint16_t base = 0;

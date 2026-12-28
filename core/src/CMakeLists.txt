@@ -127,6 +127,12 @@ if (NOT TARGET sam2695)
     add_subdirectory(3rdparty/sam2695 EXCLUDE_FROM_ALL)
 endif()
 
+# libultrags - the Ultra GS sound card (PicoGUS firmware mode 8), its firmware core vendored at
+# 3rdparty/ultrags (see VENDORED.md there). Nothing in the emulator uses the library yet.
+if (NOT TARGET ultrags)
+    add_subdirectory(3rdparty/ultrags EXCLUDE_FROM_ALL)
+endif()
+
 # eve-emu - the FT812 of the TS-Conf VDAC2 card. A separate static library (docs/inprogress/2026-10-01-tsconf-vdac2/
 # eve-emu-architecture.md), developed in its own repository and vendored at 3rdparty/eve-emu (VENDORED.md there);
 # EVE_EMU_DIR points at another checkout (a developer working on both). Declared here, like opl4, so every entry point
@@ -222,6 +228,7 @@ EXCLUDE_FILES_FROM_DIR_IN_LIST("${CPP_FILES}" "/CMakeFiles/" FALSE OUTVAR CPP_FI
 EXCLUDE_FILES_FROM_DIR_IN_LIST("${CPP_FILES}" "liblzma/" FALSE OUTVAR CPP_FILES) # Has own CMakeLists.txt
 EXCLUDE_FILES_FROM_DIR_IN_LIST("${CPP_FILES}" "3rdparty/opl4/" FALSE OUTVAR CPP_FILES) # Has own CMakeLists.txt
 EXCLUDE_FILES_FROM_DIR_IN_LIST("${CPP_FILES}" "3rdparty/sam2695/" FALSE OUTVAR CPP_FILES) # Has own CMakeLists.txt
+EXCLUDE_FILES_FROM_DIR_IN_LIST("${CPP_FILES}" "3rdparty/ultrags/" FALSE OUTVAR CPP_FILES) # Has own CMakeLists.txt
 EXCLUDE_FILES_FROM_DIR_IN_LIST("${CPP_FILES}" "3rdparty/unreal-asm/" FALSE OUTVAR CPP_FILES) # Has own CMakeLists.txt
 EXCLUDE_FILES_FROM_DIR_IN_LIST("${CPP_FILES}" "3rdparty/unreal-disk/" FALSE OUTVAR CPP_FILES) # Has own CMakeLists.txt
 EXCLUDE_FILES_FROM_DIR_IN_LIST("${CPP_FILES}" "3rdparty/gif/" FALSE OUTVAR CPP_FILES) # Has own CMakeLists.txt
@@ -442,6 +449,9 @@ target_compile_definitions(${PROJECT_NAME} PUBLIC UNREALNG_HAVE_OPL4=1)
 # gate is PUBLIC so core-tests, which compiles core sources itself, sees the same definition.
 target_link_libraries(${PROJECT_NAME} PRIVATE sam2695)
 target_compile_definitions(${PROJECT_NAME} PUBLIC UNREALNG_HAVE_SAM2695=1)
+
+# Link libultrags (Ultra GS card)
+target_link_libraries(${PROJECT_NAME} PRIVATE ultrags)
 
 
 # TS-Conf VDAC2 card: the FT812 library (eve-emu above, ENABLE_VDAC2). The

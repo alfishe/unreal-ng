@@ -339,6 +339,11 @@ void LuaEmulator::RegisterNetworkAndGs(sol::state& lua)
         EmulatorContext* ctx = effectiveEmulator() ? effectiveEmulator()->GetContext() : nullptr;
         return StateNodeToLua(s, DeviceState::MultiSound(ctx));
     });
+    // The Sprinter's ISA Ultra GS (DeviceState::UltraGs); unavailable without the card
+    lua.set_function("ultrags_state", [this](sol::this_state s) -> sol::object {
+        EmulatorContext* ctx = effectiveEmulator() ? effectiveEmulator()->GetContext() : nullptr;
+        return StateNodeToLua(s, DeviceState::UltraGs(ctx));
+    });
     // The Sprinter's ISA Wild Sound (DeviceState::WildSound); unavailable without the card
     lua.set_function("wildsound_state", [this](sol::this_state s) -> sol::object {
         EmulatorContext* ctx = effectiveEmulator() ? effectiveEmulator()->GetContext() : nullptr;

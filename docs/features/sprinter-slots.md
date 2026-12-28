@@ -31,7 +31,7 @@ Slot2=NE2000
 ## Two sections, two kinds of card
 
 - **`[ISA]`** says what physical ISA card sits in each slot: `Slot1=` and `Slot2=`, one of `NONE`, `ZXBUS`,
-  `NE2000`, `EL3C509B`, `SPRINTERESP`, `MODEM`, `DUAL16552`, `WILDSOUND`. The network, serial and Wild Sound cards are complete here.
+  `NE2000`, `EL3C509B`, `SPRINTERESP`, `MODEM`, `DUAL16552`, `WILDSOUND`, `ULTRAGS`. The network, serial, Wild Sound and Ultra GS cards are complete here.
 - **`[SLOTS]`** says which ZX Spectrum card goes **on** the ZX-bus adapter (`isa.1`), and what is in the AY socket.
 
 So a General Sound needs both: the adapter in `[ISA]` (`Slot1=ZXBUS`) and the card in `[SLOTS]` (`isa.1 = ...`).
@@ -144,6 +144,7 @@ Write I/O bases as `0x300` or `300h`: a `#` starts a comment in the INI file.
 | `MODEM` | ISA Hayes modem (16550A) | `SlotNBase` = `0x3F8` \| `0x2F8` \| `0x3E8` \| `0x2E8`; `SlotNIrq` = 2 \| 3 \| 4 \| 5 \| 7; `SlotNPeer` = `MODEM` |
 | `DUAL16552` | SprinterSerial: COM1 `#3F8` + COM2 `#2F8` | `SlotNPeer` / `SlotNPeerB` (COM1 / COM2 line); `SlotNIrq` = 3 \| 2 \| 0 (J5); `SlotNIrqB` = 4 \| 2 \| 0 (J6); `SlotNDecode` = `FULL` \| `PARTIAL` |
 | `WILDSOUND` | Robus's Wild Sound: two AY chips and an XM player (I/O `#000` / `#001`, no IRQ) | - |
+| `ULTRAGS` | Ultra GS: PicoGUS / PicoMEM in firmware mode 8, a General Sound compatible card that plays MOD (1-32 channels, MOD15) and S3M itself (32 ports, no IRQ) | `SlotNBase` = `0x2A0` (default), `0x200`..`0x3E0` step `0x20` except `0x380`; `SlotNGsAlias` = 0 \| 1 (also answer on `#B3` / `#BB`) |
 
 NE2000 in slot 2 (the shipped setting):
 
@@ -222,6 +223,23 @@ Slot1=WILDSOUND
 `testdata/sound/wildsound/`. The mixer shows three rows, `WS XM`, `WS AY 1`, `WS AY 2`. Design and protocol:
 [docs/inprogress/2026-10-09-wildsound/](../inprogress/2026-10-09-wildsound/README.md); the recipe:
 [.recipe/machines/sprinter-sound.md](../../.recipe/machines/sprinter-sound.md#wild-sound-isa-card-verified-2026-10-09).
+
+### Ultra GS
+
+The card a PicoGUS or PicoMEM becomes with the `ultrags` firmware: 8 MiB of sample memory, up to 32 voices at
+48 kHz, its own MOD / S3M players and the General Sound music commands (no GS Z80: programs that upload their own
+code to a General Sound need `gs` or `neogs`). The emulator runs the card's own firmware code.
+
+```ini
+[ISA]
+Slot1=ULTRAGS
+```
+
+Or keep the NeoGS and add it in the other slot: `Slot2=ULTRAGS` (instead of the NE2000). The Patefon player picks a
+card with `/SLOT:0|1`. S3M files must fit the firmware's profile: a non-zero "special" pointer in the header or a
+`Y` (panbrello) effect is refused, as on the real card. The mixer row is `Ultra GS` (capture source `ug`), the state
+report `ultrags` (CLI), `ultrags_state` (Lua / Python), `audio_ultrags` (MCP),
+`/state/audio/ultrags` (WebAPI). Design: [docs/inprogress/2026-12-27-ultrags/](../inprogress/2026-12-27-ultrags/README.md).
 
 ## At creation, without editing the file
 

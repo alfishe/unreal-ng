@@ -41,6 +41,8 @@ enum class AudioSourceType
     WildSoundAy2,    // WS AY 2: chip 1
     // The VDAC4 board's ESP32-S3 (TS-Conf + VDAC4): the firmware's I2S audio player, the apps' PCM
     Vdac4Esp,
+    // The Ultra GS card (a Sprinter ISA card): the one 48 kHz stereo stream it mixes itself
+    UltraGs,
     Custom
 };
 

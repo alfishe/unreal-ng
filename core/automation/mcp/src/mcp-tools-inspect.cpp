@@ -89,7 +89,7 @@ const std::vector<std::string>& InspectStateAspects()
                                "ttd", "contention", "interrupts", "tsconf", "tsconf_tsu", "next", "next_regs", "next_mmu", "next_reg_journal", "next_sd", "next_divmmc", "next_nmi", "next_magic_port", "next_audio", "next_input", "next_uart", "next_dma", "next_video", "next_palette", "next_ports", "next_nextreg", "next_copper", "next_sprites", "next_pixel", "sprinter", "sprinter_ports", "sprinter_text",
                                "sprinter_video", "sprinter_palette", "sprinter_sound_ring", "sprinter_bios", "sprinter_zx_mode",
                                "sprinter_pld_journal", "memory_region", "video_changes", "audio_mixer", "snapshot", "pchist", "timeline", "slots",
-                               "audio_multisound", "audio_midi", "execution", "monitor", "audio_wildsound", "devices",
+                               "audio_multisound", "audio_midi", "execution", "monitor", "audio_wildsound", "audio_ultrags", "devices",
                                "boards", "board.gs", "board.neogs", "board.neogs_dma", "board.neogs_sd", "board.neogs_mp3",
                                "board.neogs_flash", "board.gs_stats", "audio_gs_stats", "audio_gs_firmware",
                                "audio_gs_firmware_profiles", "audio_gs_zxdma", "audio_gs_profile", "audio_gs_events",
@@ -1450,6 +1450,23 @@ bool FormatInspectSoundAspect(std::ostringstream& out, const std::string& aspect
                         << slot["envelope"]["phase"].asString();
         }
     }
+    else if (aspect == "audio_ultrags")
+    {
+        if (value.isMember("available") && !value["available"].asBool())
+            out << "\n[audio_ultrags] " << value["description"].asString();
+        for (const Json::Value& card : value["cards"])
+        {
+            const Json::Value& ug = card["ultra_gs"];
+            const Json::Value& music = ug["music"];
+            out << "\n[audio_ultrags] slot " << card["slot"].asInt() << ": base " << ug["base"].asString() << ", "
+                << ug["memory"]["objects"].asUInt() << " objects, " << ug["memory"]["free_bytes"].asUInt64()
+                << " bytes free, music " << music["state"].asString();
+            if (!music["format"].asString().empty())
+                out << " " << music["format"].asString() << " " << music["channels"].asInt() << " ch, order "
+                    << music["order"].asInt() << "/" << music["song_length"].asInt() << " row " << music["row"].asInt()
+                    << ", speed " << music["speed"].asInt() << " BPM " << music["bpm"].asInt();
+        }
+    }
     else if (aspect == "audio_wildsound")
     {
         if (value.isMember("available") && !value["available"].asBool())
@@ -2542,12 +2559,14 @@ void AddInspectStep(std::vector<SeriesStep>& steps, const std::string& aspect, c
             });
         });
     }
-    else if (aspect == "audio_multisound" || aspect == "audio_midi" || aspect == "audio_wildsound")
+    else if (aspect == "audio_multisound" || aspect == "audio_midi" || aspect == "audio_wildsound" ||
+             aspect == "audio_ultrags")
     {
         // ZX-MultiSound / its MIDI synthesizer / the Sprinter's Wild Sound via the WebAPI
         // (DeviceState::MultiSound / Midi / WildSound); 404 = not fitted
         const std::string path = aspect == "audio_midi"        ? "/state/audio/midi"
                                  : aspect == "audio_wildsound" ? "/state/audio/wildsound"
+                                 : aspect == "audio_ultrags"   ? "/state/audio/ultrags"
                                                                : "/state/audio/multisound";
         steps.push_back([&caller, id, aspect, path](Json::Value& acc, std::function<void(bool)> next) {
             caller.Call("GET", Endpoint(id, path), nullptr, [aspect, &acc, next](int status, Json::Value body) mutable {
@@ -2668,6 +2687,7 @@ void RegisterInspectState(ToolRegistry& registry)
         "/state/audio/gs/events): ISR bars and the host #B3 / #BB accesses, DAC fetches, page and volume writes in "
         "card cycles (the ISR bars need the profiler on, the rest the GS port trace capturing); 'gs_events_first' / "
         "'gs_events_count' the period rows; both take 'gs_cpu'; "
+        "'audio_ultrags' = the Sprinter ISA Ultra GS (base, sample memory, MOD / S3M position, voices); "
         "'audio_wildsound' = the Sprinter ISA Wild Sound (mode AY / XM, stream command and position, storage, the "
         "uploaded track, the XM player's position and channels, both AY chips), "
         "'audio_multisound' = the ZX-MultiSound card (options, the built-ins its slot shadows, CPLD latches, the YM2203 "
@@ -2975,7 +2995,7 @@ void RegisterInspectState(ToolRegistry& registry)
                     aspect != "sprinter_zx_mode" && aspect != "sprinter_pld_journal" &&
                     aspect != "memory_region" && aspect != "video_changes" && aspect != "audio_mixer" && aspect != "snapshot" && aspect != "pchist" && aspect != "timeline" &&
                     aspect != "slots" && aspect != "audio_multisound" && aspect != "audio_midi" && aspect != "execution" &&
-                    aspect != "monitor" && aspect != "audio_wildsound" && aspect != "devices" && aspect != "boards" &&
+                    aspect != "monitor" && aspect != "audio_wildsound" && aspect != "audio_ultrags" && aspect != "devices" && aspect != "boards" &&
                     aspect.rfind("board.", 0) != 0 && aspect != "audio_gs_stats" && aspect.rfind("audio_gs_stats.", 0) != 0 &&
                     aspect != "audio_gs_firmware" && aspect.rfind("audio_gs_firmware.", 0) != 0 &&
                     aspect != "audio_gs_firmware_profiles" && aspect != "audio_gs_zxdma" && aspect != "audio_gs_profile" &&

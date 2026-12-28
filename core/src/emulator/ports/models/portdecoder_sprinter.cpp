@@ -10,6 +10,7 @@
 #include "emulator/emulator.h"
 #include "emulator/io/sprinter/isa/cards/isabusdevicecard.h"
 #include "emulator/io/sprinter/isa/cards/isazxbusadapter.h"
+#include "emulator/io/sprinter/isa/cards/isaultragscard.h"
 #include "emulator/io/sprinter/isa/cards/isawildsoundcard.h"
 #include "debugger/ttd/ttdperipheralregistry.h"
 
@@ -143,6 +144,7 @@ PortDecoder_Sprinter::PortDecoder_Sprinter(EmulatorContext* context) : PortDecod
     }
     FitZxBusAdapters();
     FitWildSoundCards();
+    FitUltraGsCards();
     _isaBus.SetTracer([this](bool write, SprinterIsaBus::Space space, int slot, uint32_t address, uint8_t value) {
         TraceIsaCycle(write, space, slot, address, value);
     });
@@ -1917,11 +1919,21 @@ void PortDecoder_Sprinter::CollectTTDRegionSources(std::vector<ttd::ITTDRegionSo
             card->SetRegionInstance("isa." + std::to_string(n + 1));
             out.push_back(card);
         }
+    // An Ultra GS card's sample memory
+    for (int n = 0; n < SprinterIsaBus::kSlots; ++n)
+        if (auto* card = dynamic_cast<sprinterisa::IsaUltraGsCard*>(_isaBus.Card(n)))
+        {
+            card->SetRegionInstance("isa." + std::to_string(n + 1));
+            out.push_back(card);
+        }
 }
 
 void PortDecoder_Sprinter::BeforeRelease()
 {
-    // A Wild Sound's rows leave the mixer while SoundManager exists (it goes before the decoder)
+    // Card rows leave the mixer while SoundManager exists (it goes before the decoder)
+    for (int n = 0; n < SprinterIsaBus::kSlots; ++n)
+        if (auto* card = dynamic_cast<sprinterisa::IsaUltraGsCard*>(_isaBus.Card(n)))
+            card->DetachAudio();
     for (int n = 0; n < SprinterIsaBus::kSlots; ++n)
         if (auto* card = dynamic_cast<sprinterisa::IsaWildSoundCard*>(_isaBus.Card(n)))
             card->DetachAudio();
@@ -1935,6 +1947,17 @@ void PortDecoder_Sprinter::FitWildSoundCards()
     {
         if (static_cast<sprinterisa::CardKind>(_isaBus.Configured(n).kind) == sprinterisa::CardKind::WildSound)
             _isaBus.Fit(n, std::make_unique<sprinterisa::IsaWildSoundCard>(_context, 0));
+    }
+}
+
+void PortDecoder_Sprinter::FitUltraGsCards()
+{
+    // Ultra GS (docs/inprogress/2026-12-27-ultrags): one per configured slot, at the slot's base
+    for (int n = 0; n < SprinterIsaBus::kSlots; ++n)
+    {
+        const sprinterisa::SlotConfig& slot = _isaBus.Configured(n);
+        if (static_cast<sprinterisa::CardKind>(slot.kind) == sprinterisa::CardKind::UltraGs)
+            _isaBus.Fit(n, std::make_unique<sprinterisa::IsaUltraGsCard>(_context, slot.base, slot.gsAlias != 0));
     }
 }
 

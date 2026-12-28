@@ -139,7 +139,14 @@ bool ApplyToConfig(CONFIG& config, const Options& options, std::string& error)
             continue;
         sprinterisa::SlotConfig& slot = config.sprinter.isa.slot[n];
         if (slot.kind != static_cast<uint8_t>(options.isaSlot[n]))
+        {
             slot.chip = 0;   // the chip number belongs to the kind: another kind starts from its default chip
+            if (options.isaSlot[n] == static_cast<int>(sprinterisa::CardKind::UltraGs))
+            {
+                slot.base = sprinterisa::kUltraGsDefaultBase;   // the configured base was the other card's
+                slot.irq = 0;
+            }
+        }
         slot.kind = static_cast<uint8_t>(options.isaSlot[n]);
         // A kind's own defaults where the configured values do not fit it (an INI written for an NE2000)
         uint16_t base = 0;
@@ -164,7 +171,7 @@ bool IsaSlotFromString(const std::string& text, int slot, Options& options, std:
     if (slot < 0 || slot > 1 || !sprinterisa::ParseKind(text, kind))
     {
         error = "isa_slot" + std::to_string(slot + 1) +
-                ": none | zxbus | ram | ne2000 | el3c509b | sprinteresp | modem | dual16552 | wildsound";
+                ": none | zxbus | ram | ne2000 | el3c509b | sprinteresp | modem | dual16552 | wildsound | ultrags";
         return false;
     }
     options.isaSlot[slot] = static_cast<int>(kind);

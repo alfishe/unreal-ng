@@ -477,6 +477,8 @@ public:
     ADD_METHOD_TO(EmulatorAPI::getStateDevicesActive, "/api/v1/emulator/state/devices", drogon::Get);
     // ZX-MultiSound and its MIDI synthesizer (api/state_device_api.cpp, DeviceState::MultiSound / Midi, MidiControl)
     ADD_METHOD_TO(EmulatorAPI::getStateAudioMultiSound, "/api/v1/emulator/{id}/state/audio/multisound", drogon::Get);
+    // The Sprinter's ISA Ultra GS (api/state_device_api.cpp, DeviceState::UltraGs)
+    ADD_METHOD_TO(EmulatorAPI::getStateAudioUltraGs, "/api/v1/emulator/{id}/state/audio/ultrags", drogon::Get);
     // The Sprinter's ISA Wild Sound (api/state_device_api.cpp, DeviceState::WildSound)
     ADD_METHOD_TO(EmulatorAPI::getStateAudioWildSound, "/api/v1/emulator/{id}/state/audio/wildsound", drogon::Get);
     ADD_METHOD_TO(EmulatorAPI::getStateAudioMidi, "/api/v1/emulator/{id}/state/audio/midi", drogon::Get);
@@ -1789,6 +1791,9 @@ void findMemory(const drogon::HttpRequestPtr& req, std::function<void(const drog
                                const std::string& id) const;
 
     // The Sprinter's ISA Wild Sound (api/state_device_api.cpp)
+    void getStateAudioUltraGs(const drogon::HttpRequestPtr& req,
+                              std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+                              const std::string& id) const;
     void getStateAudioWildSound(const drogon::HttpRequestPtr& req,
                                 std::function<void(const drogon::HttpResponsePtr&)>&& callback,
                                 const std::string& id) const;

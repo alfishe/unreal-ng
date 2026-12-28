@@ -32,6 +32,7 @@ constexpr KindEntry kKinds[] = {
     {CardKind::None, "NONE"},           {CardKind::ZxBus, "ZXBUS"},         {CardKind::Ram, "RAM"},
     {CardKind::Ne2000, "NE2000"},       {CardKind::El3c509b, "EL3C509B"},   {CardKind::SprinterEsp, "SPRINTERESP"},
     {CardKind::Modem, "MODEM"},         {CardKind::Dual16552, "DUAL16552"}, {CardKind::WildSound, "WILDSOUND"},
+    {CardKind::UltraGs, "ULTRAGS"},
 };
 }  // namespace
 
@@ -330,6 +331,8 @@ bool KindAvailable(CardKind kind, std::string* why)
             break;   // network phase SN4: NetworkManager builds the PcSerialCard, the Sprinter fits it
         case CardKind::WildSound:
             break;   // the Sprinter decoder fits the card (docs/inprogress/2026-10-09-wildsound)
+        case CardKind::UltraGs:
+            break;   // the Sprinter decoder fits the card (docs/inprogress/2026-12-27-ultrags)
     }
     if (why && reason)
         *why = reason;
@@ -375,6 +378,9 @@ std::vector<SlotSummary> SlotSummaries(const CONFIG& config)
             case CardKind::WildSound:
                 slot.name = "Wild Sound (Robus)";
                 break;
+            case CardKind::UltraGs:
+                slot.name = "Ultra GS (PicoGUS)";
+                break;
         }
         slot.details = SlotChipName(isa);
         if (kind == CardKind::Ne2000 || kind == CardKind::El3c509b || kind == CardKind::Modem)
@@ -383,6 +389,13 @@ std::vector<SlotSummary> SlotSummaries(const CONFIG& config)
             std::snprintf(resources, sizeof(resources), "#%03X, IRQ %u", static_cast<unsigned>(isa.base),
                           static_cast<unsigned>(isa.irq));
             slot.details += (slot.details.empty() ? "" : ", ") + std::string(resources);
+        }
+        if (kind == CardKind::UltraGs)
+        {
+            char resources[32] = {};
+            std::snprintf(resources, sizeof(resources), "#%03X%s", static_cast<unsigned>(isa.base),
+                          isa.gsAlias ? ", GS alias" : "");
+            slot.details = resources;
         }
         out.push_back(std::move(slot));
     }

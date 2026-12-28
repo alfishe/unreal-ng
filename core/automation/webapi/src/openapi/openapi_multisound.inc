@@ -26,6 +26,20 @@
         state["responses"]["200"]["description"] = "The card's report";
         state["responses"]["404"]["description"] = "Emulator not found, or no ZX-MultiSound fitted (POST slots/zxbus.next/plug {card: multisound})";
 
+        // The Sprinter's ISA Ultra GS (docs/inprogress/2026-12-27-ultrags): DeviceState::UltraGs, the same tree as CLI
+        // `ultrags`, Lua / Python ultrags_state() and the MCP aspect audio_ultrags
+        Json::Value& ug = paths["/api/v1/emulator/{id}/state/audio/ultrags"]["get"];
+        ug["summary"] = "Get the Sprinter ISA Ultra GS card";
+        ug["tags"].append("Audio State");
+        ug["description"] =
+            "available, cards[] {slot, ultra_gs (base, gs_alias, bulk_alias, mode, status, last_error, gs_status, "
+            "gs_error, memory {pool_bytes, free_bytes, largest_free_bytes, objects, transfer_active}, music {state, "
+            "format, channels, order, song_length, row, speed, bpm}, voices_in_use, effects, music_volume, "
+            "effects_volume, main_volume, frames_rendered)}";
+        idParameter(ug);
+        ug["responses"]["200"]["description"] = "The card's report";
+        ug["responses"]["404"]["description"] = "Emulator not found, or no Ultra GS fitted ([ISA] Slot1=ULTRAGS)";
+
         // The Sprinter's ISA Wild Sound (docs/inprogress/2026-10-09-wildsound): DeviceState::WildSound, the same tree as
         // CLI `wildsound`, Lua / Python wildsound_state() and the MCP aspect audio_wildsound
         Json::Value& ws = paths["/api/v1/emulator/{id}/state/audio/wildsound"]["get"];
