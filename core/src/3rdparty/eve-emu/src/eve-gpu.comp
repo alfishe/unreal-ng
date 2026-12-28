@@ -82,6 +82,7 @@ struct Context
     uint clearColorA, colorA, alphaFunc, alphaRef;
     uint stencilFunc, stencilRef, stencilFuncMask, stencilWriteMask, stencilFail, stencilPass;
     uint blendSrc, blendDst, clearStencil, colorMask;
+    int lineOuterReach, lineInnerReach; // eve-raster.cpp LineReaches of lineWidth
 };
 
 layout(std430, binding = 0) readonly buffer Steps { Step steps[]; };
@@ -552,26 +553,28 @@ int FootCoordinate(int a, int b, Short quotient, int sign, int dot, int length2,
     if (dot >= length2)
         return b;
     const Short along = ShortProduct(dotShort, quotient.mantissa, dotShort.exponent + quotient.exponent);
-    return a + int(ShortMagnitude(along) * Sign(dot) * sign);
+    return int(uint(a) + uint(ShortMagnitude(along) * Sign(dot) * sign));
 }
 
 uint SegmentDistance(int ax, int ay, int bx, int by, int px, int py)
 {
-    const int dx = bx - ax, dy = by - ay;
-    const int length2 = dx * dx + dy * dy;
+    // The unit's 32-bit products wrap: in unsigned arithmetic, where wrapping is defined on every backend (a signed
+    // overflow may be taken as impossible by a shader compiler, MSL's for one)
+    const int dx = int(uint(bx) - uint(ax)), dy = int(uint(by) - uint(ay));
+    const int length2 = int(uint(dx) * uint(dx) + uint(dy) * uint(dy));
     const Short reciprocal = Reciprocal(length2);
     const Short xs = ToShort(dx), ys = ToShort(dy);
     const Short quotientX = ShortProduct(xs, reciprocal.mantissa, xs.exponent + reciprocal.exponent);
     const Short quotientY = ShortProduct(ys, reciprocal.mantissa, ys.exponent + reciprocal.exponent);
     const int signX = Sign(dx) * Sign(length2);
     const int signY = Sign(dy) * Sign(length2);
-    const int qx = px - ax, qy = py - ay;
-    const int dot = qx * dx + qy * dy;
+    const int qx = int(uint(px) - uint(ax)), qy = int(uint(py) - uint(ay));
+    const int dot = int(uint(qx) * uint(dx) + uint(qy) * uint(dy));
     const Short dotShort = ToShort(dot);
     const int fx = FootCoordinate(ax, bx, quotientX, signX, dot, length2, dotShort);
     const int fy = FootCoordinate(ay, by, quotientY, signY, dot, length2, dotShort);
-    const int ex = px - fx, ey = py - fy;
-    const int distance2 = ex * ex + ey * ey;
+    const int ex = int(uint(px) - uint(fx)), ey = int(uint(py) - uint(fy));
+    const int distance2 = int(uint(ex) * uint(ex) + uint(ey) * uint(ey));
     return distance2 > 0 ? IntSqrt(uint64_t(distance2)) : 0u;
 }
 
@@ -582,57 +585,209 @@ int EdgeX(int ax, int ay, int bx, int by, int y)
     const Short reciprocal = Reciprocal(dy);
     const Short product = ShortProduct(ds, rs.mantissa, ds.exponent + rs.exponent);
     const Short quotient = ShortProduct(product, reciprocal.mantissa, product.exponent + reciprocal.exponent);
-    return ax + int(ShortMagnitude(quotient) * Sign(rise) * Sign(dy) * Sign(dx));
+    return int(uint(ax) + uint(ShortMagnitude(quotient) * Sign(rise) * Sign(dy) * Sign(dx)));
 }
 
-// a * b as 128 bits (high, low)
-void Multiply128(uint64_t a, uint64_t b, out uint64_t high, out uint64_t low)
+// floor(sqrt(value)) of any value below 2^62: from above by Newton's steps (a float's root alone may be 2^7 off)
+uint64_t IntSqrt64(uint64_t value)
 {
-    const uint64_t kLow32 = 0xFFFFFFFFul;
-    const uint64_t ll = (a & kLow32) * (b & kLow32), lh = (a & kLow32) * (b >> 32);
-    const uint64_t hl = (a >> 32) * (b & kLow32), hh = (a >> 32) * (b >> 32);
-    const uint64_t middle = (ll >> 32) + (lh & kLow32) + (hl & kLow32);
-    low = (middle << 32) | (ll & kLow32);
-    high = hh + (lh >> 32) + (hl >> 32) + (middle >> 32);
-}
-
-// a * a <= b * c, exactly
-bool SquareAtMost(uint64_t a, uint64_t b, uint64_t c)
-{
-    uint64_t squareHigh, squareLow, productHigh, productLow;
-    Multiply128(a, a, squareHigh, squareLow);
-    Multiply128(b, c, productHigh, productLow);
-    return squareHigh < productHigh || (squareHigh == productHigh && squareLow <= productLow);
-}
-
-// Whether p lies in the closed capsule of `radius` around the segment ab, exactly (eve-raster.cpp InCapsule)
-bool InCapsule(int64_t ax, int64_t ay, int64_t bx, int64_t by, int64_t px, int64_t py, int64_t radius)
-{
-    const int64_t dx = bx - ax, dy = by - ay, qx = px - ax, qy = py - ay;
-    const int64_t radius2 = radius * radius;
-    const int64_t dot = qx * dx + qy * dy, length2 = dx * dx + dy * dy;
-    if (dot <= 0l || length2 == 0l)
-        return qx * qx + qy * qy <= radius2;
-    if (dot >= length2)
+    if (value == 0ul)
+        return 0ul;
+    const uint64_t estimate = uint64_t(sqrt(float(value)));
+    uint64_t root = estimate + (estimate >> 20) + 2ul; // above the root: a float's root is within 2^-23 of it
+    for (;;)
     {
-        const int64_t ex = px - bx, ey = py - by;
-        return ex * ex + ey * ey <= radius2;
+        const uint64_t next = (root + value / root) >> 1;
+        if (next >= root)
+            break;
+        root = next;
     }
-    const int64_t cross = qx * dy - qy * dx;
-    return SquareAtMost(uint64_t(cross < 0l ? -cross : cross), uint64_t(radius2), uint64_t(length2));
+    while (root * root > value)
+        --root;
+    while ((root + 1ul) * (root + 1ul) <= value)
+        ++root;
+    return root;
+}
+
+// The pixels a line visits on a row as eve-raster.cpp LineRowPixels finds them (the vendor's two bands, in its
+// coordinates: a pixel's sample at 16 * x). 0: not visited, 1: drawn with SegmentDistance's alpha, 2: at full alpha.
+const int kLineNoReach = -2147483647 - 1;
+const uint kLineLengthErrorShift = 12u;
+const int64_t kLineOuterMargin = 3l, kLineInnerMargin = 1l, kLineRowReach = 16l;
+const uint kLineShiftMost = 14u, kLineShiftRoom = 62u;
+
+int64_t FloorDivide(int64_t n, int64_t d) // d > 0
+{
+    return n >= 0l ? n / d : -((d - n - 1l) / d);
+}
+
+int64_t CeilDivide(int64_t n, int64_t d) // d > 0
+{
+    return n > 0l ? (n + d - 1l) / d : -((-n) / d);
+}
+
+// The x extent (1/16 pixel) of the end discs of `radius` on the row: any, left, right
+void Discs(int64_t topX, int64_t topY, int64_t bottomX, int64_t bottomY, bool both, int64_t row, int64_t radius,
+           out bool any, out int64_t left, out int64_t right)
+{
+    any = false;
+    left = 0l;
+    right = 0l;
+    for (int end = 0; end < (both ? 2 : 1); ++end)
+    {
+        const int64_t cx = end == 0 ? topX : bottomX, cy = end == 0 ? topY : bottomY;
+        const int64_t rise = row - cy;
+        const int64_t half2 = radius * radius - rise * rise;
+        if (half2 < 0l)
+            continue;
+        const int64_t halfChord = int64_t(IntSqrt64(uint64_t(half2)));
+        left = any ? min(left, cx - halfChord) : cx - halfChord;
+        right = any ? max(right, cx + halfChord) : cx + halfChord;
+        any = true;
+    }
+}
+
+uint LineRowPixel(Context ctx, int ax0, int ay0, int bx0, int by0, int x, uint y)
+{
+    const int64_t width = int64_t(ctx.lineWidth);
+    const int64_t row = int64_t(y) * int64_t(kSubpixel);
+    const int64_t ax = int64_t(ax0 - kPixelCenter), ay = int64_t(ay0 - kPixelCenter);
+    const int64_t bx = int64_t(bx0 - kPixelCenter), by = int64_t(by0 - kPixelCenter);
+    if (row < min(ay, by) - width - kLineRowReach || row >= max(ay, by) + width + kLineRowReach)
+        return 0u;
+    const int outerReach = ctx.lineOuterReach, innerReach = ctx.lineInnerReach;
+    if (outerReach == kLineNoReach || width + int64_t(outerReach) < 0l)
+        return 0u;
+    const bool bFirst = by < ay;
+    const int64_t topX = bFirst ? bx : ax, topY = bFirst ? by : ay;
+    const int64_t bottomX = bFirst ? ax : bx, bottomY = bFirst ? ay : by;
+    const int64_t dx = bottomX - topX, dy = bottomY - topY, rel = row - topY;
+    const uint64_t length2 = uint64_t(dx * dx + dy * dy);
+    uint bits = 0u;
+    while (bits < kLineShiftRoom + 1u && (length2 >> bits) != 0ul)
+        ++bits;
+    const uint shift = min(kLineShiftMost, (kLineShiftRoom - bits) / 2u);
+    const uint64_t scaled = length2 << (2u * shift);
+    const int64_t rootDown = int64_t(IntSqrt64(scaled));
+    const int64_t rootUp = rootDown + (uint64_t(rootDown) * uint64_t(rootDown) < scaled ? 1l : 0l);
+    const int64_t unit = 1l << shift;
+    const int64_t allowance = ((rootUp + unit - 1l) >> shift) >> kLineLengthErrorShift;
+    const int64_t slab = dy * int64_t(length2), alongRow = rel * int64_t(length2), across = dx * rel;
+    const bool both = length2 != 0ul;
+
+    // The outer band
+    const int64_t outer = width + int64_t(outerReach) + allowance + kLineOuterMargin;
+    int64_t outerLeft = bottomX, outerRight = bottomX, leftOff = 0l, rightOff = 0l;
+    bool leftInSlab = false, rightInSlab = false;
+    if (dy != 0l)
+    {
+        const int64_t band = (outer * rootUp + unit - 1l) >> shift;
+        const int64_t alongLeft = alongRow - dx * band, alongRight = alongRow + dx * band;
+        if (alongLeft >= 0l && alongLeft <= slab)
+        {
+            leftInSlab = true;
+            outerLeft = topX + FloorDivide(across - band, dy);
+        }
+        if (alongRight >= 0l && alongRight <= slab)
+        {
+            rightInSlab = true;
+            outerRight = topX + CeilDivide(across + band, dy);
+        }
+        if (leftInSlab != rightInSlab)
+        {
+            leftOff = topX + FloorDivide(across - band, dy);
+            rightOff = topX + CeilDivide(across + band, dy);
+        }
+    }
+    if (!leftInSlab || !rightInSlab)
+    {
+        bool any;
+        int64_t discLeft, discRight;
+        Discs(topX, topY, bottomX, bottomY, both, row, outer, any, discLeft, discRight);
+        bool haveLeft = leftInSlab, rightDone = false;
+        if (!leftInSlab)
+        {
+            if (!any)
+            {
+                if (!rightInSlab || dy == 0l)
+                    return 0u;
+                outerLeft = leftOff;
+                rightDone = true;
+            }
+            else
+            {
+                outerLeft = discLeft;
+                haveLeft = true;
+            }
+        }
+        if (!rightDone && !rightInSlab)
+        {
+            if (any)
+                outerRight = discRight;
+            else if (!haveLeft || dy == 0l)
+                return 0u;
+            else
+                outerRight = rightOff;
+        }
+    }
+    const int64_t px = int64_t(x);
+    if (outerLeft > outerRight || px < ((outerLeft + int64_t(kSubpixel) - 1l) >> kSubpixelShift) ||
+        px > (outerRight >> kSubpixelShift))
+        return 0u;
+
+    // The inner band
+    if (innerReach == kLineNoReach || width + int64_t(innerReach) < 0l)
+        return 1u;
+    const int64_t inner = width + int64_t(innerReach) - allowance - kLineInnerMargin;
+    if (inner < 0l)
+        return 1u;
+    bool leftFound = false, rightFound = false;
+    int64_t innerLeft = 0l, innerRight = 0l;
+    if (dy != 0l)
+    {
+        const int64_t band = (rootDown * inner) >> shift;
+        const int64_t alongLeft = alongRow - dx * band, alongRight = alongRow + dx * band;
+        if (alongLeft >= 0l && alongLeft <= slab)
+        {
+            leftFound = true;
+            innerLeft = topX - FloorDivide(band - across, dy);
+        }
+        if (alongRight >= 0l && alongRight <= slab)
+        {
+            rightFound = true;
+            innerRight = topX + FloorDivide(band + across, dy);
+        }
+    }
+    if (!leftFound || !rightFound)
+    {
+        bool any;
+        int64_t discLeft, discRight;
+        Discs(topX, topY, bottomX, bottomY, both, row, inner, any, discLeft, discRight);
+        if (!leftFound && any)
+        {
+            innerLeft = discLeft;
+            leftFound = true;
+        }
+        if (!rightFound && any)
+        {
+            innerRight = discRight;
+            rightFound = true;
+        }
+    }
+    if (leftFound && rightFound && innerLeft <= innerRight &&
+        px >= ((innerLeft + int64_t(kSubpixel) - 1l) >> kSubpixelShift) && px <= (innerRight >> kSubpixelShift))
+        return 2u;
+    return 1u;
 }
 
 void DrawLine(Context ctx, int ax, int ay, int bx, int by, int x, uint y)
 {
-    // The pixels the CPU visits: the capsule of radius + kHalfRamp, exactly; beyond it nothing is drawn
+    const uint band = LineRowPixel(ctx, ax, ay, bx, by, x, y);
+    if (band == 0u)
+        return;
     const int iy = int(y) * kSubpixel + kPixelCenter;
     const int ix = x * kSubpixel + kPixelCenter;
-    const int reach = int(ctx.lineWidth) + kHalfRamp;
-    if (iy < min(ay, by) - reach || iy > max(ay, by) + reach)
-        return;
-    if (!InCapsule(int64_t(ax), int64_t(ay), int64_t(bx), int64_t(by), int64_t(ix), int64_t(iy), int64_t(reach)))
-        return;
-    ShadeCovered(ctx, AntialiasAlpha(ctx.lineWidth, SegmentDistance(ax, ay, bx, by, ix, iy)));
+    ShadeCovered(ctx, band == 2u ? kChannelMax : AntialiasAlpha(ctx.lineWidth, SegmentDistance(ax, ay, bx, by, ix, iy)));
 }
 
 void DrawRect(Context ctx, int ax, int ay, int bx, int by, int x, uint y)
