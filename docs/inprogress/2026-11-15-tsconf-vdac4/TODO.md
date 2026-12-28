@@ -94,6 +94,11 @@ measuring, done and left): [xtensa-jit-guide.md](xtensa-jit-guide.md).
   `games.py` boots the five ESP32 game packages (DOOM, R-Type, HMM2, Quake II, Metal Slug) from a folder of zips on
   a headless instance and checks app, Tang core, ESP / link errors, the games' log markers and their own frame
   rates. All five pass on master; a short HMM2 run fails as it should. The packages stay out of the repository.
+- [x] ABI 1.22 and 1.23 (firmware 0.1.193, 2026-12-27, [quake2.md](quake2.md) §8.7): `link_burst_dma` /
+  `link_burst_wait`, and `cache_*`, the app's own folder `/SYSTEM/CACHE/<APP>/` on the USB drive (writes through a
+  `.$$$` copy, 4 handles, `cache_list` calling the app per file), timed by the drive, journaled, `data.usb.cache` on
+  every plane. DOOM-VDAC4 1.4.5 loads its WAD from the stick in 2 s instead of 35 s from the Evo SD, and installs it
+  there at the launcher's question.
 - [x] Modules on the USB drive (firmware 0.1.146, 2026-12-12, [quake2.md](quake2.md) §8.3): with `usb.esp` in, a
   module sent from the Evo card goes to `/usb/ELF` (`unrealdisk::FatFs` into the slot's session layer, now its
   default access) instead of the ESP cache and runs from there; a fresh copy is not sent again; marks in the state

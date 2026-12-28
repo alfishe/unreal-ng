@@ -92,6 +92,18 @@ public:
 };
 
 /// What the firmware gives a running app (the parts of zm_core_t an HLE runtime needs)
+/// cache_open modes (ZM_CACHE_READ, ZM_CACHE_WRITE; ABI 1.23)
+constexpr int kZmCacheRead = 0;
+constexpr int kZmCacheWrite = 1;
+
+/// A file of the app's cache folder (cache_list): name, length, FAT time (date << 16 | time)
+struct Vdac4CacheEntry
+{
+    std::string name;
+    uint32_t size = 0;
+    uint32_t stamp = 0;
+};
+
 class IVdac4AppHost : public IVdac4FrameSink
 {
 public:
@@ -140,6 +152,53 @@ public:
         (void)count;
         got = 0;
         return kZmError;
+    }
+    /// cache_* (0.1.193, ABI 1.23): the app's own folder /SYSTEM/CACHE/<app>/ on the USB drive (Vdac4UsbDrive's
+    /// cache: names, modes and results as there). CacheReady: 1 with a drive in. `handle` numbers 0..3
+    virtual int CacheReady() { return 0; }
+    virtual int CacheOpen(const std::string& app, const std::string& name, int mode, int& handle, uint32_t& size)
+    {
+        (void)app;
+        (void)name;
+        (void)mode;
+        handle = -1;
+        size = 0;
+        return kZmNotFound;
+    }
+    virtual int CacheRead(int handle, uint32_t offset, uint8_t* data, uint32_t count, uint32_t& got)
+    {
+        (void)handle;
+        (void)offset;
+        (void)data;
+        (void)count;
+        got = 0;
+        return kZmError;
+    }
+    virtual int CacheWrite(int handle, const uint8_t* data, uint32_t count)
+    {
+        (void)handle;
+        (void)data;
+        (void)count;
+        return kZmError;
+    }
+    virtual int CacheClose(int handle, bool keep)
+    {
+        (void)handle;
+        (void)keep;
+        return kZmError;
+    }
+    virtual int CacheRemove(const std::string& app, const std::string& name)
+    {
+        (void)app;
+        (void)name;
+        return kZmNotFound;
+    }
+    virtual int CacheList(const std::string& app, const std::string& dir, std::vector<Vdac4CacheEntry>& out)
+    {
+        (void)app;
+        (void)dir;
+        out.clear();
+        return kZmNotFound;
     }
     /// core_load: the held FPGA core `name` (from MOD_QUERY flag 2) onto the Tang; kZmOk with the core's LINK
     /// VERSION word, kZmNotFound when the board holds no such core, kZmBusy / kZmError otherwise

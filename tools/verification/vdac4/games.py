@@ -59,6 +59,26 @@ GAMES = {
                  r'doom: loaded in \d+ s; .* from Evo SD by DMA, repeats 0'],
         metrics={'load_s': (r'doom: loaded in (\d+) s;', lambda m: int(m[1]), None),
                  'fps': (r'doom: ([\d.]+) fps;', lambda m: float(m[1]), 18.0)}),
+    'doomusb': dict(  # 1.4.5+ with the WADs already on the ESP's USB stick (firmware 0.1.193 cache_*, ABI 1.23):
+        # checked against the SD copies (size and 512 bytes at the start, middle and end), then read from the stick
+        title='DOOM USB', package='DOOM-VDAC4-*.zip', spg=('DOOM/_DOOM.SPG',), usb='doom-wads', frames=6000,
+        app=r'^app DOOM doom \S+ started', core='ft', menu=dict(DOOM_MENU, pick='DOOM1.WAD'),
+        markers=[r'doom: USB cache hit DOOM1\.WAD', r'doom: USB cache hit DOOM2\.WAD',
+                 r'doom: DOOM1\.WAD from USB', r'W_Init: Init WADfiles',
+                 r'doom: loaded in \d+ s; .* from USB, repeats 0'],
+        metrics={'load_s': (r'doom: loaded in (\d+) s;', lambda m: int(m[1]), None),
+                 'fps': (r'doom: ([\d.]+) fps;', lambda m: float(m[1]), 18.0)}),
+    'doominstall': dict(  # 1.4.5+ with an empty stick: the launcher asks "Install WAD to Flash drive cache? (Y/N)",
+        # Y copies both WADs from the Evo SD (about 5 minutes), then the game reads DOOM1.WAD from the stick
+        title='DOOM install', package='DOOM-VDAC4-*.zip', spg=('DOOM/_DOOM.SPG',), usb='empty', frames=21000,
+        app=r'^app DOOM doom \S+ started', core='ft', prompts=[('y', r'doom: USB install DOOM1\.WAD')],
+        menu=dict(DOOM_MENU, pick='DOOM1.WAD'), rom='ft81x.rom',  # the question is drawn in the ROM font
+        markers=[r'doom: USB install DOOM1\.WAD', r'doom: USB install DOOM2\.WAD', r'doom: DOOM1\.WAD from USB',
+                 r'W_Init: Init WADfiles', r'doom: loaded in \d+ s; .* from USB, repeats 0'],
+        metrics={'install1_s': (r'doom: USB install DOOM1\.WAD: \d+ KB in (\d+) s', lambda m: int(m[1]), None),
+                 'install2_s': (r'doom: USB install DOOM2\.WAD: \d+ KB in (\d+) s', lambda m: int(m[1]), None),
+                 'load_s': (r'doom: loaded in (\d+) s;', lambda m: int(m[1]), None),
+                 'fps': (r'doom: ([\d.]+) fps;', lambda m: float(m[1]), 18.0)}),
     'rtype': dict(
         title='R-Type', package='R-Type-VDAC4-*.zip', spg='GAMES/VDAC4/R-Type VDAC4/_rtype_vdac4.spg', usb=None,
         frames=9000, app=r'^app RTYPE R-Type VDAC4 \S+ started', core='ft',
@@ -86,7 +106,7 @@ GAMES = {
                  'logic_fps': (r'MS FPS logic=([\d.]+)', lambda m: float(m[1]), 55.0),
                  'render_fps': (r'MS FPS logic=[\d.]+ render=([\d.]+)', lambda m: float(m[1]), 45.0)}),
 }
-GAME_ORDER = ['doom', 'doom2', 'rtype', 'hmm2', 'quake2', 'metalslug']
+GAME_ORDER = ['doom', 'doom2', 'doomusb', 'doominstall', 'rtype', 'hmm2', 'quake2', 'metalslug']
 # R-Type's launcher sends 0x7A once before its app RTYPE (commands 31..7A) runs, while the memory preparation app
 # RTMEM (7B only) or no app is up: the firmware answers "unsupported" and the game goes on (seen by frame 900)
 ALLOWED_ERRORS = {'rtype': {'unsupported:7A'}}
@@ -168,6 +188,17 @@ def usb_folder(kind, sd, work, key):
     folder = os.path.join(work, 'usb', key)
     shutil.rmtree(folder, ignore_errors=True)
     os.makedirs(folder)
+    if kind == 'doom-wads':
+        # The WADs next to the SPG copied by hand to the stick (DOOM 1.4.5 README: "copy the WAD from a PC")
+        wads = os.path.join(folder, 'SYSTEM', 'CACHE', 'DOOM')
+        os.makedirs(wads)
+        source = os.path.join(sd, 'DOOM')
+        for name in sorted(os.listdir(source)):
+            if name.upper() in DOOM_MENU['items']:
+                try:
+                    os.link(os.path.join(source, name), os.path.join(wads, name.upper()))
+                except OSError:
+                    shutil.copyfile(os.path.join(source, name), os.path.join(wads, name.upper()))
     if kind == 'q2-paks':
         paks = os.path.join(folder, 'SYSTEM', 'CACHE', 'Q2')
         os.makedirs(paks)
@@ -226,8 +257,11 @@ def run_game(api, key, game, sd, work, out, frames):
         if game['usb']:
             api.call('POST', path('/media/usb.esp/insert'), {'path': usb_folder(game['usb'], sd, work, key)})
         api.call('POST', path('/snapshot/load'), {'path': spg_in(game, sd)})
+        # Keys the launcher waits for, in turn: each tapped after every poll from the app start until its line
+        steps = list(game.get('prompts', []))
         digit = menu_key(game, sd)
-        chosen = game['menu']['chosen'] if digit else None
+        if digit:
+            steps.append((digit, game['menu']['chosen']))
         marks = [frames * (i + 1) // CHECKPOINTS for i in range(CHECKPOINTS)]
         done = 0
         for mark in marks:
@@ -239,12 +273,11 @@ def run_game(api, key, game, sd, work, out, frames):
                 lines = [x if isinstance(x, str) else json.dumps(x) for x in state.get('log', [])]
                 if not merge_log(log, lines):
                     gaps += 1
-                if chosen and any(re.search(game['app'], line) for line in log):
-                    if any(re.search(chosen, line) for line in log):
-                        chosen = None
-                    else:
-                        api.call('POST', path('/keyboard/tap'), {'key': digit, 'frames': 3})
-                        result['menu_taps'] = result.get('menu_taps', 0) + 1
+                while steps and any(re.search(steps[0][1], line) for line in log):
+                    steps.pop(0)
+                if steps and any(re.search(game['app'], line) for line in log):
+                    api.call('POST', path('/keyboard/tap'), {'key': steps[0][0], 'frames': 3})
+                    result['taps'] = result.get('taps', 0) + 1
             shot = os.path.join(folder, f'{mark:05d}.png')
             api.call('GET', path(f'/capture/screen?area=full&format=png&path={urllib.request.quote(shot)}'))
             result['screenshots'].append(shot)
@@ -366,6 +399,13 @@ def main(argv=None):
             layouts[key] = path if kind == 'folder' else unpack(path, args.work)
             menu_key(GAMES[key], layouts[key])  # the picked item is in the package
             print(f"{GAMES[key]['title']}: {path}", flush=True)
+        if args.launch:  # a game that needs a ROM image the repository does not ship
+            here = os.path.dirname(os.path.abspath(args.launch))
+            for key in args.games:
+                rom = GAMES[key].get('rom')
+                if rom and not any(os.path.isfile(os.path.join(here, d, 'rom', rom)) for d in ('.', '../Resources')):
+                    raise Setup(f"{GAMES[key]['title']} needs rom/{rom} next to the binary (on macOS in the bundle's "
+                                f"Resources): tools/machines/tsconf/vdac2/extract-ft81x-rom.py")
         port = args.webapi_port
         if args.launch:
             import mcplib  # the MCP verification's launcher: offscreen, muted, ports of its own

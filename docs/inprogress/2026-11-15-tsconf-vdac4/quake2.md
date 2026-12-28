@@ -426,8 +426,8 @@ the emulator needed and what it already had:
 |-----------|----------|
 | Core 0.04: the FPGA fitted to the C model (signed rasterizer scissors), the model unchanged | `Vdac4BomzhCore::kVersion` = `0x51010004`, tied by a `static_assert` to `BZ_CORE_VERSION` of the vendored `bomzh.h` (refreshed to `ac46d61`: adds `BZ_CORE_ID`, `BZ_CORE_VERSION`, `bz_free_gray`, which `LinkRead` now uses). FREE_GRAY and the 2048-word queue were there |
 | `Q2HOT.ELF` through `code_ram` + `module_open_ex` (ABI 1.19) | present: "Q2HOT.ELF code in internal RAM (code_ram 16384 bytes)" |
-| `link_burst_dma` (ABI 1.22, firmware 0.1.176) | not modelled and not needed: the HLE reports ABI 1.21, the game keeps `link_burst` |
-| PAKs from the USB drive on the ESP's OTG port (0.1.175) | modelled since 2026-11-29, §8.3: the HLE reports `vdac4-0.1.175` |
+| `link_burst_dma` (ABI 1.22, firmware 0.1.176) | not modelled then (the HLE reported ABI 1.21, the game kept `link_burst`); since 2026-12-27 modelled (§8.7), and the game uses it |
+| PAKs from the USB drive on the ESP's OTG port (0.1.175) | modelled since 2026-11-29, §8.3: the HLE reported `vdac4-0.1.175` (0.1.193 since 2026-12-27, §8.7) |
 | Launcher input: PS/2 queue (Gluk `#EFF7` / `#DFF7` / `#BFF7`, register `#F0`), Kempston mouse `#FADF` / `#FBDF` / `#FFDF`, Kempston joystick `#1F` | present (`EvoAvr` on TS-Conf); `POST /keyboard/tap {"key":"esc"}` reaches the game as PS/2 |
 | Files on the card (ESP event E5, Z80 answers 74 / 76 with 56-byte pieces): `CONFIG.CFG`, `SAVEn.Q2S`, `QUICK.Q2S` | present: the folder card takes the writes in its change layer |
 | `SCRATCH 00000000 BAD` in the core-open LINK check | as on the board: a fresh bitstream holds 0 until the firmware's next 2 s check writes its mark (`PollLinkWatch`) |
@@ -635,3 +635,40 @@ Driving note: a console command that writes the Evo card (`save`) holds the Z80 
 time (the `` ` `` that closes the console) was lost to the game, so a script waits about 4 s after Enter and reads the
 console state from the game's `state: ... dest N` line (1 = console) before it toggles the console.
 
+### 8.7 ABI 1.22 and 1.23: `link_burst_dma`, the app's own cache on the USB drive (firmware 0.1.193)
+
+Modelled 2026-12-27 for DOOM-VDAC4 1.4.5, which keeps its WADs and settings on the ESP's USB stick: from the Evo SD
+DOOM II loads in 2-3 minutes, from the stick in about 12 s on the board. The HLE reports ABI 1.23 and
+`vdac4-0.1.193-unreal-ng-hle` (in `zm_core_t::firmware` and SYS_INFO `FW:`): an app that checks the table's size for the new fields (DOOM's `wadcache.c`, Quake II
+for `link_burst_dma`) now finds them.
+
+| Firmware 0.1.176-0.1.193 (`zm_app.h`, `src/app_cache_files.cpp`, `src/apps/module_app.cpp`) | Emulator |
+|-----------|----------|
+| `link_burst_dma(address, words, count, flags)`: DMA transactions of `ZM_LINK_DMA_WORDS` (256) words, each from `address`, the slave's address +4 a word inside one; `ZM_LINK_NOWAIT` returns before the last ends, `link_burst_wait` waits for it | `EspAppHost::LinkBurstDma`: the same addresses through the LINK port; the emulated LINK takes the words at once, so the flag changes nothing and the wait answers ZM_OK. Quake II's queue window 0x40000-0x7FFFC takes any address in it |
+| `cache_*` on `/usb/SYSTEM/CACHE/<APP>/` (APP: the ELF name without `.ELF`); names relative to it, with sub-folders, `validName` (A-Z a-z 0-9 `_` `-` `.` `$`, parts of 1-32, no `.` or `..`, up to 4 parts and 96 characters) | `Vdac4UsbDrive::Cache*` (`vdac4usbdrive.h`): the same rules; writes through `unrealdisk::FatFs` into the slot's session layer, reads through the file's extents |
+| `cache_open` READ gives the length; WRITE starts `<name>.$$$` anew (the folders made); 4 handles; no drive: ZM_NOT_FOUND | the same; handles are slots 0-3 of the drive, opaque addresses `0x3FC80600 + 248 * n` to the app |
+| `cache_write` appends; `cache_close(keep)` puts the temporary file in the real one's place (the old one removed first), without keep deletes it; `cache_remove` of an open file: ZM_ERROR | the same |
+| `cache_list(dir, each, context)`: `each(context, name, size, FAT time)` per regular file, from FatFs in one pass | the files through the journal, then one nested guest call of `each` per file on the caller's task (it returns to `kCacheListReturnTrap`, as `module_open`'s entry does) |
+| unload: the handles closed, writes not kept; another drive closes the handles | `Vdac4EspFirmware::StopApp` -> `CacheCloseAll`; `Attach` drops the handles |
+
+**App commands up to 8200 bytes.** The firmware hands an app command up to `kMaxMediaPayload` (8192 + 8) bytes: a
+DMA portion of 8 KB with up to 8 control bytes of the app's own before it. The HLE cut commands at 8192, so DOOM
+1.4.5's install portions (8192 + 5) arrived short, DOOM refused them and copied by 1016-byte frames (340 s for
+DOOM1.WAD); `EspAppHost::kCommandMaxBytes` is now the firmware's limit. (DOOM's own load already asks 7680-byte
+pieces, `compat.c`, to stay under the old cut.)
+
+**Time.** Each call takes the drive after the transfers queued before it (the `data_read` reads share it): its bytes
+in whole sectors plus two sectors of its own (directory entry, FAT) at `kUsbDriveBytesPerSecond`; the task sleeps
+until then. `cache_ready` is a flag (no time); `cache_list` takes the folder's entries, 32 bytes each.
+
+**Time travel.** The answers are inputs of the journal: results and handles as `TokResult`, a read's bytes and a
+list's files as `TokCacheData`, so a replay needs no drive. The host state adds the totals and a `cache_list` in
+progress per task; the firmware state the open handles (slot, write, path, length so far) behind the mark `USB3`.
+The drive is not part of a state: after a restore a read handle opens its file again, a write goes on only over the
+same unfinished `.$$$` copy, else it refuses writes and its close (DOOM then copies the WAD again).
+
+**Checked** (.20, master `77704cecf` + this, DOOM-VDAC4 1.4.5, `tools/verification/vdac4/games.py`): `doom` (no
+stick) loads DOOM1.WAD from the Evo SD in 35 s by DMA; `doomusb` (the WADs copied to `SYSTEM/CACHE/DOOM` by hand)
+checks both copies, then loads in 2 s from the stick, 29.5 fps as before; `doominstall` (an empty stick, Y to the
+launcher's question, which needs the FT812 ROM fonts `rom/ft81x.rom`) copies both WADs and then loads from the stick.
+Unit tests: `Vdac4UsbDrive_Test.Cache*`, `Vdac4EspAppHostCache_Test.*` with the test app `testdata/vdac4/CACHE.ELF`.

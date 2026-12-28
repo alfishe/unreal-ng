@@ -100,6 +100,17 @@ inline void registerVdac4Bindings(EmulatorClass& emulatorClass)
             usb["bytes"] = s.usbBytes;
             usb["ms"] = s.usbMs;
             usb["failures"] = s.usbFailures;
+            py::dict cache;
+            cache["open"] = s.cacheOpen;
+            cache["opens"] = s.cacheOpens;
+            cache["reads"] = s.cacheReads;
+            cache["read_bytes"] = s.cacheReadBytes;
+            cache["writes"] = s.cacheWrites;
+            cache["write_bytes"] = s.cacheWriteBytes;
+            cache["kept"] = s.cacheKept;
+            cache["failures"] = s.cacheFailures;
+            cache["ms"] = s.cacheMs;
+            usb["cache"] = cache;
             data["usb"] = usb;
             py::dict app;
             app["running"] = s.appRunning;

@@ -35,6 +35,14 @@
 namespace vdac4
 {
 
+/// A file of the app's cache folder (cache_list)
+struct EspCacheEntry
+{
+    std::string name;
+    uint32_t size = 0;
+    uint32_t stamp = 0;  ///< FAT date << 16 | time
+};
+
 /// The board around the ESP, as the runtime needs it
 struct EspAppHostPorts
 {
@@ -67,6 +75,15 @@ struct EspAppHostPorts
     /// data_read of a file on the USB drive (dataLookup's number without kDataOnDrive): up to `count` bytes from
     /// `offset` into `data`, how many in `got`; a zm result. Unset: such reads fail
     std::function<int(uint8_t file, uint32_t offset, uint8_t* data, uint32_t count, uint32_t& got)> driveRead;
+    /// cache_* (ABI 1.23): the app's folder /SYSTEM/CACHE/<app>/ on the USB drive (IVdac4AppHost::Cache*): ready 1
+    /// with a drive in; open's `handle` 0..3; zm results. Unset: no drive (ready 0, open kZmNotFound)
+    std::function<int()> cacheReady;
+    std::function<int(const std::string& app, const std::string& name, int mode, int& handle, uint32_t& size)> cacheOpen;
+    std::function<int(int handle, uint32_t offset, uint8_t* data, uint32_t count, uint32_t& got)> cacheRead;
+    std::function<int(int handle, const uint8_t* data, uint32_t count)> cacheWrite;
+    std::function<int(int handle, bool keep)> cacheClose;
+    std::function<int(const std::string& app, const std::string& name)> cacheRemove;
+    std::function<int(const std::string& app, const std::string& dir, std::vector<EspCacheEntry>& out)> cacheList;
     /// core_load: the held FPGA core `name` onto the Tang; kZmOk with the core's LINK VERSION word. Unset: not found
     std::function<int(const std::string& name, uint32_t& version)> coreLoad;
     /// core_back (and the app's unload after a core_load): the Tang back to slot 0 (TS-Conf); a zm result
@@ -93,16 +110,24 @@ public:
         ZmAppDone, ZmSdList, ZmSdRead, ZmSdWrite, ZmSdOpen, ZmSdPread, ZmSdPwrite, ZmSdClose, ZmSdCreate,
         ZmWifiRssi, ZmSockOpenTls, ZmLinkMedia, ZmHandoffPut, ZmHandoffTake, ZmSd2Open, ZmSd2Read, ZmSd2Stream,
         ZmSd2Close, ZmLinkBurst, ZmPcmLowLatency, ZmCodeRam, ZmModuleOpenEx, ZmDataOpen, ZmDataRead, ZmDataClose,
-        ZmLinkReadChecked,
+        ZmLinkReadChecked, ZmLinkBurstDma, ZmLinkBurstWait, ZmCacheReady, ZmCacheOpen, ZmCacheRead, ZmCacheWrite,
+        ZmCacheClose, ZmCacheRemove, ZmCacheList,
         ZmSlotCount
     };
     /// sizeof(zm_core_t) on the board: three u16, pad, firmware pointer, then the slots
     static constexpr uint32_t kZmCoreSize = 12 + 4 * ZmSlotCount;
-    static constexpr uint16_t kAbiMinor = 21;
-    /// zm_core_t::firmware: the vdac4-A.B.C form apps parse (Quake II wants 0.1.166+), then who made it
-    static constexpr const char* kFirmware = "vdac4-0.1.175-unreal-ng-hle";
+    static constexpr uint16_t kAbiMinor = 23;
+    /// zm_core_t::firmware: the vdac4-A.B.C form apps parse (Quake II wants 0.1.166+, DOOM's USB cache 0.1.193+),
+    /// then who made it
+    static constexpr const char* kFirmware = "vdac4-0.1.193-unreal-ng-hle";
     /// The trap a module's entry returns to (module_open runs it nested in the caller's trap)
     static constexpr uint32_t kModuleReturnTrap = EspMemory::kZmTrapBase + 4 * ZmSlotCount;
+    /// The trap cache_list's `each` returns to (each file's call runs nested in the caller's trap)
+    static constexpr uint32_t kCacheListReturnTrap = kModuleReturnTrap + 4;
+    /// ZM_LINK_DMA_WORDS (0.1.177): words per DMA transaction of link_burst_dma, each from the call's address
+    static constexpr uint32_t kLinkDmaWords = 256;
+    /// app_cache_files.hpp kMaxOpen: cache handles at once
+    static constexpr int kMaxCacheFiles = 4;
     /// module_app.hpp kMaxModules (0.1.159)
     static constexpr int kMaxModules = 8;
     /// ZM_CODE_RAM_MAX, and what must stay free in internal RAM after the piece (module_app.cpp kCodeRamKeep)
@@ -112,6 +137,9 @@ public:
     static constexpr int kMaxDataFiles = 8;
     static constexpr uint32_t kDataSectorBytes = 512;
     static constexpr uint32_t kDataBlockBytes = 8192;
+    /// The longest app command payload: the firmware's kMaxMediaPayload, a DMA portion of 8192 bytes plus up to 8
+    /// control bytes of the app's own before it (DOOM 1.4.5 puts 5 there)
+    static constexpr size_t kCommandMaxBytes = 8192 + 8;
     static constexpr uint32_t kDataRequestMax = 32768;
     /// module_app.cpp remoteFetch: a request and two repeats, 4 s each; sendEvent waits up to 1 s for room
     static constexpr uint32_t kDataAttempts = 3;
@@ -200,6 +228,19 @@ public:
         uint64_t driveFailures = 0;  ///< drive reads that failed (drive out, file gone)
     };
     DataStats GetDataStats() const;
+    /// The app's cache on the USB drive (cache_*, ABI 1.23), for the automation surfaces
+    struct CacheStats
+    {
+        uint64_t opens = 0;          ///< cache_open calls that gave a handle
+        uint64_t reads = 0;          ///< cache_read calls answered kZmOk
+        uint64_t readBytes = 0;
+        uint64_t writes = 0;         ///< cache_write calls answered kZmOk
+        uint64_t writeBytes = 0;
+        uint64_t lists = 0;          ///< cache_list calls answered kZmOk
+        uint64_t failures = 0;       ///< calls answered kZmError
+        uint64_t driveMs = 0;        ///< ESP ms their transfers took (kUsbDriveBytesPerSecond)
+    };
+    CacheStats GetCacheStats() const;
     /// PSRAM free now (the guest heap), bytes
     uint32_t PsramFree() const { return _memory.Psram().FreeBytes(); }
 
@@ -374,6 +415,17 @@ private:
         std::vector<ModuleOpening> opening;
         /// data_read in progress (DataReadStep)
         DataRead data;
+        /// cache_list in progress: the files, the next one to give to `each` (its calls run nested in the trap)
+        struct Listing
+        {
+            bool active = false;
+            uint32_t each = 0;
+            uint32_t context = 0;
+            uint32_t block = 0;    ///< the name's place on the caller's stack
+            uint32_t next = 0;
+            uint64_t bytes = 0;    ///< the directory's sectors, for the drive time at the end
+            std::vector<EspCacheEntry> entries;
+        } listing;
     };
 
     /// A module the app opened (ModuleApp::LoadedModule)
@@ -455,6 +507,9 @@ private:
         // The USB drive: busy until (reads queue on it) and its totals
         uint64_t driveBusyUs = 0;
         uint64_t driveReads = 0, driveBytes = 0, driveUs = 0, driveFailures = 0;
+        // The app's cache (cache_*): its totals
+        CacheStats cache;
+        uint64_t cacheUs = 0;
     };
 
     // Firmware boot: zm_core_t, strings, host tasks
@@ -507,6 +562,19 @@ private:
     void DataClose(uint32_t file);
     void DataCloseAll();
     int CoreLoad(uint32_t name, uint32_t version);
+    /// link_burst_dma (ABI 1.22): `count` words, transactions of kLinkDmaWords each from `address` up
+    int LinkBurstDma(uint32_t address, uint32_t words, uint32_t count);
+    /// cache_* at its trap (ABI 1.23): false when the task waits for the drive or runs `each`
+    bool CacheCall(Task& task, uint32_t slot);
+    /// cache_list's `each` returned: its frame dropped, then CacheListNext
+    bool CacheListReturned(Task& task);
+    /// The next file to `each`, or the call ends (the drive's time for the folder, then kZmOk)
+    bool CacheListNext(Task& task);
+    /// The call's drive transfer of `bytes` after the transfers queued before it: the task sleeps until it ends and
+    /// gets `result` then. False (the task waits)
+    bool DriveWait(Task& task, uint64_t bytes, int result);
+    /// The app's folder name: its ELF name without ".ELF" (DOOM.ELF -> DOOM)
+    std::string AppFolder() const;
     /// The PSRAM the board's firmware holds (UNREAL_VDAC4_PSRAM_RESERVE_KB, default kDefaultPsramReserveKb)
     static uint32_t PsramReserveBytes();
 
@@ -541,6 +609,7 @@ private:
         TokDataPiece,    ///< a 0x6F piece: size, bytes
         TokDataChanged,  ///< the firmware's data file table changed
         TokDriveRead,    ///< a data_read of the USB drive: result zigzag, size, bytes
+        TokCacheData,    ///< a cache_read's bytes or cache_list's files: result zigzag, size, bytes
     };
     struct JournalState
     {
@@ -583,6 +652,9 @@ private:
     int JournalModule(const std::string& name, std::vector<uint8_t>& bytes);
     /// driveRead through the journal: the bytes it gave are recorded (replay: taken from the journal)
     int JournalDriveRead(uint8_t file, uint32_t offset, uint8_t* data, uint32_t count, uint32_t& got);
+    /// A port that gives bytes (cache_read, cache_list) through the journal: `live` fills them and answers a zm
+    /// result (recorded with them); a replay takes both from the journal (`live` is not called)
+    int JournalCacheData(std::vector<uint8_t>& bytes, size_t limit, const std::function<int(std::vector<uint8_t>&)>& live);
     bool Replaying() const { return _journal.mode == JournalMode::Replay; }
     void InstallPorts();
 
@@ -630,7 +702,7 @@ private:
     CodeRamState _codeRam;
     DataState _data;
     uint32_t _core = 0;          ///< zm_core_t in guest memory
-    uint32_t _commandBuffer = 0; ///< command payload for app->command (8 KB + 16 bytes)
+    uint32_t _commandBuffer = 0; ///< command payload for app->command (8 KB + 16 bytes, room for kCommandMaxBytes)
     uint32_t _argvBlock = 0;     ///< argv, name and app pointer for main
     uint32_t _sentinel = 0;
     uint32_t _romTrapBase = 0;

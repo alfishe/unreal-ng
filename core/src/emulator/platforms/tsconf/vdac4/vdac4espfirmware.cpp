@@ -981,7 +981,10 @@ void Vdac4EspFirmware::StopApp()
     _appModule.clear();
     _appInfo = Vdac4AppInfo{};
     if (_drive != nullptr)
-        _drive->CloseAll();  // AppDataFiles::closeAll: the next run searches the drive again
+    {
+        _drive->CloseAll();       // AppDataFiles::closeAll: the next run searches the drive again
+        _drive->CacheCloseAll();  // AppCacheFiles::closeAll: writes not kept
+    }
 }
 
 void Vdac4EspFirmware::PollFtDetach()
@@ -1337,6 +1340,56 @@ int Vdac4EspFirmware::DriveRead(uint8_t file, uint32_t offset, uint8_t* data, ui
     return _drive->Read(file, offset, data, count, got) ? kZmOk : kZmError;
 }
 
+// ModuleApp::coreCache*: the app's own folder on the USB drive (AppCacheFiles, 0.1.193)
+int Vdac4EspFirmware::CacheReady()
+{
+    return _drive != nullptr && _drive->Ready() ? 1 : 0;
+}
+
+int Vdac4EspFirmware::CacheOpen(const std::string& app, const std::string& name, int mode, int& handle, uint32_t& size)
+{
+    handle = -1;
+    size = 0;
+    if (mode != kZmCacheRead && mode != kZmCacheWrite)
+        return kZmError;
+    if (_drive == nullptr)
+        return kZmNotFound;
+    return _drive->CacheOpen(app, name, mode == kZmCacheWrite, handle, size);
+}
+
+int Vdac4EspFirmware::CacheRead(int handle, uint32_t offset, uint8_t* data, uint32_t count, uint32_t& got)
+{
+    got = 0;
+    return _drive != nullptr ? _drive->CacheRead(handle, offset, data, count, got) : kZmError;
+}
+
+int Vdac4EspFirmware::CacheWrite(int handle, const uint8_t* data, uint32_t count)
+{
+    return _drive != nullptr ? _drive->CacheWrite(handle, data, count) : kZmError;
+}
+
+int Vdac4EspFirmware::CacheClose(int handle, bool keep)
+{
+    return _drive != nullptr ? _drive->CacheClose(handle, keep) : kZmError;
+}
+
+int Vdac4EspFirmware::CacheRemove(const std::string& app, const std::string& name)
+{
+    return _drive != nullptr ? _drive->CacheRemove(app, name) : kZmNotFound;
+}
+
+int Vdac4EspFirmware::CacheList(const std::string& app, const std::string& dir, std::vector<Vdac4CacheEntry>& out)
+{
+    out.clear();
+    if (_drive == nullptr)
+        return kZmNotFound;
+    std::vector<Vdac4UsbDrive::CacheEntry> entries;
+    const int result = _drive->CacheList(app, dir, entries);
+    for (const Vdac4UsbDrive::CacheEntry& entry : entries)
+        out.push_back({entry.name, entry.size, entry.stamp});
+    return result;
+}
+
 int Vdac4EspFirmware::CoreLoad(const std::string& name, uint32_t& version)
 {
     std::string core = name;
@@ -1641,7 +1694,7 @@ void Vdac4EspFirmware::Save(Vdac4EspStateWriter& out) const
     // older state cannot have there (it had the alignment's length, below 4096)
     const std::vector<Vdac4UsbDrive::OpenEntry> driveFiles =
         _drive != nullptr ? _drive->FileTable() : std::vector<Vdac4UsbDrive::OpenEntry>{};
-    out.U32(kDriveStateMark2);
+    out.U32(kDriveStateMark3);
     out.U8(static_cast<uint8_t>(driveFiles.size()));
     for (const Vdac4UsbDrive::OpenEntry& file : driveFiles)
     {
@@ -1658,6 +1711,17 @@ void Vdac4EspFirmware::Save(Vdac4EspStateWriter& out) const
             out.U32(item.size);
             out.U32(item.stamp);
         }
+    }
+    // 0.1.193: the app's cache handles (the files themselves are the drive's)
+    const std::vector<Vdac4UsbDrive::CacheOpenEntry> cacheFiles =
+        _drive != nullptr ? _drive->CacheTable() : std::vector<Vdac4UsbDrive::CacheOpenEntry>{};
+    out.U8(static_cast<uint8_t>(cacheFiles.size()));
+    for (const Vdac4UsbDrive::CacheOpenEntry& file : cacheFiles)
+    {
+        out.U8(file.slot);
+        out.Bool(file.write);
+        out.String(file.path);
+        out.U32(file.size);
     }
     out.AlignBlob(4096, 4);
     out.Blob(_delivery.data(), _deliveryActive ? _deliveryReceived : 0);
@@ -1734,7 +1798,10 @@ bool Vdac4EspFirmware::Load(Vdac4EspStateReader& in)
         return false;
     _remotes.clear();
     if (_drive != nullptr)
+    {
         _drive->RestoreFiles({});  // an older state opened nothing on the drive
+        _drive->RestoreCache({});
+    }
     std::vector<DriveModule> driveModules(kMaxDriveModules);  // an older state marked nothing
     size_t driveNext = 0;
     if (!in.AtEnd())
@@ -1780,9 +1847,10 @@ bool Vdac4EspFirmware::Load(Vdac4EspStateReader& in)
             if (!in.AtEnd())
             {
                 uint32_t pad = in.U32();
-                if (pad == kDriveStateMark || pad == kDriveStateMark2)
+                if (pad == kDriveStateMark || pad == kDriveStateMark2 || pad == kDriveStateMark3)
                 {
-                    const bool modules = pad == kDriveStateMark2;
+                    const bool modules = pad != kDriveStateMark;
+                    const bool cache = pad == kDriveStateMark3;
                     const uint8_t count = in.U8();
                     if (count > Vdac4UsbDrive::kMaxFiles)
                         return false;
@@ -1812,6 +1880,26 @@ bool Vdac4EspFirmware::Load(Vdac4EspStateReader& in)
                         if (!in.Ok())
                             return false;
                     }
+                    std::vector<Vdac4UsbDrive::CacheOpenEntry> cacheFiles;  // an older state opened none
+                    if (cache)
+                    {
+                        const uint8_t open = in.U8();
+                        if (open > Vdac4UsbDrive::kCacheMaxOpen)
+                            return false;
+                        for (uint8_t i = 0; i < open; ++i)
+                        {
+                            Vdac4UsbDrive::CacheOpenEntry file;
+                            file.slot = in.U8();
+                            file.write = in.Bool();
+                            in.String(file.path, Vdac4UsbDrive::kCacheMaxName + 32);
+                            file.size = in.U32();
+                            cacheFiles.push_back(std::move(file));
+                        }
+                        if (!in.Ok())
+                            return false;
+                    }
+                    if (_drive != nullptr)
+                        _drive->RestoreCache(cacheFiles);
                     pad = in.AtEnd() ? 0 : in.U32();
                 }
                 if (!in.Ok() || pad > 4096)

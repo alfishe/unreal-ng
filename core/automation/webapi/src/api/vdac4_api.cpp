@@ -132,6 +132,16 @@ void EmulatorAPI::vdac4State(const HttpRequestPtr& req, std::function<void(const
     usb["bytes"] = static_cast<Json::UInt64>(state.usbBytes);
     usb["ms"] = static_cast<Json::UInt64>(state.usbMs);
     usb["failures"] = static_cast<Json::UInt64>(state.usbFailures);
+    Json::Value& cache = usb["cache"];
+    cache["open"] = state.cacheOpen;
+    cache["opens"] = static_cast<Json::UInt64>(state.cacheOpens);
+    cache["reads"] = static_cast<Json::UInt64>(state.cacheReads);
+    cache["read_bytes"] = static_cast<Json::UInt64>(state.cacheReadBytes);
+    cache["writes"] = static_cast<Json::UInt64>(state.cacheWrites);
+    cache["write_bytes"] = static_cast<Json::UInt64>(state.cacheWriteBytes);
+    cache["kept"] = static_cast<Json::UInt64>(state.cacheKept);
+    cache["failures"] = static_cast<Json::UInt64>(state.cacheFailures);
+    cache["ms"] = static_cast<Json::UInt64>(state.cacheMs);
     Json::Value& app = body["app"];
     app["running"] = state.appRunning;
     app["module"] = state.appModule;

@@ -83,6 +83,16 @@ struct BoardState
     uint64_t usbBytes = 0;
     uint64_t usbMs = 0;             ///< ESP ms they took (EspAppHost::kUsbDriveBytesPerSecond)
     uint64_t usbFailures = 0;       ///< reads that failed (drive out, file gone)
+    // The app's own cache folder on it (cache_*, firmware 0.1.193, ABI 1.23)
+    uint32_t cacheOpen = 0;         ///< cache handles open now
+    uint64_t cacheOpens = 0;        ///< cache_open calls that gave a handle
+    uint64_t cacheReads = 0;
+    uint64_t cacheReadBytes = 0;
+    uint64_t cacheWrites = 0;
+    uint64_t cacheWriteBytes = 0;
+    uint64_t cacheKept = 0;         ///< written files that took their real name (cache_close with keep)
+    uint64_t cacheFailures = 0;     ///< calls answered ZM_ERROR
+    uint64_t cacheMs = 0;           ///< ESP ms their transfers took
     uint64_t clockRestarts = 0; ///< machine resets the ESP's clock stepped over (it keeps running)
     uint64_t clockOffsetUs = 0; ///< ESP time ahead of the machine's emulated time
 

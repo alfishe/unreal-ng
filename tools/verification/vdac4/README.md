@@ -27,6 +27,8 @@ zip has a `README-PACKAGE.txt` with its game build, data files and how it was ch
 | Game | Package | SPG | USB stick (`usb.esp`) |
 |------|---------|-----|-----------------------|
 | DOOM (`doom`, `doom2`) | `DOOM-VDAC4-*.zip` | `DOOM/_DOOM.SPG` (1.4.5+), `GAMES/DOOM/_DOOM.SPG` (1.1 and before) | none |
+| DOOM from the stick (`doomusb`, 1.4.5+) | `DOOM-VDAC4-*.zip` | `DOOM/_DOOM.SPG` | the WADs in `SYSTEM/CACHE/DOOM` (hard links) |
+| DOOM install (`doominstall`, 1.4.5+) | `DOOM-VDAC4-*.zip` | `DOOM/_DOOM.SPG` | empty: Y to the launcher's question copies both WADs there |
 | R-Type | `R-Type-VDAC4-*.zip` | `GAMES/VDAC4/R-Type VDAC4/_rtype_vdac4.spg` | none |
 | HMM2 | `HMM2-VDAC4-*.zip` | `GAMES/VDAC4/HMM2 VDAC4/_HMM2.SPG` | empty: firmware 0.1.146 writes HMM2.ELF to `/ELF` |
 | Quake II | `Quake2-VDAC4-*.zip` | `GAMES/QUAKE2/_Q2.SPG` | the PAKs in `SYSTEM/CACHE/Q2` (hard links) |
@@ -42,6 +44,13 @@ DOOM.WAD, DOOM1.WAD, DOOM2.WAD), since the menu empties the PS/2 queue when it o
 and no key. The menu's text is in the FT812's ROM font: without `rom/ft81x.rom` next to the binary only the loading
 bar is visible, and the check works the same.
 
+With a USB stick (firmware 0.1.193, the app's own folder `SYSTEM/CACHE/DOOM`) the launcher checks the WADs there
+first. `doomusb` finds both copies and loads DOOM1.WAD from the stick (2 s instead of 35 s from the Evo SD).
+`doominstall` starts with an empty stick: the launcher asks "Install WAD to Flash drive cache? (Y/N)", the check taps
+Y until the first install starts, both WADs are copied, then the game loads from the stick. The question is drawn in
+the ROM font and the launcher skips it without one, so `doominstall` needs `rom/ft81x.rom` (on macOS in
+`unreal-qt.app/Contents/Resources/rom/`); extract it with `tools/machines/tsconf/vdac2/extract-ft81x-rom.py`.
+
 ## What passes
 
 Each game runs on a fresh TSL-VDAC4 machine (SD layout in `sd.zc`, the SPG loaded) for its number of machine frames;
@@ -54,7 +63,8 @@ the ESP log is read every 250 frames from the 256-line ring of `GET /vdac4/state
 - the game's own log markers (DOOM: the picked WAD from the Evo SD, its pieces in 8 KB DMA portions with no piece
   asked for again, `loaded in N s; ... from Evo SD by DMA, repeats 0`; HMM2: HMM2.ELF on the USB drive, its main entered; Quake II: the
   PAKs from the stick, the demo's map; Metal Slug: `MS BOOT`; R-Type: its tiles);
-- the game's own numbers, from its last log line of each: DOOM `load_s` (reported) and `fps` >= 18, R-Type `fps`
+- the game's own numbers, from its last log line of each: DOOM `load_s` (reported), `install1_s` / `install2_s`
+  (`doominstall`, reported) and `fps` >= 18, R-Type `fps`
   from `RT PERF` >= 55, Quake II `fps` >= 25 (32-37 on average in the demo), Metal Slug `boot_frames` (reported),
   `logic_fps` >= 55 and `render_fps` >= 45. The games measure these in emulated time, so they are emulated
   behaviour, not host speed.

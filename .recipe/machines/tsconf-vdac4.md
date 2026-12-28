@@ -53,7 +53,11 @@ VDAC2 program behaves on a VDAC4 board (the Tang's late FT812, its profile diffe
   of through the Z80 program from the Evo card. Quake II: `PAK0.PAK` .. `PAK2.PAK` in, say, `SYSTEM/CACHE/Q2/` of a
   host folder, inserted with `POST /media/usb.esp/insert {"path":"/path/to/usb"}` (read only, FAT12/16/32 images too).
   Reads take the modelled drive speed (`EspAppHost::kUsbDriveBytesPerSecond`, about 1.8 MB/s); `vdac4_state` shows
-  them in `data.usb`. Details: [quake2.md §8.3](../../docs/inprogress/2026-11-15-tsconf-vdac4/quake2.md).
+  them in `data.usb`. Details: [quake2.md §8.3](../../docs/inprogress/2026-11-15-tsconf-vdac4/quake2.md). Apps also keep
+  their own files in `SYSTEM/CACHE/<APP>/` (firmware 0.1.193 `cache_*`, `data.usb.cache`): DOOM 1.4.5 its WADs and
+  settings (copy `DOOM1.WAD` / `DOOM2.WAD` to `SYSTEM/CACHE/DOOM/` of the folder, or answer Y to the launcher's
+  question; the question needs the FT812 ROM fonts `rom/ft81x.rom`). Writes stay in the slot's session layer
+  ([quake2.md §8.7](../../docs/inprogress/2026-11-15-tsconf-vdac4/quake2.md)).
 - **ini** (`[VDAC4]`, all optional):
 
   ```ini
@@ -157,7 +161,7 @@ data = emu.vdac4_esp_memory(0x6b7ac, 64, app=True)   # bytes
 | `audio` | the ESP DAC: rates, `queued`, `underruns`, `dropped` |
 | `threads` | the worker modes and host time per job / FT work (speed work) |
 | `log` | the ESP's log lines (the app's `printf`), oldest first |
-| `data` | data files: `files` registered from the Evo card, reads through the Z80 (`requests`, `bytes`, `repeats`, `failures`, `longest_ms`), `usb` (`ready`, `open`, `reads`, `bytes`, `ms`, `failures`) for the USB drive |
+| `data` | data files: `files` registered from the Evo card, reads through the Z80 (`requests`, `bytes`, `repeats`, `failures`, `longest_ms`), `usb` (`ready`, `open`, `reads`, `bytes`, `ms`, `failures`) for the USB drive, `usb.cache` (`open`, `opens`, `reads`, `read_bytes`, `writes`, `write_bytes`, `kept`, `failures`, `ms`) for the app's own folder on it (`cache_*`) |
 
 A healthy DOOM run (checked live): `personality: "ft"`, `armed: true`, `esp_host: true` (DOOM draws from the ESP, so
 the Z80's own FT812 reads return 0), `esp.phase: "running"`, `app.running: true`, `app.name: "doom"`, version `1.1`,
