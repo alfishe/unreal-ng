@@ -706,3 +706,14 @@
  #define min(i, j) (((i) < (j)) ? (i) : (j))
  #define max(i, j) (((i) > (j)) ? (i) : (j))
  
+--- a/sw/ultrags/ug_opl.c
++++ b/sw/ultrags/ug_opl.c
+@@ -109,7 +109,7 @@ const int32_t *ug_opl_render(unsigned frames) {
+     assert(count<=UG_OPL_CAPACITY);
+     if(count) __atomic_store_n(&sounding,true,__ATOMIC_RELEASE);
+     for(unsigned i=0;i<count;i++) {
+-        ug_opl_command cmd; bool ok=ug_opl_pop(&queue,&cmd); assert(ok);
++        ug_opl_command cmd={0}; bool ok=ug_opl_pop(&queue,&cmd); assert(ok);
+         OPL_writeReg(&synth,cmd.reg,cmd.value);
+     }
+     /* A fully released chip has no audio state to advance. Keep the native

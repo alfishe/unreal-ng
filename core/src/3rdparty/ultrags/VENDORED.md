@@ -43,7 +43,8 @@ names redirect the unchanged upstream code to the current card's struct:
   same for every card.
 
 One change is a warning fix, not state: `emu8950.c` undefines `min` / `max` before defining its own, because the
-Windows CRT headers have both (MSVC C4005).
+Windows CRT headers have both (MSVC C4005). `ug_opl.c` initialises the command it pops, because MinGW gcc does
+not see that the pop cannot fail once `assert` is compiled out (-Wmaybe-uninitialized).
 
 ## Re-vendoring
 
