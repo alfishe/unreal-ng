@@ -1,6 +1,6 @@
 # UltraGS emulation (Sprinter ISA sound card)
 
-Status: **in progress** (2026-12-27), not landed. Plan row: #131. State by stage: [below](#state-2026-12-27).
+Status: **landed** (2026-12-27); the open items are under [State](#state-2026-12-27). Plan row: #131. State by stage: [below](#state-2026-12-27). The module as built: [design.md](design.md).
 
 ## Goal
 
@@ -84,7 +84,7 @@ replaced by a port adapter.
 | # | State |
 |:--|:--|
 | 0 | Done: `tools/machines/sprinter/patefon/patefon-run.py` over `neogs`, `gs`, `gs@2m`, `gs-lw` in both slots. Arrows: not rechecked, the script uses the mouse |
-| 1 | Built with zero warnings by gcc on Linux; 12 tests of the core. MinGW / MSVC / clang not built yet. The upstream tests are not ported one by one |
+| 1 | Zero warnings with gcc (Linux), MinGW and MSVC, `core-tests` pass with all three; clang on Linux builds `core-tests` (tests not run with it). 12 tests of the core. The upstream tests are not ported one by one |
 | 2 | Done: Patefon detects the card in either slot and plays from it. Upstream `UGCFG`, `UGCFG LIST` and `UGTEST` PROTO, PCM, FX, MIX, MOD8, FLT8, MOD4 pass; `UGTEST GS` passed its first items and was left in its 120 s pause; Patefon `/VERIFY:ON` not run |
 | 3 | Done: the mixer row and capture source. No sample-for-sample compare with a host render |
 | 4 | TTD region and state written; the slot-combination replay test covers `ultrags` |
@@ -104,7 +104,8 @@ The upstream programs are assembled from `host/sprinter/ultrags` (`make -f Makef
 sjasmplus 1.22.0, 1.23.1 assembles them too once that check is relaxed). `UGDIAG` talks to the separate diagnostic
 firmware and reports FAIL on mode 8. The card answers the firmware catalogue with only mode 8 installed.
 
-Not done: MinGW / MSVC / clang builds, the A/B benchmark, a compare of the audio with a host render of the core.
+Not done: the A/B benchmark (without the card fitted no new code runs on a hot path), a compare of the audio with a host
+render of the core, the upstream tests ported one by one.
 
 ## No regressions
 
