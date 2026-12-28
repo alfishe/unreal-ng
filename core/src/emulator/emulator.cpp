@@ -3762,7 +3762,8 @@ void Emulator::StepPastBreakpointAtPc()
     MessageCenter::DefaultMessageCenter().Post(NC_EXECUTION_CPU_STEP);
 }
 
-Emulator::DirectStepScope::DirectStepScope(Emulator& emulator, const char* tag) : _emulator(emulator)
+Emulator::DirectStepScope::DirectStepScope(Emulator& emulator, const char* tag, unsigned endsAfterFrames)
+    : _emulator(emulator)
 {
     // A removed machine (retired, kept alive by a holder) never executes again: a late step or run from the GUI or a
     // request in flight does not run
@@ -3849,6 +3850,13 @@ Emulator::DirectStepScope::DirectStepScope(Emulator& emulator, const char* tag) 
         // A card a front-end has selected follows this run in tight mode (gs-debugger design §5.2)
         if (_emulator._context && _emulator._context->pDebugManager)
             _emulator._context->pDebugManager->OnDirectRun(true);
+        // The frames the run can end in are drawn in turbo too: the picture read after it is its last frame, not the
+        // last one the decimation let through (which one would follow the host's speed)
+        if (_emulator._mainloop && _emulator._context)
+        {
+            const uint64_t now = _emulator._context->emulatorState.frame_counter;
+            _emulator._mainloop->SetDirectRunDrawFrom(endsAfterFrames == 0 ? now : now + endsAfterFrames - 1);
+        }
     }
 }
 
@@ -3885,6 +3893,8 @@ Emulator::DirectStepScope::~DirectStepScope()
     {
         if (_emulator._context && _emulator._context->pDebugManager)
             _emulator._context->pDebugManager->OnDirectRun(false);  // the CPU still held
+        if (_emulator._mainloop)
+            _emulator._mainloop->SetDirectRunDrawFrom(MainLoop::kNoDirectRun);  // free running decimates again
         // A time travel replay (a seek, a step in the past) runs the machine directly but is no stop of the
         // debugger's: the stop before it stays the last one (a debugger would otherwise take every move in time for
         // a main CPU step and bring that tab to the front)
@@ -4032,7 +4042,7 @@ void Emulator::ContinueRunTimelineOf(const Emulator& source)
 
 Emulator::DirectRunResult Emulator::RunNFrames(unsigned frames, bool skipBreakpoints)
 {
-    DirectStepScope directStep(*this, "run_frames");
+    DirectStepScope directStep(*this, "run_frames", frames);
     CancelPendingStepOver();
     _hasFrameStepTarget = false;
 

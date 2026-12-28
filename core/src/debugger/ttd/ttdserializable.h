@@ -453,6 +453,16 @@ public:
     /// that affects determinism (e.g., Scorpion ProfROM quadrant).
     virtual uint64_t TTDHashState() const { return 0; }
 
+    /// Blank the bytes of a state blob (TTDSaveState / TTDSaveStateTo) that are no machine state: a measurement of
+    /// the host's own work, which another host or another load gives otherwise (the VDAC2 chip's line cost metrics).
+    /// The replay check compares blobs with them blanked; TTDHashState leaves them out the same way. The blob itself
+    /// keeps them (a restore puts them back). Default: every byte is state
+    virtual void TTDMaskNonState(uint8_t* state, size_t size) const
+    {
+        (void)state;
+        (void)size;
+    }
+
     /// Recording starts / returns to idle (TimeTravelController's recording lock).
     /// Called before the baseline checkpoint is captured, so a device that
     /// switches to a deterministic time base here has the switch in its first

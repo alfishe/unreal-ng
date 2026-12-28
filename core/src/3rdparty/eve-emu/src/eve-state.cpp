@@ -1,6 +1,8 @@
 // eve-emu - stable snapshot and in-flight operation records (arch §7), regions API.
 #include "eve-internal.h"
 
+#include <cstddef>
+
 namespace EveLib
 {
 
@@ -67,6 +69,12 @@ size_t EveStateSize(const EveChip* chip)
 {
     // VDAC4: the profile's block follows the control state
     return sizeof(ControlState) + (chip->vdac4 ? sizeof(Vdac4State) : 0);
+}
+
+void EveStateMetricsRange(size_t* offset, size_t* size)
+{
+    *offset = offsetof(ControlState, metrics);
+    *size = sizeof(FrameMetricsState);
 }
 
 void EveSaveState(const EveChip* chip, void* out)

@@ -1467,12 +1467,28 @@ bool EveHostCard::TtdLoadMemory(const uint8_t* src)
     return in == end;
 }
 
+void EveHostCard::TtdMaskNonState(uint8_t* state, size_t size) const
+{
+    // The chip's metrics block measures the drawing, not the chip: lines drawn on the GPU (whose Vulkan device is made
+    // on a thread of its own, seconds late on a busy host) and frames left undrawn (turbo, a hidden picture) are not
+    // measured, while a TTD replay draws every line. The blob keeps the block (a restore puts it back); what tells a
+    // divergence (the state hash, the replay check) leaves it out
+    if (!_chip || state == nullptr)
+        return;
+    size_t metricsOffset = 0;
+    size_t metricsSize = 0;
+    EveStateMetricsRange(&metricsOffset, &metricsSize);
+    if (sizeof(CardBlob) + metricsOffset + metricsSize <= size)
+        std::memset(state + sizeof(CardBlob) + metricsOffset, 0, metricsSize);
+}
+
 uint64_t EveHostCard::TtdStateHash() const
 {
     std::vector<uint8_t> state(TtdStateSize());
     if (state.empty())
         return 0;
     TtdSaveState(state.data());
+    TtdMaskNonState(state.data(), state.size());
     return HashBytes(0xcbf29ce484222325ull, state.data(), state.size());
 }
 
@@ -1782,6 +1798,7 @@ size_t EveHostCard::TtdSaveMemory(uint8_t*) const { return 0; }
 void EveHostCard::TtdSaveMemoryHeader(uint8_t*) {}
 uint8_t* EveHostCard::TtdEncodeZeroRuns(const uint8_t*, size_t, uint8_t* out) { return out; }
 bool EveHostCard::TtdLoadMemory(const uint8_t*) { return false; }
+void EveHostCard::TtdMaskNonState(uint8_t*, size_t) const {}
 uint64_t EveHostCard::TtdStateHash() const { return 0; }
 uint64_t EveHostCard::TtdMemoryHash() const { return 0; }
 unsigned EveHostCard::TTDLeadInFrames() const { return 1; }

@@ -154,6 +154,14 @@ public:
     void SetRenderEveryFrame(bool on) { _renderEveryFrame = on; }
     bool IsRenderEveryFrame() const { return _renderEveryFrame; }
 
+    /// A direct run (Emulator::DirectStepScope) draws every frame from `frame` on, turbo or not: the frames it can end
+    /// in, whose picture a screenshot or the debugger reads after it (run_frames N: its last two; a step or a run to
+    /// a point: all). The frames before keep the decimation. The frame under way is drawn from here on when it is
+    /// due and was skipped. Emulation thread, or the thread that holds the CPU; kNoDirectRun when the run ends
+    static constexpr uint64_t kNoDirectRun = UINT64_MAX;
+    void SetDirectRunDrawFrom(uint64_t frame);
+    uint64_t GetDirectRunDrawFrom() const { return _directRunDrawFrom; }
+
     /// Adaptive decimation (the default above). Tests that assert the fixed cadence get it off through the default.
     void SetTurboRenderAdaptive(bool adaptive) { _turboRenderAdaptive = adaptive; }
     bool IsTurboRenderAdaptive() const { return _turboRenderAdaptive; }
@@ -184,6 +192,7 @@ protected:
 
     bool _turboRenderAdaptive = AdaptiveDefault();
     bool _renderEveryFrame = false;
+    uint64_t _directRunDrawFrom = kNoDirectRun;
     double _turboRenderMaxFps = 0.0;
     uint64_t _turboRenderDecimation = TURBO_RENDER_DECIMATION;
     double _turboMeasuredFps = 0.0;
@@ -196,6 +205,8 @@ protected:
     /// Sample the turbo frame rate (wall clock vs. frame counter) and refresh
     /// _turboRenderDecimation every TURBO_RATE_SAMPLE_SECONDS; resets when turbo ends
     void UpdateTurboRenderDecimation(bool turboMode, const CONFIG& config);
+    /// The screen side of _renderThisFrame: the skip flag, the beam tracker after skipped frames, the step flags
+    void ApplyRenderDecision();
     /// endregion </Turbo render decimation>
     /// endregion </Fields>
 

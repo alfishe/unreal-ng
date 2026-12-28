@@ -30,18 +30,35 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'mcp'))
 
+# A launcher's game menu (DOOM 1.4.5+ with more than one IWAD): its items in their fixed order and the line the game
+# logs once one is chosen. The menu takes a digit (the item's number among the IWADs found) and drains the PS/2 queue
+# when it opens, so the digit is tapped after every poll from the app start until that line
+DOOM_MENU = dict(items=('DOOM.WAD', 'DOOM1.WAD', 'DOOM2.WAD'), chosen=r'doom: \S+ from (USB|Evo SD)')
+
 # What a game must show. `app`: the ESP log line of its app start; `core`: the Tang personality at the end;
 # `markers`: log lines that must appear; `metrics`: numbers taken from the last log line matching each regex, with
 # an optional lower bound (the game measures them in emulated time, so they are behaviour, not host speed);
 # `allowed_errors`: ESP last_error values that are not a failure (with the reason)
 GAMES = {
-    'doom': dict(
-        title='DOOM', package='DOOM-VDAC4-*.zip', spg='GAMES/DOOM/_DOOM.SPG', usb=None, frames=6000,
-        app=r'^app DOOM doom \S+ started', core='ft',
-        markers=[r'doom: tasks ready', r'W_Init: Init WADfiles'],
+    'doom': dict(  # the SPG: DOOM/ from 1.4.5 on, GAMES/DOOM/ in 1.1 and before
+        title='DOOM', package='DOOM-VDAC4-*.zip', spg=('DOOM/_DOOM.SPG', 'GAMES/DOOM/_DOOM.SPG'), usb=None, frames=6000,
+        app=r'^app DOOM doom \S+ started', core='ft', menu=dict(DOOM_MENU, pick='DOOM1.WAD'),
+        # "doom: DOOM1.WAD from Evo SD": the WAD chosen; "doom: loaded in 35 s; WAD ... from Evo SD by DMA, repeats 0":
+        # its pieces came in 8 KB DMA portions (firmware 0.1.121+, DOOM 1.4.5+), none asked for again
+        markers=[r'doom: tasks ready', r'doom: DOOM1\.WAD from Evo SD', r'W_Init: Init WADfiles',
+                 r'doom: loaded in \d+ s; .* from Evo SD by DMA, repeats 0'],
         # "doom: 22.5 fps; render ...": the demo's frame rate over the game's last window (the first windows, while
         # the WAD loads, are below 4)
-        metrics={'fps': (r'doom: ([\d.]+) fps;', lambda m: float(m[1]), 18.0)}),
+        metrics={'load_s': (r'doom: loaded in (\d+) s;', lambda m: int(m[1]), None),
+                 'fps': (r'doom: ([\d.]+) fps;', lambda m: float(m[1]), 18.0)}),
+    'doom2': dict(  # the same package (1.4.5+), DOOM II chosen in the launcher's menu; from the Evo SD its load reads
+        # 9.3 MB of the WAD in about 140 s and the demo reaches its frame rate a minute later
+        title='DOOM II', package='DOOM-VDAC4-*.zip', spg=('DOOM/_DOOM.SPG',), usb=None, frames=15000,
+        app=r'^app DOOM doom \S+ started', core='ft', menu=dict(DOOM_MENU, pick='DOOM2.WAD'),
+        markers=[r'doom: tasks ready', r'doom: DOOM2\.WAD from Evo SD', r'W_Init: Init WADfiles',
+                 r'doom: loaded in \d+ s; .* from Evo SD by DMA, repeats 0'],
+        metrics={'load_s': (r'doom: loaded in (\d+) s;', lambda m: int(m[1]), None),
+                 'fps': (r'doom: ([\d.]+) fps;', lambda m: float(m[1]), 18.0)}),
     'rtype': dict(
         title='R-Type', package='R-Type-VDAC4-*.zip', spg='GAMES/VDAC4/R-Type VDAC4/_rtype_vdac4.spg', usb=None,
         frames=9000, app=r'^app RTYPE R-Type VDAC4 \S+ started', core='ft',
@@ -69,7 +86,7 @@ GAMES = {
                  'logic_fps': (r'MS FPS logic=([\d.]+)', lambda m: float(m[1]), 55.0),
                  'render_fps': (r'MS FPS logic=[\d.]+ render=([\d.]+)', lambda m: float(m[1]), 45.0)}),
 }
-GAME_ORDER = ['doom', 'rtype', 'hmm2', 'quake2', 'metalslug']
+GAME_ORDER = ['doom', 'doom2', 'rtype', 'hmm2', 'quake2', 'metalslug']
 # R-Type's launcher sends 0x7A once before its app RTYPE (commands 31..7A) runs, while the memory preparation app
 # RTMEM (7B only) or no app is up: the firmware answers "unsupported" and the game goes on (seen by frame 900)
 ALLOWED_ERRORS = {'rtype': {'unsupported:7A'}}
@@ -99,12 +116,23 @@ class Api:
 
 # --- packages ----------------------------------------------------------------------------------------------------
 
+def spg_paths(game):
+    """The SPG's places in the package (a game that moved it between releases lists each)"""
+    return (game['spg'],) if isinstance(game['spg'], str) else game['spg']
+
+
+def spg_in(game, sd):
+    """The SPG's path in an SD layout: the first place that holds it (else the first place)"""
+    paths = spg_paths(game)
+    return next((os.path.join(sd, p) for p in paths if os.path.isfile(os.path.join(sd, p))), os.path.join(sd, paths[0]))
+
+
 def find_package(game, folders):
     """The game's SD layout: an unpacked folder holding its SPG, else the newest matching zip (outside `old`)"""
-    spg = game['spg']
+    spg = ' or '.join(spg_paths(game))
     for folder in folders:
         for candidate in [folder] + sorted(os.path.join(folder, n) for n in os.listdir(folder)):
-            if os.path.isfile(os.path.join(candidate, spg)):
+            if any(os.path.isfile(os.path.join(candidate, p)) for p in spg_paths(game)):
                 return 'folder', candidate
     zips = []
     for folder in folders:
@@ -153,6 +181,20 @@ def usb_folder(kind, sd, work, key):
     return folder
 
 
+def menu_key(game, sd):
+    """The digit that picks the game's item in its launcher's menu (next to the SPG), or None when there is no menu:
+    no `menu` entry, or only one of its items in the package"""
+    menu = game.get('menu')
+    if not menu:
+        return None
+    folder = os.path.dirname(spg_in(game, sd))
+    present = {name.upper() for name in os.listdir(folder)}
+    found = [item for item in menu['items'] if item in present]
+    if menu['pick'] not in found:
+        raise Setup(f"{game['title']}: no {menu['pick']} next to {spg_in(game, sd)}")
+    return str(found.index(menu['pick']) + 1) if len(found) > 1 else None
+
+
 # --- one game ----------------------------------------------------------------------------------------------------
 
 def merge_log(log, lines):
@@ -183,7 +225,9 @@ def run_game(api, key, game, sd, work, out, frames):
         api.call('POST', path('/media/sd.zc/insert'), {'path': sd})
         if game['usb']:
             api.call('POST', path('/media/usb.esp/insert'), {'path': usb_folder(game['usb'], sd, work, key)})
-        api.call('POST', path('/snapshot/load'), {'path': os.path.join(sd, game['spg'])})
+        api.call('POST', path('/snapshot/load'), {'path': spg_in(game, sd)})
+        digit = menu_key(game, sd)
+        chosen = game['menu']['chosen'] if digit else None
         marks = [frames * (i + 1) // CHECKPOINTS for i in range(CHECKPOINTS)]
         done = 0
         for mark in marks:
@@ -195,6 +239,12 @@ def run_game(api, key, game, sd, work, out, frames):
                 lines = [x if isinstance(x, str) else json.dumps(x) for x in state.get('log', [])]
                 if not merge_log(log, lines):
                     gaps += 1
+                if chosen and any(re.search(game['app'], line) for line in log):
+                    if any(re.search(chosen, line) for line in log):
+                        chosen = None
+                    else:
+                        api.call('POST', path('/keyboard/tap'), {'key': digit, 'frames': 3})
+                        result['menu_taps'] = result.get('menu_taps', 0) + 1
             shot = os.path.join(folder, f'{mark:05d}.png')
             api.call('GET', path(f'/capture/screen?area=full&format=png&path={urllib.request.quote(shot)}'))
             result['screenshots'].append(shot)
@@ -291,8 +341,9 @@ def parse_args(argv):
 def list_games():
     for key in GAME_ORDER:
         g = GAMES[key]
-        print(f"{key:10} {g['title']}: {g['package']}, {g['spg']}, {g['frames']} frames, core {g['core']}"
-              f"{', USB ' + g['usb'] if g['usb'] else ''}")
+        extra = (f", USB {g['usb']}" if g['usb'] else '') + (f", menu {g['menu']['pick']}" if g.get('menu') else '')
+        print(f"{key:10} {g['title']}: {g['package']}, {' or '.join(spg_paths(g))}, {g['frames']} frames, "
+              f"core {g['core']}{extra}")
         for marker in g['markers']:
             print(f'{"":10}   log /{marker}/')
         for name, (_, _, floor) in g['metrics'].items():
@@ -313,6 +364,7 @@ def main(argv=None):
         for key in args.games:
             kind, path = find_package(GAMES[key], args.packages)
             layouts[key] = path if kind == 'folder' else unpack(path, args.work)
+            menu_key(GAMES[key], layouts[key])  # the picked item is in the package
             print(f"{GAMES[key]['title']}: {path}", flush=True)
         port = args.webapi_port
         if args.launch:

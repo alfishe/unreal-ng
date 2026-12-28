@@ -26,7 +26,7 @@ zip has a `README-PACKAGE.txt` with its game build, data files and how it was ch
 
 | Game | Package | SPG | USB stick (`usb.esp`) |
 |------|---------|-----|-----------------------|
-| DOOM | `DOOM-VDAC4-*.zip` | `GAMES/DOOM/_DOOM.SPG` | none |
+| DOOM (`doom`, `doom2`) | `DOOM-VDAC4-*.zip` | `DOOM/_DOOM.SPG` (1.4.5+), `GAMES/DOOM/_DOOM.SPG` (1.1 and before) | none |
 | R-Type | `R-Type-VDAC4-*.zip` | `GAMES/VDAC4/R-Type VDAC4/_rtype_vdac4.spg` | none |
 | HMM2 | `HMM2-VDAC4-*.zip` | `GAMES/VDAC4/HMM2 VDAC4/_HMM2.SPG` | empty: firmware 0.1.146 writes HMM2.ELF to `/ELF` |
 | Quake II | `Quake2-VDAC4-*.zip` | `GAMES/QUAKE2/_Q2.SPG` | the PAKs in `SYSTEM/CACHE/Q2` (hard links) |
@@ -34,6 +34,13 @@ zip has a `README-PACKAGE.txt` with its game build, data files and how it was ch
 
 The USB folders live in `--work/usb/`; the slot keeps the firmware's writes in its session layer, so they never
 change.
+
+DOOM 1.4.5 ships DOOM1.WAD and DOOM2.WAD, and its launcher then shows a game menu on the FT812 loading screen and waits
+for a key. `doom` picks DOOM SHAREWARE, `doom2` DOOM II: after each poll from the app start until the game logs its
+WAD (`doom: DOOM2.WAD from Evo SD`) the check taps the item's digit (its number among the IWADs found next to the SPG:
+DOOM.WAD, DOOM1.WAD, DOOM2.WAD), since the menu empties the PS/2 queue when it opens. With one IWAD there is no menu
+and no key. The menu's text is in the FT812's ROM font: without `rom/ft81x.rom` next to the binary only the loading
+bar is visible, and the check works the same.
 
 ## What passes
 
@@ -44,9 +51,10 @@ the ESP log is read every 250 frames from the 256-line ring of `GET /vdac4/state
 - the Tang runs the game's core (`ft`, `q2` for Quake II), the ESP phase is `running`;
 - no ESP `last_error` (R-Type's launcher sends 0x7A once before its app RTYPE runs: `unsupported:7A` is allowed), no app
   error, no bad checksums, dropped frames or resyncs on the Z80 link, no failed data file or USB drive read;
-- the game's own log markers (DOOM: the WAD read; HMM2: HMM2.ELF on the USB drive, its main entered; Quake II: the
+- the game's own log markers (DOOM: the picked WAD from the Evo SD, its pieces in 8 KB DMA portions with no piece
+  asked for again, `loaded in N s; ... from Evo SD by DMA, repeats 0`; HMM2: HMM2.ELF on the USB drive, its main entered; Quake II: the
   PAKs from the stick, the demo's map; Metal Slug: `MS BOOT`; R-Type: its tiles);
-- the game's own numbers, from its last log line of each: DOOM `fps` >= 18 (the demo runs at 22-25), R-Type `fps`
+- the game's own numbers, from its last log line of each: DOOM `load_s` (reported) and `fps` >= 18, R-Type `fps`
   from `RT PERF` >= 55, Quake II `fps` >= 25 (32-37 on average in the demo), Metal Slug `boot_frames` (reported),
   `logic_fps` >= 55 and `render_fps` >= 45. The games measure these in emulated time, so they are emulated
   behaviour, not host speed.
@@ -55,5 +63,5 @@ the ESP log is read every 250 frames from the 256-line ring of `GET /vdac4/state
 the final `state.json`, and `summary.json` for the run. Screenshots are for a human look; nothing compares pixels. A
 "log ring overflowed" note means lines may have been lost between two polls (markers then may be missed).
 
-To add a game: an entry in `GAMES` (package pattern, SPG, USB, frames, app start line, core, markers, metrics) and a
-row above.
+To add a game: an entry in `GAMES` (package pattern, SPG, USB, frames, app start line, core, menu, markers, metrics)
+and a row above.
