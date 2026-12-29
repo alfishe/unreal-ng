@@ -352,11 +352,15 @@ Inspeccy's own codes 5, 6 and 8 have no counterpart.
 ## 13. Determinism
 
 Two runs with the same inputs, binary and options write the same screenshots, checkpoints and WAVs, and the same
-status except `startup_ms`, `wall_ms` and `peak_rss_kb`. A test enforces this for pictures and snapshots. Two things
+status except `startup_ms`, `wall_ms` and `peak_rss_kb`. A test enforces this for pictures and snapshots. Four things
 make it so:
 - **The RAM starts zeroed.** The shipped configs fill it with noise at power-on, as real hardware does.
 - **The machine runs only when the runner runs it.** There is no emulation thread, no real-time pacing and no host
   input.
+- **The CMOS clock starts at one fixed instant.** A machine with a DS12887 (ZX-Evo, the Gluk clock) reads
+  2026-01-01 12:00:00 at power-on, the time the tests use, and its clock runs with the emulated time, not the
+  host's. The ZX-Evo firmware reads it while it boots: on the host's clock a bare boot left different RAM on every
+  run.
 - **Every frame is drawn.** Turbo mode (turbo tape warps every load through the signal path) draws one frame in N
   elsewhere, N from the host's measured speed; the runner turns that off (`MainLoop::SetRenderEveryFrame`), so the
   screenshot of a run that ends during a load shows its last frame whatever the host's load.
@@ -495,7 +499,8 @@ Tests:
   - the options and their refusals;
   - the output policy (an alias, a hard link, two outputs on one path);
   - whole runs on a 48K program the test writes: exit codes 0, 1, 2, 3, 4 and 9, the status, the screenshot, the
-    checkpoint, an unknown key name, two runs giving identical files;
+    checkpoint, an unknown key name, two runs giving identical files, the CMOS clock at its fixed start (an ATM3
+    program reads it);
   - a plan's verdict over the HALT check, a plan's capture on the runner's `--screenshot` path refused, the
     process-wide switches put back.
 - **`PresentRingOff_Test`** (`core/tests/emulator/video/present_latch_test.cpp`): the readers without the ring, and
