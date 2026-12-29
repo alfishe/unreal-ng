@@ -200,6 +200,9 @@ protected:
     void Port_FFF7_Out(uint16_t port, uint8_t value, uint8_t windowIndex, uint16_t pc);
     virtual void Port_EFF7_Out(uint16_t port, uint8_t value, uint16_t pc);
     void Port_ATM_Palette_Out(uint16_t port, uint8_t value);
+    /// A write a fitted self-decoding card (SounDrive, Covox) claims: the card takes it, unless it is the Beta 128's
+    /// #1F / #5F while the board's FDC ports are open (`fdcPortsOpen`). False: the board decodes the write
+    bool TrySoundriveOut(uint16_t port, uint16_t decodedPort, uint8_t value, bool fdcPortsOpen);
 
     // 7FFD store + paging work without the lock gate (so the ATM3 override
     // can apply its own EFF7-conditional lock rule, xpeccy evoOut7FFD)

@@ -149,13 +149,18 @@ against (see Remainders).
   #F9 also inside the #7FFD and AY decodes), a Beta 128 keeps #1F / #5F
   in TR-DOS (`PortDecoderSpectrum128Machine_Test.
   AFittedSoundriveHearsEveryWriteToItsPorts`). The shipped
-  `spectrum128/unreal.ini` fits no card. `PortDecoder_ATM710`/`ATM3`/the
-  ProfROM path likely have the same gap `PortDecoder_Scorpion256` had
-  before session 3 (raw-port catch-all with no self-decoding fallback
-  wired in) — none of these were touched: no test content was available to
-  verify a fix against, and blind-patching an if-chain decoder with no way
-  to confirm it works is worse than leaving it visibly broken. Revisit with
-  real SoundDrive/Covox content for any of these models.
+  `spectrum128/unreal.ini` fits no card.
+- ~~`PortDecoder_ATM710` / `ATM450`: no write reached the Covox~~ — done
+  2026-12-28: the board's Covox (`builtin.covox`, on in the shipped
+  configs) and the SounDrive fitted behind the CPU-socket adapter were both
+  silent. The 7.10 Covox now hears the CT latch (A2..A0 = 011 writes no
+  other decode takes), the 4.50's #FB; a fitted card takes its addresses,
+  the Beta 128 keeps #1F / #5F with its ports open
+  (`PortDecoderAtmMachine_Test.TheCovoxAndAFittedSoundriveHearTheirWrites`).
+  Left: `PortDecoder_ATM3` passes only #FB to the card (the slot card misses
+  #F1 / #F3 / #F9, #0F, #5F, which the board leaves to the slots), P2666
+  the same. The Scorpion with ProfROM passes every SounDrive address (checked
+  2026-12-28).
 - A genuine, separate bug surfaced during Scorpion testing on some tracks:
   the *content* the CPU computes for the DAC clusters near the silence
   midpoint (correct routing, wrong/quiet values) - not a port-decode issue,

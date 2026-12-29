@@ -186,6 +186,18 @@ void PortDecoder_ATM450::DecodePortOut(uint16_t port, uint8_t value, uint16_t pc
     disp.decodeRuleIndex = PortTraceRule::kNoTable;
     disp.wasDecoded = true;
 
+    // A fitted SounDrive (behind the CPU-socket ZX-bus adapter) or the board's Covox on #FB (builtin.covox,
+    // [SOUND] CovoxFB=1; the 4.50 decode of it is not known beyond #FB) takes the writes to its addresses, as on
+    // the 7.10. The Beta 128 keeps #1F / #5F inside the TR-DOS session
+    if (TrySoundriveOut(port, decodedPort, value, (_state->flags & CF_DOSPORTS) != 0))
+    {
+        disp.decodedPort = (port & 0x00FF) == 0x00FB ? 0x00FB : port;
+        disp.device = PortDeviceId::Covox;
+        disp.wasHandledInline = true;
+        OnPortOutComplete(port, value, pc, disp);
+        return;
+    }
+
     // Port #FE - border, beeper, tape, then the ATM side effects of the same
     // cycle: the bright border bit from A3 and the aFE address latch
     if (IsPort_FE(port))

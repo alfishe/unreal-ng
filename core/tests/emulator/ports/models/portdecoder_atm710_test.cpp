@@ -4,12 +4,16 @@
 #include "portdecoder_atm710_test.h"
 
 #include "_helpers/emulatortesthelper.h"
+#include "_helpers/soundcardscope.h"
 #include "base/featuremanager.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/emulatormanager.h"
 #include "emulator/io/controllers/controllermanager.h"
 #include "emulator/io/mouse/mouse.h"
+#include "emulator/sound/chips/soundchip_ay8910.h"
+#include "emulator/sound/covox.h"
+#include "emulator/sound/soundmanager.h"
 
 /// region <SetUp / TearDown>
 
@@ -892,5 +896,91 @@ TEST(PortDecoder_ATM2Mouse_Test, NoKempstonJoystickOnTheBoard)
             EXPECT_FALSE(context->pPortDecoder->WasLastPortDecoded()) << "#1F outside the shadow ports: nobody";
         }
         emulators->RemoveEmulator(emulator->GetId());
+    }
+}
+
+/// The ATM Turbo 2+ (7.10) and 2 (4.50) boards gave no write to the Covox at all: the board's Covox on #FB
+/// (builtin.covox, CovoxFB=1) and the SounDrive the shipped configs fit behind the CPU-socket adapter were silent.
+/// The 7.10's Covox DAC sits on the CT latch, every A2..A0 = 011 write no other decode takes (#7B, not the GS's
+/// #B3); the 4.50's decode is known as #FB alone. A fitted SounDrive takes every write to its addresses (#F1 / #F9
+/// also inside the AY decode: #FEF9), the Beta 128 keeps #1F while its ports are open
+TEST(PortDecoderAtmMachine_Test, TheCovoxAndAFittedSoundriveHearTheirWrites)
+{
+    for (const char* model : {"ATM710", "ATM450"})
+    {
+        const bool v710 = std::string(model) == "ATM710";
+        for (uint8_t soundrive : {uint8_t{0}, uint8_t{1}})
+        {
+            SCOPED_TRACE(testing::Message() << model << ", SounDrive " << int(soundrive));
+            SoundCardScope ay{TestSound::TurboSound};
+            Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator(
+                model, LoggerLevel::LogError, RamPowerOn::Zero, [&](CONFIG& config) {
+                    config.sound.sd = soundrive;
+                    config.sound.sdMode = 0;
+                    config.sound.covoxFB = 1;
+                    config.ide_scheme = IDE_NONE;
+                });
+            ASSERT_NE(emulator, nullptr);
+            EmulatorContext* context = emulator->GetContext();
+            PortDecoder* ports = context->pPortDecoder;
+            Covox* covox = context->pSoundManager->getCovox();
+            ASSERT_NE(covox, nullptr);
+            SoundChip_AY8910* chip = context->pSoundManager->getAYChip(0);
+            ASSERT_NE(chip, nullptr);
+            // Outside a TR-DOS session, the 7.10's ports in the CP/M state (closed)
+            context->emulatorState.flags &= ~(CF_TRDOS | CF_DOSPORTS);
+            context->emulatorState.atm.aFF77 |= PortDecoder_ATM710::ATM_AFF77_CPM;
+            const auto latch = [&](Covox::Channel channel) {
+                uint8_t latches[4];
+                covox->getDacLatches(latches);
+                return latches[static_cast<int>(channel)];
+            };
+
+            ports->DecodePortOut(0x31FB, 0x31, 0x0000);  // OUT (#FB),A with A = #31
+            EXPECT_EQ(latch(Covox::Channel::RightB), 0x31);
+            ports->DecodePortOut(0x007B, 0x32, 0x0000);  // A2..A0 = 011
+            EXPECT_EQ(latch(Covox::Channel::RightB), v710 ? 0x32 : 0x31);
+            ports->DecodePortOut(0x00B3, 0x33, 0x0000);  // the GS data port, also A2..A0 = 011
+            EXPECT_EQ(latch(Covox::Channel::RightB), v710 ? 0x32 : 0x31) << "#B3 is the GS's";
+
+            ports->DecodePortOut(0xFFFD, 7, 0x0000);
+            ASSERT_EQ(chip->getCurrentRegister(), 7);
+            if (!soundrive)
+            {
+                ports->DecodePortOut(0xFEF9, 11, 0x0000);  // no card: the AY's #FFFD decode (A15, A14, A9 = 1, A1 = 0)
+                EXPECT_EQ(chip->getCurrentRegister(), 11);
+                EmulatorTestHelper::CleanupEmulator(emulator);
+                continue;
+            }
+
+            // Mode 2
+            ports->DecodePortOut(0x00F1, 0x41, 0x0000);
+            ports->DecodePortOut(0x83F3, 0x42, 0x0000);
+            ports->DecodePortOut(0xFEF9, 0x43, 0x0000);
+            ports->DecodePortOut(0x80FB, 0x44, 0x0000);
+            EXPECT_EQ(latch(Covox::Channel::LeftA), 0x41);
+            EXPECT_EQ(latch(Covox::Channel::LeftB), 0x42);
+            EXPECT_EQ(latch(Covox::Channel::RightA), 0x43);
+            EXPECT_EQ(latch(Covox::Channel::RightB), 0x44);
+            EXPECT_EQ(chip->getCurrentRegister(), 7) << "the card took #FEF9";
+
+            // Mode 1
+            ports->DecodePortOut(0x000F, 0x51, 0x0000);
+            ports->DecodePortOut(0x001F, 0x52, 0x0000);
+            ports->DecodePortOut(0x804F, 0x53, 0x0000);
+            ports->DecodePortOut(0x005F, 0x54, 0x0000);
+            EXPECT_EQ(latch(Covox::Channel::LeftA), 0x51);
+            EXPECT_EQ(latch(Covox::Channel::LeftB), 0x52);
+            EXPECT_EQ(latch(Covox::Channel::RightA), 0x53);
+            EXPECT_EQ(latch(Covox::Channel::RightB), 0x54);
+
+            // A TR-DOS session: the Beta 128 keeps #1F (a Force Interrupt for the VG93)
+            context->emulatorState.flags |= CF_DOSPORTS;
+            ports->DecodePortOut(0x001F, 0xD0, 0x0000);
+            EXPECT_EQ(latch(Covox::Channel::LeftB), 0x52) << "the Beta 128 keeps #1F";
+            context->emulatorState.flags &= ~CF_DOSPORTS;
+
+            EmulatorTestHelper::CleanupEmulator(emulator);
+        }
     }
 }
