@@ -166,32 +166,30 @@ TEST_F(WD1793Clock_Test, ResolveClockPolicy_ConfigOverride)
 
 /// region <Clock-derived timers>
 
+/// The step timer ticks every 2 ms at 1 MHz whatever the commands do, a step takes 3 / 6 / 10 / 15 ticks: the first
+/// tick may come at once, so a single step lasts up to a tick less than the rate (FD1793 die model)
 TEST_F(WD1793Clock_Test, StepRate_HalvesAt2MHz)
 {
-    static constexpr size_t ms1MHz[] = {6, 12, 20, 30};
-    static constexpr size_t ms2MHz[] = {3, 6, 10, 15};
-
+    static constexpr double ms1MHz[] = {6, 12, 20, 30};
     WD1793TestCUT fdc(_context);
     DiskImage image(80, 1);
     Prepare(fdc, image, 10);
 
-    for (uint8_t r = 0; r < 4; r++)
+    for (double tick : {2.0, 1.0})
     {
-        Idle(fdc);
-        Issue(fdc, static_cast<uint8_t>(0x40 | r));  // STEP IN, h=0, V=0
-        EXPECT_EQ(fdc._state, WD1793::S_WAIT);
-        EXPECT_EQ(fdc._state2, WD1793::S_STEP);
-        EXPECT_EQ(static_cast<size_t>(fdc._delayTStates) + 1, ms1MHz[r] * TSTATES_PER_MS) << "r1r0=" << int(r) << " @1 MHz";
-        EXPECT_EQ(fdc._steppingMotorRate, ms1MHz[r]);
-    }
-
-    SetLatched2MHzHD(fdc);
-    for (uint8_t r = 0; r < 4; r++)
-    {
-        Idle(fdc);
-        Issue(fdc, static_cast<uint8_t>(0x40 | r));
-        EXPECT_EQ(static_cast<size_t>(fdc._delayTStates) + 1, ms2MHz[r] * TSTATES_PER_MS) << "r1r0=" << int(r) << " @2 MHz";
-        EXPECT_EQ(fdc._steppingMotorRate, ms2MHz[r]);
+        if (tick == 1.0)
+            SetLatched2MHzHD(fdc);
+        for (uint8_t r = 0; r < 4; r++)
+        {
+            Issue(fdc, static_cast<uint8_t>(0x40 | r));  // STEP IN, h=0, V=0
+            const size_t start = fdc._time;
+            const size_t end = RunUntilIdle(fdc, 40 * TSTATES_PER_MS, 10);
+            ASSERT_NE(end, 0u);
+            const double ms = static_cast<double>(end - start) / TSTATES_PER_MS;
+            const double rate = ms1MHz[r] * tick / 2;
+            EXPECT_GT(ms, rate - tick) << "r1r0=" << int(r) << " tick " << tick;
+            EXPECT_LT(ms, rate + 0.2) << "r1r0=" << int(r) << " tick " << tick;
+        }
     }
 }
 
@@ -201,17 +199,24 @@ TEST_F(WD1793Clock_Test, VerifySettle_30msAt1MHz_15msAt2MHz)
     DiskImage image(80, 1);
     Prepare(fdc, image, 5);
 
-    // SEEK to the current track with V=1: no step, straight to the settle before verify
-    fdc._dataRegister = 5;
-    Issue(fdc, 0x14);
-    EXPECT_EQ(fdc._state2, WD1793::S_VERIFY);
-    EXPECT_EQ(static_cast<size_t>(fdc._delayTStates) + 1, 30 * TSTATES_PER_MS);
-
-    Idle(fdc);
-    SetLatched2MHzHD(fdc);
-    Issue(fdc, 0x14);
-    EXPECT_EQ(fdc._state2, WD1793::S_VERIFY);
-    EXPECT_EQ(static_cast<size_t>(fdc._delayTStates) + 1, 15 * TSTATES_PER_MS);
+    for (double full : {30.0, 15.0})
+    {
+        if (full == 15.0)
+            SetLatched2MHzHD(fdc);
+        // SEEK to the current track with V=1: no step, straight to the settle before verify
+        fdc._dataRegister = 5;
+        Issue(fdc, 0x14);
+        const size_t start = fdc._time;
+        while (fdc._state2 != WD1793::S_VERIFY && fdc._time < start + ROTATION)
+        {
+            fdc._time += 10;
+            fdc.process();
+        }
+        const double ms = static_cast<double>(fdc._time - start + fdc._delayTStates) / TSTATES_PER_MS;
+        EXPECT_GT(ms, full * 14 / 15);
+        EXPECT_LE(ms, full + 0.3);
+        fdc.cmdForceInterrupt(0);
+    }
 }
 
 /// Every Type II / III command with E=1 waits the settle; E=0 does not
@@ -237,11 +242,14 @@ TEST_F(WD1793Clock_Test, EFlagSettle_AllTypeIIAndIIICommands)
 
             Issue(fdc, withE[i]);
             EXPECT_EQ(fdc._state, WD1793::S_WAIT) << std::hex << int(withE[i]);
-            EXPECT_EQ(static_cast<size_t>(fdc._delayTStates) + 1, settle) << std::hex << int(withE[i]);
+            // 15 ticks of the step timer: up to a tick less than the full time
+            EXPECT_LE(static_cast<size_t>(fdc._delayTStates) + 1, settle + 250) << std::hex << int(withE[i]);
+            EXPECT_GT(static_cast<size_t>(fdc._delayTStates) + 1, settle * 14 / 15) << std::hex << int(withE[i]);
 
             Idle(fdc);
             Issue(fdc, withoutE[i]);
-            EXPECT_NE(fdc._state, WD1793::S_WAIT) << std::hex << int(withoutE[i]) << ": no settle without E";
+            const size_t wait = fdc._state == WD1793::S_WAIT ? fdc._delayTStates : 0;
+            EXPECT_LT(wait, settle / 10) << std::hex << int(withoutE[i]) << ": no settle without E";
             fdc.getDrive()->ejectDisk();
         }
     }
@@ -259,17 +267,18 @@ TEST_F(WD1793Clock_Test, AutoStepTurbo_StepSelects2MHz_DrqReturnsTo1MHz)
     fdc.SetClockPolicy(FdcClockPolicy::AutoStepTurbo);
     ASSERT_EQ(fdc.GetClock(), FdcClock::Clock1MHz);
 
-    // SEEK 0 -> 5, r1r0 = 00, no verify: the first step pulse switches to 2 MHz, steps are 3 ms
+    // SEEK 0 -> 5, r1r0 = 00, no verify: the first step pulse switches to 2 MHz, the steps after it are 3 ms
     fdc._dataRegister = 5;
     Issue(fdc, 0x10);
-    EXPECT_EQ(fdc.GetClock(), FdcClock::Clock2MHz);
-    EXPECT_EQ(static_cast<size_t>(fdc._delayTStates) + 1, 3 * TSTATES_PER_MS);
+    fdc.process();
+    EXPECT_EQ(fdc.GetClock(), FdcClock::Clock1MHz);
 
     const size_t start = fdc._time;
     const size_t end = RunUntilIdle(fdc, 100 * TSTATES_PER_MS, 100);
     ASSERT_NE(end, 0u);
     EXPECT_EQ(fdc._selectedDrive->getTrack(), 5);
-    EXPECT_NEAR(static_cast<double>(end - start), 5.0 * 3 * TSTATES_PER_MS, 1000.0) << "5 steps x 3 ms";
+    EXPECT_NEAR(static_cast<double>(end - start), 5.0 * 3 * TSTATES_PER_MS, 2.0 * TSTATES_PER_MS)
+        << "the first pulse comes at a tick of the 1 MHz timer and switches the clock";
     EXPECT_EQ(fdc.GetClock(), FdcClock::Clock2MHz) << "no DRQ yet: the turbo phase lasts";
 
     // READ SECTOR: the ID search still runs at 2 MHz, the first DRQ returns to 1 MHz
@@ -312,8 +321,8 @@ TEST_F(WD1793Clock_Test, AutoStepTurbo_SeekWithVerify_TakesHalfTheTime)
         // Steps + settle, then the verify waits for the next ID field with C = 40 to pass under the head:
         // at most one TR-DOS sector spacing (388 bytes x 112 T = 12.4 ms) plus the ID itself, plus sampling
         const double elapsedMs = static_cast<double>(end - start) / TSTATES_PER_MS;
-        EXPECT_GE(elapsedMs, expectedMs) << WD1793::ClockPolicyName(policy);
-        EXPECT_LE(elapsedMs, expectedMs + 14.0) << WD1793::ClockPolicyName(policy);
+        EXPECT_GE(elapsedMs, expectedMs - 4.0) << WD1793::ClockPolicyName(policy);
+        EXPECT_LE(elapsedMs, expectedMs + 16.0) << WD1793::ClockPolicyName(policy);
         EXPECT_FALSE(fdc.getStatusRegister() & WD1793::WDS_SEEKERR);
         fdc.getDrive()->ejectDisk();
     }
@@ -329,11 +338,14 @@ TEST_F(WD1793Clock_Test, AutoStepTurbo_NoStepPulse_StaysAt1MHz_ResetReturnsTo1MH
     // SEEK to the current track: no step pulse, so the verify settle is the 1 MHz one
     fdc._dataRegister = 7;
     Issue(fdc, 0x14);
+    EXPECT_EQ(RunUntilIdle(fdc, 25 * TSTATES_PER_MS, 100), 0u) << "still in the 1 MHz settle";
     EXPECT_EQ(fdc.GetClock(), FdcClock::Clock1MHz);
-    EXPECT_EQ(static_cast<size_t>(fdc._delayTStates) + 1, 30 * TSTATES_PER_MS);
 
     Idle(fdc);
     Issue(fdc, 0x48);  // STEP IN
+    fdc.process();
+    EXPECT_EQ(fdc.GetClock(), FdcClock::Clock1MHz) << "the pulse is a step period away";
+    ASSERT_NE(RunUntilIdle(fdc, 10 * TSTATES_PER_MS, 100), 0u);
     EXPECT_EQ(fdc.GetClock(), FdcClock::Clock2MHz);
 
     fdc.internalReset();
@@ -406,10 +418,7 @@ TEST_F(WD1793Clock_Test, RecordedDataRate_FromTrackLengthAndEncoding)
 /// Record Not Found after the revolution limit
 TEST_F(WD1793Clock_Test, RateMismatch_HDMediumDDSeparator_RecordNotFound)
 {
-    struct Case { uint8_t command; size_t revolutions; };
-    const Case cases[] = {{0x80, 4}, {0xA0, 4}, {0xC0, 5}};
-
-    for (const Case& c : cases)
+    for (const uint8_t command : {0x80, 0xA0, 0xC0})
     {
         WD1793TestCUT fdc(_context);
         DiskImage image(1, 1);
@@ -417,12 +426,12 @@ TEST_F(WD1793Clock_Test, RateMismatch_HDMediumDDSeparator_RecordNotFound)
         Prepare(fdc, image, 0);
         fdc._sectorRegister = 1;
 
-        Issue(fdc, c.command);
+        Issue(fdc, command);
         const size_t start = fdc._time;
-        const size_t end = RunUntilIdle(fdc, ROTATION * 6, 5000);
-        ASSERT_NE(end, 0u) << std::hex << int(c.command);
-        EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_NOTFOUND) << std::hex << int(c.command);
-        EXPECT_GE(end - start, c.revolutions * ROTATION) << std::hex << int(c.command);
+        const size_t end = RunUntilIdle(fdc, ROTATION * 7, 5000);
+        ASSERT_NE(end, 0u) << std::hex << int(command);
+        EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_NOTFOUND) << std::hex << int(command);
+        EXPECT_GE(end, start - start % ROTATION + 6 * ROTATION) << std::hex << int(command);
         EXPECT_FALSE(fdc._drq_out);
         fdc.getDrive()->ejectDisk();
     }
@@ -438,13 +447,13 @@ TEST_F(WD1793Clock_Test, RateMismatch_DDMediumHDSeparator_RecordNotFound)
     fdc._sectorRegister = 1;
 
     Issue(fdc, 0x80);
-    const size_t end = RunUntilIdle(fdc, ROTATION * 6, 5000);
+    const size_t end = RunUntilIdle(fdc, ROTATION * 7, 5000);
     ASSERT_NE(end, 0u);
     EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
     fdc.getDrive()->ejectDisk();
 }
 
-/// Type I verify on a track at the other rate: Seek Error after 5 revolutions; matched rate verifies clean
+/// Type I verify on a track at the other rate: Seek Error; matched rate verifies clean
 TEST_F(WD1793Clock_Test, RateMismatch_Verify_SeekError)
 {
     for (bool hd : {true, false})
@@ -510,15 +519,17 @@ TEST_F(WD1793Clock_Test, WriteTrack_At2MHz_FormatsHDTrack)
     DiskImage image(1, 1);
     DiskImage::Track* track = image.getTrack(0);
     ASSERT_EQ(track->RecordedDataRate(), FdcDataRate::Rate250Kbps);
-    Prepare(fdc, image, 0, ROTATION - 2000);  // just before an index pulse
+    Prepare(fdc, image, 0, ROTATION - 2500);  // just before an index pulse
     SetLatched2MHzHD(fdc);
 
     Issue(fdc, 0xF0);
-    fdc.writeDataRegister(0x4E);
-    for (size_t clk = fdc._time; clk < fdc._time + 3000; clk += 20)  // up to the index pulse
+    const size_t start = fdc._time;
+    for (size_t clk = start; clk < start + 3000; clk += 20)  // up to the index pulse
     {
         fdc._time = clk;
         fdc.process();
+        if (fdc._drq_out)
+            fdc.writeDataRegister(0x4E);
         if (fdc._state == WD1793::S_WRITE_TRACK || fdc._state2 == WD1793::S_WRITE_TRACK)
             break;
     }
@@ -593,7 +604,7 @@ TEST_F(WD1793Clock_Test, WriteSector_LostData_LaterByte_WritesZeroAndContinues)
 }
 
 /// Short 640-byte (DD) track: one byte cell is ~1094 T-states, so the test runs in coarse steps
-TEST_F(WD1793Clock_Test, WriteTrack_LostData_FirstByteMissingAtIndex_Terminates)
+TEST_F(WD1793Clock_Test, WriteTrack_LostData_FirstByteMissing_TerminatesAfterThreeByteTimes)
 {
     WD1793TestCUT fdc(_context);
     DiskImage image(1, 1);
@@ -603,13 +614,18 @@ TEST_F(WD1793Clock_Test, WriteTrack_LostData_FirstByteMissingAtIndex_Terminates)
     Prepare(fdc, image, 0, ROTATION - 2000);
 
     Issue(fdc, 0xF0);
-    EXPECT_TRUE(fdc._drq_out) << "DRQ is raised when the command is accepted";
+    for (int n = 0; n < 100 && !fdc._drq_out; n++)
+    {
+        fdc._time += 10;
+        fdc.process();
+    }
+    ASSERT_TRUE(fdc._drq_out);
     const size_t start = fdc._time;
-    const size_t end = RunUntilIdle(fdc, ROTATION, 100);
+    const size_t end = RunUntilIdle(fdc, ROTATION, 10);
     ASSERT_NE(end, 0u);
 
     EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_LOSTDATA);
-    EXPECT_LT(end - start, 3000u) << "ends at the index pulse";
+    EXPECT_NEAR(static_cast<double>(end - start), 3.0 * 112, 50.0) << "does not wait for the index pulse";
     EXPECT_TRUE(std::equal(before.begin(), before.end(), track->rawData())) << "nothing written";
 }
 
@@ -650,8 +666,8 @@ TEST_F(WD1793Clock_Test, WriteTrack_LostData_LaterByte_WritesZeroAndContinues)
 
 /// region <Type I verify>
 /// Datasheet Type I flowchart: after the settle, IDs pass under the head; C == Track Register with a good CRC
-/// ends the command, a bad CRC on a match sets CRC ERROR and the search goes on, no match by the fifth index
-/// hole is Seek Error. The side is not compared.
+/// ends the command, a bad CRC on a match sets CRC ERROR and the search goes on, no match by the 6th index
+/// pulse is Seek Error. The side is not compared.
 
 class WD1793Verify_Test : public WD1793Clock_Test
 {
@@ -667,7 +683,8 @@ protected:
         return end ? end - start : 0;
     }
 
-    static constexpr size_t SETTLE = 30 * 3500;
+    /// From a command at T = 1000: 15 ticks of the step timer, which ticks every 7000 T
+    static constexpr size_t SETTLE = 15 * 7000 - 1000;
 };
 
 TEST_F(WD1793Verify_Test, MatchingId_PassesAtTheIdPosition)
@@ -677,12 +694,14 @@ TEST_F(WD1793Verify_Test, MatchingId_PassesAtTheIdPosition)
     DiskImage::Track* track = image.getTrack(0);
     Prepare(fdc, image, 0, 1000);
 
-    // Where the head will be once the settle is over, and the first ID it meets there
+    // Where the head will be once the settle is over, and the first ID it meets there. The settle is 15 ticks of
+    // the step timer: here from the tick after the command
     const size_t headAfterSettle = static_cast<size_t>(
         (static_cast<uint64_t>((1000 + SETTLE) % ROTATION) * track->rawSize()) / ROTATION);
     const DiskImage::Sector* first = track->nextSector(headAfterSettle);
     ASSERT_NE(first, nullptr);
-    const size_t expected = SETTLE + (track->bytesUntil(*first, headAfterSettle) + 7) * (ROTATION / track->rawSize());
+    const size_t expected = SETTLE + (track->bytesUntil(*first, headAfterSettle) + 7) * (ROTATION / track->rawSize()) +
+                            16 * 14 - 105000 % (ROTATION / track->rawSize());  // 16 microwords, the part of a byte passed
 
     const size_t elapsed = Verify(fdc, 4);
     EXPECT_NEAR(static_cast<double>(elapsed), static_cast<double>(expected), 16.0);
@@ -690,8 +709,8 @@ TEST_F(WD1793Verify_Test, MatchingId_PassesAtTheIdPosition)
     EXPECT_FALSE(fdc.getStatusRegister() & WD1793::WDS_CRCERR);
 }
 
-/// Track register says 3, the head reads cylinder 0 (IDs carry C = 0): Seek Error at the fifth index pulse
-TEST_F(WD1793Verify_Test, TrackRegisterMismatch_SeekErrorAtFifthIndex)
+/// Track register says 3, the head reads cylinder 0 (IDs carry C = 0): Seek Error at the 6th index pulse
+TEST_F(WD1793Verify_Test, TrackRegisterMismatch_SeekErrorAtSixthIndex)
 {
     WD1793TestCUT fdc(_context);
     DiskImage image(4, 1);
@@ -699,8 +718,8 @@ TEST_F(WD1793Verify_Test, TrackRegisterMismatch_SeekErrorAtFifthIndex)
     fdc._trackRegister = 3;
 
     const size_t elapsed = Verify(fdc, 1000);
-    const size_t fifthIndex = (ROTATION - (1000 + SETTLE) % ROTATION) + 4 * ROTATION;
-    EXPECT_NEAR(static_cast<double>(elapsed), static_cast<double>(SETTLE + fifthIndex), 1000.0);
+    const size_t sixthIndex = (ROTATION - (1000 + SETTLE) % ROTATION) + 5 * ROTATION;
+    EXPECT_NEAR(static_cast<double>(elapsed), static_cast<double>(SETTLE + sixthIndex), 2500.0);
     EXPECT_TRUE(fdc.getStatusRegister() & WD1793::WDS_SEEKERR);
     EXPECT_FALSE(fdc.getStatusRegister() & WD1793::WDS_CRCERR);
 }
@@ -812,7 +831,69 @@ TEST_F(WD1793Verify_Test, EncodingMismatch_SeekError)
     EXPECT_TRUE(fdc.getStatusRegister() & WD1793::WDS_SEEKERR);
 }
 
+/// No disk, no index pulses: the verify never ends by itself. A disk put in starts the search, taking it out
+/// again puts the chip back to waiting, FORCE INTERRUPT ends the command
+TEST_F(WD1793Verify_Test, NoDisk_WaitsForADiskOrForceInterrupt)
+{
+    WD1793TestCUT fdc(_context);
+    DiskImage image(4, 1);
+    Prepare(fdc, image, 0);
+    fdc.getDrive()->ejectDisk();
+
+    fdc._dataRegister = fdc._trackRegister;
+    Issue(fdc, 0x14);
+    EXPECT_EQ(RunUntilIdle(fdc, ROTATION * 20, 5000), 0u) << "longer than the motor timeout";
+    EXPECT_TRUE(fdc.getStatusRegister() & WD1793::WDS_BUSY);
+    EXPECT_FALSE(fdc.getStatusRegister() & WD1793::WDS_SEEKERR);
+
+    fdc.getDrive()->insertDisk(&image);
+    EXPECT_NE(RunUntilIdle(fdc, ROTATION * 2, 1000), 0u) << "the ID passes within a revolution";
+    EXPECT_FALSE(fdc.getStatusRegister() & WD1793::WDS_SEEKERR);
+
+    fdc._trackRegister = 3;  // no such ID on cylinder 0: the search runs, the disk goes in the middle of it
+    fdc._dataRegister = 3;
+    Issue(fdc, 0x14);
+    EXPECT_EQ(RunUntilIdle(fdc, ROTATION * 2, 5000), 0u);
+    fdc.getDrive()->ejectDisk();
+    EXPECT_EQ(RunUntilIdle(fdc, ROTATION * 10, 5000), 0u);
+
+    fdc.cmdForceInterrupt(0);
+    EXPECT_EQ(fdc._state, WD1793::S_IDLE);
+    EXPECT_FALSE(fdc.getStatusRegister() & WD1793::WDS_BUSY);
+    EXPECT_FALSE(fdc.getStatusRegister() & WD1793::WDS_SEEKERR);
+}
+
 /// endregion </Type I verify>
+
+/// The track register moves first, the step pulse comes with a tick of the step timer: a FORCE INTERRUPT in the first period
+/// of a SEEK finds the track register one step on and the head where it was (FD1793 die model, words 043-066)
+TEST_F(WD1793Clock_Test, Seek_ForceInterruptInTheFirstPeriod_TrackRegisterMoved)
+{
+    WD1793TestCUT fdc(_context);
+    DiskImage image(80, 1);
+    Prepare(fdc, image, 0);
+    fdc._dataRegister = 0x30;
+    Issue(fdc, 0x1B);
+    EXPECT_EQ(RunUntilIdle(fdc, TSTATES_PER_MS / 2, 100), 0u);
+    fdc.cmdForceInterrupt(0);
+    EXPECT_EQ(fdc._trackRegister, 1);
+    EXPECT_EQ(fdc.getDrive()->getTrack(), 0);
+}
+
+/// N steps take N step periods
+TEST_F(WD1793Clock_Test, Seek_TakesOnePeriodPerStep)
+{
+    WD1793TestCUT fdc(_context);
+    DiskImage image(80, 1);
+    Prepare(fdc, image, 2);
+    fdc._dataRegister = 7;
+    const size_t start = fdc._time;
+    Issue(fdc, 0x18);
+    const size_t end = RunUntilIdle(fdc, 10 * 6 * TSTATES_PER_MS, 10);
+    EXPECT_NEAR(static_cast<double>(end - start), 5.0 * 6 * TSTATES_PER_MS, 2.0 * TSTATES_PER_MS);
+    EXPECT_EQ(fdc._trackRegister, 7);
+    EXPECT_EQ(fdc.getDrive()->getTrack(), 7);
+}
 
 /// region <READ TRACK at a mismatched rate>
 
@@ -929,8 +1010,8 @@ TEST_F(WD1793Clock_Test, Latched_RateChangeDuringReadAddress_FindsTheId)
     fdc.getDrive()->ejectDisk();
 }
 
-// A rate change that still finds nothing keeps the first deadline: Record Not Found 5 revolutions after the
-// command started, not 5 revolutions after the change
+// A rate change that still finds nothing keeps the first deadline: Record Not Found at the 6th index pulse
+// after the command started, not after the change
 TEST_F(WD1793Clock_Test, Latched_RateChangeOnAnUnformattedTrack_KeepsTheDeadline)
 {
     WD1793TestCUT fdc(_context);
@@ -950,8 +1031,9 @@ TEST_F(WD1793Clock_Test, Latched_RateChangeOnAnUnformattedTrack_KeepsTheDeadline
     const size_t end = RunUntilIdle(fdc, ROTATION * 6, 5000);
     ASSERT_NE(end, 0u);
     EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
-    EXPECT_GE(end - start, 5 * ROTATION);
-    EXPECT_LT(end - start, 5 * ROTATION + 25000) << "not 5 more revolutions from the change (that would be 7)";
+    const size_t sixthIndex = start - start % ROTATION + 6 * ROTATION;
+    EXPECT_GE(end, sixthIndex);
+    EXPECT_LT(end, sixthIndex + 25000) << "the pulses are not counted again from the change";
     fdc.getDrive()->ejectDisk();
 }
 

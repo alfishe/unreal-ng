@@ -135,9 +135,8 @@ stream it produces is noise; the sync pattern that starts every address mark nev
 
 | Command | Result |
 |---|---|
-| READ SECTOR / WRITE SECTOR | Record Not Found after 4 revolutions (800 ms) |
-| READ ADDRESS | Record Not Found after 5 revolutions (1 s) |
-| Type I with verify (`V=1`) | Seek Error after 5 revolutions |
+| READ SECTOR / WRITE SECTOR / READ ADDRESS | Record Not Found at the 6th index pulse (1.0 - 1.2 s) |
+| Type I with verify (`V=1`) | Seek Error at the 6th index pulse |
 | READ TRACK | one revolution of noise, with no address mark in it |
 
 Worked example: a 1.44 MB disk in a Pentagon drive. Every READ SECTOR ends after 800 ms with status

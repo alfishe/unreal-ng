@@ -249,7 +249,7 @@ protected:
         _disk->getTrackForCylinderAndSide(0, 0)->formatTrack(0, 0);
         _fdc->getDrive()->insertDisk(_disk.get());
 
-        _fdc->portDeviceOutMethod(0xFF, 0x04);  // Reset off, drive A, side 0, MFM
+        _fdc->portDeviceOutMethod(0xFF, 0x0C);  // Reset off, HLT on, drive A, side 0, MFM
     }
 
     void TearDown() override
@@ -351,8 +351,9 @@ TEST_F(WD1793_Ports_Test, RestoreLeavesTheDataRegisterAtZero)
     }
 }
 
-/// Force Interrupt with I3 (D8): the chip sets INTRQ again every F1 period, so a status read does not clear it; the
-/// next command write does, any command, not only D0 (FD1793 die model). A status read cleared it at once
+/// Force Interrupt with I3 (D8): the chip sets INTRQ again every F1 period, so a status read does not clear it. The
+/// write of the next command does not either: the D8 still in the command register sets it once more while the new
+/// command goes in. After that a status read clears it (FD1793 die model, traced in its RTL)
 TEST_F(WD1793_Ports_Test, AnImmediateInterruptOutlastsStatusReads)
 {
     _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD8);
@@ -364,17 +365,150 @@ TEST_F(WD1793_Ports_Test, AnImmediateInterruptOutlastsStatusReads)
         EXPECT_TRUE(Intrq()) << "after status read " << read;
     }
     _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);
-    EXPECT_FALSE(Intrq()) << "the next command clears it, D0 sets none";
+    EXPECT_TRUE(Intrq()) << "set once more while D0 goes in";
+    _fdc->portDeviceInMethod(WD1793::PORT_1F);
+    EXPECT_FALSE(Intrq()) << "D0 sets none itself";
 
     _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD8);
     ASSERT_TRUE(Intrq());
     _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE
-    EXPECT_FALSE(Intrq()) << "any command write clears it";
+    EXPECT_TRUE(Intrq()) << "the same with any command";
+    _fdc->portDeviceInMethod(WD1793::PORT_1F);
+    EXPECT_FALSE(Intrq());
     RunUntilNotBusy();
     ASSERT_FALSE(Busy());
     EXPECT_TRUE(Intrq()) << "the RESTORE's own completion";
     _fdc->portDeviceInMethod(WD1793::PORT_1F);
     EXPECT_FALSE(Intrq()) << "which a status read clears";
+}
+
+/// #FF bit 2 = 0 holds the chip in reset: BUSY and NOT READY, SR = 1, the command register at 03h. Letting it go runs
+/// RESTORE, with INTRQ at its end; commands written in between are lost (FD1793 die model)
+TEST_F(WD1793_Ports_Test, MasterResetHoldsBusyAndThenRestores)
+{
+    _fdc->portDeviceOutMethod(WD1793::PORT_7F, 3);
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x18);  // SEEK 3
+    RunUntilNotBusy();
+    ASSERT_EQ(_fdc->getDrive()->getTrack(), 3);
+    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 9);
+
+    _fdc->portDeviceOutMethod(WD1793::PORT_FF, 0x08);
+    Advance(1000);
+    EXPECT_TRUE(Busy());
+    EXPECT_NE(_fdc->portDeviceInMethod(WD1793::PORT_1F) & WD1793::WDS_NOTRDY, 0);
+    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_5F), 1);
+    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_3F), 3) << "/MR keeps the track register";
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x18);  // lost
+    Advance(Z80_FREQUENCY);
+    EXPECT_TRUE(Busy()) << "as long as /MR is low";
+    EXPECT_EQ(_fdc->getDrive()->getTrack(), 3);
+
+    _fdc->portDeviceOutMethod(WD1793::PORT_FF, 0x0C);
+    EXPECT_FALSE(Intrq());
+    RunUntilNotBusy();
+    EXPECT_TRUE(Intrq());
+    EXPECT_EQ(_fdc->getDrive()->getTrack(), 0);
+    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_3F), 0);
+}
+
+/// #FF bit 3 = 0 keeps HLT low: READ SECTOR waits with the head loaded and goes on when HLT comes
+TEST_F(WD1793_Ports_Test, ReadSectorWaitsForHlt)
+{
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE, h = 1: READY on the Pentagon
+    RunUntilNotBusy();
+    _fdc->portDeviceOutMethod(WD1793::PORT_FF, 0x04);
+    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 1);
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);
+    for (int i = 0; i < 2000; i++)
+        Advance(3500);  // 10 revolutions: the search would have given up
+    EXPECT_TRUE(Busy());
+    EXPECT_FALSE(Drq());
+
+    _fdc->portDeviceOutMethod(WD1793::PORT_FF, 0x0C);
+    for (int i = 0; i < 8000 && !Drq(); i++)
+        Advance(100);
+    EXPECT_TRUE(Drq());
+}
+
+/// How often the host polls the chip changes nothing: a wait that ran out a T-state before a tick of the step timer
+/// used to count that tick twice, and a polled SEEK came out 2 ms short per hit
+TEST_F(WD1793_Ports_Test, SeekTimeDoesNotDependOnPolling)
+{
+    uint64_t took[2] = {};
+    const uint64_t steps[2] = {1, 97};
+    for (int run = 0; run < 2; run++)
+    {
+        _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);
+        RunUntilNotBusy();
+        // The same phase of the 2 ms step timer for both runs
+        Advance(7000 - _context->emulatorState.t_states % 7000);
+        _fdc->portDeviceOutMethod(WD1793::PORT_7F, 4);
+        _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x18);
+        while (Busy() && took[run] < Z80_FREQUENCY)
+        {
+            Advance(steps[run]);
+            took[run] += steps[run];
+        }
+        EXPECT_EQ(_fdc->getDrive()->getTrack(), 4);
+    }
+    EXPECT_NEAR(static_cast<double>(took[0]), static_cast<double>(took[1]), 1000.0);
+}
+
+/// Beta 128 boards tie READY to HLD: once the head is unloaded (15 idle index pulses) READ SECTOR ends at once with
+/// NOT READY and does not touch the sector register. A Type I command with h = 1 loads the head again
+TEST_F(WD1793_Ports_Test, ReadyFollowsTheHeadLoad)
+{
+    ASSERT_TRUE(_fdc->IsReadyFromHeadLoad());
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE, h = 1
+    RunUntilNotBusy();
+    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F) & WD1793::WDS_NOTRDY, 0);
+    for (int i = 0; i < 4000; i++)
+        Advance(3500);  // 4 s
+    EXPECT_NE(_fdc->portDeviceInMethod(WD1793::PORT_1F) & WD1793::WDS_NOTRDY, 0);
+
+    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 10);
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x9C);  // READ SECTOR, multiple
+    RunUntilNotBusy(1000);
+    EXPECT_FALSE(Busy());
+    EXPECT_TRUE(Intrq());
+    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F), WD1793::WDS_NOTRDY);
+    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_5F), 10);
+
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);
+    RunUntilNotBusy();
+    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 1);
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);
+    for (int i = 0; i < 8000 && !Drq(); i++)
+        Advance(100);
+    EXPECT_TRUE(Drq());
+}
+
+/// A command written while another runs does not start, but the running one branches on its bits: V added to a SEEK
+/// makes it verify, bits r1 r0 change its step rate
+TEST_F(WD1793_Ports_Test, ACommandWrittenDuringASeekSteersIt)
+{
+    _fdc->getDrive()->ejectDisk();  // a verify without index pulses never ends
+    _fdc->portDeviceOutMethod(WD1793::PORT_7F, 2);
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x18);
+    Advance(1000);
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x1C);
+    for (int i = 0; i < 1000; i++)
+        Advance(3500);
+    EXPECT_EQ(_fdc->getDrive()->getTrack(), 2) << "the SEEK went on";
+    EXPECT_TRUE(Busy()) << "and verifies";
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);
+    Advance(1000);
+    EXPECT_FALSE(Busy());
+}
+
+/// BUSY shows 4 microwords (16 us) after the command: a status read right after it still gives the old status
+TEST_F(WD1793_Ports_Test, BusyShowsSixteenMicrosecondsAfterTheCommand)
+{
+    _fdc->portDeviceOutMethod(WD1793::PORT_7F, 5);
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x18);
+    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F) & WD1793::WDS_BUSY, 0);
+    Advance(60);
+    EXPECT_NE(_fdc->portDeviceInMethod(WD1793::PORT_1F) & WD1793::WDS_BUSY, 0);
 }
 
 /// The head moves by step pulses only; the track register is the controller's
@@ -605,6 +739,7 @@ TEST_F(WD1793_Ports_Test, AnIndexPulseIsNoDrqInTheTypeTwoStatus)
     // READ SECTOR #F0: no such sector, the search sees several index pulses before Record Not Found
     _fdc->portDeviceOutMethod(WD1793::PORT_5F, 0xF0);
     _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);
+    Advance(60);  // the RESTORE status with its index bit is still there for 16 us
     int samples = 0;
     int drqSeen = 0;
     for (uint64_t spent = 0; spent < 2 * Z80_FREQUENCY && Busy(); spent += 50)
@@ -688,6 +823,7 @@ TEST_F(WD1793_Ports_Test, AForceInterruptDuringAReadKeepsTheReadsStatus)
 
     // With no command running, Force Interrupt gives the Type I layout: track 0 in bit 2
     _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);
+    Advance(60);  // the old status for 16 us
     EXPECT_NE(_fdc->portDeviceInMethod(WD1793::PORT_1F) & WD1793::WDS_TRK00, 0);
 }
 
@@ -1029,7 +1165,9 @@ TEST_F(WD1793_Test, FDD_Motor_StartStop)
     // Allow some tolerance in the test
     size_t tolerance = Z80_FREQUENCY / 10;  // 100ms tolerance (350,000 T-states)
 
-    EXPECT_GE(motorWasOnForTSTates, estimatedMotorOnTStates - tolerance) << "Motor ran for less time than expected";
+    // The chip counts 15 index pulses, not time: the first one comes up to a revolution after the start
+    EXPECT_GE(motorWasOnForTSTates, estimatedMotorOnTStates - WD1793::DISK_ROTATION_PERIOD_TSTATES - tolerance)
+        << "Motor ran for less time than expected";
 
     // The motor should not run for significantly longer than 3 seconds
     EXPECT_LE(motorWasOnForTSTates, estimatedMotorOnTStates + tolerance) << "Motor ran for longer than expected";
@@ -1148,7 +1286,7 @@ TEST_F(WD1793_Test, FDD_Rotation_Index)
         }
 
         // Start motor after 1-second delay
-        if (clk > Z80_FREQUENCY && !motorStarted)
+        if (clk > Z80_FREQUENCY && !motorStarted && motorStopTStates == 0)
         {
             // Trigger motor start
             fdc.prolongFDDMotorRotation();
@@ -1180,7 +1318,9 @@ TEST_F(WD1793_Test, FDD_Rotation_Index)
     // Check motor still switched off within specs
     size_t estimatedMotorOnTStates = 3 * Z80_FREQUENCY;
     size_t motorWasOnForTSTates = std::abs(motorStopTStates - motorStartTStates);
-    EXPECT_IN_RANGE(motorWasOnForTSTates, estimatedMotorOnTStates - TEST_INCREMENT_TSTATES,
+    // 15 index pulses: the first one up to a revolution after the start
+    EXPECT_IN_RANGE(motorWasOnForTSTates,
+                    estimatedMotorOnTStates - WD1793::DISK_ROTATION_PERIOD_TSTATES - TEST_INCREMENT_TSTATES,
                     estimatedMotorOnTStates + TEST_INCREMENT_TSTATES);
 
     size_t estimatedIndexPulses = std::ceil((double)motorWasOnForTSTates * FDD_RPS / (double)Z80_FREQUENCY);
@@ -1785,11 +1925,9 @@ TEST_F(WD1793_Test, FSM_CMD_Restore_OnReset)
         EXPECT_EQ(fdc._diffTime, 0);
         /// endregion </Pre-checks>
 
-        // Send command to FDC
+        // Send command to FDC (the write of the command register, not made here, is what resets INTRQ)
+        fdc._beta128status &= ~WD1793::INTRQ;
         fdc.cmdRestore(commandValue);
-
-        // Check
-        EXPECT_EQ(fdc._beta128status & WD1793::INTRQ, 0) << "INTRQ must be reset at any command start";
 
         /// region <Perform simulation loop>
         size_t clk;
@@ -2084,7 +2222,7 @@ TEST_F(WD1793_Test, FSM_CMD_Restore_AlreadyAtTrack0_BusyStaysVisible)
     // stay visible when a Type I command completes synchronously (no physical head movement needed).
     static constexpr size_t const BUSY_HOLD_TSTATES = 64;
     static constexpr size_t const WITHIN_HOLD_TSTATES = BUSY_HOLD_TSTATES / 2;
-    static constexpr size_t const PAST_HOLD_TSTATES = BUSY_HOLD_TSTATES * 4;
+    static constexpr size_t const PAST_HOLD_TSTATES = 1700;  // the microprogram's own time: 110 words of 4 us for RESTORE at track 0
     static constexpr size_t const TEST_INCREMENT_TSTATES = 10;  // Tick size used to step the FSM
 
     WD1793TestCUT fdc(_context);
@@ -2115,12 +2253,12 @@ TEST_F(WD1793_Test, FSM_CMD_Restore_AlreadyAtTrack0_BusyStaysVisible)
     fdc.process();
     EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_BUSY) << "BUSY dropped inside the hold window";
 
-    // Past the hold window: one tick moves WAIT -> S_END_COMMAND, the next executes it:
-    // BUSY clears, INTRQ raised
-    fdc._time = PAST_HOLD_TSTATES;
-    fdc.process();
-    fdc._time = PAST_HOLD_TSTATES + TEST_INCREMENT_TSTATES;
-    fdc.process();
+    // Then the command ends: BUSY clears, INTRQ raised
+    for (size_t clk = WITHIN_HOLD_TSTATES; clk <= PAST_HOLD_TSTATES; clk += TEST_INCREMENT_TSTATES)
+    {
+        fdc._time = clk;
+        fdc.process();
+    }
     EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_BUSY);
     EXPECT_TRUE(fdc._beta128status & WD1793::INTRQ);
     EXPECT_EQ(fdc._trackRegister, 0);
@@ -2342,7 +2480,7 @@ TEST_F(WD1793_Test, FSM_CMD_Seek_AlreadyAtTargetTrack_BusyStaysVisible)
     // stay visible when a Type I command completes synchronously (no physical head movement needed).
     static constexpr size_t const BUSY_HOLD_TSTATES = 64;
     static constexpr size_t const WITHIN_HOLD_TSTATES = BUSY_HOLD_TSTATES / 2;
-    static constexpr size_t const PAST_HOLD_TSTATES = BUSY_HOLD_TSTATES * 4;
+    static constexpr size_t const PAST_HOLD_TSTATES = 1700;  // the microprogram's own time: 110 words of 4 us for RESTORE at track 0
     static constexpr size_t const TEST_INCREMENT_TSTATES = 10;  // Tick size used to step the FSM
 
     WD1793TestCUT fdc(_context);
@@ -2374,12 +2512,12 @@ TEST_F(WD1793_Test, FSM_CMD_Seek_AlreadyAtTargetTrack_BusyStaysVisible)
     fdc.process();
     EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_BUSY) << "BUSY dropped inside the hold window";
 
-    // Past the hold window: one tick moves WAIT -> S_END_COMMAND, the next executes it:
-    // BUSY clears, INTRQ raised
-    fdc._time = PAST_HOLD_TSTATES;
-    fdc.process();
-    fdc._time = PAST_HOLD_TSTATES + TEST_INCREMENT_TSTATES;
-    fdc.process();
+    // Then the command ends: BUSY clears, INTRQ raised
+    for (size_t clk = WITHIN_HOLD_TSTATES; clk <= PAST_HOLD_TSTATES; clk += TEST_INCREMENT_TSTATES)
+    {
+        fdc._time = clk;
+        fdc.process();
+    }
     EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_BUSY);
     EXPECT_TRUE(fdc._beta128status & WD1793::INTRQ);
     EXPECT_EQ(fdc._trackRegister, 5);
@@ -2792,7 +2930,7 @@ TEST_F(WD1793_Test, NoPointerIntoADiskImageOutlivesItsCommandOrADiskChange)
         fdc.cmdReadSector(WD1793CUT::getWD93CommandValue(decoded, readSector));
     };
     auto run = [&](size_t& clk, const std::function<bool()>& until) {
-        for (size_t end = clk + Z80_FREQUENCY; clk < end && !until(); clk += 10)
+        for (size_t end = clk + 7 * WD1793::DISK_ROTATION_PERIOD_TSTATES; clk < end && !until(); clk += 10)
         {
             fdc._time = clk;
             fdc.process();
@@ -3014,7 +3152,7 @@ TEST_F(WD1793_Test, FSM_CMD_Read_Sector_Single)
 TEST_F(WD1793_Test, FSM_CMD_Read_Track)
 {
     static constexpr size_t const TEST_DURATION_TSTATES = Z80_FREQUENCY * 2;             // 2 seconds max
-    static constexpr size_t const TEST_INCREMENT_TSTATES = 100;                          // Larger steps for efficiency
+    static constexpr size_t const TEST_INCREMENT_TSTATES = 10;
     static constexpr size_t const RAW_TRACK_SIZE = DiskImage::RawTrack::RAW_TRACK_SIZE;  // 6250 bytes
 
     _context->pModuleLogger->SetLoggingLevel(LogError);
@@ -3079,10 +3217,10 @@ TEST_F(WD1793_Test, FSM_CMD_Read_Track)
         // Fetch data bytes when DRQ is asserted
         if (fdc._beta128status & WD1793::DRQ)
         {
+            const uint8_t value = fdc.readDataRegister();
             if (bytesRead < RAW_TRACK_SIZE)
-            {
-                rawTrackData[bytesRead++] = fdc.readDataRegister();
-            }
+                rawTrackData[bytesRead] = value;
+            bytesRead++;
         }
 
         // Check if command finished
@@ -3094,7 +3232,7 @@ TEST_F(WD1793_Test, FSM_CMD_Read_Track)
     /// endregion </Simulation loop>
 
     // Verify all bytes were read
-    EXPECT_EQ(bytesRead, RAW_TRACK_SIZE) << "Should read all " << RAW_TRACK_SIZE << " bytes";
+    EXPECT_GE(bytesRead, RAW_TRACK_SIZE) << "a revolution, and a byte more at every resynchronisation";
     EXPECT_EQ(fdc._state, WD1793::S_IDLE) << "FDC should be in IDLE state";
     EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_BUSY) << "BUSY should be cleared";
 
@@ -3113,7 +3251,7 @@ TEST_F(WD1793_Test, FSM_CMD_Read_Track)
 TEST_F(WD1793_Test, FSM_CMD_Write_Track)
 {
     static constexpr size_t const TEST_DURATION_TSTATES = Z80_FREQUENCY * 2;             // 2 seconds max
-    static constexpr size_t const TEST_INCREMENT_TSTATES = 100;                          // Larger steps for efficiency
+    static constexpr size_t const TEST_INCREMENT_TSTATES = 10;
     static constexpr size_t const RAW_TRACK_SIZE = DiskImage::RawTrack::RAW_TRACK_SIZE;  // 6250 bytes
 
     _context->pModuleLogger->SetLoggingLevel(LogError);
@@ -3442,10 +3580,15 @@ TEST_F(WD1793_Test, FSM_CMD_Write_Sector_WriteProtect)
     // Try to write to write-protected disk
     fdc.cmdWriteSector(commandValue);
 
-    // The command should immediately terminate with WRITE PROTECT status
+    // The command terminates with WRITE PROTECT status as soon as the microprogram gets to the test (about 100 us)
+    for (size_t clk = fdc._time; clk < 1000 && fdc._state != WD1793::S_IDLE; clk += 10)
+    {
+        fdc._time = clk;
+        fdc.process();
+    }
     EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_WRITEPROTECTED) << "Write protect status should be set";
     EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_BUSY) << "Controller should not be busy after rejection";
-    EXPECT_EQ(fdc._state, WD1793::S_IDLE) << "Controller should be in IDLE state after immediate termination";
+    EXPECT_EQ(fdc._state, WD1793::S_IDLE) << "Controller should be in IDLE state after the termination";
 
     // Clean up
     fdc._selectedDrive->setWriteProtect(false);

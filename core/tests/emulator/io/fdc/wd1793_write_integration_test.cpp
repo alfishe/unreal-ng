@@ -178,9 +178,8 @@ TEST_F(WD1793_WriteIntegration_Test, WriteTrack_Stops_At_6250_Bytes)
     // Try to write 7000 bytes (more than 6250 limit)
     size_t bytesWritten = runWriteTrackCommand(fdc, 0x4E, 7000);
 
-    // Command should stop at exactly 6250 bytes
-    EXPECT_EQ(bytesWritten, DiskImage::RawTrack::RAW_TRACK_SIZE) 
-        << "WRITE_TRACK should accept exactly 6250 bytes";
+    // One DRQ more than the bytes on the disk: the index pulse ends the command before that byte is written
+    EXPECT_EQ(bytesWritten, DiskImage::RawTrack::RAW_TRACK_SIZE + 1);
 
     // Verify command completed
     EXPECT_EQ(fdc._state, WD1793::S_IDLE) << "FDC should be in IDLE state";
@@ -257,8 +256,7 @@ TEST_F(WD1793_WriteIntegration_Test, TrackSize_Matches_IndexPulse_Timing)
     size_t bytesWritten = runWriteTrackCommand(fdc, 0x4E, 7000);
     
     // Verify exactly one revolution's worth of bytes were accepted
-    EXPECT_EQ(bytesWritten, BYTES_PER_REVOLUTION)
-        << "WRITE_TRACK should accept exactly one revolution of data (6250 bytes)";
+    EXPECT_EQ(bytesWritten, BYTES_PER_REVOLUTION + 1) << "a revolution and the DRQ the index pulse cuts off";
     
     // Command should have completed (simulated index pulse terminates command)
     EXPECT_EQ(fdc._state, WD1793::S_IDLE)

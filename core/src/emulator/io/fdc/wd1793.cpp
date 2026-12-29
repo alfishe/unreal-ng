@@ -101,6 +101,19 @@ WD1793::WD1793(EmulatorContext* context, WdVariant variant, const std::array<FDD
     _stateHandlers[S_WRITE_CRC] = &WD1793::processWriteCRC;
     _stateHandlers[S_WAIT_INDEX] = &WD1793::processWaitIndex;
     _stateHandlers[S_END_COMMAND] = &WD1793::processEndCommand;
+    _stateHandlers[S_STEP_START] = &WD1793::processStepStart;
+    _stateHandlers[S_STEP_TRACK] = &WD1793::processStepTrack;
+    _stateHandlers[S_STEP_TRACK0] = &WD1793::processStepTrack0;
+    _stateHandlers[S_STEP_NEXT] = &WD1793::processStepNext;
+    _stateHandlers[S_WRITE_TRACK_REQUEST] = &WD1793::processWriteTrackRequest;
+    _stateHandlers[S_WRITE_TRACK_CHECK] = &WD1793::processWriteTrackCheck;
+    _stateHandlers[S_WRITE_SECTOR_CHECK] = &WD1793::processWriteSectorCheck;
+    _stateHandlers[S_WRITE_PROTECTED] = &WD1793::processWriteProtected;
+    _stateHandlers[S_SEARCH_FAILED] = &WD1793::processSearchFailed;
+    _stateHandlers[S_RESTORE_START] = &WD1793::ProcessRestoreStart;
+    _stateHandlers[S_STEP_RATE] = &WD1793::ProcessStepRate;
+    _stateHandlers[S_STEP_RATE_R0] = &WD1793::ProcessStepRateR0;
+    _stateHandlers[S_SEARCH_NEXT] = &WD1793::ProcessSearchNext;
 
     /// region <Attach FDD instances>
 
@@ -262,6 +275,16 @@ void WD1793::internalReset()
 
     // Clear Force Interrupt condition monitoring
     _interruptConditions = 0;
+    _pendingForceInterrupt = 0;
+    _commandOverwritten = false;
+    _overwrittenCommand = 0;
+    _masterReset = false;
+    _oldStatusUntil = 0;
+    _statusBeforeCommand = 0;
+    _drqBeforeCommand = false;
+    _tickAfterReset = false;
+    _stepTickOffset = 0;
+    _headLoadTiming = true;
     _prevReady = false;
 
     // Clear error flags
@@ -314,6 +337,7 @@ void WD1793::process()
     {
         // Call the correspondent handler through the pointer or reference
         (this->*handler)();
+        TakePendingForceInterrupt();
     }
     else  // Handler is not available
     {
@@ -349,6 +373,14 @@ void WD1793::onDiskChanged(FDD* drive)
     _sectorData = nullptr;
     _rawDataBuffer = nullptr;
     _writeTrackTarget = nullptr;
+
+    // A verify still looking for its ID starts over with whatever is in the drive now: no disk, no index pulses
+    if (!Is1772() && drive == _selectedDrive && _state == WDSTATE::S_WAIT && _rateRetryState == WDSTATE::S_VERIFY)
+    {
+        _rateRetryState = WDSTATE::S_IDLE;
+        _delayTStates = 0;
+        transitionFSM(WDSTATE::S_VERIFY);
+    }
 }
 
 void WD1793::ejectDisk()
@@ -400,29 +432,18 @@ void WD1793::processBeta128(uint8_t value)
     // Set side Bit[4] (0..1)
     _sideUp = ~(value >> 4) & 0b0000'0001;
 
-    // Reset Bit[3] (active low)
-    bool reset = !(value & 0b0000'0100);
+    // Bit 3 is the HLT input, bit 2 /MR
+    _headLoadTiming = (value & BETA_CMD_BLOCK_HLT) != 0;
+    const bool reset = !(value & BETA_CMD_RESET);
+    _beta128Register = value;
 
-    if (reset)
-    {
-        // Perform full WD1793 chip reset. internalReset() also stops a spinning
-        // motor (with notifications) and zeroes the motor timeout and index counters.
-        this->reset();
-
-        // The drive select lines are the Beta 128 latch, not the chip: the reset leaves them as written
-        selectDrive(value & 0b0000'0011);
-
-        _statusRegister &= ~WDS_NOTRDY;
-        raiseIntrq();
-    }
-    else
-    {
-        _beta128Register = value;
-
-        // Sync time and update index strobe based on actual disk rotation position
-        updateTimeFromEmulatorState();
-        processFDDIndexStrobe();
-    }
+    // Sync time and update index strobe based on actual disk rotation position
+    updateTimeFromEmulatorState();
+    if (reset && !_masterReset)
+        EnterMasterReset();
+    else if (!reset && _masterReset)
+        LeaveMasterReset();
+    processFDDIndexStrobe();
 
     notifyFDDStateChanged();
 }
@@ -689,17 +710,20 @@ void WD1793::processFDDMotorState()
         return;  // Motor already stopped or timeout not set
     }
 
-    // WD1772: the 9 revolutions are counted from the end of the command, the motor never stops under one
-    if (Is1772() && (_statusRegister & WDS_BUSY))
+    // The revolutions (WD1793: 15, WD1772: 9) are counted from the end of the command, never under one
+    if (_statusRegister & WDS_BUSY)
     {
-        _motorTimeoutTStates = static_cast<int64_t>(MOTOR_OFF_REVOLUTIONS_1772 * DISK_ROTATION_PERIOD_TSTATES);
+        const size_t revolutions = Is1772() ? MOTOR_OFF_REVOLUTIONS_1772 : WD93_REVOLUTIONS_TILL_MOTOR_STOP;
+        _motorTimeoutTStates = static_cast<int64_t>(revolutions * DISK_ROTATION_PERIOD_TSTATES);
         return;
     }
 
-    // Apply time difference from the previous call
-    _motorTimeoutTStates -= _diffTime;
+    // The WD1793 counts index pulses (CNT1 = 15 at microcode word 002, see processFDDIndexStrobe()). Without a disk there
+    // are none and the head would stay loaded for ever: the emulation lets the time run then, the idle controller sleeps
+    if (Is1772() || !_selectedDrive->isDiskInserted())
+        _motorTimeoutTStates -= _diffTime;
 
-    if (_motorTimeoutTStates <= 0)
+    if (_motorTimeoutTStates <= 1)
     {
         // Motor timeout passed. Prepare to stop
         _motorTimeoutTStates = 0;
@@ -785,12 +809,19 @@ void WD1793::processFDDIndexStrobe()
         size_t diskRotationPhaseCounter = _time % DISK_ROTATION_PERIOD_TSTATES;
 
         // Index pulse is active for the first few ms of each revolution
-        _index = (diskRotationPhaseCounter < INDEX_STROBE_DURATION_IN_TSTATES);
+        // The chip samples the pin at the ends of its microwords: it sees the pulse two of them late
+        _index = diskRotationPhaseCounter >= MicrowordsTStates(2) &&
+                 diskRotationPhaseCounter < INDEX_STROBE_DURATION_IN_TSTATES + MicrowordsTStates(2);
+        // The boards that tie READY to HLD also hold /IP low while the HLT bit is 0
+        if (_readyFromHeadLoad && !_headLoadTiming)
+            _index = true;
 
         // Detect rising edge of index pulse (transition from low to high)
         if (!_prevIndex && _index)
         {
             _indexPulseCounter++;
+            if (!Is1772() && !(_statusRegister & WDS_BUSY) && _motorTimeoutTStates > 0)
+                _motorTimeoutTStates = std::max<int64_t>(_motorTimeoutTStates - static_cast<int64_t>(DISK_ROTATION_PERIOD_TSTATES), 1);
 
             MLOGDEBUG("Index pulse #%u detected at T-state: %llu. Motor timeout remaining: %d T-states (%.2f ms)",
                       _indexPulseCounter, _time, _motorTimeoutTStates, _motorTimeoutTStates * 1000.0 / Z80_FREQUENCY);
@@ -1129,8 +1160,7 @@ bool WD1793::isReady()
 {
     // FDC is ready when disk is inserted and motor is running
     bool diskInserted = _selectedDrive->isDiskInserted();
-    bool motorOn = _selectedDrive->getMotor();
-    bool result = diskInserted && motorOn;
+    bool result = !_masterReset && diskInserted && (_readyFromHeadLoad ? _headLoaded : _selectedDrive->getMotor());
 
     return result;
 }
@@ -1351,6 +1381,181 @@ uint8_t WD1793::getWD93CommandValue(WD1793::WD_COMMANDS command, uint8_t value)
     return result;
 }
 
+/// The write of the command register clears INTRQ
+void WD1793::RestartIntrq()
+{
+    // A Force Interrupt with I3 still sits in the command register while the next command goes into it and sets INTRQ
+    // once more: only a status read clears it then (FD1793 die model)
+    if (!Is1772() && _lastDecodedCmd == WD_CMD_FORCE_INTERRUPT && (_lastCmdValue & WD_FORCE_INTERRUPT_IMMEDIATE))
+        return;
+    clearIntrq();
+}
+
+/// A command written while another one runs: the running one goes on with its bits (see the die model's section 4.4)
+void WD1793::OverwriteCommand(uint8_t value)
+{
+    _commandOverwritten = true;
+    _overwrittenCommand = value;
+
+    const FifoKind queued = _operationFIFO.empty() ? FifoKind::None : _operationFIFO.front().getTag().kind;
+    const bool waiting = _state == WDSTATE::S_WAIT;
+    const WDSTATE state = waiting ? _state2 : _state;
+    const int64_t delay = waiting ? _delayTStates : 0;
+    const int64_t byteTime = static_cast<int64_t>(_tstatesPerByte ? _tstatesPerByte : ControllerByteTStates());
+    const bool notStarted = queued == FifoKind::ReadSector || queued == FifoKind::WriteSector ||
+                            queued == FifoKind::SearchId || queued == FifoKind::ReadTrack || queued == FifoKind::WriteTrack;
+
+    // The head settle before the branches of words 023-026
+    const bool settling = (state == WDSTATE::S_FETCH_FIFO && notStarted &&
+                           delay < static_cast<int64_t>(DISK_ROTATION_PERIOD_TSTATES) &&
+                           queued != FifoKind::ReadTrack && queued != FifoKind::WriteTrack) ||
+                          state == WDSTATE::S_WAIT_INDEX ||
+                          (state == WDSTATE::S_WRITE_TRACK_REQUEST && delay > static_cast<int64_t>(MicrowordsTStates(6))) ||
+                          (state == WDSTATE::S_WRITE_PROTECTED && delay > static_cast<int64_t>(MicrowordsTStates(5)));
+    if (settling)
+    {
+        std::queue<FSMEvent> empty;
+        _operationFIFO.swap(empty);
+        _writeTrackTarget = nullptr;
+        _state2 = WDSTATE::S_VERIFY;
+        _state = WDSTATE::S_WAIT;
+        _delayTStates = delay;
+        return;
+    }
+
+    // An ID search: the next ID field is judged by the new bits
+    const bool searching = state == WDSTATE::S_SEARCH_FAILED || (queued == FifoKind::ReadIdam && delay > byteTime) ||
+                           state == WDSTATE::S_SEARCH_ID ||
+                           state == WDSTATE::S_SEARCH_NEXT ||
+                           (state == WDSTATE::S_END_COMMAND && _verifySeek && isType1Command(_commandRegister) &&
+                            delay > 7 * byteTime) ||
+                           (state == WDSTATE::S_READ_BYTE && _lastDecodedCmd == WD_CMD_READ_SECTOR &&
+                            _bytesToRead == static_cast<int32_t>(_sectorSize) && delay > 45 * byteTime) ||
+                           (state == WDSTATE::S_WRITE_SECTOR && delay > static_cast<int64_t>(WRITE_REQUEST_BYTES) * byteTime);
+    if (searching)
+    {
+        std::queue<FSMEvent> empty;
+        _operationFIFO.swap(empty);
+        _rateRetryState = WDSTATE::S_IDLE;
+        _writeTrackTarget = nullptr;
+        _delayTStates = 0;
+        transitionFSM(WDSTATE::S_SEARCH_NEXT);
+        return;
+    }
+
+    // A sector on its way: the data mark (word 240) and whether another sector follows (word 227)
+    const bool sector = _lastDecodedCmd == WD_CMD_READ_SECTOR || _lastDecodedCmd == WD_CMD_WRITE_SECTOR;
+    if (!sector || state == WDSTATE::S_FETCH_FIFO)
+        return;
+    if (state == WDSTATE::S_WRITE_SECTOR || state == WDSTATE::S_WRITE_SECTOR_CHECK ||
+        (state == WDSTATE::S_WRITE_BYTE && _bytesToWrite == static_cast<int32_t>(_sectorSize)))
+        _useDeletedDataMark = (value & CMD_WRITE_DEL) != 0;
+    std::queue<FSMEvent> next;
+    if (value & CMD_MULTIPLE)
+    {
+        FifoKind kind = FifoKind::NextSearch;
+        if (decodeWD93Command(value) == _lastDecodedCmd)
+            kind = _lastDecodedCmd == WD_CMD_READ_SECTOR ? FifoKind::NextReadSector : FifoKind::NextWriteSector;
+        next.push(MakeFifoEvent({kind}));
+    }
+    _operationFIFO.swap(next);
+}
+
+void WD1793::DispatchSearch(bool settled)
+{
+    uint8_t value = LiveCommand();
+    if (!settled && (value & 0x40))
+        value = 0xC0;  // word 150 sees only bit 6
+    const uint8_t drive = DriveIndexOf(_selectedDrive);
+    const uint8_t side = _sideUp ? 1 : 0;
+    _lastDecodedCmd = decodeWD93Command(value);
+    _drq_served = true;
+    // The drive selected now, which need not be the one the command started on; nothing of that one is kept
+    _commandDrive = _selectedDrive;
+    _currentSector = nullptr;
+    _currentReadTrack = nullptr;
+    _idamData = nullptr;
+    _sectorData = nullptr;
+    _writeTrackTarget = nullptr;
+    _rawDataBuffer = nullptr;
+    _rawDataBufferIndex = 0;
+    _writeTrackEscapeNext = false;
+    switch (_lastDecodedCmd)
+    {
+        case WD_CMD_WRITE_SECTOR:
+            if (_selectedDrive->isWriteProtect())
+            {
+                transitionFSMWithDelay(WDSTATE::S_WRITE_PROTECTED, MicrowordsTStates(5));
+                return;
+            }
+            _useDeletedDataMark = (value & CMD_WRITE_DEL) != 0;
+            BeginSectorWrite();
+            _operationFIFO.push(MakeFifoEvent({FifoKind::WriteSector, drive, _trackRegister, _sectorRegister, side}));
+            break;
+        case WD_CMD_READ_ADDRESS:
+            _operationFIFO.push(MakeFifoEvent({FifoKind::SearchId}));
+            _operationFIFO.push(MakeFifoEvent({FifoKind::ReadIdam}));
+            break;
+        case WD_CMD_READ_TRACK:
+            _operationFIFO.push(MakeFifoEvent({FifoKind::ReadTrack, drive, 0, 0, side}));
+            transitionFSM(WDSTATE::S_WAIT_INDEX);
+            return;
+        case WD_CMD_WRITE_TRACK:
+            BeginTrackWrite();
+            return;
+        default:
+            _operationFIFO.push(MakeFifoEvent({FifoKind::ReadSector, drive, _trackRegister, _sectorRegister, side}));
+            break;
+    }
+    transitionFSM(WDSTATE::S_FETCH_FIFO);
+}
+
+void WD1793::EnterMasterReset()
+{
+    _trackRegister = TrackRegisterSeen(2);  // a shift under way stops where it is, once the chip sees /MR
+    std::queue<FSMEvent> empty;
+    _operationFIFO.swap(empty);
+    _masterReset = true;
+    _tickAfterReset =
+        (_time + STEP_TICK_TSTATES_1MHZ - _stepTickOffset) % STEP_TICK_TSTATES_1MHZ >= STEP_TICK_TSTATES_1MHZ / 2;
+    _pendingForceInterrupt = 0;
+    _commandOverwritten = false;
+    _interruptConditions = 0;
+    _rateRetryState = WDSTATE::S_IDLE;
+    _currentSector = nullptr;
+    _currentReadTrack = nullptr;
+    _rawDataBuffer = nullptr;
+    _writeTrackTarget = nullptr;
+    _delayTStates = 0;
+    transitionFSM(WDSTATE::S_IDLE);
+
+    // Word 000 over and over: SET_BUSY with the Type I status, the registers forced to 03h (RESTORE, 30 ms) and 01h
+    _commandRegister = 0x03;
+    _lastDecodedCmd = WD_CMD_RESTORE;
+    _lastCmdValue = 0x03;
+    _sectorRegister = 0x01;
+    clearAllErrors();
+    clearDrq();
+    _statusRegister = WDS_BUSY | WDS_NOTRDY;
+    unloadHead();
+    _motorTimeoutTStates = 0;
+    if (_selectedDrive && _selectedDrive->getMotor())
+        stopFDDMotor();
+}
+
+void WD1793::LeaveMasterReset()
+{
+    _masterReset = false;
+    // /MR restarts the 1 ms counter of the step timer, not the flip-flop that drops every second of its ticks
+    const size_t firstTick = MicrowordsTStates(2) + (_tickAfterReset ? STEP_TICK_TSTATES_1MHZ / 2 : 0);
+    _stepTickOffset = static_cast<uint16_t>((_time + firstTick) % STEP_TICK_TSTATES_1MHZ);
+    _indexPulseCounter = 0;
+    _commandDrive = _selectedDrive;
+    cmdRestore(getWD93CommandValue(WD_CMD_RESTORE, _commandRegister));
+    if (!Is1772())
+        _delayTStates -= static_cast<int64_t>(MicrowordsTStates(3));  // no command register to load
+}
+
 /// Handles port #1F (CMD) port writes
 /// @param value Command written
 void WD1793::processWD93Command(uint8_t value)
@@ -1369,23 +1574,45 @@ void WD1793::processWD93Command(uint8_t value)
         const CommandHandler& handler = commandTable[command];
         bool isBusy = _statusRegister & WDS_BUSY;
 
-        // All commands except Force Interrupt are ignored while busy. An ignored write must not touch the
-        // running command's context: status format and the Type I FSM read it (a loader writing READ SECTOR
-        // during a SEEK must still see the SEEK's Type I status, as TR-DOS #2F1B retries on it)
+        // While the chip is busy only Force Interrupt acts as a command. The status format stays that of the running
+        // command (a loader writing READ SECTOR during a SEEK must still see the SEEK's Type I status, as TR-DOS
+        // #2F1B retries on it)
         if (command != WD_CMD_FORCE_INTERRUPT && isBusy)
         {
+            if (!Is1772() && !_masterReset)
+                OverwriteCommand(value);
             notifyFdcStateChanged();
+            return;
+        }
+
+        // /MR holds the command register
+        if (_masterReset)
+            return;
+
+        // Only some microwords take an interrupt, in the others the command waits
+        if (command == WD_CMD_FORCE_INTERRUPT && ForceInterruptWaits())
+        {
+            _pendingForceInterrupt = value;
             return;
         }
 
         // A Force Interrupt that cuts a Type II / III command short leaves its status layout (read before the
         // registers below change)
+        if (!isBusy && !Is1772())
+        {
+            const uint8_t before = _time < _oldStatusUntil ? _statusBeforeCommand : getStatusRegister();
+            _drqBeforeCommand = _time < _oldStatusUntil ? _drqBeforeCommand : _drq_out;
+            _statusBeforeCommand = before;
+            _oldStatusUntil = _time + MicrowordsTStates(4);
+        }
+
         const bool keepsCommandStatus = command == WD_CMD_FORCE_INTERRUPT && _state != S_IDLE && !HasTypeOneStatus();
 
         // Persist information about command
         if (command != WD_CMD_FORCE_INTERRUPT)
             _commandDrive = _selectedDrive;
         _commandRegister = value;
+        _commandOverwritten = false;
         _lastDecodedCmd = command;
         _lastCmdValue = commandValue | (keepsCommandStatus ? FI_KEEPS_COMMAND_STATUS : 0);
 
@@ -1433,7 +1660,7 @@ void WD1793::processWD93Command(uint8_t value)
         else
         {
             _statusRegister |= WDS_BUSY;
-            _beta128status = 0;
+            _beta128status &= INTRQ;  // cleared by the write of the command register, see RestartIntrq()
             _indexPulseCounter = 0;
 
             const bool motorWasOn = _selectedDrive && _selectedDrive->getMotor();
@@ -1523,6 +1750,24 @@ size_t WD1793::notFoundDelay(WDSTATE search, size_t full)
     return full;
 }
 
+size_t WD1793::SearchTimeoutTStates(WDSTATE search) const
+{
+    const size_t untilNextIndex = DISK_ROTATION_PERIOD_TSTATES - _time % DISK_ROTATION_PERIOD_TSTATES;
+    if (Is1772())
+    {
+        switch (search)
+        {
+            case WDSTATE::S_VERIFY:
+                return untilNextIndex + (WD1772_REVOLUTIONS_LIMIT_FOR_INDEX_MARK_SEARCH - 1) * DISK_ROTATION_PERIOD_TSTATES;
+            case WDSTATE::S_SEARCH_ID:
+                return WD1772_REVOLUTIONS_LIMIT_FOR_INDEX_MARK_SEARCH * DISK_ROTATION_PERIOD_TSTATES;
+            default:
+                return WD1772_REVOLUTIONS_LIMIT_FOR_TYPE2_INDEX_MARK_SEARCH * DISK_ROTATION_PERIOD_TSTATES;
+        }
+    }
+    return untilNextIndex + (WD93_INDEX_PULSES_LIMIT_FOR_ID_SEARCH - 1) * DISK_ROTATION_PERIOD_TSTATES + MicrowordsTStates(7);
+}
+
 FdcClockPolicy WD1793::ResolveClockPolicy(FdcClockPolicy machineDefault, int turboVgOverride)
 {
     if (turboVgOverride < 0 || machineDefault == FdcClockPolicy::Latched)
@@ -1564,17 +1809,130 @@ size_t WD1793::HeadSettleTStates() const
     return ms * TSTATES_PER_MS;
 }
 
-void WD1793::ScheduleStep()
+void WD1793::BuildReadTrackStream(const DiskImage::Track& track)
 {
-    // The chip issues the step pulse and then waits one step period. On a turbo VG board the pulse itself
-    // switches CLK to 2 MHz, so the period that follows (and the verify settle) already run at 2 MHz
-    if (_clockPolicy == FdcClockPolicy::AutoStepTurbo)
-    {
-        _fdcClock = FdcClock::Clock2MHz;
-    }
+    // The read path of the die model cell by cell (vg93_read_path.v, vg93_counters.v, microcode words 082-087): the
+    // clock window toggles every cell and is realigned by a sync mark, a microword ends on a data cell, a mark makes
+    // a byte boundary at once. The A1 / C2 detectors do not look at channel bit 13 (1818VG93)
+    const bool mfm = track.encoding() == DiskImage::Encoding::MFM;
+    const uint8_t* raw = track.rawData();
+    const size_t size = track.rawSize();
+    _readTrackStream.clear();
+    _readTrackCells.clear();
+    _readTrackStream.reserve(size + size / 64);
+    _readTrackCells.reserve(size + size / 64);
 
-    _steppingMotorRate = getPositioningRateForType1CommandMs(_commandRegister);
-    transitionFSMWithDelay(WDSTATE::S_STEP, StepPeriodTStates(_commandRegister));
+    uint32_t window = 0;  // the last 17 channel bits
+    bool channelBit = false, decSample = false, decData = false;
+    bool clockCell = false, markSample = false, detectors = false;
+    bool markLatched = false, markSeen = false;
+    uint8_t shift = 0;
+    int bitCount = 0;
+    enum { Start, Align, Read, SkipFirst, SkipSecond, SkipFmFirst, SkipFmSecond } word = Start;
+
+    bool previousBit = (raw[size - 1] & 1) != 0;
+    // The command ends a microword after the index pulse: a byte that is complete by then still comes
+    constexpr int CELLS_PAST_INDEX = 2;
+    for (size_t offset = 0; offset <= size; offset++)
+    {
+        const uint8_t value = raw[offset % size];
+        const bool mark = track.clockMark(offset % size);
+        uint16_t cells = 0;
+        if (mfm && mark && (value == 0xA1 || value == 0xC2))
+        {
+            cells = value == 0xA1 ? 0x4489 : 0x5224;
+            previousBit = (value & 1) != 0;
+        }
+        else
+        {
+            const uint8_t clock = !mark ? 0xFF : (value == 0xFC ? 0xD7 : 0xC7);
+            for (int bit = 7; bit >= 0; bit--)
+            {
+                const bool data = (value >> bit) & 1;
+                const bool clockBit = mfm ? !(previousBit || data) : ((clock >> bit) & 1) != 0;
+                cells = static_cast<uint16_t>(cells << 2 | (clockBit ? 2 : 0) | (data ? 1 : 0));
+                previousBit = data;
+            }
+        }
+
+        const int last = offset < size ? 0 : 16 - CELLS_PAST_INDEX;
+        for (int n = 15; n >= last; n--)
+        {
+            const bool cell = (cells >> n) & 1;
+            const uint32_t sync = window & 0xDFFF;
+            const bool syncMark = detectors && (mfm ? (sync == 0x4489 || sync == 0x5224)
+                                                    : (window == 0xABD5 || window == 0xABDD));
+            const bool decoded = clockCell ? decSample : decData;
+            markLatched = !markSeen && (markLatched || markSample);
+
+            if (!clockCell)  // a data cell ends the microword
+            {
+                const bool resync = markSeen;
+                bool strobe = bitCount == 7;
+                bool nextDetectors = false;
+                switch (word)
+                {
+                    case Start:
+                        if (offset != 0 || n < 15)
+                            word = Align;
+                        break;
+                    case Align:
+                        strobe = true;
+                        word = Read;
+                        break;
+                    case Read:
+                        strobe = strobe || (resync && mfm);
+                        nextDetectors = true;
+                        if (strobe)
+                        {
+                            _readTrackStream.push_back(shift);
+                            _readTrackCells.push_back(static_cast<uint32_t>(offset * 16 + (15 - n)));
+                        }
+                        if (resync)
+                            word = SkipFirst;
+                        break;
+                    case SkipFirst:
+                        word = mfm ? SkipSecond : SkipFmFirst;
+                        break;
+                    case SkipSecond:
+                        // A mark found here (an A1 right after a false C2) skips a word: word 087 aligns the byte again
+                        word = resync ? Align : Read;
+                        break;
+                    case SkipFmFirst:
+                        word = SkipFmSecond;
+                        break;
+                    case SkipFmSecond:
+                        strobe = true;
+                        _readTrackStream.push_back(shift);
+                        _readTrackCells.push_back(static_cast<uint32_t>(offset * 16 + (15 - n)));
+                        word = Read;
+                        break;
+                }
+                shift = static_cast<uint8_t>(shift << 1 | (decoded ? 1 : 0));
+                bitCount = strobe ? 0 : (bitCount + 1) & 7;
+                detectors = nextDetectors;
+                markSeen = markLatched;
+            }
+
+            markSample = syncMark;
+            clockCell = syncMark || !clockCell;
+            decData = decoded;
+            decSample = channelBit;
+            channelBit = cell;
+            window = (window << 1 | (cell ? 1u : 0u)) & 0x1FFFF;
+        }
+    }
+}
+
+size_t WD1793::ReadTrackDelay(size_t index) const
+{
+    // From the angle, not from the last byte: the delays do not add up the lateness of the process() calls
+    const size_t phase = _time % DISK_ROTATION_PERIOD_TSTATES;
+    if (index >= _readTrackCells.size())
+        return UntilRevolutionEnd() + MicrowordsTStates(4);
+    const size_t at = static_cast<size_t>(static_cast<uint64_t>(_readTrackCells[index]) * _tstatesPerByte / 16) + READ_TRACK_DRQ_TSTATES;
+    // The next byte is never far: a longer way means that the index has just passed
+    return at > phase && at - phase < DISK_ROTATION_PERIOD_TSTATES / 2 ? at - phase : 1;
 }
 
 uint32_t WD1793::NoiseSeed(size_t cylinder, uint8_t side)
@@ -1609,12 +1967,21 @@ void WD1793::FillReadTrackNoise(uint32_t seed, size_t length)
 
 void WD1793::ContinueAfterHeadSettle(WDSTATE nextState)
 {
+    if (!_headLoadTiming)
+    {
+        // HLT is low: the settle, then the wait for it. What follows is decided when it comes
+        std::queue<FSMEvent> empty;
+        _operationFIFO.swap(empty);
+        nextState = WDSTATE::S_VERIFY;
+    }
+
     // Datasheet p.6: "There is also a 15 ms head settling time if the E flag is set in any Type II or III
     // command" - 30 ms at 1 MHz (flowchart footnote: "If TEST = 1 AND CLK = 1 MHZ 30 MS DELAY")
     if (_commandRegister & CMD_DELAY)
     {
         MLOGINFO("E-flag set: head settle delay %zu T-states", HeadSettleTStates());
-        transitionFSMWithDelay(nextState, HeadSettleTStates());
+        transitionFSMWithDelay(nextState, Is1772() ? HeadSettleTStates()
+                                                   : StepTicksTStates(HEAD_SETTLE_TICKS, MicrowordsTStates(15)));
     }
     else
     {
@@ -1636,24 +2003,19 @@ void WD1793::cmdRestore(uint8_t value)
 
     // We're not sure about the current head position at this moment. Will be determined during step positioning.
     // The chip runs RESTORE as a SEEK to track 0: TR = FF and DR = 00 first (FD1793 die model, word 052)
-    _trackRegister = 0xFF;
-    _dataRegister = 0x00;
-
-    // Direction must always be out (towards Track 0)
-    _stepDirectionIn = false;
-
-    // Check if already at track 0 - if so, complete immediately (see type1CommandVerify()
-    // for how BUSY is still kept briefly visible even on this immediate-completion path)
-    if (_selectedDrive->isTrack00())
+    if (Is1772())
     {
-        _trackRegister = 0;
-        type1CommandVerify();
+        ProcessRestoreStart();
         return;
     }
+    transitionFSMWithDelay(WDSTATE::S_RESTORE_START, MicrowordsTStates(18));
+}
 
-    // FSM will transition across steps (making required wait cycles as needed):
-    // S_STEP -> S_VERIFY -> S_IDLE
-    ScheduleStep();
+void WD1793::ProcessRestoreStart()
+{
+    _trackRegister = 0xFF;
+    _dataRegister = 0x00;
+    transitionFSMWithDelay(WDSTATE::S_STEP_START, MicrowordsTStates(Is1772() ? 30 : 12));
 }
 
 /// This command assumes that Track Register contains the track number of the current position
@@ -1673,22 +2035,10 @@ void WD1793::cmdSeek(uint8_t value)
 
     startType1Command();
 
-    // Check if already at target track - if so, complete immediately (see type1CommandVerify()
-    // for how BUSY is still kept briefly visible even on this immediate-completion path)
-    if (_trackRegister == _dataRegister)
-    {
-        // No step pulses: the head stays where it is. The track register is
-        // the controller's belief, not the head position (TR-DOS relies on
-        // this for 40-track disks in an 80-track drive: TR = n, head = 2n)
-        type1CommandVerify();
-        return;
-    }
-
-    _stepDirectionIn = _dataRegister > _trackRegister;
-
-    // FSM will transition across steps (making required wait cycles as needed):
-    // S_STEP -> ... -> S_STEP -> S_VERIFY -> S_IDLE
-    ScheduleStep();
+    // Already at the target: no step pulses, the head stays where it is. The track register is
+    // the controller's belief, not the head position (TR-DOS relies on
+    // this for 40-track disks in an 80-track drive: TR = n, head = 2n)
+    transitionFSMWithDelay(WDSTATE::S_STEP_START, MicrowordsTStates(20));
 }
 
 /// Performs single head step movement remaining previously set direction
@@ -1701,9 +2051,7 @@ void WD1793::cmdStep(uint8_t value)
 
     startType1Command();
 
-    // FSM will transition across steps (making required wait cycles as needed):
-    // S_STEP -> S_VERIFY -> S_IDLE
-    ScheduleStep();
+    transitionFSMWithDelay(WDSTATE::S_STEP_TRACK, MicrowordsTStates((value & CMD_STEP_UPDATE) ? 75 : 10));
 }
 
 void WD1793::cmdStepIn(uint8_t value)
@@ -1717,9 +2065,7 @@ void WD1793::cmdStepIn(uint8_t value)
     // Yes, we move the head towards the central ring (increasing track number)
     _stepDirectionIn = true;
 
-    // FSM will transition across steps (making required wait cycles as needed):
-    // S_STEP -> S_VERIFY -> S_IDLE
-    ScheduleStep();
+    transitionFSMWithDelay(WDSTATE::S_STEP_TRACK, MicrowordsTStates((value & CMD_STEP_UPDATE) ? 76 : 11));
 }
 
 void WD1793::cmdStepOut(uint8_t value)
@@ -1733,9 +2079,7 @@ void WD1793::cmdStepOut(uint8_t value)
     // We move the head outwards, to track 0 (decreasing track number)
     _stepDirectionIn = false;
 
-    // FSM will transition across steps (making required wait cycles as needed):
-    // S_STEP -> S_VERIFY -> S_IDLE
-    ScheduleStep();
+    transitionFSMWithDelay(WDSTATE::S_STEP_TRACK, MicrowordsTStates((value & CMD_STEP_UPDATE) ? 76 : 11));
 }
 
 /// Executes the Read Sector command (Type II command)
@@ -1785,35 +2129,14 @@ void WD1793::cmdReadSector(uint8_t value)
     // Capture values to avoid dangling pointer issues when drive state changes
     _operationFIFO.push(MakeFifoEvent({FifoKind::ReadSector, DriveIndexOf(_selectedDrive), _trackRegister, _sectorRegister, static_cast<uint8_t>(_sideUp ? 1 : 0)}));
 
+    _bytesToRead = static_cast<int32_t>(_sectorSize);  // none read yet (ForceInterruptWaits)
+
     // Start FSM playback using FIFO queue, after the head settle (30 ms @ 1 MHz, 15 ms @ 2 MHz) when E=1
     ContinueAfterHeadSettle(WDSTATE::S_FETCH_FIFO);
 }
 
-void WD1793::cmdWriteSector(uint8_t value)
+void WD1793::BeginSectorWrite()
 {
-    std::string message =
-        StringHelper::Format("Command Write Sector: %d | %s", value, StringHelper::FormatBinary(value).c_str());
-    MLOGINFO(message.c_str());
-
-    startType2Command();
-    if (!isReady())
-    {
-        return;
-    }
-
-    // Per WD1793 datasheet: Check write protect before writing
-    // If write protected, terminate immediately with WP status
-    if (_selectedDrive->isWriteProtect())
-    {
-        MLOGINFO("Write Sector: Write protect detected - command terminated");
-        _statusRegister |= WDS_WRITEPROTECTED;
-        _statusRegister &= ~WDS_BUSY;  // Clear BUSY since command is terminated
-        _state = S_IDLE;
-        _state2 = S_IDLE;
-        raiseIntrq();  // Raise interrupt to signal completion
-        return;
-    }
-
     // Phase 2 Item 6 - record an external-event marker. Disk writes mutate
     // sector content; the next time the same sector is read back, the bytes
     // will differ from what a replay-from-checkpoint would produce. The
@@ -1834,6 +2157,35 @@ void WD1793::cmdWriteSector(uint8_t value)
         // The track under the head is the one the command writes: kept as it is now
         FloppyDriveSlot::BeforeTrackWrite(_context, slotId, _selectedDrive->trackUnderHead(_sideUp ? 1 : 0));
     }
+}
+
+void WD1793::cmdWriteSector(uint8_t value)
+{
+    std::string message =
+        StringHelper::Format("Command Write Sector: %d | %s", value, StringHelper::FormatBinary(value).c_str());
+    MLOGINFO(message.c_str());
+
+    startType2Command();
+    if (!isReady())
+    {
+        return;
+    }
+
+    // Per WD1793 datasheet: Check write protect before writing
+    // If write protected, terminate immediately with WP status
+    if (_selectedDrive->isWriteProtect())
+    {
+        MLOGINFO("Write Sector: Write protect detected - command terminated");
+        if (Is1772() || !_headLoadTiming)
+            ContinueAfterHeadSettle(WDSTATE::S_WRITE_PROTECTED);
+        else
+            transitionFSMWithDelay(WDSTATE::S_WRITE_PROTECTED, (_commandRegister & CMD_DELAY)
+                ? StepTicksTStates(HEAD_SETTLE_TICKS, MicrowordsTStates(15)) + MicrowordsTStates(16)
+                : MicrowordsTStates(26));
+        return;
+    }
+
+    BeginSectorWrite();
 
     // Decode command bits:
     // Bit 0 (a0): 0 = Normal Data Mark (FB), 1 = Deleted Data Mark (F8)
@@ -1843,6 +2195,7 @@ void WD1793::cmdWriteSector(uint8_t value)
     
     // Store the data mark type for use when sector writing completes
     _useDeletedDataMark = useDeletedDataMark;
+    _bytesToWrite = static_cast<int32_t>(_sectorSize);  // none written yet (ForceInterruptWaits)
 
     MLOGINFO("  Data Mark: %s, Multi-sector: %s", 
              useDeletedDataMark ? "Deleted (F8)" : "Normal (FB)",
@@ -1942,27 +2295,8 @@ void WD1793::cmdReadTrack(uint8_t value)
     ContinueAfterHeadSettle(WDSTATE::S_WAIT_INDEX);
 }
 
-void WD1793::cmdWriteTrack(uint8_t value)
+void WD1793::BeginTrackWrite()
 {
-    std::string message =
-        StringHelper::Format("Command Write Track: %d | %s", value, StringHelper::FormatBinary(value).c_str());
-    MLOGINFO(message.c_str());
-
-    startType3Command();
-    if (!isReady())
-    {
-        return;
-    }
-
-    // Check write protect first (per datasheet)
-    if (_selectedDrive->isWriteProtect())
-    {
-        _statusRegister |= WDS_WRITEPROTECTED;
-        MLOGINFO("Write Track: Disk is write protected");
-        transitionFSM(S_END_COMMAND);
-        return;
-    }
-
     // Get track for writing - validate early
     DiskImage* diskImage = _selectedDrive->getDiskImage();
     if (!diskImage)
@@ -1998,21 +2332,56 @@ void WD1793::cmdWriteTrack(uint8_t value)
     // A new track starts with the control-byte language active (an escape left by an aborted command is void)
     _writeTrackEscapeNext = false;
 
-    // Set DRQ to request first byte from host (per datasheet: "The Data Request is activated immediately upon
-    // receiving the command"). The byte must be loaded before the index pulse, so the service flag starts false
-    // (startType3Command() pre-sets it for the read commands)
-    _drq_served = false;
-    raiseDrq();
-
     // Capture values into the lambda to avoid dangling pointer issues
     _operationFIFO.push(MakeFifoEvent({FifoKind::WriteTrack, DriveIndexOf(_selectedDrive), 0, 0, static_cast<uint8_t>(_sideUp ? 1 : 0)}));
 
-    // Per WD1793 datasheet: Wait for index pulse before starting to write
-    // Store the target state in _state2 for processWaitIndex to use
-    _state2 = S_WRITE_TRACK;
+    // DRQ, the deadline of the first byte, then the index pulse (after the head settle when E=1)
+    if (Is1772())
+    {
+        // Its microprogram is not known: DRQ at once, the index pulse is the deadline (data sheet)
+        _drq_served = false;
+        raiseDrq();
+        ContinueAfterHeadSettle(WDSTATE::S_WAIT_INDEX);
+        return;
+    }
+    const bool settled = _state == WDSTATE::S_VERIFY;  // on the way from DispatchSearch()
+    const size_t settle = settled                           ? 0
+                          : (_commandRegister & CMD_DELAY) ? StepTicksTStates(HEAD_SETTLE_TICKS, MicrowordsTStates(15))
+                                                           : MicrowordsTStates(10);
+    if (!_headLoadTiming)
+    {
+        ContinueAfterHeadSettle(WDSTATE::S_VERIFY);
+        return;
+    }
+    transitionFSMWithDelay(WDSTATE::S_WRITE_TRACK_REQUEST, settle + MicrowordsTStates(WRITE_TRACK_REQUEST_WORDS));
+}
 
-    // Transition to wait for index pulse (after the head settle when E=1)
-    ContinueAfterHeadSettle(WDSTATE::S_WAIT_INDEX);
+void WD1793::cmdWriteTrack(uint8_t value)
+{
+    std::string message =
+        StringHelper::Format("Command Write Track: %d | %s", value, StringHelper::FormatBinary(value).c_str());
+    MLOGINFO(message.c_str());
+
+    startType3Command();
+    if (!isReady())
+    {
+        return;
+    }
+
+    // Check write protect first (per datasheet)
+    if (_selectedDrive->isWriteProtect())
+    {
+        MLOGINFO("Write Track: Disk is write protected");
+        if (Is1772() || !_headLoadTiming)
+            ContinueAfterHeadSettle(WDSTATE::S_WRITE_PROTECTED);
+        else
+            transitionFSMWithDelay(WDSTATE::S_WRITE_PROTECTED, (_commandRegister & CMD_DELAY)
+                ? StepTicksTStates(HEAD_SETTLE_TICKS, MicrowordsTStates(15)) + MicrowordsTStates(16)
+                : MicrowordsTStates(26));
+        return;
+    }
+
+    BeginTrackWrite();
 }
 
 /// Execute Force Interrupt command
@@ -2180,9 +2549,8 @@ void WD1793::startType1Command()
     _statusRegister |= WDS_BUSY;                     // Set BUSY flag
     _statusRegister &= ~(WDS_SEEKERR | WDS_CRCERR);  // Clear positioning and CRC errors
 
-    // Clear Data Request and Interrupt request bits before starting command processing
+    // Clear Data Request before starting command processing (INTRQ went with the write of the command register)
     clearDrq();
-    clearIntrq();
     clearAllErrors();
 
     // Clear any Force Interrupt conditions - they are canceled by new commands
@@ -2215,7 +2583,7 @@ void WD1793::startType1Command()
 namespace
 {
 // Minimum T-states BUSY stays visible on any synchronous (zero-step-delay) command completion:
-// a Type I command (Restore/Seek) already at the target track (see type1CommandVerify()), or a
+// a Type I command (Restore/Seek) already at the target track (see type1CommandVerify), or a
 // Type II command finding the drive not ready (see startType2Command()).
 constexpr size_t NOT_READY_BUSY_HOLD_TSTATES = 64;
 }
@@ -2241,14 +2609,12 @@ void WD1793::startType2Command()
     // processReadByte will set this to false after loading each byte.
     _drq_served = true;
 
-    // Clear Data Request and Interrupt request bits before starting command processing
+    // Clear Data Request before starting command processing (INTRQ went with the write of the command register)
     clearDrq();
-    clearIntrq();
     clearAllErrors();
 
     // Clear any Force Interrupt conditions - they are canceled by new commands
     _interruptConditions = 0;
-    _multiSectorOverrun = false;
 
     if (!isReady())
     {
@@ -2256,7 +2622,7 @@ void WD1793::startType2Command()
         // BUSY first and drops it a short time later, so software polling for BUSY after issuing the command
         // (Profi BIOS: OUT #1F,#86 then wait for BUSY=1) sees it. Ending inside the register write hid BUSY
         // entirely and the BIOS hung at "Please wait ...". Hold BUSY for ~18 us (64 T-states: more than the BIOS's first poll, ~30 T after the OUT).
-        transitionFSMWithDelay(WD1793::S_END_COMMAND, NOT_READY_BUSY_HOLD_TSTATES);
+        transitionFSMWithDelay(WD1793::S_END_COMMAND, std::max(MicrowordsTStates(8), NOT_READY_BUSY_HOLD_TSTATES));
     }
     else
     {
@@ -2295,9 +2661,8 @@ void WD1793::startType3Command()
     // processReadByte will set this to false after loading each byte.
     _drq_served = true;
 
-    // Clear Data Request and Interrupt request bits before starting command processing
+    // Clear Data Request before starting command processing (INTRQ went with the write of the command register)
     clearDrq();
-    clearIntrq();
     clearAllErrors();
 
     // Clear any Force Interrupt conditions - they are canceled by new commands
@@ -2305,8 +2670,8 @@ void WD1793::startType3Command()
 
     if (!isReady())
     {
-        // If the drive is not ready - end immediately
-        transitionFSM(WD1793::S_END_COMMAND);
+        // The drive is not ready: the end, after the same short BUSY as a Type II command
+        transitionFSMWithDelay(WD1793::S_END_COMMAND, std::max(MicrowordsTStates(8), NOT_READY_BUSY_HOLD_TSTATES));
     }
     else
     {
@@ -2370,9 +2735,12 @@ void WD1793::endCommand()
 }
 
 /// Helper for Type1 command states to execute VERIFY using unified approach
-void WD1793::type1CommandVerify()
+void WD1793::type1CommandVerify(size_t words)
 {
-    if (_verifySeek)
+    // The microprogram tests the V bit in the command register, where a waiting Force Interrupt already sits
+    const bool verify = _pendingForceInterrupt ? (_pendingForceInterrupt & CMD_SEEK_VERIFY) != 0
+                        : _commandOverwritten  ? (_overwrittenCommand & CMD_SEEK_VERIFY) != 0 : _verifySeek;
+    if (verify)
     {
         // Yes, verification is required
 
@@ -2381,7 +2749,8 @@ void WD1793::type1CommandVerify()
 
         // Transition to FSM S_VERIFY state after the delay
         // Head settle: 30 ms @ 1 MHz, 15 ms @ 2 MHz (after a turbo VG step run the clock is at 2 MHz here)
-        transitionFSMWithDelay(WDSTATE::S_VERIFY, HeadSettleTStates());
+        transitionFSMWithDelay(WDSTATE::S_VERIFY, Is1772() ? HeadSettleTStates()
+                                                           : StepTicksTStates(HEAD_SETTLE_TICKS, MicrowordsTStates(words)));
     }
     else
     {
@@ -2390,7 +2759,7 @@ void WD1793::type1CommandVerify()
         // here synchronously (already at track 0 / already at target track, zero step delay elapsed),
         // and ending the command with zero delay would clear BUSY before software polling for BUSY=1
         // right after issuing the command (e.g. Profi service ROM) ever observes it, hanging forever.
-        transitionFSMWithDelay(WD1793::S_END_COMMAND, NOT_READY_BUSY_HOLD_TSTATES);
+        transitionFSMWithDelay(WD1793::S_END_COMMAND, Is1772() ? NOT_READY_BUSY_HOLD_TSTATES : MicrowordsTStates(words));
     }
 }
 
@@ -2403,6 +2772,8 @@ void WD1793::type1CommandVerify()
 ///          is in idle state and not executing any commands
 void WD1793::processIdle()
 {
+    if (_masterReset)
+        return;  // BUSY as long as /MR is low
     _statusRegister &= ~WDS_BUSY;  // Remove busy flag
 }
 
@@ -2455,7 +2826,7 @@ WD1793::FSMEvent WD1793::MakeFifoEvent(const FifoTag& tag)
         DiskImage::Track* track = selectedDrive->trackUnderHead(sideUp);
         if (!track)
         {
-            this->_statusRegister |= WDS_NOTFOUND;
+            this->_rawDataBuffer = nullptr;
             return;
         }
 
@@ -2463,7 +2834,6 @@ WD1793::FSMEvent WD1793::MakeFifoEvent(const FifoTag& tag)
         DiskImage::Sector* sector = this->locateSectorForType2(track, trackReg, sectorReg);
         if (!sector)
         {
-            this->_statusRegister |= WDS_NOTFOUND;
             this->_rawDataBuffer = nullptr;  // Ensure processReadSector can detect and terminate
             MLOGWARNING("cmdReadSector: Sector %d not found on track %d side %d", sectorReg, trackReg, sideUp);
             return;
@@ -2498,14 +2868,13 @@ WD1793::FSMEvent WD1793::MakeFifoEvent(const FifoTag& tag)
         DiskImage::Track* track = selectedDrive->trackUnderHead(sideUp);
         if (!track)
         {
-            this->_statusRegister |= WDS_NOTFOUND;
+            this->_rawDataBuffer = nullptr;
             return;
         }
 
         DiskImage::Sector* sector = this->locateSectorForType2(track, trackReg, sectorReg);
         if (!sector)
         {
-            this->_statusRegister |= WDS_NOTFOUND;
             this->_rawDataBuffer = nullptr;
             MLOGWARNING("cmdWriteSector: Sector %d not found on track %d side %d", sectorReg, trackReg, sideUp);
             return;
@@ -2516,7 +2885,7 @@ WD1793::FSMEvent WD1793::MakeFifoEvent(const FifoTag& tag)
         this->_sectorData = sector->data;
         this->_rawDataBuffer = sector->data;
         this->_tstatesPerByte = this->byteCellTStates(*track);
-        this->_rotationalDelayTStates = this->rotationalDelayToData(*track, *sector);
+        this->_rotationalDelayTStates = this->RotationalDelayToWriteRequest(*track, *sector);
 
         // Store track reference for dirty marking when write completes
         this->_writeTrackTarget = track;
@@ -2549,13 +2918,13 @@ WD1793::FSMEvent WD1793::MakeFifoEvent(const FifoTag& tag)
         DiskImage::Track* track = selectedDrive->trackUnderHead(sideUp);
                            if (!track)
                            {
-                               this->_statusRegister |= WDS_NOTFOUND;
+                               this->_rawDataBuffer = nullptr;
                                return;
                            }
 
-                           if (!DataRateMatches(*track))
+                           if (!DataRateMatches(*track) || track->encoding() != controllerEncoding())
                            {
-                               // Separator at the other rate: it never locks, so one revolution of bytes
+                               // Separator at the other rate or density: it never locks, so one revolution of bytes
                                // assembled at its own rate comes out as noise, with no address mark in it
                                const size_t cylinder = selectedDrive->getTrack();
                                FillReadTrackNoise(NoiseSeed(cylinder, sideUp ? 1 : 0),
@@ -2566,10 +2935,19 @@ WD1793::FSMEvent WD1793::MakeFifoEvent(const FifoTag& tag)
                                return;
                            }
 
-                           // Whole raw stream from index to index (6250 nominal MFM, 3125 FM, or whatever the image holds)
-                           _bytesToRead = static_cast<int32_t>(track->rawSize());
-                           _rawDataBuffer = track->rawData();
+                           // From index to index as the chip assembles it: somewhat more bytes than the track holds,
+                           // every sync mark starts a new one
                            _tstatesPerByte = byteCellTStates(*track);
+                           if (Is1772())
+                           {
+                               _bytesToRead = static_cast<int32_t>(track->rawSize());
+                               _rawDataBuffer = track->rawData();
+                               return;
+                           }
+                           BuildReadTrackStream(*track);
+                           _currentReadTrack = track;
+                           _bytesToRead = static_cast<int32_t>(_readTrackStream.size());
+                           _rawDataBuffer = _readTrackStream.data();
                        }, 0, tag);
         case FifoKind::WriteTrack:
             return FSMEvent(WDSTATE::S_WRITE_TRACK, [this, selectedDrive = DriveAt(tag.drive), sideUp = tag.side != 0]() {
@@ -2630,7 +3008,7 @@ WD1793::FSMEvent WD1793::MakeFifoEvent(const FifoTag& tag)
         case FifoKind::NextReadSector:
             return FSMEvent(WDSTATE::S_READ_SECTOR, [this]() {
             // Increase sector number for reading
-            this->_sectorRegister += 1;
+            this->_sectorRegister = this->SerialIncrement(this->_sectorRegister, true);
 
             // Re-position to new sector
             DiskImage* diskImage = this->_selectedDrive ? this->_selectedDrive->getDiskImage() : nullptr;
@@ -2647,44 +3025,16 @@ WD1793::FSMEvent WD1793::MakeFifoEvent(const FifoTag& tag)
                 this->_bytesToRead = sector->dataSize;
                 this->_rotationalDelayTStates = this->rotationalDelayToData(*track, *sector);
             }
-            else if (track)
-            {
-                uint8_t maxSectorNumber = 0;
-                for (const auto& s : track->sectors())
-                {
-                    if (s.number() > maxSectorNumber)
-                    {
-                        maxSectorNumber = s.number();
-                    }
-                }
-
-                if (this->_sectorRegister > maxSectorNumber)
-                {
-                    // Multiple-sector read ran past the last sector number on the track - per datasheet
-                    // the command terminates at the end of the track: clean INTRQ, no Record Not Found.
-                    // TR-DOS 5.04T relies on this - its COPY machinery skips sectors with a multi-read
-                    // that polls only INTRQ and treats RNF as a disk error.
-                    this->_multiSectorOverrun = true;
-                }
-                else
-                {
-                    // Genuine gap inside the track: the chip keeps searching for the missing ID
-                    // and reports Record Not Found, same as for the initial sector search
-                    this->_statusRegister |= WDS_NOTFOUND;
-                }
-                this->_rawDataBuffer = nullptr;
-            }
             else
             {
-                // No track under the head - nothing can be found
-                this->_statusRegister |= WDS_NOTFOUND;
+                // The search goes on for the missing number, as for the first sector
                 this->_rawDataBuffer = nullptr;
             }
         }, 0, tag);
         case FifoKind::NextWriteSector:
             return FSMEvent(WDSTATE::S_WRITE_SECTOR, [this]() {
             // Increase sector number for writing
-            this->_sectorRegister += 1;
+            this->_sectorRegister = this->SerialIncrement(this->_sectorRegister, true);
 
             // Re-position to new sector
             DiskImage* diskImage = this->_selectedDrive ? this->_selectedDrive->getDiskImage() : nullptr;
@@ -2698,40 +3048,18 @@ WD1793::FSMEvent WD1793::MakeFifoEvent(const FifoTag& tag)
                 this->_sectorData = sector->data;
                 this->_rawDataBuffer = sector->data;
                 this->_bytesToWrite = sector->dataSize;
-                this->_rotationalDelayTStates = this->rotationalDelayToData(*track, *sector);
-            }
-            else if (track)
-            {
-                uint8_t maxSectorNumber = 0;
-                for (const auto& s : track->sectors())
-                {
-                    if (s.number() > maxSectorNumber)
-                    {
-                        maxSectorNumber = s.number();
-                    }
-                }
-
-                if (this->_sectorRegister > maxSectorNumber)
-                {
-                    // Multiple-sector write ran past the last sector number on the track - per datasheet
-                    // the command terminates at the end of the track: clean INTRQ, no Record Not Found
-                    // (same end-of-track termination as the read path)
-                    this->_multiSectorOverrun = true;
-                }
-                else
-                {
-                    // Genuine gap inside the track: Record Not Found, same as for the read path
-                    this->_statusRegister |= WDS_NOTFOUND;
-                }
-                this->_rawDataBuffer = nullptr;
+                this->_rotationalDelayTStates = this->RotationalDelayToWriteRequest(*track, *sector);
             }
             else
             {
-                // No track under the head - nothing can be found
-                this->_statusRegister |= WDS_NOTFOUND;
+                // The search goes on for the missing number, as for the first sector
                 this->_rawDataBuffer = nullptr;
             }
         }, 0, tag);
+        case FifoKind::NextSearch:
+            return FSMEvent(WDSTATE::S_SEARCH_NEXT, [this]() {
+                this->_sectorRegister = this->SerialIncrement(this->_sectorRegister, true);
+            }, 0, tag);
         case FifoKind::None:
             break;
     }
@@ -2784,15 +3112,6 @@ void WD1793::processFetchFIFO()
             transitionFSM(WDSTATE::S_END_COMMAND);
             return;
         }
-        if (_statusRegister & WDS_NOTFOUND)
-        {
-            // Record Not Found: per datasheet the chip keeps looking for the ID field for several index pulses
-            // before giving up, so the failure is reported only after those revolutions
-            MLOGWARNING("processFetchFIFO: Record not found (status 0x%02X) - terminating after the search revolutions", _statusRegister);
-            _rotationalDelayTStates = 0;
-            transitionFSMWithDelay(WDSTATE::S_END_COMMAND, WD93_REVOLUTIONS_LIMIT_FOR_TYPE2_INDEX_MARK_SEARCH * DISK_ROTATION_PERIOD_TSTATES);
-            return;
-        }
 
         WDSTATE nextState = fsmEvent.getState();
         size_t delayTStates = fsmEvent.getDelay();
@@ -2814,106 +3133,205 @@ void WD1793::processFetchFIFO()
     }
 }
 
+// A step in the microprogram (FD1793 die model): the compare (053-055), the track register (043-044), the TR00 test
+// (045), one tick of the step timer, the STEP pulse (066), the other ticks of the period (067-073)
+bool WD1793::ForceInterruptWaits() const
+{
+    if (Is1772())
+        return false;
+
+    // The microwords without the interrupt vector (FD1793 die model, no EI in the listing)
+    const bool waiting = _state == WDSTATE::S_WAIT;
+    const WDSTATE state = waiting ? _state2 : _state;  // a state whose wait is over runs on the next process()
+    const int64_t delay = waiting ? _delayTStates : 0;
+    switch (state)
+    {
+        case WDSTATE::S_RESTORE_START:
+        case WDSTATE::S_STEP_START:   // the compare and the serial increment, 043-057
+        case WDSTATE::S_STEP_TRACK:
+        case WDSTATE::S_STEP_TRACK0:
+        case WDSTATE::S_WRITE_TRACK_CHECK:  // 096-100
+            return true;
+        // Up to word 024 the tests of the command register send a waiting D0h-DFh to the ID search, which takes it
+        case WDSTATE::S_WRITE_TRACK_REQUEST:  // 025-027
+            return delay <= static_cast<int64_t>(MicrowordsTStates(6));
+        case WDSTATE::S_WRITE_PROTECTED:  // 025-028, 093-095
+            return delay <= static_cast<int64_t>(MicrowordsTStates(5));
+        case WDSTATE::S_READ_BYTE:  // READ ADDRESS: the ID bytes, 151-153
+        case WDSTATE::S_READ_CRC:   // the CRC, 153-154 and 223-225
+            return state == WDSTATE::S_READ_CRC || _lastDecodedCmd == WD_CMD_READ_ADDRESS;
+        case WDSTATE::S_WRITE_BYTE:  // the preamble, the sync and the mark, 179-246
+            return _bytesToWrite == static_cast<int32_t>(_sectorSize) &&
+                   delay <= static_cast<int64_t>(16 * _tstatesPerByte);
+        case WDSTATE::S_FETCH_FIFO:  // the last data byte, the CRC and the FF of WRITE SECTOR, 249-253
+            // ... and the serial increment of the sector register between two sectors, 229
+            return (_lastDecodedCmd == WD_CMD_WRITE_SECTOR && _bytesToWrite == 0) ||
+                   (_lastDecodedCmd == WD_CMD_READ_SECTOR && _bytesToRead == 0);
+        default:
+            return false;
+    }
+}
+
+void WD1793::TakePendingForceInterrupt()
+{
+    if (_pendingForceInterrupt == 0 || ForceInterruptWaits())
+        return;
+    const uint8_t command = _pendingForceInterrupt;
+    _pendingForceInterrupt = 0;
+    processWD93Command(command);
+}
+
+void WD1793::processStepStart()
+{
+    if (_trackRegister == _dataRegister)
+    {
+        notifyFDDStateChanged();
+        type1CommandVerify(3);
+        return;
+    }
+    _stepDirectionIn = _dataRegister > _trackRegister;
+    transitionFSMWithDelay(WDSTATE::S_STEP_TRACK, MicrowordsTStates(67));
+}
+
+uint8_t WD1793::TrackRegisterSeen(int64_t ahead) const
+{
+    const int64_t delay = std::max<int64_t>(_delayTStates - ahead * static_cast<int64_t>(MicrowordsTStates(1)), 0);
+    if (_state == WDSTATE::S_WAIT && !Is1772() &&
+        (_state2 == WDSTATE::S_RESTORE_START || _state2 == WDSTATE::S_STEP_START))
+    {
+        // The last 8 microwords before: RESTORE shifts ones in, the serial compare with DR turns the register once
+        const int left = static_cast<int>(delay / static_cast<int64_t>(MicrowordsTStates(1)));
+        const int shift = left >= 8 ? 0 : 8 - left;
+        const int fill = _state2 == WDSTATE::S_RESTORE_START ? 0xFF : _trackRegister;
+        return static_cast<uint8_t>((_trackRegister << 8 | fill) << shift >> 8);
+    }
+    if (_state == WDSTATE::S_WAIT && _state2 == WDSTATE::S_STEP_TRACK0 && !Is1772())
+    {
+        // Zeros shift in, one a microword, up to the word before the end
+        const int left = static_cast<int>(delay / static_cast<int64_t>(MicrowordsTStates(1)));
+        return left >= 9 ? _trackRegister : static_cast<uint8_t>(_trackRegister << (9 - left));
+    }
+    if (Is1772() || _state != WDSTATE::S_WAIT || _state2 != WDSTATE::S_STEP_TRACK ||
+        (_lastDecodedCmd != WD_CMD_SEEK && _lastDecodedCmd != WD_CMD_RESTORE && !(_lastCmdValue & CMD_STEP_UPDATE)))
+        return _trackRegister;
+
+    const int64_t left = delay / static_cast<int64_t>(MicrowordsTStates(1));
+    return SerialIncrement(_trackRegister, _stepDirectionIn, static_cast<int>(SERIAL_INCREMENT_WORDS - left));
+}
+
+uint8_t WD1793::SectorRegisterSeen() const
+{
+    const int64_t word = static_cast<int64_t>(MicrowordsTStates(1));
+    if (Is1772() || _state != WDSTATE::S_WAIT || _state2 != WDSTATE::S_FETCH_FIFO || _operationFIFO.empty() ||
+        !ForceInterruptWaits() || _delayTStates > SERIAL_INCREMENT_WORDS * word)
+        return _sectorRegister;
+    return SerialIncrement(_sectorRegister, true, static_cast<int>(SERIAL_INCREMENT_WORDS - _delayTStates / word));
+}
+
+uint8_t WD1793::SerialIncrement(uint8_t value, bool up, int words) const
+{
+    if (Is1772())
+        return static_cast<uint8_t>(value + (up ? 1 : -1));
+
+    // vg93_task_regs.v: the register rotates left a bit per microword, the bit that falls out goes back in through
+    // the adder. The carry passes the lowest bit twice, so it wraps around: FF + 1 = 01, 00 - 1 = FE
+    bool carry = false;
+    int bitCount = 0;
+    for (int n = 0; n < words && n < SERIAL_INCREMENT_WORDS; n++)
+    {
+        const bool strobe = n == 0 || bitCount == 7;
+        const bool bit = (value & 0x80) != 0;
+        const bool sum = (carry && strobe) != bit;
+        carry = (carry && !strobe) || n == 0 || (strobe && carry && bit == up);
+        bitCount = strobe ? 0 : (bitCount == 3 ? 5 : bitCount + 1);
+        value = static_cast<uint8_t>(value << 1 | (sum ? 1 : 0));
+    }
+    return value;
+}
+
+void WD1793::processStepTrack()
+{
+    if (_lastDecodedCmd == WD_CMD_SEEK || _lastDecodedCmd == WD_CMD_RESTORE || (_lastCmdValue & CMD_STEP_UPDATE))
+        _trackRegister = SerialIncrement(_trackRegister, _stepDirectionIn);
+
+    if (!_stepDirectionIn && _selectedDrive->isTrack00())
+    {
+        // At track 0 stepping out: no pulse, no wait. The track register is cleared (046-047), then the V test (075)
+        transitionFSMWithDelay(WDSTATE::S_STEP_TRACK0, MicrowordsTStates(11));
+        return;
+    }
+
+    _steppingMotorRate = getPositioningRateForType1CommandMs(_commandRegister);
+    transitionFSMWithDelay(WDSTATE::S_STEP, Is1772() ? StepPeriodTStates(_commandRegister) : StepTicksTStates(1, MicrowordsTStates(1)));
+}
+
+void WD1793::processStepTrack0()
+{
+    _trackRegister = 0;
+    notifyFDDStateChanged();
+    type1CommandVerify(2);
+}
+
 void WD1793::processStep()
 {
-    /// region <Check for step limits>
-    if (_stepCounter >= WD93_STEPS_MAX)
-    {
-        // We've reached limit - seek error
-        _statusRegister |= WDS_SEEKERR;
-        raiseIntrq();
-
-        transitionFSM(WD1793::S_END_COMMAND);
-        return;
-    }
-    else
-    {
-        _stepCounter++;
-    }
-    /// endregion </Check for step limits>
-
-    // Early termination checks (before any stepping occurs)
-    // RESTORE: Check if already at track 0 via TR00 signal
-    if (_lastDecodedCmd == WD_CMD_RESTORE && _selectedDrive->isTrack00())
-    {
-        _trackRegister = 0;
-        _selectedDrive->setTrack(0);
-        notifyFDDStateChanged();
-        type1CommandVerify();
-        return;
-    }
-    // SEEK: Check if already at target track (trackRegister == dataRegister)
-    if (_lastDecodedCmd == WD_CMD_SEEK && _trackRegister == _dataRegister)
-    {
-        // Already there: no step pulse, the head does not move
-        notifyFDDStateChanged();
-        type1CommandVerify();
-        return;
-    }
-
-    /// region <Make head step>
-    int8_t stepCorrection = _stepDirectionIn ? 1 : -1;
-
-    // Apply changes to the WD1793 Track Register
-    // SEEK/RESTORE always update Track Register; STEP commands only if 'u' bit is set
-    if (_lastDecodedCmd == WD_CMD_SEEK || _lastDecodedCmd == WD_CMD_RESTORE ||
-        (_lastCmdValue & 0x10))
-    {
-        _trackRegister += stepCorrection;
-    }
-
-    // Apply changes to FDD state (physical movement always happens)
-    uint8_t fddTrack = _selectedDrive->getTrack();
-    fddTrack += stepCorrection;
-    _selectedDrive->setTrack(fddTrack);
+    _stepCounter++;
+    _selectedDrive->setTrack(static_cast<uint8_t>(_selectedDrive->getTrack() + (_stepDirectionIn ? 1 : -1)));
     notifyFDDStateChanged();
-    // A pulse the drive's stepper takes (outward at track 0 too: the head knocks the stop)
     if (_hapticSteps < UINT16_MAX)
         _hapticSteps++;
     if (_context->machineEventWatch) [[unlikely]]
         GSReportHostEvent(_context, GSCardEvent::FdcStep, _stepDirectionIn ? 1 : 0,
                           (_drive & 0x03) << 8 | static_cast<uint8_t>(_selectedDrive->getTrack()));
 
-    /// endregion </Make head step>
-
-    // Check for track 0
-    if (!_stepDirectionIn && _selectedDrive->isTrack00())  // RESTORE or SEEK 0 command finished
+    // On a turbo VG board the pulse switches CLK to 2 MHz: the periods after it and the verify settle run at 2 MHz
+    if (_clockPolicy == FdcClockPolicy::AutoStepTurbo)
     {
-        // We've reach Track 0. No further movements
-        _trackRegister = 0;
-
-        // Check if position verification was requested
-        type1CommandVerify();
+        _fdcClock = FdcClock::Clock2MHz;
     }
-    else if (_lastDecodedCmd == WD_CMD_SEEK && _dataRegister == _trackRegister)  // SEEK command finished
-    {
-        // The head moved one position per step pulse above; it is not
-        // re-synced to the track register
 
-        // Check if position verification was requested
-        type1CommandVerify();
+    MLOGINFO("STEP track: %d, direction: %s", _trackRegister, _stepDirectionIn ? "In" : "Out");
+    MLOGDEBUG(dumpStep().c_str());
+
+    if (Is1772())
+        transitionFSMWithDelay(WDSTATE::S_STEP_NEXT, 0);
+    else
+        transitionFSMWithDelay(WDSTATE::S_STEP_RATE, StepTicksTStates(2));
+}
+
+void WD1793::ProcessStepRate()
+{
+    // 3 ticks have passed with the one before the pulse: 6 ms, +3 is 12 ms, +7 is 20 ms, +5 more is 30 ms at 1 MHz
+    if (LiveCommand() & 0b0000'0010)
+        transitionFSMWithDelay(WDSTATE::S_STEP_RATE_R0, StepTicksTStates(7));
+    else
+        transitionFSMWithDelay(WDSTATE::S_STEP_NEXT, (LiveCommand() & 0b0000'0001) ? StepTicksTStates(3) : 0);
+}
+
+void WD1793::ProcessStepRateR0()
+{
+    transitionFSMWithDelay(WDSTATE::S_STEP_NEXT, (LiveCommand() & 0b0000'0001) ? StepTicksTStates(5) : 0);
+}
+
+void WD1793::ProcessSearchNext()
+{
+    if (LiveCommand() & 0x80)
+        DispatchSearch(false);
+    else
+        processVerify();
+}
+
+void WD1793::processStepNext()
+{
+    const bool seek = Is1772() ? (_lastDecodedCmd == WD_CMD_SEEK || _lastDecodedCmd == WD_CMD_RESTORE)
+                               : (LiveCommand() & 0b0110'0000) == 0;  // words 074, 088
+    if (seek)
+    {
+        if (_lastDecodedCmd != WD_CMD_RESTORE)
+            _lastDecodedCmd = WD_CMD_SEEK;
+        transitionFSMWithDelay(WDSTATE::S_STEP_START, MicrowordsTStates(14));
     }
     else
-    {
-        // Continue positioning if required
-        if (_lastDecodedCmd == WD_CMD_RESTORE || _lastDecodedCmd == WD_CMD_SEEK)
-        {
-            // Schedule next step according currently selected stepping motor rate
-            ScheduleStep();
-        }
-        else if (_lastDecodedCmd == WD_CMD_STEP || _lastDecodedCmd == WD_CMD_STEP_IN ||
-                 _lastDecodedCmd == WD_CMD_STEP_OUT)
-        {
-            // Check if position verification was requested
-            type1CommandVerify();
-        }
-    }
-
-    // Info print
-    MLOGINFO("STEP track: %d, direction: %s", _trackRegister, _stepDirectionIn ? "In" : "Out");
-
-    // Debug print
-    MLOGDEBUG(dumpStep().c_str());
+        type1CommandVerify(5);
 }
 
 void WD1793::processVerify()
@@ -2926,19 +3344,33 @@ void WD1793::processVerify()
         _headLoaded = true;
     }
 
-    // Datasheet Type I flowchart (after the settle): until 5 index holes have passed, read each ID field that
+    // Datasheet Type I flowchart (after the settle): until the search gives up, read each ID field that
     // passes under the head. Its track address must equal the Track Register (the side is not compared). A match
     // with a CRC error sets CRC ERROR and the search goes on; a match with a good CRC resets CRC ERROR and ends
-    // the command. No match by the fifth index hole: Seek Error.
+    // the command. No match by the 6th index pulse (WD1772: the 5th): Seek Error.
     // The IDs are visited in rotation order from the current head position; one revolution sees all of them, so
     // the answer is known now and only the time until it happens on the disk is scheduled.
     DiskImage* diskImage = _selectedDrive ? _selectedDrive->getDiskImage() : nullptr;
+    if (!_headLoadTiming || (!diskImage && !Is1772()))
+    {
+        // The chip waits for HLT (word 013). No disk, no index pulses: it waits as well, BUSY and with the head
+        // loaded, until a disk comes or a FORCE INTERRUPT ends the command
+        prolongFDDMotorRotation();
+        transitionFSM(WDSTATE::S_VERIFY);
+        return;
+    }
+    if (!Is1772() && (LiveCommand() & 0x80))
+    {
+        DispatchSearch();
+        return;
+    }
     DiskImage::Track* track = diskImage ? _selectedDrive->trackUnderHead(_sideUp ? 1 : 0) : nullptr;
 
     // Unformatted / other encoding / other data rate / between two 48 tpi tracks: no ID field is recognised
     const bool readable = track && track->encoding() == controllerEncoding() && DataRateMatches(*track);
 
     const size_t head = readable ? headByteOffset(*track) : 0;
+    const size_t lead = IdSearchLeadBytes();
     const DiskImage::Sector* match = nullptr;
     size_t matchBytes = SIZE_MAX;
     bool crcErrorSeen = false;
@@ -2949,7 +3381,9 @@ void WD1793::processVerify()
             if (sector.cylinder() != _trackRegister)
                 continue;
 
-            const size_t bytes = track->bytesUntil(sector, head);
+            size_t bytes = track->bytesUntil(sector, head);
+            if (bytes < lead)
+                bytes += track->rawSize();  // its preamble is already past the head
             if (!sector.idCrcValid)
             {
                 crcErrorSeen = true;  // a bad-CRC match passes under the head before or after the good one
@@ -2969,7 +3403,7 @@ void WD1793::processVerify()
         // A bad-CRC match that came first set CRC ERROR on the way, but success resets it (flowchart)
         _crc_error = false;
         _seek_error = false;
-        size_t delay = (matchBytes + 7) * byteCellTStates(*track);
+        size_t delay = (matchBytes + 7) * byteCellTStates(*track) + MicrowordsTStates(12) + ByteAngleTStates(*track);
         if (isFastDiskArmed())
         {
             delay = std::min<size_t>(delay, 100);  // rotation teleport, as for the Type II ID search
@@ -2980,19 +3414,15 @@ void WD1793::processVerify()
         return;
     }
 
-    // No acceptable ID: the chip keeps looking until the fifth index hole from now
+    // No acceptable ID: the chip keeps looking until the search gives up
     MLOGDEBUG("Verify: no ID field with C=%u%s - Seek Error", _trackRegister, crcErrorSeen ? " (CRC error)" : "");
     if (crcErrorSeen)
     {
         _crc_error = true;
         _statusRegister |= WDS_CRCERR;
     }
-    _seek_error = true;
-    _statusRegister |= WDS_SEEKERR;
-    const size_t phase = _time % DISK_ROTATION_PERIOD_TSTATES;
-    const size_t untilFifthIndex = (DISK_ROTATION_PERIOD_TSTATES - phase) +
-                                   (WD93_REVOLUTIONS_LIMIT_FOR_INDEX_MARK_SEARCH - 1) * DISK_ROTATION_PERIOD_TSTATES;
-    transitionFSMWithDelay(WD1793::S_END_COMMAND, notFoundDelay(WDSTATE::S_VERIFY, untilFifthIndex));
+    transitionFSMWithDelay(WDSTATE::S_SEARCH_FAILED,
+                           notFoundDelay(WDSTATE::S_VERIFY, SearchTimeoutTStates(WDSTATE::S_VERIFY)));
 }
 
 /// Locate the sector addressed by a Type II command on the given track (see header)
@@ -3022,26 +3452,49 @@ DiskImage::Sector* WD1793::locateSectorForType2(DiskImage::Track* track, uint8_t
 
     // Side compare: bit 1 (C) enables the comparison, bit 3 (S) carries the expected side
     // The WD1772 has neither: bit 3 is h (spin-up), bit 1 is P (write precompensation)
-    const int side = (!Is1772() && (_commandRegister & CMD_SIDE_CMP_FLAG)) ? ((_commandRegister & CMD_SIDE) ? 1 : 0) : -1;
+    const int side = (!Is1772() && (LiveCommand() & CMD_SIDE_CMP_FLAG)) ? ((LiveCommand() & CMD_SIDE) ? 1 : 0) : -1;
 
     // Flaky/"floating" sector emulation lives in its own module and only engages when the track actually
     // carries weak-bit marks (FDI never does; SCP/HFE/DSK/UDI captures of protected media can).
-    DiskImage::Sector* sector = track->hasWeakBits()
-        ? FlakySectorEmulator::findSector(*track, cylinder, side, sectorNo, headByteOffset(*track), _indexPulseCounter)
-        : track->findSector(cylinder, side, sectorNo, headByteOffset(*track));
-
-    if (sector && !sector->idCrcValid)
+    if (track->hasWeakBits())
     {
-        // ID field with a bad CRC is not accepted; the chip keeps searching and ends with RNF + CRC error
+        DiskImage::Sector* weak =
+            FlakySectorEmulator::findSector(*track, cylinder, side, sectorNo, headByteOffset(*track), _indexPulseCounter);
+        if (weak && !weak->idCrcValid)
+        {
+            _statusRegister |= WDS_CRCERR;
+            return nullptr;
+        }
+        return weak && weak->hasData ? weak : nullptr;
+    }
+
+    // The ID fields as they pass under the head: a matching one with a bad CRC sets CRC ERROR and the search goes
+    // on, so it does past an ID without a data field (READ SECTOR); a good one clears CRC ERROR (FD1793 die model)
+    auto& sectors = track->sectors();
+    const size_t head = (headByteOffset(*track) + IdSearchLeadBytes()) % track->rawSize();
+    size_t start = 0;
+    while (start < sectors.size() && sectors[start].idamOffset < head)
+        start++;
+    bool crcError = false;
+    DiskImage::Sector* sector = nullptr;
+    for (size_t n = 0; n < sectors.size(); n++)
+    {
+        DiskImage::Sector& candidate = sectors[(start + n) % sectors.size()];
+        if (candidate.cylinder() != cylinder || candidate.number() != sectorNo)
+            continue;
+        // The two low bits of the side byte decide: 0 is side 0, any other value side 1
+        if (side >= 0 && ((candidate.head() & 3) != 0 ? 1 : 0) != side)
+            continue;
+        crcError = !candidate.idCrcValid;
+        if (crcError || !candidate.hasData)
+            continue;
+        sector = &candidate;
+        break;
+    }
+    if (crcError)
         _statusRegister |= WDS_CRCERR;
-        return nullptr;
-    }
-
-    if (sector && !sector->hasData)
-    {
-        // ID field without a data field within the datasheet window => Record Not Found
-        return nullptr;
-    }
+    else
+        _statusRegister &= static_cast<uint8_t>(~WDS_CRCERR);
 
     return sector;
 }
@@ -3074,7 +3527,7 @@ void WD1793::processSearchID()
     size_t headPosition = 0;
     if (track != nullptr && track->encoding() == controllerEncoding() && DataRateMatches(*track))
     {
-        headPosition = headByteOffset(*track);
+        headPosition = (headByteOffset(*track) + IdSearchLeadBytes()) % track->rawSize();
         sector = track->nextSector(headPosition);
     }
 
@@ -3095,9 +3548,10 @@ void WD1793::processSearchID()
         _sectorData = sector->data;
 
         // Disk rotation: the ID field is reached after the bytes between the head and the IDAM have passed
-        const size_t bytesToIDAM = track->bytesUntil(*sector, headPosition);
+        const size_t bytesToIDAM = track->bytesUntil(*sector, headPosition) + IdSearchLeadBytes();
         _tstatesPerByte = byteCellTStates(*track);
-        const size_t delay = bytesToIDAM * _tstatesPerByte;
+        // The first DRQ comes with the track byte complete: the mark and the byte have passed
+        const size_t delay = (bytesToIDAM + (Is1772() ? 0 : 2)) * _tstatesPerByte + ByteAngleTStates(*track);
         _rateRetryState = WDSTATE::S_IDLE;
 
         MLOGDEBUG("Search ID: head @%zu, IDAM @%u (sector %d), %zu byte cells until ID field",
@@ -3115,16 +3569,14 @@ void WD1793::processSearchID()
     }
     else
     {
-        // No ID address mark on this track (unformatted) - Record Not Found after 5 index pulses
+        // No ID address mark on this track (unformatted)
         _currentSector = nullptr;
         _idamData = nullptr;
         _sectorData = nullptr;
         _rawDataBuffer = nullptr;
 
-        raiseRecordNotFound();
-        _statusRegister |= WDS_NOTFOUND;
-        const size_t limit = WD93_REVOLUTIONS_LIMIT_FOR_INDEX_MARK_SEARCH * DISK_ROTATION_PERIOD_TSTATES;
-        transitionFSMWithDelay(S_END_COMMAND, notFoundDelay(WDSTATE::S_SEARCH_ID, limit));
+        transitionFSMWithDelay(WDSTATE::S_SEARCH_FAILED,
+                               notFoundDelay(WDSTATE::S_SEARCH_ID, SearchTimeoutTStates(WDSTATE::S_SEARCH_ID)));
     }
 }
 
@@ -3134,30 +3586,16 @@ void WD1793::processReadSector()
     // Check if sector data was found (null if sector doesn't exist on track)
     if (!_rawDataBuffer)
     {
-        if (_multiSectorOverrun)
-        {
-            // Multiple-sector read ran past the last sector on the track - per datasheet the chip
-            // keeps searching for the next ID until the index pulse and completes the command there.
-            // No Record Not Found: that status applies only to the initial sector search.
-            _multiSectorOverrun = false;
-            _rotationalDelayTStates = 0;
-            transitionFSMWithDelay(WDSTATE::S_END_COMMAND, DISK_ROTATION_PERIOD_TSTATES);
-            return;
-        }
-
-        // WDS_NOTFOUND was set by the FSMEvent callback in cmdReadSector.
-        // Per datasheet the chip gives up after several index pulses without a matching ID field.
         _rotationalDelayTStates = 0;
-        transitionFSMWithDelay(WDSTATE::S_END_COMMAND, WD93_REVOLUTIONS_LIMIT_FOR_TYPE2_INDEX_MARK_SEARCH * DISK_ROTATION_PERIOD_TSTATES);
+        transitionFSMWithDelay(WDSTATE::S_SEARCH_FAILED, SearchTimeoutTStates(WDSTATE::S_READ_SECTOR));
         return;
     }
 
     _bytesToRead = _sectorSize;
 
     // If multiple sectors requested - register a follow-up operation in FIFO.
-    // Per datasheet the command continues until the sector register exceeds the last sector
-    // number on the track and then terminates cleanly (see the lambda below for details).
-    if (_commandRegister & CMD_MULTIPLE)
+    // The chip reads on until a sector is not found: Record Not Found, SR = the missing number (FD1793 die model)
+    if (LiveCommand() & CMD_MULTIPLE)
     {
         // Register one more READ_SECTOR operation. Lambda will be executed just before FSM state switch.
         _operationFIFO.push(MakeFifoEvent({FifoKind::NextReadSector}));
@@ -3206,6 +3644,24 @@ void WD1793::processReadByte()
         MLOGWARNING("Lost Data: CPU did not read previous byte before next transfer");
     }
 
+    if (_lastDecodedCmd == WD_CMD_READ_SECTOR && _currentSector && _currentSector->hasData &&
+        _rawDataBuffer == _currentSector->data && (_currentSector->dataAddressMark() & 0xFE) == 0xF8)
+    {
+        // Status bit 5, the record type, with the mark, before the data: F8 and F9 are deleted data marks, FA and FB
+        // normal ones (the chip tells them by bit 1). Set only: the command start clears it, so in a multi-sector
+        // read one deleted sector keeps it set to the end of the command (FD1793 die model, words 214-216)
+        _statusRegister |= WDS_RECORDTYPE;
+        MLOGINFO("Read sector %d: Deleted Data Mark detected", _sectorRegister);
+    }
+
+    if (IsReadTrackStream())
+    {
+        // A sync mark cuts a byte a microword after the last one: no host is that fast, the chip sets Lost Data
+        const size_t index = static_cast<size_t>(_rawDataBuffer - _readTrackStream.data());
+        if (index > 0 && index < _readTrackCells.size() && _readTrackCells[index] - _readTrackCells[index - 1] <= 2)
+            _statusRegister |= WDS_LOSTDATA;
+    }
+
     // Validate buffer pointer before use (multi-instance safety)
     if (!_rawDataBuffer)
     {
@@ -3224,7 +3680,7 @@ void WD1793::processReadByte()
 
     // Flaky/"floating" sector emulation lives in its own module - only invoked when the track actually
     // carries weak-bit marks (FDI never does; SCP/HFE/DSK/UDI captures of protected media can).
-    if (_currentReadTrack && _currentReadTrack->hasWeakBits())
+    if (_currentReadTrack && !IsReadTrackStream() && _currentReadTrack->hasWeakBits())
     {
         const size_t offset = static_cast<size_t>((_rawDataBuffer - 1) - _currentReadTrack->rawData());
         FlakySectorEmulator::mutateWeakDataByte(*_currentReadTrack, offset, _time, _dataRegister);
@@ -3233,7 +3689,12 @@ void WD1793::processReadByte()
     // Byte is ready to be consumed by the host
     raiseDrq();
 
-    if (_bytesToRead > 0)
+    if (IsReadTrackStream() && !isFastDiskArmed())
+    {
+        const size_t next = static_cast<size_t>(_rawDataBuffer - _readTrackStream.data());
+        transitionFSMWithDelay(_bytesToRead > 0 ? WDSTATE::S_READ_BYTE : WDSTATE::S_END_COMMAND, ReadTrackDelay(next));
+    }
+    else if (_bytesToRead > 0)
     {
         // Transition to the next byte read state
         transitionFSMWithDelay(WDSTATE::S_READ_BYTE, _tstatesPerByte);
@@ -3242,27 +3703,19 @@ void WD1793::processReadByte()
     {
         // After all sector bytes, FDC reads 2 CRC bytes (224 t-states total)
         // S_READ_CRC will verify CRC and handle multi-sector/end command
-        transitionFSMWithDelay(WDSTATE::S_READ_CRC, _tstatesPerByte * 2);
+        // READ ADDRESS: the CRC bytes were the last two of the six
+        const bool idField = _lastDecodedCmd == WD_CMD_READ_ADDRESS && !Is1772();
+        transitionFSMWithDelay(WDSTATE::S_READ_CRC, idField ? MicrowordsTStates(3) : _tstatesPerByte * 2 + MicrowordsTStates(8));
     }
 }
 
 void WD1793::processWriteSector()
 {
-    // Sector not found on the track (RNF already set by the FIFO callback) - terminate after the search revolutions
+    // No such sector: Record Not Found once the search gives up
     if (!_rawDataBuffer)
     {
-        if (_multiSectorOverrun)
-        {
-            // Multiple-sector write ran past the last sector on the track - the command completes
-            // there with a clean INTRQ, same as the read path
-            _multiSectorOverrun = false;
-            _rotationalDelayTStates = 0;
-            transitionFSMWithDelay(WDSTATE::S_END_COMMAND, DISK_ROTATION_PERIOD_TSTATES);
-            return;
-        }
-
         _rotationalDelayTStates = 0;
-        transitionFSMWithDelay(WDSTATE::S_END_COMMAND, WD93_REVOLUTIONS_LIMIT_FOR_TYPE2_INDEX_MARK_SEARCH * DISK_ROTATION_PERIOD_TSTATES);
+        transitionFSMWithDelay(WDSTATE::S_SEARCH_FAILED, SearchTimeoutTStates(WDSTATE::S_WRITE_SECTOR));
         return;
     }
 
@@ -3289,14 +3742,16 @@ void WD1793::processWriteSector()
     _statusRegister |= WDS_DRQ;
 
     // If multiple sectors requested - register a follow-up operation in FIFO
-    if (_commandRegister & CMD_MULTIPLE)
+    if (LiveCommand() & CMD_MULTIPLE)
     {
         // Register one more WRITE_SECTOR operation. Lambda will be executed just before FSM state switch.
         _operationFIFO.push(MakeFifoEvent({FifoKind::NextWriteSector}));
     }
 
-    // Use delayed transition to give CPU time to respond to DRQ before first byte check
-    transitionFSMWithDelay(WD1793::S_WRITE_BYTE, _tstatesPerByte);
+    if (Is1772())
+        transitionFSMWithDelay(WD1793::S_WRITE_BYTE, _tstatesPerByte);
+    else
+        transitionFSMWithDelay(WD1793::S_WRITE_SECTOR_CHECK, WRITE_CHECK_BYTES * _tstatesPerByte);
 }
 
 void WD1793::processWriteByte()
@@ -3311,10 +3766,9 @@ void WD1793::processWriteByte()
         _statusRegister |= WDS_LOSTDATA;
         raiseLostData();
 
-        if (_bytesToWrite == static_cast<int32_t>(_sectorSize))
+        if (Is1772() && _bytesToWrite == static_cast<int32_t>(_sectorSize))
         {
-            MLOGWARNING("Write Sector: Lost Data - first DRQ not serviced, command terminated");
-            transitionFSM(WDSTATE::S_END_COMMAND);
+            transitionFSM(WDSTATE::S_END_COMMAND);  // the first byte: nothing is written
             return;
         }
 
@@ -3357,8 +3811,12 @@ void WD1793::processWriteByte()
                 _currentSector->dirty = true;
             }
 
-            // Fetch the next command from fifo (or end if no more commands left)
-            transitionFSM(WDSTATE::S_FETCH_FIFO);
+            // Fetch the next command from fifo (or end if no more commands left), after the last data byte, two of
+            // CRC and one of FF have gone to the disk
+            // (and the sector register is incremented when more sectors follow)
+            const size_t increment = !_operationFIFO.empty() ? SERIAL_INCREMENT_WORDS : 0;
+            transitionFSMWithDelay(WDSTATE::S_FETCH_FIFO,
+                                   Is1772() ? 0 : 4 * _tstatesPerByte + MicrowordsTStates(8 + increment));
         }
     }
     else
@@ -3377,7 +3835,10 @@ void WD1793::processReadTrack()
         _bytesToRead = DiskImage::RawTrack::RAW_TRACK_SIZE;
     }
 
-    transitionFSM(WD1793::S_READ_BYTE);
+    if (IsReadTrackStream() && !isFastDiskArmed())
+        transitionFSMWithDelay(WD1793::S_READ_BYTE, ReadTrackDelay(0));
+    else
+        transitionFSM(WD1793::S_READ_BYTE);
 }
 
 /// @brief Process Write Track (Format) command - writes raw track data from index to index
@@ -3423,28 +3884,6 @@ void WD1793::processWriteTrack()
         return;
     }
 
-    // Lost Data (datasheet p.14):
-    // - first byte: DRQ went up when the command was accepted; "If the DR has not been loaded by the time the
-    //   index pulse is encountered the operation is terminated [...] the Lost Data Status Bit is set"
-    // - later bytes: "If a byte is not present in the DR when needed, a byte of zeros is substituted"
-    bool lostByte = false;
-    if (_drq_out && !_drq_served)
-    {
-        _statusRegister |= WDS_LOSTDATA;
-        raiseLostData();
-
-        if (_rawDataBufferIndex == 0)
-        {
-            MLOGWARNING("Write Track: Lost Data - first byte not loaded by the index pulse, command terminated");
-            _writeTrackTarget = nullptr;  // nothing was written
-            transitionFSM(S_END_COMMAND);
-            return;
-        }
-
-        MLOGWARNING("Write Track: Lost Data - DRQ not serviced at byte %zu, zero byte written", _rawDataBufferIndex);
-        lostByte = true;
-    }
-
     // Check if we've written all bytes (one revolution: 6250 for a standard MFM track)
     if (_bytesToWrite <= 0 || _rawDataBufferIndex >= _writeTrackLength)
     {
@@ -3460,6 +3899,24 @@ void WD1793::processWriteTrack()
         
         transitionFSM(S_END_COMMAND);
         return;
+    }
+
+    // A byte that is not there in time: Lost Data, zeros are written and the command goes on
+    bool lostByte = false;
+    if (_drq_out && !_drq_served)
+    {
+        _statusRegister |= WDS_LOSTDATA;
+        raiseLostData();
+
+        if (_rawDataBufferIndex == 0)  // WD1772 only: the WD1793 has checked it before the index
+        {
+            _writeTrackTarget = nullptr;  // nothing was written
+            transitionFSM(S_END_COMMAND);
+            return;
+        }
+
+        MLOGWARNING("Write Track: Lost Data - DRQ not serviced at byte %zu, zero byte written", _rawDataBufferIndex);
+        lostByte = true;
     }
 
     // Get the byte from data register (a missed byte is written as plain zeros: 0x00 is no control byte)
@@ -3544,7 +4001,7 @@ void WD1793::processWriteTrack()
                 // (one revolution is the whole track length in time, whatever the number of F7 in the stream)
                 _drq_served = false;
                 raiseDrq();
-                transitionFSMWithDelay(WDSTATE::S_WRITE_TRACK, 2 * _tstatesPerByte);
+                transitionFSMWithDelay(WDSTATE::S_WRITE_TRACK, WriteTrackDelay());
                 return;  // Don't write a third byte
             }
 
@@ -3597,8 +4054,13 @@ void WD1793::processWriteTrack()
     // Check if buffer is now full - if so, don't request another byte
     if (_rawDataBufferIndex >= _writeTrackLength)
     {
-        // Buffer is full - transition to complete the command on next process() call
-        transitionFSMWithDelay(WDSTATE::S_WRITE_TRACK, _tstatesPerByte);
+        // The chip asks for one more byte, the index pulse ends the command before it is written
+        if (!Is1772())
+        {
+            _drq_served = false;
+            raiseDrq();
+        }
+        transitionFSMWithDelay(WDSTATE::S_WRITE_TRACK, WriteTrackDelay());
         return;
     }
 
@@ -3609,7 +4071,7 @@ void WD1793::processWriteTrack()
     
     // Give CPU one byte interval to respond before checking for Lost Data
     // 112 T-states at 3.5MHz (32µs at 250kbps MFM), 224 T-states for FM
-    transitionFSMWithDelay(WDSTATE::S_WRITE_TRACK, _tstatesPerByte);
+    transitionFSMWithDelay(WDSTATE::S_WRITE_TRACK, WriteTrackDelay());
 }
 
 void WD1793::processReadCRC()
@@ -3646,15 +4108,6 @@ void WD1793::processReadCRC()
     DiskImage::Sector* sector = _currentSector;
     if (sector && sector->hasData)
     {
-        // Status bit 5, the record type: F8 and F9 are deleted data marks, FA and FB normal ones (the chip tells them
-        // by bit 1 of the mark). Set only: the command start clears it, so in a multi-sector read one deleted sector
-        // keeps it set to the end of the command (FD1793 die model)
-        if ((sector->dataAddressMark() & 0xFE) == 0xF8)
-        {
-            _statusRegister |= WDS_RECORDTYPE;
-            MLOGINFO("Read sector %d: Deleted Data Mark detected", _sectorRegister);
-        }
-
         // Verify CRC
         crcValid = sector->isDataCRCValid();
         if (!crcValid)
@@ -3675,8 +4128,8 @@ void WD1793::processReadCRC()
     // chip reads on (FD1793 die model, microcode words 215-229)
     if (!_operationFIFO.empty())
     {
-        // More sectors to read (multi-sector mode)
-        transitionFSM(WDSTATE::S_FETCH_FIFO);
+        // More sectors to read (multi-sector mode), once the sector register is incremented
+        transitionFSMWithDelay(WDSTATE::S_FETCH_FIFO, MicrowordsTStates(SERIAL_INCREMENT_WORDS));
     }
     else
     {
@@ -3699,48 +4152,82 @@ void WD1793::processWriteCRC()
 
 /// @brief Wait for index pulse (rising edge) before starting track read/write
 /// Per WD1793 datasheet: Read Track and Write Track wait for index pulse before starting
-/// Fixed: Uses T-state based calculation (like unrealspeccy's getindex()) to avoid race conditions
 void WD1793::processWaitIndex()
 {
-    // Calculate how many T-states until the next index pulse using disk rotation timing
-    // This approach avoids race conditions between index pulse detection and process() calls
-    
-    // If _waitIndexPulseCount hasn't been set (first call), calculate wait time
-    if (_waitIndexPulseCount == SIZE_MAX)
+    // The command starts at the next index pulse whatever ran before it
+    const size_t untilIndex = DISK_ROTATION_PERIOD_TSTATES - _time % DISK_ROTATION_PERIOD_TSTATES;
+    MLOGDEBUG("S_WAIT_INDEX: Waiting %zu T-states (%.2f ms) for next index pulse", untilIndex,
+              untilIndex * 1000.0 / Z80_FREQUENCY);
+    transitionFSMWithDelay(WDSTATE::S_FETCH_FIFO, untilIndex);
+}
+
+size_t WD1793::WriteTrackDelay() const
+{
+    // The byte _rawDataBufferIndex starts at its angle, the end of the track is the index pulse: from the angle, so
+    // the lateness of the process() calls does not add up
+    const size_t phase = _time % DISK_ROTATION_PERIOD_TSTATES;
+    if (_rawDataBufferIndex >= _writeTrackLength)
+        return UntilRevolutionEnd() + MicrowordsTStates(4);
+    const size_t at = static_cast<size_t>(static_cast<uint64_t>(_rawDataBufferIndex) * DISK_ROTATION_PERIOD_TSTATES / _writeTrackLength);
+    // The next byte is never far: a longer way means that the index has just passed
+    return at > phase && at - phase < DISK_ROTATION_PERIOD_TSTATES / 2 ? at - phase : 1;
+}
+
+void WD1793::processWriteTrackRequest()
+{
+    // Microcode words 096-100: DRQ, then three byte times for the host to load the first byte (FD1793 die model)
+    _drq_served = false;
+    raiseDrq();
+    transitionFSMWithDelay(WDSTATE::S_WRITE_TRACK_CHECK, 3 * ControllerByteTStates());
+}
+
+void WD1793::processWriteTrackCheck()
+{
+    if (!_drq_served)
     {
-        // Calculate current position within disk rotation (0 to DISK_ROTATION_PERIOD_TSTATES)
-        size_t currentPositionInRotation = _time % DISK_ROTATION_PERIOD_TSTATES;
-        
-        // Calculate T-states until next index pulse (start of next rotation)
-        size_t tstatesUntilNextIndex = DISK_ROTATION_PERIOD_TSTATES - currentPositionInRotation;
-        
-        // Use delay-based wait for index pulse - transitions to S_FETCH_FIFO after delay
-        MLOGDEBUG("S_WAIT_INDEX: Waiting %zu T-states (%.2f ms) for next index pulse", 
-                  tstatesUntilNextIndex, tstatesUntilNextIndex * 1000.0 / Z80_FREQUENCY);
-        
-        // Mark that we've started waiting
-        _waitIndexPulseCount = _indexPulseCounter;
-        
-        // Set delay to wait for index pulse, then transition to fetch FIFO
-        _delayTStates = tstatesUntilNextIndex;
-        _state2 = S_FETCH_FIFO;
-        _state = S_WAIT;
+        MLOGWARNING("Write Track: Lost Data - first byte not loaded in 3 byte times, command terminated");
+        _statusRegister |= WDS_LOSTDATA;
+        raiseLostData();
+        _writeTrackTarget = nullptr;  // nothing was written
+        transitionFSM(S_END_COMMAND);
         return;
     }
-    
-    // Fallback: if already initialized but still in S_WAIT_INDEX, check counter
-    if (_indexPulseCounter > _waitIndexPulseCount)
+    transitionFSM(WDSTATE::S_WAIT_INDEX);
+}
+
+void WD1793::processWriteSectorCheck()
+{
+    // Microcode word 174: the first byte must be there 8 byte times after the DRQ, nothing is written otherwise
+    if (!_drq_served)
     {
-        MLOGINFO("Index pulse detected (count: %zu -> %zu) - starting track operation", 
-                 _waitIndexPulseCount, _indexPulseCounter);
-        
-        // Reset wait counter for next use
-        _waitIndexPulseCount = SIZE_MAX;
-        
-        // Fetch from FIFO to set up track buffer and proceed
-        transitionFSM(S_FETCH_FIFO);
+        MLOGWARNING("Write Sector: Lost Data - first DRQ not serviced, command terminated");
+        _statusRegister |= WDS_LOSTDATA;
+        raiseLostData();
+        transitionFSM(WDSTATE::S_END_COMMAND);
+        return;
     }
-    // If no new pulse detected, stay in S_WAIT_INDEX state and wait
+    transitionFSMWithDelay(WDSTATE::S_WRITE_BYTE, WRITE_CHECK_TO_DATA_BYTES * _tstatesPerByte);
+}
+
+void WD1793::processWriteProtected()
+{
+    _statusRegister |= WDS_WRITEPROTECTED;
+    processEndCommand();
+}
+
+void WD1793::processSearchFailed()
+{
+    if (isType1Command(_commandRegister))
+    {
+        _seek_error = true;
+        _statusRegister |= WDS_SEEKERR;
+    }
+    else
+    {
+        raiseRecordNotFound();
+        _statusRegister |= WDS_NOTFOUND;
+    }
+    processEndCommand();
 }
 
 void WD1793::processEndCommand()
@@ -3861,7 +4348,7 @@ uint8_t WD1793::ReadRegister(uint8_t reg)
     switch (reg & 0b0000'0011)
     {
         case REG_COMMAND_STATUS:  // Return status register value
-            result = getStatusRegister();
+            result = _time < _oldStatusUntil ? _statusBeforeCommand : getStatusRegister();
             if (Is1772())
             {
                 result = Status1772(result);
@@ -3897,12 +4384,12 @@ uint8_t WD1793::ReadRegister(uint8_t reg)
                 clearIntrq();
             break;
         case REG_TRACK:  // Return the current track number
-            result = _trackRegister;
+            result = TrackRegisterSeen();
 
             MLOGDEBUG("In #3F (Get Track Register) - 0x%02X, pc: 0x%04X bank: %s", result, pc, memBankName().c_str());
             break;
         case REG_SECTOR:  // Return current sector number
-            result = _sectorRegister;
+            result = SectorRegisterSeen();
 
             MLOGDEBUG("In #5F (Get Sector Register) - 0x%02X, pc: 0x%04X bank: %s", result, pc, memBankName().c_str());
             break;
@@ -3910,8 +4397,6 @@ uint8_t WD1793::ReadRegister(uint8_t reg)
             // Read Data Register
             result = readDataRegister();
 
-            // Mark DRQ as served since CPU has read from the data register
-            _drq_served = true;
 
             // Reset DRQ (Data Request) flag
             clearDrq();
@@ -3930,11 +4415,13 @@ uint8_t WD1793::PeekRegister(uint8_t reg) const
     switch (reg & 0b0000'0011)
     {
         case REG_COMMAND_STATUS:
+            if (_time < _oldStatusUntil)
+                return _statusBeforeCommand;
             return Is1772() ? Status1772(_statusRegister) : _statusRegister;
         case REG_TRACK:
-            return _trackRegister;
+            return TrackRegisterSeen();
         case REG_SECTOR:
-            return _sectorRegister;
+            return SectorRegisterSeen();
         default:
             return _dataRegister;
     }
@@ -3977,7 +4464,7 @@ void WD1793::WriteRegister(uint8_t reg, uint8_t value)
             /// endregion </Debug logging>
 
             // Reset INTRQ (Interrupt request) flag - command register is written to
-            clearIntrq();
+            RestartIntrq();
 
             // Process the command
             processWD93Command(value);
@@ -4047,7 +4534,8 @@ uint8_t WD1793::portDeviceInMethod(uint16_t port)
             process();
 
             // Only bits 6 and 7 are used
-            const uint8_t result = _beta128status | (_beta128Register & 0x3F);
+            const uint8_t oldDrq = _time < _oldStatusUntil && _drqBeforeCommand ? DRQ : 0;
+            const uint8_t result = _beta128status | oldDrq | (_beta128Register & 0x3F);
             MLOGDEBUG("In #FF Beta128: %s", StringHelper::FormatBinary(result).c_str());
             return result;
         }
@@ -4907,31 +5395,36 @@ DiskRef LocateTrack(const std::array<FDD*, 4>& drives, const DiskImage::Track* t
 }
 
 constexpr size_t kFifoSlots = 4;
+constexpr size_t kTransferContextLinesOffset = 100;
 constexpr size_t kTransferContextEscapeOffset = 99;  // after the 4 FIFO slots (59 + 4 x 10)
 }  // namespace
 
 // Layout (kTransferContextSize = 112 bytes; little-endian):
 //    0   1  rate-retry search (WDSTATE, 0 = none)      1   8  its deadline
-//    9   1  multi-sector overrun                       10   4  byte cell (T-states)
+//    9   1  Force Interrupt waiting (0 = none)         10   4  byte cell (T-states)
 //   14   4  rotational delay to the data field         18   4  WRITE TRACK length
 //   22   1  WRITE TRACK encoding
 //   23   4  sector in use: drive, track, index in the track's sector list (u16, 0xFFFF none)
 //   27   2  track being read: drive, track             29   2  track being written: drive, track
 //   31   6  sector data: drive, track, offset (u32)    37   6  ID field data: the same
-//   43   1  transfer pointer: 0 none, 1 disk stream, 2 read-track noise
-//   44   6  transfer pointer: drive, track, offset (noise: the offset)
+//   43   1  transfer pointer: 0 none, 1 disk stream, 2 read-track noise, 3 read-track stream (of the track being read)
+//   44   6  transfer pointer: drive, track, offset (noise, read-track stream: the offset)
 //   50   4  read-track noise seed                      54   4  its length (0 = none)
 //   58   1  queued steps (up to 4 kept)
 //   59  40  4 x step: FifoKind, state, drive, track, sector, side, delay (u32)
 //   99   1  WRITE TRACK escape: the next byte is written literally (0 in contexts saved before it existed)
-//  100  12  reserved (0)
+//  100   1  bit 0: the command register was overwritten, bit 1: /MR is low, bit 2: HLT is low, bit 3: _tickAfterReset
+//  101   1  the overwritten command register
+//  102   2  the step timer's offset (_stepTickOffset)
+//  104   1  T-states the host still reads the old status, 105 that status, 106 its DRQ
+//  107   5  reserved (0)
 void WD1793::SaveTransferContext(uint8_t* dst) const
 {
     std::memset(dst, 0, kTransferContextSize);
     uint8_t* cur = dst;
     put_u8(cur, static_cast<uint8_t>(_rateRetryState));
     put_u64(cur, _rateRetryDeadline);
-    put_u8(cur, _multiSectorOverrun ? 1 : 0);
+    put_u8(cur, _pendingForceInterrupt);
     PutU32(cur, static_cast<uint32_t>(_tstatesPerByte));
     PutU32(cur, static_cast<uint32_t>(_rotationalDelayTStates));
     PutU32(cur, static_cast<uint32_t>(_writeTrackLength));
@@ -4974,7 +5467,12 @@ void WD1793::SaveTransferContext(uint8_t* dst) const
 
     const bool noise = _rawDataBuffer && !_readTrackNoise.empty() && _rawDataBuffer >= _readTrackNoise.data() &&
                        _rawDataBuffer <= _readTrackNoise.data() + _readTrackNoise.size();
-    if (noise)
+    if (IsReadTrackStream())
+    {
+        put_u8(cur, 3);
+        PutRef(cur, DiskRef{0xFF, 0xFF, static_cast<uint32_t>(_rawDataBuffer - _readTrackStream.data())});
+    }
+    else if (noise)
     {
         put_u8(cur, 2);
         PutRef(cur, DiskRef{0xFF, 0xFF, static_cast<uint32_t>(_rawDataBuffer - _readTrackNoise.data())});
@@ -5004,15 +5502,38 @@ void WD1793::SaveTransferContext(uint8_t* dst) const
         PutU32(cur, static_cast<uint32_t>(event.getDelay()));
     }
     dst[kTransferContextEscapeOffset] = _writeTrackEscapeNext ? 1 : 0;
+    dst[kTransferContextLinesOffset] = (_commandOverwritten ? 1 : 0) | (_masterReset ? 2 : 0) | (_headLoadTiming ? 0 : 4) |
+                                       (_tickAfterReset ? 8 : 0);
+    dst[kTransferContextLinesOffset + 1] = _overwrittenCommand;
+    dst[kTransferContextLinesOffset + 2] = static_cast<uint8_t>(_stepTickOffset);
+    dst[kTransferContextLinesOffset + 3] = static_cast<uint8_t>(_stepTickOffset >> 8);
+    // Counted from _lastTime, which the controller's own blob has restored by the time this one is loaded
+    const bool oldStatus = _lastTime < _oldStatusUntil;
+    dst[kTransferContextLinesOffset + 4] = oldStatus ? static_cast<uint8_t>(_oldStatusUntil - _lastTime) : 0;
+    dst[kTransferContextLinesOffset + 5] = oldStatus ? _statusBeforeCommand : 0;
+    dst[kTransferContextLinesOffset + 6] = oldStatus && _drqBeforeCommand ? 1 : 0;
 }
 
 void WD1793::LoadTransferContext(const uint8_t* src)
 {
     const uint8_t* cur = src;
     _writeTrackEscapeNext = src[kTransferContextEscapeOffset] != 0;
+    const uint8_t lines = src[kTransferContextLinesOffset];
+    _commandOverwritten = (lines & 1) != 0;
+    _masterReset = (lines & 2) != 0;
+    _headLoadTiming = (lines & 4) == 0;
+    _overwrittenCommand = src[kTransferContextLinesOffset + 1];
+    _oldStatusUntil = src[kTransferContextLinesOffset + 4] ? _lastTime + src[kTransferContextLinesOffset + 4] : 0;
+    _statusBeforeCommand = src[kTransferContextLinesOffset + 5];
+    _drqBeforeCommand = src[kTransferContextLinesOffset + 6] != 0;
+    _tickAfterReset = (lines & 8) != 0;
+    _stepTickOffset = static_cast<uint16_t>((src[kTransferContextLinesOffset + 2] | src[kTransferContextLinesOffset + 3] << 8) %
+                                            STEP_TICK_TSTATES_1MHZ);
     _rateRetryState = static_cast<WDSTATE>(get_u8(cur));
     _rateRetryDeadline = get_u64(cur);
-    _multiSectorOverrun = get_u8(cur) != 0;
+    _pendingForceInterrupt = get_u8(cur);
+    if ((_pendingForceInterrupt & 0xF0) != 0xD0)
+        _pendingForceInterrupt = 0;  // older contexts kept another flag here
     _tstatesPerByte = GetU32(cur);
     _rotationalDelayTStates = GetU32(cur);
     _writeTrackLength = GetU32(cur);
@@ -5047,6 +5568,12 @@ void WD1793::LoadTransferContext(const uint8_t* src)
         _rawDataBuffer = Resolve(_drives, raw);
     else if (rawKind == 2 && raw.offset <= _readTrackNoise.size())
         _rawDataBuffer = _readTrackNoise.data() + raw.offset;
+    else if (rawKind == 3 && _currentReadTrack)
+    {
+        BuildReadTrackStream(*_currentReadTrack);
+        if (raw.offset <= _readTrackStream.size())
+            _rawDataBuffer = _readTrackStream.data() + raw.offset;
+    }
 
     std::queue<FSMEvent> empty;
     _operationFIFO.swap(empty);

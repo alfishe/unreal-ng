@@ -936,6 +936,12 @@ public:
     /// "turbo VG" hardware override this. The [Beta128] TurboVG= option can override it again (Core::Init)
     virtual FdcClockPolicy DefaultFdcClockPolicy() const { return FdcClockPolicy::Fixed1MHz; }
 
+    /// The board ties the READY pin of its WD1793 to HLD (WD1793::SetReadyFromHeadLoad): a read or write command that
+    /// finds the head unloaded ends at once with NOT READY. So does every Beta 128 board whose schematic was read: the
+    /// original interface, Pentagon, Scorpion, KAY, Profi, ATM Turbo 1 and 2+, ZX Evolution, Sprinter
+    /// (docs/WD1793/WD1793_Timeouts.md)
+    virtual bool FdcReadyFromHeadLoad() const { return true; }
+
     /// The machine's clock chip as the automation interfaces reach it
     /// (RtcAccess, DeviceState::Rtc). `chip` is null when the machine has no
     /// clock the guest can reach; `absentReason` then says why

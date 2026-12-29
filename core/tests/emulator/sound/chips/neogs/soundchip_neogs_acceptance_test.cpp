@@ -202,13 +202,21 @@ TEST_F(NeoGSAcceptance_Test, TestNgsDetectsTheCardAndTestsItsPages)
             TRDOSTestHelper trdos(_emulator, false);
             trdos.startCommand("RUN \"testngs\"");
             Memory* memory = _emulator->GetContext()->pMemory;
-            // Done once the page test has printed its verdict
+            // Done once the page test has printed its verdict and the clock test after it its four lines
+            auto clockLines = [&]
+            {
+                size_t lines = 0;
+                for (size_t at = screen.find(": Ok"); at != std::string::npos; at = screen.find(": Ok", at + 1))
+                    lines++;
+                return lines;
+            };
             trdos.runUntil(
                 [&]
                 {
                     screen = joined(readScreen42(memory, _font));
-                    return screen.find("Test pages: ok") != std::string::npos ||
-                           screen.find("Page error:") != std::string::npos;
+                    return (screen.find("Test pages: ok") != std::string::npos ||
+                            screen.find("Page error:") != std::string::npos) &&
+                           clockLines() >= 4;
                 },
                 60ull * 3'500'000ull);
         }

@@ -375,15 +375,16 @@ protected:
         return true;
     }
 
-    /// Runs frames until the condition holds. Returns frames used or -1
+    /// Runs frames until the condition holds, looked at after every frame (a game overwrites its boot soon after
+    /// loading it). Returns frames used or -1
     template <typename F>
     int RunUntilTrue(F cond, int maxFrames)
     {
-        for (int frames = 0; frames < maxFrames; frames += 5)
+        for (int frames = 0; frames < maxFrames; frames++)
         {
-            _emulator->RunNFrames(5, true);
+            _emulator->RunNFrames(1, true);
             if (cond())
-                return frames + 5;
+                return frames + 1;
         }
         return -1;
     }

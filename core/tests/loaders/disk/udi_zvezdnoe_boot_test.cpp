@@ -31,12 +31,8 @@
 /// CAT -> LOAD "boot" (1 sector of BASIC at logical track 14, auto-run line 60, starts the game
 /// loader) -> LOAD "BLOK" (3 sectors of BASIC at logical track 0, sectors 10..12).
 ///
-/// Root cause that made the loads fail: the game's loader (through TR-DOS 5.04T COPY machinery)
-/// skips sectors with a multi-sector READ SECTOR (0x9C) that polls only INTRQ and runs to the end
-/// of the track. The controller treated the overrun past the last sector number as Record Not
-/// Found (plus a multi-revolution search penalty); TR-DOS reports that as a disk error. Per
-/// datasheet the multi-sector command terminates cleanly at the end of the track - see
-/// WD1793::_multiSectorOverrun.
+/// The game's loader skips sectors with a multi-sector READ SECTOR (0x9C) that polls only INTRQ. The chip ends it
+/// with Record Not Found; the loader never reads that status and goes on, so TR-DOS sees no disk error.
 ///
 /// A port trace records every OUT to the WD1793 register ports (#1F/#3F/#5F/#7F) and the
 /// Beta128 system port (#FF), and every IN after the first 0x9C command, so the command stream
@@ -449,8 +445,7 @@ TEST_F(UdiZvezdnoeBoot_Test, CatThenLoadFiles)
                 break;
             }
         }
-        // Every status read (#1F) must be free of Record Not Found (bit 4): the multi-sector
-        // overrun ends cleanly, TR-DOS never sees a disk error
+        // Every status read (#1F) must be free of Record Not Found (bit 4): TR-DOS would see a disk error
         for (const auto& e : ins)
         {
             if (e.port == 0x1F && (e.value & 0x10))
@@ -557,8 +552,18 @@ TEST_F(UdiZvezdnoeBoot_Test, CatThenLoadFiles)
     // The game's loader skips sectors with a multi-sector READ (0x9C) that runs to the end of
     // the track - the exact command that used to fail with RNF.
     resetTrace();
+    int multiReadEndFrame = 0;
+    size_t insScanned = 0;
+    auto multiReadEnded = [&]() {
+        std::lock_guard<std::mutex> lock(traceMutex);
+        for (; multiReadEndFrame == 0 && insScanned < ins.size(); insScanned++)
+            if (ins[insScanned].port == 0xFF && (ins[insScanned].value & 0x80))
+                multiReadEndFrame = ins[insScanned].frame;
+        return multiReadEndFrame != 0;
+    };
     std::string blokScreen = runTrdosCommand("LOAD \"BLOK\"", 900, [&](int f, std::string& lastOcr) {
-        if (!captureIns || lastDiskIoFrame == 0 || (currentFrame - lastDiskIoFrame < 25))
+        // The multi-sector read is the last command of the load: look only once it has ended and been handled
+        if (!captureIns || !multiReadEnded() || currentFrame - multiReadEndFrame < 50)
         {
             return false;
         }
@@ -576,7 +581,8 @@ TEST_F(UdiZvezdnoeBoot_Test, CatThenLoadFiles)
     PhaseResult blokPhase = analyzePhase();
     EXPECT_TRUE(blokOk) << "LOAD \"BLOK\" ended with a TR-DOS error prompt";
     EXPECT_TRUE(blokPhase.sawMultiRead) << "The game's loader issues a multi-sector READ SECTOR (0x9C)";
-    EXPECT_EQ(blokPhase.rnfStatusReads, 0) << "Multi-sector overrun past the last sector must end without Record Not Found";
+    EXPECT_NE(multiReadEndFrame, 0) << "the multi-sector read ended";
+    EXPECT_EQ(blokPhase.rnfStatusReads, 0) << "TR-DOS must not see Record Not Found";
     if (HasFailure())
     {
         printPhaseDiagnostics("LOAD BLOK");

@@ -491,6 +491,7 @@ bool Core::Init()
                 // The board decides how the WD1793 is clocked ([Beta128] TurboVG= can override it)
                 if (_betaDisk)
                 {
+                    _betaDisk->SetReadyFromHeadLoad(_portDecoder->FdcReadyFromHeadLoad());
                     _betaDisk->SetClockPolicy(WD1793::ResolveClockPolicy(_portDecoder->DefaultFdcClockPolicy(),
                                                                          _context->config.fdcTurboVg));
                 }

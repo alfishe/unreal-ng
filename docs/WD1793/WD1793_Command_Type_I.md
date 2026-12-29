@@ -145,7 +145,8 @@ from a column-shifted OCR; the original datasheet has no such dependence.*
     head in rotation order. The first one whose track number equals the Track Register and whose CRC is
     good ends the command (CRC ERROR cleared); the time charged is the rotation up to that ID field plus its
     7 bytes. A matching ID with a bad CRC sets CRC ERROR and the search goes on. The side number is not
-    compared. With no acceptable ID the command ends with SEEK ERROR at the fifth index pulse.
+    compared. With no acceptable ID the command ends with SEEK ERROR at the 6th index pulse;
+    without a disk there are no index pulses and it does not end (see [The die model](WD1793_Timeouts.md#the-die-model)).
 *   No ID field can be recognized at all when the track is unformatted, recorded in the other encoding
     (FM / MFM), at the other data rate (a 500 kbit/s HD track read at 250 kbit/s), or when the head of an
     80-track drive sits between two tracks of a 40-track disk (odd head position): SEEK ERROR.
