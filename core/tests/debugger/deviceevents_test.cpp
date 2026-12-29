@@ -456,6 +456,7 @@ TEST_F(DeviceEventsFdc_Test, EveryStepPulseIsAnFdcStep)
 // A sector the track does not have: READ SECTOR ends with RECORD NOT FOUND, told once before fdc_done
 TEST_F(DeviceEventsFdc_Test, AMissingSectorIsFdcRnf)
 {
+    Command(0x08);  // RESTORE, h = 1: the Pentagon's READY is HLD
     Tap({GSCardEvent::FdcRecordNotFound, GSCardEvent::FdcCrcError, GSCardEvent::FdcDone});
     _fdc->portDeviceOutMethod(WD1793::PORT_5F, 0x20);  // a TR-DOS track has sectors 1-16
     Command(0x80);
@@ -477,6 +478,7 @@ TEST_F(DeviceEventsFdc_Test, ABadDataCrcIsFdcCrcErrorAndStops)
     ASSERT_NE(sector, nullptr);
     sector->setDataCRC(static_cast<uint16_t>(sector->dataCRC() ^ 0xFFFF));  // in memory only: the file stays
 
+    Command(0x08);  // RESTORE, h = 1: the Pentagon's READY is HLD
     _emulator->DebugOn();
     Tap({GSCardEvent::FdcCrcError, GSCardEvent::FdcRecordNotFound});
     const uint16_t id = AddEvent(GSCardEvent::FdcCrcError);

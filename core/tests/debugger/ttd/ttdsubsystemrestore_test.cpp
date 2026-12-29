@@ -666,7 +666,9 @@ TEST_F(TTD_Subsystem_Restore_Test, FDCCommandInFlight_RestoreContinuesIt)
     constexpr size_t kStatus = 4;   // blob layout: command, track, sector, data, status (wd1793.cpp)
     constexpr uint8_t kBusy = 0x01;
 
-    fdc->portDeviceOutMethod(WD1793::PORT_FF, 0x3C);   // drive A, out of reset, head loaded
+    fdc->portDeviceOutMethod(WD1793::PORT_FF, 0x3C);   // drive A, out of reset, HLT on
+    fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);   // Restore, h = 1: the head loaded, READY on the Pentagon
+    RunFrames(10);                                     // about a revolution: the index pulse stays where it was
     ASSERT_TRUE(_ttd->StartRecording());
     RunFrames(1);
     fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xE0);   // Read Track

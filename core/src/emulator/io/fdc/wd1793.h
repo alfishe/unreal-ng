@@ -1040,13 +1040,12 @@ public:
     /// Machine latch (Latched policy only): clock and separator rate switch together, e.g. Sprinter
     /// OUT (#BD),#21 = 2 MHz + 500 kbit/s. Returns false (and changes nothing) under any other policy
     bool SetLatchedClock(FdcClock clock, FdcDataRate rate);
-    /// The chip's time keeps 3.5 MHz T-states under a hardware CPU turbo (a machine with an FDC clock of its
-    /// own; the Sprinter sets it). Off by default: the frame's CPU clocks are taken as they are
-    /// The READY pin wired to HLD (Pentagon, Profi): the drive is ready while the head is loaded, so a Type I command
+    /// The READY pin wired to HLD (every Beta 128 board): the drive is ready while the head is loaded, so a Type I command
     /// with h = 0 and the idle head unload make it NOT READY. Off: ready with a disk and the motor on
     void SetReadyFromHeadLoad(bool on) { _readyFromHeadLoad = on; }
     bool IsReadyFromHeadLoad() const { return _readyFromHeadLoad; }
-
+    /// The chip's time keeps 3.5 MHz T-states under a hardware CPU turbo (a machine with an FDC clock of its
+    /// own; the Sprinter sets it). Off by default: the frame's CPU clocks are taken as they are
     void SetBaseClockTimeBase(bool on) { _baseClockTimeBase = on; }
     bool IsBaseClockTimeBase() const { return _baseClockTimeBase; }
     /// The ID search a rate switch would run again (_rateRetryState, a WDSTATE; 0 = none) and its
@@ -1805,6 +1804,7 @@ public:
     using WD1793::_bytesToWrite;
 
     using WD1793::_index;
+    using WD1793::_headLoaded;
     using WD1793::_indexPulseCounter;
     using WD1793::_interruptConditions;
     using WD1793::_lastIndexPulseStartTime;

@@ -45,8 +45,23 @@ MFM, 8 us in FM at 1 MHz.
 * **HLT** (bit 3 of port `#FF`): Type II / III commands and the verify wait for it after the head settle, with no time limit.
 * **Reading the data register during a write** clears DRQ but supplies no byte: Lost Data.
 
-READY is an input. Boards such as the Pentagon and the Profi tie it to HLD: `SetReadyFromHeadLoad()` gives that wiring, the
-default is "a disk is in and the motor runs".
+READY is an input, wired by the board (`PortDecoder::FdcReadyFromHeadLoad()`). Every Beta 128 board ties pin 32 (READY) to
+pin 28 (HLD); the same net switches the motor on:
+
+| Board | Schematic read |
+|---|---|
+| Beta Disk Interface (Technology Research) | hand-drawn sheet with the pinout, FD1793-02 |
+| Pentagon 128 (1991), Pentagon 1024SL v2.2 | D90; DD58 |
+| Scorpion ZS 256 Turbo+ (1996) | DD60 |
+| KAY (Nemo Beta-Turbo controller) | D15 |
+| Profi v3 | U1, traced on the board |
+| ATM Turbo 1 v4.50, ATM Turbo 2+ v7.18 | D89 |
+| ZX Evolution rev. C (ATM3, TS-Conf) | D5 |
+| Sprinter (Peters Plus, 2000) | U1, net `HOLD` |
+
+After 15 idle index pulses, or a Type I command with `h = 0`, a read or write command ends at once with NOT READY. TR-DOS
+counts on it: it repeats the command and waits for the motor (`#3EB5`, `#3EA0`), and there are disks that load only this
+way. On the Pentagon, the Scorpion and the Sprinter a diode also holds `/IP` low while HLT (bit 3 of port `#FF`) is low.
 
 ---
 

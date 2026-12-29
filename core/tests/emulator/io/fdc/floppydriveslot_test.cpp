@@ -204,6 +204,7 @@ namespace
         fdc->_time = 1000;
         fdc->prolongFDDMotorRotation();
         fdc->getDrive()->setMotor(true);
+        fdc->_headLoaded = true;  // READY on the Pentagon
         fdc->_trackRegister = 0;
         fdc->_selectedDrive->setTrack(0);
         fdc->_sideUp = false;

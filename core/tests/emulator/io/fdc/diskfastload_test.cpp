@@ -174,7 +174,7 @@ protected:
         fdc->portDeviceOutMethod(0x1F, 0x08);  // Restore
         RunUntilNotBusy(fdc);
         fdc->portDeviceOutMethod(0x7F, track);
-        fdc->portDeviceOutMethod(0x1F, 0x10);  // Seek to track in data register
+        fdc->portDeviceOutMethod(0x1F, 0x18);  // Seek to track in data register, head loaded
         RunUntilNotBusy(fdc);
         fdc->portDeviceOutMethod(0x5F, sector);
         fdc->portDeviceOutMethod(0x1F, 0x80);  // Read sector

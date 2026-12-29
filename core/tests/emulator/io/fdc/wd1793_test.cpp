@@ -414,6 +414,8 @@ TEST_F(WD1793_Ports_Test, MasterResetHoldsBusyAndThenRestores)
 /// #FF bit 3 = 0 keeps HLT low: READ SECTOR waits with the head loaded and goes on when HLT comes
 TEST_F(WD1793_Ports_Test, ReadSectorWaitsForHlt)
 {
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE, h = 1: READY on the Pentagon
+    RunUntilNotBusy();
     _fdc->portDeviceOutMethod(WD1793::PORT_FF, 0x04);
     _fdc->portDeviceOutMethod(WD1793::PORT_5F, 1);
     _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);
@@ -450,6 +452,35 @@ TEST_F(WD1793_Ports_Test, SeekTimeDoesNotDependOnPolling)
         EXPECT_EQ(_fdc->getDrive()->getTrack(), 4);
     }
     EXPECT_NEAR(static_cast<double>(took[0]), static_cast<double>(took[1]), 1000.0);
+}
+
+/// Beta 128 boards tie READY to HLD: once the head is unloaded (15 idle index pulses) READ SECTOR ends at once with
+/// NOT READY and does not touch the sector register. A Type I command with h = 1 loads the head again
+TEST_F(WD1793_Ports_Test, ReadyFollowsTheHeadLoad)
+{
+    ASSERT_TRUE(_fdc->IsReadyFromHeadLoad());
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE, h = 1
+    RunUntilNotBusy();
+    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F) & WD1793::WDS_NOTRDY, 0);
+    for (int i = 0; i < 4000; i++)
+        Advance(3500);  // 4 s
+    EXPECT_NE(_fdc->portDeviceInMethod(WD1793::PORT_1F) & WD1793::WDS_NOTRDY, 0);
+
+    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 10);
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x9C);  // READ SECTOR, multiple
+    RunUntilNotBusy(1000);
+    EXPECT_FALSE(Busy());
+    EXPECT_TRUE(Intrq());
+    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F), WD1793::WDS_NOTRDY);
+    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_5F), 10);
+
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);
+    RunUntilNotBusy();
+    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 1);
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);
+    for (int i = 0; i < 8000 && !Drq(); i++)
+        Advance(100);
+    EXPECT_TRUE(Drq());
 }
 
 /// A command written while another runs does not start, but the running one branches on its bits: V added to a SEEK
