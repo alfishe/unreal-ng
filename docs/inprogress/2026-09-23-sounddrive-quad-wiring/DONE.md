@@ -157,9 +157,12 @@ against (see Remainders).
   other decode takes), the 4.50's #FB; a fitted card takes its addresses,
   the Beta 128 keeps #1F / #5F with its ports open
   (`PortDecoderAtmMachine_Test.TheCovoxAndAFittedSoundriveHearTheirWrites`).
-  Left: `PortDecoder_ATM3` passes only #FB to the card (the slot card misses
-  #F1 / #F3 / #F9, #0F, #5F, which the board leaves to the slots), P2666
-  the same. The Scorpion with ProfROM passes every SounDrive address (checked
+- ~~`PortDecoder_ATM3` passes only #FB to the card~~ — done 2026-12-29: a
+  SounDrive in a ZX-Evo slot hears every address that is not a porthit
+  (zports.v): #F1 / #F3 / #F9 / #FB, #0F, #4F, #5F outside shadow; #1F is
+  always a porthit (joystick / VG93), so the card never hears it
+  (`PortDecoderAtm3Machine_Test.ASoundriveInASlotHearsWhatTheBoardPassesOn`).
+  Left: P2666 passes only #FB the same way (no card in its shipped config). The Scorpion with ProfROM passes every SounDrive address (checked
   2026-12-28).
 - A genuine, separate bug surfaced during Scorpion testing on some tracks:
   the *content* the CPU computes for the DAC clusters near the silence

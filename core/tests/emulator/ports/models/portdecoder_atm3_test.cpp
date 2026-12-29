@@ -8,6 +8,7 @@
 #include "emulator/media/mediamanager.h"
 #include "debugger/ttd/timetravelcontroller.h"
 #include "_helpers/emulatortesthelper.h"
+#include "_helpers/soundcardscope.h"
 #include "_helpers/testpathhelper.h"
 #include "_helpers/zcsdtesthelper.h"
 #include "common/filehelper.h"
@@ -23,6 +24,8 @@
 #include "emulator/memory/atm/evoavr.h"
 #include "emulator/emulatormanager.h"
 #include "emulator/emulator.h"
+#include "emulator/sound/covox.h"
+#include "emulator/sound/soundmanager.h"
 #include "platform/fileio.h"
 
 #include <array>
@@ -2360,3 +2363,63 @@ TEST_F(PortDecoder_ATM3_Emu_Test, ClockSelectTakesEffectAtTheNextM1)
 }
 
 /// endregion </E8b: #FE / #FF reads and the clock-select timing>
+
+/// A SounDrive in a ZX-Evo slot (Baseconf; the shipped config fits one in zxbus.3) heard #FB alone: the ZX-Bus arm
+/// passed only the GS ports on. The slots see every address that is not a porthit (zports.v): #F1 / #F3 / #F9 / #FB,
+/// #0F, #4F, and #5F outside shadow (the VG93's inside it). #1F is always a porthit (the joystick's outside shadow,
+/// the VG93's inside), so the card never hears it
+TEST(PortDecoderAtm3Machine_Test, ASoundriveInASlotHearsWhatTheBoardPassesOn)
+{
+    SoundCardScope ay{TestSound::TurboSound};
+    Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator(
+        "ATM3", LoggerLevel::LogError, RamPowerOn::Zero, [&](CONFIG& config) {
+            config.sound.sd = 1;
+            config.sound.sdMode = 0;
+            config.sound.covoxFB = 1;
+            config.ide_scheme = IDE_NONE;
+        });
+    ASSERT_NE(emulator, nullptr);
+    EmulatorContext* context = emulator->GetContext();
+    PortDecoder* ports = context->pPortDecoder;
+    Covox* covox = context->pSoundManager->getCovox();
+    ASSERT_NE(covox, nullptr);
+    const auto latch = [&](Covox::Channel channel) {
+        uint8_t latches[4];
+        covox->getDacLatches(latches);
+        return latches[static_cast<int>(channel)];
+    };
+    // Outside shadow: no TR-DOS session, #BF bit 0 clear, the CP/M state
+    context->emulatorState.flags &= ~(CF_TRDOS | CF_DOSPORTS);
+    context->emulatorState.evo.pBF &= ~0x01;
+    context->emulatorState.atm.aFF77 |= PortDecoder_ATM710::ATM_AFF77_CPM;
+
+    // Mode 2, as OUT (n),A
+    ports->DecodePortOut(0x41F1, 0x41, 0x0000);
+    ports->DecodePortOut(0x83F3, 0x42, 0x0000);
+    ports->DecodePortOut(0x00F9, 0x43, 0x0000);
+    ports->DecodePortOut(0x80FB, 0x44, 0x0000);
+    EXPECT_EQ(latch(Covox::Channel::LeftA), 0x41);
+    EXPECT_EQ(latch(Covox::Channel::LeftB), 0x42);
+    EXPECT_EQ(latch(Covox::Channel::RightA), 0x43);
+    EXPECT_EQ(latch(Covox::Channel::RightB), 0x44);
+
+    // Mode 1: #1F is the joystick's
+    ports->DecodePortOut(0x000F, 0x51, 0x0000);
+    ports->DecodePortOut(0x001F, 0x52, 0x0000);
+    ports->DecodePortOut(0x804F, 0x53, 0x0000);
+    ports->DecodePortOut(0x005F, 0x54, 0x0000);
+    EXPECT_EQ(latch(Covox::Channel::LeftA), 0x51);
+    EXPECT_EQ(latch(Covox::Channel::LeftB), 0x42) << "#1F is a porthit";
+    EXPECT_EQ(latch(Covox::Channel::RightA), 0x53);
+    EXPECT_EQ(latch(Covox::Channel::RightB), 0x54);
+
+    // Shadow (#BF bit 0): #5F is the VG93's, #0F still the slots'
+    context->emulatorState.evo.pBF |= 0x01;
+    ports->DecodePortOut(0x005F, 0x64, 0x0000);
+    ports->DecodePortOut(0x000F, 0x61, 0x0000);
+    EXPECT_EQ(latch(Covox::Channel::RightB), 0x54) << "#5F is the VG93's in shadow";
+    EXPECT_EQ(latch(Covox::Channel::LeftA), 0x61);
+    context->emulatorState.evo.pBF &= ~0x01;
+
+    EmulatorTestHelper::CleanupEmulator(emulator);
+}

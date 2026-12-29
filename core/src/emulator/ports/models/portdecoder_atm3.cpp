@@ -519,6 +519,8 @@ void PortDecoder_ATM3::DecodePortOut(uint16_t port, uint8_t value, uint16_t pc)
         return;
     }
 
+    bool soundriveTook = false;
+
     switch (arm)
     {
         case PortArm::KeyboardBorder:
@@ -607,10 +609,16 @@ void PortDecoder_ATM3::DecodePortOut(uint16_t port, uint8_t value, uint16_t pc)
                 PeripheralPortOut((port & 0x00FF) == 0x00BB ? 0x00BB : 0x00B3, value);
             else if ((port & 0x00FF) == 0x0033)
                 PeripheralPortOut(0x0033, value);
+            // A SounDrive in a slot: every address of it that is not a porthit reaches the slots (#F1 / #F3 / #F9,
+            // #0F, #4F, #5F outside shadow; #FB is the Covox arm). #1F never does: the joystick's or the FDC's
+            else
+                soundriveTook = DispatchSelfDecodingOut(port, value);
             break;
     }
 
     PortDecodeDisposition trace = TraceDisposition(arm, port, /*isWrite*/ true);
+    if (soundriveTook)
+        trace.decodedPort = port;
     trace.wasDecoded = trace.decodedPort != 0x0000;
     OnPortOutComplete(port, value, pc, trace);
 }
