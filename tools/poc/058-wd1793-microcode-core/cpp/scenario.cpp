@@ -93,9 +93,9 @@ struct Host
         t += T_STATE;
         if (port == 0xFF)
         {
-            chip.Run(t + 1);
+            chip.Run(t);
             drive.WriteSystem(v, t + 1);
-            chip.ResetChanged(t + 1);
+            chip.PinsChanged(t + 1);
             t += 3 * T_STATE;
         }
         else

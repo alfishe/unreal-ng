@@ -30,8 +30,8 @@ struct Machine
     void System(uint8_t v)
     {
         chip.Run(t);
-        drive.WriteSystem(v, t);
-        chip.ResetChanged(t);
+        drive.WriteSystem(v, ++t);
+        chip.PinsChanged(t);
     }
     void Out(unsigned reg, uint8_t v)
     {

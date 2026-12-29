@@ -30,7 +30,7 @@ Numbers in the form `161` are addresses in the chip's ROM. How the interpreter w
 | CRC | computed over the stored sector when it is over | a bit per word, in the chip's register |
 | Status register | a stored byte, corrected by command type on each read | formed from the flip-flops on each read |
 | Rare cases (a command while BUSY, reset, a late interrupt) | a function each, with a list of states | nothing: they follow from the words |
-| State | about 90 fields, 3 raw buffer pointers, a `std::queue` of `std::function` | one flat structure of 112 bytes, and the drive's own few fields |
+| State | about 90 fields, 3 raw buffer pointers, a `std::queue` of `std::function` | one flat structure of 184 bytes, and the drive's own few fields |
 | Chips | WD1793 and WD1772 in one class (`Is1772()` in 51 places) | FD1793 / 1818VG93 only |
 
 ## 2. Modules
@@ -95,8 +95,8 @@ flowchart TB
 
     subgraph Chip["cpp/vg93.h"]
         Rom["Rom: 256 decoded Words"]
-        Core["Vg93: Run, EndWord, ReadCell,<br/>Peek, SkipQuietWords"]
-        St["State, 112 bytes"]
+        Core["Vg93: Run, EndWord, RclkEdge,<br/>Peek, SkipQuietWords"]
+        St["State, 184 bytes"]
         Rom --> Core
         Core <--> St
     end
@@ -117,7 +117,7 @@ RTL.
 | Border | Current | Microcode |
 |---|---|---|
 | Host to chip | `ReadRegister(reg)` / `WriteRegister(reg, value)` at one moment | `Read(reg, begin, end)` / `Write(reg, value, begin, end)`: an access lasts |
-| Board to chip | `processBeta128()` sets fields of the chip | the chip asks: `Reset()`, `HeadLoadTiming()`, `Ready(hld)`, `Fm()`, `FastClock()` |
+| Board to chip | `processBeta128()` sets fields of the chip | the chip asks: `Reset()`, `HeadLoadTiming()`, `Ready(hld)`, `Fm()`; a change is told with `PinsChanged()`, `ClockChanged()` |
 | Chip to disk | pointers to `Track` and `Sector`, their bytes, CRC flags and offsets | `Cell(time)`: is there a pulse in this 2 us cell. `WriteCell(bool)` the other way |
 | Chip to emulator | messages, observers, haptics, history, logs inside the handlers | none |
 
@@ -145,7 +145,7 @@ classDiagram
         FifoTag tag
     }
     class State_microcode {
-        time: wordEnd, nextCell, now
+        time: wordEnd, now, divider of CLK
         pc
         registers: cmd, track, sector, data, shift, crc
         latch: busIn, capture, enable
@@ -168,7 +168,7 @@ classDiagram
 
 - **Snapshot.** The current class writes 254 bytes and a transfer context of 112 more; the queue's closures are rebuilt
   from tags and the pointers from offsets (521 code lines). The microcode `State` is copied as bytes. The drive's fields
-  (port `#FF`, rotation origin, unfinished written byte, noise seed) are needed too: they are outside the 112 bytes and
+  (port `#FF`, rotation origin, unfinished written byte, noise seed) are needed too: they are outside `State` and
   the POC has no code to save them.
 - **Where the chip is.** Current: a pair of states, a delay, the head of the queue, a decoded command and a few flags, which
   have to agree. Microcode: `pc` and the counters.
@@ -210,7 +210,7 @@ sequenceDiagram
     Note over CPU,C: instructions run, the chip does nothing
     CPU->>A: IN 1F at T
     A->>C: Read(0, t, t + 2 T)
-    C->>C: BusBegin: Run(t), hold INTRQ off
+    C->>C: BeginAccess: Run(t), hold INTRQ off
     C->>C: Run(end)
     loop every word or cell that has ended by then
         C->>D: Cell / Index / Ready / Track0
@@ -222,7 +222,8 @@ sequenceDiagram
 
 The words end at their own times however late the chip is asked. Nothing depends on the length of an instruction. This works
 because the chip has no line into the Z80 on a Beta 128: INTRQ and DRQ are polled through port `#FF`. A board that wires
-them to NMI or INT needs `Run` up to the moment of the edge, which the POC does not do.
+them to NMI, INT or WAIT needs `Run` up to the moment of the edge, which the POC does not do. The same holds for whatever
+else touches the chip between two port accesses: see [design-b](design-b-exactness.md#lazy-and-still-exact).
 
 ### How a wait is paid for
 
@@ -306,11 +307,11 @@ flowchart TB
     Mode -->|"no"| Due{"word ended by t?"}
     Due -->|"no"| Out["return"]
     Due -->|"yes"| Skip["SkipQuietWords<br/>jump over idle repetitions"]
-    Skip --> Div["DividerWord<br/>encode 2 cells if the write gate is open"]
+    Skip --> Div["SteadyWord<br/>encode 2 cells if the write gate is open"]
     Div --> EW
     Mode -->|"yes"| CDue{"cell ended by t?"}
     CDue -->|"no"| Out
-    CDue -->|"yes"| Cell["ReadCell<br/>bit into the 17 bit window,<br/>preamble and mark detectors, clock phase"]
+    CDue -->|"yes"| Cell["RclkEdge<br/>bit into the 17 bit window,<br/>preamble and mark detectors, clock phase"]
     Cell --> Second{"data cell?"}
     Second -->|"no"| Mode
     Second -->|"yes"| EW
@@ -604,10 +605,10 @@ Code lines without blanks and comments. The parts of the current class are count
 
 | POC | Lines |
 |---|---|
-| `vg93.h`, the chip | 657 |
-| `vg93_experiment.h`, four drives, port `#FF`, the hook | 225 |
+| `vg93.h`, the chip | 950 |
+| `vg93_experiment.h`, four drives, port `#FF`, the hook | 228 |
 
-**The fair comparison is 2349 lines of behaviour, and a part of the header, against 657.** The first number includes the
+**The fair comparison is 2349 lines of behaviour, and a part of the header, against 950.** The first number includes the
 WD1772's branches. The other parts of the current class do not go away with a new chip, they move.
 
 ## 9. What the current class does and the POC does not
@@ -620,7 +621,7 @@ WD1772's branches. The other parts of the current class do not go away with a ne
 | `reindex()` after a write | image savers, disk explorer | from `WriteEnd`. The POC only marks the track dirty, so the sector index is old after a format |
 | TTD state, transfer context | time travel | `State` and the drive's fields; old recordings keep the old core |
 | Fast disk: `fastDelay`, `drainSectorRead` | default loading speed | run the chip ahead to the next DRQ |
-| Clock 2 MHz, FM, turbo boards, latched clock | Profi, TS-Conf, ATM and others | `Fm()` and `FastClock()` exist, never compared with the RTL; the policy is the board's |
+| Clock 2 MHz, FM, turbo boards, latched clock | Profi, TS-Conf, ATM and others | the chip does all of it, equal to the RTL; the drive side has to give FM and other data rates, the policy is the board's |
 | WD1772 | +D, DISCiPLE | its program is not dumped: the current class stays for it |
 | Several controllers in one machine | cards with their own controller | the POC's hook is one per process |
 | Haptics, sounds | controllers, drive sounds | from `Drive::Step` |

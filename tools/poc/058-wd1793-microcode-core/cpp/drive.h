@@ -62,7 +62,8 @@ public:
     bool Reset() const { return !(system & 4); }
     bool HeadLoadTiming() const { return system & 8; }
     bool Fm() const { return false; }
-    bool FastClock() const { return false; }
+    bool Test() const { return false; }
+    bool WriteFault() const { return false; }
     bool Ready(bool hld) const { return hld && loaded && Selected(); }
     bool WriteProtected(Time) const { return readOnly || !loaded; }
     bool Track0() const { return cylinder == 0; }
@@ -86,10 +87,12 @@ public:
         const Time phase = Phase(t);
         return t + (phase < INDEX_LENGTH ? INDEX_LENGTH : REVOLUTION) - phase;
     }
-    Time CellEdgeAtOrAfter(Time t, Time cell) const
+    Time NextEdge(Time t) const { return t + RCLK_CELL - Phase(t) % RCLK_CELL; }
+    /// The pulses lie in the middle of the cells
+    bool Flux(Time a, Time b)
     {
-        const Time phase = Phase(t) % cell;
-        return phase ? t + cell - phase : t;
+        const Time edge = NextEdge(b), pulse = edge - RCLK_CELL / 2;
+        return pulse <= b && pulse + 3 >= a && Cell(edge);
     }
 
     bool Cell(Time end)

@@ -51,7 +51,8 @@ public:
     bool Reset() const { return !(_system & 4); }
     bool HeadLoadTiming() const { return _system & 8; }
     bool Fm() const { return false; }
-    bool FastClock() const { return false; }
+    bool Test() const { return false; }
+    bool WriteFault() const { return false; }
     bool Ready(bool hld) const { return hld && _loaded; }
     bool WriteProtected(Time) const { return !_loaded || Fdd().isWriteProtect(); }
     bool Track0() const { return Fdd().getTrack() == 0; }
@@ -74,10 +75,12 @@ public:
         const Time phase = Phase(t);
         return t + (phase < BYTE * 125 ? BYTE * 125 : Revolution()) - phase;
     }
-    Time CellEdgeAtOrAfter(Time t, Time cell) const
+    Time NextEdge(Time t) const { return t + RCLK_CELL - Phase(t) % RCLK_CELL; }
+    /// The pulses lie in the middle of the cells
+    bool Flux(Time a, Time b)
     {
-        const Time phase = Phase(t) % cell;
-        return phase ? t + cell - phase : t;
+        const Time edge = NextEdge(b), pulse = edge - RCLK_CELL / 2;
+        return pulse <= b && pulse + 3 >= a && Cell(edge);
     }
     bool Cell(Time end)
     {
@@ -230,8 +233,8 @@ public:
         if (port == 0xFF)
         {
             _chip.Run(t);
-            _drive.WriteSystem(value, t);
-            _chip.ResetChanged(t);
+            _drive.WriteSystem(value, _last = t + 1);  // what has happened up to t has seen the old value
+            _chip.PinsChanged(t + 1);
         }
         else
             _chip.Write(port >> 5 & 3, value, t, _last = t + 2 * UNITS_PER_T);

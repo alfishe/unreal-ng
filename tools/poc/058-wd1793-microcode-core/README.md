@@ -1,6 +1,6 @@
 # 058 — WD1793 as an interpreter of its own microprogram
 
-**Date:** 2026-12-29 · **Status:** answered, all criteria met, adoption not started ([conclusions](conclusions.md)) · **Feature:** [2026-12-28-wd1793-die-model](../../../docs/inprogress/2026-12-28-wd1793-die-model/README.md)
+**Date:** 2026-12-29 · **Status:** exact at the pins against the RTL; size (950 lines) over its limit of 700, speed on Linux (12-15 %) over its 10 %; adoption not started ([conclusions](conclusions.md)) · **Feature:** [2026-12-28-wd1793-die-model](../../../docs/inprogress/2026-12-28-wd1793-die-model/README.md)
 
 The emulator's WD1793 describes the chip from the outside: a state machine with a state and a tuned constant for every
 behaviour found so far (`wd1793.cpp`: 3922 lines of code, 146 functions). The die is known, and inside it is a small
@@ -30,7 +30,7 @@ program instead.
   owner, 2026-12-29); their repository itself carries no license file. The programs read the ROM
   from the file named by `VG93_ROM` (`rtl/vg93-microcode-rom.hex` of <https://github.com/demyanenko-d/FD1793_1818VG93>).
 - "The chip" is the RTL: no measurement on a physical chip.
-- The bench is MFM at 1 MHz. FM and 2 MHz have no reference here.
+- The scenario bench is MFM at 1 MHz. FM and 2 MHz are compared by the lockstep bench of the second round (`cosim/`).
 - The WD1772 (+D, DISCiPLE) has a microprogram of its own that nobody has dumped.
 
 ## Acceptance criteria
@@ -57,6 +57,9 @@ Expected: A1, A2, A4 and A5 pass; A3 is the risk, one microword per data bit is 
 | [design-a-microcode.md](design-a-microcode.md) | how the interpreter works |
 | [architecture-comparison.md](architecture-comparison.md) | the current class and this core side by side: modules, state, time, flows (diagrams) |
 | [measurements](measurements-2026-12-29-accuracy-and-speed.md) | accuracy, host time, real disks, size |
+| `cosim/` | the lockstep bench against the RTL, its recorded runs, the mutation test |
+| [design-b-exactness.md](design-b-exactness.md) | the second round: what being exact at the pins took |
+| [lockstep measurements](measurements-2026-12-29-lockstep.md) | fuzzing against the RTL, mutants, host time after it |
 | [analysis.md](analysis.md) · [conclusions.md](conclusions.md) · [proposal.md](proposal.md) | what follows |
 
 ## Running it
@@ -70,6 +73,20 @@ c++ -std=c++17 -O2 bench.cpp -o ../../../../scratch/bench
 
 The scenario files with the RTL's answers and the comparer are not in the repository
 (`scratch/wd1793-rtl-cosim/fuzz/` of the main checkout).
+
+**Against the RTL at the pins** (needs its repository; Verilator, or its output made elsewhere):
+
+```bash
+cosim/run.sh /path/to/FD1793_1818VG93/rtl OUT_DIR 100 8 250 wild      # 100 seeds, 8 jobs, 250 ms each, profile
+```
+
+**Without the RTL**, against runs recorded with it, and the mutation test:
+
+```bash
+c++ -std=c++17 -O2 -DWITHOUT_RTL cosim/lockstep.cpp -o ../../../scratch/lockstep
+../../../scratch/lockstep check cosim/recorded-runs.txt
+python3 cosim/mutants.py cosim/recorded-runs.txt ../../../scratch/mutants 8
+```
 
 **In the emulator**, in a worktree made for it: copy `emulator/vg93_experiment.h` and `cpp/vg93.h` to
 `core/src/emulator/io/fdc/`, apply `emulator/experiment.patch`, build `unreal-runner`. With `VG93_ROM` set the

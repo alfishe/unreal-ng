@@ -17,11 +17,13 @@ the WD1772 needs, and the WD1793 leaves that class.
 ## Steps
 
 1. The new core beside the old one behind a switch, with the emulator's interface around it: notifications, debugger,
-   TTD (the 112 bytes; old recordings keep the old core), drive sounds.
+   TTD (the state is a copy of bytes; old recordings keep the old core), drive sounds. **Whatever touches the chip between two
+   port accesses has to run it up to that moment first**: a disk inserted or taken out, READY, /MR, CLK and density, a line wired
+   to NMI / INT / WAIT, the debugger ([design-b](design-b-exactness.md#lazy-and-still-exact)).
 2. Fast disk: run the chip ahead to the next DRQ or INTRQ when fast loading is armed.
-3. Tests: the scenario sets with the RTL's answers as test data (a small part in the normal run, all of it in the long
-   tier); the present WD1793 tests where they test behaviour and not the old state machine.
-4. FM and 2 MHz compared with the RTL (the bench has to be rebuilt without its MFM-only option).
+3. Tests: `cosim/recorded-runs.txt` (no RTL needed; a few runs in the normal tier, all in the long one) and the scenario
+   sets with the RTL's answers; the present WD1793 tests where they test behaviour and not the old state machine.
+4. The drive side for FM tracks and other data rates (the chip itself is compared with the RTL in both).
 5. The disk collection: old against new, then the switch, then the old WD1793 code goes.
 
 ## If it is not adopted
