@@ -467,9 +467,21 @@ void PortDecoder_ATM710::DecodePortOut(uint16_t port, uint8_t value, uint16_t pc
     disp.wasDecoded = true;
 
     // Port #FB (A2..A0 = 011): the CT0..CT7 latch - the INTERNAL I/O bus address, the printer data and the
-    // Covox DAC at once. Latched here, the write goes on to its other listeners (Covox) below
+    // Covox DAC at once. It latches every such write, a card's or not (docs/inprogress/2026-10-02-atm2ioesp)
     if (_v710Board && (port & 0x0007) == 0x0003)
         _ioBusAddress = value;
+
+    // A fitted SounDrive (behind the CPU-socket ZX-bus adapter) takes the writes to its addresses: the card changes
+    // the base decode only while it is fitted, as on the 128K. The board's Beta 128 keeps #1F / #5F while the DOS
+    // ports are open
+    if (TrySoundriveOut(port, decodedPort, value, IsDosPortsEnabled()))
+    {
+        disp.decodedPort = (port & 0x00FF) == 0x00FB ? 0x00FB : port;
+        disp.device = PortDeviceId::Covox;
+        disp.wasHandledInline = true;
+        OnPortOutComplete(port, value, pc, disp);
+        return;
+    }
 
     // Port #FA (A2..A0 = 010): IOWR' on the INTERNAL I/O connector
     if (_v710Board && (port & 0x0007) == 0x0002)
@@ -648,6 +660,16 @@ void PortDecoder_ATM710::DecodePortOut(uint16_t port, uint8_t value, uint16_t pc
         }
     }
 
+    // The board's Covox DAC (builtin.covox, [SOUND] CovoxFB=1) sits on the CT latch: it hears every A2..A0 = 011
+    // write that no arm above took (the GS's #B3 / #BB / #33 share the pattern), as the Covox device's #FB
+    if (disp.decodedPort == 0x0000 && (port & 0x0007) == 0x0003 && _context->config.sound.covoxFB &&
+        DispatchSelfDecodingOut(0x00FB, value))
+    {
+        disp.decodedPort = 0x00FB;
+        disp.device = PortDeviceId::Covox;
+        disp.wasHandledInline = true;
+    }
+
     if (disp.decodedPort == 0x0000)
         disp.wasDecoded = false;  // no arm took it
     OnPortOutComplete(port, value, pc, disp);
@@ -711,6 +733,13 @@ bool PortDecoder_ATM710::IsPort_FFF7(uint16_t port, uint8_t& windowIndex)
 
     windowIndex = (port >> 14) & 0x03;
     return true;
+}
+
+bool PortDecoder_ATM710::TrySoundriveOut(uint16_t port, uint16_t decodedPort, uint8_t value, bool fdcPortsOpen)
+{
+    // Without a card the claim bitmap test is the only cost
+    return _selfDecodingClaims.IsClaimed(port) && !(fdcPortsOpen && IsBeta128Port(decodedPort)) &&
+           DispatchSelfDecodingOut(port, value);
 }
 
 IdeAdapter::Gate PortDecoder_ATM710::IdeGate()

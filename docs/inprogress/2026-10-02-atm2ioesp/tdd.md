@@ -7,7 +7,7 @@
 | Part | Choice |
 |:--|:--|
 | #FE | A2..A0 = 110 (the ATM 7.10 ports doc, Xpeccy, MAME). It was A0 alone: `IN (#FA)` became a keyboard controller command with a Z80 wait, `OUT (#FA)` a border write |
-| #FB (A2..A0 = 011) | `OUT` latches the bus address CT0..CT7 (`PortDecoder_ATM710::IoBusAddress`); the write goes on to the Covox DAC, which shares the latch. An `IN` that no ZX-Bus card claims is the printer status: #FF without a printer (BUSY' pulled up by R39, D0..D6 undriven); the latch cannot be read back |
+| #FB (A2..A0 = 011) | `OUT` latches the bus address CT0..CT7 (`PortDecoder_ATM710::IoBusAddress`); the write goes on to the Covox DAC, which shares the latch (built-in `covox`, `CovoxFB=1`; every A2..A0 = 011 write no other decode takes, so not the GS's #B3 / #BB / #33; wired 2026-12-28, the decoder had never passed it on). An `IN` that no ZX-Bus card claims is the printer status: #FF without a printer (BUSY' pulled up by R39, D0..D6 undriven); the latch cannot be read back |
 | #FA (A2..A0 = 010) | `IN` / `OUT` go to the first device whose `IAtmIoDevice::Matches(latch)`; an `IN` with none reads #FF (the bus floats) |
 | Reset | the connector's RS: every device's `Reset()` (the board reset) |
 | Devices | `IAtmIoDevice` (`Matches`, `Read`, `Write`, `Reset`), `AttachIoDevice` / `DetachIoDevice`; only the v7.10 board (`v710Board`), never the ZX-Evo |
