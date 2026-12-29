@@ -35,7 +35,7 @@ These two signals are fundamental to the asynchronous, interrupt-driven operatio
         *   **Type II (Read Sector, Write Sector) & Type III (Read Address, Read Track, Write Track):**
             *   Asserted when the entire requested operation (e.g., read/write of specified sector(s), entire track, or address field) concludes.
             *   *Error Conditions Triggering INTRQ:*
-                *   *Record Not Found (RNF):* If a matching ID field (correct track, sector, side, and CRC) isn't located within 4-5 revolutions. Also, if a Data Address Mark isn't found within the expected window after an ID field during Read Sector. During multi-sector operations, if the internal sector count exceeds the track capacity.
+                *   *Record Not Found (RNF):* If a matching ID field (correct track, sector, side, and CRC) isn't located by the 6th index pulse. Also, if a Data Address Mark isn't found within the expected window after an ID field during Read Sector. A multi-sector operation always ends with it, at the first number the track does not have.
                 *   *CRC Error:* If a CRC mismatch occurs in an ID field or a Data field.
                 *   *Write Protect:* If a write is attempted on a disk where the `WPRT` input is active. The command is immediately terminated.
                 *   *Write Fault:* If the `WF` input (from drive electronics) activates during a write. The command is immediately terminated.

@@ -335,6 +335,11 @@ TEST_F(FDCNotificationTest, CommandHistoryRecordsCommandsInARing)
     _fdc->portDeviceOutMethod(0x003F, 5);     // track register
     _fdc->portDeviceOutMethod(0x007F, 20);    // data register: the SEEK target
     _fdc->portDeviceOutMethod(0x001F, 0x10);  // SEEK
+    for (int step = 0; step < 20; step++)     // past the track register update, where the interrupt would wait
+    {
+        _fdc->_time += 350;
+        _fdc->process();
+    }
     _fdc->portDeviceOutMethod(0x001F, 0xD0);  // FORCE INTERRUPT
 
     std::vector<WD1793::CommandRecord> records = _fdc->CommandHistory().Snapshot();

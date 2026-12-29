@@ -85,7 +85,7 @@ a WD1793 Type II command performs) but additionally skips any candidate sector w
 Address Mark carries a weak byte and is not "visible" on the given `revolution`
 (`isIdamVisible`). A weak IDAM is visible on 1 out of every 4 revolutions — a deterministic
 stand-in for a real drive occasionally resolving a marginal transition, chosen to land
-inside the WD1793 datasheet's own "up to 4–5 revolutions" ID-search window, so a command
+inside the WD1793's ID-search window (6 index pulses), so a command
 that keeps retrying across revolutions eventually succeeds instead of failing forever.
 
 `WD1793::locateSectorForType2` is the only caller:

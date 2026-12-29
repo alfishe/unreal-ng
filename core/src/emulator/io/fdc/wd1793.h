@@ -271,6 +271,13 @@ public:
     {
         MLOGDEBUG("DRQ asserted");
 
+        // A command that started as Type I keeps that mode when its code is overwritten: no DRQ, no Lost Data
+        if (_commandOverwritten && isType1Command(_commandRegister))
+        {
+            _drq_served = true;
+            return;
+        }
+
         _beta128status |= DRQ;
         _drq_out = true;
         // _drq_served is NOT reset here - processReadByte sets it false before
@@ -365,6 +372,23 @@ public:
 
         S_END_COMMAND,  // Command execution ends
 
+        S_STEP_START,  // SEEK / RESTORE: the track register is compared with the data register
+        S_STEP_TRACK,  // The track register has followed the step; the pulse comes in S_STEP
+        S_STEP_TRACK0,  // Stepping out at track 0: the track register is being cleared
+        S_STEP_NEXT,   // The step period after the pulse is over
+
+        S_WRITE_TRACK_REQUEST,  // WRITE TRACK asks for its first byte
+        S_WRITE_TRACK_CHECK,    // ... and ends with Lost Data when it is not there in time
+        S_WRITE_SECTOR_CHECK,   // The same for WRITE SECTOR
+
+        S_WRITE_PROTECTED,  // A write command finds the disk protected (tested after the head settle)
+
+        S_SEARCH_FAILED,  // The ID search ran out of index pulses: Seek Error / Record Not Found, command ends
+        S_RESTORE_START,  // RESTORE has shifted FF into the track register
+        S_STEP_RATE,      // 3 step timer ticks into a step: r1, then r0 in the command register (words 068, 058)
+        S_STEP_RATE_R0,   // 10 ticks: r0 (word 071)
+        S_SEARCH_NEXT,    // The ID search goes on by the command register as it is now (words 149-170)
+
         WDSTATE_MAX
     };
 
@@ -388,9 +412,18 @@ public:
             "S_WAIT_INDEX",
 
             "S_END_COMMAND",
+
+            "S_STEP_START",  "S_STEP_TRACK",  "S_STEP_TRACK0", "S_STEP_NEXT",
+
+            "S_WRITE_TRACK_REQUEST", "S_WRITE_TRACK_CHECK", "S_WRITE_SECTOR_CHECK",
+
+            "S_WRITE_PROTECTED",
+
+            "S_SEARCH_FAILED",
+            "S_RESTORE_START", "S_STEP_RATE", "S_STEP_RATE_R0", "S_SEARCH_NEXT",
         };
 
-        if (state <= sizeof(names) / sizeof(names[0]))
+        if (state < sizeof(names) / sizeof(names[0]))
         {
             result = names[state];
         }
@@ -408,6 +441,7 @@ public:
         CMD_SEEK_RATE_MASK = 0b0000'0011,
         CMD_SEEK_VERIFY = 0b0000'0100,
         CMD_SEEK_HEADLOAD = 0b0000'1000,
+        CMD_STEP_UPDATE = 0b0001'0000,  // STEP / STEP IN / STEP OUT: u, the track register follows the step
         CMD_SEEK_TRKUPD = 0b0001'0000,
         CMD_SEEK_DIR = 0b0010'0000,
 
@@ -566,6 +600,7 @@ public:
         WriteTrack,       ///< WRITE TRACK: the same for a format
         NextReadSector,   ///< multiple-sector read: the next sector
         NextWriteSector,  ///< multiple-sector write: the next sector
+        NextSearch,       ///< the next sector of a command whose code was overwritten: what follows is up to the new bits
     };
     struct FifoTag
     {
@@ -638,19 +673,13 @@ public:
     static constexpr const size_t WD93_TSTATES_TILL_MOTOR_STOP =
         Z80_FREQUENCY * WD93_REVOLUTIONS_TILL_MOTOR_STOP / FDD_RPS;
 
-    // Type1 commands (with V=1 verify flag set) wait for index address mark no more than 5 disk revolutions
-    static constexpr const size_t WD93_REVOLUTIONS_LIMIT_FOR_INDEX_MARK_SEARCH = 5;
-    static constexpr const size_t WD93_TSTATES_LIMIT_FOR_INDEX_MARK_SEARCH =
-        Z80_FREQUENCY * WD93_REVOLUTIONS_LIMIT_FOR_INDEX_MARK_SEARCH / FDD_RPS;
+    /// The ID searches (Type I verify, Type II, READ ADDRESS) give up at the 6th index pulse
+    /// (FD1793 / 1818VG93 die model, CNT = 6; the WD text says 4 revolutions, its flowcharts 5 index holes)
+    static constexpr const size_t WD93_INDEX_PULSES_LIMIT_FOR_ID_SEARCH = 6;
 
-    /// Type2 commands wait 4 disk revolutions at most to find index address mark field on disk
-    static constexpr const size_t WD93_REVOLUTIONS_LIMIT_FOR_TYPE2_INDEX_MARK_SEARCH = 4;
-    static constexpr const size_t WD93_TSTATES_LIMIT_FOR_TYPE2_INDEX_MARK_SEARCH =
-        Z80_FREQUENCY * WD93_REVOLUTIONS_LIMIT_FOR_TYPE2_INDEX_MARK_SEARCH / FDD_RPS;
-
-    /// We can do no more than 255 head steps. Normally it cannot be more than 80-83 track positioning steps. If we
-    /// reached 255 limit - FDD is broken
-    static constexpr const size_t WD93_STEPS_MAX = 255;
+    /// WD1772: the die model does not cover it, its limits are not verified
+    static constexpr const size_t WD1772_REVOLUTIONS_LIMIT_FOR_INDEX_MARK_SEARCH = 5;
+    static constexpr const size_t WD1772_REVOLUTIONS_LIMIT_FOR_TYPE2_INDEX_MARK_SEARCH = 4;
 
     /// Head settle: after the last step of a Type I command with V=1, and before a Type II/III command with E=1.
     /// Datasheet p.6: "an additional 15 milliseconds of head settling time [...] this time doubles to 30 ms for a
@@ -800,6 +829,20 @@ protected:
     // track's address marks: the search runs again at the new rate, keeping the original deadline. Not in the
     // chip's TTD blob: only a Latched machine changes the rate mid-command, and it carries these two in its own
     // blob (GetRateRetryState / RestoreRateRetry; the Sprinter's PLD blob)
+    // The command register while a command runs is not protected: the microprogram branches on the bits written last.
+    // _commandRegister stays the code the command started with (the status layout), this is the overwritten one
+    bool _commandOverwritten = false;
+    uint8_t _overwrittenCommand = 0;
+    bool _masterReset = false;  // /MR held low by the Beta 128 system register
+    // For 4 microwords after a command is written the host still reads the status and DRQ of before
+    uint64_t _oldStatusUntil = 0;
+    uint8_t _statusBeforeCommand = 0;
+    bool _drqBeforeCommand = false;
+    bool _tickAfterReset = false;  // /MR came in the second half of a step timer period (LeaveMasterReset)
+    uint16_t _stepTickOffset = 0;  // the step timer ticks at _time = this, modulo its period; only /MR moves it
+    bool _headLoadTiming = true;  // the HLT input: bit 3 of the Beta 128 system register, high without it
+    uint8_t _pendingForceInterrupt = 0;  // a D0h..DFh command that waits (ForceInterruptWaits), 0 = none
+    bool _readyFromHeadLoad = false;  // machine wiring, not chip state
     WDSTATE _rateRetryState = WDSTATE::S_IDLE;
     uint64_t _rateRetryDeadline = 0;
     // Time base in base (3.5 MHz) T-states also under a hardware CPU turbo (see updateTimeFromEmulatorState)
@@ -820,7 +863,6 @@ protected:
     int32_t _bytesToRead = 0;           // How many more bytes to read from the disk
     int32_t _bytesToWrite = 0;          // How many more bytes to write to the disk
     bool _useDeletedDataMark = false;   // True = write F8 (Deleted Data Mark), False = write FB (Normal Data Mark)
-    bool _multiSectorOverrun = false;   // True when a multiple-sector continuation ran past the last sector on the track - the command ends cleanly there (no Record Not Found)
     size_t _rawDataBufferIndex = 0;      // Current position in raw data buffer for track read/write
     uint16_t _crcAccumulator = 0xFFFF;   // CRC accumulator for track formatting operations
     DiskImage::Track* _writeTrackTarget = nullptr;  // Track being written by Write Track command (for reindexing)
@@ -1000,6 +1042,11 @@ public:
     bool SetLatchedClock(FdcClock clock, FdcDataRate rate);
     /// The chip's time keeps 3.5 MHz T-states under a hardware CPU turbo (a machine with an FDC clock of its
     /// own; the Sprinter sets it). Off by default: the frame's CPU clocks are taken as they are
+    /// The READY pin wired to HLD (Pentagon, Profi): the drive is ready while the head is loaded, so a Type I command
+    /// with h = 0 and the idle head unload make it NOT READY. Off: ready with a disk and the motor on
+    void SetReadyFromHeadLoad(bool on) { _readyFromHeadLoad = on; }
+    bool IsReadyFromHeadLoad() const { return _readyFromHeadLoad; }
+
     void SetBaseClockTimeBase(bool on) { _baseClockTimeBase = on; }
     bool IsBaseClockTimeBase() const { return _baseClockTimeBase; }
     /// The ID search a rate switch would run again (_rateRetryState, a WDSTATE; 0 = none) and its
@@ -1015,7 +1062,7 @@ public:
 
     /// The command in flight beyond the chip's TTD blob (TTDSaveState): the queued steps (by tag), where the
     /// transfer pointers point (disk track + offset into its stream; the read-track noise), the sector and
-    /// tracks in use, the byte cell and rotational delay, the multi-sector overrun, the rate-retry search.
+    /// tracks in use, the byte cell and rotational delay, a waiting Force Interrupt, the rate-retry search.
     /// Lets a restore in the middle of a command - an ID search, a sector half read - continue on the same
     /// byte. Separate from the blob, whose 254-byte layout is shared by every Beta machine's recordings
     /// (debugger/ttd/ttdwd1793context.h). Load it after TTDLoadState (which empties the queue)
@@ -1051,6 +1098,8 @@ public:
     static const char* ClockPolicyName(FdcClockPolicy policy);
     /// Step period in T-states for r1r0 at the current clock (6/12/20/30 ms at 1 MHz, 3/6/10/15 ms at 2 MHz)
     size_t StepPeriodTStates(uint8_t rateIndex) const;
+    /// ... in ticks of the step timer: 3, 6, 10, 15
+    size_t StepPeriodTicks() const { return STEP_TIMINGS_MS_1MHZ[LiveCommand() & 0b0000'0011] / 2; }
     /// Head settle in T-states at the current clock (30 ms at 1 MHz, 15 ms at 2 MHz)
     size_t HeadSettleTStates() const;
     /// endregion </Controller clock and data rate>
@@ -1129,6 +1178,9 @@ protected:
     void retrySearchAtNewRate();
     /// Delay until the end of a not-found ID search: `full` normally; on a rate retry the rest of the first deadline
     size_t notFoundDelay(WDSTATE search, size_t full);
+
+    /// T-states from now until the given ID search gives up
+    size_t SearchTimeoutTStates(WDSTATE search) const;
     void processFDDMotorState();
     void processFDDIndexStrobe();
     void prolongFDDMotorRotation();
@@ -1185,10 +1237,9 @@ protected:
     void startType3Command();
     void endCommand();
 
-    void type1CommandVerify();
+    void type1CommandVerify(size_t words);
 
-    /// Issue a step pulse and schedule the head movement one step period later (turbo VG switches the clock here)
-    void ScheduleStep();
+
     /// Type II/III: continue to nextState, after the head settle delay when E=1
     void ContinueAfterHeadSettle(WDSTATE nextState);
 
@@ -1196,6 +1247,26 @@ protected:
     std::vector<uint8_t> _readTrackNoise;
     static uint32_t NoiseSeed(size_t cylinder, uint8_t side);
     void FillReadTrackNoise(uint32_t seed, size_t length);
+    /// READ TRACK: the bytes the chip assembles in one revolution and the channel cell each one is ready at. Rebuilt
+    /// from the track by a TTD restore
+    std::vector<uint8_t> _readTrackStream;
+    std::vector<uint32_t> _readTrackCells;
+    void BuildReadTrackStream(const DiskImage::Track& track);
+    bool IsReadTrackStream() const
+    {
+        return _rawDataBuffer && !_readTrackStream.empty() && _lastDecodedCmd == WD_CMD_READ_TRACK &&
+               _rawDataBuffer >= _readTrackStream.data() &&
+               _rawDataBuffer <= _readTrackStream.data() + _readTrackStream.size();
+    }
+    /// T-states left of the revolution a track command runs in; 0 when it is just over
+    size_t UntilRevolutionEnd() const
+    {
+        const size_t left = DISK_ROTATION_PERIOD_TSTATES - _time % DISK_ROTATION_PERIOD_TSTATES;
+        return left < DISK_ROTATION_PERIOD_TSTATES / 2 ? left : 0;
+    }
+    /// T-states until the given byte of the stream is ready (past its end: until the index pulse)
+    size_t ReadTrackDelay(size_t index) const;
+    static constexpr size_t READ_TRACK_DRQ_TSTATES = 10;  // from the last cell of a byte to its DRQ (die model: 3 us)
     uint32_t _readTrackNoiseSeed = 0;  ///< the seed of _readTrackNoise (a TTD restore regenerates it)
 
     /// A queued command step from its tag (FifoKind); the drive by index, and back
@@ -1244,6 +1315,41 @@ protected:
         return DISK_ROTATION_PERIOD_TSTATES / bytes;
     }
 
+    /// The byte time of the controller itself (writes, no track under a separator): 32 us MFM / 64 us FM at 1 MHz
+    size_t ControllerByteTStates() const
+    {
+        const size_t mfm = _fdcClock == FdcClock::Clock2MHz ? WD93_TSTATES_PER_FDC_BYTE / 2 : WD93_TSTATES_PER_FDC_BYTE;
+        return isDoubleDensity() ? mfm : 2 * mfm;
+    }
+
+    /// WRITE SECTOR, in bytes (FD1793 die model): the DRQ from the ID address mark (4 ID bytes, 2 CRC, 2 of the gap),
+    /// the check of the first byte after it, the first data byte after the check
+    static constexpr size_t WRITE_TRACK_REQUEST_WORDS = 18;  // WRITE TRACK: from the end of the settle to its first DRQ
+    static constexpr size_t WRITE_REQUEST_BYTES = 1 + 6 + 2;
+    static constexpr size_t WRITE_CHECK_BYTES = 8;
+    static constexpr size_t WRITE_CHECK_TO_DATA_BYTES = 28;
+
+    /// Duration of microwords (4 CLK in MFM, 8 in FM): the microprogram's own time. The WD1772 has another program
+    size_t MicrowordsTStates(size_t words) const
+    {
+        return Is1772() ? 0 : words * (ControllerByteTStates() / 8);
+    }
+
+    /// The step timer: a free running tick every 2 ms at 1 MHz, the microprogram counts ticks. T-states from now until
+    /// the given number of ticks has passed, counted from `after` T-states ahead
+    size_t StepTicksTStates(size_t ticks, size_t after = 0) const
+    {
+        const size_t period = _fdcClock == FdcClock::Clock2MHz ? STEP_TICK_TSTATES_1MHZ / 2 : STEP_TICK_TSTATES_1MHZ;
+        // + 1: a delay runs out a T-state early (transitionFSMWithDelay), and at that T-state the tick is still to come:
+        // the next wait would count it once more
+        return after + period - (_time + period - _stepTickOffset % period + after) % period + (ticks - 1) * period + 1;
+    }
+    static constexpr size_t STEP_TICK_TSTATES_1MHZ = 2 * TSTATES_PER_MS;
+    static constexpr size_t HEAD_SETTLE_TICKS = 15;
+
+    /// The ID search needs this much of the preamble and sync before an ID address mark to see it
+    size_t IdSearchLeadBytes() const { return Is1772() ? 0 : (isDoubleDensity() ? 8 : 3); }
+
     /// Fast disk loading armed (feature on, TR-DOS paged in): FDC timing is compressed
     bool isFastDiskArmed() const;
 
@@ -1259,6 +1365,10 @@ protected:
         switch (nextState)
         {
             case WDSTATE::S_STEP:
+            case WDSTATE::S_STEP_START:
+            case WDSTATE::S_STEP_TRACK:
+            case WDSTATE::S_STEP_TRACK0:
+            case WDSTATE::S_STEP_NEXT:
                 return authentic < FAST_STEP_TSTATES ? authentic : FAST_STEP_TSTATES;
             case WDSTATE::S_VERIFY:
                 return 1;
@@ -1279,9 +1389,35 @@ protected:
             // Rotation teleport (UnrealSpeccy find_marker / Xpeccy+ turbo): sector served in ~100 T-states
             return 100;
         }
-        const size_t head = headByteOffset(track);
-        const size_t bytes = track.bytesUntil(sector, head) + (sector.hasData ? (sector.dataOffset - sector.idamOffset) : 0);
-        return bytes * byteCellTStates(track);
+        const size_t bytes = BytesToId(track, sector) + (sector.hasData ? (sector.dataOffset - sector.idamOffset) : 0);
+        return bytes * byteCellTStates(track) + ByteAngleTStates(track);
+    }
+
+    /// Bytes until the ID address mark of the sector, a whole revolution more when its preamble is already past
+    size_t BytesToId(const DiskImage::Track& track, const DiskImage::Sector& sector) const
+    {
+        const size_t bytes = track.bytesUntil(sector, headByteOffset(track));
+        return bytes < IdSearchLeadBytes() ? bytes + track.rawSize() : bytes;
+    }
+
+    /// Correction of a delay counted in whole bytes from the byte under the head: the part of it already past, and the
+    /// microwords from the end of the last byte to the action
+    int64_t ByteAngleTStates(const DiskImage::Track& track) const
+    {
+        if (Is1772())
+            return 0;
+        return static_cast<int64_t>(MicrowordsTStates(4)) -
+               static_cast<int64_t>(_time % DISK_ROTATION_PERIOD_TSTATES % byteCellTStates(track));
+    }
+
+    /// T-states until a WRITE SECTOR on this sector raises its first DRQ
+    size_t RotationalDelayToWriteRequest(const DiskImage::Track& track, const DiskImage::Sector& sector) const
+    {
+        if (isFastDiskArmed())
+            return 100;
+        if (Is1772())
+            return rotationalDelayToData(track, sector);
+        return (BytesToId(track, sector) + WRITE_REQUEST_BYTES) * byteCellTStates(track) + ByteAngleTStates(track);
     }
 
     /// Head position on the track (stream offset) derived from the disk rotation phase
@@ -1310,6 +1446,45 @@ protected:
     void processWriteCRC();
     void processWaitIndex();
     void processEndCommand();
+    void processStepStart();
+    /// The bits the microprogram branches on now
+    uint8_t LiveCommand() const { return _commandOverwritten ? _overwrittenCommand : _commandRegister; }
+    /// A command written while another one runs: it does not start, its bits steer the running one
+    void OverwriteCommand(uint8_t value);
+    /// Words 023-027 and 161: what an ID search is for, by the command register as it is now
+    /// @param settled right after the head settle, where READ / WRITE TRACK and the write protect are still tested
+    void DispatchSearch(bool settled = true);
+    void BeginSectorWrite();
+    void BeginTrackWrite();
+    /// /MR low: the chip stops where it is; high again: it runs RESTORE at the slowest rate
+    void EnterMasterReset();
+    void LeaveMasterReset();
+    /// The chip is in microwords that take no interrupt: a Force Interrupt written now waits
+    bool ForceInterruptWaits() const;
+    /// ... and acts once they are over
+    void TakePendingForceInterrupt();
+    void RestartIntrq();
+    void processStepTrack();
+    void processStepTrack0();
+    /// The track register as a read finds it, in the middle of its serial increment too
+    uint8_t TrackRegisterSeen(int64_t ahead = 0) const;  // as it will be that many microwords later
+    /// The same for the sector register between two sectors of a multiple-sector command
+    uint8_t SectorRegisterSeen() const;
+    /// The chip's +1 / -1 of the track and sector registers, after the given number of its microwords
+    uint8_t SerialIncrement(uint8_t value, bool up, int words = SERIAL_INCREMENT_WORDS) const;
+    static constexpr int SERIAL_INCREMENT_WORDS = 64;
+    void processWriteProtected();
+    void processStepNext();
+    void processWriteTrackRequest();
+    /// T-states until the next byte of WRITE TRACK is due
+    size_t WriteTrackDelay() const;
+    void processWriteTrackCheck();
+    void processWriteSectorCheck();
+    void processSearchFailed();
+    void ProcessRestoreStart();
+    void ProcessStepRate();
+    void ProcessStepRateR0();
+    void ProcessSearchNext();
 
     /// @brief Check if there are more actions in the FIFO queue
     bool hasMoreFIFOActions()
@@ -1431,7 +1606,10 @@ protected:
     {
         uint8_t result = _dataRegister;
 
-        _drq_served = true;
+        // The read clears DRQ, but a write command still has no byte (the write_ready flip-flop of the die model)
+        if (Is1772() || (_lastDecodedCmd != WD_CMD_WRITE_SECTOR && _lastDecodedCmd != WD_CMD_WRITE_TRACK))
+            _drq_served = true;
+        _drqBeforeCommand = false;
         clearDrq();
 
         return result;
@@ -1444,6 +1622,7 @@ protected:
         // If we're on Read or Write operation and data was requested by asserting DRQ - we need to mark that request
         // fulfilled
         _drq_served = true;
+        _drqBeforeCommand = false;
         clearDrq();
     }
 

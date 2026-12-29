@@ -170,7 +170,7 @@ protected:
         EnableTRDOSMode();
 
         WD1793* fdc = _context->pBetaDisk;
-        fdc->portDeviceOutMethod(0xFF, 0x04);  // Reset off, drive A, side 0, MFM
+        fdc->portDeviceOutMethod(0xFF, 0x0C);  // Reset off, HLT on, drive A, side 0, MFM
         fdc->portDeviceOutMethod(0x1F, 0x08);  // Restore
         RunUntilNotBusy(fdc);
         fdc->portDeviceOutMethod(0x7F, track);
@@ -204,7 +204,10 @@ protected:
 
     void RunUntilNotBusy(WD1793* fdc)
     {
-        // Advance emulated time without executing code
+        // Advance emulated time without executing code. BUSY shows 16 us after the command
+        _z80->t += 64;
+        fdc->process();
+        AdvanceFrameIfNeeded();
         for (int i = 0; i < 2'000'000 && (fdc->portDeviceInMethod(0x1F) & 0x01); i++)
         {
             _z80->t += 16;

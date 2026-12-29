@@ -521,6 +521,14 @@ void ZXPolyGroup::CopyMasterState()
             target->second->TTDLoadState(blob.data());
         }
 
+        // The disk controller's command in flight, its input lines and the phase of its step timer
+        if (master->pBetaDisk && slave->pBetaDisk)
+        {
+            blob.resize(WD1793::kTransferContextSize);
+            master->pBetaDisk->SaveTransferContext(blob.data());
+            slave->pBetaDisk->LoadTransferContext(blob.data());
+        }
+
         // Paging latches and the TR-DOS session, then remap the banks
         EmulatorState& to = slave->emulatorState;
         const EmulatorState& from = master->emulatorState;

@@ -398,8 +398,8 @@ TEST_F(WD1793_WriteCommands_Test, WriteTrack_Buffer_Overflow_Protected)
         }
     }
 
-    // Command should complete at exactly 6250 bytes (not more)
-    EXPECT_EQ(bytesWritten, DiskImage::RawTrack::RAW_TRACK_SIZE) << "Should write exactly 6250 bytes";
+    // The chip asks for one byte more than it writes: the index pulse ends the command first (FD1793 die model)
+    EXPECT_EQ(bytesWritten, DiskImage::RawTrack::RAW_TRACK_SIZE + 1);
 }
 
 /// endregion </processWriteTrack Tests>
