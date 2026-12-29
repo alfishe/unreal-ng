@@ -58,12 +58,12 @@ If the command `0xD0` is issued (all interrupt condition flags are 0), it has a 
 ## Emulation Considerations
 
 *   The emulator must allow writing to the Command Register even when its internal BUSY state is true, *if* the command is Type IV.
-*   If a command is active, the emulator must halt its execution immediately upon receiving Force Interrupt.
+*   If a command is active, the emulator must halt it at the next microword that takes an interrupt: some do not (the track register update, the ID and CRC bytes, the preamble of a write), see [the die model](WD1793_Timeouts.md#the-die-model).
 *   Update the BUSY state correctly (cleared unless setting up conditional interrupts while idle).
 *   Implement the interrupt generation logic:
     *   Immediate trigger for `I3=1`.
     *   No trigger for `0xD0`.
-    *   Edge detection on emulated /READY and /IP lines if `I0`, `I1`, or `I2` are set. These conditional interrupt flags should persist until overwritten by a non-Type IV command.
+    *   Edge detection on emulated READY and /IP lines if `I0`, `I1`, or `I2` are set. These conditional interrupt flags should persist until overwritten by a non-Type IV command.
 *   Handle Status Register updates carefully, preserving the state at termination if BUSY was active, or reflecting current state if issued while idle.
 
 This note from the WD1793 datasheet regarding the **Force Interrupt command (Type IV)** is a bit nuanced and describes a specific behavior when no interrupt conditions are actually selected. Let's break it down:
@@ -115,4 +115,4 @@ Some implementations suggest:
     *   If FDC was idle, update status bits S1-S7 to reflect Type I context.
     *   **Assert INTRQ immediately.**
 
-For most emulators, having Status Read / Command Write clear the FDC's internal INTRQ state is sufficient unless extremely cycle-accurate behavior is required.
+On the die the `I3` condition is not a latch of its own: it holds as long as the `D8`-`DF` code sits in the Command Register, so a Status Read does not clear INTRQ, and the next command's write sets it once more. unreal-ng follows that ([the die model](WD1793_Timeouts.md#the-die-model)).

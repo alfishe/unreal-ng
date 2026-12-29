@@ -128,7 +128,7 @@ Feature registration, CLI/WebAPI/Qt surfaces from r1 stay as they are.
 
 1. **Arming**: armed with bundled `trdos.rom`, `trdos503.rom`, `trdos504t.rom`; disarmed when feature off, TR-DOS not paged, bank 0 RAM, or `INI` bytes absent.
 2. **Drain correctness**: single-sector read via trap produces bytes identical to a non-trapped read; `HL`, `B`, `PC` correct; FDC ends with INTRQ set, no lost-data, correct status.
-3. **Multi-sector**: `CMD_MULTIPLE` read across a track through the trap; overrun-at-end-of-track behaviour unchanged.
+3. **Multi-sector**: `CMD_MULTIPLE` read across a track through the trap; at the end of the track the command ends with Record Not Found, as on the chip ([die model](../2026-12-28-wd1793-die-model/README.md)).
 4. **Differential timing**: same `LOAD` armed vs. disarmed — identical memory result, armed completes in a small fraction of frames.
 5. **Late reader**: a loader that starts reading DRQ after a delay less than one revolution gets no lost-data when armed.
 6. **BUSY window / E flag**: after a command, BUSY is observable; E=1 command still takes ~15 ms.

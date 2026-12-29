@@ -4,7 +4,7 @@
 
 The WD179X family of controllers accepts eleven distinct commands, categorized into four types based on their primary function. Understanding these commands, their parameters, and their expected behavior is crucial for interfacing with the chip or emulating its functionality.
 
-Commands are issued by writing a specific command byte to the **Command Register** (when `A1=0, A0=0, /CS=0, /WE=0`). Commands should generally only be loaded when the **BUSY** status bit (Status Register Bit 0) is clear (0), indicating the controller is idle. The only exception is the **Force Interrupt** command (Type IV), which can be issued at any time.
+Commands are issued by writing a specific command byte to the **Command Register** (when `A1=0, A0=0, /CS=0, /WE=0`). Commands should generally only be loaded when the **BUSY** status bit (Status Register Bit 0) is clear (0), indicating the controller is idle. The only exception is the **Force Interrupt** command (Type IV), which can be issued at any time. What a command written while BUSY does to the running one: [the die model](WD1793_Timeouts.md#the-die-model).
 
 ## Command Execution Flow
 

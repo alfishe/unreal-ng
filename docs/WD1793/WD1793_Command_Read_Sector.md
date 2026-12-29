@@ -28,7 +28,7 @@ The Read Sector command locates a specific sector on the disk based on its ID fi
 1.  **Initiation:**
     *   Host CPU pre-loads the **Sector Register** with the target sector number.
     *   Host writes the Read Sector command byte to the Command Register.
-    *   Controller samples the **/READY** input. If inactive (high), sets **NOT READY** (S7) and terminates with an interrupt.
+    *   Controller samples the **READY** input. If inactive (low), sets **NOT READY** (S7) and terminates with an interrupt.
     *   If ready, controller sets **BUSY** (S0=1).
     *   Controller asserts `HLD` (Head Load) output.
     *   If `E=1`, waits 15ms/30ms settling delay.
@@ -45,7 +45,7 @@ The Read Sector command locates a specific sector on the disk based on its ID fi
     *   **Mismatch/Error:** If any comparison fails or ID CRC is bad:
         *   If CRC error, sets **CRC ERROR** (S3) temporarily.
         *   Continues searching for the next IDAM.
-    *   **Timeout:** If a matching, valid ID field is not found within up to 5 index pulses (~1 second @ 300 RPM), sets **RECORD NOT FOUND** (S4) and terminates with an interrupt.
+    *   **Timeout:** If a matching, valid ID field is not found by the 6th index pulse (1.0 - 1.2 s at 300 rpm), sets **RECORD NOT FOUND** (S4) and terminates with an interrupt.
 
 3.  **Data Field Search:**
     *   Once a matching, valid ID field is found, the controller looks for the subsequent Data Address Mark (DAM - `FB` for normal, `F8` for deleted).
@@ -73,18 +73,16 @@ The Read Sector command locates a specific sector on the disk based on its ID fi
         *   Updates Status Register (S0-S7) with final status.
     *   **Multiple Sector (`m=1`):**
         *   Controller increments its internal **Sector Register**.
-        *   If the Sector Register exceeds the maximum expected sectors per track (implicitly known or requires careful host management), sets **RECORD NOT FOUND** (S4) and terminates.
-        *   Otherwise, loops back to Step 2 (ID Field Search) to find the *next* sector automatically.
+        *   The controller does not know how many sectors a track has: it loops back to Step 2 (ID Field Search) to find the *next* sector automatically, and the first number that is not on the track ends the command with **RECORD NOT FOUND** (S4) at the 6th index pulse, the Sector Register at that number.
         *   The command only terminates (clears BUSY, asserts /INTRQ) when:
             *   An error occurs (RNF, CRC Error, Lost Data).
-            *   The Sector Register wraps around or reaches a limit.
             *   A **Force Interrupt** (Type IV) command is received.
 
 ## Status Register (Read Sector Completion)
 
 | Bit | Name            | Meaning After Read Sector Command                                     |
 | :-: | :-------------- | :-------------------------------------------------------------------- |
-| 7   | NOT READY       | Drive not ready (/READY input high or MR active).                     |
+| 7   | NOT READY       | Drive not ready (READY input low or MR active).                     |
 | 6   | WRITE PROTECT   | (Not typically relevant for read, reflects /WPRT input).              |
 | 5   | RECORD TYPE     | Reflects the Data Address Mark found: 1 = Deleted Data Mark (F8), 0 = Normal Data Mark (FB). |
 | 4   | RECORD NOT FOUND| Matching ID field or subsequent DAM not found within timeout.         |
@@ -154,7 +152,7 @@ Once the FDC believes it's on the correct physical track and the head is settled
             *   **Sector Match:** If Track, Head, and Sector numbers all match the command parameters, and ID CRC was OK, the FDC has found the correct sector's ID.
 
 5.  **Record Not Found Timeout:**
-    *   If the FDC searches the entire track (detects one full revolution by seeing the Index Pulse again) without finding an ID field matching the commanded sector (with a good ID CRC), it sets the **Record Not Found** (or "RNF") status bit and terminates the command.
+    *   If no ID field matches the commanded sector (with a good ID CRC) by the 6th index pulse, it sets the **Record Not Found** (or "RNF") status bit and terminates the command.
     *   **Track Bytes:** This covers scanning all ~6250 MFM bytes of a track.
 
 **Phase 3: Data Field Read**
@@ -238,6 +236,6 @@ The FDC operates as a state machine, reacting to patterns (Sync, AM) in the inco
 *   Model the byte transfer timing (~32/64µs per byte).
 *   Implement the DRQ signal/status bit logic.
 *   Detect host read timing: If the emulator's Data Register is read *after* the next byte should have arrived, set LOST DATA.
-*   Handle the 5-revolution timeout for ID search and the byte-window timeout for DAM search.
+*   Handle the timeout of the ID search (the 6th index pulse, see [the die model](WD1793_Timeouts.md#the-die-model)) and the byte-window timeout for DAM search.
 *   Implement multi-sector logic (`m=1`) by incrementing the Sector Register and looping.
 *   Accurately update all status bits upon termination.

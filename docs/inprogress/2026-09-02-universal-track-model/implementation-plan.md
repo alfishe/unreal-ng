@@ -30,7 +30,8 @@ the work is done on one branch and verified as a whole.
 ## Phase 2 — Controller fidelity (follow-up)
 
 * Rotational position in `FDD` (`headByteOffset()`), position-aware `processSearchID()`, READ ADDRESS returns the
-  next ID under the head, RNF after 5 revolutions.
+  next ID under the head, RNF after 5 revolutions (the 6th index pulse since the
+  [die model](../2026-12-28-wd1793-die-model/README.md)).
 * Side/cylinder compare flags of Type II commands.
 * FM (DDEN) read/write path, byte-cell timing from `rawSize()`.
 * Lost-data and overrun behaviour with variable sector sizes.

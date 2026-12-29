@@ -98,7 +98,7 @@ The following table describes the meaning of the Status Register bits after the 
 
 | Bit | Name            | Meaning After Write Track Command                                                                                                                                                     |
 | :-: | :-------------- |:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| 7   | NOT READY       | Drive not ready (/READY high or MR active) - checked at command start.                                                                                                                |
+| 7   | NOT READY       | Drive not ready (READY low or MR active) - checked at command start.                                                                                                                |
 | 6   | WRITE PROTECT   | Disk write protected (/WPRT low) - checked at command start.                                                                                                                          |
 | 5   | WRITE FAULT     | Optional drive fault signal (/WF input low) detected during write phase.                                                                                                              |
 | 4   | RECORD NOT FOUND| Not used by Write Track. Always 0.                                                                                                                                                    |
@@ -138,21 +138,20 @@ The following table describes the meaning of the Status Register bits after the 
 
 ### How unreal-ng handles Lost Data and density
 
-unreal-ng follows the datasheet text (p.14): "If the DR has not been loaded by the time the index pulse
-is encountered the operation is terminated [...] If a byte is not present in the DR when needed, a byte
-of zeros is substituted."
+unreal-ng follows the chip's microcode ([the die model](WD1793_Timeouts.md#the-die-model)), which agrees with the
+datasheet's flowchart and not with its text (p.14: "If the DR has not been loaded by the time the index pulse is
+encountered the operation is terminated"). The WD1772 variant keeps the text's rule.
 
-*   **First byte:** DRQ goes up when the command is accepted. When the index pulse arrives and the host
-    still has not loaded the Data Register, the command ends at once with LOST DATA, BUSY cleared and INTRQ.
-    Nothing is written.
+*   **First byte:** DRQ goes up after the head settle. The host has 3 byte times (96 us in MFM) to load the Data
+    Register; if it has not, the command ends with LOST DATA, BUSY cleared and INTRQ. Nothing is written. Then the
+    controller waits for the index pulse.
 *   **Later bytes:** when a byte is due and the Data Register was not reloaded, `0x00` is written to the
     track (as plain data: a missed byte is never read as a format control byte such as `F5`/`F7`), LOST
     DATA is set, DRQ stays up and writing continues until the next index pulse.
 *   **Worked example:** a formatter feeds 6250 bytes but stalls for 300 T-states (about 2.7 byte times at
     112 T per byte) in the middle of the track. The two byte cells that pass without data are written as
     `00 00`, status bit 2 is set at the end, and the track is still complete from index to index.
-*   **E = 1** adds the head settle delay (30 ms at 1 MHz, 15 ms at 2 MHz) before the controller starts
-    waiting for the index pulse.
+*   **E = 1** adds the head settle delay (30 ms at 1 MHz, 15 ms at 2 MHz) before that first DRQ.
 *   **Density of the written track:** the controller writes at the rate of its own clock (250 kbit/s at
     1 MHz, 500 kbit/s at 2 MHz). When the track under the head was recorded in the other encoding or at the
     other rate, it is replaced by a blank track of the nominal length for the new format (6250 bytes MFM DD,

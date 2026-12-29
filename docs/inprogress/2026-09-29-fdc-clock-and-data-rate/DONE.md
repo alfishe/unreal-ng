@@ -3,6 +3,10 @@
 **Status:** complete. The WD1793 model landed on master; the remaining work belongs to other rows
 and is listed under Follow-ups with the place that tracks it.
 
+> **Updated 2026-12-28** by the [WD1793 die model](../2026-12-28-wd1793-die-model/README.md): one search limit for every command (the 6th index pulse),
+> step times and the settle counted in ticks of a free-running 2 ms timer (so up to 2 ms short), the first byte of WRITE
+> TRACK due 3 byte times after its DRQ. The clock policies and the data-rate rules below are unchanged.
+
 ## What landed
 
 Commits `64756638` (model) and `f304dde1` (TTD fixture corpus and CI gate re-recorded):

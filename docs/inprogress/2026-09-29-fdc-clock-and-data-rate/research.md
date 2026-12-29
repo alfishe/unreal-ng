@@ -156,7 +156,7 @@ What that means at each speed:
 | Step pulse width | 4 µs (MFM) | 2 µs (MFM) | yes, but irrelevant to software |
 | Write bit rate (MFM) | 250 kbit/s | 500 kbit/s | **yes** [DS p.7, p.19] |
 | Read bit rate | whatever the separator delivers | same | **no** (external RCLK) [DS p.7] |
-| Timeouts counted in index pulses (RNF after 4-5 revolutions, head unload after 15 revolutions) | revolutions | revolutions | no, they depend on rpm |
+| Timeouts counted in index pulses (RNF at the 6th pulse by the [die model](../2026-12-28-wd1793-die-model/README.md), 4-5 in the datasheet; head unload after 15) | revolutions | revolutions | no, they depend on rpm |
 | Data address mark window (bytes after the ID CRC) | bytes | bytes | no, counted in bit cells from RCLK |
 
 Worked example, seek over 40 tracks with r1r0=00 and verify on:

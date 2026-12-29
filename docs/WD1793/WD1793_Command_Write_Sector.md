@@ -76,7 +76,7 @@ Once the FDC believes it's on the correct physical track and the head is settled
         *   **Sector Match:** If T, H, S match and ID CRC OK, the FDC has found the correct sector's ID field. It now knows where to start writing the data field.
 
 5.  **Record Not Found Timeout:**
-    *   If a full revolution occurs without finding the matching ID field (with good ID CRC) -> **Record Not Found** (RNF) status, terminates command.
+    *   If the matching ID field (with good ID CRC) is not found by the 6th index pulse -> **Record Not Found** (RNF) status, terminates command.
     *   **Track Bytes:** Scanned all ~6250 MFM bytes of the track.
 
 **Phase 3: Data Field Write (This is where it significantly differs from Read Sector)**
@@ -177,7 +177,7 @@ The "Write Sector" command is a delicate dance of first finding the right spot b
 1.  **Initiation:**
     *   Host CPU pre-loads the **Sector Register** with the target sector number.
     *   Host writes the Write Sector command byte to the Command Register.
-    *   Controller samples **/READY** input. If inactive, sets **NOT READY** (S7) and terminates.
+    *   Controller samples the **READY** input. If inactive (low), sets **NOT READY** (S7) and terminates.
     *   Controller samples **/WPRT** (Write Protect) input. If active (low), sets **WRITE PROTECT** (S6) and terminates.
     *   If ready and not protected, controller sets **BUSY** (S0=1).
     *   Asserts `HLD` (Head Load) output.
@@ -195,12 +195,11 @@ The "Write Sector" command is a delicate dance of first finding the right spot b
     *   **Mismatch/Error:** If any comparison fails or ID CRC is bad:
         *   If CRC error, sets **CRC ERROR** (S3) temporarily.
         *   Continues searching for the next IDAM.
-    *   **Timeout:** If a matching, valid ID field is not found within 5 index pulses (revolutions), sets **RECORD NOT FOUND** (S4) and terminates.
+    *   **Timeout:** If a matching, valid ID field is not found by the 6th index pulse, sets **RECORD NOT FOUND** (S4) and terminates.
 
 3.  **First DRQ (Data Request) & Write Gate Precondition:**
-    *   After finding a valid, matching ID field, the controller waits for a specific gap time (sync gap). In MFM, this is nominally 22 byte times after the ID CRC; in FM, 11 byte times.
-    *   At the end of this gap time, the controller asserts **DRQ** (Data Request signal and Status Bit 1), demanding the *first* data byte from the host.
-    *   **Critical Timing:** The host *must* write the first data byte to the controller's **Data Register** before the physical position for the start of the data field preamble passes under the head. This deadline is crucial.
+    *   After finding a valid, matching ID field, the controller lets 2 bytes pass and asserts **DRQ** (Data Request signal and Status Bit 1), demanding the *first* data byte from the host.
+    *   **Critical Timing:** The host *must* write the first data byte to the controller's **Data Register** before the physical position for the start of the data field preamble passes under the head: 8 byte times after the DRQ the controller checks it. The data field starts 22 byte times after the ID CRC in MFM, 11 in FM.
     *   **Write Gate Interlock:** The `WG` (Write Gate) output signal, which enables write current in the drive, will *only* be asserted if this first DRQ is serviced by the host in time.
 
 4.  **Write Operation (If first DRQ serviced):**
@@ -247,7 +246,7 @@ The "Write Sector" command is a delicate dance of first finding the right spot b
 
 | Bit | Name            | Meaning After Write Sector Command                                     |
 | :-: | :-------------- | :--------------------------------------------------------------------- |
-| 7   | NOT READY       | Drive not ready (/READY high or MR active).                            |
+| 7   | NOT READY       | Drive not ready (READY low or MR active).                            |
 | 6   | WRITE PROTECT   | Disk write protected (/WPRT low) - checked at command start.          |
 | 5   | WRITE FAULT     | Optional drive fault signal (/WF input low) detected during write.     |
 | 4   | RECORD NOT FOUND| Matching ID field not found within timeout.                           |
@@ -323,7 +322,7 @@ Once the FDC believes it's on the correct physical track and the head has settle
             *   **Sector Match:** If the Track, Head, and Sector numbers all match the command parameters, and the ID CRC was OK, the FDC has successfully located the ID field of the target sector. **Crucially, it now knows the Sector Size Code for this specific sector and will use it to determine how many data bytes to expect from the host.**
 
 5.  **Record Not Found Timeout:**
-    *   If the FDC searches the entire track (detects one full revolution by seeing the Index Pulse again) without finding an ID field that matches the commanded sector (and has a good ID CRC), it sets the **Record Not Found** (or "RNF") status bit and terminates the command.
+    *   If no ID field matches the commanded sector (and has a good ID CRC) by the 6th index pulse, it sets the **Record Not Found** (or "RNF") status bit and terminates the command.
     *   **Track Bytes:** This involves scanning all approximately 6250 MFM bytes of a standard track.
 
 **Phase 3: Data Field Write**
@@ -406,7 +405,7 @@ Once the correct sector ID is found and verified:
 *   **Bit 5 - Head Loaded:** Indicates the head is loaded onto the disk surface.
 *   **Bit 4 - Seek Error / (Type I: Record Not Found):**
     *   After Seek/Step: The seek operation failed (couldn't verify being on the correct track).
-    *   After "Write Sector" (during ID search phase): The FDC could not find the ID field of the requested sector after a full track revolution.
+    *   After "Write Sector" (during ID search phase): The FDC could not find the ID field of the requested sector by the 6th index pulse.
 *   **Bit 3 - CRC Error:** *During the ID field search phase only*, an error was detected in the ID field's CRC read from the disk. (This bit is not set for any issues related to the data field being *written*, as the FDC generates that CRC itself).
 *   **Bit 2 - Lost Data:** The host CPU did not supply a data byte to the FDC's Data Register via DRQ in time during the data writing phase.
 *   **Bit 1 - DRQ (Data Request):**

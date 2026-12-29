@@ -11,6 +11,8 @@
   and reference-data cases; suites in `core/tests/emulator/io/fdc/`.
 
 ## Follow-ups
+- The chip's behaviour was later checked against the RTL of the reverse engineered die and corrected:
+  [2026-12-28-wd1793-die-model](../2026-12-28-wd1793-die-model/README.md). `test-matrix.md` is the state of 2026-01-24.
 - The "non-standard track layouts" half of the modernization plan was superseded by
   [2026-09-02-universal-track-model](../2026-09-02-universal-track-model/) (TODO: HFE/SCP only);
   DiskManager/save-modes/heatmaps remain in [../PLAN.md](../PLAN.md) #30.

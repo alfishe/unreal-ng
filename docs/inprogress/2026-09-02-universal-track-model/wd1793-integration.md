@@ -13,7 +13,7 @@
   (`headByteOffset()`), so duplicates resolve like on hardware. A bad ID CRC yields CRC ERROR + RNF; an ID without a
   data field yields RNF. `_sectorSize` and the byte count come from the matched sector (128..1024).
 * Multi-sector (m flag) always queues the next sector number; the first number that is not on the track ends the
-  command with RNF (datasheet), instead of the old hard-coded `< 15` bound. Verified by
+  command with RNF (datasheet; a clean end for TR-DOS 5.04T replaced it for a while, RNF is back since 2026-12-28), instead of the old hard-coded `< 15` bound. Verified by
   `WD1793_UniversalTrack_Test.ReadSector_Multi_StopsAtFirstMissingNumber` (9 × 512 track, read 7..9 then RNF).
 * WRITE SECTOR writes the data mark selected by a0 (F8 / FB), regenerates the data CRC and marks the sector dirty.
 * READ TRACK / WRITE TRACK use `rawData()` / `rawSize()`; WRITE TRACK records clock marks for F5 → A1 and F6 → C2,
@@ -21,11 +21,11 @@
   compensated), rebuilds the index with `reindex()` and calls `markRawTrackDirty()`.
 * READ ADDRESS returns the next ID field under the head (`Track::nextSector(headByteOffset())`), charges the byte
   cells up to that ID field as delay, transfers C H R N CRC1 CRC2, copies the cylinder into the sector register and
-  sets CRC ERROR when the ID CRC is bad; an unformatted track ends with RNF after 5 revolutions.
+  sets CRC ERROR when the ID CRC is bad; an unformatted track ends with RNF at the 6th index pulse (5 revolutions until 2026-12-28).
 * Rotational latency is charged for Type II commands as well (2026-09-04): `rotationalDelayToData()` = bytes from
   the head position to the data field of the matched sector × byte cell, applied before the first DRQ of READ /
-  WRITE SECTOR and before each multi-sector continuation; Record Not Found terminates only after 4 index pulses
-  (`WD93_REVOLUTIONS_LIMIT_FOR_TYPE2_INDEX_MARK_SEARCH`). `FSM_CMD_Read_Sector*` / `Write_Sector*` timing
+  WRITE SECTOR and before each multi-sector continuation; Record Not Found terminates at the 6th index pulse
+  (`WD93_INDEX_PULSES_LIMIT_FOR_ID_SEARCH`; 4 until the [die model](../2026-12-28-wd1793-die-model/README.md) of 2026-12-28). `FSM_CMD_Read_Sector*` / `Write_Sector*` timing
   expectations now include `dataOffset` byte cells; `WD1793_UniversalTrack_Test.ReadSector_ChargesRotationalLatency`
   and `ReadSector_NotFound_TakesSearchRevolutions` pin the behaviour.
 * Density (2026-09-04): Beta-128 port #FF bit 6 selects FM (`controllerEncoding()`); a track recorded in the other

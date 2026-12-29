@@ -8,7 +8,7 @@ The WD1793 Floppy Disk Controller (FDC) acts as the crucial intermediary between
 
 The FDD interface can be broadly categorized into control outputs, data transfer lines, and status inputs.
 
-**(Note: Drive Select and Motor On/Off are typically handled by *external* logic, not directly by the WD1793 chip itself. The WD1793 assumes a drive is selected and its motor is running when it needs to perform an operation. We will focus on signals directly controlled or interpreted by the WD1793.)**
+**(Note: Drive Select and Motor On/Off are typically handled by *external* logic, not directly by the WD1793 chip itself. The WD1793 assumes a drive is selected and its motor is running when it needs to perform an operation. We will focus on signals directly controlled or interpreted by the WD1793. The Beta 128 boards do use the chip: HLD switches the motor and is wired to READY, see [The die model](WD1793_Timeouts.md#the-die-model).)**
 
 ### Core FDD Control and Sequencing (Outputs from FDC to FDD)
 
@@ -137,13 +137,13 @@ These signals dictate the physical actions of the FDD.
 
 #### 11. `READY`
 
-*   **Nature:** Level input (active LOW means ready; active HIGH means not ready).
-*   **Purpose:** Indicates the general readiness of the selected FDD. When LOW, the drive is ready (motor at speed, disk inserted correctly). Status bit S7 (NOT READY) is the inverted state of this input.
+*   **Nature:** Level input (HIGH means ready, LOW means not ready).
+*   **Purpose:** Indicates the general readiness of the selected FDD. When HIGH, the drive is ready (motor at speed, disk inserted correctly). Status bit S7 (NOT READY) is the inverted state of this input.
 *   **FDC Interpretation:**
     *   **Type I Commands:** Performed regardless of the `READY` state.
     *   **Type II & III Commands:** `READY` must be active *before* the command is initiated. If not, the command is aborted, and an `INTRQ` is generated with the Not Ready status bit (S7) set.
     *   The logical inverse of `READY` contributes to S7 in the Status Register.
-*   **Emulation Importance:** The FDD model must provide this status. It can change dynamically (e.g., disk insertion/removal, motor spin-up/down).
+*   **Emulation Importance:** The FDD model must provide this status. It can change dynamically (e.g., disk insertion/removal, motor spin-up/down). On the Beta 128 boards the pin is tied to HLD: the drive is "ready" while the head is loaded (unreal-ng asks for a disk in the drive as well).
 
 #### 12. `IP` (Index Pulse)
 
@@ -193,8 +193,8 @@ These signals dictate the physical actions of the FDD.
 
 ### Error Handling and Recovery via FDD Interface
 
-*   **No `HLT`:** If `HLT` doesn't go high after `HLD` is asserted, the FDC will effectively hang waiting for head engage confirmation for operations requiring it. Emulation might need a timeout.
-*   **No `TR00` during Restore:** Results in Seek Error.
+*   **No `HLT`:** If `HLT` doesn't go high after `HLD` is asserted, the FDC will effectively hang waiting for head engage confirmation for operations requiring it. The chip has no timeout there, and unreal-ng has none either.
+*   **No `TR00` during Restore:** 255 step pulses, then the command ends; a Seek Error only from the verify (V = 1).
 *   **`WPRT` during Write:** Results in Write Protect error.
 *   **`WF` during Write:** Results in Write Fault error.
 *   **`READY` Inactive:** Prevents Type II/III commands, results in Not Ready status.

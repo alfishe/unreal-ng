@@ -104,10 +104,10 @@ MAME takes drive 1 (H-5).
 |---|---|---|
 | Clock, density | 1 MHz or 2 MHz; `/DDEN` input | 8 MHz; DD only on the +D |
 | Step rates `r1 r0` = 00 / 01 / 10 / 11 | 6 / 12 / 20 / 30 ms (at 1 MHz) | WD1772-00: 6 / 12 / 2 / 3 ms (S-WD); Fuse uses 2 / 3 / 5 / 6 (H-6) |
-| Head load | `h` flag, HLD / HLT pins, 15 ms | no HLD; `h` (bit 3 of Type I/II/III) = **disable spin-up** |
-| Motor | external (Beta: always on while selected) | internal `MO` output: on at a command, off after 9 index pulses with no command |
+| Head load | `h` flag, HLD / HLT pins, 30 ms at 1 MHz | no HLD; `h` (bit 3 of Type I/II/III) = **disable spin-up** |
+| Motor | external (Beta: switched by HLD, off after 15 idle index pulses) | internal `MO` output: on at a command, off after 9 index pulses with no command |
 | Spin-up | none | 6 index pulses before the command runs, unless `h = 1` or the motor is already on |
-| READY | input, status bit 7 = not ready | no READY: status bit 7 = **motor on** |
+| READY | input, status bit 7 = not ready; tied to HLD on the Beta boards | no READY: status bit 7 = **motor on** |
 | Type I status bit 5 | head loaded | **spin-up complete** |
 | Type II/III status bit 5 | record type / write fault | record type (read) / write fault |
 | Side | side compare flag `S`, `C` in Type II | no side compare; Type II bit 1 = `P` (precompensation disable); side from the board latch |
