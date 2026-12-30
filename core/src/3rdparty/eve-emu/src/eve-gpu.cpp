@@ -2,8 +2,9 @@
 // the recorded walk of the display list (eve-gpu.h).
 //
 // The Vulkan loader is opened at run time (no link dependency: a machine without one draws on the CPU). One device
-// per drawing chip, made on a thread of its own from the thread's first lines on (the CPU draws until it is there: a
-// pipeline compiled, tens to hundreds of milliseconds, seconds on a busy host, would stall the drawing). What the shader reads lives in the GPU's own
+// and pipeline per drawing chip at a time, kept for the next chip when one is done (GpuDevicePool); a chip's buffers on
+// it are made on a thread of its own from the thread's first lines on (the CPU draws until they are there: a device
+// and pipeline made, tens to hundreds of milliseconds, seconds on a busy host, would stall the drawing). What the shader reads lives in the GPU's own
 // memory: RAM_G and the ROM as one 3 MB image, the walk (steps, their heads, contexts, bands), the antialias and
 // reciprocal tables; the frame it drew last (Previous) too. A frame's runs of lines are recorded into one command
 // buffer: the RAM_G pages written since the last upload and the walk when it was recorded again are copied from a
@@ -21,6 +22,8 @@
 #include <atomic>
 #include <cstring>
 #include <iterator>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -532,8 +535,8 @@ void Pack(const LinePlan& plan, uint32_t width, PackedWalk& out)
             case kPrimBitmaps:
                 // Pixels whose centers lie in [v.x, v.x + width) (DrawBitmap)
                 reach(s.v.x, static_cast<int64_t>(s.v.x) + static_cast<int64_t>(HandleWidth(s.handle)) * kSubpixel - 1);
-                if (transparentKeeps && (HandleStride(s.handle) * kBitsPerByte < BitsPerPixel(s.handle.format) ||
-                                         HandleLayoutHeight(s.handle) == 0))
+                // No texel in a row narrower than one pixel (a layout of 0 rows is 2048 rows, HandleLayoutHeight)
+                if (transparentKeeps && HandleStride(s.handle) * kBitsPerByte < BitsPerPixel(s.handle.format))
                     draws = false;
                 break;
             case kPrimPoints:
@@ -796,15 +799,145 @@ struct Target
     }
 };
 
+// A device and the shader's pipeline on it, one per drawing at a time, kept for the next drawing when one is done
+// with it: a device made and destroyed per drawing (thousands of them in the tests) let a thread of NVIDIA's Windows
+// driver run into what a creation or destruction changed under it (about once in 30 000), so the process makes only as
+// many devices as drawings run at once and destroys only a lost one. One device per drawing at a time, not one for
+// all: drawings side by side on one device drew black frames on Intel's (Mesa) driver. Each drawing makes its own
+// buffers, command buffers, fences and descriptor set on it, and frees them when done.
+struct GpuDevice
+{
+    Device d;
+    VkShaderModule shader = VK_NULL_HANDLE;
+    VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
+    VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+
+    ~GpuDevice()
+    {
+        if (!d.device)
+            return;
+        if (pipeline)
+            d.vkDestroyPipeline(d.device, pipeline, nullptr);
+        if (pipelineLayout)
+            d.vkDestroyPipelineLayout(d.device, pipelineLayout, nullptr);
+        if (setLayout)
+            d.vkDestroyDescriptorSetLayout(d.device, setLayout, nullptr);
+        if (shader)
+            d.vkDestroyShaderModule(d.device, shader, nullptr);
+    }
+
+    bool Make(std::string& error)
+    {
+        if (!OpenDevice(d, error))
+            return false;
+        VkShaderModuleCreateInfo module{};
+        module.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        module.codeSize = sizeof(kGpuSpirv);
+        module.pCode = kGpuSpirv;
+        VkDescriptorSetLayoutBinding bindings[kBindings]{};
+        for (uint32_t i = 0; i < kBindings; ++i)
+        {
+            bindings[i].binding = i;
+            bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            bindings[i].descriptorCount = 1;
+            bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        }
+        VkDescriptorSetLayoutCreateInfo layout{};
+        layout.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        layout.bindingCount = kBindings;
+        layout.pBindings = bindings;
+        VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(PushConstants)};
+        VkPipelineLayoutCreateInfo pipelineInfo{};
+        pipelineInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        pipelineInfo.setLayoutCount = 1;
+        pipelineInfo.pSetLayouts = &setLayout;
+        pipelineInfo.pushConstantRangeCount = 1;
+        pipelineInfo.pPushConstantRanges = &range;
+        if (d.vkCreateShaderModule(d.device, &module, nullptr, &shader) != VK_SUCCESS ||
+            d.vkCreateDescriptorSetLayout(d.device, &layout, nullptr, &setLayout) != VK_SUCCESS ||
+            d.vkCreatePipelineLayout(d.device, &pipelineInfo, nullptr, &pipelineLayout) != VK_SUCCESS)
+        {
+            error = "the shader's layout could not be made";
+            return false;
+        }
+        VkComputePipelineCreateInfo compute{};
+        compute.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+        compute.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        compute.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        compute.stage.module = shader;
+        compute.stage.pName = "main";
+        compute.layout = pipelineLayout;
+        if (d.vkCreateComputePipelines(d.device, VK_NULL_HANDLE, 1, &compute, nullptr, &pipeline) != VK_SUCCESS)
+        {
+            error = "the shader's pipeline could not be made";
+            return false;
+        }
+        return true;
+    }
+};
+
+// The devices no drawing uses now
+struct GpuDevicePool
+{
+    std::mutex lock;
+    std::vector<std::unique_ptr<GpuDevice>> idle;
+    std::atomic<uint64_t> made{0}; // devices made (tests)
+
+    // A device for a drawing: an idle one, or one made (nullptr + `error`: none can be made)
+    std::unique_ptr<GpuDevice> Take(std::string& error)
+    {
+        {
+            const std::lock_guard<std::mutex> guard(lock);
+            if (!idle.empty())
+            {
+                std::unique_ptr<GpuDevice> device = std::move(idle.back());
+                idle.pop_back();
+                return device;
+            }
+        }
+        std::unique_ptr<GpuDevice> device(new (std::nothrow) GpuDevice());
+        if (!device)
+        {
+            error = "out of memory";
+            return nullptr;
+        }
+        made.fetch_add(1);
+        if (!device->Make(error))
+            return nullptr;
+        return device;
+    }
+
+    // A drawing done with its device (`lost`: a call of it found the device lost, or work may still be on it: it is
+    // destroyed, not used again)
+    void Give(std::unique_ptr<GpuDevice> device, bool lost)
+    {
+        if (lost)
+            return;
+        const std::lock_guard<std::mutex> guard(lock);
+        idle.push_back(std::move(device));
+    }
+};
+
+GpuDevicePool& Devices()
+{
+    static GpuDevicePool* const pool = new GpuDevicePool(); // never destroyed: the drivers' threads outlive any exit
+    return *pool;
+}
+
 } // namespace
 
 struct GpuDrawing
 {
-    Device d;
+    explicit GpuDrawing(std::unique_ptr<GpuDevice> taken) : device(std::move(taken)), d(device->d) {}
+
+    std::unique_ptr<GpuDevice> device; // this drawing's alone while it lives (GpuDevicePool)
+    Device& d;
+    bool deviceLost = false; // a call found the device lost, or work may still be on it: it is not used again
     bool broken = false; // a call failed: the CPU draws from here on
     std::string failure; // and which
-    bool failWaits = false; // tests: the frames in flight are lost
-    VkShaderModule shader = VK_NULL_HANDLE;
+    bool failWaits = false; // tests: the frames in flight are lost, and the device with them
+    // The device's pipeline (GpuDevice)
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
@@ -893,11 +1026,11 @@ struct GpuDrawing
 
     EveGpuDrawingStats stats{};
 
+    // Its own objects freed once the device is idle, then the device given back
     ~GpuDrawing()
     {
-        if (!d.device)
-            return;
-        d.vkDeviceWaitIdle(d.device);
+        if (d.vkDeviceWaitIdle(d.device) != VK_SUCCESS)
+            deviceLost = true;
         for (Buffer& b : buffers)
             Free(b);
         for (Batch& b : batches)
@@ -910,14 +1043,7 @@ struct GpuDrawing
             d.vkDestroyCommandPool(d.device, commandPool, nullptr);
         if (pool)
             d.vkDestroyDescriptorPool(d.device, pool, nullptr);
-        if (pipeline)
-            d.vkDestroyPipeline(d.device, pipeline, nullptr);
-        if (pipelineLayout)
-            d.vkDestroyPipelineLayout(d.device, pipelineLayout, nullptr);
-        if (setLayout)
-            d.vkDestroyDescriptorSetLayout(d.device, setLayout, nullptr);
-        if (shader)
-            d.vkDestroyShaderModule(d.device, shader, nullptr);
+        Devices().Give(std::move(device), deviceLost);
     }
 
     // The CPU draws from here on (the first failure is the one reported)
@@ -941,55 +1067,18 @@ struct GpuDrawing
 
     bool Open(std::string& error)
     {
-        if (!OpenDevice(d, error))
-            return false;
-        VkShaderModuleCreateInfo module{};
-        module.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-        module.codeSize = sizeof(kGpuSpirv);
-        module.pCode = kGpuSpirv;
-        VkDescriptorSetLayoutBinding bindings[kBindings]{};
-        for (uint32_t i = 0; i < kBindings; ++i)
-        {
-            bindings[i].binding = i;
-            bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            bindings[i].descriptorCount = 1;
-            bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-        }
-        VkDescriptorSetLayoutCreateInfo layout{};
-        layout.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        layout.bindingCount = kBindings;
-        layout.pBindings = bindings;
-        VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(PushConstants)};
-        VkPipelineLayoutCreateInfo pipelineInfo{};
-        pipelineInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        pipelineInfo.setLayoutCount = 1;
-        pipelineInfo.pSetLayouts = &setLayout;
-        pipelineInfo.pushConstantRangeCount = 1;
-        pipelineInfo.pPushConstantRanges = &range;
-        if (d.vkCreateShaderModule(d.device, &module, nullptr, &shader) != VK_SUCCESS ||
-            d.vkCreateDescriptorSetLayout(d.device, &layout, nullptr, &setLayout) != VK_SUCCESS ||
-            d.vkCreatePipelineLayout(d.device, &pipelineInfo, nullptr, &pipelineLayout) != VK_SUCCESS)
-        {
-            error = "the shader's layout could not be made";
-            return false;
-        }
-        VkComputePipelineCreateInfo compute{};
-        compute.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-        compute.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        compute.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-        compute.stage.module = shader;
-        compute.stage.pName = "main";
-        compute.layout = pipelineLayout;
+        setLayout = device->setLayout;
+        pipelineLayout = device->pipelineLayout;
+        pipeline = device->pipeline;
         VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kBindings};
         VkDescriptorPoolCreateInfo poolInfo{};
         poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         poolInfo.maxSets = 1;
         poolInfo.poolSizeCount = 1;
         poolInfo.pPoolSizes = &poolSize;
-        if (d.vkCreateComputePipelines(d.device, VK_NULL_HANDLE, 1, &compute, nullptr, &pipeline) != VK_SUCCESS ||
-            d.vkCreateDescriptorPool(d.device, &poolInfo, nullptr, &pool) != VK_SUCCESS)
+        if (d.vkCreateDescriptorPool(d.device, &poolInfo, nullptr, &pool) != VK_SUCCESS)
         {
-            error = "the shader's pipeline could not be made";
+            error = "the shader's descriptors could not be made";
             return false;
         }
         VkDescriptorSetAllocateInfo setInfo{};
@@ -1084,6 +1173,7 @@ struct GpuDrawing
             d.vkWaitForFences(d.device, 1, &b.fence, VK_TRUE, kWaitLimitNs) != VK_SUCCESS ||
             d.vkResetFences(d.device, 1, &b.fence) != VK_SUCCESS || d.vkResetCommandBuffer(b.commands, 0) != VK_SUCCESS)
         {
+            deviceLost = true; // the run may still be on the GPU, or the device gone
             error = "the GPU's first run failed";
             return false;
         }
@@ -1409,12 +1499,12 @@ const Probe& ProbeOnce()
 {
     static const Probe probe = [] {
         Probe p;
-        Device d;
         std::string error;
-        if (OpenDevice(d, error))
+        if (std::unique_ptr<GpuDevice> device = Devices().Take(error))
         {
             p.available = true;
-            p.text = d.name;
+            p.text = device->d.name;
+            Devices().Give(std::move(device), false); // the first drawing's
         }
         else
             p.text = "EveSetGpuDrawing: " + error;
@@ -1723,14 +1813,21 @@ void GpuDrawing::Complete(uint32_t batchIndex)
     if (failWaits)
     {
         ok = false;
+        deviceLost = true;
         Fail("the frames on the GPU were lost (a test)");
     }
     else if (!batch.submitted)
         Fail("a submission to the GPU failed");
     else if (waited == VK_TIMEOUT)
+    {
+        deviceLost = true;
         Fail("the GPU did not finish a frame in time");
+    }
     else if (!ok)
+    {
+        deviceLost = true;
         Fail("the GPU was lost");
+    }
     batch.stagingUsed = 0;
     const uint8_t pending = static_cast<uint8_t>(kLinePending << batchIndex);
     const uint8_t cpuAfter = static_cast<uint8_t>(kLineCpuAfter << batchIndex);
@@ -1800,10 +1897,19 @@ void OpenOnItsThread(GpuOpening& opening, bool fail, EveThreadStartCallback onSt
 {
     if (onStart)
         onStart(user, "gpu");
-    std::unique_ptr<GpuDrawing, GpuDrawingDelete> gpu(new (std::nothrow) GpuDrawing());
-    std::string error = gpu ? "" : "out of memory";
-    if (gpu && fail)
-        error = "a test";
+    std::string error = fail ? "a test" : "";
+    std::unique_ptr<GpuDevice> device = error.empty() ? Devices().Take(error) : nullptr;
+    std::unique_ptr<GpuDrawing, GpuDrawingDelete> gpu;
+    if (device)
+    {
+        // (a failed allocation evaluates no constructor argument: `device` is then still here)
+        gpu.reset(new (std::nothrow) GpuDrawing(std::move(device)));
+        if (!gpu)
+        {
+            Devices().Give(std::move(device), false);
+            error = "out of memory";
+        }
+    }
     if (error.empty() && !(gpu->Open(error) && gpu->WarmUp(error)) && error.empty())
         error = "the device could not be made";
     if (!error.empty())
@@ -1925,6 +2031,18 @@ void GpuOpenInlineForTest(bool inlineOpen)
     openInline = inlineOpen;
 }
 
+uint64_t GpuDevicesMadeForTest()
+{
+    return Devices().made.load();
+}
+
+size_t GpuIdleDevicesForTest()
+{
+    GpuDevicePool& pool = Devices();
+    const std::lock_guard<std::mutex> guard(pool.lock);
+    return pool.idle.size();
+}
+
 void GpuAddStats(const EveChip& chip, EveGpuDrawingStats& out)
 {
     const GpuDrawing* gpu = chip.gpu.get();
@@ -2004,6 +2122,16 @@ void GpuFailForTest(EveChip&, bool)
 
 void GpuOpenInlineForTest(bool)
 {
+}
+
+uint64_t GpuDevicesMadeForTest()
+{
+    return 0;
+}
+
+size_t GpuIdleDevicesForTest()
+{
+    return 0;
 }
 
 void GpuAddStats(const EveChip&, EveGpuDrawingStats&)

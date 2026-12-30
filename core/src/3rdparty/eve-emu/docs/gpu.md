@@ -38,12 +38,17 @@ Exactness notes:
 `glslangValidator`) and embedded. The Vulkan loader is opened at run time (`dlopen` /
 `LoadLibrary`): no link dependency, and a machine without a loader or without a Vulkan 1.1
 device with 64-bit integers in shaders draws on the CPU (`EveSetGpuDrawing` returns 0 and says
-why; that first look for the device is made once per process, tens of milliseconds). Each
-drawing chip makes its own device from its first lines on: the chip itself, or the renderer's
-shadow with `EveSetAsyncDrawing` (then the renderer thread drives the GPU). The device is made on
-a thread of its own (its pipeline is compiled then: tens to hundreds of milliseconds, seconds on a
-busy host, which the thread that draws would otherwise wait for in one frame); the CPU draws the
-lines until it is there (that thread calls the host's `EveSetThreadStart` hook first, role "gpu",
+why; that first look for the device is made once per process, tens of milliseconds). A
+device and its compiled pipeline serve one drawing chip at a time and are kept for the next chip
+when it is done: a device made and destroyed per chip (thousands of times in the tests) let a
+thread of NVIDIA's Windows driver crash, about once in 30 000, so a process makes as many devices
+as chips draw at once and destroys only a lost one. (One device for all chips side by side drew
+black frames on Intel's Mesa driver.) Each drawing chip makes its own buffers, command buffers and
+fences on its device from its first lines on: the chip itself, or the renderer's shadow with
+`EveSetAsyncDrawing` (then the renderer thread drives the GPU). They are made on a thread of its
+own (a device and its pipeline made: tens to hundreds of milliseconds, seconds on a busy host,
+which the thread that draws would otherwise wait for in one frame); the CPU draws the
+lines until they are there (that thread calls the host's `EveSetThreadStart` hook first, role "gpu",
 as the renderer and the line workers do). `EveGetGpuDrawingStats` never waits for the renderer:
 its counts are the renderer's as of the last operation it finished, exact once it is idle (after
 a barrier).
