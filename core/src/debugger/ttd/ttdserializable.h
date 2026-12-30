@@ -223,6 +223,8 @@ enum class TTDDeviceType : uint16_t
                         ///< its memory is the regions Vdac4EspPsram / Sram / Rom (ttdvdac4.h)
     Vdac4Q2 = 81,       ///< the VDAC4 Tang's Quake II core (core_load Q2): bomzh-3D registers, tables, command stream,
                         ///< the latched picture; its 8 MB SDRAM is the region Vdac4Q2Sdram (ttdvdac4.h)
+    Vg93 = 82,          ///< the WD1793 on its own microprogram (feature `fdcmicrocode`): the chip and the board's lines
+                        ///< (microcodefdc.h); only while that engine is on
 };
 static_assert(static_cast<uint16_t>(TTDDeviceType::TurboSound) == static_cast<uint16_t>(PeripheralId::TurboSound), "TTDDeviceType::TurboSound must keep its v1 number");
 static_assert(static_cast<uint16_t>(TTDDeviceType::BetaDisk) == static_cast<uint16_t>(PeripheralId::BetaDisk), "TTDDeviceType::BetaDisk must keep its v1 number");

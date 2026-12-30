@@ -469,6 +469,36 @@ TEST_F(DeviceEventsFdc_Test, AMissingSectorIsFdcRnf)
     EXPECT_NE(_recorder.heard[1].value & WD1793::WDS_NOTFOUND, 0);
 }
 
+// The same events from the chip's own microprogram (feature fdcmicrocode). It takes a written register at the end of a
+// microword, so time passes between the accesses
+TEST_F(DeviceEventsFdc_Test, TheMicrocodeEngineTellsTheSameEvents)
+{
+    ASSERT_TRUE(_context->pFeatureManager->setFeature(Features::kFdcMicrocode, true));
+    auto out = [this](uint8_t port, uint8_t value, int frames) {
+        _fdc->portDeviceOutMethod(port, value);
+        _emulator->RunNFrames(static_cast<unsigned>(frames), false);
+    };
+    out(0xFF, 0x3C, 5);
+    out(WD1793::PORT_1F, 0x08, 5);  // RESTORE, h = 1
+    Tap({GSCardEvent::FdcStep, GSCardEvent::FdcRecordNotFound, GSCardEvent::FdcCrcError, GSCardEvent::FdcDone});
+    out(WD1793::PORT_7F, 3, 1);
+    out(WD1793::PORT_1F, 0x18, 5);  // SEEK
+    const std::vector<Heard> steps = _recorder.Of(GSCardEvent::FdcStep);
+    ASSERT_EQ(steps.size(), 3u);
+    EXPECT_EQ(steps[2].value, 1);
+    EXPECT_EQ(steps[2].arg, 3);
+    ASSERT_EQ(_recorder.heard.size(), 4u) << "and fdc_done";
+
+    _recorder.heard.clear();
+    out(WD1793::PORT_5F, 0x20, 1);
+    out(WD1793::PORT_1F, 0x80, 80);  // READ SECTOR the track does not have: six index pulses
+    ASSERT_EQ(_recorder.heard.size(), 2u);
+    EXPECT_EQ(_recorder.heard[0].kind, GSCardEvent::FdcRecordNotFound);
+    EXPECT_EQ(_recorder.heard[0].value, 0x80);
+    EXPECT_EQ(_recorder.heard[0].arg, 3 << 8 | 0x20);
+    EXPECT_EQ(_recorder.heard[1].kind, GSCardEvent::FdcDone);
+}
+
 // A data field with a bad CRC: READ SECTOR ends with CRC ERROR, told once; a stopping breakpoint stops on it
 TEST_F(DeviceEventsFdc_Test, ABadDataCrcIsFdcCrcErrorAndStops)
 {

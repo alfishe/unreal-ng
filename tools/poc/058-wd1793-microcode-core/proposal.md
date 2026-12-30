@@ -9,22 +9,33 @@ Adopt the design as the WD1793 / 1818VG93 of the emulator, in the feature
 authors' RTL. Their repository is public without a license file; the authors agreed to the use (told to the project's
 owner, 2026-12-29). The landing that adds the ROM names them and the source beside it.
 
-## To decide first
+**WD1772** (+D, DISCiPLE; decided by the owner 2026-12-29). Its microprogram is not dumped. The current class stays for it and
+only for it, and is **renamed to `WD1772`** (`wd1772.{h,cpp}`), without the WD1793's branches. Two controllers in the project are
+accepted. Today it is created in one place, `plusdcard.cpp`, with `WdVariant::Wd1772`.
 
-**WD1772** (+D, DISCiPLE). Its microprogram is not dumped. Recommended: it keeps the current class, reduced to what
-the WD1772 needs, and the WD1793 leaves that class.
+The rename comes last (step 6): until the WD1793 has left the class, the name would be wrong for most of its users.
 
 ## Steps
 
-1. The new core beside the old one behind a switch, with the emulator's interface around it: notifications, debugger,
-   TTD (the state is a copy of bytes; old recordings keep the old core), drive sounds. **Whatever touches the chip between two
-   port accesses has to run it up to that moment first**: a disk inserted or taken out, READY, /MR, CLK and density, a line wired
-   to NMI / INT / WAIT, the debugger ([design-b](design-b-exactness.md#lazy-and-still-exact)).
+1. **Done.** The new core beside the old one behind the feature `fdcmicrocode`, off by default, with the emulator's interface
+   around it: ports, notifications, debugger, history, TTD
+   ([the engine](../../../docs/emulator/design/io/fdc/wd1793-microcode-engine.md)). The bench runs against the RTL from
+   `tools/verification/fdc/`, its recorded runs are `core-tests`. FM tracks read and format too (step 4, the first half).
 2. Fast disk: run the chip ahead to the next DRQ or INTRQ when fast loading is armed.
-3. Tests: `cosim/recorded-runs.txt` (no RTL needed; a few runs in the normal tier, all in the long one) and the scenario
-   sets with the RTL's answers; the present WD1793 tests where they test behaviour and not the old state machine.
-4. The drive side for FM tracks and other data rates (the chip itself is compared with the RTL in both).
-5. The disk collection: old against new, then the switch, then the old WD1793 code goes.
+3. Tests: the scenario sets with the RTL's answers; the present WD1793 tests where they test behaviour and not the old state
+   machine. Many of them write several registers with no time in between, which the chip loses; some need fast disk.
+4. The drive side at other data rates (the chip itself is compared with the RTL at both).
+5. The disk collection: old against new, then the switch: the new core is the default. Before it: the machines with a faster
+   CPU. The ATM3's TR-DOS at 7 MHz leaves 24 T-states between the sector and the command, less than the two microwords the
+   chip can need, so some sectors are read only on a retry. The board does
+   not help: its FPGA (`baseconf/trunk/z80/zclock.v`) adds waits at external ports only at 14 MHz. A real board can tell whether
+   the chip loses the write there too.
+6. The WD1793's code leaves the old class, `WdVariant` and `Is1772()` go, the class and its files become `WD1772`.
+
+## Open
+
+**Old time travel recordings of a WD1793.** Step 1 replays them on the old core, step 6 removes it. Before step 6: either such
+recordings are refused with a clear message, or the old WD1793 code stays for them, and then the class is not a WD1772 only.
 
 ## If it is not adopted
 

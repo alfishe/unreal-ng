@@ -16,4 +16,5 @@
 4. A protected game and TR-DOS programs run on it, reading and writing.
 
 **Technically: go.** The authors of the reverse engineering agreed to the use of their work
-(2026-12-29). Open is what happens to the WD1772 ([proposal](proposal.md)).
+(2026-12-29). The WD1772 keeps the current class, renamed to `WD1772`
+([proposal](proposal.md)).

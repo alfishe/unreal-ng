@@ -97,8 +97,9 @@ damaged sync.
 ## A simpler controller
 
 [POC 058](../../../tools/poc/058-wd1793-microcode-core/README.md) runs the chip's own microprogram instead of a state
-machine: 3372 of 3374 scenarios equal to the RTL (this code: 3267), and equal at the pins, in 950 code lines. It is a prototype beside the
-emulator; nothing in `core/` uses it. What adoption takes: its [proposal](../../../tools/poc/058-wd1793-microcode-core/proposal.md).
+machine: 3372 of 3374 scenarios equal to the RTL (this code: 3267), and equal at the pins, in 950 code lines. Its chip is in
+`core/` behind the feature `fdcmicrocode`, off by default: [the engine](../../emulator/design/io/fdc/wd1793-microcode-engine.md),
+[the steps](../../../tools/poc/058-wd1793-microcode-core/proposal.md).
 
 ## Where things are
 

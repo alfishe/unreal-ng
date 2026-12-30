@@ -1,4 +1,5 @@
 #include "wd1793.h"
+#include "wd1793microcode.h"
 
 #include <algorithm>
 #include <sstream>
@@ -304,10 +305,23 @@ void WD1793::internalReset()
 
     // Force the next notifyFdcStateChanged() to post (registers were replaced wholesale)
     _fdcNotifyCacheValid = false;
+
+    if (_microcode)
+    {
+        updateTimeFromEmulatorState();
+        _microcode->fdc.Reset(_time);
+        MicrocodeSync();
+    }
 }
 
 void WD1793::process()
 {
+    if (_microcode)
+    {
+        MicrocodeCatchUp();
+        return;
+    }
+
     // Timing synchronization between host and FDC (specific for software emulation)
     processClockTimings();
 
@@ -357,6 +371,12 @@ void WD1793::process()
 
 void WD1793::onDiskChanged(FDD* drive)
 {
+    if (_microcode)
+    {
+        MicrocodeDiskChanged();
+        return;
+    }
+
     // A disk was inserted or ejected. The caller releases the previous image
     // right after this, so every pointer into it goes now - wherever the
     // command in progress is. The command then ends on its next step the way
@@ -593,7 +613,10 @@ void WD1793::setDensityLine(bool singleDensity)
 void WD1793::RestoreSnapshotRegisters(uint8_t system, uint8_t track, uint8_t sector, uint8_t data, uint8_t status,
                                       bool stepIn)
 {
-    processBeta128(system);
+    if (_microcode)
+        _beta128Register = system;
+    else
+        processBeta128(system);
     RestoreTaskRegisters(track, sector, data, status, stepIn);
 }
 
@@ -604,6 +627,8 @@ void WD1793::RestoreTaskRegisters(uint8_t track, uint8_t sector, uint8_t data, u
     _dataRegister = data;
     _statusRegister = static_cast<uint8_t>(status & ~(WDS_BUSY | WDS_DRQ));
     _stepDirectionIn = stepIn ? 1 : 0;
+    if (_microcode)
+        MicrocodeSetIdle();
 }
 
 /// Current floppy state (selected drive, head position, registers, motor, media)
@@ -997,6 +1022,8 @@ void WD1793::unloadHead()
 
 bool WD1793::HasTypeOneStatus() const
 {
+    if (_microcode)
+        return MicrocodeTypeOneStatus();
     if (_lastDecodedCmd == WD_CMD_FORCE_INTERRUPT)
         return (_lastCmdValue & FI_KEEPS_COMMAND_STATUS) == 0;
     return isType1Command(_commandRegister);
@@ -1701,6 +1728,19 @@ void WD1793::SetClockPolicy(FdcClockPolicy policy)
     {
         _fdcClock = FdcClock::Clock1MHz;
     }
+    MicrocodeBoardChanged();
+}
+
+void WD1793::SetReadyFromHeadLoad(bool on)
+{
+    _readyFromHeadLoad = on;
+    MicrocodeBoardChanged();
+}
+
+void WD1793::SetDataRate(FdcDataRate rate)
+{
+    _dataRate = rate;
+    MicrocodeBoardChanged();
 }
 
 bool WD1793::SetLatchedClock(FdcClock clock, FdcDataRate rate)
@@ -1713,6 +1753,7 @@ bool WD1793::SetLatchedClock(FdcClock clock, FdcDataRate rate)
     const bool rateChanged = rate != _dataRate;
     _fdcClock = clock;
     _dataRate = rate;
+    MicrocodeBoardChanged();
     if (rateChanged && _rateRetryState != WDSTATE::S_IDLE)
     {
         retrySearchAtNewRate();
@@ -4310,6 +4351,12 @@ void WD1793::handleStepAwake()
 
 void WD1793::handleFrameEnd()
 {
+    if (_microcode)
+    {
+        MicrocodeCatchUp();
+        return;
+    }
+
     // Skip processing if sleeping
     if (_sleeping)
     {
@@ -4325,6 +4372,9 @@ void WD1793::handleFrameEnd()
 
 uint8_t WD1793::ReadRegister(uint8_t reg)
 {
+    if (_microcode)
+        return MicrocodeRead(reg);
+
     uint8_t result = 0xFF;
 
     /// region <Debug print>
@@ -4412,6 +4462,9 @@ uint8_t WD1793::ReadRegister(uint8_t reg)
 
 uint8_t WD1793::PeekRegister(uint8_t reg) const
 {
+    if (_microcode)
+        return MicrocodePeek(reg);
+
     switch (reg & 0b0000'0011)
     {
         case REG_COMMAND_STATUS:
@@ -4429,6 +4482,12 @@ uint8_t WD1793::PeekRegister(uint8_t reg) const
 
 void WD1793::WriteRegister(uint8_t reg, uint8_t value)
 {
+    if (_microcode)
+    {
+        MicrocodeWrite(reg, value);
+        return;
+    }
+
     /// region <Debug print>
 
     uint16_t pc = _context->pCore->GetZ80()->m1_pc;
@@ -4530,6 +4589,9 @@ uint8_t WD1793::portDeviceInMethod(uint16_t port)
             return ReadRegister(REG_DATA);
         case PORT_FF:  // Handle Beta128 system port (#FF)
         {
+            if (_microcode)
+                return MicrocodeReadSystem();
+
             wakeUp();
             process();
 
@@ -4561,6 +4623,11 @@ void WD1793::portDeviceOutMethod(uint16_t port, uint8_t value)
             WriteRegister(REG_DATA, value);
             break;
         case PORT_FF:  // Write to Beta128 system register
+            if (_microcode)
+            {
+                MicrocodeWriteSystem(value);
+                break;
+            }
             wakeUp();
             process();
             processBeta128(value);
@@ -5290,6 +5357,14 @@ void WD1793::TTDLoadState(const uint8_t* src)
     // The drive, its motor and track came back too: the status bar and the HUD follow them (deduplicated against
     // what was last posted, so the restores inside a search post nothing new)
     notifyFDDStateChanged();
+
+    // The microcode engine's own state follows in its blob. A recording or a machine without one leaves an idle chip
+    // with these registers
+    if (_microcode)
+    {
+        _sleeping = true;
+        _microcode->fdc.SetIdle(_beta128Register, _trackRegister, _sectorRegister, _dataRegister, _stepDirectionIn != 0, _time);
+    }
 }
 
 /// endregion </TTDSerializable>

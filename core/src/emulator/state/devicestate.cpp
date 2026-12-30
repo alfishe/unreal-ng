@@ -14,6 +14,7 @@
 #include "emulator/io/fdc/diskimage.h"
 #include "emulator/io/fdc/fdd.h"
 #include "emulator/io/fdc/upd765.h"
+#include "emulator/io/fdc/microcodefdc.h"
 #include "emulator/io/fdc/wd1793.h"
 #include "emulator/slots/cards/plusd/plusdautostart.h"
 #include "emulator/slots/cards/plusd/plusdcard.h"
@@ -1620,7 +1621,17 @@ StateNode WdControllerNode(const WD1793& fdc, const char* controller)
     }
     ret["status_bits"] = sb;
 
-    ret["fsm_state"] = WD1793::WDSTATEToString(fdc.getFSMState());
+    // The engine: this class's state machine, or the chip's microprogram and the address of its word
+    if (const MicrocodeFdc* microcode = fdc.Microcode())
+    {
+        ret["engine"] = "microcode";
+        ret["fsm_state"] = StringHelper::Format("microword %03d", int(microcode->Chip().pc));
+    }
+    else
+    {
+        ret["engine"] = "state_machine";
+        ret["fsm_state"] = WD1793::WDSTATEToString(fdc.getFSMState());
+    }
     const uint8_t beta = fdc.getBeta128Status();
     StateNode sig = StateNode::Object();
     sig["intrq"] = (beta & WD1793::INTRQ) != 0;

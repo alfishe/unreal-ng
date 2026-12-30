@@ -504,6 +504,10 @@ void ZXPolyGroup::CopyMasterState()
         slaveCpu.int_gate = masterCpu.int_gate;
         slaveCpu.halt_cycle = masterCpu.halt_cycle;
 
+        // The slaves' controllers run the master's engine, else its state would not fit
+        if (master->pBetaDisk && slave->pBetaDisk)
+            slave->pBetaDisk->SetMicrocode(master->pBetaDisk->Microcode() != nullptr);
+
         // Devices: disk controller and drives, tape, sound chips, mouse, model
         // latches - so an IN after the lock reads what the master's would
         std::vector<std::unique_ptr<ttd::TTDSerializable>> ownedMaster;
@@ -522,7 +526,7 @@ void ZXPolyGroup::CopyMasterState()
         }
 
         // The disk controller's command in flight, its input lines and the phase of its step timer
-        if (master->pBetaDisk && slave->pBetaDisk)
+        if (master->pBetaDisk && slave->pBetaDisk && !master->pBetaDisk->Microcode())
         {
             blob.resize(WD1793::kTransferContextSize);
             master->pBetaDisk->SaveTransferContext(blob.data());

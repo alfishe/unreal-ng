@@ -19,6 +19,8 @@
 #include "stdafx.h"
 
 class IWD1793Observer;
+class MicrocodeFdc;
+class Wd1793MicrocodeHost;
 
 /// The chip of the WD177x / WD179x family a controller emulates. The FSM is shared; the variant changes the timing
 /// tables, the motor / ready lines and the meaning of some command and status bits (see WD1793::Is1772())
@@ -936,6 +938,8 @@ public:
     /// The HLD output pin: the head is loaded (the Profi v3 board drops its turbo while it is high)
     bool IsHeadLoaded() const
     {
+        if (_microcode)
+            return MicrocodeHeadLoaded();
         return (_extStatus & SIG_OUT_HLD) != 0;
     }
 
@@ -1036,13 +1040,13 @@ public:
     FdcClock GetClock() const { return _fdcClock; }
     /// Rate of the data separator: only tracks recorded at this rate can be read
     FdcDataRate GetDataRate() const { return _dataRate; }
-    void SetDataRate(FdcDataRate rate) { _dataRate = rate; }
+    void SetDataRate(FdcDataRate rate);
     /// Machine latch (Latched policy only): clock and separator rate switch together, e.g. Sprinter
     /// OUT (#BD),#21 = 2 MHz + 500 kbit/s. Returns false (and changes nothing) under any other policy
     bool SetLatchedClock(FdcClock clock, FdcDataRate rate);
     /// The READY pin wired to HLD (every Beta 128 board): the drive is ready while the head is loaded, so a Type I command
     /// with h = 0 and the idle head unload make it NOT READY. Off: ready with a disk and the motor on
-    void SetReadyFromHeadLoad(bool on) { _readyFromHeadLoad = on; }
+    void SetReadyFromHeadLoad(bool on);
     bool IsReadyFromHeadLoad() const { return _readyFromHeadLoad; }
     /// The chip's time keeps 3.5 MHz T-states under a hardware CPU turbo (a machine with an FDC clock of its
     /// own; the Sprinter sets it). Off by default: the frame's CPU clocks are taken as they are
@@ -1114,6 +1118,39 @@ public:
     WD1793(EmulatorContext* context, WdVariant variant, const std::array<FDD*, 4>& drives, const char* historyId);
     virtual ~WD1793();
     /// endregion </Constructors / destructors>
+
+    /// region <Microcode engine (wd1793microcode.cpp)>
+    /// The feature `fdcmicrocode`: the chip runs its own microprogram (microcodefdc.h) instead of this class's state
+    /// machine. This class stays the interface: ports, messages, observers, history, and the registers as last seen.
+    /// It sleeps meanwhile: the engine costs nothing per instruction and is brought up to the time whenever something
+    /// touches the chip. A switch keeps the registers; a command in flight is dropped. Not for the WD1772
+public:
+    void SetMicrocode(bool on);
+    /// The engine, nullptr while the state machine runs
+    MicrocodeFdc* Microcode();
+    const MicrocodeFdc* Microcode() const;
+    /// Follow the feature (FeatureManager::onFeatureChanged, Core)
+    void ApplyConfiguration();
+
+protected:
+    friend class Wd1793MicrocodeHost;
+    std::unique_ptr<Wd1793MicrocodeHost> _microcode;
+
+    uint8_t MicrocodeRead(uint8_t reg);
+    void MicrocodeWrite(uint8_t reg, uint8_t value);
+    uint8_t MicrocodeReadSystem();
+    void MicrocodeWriteSystem(uint8_t value);
+    /// Up to now, and what the emulator shows of the chip after it
+    void MicrocodeCatchUp();
+    void MicrocodeSync();
+    void MicrocodeBoardChanged();
+    void MicrocodeDiskChanged();
+    /// The registers, in this class or in the engine, become an idle chip's
+    void MicrocodeSetIdle();
+    bool MicrocodeHeadLoaded() const;
+    bool MicrocodeTypeOneStatus() const;
+    uint8_t MicrocodePeek(uint8_t reg) const;
+    /// endregion </Microcode engine>
 
     /// region <Methods>
 public:
@@ -1585,7 +1622,8 @@ protected:
         const EmulatorState& state = _context->emulatorState;
         const uint64_t totalTime = state.t_states;
         uint64_t frameTime = _context->pCore->GetZ80()->t;
-        if (_baseClockTimeBase && (state.hw_turbo_ratio_applied > 1 || state.hw_clock_den_applied > 1))
+        // The microcode engine always runs on the base clock, as the chip does
+        if ((_baseClockTimeBase || _microcode) && (state.hw_turbo_ratio_applied > 1 || state.hw_clock_den_applied > 1))
         {
             frameTime = state.AudioTstate(static_cast<uint32_t>(frameTime));   // ratio and the denominator (Profi hi-res)
         }

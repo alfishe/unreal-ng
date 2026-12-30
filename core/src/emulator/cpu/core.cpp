@@ -494,6 +494,7 @@ bool Core::Init()
                     _betaDisk->SetReadyFromHeadLoad(_portDecoder->FdcReadyFromHeadLoad());
                     _betaDisk->SetClockPolicy(WD1793::ResolveClockPolicy(_portDecoder->DefaultFdcClockPolicy(),
                                                                          _context->config.fdcTurboVg));
+                    _betaDisk->ApplyConfiguration();  // which engine: the feature may be on from features.ini
                 }
 
                 // Prime the porttrace feature cache: the decoder is created after
