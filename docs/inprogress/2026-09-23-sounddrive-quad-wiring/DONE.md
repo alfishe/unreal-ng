@@ -166,7 +166,10 @@ against (see Remainders).
   ZX-BUS hears every write, since the FPGA hides no port from the bus
   (PaE.vhd:1632-1654): #F1 / #F9 in the Nemo IDE range, #F3, #FB, and
   #1F / #5F in DOS
-  (`P2666Soundrive_Test.ACardOnTheBusHearsEveryWriteToItsPorts`). The
+  (`P2666Soundrive_Test.ACardOnTheBusHearsEveryWriteToItsPorts`). Not yet
+  audible: the board's own sound (P2666Audio) takes the mixer's COVOX row and
+  a fitted Covox / SounDrive is not mixed (`SoundManager::attachModelAudioSource`),
+  the ZX Next likewise; a separate fix. The
   Scorpion with ProfROM passes every SounDrive address (checked 2026-12-28).
 - A genuine, separate bug surfaced during Scorpion testing on some tracks:
   the *content* the CPU computes for the DAC clusters near the silence
