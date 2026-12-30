@@ -31,6 +31,7 @@ const KeyName kKeys[] = {
     {AudioSourceType::AY1_All, "ay1"},            {AudioSourceType::AY2_All, "ay2"},
     {AudioSourceType::AY3_All, "ay3"},            {AudioSourceType::FM1, "fm1"},
     {AudioSourceType::FM2, "fm2"},                {AudioSourceType::COVOX, "covox"},
+    {AudioSourceType::CovoxCard, "covox_card"},
     {AudioSourceType::GeneralSound, "gs"},        {AudioSourceType::GeneralSoundMp3, "gs_mp3"},
     {AudioSourceType::Moonsound_FM, "moonsound_fm"}, {AudioSourceType::Moonsound_PCM, "moonsound_pcm"},
     // The ATAPI CD drives by IDE unit (0 ide0.master .. 3 ide1.slave)

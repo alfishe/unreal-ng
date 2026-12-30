@@ -99,6 +99,7 @@ void Describe(const SoundManager& sound, AudioSourceType type, std::vector<Mixer
                 Numbered(out, 3, "FM ", true, false);
             return;
         case AudioSourceType::COVOX:
+        case AudioSourceType::CovoxCard:  // the card beside a board's own DAC (ModelOwns took the board's COVOX row)
             if (MonoCovox(sound.getCovox()))
                 out.push_back({"mono", "Mono", true, false});
             else if (sound.hasCovox())
@@ -170,6 +171,7 @@ void Apply(SoundManager& sound, AudioSourceType type, size_t index, bool muted, 
                 chip->fm.setChannelGain(static_cast<uint32_t>(index), MixerChannelGainQ15(muted, volume));
             return;
         case AudioSourceType::COVOX:
+        case AudioSourceType::CovoxCard:
             if (Covox* covox = index < 4 ? sound.getCovox() : nullptr)
             {
                 const auto ch = MonoCovox(covox) ? Covox::Channel::RightB : static_cast<Covox::Channel>(index);

@@ -1059,6 +1059,13 @@ private:
     void applyModelAudioParts();
     /// The part index of a row of the model audio source, -1 for another row
     int modelAudioPart(AudioSourceType type) const;
+    /// The machine's own sound has the COVOX row: a device without parts (the Sprinter's Covox-Blaster) or one with a
+    /// COVOX part (the Pentagon 2.666's board Covox, a fitted card then on CovoxCard). Else the row is the card's
+    bool modelOwnsCovoxRow() const
+    {
+        return _modelAudio != nullptr &&
+               (_modelAudio->AudioPartCount() == 0 || modelAudioPart(AudioSourceType::COVOX) >= 0);
+    }
 
     // AY stereo mode / chip model: requested on any thread, applied at the frame start to the socket's chips
     std::atomic<uint8_t> _requestedAYStereo{0};

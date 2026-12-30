@@ -33,7 +33,8 @@ void AudioActivityIndicators::endFrame(const unreal::UUID& emulatorId, const std
     bool on[HUD_SOURCES] = {};
     on[static_cast<int>(AudioSource::Beeper)] = held(AudioSourceType::Beeper);
     // The Next's parts: its DAC lights the Covox indicator, its AYs the AY (one chip) / TurboSound (more) ones
-    on[static_cast<int>(AudioSource::Covox)] = held(AudioSourceType::COVOX) || held(AudioSourceType::NextDac);
+    on[static_cast<int>(AudioSource::Covox)] =
+        held(AudioSourceType::COVOX) || held(AudioSourceType::CovoxCard) || held(AudioSourceType::NextDac);
     const int nextAys = int(held(AudioSourceType::NextAy1)) + int(held(AudioSourceType::NextAy2)) +
                         int(held(AudioSourceType::NextAy3));
     const bool ssg1 = held(AudioSourceType::AY1_All);

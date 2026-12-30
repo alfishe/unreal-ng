@@ -616,9 +616,12 @@ const int16_t* SoundManager::deviceBuffer(AudioSourceType type) const
         case AudioSourceType::FM2:
             return _turboSound ? _turboSound->getFmBuffer(1) : nullptr;
         case AudioSourceType::COVOX:
-            if (_modelAudio)
+            if (modelOwnsCovoxRow())
                 return _modelAudio->AudioBuffer();
             return _covox ? _covox->getBuffer() : nullptr;
+        case AudioSourceType::CovoxCard:
+            // The row is there with a card beside a board's own DAC part (attachModelAudioSource)
+            return _covox != nullptr && modelAudioPart(AudioSourceType::COVOX) >= 0 ? _covox->getBuffer() : nullptr;
         case AudioSourceType::GeneralSound:
             return _gs ? _gs->getBuffer() : nullptr;
         case AudioSourceType::GeneralSoundMp3:
@@ -742,7 +745,10 @@ void SoundManager::captureHapticTaps(size_t samplesThisFrame)
         const int part = tap.dacChannel < 0 ? ModelPartFor(_modelAudio, tap.source) : -1;
         if (tap.dacChannel >= 0)
         {
-            source = _covox != nullptr && _modelAudio == nullptr ? _covox->ChannelTap(tap.dacChannel) : nullptr;
+            // The card's DAC channels, where the card is mixed (not under a machine's own DAC row, the Sprinter's)
+            source = _covox != nullptr && !(_modelAudio != nullptr && _modelAudio->AudioPartCount() == 0)
+                         ? _covox->ChannelTap(tap.dacChannel)
+                         : nullptr;
             stride = 1;
         }
         else if (part >= 0)
@@ -1810,7 +1816,12 @@ void SoundManager::handleFrameEnd()
                 srcBuffer = _turboSound ? _turboSound->getFmBuffer(1) : nullptr;
                 break;
             case AudioSourceType::COVOX:
-                srcBuffer = _modelAudio ? _modelAudio->AudioBuffer() : _covox ? _covox->getBuffer() : nullptr;
+                // The machine's own DAC where it owns the row (the Sprinter's; the Pentagon 2.666's is a part, mixed
+                // above), else the card: never the device's whole buffer a second time (the Next's parts have rows)
+                srcBuffer = modelOwnsCovoxRow() ? _modelAudio->AudioBuffer() : _covox ? _covox->getBuffer() : nullptr;
+                break;
+            case AudioSourceType::CovoxCard:
+                srcBuffer = _covox ? _covox->getBuffer() : nullptr;
                 break;
             case AudioSourceType::GeneralSound:
                 srcBuffer = _gs ? _gs->getBuffer() : nullptr;
@@ -1888,11 +1899,13 @@ void SoundManager::handleFrameEnd()
             CdAudioPlayer* player = cdBoard ? cdBoard->CdAudio(CdAudioUnitOf(d.type)) : nullptr;
             d.activeRecently = player && player->HadSoundLastFrame();
         }
-        else if (d.type == AudioSourceType::COVOX)
+        else if (d.type == AudioSourceType::COVOX || d.type == AudioSourceType::CovoxCard)
         {
             // Same again for a DAC latched away from 0x80 (DC removal is off
             // by default)
-            d.activeRecently = _modelAudio ? _modelAudio->AudioHadSoundLastFrame() : _covox && _covox->hadSoundLastFrame();
+            d.activeRecently = d.type == AudioSourceType::COVOX && modelOwnsCovoxRow()
+                                   ? _modelAudio->AudioHadSoundLastFrame()
+                                   : _covox && _covox->hadSoundLastFrame();
         }
         else
         {
@@ -2777,6 +2790,14 @@ void SoundManager::attachModelAudioSource(IModelAudioSource* source)
                 continue;
             _devices.push_back({type, source->AudioPartName(p), false, false, 1.0f, 0.0f, false});
             _modelAudioAddedRows.push_back(type);
+        }
+        // A DAC of the board's own on the COVOX row (the Pentagon 2.666's #FB): a fitted Covox / SounDrive is a card
+        // beside it, heard on a row of its own
+        if (_covox != nullptr && modelAudioPart(AudioSourceType::COVOX) >= 0)
+        {
+            _devices.push_back({AudioSourceType::CovoxCard, _context->config.sound.sd ? "SounDrive" : "COVOX card", false,
+                                false, 1.0f, 0.0f, false});
+            _modelAudioAddedRows.push_back(AudioSourceType::CovoxCard);
         }
         return;
     }

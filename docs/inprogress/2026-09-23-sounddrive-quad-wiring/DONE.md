@@ -166,11 +166,17 @@ against (see Remainders).
   ZX-BUS hears every write, since the FPGA hides no port from the bus
   (PaE.vhd:1632-1654): #F1 / #F9 in the Nemo IDE range, #F3, #FB, and
   #1F / #5F in DOS
-  (`P2666Soundrive_Test.ACardOnTheBusHearsEveryWriteToItsPorts`). Not yet
-  audible: the board's own sound (P2666Audio) takes the mixer's COVOX row and
-  a fitted Covox / SounDrive is not mixed (`SoundManager::attachModelAudioSource`),
-  the ZX Next likewise; a separate fix. The
+  (`P2666Soundrive_Test.ACardOnTheBusHearsEveryWriteToItsPorts`). The
   Scorpion with ProfROM passes every SounDrive address (checked 2026-12-28).
+- ~~The card on the P2666 is not mixed~~ — done 2026-12-30: the board's own
+  sound (P2666Audio) has a Covox of its own on the COVOX row, so a fitted
+  Covox / SounDrive gets a row of its own, `covox_card`, its DACs the row's
+  channels (`SoundManager::attachModelAudioSource`;
+  `MixerChannelsCard_Test.ASounDriveBesideThePentagon2666sCovoxIsHeardOnItsOwnRow`).
+  On the ZX Next the COVOX row a configured Covox adds mixed the Next's whole
+  sound a second time; it is now the card's
+  (`MixerChannelsCard_Test.TheNextsCovoxRowIsTheCardNotTheNextsSoundAgain`).
+  The Next does not pass port writes to a card, so it stays silent there.
 - A genuine, separate bug surfaced during Scorpion testing on some tracks:
   the *content* the CPU computes for the DAC clusters near the silence
   midpoint (correct routing, wrong/quiet values) - not a port-decode issue,

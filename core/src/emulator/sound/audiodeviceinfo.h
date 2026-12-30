@@ -43,6 +43,9 @@ enum class AudioSourceType
     Vdac4Esp,
     // The Ultra GS card (a Sprinter ISA card): the one 48 kHz stereo stream it mixes itself
     UltraGs,
+    // A Covox / SounDrive card on a machine whose own sound takes the COVOX row with a DAC of its own (the Pentagon
+    // 2.666's board Covox #FB): the card's DAC, a row of its own
+    CovoxCard,
     Custom
 };
 

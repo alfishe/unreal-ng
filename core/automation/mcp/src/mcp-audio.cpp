@@ -132,9 +132,10 @@ void RegisterAudioMixer(ToolRegistry& registry)
         "set_setting (name, value)";
     schema["properties"]["source"]["type"] = "string";
     schema["properties"]["source"]["description"] =
-        "A row (master, beeper, ay1, ay2, ay3, fm1, fm2, covox, gs, gs_mp3, moonsound_fm, moonsound_pcm, cd0..cd3, "
-        "ms_ssg1, ms_ssg2, ms_fm1, ms_fm2, ms_saa, ms_pcm, ms_midi, next_ay1..3, next_dac: those fitted) or a channel "
-        "<row>.<channel> (ay1.a, covox.lb, gs.3, fm1.2, moonsound_fm.18, moonsound_pcm.24, ms_midi.10, next_dac.c)";
+        "A row (master, beeper, ay1, ay2, ay3, fm1, fm2, covox, covox_card, gs, gs_mp3, moonsound_fm, moonsound_pcm, "
+        "cd0..cd3, ms_ssg1, ms_ssg2, ms_fm1, ms_fm2, ms_saa, ms_pcm, ms_midi, next_ay1..3, next_dac: those fitted) or "
+        "a channel <row>.<channel> (ay1.a, covox.lb, gs.3, fm1.2, moonsound_fm.18, moonsound_pcm.24, ms_midi.10, "
+        "next_dac.c)";
     schema["properties"]["muted"]["type"] = "boolean";
     schema["properties"]["solo"]["type"] = "boolean";
     schema["properties"]["solo"]["description"] =

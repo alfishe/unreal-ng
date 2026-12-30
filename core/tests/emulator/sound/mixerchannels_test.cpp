@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <initializer_list>
 #include <string>
 #include <tuple>
@@ -25,9 +26,13 @@
 #include "base/featuremanager.h"
 #include "emulator/actions/actionregistry.h"
 #include "emulator/actions/readouts.h"
+#include "emulator/cpu/core.h"
+#include "emulator/cpu/z80.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
+#include "emulator/memory/memory.h"
 #include "emulator/ports/models/portdecoder_next.h"
+#include "emulator/sound/audio.h"
 #include "emulator/sound/audiomixer.h"
 #include "emulator/sound/chips/neogs/neogssound.h"
 #include "emulator/sound/chips/soundchip_turbosoundfm.h"
@@ -526,3 +531,100 @@ TEST_F(MixerChannelsNext_Test, TheDacRowAndItsChannelsSetTheirGainsInTheNextMix)
 }
 
 /// endregion </The Next>
+
+/// region <A Covox / SounDrive card beside a machine's own sound>
+
+namespace
+{
+/// A machine with its CPU parked (DI : HALT at #8000) and sound on: only the test writes to the devices
+Emulator* ParkedMachine(const char* model, const std::function<void(CONFIG&)>& configure)
+{
+    Emulator* emulator =
+        EmulatorTestHelper::CreateStandardEmulator(model, LoggerLevel::LogError, RamPowerOn::Zero, configure);
+    if (!emulator)
+        return nullptr;
+    EmulatorContext* context = emulator->GetContext();
+    context->pFeatureManager->setFeature(Features::kSoundGeneration, true);
+    context->pSoundManager->UpdateFeatureCache();
+    context->pMemory->DirectWriteToZ80Memory(0x8000, 0xF3);
+    context->pMemory->DirectWriteToZ80Memory(0x8001, 0x76);
+    Z80& z80 = *context->pCore->GetZ80();
+    z80.pc = 0x8000;
+    z80.iff1 = z80.iff2 = 0;
+    z80.halted = 0;
+    return emulator;
+}
+
+/// The largest |sample| of the last frame's mix
+int MasterPeak(const SoundManager& sound)
+{
+    const int16_t* samples = sound.deviceBuffer(AudioSourceType::MasterMix);
+    int peak = 0;
+    for (size_t i = 0; i < MAX_SAMPLES_PER_FRAME * AUDIO_CHANNELS; i++)
+        peak = std::max(peak, std::abs(static_cast<int>(samples[i])));
+    return peak;
+}
+}  // namespace
+
+/// Frees the machine however the test ends
+struct MachineGuard
+{
+    Emulator* emulator;
+    ~MachineGuard()
+    {
+        if (emulator)
+            EmulatorTestHelper::CleanupEmulator(emulator);
+    }
+};
+
+/// The Pentagon 2.666's sound has a Covox of its own (#FB, its part on the COVOX row): a SounDrive on its ZX-BUS is
+/// mixed beside it on a row of its own, `covox_card`, its four DACs the row's channels
+TEST(MixerChannelsCard_Test, ASounDriveBesideThePentagon2666sCovoxIsHeardOnItsOwnRow)
+{
+    Emulator* emulator = ParkedMachine("P2666", [](CONFIG& config) { config.sound.sd = 1; });
+    MachineGuard guard{emulator};
+    ASSERT_NE(emulator, nullptr);
+    EmulatorContext* context = emulator->GetContext();
+    SoundManager& sound = *context->pSoundManager;
+    ASSERT_NE(sound.device(AudioSourceType::COVOX), nullptr) << "the board's Covox";
+    ASSERT_NE(sound.device(AudioSourceType::CovoxCard), nullptr) << "the card's row";
+    EXPECT_EQ(sound.mixerChannels(AudioSourceType::CovoxCard).size(), 4u);
+
+    context->pPortDecoder->DecodePortOut(0x00F1, 0xFF, 0x8000);  // the card's left A alone (#FB would reach the board's)
+    EmulatorTestHelper::RunFramesFast(emulator, 2);
+    EXPECT_GT(sound.device(AudioSourceType::CovoxCard)->peak, 0.01f);
+    const int heard = MasterPeak(sound);
+    EXPECT_GT(heard, 1000) << "the card in the mix";
+
+    std::string error;
+    ASSERT_TRUE(AudioMixer::Apply(context, "covox_card", Change("1", ""), error)) << error;
+    EmulatorTestHelper::RunFramesFast(emulator, 2);
+    EXPECT_LT(MasterPeak(sound), heard / 4) << "its row muted: the card out of the mix";
+}
+
+/// The Next's sound has its parts on rows of their own: a COVOX row there (a Covox in the config) is the card's, and
+/// never mixes the Next's whole sound a second time
+TEST(MixerChannelsCard_Test, TheNextsCovoxRowIsTheCardNotTheNextsSoundAgain)
+{
+    Emulator* emulator = ParkedMachine("NEXT", [](CONFIG& config) { config.sound.covoxFB = 1; });
+    MachineGuard guard{emulator};
+    ASSERT_NE(emulator, nullptr);
+    EmulatorContext* context = emulator->GetContext();
+    SoundManager& sound = *context->pSoundManager;
+    ASSERT_NE(sound.device(AudioSourceType::COVOX), nullptr);
+    EXPECT_EQ(sound.device(AudioSourceType::CovoxCard), nullptr) << "no board DAC on the COVOX row";
+    auto* ports = dynamic_cast<PortDecoder_Next*>(context->pPortDecoder);
+    ASSERT_NE(ports, nullptr);
+    ports->Board().Write(0x08, 0x02 | 0x08);  // turbosound and the DAC on
+    ports->Audio().WriteDac(0, 0xFF);
+
+    EmulatorTestHelper::RunFramesFast(emulator, 2);
+    const int open = MasterPeak(sound);
+    ASSERT_GT(open, 1000) << "the Next's DAC in the mix";
+    std::string error;
+    ASSERT_TRUE(AudioMixer::Apply(context, "covox", Change("1", ""), error)) << error;
+    EmulatorTestHelper::RunFramesFast(emulator, 2);
+    EXPECT_EQ(MasterPeak(sound), open) << "the COVOX row muted takes nothing of the Next's sound away";
+}
+
+/// endregion </A Covox / SounDrive card beside a machine's own sound>

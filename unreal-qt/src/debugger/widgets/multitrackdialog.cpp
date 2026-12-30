@@ -84,6 +84,7 @@ void MultiTrackDialog::populateSourceCombo(QComboBox* combo)
     combo->addItem(sourceToString(AudioSourceType::AY2_All), static_cast<int>(AudioSourceType::AY2_All));
     combo->addItem(sourceToString(AudioSourceType::AY3_All), static_cast<int>(AudioSourceType::AY3_All));
     combo->addItem(sourceToString(AudioSourceType::COVOX), static_cast<int>(AudioSourceType::COVOX));
+    combo->addItem(sourceToString(AudioSourceType::CovoxCard), static_cast<int>(AudioSourceType::CovoxCard));
     combo->addItem(sourceToString(AudioSourceType::GeneralSound), static_cast<int>(AudioSourceType::GeneralSound));
     for (int unit = 0; unit < 4; unit++)
         combo->addItem(sourceToString(CdAudioSourceFor(unit)), static_cast<int>(CdAudioSourceFor(unit)));
@@ -152,6 +153,7 @@ QString MultiTrackDialog::sourceToString(AudioSourceType source)
         case AudioSourceType::WildSoundAy1:    return "WS AY 1";
         case AudioSourceType::WildSoundAy2:    return "WS AY 2";
         case AudioSourceType::UltraGs:         return "Ultra GS";
+        case AudioSourceType::CovoxCard:       return "COVOX card";
         case AudioSourceType::Vdac4Esp:        return "VDAC4 ESP";
         case AudioSourceType::Custom:          return "Custom";
         default:                                return "Unknown";
@@ -166,6 +168,7 @@ AudioSourceType MultiTrackDialog::stringToSource(const QString& str)
     if (str == "AY-2 (All)") return AudioSourceType::AY2_All;
     if (str == "AY-3 (All)") return AudioSourceType::AY3_All;
     if (str == "COVOX/DAC") return AudioSourceType::COVOX;
+    if (str == "COVOX card") return AudioSourceType::CovoxCard;
     if (str == "General Sound") return AudioSourceType::GeneralSound;
     if (str == "NeoGS MP3") return AudioSourceType::GeneralSoundMp3;
     if (str == "CD ide0.master") return AudioSourceType::CdAudio0;
