@@ -1592,6 +1592,13 @@ void WD1793::processWD93Command(uint8_t value)
         // Only some microwords take an interrupt, in the others the command waits
         if (command == WD_CMD_FORCE_INTERRUPT && ForceInterruptWaits())
         {
+            // The word that tells RESTORE from SEEK finds the D0h in the command register: a SEEK, the track register stays
+            if (_state2 == WDSTATE::S_RESTORE_START &&
+                _delayTStates * 4 >= static_cast<int64_t>(MicrowordsTStates(37)))
+            {
+                _state2 = WDSTATE::S_STEP_START;
+                _delayTStates += static_cast<int64_t>(MicrowordsTStates(2));
+            }
             _pendingForceInterrupt = value;
             return;
         }
@@ -3146,9 +3153,15 @@ bool WD1793::ForceInterruptWaits() const
     const int64_t delay = waiting ? _delayTStates : 0;
     switch (state)
     {
+        // The compare, the serial increment and the shift of the track register, 043-057. The first words of a Type I
+        // command still take it (iS-DOS writes D0h 22 us after it has let /MR go)
         case WDSTATE::S_RESTORE_START:
-        case WDSTATE::S_STEP_START:   // the compare and the serial increment, 043-057
+            return delay * 2 <= static_cast<int64_t>(MicrowordsTStates(23));
+        case WDSTATE::S_STEP_START:
+            return delay <= static_cast<int64_t>(MicrowordsTStates(14));
         case WDSTATE::S_STEP_TRACK:
+            return _lastDecodedCmd == WD_CMD_SEEK || _lastDecodedCmd == WD_CMD_RESTORE ||
+                   ((_lastCmdValue & CMD_STEP_UPDATE) && delay <= static_cast<int64_t>(MicrowordsTStates(68)));
         case WDSTATE::S_STEP_TRACK0:
         case WDSTATE::S_WRITE_TRACK_CHECK:  // 096-100
             return true;
