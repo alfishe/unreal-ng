@@ -4472,6 +4472,16 @@ bool TimeTravelController::ResumeRecordingFrom(const TTDTimePoint& from)
     const TTDTimePoint sessionEnd = _recordingPaused              ? _pausedEnd
                                     : _line == _lines[_tip].get() ? TimelineEnd()
                                                                   : _line->timeline.back().time;
+    // The machine ran on past the end of a stopped history it browsed (a step or a run from the end) and stands
+    // there, off the history: the recording goes on from where it stands, as from the present
+    // (ResumeRecordingLive, inside the last recorded frame: no unrecorded gap). Nothing to seek to
+    if (sessionEnd < from && !_recordingPaused && _state == TTDSessionState::Detached && _line == _lines[_tip].get() &&
+        from == CurrentPosition() && from.frame == _line->timeline.back().time.frame)
+    {
+        DisarmInputPlayback();
+        SetState(TTDSessionState::Idle);
+        return ResumeRecordingLive();
+    }
     if (sessionEnd < from)
     {
         MLOGWARNING("TimeTravelController::ResumeRecordingFrom — target "

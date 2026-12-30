@@ -658,6 +658,30 @@ TEST_F(TTD_Automation_Contract_Test, StepInstruction_BackwardForwardRoundTrip)
     EXPECT_LE(globalTAfterBack, globalTAfterForward);
 }
 
+/// A machine that stepped on past the end of a stopped history it browsed (run.step_by from the end) stands off the
+/// history: a resume where it stands records on from there (/ttd/resume refused it as "beyond the session end")
+TEST_F(TTD_Automation_Contract_Test, ResumeWherePastTheEndOfAStoppedHistoryRecordsFromThere)
+{
+    ASSERT_TRUE(_ttd->StartRecording());
+    RunFrames(10);
+    _ttd->StopRecording();
+    const ttd::TTDTimePoint end = _ttd->SessionEndPosition();
+    ASSERT_TRUE(_ttd->SeekTo(end));
+    ASSERT_TRUE(_ttd->ReverseStepInstructions(3));
+    ASSERT_EQ(_ttd->GetState(), ttd::TTDSessionState::Detached);
+    for (int i = 0; i < 16; i++)
+        _emulator->RunSingleCPUCycle();
+    const ttd::TTDTimePoint here = _ttd->CurrentPosition();
+    ASSERT_TRUE(end < here) << "past the end: frame " << here.frame << " t " << here.tInFrame;
+    ASSERT_EQ(here.frame, end.frame) << "inside the last recorded frame";
+
+    EXPECT_TRUE(_ttd->ResumeRecordingFrom(here));
+    EXPECT_EQ(_ttd->GetState(), ttd::TTDSessionState::Recording);
+    EXPECT_TRUE(_ttd->CurrentPosition() == here) << "from where the machine stands";
+    RunFrames(2);
+    EXPECT_TRUE(end.frame + 2 <= _ttd->SessionEndPosition().frame) << "the frames after it recorded";
+}
+
 // ===========================================================================
 // Phase 4 — Reverse Execution contract tests
 //
