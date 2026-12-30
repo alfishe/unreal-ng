@@ -39,13 +39,45 @@ skipped in one step. How often it is looked at does not change the result.
 
 ## What a program can notice
 
-- Registers are taken at the end of a microword and share one input latch: two writes less than two words (8 us in MFM)
-  apart lose the first one. TR-DOS leaves 33 T-states between the sector and the command at 3.5 MHz, 24 at 7 MHz (ATM3):
-  there some reads look for sector 128 first and TR-DOS repeats them.
+- Registers are taken at the end of a microword and share one input latch: two writes less than two words (8 us in MFM at
+  CLK 1 MHz) apart can lose the first one. It matters under a turbo CPU, see below.
 - `fastdisk` has no effect: disks load at their real speed.
 
 - A debugger stopped on a command write sees the old command and no BUSY yet: the chip has not taken it. `fdc_done`,
   `fdc_rnf` and `fdc_crc_error` fire when the emulator next looks at the chip: a port access or the end of the frame.
+
+## A turbo CPU: the ZX Evolution
+
+TR-DOS 5.03 writes the sector register (`#3F1B`) and the command (`#3F25`) 47 CPU clocks apart. The second byte replaces the
+first in the input latch when the chip has not taken it yet, and the read looks for sector 128: RECORD NOT FOUND after six
+index pulses, 1.2 s, then TR-DOS repeats it. How often, over all phases of the chip's word:
+
+| CPU | between the writes | CLK 1 MHz | CLK 2 MHz (after a step) |
+|---|---|---|---|
+| 3.5 MHz | 12.7 us | never | never |
+| 7 MHz | 6.4 us | 41 % | never |
+| 14 MHz | 3.2 us | always | 41 % |
+
+What the sources say:
+
+- **The chip.** The README of the RTL describes exactly this ("in turbo the second byte replaces the first and the command
+  runs with a wrong sector number") and asks the board to hold the CPU for 9-10 us after a register write.
+- **The board** (NedoPC pentevo, `fpga/baseconf/trunk`) does not. `z80/zclock.v` adds waits at external ports only at 14 MHz,
+  six 28 MHz clocks, 0.2 us; at 7 MHz none. TS-Conf is alike. `vg93/vg93.v` switches CLK to 2 MHz at a STEP pulse and back
+  to 1 MHz at the next DRQ, the same in all nine firmware variants. Data is so always read and written at 1 MHz; 2 MHz lasts
+  from the first step to the first byte: the steps, the verify, and the register writes and the search of the next command.
+  The first read after a head movement is safe therefore, the ones after it are not. The emulator's
+  ATM3 has the same clock (`FdcClockPolicy::AutoStepTurbo`).
+- **The firmware.** The ERS runs its menu at 7 MHz and reads the catalogue there; TR-DOS itself starts at the speed in the
+  settings, 3.5 MHz by default since 2021 (pentevo `ff366f86`, no reason given for the controller).
+- **Other emulators** show nothing of it: Unreal Speccy, its ZX Evo fork, Xpeccy and ZXMAK2 load a register at once, MAME
+  delays each register by itself, without the shared latch.
+- **Boards that do help:** the Profi core of the Karabas Go holds the CPU with WAIT, the Karabas Pro slows it down around
+  controller accesses, the Profi 3 drops its turbo while the head is loaded.
+
+So the engine does what the sources of the board and of the chip add up to: the ERS catalogue of a disk in drive A takes about
+11 s more (nine lost reads of nineteen) than with the state machine. Nobody has compared it with a ZX Evolution yet: there, "TR-DOS boot" on a real drive
+would have to pause for a second several times while it reads the catalogue.
 
 ## Time-travel debugging
 

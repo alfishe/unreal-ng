@@ -21,15 +21,14 @@ The rename comes last (step 6): until the WD1793 has left the class, the name wo
    around it: ports, notifications, debugger, history, TTD
    ([the engine](../../../docs/emulator/design/io/fdc/wd1793-microcode-engine.md)). The bench runs against the RTL from
    `tools/verification/fdc/`, its recorded runs are `core-tests`. FM tracks read and format too (step 4, the first half).
-2. Fast disk: run the chip ahead to the next DRQ or INTRQ when fast loading is armed.
+2. Fast disk: run the chip ahead to the next DRQ or INTRQ when fast loading is armed. While it is armed a register write also
+   waits until the chip has taken the one before, as the WAIT of the FPGA boards does: no lost sector number at 7 / 14 MHz.
 3. Tests: the scenario sets with the RTL's answers; the present WD1793 tests where they test behaviour and not the old state
    machine. Many of them write several registers with no time in between, which the chip loses; some need fast disk.
 4. The drive side at other data rates (the chip itself is compared with the RTL at both).
-5. The disk collection: old against new, then the switch: the new core is the default. Before it: the machines with a faster
-   CPU. The ATM3's TR-DOS at 7 MHz leaves 24 T-states between the sector and the command, less than the two microwords the
-   chip can need, so some sectors are read only on a retry. The board does
-   not help: its FPGA (`baseconf/trunk/z80/zclock.v`) adds waits at external ports only at 14 MHz. A real board can tell whether
-   the chip loses the write there too.
+5. The disk collection: old against new, then the switch: the new core is the default. On a machine with a faster CPU the
+   chip loses register writes as the die does
+   ([ZX Evolution at 7 MHz](../../../docs/emulator/design/io/fdc/wd1793-microcode-engine.md#a-turbo-cpu-the-zx-evolution)).
 6. The WD1793's code leaves the old class, `WdVariant` and `Is1772()` go, the class and its files become `WD1772`.
 
 ## Open
