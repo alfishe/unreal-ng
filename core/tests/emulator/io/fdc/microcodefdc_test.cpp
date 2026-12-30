@@ -570,6 +570,22 @@ TEST_F(MicrocodeFdc_Test, FastDiskLeavesTheInterruptToWhoWaitsForIt)
     EXPECT_NE(In(WD1793::PORT_FF) & 0x80, 0) << "INTRQ is there for the wait";
     EXPECT_EQ(_fdc->getDrive()->getTrack(), 0);
 
+    // A few looks with something else between them are no wait either: another register read or written starts the count again
+    Out(WD1793::PORT_7F, 3);
+    Out(WD1793::PORT_1F, 0x18);
+    for (int round = 0; round < 6; round++)
+    {
+        for (int look = 0; look < 10; look++)
+            ASSERT_NE(Status() & WD1793::WDS_BUSY, 0) << "round " << round << " look " << look;
+        if (round % 2)
+            In(WD1793::PORT_5F);
+        else
+            Out(WD1793::PORT_5F, 1);
+    }
+    EXPECT_NE(In(WD1793::PORT_FF) & 0x80, 0);
+    EXPECT_EQ(_fdc->getDrive()->getTrack(), 3);
+    Seek(0);
+
     // A loop of status reads is a wait too
     Out(WD1793::PORT_7F, 3);
     Out(WD1793::PORT_1F, 0x18);
@@ -580,20 +596,44 @@ TEST_F(MicrocodeFdc_Test, FastDiskLeavesTheInterruptToWhoWaitsForIt)
     EXPECT_EQ(_fdc->getDrive()->getTrack(), 3);
 }
 
+/// One look at #FF takes the chip to the end of a seek however long it is, and not a moment further
+TEST_F(MicrocodeFdc_Test, FastDiskGoesToTheEndOfALongSeekAndNoFurther)
+{
+    Arm(true);
+    Status();
+    Out(WD1793::PORT_7F, 60);
+    Out(WD1793::PORT_1F, 0x1B);  // 60 steps of 30 ms
+    EXPECT_NE(In(WD1793::PORT_FF) & 0x80, 0);
+    EXPECT_EQ(_fdc->getDrive()->getTrack(), 60);
+
+    Status();
+    const vg93::Time before = _fdc->Microcode()->Chip().now;
+    Out(WD1793::PORT_1F, 0x18);  // already there: over in a fraction of a millisecond
+    EXPECT_NE(In(WD1793::PORT_FF) & 0x80, 0);
+    EXPECT_LT(_fdc->Microcode()->Chip().now - before, 28u * 2000);
+}
+
 /// TR-DOS at 7 MHz writes the command 24 T after the sector. The die may still hold the sector in its input latch, and the
 /// command replaces it; with fast disk the chip takes the first write before the second, as behind a board with WAIT
 TEST_F(MicrocodeFdc_Test, FastDiskHoldsAWriteUntilTheChipHasTakenTheOneBefore)
 {
-    for (const bool fast : {false, true})
+    // Fast disk works in TR-DOS only: a program of its own meets the die as it is
+    for (const int mode : {0, 1, 2})
     {
-        Arm(fast);
+        const bool fast = mode == 1;
+        Arm(mode != 0);
+        if (mode == 2)
+        {
+            _context->emulatorState.flags &= ~CF_TRDOS;
+            _context->pMemory->UpdateZ80Banks();
+        }
         unsigned lost = 0;
         for (unsigned phase = 0; phase < 56; phase++)
         {
             Out(WD1793::PORT_1F, 0xD0);
             Pass(200 + phase);
             _fdc->portDeviceOutMethod(WD1793::PORT_5F, 9);
-            Pass(24);
+            Pass(4);
             _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);
             Pass(200);
             lost += In(WD1793::PORT_5F) != 9;

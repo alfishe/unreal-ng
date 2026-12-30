@@ -172,7 +172,6 @@ void WD1793::MicrocodeWrite(uint8_t reg, uint8_t value)
 uint8_t WD1793::MicrocodeReadSystem()
 {
     updateTimeFromEmulatorState();
-    _statusReads = 0;
     MicrocodeSkipWait();
     const uint8_t lines = _microcode->fdc.ReadSystem(_time);
     MicrocodeSync();
