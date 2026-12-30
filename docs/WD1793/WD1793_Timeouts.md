@@ -20,6 +20,8 @@ microcode dump, dr.Titus's gate-level RTL and decoded microprogram
 (<https://github.com/demyanenko-d/FD1793_1818VG93>). Where the WD datasheet differs, the die wins. A microword lasts 4 us in
 MFM, 8 us in FM at 1 MHz.
 
+* **Lost Data on a read**: 27 us after DRQ in MFM at 1 MHz (datasheet; measured on the die model 27.4 us, 96 T), not the
+  32 us of a whole byte. The state machine allows 32 us, the microcode engine follows the die.
 * **ID search** (verify, READ / WRITE SECTOR, READ ADDRESS): ends at the 6th index pulse, the error bit is set only then.
   An ID with a bad CRC or without a data field does not end it. The side compare takes the two low bits of the side byte:
   0 is side 0, anything else side 1.

@@ -101,6 +101,36 @@ The chip and the board's lines are the device `Vg93` (type 82, instance `betadis
 on; the configuration fingerprint has `fdc.microcode` then, so a session of the other engine is reported as such. The
 feature cannot change while a session is bound.
 
+## Compared with the state machine
+
+3723 disk images (every UDI, TD0 and FDI of a collection, 900 TRD and 900 SCL) booted on a Pentagon with both engines, 50 s
+each, fast disk off:
+
+| Result | Images |
+|---|---|
+| The same commands, statuses and final screen | 3122 |
+| The same commands and statuses, another final screen | 482 |
+| Other commands or statuses | 90 |
+| The image does not load, with either engine | 29 |
+
+- **Another screen is the phase of an animation.** For 476 of the 482 the state machine shows another screen than itself too
+  when the disk starts a third of a revolution later. Over eight phases four of the other six share screens between the
+  engines, one never repeats a screen, and one differs in one phase of eight.
+- **Of the 90, 25 differ at every phase of the disk.** 55 differ between two runs of the state machine as well, 5 agree at
+  other phases, 5 differ at some. The causes, from port traces of one or more images of each group:
+  - Lost Data comes earlier. The chip loses a byte that is not read within 96 T (27.4 us; the datasheet has 27 us at 1 MHz),
+    the state machine allowed 112 T. A program whose interrupt handler takes that long sees status 04h now and then:
+    17 images had it with this engine only. TR-DOS repeats the read.
+  - A command written over a waiting Force Interrupt replaces it. 12 images write RESTORE 77 us after a D0h that the chip has
+    not taken yet: the chip runs the RESTORE, the state machine drops it and the head stays on track 1.
+  - A command or a track number written into the first microseconds of a running command: the chip goes on with the bits of
+    the new command, and a track register that is turning for a comparison keeps a wrong bit (28 became 12).
+  - A step may start up to 2 ms earlier or later, a loop of SEEK commands then falls differently between two interrupts.
+- The run found an error of the state machine (iS-DOS did not boot) and two of the fast disk here, all corrected.
+
+An SZX snapshot differs in one byte: the status in the `B128` block is C0h without a disk (not ready, write protected), as a
+read of the port gives it. The state machine stored 00h there, while its port gave 84h.
+
 ## Tests
 
 `Vg93Chip*_Test` repeat runs recorded against the RTL (all 315 with `UNREAL_LONG_TESTS=1`); `MicrocodeFdc_Test` goes through
