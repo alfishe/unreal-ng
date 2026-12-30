@@ -86,8 +86,10 @@ would have to pause for a second several times while it reads the catalogue.
 With `fastdisk` on and TR-DOS paged in (`DiskFastLoad::IsArmed`) the chip runs ahead of the machine; it still runs its own
 program over every byte of the disk.
 
-- A read of port `#FF` or of the status while a command works and asks for nothing takes the chip on to the next DRQ or
-  INTRQ. Only a program that looks is served, so the data never comes before it is ready.
+- A read of port `#FF` while a command works and asks for nothing takes the chip on to the next DRQ or INTRQ. Only a program
+  that looks is served, so the data never comes before it is ready. The status does the same from the 16th read in a row: a
+  single read must not meet the end of the command, it would release the INTRQ the program goes on to wait for.
+- A search that finds nothing within two revolutions takes its real time from there on.
 - The trap at `#3FEC` hands over the rest of a sector, byte by byte from the chip.
 - A register write waits until the chip has taken the one before: the ZX Evolution loses no sector number.
 

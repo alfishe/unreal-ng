@@ -427,6 +427,104 @@ TEST_P(WD1793_Ports_Test, MasterResetHoldsBusyAndThenRestores)
     EXPECT_EQ(In(WD1793::PORT_3F), 0);
 }
 
+/// iS-DOS lets /MR go and writes D0h 22 us later: the RESTORE of the reset is given up before it touches the track
+/// register, and the SEEK that follows half a millisecond later runs. A chip that made the D0h wait lost the SEEK, and
+/// the loader waited for its INTRQ for ever
+TEST_P(WD1793_Ports_Test, AForceInterruptRightAfterTheResetStopsItsRestore)
+{
+    Out(WD1793::PORT_1F, 0x08);
+    RunUntilNotBusy();
+    Out(WD1793::PORT_FF, 0x00);
+    Advance(4000);
+    _fdc->portDeviceOutMethod(WD1793::PORT_FF, 0x3C);
+    Advance(77);
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);
+    for (int i = 0; i < 18; i++)
+        Advance(100);
+    EXPECT_FALSE(Busy());
+    EXPECT_EQ(In(WD1793::PORT_3F), 0);
+
+    In(WD1793::PORT_1F);
+    Out(WD1793::PORT_7F, 2);
+    Out(WD1793::PORT_1F, 0x18);
+    EXPECT_TRUE(Busy());
+    RunUntilNotBusy();
+    EXPECT_TRUE(Intrq());
+    EXPECT_EQ(_fdc->getDrive()->getTrack(), 2);
+}
+
+/// D0h in the first microseconds of a Type I command: its first words still take an interrupt, then the serial compare or
+/// increment of the track register has to end first, up to 90 words. The times are the die's, a word or more off each edge
+TEST_P(WD1793_Ports_Test, AForceInterruptIsTakenInTheFirstWordsOfATypeOneCommand)
+{
+    enum Outcome { Taken, Waits };
+    struct Case
+    {
+        const char* name;
+        uint8_t command;   ///< 0: the RESTORE that the end of /MR starts
+        uint8_t target;    ///< the data register
+        int after;         ///< T-states from the command to the D0h
+        Outcome outcome;
+        uint8_t track;     ///< the track register afterwards; it was 5
+        int words;         ///< BUSY lasts so much longer
+    };
+    const Case cases[] = {
+        {"reset", 0x00, 5, 40, Taken, 5, 0},        {"reset", 0x00, 5, 64, Waits, 5, 12},
+        {"reset", 0x00, 5, 98, Waits, 0xFE, 85},    {"RESTORE", 0x08, 5, 76, Taken, 5, 0},
+        {"RESTORE", 0x08, 5, 98, Waits, 5, 11},     {"RESTORE", 0x08, 5, 140, Waits, 0xFE, 84},
+        {"SEEK 2", 0x18, 2, 80, Taken, 5, 0},       {"SEEK 2", 0x18, 2, 92, Waits, 4, 78},
+        {"SEEK 5", 0x18, 5, 80, Taken, 5, 0},       {"SEEK 5", 0x18, 5, 92, Waits, 5, 12},
+        {"STEP IN, u", 0x58, 5, 100, Taken, 5, 0},  {"STEP IN, u", 0x58, 5, 124, Waits, 6, 65},
+        {"STEP OUT, u", 0x78, 5, 100, Taken, 5, 0}, {"STEP OUT, u", 0x78, 5, 124, Waits, 4, 65},
+        {"STEP IN", 0x48, 5, 14, Taken, 5, 0},      {"STEP IN", 0x48, 5, 56, Taken, 5, 0},
+    };
+    constexpr int WORD = 14;
+    for (const Case& c : cases)
+    {
+        const std::string where = StringHelper::Format("%s, D0h after %d T", c.name, c.after);
+        Out(WD1793::PORT_1F, 0x08);
+        RunUntilNotBusy();
+        Out(WD1793::PORT_7F, 5);
+        Out(WD1793::PORT_1F, 0x18);
+        RunUntilNotBusy();
+        In(WD1793::PORT_1F);
+        ASSERT_EQ(_fdc->getTrackRegister(), 5) << where;
+        Out(WD1793::PORT_7F, c.target);
+        Advance(7000 - _context->emulatorState.t_states % 7000);  // the same phase of the words and the step timer
+        if (c.command)
+            _fdc->portDeviceOutMethod(WD1793::PORT_1F, c.command);
+        else
+        {
+            _fdc->portDeviceOutMethod(WD1793::PORT_FF, 0x00);
+            Advance(4200);
+            _fdc->portDeviceOutMethod(WD1793::PORT_FF, 0x0C);
+        }
+        for (int t = 0; t < c.after; t += 2)
+            Advance(2);
+        _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);
+        for (int t = 0; t < 60; t += 2)
+            Advance(2);
+        int left = 0;
+        for (; Busy() && left < 2000; left += 2)
+            Advance(2);
+        if (c.outcome == Taken)
+            EXPECT_LT(left, 2 * WORD) << where;
+        else
+            EXPECT_NEAR(left / double(WORD), c.words, 5.5) << where;  // the state machine ends 4 words early
+        EXPECT_EQ(_fdc->getTrackRegister(), c.track) << where;
+        EXPECT_EQ(_fdc->getDrive()->getTrack(), 5) << where << ": no step";
+        EXPECT_FALSE(Intrq()) << where;
+
+        // The next command runs: a D0h that is still waiting would have swallowed it
+        Out(WD1793::PORT_3F, 5);
+        Out(WD1793::PORT_7F, 7);
+        Out(WD1793::PORT_1F, 0x18);
+        RunUntilNotBusy();
+        EXPECT_TRUE(Intrq()) << where;
+        EXPECT_EQ(_fdc->getDrive()->getTrack(), 7) << where;
+    }
+}
+
 /// #FF bit 3 = 0 keeps HLT low: READ SECTOR waits with the head loaded and goes on when HLT comes
 TEST_P(WD1793_Ports_Test, ReadSectorWaitsForHlt)
 {

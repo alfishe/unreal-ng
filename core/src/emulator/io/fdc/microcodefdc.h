@@ -98,7 +98,7 @@ private:
     int64_t _offset = 0;   ///< chip time = T-states * 8 + this (a reset starts the chip at 0; its time never goes back)
 
     static constexpr Time BYTE = 28 * 64;         ///< of FM; MFM: half of it
-    bool _endless = false;  ///< the last wait came to no end (no index pulses): not tried again until something changes
+    bool _endless = false;  ///< the last wait was too long to skip: not tried again until something changes
 
     Time Now(uint64_t tstates);
     /// The machine's present becomes a later moment of the chip

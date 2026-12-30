@@ -547,14 +547,37 @@ TEST_F(MicrocodeFdc_Test, FastDiskSkipsTheWaits)
     Out(WD1793::PORT_5F, 99);
     EXPECT_TRUE(RunCommand(0x80).empty());
     EXPECT_EQ(Status(), WD1793::WDS_NOTFOUND);
-    EXPECT_LT(_context->emulatorState.t_states - start, 100 * MS) << "1.2 s of search";
+    EXPECT_GT(_context->emulatorState.t_states - start, 500 * MS) << "a failed search takes its time";
 
     // A wait without an end is given up: a verify with no disk has no index pulses to count
     _fdc->getDrive()->ejectDisk();
     Out(WD1793::PORT_1F, 0x1C);
     Pass(100);
+    In(WD1793::PORT_FF);
     EXPECT_NE(Status() & WD1793::WDS_BUSY, 0);
     EXPECT_FALSE(_fdc->Microcode()->Waiting());
+}
+
+/// A program looks at the status once after the command and then waits for INTRQ. The read of the status releases INTRQ,
+/// so it must not be the one that is taken to the end of the command
+TEST_F(MicrocodeFdc_Test, FastDiskLeavesTheInterruptToWhoWaitsForIt)
+{
+    Arm(true);
+    Seek(3);
+    Status();
+    Out(WD1793::PORT_1F, 0x08);
+    EXPECT_NE(Status() & WD1793::WDS_BUSY, 0) << "one look is no wait";
+    EXPECT_NE(In(WD1793::PORT_FF) & 0x80, 0) << "INTRQ is there for the wait";
+    EXPECT_EQ(_fdc->getDrive()->getTrack(), 0);
+
+    // A loop of status reads is a wait too
+    Out(WD1793::PORT_7F, 3);
+    Out(WD1793::PORT_1F, 0x18);
+    int reads = 0;
+    while ((Status() & WD1793::WDS_BUSY) && reads < 1000)
+        reads++;
+    EXPECT_LT(reads, 50);
+    EXPECT_EQ(_fdc->getDrive()->getTrack(), 3);
 }
 
 /// TR-DOS at 7 MHz writes the command 24 T after the sector. The die may still hold the sector in its input latch, and the

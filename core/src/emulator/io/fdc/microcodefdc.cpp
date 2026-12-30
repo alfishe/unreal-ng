@@ -73,24 +73,34 @@ void MicrocodeFdc::FinishWrite(uint64_t tstates)
         Skip(28 * 4);
 }
 
-/// In steps of an MFM word, so the request is a few microseconds old at most
+/// In steps of an MFM word, so the request is a few microseconds old at most. The limit counts from the last step
 bool MicrocodeFdc::SkipUntilRequest(uint64_t tstates, Time limit)
 {
     RunTo(tstates);
     const auto requests = [this] { return _chip.s.drqPin || _chip.s.intrqPin; };
+    const auto head = [this] { return _drive.Selected() ? _drive.Selected()->getTrack() : 0; };
+    auto position = head();  // not the track register: it turns in every comparison with an ID field
     for (Time skipped = 0; skipped < limit && !requests(); skipped += 28 * 4)
+    {
         Skip(28 * 4);
+        if (head() != position)
+        {
+            position = head();
+            skipped = 0;
+        }
+    }
     return requests();
 }
 
+/// Two revolutions find everything that is on the track. A search that goes on, for a sector that is not there or without
+/// a disk, takes its real time: a program that tries again and again would keep the host busy with nothing else
 void MicrocodeFdc::SkipWait(uint64_t tstates)
 {
     CheckMedia(tstates);
     RunTo(tstates);
     if (!Waiting())
         return;
-    // The longest search ends at the sixth index pulse, the longest seek takes 255 steps of 30 ms
-    _endless = !SkipUntilRequest(tstates, 28 * 8'000'000);
+    _endless = !SkipUntilRequest(tstates, 2 * Vg93Drive::REVOLUTION + 28 * 60'000);  // and the settling of the head
 }
 
 /// The write protect switch tells nobody, nor does who replaces a track of the image (a seek's undo log, an edit)

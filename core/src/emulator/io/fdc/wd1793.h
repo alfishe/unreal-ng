@@ -1135,6 +1135,7 @@ public:
 protected:
     friend class Wd1793MicrocodeHost;
     std::unique_ptr<Wd1793MicrocodeHost> _microcode;
+    unsigned _statusReads = 0;     ///< in a row, without another access: a loop that waits for BUSY to go
     bool _fastDiskChosen = true;  ///< the feature's switch, for the polls: off needs no look at the rest
 
     uint8_t MicrocodeRead(uint8_t reg);

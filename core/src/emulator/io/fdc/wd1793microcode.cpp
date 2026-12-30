@@ -98,7 +98,14 @@ void WD1793::SetMicrocode(bool on)
 uint8_t WD1793::MicrocodeRead(uint8_t reg)
 {
     updateTimeFromEmulatorState();
-    if ((reg & 3) == REG_COMMAND_STATUS)
+    // A read of the status releases INTRQ. A program that looks once and then waits for INTRQ must not meet the end of the
+    // command here: only a loop of status reads is taken to it
+    constexpr unsigned STATUS_LOOP = 16;
+    if ((reg & 3) != REG_COMMAND_STATUS)
+        _statusReads = 0;
+    else if (_statusReads < STATUS_LOOP)
+        _statusReads++;
+    else
         MicrocodeSkipWait();
     const uint8_t value = _microcode->fdc.Read(reg, _time);
     MicrocodeSync();
@@ -107,6 +114,7 @@ uint8_t WD1793::MicrocodeRead(uint8_t reg)
 
 void WD1793::MicrocodeWrite(uint8_t reg, uint8_t value)
 {
+    _statusReads = 0;
     updateTimeFromEmulatorState();
     if (_fastDiskChosen && _microcode->fdc.WritePending() && isFastDiskArmed())
         _microcode->fdc.FinishWrite(_time);
@@ -164,6 +172,7 @@ void WD1793::MicrocodeWrite(uint8_t reg, uint8_t value)
 uint8_t WD1793::MicrocodeReadSystem()
 {
     updateTimeFromEmulatorState();
+    _statusReads = 0;
     MicrocodeSkipWait();
     const uint8_t lines = _microcode->fdc.ReadSystem(_time);
     MicrocodeSync();
