@@ -384,7 +384,7 @@ typedef struct EveDlStep
     int32_t translateX, translateY; /* VERTEX_TRANSLATE_X / Y, 1/16 pixel */
     int32_t transform[6];           /* BITMAP_TRANSFORM_A..F, signed: A, B, D, E 8.8, C, F 15.8 */
     uint32_t source;                /* the handle's BITMAP_SOURCE */
-    uint32_t stride, layoutHeight;  /* BITMAP_LAYOUT(_H) */
+    uint32_t stride, layoutHeight;  /* BITMAP_LAYOUT(_H), 0 read as 4096 bytes / 2048 rows */
     uint32_t width, height;         /* BITMAP_SIZE(_H), 0 read as 2048 */
 } EveDlStep;
 typedef int (*EveDlStepCallback)(void* user, const EveDlStep* step);

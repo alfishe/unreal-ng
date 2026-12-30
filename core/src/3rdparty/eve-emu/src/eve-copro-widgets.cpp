@@ -39,8 +39,8 @@ constexpr int32_t kQuarters = 4;
 // Options [PG §5.12].
 constexpr uint32_t kOptFlat = 256;
 
-// The 3D look: a white highlight and a black shadow drawn under the shape, offset by these
-// quarter pixels (firmware).
+// The 3D look: a white highlight and a black shadow drawn under the shape, offset by these quarter pixels
+// (firmware); the shade over a button's or a key's top (its gradient bitmap) in CMD_GRADCOLOR's colour.
 constexpr uint32_t kHighlight = 0xFFFFFF, kShadow = 0x000000;
 constexpr int32_t kTroughHighlightOffset = 2, kTroughShadowOffset = -3;  // PROGRESS / SLIDER / SCROLLBAR trough
 constexpr int32_t kKnobHighlightOffset = -2, kKnobShadowOffset = 4;      // SLIDER knob, SCROLLBAR thumb
@@ -373,7 +373,7 @@ bool QueueButton(EveChip& chip, const uint8_t* text, uint32_t length)
     {
         out << Dl(kOpColorMask, kMaskAlpha) << Dl(kOpBlendFunc, kBlendDstAlphaZero) << corner
             << Dl(kOpColorMask, kMaskRgb) << Dl(kOpBlendFunc, kBlendDstAlphaOneMinusDstAlpha)
-            << Dl(kOpColorRgb, kHighlight) << corner << Dl(kOpColorMask, kMaskRgba)
+            << Dl(kOpColorRgb, c.gradColor & kRgbMask) << corner << Dl(kOpColorMask, kMaskRgba)
             << Dl(kOpBlendFunc, kBlendSrcAlphaOneMinusSrcAlpha) << Dl(kOpColorRgb, kShadow)
             << Dl(kOpBitmapHandle, font);
         if (!out.ok() || !CenteredLabel(chip, cx, cy, font, text, length, -1, &outside))
@@ -507,7 +507,7 @@ bool QueueKeys(EveChip& chip, const uint8_t* text, uint32_t length)
     {
         out << Dl(kOpColorMask, kMaskAlpha) << Dl(kOpBlendFunc, kBlendDstAlphaZero) << corner
             << Dl(kOpColorMask, kMaskRgb) << Dl(kOpBlendFunc, kBlendDstAlphaOneMinusDstAlpha)
-            << Dl(kOpColorRgb, kHighlight) << corner << Dl(kOpColorMask, kMaskRgba)
+            << Dl(kOpColorRgb, c.gradColor & kRgbMask) << corner << Dl(kOpColorMask, kMaskRgba)
             << Dl(kOpBlendFunc, kBlendSrcAlphaOneMinusSrcAlpha) << Dl(kOpColorRgb, kShadow)
             << Dl(kOpBitmapHandle, font);
         if (!out.ok() || !labels(true))

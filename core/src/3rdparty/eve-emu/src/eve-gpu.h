@@ -42,5 +42,9 @@ void GpuFailForTest(EveChip& chip, bool open);
 // Tests: devices made by the thread that draws at its first lines, not on a thread of their own (`inlineOpen`), so a
 // test knows which lines the GPU draws; for the whole process until set back
 void GpuOpenInlineForTest(bool inlineOpen);
+// Tests: the Vulkan devices the process has made so far (one per drawing chip at a time, kept for the next), and those
+// kept now for the next chips
+uint64_t GpuDevicesMadeForTest();
+size_t GpuIdleDevicesForTest();
 
 } // namespace EveLib

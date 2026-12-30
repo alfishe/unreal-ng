@@ -336,13 +336,18 @@ inline uint32_t HandleHeight(const BitmapHandle& h)
     const uint32_t height = h.heightLow | (static_cast<uint32_t>(h.heightHigh) << kHandleHighBitsShift);
     return height == 0 ? kBitmapSizeFull : height;
 }
+// The layout as BITMAP_LAYOUT(_H) gives it, a 0 the largest the fields hold and one more: a linestride of 0
+// means 4096 bytes, a height of 0 means 2048 rows (BT8XX)
+constexpr uint32_t kLayoutStrideFull = 4096, kLayoutHeightFull = 2048;
 inline uint32_t HandleStride(const BitmapHandle& h)
 {
-    return h.strideLow | (static_cast<uint32_t>(h.strideHigh) << kHandleStrideLowBits);
+    const uint32_t stride = h.strideLow | (static_cast<uint32_t>(h.strideHigh) << kHandleStrideLowBits);
+    return stride == 0 ? kLayoutStrideFull : stride;
 }
 inline uint32_t HandleLayoutHeight(const BitmapHandle& h)
 {
-    return h.layoutHeightLow | (static_cast<uint32_t>(h.layoutHeightHigh) << kHandleHighBitsShift);
+    const uint32_t height = h.layoutHeightLow | (static_cast<uint32_t>(h.layoutHeightHigh) << kHandleHighBitsShift);
+    return height == 0 ? kLayoutHeightFull : height;
 }
 
 // --- eve-raster.cpp: points, lines, rectangles, edge strips --------------------------------------
