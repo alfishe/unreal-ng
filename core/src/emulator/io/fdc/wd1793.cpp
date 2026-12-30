@@ -2830,6 +2830,9 @@ WD1793::FSMEvent WD1793::MakeFifoEvent(const FifoTag& tag)
         }
 
         // The head reads whatever lies under it: the drive's physical track (the ID field must then match trackReg)
+        // The pointers this step takes point into the disk of the drive it names, which may not be the one
+        // selected now nor the one a newer command byte named: a change of that disk has to clear them
+        this->_commandDrive = selectedDrive;
         DiskImage::Track* track = selectedDrive->trackUnderHead(sideUp);
         if (!track)
         {
@@ -2872,6 +2875,9 @@ WD1793::FSMEvent WD1793::MakeFifoEvent(const FifoTag& tag)
         }
 
         // The head reads whatever lies under it: the drive's physical track (the ID field must then match trackReg)
+        // The pointers this step takes point into the disk of the drive it names, which may not be the one
+        // selected now nor the one a newer command byte named: a change of that disk has to clear them
+        this->_commandDrive = selectedDrive;
         DiskImage::Track* track = selectedDrive->trackUnderHead(sideUp);
         if (!track)
         {
@@ -2922,6 +2928,9 @@ WD1793::FSMEvent WD1793::MakeFifoEvent(const FifoTag& tag)
                            }
 
                            // The head reads whatever lies under it: the drive's physical track (the ID field must then match trackReg)
+        // The pointers this step takes point into the disk of the drive it names, which may not be the one
+        // selected now nor the one a newer command byte named: a change of that disk has to clear them
+        this->_commandDrive = selectedDrive;
         DiskImage::Track* track = selectedDrive->trackUnderHead(sideUp);
                            if (!track)
                            {
@@ -2974,6 +2983,9 @@ WD1793::FSMEvent WD1793::MakeFifoEvent(const FifoTag& tag)
 
                             // The head writes the drive's physical track; past the image's last cylinder the image
                             // grows (cmdWriteTrack grew it already when the command started there)
+                            // The pointers this step takes point into the disk of the drive it names, which may not be the one
+                            // selected now nor the one a newer command byte named: a change of that disk has to clear them
+                            this->_commandDrive = selectedDrive;
                             DiskImage::Track* track = selectedDrive->trackUnderHeadForWrite(sideUp);
                             if (!track)
                             {
@@ -5552,6 +5564,8 @@ void WD1793::LoadTransferContext(const uint8_t* src)
     _writeTrackLength = GetU32(cur);
     _writeTrackEncoding = static_cast<DiskImage::Encoding>(get_u8(cur));
 
+    // The pointers below may point into the disks of several drives: not known which, so any disk change clears them
+    _commandDrive = nullptr;
     const uint8_t sectorDrive = get_u8(cur);
     const uint8_t sectorTrack = get_u8(cur);
     const uint16_t sectorIndex = get_u16(cur);

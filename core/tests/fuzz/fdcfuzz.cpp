@@ -81,6 +81,24 @@ std::string ImageConsistent(DiskImage& image)
     return "";
 }
 
+/// Whether a track the controller holds lies in an image still alive: a freed disk's track is a write after free,
+/// which only a sanitizer would see when it happens (heap damage found much later, or never)
+bool TrackIsLive(const DiskImage::Track* track, const std::vector<std::unique_ptr<DiskImage>>& images)
+{
+    if (track == nullptr)
+        return true;
+    for (const std::unique_ptr<DiskImage>& image : images)
+    {
+        if (!image)
+            continue;
+        const size_t tracks = static_cast<size_t>(image->getCylinders()) * image->getSides();
+        for (size_t t = 0; t < tracks; t++)
+            if (image->getTrack(static_cast<uint8_t>(t)) == track)
+                return true;
+    }
+    return false;
+}
+
 /// Every image in the drives consistent; "" or the first that is not, with the drive and the step
 std::string DrivesConsistent(FDD* const* drives, size_t count, size_t step)
 {
@@ -455,6 +473,8 @@ std::string RunWD1793Steps(Source& source, size_t steps, EmulatorContext* contex
                 auto fresh = MakeWdImage(source, context, wd1772);
                 rig.drives[d]->insertDisk(fresh.get());
                 images[d] = std::move(fresh);
+                if (!TrackIsLive(fdc._writeTrackTarget, images) || !TrackIsLive(fdc._currentReadTrack, images))
+                    return "step " + std::to_string(step) + ": the controller holds a track of the disk swapped out";
                 break;
             }
             case 10:  // Host side: list and read every file (inspect / disk catalog)
@@ -492,6 +512,8 @@ std::string RunWD1793Steps(Source& source, size_t steps, EmulatorContext* contex
                 const size_t d = pick(static_cast<uint32_t>(driveCount));
                 rig.drives[d]->ejectDisk();
                 images[d].reset();
+                if (!TrackIsLive(fdc._writeTrackTarget, images) || !TrackIsLive(fdc._currentReadTrack, images))
+                    return "step " + std::to_string(step) + ": the controller holds a track of the disk ejected";
                 break;
             }
             case 13:  // The write-protect tab of any drive

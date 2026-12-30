@@ -753,8 +753,10 @@ protected:
     size_t _spinUpDoneAt = SIZE_MAX;
 
     FDD* _selectedDrive = nullptr;
-    /// The drive selected when the last command started: its transfer pointers point into that drive's disk even
-    /// after the program selects another one (onDiskChanged). Null = not known (after a TTD restore): any change clears
+    /// The drive whose disk the transfer pointers point into: the one selected when the last command started, or
+    /// the one a queued step of a command named when it took them (a newer command byte written over a running one
+    /// leaves that step queued), whatever the program selects since (onDiskChanged). Null = not known (after a TTD
+    /// restore or a transfer context): any change clears
     FDD* _commandDrive = nullptr;
 
     // New WD93 state to migrate to
