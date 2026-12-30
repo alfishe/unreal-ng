@@ -26,7 +26,9 @@ The rename comes last (step 6): until the WD1793 has left the class, the name wo
 3. **Done.** Tests: the WD1793 port tests and TR-DOS FORMAT run on both engines, with the time a program spends between two
    accesses. What still differs with the engine on is reference data (saved snapshots, device lists, TTD sizes, an old
    recording), for step 5. The scenario sets with the RTL's answers stay outside the repository.
-4. The drive side at other data rates (the chip itself is compared with the RTL at both).
+4. **Done.** The drive side at other data rates: HD (Sprinter), the ZX Evolution's 2 MHz between a step and the first byte,
+   tracks of another rate or density. The lockstep bench has a profile for each of the first two. Not modeled, as in the
+   state machine: the Sprinter's 2 MHz while it positions the head in DD.
 5. The disk collection: old against new, then the switch: the new core is the default. On a machine with a faster CPU the
    chip loses register writes as the die does
    ([ZX Evolution at 7 MHz](../../../docs/emulator/design/io/fdc/wd1793-microcode-engine.md#a-turbo-cpu-the-zx-evolution)).

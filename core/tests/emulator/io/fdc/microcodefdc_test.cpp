@@ -29,6 +29,7 @@ protected:
     EmulatorContext* _context = nullptr;
     WD1793* _fdc = nullptr;
     std::unique_ptr<DiskImage> _disk;
+    uint64_t _poll = 20;  ///< T-states between two looks at DRQ
 
     void SetUp() override
     {
@@ -101,7 +102,7 @@ protected:
                 _fdc->portDeviceOutMethod(WD1793::PORT_7F, written < out.size() ? out[written++] : out.back());
             else if (lines & 0x40)
                 in.push_back(In(WD1793::PORT_7F));
-            Pass(20);
+            Pass(_poll);
         }
         ADD_FAILURE() << "no INTRQ";
         return in;
@@ -253,6 +254,118 @@ TEST_F(MicrocodeFdc_Test, AFormattedTrackReadsAtItsDensityOnly)
     Out(WD1793::PORT_FF, 0x3C);
     EXPECT_TRUE(RunCommand(0x80).empty()) << "MFM finds nothing there";
     EXPECT_EQ(Status(), WD1793::WDS_NOTFOUND);
+}
+
+/// The Sprinter's HD mode: CLK 2 MHz and the data separator at 500 kbit/s. A track is formatted, written and read; in MFM
+/// it holds 12500 bytes with a byte every 16 us
+TEST_F(MicrocodeFdc_Test, AnHdTrackIsFormattedWrittenAndRead)
+{
+    _fdc->SetClockPolicy(FdcClockPolicy::Latched);
+    ASSERT_TRUE(_fdc->SetLatchedClock(FdcClock::Clock2MHz, FdcDataRate::Rate500Kbps));
+    _poll = 4;  // a byte lasts 56 T: the program of a fast CPU
+    Out(WD1793::PORT_7F, 2);
+    RunCommand(0x18);  // SEEK without a verify: the disk is DD so far
+
+    std::vector<uint8_t> stream(80, 0x4E);
+    const auto add = [&stream](size_t count, uint8_t value) { stream.insert(stream.end(), count, value); };
+    for (uint8_t sector = 1; sector <= 18; sector++)
+    {
+        add(12, 0x00), add(3, 0xF5), add(1, 0xFE);
+        add(1, 2), add(1, 0), add(1, sector), add(1, 2), add(1, 0xF7);
+        add(22, 0x4E), add(12, 0x00), add(3, 0xF5), add(1, 0xFB), add(512, 0x90), add(1, 0xF7), add(84, 0x4E);
+    }
+    add(1500, 0x4E);
+    RunCommand(0xF4, stream);
+    EXPECT_EQ(Status(), 0);
+    DiskImage::Track* track = _disk->getTrackForCylinderAndSide(2, 0);
+    EXPECT_EQ(track->rawSize(), 12500u);
+    ASSERT_EQ(track->sectorCount(), 18u);
+
+    std::vector<uint8_t> data(512);
+    for (size_t i = 0; i < data.size(); i++)
+        data[i] = static_cast<uint8_t>(i * 5 + 1);
+    Out(WD1793::PORT_5F, 7);
+    RunCommand(0xA0, data);
+    EXPECT_EQ(Status(), 0);
+    EXPECT_EQ(RunCommand(0x80), data);
+    EXPECT_EQ(Status(), 0);
+    Out(WD1793::PORT_5F, 18);
+    const std::vector<uint8_t> last = RunCommand(0x80);
+    EXPECT_EQ(last.size(), 512u);
+    EXPECT_EQ(std::count(last.begin(), last.end(), 0x90), 512);
+    Out(WD1793::PORT_7F, 2);
+    RunCommand(0x1C);  // the verify reads it too
+    EXPECT_EQ(Status() & WD1793::WDS_SEEKERR, 0);
+}
+
+/// A track of the other rate or density: the separator gets its pulses and no address mark. READ TRACK brings noise,
+/// the same on every run, and every search ends with RECORD NOT FOUND
+TEST_F(MicrocodeFdc_Test, ATrackOfAnotherRateOrDensityIsNoise)
+{
+    _fdc->SetClockPolicy(FdcClockPolicy::Latched);
+    const struct
+    {
+        FdcClock clock;
+        FdcDataRate rate;
+        uint8_t system;
+        double bytes;
+        bool varied;
+    } others[] = {{FdcClock::Clock2MHz, FdcDataRate::Rate500Kbps, 0x3C, 12500, false}, {FdcClock::Clock1MHz, FdcDataRate::Rate250Kbps, 0x7C, 3125, true}};
+    for (const auto& other : others)
+    {
+        _fdc->SetLatchedClock(other.clock, other.rate);
+        Out(WD1793::PORT_FF, other.system);
+        EXPECT_TRUE(RunCommand(0xC4).empty());
+        EXPECT_EQ(Status(), WD1793::WDS_NOTFOUND);
+        const std::vector<uint8_t> noise = RunCommand(0xE4);
+        EXPECT_NEAR(static_cast<double>(noise.size()), other.bytes, 60.0);
+        // (at exactly twice the rate all pulses fall into the clock cells: zeros)
+        if (other.varied)
+            EXPECT_LT(std::count(noise.begin(), noise.end(), noise[100]), static_cast<std::ptrdiff_t>(noise.size() * 9 / 10));
+        RunCommand(0x08);
+    }
+    _fdc->SetLatchedClock(FdcClock::Clock1MHz, FdcDataRate::Rate250Kbps);
+    Out(WD1793::PORT_FF, 0x3C);
+    EXPECT_EQ(RunCommand(0xC4).size(), 6u) << "and at its own rate it reads";
+}
+
+/// The Sprinter's BIOS flips the density latch while READ ADDRESS still searches: the chip goes on and finds the ID
+TEST_F(MicrocodeFdc_Test, ASearchGoesOnAtTheNewRate)
+{
+    _fdc->SetClockPolicy(FdcClockPolicy::Latched);
+    _fdc->SetLatchedClock(FdcClock::Clock2MHz, FdcDataRate::Rate500Kbps);
+    In(WD1793::PORT_1F);
+    Out(WD1793::PORT_1F, 0xC0);
+    Pass(300 * MS);
+    ASSERT_NE(Status() & WD1793::WDS_BUSY, 0);
+    _fdc->SetLatchedClock(FdcClock::Clock1MHz, FdcDataRate::Rate250Kbps);
+    EXPECT_EQ(Transfer().size(), 6u);
+    EXPECT_EQ(Status(), 0);
+}
+
+/// The ZX Evolution's turbo VG: a STEP pulse selects 2 MHz, the next DRQ returns to 1 MHz. The disk stays at 250 kbit/s:
+/// steps, the verify and the search run fast, every byte comes at 1 MHz
+TEST_F(MicrocodeFdc_Test, TurboStepsAndTheFirstByteEndsThem)
+{
+    uint64_t took[2] = {};
+    for (int turbo = 0; turbo < 2; turbo++)
+    {
+        _fdc->SetClockPolicy(turbo ? FdcClockPolicy::AutoStepTurbo : FdcClockPolicy::Fixed1MHz);
+        RunCommand(0x08);
+        Out(WD1793::PORT_7F, 3);
+        const uint64_t start = _context->emulatorState.t_states;
+        RunCommand(0x1B);  // SEEK, 30 ms a step, no verify
+        took[turbo] = _context->emulatorState.t_states - start;
+        EXPECT_EQ(_fdc->Microcode()->Lines().clkPeriod, turbo ? 14 : 28);
+        RunCommand(0x1C);  // the verify at 2 MHz reads the disk
+        EXPECT_EQ(Status() & WD1793::WDS_SEEKERR, 0);
+        Out(WD1793::PORT_5F, 3);
+        const std::vector<uint8_t> data = RunCommand(0x80);
+        EXPECT_EQ(Status(), 0);
+        EXPECT_EQ(std::count(data.begin(), data.end(), Fill(3, 0, 2)), 256);
+        EXPECT_EQ(_fdc->Microcode()->Lines().clkPeriod, 28) << "back at the first byte";
+    }
+    EXPECT_NEAR(static_cast<double>(took[1]), static_cast<double>(took[0]) / 2, 5.0 * MS);
 }
 
 /// The disk goes away under a read: the chip ran on it up to that moment, then sees no READY

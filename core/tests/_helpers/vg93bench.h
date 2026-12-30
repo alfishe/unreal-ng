@@ -8,7 +8,8 @@
 /// (VG93_BENCH_WITH_RTL) and compares after every cycle.
 ///
 /// Profiles: board: HLT, READY, write protect and /MR change now and then; disk: they do not, and the host knows what is
-/// on the disk; pins: also /WF, /TEST and the head; wild: also the density and CLK.
+/// on the disk; pins: also /WF, /TEST and the head; wild: also the density and CLK; turbo: as disk, CLK at 2 MHz from a step
+/// to the next DRQ (ZX Evolution); hd: as disk, CLK at 2 MHz and data at 500 kbit/s (Sprinter).
 ///
 /// A second copy of the chip runs as an emulator runs it: only when a port is accessed, a pin changes or a frame ends, with
 /// the waits skipped. It has to come to the same state as the one that is run every cycle.
@@ -259,14 +260,14 @@ class Bench
 {
 public:
     Bench(uint64_t seed, const std::string& profile)
-        : r(seed), wild(profile == "wild"), anyPins(profile == "pins" || profile == "wild"), quietPins(profile == "disk"), chip(pins), lazy(late)
+        : r(seed), wild(profile == "wild"), anyPins(profile == "pins" || profile == "wild"), quietPins(profile == "disk" || profile == "turbo" || profile == "hd"), turbo(profile == "turbo"), hd(profile == "hd"), chip(pins), lazy(late)
     {
         chip.skipQuietWords = false;
 #ifdef VG93_BENCH_WITH_RTL
         top.reset(new Vlockstep_top(&context));
 #endif
         pins.mfm = !r.Chance(.35);
-        pins.cell = pins.mfm ? 56 : 112;
+        pins.cell = (pins.mfm ? 56 : 112) / (hd ? 2 : 1);
         pins.nextEdge = 4 + r.Between(1, static_cast<unsigned>(pins.cell));
         if (r.Chance(.5))  // the disk does not turn at the speed of the crystal
             drift = static_cast<int>(r.Below(static_cast<unsigned>(pins.cell) / 8)) - static_cast<int>(pins.cell) / 16;
@@ -341,6 +342,9 @@ private:
     static constexpr unsigned TRACKS = 8;
     Random r;
     bool wild, anyPins, quietPins;
+    bool turbo, hd;
+    unsigned turboSteps = 0;
+    bool turboDrq = false;
     bool work = false;   ///< the host knows what is on the disk
     bool rude = false;   ///< and writes registers while the chip is busy
     bool nervous = false;  ///< the pins change often
@@ -405,6 +409,17 @@ private:
     void Advance()
     {
         // CLK
+        if (turbo)  // the board: 2 MHz from a step to the next DRQ, the disk at 250 kbit/s all the time
+        {
+            if (pins.steps != turboSteps && !pins.fast)
+                pins.fast = true, Log("CLK 2 MHz");
+            if (chip.s.drqPin && !turboDrq && pins.fast)
+                pins.fast = false, Log("CLK 1 MHz");
+            turboSteps = pins.steps;
+            turboDrq = chip.s.drqPin;
+        }
+        else if (hd)
+            pins.fast = true;
         if (now >= clkEdge)
         {
             pins.clk = !pins.clk;
@@ -415,7 +430,7 @@ private:
         {
             Bytes& cells = surface[head].cells;
             pins.cells.push_back(pins.current);
-            if (pins.cells.size() > 12000)
+            if (pins.cells.size() > (hd ? 24000 : 12000))  // more than the 20 ms the lazy chip may be behind
                 pins.cells.pop_front();
             lastEdge = now;
             pins.nextEdge = now + pins.cell + static_cast<Time>(drift) + (jitter ? r.Below(2 * jitter + 1) : 0) - jitter;

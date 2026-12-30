@@ -21,33 +21,40 @@ void Vg93Drive::Refresh()
     DiskImage::Track* track = _s.loaded ? fdd->trackUnderHead(Side()) : nullptr;
     _under = track;
     _underSize = track ? track->rawSize() : 0;
-    if (track && (track->encoding() != encoding || track->RecordedDataRate() != rate || track->rawSize() == 0))
-        track = nullptr;  // the data separator never locks
+    if (track && track->rawSize() == 0)
+        track = nullptr;
+    _locked = !track || (track->encoding() == encoding && track->RecordedDataRate() == rate);
     _track = track;
     _disk = _s.loaded ? fdd->getDiskImage() : nullptr;
     _target = _s.writing ? fdd->trackUnderHead(Side()) : nullptr;
     _clockMarks = track && track->hasClockMarks();
 
-    const size_t cells = 16 * (track ? track->rawSize() : DiskImage::RawTrack::NominalTrackSize(encoding, rate));
-    if (cells != _cells)
-    {
-        _cells = cells;
-        _cellTime = static_cast<uint32_t>(REVOLUTION / cells);
-        _cellRest = static_cast<uint32_t>(REVOLUTION % cells);
-        _start = 1;  // nothing located
-        _end = 0;
-    }
+    // FM: 16 cells of twice the length
+    _separator.Set(16 * (track && _locked ? track->rawSize() : DiskImage::RawTrack::NominalTrackSize(encoding, rate)));
+    if (!_locked)
+        _surface.Set(16 * track->rawSize());
     _cached = ~size_t(0);
 }
 
-void Vg93Drive::LocateFar(Time t) const
+void Vg93Drive::Grid::Set(size_t count)
+{
+    if (count == cells)
+        return;
+    cells = count;
+    cellTime = static_cast<uint32_t>(REVOLUTION / count);
+    cellRest = static_cast<uint32_t>(REVOLUTION % count);
+    start = 1;  // nothing located
+    end = 0;
+}
+
+void Vg93Drive::Grid::LocateFar(Time t) const
 {
     const Time phase = t % REVOLUTION, begin = t - phase;
-    _cell = static_cast<size_t>(phase * _cells / REVOLUTION);
-    const Time next = (_cell + 1) * REVOLUTION;
-    _start = begin + (_cell * REVOLUTION + _cells - 1) / _cells;
-    _end = begin + (next + _cells - 1) / _cells;
-    _fraction = static_cast<size_t>(next % _cells);
+    cell = static_cast<size_t>(phase * cells / REVOLUTION);
+    const Time next = (cell + 1) * REVOLUTION;
+    start = begin + (cell * REVOLUTION + cells - 1) / cells;
+    end = begin + (next + cells - 1) / cells;
+    fraction = static_cast<size_t>(next % cells);
 }
 
 void Vg93Drive::Step(bool in, Time)
@@ -74,7 +81,7 @@ bool Vg93Drive::Mark(size_t byte) const
 }
 
 /// The 16 channel bits of a byte
-uint16_t Vg93Drive::Encode(size_t byte) const
+uint16_t Vg93Drive::Encode(size_t byte, Time revolution) const
 {
     const bool mfm = _track->encoding() == DiskImage::Encoding::MFM;
     const uint8_t* raw = _track->rawData();
@@ -89,9 +96,9 @@ uint16_t Vg93Drive::Encode(size_t byte) const
         bool solid = false;
         for (const DiskImage::Sector& sector : _track->sectors())
             if (byte >= sector.idamOffset && byte < sector.idamOffset + 7u)
-                solid = FlakySectorEmulator::isIdamVisible(*_track, sector, static_cast<size_t>(_start / REVOLUTION));
+                solid = FlakySectorEmulator::isIdamVisible(*_track, sector, static_cast<size_t>(revolution));
         if (!solid)
-            FlakySectorEmulator::mutateWeakDataByte(*_track, byte, _start / REVOLUTION * 6250 + byte, value);
+            FlakySectorEmulator::mutateWeakDataByte(*_track, byte, revolution * 6250 + byte, value);
     }
 
     const uint8_t clocks = !mark ? 0xFF : value == 0xFC ? 0xD7 : 0xC7;  // FM
@@ -132,8 +139,9 @@ void Vg93Drive::WriteBegin(Time t)
     }
     else
     {
-        Locate(t);
-        _s.writeByte = static_cast<uint32_t>((_cell + 8) / 16 % track->rawSize());
+        const Grid& at = _locked ? _separator : _surface;
+        at.Locate(t);
+        _s.writeByte = static_cast<uint32_t>((at.cell + 8) / 16 % track->rawSize());
     }
     Refresh();
 }

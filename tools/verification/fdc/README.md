@@ -10,7 +10,7 @@ tools/verification/fdc/run.sh RTL_DIR scratch/fdc-lockstep SEEDS JOBS MILLISECON
 tools/verification/fdc/run.sh RTL_DIR scratch/fdc-lockstep 400 16 250 board
 ```
 
-Profiles: `board`, `disk`, `pins`, `wild` (`core/tests/_helpers/vg93bench.h`). The exit code is 0 when all runs are equal.
+Profiles: `board`, `disk`, `pins`, `wild`, `turbo`, `hd` (`core/tests/_helpers/vg93bench.h`). The exit code is 0 when all runs are equal.
 On a machine without verilator put its output (`obj/`, `include/`) into the output directory first.
 
 `core-tests` need no RTL: they repeat runs recorded here (`testdata/fdc/vg93/recorded-runs.txt`, a hash of all the chip

@@ -4,7 +4,7 @@
 /// Both get the same pins on every cycle of a 28 MHz clock; after every cycle all the registers, the pins and what a host
 /// read would return have to be equal (core/tests/_helpers/vg93bench.h). The first difference ends a seed and is printed.
 ///
-///   lockstep SEED COUNT [MILLISECONDS] [PROFILE]     PROFILE: board (default), disk, pins, wild
+///   lockstep SEED COUNT [MILLISECONDS] [PROFILE]     PROFILE: board (default), disk, pins, wild, turbo, hd
 ///
 /// Prints `run SEED PROFILE MILLISECONDS HASH` per equal run: a line for testdata/fdc/vg93/recorded-runs.txt.
 
@@ -17,7 +17,7 @@ int main(int argc, char** argv)
 {
     if (argc < 3)
     {
-        fprintf(stderr, "usage: lockstep SEED COUNT [MILLISECONDS] [board|disk|pins|wild]\n");
+        fprintf(stderr, "usage: lockstep SEED COUNT [MILLISECONDS] [board|disk|pins|wild|turbo|hd]\n");
         return 2;
     }
     const uint64_t first = strtoull(argv[1], nullptr, 0), count = strtoull(argv[2], nullptr, 0);

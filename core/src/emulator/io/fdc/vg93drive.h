@@ -4,8 +4,8 @@
 /// @brief The disk side of the microcode chip (vg93chip.h): the selected drive's surface as RCLK and flux, the board's glue.
 ///
 /// A revolution takes 200 ms whatever the length of the track, so a longer track has shorter cells, as on the disk it was
-/// written on. The data separator runs at the rate and density the board selects; a track of another rate or density
-/// gives no flux. What the chip writes goes to the image cell by cell at the position of the head, rounded to whole bytes.
+/// written on. The data separator follows the cells of the track. At another rate or density than the track's it runs at its
+/// own speed and gets the pulses as they come: noise, in which no address mark can appear. What the chip writes goes to the image cell by cell at the position of the head, rounded to whole bytes.
 ///
 /// The image belongs to the media manager: before the first byte of a write the host is told (undo copy, write marker),
 /// after the last one the track's sector index is rebuilt.
@@ -100,24 +100,26 @@ public:
 
     Time NextEdge(Time t) const
     {
-        Locate(t);
-        return _end;
+        _separator.Locate(t);
+        return _separator.end;
     }
     bool Cell(Time edge)
     {
         if (!_track)
             return false;
-        Locate(edge - 1);
-        return Bit(_cell);
+        _separator.Locate(edge - 1);
+        return _locked ? Bit(_separator) : Pulse(_separator.start, edge - 1);
     }
     /// The pulses lie in the middle of the cells
     bool Flux(Time a, Time b)
     {
         if (!_track)
             return false;
-        Locate(b);
-        const Time pulse = (_start + _end) / 2;
-        return pulse <= b && pulse + 3 >= a && Bit(_cell);
+        if (!_locked)
+            return Pulse(a, b);
+        _separator.Locate(b);
+        const Time pulse = _separator.Middle();
+        return pulse <= b && pulse + PULSE >= a && Bit(_separator);
     }
 
     void Step(bool in, Time t);
@@ -155,18 +157,51 @@ private:
     State _s;
 
     // derived from the drive, the disk and the lines (Refresh)
-    DiskImage::Track* _track = nullptr;   ///< under the head and readable at this density and rate
+    DiskImage::Track* _track = nullptr;   ///< under the head
+    bool _locked = true;                  ///< the separator runs at the density and rate of the track
     DiskImage::Track* _target = nullptr;  ///< the track being written
     const DiskImage::Track* _under = nullptr;  ///< under the head, readable or not, and its length
     size_t _underSize = 0;
     DiskImage* _disk = nullptr;           ///< the disk the chip was last told of
     bool _track0 = false, _clockMarks = false;
-    size_t _cells = 100'000;             ///< cells of a revolution
-    uint32_t _cellTime = 56, _cellRest = 0;
 
-    // the cell the last question was about: [_start, _end), number _cell
-    mutable Time _start = 1, _end = 0;
-    mutable size_t _cell = 0, _fraction = 0;  // _fraction: (_cell + 1) * REVOLUTION modulo _cells
+    static constexpr Time PULSE = 3;  ///< from the first to the last unit of /RAWREAD low
+
+    /// A revolution cut into equal cells: cell k begins at k * REVOLUTION / cells, rounded up. It keeps the cell the last
+    /// question was about, [start, end); the next one costs no division
+    struct Grid
+    {
+        size_t cells = 100'000;
+        uint32_t cellTime = 56, cellRest = 0;
+        mutable Time start = 1, end = 0;
+        mutable size_t cell = 0, fraction = 0;  // fraction: (cell + 1) * REVOLUTION modulo cells
+
+        void Set(size_t count);
+        Time Middle() const { return (start + end) / 2; }
+        void Locate(Time t) const
+        {
+            if (t < end && t >= start)
+                return;
+            if (t < start || t >= end + cellTime)
+            {
+                LocateFar(t);
+                return;
+            }
+            start = end;  // the next one, as a rule
+            if (++cell == cells)
+                cell = 0;
+            const unsigned rounded = fraction != 0;
+            fraction += cellRest;
+            const unsigned carry = fraction >= cells;
+            if (carry)
+                fraction -= cells;
+            end = start + cellTime + carry + (fraction != 0) - rounded;
+        }
+        void LocateFar(Time t) const;
+    };
+    Grid _separator;  ///< of RCLK
+    Grid _surface;    ///< of the track, where the separator does not follow it
+
     size_t _cached = ~size_t(0);
     Time _cachedAt = 0;
     uint16_t _pattern = 0;
@@ -174,40 +209,30 @@ private:
     /// The boards that tie READY to HLD also hold /IP low while the HLT bit is 0
     bool IndexHeld() const { return _s.readyFromHeadLoad && !HeadLoadTiming(); }
 
-    /// Cell k of a revolution begins at k * REVOLUTION / _cells, rounded up
-    void Locate(Time t) const
+    /// A pulse of the track within a..b
+    bool Pulse(Time a, Time b)
     {
-        if (t < _end && t >= _start)
-            return;
-        if (t < _start || t >= _end + _cellTime)
+        for (Time t = a > PULSE ? a - PULSE : 0;; t = _surface.end)
         {
-            LocateFar(t);
-            return;
+            _surface.Locate(t);
+            if (_surface.Middle() > b)
+                return false;
+            if (_surface.Middle() + PULSE >= a && Bit(_surface))
+                return true;
         }
-        _start = _end;  // the next one, as a rule
-        if (++_cell == _cells)
-            _cell = 0;
-        const unsigned rounded = _fraction != 0;
-        _fraction += _cellRest;
-        const unsigned carry = _fraction >= _cells;
-        if (carry)
-            _fraction -= _cells;
-        _end = _start + _cellTime + carry + (_fraction != 0) - rounded;
     }
-    void LocateFar(Time t) const;
-
-    bool Bit(size_t cell)
+    bool Bit(const Grid& at)
     {
-        const size_t byte = cell >> 4;
-        if (byte != _cached || _start >= _cachedAt + REVOLUTION / 2 || _start + REVOLUTION / 2 < _cachedAt)
+        const size_t byte = at.cell >> 4;
+        if (byte != _cached || at.start >= _cachedAt + REVOLUTION / 2 || at.start + REVOLUTION / 2 < _cachedAt)
         {
             _cached = byte;
-            _cachedAt = _start;
-            _pattern = Encode(byte);
+            _cachedAt = at.start;
+            _pattern = Encode(byte, at.start / REVOLUTION);
         }
-        return _pattern >> (15 - (cell & 15)) & 1;
+        return _pattern >> (15 - (at.cell & 15)) & 1;
     }
-    uint16_t Encode(size_t byte) const;
+    uint16_t Encode(size_t byte, Time revolution) const;
     bool Mark(size_t byte) const;
     void Store();
 };

@@ -32,7 +32,11 @@ skipped in one step. How often it is looked at does not change the result.
 ## The disk
 
 - A revolution is 200 ms whatever the length of the track; a longer track has shorter cells.
-- A track of another density or data rate than the board selects gives no flux.
+- The read clock follows the cells of the track. At another density or data rate than the board selects it runs at its own
+  speed and gets the track's pulses as they come: noise without address marks, so every search ends with RECORD NOT FOUND. A
+  latch that changes the rate during a search (the Sprinter's BIOS) lets it find the ID.
+- CLK and the data rate are independent, as on the boards: the ZX Evolution searches at 2 MHz on a 250 kbit/s disk after a
+  step, the Sprinter's HD mode is 2 MHz and 500 kbit/s. Both are compared with the RTL (`turbo`, `hd`).
 - Images without clock marks get them from the sector index; weak bytes read differently on every revolution.
 - WRITE TRACK lays the track out anew at the board's density and the bit rate of CLK. The write gate closes in the middle of
   the byte at the index, so the splice there keeps a few old bits, as on a disk.
