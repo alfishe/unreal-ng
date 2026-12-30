@@ -46,6 +46,7 @@
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/emulatormanager.h"
+#include "emulator/io/fdc/microcodefdc.h"
 #include "emulator/io/fdc/wd1793.h"
 #include "emulator/io/ide/ata/atachannel.h"
 #include "emulator/io/ide/ata/atadevice.h"
@@ -490,8 +491,8 @@ TEST_F(TTDSprinterMachine_Test, DssFloppyBoot_RecordAndReplayWithKeysAndMouse)
     size_t midPs2 = 0;
     auto watch = [&] {
         const size_t idx = _ttd->GetCheckpointCount() - 1;
-        if (!midSector && fdc->getLastDecodedCommand() == WD1793::WD_CMD_READ_SECTOR && fdc->getFSMState() != WD1793::S_IDLE &&
-            fdc->getBytesToRead() > 0 && fdc->getBytesToRead() < 512)
+        const vg93::State& chip = fdc->Microcode()->Chip();
+        if (!midSector && fdc->getLastDecodedCommand() == WD1793::WD_CMD_READ_SECTOR && chip.busy && chip.drqPin)
             midSector = idx;
         if (!midPs2 && _decoder->GetInput().KeyboardStream().GetState().count != 0)
             midPs2 = idx;

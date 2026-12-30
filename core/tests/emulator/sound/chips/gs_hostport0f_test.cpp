@@ -52,7 +52,8 @@ protected:
 ///     A7..5 (PaE.vhd:1530-1534): #0F is the VG93's status, #25. The NedoOS kernel's INSTSDD reads it so (DOS on, PC
 ///     #10D0 in GSNedoOsP2666_Test.V5KernelDrivesTheNeoGsSdCard) and takes NEOGSINIT with or without a card; without
 ///     one, its wait for the #F3 reply ends the probe;
-///   - the Profi powers up in its SYS ROM with the DOS latch on: #0F is the VG93's status too, #84.
+///   - the Profi powers up in its SYS ROM with the DOS latch on: #0F is the VG93's status too, #C7: its RESTORE
+///     after the reset is running (busy, track 0, index), and no disk reads as not ready and write protected.
 /// So the NedoOS test "not #FF" never finds a NeoGS through this port: outside DOS every machine reads #FF
 namespace
 {
@@ -86,6 +87,6 @@ TEST_F(GSHostPort0F_Test, EveryMachineWithEveryCard)
         GTEST_SKIP() << "UNREAL_LONG_TESTS=1: every machine, three cards";
     for (const Port0FCase& c : {Port0FCase{"PENTAGON", 0xFF}, Port0FCase{"P2666", 0x25}, Port0FCase{"ATM3", 0xFF},
                                 Port0FCase{"TSL", 0xFF}, Port0FCase{"ATM710", 0xFF}, Port0FCase{"ATM450", 0xFF},
-                                Port0FCase{"128k", 0xFF}, Port0FCase{"SCORPION", 0xFF}, Port0FCase{"PROFI", 0x84}})
+                                Port0FCase{"128k", 0xFF}, Port0FCase{"SCORPION", 0xFF}, Port0FCase{"PROFI", 0xC7}})
         ExpectSame(c, Read(c.model, GSTypeKind::NONE), Read(c.model, GSTypeKind::NGS), Read(c.model, GSTypeKind::Z80));
 }

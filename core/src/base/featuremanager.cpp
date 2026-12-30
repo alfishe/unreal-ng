@@ -809,7 +809,7 @@ void FeatureManager::setDefaults()
     registerFeature({Features::kFdcMicrocode,
                      Features::kFdcMicrocodeAlias,
                      Features::kFdcMicrocodeDesc,
-                     false,  // OFF by default - the state machine is the reference until the disk collection has run on both
+                     true,  // ON by default - the state machine stays for comparison and for time travel sessions recorded with it
                      "",
                      {Features::kStateOff, Features::kStateOn},
                      Features::kCategoryPerformance});

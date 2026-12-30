@@ -31,8 +31,8 @@ The rename comes last (step 6): until the WD1793 has left the class, the name wo
    state machine: the Sprinter's 2 MHz while it positions the head in DD.
 5. The disk collection, old against new: **done**, 3723 images, every group of differences explained
    ([results](../../../docs/emulator/design/io/fdc/wd1793-microcode-engine.md#compared-with-the-state-machine)). Then the
-   switch, not made yet: the new core is the default, the reference data is recorded again. On a machine with a faster CPU the
-   chip loses register writes as the die does
+   switch, **done**: the new core is the default, the reference data is recorded again. On a
+   machine with a faster CPU the chip loses register writes as the die does
    ([ZX Evolution at 7 MHz](../../../docs/emulator/design/io/fdc/wd1793-microcode-engine.md#a-turbo-cpu-the-zx-evolution)).
 6. The WD1793's code leaves the old class, `WdVariant` and `Is1772()` go, the class and its files become `WD1772`.
 

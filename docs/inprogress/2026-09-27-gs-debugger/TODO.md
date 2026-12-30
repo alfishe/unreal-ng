@@ -276,7 +276,7 @@ Done when the ยง8A.10 scenarios V-1 to V-6 pass with their golden logs (design ย
     `IN (#0F)` (`gs_hostport0f_test.cpp`): no card answers it (the NeoGS FPGA decodes only `#B3` / `#BB` / `#33`,
     `fpga/current/zxbus/zxbus.v:217-223`), the value is the machine's and the same without a card, with NeoGS and with
     the classic GS: `#FF` on the Pentagon, ZX-Evo (BaseConf, TS-Conf), ATM 2 / 2+, 128K (the floating bus in the
-    border), Scorpion; `#25` on the P2666 and `#84` on the Profi, both powering up in DOS, where `#0F` is the VG93's
+    border), Scorpion; `#25` on the P2666 and `#C7` on the Profi, both powering up in DOS, where `#0F` is the VG93's
     status. The P2666 kernel's INSTSDD reads it so (DOS on, PC `#10D0`): its NeoGS test passes with or without a card,
     and without one the `#F3` wait ends the probe.
 
