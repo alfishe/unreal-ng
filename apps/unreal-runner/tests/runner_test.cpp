@@ -289,6 +289,36 @@ TEST(UnrealRunner_Test, TwoRunsGiveTheSameFiles)
     EXPECT_EQ(ReadAll((fs::path(dir) / "s.sna").string()), snapshots[0]);
 }
 
+/// The CMOS clock does not read the host's: a ZX-Evo boot reads it, and its RAM differed from run to run. The program
+/// opens the Gluk clock (OUT (#EFF7),#80) and copies register B, year, month, day, hour and minute to the screen; the
+/// runner starts the clock at 2026-01-01 12:00:00, in the format register B sets
+TEST(UnrealRunner_Test, TheCmosClockStartsAtOneFixedInstant)
+{
+    std::vector<uint8_t> code = {0x01, 0xF7, 0xEF, 0x3E, 0x80, 0xED, 0x79,  // LD BC,#EFF7; LD A,#80; OUT (C),A
+                                 0x21, 0x00, 0x40};                        // LD HL,#4000
+    for (const uint8_t reg : {0x0B, 0x09, 0x08, 0x07, 0x04, 0x02})
+        code.insert(code.end(), {0x06, 0xDF, 0x3E, reg, 0xED, 0x79,  // LD B,#DF; LD A,reg; OUT (C),A
+                                 0x06, 0xBF, 0xED, 0x78, 0x77, 0x23});  // LD B,#BF; IN A,(C); LD (HL),A; INC HL
+    code.insert(code.end(), {0x18, 0xFE});                          // JR $
+    const std::string sna = WriteSna("cmos.sna", code);
+    const std::string dir = TestPathHelper::GetUniqueTestScratchPath("cmos");
+    const RunResult r = RunArgs({sna, "--model", "ATM3", "--frames", "2", "--out-dir", dir, "--checkpoint", "c.sna",
+                                 "--no-status"});
+    ASSERT_EQ(r.code, runner::kExitOk) << r.err;
+    const std::vector<uint8_t> snapshot = ReadAll((fs::path(dir) / "c.sna").string());
+    ASSERT_GT(snapshot.size(), 27u + 6u);
+    const uint8_t* read = snapshot.data() + 27;  // #4000
+    const uint8_t regB = read[0];
+    const bool binary = (regB & 0x04) != 0;
+    const auto value = [binary](int v) { return static_cast<uint8_t>(binary ? v : ((v / 10) << 4) | (v % 10)); };
+    const uint8_t noon = (regB & 0x02) != 0 ? value(12) : static_cast<uint8_t>(value(12) | 0x80);  // 12 PM
+    EXPECT_EQ(read[1], value(26)) << "year";
+    EXPECT_EQ(read[2], value(1)) << "month";
+    EXPECT_EQ(read[3], value(1)) << "day";
+    EXPECT_EQ(read[4], noon) << "hour";
+    EXPECT_EQ(read[5], value(0)) << "minute";
+}
+
 TEST(UnrealRunner_Test, PlanJudgesItsOwnEndAndKeepsOffTheRunnerOutputs)
 {
     const std::string sna = WriteSna("planhalt.sna", {0xF3, 0x76});  // DI; HALT

@@ -665,6 +665,11 @@ void PortDecoderP2666::WritePorts(uint16_t port, uint8_t value, uint16_t pc)
     const bool dos = DosOn();
     const uint8_t low = static_cast<uint8_t>(port);
 
+    // The ZX-BUS sees every write: the FPGA puts IORQ, WR, the address and the data out on each I/O cycle and hides
+    // none of its own ports (PaE.vhd:1632-1654). A card there (a SounDrive, a Covox) hears each port it decodes, the
+    // board's #FB, the Nemo IDE range (#F1 / #F9) and the Beta Disk ports in DOS included
+    DispatchSelfDecodingOut(port, value);
+
     // ebl (PaE.vhd:1658): ports with A2 = A1 = 0 are the external Nemo IDE's, the FPGA decodes none of them
     if ((port & 0x0006) == 0)
     {
@@ -690,7 +695,6 @@ void PortDecoderP2666::WritePorts(uint16_t port, uint8_t value, uint16_t pc)
     {
         p.covox = value;
         _audio->WriteCovox(value);
-        DispatchSelfDecodingOut(port, value);
     }
     // SD (PaE.vhd:977-985, 1288-1294): #xx57 is data out of DOS, in DOS only with A15 = 0; with A15 = 1 in DOS it
     // is the config, which #xx77 is out of DOS

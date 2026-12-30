@@ -37,6 +37,7 @@ typedef struct
     uint64_t fifoRead, fifoWrite, framesDropped;
     uint32_t resetCount;
     uint8_t controlActive, selector, stringIndex, rebootRequested;
+    Settings flash; /* what the last SAVE left: a restart begins with it */
     int16_t fifo[ULTRAGS_FIFO_FRAMES * 2];
 } ug_hal_state;
 
@@ -135,9 +136,14 @@ static void ugDispatch(UltraGsCard *card)
 {
     ugCountFrames(card);
     ug_minimal_poll((uint32_t)card->hal.timeUs);
-    /* ug_maintenance_poll(): the settings are already in memory, so a SAVE only has to find the card idle. */
+    /* ug_maintenance_poll(): a SAVE has to find the card idle; the write itself cannot fail here. */
     if (ug_config_busy(&card->cfg))
-        ug_config_save_done(&card->cfg, ug_minimal_idle());
+    {
+        bool idle = ug_minimal_idle();
+        if (idle)
+            card->hal.flash = card->cfg.save_snapshot;
+        ug_config_save_done(&card->cfg, idle);
+    }
     ug_minimal_dispatch();
 }
 
@@ -249,7 +255,7 @@ static void ugBoot(UltraGsCard *card)
     card->psram.divider256 = 256;
     card->psram.pool_bytes = ULTRAGS_PSRAM_BYTES;
 
-    ugDefaultSettings(card);
+    card->settings = card->hal.flash;
     uint8_t catalog[UG_CATALOG_SIZE];
     ugCatalog(catalog);
     ug_config_init(&card->cfg, &card->settings, UG_MODE, catalog, UG_HANDOFF_MAGIC,
@@ -287,6 +293,8 @@ UltraGsCard *UltraGsCreate(const UltraGsConfig *config, uint8_t *psram)
         card->config.oplVolume = 100;
     }
     ug_modules *previous = ugEnter(card);
+    ugDefaultSettings(card);
+    card->hal.flash = card->settings;
     ugBoot(card);
     ugLeave(previous);
     return card;

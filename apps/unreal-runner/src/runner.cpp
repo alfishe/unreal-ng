@@ -40,9 +40,11 @@
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/emulatormanager.h"
+#include "emulator/io/rtc/ds12887.h"
 #include "emulator/io/storage/chd/chdutil.h"
 #include "emulator/machinenames.h"
 #include "emulator/mainloop.h"
+#include "emulator/ports/portdecoder.h"
 #include "emulator/sound/soundmanager.h"
 #include "emulator/state/statenodejson.h"
 #include "emulator/video/screen.h"
@@ -55,6 +57,9 @@ namespace
 {
 
 using Clock = std::chrono::steady_clock;
+
+/// The time the CMOS clock reads when the machine starts, the tests' instant (EmulatorTestHelper)
+constexpr Ds12887::CivilTime kRtcStart{2026, 1, 1, 12, 0, 0};
 
 double MsSince(Clock::time_point start)
 {
@@ -572,6 +577,10 @@ int Run(const Options& o, std::ostream& out, std::ostream& err)
     // speed, and the screenshot would show whichever frame the host's load let through (docs §13)
     if (MainLoop* loop = emulator->GetMainLoop())
         loop->SetRenderEveryFrame(true);
+    // The CMOS clock (ZX-Evo, Gluk and the other DS12887 boards) in emulated time from one fixed instant, not the
+    // host's clock: the ZX-Evo firmware reads it while it boots and laid out its RAM differently on every run (§13)
+    if (PortDecoder* ports = context->pPortDecoder; ports != nullptr && ports->RtcChip() != nullptr)
+        ports->RtcChip()->AnchorEmulatedTime(Ds12887::ToMicros(kRtcStart));
     g_verbosity = o.verbosity;
     if (context->pModuleLogger != nullptr)
         context->pModuleLogger->SetLoggerOut(&MachineLog);

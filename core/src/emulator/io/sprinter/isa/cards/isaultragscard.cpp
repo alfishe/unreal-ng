@@ -101,12 +101,28 @@ void IsaUltraGsCard::FrameEnd()
 
 /// endregion </Time>
 
+/// region <Reset>
+
+void IsaUltraGsCard::SetReset(bool asserted)
+{
+    if (asserted == _resetHeld)
+        return;
+    const uint64_t now = NowUs();
+    _resetHeld = asserted;
+    if (asserted)
+        UltraGsReset(_card, now);   // RUN low stops the processor: the sound ends here; its RAM starts over
+    else
+        _bootedAtUs = now + kBootUs;
+}
+
+/// endregion </Reset>
+
 /// region <ISA cycles>
 
 bool IsaUltraGsCard::IoRead(const IsaCycle& cycle, uint8_t& value)
 {
     const uint16_t port = static_cast<uint16_t>(cycle.address & 0x3FF);
-    if (cycle.aen || !UltraGsDecodes(_card, port))
+    if (cycle.aen || Offline() || !UltraGsDecodes(_card, port))
         return false;
     value = UltraGsRead(_card, NowUs(), port);
     return true;
@@ -115,16 +131,28 @@ bool IsaUltraGsCard::IoRead(const IsaCycle& cycle, uint8_t& value)
 bool IsaUltraGsCard::IoWrite(const IsaCycle& cycle, uint8_t value)
 {
     const uint16_t port = static_cast<uint16_t>(cycle.address & 0x3FF);
-    if (cycle.aen || !UltraGsDecodes(_card, port))
+    if (cycle.aen || Offline() || !UltraGsDecodes(_card, port))
         return false;
-    UltraGsWrite(_card, NowUs(), port, value);
+    const uint64_t now = NowUs();
+    if (port != kConfigFirst + 2u)
+    {
+        UltraGsWrite(_card, now, port, value);
+        return true;
+    }
+    // The configuration's REBOOT register restarts the card like the reset line does: a new session tells
+    UltraGsStatus before{}, after{};
+    GetStatus(before);
+    UltraGsWrite(_card, now, port, value);
+    GetStatus(after);
+    if (after.sessionId != before.sessionId)
+        _bootedAtUs = now + kBootUs;
     return true;
 }
 
 bool IsaUltraGsCard::IoPeek(uint32_t address, uint8_t& value) const
 {
     const uint16_t port = static_cast<uint16_t>(address & 0x3FF);
-    if (!UltraGsDecodes(_card, port))
+    if (Offline() || !UltraGsDecodes(_card, port))
         return false;
     value = UltraGsPeek(_card, port);
     return true;
@@ -286,13 +314,16 @@ void IsaUltraGsCard::TTDArmRegions(bool on)
 
 size_t IsaUltraGsCard::StateSize() const
 {
-    return sizeof(_baseUs) + sizeof(Resampler) + UltraGsStateSize(_card);
+    return sizeof(_baseUs) + sizeof(_bootedAtUs) + sizeof(uint8_t) + sizeof(Resampler) + UltraGsStateSize(_card);
 }
 
 void IsaUltraGsCard::SaveState(uint8_t* dst) const
 {
     std::memcpy(dst, &_baseUs, sizeof(_baseUs));
     dst += sizeof(_baseUs);
+    std::memcpy(dst, &_bootedAtUs, sizeof(_bootedAtUs));
+    dst += sizeof(_bootedAtUs);
+    *dst++ = _resetHeld ? 1 : 0;
     std::memcpy(dst, &_resampler, sizeof(_resampler));
     dst += sizeof(_resampler);
     UltraGsSave(_card, dst, UltraGsStateSize(_card));
@@ -302,6 +333,9 @@ void IsaUltraGsCard::LoadState(const uint8_t* src)
 {
     std::memcpy(&_baseUs, src, sizeof(_baseUs));
     src += sizeof(_baseUs);
+    std::memcpy(&_bootedAtUs, src, sizeof(_bootedAtUs));
+    src += sizeof(_bootedAtUs);
+    _resetHeld = *src++ != 0;
     std::memcpy(&_resampler, src, sizeof(_resampler));
     src += sizeof(_resampler);
     UltraGsLoad(_card, src, UltraGsStateSize(_card));
@@ -336,6 +370,8 @@ void IsaUltraGsCard::Describe(StateNode& out) const
     card["gs_status"] = Hex(s.gsStatus, 2);
     card["gs_error"] = Hex(s.gsError, 2);
     card["reset_drv_held"] = _resetHeld;
+    card["booting"] = !_resetHeld && Offline();
+    card["session"] = Hex(static_cast<unsigned>(s.sessionId & 0xFFFFFFFFu), 8);
 
     StateNode memory = StateNode::Object();
     memory["pool_bytes"] = s.poolBytes;

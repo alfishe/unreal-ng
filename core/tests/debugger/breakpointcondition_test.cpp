@@ -193,6 +193,7 @@ TEST_F(BreakpointCondition_Test, PhysicalRamByPageAndOffset)
     _memory->RAMPageAddress(6)[0x3346] = 0x04;
     _memory->RAMPageAddress(0)[0x3FFF] = 0x34;
     _memory->RAMPageAddress(1)[0x0000] = 0x12;
+    _memory->RAMPageAddress(7)[0x3FFF] = 0xA7;  // page 7 is filled with noise at reset: its last byte set, not read as is
     EXPECT_TRUE(Holds("PM(7, #10) == #5A")) << "page 7 is not in any window";
     EXPECT_TRUE(Holds("PW(6, #3345) == 1200")) << "a little-endian word";
     EXPECT_TRUE(Holds("PW(0, #3FFF) == #1234")) << "a word across two pages";
@@ -206,7 +207,7 @@ TEST_F(BreakpointCondition_Test, PhysicalRamByPageAndOffset)
     EXPECT_EQ(Compile("PM(8, 0) == 0")->Evaluate(Context(), &why), Result::Error);
     EXPECT_EQ(why, "PM / PW: outside the machine's RAM pages");
     EXPECT_EQ(Compile("PW(7, #3FFF) == 0")->Evaluate(Context(), &why), Result::Error) << "the high byte is past the RAM";
-    EXPECT_EQ(Compile("PM(7, #3FFF) == 0")->Evaluate(Context(), &why), Result::False) << "the last byte is inside";
+    EXPECT_EQ(Compile("PM(7, #3FFF) == #A7")->Evaluate(Context(), &why), Result::True) << "the last byte is inside";
     EXPECT_EQ(Compile("PM(0 - 1, 0) == 0")->Evaluate(Context(), &why), Result::Error);
     EXPECT_EQ(Compile("PM(0, 0 - 1) == 0")->Evaluate(Context(), &why), Result::Error);
     EXPECT_EQ(Compile("PM(0, #7FFFFFFFFFFFFFFF) == 0")->Evaluate(Context(), &why), Result::Error) << "no overflow";

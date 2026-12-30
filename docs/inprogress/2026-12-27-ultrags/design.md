@@ -11,7 +11,14 @@ MOD / S3M files into the card's memory; the card parses them, runs the tracker a
 stereo. It also answers the General Sound music commands (no Z80 on the card) and has an OPL2 on `#388`.
 
 There is no IRQ and no DMA on the ISA bus: everything is polled I/O. 10 address bits are decoded, a cycle with
-`AEN = 1` is ignored, and `RESET DRV` does not reach the card's processor.
+`AEN = 1` is ignored.
+
+`RESET DRV` reboots the card: the PicoGUS board takes it through an inverter to the RP2040's `RUN` pin (`hw/PicoGUS.kicad_pcb`:
+J3 pad 2 -> U5 74AHC14 -> `RUN`; `hw-chipdown`: J1 pad 2 -> U3 -> U5 -> `RUN`). Music, objects, a half-sent command and
+settings not written with the configuration's `SAVE` are lost, `INFO` answers a new session id. After the line's release the firmware waits 250 ms
+(`busy_wait_ms(250)` in `main`) before it does anything; until then the card answers nothing. The PSRAM keeps its
+content (its own supply stays on), but no object points at it. On the Sprinter the reset button does not drive the
+line (the `#9FBD` latch has no reset input): the BIOS pulses it at every start, so a machine reset still ends the music.
 
 ## Layers
 

@@ -162,8 +162,15 @@ against (see Remainders).
   (zports.v): #F1 / #F3 / #F9 / #FB, #0F, #4F, #5F outside shadow; #1F is
   always a porthit (joystick / VG93), so the card never hears it
   (`PortDecoderAtm3Machine_Test.ASoundriveInASlotHearsWhatTheBoardPassesOn`).
-  Left: P2666 passes only #FB the same way (no card in its shipped config). The Scorpion with ProfROM passes every SounDrive address (checked
-  2026-12-28).
+- ~~P2666 passes only #FB the same way~~ — done 2026-12-29: a card on its
+  ZX-BUS hears every write, since the FPGA hides no port from the bus
+  (PaE.vhd:1632-1654): #F1 / #F9 in the Nemo IDE range, #F3, #FB, and
+  #1F / #5F in DOS
+  (`P2666Soundrive_Test.ACardOnTheBusHearsEveryWriteToItsPorts`). Not yet
+  audible: the board's own sound (P2666Audio) takes the mixer's COVOX row and
+  a fitted Covox / SounDrive is not mixed (`SoundManager::attachModelAudioSource`),
+  the ZX Next likewise; a separate fix. The
+  Scorpion with ProfROM passes every SounDrive address (checked 2026-12-28).
 - A genuine, separate bug surfaced during Scorpion testing on some tracks:
   the *content* the CPU computes for the DAC clusters near the silence
   midpoint (correct routing, wrong/quiet values) - not a port-decode issue,

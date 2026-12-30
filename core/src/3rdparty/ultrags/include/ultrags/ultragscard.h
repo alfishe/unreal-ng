@@ -81,7 +81,7 @@ typedef struct UltraGsStatus
  * "config" may be NULL (factory settings). Returns NULL when out of memory or psram is NULL. */
 UltraGsCard* UltraGsCreate(const UltraGsConfig* config, uint8_t* psram);
 void UltraGsDestroy(UltraGsCard* card);
-/* Power-on state of the firmware with the settings given at creation; PSRAM content, virtual time and rendered
+/* Power-on state of the firmware with the settings last saved to its flash (at first: the ones given at creation); PSRAM content, virtual time and rendered
  * frames not yet fetched stay. */
 void UltraGsReset(UltraGsCard* card, uint64_t now);
 

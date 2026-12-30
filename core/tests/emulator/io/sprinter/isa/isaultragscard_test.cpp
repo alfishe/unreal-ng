@@ -1,13 +1,19 @@
 // The Ultra GS card in a Sprinter slot (isaultragscard.h; docs/inprogress/2026-12-27-ultrags): port decode, AEN, the
-// configuration ports a program detects it by, side-effect-free peeks, the state in the SprinterIsa blob, the card kind
+// configuration ports a program detects it by, side-effect-free peeks, the state in the SprinterIsa blob, the card kind,
+// the reboot on RESET DRV - by hand and by the real BIOS at a machine reset
 
 #include <gtest/gtest.h>
 
 #include <string>
 #include <vector>
 
+#include "emulator/emulator.h"
+#include "emulator/emulatorcontext.h"
+#include "emulator/emulatormanager.h"
 #include "emulator/io/sprinter/isa/cards/isaultragscard.h"
 #include "emulator/io/sprinter/isa/isaslotconfig.h"
+#include "emulator/ports/models/portdecoder_sprinter.h"
+#include "emulator/ports/models/sprinter/sprinterbios.h"
 
 using sprinterisa::CardKind;
 using sprinterisa::IsaCycle;
@@ -33,6 +39,20 @@ uint8_t ConfigRegister(IsaUltraGsCard& card, uint8_t selector)
     Out(card, 0x1D0, 0xCC);   // unlock
     Out(card, 0x1D0, selector);
     return In(card, 0x1D2);
+}
+
+UltraGsStatus Status(const IsaUltraGsCard& card)
+{
+    UltraGsStatus status{};
+    card.GetStatus(status);
+    return status;
+}
+
+/// ALLOC of a 4 KiB sample: an object in the card's memory
+void Allocate(IsaUltraGsCard& card)
+{
+    for (uint8_t byte : {0x10, 5, 1, 0x00, 0x10, 0x00, 0x00})
+        Out(card, 0x2A0 + 3, byte);
 }
 
 }  // namespace
@@ -111,4 +131,161 @@ TEST(IsaUltraGsCard_Test, CardKindIsKnownByName)
     EXPECT_EQ(kind, CardKind::UltraGs);
     EXPECT_STREQ(sprinterisa::KindName(kind), "ULTRAGS");
     EXPECT_TRUE(sprinterisa::KindAvailable(kind));
+}
+
+// RESET DRV -> inverter -> RUN of the RP2040: the card reboots
+TEST(IsaUltraGsCard_Test, ResetDrvRebootsTheCard)
+{
+    IsaUltraGsCard card(nullptr);
+    card.SetTestTimeUs(1000);
+    Allocate(card);
+    card.SetTestTimeUs(2000);
+    In(card, 0x2A0 + 1);
+    ASSERT_EQ(Status(card).objectCount, 1);
+    const uint64_t session = Status(card).sessionId;
+
+    uint8_t value = 0;
+    card.SetReset(true);
+    EXPECT_FALSE(card.IoRead(IsaCycle{0x2A0 + 8, false}, value)) << "held in reset";
+    EXPECT_FALSE(card.IoPeek(0x2A0 + 8, value));
+    EXPECT_EQ(Status(card).objectCount, 0) << "the processor's RAM is gone";
+    EXPECT_NE(Status(card).sessionId, session);
+
+    card.SetTestTimeUs(3000);
+    card.SetReset(false);
+    card.SetTestTimeUs(3000 + IsaUltraGsCard::kBootUs - 1);
+    EXPECT_FALSE(card.IoRead(IsaCycle{0x2A0 + 8, false}, value)) << "the firmware waits 250 ms first";
+    EXPECT_FALSE(card.IoWrite(IsaCycle{0x2A0 + 3, false}, 0));
+    card.SetTestTimeUs(3000 + IsaUltraGsCard::kBootUs);
+    EXPECT_EQ(In(card, 0x2A0 + 8), 1);
+    EXPECT_EQ(In(card, 0x2A0 + 1) & 0x3F, 0x01) << "ready, nothing pending";
+}
+
+// Half a request and then a reset: without the reboot the card would refuse every further command
+TEST(IsaUltraGsCard_Test, ResetDrvFreesACutOffRequest)
+{
+    IsaUltraGsCard card(nullptr);
+    card.SetTestTimeUs(1000);
+    Out(card, 0x2A0 + 3, 0x10);
+    EXPECT_EQ(In(card, 0x2A0 + 1) & 1, 0) << "not ready: it waits for the rest";
+    card.SetReset(true);
+    card.SetReset(false);
+    card.SetTestTimeUs(1000 + IsaUltraGsCard::kBootUs);
+    EXPECT_EQ(In(card, 0x2A0 + 1) & 0x3F, 0x01);
+}
+
+// Settings live in the card's flash: SAVE keeps them over a reset, an unsaved change is lost
+TEST(IsaUltraGsCard_Test, OnlySavedSettingsSurviveAReset)
+{
+    constexpr uint8_t kMainVolume = 0x70, kSave = 0xE1;
+    IsaUltraGsCard card(nullptr);
+    uint64_t now = 1000;
+    auto set = [&](uint8_t selector, uint8_t value) {
+        card.SetTestTimeUs(now += 1000);
+        Out(card, 0x1D0, 0xCC);
+        Out(card, 0x1D0, selector);
+        Out(card, 0x1D2, value);
+    };
+    auto reset = [&] {
+        card.SetTestTimeUs(now += 1000);
+        In(card, 0x2A0 + 1);   // the card runs up to here
+        card.SetReset(true);
+        card.SetReset(false);
+        card.SetTestTimeUs(now += IsaUltraGsCard::kBootUs);
+    };
+    ASSERT_EQ(Status(card).mainVolume, 100);
+    set(kMainVolume, 40);
+    ASSERT_EQ(Status(card).mainVolume, 40);
+    reset();
+    EXPECT_EQ(Status(card).mainVolume, 100) << "not saved";
+    set(kMainVolume, 40);
+    set(kSave, 0xFF);
+    reset();
+    EXPECT_EQ(Status(card).mainVolume, 40) << "saved";
+}
+
+// The configuration's REBOOT register takes the same way as the reset line
+TEST(IsaUltraGsCard_Test, TheRebootRegisterTakesTheCardOffTheBusToo)
+{
+    IsaUltraGsCard card(nullptr);
+    card.SetTestTimeUs(1000);
+    Out(card, 0x1D0, 0xCC);
+    Out(card, 0x1D0, 0xE2);
+    Out(card, 0x1D2, 0xFF);
+    uint8_t value = 0;
+    EXPECT_FALSE(card.IoRead(IsaCycle{0x2A0 + 8, false}, value));
+    card.SetTestTimeUs(1000 + IsaUltraGsCard::kBootUs);
+    EXPECT_EQ(In(card, 0x2A0 + 8), 1);
+}
+
+// A restore into the middle of a reboot goes on with it; the reset line's level is the recorded one
+TEST(IsaUltraGsCard_Test, ARebootSurvivesTheBlob)
+{
+    IsaUltraGsCard card(nullptr);
+    card.SetTestTimeUs(5000);
+    card.SetReset(true);
+    std::vector<uint8_t> held(card.StateSize()), booting(card.StateSize());
+    card.SaveState(held.data());
+    card.SetReset(false);
+    card.SaveState(booting.data());
+
+    uint8_t value = 0;
+    IsaUltraGsCard other(nullptr);
+    other.SetTestTimeUs(6000);
+    other.LoadState(booting.data());
+    EXPECT_FALSE(other.IoRead(IsaCycle{0x2A0 + 8, false}, value));
+    other.SetTestTimeUs(5000 + IsaUltraGsCard::kBootUs);
+    EXPECT_EQ(In(other, 0x2A0 + 8), 1);
+
+    other.LoadState(held.data());
+    EXPECT_FALSE(other.IoRead(IsaCycle{0x2A0 + 8, false}, value));
+    other.SetReset(false);
+    EXPECT_FALSE(other.IoRead(IsaCycle{0x2A0 + 8, false}, value)) << "the release starts a boot";
+}
+
+// The Sprinter's reset button does not drive the slots' reset line; the BIOS does, at every start
+TEST(IsaUltraGsCard_Test, TheBiosRebootsTheCardAtAMachineReset)
+{
+    EmulatorManager* manager = EmulatorManager::GetInstance();
+    std::string error;
+    auto emulator = manager->CreateEmulatorWithModelAndRAM(
+        "sprinter-ultrags", "SPRINTER", 4096, LoggerLevel::LogError, nullptr, [&error](CONFIG& config) {
+            SprinterBios::Options options;
+            SprinterBios::IsaSlotFromString("ultrags", 0, options, error);
+            SprinterBios::IsaSlotFromString("none", 1, options, error);
+            SprinterBios::ApplyToConfig(config, options, error);
+            config.sprinter.fast_start = 1;
+        });
+    ASSERT_NE(emulator, nullptr) << error;
+    auto* decoder = dynamic_cast<PortDecoder_Sprinter*>(emulator->GetContext()->pPortDecoder);
+    ASSERT_NE(decoder, nullptr);
+    auto* card = dynamic_cast<IsaUltraGsCard*>(decoder->GetIsaBus().Card(0));
+    ASSERT_NE(card, nullptr);
+
+    emulator->EnableTurboMode();
+    emulator->Reset();
+    emulator->RunNFrames(60, true);   // past the BIOS's pulse (frame 28) and the card's boot
+    Allocate(*card);
+    emulator->RunNFrames(2, true);
+    ASSERT_EQ(Status(*card).objectCount, 1);
+    const uint64_t session = Status(*card).sessionId;
+
+    emulator->Reset();
+    EXPECT_EQ(Status(*card).objectCount, 1) << "the button alone does not reach the slot";
+    int frame = 0;
+    while (Status(*card).objectCount && frame < 60)
+    {
+        emulator->RunNFrames(1, true);
+        ++frame;
+    }
+    EXPECT_EQ(Status(*card).objectCount, 0) << "the BIOS pulsed #9FBD bit 7";
+    EXPECT_NE(Status(*card).sessionId, session);
+    emulator->RunNFrames(15, true);
+    EXPECT_EQ(In(*card, 0x2A0 + 1) & 0x3F, 0x01) << "booted and ready again";
+
+    decoder = nullptr;
+    card = nullptr;
+    const std::string id = emulator->GetId();
+    emulator.reset();
+    manager->RemoveEmulator(id);
 }
