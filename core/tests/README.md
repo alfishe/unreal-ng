@@ -239,7 +239,7 @@ TEST_F(Memory_Test, RAMBase)
 
 Use the pattern `<Component>_Test` for test class names.
 
-Examples: `Memory_Test`, `Z80_Test`, `LoaderSNA_Test`, `BreakpointManager_Test`, `WD1793_Test`
+Examples: `Memory_Test`, `Z80_Test`, `LoaderSNA_Test`, `BreakpointManager_Test`, `WD1793_Ports_Test`
 
 ---
 
@@ -372,7 +372,7 @@ TEST_F(Memory_Test, InternalAccess)
 | `Z80DisassemblerCUT` | Disassembler internals | [debugger/disassembler/z80disasm.h](../src/debugger/disassembler/z80disasm.h) |
 | `BreakpointManagerCUT` | Breakpoint manager internals | [debugger/breakpoints/breakpointmanager.h](../src/debugger/breakpoints/breakpointmanager.h) |
 | `LoaderSNACUT` | SNA loader internals | [loaders/snapshot/loader_sna.h](../src/loaders/snapshot/loader_sna.h) |
-| `WD1793CUT` | Floppy disk controller internals | [emulator/io/fdc/wd1793.h](../src/emulator/io/fdc/wd1793.h) |
+| `WD1772CUT` | Floppy disk controller (+D) internals | [emulator/io/fdc/wd1772.h](../src/emulator/io/fdc/wd1772.h) |
 
 ### Creating a New CUT Class
 
@@ -948,7 +948,7 @@ time-based claim moves. A deadline in `TestWait` that only bounds how long a fai
 Test precise timing behavior:
 
 ```cpp
-TEST_F(WD1793_Test, FDD_Motor_StartStop)
+TEST_F(WD1772_StateMachine_Test, FDD_Motor_StartStop)
 {
     static constexpr size_t TEST_DURATION_TSTATES = Z80_FREQUENCY * 4;
     
@@ -1018,7 +1018,7 @@ read, nor MEMPTR. Two more layers cover them:
 ### Placeholder Tests (Not Yet Implemented)
 
 ```cpp
-TEST_F(WD1793_Test, Beta128_Status_INTRQ)
+TEST_F(WD1793_Ports_Test, Beta128_Status_INTRQ)
 {
     FAIL() << "Not Implemented yet";
 }
@@ -1098,13 +1098,13 @@ Use descriptive test names that indicate:
 ```cpp
 // Good names
 TEST_F(Memory_Test, RAMPageAddress)
-TEST_F(WD1793_Test, FDD_Motor_StartStop)
+TEST_F(WD1772_StateMachine_Test, FDD_Motor_StartStop)
 TEST_F(StringHelper_Test, ReplaceAll)
 TEST_F(Disassembler_Test, disassembleSingleCommand)
 
 // Pattern: ComponentUnderTest_MethodOrFeature_Condition
-TEST_F(WD1793_Test, FSM_CMD_Restore_OnReset)
-TEST_F(WD1793_Test, FSM_CMD_Restore_Verify)
+TEST_F(WD1772_StateMachine_Test, FSM_CMD_Restore_OnReset)
+TEST_F(WD1772_StateMachine_Test, FSM_CMD_Restore_Verify)
 ```
 
 ---
@@ -1980,7 +1980,6 @@ Two more traps when two machines are compared step for step:
 
 - `Emulator::RunNFrames(n)` runs n x frame-length T-states from the current position (`TStateRunBudget`), not to a
   frame end: align both machines first.
-- Sprinter BIOS 3.06 with no disk leaves the WD1793 awake for about 120 frames (`IsStepInert` false until it sleeps).
 
 ### 8. Avoid O(N) buffer initialization loops in Debug builds
 

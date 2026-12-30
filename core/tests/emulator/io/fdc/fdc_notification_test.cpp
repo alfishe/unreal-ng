@@ -221,7 +221,7 @@ protected:
         // Full context wiring: portDeviceOutMethod dereferences pCore->GetZ80()
         // and pMemory in its debug-print preamble, and the command path's
         // history reads the Z80's PC through pCore — both must be present.
-        // WD1793CUT stubs updateTimeFromEmulatorState (no live T-state counters).
+        // WD1793 stubs updateTimeFromEmulatorState (no live T-state counters).
         _context = new EmulatorContext(LoggerLevel::LogError);
         _context->pModuleLogger->TurnOffLoggingForAll();
         _context->pMemory = new Memory(_context);
@@ -233,7 +233,25 @@ protected:
         _context->pCore = _core;
 
         // WD1793 ctor creates 4 FDDs in coreState.diskDrives[] and selects drive A
-        _fdc = new WD1793CUT(_context);
+        _fdc = new WD1793(_context);
+        // Out of reset, side 0, and the RESTORE that starts is over
+        Out(0x00FF, 0x3C);
+        for (int i = 0; i < 300; i++)
+            Pass(7000);
+        DrainPendingNotifications();
+        clearCaptures();
+    }
+
+    void Pass(uint64_t tstates)
+    {
+        _context->emulatorState.t_states += tstates;
+        _fdc->CatchUp();
+    }
+    /// A write and the time a program spends after it: the chip takes a register within 8 us
+    void Out(uint16_t port, uint8_t value)
+    {
+        _fdc->portDeviceOutMethod(port, value);
+        Pass(port == 0x001F ? 100 : 40);
     }
 
     void TearDown() override
@@ -266,14 +284,14 @@ protected:
     EmulatorContext* _context = nullptr;
     CoreCUT* _core = nullptr;
     Z80* _z80 = nullptr;
-    WD1793CUT* _fdc = nullptr;
+    WD1793* _fdc = nullptr;
 };
 
 // ==================== Tests ====================
 
 TEST_F(FDCNotificationTest, TrackRegisterWritePostsNotification)
 {
-    _fdc->portDeviceOutMethod(0x003F, 40);  // #3F - track register
+    Out(0x003F, 40);  // #3F - track register
 
     ASSERT_TRUE(WaitForCondition([]() { return hasCaptureWithTrack(40); })) << "No payload with trackRegister == 40";
 
@@ -282,7 +300,7 @@ TEST_F(FDCNotificationTest, TrackRegisterWritePostsNotification)
 
 TEST_F(FDCNotificationTest, SectorRegisterWritePostsNotification)
 {
-    _fdc->portDeviceOutMethod(0x005F, 9);  // #5F - sector register
+    Out(0x005F, 9);  // #5F - sector register
 
     ASSERT_TRUE(WaitForCondition([]() { return hasCaptureWithSector(9); })) << "No payload with sectorRegister == 9";
 
@@ -291,13 +309,13 @@ TEST_F(FDCNotificationTest, SectorRegisterWritePostsNotification)
 
 TEST_F(FDCNotificationTest, NoPostWhenNothingChanged)
 {
-    _fdc->portDeviceOutMethod(0x003F, 40);  // #3F - track register
+    Out(0x003F, 40);  // #3F - track register
     ASSERT_TRUE(WaitForCondition([]() { return hasCaptureWithTrack(40); }));
     clearCaptures();
 
     // Re-write the same value — the diff gate must swallow it. Everything posted before the drain sentinel has been
     // captured when the drain returns (one FIFO worker), so a leaked payload would be in the captures
-    _fdc->portDeviceOutMethod(0x003F, 40);
+    Out(0x003F, 40);
     DrainPendingNotifications();
 
     const size_t leakedPayloads = captureCount();
@@ -308,7 +326,7 @@ TEST_F(FDCNotificationTest, NoPostWhenNothingChanged)
 TEST_F(FDCNotificationTest, Beta128WriteChangesDriveAndSide)
 {
     // #FF value: drive bits [1:0] = 3, side bit [4] = 0 (top side), reset bit [2] = 1 (inactive)
-    _fdc->portDeviceOutMethod(0x00FF, 0x07);
+    Out(0x00FF, 0x07);
 
     ASSERT_TRUE(WaitForCondition([]() { return hasCaptureWithDriveAndSide(3, 1); })) << "No payload with driveId == 3, side == 1";
 }
@@ -316,9 +334,9 @@ TEST_F(FDCNotificationTest, Beta128WriteChangesDriveAndSide)
 TEST_F(FDCNotificationTest, CommandStartSetsBusyAndCommandByte)
 {
     // Prepare a SEEK: data register = target track 20, track register stays 0
-    _fdc->portDeviceOutMethod(0x007F, 20);  // #7F - data register (no notification expected)
+    Out(0x007F, 20);  // #7F - data register (no notification expected)
 
-    _fdc->portDeviceOutMethod(0x001F, 0x10);  // #1F - SEEK command
+    Out(0x001F, 0x10);  // #1F - SEEK command
 
     CapturedFdcState captured;
     ASSERT_TRUE(WaitForCondition([&captured]() { return findCaptureWithCommand(0x10, captured); })) << "No BUSY payload for SEEK";
@@ -332,15 +350,14 @@ TEST_F(FDCNotificationTest, CommandStartSetsBusyAndCommandByte)
 /// written with; a force interrupt ends at once, the command it cut short stays not done; the ring keeps the newest
 TEST_F(FDCNotificationTest, CommandHistoryRecordsCommandsInARing)
 {
-    _fdc->portDeviceOutMethod(0x003F, 5);     // track register
-    _fdc->portDeviceOutMethod(0x007F, 20);    // data register: the SEEK target
-    _fdc->portDeviceOutMethod(0x001F, 0x10);  // SEEK
+    Out(0x003F, 5);     // track register
+    Out(0x007F, 20);    // data register: the SEEK target
+    Out(0x001F, 0x10);  // SEEK
     for (int step = 0; step < 20; step++)     // past the track register update, where the interrupt would wait
     {
-        _fdc->_time += 350;
-        _fdc->process();
+        Pass(350);
     }
-    _fdc->portDeviceOutMethod(0x001F, 0xD0);  // FORCE INTERRUPT
+    Out(0x001F, 0xD0);  // FORCE INTERRUPT
 
     std::vector<WD1793::CommandRecord> records = _fdc->CommandHistory().Snapshot();
     ASSERT_EQ(records.size(), 2u);
@@ -352,7 +369,7 @@ TEST_F(FDCNotificationTest, CommandHistoryRecordsCommandsInARing)
     EXPECT_TRUE(records[1].done);
 
     for (int i = 0; i < 70; i++)
-        _fdc->portDeviceOutMethod(0x001F, 0xD0);
+        Out(0x001F, 0xD0);
     records = _fdc->CommandHistory().Snapshot();
     EXPECT_EQ(records.size(), WD1793::kCommandHistorySize);
     const history::Stats stats = _fdc->CommandHistory().GetStats();
@@ -363,7 +380,7 @@ TEST_F(FDCNotificationTest, CommandHistoryRecordsCommandsInARing)
     // Off: nothing kept, nothing counted
     std::string error;
     ASSERT_TRUE(_fdc->CommandHistory().Configure({ .mode = history::Mode::Off }, error));
-    _fdc->portDeviceOutMethod(0x001F, 0xD0);
+    Out(0x001F, 0xD0);
     EXPECT_TRUE(_fdc->CommandHistory().Snapshot().empty());
     EXPECT_EQ(_fdc->CommandHistory().GetStats().written, 0u);
 }
@@ -372,7 +389,7 @@ TEST_F(FDCNotificationTest, PayloadCarriesEmulatorId)
 {
     // The test context has no Emulator object — payload must carry a nil UUID
     // (canonical string form of the all-zeros UUID)
-    _fdc->portDeviceOutMethod(0x003F, 5);
+    Out(0x003F, 5);
 
     ASSERT_TRUE(WaitForCondition([]() { return captureCount() > 0; }));
 
@@ -387,7 +404,7 @@ TEST_F(FDCNotificationTest, GettersExposeDriveAndSide)
     EXPECT_FALSE(_fdc->getSideUp());
 
     // #FF value: drive bits [1:0] = 2, side bit [4] = 0 (top side), reset bit [2] = 1 (inactive)
-    _fdc->portDeviceOutMethod(0x00FF, 0x06);
+    Out(0x00FF, 0x06);
 
     EXPECT_EQ(_fdc->getSelectedDriveIndex(), 2);
     EXPECT_TRUE(_fdc->getSideUp());

@@ -383,7 +383,7 @@ TTDRestoreReport TTDPeripheralRegistry::RestoreAll(const std::unordered_map<uint
     // least name the device that is about to be left stale.
     //
     // In ascending legacy id order, whatever the registration order: a serializer
-    // that completes another device's state (Wd1793Context after BetaDisk)
+    // that completes another device's state (the +D's drives after their controller)
     // takes a higher id and finds that device already loaded.
     std::vector<std::pair<uint8_t, TTDSerializable*>> ordered;
     for (const TTDRegistryEntry& e : _entries)

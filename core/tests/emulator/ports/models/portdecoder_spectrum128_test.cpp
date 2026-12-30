@@ -318,7 +318,7 @@ TEST_P(Beta128OnSinclair_Test, LowByteDecodeWhileTrDosIsPagedIn)
     EXPECT_EQ(fdc->getTrackRegister(), 0x21);
     decoder->DecodePortOut(0x005F, 0x07, 0);
     _context->emulatorState.t_states += 100;
-    fdc->process();
+    fdc->CatchUp();
     EXPECT_EQ(fdc->getSectorRegister(), 0x07);
     _context->emulatorState.flags &= ~CF_TRDOS;
 }

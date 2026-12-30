@@ -1,8 +1,8 @@
 #pragma once
 
 /// @file microcodefdc.h
-/// @brief The WD1793 on the chip's own microprogram: the engine behind the WD1793 class when the feature `fdcmicrocode`
-/// is on. The class stays what the emulator sees (ports, messages, observers, history); this is the chip and its drives.
+/// @brief The WD1793 on the chip's own microprogram: the chip and its
+/// drives. The WD1793 class is what the emulator sees of it (ports, messages, observers, history).
 ///
 /// The chip is lazy: nothing runs per instruction. Whatever touches it between two port accesses has to bring it up to
 /// that moment first: RunTo() before a disk, a wire or the clock changes, or before somebody looks.
@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdint>
 
+#include "debugger/ttd/ttdserializable.h"
 #include "vg93chip.h"
 #include "vg93drive.h"
 
@@ -87,6 +88,10 @@ public:
     // ---- snapshot ----
 
     static size_t StateSize();
+    /// The registers, lines and clocks of SaveState() by name, at offset `base`
+    static void DescribeFields(ttd::TTDStateFieldList& out, size_t base);
+    /// The clocks that go with the machine's time (TTDDeviceDescriptor::timeFields): stored as jitter, not as a new value a frame
+    static std::vector<ttd::TTDTimeField> TimeFields(size_t base);
     void SaveState(uint8_t* dst) const;
     /// @return false when the bytes are of another version
     bool LoadState(const uint8_t* src);

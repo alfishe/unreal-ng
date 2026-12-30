@@ -4,28 +4,19 @@
 /// Per parent TDD §15.1 test table: `TTD_Serializer_RoundTrip_<Device>` —
 /// "Save → mutate → load → full-state compare".
 ///
-/// Per parent TDD §4 row 4: "FDC internal state (state machine phase,
-/// track/sector regs, DRQ/INTRQ timers) must be fully serialized". This is
-/// the hardest peripheral audit (impl-plan §3.A1 item 5 note), scheduled
-/// last within the serializer group.
-///
-/// The blob is 254 bytes = 146 (controller, incl. clock policy / clock / data rate) + 4×27 (FDDs).
+/// The blob: the controller's own fields, the chip and the board's lines (MicrocodeFdc::SaveState), 4 x 27 bytes of drives.
 ///
 /// Note on FDD track initialization: fresh drives start at track 0 (the ctor
 /// used to randomize _track until 2026-09-13). The round-trip is still
 /// tested via two WD1793 instances - load overwrites the track with the
 /// captured value, so byte identity holds for the post-load re-save.
 
-// Enable the WD1793CUT (Code Under Test) wrapper so tests can mutate protected
-// register fields directly without going through the full port-write path
-// (which touches live emulator state via processBeta128).
-#define _CODE_UNDER_TEST 1
-
 #include "_helpers/ttdrecordedstate.h"
 #include "emulator/io/fdc/wd1793.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -220,10 +211,20 @@ protected:
     }
 };
 
-TEST_F(TTD_WD1793_Serializer_Test, TTDStateSize_IsStable_254Bytes)
+TEST_F(TTD_WD1793_Serializer_Test, TTDStateSize_IsTheChipAndTheDrives)
 {
-    EXPECT_EQ(_harnessA->fdc->TTDStateSize(), 254u)
-        << "WD1793+4×FDD subsystem state size drift (expected 254 = 146 + 4×27)";
+    EXPECT_EQ(_harnessA->fdc->TTDStateSize(), 5u + MicrocodeFdc::StateSize() + 4u * 27u);
+    ttd::TTDStateFieldList fields;
+    _harnessA->fdc->TTDDescribeFields(fields);
+    std::vector<bool> named(_harnessA->fdc->TTDStateSize(), false);
+    for (const auto& field : fields)
+        for (uint32_t i = 0; i < field.size; i++)
+        {
+            ASSERT_LT(field.offset + i, named.size()) << field.name;
+            EXPECT_FALSE(named[field.offset + i]) << field.name << " overlaps another field";
+            named[field.offset + i] = true;
+        }
+    EXPECT_EQ(std::count(named.begin(), named.end(), false), 1) << "all but the version byte have a name";
 }
 
 TEST_F(TTD_WD1793_Serializer_Test, RoundTrip_PostResetState_IsByteIdentical)
@@ -264,25 +265,7 @@ TEST_F(TTD_WD1793_Serializer_Test, SaveIsPureRead_DoesNotMutateDevice)
 
 TEST_F(TTD_WD1793_Serializer_Test, RoundTrip_PortWrites_PreservedViaRegisters)
 {
-    // The port-write path (portDeviceOutMethod → processBeta128) touches live
-    // emulator state (motor timeouts, FDD messages) and is exercised by the
-    // existing wd1793_test.cpp suite. For the serializer round-trip we
-    // instead mutate registers via the CUT (Code Under Test) wrapper, which
-    // exposes the protected register fields directly without going through
-    // the FDC's command-dispatch path.
-    //
-    // The CUT wrapper is selected by #define _CODE_UNDER_TEST before
-    // including wd1793.h. The existing test infrastructure (wd1793_test.cpp)
-    // uses the same pattern.
-    WD1793CUT* fdcA = reinterpret_cast<WD1793CUT*>(_harnessA->fdc);
-    WD1793CUT* fdcB = reinterpret_cast<WD1793CUT*>(_harnessB->fdc);
-
-    // Mutate registers directly via the CUT
-    fdcA->_trackRegister  = 0x12;
-    fdcA->_sectorRegister = 0x07;
-    fdcA->_dataRegister   = 0xAB;
-    fdcA->_drive          = 1;       // drive B
-    fdcA->_sideUp         = true;
+    _harnessA->fdc->RestoreSnapshotRegisters(0x2D, 0x12, 0x07, 0xAB, true);  // drive B, side 1
 
     std::vector<uint8_t> saved(_harnessA->fdc->TTDStateSize());
     _harnessA->fdc->TTDSaveState(saved.data());
@@ -294,9 +277,9 @@ TEST_F(TTD_WD1793_Serializer_Test, RoundTrip_PortWrites_PreservedViaRegisters)
     EXPECT_EQ(_harnessB->fdc->getSectorRegister(), 0x07);
     EXPECT_EQ(_harnessB->fdc->getDataRegister(), 0xAB);
 
-    // And via the CUT fields on B
-    EXPECT_EQ(fdcB->_drive, 1);
-    EXPECT_EQ(fdcB->_sideUp, true);
+    EXPECT_EQ(_harnessB->fdc->getSelectedDriveIndex(), 1);
+    EXPECT_TRUE(_harnessB->fdc->getSideUp());
+    EXPECT_TRUE(_harnessB->fdc->isStepDirectionIn());
 
     // Re-save and byte-compare (catches any field offset/type bug)
     std::vector<uint8_t> probe(_harnessB->fdc->TTDStateSize());
@@ -306,9 +289,7 @@ TEST_F(TTD_WD1793_Serializer_Test, RoundTrip_PortWrites_PreservedViaRegisters)
 
 TEST_F(TTD_WD1793_Serializer_Test, RoundTrip_SelectedDrive_ReDerivedFromDriveIndex)
 {
-    // Select drive B (index 1) by mutating _drive directly via CUT
-    WD1793CUT* fdcA = reinterpret_cast<WD1793CUT*>(_harnessA->fdc);
-    fdcA->_drive = 1;
+    _harnessA->fdc->portDeviceOutMethod(WD1793::PORT_FF, 0x3D);  // drive B
 
     std::vector<uint8_t> saved(_harnessA->fdc->TTDStateSize());
     _harnessA->fdc->TTDSaveState(saved.data());
@@ -357,12 +338,7 @@ TEST_F(TTD_WD1793_Serializer_Test, RoundTrip_CrossDevice_LoadProducesSameSave)
 {
     // Establish that the format is device-independent: save from A, load into
     // B, then re-save from B and compare. Both saves must be byte-identical.
-    // Mutate A's state via CUT fields to give the format some variation.
-    WD1793CUT* fdcA = reinterpret_cast<WD1793CUT*>(_harnessA->fdc);
-    fdcA->_trackRegister  = 0x33;
-    fdcA->_sectorRegister = 0x55;
-    fdcA->_sideUp         = true;
-    fdcA->_drive          = 2;
+    _harnessA->fdc->RestoreSnapshotRegisters(0x2E, 0x33, 0x55, 0x11, false);
 
     std::vector<uint8_t> saveA(_harnessA->fdc->TTDStateSize());
     _harnessA->fdc->TTDSaveState(saveA.data());
@@ -402,9 +378,7 @@ TEST(TTD_WD1793_ManagerIntegration_Test, CaptureNow_PopulatesFdcStateBlob_OnBeta
     {
         const auto fdcState = ttdtest::RecordedDeviceState(*context->pTimeTravelController, 0, ttd::PeripheralId::BetaDisk);
         ASSERT_FALSE(fdcState.empty());
-        EXPECT_EQ(fdcState.size(), 254u)
-            << "fdcState blob must contain the 254-byte FDC subsystem payload "
-            << "(controller 146 + 4×FDD 27) when a WD1793 is present";
+        EXPECT_EQ(fdcState.size(), fdc->TTDStateSize());
     }
     // else: fdcState may be empty — that's the valid no-op for a model
     // without Beta Disk interface (e.g. plain Spectrum 48/128).

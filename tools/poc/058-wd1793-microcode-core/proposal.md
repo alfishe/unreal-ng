@@ -11,9 +11,7 @@ owner, 2026-12-29). The landing that adds the ROM names them and the source besi
 
 **WD1772** (+D, DISCiPLE; decided by the owner 2026-12-29). Its microprogram is not dumped. The current class stays for it and
 only for it, and is **renamed to `WD1772`** (`wd1772.{h,cpp}`), without the WD1793's branches. Two controllers in the project are
-accepted. Today it is created in one place, `plusdcard.cpp`, with `WdVariant::Wd1772`.
-
-The rename comes last (step 6): until the WD1793 has left the class, the name would be wrong for most of its users.
+accepted.
 
 ## Steps
 
@@ -34,12 +32,13 @@ The rename comes last (step 6): until the WD1793 has left the class, the name wo
    switch, **done**: the new core is the default, the reference data is recorded again. On a
    machine with a faster CPU the chip loses register writes as the die does
    ([ZX Evolution at 7 MHz](../../../docs/emulator/design/io/fdc/wd1793-microcode-engine.md#a-turbo-cpu-the-zx-evolution)).
-6. The WD1793's code leaves the old class, `WdVariant` and `Is1772()` go, the class and its files become `WD1772`.
+6. **Done.** The WD1793's code left the old class, `WdVariant` and `Is1772()` are gone, the class and its files are `WD1772`. The
+   feature `fdcmicrocode` and the TTD device `Vg93` of step 1 went with it, what both controllers need is `WdController`.
 
-## Open
+## Old time travel recordings
 
-**Old time travel recordings of a WD1793.** Step 1 replays them on the old core, step 6 removes it. Before step 6: either such
-recordings are refused with a clear message, or the old WD1793 code stays for them, and then the class is not a WD1772 only.
+Sessions of a machine with a Beta 128 made before step 6 are refused with a message that names the reason. Keeping the old WD1793
+code for them would have kept two WD1793s.
 
 ## If it is not adopted
 

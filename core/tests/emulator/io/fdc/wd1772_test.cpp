@@ -1,4 +1,4 @@
-// WD1772-00 variant of the WD1793 controller (MGT +D). The rules come from the WD177X-00 data sheet
+// The WD1772-00 (MGT +D). The rules come from the WD177X-00 data sheet
 // (docs/WD1793/datasheeets/WD177X-00): step rates 6 / 12 / 2 / 3 ms, head settle 15 ms, spin-up of 6 revolutions
 // unless h = 1, motor off after 9 idle revolutions, status bit 7 = motor on, Type I bit 5 = spin-up done, no side
 // compare, no READY (Force Interrupt I0 / I1 do nothing). See docs/inprogress/2026-11-15-mgt-plus-d/design.md §4.
@@ -15,19 +15,19 @@
 #include "emulator/emulatorcontext.h"
 #include "emulator/io/fdc/diskimage.h"
 #include "emulator/io/fdc/fdd.h"
-#include "emulator/io/fdc/wd1793.h"
+#include "emulator/io/fdc/wd1772.h"
 
 class WD1772_Test : public ::testing::Test
 {
 protected:
     static constexpr size_t TSTATES_PER_MS = 3500;
-    static constexpr size_t ROTATION = WD1793::DISK_ROTATION_PERIOD_TSTATES;  // 700 000 T = 200 ms
+    static constexpr size_t ROTATION = WD1772::DISK_ROTATION_PERIOD_TSTATES;  // 700 000 T = 200 ms
 
     EmulatorContext* _context = nullptr;
     CoreCUT* _core = nullptr;
     Z80* _z80 = nullptr;
     std::array<std::unique_ptr<FDD>, 2> _cardDrives;
-    std::unique_ptr<WD1793CUT> _fdc;
+    std::unique_ptr<WD1772CUT> _fdc;
 
     void SetUp() override
     {
@@ -43,7 +43,7 @@ protected:
         // The card's two drives, owned by the test as a card owns them; lines 2 and 3 have none
         for (auto& drive : _cardDrives)
             drive = std::make_unique<FDD>(_context);
-        _fdc = std::make_unique<WD1793CUT>(_context, WdVariant::Wd1772,
+        _fdc = std::make_unique<WD1772CUT>(_context,
                                            std::array<FDD*, 4>{_cardDrives[0].get(), _cardDrives[1].get(), nullptr, nullptr},
                                            "plusd-test");
         _fdc->wakeUp();
@@ -82,7 +82,7 @@ protected:
         {
             _fdc->_time += step;
             _fdc->process();
-            if (!(_fdc->ReadRegister(WD1793::REG_COMMAND_STATUS) & WD1793::WDS_BUSY))
+            if (!(_fdc->ReadRegister(WD1772::REG_COMMAND_STATUS) & WD1772::WDS_BUSY))
                 return _fdc->_time - start;
         }
         return 0;
@@ -103,9 +103,8 @@ protected:
     }
 };
 
-TEST_F(WD1772_Test, VariantAndDrives)
+TEST_F(WD1772_Test, Drives)
 {
-    EXPECT_TRUE(_fdc->Is1772());
     EXPECT_EQ(_fdc->DriveAt(0), _cardDrives[0].get());
     EXPECT_EQ(_fdc->DriveAt(1), _cardDrives[1].get());
     EXPECT_EQ(_fdc->DriveAt(2), nullptr);
@@ -116,11 +115,11 @@ TEST_F(WD1772_Test, VariantAndDrives)
 
 TEST_F(WD1772_Test, StepRatesAndSettle)
 {
-    // Data sheet, Type I r1 r0: 00 = 6 ms, 01 = 12 ms, 10 = 2 ms, 11 = 3 ms; the clock policy has no effect
+    // Data sheet, Type I r1 r0: 00 = 6 ms, 01 = 12 ms, 10 = 2 ms, 11 = 3 ms
     const size_t expectedMs[] = {6, 12, 2, 3};
     for (uint8_t r = 0; r < 4; r++)
-        EXPECT_EQ(_fdc->StepPeriodTStates(r), expectedMs[r] * TSTATES_PER_MS) << "r1r0 = " << int(r);
-    EXPECT_EQ(_fdc->HeadSettleTStates(), 15 * TSTATES_PER_MS);
+        EXPECT_EQ(WD1772::STEP_TIMINGS_MS[r], expectedMs[r]) << "r1r0 = " << int(r);
+    EXPECT_EQ(WD1772::HEAD_SETTLE_TSTATES, 15 * TSTATES_PER_MS);
 }
 
 TEST_F(WD1772_Test, SpinUpBeforeTypeICommand)
@@ -131,11 +130,11 @@ TEST_F(WD1772_Test, SpinUpBeforeTypeICommand)
     _fdc->selectDriveLine(0);
 
     // STEP OUT, h = 0, r = 2 ms, motor off: MO goes high at once, six revolutions pass before the step
-    _fdc->WriteRegister(WD1793::REG_COMMAND_STATUS, 0b0110'0010);
-    uint8_t status = _fdc->ReadRegister(WD1793::REG_COMMAND_STATUS);
-    EXPECT_TRUE(status & WD1793::WDS_MOTORON_1772);
-    EXPECT_TRUE(status & WD1793::WDS_BUSY);
-    EXPECT_FALSE(status & WD1793::WDS_SPINUP_1772);
+    _fdc->WriteRegister(WD1772::REG_COMMAND_STATUS, 0b0110'0010);
+    uint8_t status = _fdc->ReadRegister(WD1772::REG_COMMAND_STATUS);
+    EXPECT_TRUE(status & WD1772::WDS_MOTORON);
+    EXPECT_TRUE(status & WD1772::WDS_BUSY);
+    EXPECT_FALSE(status & WD1772::WDS_SPINUP);
 
     Advance(5 * ROTATION);
     EXPECT_EQ(_cardDrives[0]->getTrack(), 5u) << "no step during the spin-up";
@@ -143,12 +142,12 @@ TEST_F(WD1772_Test, SpinUpBeforeTypeICommand)
     const size_t took = RunUntilNotBusy(2 * ROTATION);
     ASSERT_GT(took, 0u);
     EXPECT_EQ(_cardDrives[0]->getTrack(), 4u);
-    status = _fdc->ReadRegister(WD1793::REG_COMMAND_STATUS);
-    EXPECT_TRUE(status & WD1793::WDS_SPINUP_1772);
-    EXPECT_TRUE(status & WD1793::WDS_MOTORON_1772);
+    status = _fdc->ReadRegister(WD1772::REG_COMMAND_STATUS);
+    EXPECT_TRUE(status & WD1772::WDS_SPINUP);
+    EXPECT_TRUE(status & WD1772::WDS_MOTORON);
 
     // The motor is now on: the next command has no spin-up
-    _fdc->WriteRegister(WD1793::REG_COMMAND_STATUS, 0b0110'0010);
+    _fdc->WriteRegister(WD1772::REG_COMMAND_STATUS, 0b0110'0010);
     const size_t second = RunUntilNotBusy(ROTATION, 350);
     ASSERT_GT(second, 0u);
     EXPECT_LT(second, 10 * TSTATES_PER_MS);
@@ -163,14 +162,14 @@ TEST_F(WD1772_Test, SpinUpDisabledByH)
     _fdc->selectDriveLine(0);
 
     // STEP OUT with h = 1: the step comes after one step period, bit 5 stays clear
-    _fdc->WriteRegister(WD1793::REG_COMMAND_STATUS, 0b0110'1010);
+    _fdc->WriteRegister(WD1772::REG_COMMAND_STATUS, 0b0110'1010);
     const size_t took = RunUntilNotBusy(ROTATION, 350);
     ASSERT_GT(took, 0u);
     EXPECT_LT(took, 10 * TSTATES_PER_MS);
     EXPECT_EQ(_cardDrives[0]->getTrack(), 4u);
-    const uint8_t status = _fdc->ReadRegister(WD1793::REG_COMMAND_STATUS);
-    EXPECT_TRUE(status & WD1793::WDS_MOTORON_1772);
-    EXPECT_FALSE(status & WD1793::WDS_SPINUP_1772);
+    const uint8_t status = _fdc->ReadRegister(WD1772::REG_COMMAND_STATUS);
+    EXPECT_TRUE(status & WD1772::WDS_MOTORON);
+    EXPECT_FALSE(status & WD1772::WDS_SPINUP);
 }
 
 TEST_F(WD1772_Test, MotorOffAfterNineIdleRevolutions)
@@ -179,7 +178,7 @@ TEST_F(WD1772_Test, MotorOffAfterNineIdleRevolutions)
     _cardDrives[0]->insertDisk(&image);
     _fdc->selectDriveLine(0);
 
-    _fdc->WriteRegister(WD1793::REG_COMMAND_STATUS, 0b0000'1011);  // RESTORE, h = 1, 3 ms
+    _fdc->WriteRegister(WD1772::REG_COMMAND_STATUS, 0b0000'1011);  // RESTORE, h = 1, 3 ms
     ASSERT_GT(RunUntilNotBusy(ROTATION, 350), 0u);
     EXPECT_TRUE(_cardDrives[0]->getMotor());
 
@@ -187,7 +186,7 @@ TEST_F(WD1772_Test, MotorOffAfterNineIdleRevolutions)
     EXPECT_TRUE(_cardDrives[0]->getMotor()) << "still within 9 revolutions";
     Advance(ROTATION + ROTATION / 10);
     EXPECT_FALSE(_cardDrives[0]->getMotor());
-    EXPECT_FALSE(_fdc->ReadRegister(WD1793::REG_COMMAND_STATUS) & WD1793::WDS_MOTORON_1772);
+    EXPECT_FALSE(_fdc->ReadRegister(WD1772::REG_COMMAND_STATUS) & WD1772::WDS_MOTORON);
 }
 
 TEST_F(WD1772_Test, MotorTimeoutCountsFromTheEndOfTheCommand)
@@ -198,7 +197,7 @@ TEST_F(WD1772_Test, MotorTimeoutCountsFromTheEndOfTheCommand)
     _fdc->selectDriveLine(0);
 
     // RESTORE from track 79 at 12 ms a step: about 0.95 s under BUSY
-    _fdc->WriteRegister(WD1793::REG_COMMAND_STATUS, 0b0000'1001);  // RESTORE, h = 1, 12 ms
+    _fdc->WriteRegister(WD1772::REG_COMMAND_STATUS, 0b0000'1001);  // RESTORE, h = 1, 12 ms
     ASSERT_GT(RunUntilNotBusy(ROTATION * 6), 0u);
     EXPECT_EQ(_cardDrives[0]->getTrack(), 0u);
 
@@ -212,11 +211,11 @@ TEST_F(WD1772_Test, MotorTimeoutCountsFromTheEndOfTheCommand)
 
 TEST_F(WD1772_Test, ForceInterruptHasNoReadyConditions)
 {
-    _fdc->WriteRegister(WD1793::REG_COMMAND_STATUS, 0xD3);  // I0 + I1: no READY line on the 1772
+    _fdc->WriteRegister(WD1772::REG_COMMAND_STATUS, 0xD3);  // I0 + I1: no READY line on the 1772
     EXPECT_EQ(_fdc->_interruptConditions, 0);
-    _fdc->WriteRegister(WD1793::REG_COMMAND_STATUS, 0xD4);  // I2: every index pulse
+    _fdc->WriteRegister(WD1772::REG_COMMAND_STATUS, 0xD4);  // I2: every index pulse
     EXPECT_EQ(_fdc->_interruptConditions, 0x04);
-    _fdc->WriteRegister(WD1793::REG_COMMAND_STATUS, 0xD0);
+    _fdc->WriteRegister(WD1772::REG_COMMAND_STATUS, 0xD0);
 }
 
 TEST_F(WD1772_Test, NoSideCompare)
@@ -228,10 +227,10 @@ TEST_F(WD1772_Test, NoSideCompare)
     _fdc->selectDriveLine(0);
     _fdc->setSide(false);
 
-    _fdc->WriteRegister(WD1793::REG_SECTOR, 3);
-    _fdc->WriteRegister(WD1793::REG_TRACK, 0);
+    _fdc->WriteRegister(WD1772::REG_SECTOR, 3);
+    _fdc->WriteRegister(WD1772::REG_TRACK, 0);
     // READ SECTOR with h = 1 and P = 1: on a WD1793 bits 3 / 1 would be S = 1, C = 1 (compare with side 1) and miss
-    _fdc->WriteRegister(WD1793::REG_COMMAND_STATUS, 0b1000'1010);
+    _fdc->WriteRegister(WD1772::REG_COMMAND_STATUS, 0b1000'1010);
 
     std::vector<uint8_t> data;
     const size_t start = _fdc->_time;
@@ -240,14 +239,14 @@ TEST_F(WD1772_Test, NoSideCompare)
     {
         _fdc->_time += 32;
         _fdc->process();
-        status = _fdc->ReadRegister(WD1793::REG_COMMAND_STATUS);
-        if (status & WD1793::WDS_DRQ)
-            data.push_back(_fdc->ReadRegister(WD1793::REG_DATA));
-        if (!(status & WD1793::WDS_BUSY))
+        status = _fdc->ReadRegister(WD1772::REG_COMMAND_STATUS);
+        if (status & WD1772::WDS_DRQ)
+            data.push_back(_fdc->ReadRegister(WD1772::REG_DATA));
+        if (!(status & WD1772::WDS_BUSY))
             break;
     }
-    EXPECT_FALSE(status & WD1793::WDS_BUSY);
-    EXPECT_FALSE(status & WD1793::WDS_NOTFOUND) << "status 0x" << std::hex << int(status);
+    EXPECT_FALSE(status & WD1772::WDS_BUSY);
+    EXPECT_FALSE(status & WD1772::WDS_NOTFOUND) << "status 0x" << std::hex << int(status);
     ASSERT_EQ(data.size(), 512u);
     EXPECT_EQ(data[0], 0xA5);
 }
@@ -255,11 +254,11 @@ TEST_F(WD1772_Test, NoSideCompare)
 TEST_F(WD1772_Test, NoDiskReadsAsRecordNotFound)
 {
     _fdc->selectDriveLine(1);  // drive 2, empty
-    _fdc->WriteRegister(WD1793::REG_COMMAND_STATUS, 0b1000'1000);  // READ SECTOR, h = 1
+    _fdc->WriteRegister(WD1772::REG_COMMAND_STATUS, 0b1000'1000);  // READ SECTOR, h = 1
     ASSERT_GT(RunUntilNotBusy(ROTATION), 0u);
-    const uint8_t status = _fdc->ReadRegister(WD1793::REG_COMMAND_STATUS);
-    EXPECT_TRUE(status & WD1793::WDS_NOTFOUND);
-    EXPECT_TRUE(status & WD1793::WDS_MOTORON_1772) << "bit 7 is MO, never NOT READY";
+    const uint8_t status = _fdc->ReadRegister(WD1772::REG_COMMAND_STATUS);
+    EXPECT_TRUE(status & WD1772::WDS_NOTFOUND);
+    EXPECT_TRUE(status & WD1772::WDS_MOTORON) << "bit 7 is MO, never NOT READY";
 }
 
 TEST_F(WD1772_Test, NoDriveSelected)
@@ -271,25 +270,10 @@ TEST_F(WD1772_Test, NoDriveSelected)
 
     _fdc->selectDriveLine(-1);
     EXPECT_FALSE(_fdc->getFDDState().diskInserted);
-    _fdc->WriteRegister(WD1793::REG_COMMAND_STATUS, 0b1000'1000);
+    _fdc->WriteRegister(WD1772::REG_COMMAND_STATUS, 0b1000'1000);
     ASSERT_GT(RunUntilNotBusy(ROTATION), 0u);
-    EXPECT_TRUE(_fdc->ReadRegister(WD1793::REG_COMMAND_STATUS) & WD1793::WDS_NOTFOUND);
+    EXPECT_TRUE(_fdc->ReadRegister(WD1772::REG_COMMAND_STATUS) & WD1772::WDS_NOTFOUND);
 
     _fdc->selectDriveLine(0);
     EXPECT_TRUE(_fdc->getFDDState().diskInserted);
-}
-
-TEST_F(WD1772_Test, BetaControllerStaysWd1793)
-{
-    // The Beta 128 constructor: WD1793, drives in coreState
-    WD1793CUT beta(_context);
-    EXPECT_FALSE(beta.Is1772());
-    EXPECT_EQ(beta.DriveAt(0), _context->coreState.diskDrives[0]);
-    EXPECT_EQ(beta.StepPeriodTStates(2), 20 * TSTATES_PER_MS);
-    EXPECT_EQ(beta.HeadSettleTStates(), 30 * TSTATES_PER_MS);
-    for (FDD*& drive : _context->coreState.diskDrives)
-    {
-        delete drive;
-        drive = nullptr;
-    }
 }

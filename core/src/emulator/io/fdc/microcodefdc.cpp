@@ -1,5 +1,6 @@
 #include "microcodefdc.h"
 
+#include <cstddef>
 #include <cstring>
 #include <type_traits>
 
@@ -190,6 +191,45 @@ void MicrocodeFdc::SetIdle(uint8_t system, uint8_t track, uint8_t sector, uint8_
 size_t MicrocodeFdc::StateSize()
 {
     return 1 + sizeof(Time) + sizeof(int64_t) + sizeof(State) + sizeof(Vg93Drive::State);
+}
+
+void MicrocodeFdc::DescribeFields(ttd::TTDStateFieldList& out, size_t base)
+{
+    constexpr uint8_t kCounter = ttd::kStateFieldCounter;
+    const auto field = [&](const char* name, size_t offset, size_t size, uint8_t flags = 0) {
+        ttd::AddStateField(out, "", static_cast<uint32_t>(base), name, static_cast<uint32_t>(offset), static_cast<uint32_t>(size), flags);
+    };
+    constexpr size_t chip = 1 + sizeof(Time) + sizeof(int64_t);
+    constexpr size_t lines = chip + sizeof(State);
+    field("time", 1, sizeof(Time), kCounter);
+    field("time_offset", 1 + sizeof(Time), sizeof(int64_t), kCounter);
+    static const char* const kClocks[] = {"word_end", "now", "word_begin", "half2_since", "settled_to",
+                                          "read_end", "clk_base", "clk_since", "sampled_to", "reset_end"};
+    static_assert(sizeof(kClocks) / sizeof(kClocks[0]) * sizeof(Time) == offsetof(State, window), "a name for every clock");
+    for (size_t i = 0; i < sizeof(kClocks) / sizeof(kClocks[0]); i++)
+        field((std::string("chip.") + kClocks[i]).c_str(), chip + i * sizeof(Time), sizeof(Time), kCounter);
+    field("chip.window", chip + offsetof(State, window), sizeof(State::window), kCounter);
+    field("chip.crc", chip + offsetof(State, crc), 2);
+    field("microword", chip + offsetof(State, pc), 1);
+    field("command", chip + offsetof(State, cmd), 1);
+    field("track", chip + offsetof(State, track), 1);
+    field("sector", chip + offsetof(State, sector), 1);
+    field("data", chip + offsetof(State, data), 1);
+    field("chip.shift", chip + offsetof(State, shift), 1);
+    field("chip.latches", chip + offsetof(State, busIn), sizeof(State) - offsetof(State, busIn));
+    field("beta128", lines, 1);
+    field("lines", lines + 1, sizeof(Vg93Drive::State) - 1);
+}
+
+std::vector<ttd::TTDTimeField> MicrocodeFdc::TimeFields(size_t base)
+{
+    constexpr size_t chip = 1 + sizeof(Time) + sizeof(int64_t);
+    std::vector<ttd::TTDTimeField> fields = {{static_cast<uint16_t>(base + 1), sizeof(Time)}};
+    // The ones that move while the chip idles
+    for (const size_t clock : {offsetof(State, wordEnd), offsetof(State, now), offsetof(State, wordBegin), offsetof(State, half2Since),
+                               offsetof(State, settledTo), offsetof(State, sampledTo)})
+        fields.push_back({static_cast<uint16_t>(base + chip + clock), sizeof(Time)});
+    return fields;
 }
 
 void MicrocodeFdc::SaveState(uint8_t* dst) const

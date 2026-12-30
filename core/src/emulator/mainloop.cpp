@@ -24,6 +24,7 @@
 #include "emulator/notifications.h"
 #include "emulator/io/fdc/diskautostart.h"
 #include "emulator/io/fdc/wd1793.h"
+#include "emulator/io/fdc/wd1772.h"
 #include "emulator/io/tape/tape.h"
 #include "emulator/io/tape/tapeturbocontroller.h"
 #include "emulator/ports/portdecoder.h"
@@ -685,7 +686,6 @@ void MainLoop::OnCPUStep()
             _context->pScreen->NoteStepEnd(cpu->t);
     }
 
-    _context->pBetaDisk->handleStep();
     if (_stepCardFdcs) [[unlikely]]
         StepCardFdcs();
     _context->pTape->handleStep();  // Process tape audio each step

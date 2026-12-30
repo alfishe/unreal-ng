@@ -76,10 +76,7 @@ PortDecoder_Profi::PortDecoder_Profi(EmulatorContext* context)
     // one read in ten would search for a sector that is not there. The Karabas Pro slows its CPU down for 18 us after an
     // access to the controller for this; what the Profi's own boards do is not known
     if (_context->pBetaDisk)
-    {
-        _context->pBetaDisk->SetBaseClockTimeBase(true);
         _context->pBetaDisk->SetRegisterWriteHold(true);
-    }
     if (_context->pTape)
         _context->pTape->SetBaseClockTimeBase(true);
 }
@@ -180,10 +177,7 @@ PortDecoder_Profi::~PortDecoder_Profi()
 
     // The next model's decoder decides the time base again
     if (_context->pBetaDisk)
-    {
-        _context->pBetaDisk->SetBaseClockTimeBase(false);
         _context->pBetaDisk->SetRegisterWriteHold(false);
-    }
     if (_context->pTape)
         _context->pTape->SetBaseClockTimeBase(false);
 

@@ -160,7 +160,7 @@ dropped.
 | Engine | `timetravelengine.{h,cpp}`; `engine/`: piece store, payload store, arena, device table, event log, media journal, write index, branch table, container, session file, recording writer, stream registry, time, config fingerprint |
 | Checkpoints, pages, codec | `ttdcheckpoint.*`, `ttdcodecpagestore.*`, `ttdcompression.h`, `ttddirtytracker.*`, `ttdphyspage.h`, `machinestatehash.*`, `ttdconfigcapture.*`, `ttdfileinfo.*`, `ttddumpformat.h` |
 | Hooks, journals, search | `timetravelhooks.*`, `ttdexternalevents.*`, `ttdinputjournal.*`, `ttdinputapply.*`, `ttdv1events.*` (input journal and events into the engine's log), `ttdwritejournal.*`, `ttdportjournal.*`, `ttdportsearch.*`, `ttdportdescribe.*`, `ttdportclassifier.h`, `ttdcoverageindex.*`, `ttdprobe.*` |
-| Device serializers | `ttdperipheralregistry.*`, `ttdmachineperipherals.*`, `ttdperipheralmask.h`, `ttdserializable.h`, chips at the top level (`ttdds12887`, `ttdpit8253`, `ttdppi8255`, `ttdusart8251`, `ttdwd1793context`); per platform in `atm/`, `gmx/`, `ide/`, `network/`, `next/`, `p2666/`, `plus3/`, `profi/`, `scorpion/`, `sprinter/`, `tsconf/` |
+| Device serializers | `ttdperipheralregistry.*`, `ttdmachineperipherals.*`, `ttdperipheralmask.h`, `ttdserializable.h`, chips at the top level (`ttdds12887`, `ttdpit8253`, `ttdppi8255`, `ttdusart8251`); per platform in `atm/`, `gmx/`, `ide/`, `network/`, `next/`, `p2666/`, `plus3/`, `profi/`, `scorpion/`, `sprinter/`, `tsconf/` |
 | Benchmark harness | `bench/` (`ttdbench.*`, `ttdtimelinefixture.*`) |
 | File format | `ttd.ksy` (Kaitai, schema 2, `legacy_id` device table, branch and holder streams, a segment file's piece tables and seek index; checked against the fixtures by `tools/verification/ttd-analyzer/scripts/check_ksy.py`) |
 

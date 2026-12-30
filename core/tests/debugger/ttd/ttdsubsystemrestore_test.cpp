@@ -565,17 +565,8 @@ TEST_F(TTD_Subsystem_Restore_Test, FDCRegisters_SeekRestoresAllRegisters)
 
     ASSERT_TRUE(_ttd->StartRecording());
 
-    // Mutate FDC registers via the CUT wrapper. The test binary is compiled
-    // with _CODE_UNDER_TEST so WD1793CUT exposes protected register fields.
-    WD1793CUT* fdcCUT = reinterpret_cast<WD1793CUT*>(fdc);
-
-    // Pick register values that are unlikely to occur by accident, so a
-    // missed restore produces an obviously-wrong readback.
-    fdcCUT->_trackRegister  = 0x12;
-    fdcCUT->_sectorRegister = 0x07;
-    fdcCUT->_dataRegister   = 0xAB;
-    fdcCUT->_drive          = 1;       // drive B
-    fdcCUT->_sideUp         = true;
+    // Values that are unlikely to occur by accident: drive B, side 1
+    fdc->RestoreSnapshotRegisters(0x2D, 0x12, 0x07, 0xAB, true);
 
     // Mutate FDD tracks on drives A and B so the per-drive state is non-default.
     ASSERT_NE(_context->coreState.diskDrives[0], nullptr);
@@ -594,16 +585,12 @@ TEST_F(TTD_Subsystem_Restore_Test, FDCRegisters_SeekRestoresAllRegisters)
     ASSERT_FALSE(expected.empty());
 
     // Mutate registers away from captured values.
-    fdcCUT->_trackRegister  = 0x00;
-    fdcCUT->_sectorRegister = 0x00;
-    fdcCUT->_dataRegister   = 0x00;
-    fdcCUT->_drive          = 0;
-    fdcCUT->_sideUp         = false;
+    fdc->RestoreSnapshotRegisters(0x3C, 0, 0, 0, false);
     _context->coreState.diskDrives[0]->setTrack(0);
     _context->coreState.diskDrives[1]->setTrack(0);
 
     // Verify the mutation actually took (sanity).
-    EXPECT_EQ(fdcCUT->_trackRegister, 0x00);
+    EXPECT_EQ(fdc->getTrackRegister(), 0x00);
 
     _ttd->StopRecording();
 
@@ -645,9 +632,8 @@ TEST_F(TTD_Subsystem_Restore_Test, FDCRegisters_SeekRestoresAllRegisters)
 /// A checkpoint inside a multi-frame FDC transfer: Read Track reads a whole
 /// track, one revolution (200 ms, ten frames) from the index pulse. Restored
 /// in the middle of the transfer, the command continues on the same byte and
-/// ends exactly as in the recording. The BetaDisk blob alone nulls the
-/// transfer pointers; the WD1793 context blob (the track being read, the
-/// position in it), registered on every Beta machine, carries them. The test
+/// ends exactly as in the recording. The blob holds the
+/// chip, which finds its place on the disk by the time. The test
 /// reads the controller only through its state blob: a status-port read
 /// advances the controller's own clock, so polling would make the runs differ
 TEST_F(TTD_Subsystem_Restore_Test, FDCCommandInFlight_RestoreContinuesIt)
@@ -663,8 +649,7 @@ TEST_F(TTD_Subsystem_Restore_Test, FDCCommandInFlight_RestoreContinuesIt)
         fdc->TTDSaveState(b.data());
         return b;
     };
-    constexpr size_t kStatus = 4;   // blob layout: command, track, sector, data, status (wd1793.cpp)
-    constexpr uint8_t kBusy = 0x01;
+    const auto busy = [&] { return (static_cast<const WD1793*>(fdc)->getStatusRegister() & WD1793::WDS_BUSY) != 0; };
 
     fdc->portDeviceOutMethod(WD1793::PORT_FF, 0x3C);   // drive A, out of reset, HLT on
     fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);   // Restore, h = 1: the head loaded, READY on the Pentagon
@@ -674,16 +659,16 @@ TEST_F(TTD_Subsystem_Restore_Test, FDCCommandInFlight_RestoreContinuesIt)
     fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xE0);   // Read Track
     RunFrames(14);                                     // past the index pulse, into the revolution
     const size_t mid = _ttd->GetCheckpointCount() - 1;
-    ASSERT_NE(blob()[kStatus] & kBusy, 0) << "still reading at the checkpoint";
+    ASSERT_TRUE(busy()) << "still reading at the checkpoint";
 
     RunFrames(40);
     const std::vector<uint8_t> expected = blob();
-    ASSERT_EQ(expected[kStatus] & kBusy, 0) << "the recording's Read Track ends";
+    ASSERT_FALSE(busy()) << "the recording's Read Track ends";
     const uint64_t endFrame = _context->emulatorState.frame_counter;
     _ttd->StopRecording();
 
     ASSERT_TRUE(_ttd->SeekTo({_ttd->GetCheckpoint(mid)->time.frame, 0}));
-    EXPECT_NE(blob()[kStatus] & kBusy, 0) << "restored inside the command";
+    EXPECT_TRUE(busy()) << "restored inside the command";
     RunFrames(static_cast<unsigned>(endFrame - _context->emulatorState.frame_counter));
     ASSERT_EQ(_context->emulatorState.frame_counter, endFrame);
     EXPECT_EQ(blob(), expected) << "the FDC ends as in the recording";

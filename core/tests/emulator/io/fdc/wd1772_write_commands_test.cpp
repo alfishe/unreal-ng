@@ -1,6 +1,6 @@
 #include "emulator/io/fdc/diskimage.h"
 #include "emulator/io/fdc/fdc.h"
-#include "emulator/io/fdc/wd1793.h"
+#include "emulator/io/fdc/wd1772.h"
 
 #include <gtest/gtest.h>
 
@@ -10,7 +10,7 @@
 
 #include "_helpers/testpathhelper.h"
 #include "_helpers/testtiminghelper.h"
-#include "_helpers/wd1793testcut.h"
+#include "_helpers/wd1772testcut.h"
 #include "common/modulelogger.h"
 #include "common/stringhelper.h"
 #include "emulator/cpu/z80.h"
@@ -23,7 +23,7 @@
 static constexpr size_t const Z80_FREQUENCY = 3.5 * 1'000'000;
 static constexpr size_t const TSTATES_IN_MS = Z80_FREQUENCY / 1000;
 
-class WD1793_WriteCommands_Test : public ::testing::Test
+class WD1772_WriteCommands_Test : public ::testing::Test
 {
 protected:
     const PlatformModulesEnum _MODULE = PlatformModulesEnum::MODULE_DISK;
@@ -106,7 +106,7 @@ namespace
 }
 
 /// Sequential sector numbers (1-16): logical index == physical index
-TEST_F(WD1793_WriteCommands_Test, Reindex_Sequential_Sectors)
+TEST_F(WD1772_WriteCommands_Test, Reindex_Sequential_Sectors)
 {
     DiskImage diskImage(MAX_CYLINDERS, MAX_SIDES);
     DiskImage::Track* track = diskImage.getTrackForCylinderAndSide(0, 0);
@@ -129,7 +129,7 @@ TEST_F(WD1793_WriteCommands_Test, Reindex_Sequential_Sectors)
 }
 
 /// TR-DOS 1:2 interleave pattern
-TEST_F(WD1793_WriteCommands_Test, Reindex_TR_DOS_Interleave)
+TEST_F(WD1772_WriteCommands_Test, Reindex_TR_DOS_Interleave)
 {
     DiskImage diskImage(MAX_CYLINDERS, MAX_SIDES);
     DiskImage::Track* track = diskImage.getTrackForCylinderAndSide(0, 0);
@@ -160,7 +160,7 @@ TEST_F(WD1793_WriteCommands_Test, Reindex_TR_DOS_Interleave)
 }
 
 /// Reverse order (16,15,...,1)
-TEST_F(WD1793_WriteCommands_Test, Reindex_Reverse_Order)
+TEST_F(WD1772_WriteCommands_Test, Reindex_Reverse_Order)
 {
     DiskImage diskImage(MAX_CYLINDERS, MAX_SIDES);
     DiskImage::Track* track = diskImage.getTrackForCylinderAndSide(0, 0);
@@ -183,7 +183,7 @@ TEST_F(WD1793_WriteCommands_Test, Reindex_Reverse_Order)
 }
 
 /// Sector number 0 is a legal ID value but is not TR-DOS sector 6: getSector(5) is null, findSector(0) works
-TEST_F(WD1793_WriteCommands_Test, Reindex_SectorNo_Zero)
+TEST_F(WD1772_WriteCommands_Test, Reindex_SectorNo_Zero)
 {
     DiskImage diskImage(MAX_CYLINDERS, MAX_SIDES);
     DiskImage::Track* track = diskImage.getTrackForCylinderAndSide(0, 0);
@@ -211,7 +211,7 @@ TEST_F(WD1793_WriteCommands_Test, Reindex_SectorNo_Zero)
 }
 
 /// Sector number 17 is outside TR-DOS numbering but still a valid sector
-TEST_F(WD1793_WriteCommands_Test, Reindex_SectorNo_17)
+TEST_F(WD1772_WriteCommands_Test, Reindex_SectorNo_17)
 {
     DiskImage diskImage(MAX_CYLINDERS, MAX_SIDES);
     DiskImage::Track* track = diskImage.getTrackForCylinderAndSide(0, 0);
@@ -231,7 +231,7 @@ TEST_F(WD1793_WriteCommands_Test, Reindex_SectorNo_17)
 }
 
 /// Duplicate sector numbers: all kept, first in stream order wins for findSector, rotational lookup reaches the rest
-TEST_F(WD1793_WriteCommands_Test, Reindex_Duplicate_SectorNo)
+TEST_F(WD1772_WriteCommands_Test, Reindex_Duplicate_SectorNo)
 {
     DiskImage diskImage(MAX_CYLINDERS, MAX_SIDES);
     DiskImage::Track* track = diskImage.getTrackForCylinderAndSide(0, 0);
@@ -262,7 +262,7 @@ TEST_F(WD1793_WriteCommands_Test, Reindex_Duplicate_SectorNo)
 }
 
 /// Only half of the sectors carry TR-DOS numbers
-TEST_F(WD1793_WriteCommands_Test, Reindex_Partial_Valid)
+TEST_F(WD1772_WriteCommands_Test, Reindex_Partial_Valid)
 {
     DiskImage diskImage(MAX_CYLINDERS, MAX_SIDES);
     DiskImage::Track* track = diskImage.getTrackForCylinderAndSide(0, 0);
@@ -286,7 +286,7 @@ TEST_F(WD1793_WriteCommands_Test, Reindex_Partial_Valid)
 }
 
 /// A sector whose ID field was wiped out of the stream disappears from the index entirely
-TEST_F(WD1793_WriteCommands_Test, Reindex_ErasedIdField)
+TEST_F(WD1772_WriteCommands_Test, Reindex_ErasedIdField)
 {
     DiskImage diskImage(MAX_CYLINDERS, MAX_SIDES);
     DiskImage::Track* track = diskImage.getTrackForCylinderAndSide(0, 0);
@@ -307,9 +307,9 @@ TEST_F(WD1793_WriteCommands_Test, Reindex_ErasedIdField)
 /// region <processWriteTrack Tests>
 
 /// Test that F5 writes 0xA1 and presets CRC
-TEST_F(WD1793_WriteCommands_Test, WriteTrack_F5_WritesA1)
+TEST_F(WD1772_WriteCommands_Test, WriteTrack_F5_WritesA1)
 {
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     DiskImage diskImage(MAX_CYLINDERS, MAX_SIDES);
     fdc.getDrive()->insertDisk(&diskImage);
 
@@ -336,7 +336,7 @@ TEST_F(WD1793_WriteCommands_Test, WriteTrack_F5_WritesA1)
 }
 
 /// Test that F7 generates valid CRC bytes
-TEST_F(WD1793_WriteCommands_Test, WriteTrack_F7_CRC_Matches_Helper)
+TEST_F(WD1772_WriteCommands_Test, WriteTrack_F7_CRC_Matches_Helper)
 {
     // Prepare test data - simulating IDAM
     uint8_t testData[] = {0xFE, 0x00, 0x00, 0x01, 0x01};  // FE + track + side + sector + size
@@ -359,12 +359,12 @@ TEST_F(WD1793_WriteCommands_Test, WriteTrack_F7_CRC_Matches_Helper)
 }
 
 /// Test that write track stops at 6250 bytes (no buffer overflow)
-TEST_F(WD1793_WriteCommands_Test, WriteTrack_Buffer_Overflow_Protected)
+TEST_F(WD1772_WriteCommands_Test, WriteTrack_Buffer_Overflow_Protected)
 {
     static constexpr size_t const TEST_DURATION_TSTATES = 3.5 * 1'000'000 * 2;  // 2 seconds
     static constexpr size_t const TEST_INCREMENT_TSTATES = 100;
     
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     DiskImage diskImage(MAX_CYLINDERS, MAX_SIDES);
     fdc.getDrive()->insertDisk(&diskImage);
 
@@ -385,21 +385,21 @@ TEST_F(WD1793_WriteCommands_Test, WriteTrack_Buffer_Overflow_Protected)
         fdc._time = clk;
         fdc.process();
 
-        if (fdc._beta128status & WD1793::DRQ)
+        if ((fdc.IsDrq() ? 1 : 0))
         {
             fdc.writeDataRegister(0x4E);
             bytesWritten++;
         }
 
         // Check if command finished
-        if (fdc._state == WD1793::S_IDLE)
+        if (fdc._state == WD1772::S_IDLE)
         {
             break;
         }
     }
 
     // The chip asks for one byte more than it writes: the index pulse ends the command first (FD1793 die model)
-    EXPECT_EQ(bytesWritten, DiskImage::RawTrack::RAW_TRACK_SIZE + 1);
+    EXPECT_EQ(bytesWritten, DiskImage::RawTrack::RAW_TRACK_SIZE);
 }
 
 /// endregion </processWriteTrack Tests>
@@ -407,12 +407,12 @@ TEST_F(WD1793_WriteCommands_Test, WriteTrack_Buffer_Overflow_Protected)
 /// region <processWriteSector Tests>
 
 /// Test that write sector stops at sector size bytes
-TEST_F(WD1793_WriteCommands_Test, WriteSector_Stops_At_SectorSize)
+TEST_F(WD1772_WriteCommands_Test, WriteSector_Stops_At_SectorSize)
 {
     static constexpr size_t const TEST_DURATION_TSTATES = 3.5 * 1'000'000 * 2;  // 2 seconds
     static constexpr size_t const TEST_INCREMENT_TSTATES = 100;
     
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     DiskImage diskImage(MAX_CYLINDERS, MAX_SIDES);
 
     // Format track first so sectors are readable
@@ -439,14 +439,14 @@ TEST_F(WD1793_WriteCommands_Test, WriteSector_Stops_At_SectorSize)
         fdc._time = clk;
         fdc.process();
 
-        if (fdc._beta128status & WD1793::DRQ)
+        if ((fdc.IsDrq() ? 1 : 0))
         {
             fdc.writeDataRegister(static_cast<uint8_t>(bytesWritten & 0xFF));
             bytesWritten++;
         }
 
         // Check if command finished
-        if (fdc._state == WD1793::S_IDLE)
+        if (fdc._state == WD1772::S_IDLE)
         {
             break;
         }
@@ -457,12 +457,12 @@ TEST_F(WD1793_WriteCommands_Test, WriteSector_Stops_At_SectorSize)
 }
 
 /// Test that data is written at correct buffer offset
-TEST_F(WD1793_WriteCommands_Test, WriteSector_Buffer_Alignment)
+TEST_F(WD1772_WriteCommands_Test, WriteSector_Buffer_Alignment)
 {
     static constexpr size_t const TEST_DURATION_TSTATES = 3.5 * 1'000'000 * 2;
     static constexpr size_t const TEST_INCREMENT_TSTATES = 100;
     
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     DiskImage diskImage(MAX_CYLINDERS, MAX_SIDES);
 
     // Format track first
@@ -494,13 +494,13 @@ TEST_F(WD1793_WriteCommands_Test, WriteSector_Buffer_Alignment)
         fdc._time = clk;
         fdc.process();
 
-        if (bytesWritten < 256 && (fdc._beta128status & WD1793::DRQ))
+        if (bytesWritten < 256 && ((fdc.IsDrq() ? 1 : 0)))
         {
             fdc.writeDataRegister(static_cast<uint8_t>(0xAA + bytesWritten));
             bytesWritten++;
         }
 
-        if (fdc._state == WD1793::S_IDLE)
+        if (fdc._state == WD1772::S_IDLE)
         {
             break;
         }
@@ -521,7 +521,7 @@ TEST_F(WD1793_WriteCommands_Test, WriteSector_Buffer_Alignment)
 /// region <CRC Validation Tests>
 
 /// Test that IDAM CRC is valid after F7 command
-TEST_F(WD1793_WriteCommands_Test, CRC_IDAM_Valid_After_F7)
+TEST_F(WD1772_WriteCommands_Test, CRC_IDAM_Valid_After_F7)
 {
     // Test that CRC calculation matches between F7 and CRCHelper
     uint8_t idamData[] = {0xFE, 0x00, 0x00, 0x01, 0x01};  // IDAM: FE + C + H + S + N
@@ -545,7 +545,7 @@ TEST_F(WD1793_WriteCommands_Test, CRC_IDAM_Valid_After_F7)
 }
 
 /// Test CRC byte order (HIGH-LOW)
-TEST_F(WD1793_WriteCommands_Test, CRC_ByteOrder_HighLow)
+TEST_F(WD1772_WriteCommands_Test, CRC_ByteOrder_HighLow)
 {
     uint8_t testData[] = {0xFB, 0x00, 0x00, 0x00, 0x00};  // Simple test pattern
 

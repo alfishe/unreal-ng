@@ -15,9 +15,8 @@
 #include "emulator/io/network/networkmanager.h"
 #include "emulator/io/network/zifi.h"
 #include "emulator/emulatorcontext.h"
-#include "debugger/ttd/ttdwd1793context.h"
 #include "emulator/io/fdc/wd1793.h"
-#include "emulator/io/fdc/wd1793microcode.h"
+#include "emulator/io/fdc/wd1793.h"
 #include "emulator/io/ide/idecontroller.h"
 #include "emulator/io/controllers/controllermanager.h"
 #include "emulator/io/joystick/joystick.h"
@@ -155,23 +154,6 @@ bool RegisterMachinePeripherals(EmulatorContext* context, TTDPeripheralRegistry&
     if (context->pControllerManager)
         registry.Register(context->pControllerManager);
     registry.Register(context->pBetaDisk);
-    // The WD1793's command in flight (queued steps, transfer pointers): a
-    // restore inside a multi-frame command (an ID search, a sector half read)
-    // continues it instead of ending it Not Ready. Every Beta machine
-    if (context->pBetaDisk)
-    {
-        auto wdContext = std::make_unique<TTDWd1793Context>(*context->pBetaDisk);
-        registry.Register(wdContext.get());
-        ownedSerializers.push_back(std::move(wdContext));
-        // The other engine of the WD1793 (feature `fdcmicrocode`) has a state of its own
-        if (context->pBetaDisk->Microcode())
-        {
-            auto vg93 = std::make_unique<TTDVg93>(*context->pBetaDisk);
-            registry.Register(vg93.get());
-            ownedSerializers.push_back(std::move(vg93));
-        }
-    }
-
     // IDE board (any machine with [HDD] Scheme): controller state, not the media
     if (context->pIdeController && context->pIdeController->Enabled())
     {

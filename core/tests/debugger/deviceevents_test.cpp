@@ -425,7 +425,7 @@ protected:
     {
         _fdc->portDeviceOutMethod(port, value);
         _context->emulatorState.t_states += 100;
-        _fdc->process();
+        _fdc->CatchUp();
     }
 
     bool Busy() const
@@ -480,11 +480,9 @@ TEST_F(DeviceEventsFdc_Test, AMissingSectorIsFdcRnf)
     EXPECT_NE(_recorder.heard[1].value & WD1793::WDS_NOTFOUND, 0);
 }
 
-// The same events from the chip's own microprogram (feature fdcmicrocode). It takes a written register at the end of a
-// microword, so time passes between the accesses
-TEST_F(DeviceEventsFdc_Test, TheMicrocodeEngineTellsTheSameEvents)
+// The events of whole commands while frames run: a seek's steps and its end, then a search that fails
+TEST_F(DeviceEventsFdc_Test, ASeekAndAFailedSearchTellTheirEventsWhileFramesRun)
 {
-    ASSERT_TRUE(_context->pFeatureManager->setFeature(Features::kFdcMicrocode, true));
     auto out = [this](uint8_t port, uint8_t value, int frames) {
         _fdc->portDeviceOutMethod(port, value);
         _emulator->RunNFrames(static_cast<unsigned>(frames), false);

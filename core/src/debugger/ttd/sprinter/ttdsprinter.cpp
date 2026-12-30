@@ -115,7 +115,6 @@ uint64_t HashOf(const TTDSerializable& device)
 //  175    M  module state
 //  175+M  2  accelerator state: bytes (u16)
 //  177+M  A  accelerator state (PortDecoder_Sprinter::SaveAccelState)
-// The WD1793's command in flight (its rate-retry search included) is the Wd1793Context blob
 // The blob is variable-size: M follows the active module, so a Standard session keeps the 16-byte room every blob had
 // before TMK (772 bytes) and its bytes do not change, and a blob of any room loads. Game's state was 16 bytes until
 // 2026-12 (the grid offset), 48 since (the picture's registers): the module reads both (LoadOlderState)

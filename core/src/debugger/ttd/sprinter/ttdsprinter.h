@@ -19,7 +19,6 @@
 ///   | 31 SprinterInput | the AT keyboard's byte stream and the serial mouse's packet generator | 85 |
 ///   | 32 SprinterCovoxBlaster | the Covox / Covox-Blaster: ring (256 x 16 bit), control, play / write indices, 16-bit phase, INT request, DAC words, the next play tick, statistics (phase S6) | 1 + 544 |
 ///   | 33 SprinterIsa | the #9FBD latch, the card kind fitted in each ISA slot, the cards' own bus state (none yet: network cards carry theirs in EthernetNics) | 4 |
-///   | 35 Wd1793Context | the WD1793's command in flight beyond the BetaDisk blob (ttdwd1793context.h) | 1 + 112 |
 ///
 /// Every blob starts with a version byte (kVersion); a blob of another version
 /// is not loaded (the device keeps its live state, as for a missing blob).

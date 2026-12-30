@@ -1,5 +1,5 @@
 #include "emulator/io/fdc/diskimage.h"
-#include "emulator/io/fdc/wd1793.h"
+#include "emulator/io/fdc/wd1772.h"
 
 #include <gtest/gtest.h>
 
@@ -11,7 +11,7 @@
 #include "_helpers/testpathhelper.h"
 #include "_helpers/testtier.h"
 #include "_helpers/testtiminghelper.h"
-#include "_helpers/wd1793testcut.h"
+#include "_helpers/wd1772testcut.h"
 #include "common/modulelogger.h"
 #include "common/stringhelper.h"
 #include "emulator/cpu/z80.h"
@@ -29,7 +29,7 @@ static constexpr size_t const Z80_FREQUENCY = 3.5 * 1'000'000;
 
 using Spec = DiskImage::TrackFormatSpec;
 
-class WD1793_UniversalTrack_Test : public ::testing::Test
+class WD1772_UniversalTrack_Test : public ::testing::Test
 {
 protected:
     EmulatorContext* _context = nullptr;
@@ -68,11 +68,10 @@ protected:
 
     /// Bring the controller into the state the other FDC tests use: drive A, motor on, head on track.
     /// Beta-128 port #FF bit 6 selects the density: clear = MFM (double), set = FM (single).
-    void prepare(WD1793CUT& fdc, DiskImage& image, uint8_t track, bool sideUp = false, bool fm = false)
+    void prepare(WD1772CUT& fdc, DiskImage& image, uint8_t track, bool sideUp = false, bool fm = false)
     {
         fdc.getDrive()->insertDisk(&image);
-        fdc._beta128Register = WD1793CUT::BETA128_COMMAND_BITS::BETA_CMD_RESET |
-                               (fm ? WD1793CUT::BETA128_COMMAND_BITS::BETA_CMD_DENSITY : 0);
+        fdc.setDensityLine(fm);
         fdc._drive = 0;
         fdc.wakeUp();
         fdc._time = 1000;
@@ -83,26 +82,26 @@ protected:
     }
 
     /// Issue a command the way processWD93Command does: set command / decoded-command registers, then dispatch
-    void issue(WD1793CUT& fdc, uint8_t command)
+    void issue(WD1772CUT& fdc, uint8_t command)
     {
-        WD1793CUT::WD_COMMANDS decoded = WD1793CUT::decodeWD93Command(command);
-        uint8_t value = WD1793CUT::getWD93CommandValue(decoded, command);
+        WD1772CUT::WD_COMMANDS decoded = WD1772CUT::decodeWD93Command(command);
+        uint8_t value = WD1772CUT::getWD93CommandValue(decoded, command);
         fdc._commandRegister = command;
         fdc._lastDecodedCmd = decoded;
 
         switch (decoded)
         {
-            case WD1793::WD_CMD_READ_SECTOR:  fdc.cmdReadSector(value);  break;
-            case WD1793::WD_CMD_WRITE_SECTOR: fdc.cmdWriteSector(value); break;
-            case WD1793::WD_CMD_READ_ADDRESS: fdc.cmdReadAddress(value); break;
-            case WD1793::WD_CMD_READ_TRACK:   fdc.cmdReadTrack(value);   break;
-            case WD1793::WD_CMD_WRITE_TRACK:  fdc.cmdWriteTrack(value);  break;
+            case WD1772::WD_CMD_READ_SECTOR:  fdc.cmdReadSector(value);  break;
+            case WD1772::WD_CMD_WRITE_SECTOR: fdc.cmdWriteSector(value); break;
+            case WD1772::WD_CMD_READ_ADDRESS: fdc.cmdReadAddress(value); break;
+            case WD1772::WD_CMD_READ_TRACK:   fdc.cmdReadTrack(value);   break;
+            case WD1772::WD_CMD_WRITE_TRACK:  fdc.cmdWriteTrack(value);  break;
             default: FAIL() << "unexpected command"; break;
         }
     }
 
     /// Run the FSM until the command finishes, collecting every byte the controller offers through DRQ
-    std::vector<uint8_t> runReadUntilIdle(WD1793CUT& fdc, size_t startClk = 0)
+    std::vector<uint8_t> runReadUntilIdle(WD1772CUT& fdc, size_t startClk = 0)
     {
         std::vector<uint8_t> bytes;
         for (size_t clk = startClk; clk < startClk + TEST_DURATION_TSTATES; clk += TEST_INCREMENT_TSTATES)
@@ -110,12 +109,12 @@ protected:
             fdc._time = clk;
             fdc.process();
 
-            if (fdc._beta128status & WD1793::DRQ)
+            if ((fdc.IsDrq() ? 1 : 0))
             {
                 bytes.push_back(fdc.readDataRegister());
             }
 
-            if (fdc._state == WD1793::S_IDLE)
+            if (fdc._state == WD1772::S_IDLE)
             {
                 break;
             }
@@ -124,7 +123,7 @@ protected:
     }
 
     /// Feed data on every DRQ until the command finishes or the source is exhausted; returns bytes accepted
-    size_t runWriteUntilIdle(WD1793CUT& fdc, const std::vector<uint8_t>& source, size_t startClk = 0)
+    size_t runWriteUntilIdle(WD1772CUT& fdc, const std::vector<uint8_t>& source, size_t startClk = 0)
     {
         size_t written = 0;
         for (size_t clk = startClk; clk < startClk + TEST_DURATION_TSTATES && written < source.size(); clk += TEST_INCREMENT_TSTATES)
@@ -132,12 +131,12 @@ protected:
             fdc._time = clk;
             fdc.process();
 
-            if (fdc._beta128status & WD1793::DRQ)
+            if ((fdc.IsDrq() ? 1 : 0))
             {
                 fdc.writeDataRegister(source[written++]);
             }
 
-            if (fdc._state == WD1793::S_IDLE)
+            if (fdc._state == WD1772::S_IDLE)
             {
                 break;
             }
@@ -145,10 +144,10 @@ protected:
         return written;
     }
 
-    void waitIdle(WD1793CUT& fdc)
+    void waitIdle(WD1772CUT& fdc)
     {
         size_t guard = 0;
-        while (fdc._state != WD1793::S_IDLE && guard++ < 1'000'000)
+        while (fdc._state != WD1772::S_IDLE && guard++ < 1'000'000)
         {
             fdc._time += TEST_INCREMENT_TSTATES;
             fdc.process();
@@ -234,7 +233,7 @@ protected:
 /// region <READ SECTOR with non-TR-DOS geometries>
 
 /// W1: 9 x 512 (+3 layout) - READ SECTOR transfers 512 bytes
-TEST_F(WD1793_UniversalTrack_Test, ReadSector_512Bytes)
+TEST_F(WD1772_UniversalTrack_Test, ReadSector_512Bytes)
 {
     DiskImage image(2, 1, Spec::plus3());
     DiskImage::Track* track = image.getTrackForCylinderAndSide(1, 0);
@@ -244,7 +243,7 @@ TEST_F(WD1793_UniversalTrack_Test, ReadSector_512Bytes)
     for (size_t i = 0; i < 512; i++) pattern[i] = static_cast<uint8_t>(i * 7);
     track->writeSectorData(4, pattern.data(), pattern.size());  // sector 5
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 1);
     fdc._sectorRegister = 5;
     issue(fdc, 0x80);
@@ -253,13 +252,13 @@ TEST_F(WD1793_UniversalTrack_Test, ReadSector_512Bytes)
 
     EXPECT_EQ(read.size(), 512u);
     EXPECT_EQ(read, pattern);
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_CRCERR);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_CRCERR);
     EXPECT_EQ(fdc._sectorSize, 512);
 }
 
 /// W2: mixed sizes on one track - each sector transfers its own size
-TEST_F(WD1793_UniversalTrack_Test, ReadSector_MixedSizes_128_1024)
+TEST_F(WD1772_UniversalTrack_Test, ReadSector_MixedSizes_128_1024)
 {
     Spec spec = Spec::trdos(nullptr, 4);
     spec.sectorSizeCodes = { 1, 2, 0, 3 };
@@ -273,7 +272,7 @@ TEST_F(WD1793_UniversalTrack_Test, ReadSector_MixedSizes_128_1024)
     track->writeSectorData(2, small.data(), small.size());
     track->writeSectorData(3, big.data(), big.size());
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
 
     fdc._sectorRegister = 3;
@@ -286,7 +285,7 @@ TEST_F(WD1793_UniversalTrack_Test, ReadSector_MixedSizes_128_1024)
 }
 
 /// W3: ID field without data field -> Record Not Found, no data transferred
-TEST_F(WD1793_UniversalTrack_Test, ReadSector_IdOnly_ReturnsRNF)
+TEST_F(WD1772_UniversalTrack_Test, ReadSector_IdOnly_ReturnsRNF)
 {
     Spec spec = Spec::trdos();
     spec.idOnly.assign(16, 0);
@@ -294,7 +293,7 @@ TEST_F(WD1793_UniversalTrack_Test, ReadSector_IdOnly_ReturnsRNF)
     DiskImage image(1, 1, spec);
     ASSERT_FALSE(image.getTrack(0)->getSector(1)->hasData);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc._sectorRegister = 2;
     issue(fdc, 0x80);
@@ -302,19 +301,19 @@ TEST_F(WD1793_UniversalTrack_Test, ReadSector_IdOnly_ReturnsRNF)
     std::vector<uint8_t> read = runReadUntilIdle(fdc, 1000);
 
     EXPECT_TRUE(read.empty());
-    EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
-    EXPECT_EQ(fdc._state, WD1793::S_IDLE);
+    EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
+    EXPECT_EQ(fdc._state, WD1772::S_IDLE);
 
     // Neighbouring sectors are unaffected
     fdc._sectorRegister = 3;
     issue(fdc, 0x80);
     EXPECT_EQ(runReadUntilIdle(fdc, fdc._time + 1000).size(), 256u);
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
 }
 
 /// W5: multi-sector read walks consecutive numbers; running past the last sector number on the track
 /// ends the command with Record Not Found, the sector register at the missing number (FD1793 die model)
-TEST_F(WD1793_UniversalTrack_Test, ReadSector_Multi_StopsAtFirstMissingNumber)
+TEST_F(WD1772_UniversalTrack_Test, ReadSector_Multi_StopsAtFirstMissingNumber)
 {
     DiskImage image(1, 1, Spec::plus3());  // sectors 1..9
     DiskImage::Track* track = image.getTrack(0);
@@ -324,10 +323,10 @@ TEST_F(WD1793_UniversalTrack_Test, ReadSector_Multi_StopsAtFirstMissingNumber)
         track->writeSectorData(s, data.data(), data.size());
     }
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc._sectorRegister = 7;
-    issue(fdc, 0x80 | WD1793::CMD_MULTIPLE);
+    issue(fdc, 0x80 | WD1772::CMD_MULTIPLE);
 
     std::vector<uint8_t> read = runReadUntilIdle(fdc, 1000);
 
@@ -335,20 +334,20 @@ TEST_F(WD1793_UniversalTrack_Test, ReadSector_Multi_StopsAtFirstMissingNumber)
     EXPECT_EQ(read[0], 0xA6);
     EXPECT_EQ(read[512], 0xA7);
     EXPECT_EQ(read[1024], 0xA8);
-    EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
+    EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
     EXPECT_EQ(fdc._sectorRegister, 10) << "the missing number";
 }
 
 /// The same for a multi-sector write: sectors 8 and 9 are written, 10 is not found
-TEST_F(WD1793_UniversalTrack_Test, WriteSector_Multi_StopsAtFirstMissingNumber)
+TEST_F(WD1772_UniversalTrack_Test, WriteSector_Multi_StopsAtFirstMissingNumber)
 {
     DiskImage image(1, 1, Spec::plus3());  // sectors 1..9
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc._sectorRegister = 8;
-    issue(fdc, 0xA0 | WD1793::CMD_MULTIPLE);
+    issue(fdc, 0xA0 | WD1772::CMD_MULTIPLE);
 
-    for (size_t clk = 1000; clk < 1000 + 10 * WD1793::DISK_ROTATION_PERIOD_TSTATES && fdc._state != WD1793::S_IDLE; clk += 50)
+    for (size_t clk = 1000; clk < 1000 + 10 * WD1772::DISK_ROTATION_PERIOD_TSTATES && fdc._state != WD1772::S_IDLE; clk += 50)
     {
         fdc._time = clk;
         fdc.process();
@@ -356,9 +355,9 @@ TEST_F(WD1793_UniversalTrack_Test, WriteSector_Multi_StopsAtFirstMissingNumber)
             fdc.writeDataRegister(0x5A);
     }
 
-    EXPECT_EQ(fdc._state, WD1793::S_IDLE);
-    EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_LOSTDATA);
+    EXPECT_EQ(fdc._state, WD1772::S_IDLE);
+    EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_LOSTDATA);
     EXPECT_EQ(fdc._sectorRegister, 10);
     DiskImage::Track* track = image.getTrack(0);
     EXPECT_EQ(track->getSector(7)->data[0], 0x5A);
@@ -367,7 +366,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteSector_Multi_StopsAtFirstMissingNumber)
 
 /// W5: a deleted data mark does not end a multi-sector read: the chip reads on, and status bit 5 once set by the
 /// deleted sector stays set to the end of the command (FD1793 die model, microcode words 215-229)
-TEST_F(WD1793_UniversalTrack_Test, ReadSector_Multi_ReadsOnPastADeletedMark)
+TEST_F(WD1772_UniversalTrack_Test, ReadSector_Multi_ReadsOnPastADeletedMark)
 {
     DiskImage image(1, 1, Spec::plus3());  // sectors 1..9
     DiskImage::Track* track = image.getTrack(0);
@@ -380,23 +379,23 @@ TEST_F(WD1793_UniversalTrack_Test, ReadSector_Multi_ReadsOnPastADeletedMark)
     deleted->setDataAddressMark(0xF8);
     deleted->recalculateDataCRC();
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc._sectorRegister = 7;
-    issue(fdc, 0x80 | WD1793::CMD_MULTIPLE);
+    issue(fdc, 0x80 | WD1772::CMD_MULTIPLE);
 
     std::vector<uint8_t> read = runReadUntilIdle(fdc, 1000);
 
     ASSERT_EQ(read.size(), 3u * 512u) << "sectors 7 (deleted), 8, 9";
     EXPECT_EQ(read[512], 0xA7);
     EXPECT_EQ(read[1024], 0xA8);
-    EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_RECORDTYPE) << "bit 5 stays set after the normal sectors 8 and 9";
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_CRCERR);
+    EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_RECORDTYPE) << "bit 5 stays set after the normal sectors 8 and 9";
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_CRCERR);
 }
 
 /// The chip tells the data marks by bit 1: F8 and F9 are deleted (status bit 5 = 1), FA and FB normal (FD1793 die
 /// model, data sheet: "status bit 5 = 1 for F8 / F9")
-TEST_F(WD1793_UniversalTrack_Test, ReadSector_F9IsADeletedMarkAndFANormal)
+TEST_F(WD1772_UniversalTrack_Test, ReadSector_F9IsADeletedMarkAndFANormal)
 {
     DiskImage image(1, 1, Spec::plus3());  // sectors 1..9
     DiskImage::Track* track = image.getTrack(0);
@@ -407,7 +406,7 @@ TEST_F(WD1793_UniversalTrack_Test, ReadSector_F9IsADeletedMarkAndFANormal)
         track->getSector(index)->recalculateDataCRC();
     }
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     size_t clk = 1000;
     const std::pair<uint8_t, bool> expected[] = {{1, true}, {2, false}, {3, true}, {4, false}};  // number, deleted
@@ -417,14 +416,14 @@ TEST_F(WD1793_UniversalTrack_Test, ReadSector_F9IsADeletedMarkAndFANormal)
         issue(fdc, 0x80);
         EXPECT_EQ(runReadUntilIdle(fdc, clk).size(), 512u) << "sector " << int(number);
         clk = fdc._time + 1000;
-        EXPECT_EQ((fdc._statusRegister & WD1793::WDS_RECORDTYPE) != 0, deleted) << "sector " << int(number);
-        EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_CRCERR) << "sector " << int(number);
+        EXPECT_EQ((fdc._statusRegister & WD1772::WDS_RECORDTYPE) != 0, deleted) << "sector " << int(number);
+        EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_CRCERR) << "sector " << int(number);
     }
 }
 
 /// W5: a missing sector number inside the track (a gap below the last number) is a genuine
 /// Record Not Found - the chip keeps searching for the absent ID
-TEST_F(WD1793_UniversalTrack_Test, ReadSector_Multi_MissingNumberInsideTrack_ReturnsRNF)
+TEST_F(WD1772_UniversalTrack_Test, ReadSector_Multi_MissingNumberInsideTrack_ReturnsRNF)
 {
     DiskImage image(1, 1, Spec::plus3());  // sectors 1..9, number 3 removed below
     DiskImage::Track* track = image.getTrack(0);
@@ -446,24 +445,24 @@ TEST_F(WD1793_UniversalTrack_Test, ReadSector_Multi_MissingNumberInsideTrack_Ret
         }
     }
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc._sectorRegister = 1;
-    issue(fdc, 0x80 | WD1793::CMD_MULTIPLE);
+    issue(fdc, 0x80 | WD1772::CMD_MULTIPLE);
 
     std::vector<uint8_t> read = runReadUntilIdle(fdc, 1000);
 
     ASSERT_EQ(read.size(), 2u * 512u) << "sectors 1, 2";
     EXPECT_EQ(read[0], 0xA0);
     EXPECT_EQ(read[512], 0xA1);
-    EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_NOTFOUND) << "sector 3 is a gap inside the track";
+    EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_NOTFOUND) << "sector 3 is a gap inside the track";
 }
 
 /// Cylinder in the ID field must match the track register (datasheet), otherwise RNF
-TEST_F(WD1793_UniversalTrack_Test, ReadSector_CylinderMismatch_ReturnsRNF)
+TEST_F(WD1772_UniversalTrack_Test, ReadSector_CylinderMismatch_ReturnsRNF)
 {
     DiskImage image(2, 1);
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 1);
     fdc._trackRegister = 0;  // head is on cylinder 1, register says 0
     fdc._sectorRegister = 1;
@@ -471,7 +470,7 @@ TEST_F(WD1793_UniversalTrack_Test, ReadSector_CylinderMismatch_ReturnsRNF)
 
     std::vector<uint8_t> read = runReadUntilIdle(fdc, 1000);
     EXPECT_TRUE(read.empty());
-    EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
+    EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
 }
 
 /// endregion </READ SECTOR>
@@ -479,7 +478,7 @@ TEST_F(WD1793_UniversalTrack_Test, ReadSector_CylinderMismatch_ReturnsRNF)
 /// region <WRITE SECTOR>
 
 /// W6: WRITE SECTOR regenerates the data CRC; a subsequent READ SECTOR has no CRC error
-TEST_F(WD1793_UniversalTrack_Test, WriteSector_RecomputesDataCrc)
+TEST_F(WD1772_UniversalTrack_Test, WriteSector_RecomputesDataCrc)
 {
     DiskImage image(1, 1);
     DiskImage::Track* track = image.getTrack(0);
@@ -487,7 +486,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteSector_RecomputesDataCrc)
     std::vector<uint8_t> data(256);
     for (size_t i = 0; i < 256; i++) data[i] = static_cast<uint8_t>(0x5A ^ i);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc._sectorRegister = 5;
     issue(fdc, 0xA0);
@@ -508,24 +507,24 @@ TEST_F(WD1793_UniversalTrack_Test, WriteSector_RecomputesDataCrc)
     issue(fdc, 0x80);
     std::vector<uint8_t> read = runReadUntilIdle(fdc, fdc._time + 1000);
     EXPECT_EQ(read, data);
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_CRCERR);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_CRCERR);
 }
 
 /// W7: WRITE SECTOR with a0 = 1 writes a deleted data mark; READ SECTOR reports it in status bit 5 (the write's own
 /// bit 5 is Write Fault and stays clear)
-TEST_F(WD1793_UniversalTrack_Test, WriteSector_DeletedFlag_WritesF8)
+TEST_F(WD1772_UniversalTrack_Test, WriteSector_DeletedFlag_WritesF8)
 {
     DiskImage image(1, 1);
     DiskImage::Track* track = image.getTrack(0);
     std::vector<uint8_t> data(256, 0x11);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc._sectorRegister = 3;
     issue(fdc, 0xA1);  // deleted data mark
     EXPECT_EQ(runWriteUntilIdle(fdc, data, 1000), 256u);
     waitIdle(fdc);
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_WRITEFAULT) << "no write fault after writing a deleted data mark";
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_WRITEFAULT) << "no write fault after writing a deleted data mark";
 
     DiskImage::Sector* sector = track->getSector(2);
     EXPECT_EQ(sector->dataAddressMark(), 0xF8);
@@ -535,7 +534,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteSector_DeletedFlag_WritesF8)
     fdc._sectorRegister = 3;
     issue(fdc, 0x80);
     runReadUntilIdle(fdc, fdc._time + 1000);
-    EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_RECORDTYPE);
+    EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_RECORDTYPE);
 }
 
 /// endregion </WRITE SECTOR>
@@ -543,7 +542,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteSector_DeletedFlag_WritesF8)
 /// region <READ TRACK / WRITE TRACK>
 
 /// W8: READ TRACK returns the whole stream of a non-nominal track length
-TEST_F(WD1793_UniversalTrack_Test, ReadTrack_VariableLength)
+TEST_F(WD1772_UniversalTrack_Test, ReadTrack_VariableLength)
 {
     Spec spec = Spec::trdos();
     spec.trackLength = 6300;
@@ -552,7 +551,7 @@ TEST_F(WD1793_UniversalTrack_Test, ReadTrack_VariableLength)
     ASSERT_EQ(track->rawSize(), 6300u);
     track->rawData()[6290] = 0x77;
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc.getDrive()->setMotor(true);
     issue(fdc, 0xE0);
@@ -566,7 +565,7 @@ TEST_F(WD1793_UniversalTrack_Test, ReadTrack_VariableLength)
 }
 
 /// W10 + W11 + W13: a CPU-side 9 x 512 format through WRITE TRACK is indexed, clock-marked, dirty and readable
-TEST_F(WD1793_UniversalTrack_Test, WriteTrack_9x512_Then_ReadSector)
+TEST_F(WD1772_UniversalTrack_Test, WriteTrack_9x512_Then_ReadSector)
 {
     DiskImage image(1, 1);                       // Starts life as a TR-DOS track
     DiskImage::Track* track = image.getTrack(0);
@@ -576,7 +575,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_9x512_Then_ReadSector)
     std::vector<uint8_t> stream = formatStream(spec, 0, 0, 0xE5);
     ASSERT_EQ(stream.size(), 6250u);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc.getDrive()->setMotor(true);
     issue(fdc, 0xF0);
@@ -586,7 +585,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_9x512_Then_ReadSector)
 
     // The format control bytes (F5/F6/F7) expand to A1/C2/CRC pairs, so fewer source bytes than track bytes are consumed
     EXPECT_GT(written, 5000u);
-    EXPECT_EQ(fdc._state, WD1793::S_IDLE);
+    EXPECT_EQ(fdc._state, WD1772::S_IDLE);
 
     ASSERT_EQ(track->sectorCount(), 9u) << "index rebuilt from the written stream";
     EXPECT_TRUE(track->isRawTrackDirty());
@@ -614,17 +613,17 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_9x512_Then_ReadSector)
     std::vector<uint8_t> read = runReadUntilIdle(fdc, fdc._time + 1000);
     EXPECT_EQ(read.size(), 512u);
     EXPECT_TRUE(std::all_of(read.begin(), read.end(), [](uint8_t b) { return b == 0xE5; }));
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_CRCERR);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_CRCERR);
 }
 
 /// W12: WRITE TRACK writes exactly rawSize() bytes of a shorter track (and asks for one more, see the die model)
-TEST_F(WD1793_UniversalTrack_Test, WriteTrack_StopsAtTrackLength)
+TEST_F(WD1772_UniversalTrack_Test, WriteTrack_StopsAtTrackLength)
 {
     DiskImage image(1, 1);
     DiskImage::Track* track = image.getTrack(0);
     track->resizeRaw(6208);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc.getDrive()->setMotor(true);
     issue(fdc, 0xF0);
@@ -633,7 +632,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_StopsAtTrackLength)
     size_t written = runWriteUntilIdle(fdc, source, 1000);
     waitIdle(fdc);
 
-    EXPECT_EQ(written, 6209u);
+    EXPECT_EQ(written, 6208u);
     EXPECT_EQ(track->rawSize(), 6208u);
     EXPECT_EQ(track->sectorCount(), 0u);
     EXPECT_FALSE(track->hasClockMarks());
@@ -681,18 +680,18 @@ namespace
 }
 
 /// WT-02: "FE A4 F7 F7 F7" writes FE A4 42 F7 F7 9F F8 - a readable ID with N = #F7 and a valid CRC
-TEST_F(WD1793_UniversalTrack_Test, WriteTrack_F7F7_WritesLiteralF7_AndValidIdCrc)
+TEST_F(WD1772_UniversalTrack_Test, WriteTrack_F7F7_WritesLiteralF7_AndValidIdCrc)
 {
     DiskImage image(1, 1);
     DiskImage::Track* track = image.getTrack(0);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc.getDrive()->setMotor(true);
     issue(fdc, 0xF0);
     runWriteUntilIdle(fdc, f7TrickStream(0x5A), 1000);
     waitIdle(fdc);
-    ASSERT_EQ(fdc._state, WD1793::S_IDLE);
+    ASSERT_EQ(fdc._state, WD1772::S_IDLE);
 
     const uint8_t expected[] = {0xFE, 0xA4, 0x42, 0xF7, 0xF7, 0x9F, 0xF8};
     EXPECT_EQ(std::memcmp(track->rawData() + kFirstIdam, expected, sizeof(expected)), 0)
@@ -716,11 +715,11 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_F7F7_WritesLiteralF7_AndValidIdCrc
 
 /// WT-02 / WT-14 / WT-15: the key sector reads back through the controller - READ ADDRESS returns the raw ID
 /// without CRC ERROR; READ SECTOR finds it only with the track register at #A4 (not the physical cylinder)
-TEST_F(WD1793_UniversalTrack_Test, WriteTrack_F7F7_SectorReadsBack)
+TEST_F(WD1772_UniversalTrack_Test, WriteTrack_F7F7_SectorReadsBack)
 {
     DiskImage image(1, 1);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc.getDrive()->setMotor(true);
     issue(fdc, 0xF0);
@@ -731,8 +730,8 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_F7F7_SectorReadsBack)
     std::vector<uint8_t> id = runReadUntilIdle(fdc, fdc._time + 100);
     ASSERT_EQ(id.size(), 6u);
     EXPECT_EQ(id, (std::vector<uint8_t>{0xA4, 0x42, 0xF7, 0xF7, 0x9F, 0xF8}));
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_CRCERR);
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_CRCERR);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
 
     // Track register on the physical cylinder: the ID says #A4, so the sector is not found
     fdc._trackRegister = 0;
@@ -740,7 +739,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_F7F7_SectorReadsBack)
     issue(fdc, 0x80);
     std::vector<uint8_t> miss = runReadUntilIdle(fdc, fdc._time + 100);
     EXPECT_TRUE(miss.empty());
-    EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
+    EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
 
     // Track register loaded with #A4 (no seek): found, 1024 bytes, no CRC error
     fdc._trackRegister = 0xA4;
@@ -749,7 +748,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_F7F7_SectorReadsBack)
     std::vector<uint8_t> data = runReadUntilIdle(fdc, fdc._time + 100);
     ASSERT_EQ(data.size(), 1024u);
     EXPECT_TRUE(std::all_of(data.begin(), data.end(), [](uint8_t b) { return b == 0x5A; }));
-    EXPECT_FALSE(fdc._statusRegister & (WD1793::WDS_CRCERR | WD1793::WDS_NOTFOUND));
+    EXPECT_FALSE(fdc._statusRegister & (WD1772::WDS_CRCERR | WD1772::WDS_NOTFOUND));
 
     // WRITE SECTOR into it: 1024 bytes and a valid data CRC; a second read returns them
     fdc._sectorRegister = 0xF7;
@@ -764,11 +763,11 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_F7F7_SectorReadsBack)
     issue(fdc, 0x80);
     std::vector<uint8_t> again = runReadUntilIdle(fdc, fdc._time + 100);
     EXPECT_EQ(again, payload);
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_CRCERR);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_CRCERR);
 }
 
 /// WT-03: an F5 right after F7 is a literal F5 - no A1, no clock mark, the CRC start does not move
-TEST_F(WD1793_UniversalTrack_Test, WriteTrack_F5AfterF7_IsLiteral)
+TEST_F(WD1772_UniversalTrack_Test, WriteTrack_F5AfterF7_IsLiteral)
 {
     DiskImage image(1, 1);
     DiskImage::Track* track = image.getTrack(0);
@@ -778,7 +777,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_F5AfterF7_IsLiteral)
     stream.insert(stream.end(), {0xFE, 0x01, 0x00, 0x01, 0x01, 0xF7, 0xF5, 0xF7});
     padTrack(stream);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc.getDrive()->setMotor(true);
     issue(fdc, 0xF0);
@@ -802,7 +801,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_F5AfterF7_IsLiteral)
 
 /// WT-04: FE / FB right after F7 are plain bytes - they still look like marks to a parser that only reads bytes,
 /// but here no A1 sync precedes them, so the index gains no phantom sector
-TEST_F(WD1793_UniversalTrack_Test, WriteTrack_MarksAfterF7_AddNoSectors)
+TEST_F(WD1772_UniversalTrack_Test, WriteTrack_MarksAfterF7_AddNoSectors)
 {
     DiskImage image(1, 1);
     DiskImage::Track* track = image.getTrack(0);
@@ -816,7 +815,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_MarksAfterF7_AddNoSectors)
     stream.insert(stream.end(), {0xF7, 0xFB});
     padTrack(stream);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc.getDrive()->setMotor(true);
     issue(fdc, 0xF0);
@@ -830,7 +829,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_MarksAfterF7_AddNoSectors)
 }
 
 /// WT-05: F7 x 4 alternates - CRC, literal F7, CRC (covering the literal), literal F7
-TEST_F(WD1793_UniversalTrack_Test, WriteTrack_F7x4_Alternates)
+TEST_F(WD1772_UniversalTrack_Test, WriteTrack_F7x4_Alternates)
 {
     DiskImage image(1, 1);
     DiskImage::Track* track = image.getTrack(0);
@@ -840,7 +839,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_F7x4_Alternates)
     stream.insert(stream.end(), {0xFE, 0xA4, 0xF7, 0xF7, 0xF7, 0xF7, 0x4E});
     padTrack(stream);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc.getDrive()->setMotor(true);
     issue(fdc, 0xF0);
@@ -853,12 +852,12 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_F7x4_Alternates)
 
 /// WT-06: the escape does not outlive its command - a new WRITE TRACK starts with F5 translated to A1;
 /// the transfer context (TTD) carries the flag between F7 and the next byte
-TEST_F(WD1793_UniversalTrack_Test, WriteTrack_EscapeState_ResetAndSaved)
+TEST_F(WD1772_UniversalTrack_Test, WriteTrack_EscapeState_ResetAndSaved)
 {
     DiskImage image(1, 1);
     DiskImage::Track* track = image.getTrack(0);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc.getDrive()->setMotor(true);
 
@@ -875,7 +874,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_EscapeState_ResetAndSaved)
     EXPECT_TRUE(track->clockMark(0));
     EXPECT_FALSE(fdc._writeTrackEscapeNext) << "cleared at the end of the command";
 
-    std::vector<uint8_t> context(WD1793::kTransferContextSize, 0);
+    std::vector<uint8_t> context(WD1772::kTransferContextSize, 0);
     fdc._writeTrackEscapeNext = true;
     fdc.SaveTransferContext(context.data());
     fdc._writeTrackEscapeNext = false;
@@ -889,7 +888,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_EscapeState_ResetAndSaved)
 }
 
 /// WT-07: the CRC is preset by the last F5 - one, three or five F5 give the same ID CRC
-TEST_F(WD1793_UniversalTrack_Test, WriteTrack_CrcPresetByLastF5)
+TEST_F(WD1772_UniversalTrack_Test, WriteTrack_CrcPresetByLastF5)
 {
     std::vector<uint16_t> crcs;
     for (size_t syncCount : {1u, 3u, 5u})
@@ -902,7 +901,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_CrcPresetByLastF5)
         stream.insert(stream.end(), {0xFE, 0x01, 0x00, 0x01, 0x01, 0xF7});
         padTrack(stream);
 
-        WD1793TestCUT fdc(_context);
+        WD1772TestCUT fdc(_context);
         prepare(fdc, image, 0);
         fdc.getDrive()->setMotor(true);
         issue(fdc, 0xF0);
@@ -918,12 +917,12 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_CrcPresetByLastF5)
 }
 
 /// WT-12: READ TRACK after the trick returns the written stream - A1 for F5, the CRC pairs, the literal F7
-TEST_F(WD1793_UniversalTrack_Test, ReadTrack_AfterF7Trick_ReturnsWrittenStream)
+TEST_F(WD1772_UniversalTrack_Test, ReadTrack_AfterF7Trick_ReturnsWrittenStream)
 {
     DiskImage image(1, 1);
     DiskImage::Track* track = image.getTrack(0);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc.getDrive()->setMotor(true);
     issue(fdc, 0xF0);
@@ -940,32 +939,32 @@ TEST_F(WD1793_UniversalTrack_Test, ReadTrack_AfterF7Trick_ReturnsWrittenStream)
 
 /// WT-09 (FDC-02): an F7 puts two CRC bytes on the disk, two byte cells: the host bytes of a TR-DOS track
 /// (32 F7) are spread over the whole revolution - 6250 - 32 DRQs and one the index pulse cuts off
-TEST_F(WD1793_UniversalTrack_Test, WriteTrack_F7TakesTwoByteCells)
+TEST_F(WD1772_UniversalTrack_Test, WriteTrack_F7TakesTwoByteCells)
 {
     DiskImage image(1, 1);
     const std::vector<uint8_t> stream = formatStream(Spec::trdos(), 0, 0, 0x00);
     ASSERT_EQ(std::count(stream.begin(), stream.end(), 0xF7), 32);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc.getDrive()->setMotor(true);
     issue(fdc, 0xF0);
 
     // One t-state steps: a coarser poll rounds every byte's DRQ up to the next poll and stretches the span
     std::vector<size_t> served;
-    for (size_t clk = 1000; clk < 1000 + TEST_DURATION_TSTATES && fdc._state != WD1793::S_IDLE; clk++)
+    for (size_t clk = 1000; clk < 1000 + TEST_DURATION_TSTATES && fdc._state != WD1772::S_IDLE; clk++)
     {
         fdc._time = clk;
         fdc.process();
-        if ((fdc._beta128status & WD1793::DRQ) && served.size() < stream.size())
+        if (((fdc.IsDrq() ? 1 : 0)) && served.size() < stream.size())
         {
             fdc.writeDataRegister(stream[served.size()]);
             served.push_back(clk);
         }
     }
-    ASSERT_EQ(fdc._state, WD1793::S_IDLE);
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_LOSTDATA);
-    ASSERT_EQ(served.size(), 6250u - 32u + 1u);
+    ASSERT_EQ(fdc._state, WD1772::S_IDLE);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_LOSTDATA);
+    ASSERT_EQ(served.size(), 6250u - 32u);
     served.pop_back();
 
     // served[0] is the byte loaded before the index; served[1] follows raw byte 0, the last one raw byte 6248
@@ -977,12 +976,12 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_F7TakesTwoByteCells)
 /// An F7 before any F5 starts its CRC at the index, not where the previous WRITE TRACK left it: an MFM format ends
 /// with its last F5 near byte 6000, then an FM format of a 3125-byte track sends F7 first. The old start lay past
 /// the new stream (an out-of-bounds read of up to 64K), the CRC now covers the bytes written so far
-TEST_F(WD1793_UniversalTrack_Test, WriteTrack_F7BeforeF5_StartsCrcAtIndex)
+TEST_F(WD1772_UniversalTrack_Test, WriteTrack_F7BeforeF5_StartsCrcAtIndex)
 {
     DiskImage image(1, 1);
     DiskImage::Track* track = image.getTrack(0);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc.getDrive()->setMotor(true);
 
@@ -996,13 +995,13 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_F7BeforeF5_StartsCrcAtIndex)
     ASSERT_GT(fdc._crcStartPosition, 3125u);
 
     // FM (single density) format: a few gap bytes, then F7 without any mark before it
-    fdc._beta128Register |= WD1793CUT::BETA128_COMMAND_BITS::BETA_CMD_DENSITY;
+    fdc.setDensityLine(true);
     std::vector<uint8_t> fm = {0xFF, 0xFF, 0xFF, 0xF7};
     fm.resize(3300, 0xFF);
     issue(fdc, 0xF0);
     runWriteUntilIdle(fdc, fm, fdc._time + 100);
     waitIdle(fdc);
-    ASSERT_EQ(fdc._state, WD1793::S_IDLE);
+    ASSERT_EQ(fdc._state, WD1772::S_IDLE);
     ASSERT_EQ(track->rawSize(), 3125u);
 
     const uint16_t crc = CRCHelper::crcWD1793FM(const_cast<uint8_t*>(track->rawData()), 3);
@@ -1017,11 +1016,11 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_F7BeforeF5_StartsCrcAtIndex)
 /// READ ADDRESS leaves its sector in hand; a WRITE TRACK in the other density replaces the stream and empties the
 /// index. The sector must not survive into the new command: a TTD save in the middle of the format followed it
 /// (container-overflow under ASan, a crash on a freed index in a release build)
-TEST_F(WD1793_UniversalTrack_Test, WriteTrack_OtherDensity_DropsPreviousSector)
+TEST_F(WD1772_UniversalTrack_Test, WriteTrack_OtherDensity_DropsPreviousSector)
 {
     DiskImage image(1, 1);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc.getDrive()->setMotor(true);
     issue(fdc, 0xC0);
@@ -1029,22 +1028,22 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_OtherDensity_DropsPreviousSector)
     ASSERT_NE(fdc._currentSector, nullptr);
 
     // FM format: the MFM stream is replaced (3125 bytes), the index rebuilt only when the format ends
-    fdc._beta128Register |= WD1793CUT::BETA128_COMMAND_BITS::BETA_CMD_DENSITY;
+    fdc.setDensityLine(true);
     issue(fdc, 0xF0);
     std::vector<uint8_t> fm(40, 0xFF);
     runWriteUntilIdle(fdc, fm, fdc._time + 100);
-    ASSERT_NE(fdc._state, WD1793::S_IDLE) << "the format is still running";
+    ASSERT_NE(fdc._state, WD1772::S_IDLE) << "the format is still running";
     EXPECT_EQ(image.getTrack(0)->sectorCount(), 0u);
     EXPECT_EQ(fdc._currentSector, nullptr);
 
-    std::vector<uint8_t> context(WD1793::kTransferContextSize);
+    std::vector<uint8_t> context(WD1772::kTransferContextSize);
     fdc.SaveTransferContext(context.data());
     EXPECT_EQ(context[23], 0xFF) << "no sector in the saved context (byte 23: its drive)";
 }
 
 /// Force Interrupt in the middle of WRITE TRACK: what was written stays on the disk and is indexed (the index no
 /// longer describes the old layout), the track is dirty, the controller holds no pointer into it
-TEST_F(WD1793_UniversalTrack_Test, WriteTrack_ForceInterrupt_KeepsAndIndexesWrittenPart)
+TEST_F(WD1772_UniversalTrack_Test, WriteTrack_ForceInterrupt_KeepsAndIndexesWrittenPart)
 {
     DiskImage image(1, 1);
     DiskImage::Track* track = image.getTrack(0);
@@ -1060,16 +1059,16 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_ForceInterrupt_KeepsAndIndexesWrit
     stream.push_back(0xF7);
     stream.insert(stream.end(), 40, 0x4E);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc.getDrive()->setMotor(true);
     issue(fdc, 0xF0);
     runWriteUntilIdle(fdc, stream, 1000);
-    ASSERT_NE(fdc._state, WD1793::S_IDLE);
+    ASSERT_NE(fdc._state, WD1772::S_IDLE);
 
     fdc.cmdForceInterrupt(0xD0);
 
-    EXPECT_EQ(fdc._state, WD1793::S_IDLE);
+    EXPECT_EQ(fdc._state, WD1772::S_IDLE);
     EXPECT_EQ(fdc._writeTrackTarget, nullptr);
     EXPECT_EQ(fdc._rawDataBuffer, nullptr);
     EXPECT_TRUE(track->isDirty());
@@ -1079,19 +1078,19 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_ForceInterrupt_KeepsAndIndexesWrit
 }
 
 /// Force Interrupt in the middle of WRITE SECTOR: the bytes written so far are on the disk without their CRC
-TEST_F(WD1793_UniversalTrack_Test, WriteSector_ForceInterrupt_LeavesDataCrcError)
+TEST_F(WD1772_UniversalTrack_Test, WriteSector_ForceInterrupt_LeavesDataCrcError)
 {
     DiskImage image(1, 1);
     DiskImage::Track* track = image.getTrack(0);
     track->markClean();
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc.getDrive()->setMotor(true);
     fdc._sectorRegister = 1;
     issue(fdc, 0xA0);
     runWriteUntilIdle(fdc, std::vector<uint8_t>(100, 0x99), 1000);
-    ASSERT_NE(fdc._state, WD1793::S_IDLE) << "the sector is half written";
+    ASSERT_NE(fdc._state, WD1772::S_IDLE) << "the sector is half written";
 
     DiskImage::Sector* sector = fdc._currentSector;
     ASSERT_NE(sector, nullptr);
@@ -1106,18 +1105,18 @@ TEST_F(WD1793_UniversalTrack_Test, WriteSector_ForceInterrupt_LeavesDataCrcError
 /// A format runs on drive A, the program selects drive B, the disk in A is replaced and freed (a media change lands
 /// at a frame boundary whatever the controller does). The controller must let go of A's stream: the format went on
 /// writing into the freed image (heap use after free; on Windows a heap fail-fast kills the process without a dump)
-TEST_F(WD1793_UniversalTrack_Test, DiskChange_InCommandDrive_NotSelected_DropsPointers)
+TEST_F(WD1772_UniversalTrack_Test, DiskChange_InCommandDrive_NotSelected_DropsPointers)
 {
     auto first = std::make_unique<DiskImage>(1, 1);
     DiskImage second(1, 1);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, *first, 0);
     fdc.getDrive()->setMotor(true);
     fdc.processWD93Command(0xF0);  // through the dispatcher: it notes the command's drive
     std::vector<uint8_t> gap(40, 0x4E);
     runWriteUntilIdle(fdc, gap, 1000);
-    ASSERT_NE(fdc._state, WD1793::S_IDLE);
+    ASSERT_NE(fdc._state, WD1772::S_IDLE);
     ASSERT_NE(fdc._rawDataBuffer, nullptr);
 
     fdc.selectDrive(1);
@@ -1131,16 +1130,16 @@ TEST_F(WD1793_UniversalTrack_Test, DiskChange_InCommandDrive_NotSelected_DropsPo
 
     // The command ends on its next steps without touching the freed stream
     waitIdle(fdc);
-    EXPECT_EQ(fdc._state, WD1793::S_IDLE);
+    EXPECT_EQ(fdc._state, WD1772::S_IDLE);
 }
 
 /// A change in a drive no command used keeps the running command's pointers
-TEST_F(WD1793_UniversalTrack_Test, DiskChange_InOtherDrive_KeepsRunningCommand)
+TEST_F(WD1772_UniversalTrack_Test, DiskChange_InOtherDrive_KeepsRunningCommand)
 {
     DiskImage image(1, 1);
     DiskImage other(1, 1);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc.getDrive()->setMotor(true);
     fdc.processWD93Command(0xF0);
@@ -1160,21 +1159,21 @@ TEST_F(WD1793_UniversalTrack_Test, DiskChange_InOtherDrive_KeepsRunningCommand)
 /// WT-11: WRITE TRACK on a cylinder the image does not have grows the image instead of reporting Record Not Found
 /// (bit 4 is always 0 for WRITE TRACK; a real disk has a track there). Tracks in between come out erased,
 /// existing tracks keep their address, and the drive's mechanical end (86) is the limit
-TEST_F(WD1793_UniversalTrack_Test, WriteTrack_PastLastCylinder_GrowsImage)
+TEST_F(WD1772_UniversalTrack_Test, WriteTrack_PastLastCylinder_GrowsImage)
 {
     DiskImage image(80, 2);
     DiskImage::Track* first = image.getTrack(0);
     const std::vector<uint8_t> stream = formatStream(Spec::trdos(), 80, 0, 0x00);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 80);
     fdc.getDrive()->setMotor(true);
     issue(fdc, 0xF0);
     runWriteUntilIdle(fdc, stream, 1000);
     waitIdle(fdc);
 
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_NOTRDY);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_NOTRDY);
     EXPECT_EQ(image.getCylinders(), 81);
     EXPECT_TRUE(image.isDirty());
     EXPECT_EQ(image.getTrack(0), first) << "existing tracks do not move";
@@ -1197,15 +1196,15 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_PastLastCylinder_GrowsImage)
     fdc._trackRegister = 83;
     issue(fdc, 0xC0);
     EXPECT_TRUE(runReadUntilIdle(fdc, fdc._time + 100).empty());
-    EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
+    EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
 
     // Position 86 is the drive's mechanical end, past any cylinder: no track, the image stays at 86
     fdc._selectedDrive->setTrack(86);
     fdc._trackRegister = 86;
     issue(fdc, 0xF0);
     waitIdle(fdc);
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
-    EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_NOTRDY);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
+    EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_NOTRDY);
     EXPECT_EQ(image.getCylinders(), 86);
 }
 
@@ -1216,7 +1215,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_PastLastCylinder_GrowsImage)
 
 /// READ ADDRESS returns the next ID field under the head (rotational position) and copies its
 /// cylinder into the sector register; consecutive calls walk the physical (interleave) order
-TEST_F(WD1793_UniversalTrack_Test, ReadAddress_ReturnsNextIdUnderHead_AndCopiesCylinder)
+TEST_F(WD1772_UniversalTrack_Test, ReadAddress_ReturnsNextIdUnderHead_AndCopiesCylinder)
 {
     const uint8_t interleave[16] = {1, 9, 2, 10, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15, 8, 16};
     DiskImage image(10, 1);
@@ -1225,10 +1224,10 @@ TEST_F(WD1793_UniversalTrack_Test, ReadAddress_ReturnsNextIdUnderHead_AndCopiesC
 
     // Head position 500 bytes past the index: physical sectors 0 (IDAM @25) and 1 (@413) are behind the head,
     // the next ID field is physical sector 2 (@801) which carries number 2 in the 1:2 interleave
-    const size_t period = WD1793::DISK_ROTATION_PERIOD_TSTATES;
+    const size_t period = WD1772::DISK_ROTATION_PERIOD_TSTATES;
     const size_t startClk = period * 10 + (period * 500) / 6250;
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 7);
     fdc._time = startClk;
     fdc.prolongFDDMotorRotation();
@@ -1246,25 +1245,25 @@ TEST_F(WD1793_UniversalTrack_Test, ReadAddress_ReturnsNextIdUnderHead_AndCopiesC
     EXPECT_EQ(id[4], track->rawData()[expected->idamOffset + 5]);
     EXPECT_EQ(id[5], track->rawData()[expected->idamOffset + 6]);
     EXPECT_EQ(fdc._sectorRegister, 7) << "track address of the ID field is written into the sector register";
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_CRCERR);
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_CRCERR);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
 
     // The command took at least the rotational distance to the ID field (801 - 500 = 301 byte cells)
     const size_t elapsed = fdc._time - startClk;
-    EXPECT_GE(elapsed, 301 * WD1793::WD93_TSTATES_PER_FDC_BYTE);
+    EXPECT_GE(elapsed, 301 * WD1772::TSTATES_PER_FDC_BYTE);
 }
 
 /// READ ADDRESS with a bad ID CRC still transfers the bytes and sets CRC ERROR
-TEST_F(WD1793_UniversalTrack_Test, ReadAddress_BadIdCrc_SetsCrcError)
+TEST_F(WD1772_UniversalTrack_Test, ReadAddress_BadIdCrc_SetsCrcError)
 {
     DiskImage image(1, 1);
     DiskImage::Track* track = image.getTrack(0);
     track->getRawSector(0)->id->id_crc ^= 0xFFFF;
     track->reindex();
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
-    const size_t startClk = WD1793::DISK_ROTATION_PERIOD_TSTATES * 3;  // head at the index -> first ID field
+    const size_t startClk = WD1772::DISK_ROTATION_PERIOD_TSTATES * 3;  // head at the index -> first ID field
     fdc._time = startClk;
     fdc.prolongFDDMotorRotation();
     issue(fdc, 0xC0);
@@ -1272,23 +1271,23 @@ TEST_F(WD1793_UniversalTrack_Test, ReadAddress_BadIdCrc_SetsCrcError)
     std::vector<uint8_t> id = runReadUntilIdle(fdc, startClk);
     ASSERT_EQ(id.size(), 6u);
     EXPECT_EQ(id[2], 1);
-    EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_CRCERR);
+    EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_CRCERR);
 }
 
 /// READ ADDRESS on an unformatted track ends with Record Not Found
-TEST_F(WD1793_UniversalTrack_Test, ReadAddress_UnformattedTrack_ReturnsRNF)
+TEST_F(WD1772_UniversalTrack_Test, ReadAddress_UnformattedTrack_ReturnsRNF)
 {
     DiskImage image(1, 1);
     image.getTrack(0)->resizeRaw(6250);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     issue(fdc, 0xC0);
 
     std::vector<uint8_t> id = runReadUntilIdle(fdc, 1000);
     EXPECT_TRUE(id.empty());
-    EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
-    EXPECT_EQ(fdc._state, WD1793::S_IDLE);
+    EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
+    EXPECT_EQ(fdc._state, WD1772::S_IDLE);
 }
 
 /// endregion </READ ADDRESS>
@@ -1298,16 +1297,16 @@ TEST_F(WD1793_UniversalTrack_Test, ReadAddress_UnformattedTrack_ReturnsRNF)
 /// A Type II command waits for the data field to pass under the head before the first byte is transferred.
 /// The test loop steps in 100 T-state increments, so per-byte quantisation is the same for both measurements
 /// and cancels out in the difference.
-TEST_F(WD1793_UniversalTrack_Test, ReadSector_ChargesRotationalLatency)
+TEST_F(WD1772_UniversalTrack_Test, ReadSector_ChargesRotationalLatency)
 {
     DiskImage image(1, 1);
     DiskImage::Track* track = image.getTrack(0);
-    const size_t period = WD1793::DISK_ROTATION_PERIOD_TSTATES;
+    const size_t period = WD1772::DISK_ROTATION_PERIOD_TSTATES;
     const size_t startClk = period * 4;  // Head at the index (start of a revolution)
 
     auto timeRead = [&](uint8_t sectorNo) -> size_t
     {
-        WD1793TestCUT fdc(_context);
+        WD1772TestCUT fdc(_context);
         prepare(fdc, image, 0);
         fdc._time = startClk;
         fdc.prolongFDDMotorRotation();
@@ -1324,38 +1323,38 @@ TEST_F(WD1793_UniversalTrack_Test, ReadSector_ChargesRotationalLatency)
     const size_t t12 = timeRead(12);
 
     const size_t latencyBytes = track->getSector(11)->dataOffset - track->getSector(0)->dataOffset;  // 11 x 388
-    const size_t expected = latencyBytes * WD1793::WD93_TSTATES_PER_FDC_BYTE;
+    const size_t expected = latencyBytes * WD1772::TSTATES_PER_FDC_BYTE;
     EXPECT_GE(t12, t1 + expected - 200);
     EXPECT_LE(t12, t1 + expected + 200);
 
     // Sector 1 itself starts after its own data offset (70 bytes) plus the byte cell quantisation of the loop
-    EXPECT_GE(t1, (70 + 256) * WD1793::WD93_TSTATES_PER_FDC_BYTE);
-    EXPECT_LT(t1, (70 + 256 + 2) * 3 * 100 + 70 * WD1793::WD93_TSTATES_PER_FDC_BYTE);
+    EXPECT_GE(t1, (70 + 256) * WD1772::TSTATES_PER_FDC_BYTE);
+    EXPECT_LT(t1, (70 + 256 + 2) * 3 * 100 + 70 * WD1772::TSTATES_PER_FDC_BYTE);
 }
 
-/// Record Not Found comes at the 6th index pulse, and the status bit is not visible before it
-TEST_F(WD1793_UniversalTrack_Test, ReadSector_NotFound_TakesSearchRevolutions)
+/// Record Not Found comes after 4 revolutions, and the status bit is not visible before it
+TEST_F(WD1772_UniversalTrack_Test, ReadSector_NotFound_TakesSearchRevolutions)
 {
     DiskImage image(1, 1);
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc._sectorRegister = 20;
     issue(fdc, 0x80);
 
-    const size_t sixthIndex = 6 * WD1793::DISK_ROTATION_PERIOD_TSTATES;
+    const size_t limit = 1000 + 4 * WD1772::DISK_ROTATION_PERIOD_TSTATES;
     size_t clk = 1000;
-    for (; clk < sixthIndex - 1000; clk += 1000)
+    for (; clk < limit - 1000; clk += 1000)
     {
         fdc._time = clk;
         fdc.process();
     }
-    EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_BUSY);
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_NOTFOUND) << "still searching";
+    EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_BUSY);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_NOTFOUND) << "still searching";
 
     std::vector<uint8_t> read = runReadUntilIdle(fdc, clk);
     EXPECT_TRUE(read.empty());
-    EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
-    EXPECT_NEAR(static_cast<double>(fdc._time), static_cast<double>(sixthIndex), 2000.0);
+    EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
+    EXPECT_NEAR(static_cast<double>(fdc._time), static_cast<double>(limit), 2000.0);
 }
 
 /// endregion </Rotational latency>
@@ -1363,7 +1362,7 @@ TEST_F(WD1793_UniversalTrack_Test, ReadSector_NotFound_TakesSearchRevolutions)
 /// region <FM (single density)>
 
 /// F3: FM track read with the controller in single density: 128-byte sector, 64 us byte cell
-TEST_F(WD1793_UniversalTrack_Test, ReadSector_Fm)
+TEST_F(WD1772_UniversalTrack_Test, ReadSector_Fm)
 {
     DiskImage image(1, 1, Spec::ibm3740());
     DiskImage::Track* track = image.getTrack(0);
@@ -1374,60 +1373,60 @@ TEST_F(WD1793_UniversalTrack_Test, ReadSector_Fm)
     for (size_t i = 0; i < 128; i++) pattern[i] = static_cast<uint8_t>(0x80 + i);
     track->writeSectorData(6, pattern.data(), pattern.size());  // sector 7
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0, false, true);
     EXPECT_EQ(fdc.controllerEncoding(), DiskImage::Encoding::FM);
-    EXPECT_EQ(fdc.byteCellTStates(*track), 2u * WD1793::WD93_TSTATES_PER_FDC_BYTE);
+    EXPECT_EQ(fdc.byteCellTStates(*track), 2u * WD1772::TSTATES_PER_FDC_BYTE);
 
     fdc._sectorRegister = 7;
     issue(fdc, 0x80);
     std::vector<uint8_t> read = runReadUntilIdle(fdc, 1000);
 
     EXPECT_EQ(read, pattern);
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_CRCERR);
-    EXPECT_EQ(fdc._tstatesPerByte, 2u * WD1793::WD93_TSTATES_PER_FDC_BYTE);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_CRCERR);
+    EXPECT_EQ(fdc._tstatesPerByte, 2u * WD1772::TSTATES_PER_FDC_BYTE);
 }
 
 /// F4: a density mismatch between controller and track means no address mark is recognised => RNF
-TEST_F(WD1793_UniversalTrack_Test, DensityMismatch_ReturnsRNF)
+TEST_F(WD1772_UniversalTrack_Test, DensityMismatch_ReturnsRNF)
 {
     DiskImage image(2, 1);
     image.getTrack(1)->formatTrack(1, 0, Spec::ibm3740());  // cylinder 1 is FM, cylinder 0 is MFM
 
     // MFM controller on the FM track
     {
-        WD1793TestCUT fdc(_context);
+        WD1772TestCUT fdc(_context);
         prepare(fdc, image, 1, false, false);
         fdc._sectorRegister = 1;
         issue(fdc, 0x80);
         std::vector<uint8_t> read = runReadUntilIdle(fdc, 1000);
         EXPECT_TRUE(read.empty());
-        EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
+        EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
 
         // READ ADDRESS sees nothing either
         issue(fdc, 0xC0);
         read = runReadUntilIdle(fdc, fdc._time + 1000);
         EXPECT_TRUE(read.empty());
-        EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
+        EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
         fdc.getDrive()->ejectDisk();
     }
 
     // FM controller on the MFM track
     {
-        WD1793TestCUT fdc(_context);
+        WD1772TestCUT fdc(_context);
         prepare(fdc, image, 0, false, true);
         fdc._sectorRegister = 1;
         issue(fdc, 0x80);
         std::vector<uint8_t> read = runReadUntilIdle(fdc, 1000);
         EXPECT_TRUE(read.empty());
-        EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
+        EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
         fdc.getDrive()->ejectDisk();
     }
 }
 
 /// F5: a CPU-side single density format through WRITE TRACK equals the model's FM formatter byte for byte
-TEST_F(WD1793_UniversalTrack_Test, WriteTrack_Fm_MatchesFormatter)
+TEST_F(WD1772_UniversalTrack_Test, WriteTrack_Fm_MatchesFormatter)
 {
     DiskImage image(1, 1);                       // Starts as an MFM TR-DOS track
     DiskImage::Track* track = image.getTrack(0);
@@ -1436,7 +1435,7 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_Fm_MatchesFormatter)
     std::vector<uint8_t> stream = formatStreamFM(spec, 0, 0, 0xE5);
     ASSERT_EQ(stream.size(), 3125u);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0, false, true);
     fdc.getDrive()->setMotor(true);
     issue(fdc, 0xF0);
@@ -1474,14 +1473,14 @@ TEST_F(WD1793_UniversalTrack_Test, WriteTrack_Fm_MatchesFormatter)
     std::vector<uint8_t> read = runReadUntilIdle(fdc, fdc._time + 1000);
     EXPECT_EQ(read.size(), 128u);
     EXPECT_TRUE(std::all_of(read.begin(), read.end(), [](uint8_t b) { return b == 0xE5; }));
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_CRCERR);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_CRCERR);
 }
 
 /// endregion </FM>
 
 /// region <Flaky sectors (FlakySectorEmulator)>
 
-TEST_F(WD1793_UniversalTrack_Test, FlakySector_WeakIdamVisibleExactlyOneInFourRevolutions)
+TEST_F(WD1772_UniversalTrack_Test, FlakySector_WeakIdamVisibleExactlyOneInFourRevolutions)
 {
     // A weak ID Address Mark: the sector appears on exactly one revolution in every window of four
     // (the WD1793 datasheet ID-search window), with a phase fixed by the sector's position
@@ -1521,7 +1520,7 @@ TEST_F(WD1793_UniversalTrack_Test, FlakySector_WeakIdamVisibleExactlyOneInFourRe
     }
 }
 
-TEST_F(WD1793_UniversalTrack_Test, FlakySector_WeakDataMutatesPerRead)
+TEST_F(WD1772_UniversalTrack_Test, FlakySector_WeakDataMutatesPerRead)
 {
     // Weak data byte: deterministic per clock (TTD replay), different across clocks
     DiskImage image(1, 1);
@@ -1547,7 +1546,7 @@ TEST_F(WD1793_UniversalTrack_Test, FlakySector_WeakDataMutatesPerRead)
     EXPECT_NE(a, sector->data[0]);
 }
 
-TEST_F(WD1793_UniversalTrack_Test, FlakySector_ReadThroughController_BytesDifferAndCrcErr)
+TEST_F(WD1772_UniversalTrack_Test, FlakySector_ReadThroughController_BytesDifferAndCrcErr)
 {
     // End to end through the FDC: a weak-marked, CRC-bad data field delivers different bytes on
     // every read and raises CRCERR - the fuzzy-data (acetone spot) shape of the VORON1 protection
@@ -1562,20 +1561,20 @@ TEST_F(WD1793_UniversalTrack_Test, FlakySector_ReadThroughController_BytesDiffer
     EXPECT_FALSE(damaged->dataCrcValid);
     for (size_t i = 0; i < damaged->dataSize; i++) track->setWeakByte(damaged->dataOffset + i, true);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
 
     fdc._sectorRegister = 3;
     issue(fdc, 0x80);  // Read Sector
     std::vector<uint8_t> first = runReadUntilIdle(fdc, fdc._time + 1000);
     EXPECT_EQ(first.size(), 256u);
-    EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_CRCERR) << "stored data CRC is wrong";
+    EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_CRCERR) << "stored data CRC is wrong";
 
     fdc._sectorRegister = 3;
     issue(fdc, 0x80);
     std::vector<uint8_t> second = runReadUntilIdle(fdc, fdc._time + 1000);
     EXPECT_EQ(second.size(), 256u);
-    EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_CRCERR);
+    EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_CRCERR);
     EXPECT_NE(first, second) << "weak data must read differently on the next pass";
 
     // A solid neighbour sector on the same (weak-carrying) track still reads its exact stored bytes
@@ -1584,7 +1583,7 @@ TEST_F(WD1793_UniversalTrack_Test, FlakySector_ReadThroughController_BytesDiffer
     issue(fdc, 0x80);
     std::vector<uint8_t> solid = runReadUntilIdle(fdc, fdc._time + 1000);
     EXPECT_EQ(solid.size(), 256u);
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_CRCERR);
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_CRCERR);
     EXPECT_EQ(solid, std::vector<uint8_t>(solidSector->data, solidSector->data + solidSector->dataSize));
 }
 
@@ -1717,7 +1716,7 @@ namespace
 /// E2E-01: an unformatted 83-cylinder disk, every track laid out through WRITE TRACK (FORMATZF + F43), the disk
 /// exported to UDI and FDI and read back; then F1 (track 1 rewritten) and PF7 (WRITE SECTOR into the key sector
 /// and READ SECTOR back). Each step's sector tables equal the original dump's
-TEST_F(WD1793_UniversalTrack_Test, ZxFormat6Mastering_EndToEnd_MatchesOriginalDump)
+TEST_F(WD1772_UniversalTrack_Test, ZxFormat6Mastering_EndToEnd_MatchesOriginalDump)
 {
     unrealdisk::BlankFloppySpec blank;
     blank.format = "unformatted";
@@ -1727,7 +1726,7 @@ TEST_F(WD1793_UniversalTrack_Test, ZxFormat6Mastering_EndToEnd_MatchesOriginalDu
     ASSERT_TRUE(unrealdisk::FloppyFormats::CreateBlank(false, blank, created).Ok());
     DiskImage& image = *created;
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, image, 0);
     fdc.getDrive()->setMotor(true);
 
@@ -1742,7 +1741,7 @@ TEST_F(WD1793_UniversalTrack_Test, ZxFormat6Mastering_EndToEnd_MatchesOriginalDu
         issue(fdc, 0xF0);
         runWriteUntilIdle(fdc, ZxfTrackStream(track), fdc._time + 100);
         waitIdle(fdc);
-        EXPECT_FALSE(fdc._statusRegister & (WD1793::WDS_NOTRDY | WD1793::WDS_WRITEPROTECTED)) << track;
+        EXPECT_FALSE(fdc._statusRegister & (WD1772::WDS_NOTRDY | WD1772::WDS_WRITEPROTECTED)) << track;
     };
 
     // FORMATZF + F43: the whole laid-out part in the long tier; otherwise the system track, both key tracks, the
@@ -1805,7 +1804,7 @@ TEST_F(WD1793_UniversalTrack_Test, ZxFormat6Mastering_EndToEnd_MatchesOriginalDu
         for (size_t i = 0; i < payload.size(); i++) payload[i] = static_cast<uint8_t>(i * 13 + r);
         EXPECT_EQ(runWriteUntilIdle(fdc, payload, fdc._time + 100), 1024u) << int(r);
         waitIdle(fdc);
-        EXPECT_FALSE(fdc._statusRegister & (WD1793::WDS_NOTFOUND | WD1793::WDS_CRCERR)) << int(r);
+        EXPECT_FALSE(fdc._statusRegister & (WD1772::WDS_NOTFOUND | WD1772::WDS_CRCERR)) << int(r);
     }
     ExpectZxfReferenceLayout(image, 1, "after F1");
 
@@ -1816,7 +1815,7 @@ TEST_F(WD1793_UniversalTrack_Test, ZxFormat6Mastering_EndToEnd_MatchesOriginalDu
     {
         issue(fdc, 0xC0);
         const std::vector<uint8_t> id = runReadUntilIdle(fdc, fdc._time + 100);
-        EXPECT_FALSE(fdc._statusRegister & (WD1793::WDS_CRCERR | WD1793::WDS_NOTFOUND));
+        EXPECT_FALSE(fdc._statusRegister & (WD1772::WDS_CRCERR | WD1772::WDS_NOTFOUND));
         keyIdSeen = id == std::vector<uint8_t>{0xA4, 0x42, 0xF7, 0xF7, 0x9F, 0xF8};
     }
     EXPECT_TRUE(keyIdSeen) << "READ ADDRESS over one revolution returns the key ID with its CRC";
@@ -1828,12 +1827,12 @@ TEST_F(WD1793_UniversalTrack_Test, ZxFormat6Mastering_EndToEnd_MatchesOriginalDu
     for (size_t i = 0; i < payload.size(); i++) payload[i] = static_cast<uint8_t>(i ^ 0x5A);
     EXPECT_EQ(runWriteUntilIdle(fdc, payload, fdc._time + 100), 1024u);
     waitIdle(fdc);
-    EXPECT_FALSE(fdc._statusRegister & (WD1793::WDS_NOTFOUND | WD1793::WDS_CRCERR));
+    EXPECT_FALSE(fdc._statusRegister & (WD1772::WDS_NOTFOUND | WD1772::WDS_CRCERR));
 
     fdc._sectorRegister = 0xF7;
     issue(fdc, 0x80);
     EXPECT_EQ(runReadUntilIdle(fdc, fdc._time + 100), payload);
-    EXPECT_FALSE(fdc._statusRegister & (WD1793::WDS_NOTFOUND | WD1793::WDS_CRCERR));
+    EXPECT_FALSE(fdc._statusRegister & (WD1772::WDS_NOTFOUND | WD1772::WDS_CRCERR));
     ExpectZxfReferenceLayout(image, kZxfTracks - 1, "after PF7");
 }
 

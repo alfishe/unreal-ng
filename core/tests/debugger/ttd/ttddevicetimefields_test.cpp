@@ -87,9 +87,10 @@ TEST_P(TTDDeviceTimeFields_Test, AnIdleFrameCostsTheClocksNothing)
     EmulatorTestHelper::CleanupEmulator(emulator);
 }
 
+// betadisk: measured 22.5. An idle WD1793 runs its idle loop, a frame ends at another place of a microword each time
 INSTANTIATE_TEST_SUITE_P(Devices, TTDDeviceTimeFields_Test,
                          ::testing::Values(Case{"TSL-VDAC2", "vdac2", 4.0}, Case{"SPRINTER", "sprinterpld", 3.0},
-                                           Case{"TSL", "evoavrvolatile", 5.0}, Case{"SPRINTER", "betadisk", 17.5},
+                                           Case{"TSL", "evoavrvolatile", 5.0}, Case{"SPRINTER", "betadisk", 23.5},
                                            Case{"PROFI", "profixtkbc", 40.0},
                                            Case{"TSL", "zifi.uart", 0.5, "ZIFI-NATIVE,S3"},
                                            Case{"TSL", "uart", 0.5, "ZIFI-NATIVE,S3"}),

@@ -124,9 +124,6 @@ void FloppyDiskWidget::updateDiskInfo()
     uint8_t status = fdc->getStatusRegister();
     bool busy = (status & WD1793::WDS_BUSY) != 0;
 
-    uint8_t beta128Status = fdc->getBeta128Status();
-    (void)beta128Status;
-
     FDD* drive = const_cast<WD1793*>(fdc)->getDrive();
     if (drive)
     {

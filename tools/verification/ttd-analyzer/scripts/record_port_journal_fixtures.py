@@ -29,13 +29,14 @@ its ZX-DMA is not isolated by the port journals, so the classic card is fitted.
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from record_fixtures import PROJECT_ROOT, EmulatorApi, run_frames  # noqa: E402
+from record_fixtures import DEFAULT_BASE_URL, PROJECT_ROOT, EmulatorApi, run_frames  # noqa: E402
 
 OUT_DIR = PROJECT_ROOT / "testdata/ttd/port-journals"
 SESSION_DIR = OUT_DIR / "engine"
@@ -77,13 +78,27 @@ def fit_classic_gs(api: EmulatorApi, base: str) -> str:
     return f"/emulator/{reply['restart']['emulatorId']}"
 
 
+# What only a live machine can add to an answer (its state at the hit, its port map), and the session advice of the API
+LIVE_ONLY = ("automation_session", "context")
+LIVE_ONLY_HIT = ("registers", "stack_top", "device", "tags", "what")
+
+
+def recorded_part(answer: Dict[str, Any]) -> Dict[str, Any]:
+    """The answer without what the file cannot know"""
+    part = {k: v for k, v in answer.items() if k not in LIVE_ONLY}
+    part["hits"] = [{k: v for k, v in hit.items() if k not in LIVE_ONLY_HIT} for hit in answer.get("hits", [])]
+    return part
+
+
 def ask(api: EmulatorApi, base: str, path: Path, queries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     answers = []
     for q in queries:
-        live = api.post(f"{base}/ttd/port-events", q)
-        from_file = api.post(f"{base}/ttd/port-events", dict(q, file=str(path)))
+        live = recorded_part(api.post(f"{base}/ttd/port-events", q))
+        from_file = recorded_part(api.post(f"{base}/ttd/port-events", dict(q, file=str(path))))
         if live != from_file:
-            raise SystemExit(f"{path.name} {q}: the file answered differently from the live session")
+            pairs = zip(live["hits"], from_file["hits"])
+            first = next((f"{a} != {b}" for a, b in pairs if a != b), "another number of hits or another summary")
+            raise SystemExit(f"{path.name} {q}: the file answered differently from the live session: {first}")
         answers.append({"query": q, "answer": live})
         print(f"  {json.dumps(q)}: {live['count']} hit(s)")
     return answers
@@ -125,6 +140,8 @@ def record_tape(api: EmulatorApi) -> Dict[str, Any]:
     base = f"/emulator/{emu}"
     try:
         base = fit_classic_gs(api, base)
+        # The ROM traps would load it at once: the fixture is for the EAR edges and the border of a real load
+        api._request("PUT", f"{base}/feature/fasttape", {"enabled": False})
         api.post(f"{base}/tape/load", {"path": str(PROJECT_ROOT / "testdata/loaders/tap/greenberet.tap")})
         run_frames(api, base, 150)  # the 128K menu is up
         api.post(f"{base}/ttd/start", {"journal": True})  # the write journal is on demand since D40
@@ -140,8 +157,11 @@ def record_tape(api: EmulatorApi) -> Dict[str, Any]:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Record the port-journal fixtures")
+    parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help=f"WebAPI base URL (default: {DEFAULT_BASE_URL})")
+    args = parser.parse_args()
     SESSION_DIR.mkdir(parents=True, exist_ok=True)
-    api = EmulatorApi(timeout=300.0)
+    api = EmulatorApi(args.base_url, timeout=300.0)
     fixtures = [record_dizzy(api), record_tape(api)]
     (OUT_DIR / "expected.json").write_text(json.dumps({"fixtures": fixtures}, indent=1) + "\n")
     print(f"wrote {OUT_DIR / 'expected.json'}")

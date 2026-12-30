@@ -193,22 +193,23 @@ namespace
         return 0;
     }
 
-    /// The machine's WD1793 with drive A selected, motor on, head on track 0
-    WD1793CUT* ReadyController(EmulatorContext* context)
+    /// The machine's WD1793 out of reset, the head loaded on track 0 of drive A; then a track command until it moves bytes
+    void RunTrackCommand(EmulatorContext* context, uint8_t command)
     {
-        WD1793CUT* fdc = reinterpret_cast<WD1793CUT*>(context->pBetaDisk);
-        fdc->_beta128Register = WD1793CUT::BETA128_COMMAND_BITS::BETA_CMD_RESET;
-        fdc->_drive = 0;
-        fdc->_selectedDrive = context->coreState.diskDrives[0];
-        fdc->wakeUp();
-        fdc->_time = 1000;
-        fdc->prolongFDDMotorRotation();
-        fdc->getDrive()->setMotor(true);
-        fdc->_headLoaded = true;  // READY on the Pentagon
-        fdc->_trackRegister = 0;
-        fdc->_selectedDrive->setTrack(0);
-        fdc->_sideUp = false;
-        return fdc;
+        WD1793* fdc = context->pBetaDisk;
+        const auto out = [&](uint16_t port, uint8_t value, uint64_t tstates) {
+            fdc->portDeviceOutMethod(port, value);
+            for (uint64_t t = 0; t < tstates; t += 100)
+            {
+                context->emulatorState.t_states += 100;
+                fdc->CatchUp();
+                if (fdc->IsDrq())
+                    fdc->portDeviceOutMethod(WD1793::PORT_7F, 0x4E);
+            }
+        };
+        out(WD1793::PORT_FF, 0x3C, 700'000);
+        out(WD1793::PORT_1F, 0x08, 700'000);
+        out(WD1793::PORT_1F, command, 1'000'000);  // past the index pulse
     }
 }
 
@@ -224,11 +225,7 @@ TEST(FloppyDriveSlot_Test, ReadTrackIsNoWriteAndWriteTrackIs)
         ASSERT_TRUE(emulator->CreateBlankDisk(0, Emulator::BlankDiskFormat::Trdos, 80, 2));
         const uint64_t before = SlotVersion(context, "fdd.a");
 
-        WD1793CUT* fdc = ReadyController(context);
-        if (write)
-            fdc->cmdWriteTrack(0);
-        else
-            fdc->cmdReadTrack(0);
+        RunTrackCommand(context, write ? 0xF0 : 0xE0);
 
         EXPECT_EQ(SlotVersion(context, "fdd.a"), before + (write ? 1 : 0)) << (write ? "WRITE TRACK" : "READ TRACK");
         EmulatorTestHelper::CleanupEmulator(emulator);

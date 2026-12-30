@@ -1,5 +1,5 @@
 #include "emulator/io/fdc/diskimage.h"
-#include "emulator/io/fdc/wd1793.h"
+#include "emulator/io/fdc/wd1772.h"
 
 #include <gtest/gtest.h>
 
@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "_helpers/testpathhelper.h"
-#include "_helpers/wd1793testcut.h"
+#include "_helpers/wd1772testcut.h"
 #include "common/modulelogger.h"
 #include "emulator/cpu/z80.h"
 #include "emulator/emulatorcontext.h"
@@ -55,10 +55,9 @@ protected:
         }
     }
 
-    void prepare(WD1793CUT& fdc, DiskImage& image, uint8_t track, bool sideUp)
+    void prepare(WD1772CUT& fdc, DiskImage& image, uint8_t track, bool sideUp)
     {
         fdc.getDrive()->insertDisk(&image);
-        fdc._beta128Register = WD1793CUT::BETA128_COMMAND_BITS::BETA_CMD_RESET;
         fdc._drive = 0;
         fdc.wakeUp();
         fdc._time = 1000;
@@ -68,27 +67,27 @@ protected:
         fdc._sideUp = sideUp;
     }
 
-    void issueReadSector(WD1793CUT& fdc, uint8_t command)
+    void issueReadSector(WD1772CUT& fdc, uint8_t command)
     {
-        WD1793CUT::WD_COMMANDS decoded = WD1793CUT::decodeWD93Command(command);
-        uint8_t value = WD1793CUT::getWD93CommandValue(decoded, command);
+        WD1772CUT::WD_COMMANDS decoded = WD1772CUT::decodeWD93Command(command);
+        uint8_t value = WD1772CUT::getWD93CommandValue(decoded, command);
         fdc._commandRegister = command;
         fdc._lastDecodedCmd = decoded;
         fdc.cmdReadSector(value);
     }
 
-    std::vector<uint8_t> runUntilIdle(WD1793CUT& fdc)
+    std::vector<uint8_t> runUntilIdle(WD1772CUT& fdc)
     {
         std::vector<uint8_t> bytes;
         for (size_t clk = 0; clk < TEST_DURATION_TSTATES; clk += TEST_INCREMENT_TSTATES)
         {
             fdc._time = clk;
             fdc.process();
-            if (fdc._beta128status & WD1793::DRQ)
+            if ((fdc.IsDrq() ? 1 : 0))
             {
                 bytes.push_back(fdc.readDataRegister());
             }
-            if (fdc._state == WD1793::S_IDLE)
+            if (fdc._state == WD1772::S_IDLE)
             {
                 break;
             }
@@ -118,15 +117,15 @@ TEST_F(UdiZvezdnoeDiag_Test, ReadSector_TrackReg4_Side1_Single)
     DiskImage* image = loader.getImage();
     ASSERT_NE(image, nullptr);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, *image, 4, true);
     fdc._sectorRegister = 1;
 
     issueReadSector(fdc, 0x80);  // READ SECTOR, no E, no multi
     std::vector<uint8_t> data = runUntilIdle(fdc);
 
-    EXPECT_EQ(fdc._statusRegister & WD1793::WDS_NOTFOUND, 0) << "RNF set - sector not matched";
-    EXPECT_EQ(fdc._statusRegister & WD1793::WDS_CRCERR, 0) << "CRC error";
+    EXPECT_EQ(fdc._statusRegister & WD1772::WDS_NOTFOUND, 0) << "RNF set - sector not matched";
+    EXPECT_EQ(fdc._statusRegister & WD1772::WDS_CRCERR, 0) << "CRC error";
     ASSERT_EQ(data.size(), 256u) << "one 256-byte sector expected";
     // Ground truth from independent scan: 80 00 00 80 00 00 80 ...
     EXPECT_EQ(data[0], 0x80);
@@ -147,7 +146,7 @@ TEST_F(UdiZvezdnoeDiag_Test, ReadSector_TrackReg9_Side1)
     DiskImage* image = loader.getImage();
     ASSERT_NE(image, nullptr);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, *image, 4, true);   // head physically on cylinder 4, side 1
     fdc._trackRegister = 9;          // ROM keeps the logical TR-DOS track here
     fdc._sectorRegister = 1;
@@ -155,7 +154,7 @@ TEST_F(UdiZvezdnoeDiag_Test, ReadSector_TrackReg9_Side1)
     issueReadSector(fdc, 0x80);
     std::vector<uint8_t> data = runUntilIdle(fdc);
 
-    bool rnf = fdc._statusRegister & WD1793::WDS_NOTFOUND;
+    bool rnf = fdc._statusRegister & WD1772::WDS_NOTFOUND;
     RecordProperty("rnf", rnf ? 1 : 0);
     RecordProperty("bytes", (int)data.size());
     std::cout << "  trackReg=9: RNF=" << (rnf ? "yes" : "no") << " bytes=" << data.size()
@@ -178,7 +177,7 @@ TEST_F(UdiZvezdnoeDiag_Test, DISABLED_ReadSector_Multi_WholeTrack_Side1)
     DiskImage* image = loader.getImage();
     ASSERT_NE(image, nullptr);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, *image, 4, true);
     fdc._sectorRegister = 1;
 
@@ -193,8 +192,8 @@ TEST_F(UdiZvezdnoeDiag_Test, DISABLED_ReadSector_Multi_WholeTrack_Side1)
                   << " expected 0x" << std::hex << (int)first[i + 1] << std::dec
                   << (data[i * 256] == first[i + 1] ? "" : "  <-- MISMATCH") << std::endl;
     }
-    std::cout << "  final status: RNF=" << ((fdc._statusRegister & WD1793::WDS_NOTFOUND) ? 1 : 0)
-              << " CRCERR=" << ((fdc._statusRegister & WD1793::WDS_CRCERR) ? 1 : 0)
+    std::cout << "  final status: RNF=" << ((fdc._statusRegister & WD1772::WDS_NOTFOUND) ? 1 : 0)
+              << " CRCERR=" << ((fdc._statusRegister & WD1772::WDS_CRCERR) ? 1 : 0)
               << " sectorReg=" << (int)fdc._sectorRegister << std::endl;
 
     EXPECT_EQ(data.size(), 16u * 256u) << "whole track = 16 sectors x 256, got " << data.size();
@@ -221,14 +220,14 @@ TEST_F(UdiZvezdnoeDiag_Test, ReadSector_TrackReg4_Side0_Control)
     DiskImage* image = loader.getImage();
     ASSERT_NE(image, nullptr);
 
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     prepare(fdc, *image, 4, false);
     fdc._sectorRegister = 1;
 
     issueReadSector(fdc, 0x80);
     std::vector<uint8_t> data = runUntilIdle(fdc);
 
-    EXPECT_EQ(fdc._statusRegister & WD1793::WDS_NOTFOUND, 0) << "RNF on side 0";
+    EXPECT_EQ(fdc._statusRegister & WD1772::WDS_NOTFOUND, 0) << "RNF on side 0";
     ASSERT_EQ(data.size(), 256u);
 
     delete image;

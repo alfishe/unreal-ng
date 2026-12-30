@@ -18,7 +18,7 @@
 #include "emulator/emulatorcontext.h"
 #include "emulator/emulatormanager.h"
 #include "emulator/memory/memory.h"
-#include "emulator/io/fdc/wd1793.h"
+#include "emulator/io/fdc/wd1772.h"
 #include "emulator/sound/chips/soundchip_ay8910.h"
 #include "emulator/sound/chips/soundchip_turbosound.h"
 #include "emulator/sound/chips/soundchip_turbosoundfm.h"
@@ -397,12 +397,12 @@ TEST(TTDDiffDeviceFields_Test, D8_AyRegistersAndCounters)
     EXPECT_EQ(one.countersChanged, 2u) << "counted past the limit too";
 }
 
-/// D9: the disk controller: the registers, a drive's track, the clocks as counters (its declared time fields)
+/// D9: a disk controller (the +D's): the registers, a drive's track, the clocks as counters (its declared time fields)
 TEST(TTDDiffDeviceFields_Test, D9_DiskControllerAndItsDrives)
 {
     ttd::TTDStateFieldList layout;
-    WD1793::TTDFields(layout, "", 0);
-    std::vector<uint8_t> a(WD1793::kTtdStateSize, 0);
+    WD1772::TTDFields(layout, "", 0);
+    std::vector<uint8_t> a(WD1772::kTtdStateSize, 0);
     std::vector<uint8_t> b = a;
     b[1] = 5;                  // track
     b[4] = 0x80;               // status
@@ -575,8 +575,8 @@ TEST_F(TTDDiffMoments_Test, D13_LayoutsCoverTheirBlobs)
     SoundChip_AY8910::TTDFields(ay, "", 0);
     ExpectCovers(ay, 73, {}, "AY");
     ttd::TTDStateFieldList wd;
-    WD1793::TTDFields(wd, "", 0);
-    ExpectCovers(wd, WD1793::kTtdStateSize, {{22, 8}, {30, 8}, {114, 8}}, "WD1793");
+    WD1772::TTDFields(wd, "", 0);
+    ExpectCovers(wd, WD1772::kTtdStateSize, {{22, 8}, {30, 8}, {114, 8}}, "WD1772");
 
     // The sound devices as a machine builds them: TurboSound (two AYs), the TSFM (two YM2203), the Covox
     _emulator = EmulatorManager::GetInstance()->CreateEmulatorWithModel("ttd-diff-layouts", _model, LoggerLevel::LogNone);

@@ -33,7 +33,6 @@
 #include "debugger/ttd/ttdperipheralregistry.h"
 #include "debugger/ttd/ttdportsearch.h"
 #include "emulator/state/devicestate.h"
-#include "debugger/ttd/ttdwd1793context.h"
 #include "emulator/cpu/core.h"
 #include "emulator/cpu/z80.h"
 #include "emulator/emulator.h"

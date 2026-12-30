@@ -49,7 +49,6 @@ constexpr const char* const kNetwork = "network";
 constexpr const char* const kContention = "contention";
 constexpr const char* const kTTDRestart = "ttdrestart";
 constexpr const char* const kEsxDos = "esxdos";
-constexpr const char* const kFdcMicrocode = "fdcmicrocode";
 constexpr const char* const kEspJit = "esp_jit";
 constexpr const char* const kLowLatency = "lowlatency";
 constexpr const char* const kSectionTimer = "sectiontimer";
@@ -82,7 +81,6 @@ constexpr const char* const kNetworkAlias = "net";
 constexpr const char* const kContentionAlias = "cont";
 constexpr const char* const kTTDRestartAlias = "ttdre";
 constexpr const char* const kEsxDosAlias = "esx";
-constexpr const char* const kFdcMicrocodeAlias = "fdcmc";
 constexpr const char* const kEspJitAlias = "jit";
 constexpr const char* const kLowLatencyAlias = "ll";
 constexpr const char* const kSectionTimerAlias = "st";
@@ -157,10 +155,6 @@ constexpr const char* const kEsxDosDesc =
     "calls #80 and up: files, directories, the file map and stream, the date) against the FAT volume of SD card 0, so "
     "a program that uses it runs without NextZXOS. Off: RST $08 runs the ROM as on the board. Cannot change while the "
     "machine is bound to a TTD timeline or an RZX recording plays.";
-
-constexpr const char* const kFdcMicrocodeDesc =
-    "WD1793 (Beta 128) on the chip's own microprogram, equal to the reverse engineered die cycle by cycle. Off: the "
-    "state machine. A switch drops a command in flight. Cannot change while the machine is bound to a TTD timeline or an RZX recording plays.";
 
 constexpr const char* const kLowLatencyDesc =
     "Low latency: each frame is shown as soon as it is made, not when its sound is heard, and the sound path is "

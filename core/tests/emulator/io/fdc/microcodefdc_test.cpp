@@ -17,7 +17,7 @@
 #include "emulator/io/fdc/wd1793.h"
 #include "emulator/memory/memory.h"
 
-/// The WD1793 on the chip's own microprogram (feature `fdcmicrocode`) in a Pentagon, through its ports. The host here
+/// The WD1793 in a Pentagon, through its ports. The host here
 /// spends the time a Z80 does: the chip takes a written register at the end of a microword (16 us), so accesses with no
 /// time between them are lost, as on the board
 class MicrocodeFdc_Test : public ::testing::Test
@@ -38,8 +38,6 @@ protected:
         ASSERT_NE(_emulator, nullptr);
         _context = _emulator->GetContext();
         _fdc = _context->pBetaDisk;
-        ASSERT_TRUE(_context->pFeatureManager->setFeature(Features::kFdcMicrocode, true));
-        ASSERT_NE(_fdc->Microcode(), nullptr);
 
         _disk = std::make_unique<DiskImage>(MAX_CYLINDERS, MAX_SIDES);
         for (uint8_t cylinder = 0; cylinder < 4; cylinder++)
@@ -356,14 +354,14 @@ TEST_F(MicrocodeFdc_Test, TurboStepsAndTheFirstByteEndsThem)
         const uint64_t start = _context->emulatorState.t_states;
         RunCommand(0x1B);  // SEEK, 30 ms a step, no verify
         took[turbo] = _context->emulatorState.t_states - start;
-        EXPECT_EQ(_fdc->Microcode()->Lines().clkPeriod, turbo ? 14 : 28);
+        EXPECT_EQ(_fdc->Chip().Lines().clkPeriod, turbo ? 14 : 28);
         RunCommand(0x1C);  // the verify at 2 MHz reads the disk
         EXPECT_EQ(Status() & WD1793::WDS_SEEKERR, 0);
         Out(WD1793::PORT_5F, 3);
         const std::vector<uint8_t> data = RunCommand(0x80);
         EXPECT_EQ(Status(), 0);
         EXPECT_EQ(std::count(data.begin(), data.end(), Fill(3, 0, 2)), 256);
-        EXPECT_EQ(_fdc->Microcode()->Lines().clkPeriod, 28) << "back at the first byte";
+        EXPECT_EQ(_fdc->Chip().Lines().clkPeriod, 28) << "back at the first byte";
     }
     EXPECT_NEAR(static_cast<double>(took[1]), static_cast<double>(took[0]) / 2, 5.0 * MS);
 }
@@ -402,9 +400,8 @@ TEST_F(MicrocodeFdc_Test, ARestoredChipGoesOnWithTheTransfer)
     In(WD1793::PORT_1F);
     Out(WD1793::PORT_1F, 0x80);
     Pass(150 * MS);
-    std::vector<uint8_t> controller(_fdc->TTDStateSize()), chip(MicrocodeFdc::StateSize());
-    _fdc->TTDSaveState(controller.data());
-    _fdc->Microcode()->SaveState(chip.data());
+    std::vector<uint8_t> state(_fdc->TTDStateSize());
+    _fdc->TTDSaveState(state.data());
     const uint64_t saved = _context->emulatorState.t_states;
 
     const std::vector<uint8_t> first = Transfer();
@@ -413,30 +410,24 @@ TEST_F(MicrocodeFdc_Test, ARestoredChipGoesOnWithTheTransfer)
     Seek(3);
 
     _context->emulatorState.t_states = saved;
-    _fdc->TTDLoadState(controller.data());
-    ASSERT_TRUE(_fdc->Microcode()->LoadState(chip.data()));
+    _fdc->TTDLoadState(state.data());
     EXPECT_EQ(_fdc->getDrive()->getTrack(), 0);
     EXPECT_EQ(Transfer(), first);
     EXPECT_EQ(_context->emulatorState.t_states, took);
     EXPECT_EQ(Status(), status);
-    std::vector<uint8_t> again(MicrocodeFdc::StateSize());
-    chip[0] = 99;
-    EXPECT_FALSE(_fdc->Microcode()->LoadState(chip.data())) << "bytes of another version";
 }
 
 /// How often the emulator looks at the chip changes nothing: it is brought up to the time in one step or in many
 TEST_F(MicrocodeFdc_Test, LookingAtItChangesNothing)
 {
-    std::vector<uint8_t> controller(_fdc->TTDStateSize()), chip(MicrocodeFdc::StateSize());
-    _fdc->TTDSaveState(controller.data());
-    _fdc->Microcode()->SaveState(chip.data());
+    std::vector<uint8_t> state(_fdc->TTDStateSize());
+    _fdc->TTDSaveState(state.data());
     const uint64_t saved = _context->emulatorState.t_states;
     std::vector<uint8_t> ends[2];
     for (int run = 0; run < 2; run++)
     {
         _context->emulatorState.t_states = saved;
-        _fdc->TTDLoadState(controller.data());
-        _fdc->Microcode()->LoadState(chip.data());
+        _fdc->TTDLoadState(state.data());
         Out(WD1793::PORT_7F, 3);
         Out(WD1793::PORT_1F, 0x1C);
         for (int i = 0; i < 100'000; i++)
@@ -444,18 +435,18 @@ TEST_F(MicrocodeFdc_Test, LookingAtItChangesNothing)
             Pass(10);
             if (run)
             {
-                _fdc->process();
+                _fdc->CatchUp();
                 _fdc->PeekRegister(0);
             }
         }
-        _fdc->process();
-        ends[run].resize(MicrocodeFdc::StateSize());
-        _fdc->Microcode()->SaveState(ends[run].data());
+        _fdc->CatchUp();
+        ends[run].resize(_fdc->TTDStateSize());
+        _fdc->TTDSaveState(ends[run].data());
     }
     EXPECT_EQ(ends[0], ends[1]);
 }
 
-/// A recording holds the chip: every frame replays exactly while a sector is read, and the engine cannot change under it
+/// A recording holds the chip: every frame replays exactly while a sector is read
 TEST_F(MicrocodeFdc_Test, ARecordingReplaysExactlyDuringARead)
 {
     FeatureManager& features = *_context->pFeatureManager;
@@ -468,15 +459,13 @@ TEST_F(MicrocodeFdc_Test, ARecordingReplaysExactlyDuringARead)
     _fdc->getDrive()->ejectDisk();
     _emulator->EnableTurboMode();
     ASSERT_TRUE(_emulator->AutostartDisk(TestPathHelper::GetTestDataPath("loaders/trd/EyeAche.trd")).started);
-    const auto reading = [this] { return _fdc->Microcode()->Chip().busy && (_fdc->getCommandRegister() & 0xE0) == 0x80; };
+    const auto reading = [this] { return _fdc->Chip().Chip().busy && (_fdc->getCommandRegister() & 0xE0) == 0x80; };
     EmulatorTestHelper::RunUntil(_emulator, reading, 400, 1);
     ASSERT_TRUE(reading());
 
     ttd::TimeTravelController* ttd = _context->pTimeTravelController;
     ASSERT_NE(ttd, nullptr);
     ASSERT_TRUE(ttd->StartRecording());
-    EXPECT_FALSE(features.setFeature(Features::kFdcMicrocode, false));
-    EXPECT_NE(_fdc->Microcode(), nullptr);
     _emulator->RunNFrames(12, /*skipBreakpoints=*/true);
     ttd->StopRecording();
     const ttd::TTDReplayCheckResult check = ttd->QueryReplayCheck({});
@@ -484,32 +473,6 @@ TEST_F(MicrocodeFdc_Test, ARecordingReplaysExactlyDuringARead)
     EXPECT_GT(check.checked, 6u);
     EXPECT_EQ(check.matched, check.checked);
     EXPECT_EQ(check.diverged, 0u) << ttd::TTDReplayCheckText(check);
-
-    // The stopped session outlives the engine it was recorded with: a seek says that the configuration differs
-    const uint64_t first = ttd->GetSessionInfo().sessionStartFrame;
-    ASSERT_TRUE(ttd->SeekTo({first + 2, 0}));
-    EXPECT_FALSE(features.setFeature(Features::kFdcMicrocode, false)) << "in history";
-    ttd->EndSession("test");
-    EXPECT_TRUE(features.setFeature(Features::kFdcMicrocode, false));
-}
-
-/// Switched off after the recording stopped, the engine is gone while the session still names its device
-TEST_F(MicrocodeFdc_Test, AStoppedRecordingOutlivesTheEngine)
-{
-    FeatureManager& features = *_context->pFeatureManager;
-    features.setFeature(Features::kDebugMode, true);
-    features.setFeature(Features::kTimeTravel, true);
-    _context->pMemory->UpdateFeatureCache();
-    ttd::TimeTravelController* ttd = _context->pTimeTravelController;
-    ASSERT_TRUE(ttd->StartRecording());
-    _emulator->RunNFrames(4, /*skipBreakpoints=*/true);
-    ttd->StopRecording();
-    ASSERT_TRUE(features.setFeature(Features::kFdcMicrocode, false));
-    ttd->SeekTo({ttd->GetSessionInfo().sessionStartFrame + 1, 0});
-    const std::vector<ttd::TTDRestoreIssue>& issues = ttd->LastEngineCheck().issues;
-    EXPECT_TRUE(std::any_of(issues.begin(), issues.end(), [](const ttd::TTDRestoreIssue& issue) {
-        return issue.kind == ttd::TTDRestoreIssueKind::ConfigurationDiffers && issue.detail.rfind("fdc.microcode", 0) == 0;
-    })) << ttd->LastEngineCheck().message;
 }
 
 /// Fast disk: a program that looks while the chip works is taken to the end of the wait. The bytes are the same
@@ -555,7 +518,7 @@ TEST_F(MicrocodeFdc_Test, FastDiskSkipsTheWaits)
     Pass(100);
     In(WD1793::PORT_FF);
     EXPECT_NE(Status() & WD1793::WDS_BUSY, 0);
-    EXPECT_FALSE(_fdc->Microcode()->Waiting());
+    EXPECT_FALSE(_fdc->Chip().Waiting());
 }
 
 /// A program looks at the status once after the command and then waits for INTRQ. The read of the status releases INTRQ,
@@ -607,10 +570,10 @@ TEST_F(MicrocodeFdc_Test, FastDiskGoesToTheEndOfALongSeekAndNoFurther)
     EXPECT_EQ(_fdc->getDrive()->getTrack(), 60);
 
     Status();
-    const vg93::Time before = _fdc->Microcode()->Chip().now;
+    const vg93::Time before = _fdc->Chip().Chip().now;
     Out(WD1793::PORT_1F, 0x18);  // already there: over in a fraction of a millisecond
     EXPECT_NE(In(WD1793::PORT_FF) & 0x80, 0);
-    EXPECT_LT(_fdc->Microcode()->Chip().now - before, 28u * 2000);
+    EXPECT_LT(_fdc->Chip().Chip().now - before, 28u * 2000);
 }
 
 /// TR-DOS at 7 MHz writes the command 24 T after the sector. The die may still hold the sector in its input latch, and the
@@ -656,7 +619,6 @@ TEST(MicrocodeFdcMachines_Test, TheSprinterAndTheProfiLoseNoRegisterWrite)
         ASSERT_NE(emulator, nullptr) << model;
         EmulatorContext* context = emulator->GetContext();
         ASSERT_TRUE(context->pFeatureManager->setFeature(Features::kFastDisk, false));
-        ASSERT_TRUE(context->pFeatureManager->setFeature(Features::kFdcMicrocode, true));
         WD1793* fdc = context->pBetaDisk;
         fdc->portDeviceOutMethod(WD1793::PORT_FF, 0x3C);
         const auto pass = [&](unsigned tstates) { context->emulatorState.t_states += tstates; };
@@ -687,7 +649,6 @@ TEST(MicrocodeFdcMachines_Test, TheZxEvolutionBootsADiskWithFastDisk)
     Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator("ATM3", LoggerLevel::LogError);
     ASSERT_NE(emulator, nullptr);
     EmulatorContext* context = emulator->GetContext();
-    ASSERT_TRUE(context->pFeatureManager->setFeature(Features::kFdcMicrocode, true));
     emulator->EnableTurboMode();
     ASSERT_TRUE(emulator->AutostartDisk(TestPathHelper::GetTestDataPath("loaders/trd/EyeAche.trd")).started);
     EmulatorTestHelper::RunUntil(emulator, [&] {
@@ -697,25 +658,4 @@ TEST(MicrocodeFdcMachines_Test, TheZxEvolutionBootsADiskWithFastDisk)
     EXPECT_NE(context->emulatorState.flags & CF_TRDOS, 0u);
     EmulatorTestHelper::CleanupEmulator(emulator);
     MessageCenter::DisposeDefaultMessageCenter();
-}
-
-/// The switch hands the registers over in both directions, and the class keeps its interface
-TEST_F(MicrocodeFdc_Test, TheSwitchKeepsTheRegisters)
-{
-    Seek(3);
-    Out(WD1793::PORT_5F, 0x42);
-    EXPECT_TRUE(_fdc->getDrive()->getMotor()) << "HLD is the motor";
-    ASSERT_TRUE(_context->pFeatureManager->setFeature(Features::kFdcMicrocode, false));
-    EXPECT_EQ(_fdc->Microcode(), nullptr);
-    EXPECT_EQ(_fdc->getTrackRegister(), 3);
-    EXPECT_EQ(_fdc->getSectorRegister(), 0x42);
-    EXPECT_EQ(_fdc->getBeta128Register(), 0x3C);
-
-    ASSERT_TRUE(_context->pFeatureManager->setFeature(Features::kFdcMicrocode, true));
-    Pass(1000);
-    EXPECT_EQ(In(WD1793::PORT_3F), 3);
-    EXPECT_EQ(In(WD1793::PORT_5F), 0x42);
-    Out(WD1793::PORT_5F, 1);
-    RunCommand(0x18);
-    EXPECT_EQ(RunCommand(0x80).size(), 256u);
 }

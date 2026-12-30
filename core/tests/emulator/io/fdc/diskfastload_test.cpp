@@ -196,7 +196,7 @@ protected:
         for (int i = 0; i < 2'000'000 && _z80->pc != 0xC000; i++)
         {
             _z80->Z80Step();
-            _context->pBetaDisk->process();
+            _context->pBetaDisk->CatchUp();
             AdvanceFrameIfNeeded();
             if (fast && i < 30) printf("DBG i=%d pc=%04X hl=%04X b=%02X sp=%04X ff=%02X\n", i, _z80->pc, _z80->hl, _z80->b, _z80->sp, fdc->portDeviceInMethod(0xFF));
         }
@@ -211,12 +211,12 @@ protected:
     {
         // Advance emulated time without executing code. BUSY shows 16 us after the command
         _z80->t += 64;
-        fdc->process();
+        fdc->CatchUp();
         AdvanceFrameIfNeeded();
         for (int i = 0; i < 2'000'000 && (fdc->portDeviceInMethod(0x1F) & 0x01); i++)
         {
             _z80->t += 16;
-            fdc->process();
+            fdc->CatchUp();
             AdvanceFrameIfNeeded();
         }
     }

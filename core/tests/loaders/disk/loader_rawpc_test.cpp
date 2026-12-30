@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "_helpers/testpathhelper.h"
-#include "_helpers/wd1793testcut.h"
+#include "_helpers/wd1793rig.h"
 #include "common/filehelper.h"
 #include "emulator/cpu/core.h"
 #include "emulator/cpu/z80.h"
@@ -79,7 +79,6 @@ namespace
 class LoaderRawPcFloppy_Test : public ::testing::Test
 {
 protected:
-    static constexpr size_t kRotation = WD1793::DISK_ROTATION_PERIOD_TSTATES;  // 700 000 T = 200 ms
 
     EmulatorContext* _context = nullptr;
     CoreCUT* _core = nullptr;
@@ -171,75 +170,29 @@ protected:
         EXPECT_FALSE(image->isDirty()) << "a successful save marks the disk clean";
     }
 
-    /// Drive A, motor on, head and track register on the cylinder, MFM, the given side
-    static void Prepare(WD1793CUT& fdc, DiskImage* image, uint8_t cylinder, uint8_t side)
-    {
-        fdc.getDrive()->insertDisk(image);
-        fdc._beta128Register = WD1793CUT::BETA128_COMMAND_BITS::BETA_CMD_RESET;  // MFM (DENSITY bit clear)
-        fdc._drive = 0;
-        fdc.wakeUp();
-        fdc._time = 1000;
-        fdc._lastTime = 1000;
-        fdc.prolongFDDMotorRotation();
-        fdc.getDrive()->setMotor(true);
-        fdc._trackRegister = cylinder;
-        fdc._selectedDrive->setTrack(cylinder);
-        fdc._sideUp = side != 0;
-    }
-
-    static void SetHighDensity(WD1793CUT& fdc)
+    static void SetHighDensity(WD1793& fdc)
     {
         fdc.SetClockPolicy(FdcClockPolicy::Latched);
         ASSERT_TRUE(fdc.SetLatchedClock(FdcClock::Clock2MHz, FdcDataRate::Rate500Kbps));
     }
 
-    /// READ SECTOR (multiple, command #90) from sector 1: collects `bytes` data bytes, i.e. the whole track in
-    /// about one revolution. Stops as soon as they are in (the command would go on to look for sector N + 1)
-    static std::vector<uint8_t> ReadWholeTrack(WD1793CUT& fdc, size_t bytes)
+    /// READ SECTOR (multiple) from sector 1: the whole track in about one revolution. Stops as soon as `bytes` are in (the
+    /// command would go on to look for sector N + 1)
+    static std::vector<uint8_t> ReadWholeTrack(WD1793Rig& rig, size_t bytes)
     {
-        fdc._sectorRegister = 1;
-        fdc._commandRegister = 0x90;
-        fdc._lastDecodedCmd = WD1793::WD_CMD_READ_SECTOR;
-        fdc._statusRegister |= WD1793::WDS_BUSY;
-        fdc.cmdReadSector(WD1793CUT::getWD93CommandValue(WD1793::WD_CMD_READ_SECTOR, 0x90));
-
-        std::vector<uint8_t> read;
-        const size_t start = fdc._time;
-        for (size_t clk = start + 8; clk < start + kRotation * 3 && read.size() < bytes; clk += 8)
-        {
-            fdc._time = clk;
-            fdc.process();
-            if (fdc._beta128status & WD1793::DRQ)
-                read.push_back(fdc.readDataRegister());
-            if (fdc._state == WD1793::S_IDLE)
-                break;
-        }
-        EXPECT_FALSE(fdc._statusRegister & (WD1793::WDS_NOTFOUND | WD1793::WDS_CRCERR | WD1793::WDS_LOSTDATA));
+        rig.Out(WD1793::PORT_5F, 1);
+        std::vector<uint8_t> read = rig.Command(0x90, bytes);
+        EXPECT_EQ(rig.fdc.PeekRegister(0) & (WD1793::WDS_NOTFOUND | WD1793::WDS_CRCERR | WD1793::WDS_LOSTDATA), 0);
         return read;
     }
 
-    /// READ SECTOR (single) of one sector; returns its data (empty on Record Not Found)
-    static std::vector<uint8_t> ReadOneSector(WD1793CUT& fdc, uint8_t number, uint8_t* status = nullptr)
+    /// READ SECTOR (single) of one sector; its data (empty on Record Not Found)
+    static std::vector<uint8_t> ReadOneSector(WD1793Rig& rig, uint8_t number, uint8_t* status = nullptr)
     {
-        fdc._sectorRegister = number;
-        fdc._commandRegister = 0x80;
-        fdc._lastDecodedCmd = WD1793::WD_CMD_READ_SECTOR;
-        fdc._statusRegister |= WD1793::WDS_BUSY;
-        fdc.cmdReadSector(0x00);
-
-        std::vector<uint8_t> read;
-        const size_t start = fdc._time;
-        for (size_t clk = start + 8; clk < start + kRotation * 7; clk += (read.empty() ? 256 : 8))
-        {
-            fdc._time = clk;
-            fdc.process();
-            if (fdc._beta128status & WD1793::DRQ)
-                read.push_back(fdc.readDataRegister());
-            if (fdc._state == WD1793::S_IDLE)
-                break;
-        }
-        EXPECT_EQ(fdc._state, WD1793::S_IDLE) << "READ SECTOR did not finish";
-        if (status) *status = fdc._statusRegister;
+        rig.Out(WD1793::PORT_5F, number);
+        std::vector<uint8_t> read = rig.Command(0x80);
+        if (status)
+            *status = rig.fdc.PeekRegister(0);
         return read;
     }
 };
@@ -345,12 +298,12 @@ TEST_F(LoaderRawPcFloppy_Test, Wd1793ReadsTheDDImageAt250Kbps)
 
     for (const auto& [cylinder, side] : {std::pair<uint8_t, uint8_t>{0, 0}, std::pair<uint8_t, uint8_t>{79, 1}})
     {
-        WD1793TestCUT fdc(_context);
-        Prepare(fdc, image, cylinder, side);
-        ASSERT_EQ(fdc.GetDataRate(), FdcDataRate::Rate250Kbps);
-        const std::vector<uint8_t> read = ReadWholeTrack(fdc, 9 * kSector);
+        WD1793Rig rig(_context);
+        rig.Prepare(image, cylinder, side);
+        ASSERT_EQ(rig.fdc.GetDataRate(), FdcDataRate::Rate250Kbps);
+        const std::vector<uint8_t> read = ReadWholeTrack(rig, 9 * kSector);
         EXPECT_EQ(read, ExpectedTrack(cylinder, side, 9)) << "cyl " << int(cylinder) << " side " << int(side);
-        fdc.getDrive()->ejectDisk();
+        rig.fdc.getDrive()->ejectDisk();
     }
     delete image;
 }
@@ -364,23 +317,23 @@ TEST_F(LoaderRawPcFloppy_Test, Wd1793ReadsTheHDImageOnlyAt500Kbps)
     ASSERT_NE(image, nullptr);
 
     {
-        WD1793TestCUT fdc(_context);
-        Prepare(fdc, image, 0, 0);
+        WD1793Rig rig(_context);
+        rig.Prepare(image, 0, 0);
         uint8_t status = 0;
-        const std::vector<uint8_t> read = ReadOneSector(fdc, 1, &status);
+        const std::vector<uint8_t> read = ReadOneSector(rig, 1, &status);
         EXPECT_TRUE(read.empty());
         EXPECT_TRUE(status & WD1793::WDS_NOTFOUND) << "an HD track at the DD rate shows no address mark";
-        fdc.getDrive()->ejectDisk();
+        rig.fdc.getDrive()->ejectDisk();
     }
 
     for (const auto& [cylinder, side] : {std::pair<uint8_t, uint8_t>{0, 0}, std::pair<uint8_t, uint8_t>{79, 1}})
     {
-        WD1793TestCUT fdc(_context);
-        Prepare(fdc, image, cylinder, side);
-        SetHighDensity(fdc);
-        const std::vector<uint8_t> read = ReadWholeTrack(fdc, 18 * kSector);
+        WD1793Rig rig(_context);
+        rig.Prepare(image, cylinder, side);
+        SetHighDensity(rig.fdc);
+        const std::vector<uint8_t> read = ReadWholeTrack(rig, 18 * kSector);
         EXPECT_EQ(read, ExpectedTrack(cylinder, side, 18)) << "cyl " << int(cylinder) << " side " << int(side);
-        fdc.getDrive()->ejectDisk();
+        rig.fdc.getDrive()->ejectDisk();
     }
     delete image;
 }
@@ -411,11 +364,11 @@ TEST_F(LoaderRawPcFloppy_Test, Wd1793ReadsAFat12BootSector)
 
     DiskImage* image = Parse(dump);
     ASSERT_NE(image, nullptr);
-    WD1793TestCUT fdc(_context);
-    Prepare(fdc, image, 0, 0);
-    SetHighDensity(fdc);
+    WD1793Rig rig(_context);
+    rig.Prepare(image, 0, 0);
+    SetHighDensity(rig.fdc);
     uint8_t status = 0;
-    const std::vector<uint8_t> read = ReadOneSector(fdc, 1, &status);
+    const std::vector<uint8_t> read = ReadOneSector(rig, 1, &status);
     ASSERT_EQ(read.size(), kSector);
     EXPECT_FALSE(status & (WD1793::WDS_NOTFOUND | WD1793::WDS_CRCERR));
     EXPECT_EQ(std::string(read.begin() + 3, read.begin() + 11), "DSS 1.60");
@@ -425,7 +378,7 @@ TEST_F(LoaderRawPcFloppy_Test, Wd1793ReadsAFat12BootSector)
     EXPECT_EQ(read[26] | (read[27] << 8), 2);
     EXPECT_EQ(read[510], 0x55);
     EXPECT_EQ(read[511], 0xAA);
-    fdc.getDrive()->ejectDisk();
+    rig.fdc.getDrive()->ejectDisk();
     delete image;
 }
 
@@ -470,11 +423,11 @@ protected:
         const uint8_t side = static_cast<uint8_t>((lba / kSectorsPerTrack) % kHeads);
         const uint8_t number = static_cast<uint8_t>(lba % kSectorsPerTrack + 1);
 
-        WD1793TestCUT fdc(_context);
-        Prepare(fdc, _image.get(), cylinder, side);
-        SetHighDensity(fdc);
-        std::vector<uint8_t> read = ReadOneSector(fdc, number, status);
-        fdc.getDrive()->ejectDisk();
+        WD1793Rig rig(_context);
+        rig.Prepare(_image.get(), cylinder, side);
+        SetHighDensity(rig.fdc);
+        std::vector<uint8_t> read = ReadOneSector(rig, number, status);
+        rig.fdc.getDrive()->ejectDisk();
         return read;
     }
 
@@ -568,14 +521,14 @@ TEST_F(LoaderRawPcFloppyDss_Test, Wd1793FindsNoRecordOnTheRealImageAt250Kbps)
     if (!LoadDssFloppy())
         GTEST_SKIP() << "testdata/machines/sprinter/dss_1_62_92.img is missing (see testdata/machines/sprinter/README.md)";
 
-    WD1793TestCUT fdc(_context);
-    Prepare(fdc, _image.get(), 0, 0);
-    ASSERT_EQ(fdc.GetDataRate(), FdcDataRate::Rate250Kbps);
+    WD1793Rig rig(_context);
+    rig.Prepare(_image.get(), 0, 0);
+    ASSERT_EQ(rig.fdc.GetDataRate(), FdcDataRate::Rate250Kbps);
     uint8_t status = 0;
-    const std::vector<uint8_t> read = ReadOneSector(fdc, 1, &status);
+    const std::vector<uint8_t> read = ReadOneSector(rig, 1, &status);
     EXPECT_TRUE(read.empty());
     EXPECT_TRUE(status & WD1793::WDS_NOTFOUND) << "an HD track at the DD rate shows no address mark";
-    fdc.getDrive()->ejectDisk();
+    rig.fdc.getDrive()->ejectDisk();
 }
 
 /// endregion </Real DSS boot floppy>

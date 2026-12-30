@@ -5,6 +5,7 @@
 #include <algorithm>
 #include "emulator/emulator.h"
 #include "emulator/io/fdc/wd1793.h"
+#include "emulator/io/fdc/wd1772.h"
 #include "emulator/mainloop.h"
 
 #include "common/modulelogger.h"

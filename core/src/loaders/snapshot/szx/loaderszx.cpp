@@ -444,7 +444,7 @@ bool LoaderSZX::CommitImage(EmulatorContext* context, const snapshot::Image& ima
         if (context->pBetaDisk)
         {
             const Beta128& b = *stage.beta;
-            context->pBetaDisk->RestoreSnapshotRegisters(b.system, b.track, b.sector, b.data, b.status,
+            context->pBetaDisk->RestoreSnapshotRegisters(b.system, b.track, b.sector, b.data,
                                                          !(b.flags & kBetaSeekLower));
             report.Add("B128", Outcome::Approximated, "registers and paging; a command in flight is not in the format");
         }

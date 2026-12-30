@@ -35,6 +35,7 @@ class Atm2IoEsp;
 class ZiFi;
 class MainLoop;
 class Memory;
+class WD1772;
 class WD1793;
 class UPD765;
 class IdeController;
@@ -190,14 +191,14 @@ public:
     // BDI - Beta Disk Interface controller instance
     WD1793* pBetaDisk = nullptr;
 
-    // Floppy controllers of edge-connector cards (MGT +D: a WD1772), stepped like pBetaDisk. A card adds its controller
+    // Floppy controllers of edge-connector cards (MGT +D: a WD1772), stepped after every instruction. A card adds its controller
     // when it attaches and removes it before it is deleted; cardFdcCount == 0 on every machine without such a card.
     // MainLoop::OnCPUStep steps them only while one of them is awake (RefreshCardFdcWork): a machine without one, or
     // with an idle card (asleep), pays a flag test
     static constexpr size_t kMaxCardFdcs = 2;
-    WD1793* cardFdcs[kMaxCardFdcs] = {};
+    WD1772* cardFdcs[kMaxCardFdcs] = {};
     size_t cardFdcCount = 0;
-    bool AddCardFdc(WD1793* fdc)
+    bool AddCardFdc(WD1772* fdc)
     {
         if (!fdc || cardFdcCount >= kMaxCardFdcs)
             return false;
@@ -208,9 +209,9 @@ public:
         RefreshCardFdcWork();
         return true;
     }
-    /// MainLoop steps the cards' controllers while one is awake (WD1793::setSleeping, AddCardFdc, RemoveCardFdc)
+    /// MainLoop steps the cards' controllers while one is awake (WD1772::setSleeping, AddCardFdc, RemoveCardFdc)
     void RefreshCardFdcWork();
-    void RemoveCardFdc(WD1793* fdc)
+    void RemoveCardFdc(WD1772* fdc)
     {
         for (size_t i = 0; i < cardFdcCount; i++)
         {

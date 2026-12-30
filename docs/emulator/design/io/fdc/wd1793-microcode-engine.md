@@ -1,7 +1,7 @@
 # The WD1793 on its own microprogram
 
-**Status:** the default engine of the Beta 128's WD1793 (feature `fdcmicrocode`, on). Off: the hand-written state machine of
-`WD1793`, for comparison and for old time-travel sessions, until it is removed ([steps](../../../../../tools/poc/058-wd1793-microcode-core/proposal.md)).
+**Status:** the Beta 128's WD1793, the only one since 2026-12-30. The hand-written state machine it replaced is now the
+`WD1772` of the +D and DISCiPLE and nothing else ([steps](../../../../../tools/poc/058-wd1793-microcode-core/proposal.md)).
 
 The 1818VG93 (FD1793) is a small processor: 256 microwords of 19 bits drive its registers, counters, CRC and pins. This
 engine runs those words. Restore, seek, read, write and format are not written anywhere in it: they are in the program.
@@ -16,11 +16,12 @@ The reverse engineering is by deathsoft (transistor schematic, dump of the micro
 | `vg93rom.h` | the 256 words |
 | `vg93chip.h` | the chip: `Vg93<Drive>`, `State` (176 bytes, a copy of them is a snapshot). No emulator types |
 | `vg93drive.{h,cpp}` | the disk side: the selected drive's track as read clock and flux, what is written, READY / index / port `#FF` lines |
-| `microcodefdc.{h,cpp}` | chip and drive together in emulator time; the state blob; `TTDVg93` |
-| `wd1793microcode.{h,cpp}` | the `WD1793` class as its host: ports, messages, observers, command history, haptics |
+| `microcodefdc.{h,cpp}` | chip and drive together in emulator time; the state blob |
+| `wd1793.{h,cpp}` | the class `WD1793`, the chip on a Beta 128 board: ports, READY from the head load, messages, observers, haptics |
+| `wdcontroller.{h,cpp}` | `WdController`, the base it shares with the WD1772: commands and status bits, the registers as last seen, drives, command history, notifications |
+| `wd1772.{h,cpp}` | `WD1772`: a state machine, another chip whose microprogram nobody has dumped |
 
-`WD1793` stays the only class the rest of the emulator knows. Its getters show the chip as it was last brought up to date.
-The WD1772 (+D, DISCiPLE) never uses the engine: it is another chip.
+The getters of `WD1793` show the chip as it was last brought up to date.
 
 ## Time
 
@@ -108,16 +109,15 @@ Off, held off (TTD) or outside TR-DOS everything takes its real time, lost write
 
 ## Time-travel debugging
 
-The chip and the board's lines are the device `Vg93` (type 82, instance `betadisk.vg93`), there only while the engine is
-on; the configuration fingerprint has `fdc.microcode` then, so a session of the other engine is reported as such. The
-feature cannot change while a session is bound.
+The chip and the board's lines are part of the `BetaDisk` blob (326 bytes: the class's own 5, chip and lines 213, four drives of
+27), so a restore in the middle of a transfer goes on with the same bytes at the same time.
 
-A session recorded with the state machine opens, its restores are reported as Degraded and it does not replay exactly. For an
-exact replay switch `fdcmicrocode` off before loading it.
+A session made before 2026-12-30 on a machine with a Beta 128 has the state of the former WD1793 (device `Wd1793Context`, 35).
+It cannot be loaded; the message says so and names the reason.
 
 ## Compared with the state machine
 
-3723 disk images (every UDI, TD0 and FDI of a collection, 900 TRD and 900 SCL) booted on a Pentagon with both engines, 50 s
+Measured before the state machine was removed. 3723 disk images (every UDI, TD0 and FDI of a collection, 900 TRD and 900 SCL) booted on a Pentagon with both engines, 50 s
 each, fast disk off:
 
 | Result | Images |

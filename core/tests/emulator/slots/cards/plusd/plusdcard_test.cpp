@@ -21,7 +21,7 @@
 #include "emulator/emulatorcontext.h"
 #include "emulator/emulatormanager.h"
 #include "emulator/io/fdc/fdd.h"
-#include "emulator/io/fdc/wd1793.h"
+#include "emulator/io/fdc/wd1772.h"
 #include "emulator/machinevariants.h"
 #include "emulator/media/mediacontrol.h"
 #include "emulator/media/mediamanager.h"
@@ -113,7 +113,6 @@ TEST_F(PlusDCard_Test, PluggedOn48K)
     PlusDCard* card = Card();
     ASSERT_NE(card, nullptr) << "the edge slot builds the card";
     ASSERT_NE(card->Fdc(), nullptr);
-    EXPECT_TRUE(card->Fdc()->Is1772());
     EXPECT_EQ(_context->cardFdcCount, 1u);
     EXPECT_EQ(_context->cardFdcs[0], card->Fdc());
     EXPECT_EQ(Cpu()->machineM1Hook, static_cast<IMachineM1Hook*>(card));
@@ -163,7 +162,7 @@ TEST_F(PlusDCard_Test, ControlLatchSelectsDriveAndSide)
     Create("48K", {{"edge.1", "plusd"}});
     PlusDCard* card = Card();
     ASSERT_NE(card, nullptr);
-    WD1793* fdc = card->Fdc();
+    WD1772* fdc = card->Fdc();
     EXPECT_NE(fdc->getDrive(), card->Drive(0)) << "after reset no drive is selected";
     EXPECT_NE(fdc->getDrive(), card->Drive(1));
 
@@ -246,7 +245,7 @@ TEST_F(PlusDCard_Test, WorkGateFollowsTheControllersSleep)
     Create("48K", {{"edge.1", "plusd"}});
     PlusDCard* card = Card();
     ASSERT_NE(card, nullptr);
-    WD1793CUT* fdc = reinterpret_cast<WD1793CUT*>(card->Fdc());
+    WD1772CUT* fdc = reinterpret_cast<WD1772CUT*>(card->Fdc());
     fdc->enterSleepMode();  // as after 2 s idle
     EXPECT_FALSE(_context->pMainLoop->StepsCardFdcs()) << "asleep: not stepped";
 

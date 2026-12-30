@@ -137,10 +137,6 @@ protected:
             return;
         run.emulator->EnableTurboMode();
         EmulatorTestHelper::RunFramesFast(run.emulator, 100);
-        // A boot that tried the floppy: its controller runs per step until it sleeps (IdleStepsInert waits for it)
-        for (int frame = 0; frame < 1000 && !run.context->pBetaDisk->IsStepInert(); frame++)
-            EmulatorTestHelper::RunFramesFast(run.emulator, 1);
-        ASSERT_TRUE(run.context->pBetaDisk->IsStepInert());
         run.emulator->DisableTurboMode();
         if (snapshot)
         {

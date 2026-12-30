@@ -10,7 +10,7 @@
 #include "emulator/emulatorcontext.h"
 #include "emulator/io/fdc/fdd.h"
 #include "emulator/io/fdc/floppydriveslot.h"
-#include "emulator/io/fdc/wd1793.h"
+#include "emulator/io/fdc/wd1772.h"
 #include "emulator/io/joystick/joystick.h"
 #include "emulator/media/mediamanager.h"
 #include "emulator/slots/slotmanager.h"
@@ -47,8 +47,8 @@ uint64_t Fnv1a(const uint8_t* data, size_t size)
 
 }  // namespace
 
-static_assert(PlusDCard::kStateFdcSize == WD1793::kTtdStateSize, "the +D blob embeds the WD1772's blob");
-static_assert(PlusDCard::kStateFdcContextSize == WD1793::kTransferContextSize, "the +D blob embeds the command context");
+static_assert(PlusDCard::kStateFdcSize == WD1772::kTtdStateSize, "the +D blob embeds the WD1772's blob");
+static_assert(PlusDCard::kStateFdcContextSize == WD1772::kTransferContextSize, "the +D blob embeds the command context");
 static_assert(PlusDCard::kDiscipleStateSize >= PlusDCard::kDiscipleStateOffset + 16, "the DISCiPLE tail fits");
 
 /// The card's TTD device (SaveState / LoadState)
@@ -88,14 +88,14 @@ public:
     ttd::TTDDeviceDescriptor TTDDescribe() const override
     {
         ttd::TTDDeviceDescriptor d = ttd::TTDSerializable::TTDDescribe();
-        // The WD1772's clocks advance with emulated time, as in the Beta blob (WD1793::TTDDescribe)
+        // The WD1772's clocks advance with emulated time, (its layout table, wd1772.cpp)
         constexpr uint16_t fdc = PlusDCard::kStateFdcOffset;
         d.timeFields = { { fdc + 22, 8 }, { fdc + 30, 8 }, { fdc + 114, 8 } };
         if (_card.IsDisciple())
             d.timeFields.push_back({ static_cast<uint16_t>(PlusDCard::kDiscipleStateOffset + 8), 8 });
         return d;
     }
-    /// The card's latches, its RAM, the WD1772 (the WD1793 layout under "fdc.") and the transfer context
+    /// The card's latches, its RAM, the WD1772 (its layout under "fdc.") and the transfer context
     void TTDDescribeFields(ttd::TTDStateFieldList& out) const override
     {
         using ttd::AddStateField;
@@ -112,7 +112,7 @@ public:
         constexpr uint32_t ram = static_cast<uint32_t>(PlusDCard::kStateRamOffset);
         constexpr uint32_t fdc = static_cast<uint32_t>(PlusDCard::kStateFdcOffset);
         AddStateField(out, "", 0, "ram", ram, fdc - ram);
-        WD1793::TTDFields(out, "fdc.", fdc);
+        WD1772::TTDFields(out, "fdc.", fdc);
         AddStateField(out, "", 0, "fdc.transfer_context", fdc + static_cast<uint32_t>(PlusDCard::kStateFdcSize),
                       static_cast<uint32_t>(PlusDCard::kStateFdcContextSize));
     }
@@ -159,7 +159,7 @@ PlusDCard::PlusDCard(const CardContext& context, Model model)
 
     for (size_t i = 0; i < kDrives; i++)
         _drives[i] = std::make_unique<FDD>(_context);
-    _fdc = std::make_unique<WD1793>(_context, WdVariant::Wd1772,
+    _fdc = std::make_unique<WD1772>(_context,
                                     std::array<FDD*, 4>{ _drives[0].get(), _drives[1].get(), nullptr, nullptr },
                                     CardId());
 
@@ -283,13 +283,13 @@ uint8_t PlusDCard::portDeviceReadCycle(uint16_t port, bool& drives)
     switch (static_cast<uint8_t>(port))
     {
         case kPortStatusCommand:
-            return _fdc->ReadRegister(WD1793::REG_COMMAND_STATUS);
+            return _fdc->ReadRegister(WD1772::REG_COMMAND_STATUS);
         case kPortTrack:
-            return _fdc->ReadRegister(WD1793::REG_TRACK);
+            return _fdc->ReadRegister(WD1772::REG_TRACK);
         case kPortSector:
-            return _fdc->ReadRegister(WD1793::REG_SECTOR);
+            return _fdc->ReadRegister(WD1772::REG_SECTOR);
         case kPortData:
-            return _fdc->ReadRegister(WD1793::REG_DATA);
+            return _fdc->ReadRegister(WD1772::REG_DATA);
         case kPortPaging:
             // A read pages the +D in; the card leaves the data bus alone (Fuse plusd_patch_read)
             SetPagedLine(true);
@@ -310,16 +310,16 @@ void PlusDCard::portDeviceOutMethod(uint16_t port, uint8_t value)
     switch (static_cast<uint8_t>(port))
     {
         case kPortStatusCommand:
-            _fdc->WriteRegister(WD1793::REG_COMMAND_STATUS, value);
+            _fdc->WriteRegister(WD1772::REG_COMMAND_STATUS, value);
             break;
         case kPortTrack:
-            _fdc->WriteRegister(WD1793::REG_TRACK, value);
+            _fdc->WriteRegister(WD1772::REG_TRACK, value);
             break;
         case kPortSector:
-            _fdc->WriteRegister(WD1793::REG_SECTOR, value);
+            _fdc->WriteRegister(WD1772::REG_SECTOR, value);
             break;
         case kPortData:
-            _fdc->WriteRegister(WD1793::REG_DATA, value);
+            _fdc->WriteRegister(WD1772::REG_DATA, value);
             break;
         case kPortControl:
             WriteControl(value);
@@ -343,13 +343,13 @@ uint8_t PlusDCard::Peek(uint16_t port, bool& drives) const
     switch (static_cast<uint8_t>(port))
     {
         case kPortStatusCommand:
-            return _fdc->PeekRegister(WD1793::REG_COMMAND_STATUS);
+            return _fdc->PeekRegister(WD1772::REG_COMMAND_STATUS);
         case kPortTrack:
-            return _fdc->PeekRegister(WD1793::REG_TRACK);
+            return _fdc->PeekRegister(WD1772::REG_TRACK);
         case kPortSector:
-            return _fdc->PeekRegister(WD1793::REG_SECTOR);
+            return _fdc->PeekRegister(WD1772::REG_SECTOR);
         case kPortData:
-            return _fdc->PeekRegister(WD1793::REG_DATA);
+            return _fdc->PeekRegister(WD1772::REG_DATA);
         case kPortPrinter:
             // Bit 7 = busy; no printer is connected (Fuse: #FF without one, #7F with one)
             return 0xFF;
@@ -522,7 +522,7 @@ PlusDCard::SnapshotRegisters PlusDCard::CaptureSnapshot() const
     r.track = _fdc->getTrackRegister();
     r.sector = _fdc->getSectorRegister();
     r.data = _fdc->getDataRegister();
-    r.status = _fdc->PeekRegister(WD1793::REG_COMMAND_STATUS);
+    r.status = _fdc->PeekRegister(WD1772::REG_COMMAND_STATUS);
     return r;
 }
 

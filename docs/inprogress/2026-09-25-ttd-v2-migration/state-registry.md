@@ -63,8 +63,8 @@ One row per device blob; the device's memory is in section 1.
 | Device | Machines | Stream v1 | Stream engine | Class | Size | Variability | Status | Source |
 |---|---|---|---|---|---|---|---|---|
 | TurboSound / AY chips, queues, phases | TS slot fitted | id 0 | blob | R | 985 B | every frame: 65.5 B/frame (ATM710-turbo/idle) to 70.7 (PENTAGON+ay/idle); up to 1.00 versions/frame | ok | `sound/chips/soundchip_turbosound.cpp:482/539` |
-| WD1793 + 4 drives (Beta Disk) | all Beta machines | id 1 | blob | R | 258 B | often when active: 0.0 B/frame (48K/idle) to 25.2 (PENTAGON+beta/disk-loading); up to 0.85 versions/frame | ok | `io/fdc/wd1793.cpp:4170/4284` |
-| WD1793 command context (rate retry, transfer pointers: the sector, the track being read or written, the position) | every Beta machine | id 35, registered with the BetaDisk | blob | R | 117 B | often when active: 0.0 B/frame (48K/idle) to 4.4 (PENTAGON+beta/disk-loading); up to 0.27 versions/frame | ok | `debugger/ttd/ttdmachineperipherals.cpp`; `ttdwd1793context.h` |
+| WD1793 + 4 drives (Beta Disk) | all Beta machines | id 1 | blob | R | 326 B | often when active: 0.0 B/frame (48K/idle) to 25.2 (PENTAGON+beta/disk-loading); up to 0.85 versions/frame | ok | `io/fdc/wd1793.cpp` |
+| (removed 2026-12-30) WD1793 command context | | id 35, only in older sessions: the chip in the BetaDisk blob holds the command in flight | | | | | | |
 | Tape | all | id 2 | blob | R | 75 B | rare: 0.0 B/frame (48K/idle) to 0.7 (PENTAGON+moon/moon-upload); up to 0.07 versions/frame | ok | `io/tape/tape.cpp:1175/1197` |
 | Covox / Soundrive latches | Covox / Soundrive fitted | id 3 | blob | R | 13 B | often when active: 1.3 B/frame (PENTAGON/idle) to 4.3 (PENTAGON+beta/disk-loading); up to 0.68 versions/frame | ok | `sound/covox.cpp:388/401` |
 | TSFM: 2 × YM2203, timers | TurboSound FM | id 4 | blob | R | 2108 B | every frame: 92.6 B/frame (TSCONF/idle) to 283.1 (PENTAGON+tsfm/music-tsfm); up to 1.00 versions/frame | ok | `soundchip_turbosoundfm.cpp:820/883` |

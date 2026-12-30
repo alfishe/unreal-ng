@@ -86,7 +86,7 @@ enum class PeripheralId : uint8_t
     // never declared. The device that lands takes its id, declares it and adds its blob - the existing Sprinter
     // blobs keep their layout, so a checkpoint only gains a blob
     SprinterPads = 34,    // reserved (input extras): the two extended joystick pads and their select counters
-    Wd1793Context = 35,   // WD1793 command in flight beyond the BetaDisk blob: queued steps, transfer pointers (ttdwd1793context.h)
+    Wd1793Context = 35,   // only in sessions made before 2026-12-30: the WD1793's command in flight, now in the BetaDisk blob
     AtmIoBus = 36,        // ATM Turbo 2+ INTERNAL I/O connector: the #FB bus address latch
     Atm2IoEsp = 37,       // the ATM2IOESP card on it: the 16550 and its peer (netstate::SerialPort)
     EvoMouse = 38,        // ZX-Evo AVR PS/2 mouse: the Kempston-address registers, plugged in (ATM3, TSConf)
@@ -223,8 +223,6 @@ enum class TTDDeviceType : uint16_t
                         ///< its memory is the regions Vdac4EspPsram / Sram / Rom (ttdvdac4.h)
     Vdac4Q2 = 81,       ///< the VDAC4 Tang's Quake II core (core_load Q2): bomzh-3D registers, tables, command stream,
                         ///< the latched picture; its 8 MB SDRAM is the region Vdac4Q2Sdram (ttdvdac4.h)
-    Vg93 = 82,          ///< the WD1793 on its own microprogram (feature `fdcmicrocode`): the chip and the board's lines
-                        ///< (microcodefdc.h); only while that engine is on
 };
 static_assert(static_cast<uint16_t>(TTDDeviceType::TurboSound) == static_cast<uint16_t>(PeripheralId::TurboSound), "TTDDeviceType::TurboSound must keep its v1 number");
 static_assert(static_cast<uint16_t>(TTDDeviceType::BetaDisk) == static_cast<uint16_t>(PeripheralId::BetaDisk), "TTDDeviceType::BetaDisk must keep its v1 number");

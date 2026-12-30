@@ -81,7 +81,7 @@ TEST_F(FdcMachineEvents_Test, ATrDosBootStopsOnItsFirstReadSector)
     EXPECT_EQ(stop.breakpoint.kind, BreakpointHitKind::Event);
     // The stop is at the OUT: the chip takes the command within 8 us and shows BUSY 16 us after it
     _context->emulatorState.t_states += 100;
-    _context->pBetaDisk->process();
+    _context->pBetaDisk->CatchUp();
     const WD1793* fdc = _context->pBetaDisk;
     EXPECT_EQ(fdc->getCommandRegister() & 0xE0, 0x80);
     EXPECT_EQ(fdc->getTrackRegister(), 0) << "the catalogue is on track 0";

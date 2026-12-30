@@ -1,7 +1,8 @@
 # Flaky / Floating Sector Emulator
 
 **Module**: `core/src/emulator/io/fdc/flakysectoremulator.h` (`FlakySectorEmulator`, header-only)
-**Consumer**: `WD1793` (`core/src/emulator/io/fdc/wd1793.cpp`) — the only caller
+**Consumers**: `Vg93Drive` (`core/src/emulator/io/fdc/vg93drive.cpp`, the WD1793), `WD1772` (the +D) and `UPD765` (the +3). The call
+sites below are those of the state machine, now `WD1772`; the WD1793 asks the module when it lays out a track's bits for a revolution
 **Underlying data**: `DiskImage::RawTrack` weak-bit bitmap (`core/src/emulator/io/fdc/diskimage.h`, pre-existing)
 
 ## 1. What problem this solves
@@ -88,7 +89,7 @@ stand-in for a real drive occasionally resolving a marginal transition, chosen t
 inside the WD1793's ID-search window (6 index pulses), so a command
 that keeps retrying across revolutions eventually succeeds instead of failing forever.
 
-`WD1793::locateSectorForType2` is the only caller:
+`WD1772::locateSectorForType2` is the caller:
 
 ```cpp
 DiskImage::Sector* sector = track->hasWeakBits()
@@ -96,7 +97,7 @@ DiskImage::Sector* sector = track->hasWeakBits()
     : track->findSector(cylinder, side, sectorNo, headByteOffset(*track));
 ```
 
-`_indexPulseCounter` is WD1793's own revolution counter (already maintained for the
+`_indexPulseCounter` is the class's own revolution counter (already maintained for the
 existing 4/5-revolution RNF timeout logic — see `docs/WD1793/WD1793_Timeouts.md`), so no new
 state was added to the controller for this.
 
@@ -107,7 +108,7 @@ static void mutateWeakDataByte(const DiskImage::Track& track, size_t offset,
                                 uint64_t clock, uint8_t& value);
 ```
 
-Called from `WD1793::processReadByte` (the per-byte sector-data transfer state) right after
+Called from `WD1772::processReadByte` (the per-byte sector-data transfer state) right after
 a byte is fetched from the track's raw stream:
 
 ```cpp
@@ -126,7 +127,7 @@ a byte derived from a hash of the FDC's T-state clock (`_time`) and `offset` —
 "random-looking" byte on every read attempt, matching a real drive returning different
 garbage from a physically marginal spot each pass.
 
-`WD1793::_currentReadTrack` is a new member (set in `cmdReadSector`'s FIFO callback,
+`WD1772::_currentReadTrack` is a new member (set in `cmdReadSector`'s FIFO callback,
 alongside the pre-existing `_currentSector`) purely so `processReadByte` — which only ever
 saw a raw `uint8_t*` into track data before this — can ask the owning `Track` whether the
 byte it just fetched is weak.
@@ -160,7 +161,7 @@ designed: the `UDIW` trailer chunk —
   hand-authored copy carry the marks without a re-dump.)
 - **No write-side flakiness.** A protection that formats/writes a sector and expects the
   write not to "stick" (a physically damaged, not just marginal, spot) is not modeled;
-  `WD1793::writeDataRegister`/the write-byte state machine are untouched. If a real title
+  `WD1772::writeDataRegister`/the write-byte state machine are untouched. If a real title
   needs that, it belongs in this same module as a parallel `mutateWeakWriteByte`-style
   entry point, gated the same way.
 - **Duty cycle is fixed (1-in-4).** The 1-in-4 visibility ratio for weak IDAMs is a single

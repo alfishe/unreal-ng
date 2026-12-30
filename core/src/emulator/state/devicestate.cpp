@@ -15,6 +15,7 @@
 #include "emulator/io/fdc/fdd.h"
 #include "emulator/io/fdc/upd765.h"
 #include "emulator/io/fdc/microcodefdc.h"
+#include "emulator/io/fdc/wd1772.h"
 #include "emulator/io/fdc/wd1793.h"
 #include "emulator/slots/cards/plusd/plusdautostart.h"
 #include "emulator/slots/cards/plusd/plusdcard.h"
@@ -1568,8 +1569,8 @@ StateNode FmChip(EmulatorContext* context, int chip)
 
 namespace
 {
-/// A WD1793 / WD1772's registers, status bits, state machine, signals, clock and command history (no drives)
-StateNode WdControllerNode(const WD1793& fdc, const char* controller)
+/// A WD1793 / WD1772's registers, status bits, signals and command history (no drives)
+StateNode WdControllerNode(const WdController& fdc, const char* controller, bool wd1772)
 {
     StateNode ret = StateNode::Object();
     ret["available"] = true;
@@ -1581,11 +1582,11 @@ StateNode WdControllerNode(const WD1793& fdc, const char* controller)
     regs["sector"] = int(fdc.getSectorRegister());
     regs["data"] = int(fdc.getDataRegister());
     // The status as the guest reads it (the WD1772 shows motor on / spin-up in bits 7 / 5)
-    const uint8_t status = fdc.PeekRegister(WD1793::REG_COMMAND_STATUS);
+    const uint8_t status = fdc.PeekRegister(WdController::REG_COMMAND_STATUS);
     regs["status"] = int(status);
     ret["registers"] = regs;
 
-    const WD1793::WD_COMMANDS lastCmd = fdc.getLastDecodedCommand();
+    const WdController::WD_COMMANDS lastCmd = fdc.getLastDecodedCommand();
     ret["last_command"] = WdCommandName(lastCmd);
     // The layout the chip shows: Type I after RESTORE...STEP OUT and after a Force Interrupt of an idle chip (TR-DOS
     // sends D0 all the time), Type II / III after a read or a write, also when a Force Interrupt ended it
@@ -1604,7 +1605,7 @@ StateNode WdControllerNode(const WD1793& fdc, const char* controller)
     }
     sb["crc_error"] = (status & 0x08) != 0;
     sb["record_not_found"] = (status & 0x10) != 0;
-    if (fdc.Is1772())
+    if (wd1772)
     {
         if (type1)
             sb["spin_up_done"] = (status & 0x20) != 0;
@@ -1621,29 +1622,14 @@ StateNode WdControllerNode(const WD1793& fdc, const char* controller)
     }
     ret["status_bits"] = sb;
 
-    // The engine: this class's state machine, or the chip's microprogram and the address of its word
-    if (const MicrocodeFdc* microcode = fdc.Microcode())
-    {
-        ret["engine"] = "microcode";
-        ret["fsm_state"] = StringHelper::Format("microword %03d", int(microcode->Chip().pc));
-    }
-    else
-    {
-        ret["engine"] = "state_machine";
-        ret["fsm_state"] = WD1793::WDSTATEToString(fdc.getFSMState());
-    }
-    const uint8_t beta = fdc.getBeta128Status();
     StateNode sig = StateNode::Object();
-    sig["intrq"] = (beta & WD1793::INTRQ) != 0;
-    sig["drq"] = (beta & WD1793::DRQ) != 0;
+    sig["intrq"] = fdc.IsIntrq();
+    sig["drq"] = fdc.IsDrq();
     ret["signals"] = sig;
     ret["density"] = fdc.isDoubleDensityMode() ? "MFM" : "FM";
-    ret["clock_policy"] = WD1793::ClockPolicyName(fdc.GetClockPolicy());
-    ret["clock_mhz"] = static_cast<int>(fdc.GetClock());
-    ret["data_rate_kbps"] = fdc.GetDataRate() == FdcDataRate::Rate500Kbps ? 500 : 250;
     ret["side"] = fdc.getSideUp() ? 1 : 0;
 
-    // The chip's state machine history (debugger/history/devicehistory.h): its mode and counts, the records kept
+    // The command history (debugger/history/devicehistory.h): its mode and counts, the records kept
     ret["history_state"] = history::StatsNode(fdc.CommandHistory());
     ret["history"] = fdc.CommandHistory().Records(0);
     return ret;
@@ -1652,9 +1638,10 @@ StateNode WdControllerNode(const WD1793& fdc, const char* controller)
 /// A card's disk interface (the MGT +D or DISCiPLE): its WD1772, its paging state and its drives by media slot
 StateNode PlusDNode(const PlusDCard& card, EmulatorContext* context)
 {
-    const WD1793& fdc = *card.Fdc();
+    const WD1772& fdc = *card.Fdc();
     const std::string controller = std::string("WD1772 (") + card.DisplayName() + ")";
-    StateNode ret = WdControllerNode(fdc, controller.c_str());
+    StateNode ret = WdControllerNode(fdc, controller.c_str(), true);
+    ret["fsm_state"] = WD1772::WDSTATEToString(fdc.getFSMState());
     ret["card"] = card.Def().id;
     ret["slot"] = card.SlotId();
     ret["paged"] = card.IsPaged();
@@ -1775,7 +1762,12 @@ StateNode Fdc(EmulatorContext* context)
     if (!fdc)
         return Unavailable("Beta Disk interface (WD1793) not present on this machine");
 
-    StateNode ret = WdControllerNode(*fdc, "WD1793 (Beta Disk)");
+    StateNode ret = WdControllerNode(*fdc, "WD1793 (Beta Disk)", false);
+    // Where the chip's microprogram is
+    ret["fsm_state"] = StringHelper::Format("microword %03d", int(fdc->Chip().Chip().pc));
+    ret["clock_policy"] = WD1793::ClockPolicyName(fdc->GetClockPolicy());
+    ret["clock_mhz"] = static_cast<int>(fdc->GetClock());
+    ret["data_rate_kbps"] = fdc->GetDataRate() == FdcDataRate::Rate500Kbps ? 500 : 250;
     ret["beta128_register"] = int(fdc->getBeta128Register());
     ret["selected_drive"] = int(fdc->getSelectedDriveIndex());
     ret["drives"] = DrivesNode(context, 4);

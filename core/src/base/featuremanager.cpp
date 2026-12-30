@@ -508,13 +508,6 @@ std::string FeatureManager::refusalReason(const std::string& idOrAlias, bool ena
                "changes what the guest code does. Stop the recording, or leave the history, first.";
     }
 
-    // The two engines of the WD1793 differ in timing, and a recording holds the state of one of them
-    if (id == Features::kFdcMicrocode && enabled != current && (isTtdTimelineBound() || isTtdRecordingActive() || isRzxBound()))
-    {
-        return "Cannot change " + id + " while TTD is recording or replaying history, or an RZX recording plays or is made: the "
-               "disk controller would run with another timing. Stop the recording, or leave the history, first.";
-    }
-
     // Switching timetravel or debugmode off is never refused: setFeature stops a
     // recording cleanly first (FR-17)
     if (!enabled)
@@ -806,14 +799,6 @@ void FeatureManager::setDefaults()
                      {Features::kStateOff, Features::kStateOn},
                      Features::kCategoryPerformance});
 
-    registerFeature({Features::kFdcMicrocode,
-                     Features::kFdcMicrocodeAlias,
-                     Features::kFdcMicrocodeDesc,
-                     true,  // ON by default - the state machine stays for comparison and for time travel sessions recorded with it
-                     "",
-                     {Features::kStateOff, Features::kStateOn},
-                     Features::kCategoryPerformance});
-
     registerFeature({Features::kEspJit,
                      Features::kEspJitAlias,
                      Features::kEspJitDesc,
@@ -991,7 +976,7 @@ void FeatureManager::onFeatureChanged(const std::string& changedFeatureId)
         _context->pJoystick->ApplyConfiguration();
     }
 
-    // The WD1793's engine follows the fdcmicrocode feature
+    // The WD1793 keeps the choice of the fastdisk feature for its polls
     if (_context && _context->pBetaDisk)
     {
         _context->pBetaDisk->ApplyConfiguration();

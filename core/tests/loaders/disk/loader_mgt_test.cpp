@@ -11,11 +11,11 @@
 #include <common/stringhelper.h>
 
 #include "_helpers/testpathhelper.h"
-#include "_helpers/wd1793testcut.h"
+#include "_helpers/wd1772testcut.h"
 #include "emulator/cpu/core.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/io/fdc/diskimage.h"
-#include "emulator/io/fdc/wd1793.h"
+#include "emulator/io/fdc/wd1772.h"
 
 /// MGT / IMG loader tests (docs/inprogress/2026-09-02-universal-track-model/loader-mgt.md, section 4)
 ///
@@ -519,9 +519,8 @@ TEST_F(LoaderMGT_Test, Wd1793_ReadSector_512)
 
     auto readSector = [&](uint8_t cyl, uint8_t side, uint8_t number) -> std::vector<uint8_t>
     {
-        WD1793TestCUT fdc(_context);
+        WD1772TestCUT fdc(_context);
         fdc.getDrive()->insertDisk(image);
-        fdc._beta128Register = WD1793CUT::BETA128_COMMAND_BITS::BETA_CMD_RESET;   // MFM (DENSITY bit clear)
         fdc._drive = 0;
         fdc.wakeUp();
         fdc._time = 1000;
@@ -531,19 +530,19 @@ TEST_F(LoaderMGT_Test, Wd1793_ReadSector_512)
         fdc._sideUp = side != 0;
         fdc._sectorRegister = number;
         fdc._commandRegister = 0x80;
-        fdc._lastDecodedCmd = WD1793::WD_CMD_READ_SECTOR;
+        fdc._lastDecodedCmd = WD1772::WD_CMD_READ_SECTOR;
         fdc.cmdReadSector(0x00);
 
         std::vector<uint8_t> read;
-        for (size_t clk = 1000; clk < 1000 + 3'500'000 * 3 && fdc._state != WD1793::S_IDLE; clk += 100)
+        for (size_t clk = 1000; clk < 1000 + 3'500'000 * 3 && fdc._state != WD1772::S_IDLE; clk += 100)
         {
             fdc._time = clk;
             fdc.process();
-            if (fdc._beta128status & WD1793::DRQ) read.push_back(fdc.readDataRegister());
+            if ((fdc.IsDrq() ? 1 : 0)) read.push_back(fdc.readDataRegister());
         }
-        EXPECT_EQ(fdc._state, WD1793::S_IDLE) << "READ SECTOR did not finish within 3 seconds";
-        EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
-        EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_CRCERR);
+        EXPECT_EQ(fdc._state, WD1772::S_IDLE) << "READ SECTOR did not finish within 3 seconds";
+        EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
+        EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_CRCERR);
         fdc.getDrive()->ejectDisk();
         return read;
     };
@@ -560,9 +559,8 @@ TEST_F(LoaderMGT_Test, Wd1793_ReadSector_512)
 
     // Sector 11 does not exist on a +D track
     {
-        WD1793TestCUT fdc(_context);
+        WD1772TestCUT fdc(_context);
         fdc.getDrive()->insertDisk(image);
-        fdc._beta128Register = WD1793CUT::BETA128_COMMAND_BITS::BETA_CMD_RESET;
         fdc._drive = 0;
         fdc.wakeUp();
         fdc._time = 1000;
@@ -572,16 +570,16 @@ TEST_F(LoaderMGT_Test, Wd1793_ReadSector_512)
         fdc._sideUp = false;
         fdc._sectorRegister = 11;
         fdc._commandRegister = 0x80;
-        fdc._lastDecodedCmd = WD1793::WD_CMD_READ_SECTOR;
+        fdc._lastDecodedCmd = WD1772::WD_CMD_READ_SECTOR;
         fdc.cmdReadSector(0x00);
-        for (size_t clk = 1000; clk < 1000 + 3'500'000 * 3 && fdc._state != WD1793::S_IDLE; clk += 100)
+        for (size_t clk = 1000; clk < 1000 + 3'500'000 * 3 && fdc._state != WD1772::S_IDLE; clk += 100)
         {
             fdc._time = clk;
             fdc.process();
-            if (fdc._beta128status & WD1793::DRQ) fdc.readDataRegister();
+            if ((fdc.IsDrq() ? 1 : 0)) fdc.readDataRegister();
         }
-        EXPECT_EQ(fdc._state, WD1793::S_IDLE);
-        EXPECT_TRUE(fdc._statusRegister & WD1793::WDS_NOTFOUND);
+        EXPECT_EQ(fdc._state, WD1772::S_IDLE);
+        EXPECT_TRUE(fdc._statusRegister & WD1772::WDS_NOTFOUND);
         fdc.getDrive()->ejectDisk();
     }
 

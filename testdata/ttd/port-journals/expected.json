@@ -16,8 +16,12 @@
        {
         "frame": 76,
         "index": 401,
+        "keys": [
+         "8"
+        ],
         "pc": 29362,
         "port": 61438,
+        "rows": 16,
         "tinframe": 7420,
         "value": 187
        }
@@ -39,8 +43,12 @@
        {
         "frame": 176,
         "index": 2001,
+        "keys": [
+         "0"
+        ],
         "pc": 29362,
         "port": 61438,
+        "rows": 16,
         "tinframe": 9972,
         "value": 190
        }
@@ -62,8 +70,12 @@
        {
         "frame": 266,
         "index": 3453,
+        "keys": [
+         "5"
+        ],
         "pc": 29362,
         "port": 63486,
+        "rows": 8,
         "tinframe": 9275,
         "value": 175
        }
@@ -85,8 +97,12 @@
        {
         "frame": 366,
         "index": 5054,
+        "keys": [
+         "q"
+        ],
         "pc": 29362,
         "port": 64510,
+        "rows": 4,
         "tinframe": 11425,
         "value": 190
        }
@@ -108,8 +124,12 @@
        {
         "frame": 431,
         "index": 6082,
+        "keys": [
+         "space"
+        ],
         "pc": 29362,
         "port": 32766,
+        "rows": 128,
         "tinframe": 7826,
         "value": 190
        }
@@ -144,40 +164,60 @@
        {
         "frame": 76,
         "index": 401,
+        "keys": [
+         "8"
+        ],
         "pc": 29362,
         "port": 61438,
+        "rows": 16,
         "tinframe": 7420,
         "value": 187
        },
        {
         "frame": 176,
         "index": 2001,
+        "keys": [
+         "0"
+        ],
         "pc": 29362,
         "port": 61438,
+        "rows": 16,
         "tinframe": 9972,
         "value": 190
        },
        {
         "frame": 266,
         "index": 3453,
+        "keys": [
+         "5"
+        ],
         "pc": 29362,
         "port": 63486,
+        "rows": 8,
         "tinframe": 9275,
         "value": 175
        },
        {
         "frame": 366,
         "index": 5054,
+        "keys": [
+         "q"
+        ],
         "pc": 29362,
         "port": 64510,
+        "rows": 4,
         "tinframe": 11425,
         "value": 190
        },
        {
         "frame": 431,
         "index": 6082,
+        "keys": [
+         "space"
+        ],
         "pc": 29362,
         "port": 32766,
+        "rows": 128,
         "tinframe": 7826,
         "value": 190
        }
@@ -809,80 +849,100 @@
        {
         "frame": 51,
         "index": 0,
+        "keys": [],
         "pc": 29362,
         "port": 49150,
+        "rows": 64,
         "tinframe": 7275,
         "value": 191
        },
        {
         "frame": 51,
         "index": 1,
+        "keys": [],
         "pc": 29362,
         "port": 61438,
+        "rows": 16,
         "tinframe": 7501,
         "value": 191
        },
        {
         "frame": 51,
         "index": 2,
+        "keys": [],
         "pc": 29362,
         "port": 32766,
+        "rows": 128,
         "tinframe": 7815,
         "value": 191
        },
        {
         "frame": 51,
         "index": 3,
+        "keys": [],
         "pc": 29362,
         "port": 61438,
+        "rows": 16,
         "tinframe": 8041,
         "value": 191
        },
        {
         "frame": 51,
         "index": 4,
+        "keys": [],
         "pc": 29362,
         "port": 49150,
+        "rows": 64,
         "tinframe": 8355,
         "value": 191
        },
        {
         "frame": 51,
         "index": 5,
+        "keys": [],
         "pc": 29362,
         "port": 61438,
+        "rows": 16,
         "tinframe": 8581,
         "value": 191
        },
        {
         "frame": 51,
         "index": 6,
+        "keys": [],
         "pc": 29362,
         "port": 65278,
+        "rows": 1,
         "tinframe": 8895,
         "value": 191
        },
        {
         "frame": 51,
         "index": 7,
+        "keys": [],
         "pc": 29362,
         "port": 61438,
+        "rows": 16,
         "tinframe": 9121,
         "value": 191
        },
        {
         "frame": 51,
         "index": 8,
+        "keys": [],
         "pc": 29362,
         "port": 65278,
+        "rows": 1,
         "tinframe": 9435,
         "value": 191
        },
        {
         "frame": 51,
         "index": 9,
+        "keys": [],
         "pc": 29362,
         "port": 61438,
+        "rows": 16,
         "tinframe": 9661,
         "value": 191
        }
@@ -907,16 +967,24 @@
        {
         "frame": 76,
         "index": 401,
+        "keys": [
+         "8"
+        ],
         "pc": 29362,
         "port": 61438,
+        "rows": 16,
         "tinframe": 7420,
         "value": 187
        },
        {
         "frame": 176,
         "index": 2001,
+        "keys": [
+         "0"
+        ],
         "pc": 29362,
         "port": 61438,
+        "rows": 16,
         "tinframe": 9972,
         "value": 190
        }
@@ -1557,400 +1625,500 @@
        {
         "frame": 154,
         "index": 76,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 42447,
         "value": 255
        },
        {
         "frame": 203,
         "index": 77,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 65234,
         "value": 191
        },
        {
         "frame": 203,
         "index": 102,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 67118,
         "value": 255
        },
        {
         "frame": 203,
         "index": 131,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 69281,
         "value": 191
        },
        {
         "frame": 204,
         "index": 161,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 552,
         "value": 255
        },
        {
         "frame": 204,
         "index": 189,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 2690,
         "value": 191
        },
        {
         "frame": 204,
         "index": 219,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 4869,
         "value": 255
        },
        {
         "frame": 204,
         "index": 247,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 7007,
         "value": 191
        },
        {
         "frame": 204,
         "index": 277,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 9186,
         "value": 255
        },
        {
         "frame": 204,
         "index": 306,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 11383,
         "value": 191
        },
        {
         "frame": 204,
         "index": 336,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 13562,
         "value": 255
        },
        {
         "frame": 204,
         "index": 364,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 15700,
         "value": 191
        },
        {
         "frame": 204,
         "index": 393,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 17885,
         "value": 255
        },
        {
         "frame": 204,
         "index": 420,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 20025,
         "value": 191
        },
        {
         "frame": 204,
         "index": 449,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 22209,
         "value": 255
        },
        {
         "frame": 204,
         "index": 476,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 24357,
         "value": 191
        },
        {
         "frame": 204,
         "index": 505,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 26541,
         "value": 255
        },
        {
         "frame": 204,
         "index": 532,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 28689,
         "value": 191
        },
        {
         "frame": 204,
         "index": 561,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 30873,
         "value": 255
        },
        {
         "frame": 204,
         "index": 588,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 33021,
         "value": 191
        },
        {
         "frame": 204,
         "index": 617,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 35205,
         "value": 255
        },
        {
         "frame": 204,
         "index": 645,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 37412,
         "value": 191
        },
        {
         "frame": 204,
         "index": 673,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 39545,
         "value": 255
        },
        {
         "frame": 204,
         "index": 701,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 41744,
         "value": 191
        },
        {
         "frame": 204,
         "index": 729,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 43877,
         "value": 255
        },
        {
         "frame": 204,
         "index": 757,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 46076,
         "value": 191
        },
        {
         "frame": 204,
         "index": 785,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 48209,
         "value": 255
        },
        {
         "frame": 204,
         "index": 813,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 50408,
         "value": 191
        },
        {
         "frame": 204,
         "index": 841,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 52541,
         "value": 255
        },
        {
         "frame": 204,
         "index": 869,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 54740,
         "value": 191
        },
        {
         "frame": 204,
         "index": 897,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 56873,
         "value": 255
        },
        {
         "frame": 204,
         "index": 925,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 59072,
         "value": 191
        },
        {
         "frame": 204,
         "index": 954,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 61215,
         "value": 255
        },
        {
         "frame": 204,
         "index": 983,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 63412,
         "value": 191
        },
        {
         "frame": 204,
         "index": 1013,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 65591,
         "value": 255
        },
        {
         "frame": 204,
         "index": 1041,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 67729,
         "value": 191
        },
        {
         "frame": 204,
         "index": 1071,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 69908,
         "value": 255
        },
        {
         "frame": 205,
         "index": 1099,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 1138,
         "value": 191
        },
        {
         "frame": 205,
         "index": 1129,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 3317,
         "value": 255
        },
        {
         "frame": 205,
         "index": 1158,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 5514,
         "value": 191
        },
        {
         "frame": 205,
         "index": 1188,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 7693,
         "value": 255
        },
        {
         "frame": 205,
         "index": 1216,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 9831,
         "value": 191
        },
        {
         "frame": 205,
         "index": 1246,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 12010,
         "value": 255
        },
        {
         "frame": 205,
         "index": 1274,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 14148,
         "value": 191
        },
        {
         "frame": 205,
         "index": 1304,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 16337,
         "value": 255
        },
        {
         "frame": 205,
         "index": 1331,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 18480,
         "value": 191
        },
        {
         "frame": 205,
         "index": 1360,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 20677,
         "value": 255
        },
        {
         "frame": 205,
         "index": 1387,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 22820,
         "value": 191
        },
        {
         "frame": 205,
         "index": 1416,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 25017,
         "value": 255
        },
        {
         "frame": 205,
         "index": 1443,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 27152,
         "value": 191
        }
@@ -1973,165 +2141,205 @@
        {
         "frame": 1159,
         "index": 722009,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 69453,
         "value": 255
        },
        {
         "frame": 1159,
         "index": 721990,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 67738,
         "value": 191
        },
        {
         "frame": 1159,
         "index": 721968,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 66031,
         "value": 255
        },
        {
         "frame": 1159,
         "index": 721947,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 64313,
         "value": 191
        },
        {
         "frame": 1159,
         "index": 721925,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 62606,
         "value": 255
        },
        {
         "frame": 1159,
         "index": 721904,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 60888,
         "value": 191
        },
        {
         "frame": 1159,
         "index": 721883,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 59225,
         "value": 255
        },
        {
         "frame": 1159,
         "index": 721863,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 57503,
         "value": 191
        },
        {
         "frame": 1159,
         "index": 721842,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 55805,
         "value": 255
        },
        {
         "frame": 1159,
         "index": 721822,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 54083,
         "value": 191
        },
        {
         "frame": 1159,
         "index": 721801,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 52385,
         "value": 255
        },
        {
         "frame": 1159,
         "index": 721781,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 50663,
         "value": 191
        },
        {
         "frame": 1159,
         "index": 721760,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 48965,
         "value": 255
        },
        {
         "frame": 1159,
         "index": 721740,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 47243,
         "value": 191
        },
        {
         "frame": 1159,
         "index": 721719,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 45545,
         "value": 255
        },
        {
         "frame": 1159,
         "index": 721699,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 43831,
         "value": 191
        },
        {
         "frame": 1159,
         "index": 721691,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 42935,
         "value": 255
        },
        {
         "frame": 1159,
         "index": 721687,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 42101,
         "value": 191
        },
        {
         "frame": 1159,
         "index": 721680,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 41248,
         "value": 255
        },
        {
         "frame": 1159,
         "index": 721674,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 40384,
         "value": 191
        }
       ],
-      "scanned": 722028,
+      "scanned": 722027,
       "truncated": true
      }
     },
@@ -2149,240 +2357,300 @@
        {
         "frame": 926,
         "index": 541123,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 2239,
         "value": 255
        },
        {
         "frame": 926,
         "index": 541124,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 2707,
         "value": 191
        },
        {
         "frame": 926,
         "index": 541148,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 4575,
         "value": 255
        },
        {
         "frame": 926,
         "index": 541177,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 6695,
         "value": 191
        },
        {
         "frame": 926,
         "index": 541206,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 8892,
         "value": 255
        },
        {
         "frame": 926,
         "index": 541236,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 11071,
         "value": 191
        },
        {
         "frame": 926,
         "index": 541264,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 13209,
         "value": 255
        },
        {
         "frame": 926,
         "index": 541294,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 15388,
         "value": 191
        },
        {
         "frame": 926,
         "index": 541322,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 17576,
         "value": 255
        },
        {
         "frame": 926,
         "index": 541350,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 19717,
         "value": 191
        },
        {
         "frame": 926,
         "index": 541377,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 21876,
         "value": 255
        },
        {
         "frame": 926,
         "index": 541406,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 24073,
         "value": 191
        },
        {
         "frame": 926,
         "index": 541433,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 26232,
         "value": 255
        },
        {
         "frame": 926,
         "index": 541461,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 28373,
         "value": 191
        },
        {
         "frame": 926,
         "index": 541489,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 30591,
         "value": 255
        },
        {
         "frame": 926,
         "index": 541517,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 32729,
         "value": 191
        },
        {
         "frame": 926,
         "index": 541544,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 34888,
         "value": 255
        },
        {
         "frame": 926,
         "index": 541573,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 37093,
         "value": 191
        },
        {
         "frame": 926,
         "index": 541600,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 39244,
         "value": 255
        },
        {
         "frame": 926,
         "index": 541628,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 41385,
         "value": 191
        },
        {
         "frame": 926,
         "index": 541655,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 43544,
         "value": 255
        },
        {
         "frame": 926,
         "index": 541684,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 45749,
         "value": 191
        },
        {
         "frame": 926,
         "index": 541711,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 47900,
         "value": 255
        },
        {
         "frame": 926,
         "index": 541739,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 50041,
         "value": 191
        },
        {
         "frame": 926,
         "index": 541767,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 52259,
         "value": 255
        },
        {
         "frame": 926,
         "index": 541795,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 54397,
         "value": 191
        },
        {
         "frame": 926,
         "index": 541822,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 56556,
         "value": 255
        },
        {
         "frame": 926,
         "index": 541851,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 58761,
         "value": 191
        },
        {
         "frame": 926,
         "index": 541879,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 60936,
         "value": 255
        },
        {
         "frame": 926,
         "index": 541908,
+        "keys": [],
         "pc": 1521,
         "port": 32766,
+        "rows": 128,
         "tinframe": 63056,
         "value": 191
        }
@@ -2404,13 +2672,17 @@
        {
         "frame": 150,
         "index": 6,
+        "keys": [
+         "enter"
+        ],
         "pc": 662,
         "port": 49150,
+        "rows": 64,
         "tinframe": 2922,
         "value": 190
        }
       ],
-      "scanned": 722028,
+      "scanned": 722027,
       "truncated": false
      }
     },
@@ -2426,21 +2698,27 @@
        {
         "frame": 150,
         "index": 6,
+        "keys": [
+         "enter"
+        ],
         "pc": 662,
         "port": 49150,
+        "rows": 64,
         "tinframe": 2922,
         "value": 190
        },
        {
         "frame": 154,
         "index": 46,
+        "keys": [],
         "pc": 1378,
         "port": 4094,
+        "rows": 240,
         "tinframe": 40241,
         "value": 190
        }
       ],
-      "scanned": 722028,
+      "scanned": 722027,
       "truncated": false
      }
     },
@@ -2872,64 +3150,82 @@
        {
         "frame": 150,
         "index": 0,
+        "keys": [],
         "pc": 662,
         "port": 65278,
+        "rows": 1,
         "tinframe": 2568,
         "value": 191
        },
        {
         "frame": 150,
         "index": 1,
+        "keys": [],
         "pc": 662,
         "port": 65022,
+        "rows": 2,
         "tinframe": 2627,
         "value": 191
        },
        {
         "frame": 150,
         "index": 2,
+        "keys": [],
         "pc": 662,
         "port": 64510,
+        "rows": 4,
         "tinframe": 2686,
         "value": 191
        },
        {
         "frame": 150,
         "index": 3,
+        "keys": [],
         "pc": 662,
         "port": 63486,
+        "rows": 8,
         "tinframe": 2745,
         "value": 191
        },
        {
         "frame": 150,
         "index": 4,
+        "keys": [],
         "pc": 662,
         "port": 61438,
+        "rows": 16,
         "tinframe": 2804,
         "value": 191
        },
        {
         "frame": 150,
         "index": 5,
+        "keys": [],
         "pc": 662,
         "port": 57342,
+        "rows": 32,
         "tinframe": 2863,
         "value": 191
        },
        {
         "frame": 150,
         "index": 6,
+        "keys": [
+         "enter"
+        ],
         "pc": 662,
         "port": 49150,
+        "rows": 64,
         "tinframe": 2922,
         "value": 190
        },
        {
         "frame": 150,
         "index": 7,
+        "keys": [],
         "pc": 662,
         "port": 32766,
+        "rows": 128,
         "tinframe": 3030,
         "value": 191
        },

@@ -645,7 +645,7 @@ private:
         const bool word = s.readCell2 && !s.clockCell;
         s.rclkSinceReset = true;
         s.now = t;
-        const bool bit = (s.latch | !s.readCell1 | s.gap | continuousSampling) ? Sample(t) : drive.Cell(t);
+        const bool bit = (s.latch | int(!s.readCell1) | int(s.gap) | int(continuousSampling)) ? Sample(t) : drive.Cell(t);
         s.sampledTo = t;
         s.gap = false;
         CellEnds(bit, word, true, true);
@@ -691,14 +691,14 @@ private:
     {
         for (Time edge; (edge = drive.NextEdge(s.sampledTo)) <= t; s.sampledTo = edge)
         {
-            s.latch |= drive.Flux(s.sampledTo, edge - 1);
+            s.latch |= drive.Flux(s.sampledTo, edge - 1) ? 1 : 0;
             s.latch = static_cast<uint8_t>((s.latch << 1 | s.latch >> 1) & 3);
         }
-        s.latch |= drive.Flux(s.sampledTo, t);
+        s.latch |= drive.Flux(s.sampledTo, t) ? 1 : 0;
         s.sampledTo = t;
         const bool bit = s.latch & 2;
         s.latch = bit && s.latch & 1 && s.mfm ? 0 : s.latch & 1;
-        s.latch |= drive.Flux(t, t);
+        s.latch |= drive.Flux(t, t) ? 1 : 0;
         return bit;
     }
     /// Steady words do not look at the disk. Before a word that reads, take the cells the die has been sampling. What was

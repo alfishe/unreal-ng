@@ -3,6 +3,7 @@
 
 #include "scorpionfixture.h"
 #include "emulator/config.h"
+#include "emulator/io/fdc/wd1793.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatormanager.h"
 #include "emulator/io/joystick/joystick.h"
@@ -175,8 +176,17 @@ TEST_F(ScorpionPorts_Test, FdcMirrorPortsRoundTripInsideSession)
     state.flags |= CF_TRDOS;
     _memory->UpdateZ80Banks();
 
+    // The chip takes registers once it is out of its power-on reset and the RESTORE after it is over
+    _context->pBetaDisk->portDeviceOutMethod(WD1793::PORT_FF, 0x3C);
+    for (int i = 0; i < 800; i++)
+    {
+        state.t_states += 7000;
+        _context->pBetaDisk->CatchUp();
+    }
+
     // OUT (#AB3F),A - track register write through a mirror
     WritePort(0xAB3F, 0x2A);
+    state.t_states += 100;
     // IN (#FF3F) - track register read back through a different mirror
     const uint8_t track = ReadPort(0xFF3F);
     EXPECT_TRUE(_context->pPortDecoder->WasLastPortDecoded())

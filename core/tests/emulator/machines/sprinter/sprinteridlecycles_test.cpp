@@ -168,10 +168,6 @@ protected:
         Reset(run);
         run.emulator->EnableTurboMode();
         EmulatorTestHelper::RunFramesFast(run.emulator.get(), 200);
-        // The BIOS tried the floppy: its controller sleeps about 120 frames later (it runs per step until then)
-        for (int frame = 0; frame < 1000 && !run.context->pBetaDisk->IsStepInert(); frame++)
-            EmulatorTestHelper::RunFramesFast(run.emulator.get(), 1);
-        ASSERT_TRUE(run.context->pBetaDisk->IsStepInert());
         run.emulator->DisableTurboMode();
 
         Memory* memory = run.context->pMemory;

@@ -22,6 +22,7 @@
 #include "debugger/analyzers/basic-lang/commandtyper.h"
 #include "debugger/ttd/timetravelcontroller.h"
 #include "emulator/io/fdc/diskimage.h"
+#include "emulator/io/fdc/wd1772.h"
 #include "emulator/io/fdc/fdd.h"
 #include "emulator/io/fdc/wd1793.h"
 #include "emulator/media/mediamanager.h"
@@ -304,7 +305,7 @@ TEST_F(PlusDSystemDisk_Test, TtdSeekDuringRead)
     uint64_t busyHash = 0;
     const bool listed = RunUntil(
         [&] {
-            if (busyFrame == 0 && (card->Fdc()->PeekRegister(WD1793::REG_COMMAND_STATUS) & 0x01) != 0)
+            if (busyFrame == 0 && (card->Fdc()->PeekRegister(WD1772::REG_COMMAND_STATUS) & 0x01) != 0)
             {
                 busyFrame = _context->emulatorState.frame_counter;
                 busyHash = blob->TTDHashState();
@@ -325,7 +326,7 @@ TEST_F(PlusDSystemDisk_Test, TtdSeekDuringRead)
     target.tInFrame = 0;
     ASSERT_TRUE(ttd->SeekTo(target));
     EXPECT_EQ(blob->TTDHashState(), busyHash) << "the card at frame " << busyFrame;
-    EXPECT_NE(card->Fdc()->PeekRegister(WD1793::REG_COMMAND_STATUS) & 0x01, 0) << "the command is in flight again";
+    EXPECT_NE(card->Fdc()->PeekRegister(WD1772::REG_COMMAND_STATUS) & 0x01, 0) << "the command is in flight again";
 
     target.frame = endFrame;
     ASSERT_TRUE(ttd->SeekTo(target));

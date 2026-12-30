@@ -26,6 +26,7 @@
 #include "emulator/io/fdc/diskautostart.h"
 #include "emulator/io/fdc/diskfastload.h"
 #include "emulator/io/fdc/wd1793.h"
+#include "emulator/io/fdc/wd1772.h"
 #include "emulator/io/joystick/joystick.h"
 #include "emulator/io/tape/tape.h"
 #include "emulator/io/tape/tapefastload.h"
@@ -414,7 +415,7 @@ bool Z80::CardFdcsIdleInert() const
     const bool session = ttd && (ttd->IsRecording() || ttd->IsReplayActive());
     for (size_t i = 0; i < _context->cardFdcCount; i++)
     {
-        const WD1793* fdc = _context->cardFdcs[i];
+        const WD1772* fdc = _context->cardFdcs[i];
         if (!fdc->IsStepInert() || (session && !fdc->IsAsleep()))
             return false;
     }
@@ -479,21 +480,15 @@ bool Z80::IdleStepsInert(uint32_t allowedWork) const
     // A recording captures at frame ends (a target of the idle) and its coverage is kept above. A replay plays its
     // input up to the next event (RunHaltedIdle: InputIdleLimit), its port and bus journals at the reads a halted
     // CPU does not do, and stops at a barrier through the driver's limit.
-    // An awake idle floppy controller stamps its time on every step (WD1793::handleStepAwake): the same behavior,
-    // but the stamp is in its checkpoint state, which a replay compares. While TTD records or replays it has to be
-    // asleep
-    if (const ttd::ITimeTravelHooks* ttd = _context->pTimeTravelHooks;
-        ttd && (ttd->IsRecording() || ttd->IsReplayActive()) && _context->pBetaDisk && !_context->pBetaDisk->IsAsleep())
-        return false;
-    // A card's controller (MGT +D) the same way; none on most machines
+    // An awake idle controller of a card (MGT +D) stamps its time on every step (WD1772::handleStepAwake): the same
+    // behavior, but the stamp is in its checkpoint state, which a replay compares. While TTD records or replays it has to
+    // be asleep. None on most machines
     if (_context->cardFdcCount != 0 && !CardFdcsIdleInert()) [[unlikely]]
         return false;
 
     // The peripherals MainLoop::OnCPUStep steps: the screen and the sound catch up by time; the tape writes
-    // its edges into the sound per step, the floppy controller runs its state machine per step
+    // its edges into the sound per step
     if (_context->pTape && _context->pTape->IsPlaying())
-        return false;
-    if (_context->pBetaDisk && !_context->pBetaDisk->IsStepInert())
         return false;
     return true;
 }

@@ -20,6 +20,7 @@
 #include "_helpers/testpathhelper.h"
 #include "debugger/analyzers/rom-print/screenocr.h"
 #include "emulator/actions/actionregistry.h"
+#include "emulator/io/fdc/wd1772.h"
 #include "emulator/actions/builtinactions.h"
 #include "emulator/cpu/core.h"
 #include "emulator/cpu/z80.h"

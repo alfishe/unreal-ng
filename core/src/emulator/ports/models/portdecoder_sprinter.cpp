@@ -177,14 +177,11 @@ PortDecoder_Sprinter::PortDecoder_Sprinter(EmulatorContext* context) : PortDecod
         _cpuEngine->SetInterruptObserver(this);
     }
 
-    // The WD1793 has its own clock: the disk keeps 300 rpm when the CPU runs at 21 MHz. The BIOS writes a register and the
-    // command 2 - 4 us apart then. The PLD's port wait is 0.5 us at most (DCP.TDF), yet the BIOS boots floppies on the
+    // The WD1793 runs on its own clock. At 21 MHz the BIOS writes a register and the
+    // command 2 - 4 us apart. The PLD's port wait is 0.5 us at most (DCP.TDF), yet the BIOS boots floppies on the
     // board, so something there keeps the writes apart: what it is, is not known
     if (_context->pBetaDisk)
-    {
-        _context->pBetaDisk->SetBaseClockTimeBase(true);
         _context->pBetaDisk->SetRegisterWriteHold(true);
-    }
     // A tape plays in real time: at 21 MHz the ROM loader times its pulses six times too long and fails, as on
     // the board (tdd-zx-mode.md §3.4; the Sprinter only for now, Q2)
     if (_context->pTape)
@@ -194,6 +191,8 @@ PortDecoder_Sprinter::PortDecoder_Sprinter(EmulatorContext* context) : PortDecod
 PortDecoder_Sprinter::~PortDecoder_Sprinter()
 {
     ReleaseInstanceNumber(_instanceNumber);
+    if (_context->pBetaDisk)
+        _context->pBetaDisk->SetRegisterWriteHold(false);
     if (_context->pTape)
         _context->pTape->SetBaseClockTimeBase(false);  // the next model's decoder decides again
 

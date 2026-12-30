@@ -98,7 +98,7 @@ damaged sync.
 
 [POC 058](../../../tools/poc/058-wd1793-microcode-core/README.md) runs the chip's own microprogram instead of a state
 machine: 3372 of 3374 scenarios equal to the RTL (this code: 3267), and equal at the pins, in 950 code lines. Its chip is in
-`core/` and is the default engine (feature `fdcmicrocode`): [the engine](../../emulator/design/io/fdc/wd1793-microcode-engine.md),
+`core/` and is the WD1793 of the emulator since 2026-12-30, the state machine is gone: [the engine](../../emulator/design/io/fdc/wd1793-microcode-engine.md),
 [the steps](../../../tools/poc/058-wd1793-microcode-core/proposal.md).
 
 ## Where things are

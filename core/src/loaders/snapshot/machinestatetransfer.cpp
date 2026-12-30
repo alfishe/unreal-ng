@@ -763,8 +763,8 @@ namespace
         }
 
         std::vector<uint8_t> buffer;
-        // In ascending legacy id (a device that completes another one's state follows it: Wd1793Context after
-        // BetaDisk), the devices without one last
+        // In ascending legacy id (a device that completes another one's state follows it), the
+        // devices without one last
         std::vector<const ttd::TTDRegistryEntry*> ordered;
         for (const ttd::TTDRegistryEntry& e : src.registry.Entries())
             ordered.push_back(&e);

@@ -12,6 +12,7 @@
 
 #include "_helpers/emulatortesthelper.h"
 #include "emulator/cpu/core.h"
+#include "emulator/io/fdc/wd1772.h"
 #include "emulator/cpu/z80.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
@@ -130,7 +131,6 @@ TEST_F(DiscipleCard_Test, PluggedOn48K)
     EXPECT_TRUE(card->IsDisciple());
     EXPECT_STREQ(card->CardId(), "disciple");
     ASSERT_NE(card->Fdc(), nullptr);
-    EXPECT_TRUE(card->Fdc()->Is1772());
     EXPECT_TRUE(_context->pMediaManager->HasSlot("fdd.disciple1"));
     EXPECT_TRUE(_context->pMediaManager->HasSlot("fdd.disciple2"));
     EXPECT_FALSE(_context->pMediaManager->HasSlot("fdd.plusd1"));
@@ -172,7 +172,7 @@ TEST_F(DiscipleCard_Test, ControlLatchSelectsDriveSideDensity)
 {
     PlusDCard* card = CreateReady();
     ASSERT_NE(card, nullptr);
-    WD1793* fdc = card->Fdc();
+    WD1772* fdc = card->Fdc();
     Out(0x001F, PlusDCard::kDiscipleControlDrive1);
     EXPECT_EQ(fdc->getDrive(), card->Drive(0));
     EXPECT_FALSE(fdc->getSideUp());

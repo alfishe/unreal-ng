@@ -49,9 +49,6 @@ TTDConfigFingerprint CaptureConfigFingerprint(const EmulatorContext& context, ui
 
     // Board options that change timing or decoding (the model's own only)
     fp.Add("fdc.turbo_vg", static_cast<uint64_t>(static_cast<int64_t>(c.fdcTurboVg)));
-    // The WD1793 on its own microprogram has a state the state machine cannot take, and the other way round
-    if (context.pBetaDisk && context.pBetaDisk->Microcode())
-        fp.Add("fdc.microcode", 1, true);
     if (context.pPortDecoder)
         context.pPortDecoder->AddTTDBoardSettings(fp);
 

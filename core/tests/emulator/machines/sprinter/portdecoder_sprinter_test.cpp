@@ -373,6 +373,22 @@ TEST_F(PortDecoderSprinter_Test, Ctc_TriggersAreRealTimeTimersFollowTheCpuClock)
 
 /// region <T-FDD: the floppy controller behind the port table (phase S3a)>
 
+namespace
+{
+/// The WD1793 out of its power-on reset and the RESTORE that starts over: only then does it take registers
+void SettleFdc(EmulatorContext* context)
+{
+    WD1793* fdc = context->pBetaDisk;
+    fdc->portDeviceOutMethod(WD1793::PORT_FF, 0x3C);
+    for (int i = 0; i < 800; i++)
+    {
+        context->emulatorState.t_states += 7000;
+        fdc->CatchUp();
+    }
+    fdc->portDeviceInMethod(WD1793::PORT_1F);
+}
+}  // namespace
+
 // T-FDD-4: the board's #BD latch owns the WD1793 clock; a reset starts at 720 KB (1 MHz, 250 kbit/s)
 TEST_F(PortDecoderSprinter_Test, Fdc_LatchedClockPolicy_DdAfterReset)
 {
@@ -380,7 +396,6 @@ TEST_F(PortDecoderSprinter_Test, Fdc_LatchedClockPolicy_DdAfterReset)
     ASSERT_NE(fdc, nullptr);
     EXPECT_EQ(_decoder->DefaultFdcClockPolicy(), FdcClockPolicy::Latched);
     EXPECT_EQ(fdc->GetClockPolicy(), FdcClockPolicy::Latched);
-    EXPECT_TRUE(fdc->IsBaseClockTimeBase()) << "the disk keeps 300 rpm at 21 MHz";
     EXPECT_EQ(WD1793::ResolveClockPolicy(_decoder->DefaultFdcClockPolicy(), 1), FdcClockPolicy::Latched)
         << "[Beta128] TurboVG=1 does not override the latch";
     EXPECT_EQ(fdc->GetClock(), FdcClock::Clock1MHz);
@@ -423,11 +438,14 @@ TEST_F(PortDecoderSprinter_Test, Fdc_DensityLatch_CodesSixteenAndSeventeen)
     EXPECT_TRUE(_decoder->IsFdcHighDensity());
 
     // Bit 1 of the data: the FDC codes read #FF and drop writes until the next density write without it
+    SettleFdc(_context);
     Out(0x007F, 0x5A);  // WD1793 data register (code #13)
+    _context->emulatorState.t_states += 100;
     ASSERT_EQ(In(0x007F), 0x5A);
     Out(0x21BD, 0x23);
     EXPECT_EQ(In(0x007F), 0xFF);
     Out(0x007F, 0x11);
+    _context->emulatorState.t_states += 100;
     Out(0x21BD, 0x21);
     EXPECT_EQ(In(0x007F), 0x5A) << "the write while off never reached the chip";
 }
@@ -457,7 +475,10 @@ TEST_F(PortDecoderSprinter_Test, Fdc_OperandRewrite_RamOnly_UnprefixedOnly)
     ASSERT_TRUE(IsRam(0x8000));
 
     // LD A,#D0 : OUT (#1F),A from RAM -> code #10: FORCE INTERRUPT reaches the WD1793, the PIO keeps its vector
+    SettleFdc(_context);
     RunCode({0x3E, 0xD0, 0xD3, 0x1F});
+    _context->emulatorState.t_states += 100;
+    fdc->CatchUp();
     EXPECT_EQ(static_cast<const WD1793*>(fdc)->getCommandRegister(), 0xD0);
     EXPECT_NE(_decoder->GetZ84().pio.GetPort(1).vector, 0xD0);
 
@@ -558,6 +579,7 @@ TEST_F(PortDecoderSprinter_Test, Fdc_Bios307SectorReadLoop_HdSide1)
     FDD* driveB = _context->coreState.diskDrives[1];
     ASSERT_NE(driveB, nullptr);
     driveB->insertDisk(image.get());
+    SettleFdc(_context);
 
     constexpr uint16_t kBuffer = 0x9000;
     constexpr uint16_t kResult = 0x8F00;

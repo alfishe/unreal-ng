@@ -73,8 +73,8 @@ and PC, ttd-port-read-journal.md) and the emulator's answers to a set of
 
 | Fixture | Model | Session | Journals |
 |---|---|---|---|
-| `engine/dizzyx.ttd` | Pentagon 128K, classic GS | `testdata/loaders/z80/dizzyx.z80` (Dizzy X, AY music); keys 8, 0, 5, Q, SPACE pressed; 495 frames | 7,905 IN, 14,920 OUT, 16.8 KB of a 2.1 MB file |
-| `engine/greenberet-load.ttd` | 128K, classic GS | `testdata/loaders/tap/greenberet.tap` loaded by the 128K menu's Tape Loader; 1,010 frames (20 s) of loading | 722,025 IN, 28,859 OUT, 156 KB of a 1.2 MB file |
+| `engine/dizzyx.ttd` | Pentagon 128K, classic GS | `testdata/loaders/z80/dizzyx.z80` (Dizzy X, AY music); keys 8, 0, 5, Q, SPACE pressed; 495 frames | 7,905 IN, 14,922 OUT, 16.8 KB of a 2.1 MB file |
+| `engine/greenberet-load.ttd` | 128K, classic GS | `testdata/loaders/tap/greenberet.tap` loaded by the 128K menu's Tape Loader; 1,010 frames (20 s) of loading | 722,027 IN, 28,859 OUT, 156 KB of a 1.2 MB file |
 | `expected.json` | | the WebAPI's answers (`POST /ttd/port-events`) to 27 questions, asked of the live session and of the saved file (checked equal) | |
 
 Their reader was v1's test (`TimeTravelManager_PortJournalFixture_Test`,
@@ -82,7 +82,7 @@ deleted with v1) and the analyzer's `search`, which went with v1's reader;
 the engine's port-event search is checked by the engine's own tests. They are
 not in the checkpoint corpus above.
 
-Re-record them (the app with the WebAPI on port 8090, as below) with
+Re-record them (the app with the WebAPI on port 8090, as below, or `--base-url`) with
 
 ```bash
 python3 tools/verification/ttd-analyzer/scripts/record_port_journal_fixtures.py
@@ -192,6 +192,11 @@ reads every part and record of the file and fails on a damaged or cut one
 file is refused with exit code 2.
 
 ## Status
+
+2026-12-30: both corpora re-recorded: the Beta 128's WD1793 runs the chip's own microprogram, its state is another one, and a
+session of the former state machine cannot be loaded. The port-journal recorder switches the fast tape off (on by default
+since the last recording, it left no EAR edges) and compares with the file only what the file can know; the hits in
+`expected.json` have the new fields `keys` and `rows`.
 
 2026-10-08: the Pentagon fixtures of both corpora (`*.ttd`, `engine/` but `tsconf_sprites` and `sprinter_boot`) and
 the port-journal fixtures re-recorded: with no tape image, #FE bit 6 now reads 0 on the Pentagon and follows the EAR

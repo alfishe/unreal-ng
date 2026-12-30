@@ -25,7 +25,6 @@
 #include "emulator/io/tape/tape.h"
 #include "emulator/sound/chips/gs/generalsoundcard.h"
 #include "emulator/sound/chips/iturbosounddevice.h"
-#include "emulator/io/fdc/wd1793microcode.h"
 #include "emulator/sound/covox.h"
 #include "loaders/snapshot/loaderzxp.h"
 
@@ -69,13 +68,6 @@ namespace
         add(context->pTape);
         add(context->pMouse);
         add(context->pBetaDisk);
-        // The chip behind it: the controller's blob has only a copy of its registers
-        if (context->pBetaDisk && context->pBetaDisk->Microcode())
-        {
-            auto chip = std::make_unique<ttd::TTDVg93>(*context->pBetaDisk);
-            add(chip.get());
-            owned.push_back(std::move(chip));
-        }
 
         if (context->pPortDecoder)
         {
@@ -512,10 +504,6 @@ void ZXPolyGroup::CopyMasterState()
         slaveCpu.int_gate = masterCpu.int_gate;
         slaveCpu.halt_cycle = masterCpu.halt_cycle;
 
-        // The slaves' controllers run the master's engine, else its state would not fit
-        if (master->pBetaDisk && slave->pBetaDisk)
-            slave->pBetaDisk->SetMicrocode(master->pBetaDisk->Microcode() != nullptr);
-
         // Devices: disk controller and drives, tape, sound chips, mouse, model
         // latches - so an IN after the lock reads what the master's would
         std::vector<std::unique_ptr<ttd::TTDSerializable>> ownedMaster;
@@ -531,14 +519,6 @@ void ZXPolyGroup::CopyMasterState()
             blob.resize(source->TTDStateSize());
             source->TTDSaveState(blob.data());
             target->second->TTDLoadState(blob.data());
-        }
-
-        // The disk controller's command in flight, its input lines and the phase of its step timer
-        if (master->pBetaDisk && slave->pBetaDisk && !master->pBetaDisk->Microcode())
-        {
-            blob.resize(WD1793::kTransferContextSize);
-            master->pBetaDisk->SaveTransferContext(blob.data());
-            slave->pBetaDisk->LoadTransferContext(blob.data());
         }
 
         // Paging latches and the TR-DOS session, then remap the banks

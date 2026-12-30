@@ -202,7 +202,6 @@ protected:
         EXPECT_TRUE(std::is_sorted(order.begin(), order.end())) << "ascending ids";
         if (table.Find({ttd::TTDDeviceType::BetaDisk, "betadisk"}))
         {
-            EXPECT_NE(table.Find({ttd::TTDDeviceType::Wd1793Context, "betadisk.context"}), nullptr);
         }
         EXPECT_EQ(Engine().Regions()[0].pieces, size_t(_ttd->GetModelRamPages()) * 4)
             << "region 0 covers the model's whole RAM";

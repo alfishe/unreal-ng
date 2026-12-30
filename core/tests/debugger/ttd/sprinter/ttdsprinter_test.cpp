@@ -40,7 +40,6 @@
 #include "debugger/ttd/ttdperipheralregistry.h"
 #include "debugger/ttd/ttdportsearch.h"
 #include "emulator/state/devicestate.h"
-#include "debugger/ttd/ttdwd1793context.h"
 #include "emulator/cpu/core.h"
 #include "emulator/cpu/z80.h"
 #include "emulator/emulator.h"
@@ -155,21 +154,6 @@ TEST_F(TTDSprinter_Test, Pld_RoundTripsThePldTheDecoderAndTheIntSource)
     EXPECT_TRUE(_decoder->GetIntSource().KeyboardIntLatched());
     EXPECT_EQ(std::memcmp(&acc, &accBefore, sizeof(acc)), 0) << "the accelerator";
     EXPECT_TRUE(_decoder->StandardAccelerator().watchData) << "a mode on: the engine watches data accesses";
-}
-
-TEST_F(TTDSprinter_Test, Wd1793Context_RoundTripsTheRateRetrySearch)
-{
-    WD1793* fdc = _context->pBetaDisk;
-    ASSERT_NE(fdc, nullptr);
-    fdc->RestoreRateRetry(9, 0x0102030405060708ULL);
-    ttd::TTDWd1793Context serializer(*fdc);
-    EXPECT_EQ(serializer.TTDStateSize(), 1u + WD1793::kTransferContextSize);
-    const std::vector<uint8_t> saved = Save(serializer);
-    fdc->RestoreRateRetry(0, 0);
-    serializer.TTDLoadState(saved.data());
-    EXPECT_EQ(Save(serializer), saved);
-    EXPECT_EQ(fdc->GetRateRetryState(), 9);
-    EXPECT_EQ(fdc->GetRateRetryDeadline(), 0x0102030405060708ULL);
 }
 
 TEST_F(TTDSprinter_Test, Pld_AnotherVersionIsNotLoaded)
@@ -362,7 +346,7 @@ TEST_F(TTDSprinterMachine_Test, RecordsWithEverySprinterBlob)
     // The video and fast RAM are the engine's regions; their devices keep the rest of their state
     for (ttd::PeripheralId id : {ttd::PeripheralId::SprinterPld, ttd::PeripheralId::Ds12887, ttd::PeripheralId::SprinterVideoRam,
                                  ttd::PeripheralId::Z84C15, ttd::PeripheralId::SprinterFastRam, ttd::PeripheralId::SprinterInput,
-                                 ttd::PeripheralId::BetaDisk, ttd::PeripheralId::Wd1793Context, ttd::PeripheralId::KempstonMouse,
+                                 ttd::PeripheralId::BetaDisk, ttd::PeripheralId::KempstonMouse,
                                  ttd::PeripheralId::SprinterIsa, ttd::PeripheralId::EthernetNics})
         EXPECT_FALSE(BlobOf(3, id).empty()) << "id " << int(id);
     for (ttd::TTDRegionId region : {ttd::TTDRegionId::SprinterVideoRam, ttd::TTDRegionId::SprinterFastRam})
@@ -491,7 +475,7 @@ TEST_F(TTDSprinterMachine_Test, DssFloppyBoot_RecordAndReplayWithKeysAndMouse)
     size_t midPs2 = 0;
     auto watch = [&] {
         const size_t idx = _ttd->GetCheckpointCount() - 1;
-        const vg93::State& chip = fdc->Microcode()->Chip();
+        const vg93::State& chip = fdc->Chip().Chip();
         if (!midSector && fdc->getLastDecodedCommand() == WD1793::WD_CMD_READ_SECTOR && chip.busy && chip.drqPin)
             midSector = idx;
         if (!midPs2 && _decoder->GetInput().KeyboardStream().GetState().count != 0)

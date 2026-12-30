@@ -555,6 +555,12 @@ std::unique_ptr<TimeTravelEngine> TimeTravelController::LoadEngineSession(const 
         if (std::any_of(recorded.begin(), recorded.end(), isRzx) && std::none_of(live.begin(), live.end(), isRzx))
             err += " (recorded during an RZX playback: play the same .rzx here first; to reach a frame of a "
                    "recording, rzx seek (MCP rzx_playback seek) moves there directly)";
+        // Made before the WD1793 ran the chip's own microprogram: its state has no meaning for that chip
+        if (std::any_of(recorded.begin(), recorded.end(), [](const TTDDeviceEntry& e) {
+                return e.descriptor.type == TTDDeviceType::Wd1793Context;
+            }))
+            err += " (recorded with the WD1793 emulation used before 2026-12-30, which this version no longer has: open it "
+                   "with an older version, or record it again)";
         return nullptr;
     }
 

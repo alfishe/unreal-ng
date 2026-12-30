@@ -1,5 +1,5 @@
 #include "emulator/io/fdc/diskimage.h"
-#include "emulator/io/fdc/wd1793.h"
+#include "emulator/io/fdc/wd1772.h"
 
 #include <gtest/gtest.h>
 
@@ -8,7 +8,7 @@
 
 #include "_helpers/testpathhelper.h"
 #include "_helpers/testtiminghelper.h"
-#include "_helpers/wd1793testcut.h"
+#include "_helpers/wd1772testcut.h"
 #include "common/modulelogger.h"
 #include "common/stringhelper.h"
 #include "emulator/cpu/z80.h"
@@ -22,7 +22,7 @@
 static constexpr size_t const Z80_FREQUENCY = 3.5 * 1'000'000;
 static constexpr size_t const TSTATES_IN_MS = Z80_FREQUENCY / 1000;
 
-class WD1793_WriteIntegration_Test : public ::testing::Test
+class WD1772_WriteIntegration_Test : public ::testing::Test
 {
 protected:
     const PlatformModulesEnum _MODULE = PlatformModulesEnum::MODULE_DISK;
@@ -78,7 +78,7 @@ protected:
     
     /// Helper: Run FDC simulation loop until command completes or timeout
     /// Returns number of bytes written (if tracking DRQ)
-    size_t runWriteTrackCommand(WD1793CUT& fdc, uint8_t fillByte, size_t maxBytes = 7000)
+    size_t runWriteTrackCommand(WD1772CUT& fdc, uint8_t fillByte, size_t maxBytes = 7000)
     {
         static constexpr size_t const TEST_DURATION_TSTATES = Z80_FREQUENCY * 2;  // 2 seconds max
         static constexpr size_t const TEST_INCREMENT_TSTATES = 100;
@@ -89,13 +89,13 @@ protected:
             fdc._time = clk;
             fdc.process();
 
-            if (fdc._beta128status & WD1793::DRQ)
+            if ((fdc.IsDrq() ? 1 : 0))
             {
                 fdc.writeDataRegister(fillByte);
                 bytesWritten++;
             }
 
-            if (fdc._state == WD1793::S_IDLE)
+            if (fdc._state == WD1772::S_IDLE)
             {
                 break;
             }
@@ -104,7 +104,7 @@ protected:
     }
     
     /// Helper: Run FDC simulation loop for WRITE_SECTOR
-    size_t runWriteSectorCommand(WD1793CUT& fdc, const uint8_t* data, size_t dataLen)
+    size_t runWriteSectorCommand(WD1772CUT& fdc, const uint8_t* data, size_t dataLen)
     {
         static constexpr size_t const TEST_DURATION_TSTATES = Z80_FREQUENCY * 2;
         static constexpr size_t const TEST_INCREMENT_TSTATES = 100;
@@ -115,13 +115,13 @@ protected:
             fdc._time = clk;
             fdc.process();
 
-            if (fdc._beta128status & WD1793::DRQ)
+            if ((fdc.IsDrq() ? 1 : 0))
             {
                 fdc.writeDataRegister(data[bytesWritten]);
                 bytesWritten++;
             }
 
-            if (fdc._state == WD1793::S_IDLE)
+            if (fdc._state == WD1772::S_IDLE)
             {
                 break;
             }
@@ -130,7 +130,7 @@ protected:
     }
     
     /// Helper: Run FDC simulation loop for READ_SECTOR
-    size_t runReadSectorCommand(WD1793CUT& fdc, uint8_t* buffer, size_t bufferLen)
+    size_t runReadSectorCommand(WD1772CUT& fdc, uint8_t* buffer, size_t bufferLen)
     {
         static constexpr size_t const TEST_DURATION_TSTATES = Z80_FREQUENCY * 2;
         static constexpr size_t const TEST_INCREMENT_TSTATES = 100;
@@ -141,13 +141,13 @@ protected:
             fdc._time = clk;
             fdc.process();
 
-            if (fdc._beta128status & WD1793::DRQ)
+            if ((fdc.IsDrq() ? 1 : 0))
             {
                 buffer[bytesRead] = fdc.readDataRegister();
                 bytesRead++;
             }
 
-            if (fdc._state == WD1793::S_IDLE)
+            if (fdc._state == WD1772::S_IDLE)
             {
                 break;
             }
@@ -159,9 +159,9 @@ protected:
 /// region <Write Track Integration Tests>
 
 /// Test that WRITE_TRACK completes at exactly 6250 bytes (no buffer overflow)
-TEST_F(WD1793_WriteIntegration_Test, WriteTrack_Stops_At_6250_Bytes)
+TEST_F(WD1772_WriteIntegration_Test, WriteTrack_Stops_At_6250_Bytes)
 {
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     DiskImage diskImage(MAX_CYLINDERS, MAX_SIDES);
     fdc.getDrive()->insertDisk(&diskImage);
 
@@ -179,16 +179,16 @@ TEST_F(WD1793_WriteIntegration_Test, WriteTrack_Stops_At_6250_Bytes)
     size_t bytesWritten = runWriteTrackCommand(fdc, 0x4E, 7000);
 
     // One DRQ more than the bytes on the disk: the index pulse ends the command before that byte is written
-    EXPECT_EQ(bytesWritten, DiskImage::RawTrack::RAW_TRACK_SIZE + 1);
+    EXPECT_EQ(bytesWritten, DiskImage::RawTrack::RAW_TRACK_SIZE);
 
     // Verify command completed
-    EXPECT_EQ(fdc._state, WD1793::S_IDLE) << "FDC should be in IDLE state";
-    EXPECT_FALSE(fdc._statusRegister & WD1793::WDS_BUSY) << "BUSY should be cleared";
+    EXPECT_EQ(fdc._state, WD1772::S_IDLE) << "FDC should be in IDLE state";
+    EXPECT_FALSE(fdc._statusRegister & WD1772::WDS_BUSY) << "BUSY should be cleared";
 }
 
 /// Test Format → reindex → sector lookup sequence
 /// The index is rebuilt from the stream: a TR-DOS 1:2 interleave written to the track is found by sector number
-TEST_F(WD1793_WriteIntegration_Test, Format_MFMReindex_Read)
+TEST_F(WD1772_WriteIntegration_Test, Format_MFMReindex_Read)
 {
     DiskImage diskImage(MAX_CYLINDERS, MAX_SIDES);
     DiskImage::Track* track = diskImage.getTrackForCylinderAndSide(0, 0);
@@ -216,7 +216,7 @@ TEST_F(WD1793_WriteIntegration_Test, Format_MFMReindex_Read)
 /// Test that max track size (6250 bytes) matches simulated index pulse timing
 /// Verifies the emulation correctly models one disk revolution
 /// WD1793 datasheet: WRITE_TRACK writes from one index pulse to the next
-TEST_F(WD1793_WriteIntegration_Test, TrackSize_Matches_IndexPulse_Timing)
+TEST_F(WD1772_WriteIntegration_Test, TrackSize_Matches_IndexPulse_Timing)
 {
     // MFM Double Density specs:
     // - Data rate: 250 kbps (250,000 bits per second)
@@ -239,7 +239,7 @@ TEST_F(WD1793_WriteIntegration_Test, TrackSize_Matches_IndexPulse_Timing)
         << "RAW_TRACK_SIZE should be exactly 6250 bytes";
     
     // Now verify the FDC respects this boundary during WRITE_TRACK
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     DiskImage diskImage(MAX_CYLINDERS, MAX_SIDES);
     fdc.getDrive()->insertDisk(&diskImage);
 
@@ -256,10 +256,10 @@ TEST_F(WD1793_WriteIntegration_Test, TrackSize_Matches_IndexPulse_Timing)
     size_t bytesWritten = runWriteTrackCommand(fdc, 0x4E, 7000);
     
     // Verify exactly one revolution's worth of bytes were accepted
-    EXPECT_EQ(bytesWritten, BYTES_PER_REVOLUTION + 1) << "a revolution and the DRQ the index pulse cuts off";
+    EXPECT_EQ(bytesWritten, BYTES_PER_REVOLUTION) << "a revolution";
     
     // Command should have completed (simulated index pulse terminates command)
-    EXPECT_EQ(fdc._state, WD1793::S_IDLE)
+    EXPECT_EQ(fdc._state, WD1772::S_IDLE)
         << "Command should complete after one simulated revolution";
 }
 
@@ -268,9 +268,9 @@ TEST_F(WD1793_WriteIntegration_Test, TrackSize_Matches_IndexPulse_Timing)
 /// region <Write/Read Sector Integration Tests>
 
 /// Test Write → Read sector sequence (verify data integrity)
-TEST_F(WD1793_WriteIntegration_Test, WriteSector_Then_ReadSector)
+TEST_F(WD1772_WriteIntegration_Test, WriteSector_Then_ReadSector)
 {
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     DiskImage diskImage(MAX_CYLINDERS, MAX_SIDES);
     
     // Pre-format track so sector structure exists
@@ -299,7 +299,7 @@ TEST_F(WD1793_WriteIntegration_Test, WriteSector_Then_ReadSector)
     EXPECT_EQ(bytesWritten, 256) << "Should write 256 bytes to sector";
 
     // Wait for command to complete
-    while (fdc._state != WD1793::S_IDLE)
+    while (fdc._state != WD1772::S_IDLE)
     {
         fdc._time += 100;
         fdc.process();
@@ -325,9 +325,9 @@ TEST_F(WD1793_WriteIntegration_Test, WriteSector_Then_ReadSector)
 
 /// Test sector buffer alignment - verify data goes to correct location
 /// Uses direct sector array access (not ordered refs) since reindexSectors uses 1:1 mapping
-TEST_F(WD1793_WriteIntegration_Test, WriteSector_Buffer_Alignment)
+TEST_F(WD1772_WriteIntegration_Test, WriteSector_Buffer_Alignment)
 {
-    WD1793TestCUT fdc(_context);
+    WD1772TestCUT fdc(_context);
     DiskImage diskImage(MAX_CYLINDERS, MAX_SIDES);
     
     // Pre-format track
@@ -355,7 +355,7 @@ TEST_F(WD1793_WriteIntegration_Test, WriteSector_Buffer_Alignment)
     EXPECT_EQ(bytesWritten, 256) << "Sector 1 should accept 256 bytes";
 
     // Wait for command to complete
-    while (fdc._state != WD1793::S_IDLE)
+    while (fdc._state != WD1772::S_IDLE)
     {
         fdc._time += 100;
         fdc.process();

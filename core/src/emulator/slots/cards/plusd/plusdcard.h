@@ -61,7 +61,7 @@
 class EmulatorContext;
 class FDD;
 class FloppyDriveSlot;
-class WD1793;
+class WD1772;
 class PlusDTtd;
 
 class PlusDCard final : public ICard, public HostBusOverlay, public IMachineM1Hook
@@ -120,8 +120,8 @@ public:
     /// The TTD blob (SaveState / LoadState), layout v1, little endian:
     ///   0 version, 1 paged, 2 control latch, 3 printer data latch, 4 byte taken at the strobe's first edge,
     ///   5 first edge seen, 6-9 bytes printed, 10 last byte printed, 11 no drive selected, 12-19 the WD1772's spin-up
-    ///   deadline, 20 RAM (8192), then the WD1772's blob (WD1793::kTtdStateSize) and its command in flight
-    ///   (WD1793::kTransferContextSize). The DISCiPLE's blob goes on (kDiscipleStateSize): RAM / ROM swapped, reset
+    ///   deadline, 20 RAM (8192), then the WD1772's blob (WD1772::kTtdStateSize) and its command in flight
+    ///   (WD1772::kTransferContextSize). The DISCiPLE's blob goes on (kDiscipleStateSize): RAM / ROM swapped, reset
     ///   hold-off on, its start seen, inhibit button, 4 reserved, the hold-off's start (8 bytes, absolute T-states)
     static constexpr uint8_t kStateVersion = 1;
     static constexpr size_t kStateRamOffset = 20;
@@ -214,7 +214,7 @@ public:
     {
         _inhibit = pressed;
     }
-    WD1793* Fdc() const
+    WD1772* Fdc() const
     {
         return _fdc.get();
     }
@@ -360,7 +360,7 @@ private:
     bool _inhibit = false;
 
     std::array<std::unique_ptr<FDD>, kDrives> _drives;
-    std::unique_ptr<WD1793> _fdc;
+    std::unique_ptr<WD1772> _fdc;
     std::array<std::unique_ptr<FloppyDriveSlot>, kDrives> _driveSlots;
     std::unique_ptr<PlusDTtd> _ttd;
 

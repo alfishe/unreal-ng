@@ -8,6 +8,7 @@
 #include "emulator/io/fdc/diskimage.h"
 #include "emulator/io/fdc/fdd.h"
 #include "emulator/io/fdc/upd765.h"
+#include "emulator/io/fdc/wd1772.h"
 #include "emulator/io/fdc/wd1793.h"
 #include "loaders/disk/loader_trd.h"
 #include "unrealdisk/trdosfs.h"
@@ -79,6 +80,24 @@ std::string ImageConsistent(DiskImage& image)
             }
         }
     return "";
+}
+
+/// Whether a track the controller holds lies in an image still alive: a freed disk's track is a write after free,
+/// which only a sanitizer would see when it happens (heap damage found much later, or never)
+bool TrackIsLive(const DiskImage::Track* track, const std::vector<std::unique_ptr<DiskImage>>& images)
+{
+    if (track == nullptr)
+        return true;
+    for (const std::unique_ptr<DiskImage>& image : images)
+    {
+        if (!image)
+            continue;
+        const size_t tracks = static_cast<size_t>(image->getCylinders()) * image->getSides();
+        for (size_t t = 0; t < tracks; t++)
+            if (image->getTrack(static_cast<uint8_t>(t)) == track)
+                return true;
+    }
+    return false;
 }
 
 /// Every image in the drives consistent; "" or the first that is not, with the drive and the step
@@ -163,29 +182,29 @@ public:
         {
             for (auto& drive : _cardDrives)
                 drive = std::make_unique<FDD>(context);
-            _fdc = std::make_unique<WD1793CUT>(context, WdVariant::Wd1772,
-                                               std::array<FDD*, 4>{_cardDrives[0].get(), _cardDrives[1].get(), nullptr, nullptr},
-                                               "fuzz-plusd");
-            _fdc->wakeUp();
+            _card = std::make_unique<WD1772CUT>(
+                context, std::array<FDD*, 4>{_cardDrives[0].get(), _cardDrives[1].get(), nullptr, nullptr}, "fuzz-plusd");
+            _card->wakeUp();
+            _card->_time = 1000;
+            _card->_lastTime = 1000;
             drives = {_cardDrives[0].get(), _cardDrives[1].get(), nullptr, nullptr};
             driveCount = 2;
         }
         else
         {
-            _fdc = std::make_unique<WD1793CUT>(context);
+            _beta = std::make_unique<WD1793>(context);
             for (size_t i = 0; i < drives.size(); i++)
                 drives[i] = context->coreState.diskDrives[i];
             driveCount = 3;  // the fourth stays empty: a selected drive with no disk
         }
-        _fdc->_time = 1000;
-        _fdc->_lastTime = 1000;
     }
 
     ~WdRig()
     {
-        _fdc.reset();
+        _card.reset();
         if (_wd1772)
             return;  // the card's drives go with _cardDrives
+        _beta.reset();
         for (size_t i = 0; i < drives.size(); i++)
         {
             if (_context->coreState.diskDrives[i] == drives[i])
@@ -197,20 +216,57 @@ public:
     WdRig(const WdRig&) = delete;
     WdRig& operator=(const WdRig&) = delete;
 
-    WD1793CUT& fdc() { return *_fdc; }
+    WdController& fdc() { return _wd1772 ? static_cast<WdController&>(*_card) : *_beta; }
+
+    /// Time passes: the card's controller is moved by hand, the Beta 128's follows the machine
+    void Advance(size_t tstates)
+    {
+        if (_wd1772)
+            _card->_time += tstates;
+        else
+            _context->emulatorState.t_states += tstates;
+    }
+    void Process()
+    {
+        if (_wd1772)
+            _card->process();
+        else
+            _beta->CatchUp();
+    }
+    /// The WD1772 keeps pointers into the image it works on, the WD1793 none
+    bool HoldsLiveTracks(const std::vector<std::unique_ptr<DiskImage>>& images) const
+    {
+        return !_wd1772 || (TrackIsLive(_card->_writeTrackTarget, images) && TrackIsLive(_card->_currentReadTrack, images));
+    }
+    /// The state a recording holds
+    std::vector<uint8_t> Save()
+    {
+        const size_t own = fdc().TTDStateSize();
+        std::vector<uint8_t> state(own + (_wd1772 ? WD1772::kTransferContextSize : 0));
+        fdc().TTDSaveState(state.data());
+        if (_wd1772)
+            _card->SaveTransferContext(state.data() + own);
+        return state;
+    }
+    void Load(const std::vector<uint8_t>& state)
+    {
+        fdc().TTDLoadState(state.data());
+        if (_wd1772)
+            _card->LoadTransferContext(state.data() + fdc().TTDStateSize());
+    }
     bool wd1772() const { return _wd1772; }
 
     void Out(uint8_t reg, uint8_t value)
     {
         if (_wd1772)
-            _fdc->WriteRegister(reg, value);
+            _card->WriteRegister(reg, value);
         else
-            _fdc->portDeviceOutMethod(static_cast<uint16_t>(0x1F + 0x20 * reg), value);
+            _beta->portDeviceOutMethod(static_cast<uint16_t>(0x1F + 0x20 * reg), value);
     }
 
     uint8_t In(uint8_t reg)
     {
-        return _wd1772 ? _fdc->ReadRegister(reg) : _fdc->portDeviceInMethod(static_cast<uint16_t>(0x1F + 0x20 * reg));
+        return _wd1772 ? _card->ReadRegister(reg) : _beta->portDeviceInMethod(static_cast<uint16_t>(0x1F + 0x20 * reg));
     }
 
     /// The Beta 128 system port byte (drive in bits 0-1, reset bit 2, head load bit 3, side bit 4, density bit 6);
@@ -219,18 +275,18 @@ public:
     {
         if (!_wd1772)
         {
-            _fdc->portDeviceOutMethod(PORT_BETA, value);
+            _beta->portDeviceOutMethod(PORT_BETA, value);
             return;
         }
-        _fdc->selectDriveLine(value & 0x03);
-        _fdc->setSide((value & 0x10) == 0);
-        _fdc->setDensityLine((value & 0x40) != 0);  // Beta 128 bit 6: 1 = FM
+        _card->selectDriveLine(value & 0x03);
+        _card->setSide((value & 0x10) == 0);
+        _card->setDensityLine((value & 0x40) != 0);  // Beta 128 bit 6: 1 = FM
     }
 
     /// DRQ as the card's program sees it: the Beta 128 port bit 6, the +D's status bit 1
     bool Drq()
     {
-        return _wd1772 ? (_fdc->ReadRegister(REG_CMD) & WD1793::WDS_DRQ) != 0 : (_fdc->portDeviceInMethod(PORT_BETA) & 0x40) != 0;
+        return _wd1772 ? (_card->ReadRegister(REG_CMD) & WD1793::WDS_DRQ) != 0 : (_beta->portDeviceInMethod(PORT_BETA) & 0x40) != 0;
     }
 
     std::array<FDD*, 4> drives = {};
@@ -240,7 +296,8 @@ private:
     EmulatorContext* _context;
     bool _wd1772;
     std::array<std::unique_ptr<FDD>, 2> _cardDrives;
-    std::unique_ptr<WD1793CUT> _fdc;
+    std::unique_ptr<WD1772CUT> _card;
+    std::unique_ptr<WD1793> _beta;
 };
 
 /// A TR-DOS image with two files, cylinders as given (83 = step8_PL.fdi of the ZF6 B2 report)
@@ -357,7 +414,7 @@ std::string RunWD1793Steps(Source& source, size_t steps, EmulatorContext* contex
     }
 
     WdRig rig(context, wd1772);
-    WD1793CUT& fdc = rig.fdc();
+    WdController& fdc = rig.fdc();
     const size_t driveCount = rig.driveCount;
     for (size_t d = 0; d < driveCount; d++)
         rig.drives[d]->insertDisk(images[d].get());
@@ -365,19 +422,16 @@ std::string RunWD1793Steps(Source& source, size_t steps, EmulatorContext* contex
     // Reset released, drive A, head loaded
     rig.Control(0x3C);
 
-    std::vector<uint8_t> ttdBlob(fdc.TTDStateSize());
-    std::vector<uint8_t> transfer(WD1793::kTransferContextSize);
-
     // The byte a program feeds on DRQ: mostly the format language of a WRITE TRACK, sometimes any byte
     auto feedByte = [&]() -> uint8_t {
         static const uint8_t language[] = {0x4E, 0x00, 0xF5, 0xF5, 0xF5, 0xFE, 0xF7, 0xF7, 0xFB, 0xF8, 0xF6, 0xFC, 0xE5};
         return pick(4) ? language[pick(sizeof(language))] : byte();
     };
-    auto run = [&fdc](size_t span) {
+    auto run = [&rig](size_t span) {
         for (size_t t = 0; t < span; t += 50)
         {
-            fdc._time += 50;
-            fdc.process();
+            rig.Advance(50);
+            rig.Process();
         }
     };
 
@@ -388,8 +442,7 @@ std::string RunWD1793Steps(Source& source, size_t steps, EmulatorContext* contex
     {
         const int action = Action(pick(100), upper);
         if (Trace())
-            fprintf(stderr, "step %zu action %d state %d cmd %02X sector %p\n", step, action, int(fdc._state),
-                    fdc._commandRegister, static_cast<const void*>(fdc._currentSector));
+            fprintf(stderr, "step %zu action %d cmd %02X status %02X\n", step, action, fdc.getCommandRegister(), fdc.getStatusRegister());
         switch (action)
         {
             case 0:  // A command: any byte (Type I..IV, every flag)
@@ -425,14 +478,14 @@ std::string RunWD1793Steps(Source& source, size_t steps, EmulatorContext* contex
                 {
                     if (rig.Drq())
                     {
-                        if (fdc._lastDecodedCmd == WD1793::WD_CMD_WRITE_TRACK)
+                        if (fdc.getLastDecodedCommand() == WD1793::WD_CMD_WRITE_TRACK)
                             rig.Out(REG_DATA, polls == 1 ? feedByte() : FormatByte(written++));
-                        else if (fdc._lastDecodedCmd == WD1793::WD_CMD_WRITE_SECTOR)
+                        else if (fdc.getLastDecodedCommand() == WD1793::WD_CMD_WRITE_SECTOR)
                             rig.Out(REG_DATA, fill);
                         else
                             rig.In(REG_DATA);
                     }
-                    fdc._time += polls == 1 ? 1 + pick(60) : 56;  // a loop polls twice per MFM byte cell (112 T)
+                    rig.Advance(polls == 1 ? 1 + pick(60) : 56);  // a loop polls twice per MFM byte cell (112 T)
                 }
                 break;
             }
@@ -443,18 +496,20 @@ std::string RunWD1793Steps(Source& source, size_t steps, EmulatorContext* contex
                 run(pick(4) ? 1 + pick(400) : 1 + pick(3 * 70000));
                 break;
             case 8:  // TTD: save, run on, restore in the middle of whatever runs
-                fdc.TTDSaveState(ttdBlob.data());
-                fdc.SaveTransferContext(transfer.data());
+            {
+                const std::vector<uint8_t> state = rig.Save();
                 run(pick(3000));
-                fdc.TTDLoadState(ttdBlob.data());
-                fdc.LoadTransferContext(transfer.data());
+                rig.Load(state);
                 break;
+            }
             case 9:  // A disk swap in any drive, selected or not: the old image is freed as the emulator frees it
             {
                 const size_t d = pick(static_cast<uint32_t>(driveCount));
                 auto fresh = MakeWdImage(source, context, wd1772);
                 rig.drives[d]->insertDisk(fresh.get());
                 images[d] = std::move(fresh);
+                if (!rig.HoldsLiveTracks(images))
+                    return "step " + std::to_string(step) + ": the controller holds a track of the disk swapped out";
                 break;
             }
             case 10:  // Host side: list and read every file (inspect / disk catalog)
@@ -492,6 +547,8 @@ std::string RunWD1793Steps(Source& source, size_t steps, EmulatorContext* contex
                 const size_t d = pick(static_cast<uint32_t>(driveCount));
                 rig.drives[d]->ejectDisk();
                 images[d].reset();
+                if (!rig.HoldsLiveTracks(images))
+                    return "step " + std::to_string(step) + ": the controller holds a track of the disk ejected";
                 break;
             }
             case 13:  // The write-protect tab of any drive
