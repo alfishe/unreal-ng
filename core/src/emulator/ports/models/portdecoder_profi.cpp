@@ -71,8 +71,15 @@ PortDecoder_Profi::PortDecoder_Profi(EmulatorContext* context)
     // back at every frame boundary when the CPU runs faster than 3.5 MHz (by 29952 T in v5 hi-res) and forward
     // when slower (v3 hi-res). The VG93 then reports Lost Data on reads polled through #BF: SP-DOS's boot loader
     // (UNICOPY, KLUG's BBS) retried every sector on a v5 forever
+    //
+    // At 5 MHz the BIOS writes the sector register and the command 7.7 us apart, the chip needs up to 8: without a hold
+    // one read in ten would search for a sector that is not there. The Karabas Pro slows its CPU down for 18 us after an
+    // access to the controller for this; what the Profi's own boards do is not known
     if (_context->pBetaDisk)
+    {
         _context->pBetaDisk->SetBaseClockTimeBase(true);
+        _context->pBetaDisk->SetRegisterWriteHold(true);
+    }
     if (_context->pTape)
         _context->pTape->SetBaseClockTimeBase(true);
 }
@@ -173,7 +180,10 @@ PortDecoder_Profi::~PortDecoder_Profi()
 
     // The next model's decoder decides the time base again
     if (_context->pBetaDisk)
+    {
         _context->pBetaDisk->SetBaseClockTimeBase(false);
+        _context->pBetaDisk->SetRegisterWriteHold(false);
+    }
     if (_context->pTape)
         _context->pTape->SetBaseClockTimeBase(false);
 

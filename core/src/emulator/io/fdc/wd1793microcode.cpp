@@ -116,7 +116,7 @@ void WD1793::MicrocodeWrite(uint8_t reg, uint8_t value)
 {
     _statusReads = 0;
     updateTimeFromEmulatorState();
-    if (_fastDiskChosen && _microcode->fdc.WritePending() && isFastDiskArmed())
+    if (_microcode->fdc.WritePending() && (_holdRegisterWrites || (_fastDiskChosen && isFastDiskArmed())))
         _microcode->fdc.FinishWrite(_time);
     if ((reg & 3) != REG_COMMAND_STATUS)
     {

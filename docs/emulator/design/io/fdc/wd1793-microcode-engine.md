@@ -1,7 +1,7 @@
 # The WD1793 on its own microprogram
 
-**Status:** behind the feature `fdcmicrocode`, off by default. The hand-written state machine of `WD1793` stays the default
-until the disk collection has run on both ([steps](../../../../../tools/poc/058-wd1793-microcode-core/proposal.md)).
+**Status:** the default engine of the Beta 128's WD1793 (feature `fdcmicrocode`, on). Off: the hand-written state machine of
+`WD1793`, for comparison and for old time-travel sessions, until it is removed ([steps](../../../../../tools/poc/058-wd1793-microcode-core/proposal.md)).
 
 The 1818VG93 (FD1793) is a small processor: 256 microwords of 19 bits drive its registers, counters, CRC and pins. This
 engine runs those words. Restore, seek, read, write and format are not written anywhere in it: they are in the program.
@@ -81,6 +81,17 @@ So the engine does what the sources of the board and of the chip add up to: the 
 11 s more (nine lost reads of nineteen) than with the state machine. Nobody has compared it with a ZX Evolution yet: there, "TR-DOS boot" on a real drive
 would have to pause for a second several times while it reads the catalogue.
 
+### The Sprinter and the Profi
+
+Their BIOS writes a register and the command back to back: 2 - 4 us apart on the Sprinter at 21 MHz, 7.7 us on the Profi at
+5 MHz. The chip needs up to 8 us (4 at 2 MHz), so the Sprinter would never boot a floppy and the Profi would search for a
+missing sector for a second again and again. Both boot on the real boards, so there a write waits until the chip has taken
+the one before (`WD1793::SetRegisterWriteHold`, set by the two port decoders).
+
+What keeps the writes apart on the boards is **not known**. The Sprinter's PLD waits at most 10 clocks of 21 MHz at a port
+(`DCP.TDF`), 0.5 us. The Karabas Pro, a clone of the Profi, slows its CPU down to 3.5 MHz for 18 us after an access to the
+controller; nothing like that has been found for the Profi itself.
+
 ## Fast disk
 
 With `fastdisk` on and TR-DOS paged in (`DiskFastLoad::IsArmed`) the chip runs ahead of the machine; it still runs its own
@@ -100,6 +111,9 @@ Off, held off (TTD) or outside TR-DOS everything takes its real time, lost write
 The chip and the board's lines are the device `Vg93` (type 82, instance `betadisk.vg93`), there only while the engine is
 on; the configuration fingerprint has `fdc.microcode` then, so a session of the other engine is reported as such. The
 feature cannot change while a session is bound.
+
+A session recorded with the state machine opens, its restores are reported as Degraded and it does not replay exactly. For an
+exact replay switch `fdcmicrocode` off before loading it.
 
 ## Compared with the state machine
 

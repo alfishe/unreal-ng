@@ -645,6 +645,41 @@ TEST_F(MicrocodeFdc_Test, FastDiskHoldsAWriteUntilTheChipHasTakenTheOneBefore)
     }
 }
 
+/// The BIOS of the Sprinter (21 MHz) and of the Profi (5 MHz) writes the sector and the command closer than the chip takes
+/// them: their boards keep the writes apart, in any ROM and with fast disk off. The Pentagon and the ZX Evolution do not
+TEST(MicrocodeFdcMachines_Test, TheSprinterAndTheProfiLoseNoRegisterWrite)
+{
+    for (const auto& [model, holds] : {std::pair{"SPRINTER", true}, {"PROFI", true}, {"ATM3", false}, {"PENTAGON", false}})
+    {
+        MessageCenter::DisposeDefaultMessageCenter();
+        Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator(model, LoggerLevel::LogError);
+        ASSERT_NE(emulator, nullptr) << model;
+        EmulatorContext* context = emulator->GetContext();
+        ASSERT_TRUE(context->pFeatureManager->setFeature(Features::kFastDisk, false));
+        ASSERT_TRUE(context->pFeatureManager->setFeature(Features::kFdcMicrocode, true));
+        WD1793* fdc = context->pBetaDisk;
+        fdc->portDeviceOutMethod(WD1793::PORT_FF, 0x3C);
+        const auto pass = [&](unsigned tstates) { context->emulatorState.t_states += tstates; };
+        unsigned lost = 0;
+        for (unsigned phase = 0; phase < 28; phase++)
+        {
+            fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);
+            pass(200 + phase);
+            fdc->portDeviceOutMethod(WD1793::PORT_5F, 9);
+            pass(8);
+            fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);
+            pass(200);
+            lost += fdc->PeekRegister(WD1793::REG_SECTOR) != 9;
+        }
+        if (holds)
+            EXPECT_EQ(lost, 0u) << model;
+        else
+            EXPECT_GT(lost, 5u) << model;
+        EmulatorTestHelper::CleanupEmulator(emulator);
+    }
+    MessageCenter::DisposeDefaultMessageCenter();
+}
+
 /// The ZX Evolution's service reads the catalogue at 7 MHz through TR-DOS, then runs the disk
 TEST(MicrocodeFdcMachines_Test, TheZxEvolutionBootsADiskWithFastDisk)
 {

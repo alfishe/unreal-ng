@@ -1030,6 +1030,11 @@ public:
     // Stateless command byte decoder - public so FDCStatePayload consumers can map
     // the raw _command snapshot byte to a WD_COMMANDS value
     static WD_COMMANDS decodeWD93Command(uint8_t value);
+    /// The chip takes a written register within two microwords (8 us at 1 MHz) and has one input latch: a write that comes
+    /// earlier replaces the one before. A board with a faster CPU whose own software writes a register and the command back
+    /// to back has to keep them apart. True: a write waits until the chip has the one before it
+    void SetRegisterWriteHold(bool on) { _holdRegisterWrites = on; }
+
 
     /// region <Controller clock and data rate>
     /// Select how the machine drives the clock. Fixed1MHz and AutoStepTurbo restart at 1 MHz; Latched keeps the
@@ -1135,6 +1140,7 @@ public:
 protected:
     friend class Wd1793MicrocodeHost;
     std::unique_ptr<Wd1793MicrocodeHost> _microcode;
+    bool _holdRegisterWrites = false;  ///< the board gives the chip time between two register writes (SetRegisterWriteHold)
     unsigned _statusReads = 0;     ///< in a row, without another access: a loop that waits for BUSY to go
     bool _fastDiskChosen = true;  ///< the feature's switch, for the polls: off needs no look at the rest
 

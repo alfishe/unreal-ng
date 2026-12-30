@@ -25,6 +25,7 @@
 #include "emulator/io/tape/tape.h"
 #include "emulator/sound/chips/gs/generalsoundcard.h"
 #include "emulator/sound/chips/iturbosounddevice.h"
+#include "emulator/io/fdc/wd1793microcode.h"
 #include "emulator/sound/covox.h"
 #include "loaders/snapshot/loaderzxp.h"
 
@@ -68,6 +69,13 @@ namespace
         add(context->pTape);
         add(context->pMouse);
         add(context->pBetaDisk);
+        // The chip behind it: the controller's blob has only a copy of its registers
+        if (context->pBetaDisk && context->pBetaDisk->Microcode())
+        {
+            auto chip = std::make_unique<ttd::TTDVg93>(*context->pBetaDisk);
+            add(chip.get());
+            owned.push_back(std::move(chip));
+        }
 
         if (context->pPortDecoder)
         {
