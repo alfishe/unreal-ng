@@ -414,7 +414,18 @@ protected:
         _fdc = _context->pBetaDisk;
         ASSERT_NE(_fdc, nullptr);
         Load({0xF3, 0x18, 0xFE});  // DI : JR $ (the 128K ROM never touches the controller)
-        _fdc->portDeviceOutMethod(0xFF, 0x3C);  // reset off, drive A, side 0, MFM
+        Out(0xFF, 0x3C);  // reset off, drive A, side 0, MFM
+        for (int i = 0; i < 10 && Busy(); i++)
+            _emulator->RunNFrames(1, false);  // the RESTORE that the end of /MR starts
+    }
+
+    /// A port write and the time a program spends after it: the chip takes a register within 8 us, a command shows
+    /// BUSY 16 us later
+    void Out(uint8_t port, uint8_t value)
+    {
+        _fdc->portDeviceOutMethod(port, value);
+        _context->emulatorState.t_states += 100;
+        _fdc->process();
     }
 
     bool Busy() const
@@ -426,7 +437,7 @@ protected:
     /// The command into the controller, then frames until it ends (or a breakpoint stops the machine)
     void Command(uint8_t command, int frames = 120)
     {
-        _fdc->portDeviceOutMethod(WD1793::PORT_1F, command);
+        Out(WD1793::PORT_1F, command);
         for (int i = 0; i < frames && Busy() && !Stopped(); i++)
             _emulator->RunNFrames(1, false);
     }
@@ -436,7 +447,7 @@ protected:
 TEST_F(DeviceEventsFdc_Test, EveryStepPulseIsAnFdcStep)
 {
     Tap({GSCardEvent::FdcStep});
-    _fdc->portDeviceOutMethod(WD1793::PORT_7F, 3);
+    Out(WD1793::PORT_7F, 3);
     Command(0x18);  // SEEK, h = 1, no verify, 6 ms
     ASSERT_FALSE(Busy());
     Command(0x70);  // STEP OUT, u = 1
@@ -458,7 +469,7 @@ TEST_F(DeviceEventsFdc_Test, AMissingSectorIsFdcRnf)
 {
     Command(0x08);  // RESTORE, h = 1: the Pentagon's READY is HLD
     Tap({GSCardEvent::FdcRecordNotFound, GSCardEvent::FdcCrcError, GSCardEvent::FdcDone});
-    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 0x20);  // a TR-DOS track has sectors 1-16
+    Out(WD1793::PORT_5F, 0x20);  // a TR-DOS track has sectors 1-16
     Command(0x80);
     ASSERT_FALSE(Busy()) << "the search never ended";
     ASSERT_EQ(_recorder.heard.size(), 2u);
@@ -512,8 +523,8 @@ TEST_F(DeviceEventsFdc_Test, ABadDataCrcIsFdcCrcErrorAndStops)
     _emulator->DebugOn();
     Tap({GSCardEvent::FdcCrcError, GSCardEvent::FdcRecordNotFound});
     const uint16_t id = AddEvent(GSCardEvent::FdcCrcError);
-    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 1);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);
+    Out(WD1793::PORT_5F, 1);
+    Out(WD1793::PORT_1F, 0x80);
     for (int i = 0; i < 60 && !Stopped(); i++)
     {
         _emulator->RunNFrames(1, false);

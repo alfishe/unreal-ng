@@ -13,6 +13,7 @@
 #include "_helpers/testtiminghelper.h"
 #include "_helpers/trackcompare.h"
 #include "_helpers/trdostesthelper.h"
+#include "base/featuremanager.h"
 #include "common/dumphelper.h"
 #include "common/filehelper.h"
 #include "common/modulelogger.h"
@@ -44,6 +45,8 @@ protected:
     ModuleLogger* _logger = nullptr;
 
 protected:
+    void RunFormat(bool microcode);
+
     void SetUp() override
     {
         // Ensure complete isolation - dispose any existing MessageCenter from previous tests
@@ -218,7 +221,7 @@ TEST_F(WD1793_Integration_Test, AllTracksPopulated)
 /// no frame pacing, no keyboard or screen automation to reach the command.
 /// Long tier: the whole FORMAT (160 tracks, ~4 s host) and the disk it leaves. The default run stops once the head of
 /// the running FORMAT reaches cylinder 3: the format-type prompt was skipped, tracks were written without an FDC error.
-TEST_F(WD1793_Integration_Test, TRDOS_FORMAT_FullOperation)
+void WD1793_Integration_Test::RunFormat(bool microcode)
 {
     if (!_emulator)
     {
@@ -234,6 +237,8 @@ TEST_F(WD1793_Integration_Test, TRDOS_FORMAT_FullOperation)
     // ========================================
     WD1793* wd1793 = _context->pBetaDisk;
     ASSERT_NE(wd1793, nullptr) << "WD1793 not available";
+    _context->pFeatureManager->setFeature(Features::kFdcMicrocode, microcode);
+    ASSERT_EQ(wd1793->Microcode() != nullptr, microcode);
 
     FDD* fdd = wd1793->getDrive();
     ASSERT_NE(fdd, nullptr) << "FDD not available";
@@ -419,7 +424,7 @@ TEST_F(WD1793_Integration_Test, TRDOS_FORMAT_FullOperation)
             ASSERT_NE(written, nullptr) << where;
             ASSERT_NE(expected, nullptr) << where;
             ASSERT_EQ(written->sectorCount(), 16u) << where;
-            EXPECT_EQ(TrackCompare::FirstDifference(*written, *expected, cylinder == 0 && side == 0), "") << where;
+            EXPECT_EQ(TrackCompare::FirstDifference(*written, *expected, cylinder == 0 && side == 0, microcode ? 1 : 0), "") << where;
         }
 
     if (!wholeFormat)
@@ -510,4 +515,16 @@ TEST_F(WD1793_Integration_Test, TRDOS_FORMAT_FullOperation)
 
     // Clean up
     fdd->ejectDisk();
+}
+
+TEST_F(WD1793_Integration_Test, TRDOS_FORMAT_FullOperation)
+{
+    RunFormat(false);
+}
+
+/// The chip's own microprogram. Its write gate opens 20 us after the index and closes in the byte at the next one: the
+/// track lies a byte later than a loaded one, and the splice byte at the index is not compared
+TEST_F(WD1793_Integration_Test, TRDOS_FORMAT_FullOperation_Microcode)
+{
+    RunFormat(true);
 }

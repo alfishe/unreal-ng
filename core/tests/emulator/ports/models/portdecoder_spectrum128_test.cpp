@@ -309,11 +309,16 @@ TEST_P(Beta128OnSinclair_Test, LowByteDecodeWhileTrDosIsPagedIn)
     PortDecoder* decoder = _context->pPortDecoder;
     WD1793* fdc = _context->pBetaDisk;
     _context->emulatorState.flags |= CF_TRDOS;  // the decoder gate only: what an M1 at #3Dxx sets
+    decoder->DecodePortOut(0x00FF, 0x3C, 0);    // out of reset, which holds the sector register at 1
+    _context->emulatorState.t_states += 3'500'000;
     decoder->DecodePortOut(0x423F, 0x21, 0);    // OUT (#3F),A with A = #42 on the high byte
-    EXPECT_EQ(fdc->getTrackRegister(), 0x21);
+    _context->emulatorState.t_states += 100;  // the chip takes a written register within two microwords
     EXPECT_EQ(decoder->DecodePortIn(0x803F, 0), 0x21);
     EXPECT_TRUE(decoder->WasLastPortDecoded());
+    EXPECT_EQ(fdc->getTrackRegister(), 0x21);
     decoder->DecodePortOut(0x005F, 0x07, 0);
+    _context->emulatorState.t_states += 100;
+    fdc->process();
     EXPECT_EQ(fdc->getSectorRegister(), 0x07);
     _context->emulatorState.flags &= ~CF_TRDOS;
 }

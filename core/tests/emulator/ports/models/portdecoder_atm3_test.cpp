@@ -1606,10 +1606,12 @@ TEST_F(ZXEvoTrdemu_Test, MaskedDriveDeselectsTheChip)
 
     _decoder->DecodePortOut(0x00FF, kDriveA, 0x0000);
     _decoder->DecodePortOut(0x003F, 0x11, 0x0000);
+    _context->emulatorState.t_states += 100;  // the chip takes a written register within two microwords
     EXPECT_EQ(_decoder->DecodePortIn(0x003F, 0x0000), 0x11) << "real drive A: track register";
 
     _decoder->DecodePortOut(0x00FF, kDriveB, 0x0000);
     _decoder->DecodePortOut(0x003F, 0x22, 0x0000);  // dropped
+    _context->emulatorState.t_states += 100;
     EXPECT_EQ(_decoder->DecodePortIn(0x003F, 0x0000), 0xFF) << "virtual drive B: the chip is deselected";
     EXPECT_EQ(_decoder->DecodePortIn(0x00FF, 0x0000) & 0x1F, kDriveB & 0x1F) << "#FF is the FPGA latch and still answers";
 

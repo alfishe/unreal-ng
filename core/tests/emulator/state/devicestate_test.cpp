@@ -255,7 +255,11 @@ TEST_F(DeviceState_Test, FdcReportListsControllerAndDrives)
     const StateNode fdc = DeviceState::Fdc(_context);
     ASSERT_TRUE(At(fdc, "available").b) << "Pentagon has a Beta Disk interface";
     EXPECT_EQ(At(fdc, "controller").s, "WD1793 (Beta Disk)");
-    EXPECT_EQ(At(fdc, "fsm_state").s, "S_IDLE");
+    // The chip's own microprogram stands at a word; held in reset since power-on it has INTRQ up
+    const bool microcode = _context->pBetaDisk->Microcode() != nullptr;
+    EXPECT_EQ(At(fdc, "engine").s, microcode ? "microcode" : "state_machine");
+    if (!microcode)
+        EXPECT_EQ(At(fdc, "fsm_state").s, "S_IDLE");
     const StateNode& regs = At(fdc, "registers");
     EXPECT_NE(regs.find("status"), nullptr);
     EXPECT_NE(regs.find("track"), nullptr);
@@ -279,10 +283,10 @@ TEST_F(DeviceState_Test, FdcReportListsControllerAndDrives)
     EXPECT_EQ(At(At(fdc, "registers"), "track").i, 0);
     EXPECT_EQ(At(At(fdc, "registers"), "sector").i, 1);
     EXPECT_FALSE(At(At(fdc, "signals"), "drq").b);
-    EXPECT_FALSE(At(At(fdc, "signals"), "intrq").b);
+    EXPECT_EQ(At(At(fdc, "signals"), "intrq").b, microcode);
     EXPECT_GE(At(fdc, "selected_drive").i, 0);
     const std::string text = DeviceState::ToText(fdc);
-    EXPECT_NE(text.find("fsm_state: S_IDLE"), std::string::npos);
+    EXPECT_NE(text.find("fsm_state: "), std::string::npos);
     EXPECT_NE(text.find("drives:"), std::string::npos);
 }
 
@@ -292,7 +296,12 @@ TEST_F(DeviceState_Test, FdcStatusBitsAfterAForceInterruptOfAnIdleChipAreTypeOne
 {
     WD1793* wd = _context->pBetaDisk;
     ASSERT_NE(wd, nullptr);
+    wd->portDeviceOutMethod(WD1793::PORT_FF, 0x3C);  // out of reset
+    _context->emulatorState.t_states += 3'500'000;
+    wd->process();
     wd->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);
+    _context->emulatorState.t_states += 100;  // the chip takes a command within 8 us
+    wd->process();
 
     const StateNode fdc = DeviceState::Fdc(_context);
     EXPECT_EQ(At(fdc, "last_command").s, "force_interrupt");

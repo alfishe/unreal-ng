@@ -21,6 +21,7 @@
 #include "common/modulelogger.h"
 #include "common/stringhelper.h"
 #include "emulator/cpu/z80.h"
+#include "base/featuremanager.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/io/fdc/fdd.h"
@@ -228,7 +229,7 @@ void RunFdcUntilIdle(FDC& fdc, int64_t& clk, int64_t budgetTStates, int64_t step
 /// Port-level tests run against the real Beta Disk interface of an emulator created through the
 /// shared helper (a hand-built context has no memory/core wiring for the port entry points).
 /// Time is simulated: advancing the emulator T-state counter and calling process() - no sleeping
-class WD1793_Ports_Test : public ::testing::Test
+class WD1793_Ports_Test : public ::testing::TestWithParam<bool>
 {
 protected:
     Emulator* _emulator = nullptr;
@@ -245,11 +246,17 @@ protected:
         _fdc = _context->pBetaDisk;
         ASSERT_NE(_fdc, nullptr);
 
+        // Both engines: the state machine and the chip's own microprogram
+        _context->pFeatureManager->setFeature(Features::kFdcMicrocode, GetParam());
+        ASSERT_EQ(_fdc->Microcode() != nullptr, GetParam());
+
         _disk = std::make_unique<DiskImage>(MAX_CYLINDERS, MAX_SIDES);
         _disk->getTrackForCylinderAndSide(0, 0)->formatTrack(0, 0);
         _fdc->getDrive()->insertDisk(_disk.get());
 
-        _fdc->portDeviceOutMethod(0xFF, 0x0C);  // Reset off, HLT on, drive A, side 0, MFM
+        Out(0xFF, 0x0C);  // Reset off, HLT on, drive A, side 1 (bit 4 is inverted), MFM
+        RunUntilNotBusy();  // the RESTORE that the end of /MR starts
+        In(WD1793::PORT_1F);
     }
 
     void TearDown() override
@@ -264,6 +271,15 @@ protected:
         }
         MessageCenter::DisposeDefaultMessageCenter();
     }
+
+    /// A port write and the time a program spends before its next access. The chip takes a written register within two
+    /// microwords (8 us) and shows BUSY 16 us after a command
+    void Out(uint8_t port, uint8_t value)
+    {
+        _fdc->portDeviceOutMethod(port, value);
+        Advance(port == WD1793::PORT_1F ? 80 : 32);
+    }
+    uint8_t In(uint8_t port) { return _fdc->portDeviceInMethod(port); }
 
     /// Advance simulated time and let the FDC catch up
     void Advance(uint64_t tStates)
@@ -291,12 +307,12 @@ protected:
 
 /// INTRQ (Beta128 port #FF bit 7) is low while a command runs, high when it completes and is
 /// released by a read of the status register (#1F) or by writing a new command
-TEST_F(WD1793_Ports_Test, Beta128_Status_INTRQ)
+TEST_P(WD1793_Ports_Test, Beta128_Status_INTRQ)
 {
     // Seek to track 5: takes simulated time, so INTRQ must stay low while it executes
-    _fdc->portDeviceOutMethod(WD1793::PORT_3F, 0);  // Track register = 0
-    _fdc->portDeviceOutMethod(WD1793::PORT_7F, 5);  // Data register = target track
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x10);  // SEEK
+    Out(WD1793::PORT_3F, 0);  // Track register = 0
+    Out(WD1793::PORT_7F, 5);  // Data register = target track
+    Out(WD1793::PORT_1F, 0x10);  // SEEK
     EXPECT_FALSE(Intrq()) << "INTRQ must be clear once a command is written";
 
     bool sawBusyWithoutIntrq = false;
@@ -314,15 +330,15 @@ TEST_F(WD1793_Ports_Test, Beta128_Status_INTRQ)
     EXPECT_EQ(_fdc->getTrackRegister(), 5);
 
     // Port #FF exposes INTRQ in bit 7
-    EXPECT_TRUE(_fdc->portDeviceInMethod(WD1793::PORT_FF) & WD1793::INTRQ);
+    EXPECT_TRUE(In(WD1793::PORT_FF) & WD1793::INTRQ);
 
     // Reading the status register releases INTRQ
-    _fdc->portDeviceInMethod(WD1793::PORT_1F);
+    In(WD1793::PORT_1F);
     EXPECT_FALSE(Intrq()) << "Status register read must clear INTRQ";
-    EXPECT_FALSE(_fdc->portDeviceInMethod(WD1793::PORT_FF) & WD1793::INTRQ);
+    EXPECT_FALSE(In(WD1793::PORT_FF) & WD1793::INTRQ);
 
     // A new command write clears INTRQ; its completion raises it again
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x00);  // RESTORE
+    Out(WD1793::PORT_1F, 0x00);  // RESTORE
     EXPECT_FALSE(Intrq()) << "Command write must clear INTRQ";
     RunUntilNotBusy();
     ASSERT_FALSE(Busy());
@@ -332,99 +348,99 @@ TEST_F(WD1793_Ports_Test, Beta128_Status_INTRQ)
 
 /// RESTORE is a SEEK to track 0 on the chip: it loads TR with FF and DR with 00 first (FD1793 die model, word 052),
 /// so DR reads 00 after it, from another track and from track 0 alike
-TEST_F(WD1793_Ports_Test, RestoreLeavesTheDataRegisterAtZero)
+TEST_P(WD1793_Ports_Test, RestoreLeavesTheDataRegisterAtZero)
 {
-    _fdc->portDeviceOutMethod(WD1793::PORT_7F, 3);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x10);  // SEEK 3: the head off track 0
+    Out(WD1793::PORT_7F, 3);
+    Out(WD1793::PORT_1F, 0x10);  // SEEK 3: the head off track 0
     RunUntilNotBusy();
     ASSERT_EQ(_fdc->getDrive()->getTrack(), 3);
 
     for (const char* from : {"track 3", "track 0"})
     {
-        _fdc->portDeviceOutMethod(WD1793::PORT_7F, 0x5A);
-        _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x00);  // RESTORE
+        Out(WD1793::PORT_7F, 0x5A);
+        Out(WD1793::PORT_1F, 0x00);  // RESTORE
         RunUntilNotBusy();
         ASSERT_FALSE(Busy()) << from;
         EXPECT_EQ(_fdc->getDrive()->getTrack(), 0) << from;
         EXPECT_EQ(_fdc->getTrackRegister(), 0) << from;
-        EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_7F), 0x00) << "RESTORE from " << from;
+        EXPECT_EQ(In(WD1793::PORT_7F), 0x00) << "RESTORE from " << from;
     }
 }
 
 /// Force Interrupt with I3 (D8): the chip sets INTRQ again every F1 period, so a status read does not clear it. The
 /// write of the next command does not either: the D8 still in the command register sets it once more while the new
 /// command goes in. After that a status read clears it (FD1793 die model, traced in its RTL)
-TEST_F(WD1793_Ports_Test, AnImmediateInterruptOutlastsStatusReads)
+TEST_P(WD1793_Ports_Test, AnImmediateInterruptOutlastsStatusReads)
 {
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD8);
+    Out(WD1793::PORT_1F, 0xD8);
     ASSERT_TRUE(Intrq());
     for (int read = 0; read < 3; read++)
     {
-        _fdc->portDeviceInMethod(WD1793::PORT_1F);
+        In(WD1793::PORT_1F);
         Advance(100);
         EXPECT_TRUE(Intrq()) << "after status read " << read;
     }
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);
+    Out(WD1793::PORT_1F, 0xD0);
     EXPECT_TRUE(Intrq()) << "set once more while D0 goes in";
-    _fdc->portDeviceInMethod(WD1793::PORT_1F);
+    In(WD1793::PORT_1F);
     EXPECT_FALSE(Intrq()) << "D0 sets none itself";
 
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD8);
+    Out(WD1793::PORT_1F, 0xD8);
     ASSERT_TRUE(Intrq());
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE
+    Out(WD1793::PORT_1F, 0x08);  // RESTORE
     EXPECT_TRUE(Intrq()) << "the same with any command";
-    _fdc->portDeviceInMethod(WD1793::PORT_1F);
+    In(WD1793::PORT_1F);
     EXPECT_FALSE(Intrq());
     RunUntilNotBusy();
     ASSERT_FALSE(Busy());
     EXPECT_TRUE(Intrq()) << "the RESTORE's own completion";
-    _fdc->portDeviceInMethod(WD1793::PORT_1F);
+    In(WD1793::PORT_1F);
     EXPECT_FALSE(Intrq()) << "which a status read clears";
 }
 
 /// #FF bit 2 = 0 holds the chip in reset: BUSY and NOT READY, SR = 1, the command register at 03h. Letting it go runs
 /// RESTORE, with INTRQ at its end; commands written in between are lost (FD1793 die model)
-TEST_F(WD1793_Ports_Test, MasterResetHoldsBusyAndThenRestores)
+TEST_P(WD1793_Ports_Test, MasterResetHoldsBusyAndThenRestores)
 {
-    _fdc->portDeviceOutMethod(WD1793::PORT_7F, 3);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x18);  // SEEK 3
+    Out(WD1793::PORT_7F, 3);
+    Out(WD1793::PORT_1F, 0x18);  // SEEK 3
     RunUntilNotBusy();
     ASSERT_EQ(_fdc->getDrive()->getTrack(), 3);
-    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 9);
+    Out(WD1793::PORT_5F, 9);
 
-    _fdc->portDeviceOutMethod(WD1793::PORT_FF, 0x08);
+    Out(WD1793::PORT_FF, 0x08);
     Advance(1000);
     EXPECT_TRUE(Busy());
-    EXPECT_NE(_fdc->portDeviceInMethod(WD1793::PORT_1F) & WD1793::WDS_NOTRDY, 0);
-    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_5F), 1);
-    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_3F), 3) << "/MR keeps the track register";
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x18);  // lost
+    EXPECT_NE(In(WD1793::PORT_1F) & WD1793::WDS_NOTRDY, 0);
+    EXPECT_EQ(In(WD1793::PORT_5F), 1);
+    EXPECT_EQ(In(WD1793::PORT_3F), 3) << "/MR keeps the track register";
+    Out(WD1793::PORT_1F, 0x18);  // lost
     Advance(Z80_FREQUENCY);
     EXPECT_TRUE(Busy()) << "as long as /MR is low";
     EXPECT_EQ(_fdc->getDrive()->getTrack(), 3);
 
-    _fdc->portDeviceOutMethod(WD1793::PORT_FF, 0x0C);
+    Out(WD1793::PORT_FF, 0x0C);
     EXPECT_FALSE(Intrq());
     RunUntilNotBusy();
     EXPECT_TRUE(Intrq());
     EXPECT_EQ(_fdc->getDrive()->getTrack(), 0);
-    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_3F), 0);
+    EXPECT_EQ(In(WD1793::PORT_3F), 0);
 }
 
 /// #FF bit 3 = 0 keeps HLT low: READ SECTOR waits with the head loaded and goes on when HLT comes
-TEST_F(WD1793_Ports_Test, ReadSectorWaitsForHlt)
+TEST_P(WD1793_Ports_Test, ReadSectorWaitsForHlt)
 {
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE, h = 1: READY on the Pentagon
+    Out(WD1793::PORT_1F, 0x08);  // RESTORE, h = 1: READY on the Pentagon
     RunUntilNotBusy();
-    _fdc->portDeviceOutMethod(WD1793::PORT_FF, 0x04);
-    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 1);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);
+    Out(WD1793::PORT_FF, 0x04);
+    Out(WD1793::PORT_5F, 1);
+    Out(WD1793::PORT_1F, 0x80);
     for (int i = 0; i < 2000; i++)
         Advance(3500);  // 10 revolutions: the search would have given up
     EXPECT_TRUE(Busy());
     EXPECT_FALSE(Drq());
 
-    _fdc->portDeviceOutMethod(WD1793::PORT_FF, 0x0C);
+    Out(WD1793::PORT_FF, 0x0C);
     for (int i = 0; i < 8000 && !Drq(); i++)
         Advance(100);
     EXPECT_TRUE(Drq());
@@ -432,18 +448,18 @@ TEST_F(WD1793_Ports_Test, ReadSectorWaitsForHlt)
 
 /// How often the host polls the chip changes nothing: a wait that ran out a T-state before a tick of the step timer
 /// used to count that tick twice, and a polled SEEK came out 2 ms short per hit
-TEST_F(WD1793_Ports_Test, SeekTimeDoesNotDependOnPolling)
+TEST_P(WD1793_Ports_Test, SeekTimeDoesNotDependOnPolling)
 {
     uint64_t took[2] = {};
     const uint64_t steps[2] = {1, 97};
     for (int run = 0; run < 2; run++)
     {
-        _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);
+        Out(WD1793::PORT_1F, 0x08);
         RunUntilNotBusy();
         // The same phase of the 2 ms step timer for both runs
         Advance(7000 - _context->emulatorState.t_states % 7000);
-        _fdc->portDeviceOutMethod(WD1793::PORT_7F, 4);
-        _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x18);
+        Out(WD1793::PORT_7F, 4);
+        Out(WD1793::PORT_1F, 0x18);
         while (Busy() && took[run] < Z80_FREQUENCY)
         {
             Advance(steps[run]);
@@ -456,28 +472,28 @@ TEST_F(WD1793_Ports_Test, SeekTimeDoesNotDependOnPolling)
 
 /// Beta 128 boards tie READY to HLD: once the head is unloaded (15 idle index pulses) READ SECTOR ends at once with
 /// NOT READY and does not touch the sector register. A Type I command with h = 1 loads the head again
-TEST_F(WD1793_Ports_Test, ReadyFollowsTheHeadLoad)
+TEST_P(WD1793_Ports_Test, ReadyFollowsTheHeadLoad)
 {
     ASSERT_TRUE(_fdc->IsReadyFromHeadLoad());
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE, h = 1
+    Out(WD1793::PORT_1F, 0x08);  // RESTORE, h = 1
     RunUntilNotBusy();
-    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F) & WD1793::WDS_NOTRDY, 0);
+    EXPECT_EQ(In(WD1793::PORT_1F) & WD1793::WDS_NOTRDY, 0);
     for (int i = 0; i < 4000; i++)
         Advance(3500);  // 4 s
-    EXPECT_NE(_fdc->portDeviceInMethod(WD1793::PORT_1F) & WD1793::WDS_NOTRDY, 0);
+    EXPECT_NE(In(WD1793::PORT_1F) & WD1793::WDS_NOTRDY, 0);
 
-    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 10);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x9C);  // READ SECTOR, multiple
+    Out(WD1793::PORT_5F, 10);
+    Out(WD1793::PORT_1F, 0x9C);  // READ SECTOR, multiple
     RunUntilNotBusy(1000);
     EXPECT_FALSE(Busy());
     EXPECT_TRUE(Intrq());
-    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F), WD1793::WDS_NOTRDY);
-    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_5F), 10);
+    EXPECT_EQ(In(WD1793::PORT_1F), WD1793::WDS_NOTRDY);
+    EXPECT_EQ(In(WD1793::PORT_5F), 10);
 
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);
+    Out(WD1793::PORT_1F, 0x08);
     RunUntilNotBusy();
-    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 1);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);
+    Out(WD1793::PORT_5F, 1);
+    Out(WD1793::PORT_1F, 0x80);
     for (int i = 0; i < 8000 && !Drq(); i++)
         Advance(100);
     EXPECT_TRUE(Drq());
@@ -485,54 +501,54 @@ TEST_F(WD1793_Ports_Test, ReadyFollowsTheHeadLoad)
 
 /// A command written while another runs does not start, but the running one branches on its bits: V added to a SEEK
 /// makes it verify, bits r1 r0 change its step rate
-TEST_F(WD1793_Ports_Test, ACommandWrittenDuringASeekSteersIt)
+TEST_P(WD1793_Ports_Test, ACommandWrittenDuringASeekSteersIt)
 {
     _fdc->getDrive()->ejectDisk();  // a verify without index pulses never ends
-    _fdc->portDeviceOutMethod(WD1793::PORT_7F, 2);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x18);
+    Out(WD1793::PORT_7F, 2);
+    Out(WD1793::PORT_1F, 0x18);
     Advance(1000);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x1C);
+    Out(WD1793::PORT_1F, 0x1C);
     for (int i = 0; i < 1000; i++)
         Advance(3500);
     EXPECT_EQ(_fdc->getDrive()->getTrack(), 2) << "the SEEK went on";
     EXPECT_TRUE(Busy()) << "and verifies";
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);
+    Out(WD1793::PORT_1F, 0xD0);
     Advance(1000);
     EXPECT_FALSE(Busy());
 }
 
 /// BUSY shows 4 microwords (16 us) after the command: a status read right after it still gives the old status
-TEST_F(WD1793_Ports_Test, BusyShowsSixteenMicrosecondsAfterTheCommand)
+TEST_P(WD1793_Ports_Test, BusyShowsSixteenMicrosecondsAfterTheCommand)
 {
-    _fdc->portDeviceOutMethod(WD1793::PORT_7F, 5);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x18);
-    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F) & WD1793::WDS_BUSY, 0);
+    Out(WD1793::PORT_7F, 5);
+    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x18);  // no time after it
+    EXPECT_EQ(In(WD1793::PORT_1F) & WD1793::WDS_BUSY, 0);
     Advance(60);
-    EXPECT_NE(_fdc->portDeviceInMethod(WD1793::PORT_1F) & WD1793::WDS_BUSY, 0);
+    EXPECT_NE(In(WD1793::PORT_1F) & WD1793::WDS_BUSY, 0);
 }
 
 /// The head moves by step pulses only; the track register is the controller's
 /// belief. A SEEK to where the track register already says the head is issues
 /// no step, whatever the real position (TR-DOS keeps TR = n with the head at
 /// 2n for a 40-track disk in an 80-track drive)
-TEST_F(WD1793_Ports_Test, SeekMovesTheHeadByStepsOnly)
+TEST_P(WD1793_Ports_Test, SeekMovesTheHeadByStepsOnly)
 {
     FDD* drive = _fdc->getDrive();
-    _fdc->portDeviceOutMethod(WD1793::PORT_3F, 0);
-    _fdc->portDeviceOutMethod(WD1793::PORT_7F, 4);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x10);  // SEEK 4
+    Out(WD1793::PORT_3F, 0);
+    Out(WD1793::PORT_7F, 4);
+    Out(WD1793::PORT_1F, 0x10);  // SEEK 4
     RunUntilNotBusy();
     ASSERT_EQ(drive->getTrack(), 4);
 
-    _fdc->portDeviceOutMethod(WD1793::PORT_3F, 2);     // TR = 2, head still at 4
-    _fdc->portDeviceOutMethod(WD1793::PORT_7F, 2);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x10);  // SEEK 2: no step
+    Out(WD1793::PORT_3F, 2);     // TR = 2, head still at 4
+    Out(WD1793::PORT_7F, 2);
+    Out(WD1793::PORT_1F, 0x10);  // SEEK 2: no step
     RunUntilNotBusy();
     EXPECT_EQ(drive->getTrack(), 4) << "a zero-distance seek does not move the head";
     EXPECT_EQ(_fdc->getTrackRegister(), 2);
 
-    _fdc->portDeviceOutMethod(WD1793::PORT_7F, 3);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x10);  // SEEK 3: one step in
+    Out(WD1793::PORT_7F, 3);
+    Out(WD1793::PORT_1F, 0x10);  // SEEK 3: one step in
     RunUntilNotBusy();
     EXPECT_EQ(drive->getTrack(), 5) << "one step from where the head was";
     EXPECT_EQ(_fdc->getTrackRegister(), 3);
@@ -540,33 +556,33 @@ TEST_F(WD1793_Ports_Test, SeekMovesTheHeadByStepsOnly)
 
 /// The haptics count the head's step pulses (the floppy drive under the hand): a pulse per track crossed, with the
 /// step rate the command set; a zero-distance seek issues none
-TEST_F(WD1793_Ports_Test, HapticStepsCountThePulses)
+TEST_P(WD1793_Ports_Test, HapticStepsCountThePulses)
 {
     uint8_t stepMs = 0;
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x00);  // RESTORE, 6 ms
+    Out(WD1793::PORT_1F, 0x00);  // RESTORE, 6 ms
     RunUntilNotBusy();
     _fdc->TakeHapticSteps(stepMs);
-    _fdc->portDeviceOutMethod(WD1793::PORT_7F, 7);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x13);  // SEEK 7, r1r0 = 3: 30 ms at 1 MHz
+    Out(WD1793::PORT_7F, 7);
+    Out(WD1793::PORT_1F, 0x13);  // SEEK 7, r1r0 = 3: 30 ms at 1 MHz
     RunUntilNotBusy();
     EXPECT_EQ(_fdc->TakeHapticSteps(stepMs), 7u);
     EXPECT_EQ(stepMs, 30u);
     EXPECT_EQ(_fdc->TakeHapticSteps(stepMs), 0u) << "taken: the count starts again";
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x13);  // SEEK 7 again: already there
+    Out(WD1793::PORT_1F, 0x13);  // SEEK 7 again: already there
     RunUntilNotBusy();
     EXPECT_EQ(_fdc->TakeHapticSteps(stepMs), 0u);
 }
 
 /// DRQ (Beta128 port #FF bit 6) is raised when the data register holds a byte for the CPU and is
 /// released by the CPU reading it; a full sector read delivers exactly 256 bytes
-TEST_F(WD1793_Ports_Test, Beta128_Status_DRQ)
+TEST_P(WD1793_Ports_Test, Beta128_Status_DRQ)
 {
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE (track 0)
+    Out(WD1793::PORT_1F, 0x08);  // RESTORE (track 0)
     RunUntilNotBusy();
     ASSERT_FALSE(Busy());
 
-    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 1);     // Sector register = 1
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);  // READ SECTOR
+    Out(WD1793::PORT_5F, 1);     // Sector register = 1
+    Out(WD1793::PORT_1F, 0x80);  // READ SECTOR
     EXPECT_FALSE(Drq()) << "No DRQ before the first byte is ready";
 
     size_t bytesRead = 0;
@@ -576,8 +592,8 @@ TEST_F(WD1793_Ports_Test, Beta128_Status_DRQ)
         Advance(50);
         if (Drq())
         {
-            drqSeenOnPort |= (_fdc->portDeviceInMethod(WD1793::PORT_FF) & WD1793::DRQ) != 0;
-            _fdc->portDeviceInMethod(WD1793::PORT_7F);  // CPU takes the byte
+            drqSeenOnPort |= (In(WD1793::PORT_FF) & WD1793::DRQ) != 0;
+            In(WD1793::PORT_7F);  // CPU takes the byte
             bytesRead++;
             EXPECT_FALSE(Drq()) << "Reading the data register must clear DRQ, byte " << bytesRead;
         }
@@ -600,30 +616,36 @@ TEST_F(WD1793_Ports_Test, Beta128_Status_DRQ)
 /// pointer was read after a disk change.) The status bit NOT READY follows
 /// the drive's READY line, which the new disk raises again, so the check is
 /// that the command stopped
-TEST_F(WD1793_Ports_Test, DiskChangeDuringReadSectorEndsTheCommandWithoutTouchingTheOldImage)
+TEST_P(WD1793_Ports_Test, DiskChangeDuringReadSectorEndsTheCommandWithoutTouchingTheOldImage)
 {
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE
+    Out(WD1793::PORT_1F, 0x08);  // RESTORE
     RunUntilNotBusy();
     ASSERT_FALSE(Busy());
 
-    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 1);     // Sector 1
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);  // READ SECTOR
+    Out(WD1793::PORT_5F, 1);     // Sector 1
+    Out(WD1793::PORT_1F, 0x80);  // READ SECTOR
     size_t bytesRead = 0;
     for (uint64_t spent = 0; spent < 4 * Z80_FREQUENCY && bytesRead < 10; spent += 50)
     {
         Advance(50);
         if (Drq())
         {
-            _fdc->portDeviceInMethod(WD1793::PORT_7F);
+            In(WD1793::PORT_7F);
             bytesRead++;
         }
     }
     ASSERT_EQ(bytesRead, 10u);
     ASSERT_TRUE(Busy());
+    constexpr uint8_t NEW_FILL = 0x22;
 
     // The loader's order: insert the new image, then release the old one
     auto newDisk = std::make_unique<DiskImage>(MAX_CYLINDERS, MAX_SIDES);
-    newDisk->getTrackForCylinderAndSide(0, 0)->formatTrack(0, 0);
+    for (uint8_t side = 0; side < 2; side++)
+    {
+        DiskImage::Track* track = newDisk->getTrackForCylinderAndSide(0, side);
+        track->formatTrack(0, 0);
+        std::fill_n(track->getDataForSector(0), 256, NEW_FILL);
+    }
     _fdc->getDrive()->insertDisk(newDisk.get());
     _disk = std::move(newDisk); // the old image is freed here
 
@@ -633,15 +655,18 @@ TEST_F(WD1793_Ports_Test, DiskChangeDuringReadSectorEndsTheCommandWithoutTouchin
         Advance(50);
         if (Drq())
         {
-            _fdc->portDeviceInMethod(WD1793::PORT_7F);
-            bytesAfterSwap++;
+            const uint8_t byte = In(WD1793::PORT_7F);
+            if (++bytesAfterSwap > 2)  // one may wait in the data register, one be half read
+                EXPECT_EQ(byte, NEW_FILL) << "byte " << bytesAfterSwap << " after the swap";
         }
     }
     EXPECT_FALSE(Busy()) << "the command ends";
-    EXPECT_LE(bytesAfterSwap, 1u) << "at most the byte already latched before the swap, not the rest of the old sector";
+    // The chip itself sees no change: READY is HLD on this board, so it reads on from the new disk
+    if (!GetParam())
+        EXPECT_LE(bytesAfterSwap, 1u) << "at most the byte already latched before the swap, not the rest of the old sector";
 
     // The controller works on with the new disk
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE
+    Out(WD1793::PORT_1F, 0x08);  // RESTORE
     RunUntilNotBusy();
     EXPECT_FALSE(Busy());
 }
@@ -652,7 +677,7 @@ TEST_F(WD1793_Ports_Test, DiskChangeDuringReadSectorEndsTheCommandWithoutTouchin
 /// even when busy and ignores the READ; the ROM's INI loop ends on the SEEK's INTRQ, the
 /// status is non-zero (head loaded), so #2F1B retries the READ - which must find the sector
 /// written before. Dropping the sector write while busy makes every retry read the wrong sector
-TEST_F(WD1793_Ports_Test, SectorRegisterWrittenDuringSeekIsUsedByTheRetriedRead)
+TEST_P(WD1793_Ports_Test, SectorRegisterWrittenDuringSeekIsUsedByTheRetriedRead)
 {
     // Tracks 0 and 1 (side 0), every sector with its own content
     for (uint8_t cyl = 0; cyl < 2; cyl++)
@@ -669,8 +694,8 @@ TEST_F(WD1793_Ports_Test, SectorRegisterWrittenDuringSeekIsUsedByTheRetriedRead)
         }
     }
 
-    _fdc->portDeviceOutMethod(0xFF, 0x3C);             // #1FF3 with A = #3C: drive A, side 0 (bit 4 is inverted)
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE
+    Out(0xFF, 0x3C);             // #1FF3 with A = #3C: drive A, side 0 (bit 4 is inverted)
+    Out(WD1793::PORT_1F, 0x08);  // RESTORE
     RunUntilNotBusy();
     ASSERT_FALSE(Busy());
 
@@ -680,11 +705,11 @@ TEST_F(WD1793_Ports_Test, SectorRegisterWrittenDuringSeekIsUsedByTheRetriedRead)
     {
         std::string where = StringHelper::Format("cyl %d sec %d", r.cyl, r.sec);
 
-        _fdc->portDeviceOutMethod(WD1793::PORT_7F, r.cyl);  // #2A53: OUT (C),A with C = #7F
-        _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x18);   // #2FC3: SEEK, h = 1, no verify
+        Out(WD1793::PORT_7F, r.cyl);  // #2A53: OUT (C),A with C = #7F
+        Out(WD1793::PORT_1F, 0x18);   // #2FC3: SEEK, h = 1, no verify
         Advance(150);                                       // back through #3D2F and into #2F1B
         bool busyAtSectorWrite = Busy();
-        _fdc->portDeviceOutMethod(WD1793::PORT_5F, r.sec);  // #2F1B: OUT (#5F),A
+        Out(WD1793::PORT_5F, r.sec);  // #2F1B: OUT (#5F),A
         EXPECT_EQ(_fdc->getSectorRegister(), r.sec) << where << ": the sector register is latched even while busy";
         if (r.cyl == 1 && r.sec == 1)
         {
@@ -697,16 +722,16 @@ TEST_F(WD1793_Ports_Test, SectorRegisterWrittenDuringSeekIsUsedByTheRetriedRead)
         for (int attempt = 0; attempt < 20; attempt++)
         {
             got.clear();
-            _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);
+            Out(WD1793::PORT_1F, 0x80);
             for (uint64_t spent = 0; spent < 4 * Z80_FREQUENCY; spent += 50)
             {
                 Advance(50);
                 if (Intrq())
                     break;
                 if (Drq())
-                    got.push_back(_fdc->portDeviceInMethod(WD1793::PORT_7F));
+                    got.push_back(In(WD1793::PORT_7F));
             }
-            status = _fdc->portDeviceInMethod(WD1793::PORT_1F);
+            status = In(WD1793::PORT_1F);
             if ((status & 0x7F) == 0)
                 break;
         }
@@ -726,19 +751,19 @@ TEST_F(WD1793_Ports_Test, SectorRegisterWrittenDuringSeekIsUsedByTheRetriedRead)
 // tested the masked command parameters for a Type I command (bit 7 always 0, so always "Type I"): every index pulse
 // of a READ SECTOR's search set DRQ in the status the debugger reads (PeekRegister), the command history and the
 // completion observers got. The CPU's read recomputed the bit, so only those saw it
-TEST_F(WD1793_Ports_Test, AnIndexPulseIsNoDrqInTheTypeTwoStatus)
+TEST_P(WD1793_Ports_Test, AnIndexPulseIsNoDrqInTheTypeTwoStatus)
 {
     DiskImage::Track* track = _disk->getTrackForCylinderAndSide(0, 0);
     track->formatTrack(0, 0, DiskImage::TrackFormatSpec::trdos());
 
-    _fdc->portDeviceOutMethod(0xFF, 0x3C);             // drive A, side 0
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE
+    Out(0xFF, 0x3C);             // drive A, side 0
+    Out(WD1793::PORT_1F, 0x08);  // RESTORE
     RunUntilNotBusy();
     ASSERT_FALSE(Busy());
 
     // READ SECTOR #F0: no such sector, the search sees several index pulses before Record Not Found
-    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 0xF0);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);
+    Out(WD1793::PORT_5F, 0xF0);
+    Out(WD1793::PORT_1F, 0x80);
     Advance(60);  // the RESTORE status with its index bit is still there for 16 us
     int samples = 0;
     int drqSeen = 0;
@@ -758,18 +783,18 @@ TEST_F(WD1793_Ports_Test, AnIndexPulseIsNoDrqInTheTypeTwoStatus)
 // A byte the CPU writes serves DRQ: the status loses the bit at once, not at the CPU's next status read. The data
 // write tested the masked command parameters for a Type II / III command (never one), so the debugger's status
 // (PeekRegister) kept DRQ set through a whole WRITE SECTOR
-TEST_F(WD1793_Ports_Test, AByteWrittenServesDrqInTheStatus)
+TEST_P(WD1793_Ports_Test, AByteWrittenServesDrqInTheStatus)
 {
     DiskImage::Track* track = _disk->getTrackForCylinderAndSide(0, 0);
     track->formatTrack(0, 0, DiskImage::TrackFormatSpec::trdos());
 
-    _fdc->portDeviceOutMethod(0xFF, 0x3C);             // drive A, side 0
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE
+    Out(0xFF, 0x3C);             // drive A, side 0
+    Out(WD1793::PORT_1F, 0x08);  // RESTORE
     RunUntilNotBusy();
     ASSERT_FALSE(Busy());
 
-    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 1);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xA0);  // WRITE SECTOR 1
+    Out(WD1793::PORT_5F, 1);
+    Out(WD1793::PORT_1F, 0xA0);  // WRITE SECTOR 1
     int written = 0;
     int drqLeft = 0;
     for (uint64_t spent = 0; spent < 2 * Z80_FREQUENCY && Busy(); spent += 50)
@@ -777,12 +802,12 @@ TEST_F(WD1793_Ports_Test, AByteWrittenServesDrqInTheStatus)
         Advance(50);
         if (!Drq())
             continue;
-        _fdc->portDeviceOutMethod(WD1793::PORT_7F, static_cast<uint8_t>(written++));
+        Out(WD1793::PORT_7F, static_cast<uint8_t>(written++));
         if (_fdc->PeekRegister(WD1793::REG_COMMAND_STATUS) & WD1793::WDS_DRQ)
             drqLeft++;
     }
     ASSERT_FALSE(Busy());
-    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F) & 0x7F, 0);
+    EXPECT_EQ(In(WD1793::PORT_1F) & 0x7F, 0);
     EXPECT_EQ(written, 256);
     EXPECT_EQ(drqLeft, 0) << "each byte written served the request";
 }
@@ -791,43 +816,43 @@ TEST_F(WD1793_Ports_Test, AByteWrittenServesDrqInTheStatus)
 // layout (FD1793 die model): bit 1 stays the DRQ of the byte waiting in the data register, bit 2 Lost Data. With no
 // command running it gives the Type I layout. The emulator switched to the Type I layout and dropped DRQ: after a
 // D0 that cut a READ SECTOR short, bit 2 read as track 0 and the waiting byte's DRQ was gone
-TEST_F(WD1793_Ports_Test, AForceInterruptDuringAReadKeepsTheReadsStatus)
+TEST_P(WD1793_Ports_Test, AForceInterruptDuringAReadKeepsTheReadsStatus)
 {
     DiskImage::Track* track = _disk->getTrackForCylinderAndSide(0, 0);
     track->formatTrack(0, 0, DiskImage::TrackFormatSpec::trdos());
 
-    _fdc->portDeviceOutMethod(0xFF, 0x3C);             // drive A, side 0
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE: the head on track 0, TR00 active
+    Out(0xFF, 0x3C);             // drive A, side 0
+    Out(WD1793::PORT_1F, 0x08);  // RESTORE: the head on track 0, TR00 active
     RunUntilNotBusy();
     ASSERT_FALSE(Busy());
 
-    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 1);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);  // READ SECTOR 1
+    Out(WD1793::PORT_5F, 1);
+    Out(WD1793::PORT_1F, 0x80);  // READ SECTOR 1
     for (uint64_t spent = 0; spent < 2 * Z80_FREQUENCY && !Drq(); spent += 10)
         Advance(10);
     ASSERT_TRUE(Drq()) << "the first byte is waiting";
 
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);  // Force Interrupt, no interrupt
+    Out(WD1793::PORT_1F, 0xD0);  // Force Interrupt, no interrupt
     EXPECT_FALSE(Busy());
     EXPECT_TRUE(Drq()) << "the waiting byte keeps its request";
-    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F), WD1793::WDS_DRQ)
+    EXPECT_EQ(In(WD1793::PORT_1F), WD1793::WDS_DRQ)
         << "the READ SECTOR layout: DRQ in bit 1, no Lost Data (not track 0) in bit 2";
 
-    _fdc->portDeviceInMethod(WD1793::PORT_7F);  // the CPU takes the byte
+    In(WD1793::PORT_7F);  // the CPU takes the byte
     EXPECT_FALSE(Drq());
     for (uint64_t spent = 0; spent < Z80_FREQUENCY / FDD_RPS + 1000; spent += 50)
     {
         Advance(50);
-        ASSERT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F), 0) << "an index pulse is no DRQ in this layout";
+        ASSERT_EQ(In(WD1793::PORT_1F), 0) << "an index pulse is no DRQ in this layout";
     }
 
     // With no command running, Force Interrupt gives the Type I layout: track 0 in bit 2
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);
+    Out(WD1793::PORT_1F, 0xD0);
     Advance(60);  // the old status for 16 us
-    EXPECT_NE(_fdc->portDeviceInMethod(WD1793::PORT_1F) & WD1793::WDS_TRK00, 0);
+    EXPECT_NE(In(WD1793::PORT_1F) & WD1793::WDS_TRK00, 0);
 }
 
-TEST_F(WD1793_Ports_Test, TheTrackRegisterHoldsAnyByteForIdFieldsOfAnyCylinder)
+TEST_P(WD1793_Ports_Test, TheTrackRegisterHoldsAnyByteForIdFieldsOfAnyCylinder)
 {
     DiskImage::TrackFormatSpec spec = DiskImage::TrackFormatSpec::trdos();
     spec.sectorNumbers = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0xF7};
@@ -840,45 +865,45 @@ TEST_F(WD1793_Ports_Test, TheTrackRegisterHoldsAnyByteForIdFieldsOfAnyCylinder)
         key[i] = static_cast<uint8_t>(0xF7 ^ i);
     track->writeSectorData(0xF7 - 1, key, sizeof(key));
 
-    _fdc->portDeviceOutMethod(0xFF, 0x3C);             // drive A, side 0
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE
+    Out(0xFF, 0x3C);             // drive A, side 0
+    Out(WD1793::PORT_1F, 0x08);  // RESTORE
     RunUntilNotBusy();
     ASSERT_FALSE(Busy());
 
     for (uint8_t value : {uint8_t{0xA4}, uint8_t{MAX_CYLINDERS}, uint8_t{0xFF}})
     {
-        _fdc->portDeviceOutMethod(WD1793::PORT_3F, value);
-        EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_3F), value) << "the byte written is the byte read";
+        Out(WD1793::PORT_3F, value);
+        EXPECT_EQ(In(WD1793::PORT_3F), value) << "the byte written is the byte read";
     }
 
     // READ SECTOR #F7 with T = #A4: the head stays on cylinder 0, the ID field matches
-    _fdc->portDeviceOutMethod(WD1793::PORT_3F, 0xA4);
-    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 0xF7);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);
+    Out(WD1793::PORT_3F, 0xA4);
+    Out(WD1793::PORT_5F, 0xF7);
+    Out(WD1793::PORT_1F, 0x80);
     std::vector<uint8_t> got;
     for (uint64_t spent = 0; spent < 2 * Z80_FREQUENCY && Busy(); spent += 50)
     {
         Advance(50);
         if (Drq())
-            got.push_back(_fdc->portDeviceInMethod(WD1793::PORT_7F));
+            got.push_back(In(WD1793::PORT_7F));
     }
     ASSERT_FALSE(Busy());
-    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F) & 0x7F, 0) << "READ SECTOR #F7 with T = #A4";
+    EXPECT_EQ(In(WD1793::PORT_1F) & 0x7F, 0) << "READ SECTOR #F7 with T = #A4";
     ASSERT_EQ(got.size(), 256u);
     EXPECT_TRUE(std::equal(got.begin(), got.end(), key));
     EXPECT_EQ(_fdc->getDrive()->getTrack(), 0) << "the register is not the head";
 
     // WRITE SECTOR #F7 with T = #A4 (PF7 writing the key)
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xA0);
+    Out(WD1793::PORT_1F, 0xA0);
     int written = 0;
     for (uint64_t spent = 0; spent < 2 * Z80_FREQUENCY && Busy(); spent += 50)
     {
         Advance(50);
         if (Drq())
-            _fdc->portDeviceOutMethod(WD1793::PORT_7F, static_cast<uint8_t>(0x5A ^ written++));
+            Out(WD1793::PORT_7F, static_cast<uint8_t>(0x5A ^ written++));
     }
     ASSERT_FALSE(Busy());
-    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F) & 0x7F, 0) << "WRITE SECTOR #F7 with T = #A4";
+    EXPECT_EQ(In(WD1793::PORT_1F) & 0x7F, 0) << "WRITE SECTOR #F7 with T = #A4";
     const DiskImage::Sector* sector = track->getSector(0xF7 - 1);
     ASSERT_NE(sector, nullptr);
     EXPECT_EQ(sector->cylinder(), 0xA4);
@@ -889,23 +914,23 @@ TEST_F(WD1793_Ports_Test, TheTrackRegisterHoldsAnyByteForIdFieldsOfAnyCylinder)
 /// The error bits of a Type II command reach the CPU: after INTRQ the status read on #1F shows
 /// RECORD NOT FOUND, CRC ERROR and WRITE PROTECT. The status read used to rebuild these bits from
 /// flags the commands never set, so TR-DOS and programs read #00 after a failed command
-TEST_F(WD1793_Ports_Test, TypeIIErrorBitsReachTheStatusPort)
+TEST_P(WD1793_Ports_Test, TypeIIErrorBitsReachTheStatusPort)
 {
-    _fdc->portDeviceOutMethod(0xFF, 0x3C);             // drive A, side 0
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE
+    Out(0xFF, 0x3C);             // drive A, side 0
+    Out(WD1793::PORT_1F, 0x08);  // RESTORE
     RunUntilNotBusy();
     ASSERT_FALSE(Busy());
 
     auto statusAfter = [&](uint8_t command) {
-        _fdc->portDeviceOutMethod(WD1793::PORT_1F, command);
+        Out(WD1793::PORT_1F, command);
         RunUntilNotBusy();
         EXPECT_FALSE(Busy());
         EXPECT_TRUE(Intrq());
-        return _fdc->portDeviceInMethod(WD1793::PORT_1F);
+        return In(WD1793::PORT_1F);
     };
 
     // No sector 17 on the track: READ SECTOR and WRITE SECTOR end with RNF
-    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 17);
+    Out(WD1793::PORT_5F, 17);
     EXPECT_EQ(statusAfter(0x80) & 0x7F, WD1793::WDS_NOTFOUND) << "READ SECTOR";
     EXPECT_EQ(statusAfter(0xA0) & 0x7F, WD1793::WDS_NOTFOUND) << "WRITE SECTOR";
 
@@ -913,16 +938,16 @@ TEST_F(WD1793_Ports_Test, TypeIIErrorBitsReachTheStatusPort)
     DiskImage::Sector* sector = _disk->getTrackForCylinderAndSide(0, 0)->getSector(0);
     ASSERT_NE(sector, nullptr);
     sector->setDataCRC(static_cast<uint16_t>(sector->dataCRC() ^ 0xFFFF));
-    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 1);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);
+    Out(WD1793::PORT_5F, 1);
+    Out(WD1793::PORT_1F, 0x80);
     for (uint64_t spent = 0; spent < Z80_FREQUENCY && Busy(); spent += 50)
     {
         Advance(50);
         if (Drq())
-            _fdc->portDeviceInMethod(WD1793::PORT_7F);
+            In(WD1793::PORT_7F);
     }
     ASSERT_FALSE(Busy());
-    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F) & 0x7F, WD1793::WDS_CRCERR) << "READ SECTOR, bad data CRC";
+    EXPECT_EQ(In(WD1793::PORT_1F) & 0x7F, WD1793::WDS_CRCERR) << "READ SECTOR, bad data CRC";
 
     // A write-protected disk: WRITE SECTOR ends at once with WRITE PROTECT
     _fdc->getDrive()->setWriteProtect(true);
@@ -930,16 +955,16 @@ TEST_F(WD1793_Ports_Test, TypeIIErrorBitsReachTheStatusPort)
     _fdc->getDrive()->setWriteProtect(false);
 
     // The next command starts with clean error bits
-    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 2);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x80);
+    Out(WD1793::PORT_5F, 2);
+    Out(WD1793::PORT_1F, 0x80);
     for (uint64_t spent = 0; spent < Z80_FREQUENCY && Busy(); spent += 50)
     {
         Advance(50);
         if (Drq())
-            _fdc->portDeviceInMethod(WD1793::PORT_7F);
+            In(WD1793::PORT_7F);
     }
     ASSERT_FALSE(Busy());
-    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F) & 0x7F, 0) << "a good read after the failed ones";
+    EXPECT_EQ(In(WD1793::PORT_1F) & 0x7F, 0) << "a good read after the failed ones";
 }
 
 /// XAS 9.10 (port trace 2026-10-09): SAVE wrote nothing to the disk. After every disk operation XAS
@@ -949,7 +974,7 @@ TEST_F(WD1793_Ports_Test, TypeIIErrorBitsReachTheStatusPort)
 /// status it reads the ID under the head (READ ADDRESS), loads the track register with its C and
 /// seeks again. With RNF lost in the status read, XAS took the failed catalog read for a good one and
 /// sent WRITE SECTOR to the wrong cylinder: no DRQ, nothing written
-TEST_F(WD1793_Ports_Test, Xas910SaveRecoversFromTheStepItIssuesAfterEveryOperation)
+TEST_P(WD1793_Ports_Test, Xas910SaveRecoversFromTheStepItIssuesAfterEveryOperation)
 {
     for (uint8_t cyl = 0; cyl < 8; cyl++)
         for (uint8_t side = 0; side < 2; side++)
@@ -957,24 +982,24 @@ TEST_F(WD1793_Ports_Test, Xas910SaveRecoversFromTheStepItIssuesAfterEveryOperati
     FDD* drive = _fdc->getDrive();
 
     auto command = [&](uint8_t value) {
-        _fdc->portDeviceOutMethod(WD1793::PORT_1F, value);
+        Out(WD1793::PORT_1F, value);
         RunUntilNotBusy();
-        return _fdc->portDeviceInMethod(WD1793::PORT_1F);
+        return In(WD1793::PORT_1F);
     };
     auto seek = [&](uint8_t system, uint8_t cyl) {
-        _fdc->portDeviceOutMethod(0xFF, system);
-        _fdc->portDeviceOutMethod(WD1793::PORT_7F, cyl);
+        Out(0xFF, system);
+        Out(WD1793::PORT_7F, cyl);
         command(0x18);  // SEEK, h = 1, no verify
     };
     auto epilogue = [&](uint8_t system, uint8_t cyl) {
-        _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);
+        Out(WD1793::PORT_1F, 0xD0);
         Advance(446);
-        _fdc->portDeviceOutMethod(0xFF, system);
+        Out(0xFF, system);
         command(0x20);                                  // STEP, no update, h = 0
-        _fdc->portDeviceOutMethod(WD1793::PORT_3F, cyl);
+        Out(WD1793::PORT_3F, cyl);
     };
 
-    _fdc->portDeviceOutMethod(0xFF, 0x3C);
+    Out(0xFF, 0x3C);
     command(0x08);  // RESTORE
 
     // LOAD: the source on cylinder 6, side 1
@@ -986,44 +1011,47 @@ TEST_F(WD1793_Ports_Test, Xas910SaveRecoversFromTheStepItIssuesAfterEveryOperati
     // SAVE, catalog read: SEEK 0 lands on cylinder 1, the sector is not found and the CPU must see it
     seek(0x3C, 0);
     ASSERT_EQ(drive->getTrack(), 1);
-    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 1);
+    Out(WD1793::PORT_5F, 1);
     EXPECT_EQ(command(0x80) & 0x7F, WD1793::WDS_NOTFOUND) << "the catalog read fails visibly";
 
     // XAS's recovery: READ ADDRESS, track register = C, SEEK again
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xC0);
+    Out(WD1793::PORT_1F, 0xC0);
     std::vector<uint8_t> id;
     for (uint64_t spent = 0; spent < Z80_FREQUENCY && Busy(); spent += 50)
     {
         Advance(50);
         if (Drq())
-            id.push_back(_fdc->portDeviceInMethod(WD1793::PORT_7F));
+            id.push_back(In(WD1793::PORT_7F));
     }
-    ASSERT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F) & 0x7F, 0);
+    ASSERT_EQ(In(WD1793::PORT_1F) & 0x7F, 0);
     ASSERT_EQ(id.size(), 6u);
     EXPECT_EQ(id[0], 1) << "the ID under the head names cylinder 1";
-    _fdc->portDeviceOutMethod(WD1793::PORT_3F, id[0]);
+    Out(WD1793::PORT_3F, id[0]);
     seek(0x3C, 0);
     EXPECT_EQ(drive->getTrack(), 0);
 
     // The file's sector: cylinder 6, side 1, sector 4 - WRITE SECTOR raises DRQ and takes 256 bytes
     seek(0x2C, 6);
-    _fdc->portDeviceOutMethod(WD1793::PORT_5F, 4);
-    _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xA0);
+    Out(WD1793::PORT_5F, 4);
+    Out(WD1793::PORT_1F, 0xA0);
     size_t written = 0;
     for (uint64_t spent = 0; spent < Z80_FREQUENCY && Busy(); spent += 50)
     {
         Advance(50);
         if (Drq())
-            _fdc->portDeviceOutMethod(WD1793::PORT_7F, static_cast<uint8_t>(0x5A ^ written++));
+            Out(WD1793::PORT_7F, static_cast<uint8_t>(0x5A ^ written++));
     }
     ASSERT_FALSE(Busy());
-    EXPECT_EQ(_fdc->portDeviceInMethod(WD1793::PORT_1F) & 0x7F, 0);
+    EXPECT_EQ(In(WD1793::PORT_1F) & 0x7F, 0);
     EXPECT_EQ(written, 256u);
     DiskImage::Sector* sector = _disk->getTrackForCylinderAndSide(6, 1)->getSector(3);
     ASSERT_NE(sector, nullptr);
     EXPECT_EQ(sector->data[0], 0x5A);
     EXPECT_EQ(sector->data[255], static_cast<uint8_t>(0x5A ^ 255));
 }
+
+INSTANTIATE_TEST_SUITE_P(Engines, WD1793_Ports_Test, ::testing::Bool(),
+                         [](const auto& info) { return std::string(info.param ? "Microcode" : "StateMachine"); });
 
 /// endregion </Status bits behavior>
 

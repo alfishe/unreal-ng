@@ -23,8 +23,9 @@ The rename comes last (step 6): until the WD1793 has left the class, the name wo
    `tools/verification/fdc/`, its recorded runs are `core-tests`. FM tracks read and format too (step 4, the first half).
 2. **Done.** Fast disk: the chip runs ahead to the next DRQ or INTRQ when the program looks, and takes a written register before
    the next write, as the WAIT of the FPGA boards does: no lost sector number at 7 / 14 MHz.
-3. Tests: the scenario sets with the RTL's answers; the present WD1793 tests where they test behaviour and not the old state
-   machine. Many of them write several registers with no time in between, which the chip loses.
+3. **Done.** Tests: the WD1793 port tests and TR-DOS FORMAT run on both engines, with the time a program spends between two
+   accesses. What still differs with the engine on is reference data (saved snapshots, device lists, TTD sizes, an old
+   recording), for step 5. The scenario sets with the RTL's answers stay outside the repository.
 4. The drive side at other data rates (the chip itself is compared with the RTL at both).
 5. The disk collection: old against new, then the switch: the new core is the default. On a machine with a faster CPU the
    chip loses register writes as the die does

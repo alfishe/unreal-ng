@@ -154,8 +154,9 @@ TEST_F(Spectrum48Beta128_Test, FdcPortsSilentWithTheTrDosRomOff)
     _context->emulatorState.flags |= CF_TRDOS;  // what an M1 at #3Dxx does
     _context->pMemory->UpdateZ80Banks();
     decoder->DecodePortOut(0x423F, 0x21, 0);  // OUT (#3F),A with A = #42 on the high byte
-    EXPECT_EQ(fdc->getTrackRegister(), 0x21);
+    _context->emulatorState.t_states += 100;  // the chip takes a written register within two microwords
     EXPECT_EQ(decoder->DecodePortIn(0x003F, 0), 0x21);
+    EXPECT_EQ(fdc->getTrackRegister(), 0x21);
     EXPECT_TRUE(decoder->WasLastPortDecoded());
 }
 
