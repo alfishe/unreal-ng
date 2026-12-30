@@ -92,6 +92,7 @@ replaced by a port adapter.
 | 5 | Done on all planes |
 | 6 | Done: `UGOPL TEST` and `UGOPL MIX /FX:MONO` pass and sound (stereo FX not run) |
 | 7 | Docs, recipe and `make-patefon-disk.sh` done |
+| Reset (2026-12-29) | ISA `RESET DRV` and the `REBOOT` register reboot the card as on the board (250 ms off the bus, new session, saved settings kept). Before, the line was ignored: music outlived a machine reset, and a reset in the middle of a command left the card refusing every other one |
 
 Measured on the card: MOD 4 channels, MOD15, 8CHN, 16CH and `FADE.S3M` play. Two of the S3M files are refused
 (`code 4/0B`, format) by the firmware's own parser (`sw/ultrags/ug_s3m.c`): `FAKEILL.S3M` has a non-zero special

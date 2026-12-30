@@ -271,7 +271,8 @@ It takes the place of the adapter and its NeoGS: leave out the `isa.1` lines of 
 NeoGS works too and is meant for comparing the two; see [which card goes in which
 slot](#which-sound-card-goes-in-which-slot). The Patefon player picks a card with `/SLOT:0|1`. S3M files must fit the
 firmware's profile: a non-zero "special" pointer in the header or a `Y` (panbrello) effect is refused, as on the real
-card. The mixer row is `Ultra GS` (capture source `ug`), the state report `ultrags` (CLI), `ultrags_state` (Lua /
+card. A machine reset reboots the card, as on the board (the BIOS pulses the ISA reset line): the music stops, the
+uploaded files are gone. The mixer row is `Ultra GS` (capture source `ug`), the state report `ultrags` (CLI), `ultrags_state` (Lua /
 Python), `audio_ultrags` (MCP), `/state/audio/ultrags` (WebAPI). Design:
 [docs/inprogress/2026-12-27-ultrags/](../inprogress/2026-12-27-ultrags/README.md).
 

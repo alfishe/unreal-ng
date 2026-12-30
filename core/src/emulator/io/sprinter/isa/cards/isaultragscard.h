@@ -6,7 +6,12 @@
 ///
 /// Ports: BASE..BASE+31 (default #2A0: BULK data, status, control, frames, snapshot, GS data +#13 / command +#1B),
 /// the PicoGUS configuration #1D0-#1D2, OPL2 #388-#389, #B3 / #BB with the GS alias on. 10 address bits, a cycle
-/// with AEN = 1 is ignored. The card has no IRQ / DMA on the ISA bus, and RESET DRV does not reach its RP2040.
+/// with AEN = 1 is ignored. The card has no IRQ / DMA on the ISA bus.
+///
+/// Reset: RESET DRV goes through an inverter to the RP2040's RUN pin (PicoGUS schematic, U5 on the v1.x board, U3 / U5
+/// on v2.0): the whole card reboots. Music, objects, a half-sent command and settings not saved to its flash are
+/// gone, the session id is new. The Sprinter's reset button does not drive the slots' line itself, but the BIOS
+/// pulses it (`#9FBD` <- #FF, then #00) at every start, so a machine reset ends the music here as on the board.
 ///
 /// Time: the card runs on emulated microseconds, the sum of the finished frames' lengths plus the position inside
 /// the frame. It renders 48 kHz stereo; the mixer row is that stream resampled to the mixer's core rate.
@@ -33,6 +38,9 @@ class IsaUltraGsCard final : public IIsaCard, public ICardAudio, public ttd::ITT
 {
 public:
     static constexpr uint16_t kDefaultBase = 0x2A0;
+    /// The firmware's first statement after a reset is busy_wait_ms(250): until then nothing on the card answers.
+    /// (The boot loader before it and the memory probe after it add a little that is not documented)
+    static constexpr uint64_t kBootUs = 250000;
 
     /// With a context the card attaches its sound to the machine's SoundManager (null: the bus side alone, for
     /// tests, with the time given by SetTestTimeUs)
@@ -46,7 +54,7 @@ public:
     bool IoRead(const IsaCycle& cycle, uint8_t& value) override;
     bool IoWrite(const IsaCycle& cycle, uint8_t value) override;
     bool IoPeek(uint32_t address, uint8_t& value) const override;
-    void SetReset(bool asserted) override { _resetHeld = asserted; }
+    void SetReset(bool asserted) override;
     void FrameEnd() override;
     bool IoRange(uint32_t& first, uint32_t& last) const override;
     std::vector<AuxIoRange> AuxIoRanges() const override;
@@ -80,6 +88,8 @@ public:
     void SetTestTimeUs(uint64_t us) { _testUs = us; }
 
 private:
+    /// In reset or still booting: the card drives nothing
+    bool Offline() const { return _resetHeld || NowUs() < _bootedAtUs; }
     /// The card's clock now, emulated microseconds
     uint64_t NowUs() const;
     uint64_t FrameUs() const;
@@ -102,6 +112,7 @@ private:
 
     uint64_t _baseUs = 0;   ///< the start of the current frame on the card's clock
     uint64_t _testUs = 0;
+    uint64_t _bootedAtUs = 0;   ///< the card answers from here on (0: powered long ago)
     bool _resetHeld = false;
 
     bool _audioAttached = false;
