@@ -58,11 +58,39 @@ void MicrocodeFdc::RunTo(uint64_t tstates)
 template <class Change>
 void MicrocodeFdc::ChangePins(uint64_t tstates, Change change)
 {
+    _endless = false;
     RunTo(tstates);
     change();
     _drive.Refresh();
     _chip.PinsChanged(++_last);
     _chip.Run(_last);
+}
+
+void MicrocodeFdc::FinishWrite(uint64_t tstates)
+{
+    RunTo(tstates);
+    for (int half = 0; half < 8 && WritePending(); half++)  // two words of FM at 1 MHz are 16 us
+        Skip(28 * 4);
+}
+
+/// In steps of an MFM word, so the request is a few microseconds old at most
+bool MicrocodeFdc::SkipUntilRequest(uint64_t tstates, Time limit)
+{
+    RunTo(tstates);
+    const auto requests = [this] { return _chip.s.drqPin || _chip.s.intrqPin; };
+    for (Time skipped = 0; skipped < limit && !requests(); skipped += 28 * 4)
+        Skip(28 * 4);
+    return requests();
+}
+
+void MicrocodeFdc::SkipWait(uint64_t tstates)
+{
+    CheckMedia(tstates);
+    RunTo(tstates);
+    if (!Waiting())
+        return;
+    // The longest search ends at the sixth index pulse, the longest seek takes 255 steps of 30 ms
+    _endless = !SkipUntilRequest(tstates, 28 * 8'000'000);
 }
 
 /// The write protect switch tells nobody, nor does who replaces a track of the image (a seek's undo log, an edit)
@@ -89,6 +117,7 @@ uint8_t MicrocodeFdc::Read(unsigned reg, uint64_t tstates)
 
 void MicrocodeFdc::Write(unsigned reg, uint8_t value, uint64_t tstates)
 {
+    _endless = false;
     CheckMedia(tstates);
     const Time begin = Now(tstates);
     _last = begin + 2 * UNITS_PER_T;

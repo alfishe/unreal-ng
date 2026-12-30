@@ -160,8 +160,7 @@ constexpr const char* const kEsxDosDesc =
 
 constexpr const char* const kFdcMicrocodeDesc =
     "WD1793 (Beta 128) on the chip's own microprogram, equal to the reverse engineered die cycle by cycle. Off: the "
-    "state machine. Fast disk has no effect while it is on: disks load at their real speed. A switch drops a command in "
-    "flight. Cannot change while the machine is bound to a TTD timeline or an RZX recording plays.";
+    "state machine. A switch drops a command in flight. Cannot change while the machine is bound to a TTD timeline or an RZX recording plays.";
 
 constexpr const char* const kLowLatencyDesc =
     "Low latency: each frame is shown as soon as it is made, not when its sound is heard, and the sound path is "
@@ -230,6 +229,9 @@ public:
     bool setMode(const std::string& idOrAlias, const std::string& mode);
     std::string getMode(const std::string& idOrAlias) const;
     bool isEnabled(const std::string& idOrAlias) const;
+    /// The stored choice, also while something holds the feature off. A device keeps it (onFeatureChanged tells every
+    /// change) and asks isEnabled() only when it is on: that one takes a lock and a search by name
+    bool isChosen(const std::string& idOrAlias) const;
     /// @brief Whether a feature by this id or alias exists (tells "refused" from "unknown")
     bool hasFeature(const std::string& idOrAlias) const;
     /// @brief Why setFeature(idOrAlias, enabled) would be refused right now, as one

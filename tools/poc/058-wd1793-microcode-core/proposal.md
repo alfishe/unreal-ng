@@ -21,10 +21,10 @@ The rename comes last (step 6): until the WD1793 has left the class, the name wo
    around it: ports, notifications, debugger, history, TTD
    ([the engine](../../../docs/emulator/design/io/fdc/wd1793-microcode-engine.md)). The bench runs against the RTL from
    `tools/verification/fdc/`, its recorded runs are `core-tests`. FM tracks read and format too (step 4, the first half).
-2. Fast disk: run the chip ahead to the next DRQ or INTRQ when fast loading is armed. While it is armed a register write also
-   waits until the chip has taken the one before, as the WAIT of the FPGA boards does: no lost sector number at 7 / 14 MHz.
+2. **Done.** Fast disk: the chip runs ahead to the next DRQ or INTRQ when the program looks, and takes a written register before
+   the next write, as the WAIT of the FPGA boards does: no lost sector number at 7 / 14 MHz.
 3. Tests: the scenario sets with the RTL's answers; the present WD1793 tests where they test behaviour and not the old state
-   machine. Many of them write several registers with no time in between, which the chip loses; some need fast disk.
+   machine. Many of them write several registers with no time in between, which the chip loses.
 4. The drive side at other data rates (the chip itself is compared with the RTL at both).
 5. The disk collection: old against new, then the switch: the new core is the default. On a machine with a faster CPU the
    chip loses register writes as the die does

@@ -170,14 +170,19 @@ protected:
         EnableTRDOSMode();
 
         WD1793* fdc = _context->pBetaDisk;
-        fdc->portDeviceOutMethod(0xFF, 0x0C);  // Reset off, HLT on, drive A, side 0, MFM
-        fdc->portDeviceOutMethod(0x1F, 0x08);  // Restore
+        // The chip takes a written register within two microwords (8 us): a program spends that time between two writes
+        auto write = [&](uint8_t port, uint8_t value) {
+            fdc->portDeviceOutMethod(port, value);
+            _z80->t += 40;
+        };
+        write(0xFF, 0x0C);  // Reset off, HLT on, drive A, side 0, MFM
+        write(0x1F, 0x08);  // Restore
         RunUntilNotBusy(fdc);
-        fdc->portDeviceOutMethod(0x7F, track);
-        fdc->portDeviceOutMethod(0x1F, 0x18);  // Seek to track in data register, head loaded
+        write(0x7F, track);
+        write(0x1F, 0x18);  // Seek to track in data register, head loaded
         RunUntilNotBusy(fdc);
-        fdc->portDeviceOutMethod(0x5F, sector);
-        fdc->portDeviceOutMethod(0x1F, 0x80);  // Read sector
+        write(0x5F, sector);
+        write(0x1F, 0x80);  // Read sector
 
         _z80->pc = 0x3FE5;
         _z80->hl = 0x8000;

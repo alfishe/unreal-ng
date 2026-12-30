@@ -441,6 +441,13 @@ bool FeatureManager::isEnabled(const std::string& idOrAlias) const
     return feature->enabled && !isMaskedByTtd(feature->id);
 }
 
+bool FeatureManager::isChosen(const std::string& idOrAlias) const
+{
+    std::lock_guard<std::recursive_mutex> lock(_mutex);
+    const auto* feature = findFeature(idOrAlias);
+    return feature && feature->enabled;
+}
+
 FeatureManager::FeatureDetail FeatureManager::detail(const std::string& idOrAlias) const
 {
     FeatureDetail out;

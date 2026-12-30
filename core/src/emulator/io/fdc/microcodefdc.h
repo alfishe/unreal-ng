@@ -35,6 +35,35 @@ public:
     void WriteSystem(uint8_t value, uint64_t tstates);
     void RunTo(uint64_t tstates);
 
+    // ---- fast disk: the chip and its disk run ahead of the machine, by the program and with every byte as always ----
+
+    /// A written register was in the input latch when the chip last ran: the next write could replace it
+    bool WritePending() const { return (_chip.s.capture | _chip.s.enable) != 0; }
+    /// What the WAIT of a turbo board does for the CPU: the chip takes the register before the next write
+    void FinishWrite(uint64_t tstates);
+    /// A command runs and asks for nothing: a program that looks now can only wait
+    bool Waiting() const { return _chip.s.busy && !_chip.s.drqPin && !_chip.s.intrqPin && !_endless; }
+    /// The same may be so by now, as far as the chip has run: cheap, asked on every poll
+    bool MayWait() const { return (_chip.s.busy || WritePending()) && !_chip.s.drqPin && !_endless; }
+    /// On to the DRQ or INTRQ it waits for, if it does
+    void SkipWait(uint64_t tstates);
+    /// Hand over the data of a READ SECTOR that has its DRQ up, to the end of the sector or `count` bytes
+    /// @return the bytes handed over
+    template <class Consumer>
+    unsigned Drain(uint64_t tstates, unsigned count, Consumer consumer)
+    {
+        CheckMedia(tstates);
+        RunTo(tstates);
+        unsigned n = 0;
+        while (n < count && _chip.s.drqPin && (_chip.s.cmd & 0xE0) == 0x80)
+        {
+            consumer(Read(3, tstates));
+            n++;
+            SkipUntilRequest(tstates, 4 * BYTE);  // a longer gap: the next sector of a multiple read
+        }
+        return n;
+    }
+
     // ---- the board ----
 
     void SetReadyFromHeadLoad(bool on, uint64_t tstates);
@@ -68,7 +97,18 @@ private:
     Time _last = 0;        ///< the chip has run up to here
     int64_t _offset = 0;   ///< chip time = T-states * 8 + this (a reset starts the chip at 0; its time never goes back)
 
+    static constexpr Time BYTE = 28 * 64;         ///< of FM; MFM: half of it
+    bool _endless = false;  ///< the last wait came to no end (no index pulses): not tried again until something changes
+
     Time Now(uint64_t tstates);
+    /// The machine's present becomes a later moment of the chip
+    void Skip(Time time)
+    {
+        _offset += static_cast<int64_t>(time);
+        _last += time;
+        _chip.Run(_last);
+    }
+    bool SkipUntilRequest(uint64_t tstates, Time limit);
     /// Pins change at the next moment: what has happened so far has seen the old ones
     template <class Change>
     void ChangePins(uint64_t tstates, Change change);

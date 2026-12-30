@@ -41,8 +41,6 @@ skipped in one step. How often it is looked at does not change the result.
 
 - Registers are taken at the end of a microword and share one input latch: two writes less than two words (8 us in MFM at
   CLK 1 MHz) apart can lose the first one. It matters under a turbo CPU, see below.
-- `fastdisk` has no effect: disks load at their real speed.
-
 - A debugger stopped on a command write sees the old command and no BUSY yet: the chip has not taken it. `fdc_done`,
   `fdc_rnf` and `fdc_crc_error` fire when the emulator next looks at the chip: a port access or the end of the frame.
 
@@ -78,6 +76,18 @@ What the sources say:
 So the engine does what the sources of the board and of the chip add up to: the ERS catalogue of a disk in drive A takes about
 11 s more (nine lost reads of nineteen) than with the state machine. Nobody has compared it with a ZX Evolution yet: there, "TR-DOS boot" on a real drive
 would have to pause for a second several times while it reads the catalogue.
+
+## Fast disk
+
+With `fastdisk` on and TR-DOS paged in (`DiskFastLoad::IsArmed`) the chip runs ahead of the machine; it still runs its own
+program over every byte of the disk.
+
+- A read of port `#FF` or of the status while a command works and asks for nothing takes the chip on to the next DRQ or
+  INTRQ. Only a program that looks is served, so the data never comes before it is ready.
+- The trap at `#3FEC` hands over the rest of a sector, byte by byte from the chip.
+- A register write waits until the chip has taken the one before: the ZX Evolution loses no sector number.
+
+Off, held off (TTD) or outside TR-DOS everything takes its real time, lost writes included.
 
 ## Time-travel debugging
 

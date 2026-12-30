@@ -1135,11 +1135,14 @@ public:
 protected:
     friend class Wd1793MicrocodeHost;
     std::unique_ptr<Wd1793MicrocodeHost> _microcode;
+    bool _fastDiskChosen = true;  ///< the feature's switch, for the polls: off needs no look at the rest
 
     uint8_t MicrocodeRead(uint8_t reg);
     void MicrocodeWrite(uint8_t reg, uint8_t value);
     uint8_t MicrocodeReadSystem();
     void MicrocodeWriteSystem(uint8_t value);
+    void MicrocodeSkipWait();
+    bool MicrocodeDrain(const std::function<void(uint8_t byte)>& consumer);
     /// Up to now, and what the emulator shows of the chip after it
     void MicrocodeCatchUp();
     void MicrocodeSync();

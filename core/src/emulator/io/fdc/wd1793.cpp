@@ -27,6 +27,9 @@ bool WD1793::isFastDiskArmed() const
 
 bool WD1793::drainSectorRead(const std::function<void(uint8_t byte)>& byteConsumer)
 {
+    if (_microcode)
+        return MicrocodeDrain(byteConsumer);
+
     // Only a Read Sector command in its byte-transfer phase can be drained
     if (_lastDecodedCmd != WD_CMD_READ_SECTOR || !_rawDataBuffer || _bytesToRead <= 0)
         return false;

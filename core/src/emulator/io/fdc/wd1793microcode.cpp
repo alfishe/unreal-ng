@@ -58,8 +58,10 @@ const MicrocodeFdc* WD1793::Microcode() const
 
 void WD1793::ApplyConfiguration()
 {
-    if (_context && _context->pFeatureManager)
-        SetMicrocode(_context->pFeatureManager->isEnabled(Features::kFdcMicrocode));
+    if (!_context || !_context->pFeatureManager)
+        return;
+    _fastDiskChosen = _context->pFeatureManager->isChosen(Features::kFastDisk);
+    SetMicrocode(_context->pFeatureManager->isEnabled(Features::kFdcMicrocode));
 }
 
 void WD1793::SetMicrocode(bool on)
@@ -96,6 +98,8 @@ void WD1793::SetMicrocode(bool on)
 uint8_t WD1793::MicrocodeRead(uint8_t reg)
 {
     updateTimeFromEmulatorState();
+    if ((reg & 3) == REG_COMMAND_STATUS)
+        MicrocodeSkipWait();
     const uint8_t value = _microcode->fdc.Read(reg, _time);
     MicrocodeSync();
     return value;
@@ -104,6 +108,8 @@ uint8_t WD1793::MicrocodeRead(uint8_t reg)
 void WD1793::MicrocodeWrite(uint8_t reg, uint8_t value)
 {
     updateTimeFromEmulatorState();
+    if (_fastDiskChosen && _microcode->fdc.WritePending() && isFastDiskArmed())
+        _microcode->fdc.FinishWrite(_time);
     if ((reg & 3) != REG_COMMAND_STATUS)
     {
         _microcode->fdc.Write(reg, value, _time);
@@ -158,9 +164,26 @@ void WD1793::MicrocodeWrite(uint8_t reg, uint8_t value)
 uint8_t WD1793::MicrocodeReadSystem()
 {
     updateTimeFromEmulatorState();
+    MicrocodeSkipWait();
     const uint8_t lines = _microcode->fdc.ReadSystem(_time);
     MicrocodeSync();
     return static_cast<uint8_t>(lines | (_beta128Register & 0x3F));
+}
+
+/// Fast disk: a program that asks while the chip works gets the answer it waits for. Only then, so the chip is never ahead
+/// of a program that is still getting ready for the data
+void WD1793::MicrocodeSkipWait()
+{
+    if (_fastDiskChosen && _microcode->fdc.MayWait() && isFastDiskArmed())
+        _microcode->fdc.SkipWait(_time);
+}
+
+bool WD1793::MicrocodeDrain(const std::function<void(uint8_t byte)>& consumer)
+{
+    updateTimeFromEmulatorState();
+    const unsigned bytes = _microcode->fdc.Drain(_time, 1024, consumer);
+    MicrocodeSync();
+    return bytes != 0;
 }
 
 void WD1793::MicrocodeWriteSystem(uint8_t value)

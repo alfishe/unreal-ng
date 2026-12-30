@@ -12,6 +12,7 @@
 #include "debugger/ttd/ttdreplaycheck.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
+#include "emulator/io/fdc/diskautostart.h"
 #include "emulator/io/fdc/microcodefdc.h"
 #include "emulator/io/fdc/wd1793.h"
 #include "emulator/memory/memory.h"
@@ -118,6 +119,13 @@ protected:
         RunCommand(0x1C);
     }
     uint8_t Status() { return In(WD1793::PORT_1F); }
+    /// Fast disk works while TR-DOS is paged in
+    void Arm(bool fast)
+    {
+        _context->pFeatureManager->setFeature(Features::kFastDisk, fast);
+        _context->emulatorState.flags |= CF_TRDOS;
+        _context->pMemory->UpdateZ80Banks();
+    }
 
     /// A track as TR-DOS formats it: 16 sectors of 256 bytes
     static std::vector<uint8_t> FormatStream(uint8_t cylinder, uint8_t fill)
@@ -342,7 +350,8 @@ TEST_F(MicrocodeFdc_Test, ARecordingReplaysExactlyDuringARead)
     features.setFeature(Features::kTimeTravel, true);
     _context->pMemory->UpdateFeatureCache();
 
-    // TR-DOS loads a disk
+    // TR-DOS loads a disk, at its real speed so that a frame ends within a read
+    features.setFeature(Features::kFastDisk, false);
     _fdc->getDrive()->ejectDisk();
     _emulator->EnableTurboMode();
     ASSERT_TRUE(_emulator->AutostartDisk(TestPathHelper::GetTestDataPath("loaders/trd/EyeAche.trd")).started);
@@ -388,6 +397,95 @@ TEST_F(MicrocodeFdc_Test, AStoppedRecordingOutlivesTheEngine)
     EXPECT_TRUE(std::any_of(issues.begin(), issues.end(), [](const ttd::TTDRestoreIssue& issue) {
         return issue.kind == ttd::TTDRestoreIssueKind::ConfigurationDiffers && issue.detail.rfind("fdc.microcode", 0) == 0;
     })) << ttd->LastEngineCheck().message;
+}
+
+/// Fast disk: a program that looks while the chip works is taken to the end of the wait. The bytes are the same
+TEST_F(MicrocodeFdc_Test, FastDiskSkipsTheWaits)
+{
+    uint64_t took[2] = {};
+    std::vector<uint8_t> data[2];
+    for (int fast = 0; fast < 2; fast++)
+    {
+        Arm(fast != 0);
+        Seek(0);
+        const uint64_t start = _context->emulatorState.t_states;
+        for (uint8_t cylinder = 1; cylinder < 4; cylinder++)
+        {
+            Seek(cylinder);
+            Out(WD1793::PORT_5F, 4);
+            const std::vector<uint8_t> sector = RunCommand(0x80);
+            EXPECT_EQ(Status(), 0);
+            data[fast].insert(data[fast].end(), sector.begin(), sector.end());
+        }
+        took[fast] = _context->emulatorState.t_states - start;
+    }
+    EXPECT_EQ(data[0].size(), 3u * 256);
+    EXPECT_EQ(data[0], data[1]);
+    EXPECT_LT(took[1] * 4, took[0]);
+
+    // Written, formatted and missing sectors too
+    Out(WD1793::PORT_5F, 5);
+    RunCommand(0xA0, {0x77});
+    EXPECT_EQ(Status(), 0);
+    RunCommand(0xF4, FormatStream(3, 0x55));
+    EXPECT_EQ(Status(), 0);
+    EXPECT_EQ(_disk->getTrackForCylinderAndSide(3, 0)->sectorCount(), 16u);
+    const uint64_t start = _context->emulatorState.t_states;
+    Out(WD1793::PORT_5F, 99);
+    EXPECT_TRUE(RunCommand(0x80).empty());
+    EXPECT_EQ(Status(), WD1793::WDS_NOTFOUND);
+    EXPECT_LT(_context->emulatorState.t_states - start, 100 * MS) << "1.2 s of search";
+
+    // A wait without an end is given up: a verify with no disk has no index pulses to count
+    _fdc->getDrive()->ejectDisk();
+    Out(WD1793::PORT_1F, 0x1C);
+    Pass(100);
+    EXPECT_NE(Status() & WD1793::WDS_BUSY, 0);
+    EXPECT_FALSE(_fdc->Microcode()->Waiting());
+}
+
+/// TR-DOS at 7 MHz writes the command 24 T after the sector. The die may still hold the sector in its input latch, and the
+/// command replaces it; with fast disk the chip takes the first write before the second, as behind a board with WAIT
+TEST_F(MicrocodeFdc_Test, FastDiskHoldsAWriteUntilTheChipHasTakenTheOneBefore)
+{
+    for (const bool fast : {false, true})
+    {
+        Arm(fast);
+        unsigned lost = 0;
+        for (unsigned phase = 0; phase < 56; phase++)
+        {
+            Out(WD1793::PORT_1F, 0xD0);
+            Pass(200 + phase);
+            _fdc->portDeviceOutMethod(WD1793::PORT_5F, 9);
+            Pass(24);
+            _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0xD0);
+            Pass(200);
+            lost += In(WD1793::PORT_5F) != 9;
+        }
+        if (fast)
+            EXPECT_EQ(lost, 0u);
+        else
+            EXPECT_GT(lost, 10u);
+    }
+}
+
+/// The ZX Evolution's service reads the catalogue at 7 MHz through TR-DOS, then runs the disk
+TEST(MicrocodeFdcMachines_Test, TheZxEvolutionBootsADiskWithFastDisk)
+{
+    MessageCenter::DisposeDefaultMessageCenter();
+    Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator("ATM3", LoggerLevel::LogError);
+    ASSERT_NE(emulator, nullptr);
+    EmulatorContext* context = emulator->GetContext();
+    ASSERT_TRUE(context->pFeatureManager->setFeature(Features::kFdcMicrocode, true));
+    emulator->EnableTurboMode();
+    ASSERT_TRUE(emulator->AutostartDisk(TestPathHelper::GetTestDataPath("loaders/trd/EyeAche.trd")).started);
+    EmulatorTestHelper::RunUntil(emulator, [&] {
+        return !context->pDiskAutostart->IsServiceMenuBootPending() && (context->emulatorState.flags & CF_TRDOS) != 0;
+    }, 400, 1);
+    EXPECT_FALSE(context->pDiskAutostart->IsServiceMenuBootPending());
+    EXPECT_NE(context->emulatorState.flags & CF_TRDOS, 0u);
+    EmulatorTestHelper::CleanupEmulator(emulator);
+    MessageCenter::DisposeDefaultMessageCenter();
 }
 
 /// The switch hands the registers over in both directions, and the class keeps its interface
