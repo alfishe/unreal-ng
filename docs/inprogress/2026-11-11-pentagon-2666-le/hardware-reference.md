@@ -448,6 +448,12 @@ own host keyboard mapping; the list matters only as a reference for the profile.
 `fpga_nmi_input`, `fpga_int_input` (the internal INT goes out and comes back) are ZX-BUS lines. No card is part of
 this configuration; the emulator models none of them.
 
+The bus sees every I/O cycle: the FPGA drives `IORQ`, `WR`, `RD`, the address and, on a write, the data out whenever
+it holds the bus (`PaE.vhd:1632-1654`), and hides none of its own ports from it. A write-only card fitted there
+(a SounDrive, a Covox) therefore hears every port it decodes, the board's `#FB`, the Nemo IDE range (`A2 = A1 = 0`)
+and the Beta Disk ports in DOS included; the emulator passes each write to such a card before the board's own
+decode.
+
 ## 10. What is not in this machine
 
 No contended memory, no ULA snow, no floppy controller for real drives (only the RAM-disk Beta Disk), no TS-Conf

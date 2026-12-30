@@ -13,6 +13,7 @@
 #include "emulator/ports/models/portdecoder_p2666.h"
 #include "pch.h"
 #include "stdafx.h"
+#include "emulator/sound/covox.h"
 #include "emulator/sound/soundmanager.h"
 
 class P2666Devices_Test : public ::testing::Test
@@ -359,5 +360,60 @@ TEST_F(P2666Devices_Test, NemoIdeEvenRegistersReadFe)
         const uint8_t fe = In(0x00FE);
         for (uint16_t reg : {0x0010, 0x0030, 0x0050, 0x0070, 0x0090, 0x00B0, 0x00D0, 0x00F0})
             EXPECT_EQ(In(reg), fe) << std::hex << reg << " dos " << dos;
+    }
+}
+
+/// A SounDrive on the ZX-BUS heard #FB alone. The FPGA puts every I/O cycle on the bus and hides none of its own ports
+/// (PaE.vhd:1632-1654), so the card hears each port it decodes: #F1 / #F9 in the Nemo IDE range (A2 = A1 = 0, which
+/// the FPGA leaves alone), #F3, the board's Covox #FB (which keeps its own DAC), and in mode 1 #1F / #5F in DOS too
+TEST(P2666Soundrive_Test, ACardOnTheBusHearsEveryWriteToItsPorts)
+{
+    for (const int mode : {0, 1})
+    {
+        Emulator* emulator = EmulatorTestHelper::CreateStandardEmulator(
+            "P2666", LoggerLevel::LogError, RamPowerOn::Zero, [mode](CONFIG& config) {
+                config.sound.sd = 1;
+                config.sound.sdMode = static_cast<uint8_t>(mode);
+            });
+        ASSERT_NE(emulator, nullptr);
+        EmulatorContext* context = emulator->GetContext();
+        auto* decoder = dynamic_cast<PortDecoderP2666*>(context->pPortDecoder);
+        ASSERT_NE(decoder, nullptr);
+        Covox* covox = context->pSoundManager->getCovox();
+        ASSERT_NE(covox, nullptr);
+        const auto latch = [&](Covox::Channel channel) {
+            uint8_t latches[4];
+            covox->getDacLatches(latches);
+            return latches[static_cast<int>(channel)];
+        };
+        const auto out = [&](uint16_t port, uint8_t value) { decoder->DecodePortOut(port, value, 0x8000); };
+
+        if (mode == 0)
+        {
+            context->emulatorState.flags &= ~CF_TRDOS;
+            out(0x00F1, 0x41);
+            out(0x80F3, 0x42);
+            out(0x00F9, 0x43);
+            out(0x31FB, 0x44);
+            EXPECT_EQ(latch(Covox::Channel::LeftA), 0x41) << "#F1, the Nemo IDE range";
+            EXPECT_EQ(latch(Covox::Channel::LeftB), 0x42);
+            EXPECT_EQ(latch(Covox::Channel::RightA), 0x43) << "#F9, the Nemo IDE range";
+            EXPECT_EQ(latch(Covox::Channel::RightB), 0x44);
+            EXPECT_EQ(decoder->GetAudio().Covox(), 0x44) << "the board's Covox still takes #FB";
+        }
+        else
+        {
+            context->emulatorState.flags |= CF_TRDOS;  // DOS: #1F / #5F are also the Beta Disk's
+            out(0x000F, 0x51);
+            out(0x001F, 0x52);
+            out(0x004F, 0x53);
+            out(0x005F, 0x54);
+            EXPECT_EQ(latch(Covox::Channel::LeftA), 0x51);
+            EXPECT_EQ(latch(Covox::Channel::LeftB), 0x52) << "#1F in DOS reaches the bus";
+            EXPECT_EQ(latch(Covox::Channel::RightA), 0x53);
+            EXPECT_EQ(latch(Covox::Channel::RightB), 0x54) << "#5F in DOS reaches the bus";
+            context->emulatorState.flags &= ~CF_TRDOS;
+        }
+        EmulatorTestHelper::CleanupEmulator(emulator);
     }
 }
