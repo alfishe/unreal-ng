@@ -1,18 +1,17 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
-#include <chrono>
 #include <iomanip>
 #include <iostream>
 #include <map>
 #include <mutex>
-#include <thread>
 #include <vector>
 
 #include "3rdparty/message-center/messagecenter.h"
 #include "_helpers/emulatortesthelper.h"
 #include "_helpers/testpathhelper.h"
 #include "_helpers/testtier.h"
+#include "_helpers/testwaithelper.h"
 #include "common/filehelper.h"
 #include "common/stringhelper.h"
 #include "debugger/analyzers/basic-lang/basicencoder.h"
@@ -95,6 +94,18 @@ protected:
     /// (user's GUI symptom) or page 2 zeroed (instrumented-harness symptom).
     void RealtimeGuiFlow(const char* label, bool via128KMenu = true, const std::string& customTrdPath = "");
 };
+
+// Frame budgets of the waits (50 frames = one emulated second). A green wait ends as soon as its condition holds; the
+// budget only bounds a run that never gets there
+static constexpr uint64_t kLoadAndDepackFrames = 3000;   // RUN "SCROLLER": 8 TR-DOS loads + 6 MegaLZ depacks (~340)
+static constexpr uint64_t kSpaceHoldFrames = 25;         // SPACE held until the menu's key poll sees it
+static constexpr uint64_t kDemoStartFrames = 750;        // STARTDEMO -> fade -> INIT1 -> 20 IM2 interrupts (~115)
+static constexpr uint64_t kStuckFrames = 50;             // out of IM2 this long after STARTDEMO: the NOP slide
+static constexpr uint64_t kSnapshotMenuFrames = 250;     // snapshot resumes at the menu entry
+static constexpr uint64_t kRealtimeRunFrames = 7500;     // the realtime flow's whole run (150 s at 50 Hz)
+static constexpr uint64_t kRealtimeSampleFrames = 12;    // one memory / PC sample
+static constexpr uint64_t kRealtimeStatusFrames = 250;   // one status line
+static constexpr uint64_t kHumanPauseFrames = 100;       // a user's pause before / while pressing SPACE (2 s)
 
 static std::string FirstScreenLines(const std::string& screen, size_t lines)
 {
@@ -467,62 +478,71 @@ void Scroller_Boot_Functional::BootAndRunScroller(bool via128KMenu, const std::s
 
     MessageCenter& keyMc = MessageCenter::DefaultMessageCenter();
 
-    // Phase A: wait until the demo menu is up ($9B6B reached)
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    int lastDepack = -1;
-    while (std::chrono::steady_clock::now() < deadline && mainHits == 0 && resetHits == 0)
-    {
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    // Every wait is bounded by emulated frames, not by the clock: a loaded host slows the frames, not the verdict
+    const auto frameNow = [&] { return _context->pCore->BoundaryFrame(); };
+    const uint64_t runStartFrame = frameNow();
 
-        int dep = depackHits.load();
-        if (dep != lastDepack)
+    // Phase A: wait until the demo menu is up ($9B6B reached)
+    int lastDepack = -1;
+    TestWait::ForFrames(
+        [&]
         {
-            lastDepack = dep;
-            std::cout << "[STEP 6] depack hits=" << dep << std::endl;
-        }
-    }
+            int dep = depackHits.load();
+            if (dep != lastDepack)
+            {
+                lastDepack = dep;
+                std::cout << "[STEP 6] depack hits=" << dep << std::endl;
+            }
+            return mainHits > 0 || resetHits > 0;
+        },
+        frameNow, kLoadAndDepackFrames);
+    std::cout << "[STEP 6] menu wait took " << (frameNow() - runStartFrame) << " frames\n";
 
     // Phase B: menu is up - press SPACE to start the demo (KEYLP polls IN #7F bit 0)
     std::cout << "[STEP 6] menu reached (main=" << mainHits << "), pressing SPACE\n";
     keyMc.Post(MC_KEY_PRESSED, new KeyboardEvent(ZXKEY_SPACE, KEY_PRESSED, _emulator->GetUUID()));
-    auto spaceDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
-    while (std::chrono::steady_clock::now() < spaceDeadline && startDemoHits == 0)
-    {
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
+    TestWait::ForFrames([&] { return startDemoHits > 0; }, frameNow, kSpaceHoldFrames);
     keyMc.Post(MC_KEY_RELEASED, new KeyboardEvent(ZXKEY_SPACE, KEY_RELEASED, _emulator->GetUUID()));
 
     // Phase C: watch the demo start (STARTDEMO $9CD6 -> JP $8000 at $9D48 -> INIT1 -> IM2 $BF02)
-    auto phaseC = std::chrono::steady_clock::now() + std::chrono::seconds(15);
-    int stuckRomSamples = 0;
-    while (std::chrono::steady_clock::now() < phaseC)
-    {
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-
-        if (resetHits > 0)
+    const uint64_t phaseCStartFrame = frameNow();
+    uint64_t stuckSinceFrame = 0;
+    bool stuckSeen = false;
+    TestWait::ForFrames(
+        [&]
         {
-            std::cout << "[STEP 6C] Reset detected - demo crashed into reset\n";
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-            break;
-        }
-
-        // Healthy demo: IM2 handler firing (genuine boot)
-        if (im2HandlerHits >= 20 && im2SetupHits > 0 && cpu->im == 2 && cpu->i == 0xBE)
-        {
-            std::cout << "[STEP 6C] demo alive (im2 interrupts=" << im2HandlerHits << ")\n";
-            break;
-        }
-
-        // Authentic failure on 128K menu path: page 4 is empty, NOP slide occurred
-        if (via128KMenu && customTrdPath.empty() && startDemoHits > 0 && !(cpu->im == 2 && cpu->i == 0xBE))
-        {
-            if (++stuckRomSamples >= 10)
+            if (resetHits > 0)
             {
-                std::cout << "[STEP 6C] authentic failure confirmed (NOP slide / no IM2)\n";
-                break;
+                std::cout << "[STEP 6C] Reset detected - demo crashed into reset\n";
+                return true;
             }
-        }
-    }
+
+            // Healthy demo: IM2 handler firing (genuine boot)
+            if (im2HandlerHits >= 20 && im2SetupHits > 0 && cpu->im == 2 && cpu->i == 0xBE)
+            {
+                std::cout << "[STEP 6C] demo alive (im2 interrupts=" << im2HandlerHits << ")\n";
+                return true;
+            }
+
+            // Authentic failure on 128K menu path: page 4 is empty, NOP slide occurred. Confirmed once the CPU has
+            // stayed out of IM2 for kStuckFrames frames after STARTDEMO
+            if (via128KMenu && customTrdPath.empty() && startDemoHits > 0 && !(cpu->im == 2 && cpu->i == 0xBE))
+            {
+                if (!stuckSeen)
+                {
+                    stuckSeen = true;
+                    stuckSinceFrame = frameNow();
+                }
+                if (frameNow() - stuckSinceFrame >= kStuckFrames)
+                {
+                    std::cout << "[STEP 6C] authentic failure confirmed (NOP slide / no IM2)\n";
+                    return true;
+                }
+            }
+            return false;
+        },
+        frameNow, kDemoStartFrames);
+    std::cout << "[STEP 6C] demo start wait took " << (frameNow() - phaseCStartFrame) << " frames\n";
 
     screen = ScreenOCR::ocrScreen(emulatorId);
     std::cout << "\n[STEP 6] Final screen:\n" << screen << "\n";
@@ -949,35 +969,23 @@ TEST_F(Scroller_Boot_Functional, RunGeneratedScrollerSNA)
     _emulator->EnableTurboMode(true);
     _emulator->StartAsync();
 
+    // Every wait is bounded by emulated frames, not by the clock
+    const auto frameNow = [&] { return _context->pCore->BoundaryFrame(); };
+
     // Step 1: Wait for menu to execute ($9B6B reached)
-    auto menuDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (std::chrono::steady_clock::now() < menuDeadline && menuHits == 0 && resetHits == 0)
-    {
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
+    TestWait::ForFrames([&] { return menuHits > 0 || resetHits > 0; }, frameNow, kSnapshotMenuFrames);
     EXPECT_GT(menuHits.load(), 0) << "Menu entry $9B6B was not executed";
     EXPECT_EQ(resetHits.load(), 0) << "Emulator crashed into reset before menu";
 
     // Step 2: Press SPACE to launch demo from menu
     messageCenter.Post(MC_KEY_PRESSED, new KeyboardEvent(ZXKEY_SPACE, KEY_PRESSED, _emulator->GetUUID()));
-    auto spaceDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
-    while (std::chrono::steady_clock::now() < spaceDeadline && startDemoHits == 0)
-    {
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
+    TestWait::ForFrames([&] { return startDemoHits > 0; }, frameNow, kSpaceHoldFrames);
     messageCenter.Post(MC_KEY_RELEASED, new KeyboardEvent(ZXKEY_SPACE, KEY_RELEASED, _emulator->GetUUID()));
 
     // Step 3: Verify the demo starts, sets up IM2, and interrupt handler fires
-    auto runDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (std::chrono::steady_clock::now() < runDeadline)
-    {
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        if (resetHits > 0) break;
-        if (im2HandlerHits >= 20 && im2SetupHits > 0 && cpu->im == 2 && cpu->i == 0xBE)
-        {
-            break;
-        }
-    }
+    TestWait::ForFrames(
+        [&] { return resetHits > 0 || (im2HandlerHits >= 20 && im2SetupHits > 0 && cpu->im == 2 && cpu->i == 0xBE); },
+        frameNow, kDemoStartFrames);
     _emulator->Stop();
 
     EXPECT_EQ(resetHits.load(), 0) << "Demo crashed into ROM reset";
@@ -1155,11 +1163,16 @@ void Scroller_Boot_Functional::RealtimeGuiFlow(const char* label, bool via128KMe
     MessageCenter& keyMc = MessageCenter::DefaultMessageCenter();
     bool menuSeen = false, spaceSent = false, resetSeen = false;
     int highPcSamples = 0, zeroPcSamples = 0, romStuckSamples = 0;
-    auto statusLog = std::chrono::steady_clock::now();
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(150);
-    while (std::chrono::steady_clock::now() < deadline)
+
+    // Paced by emulated frames, not by the clock: a sample every kRealtimeSampleFrames (a quarter of a second at
+    // 50 Hz), a status line every kRealtimeStatusFrames, the run ends after kRealtimeRunFrames
+    const auto frameNow = [&] { return _context->pCore->BoundaryFrame(); };
+    const auto waitFrames = [&](uint64_t frames) { TestWait::ForFrames([] { return false; }, frameNow, frames); };
+    const uint64_t runEndFrame = frameNow() + kRealtimeRunFrames;
+    uint64_t statusLogFrame = frameNow();
+    while (frameNow() < runEndFrame)
     {
-        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        waitFrames(kRealtimeSampleFrames);
 
         int menuBytes = 0, bank2NonZero = 0;
         for (int i = 0; i < 8; i++)
@@ -1180,9 +1193,9 @@ void Scroller_Boot_Functional::RealtimeGuiFlow(const char* label, bool via128KMe
         if (menuSeen && !spaceSent && bank2NonZero > 100)
         {
             spaceSent = true;
-            std::this_thread::sleep_for(std::chrono::seconds(2));
+            waitFrames(kHumanPauseFrames);
             keyMc.Post(MC_KEY_PRESSED, new KeyboardEvent(ZXKEY_SPACE, KEY_PRESSED, _emulator->GetUUID()));
-            std::this_thread::sleep_for(std::chrono::seconds(2));
+            waitFrames(kHumanPauseFrames);
             keyMc.Post(MC_KEY_RELEASED, new KeyboardEvent(ZXKEY_SPACE, KEY_RELEASED, _emulator->GetUUID()));
             std::cout << "[REALTIME] SPACE sent - watching for the post-SPACE crash\n";
         }
@@ -1193,9 +1206,9 @@ void Scroller_Boot_Functional::RealtimeGuiFlow(const char* label, bool via128KMe
         if (spaceSent && pc < 0x4000 && !(cpu->im == 2 && cpu->i == 0xBE))
             romStuckSamples++;
 
-        if (std::chrono::steady_clock::now() - statusLog > std::chrono::seconds(5))
+        if (frameNow() - statusLogFrame > kRealtimeStatusFrames)
         {
-            statusLog = std::chrono::steady_clock::now();
+            statusLogFrame = frameNow();
             std::cout << "[REALTIME] menu=" << menuBytes << "/8 bank2~" << bank2NonZero
                       << " PC=" << std::hex << pc << std::dec
                       << " pcbytes=" << std::hex
