@@ -399,7 +399,7 @@ Overview of everything open, owner-approved 2026-10-03: [open-items-2026-10-03.m
   (2026-10-01, [roadmap-and-plan.md](roadmap-and-plan.md) §6.1): IDE with no drive reads `#FF`
   (no DD7 pull-down, LS245 inputs float high), the PLD ends the INT at the acknowledge. Still open:
   the runtime CONF_DONE timing (S1's full start resets after write 473 720 and boots, consistent with
-  the static count); the CPU emulation approach, the origin of the wait rule and the PLD wait on
+  the static count); the CPU emulation approach, the origin of the wait rule (RAM, other ports) and the PLD wait on
   Z84C15 port writes (pending `research-cpu-z84c15.md`); the unacknowledged INT length (PLD 32-64 T,
   MAME 32 T).
 - Emulation speed (profile 2026-10-09, DNTBLINK at 21 MHz: 82 % of the steps were idle cycles of a halted CPU):

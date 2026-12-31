@@ -88,7 +88,7 @@ them); they convert the tested trees and were run against the build as above.
 - **DSS 1.71** (`dss-1.71u.img` from the owner's MAME pack): the BIOS loads it from floppy B, then
   "Fatal error! Press RESET to restart." Not investigated here (core, not automation).
 - **Flex Navigator** (DSS 1.62's `fn` at the end of `SYSTEM.BAT`) draws its logo and hangs; the
-  recipe boots a copy of the floppy without that line.
+  recipe boots a copy of the floppy without that line. (Fixed 2026-12-30: the ROM's waits at 21 MHz.)
 - **A floppy inserted into A after DSS started** was not seen by `SPECTRUM.EXE` (it waited); both
   floppies inserted before the boot work. Not investigated (DSS disk-change handling or the drive's
   ready / change signals).
