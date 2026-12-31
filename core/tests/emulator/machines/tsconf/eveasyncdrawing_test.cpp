@@ -8,10 +8,12 @@
 
 #include "eve/eve.h"
 
+#include "_helpers/testwaithelper.h"
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <chrono>
+#include <condition_variable>
 #include <initializer_list>
 #include <cstdint>
 #include <cstring>
@@ -713,29 +715,49 @@ TEST(EveFrameDrop_Test, OnlyRequestedFramesAreDrawnAndTheyAreTheSame)
 namespace
 {
 
-// A renderer slower than the host: each frame it presents takes this long
-constexpr auto kSlowPresent = std::chrono::milliseconds(4);
+// A renderer slower than the host, by frames, not by the clock: it presents a drawn frame only once the host has
+// completed kPresentLag frames past it, so every drawn frame is followed by frames that start while the renderer is
+// behind. Few enough for the producer's operation queue: the host never waits for this renderer
+constexpr uint64_t kPresentLag = 3;
 
 struct SlowPresented
 {
     std::mutex lock;
+    std::condition_variable hostMoved;
+    uint64_t hostFrames = 0; // the host's completed frames
+    bool hostDone = false;   // the host is about to wait for the renderer: present without waiting
+    bool gateTimedOut = false; // the host stopped while a frame was held (it waits for the renderer): gate open
     std::vector<std::pair<uint64_t, uint64_t>> frames; // the frame presented and its picture
     uint32_t undrawn = 0;
     const Chip* chip = nullptr;
+
+    void HostAt(uint64_t completed, bool done = false)
+    {
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            hostFrames = completed;
+            hostDone = done;
+        }
+        hostMoved.notify_all();
+    }
 };
 
 void OnSlowFrame(void* user, uint64_t frame, int drawn)
 {
     auto* p = static_cast<SlowPresented*>(user);
+    std::unique_lock<std::mutex> guard(p->lock);
     if (!drawn)
     {
-        std::lock_guard<std::mutex> guard(p->lock);
         ++p->undrawn;
         return;
     }
     const uint64_t hash = Hash(p->chip->frame.data(), p->chip->frame.size());
-    std::this_thread::sleep_for(kSlowPresent);
-    std::lock_guard<std::mutex> guard(p->lock);
+    // A green run is released by the host's frames. The bound only ends a host that waits for this renderer (frames no
+    // longer dropped): the test fails at once instead of a hold per frame
+    if (!p->gateTimedOut &&
+        !p->hostMoved.wait_for(guard, TestWait::Scaled(TestWait::kDefaultTimeout),
+                               [&] { return p->hostDone || p->hostFrames >= frame + kPresentLag; }))
+        p->gateTimedOut = true;
     p->frames.emplace_back(frame, hash);
 }
 
@@ -773,12 +795,15 @@ TEST(EveFrameDrop_Test, FramesAreDroppedWhileTheRendererIsBehind)
             everyHashes.resize(EveCompletedFrames(every.chip) + 1);
             everyHashes[EveCompletedFrames(every.chip)] = Hash(every.frame.data(), every.frame.size());
         }
+        presented.HostAt(EveCompletedFrames(dropping.chip));
         SceneTraffic(bus);
     }
+    presented.HostAt(EveCompletedFrames(dropping.chip), true);
     EveFramesBarrier(dropping.chip);
     EXPECT_EQ(EvePeek(dropping.chip, kRegTag), EvePeek(every.chip, kRegTag));
     std::lock_guard<std::mutex> guard(presented.lock);
-    EXPECT_GT(presented.undrawn, 0u);
+    EXPECT_FALSE(presented.gateTimedOut) << "the host waited for a renderer that was behind";
+    EXPECT_GT(presented.undrawn, 0u) << presented.frames.size() << " frames drawn";
     ASSERT_FALSE(presented.frames.empty());
     uint64_t previous = 0;
     for (const auto& [frame, hash] : presented.frames)
