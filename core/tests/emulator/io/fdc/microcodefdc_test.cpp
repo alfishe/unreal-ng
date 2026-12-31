@@ -367,6 +367,35 @@ TEST_F(MicrocodeFdc_Test, TurboStepsAndTheFirstByteEndsThem)
 }
 
 /// The disk goes away under a read: the chip ran on it up to that moment, then sees no READY
+TEST_F(MicrocodeFdc_Test, TheSprinterStepsAt2MHzUntilAGateOpens)
+{
+    const auto period = [&] { return static_cast<int>(_fdc->Chip().Lines().clkPeriod); };
+    _fdc->SetClockPolicy(FdcClockPolicy::Latched);
+    ASSERT_TRUE(_fdc->SetLatchedClock(FdcClock::Clock1MHz, FdcDataRate::Rate250Kbps));
+    EXPECT_EQ(period(), 28);
+    RunCommand(0x08);
+    Out(WD1793::PORT_7F, 3);
+    const uint64_t start = _context->emulatorState.t_states;
+    RunCommand(0x1B);  // SEEK, 30 ms a step at 1 MHz, no verify
+    EXPECT_NEAR(static_cast<double>(_context->emulatorState.t_states - start), 45.0 * MS, 5.0 * MS);
+    EXPECT_EQ(period(), 14) << "no gate yet";
+
+    Out(WD1793::PORT_5F, 3);
+    const std::vector<uint8_t> data = RunCommand(0x80);
+    EXPECT_EQ(Status(), 0);
+    EXPECT_EQ(std::count(data.begin(), data.end(), Fill(3, 0, 2)), 256);
+    EXPECT_EQ(period(), 28) << "the read gate";
+
+    // The latch: 1.44 MB is 2 MHz whatever the gates do, and going back to 720 KB leaves it until a gate opens
+    ASSERT_TRUE(_fdc->SetLatchedClock(FdcClock::Clock2MHz, FdcDataRate::Rate500Kbps));
+    EXPECT_EQ(period(), 14);
+    RunCommand(0x08);
+    ASSERT_TRUE(_fdc->SetLatchedClock(FdcClock::Clock1MHz, FdcDataRate::Rate250Kbps));
+    EXPECT_EQ(period(), 14);
+    EXPECT_EQ(RunCommand(0xC0).size(), 6u);
+    EXPECT_EQ(period(), 28);
+}
+
 TEST_F(MicrocodeFdc_Test, AnEjectedDiskEndsTheRead)
 {
     Out(WD1793::PORT_5F, 2);
@@ -608,8 +637,8 @@ TEST_F(MicrocodeFdc_Test, FastDiskHoldsAWriteUntilTheChipHasTakenTheOneBefore)
     }
 }
 
-/// The BIOS of the Sprinter (21 MHz) and of the Profi (5 MHz) writes the sector and the command closer than the chip takes
-/// them: their boards keep the writes apart, in any ROM and with fast disk off. The Pentagon and the ZX Evolution do not
+/// The Profi's BIOS (5 MHz) and TR-DOS on the Sprinter (21 MHz) write the sector and the command closer than the chip takes
+/// them: a write waits there, in any ROM and with fast disk off. The Pentagon and the ZX Evolution hold nothing
 TEST(MicrocodeFdcMachines_Test, TheSprinterAndTheProfiLoseNoRegisterWrite)
 {
     for (const auto& [model, holds] : {std::pair{"SPRINTER", true}, {"PROFI", true}, {"ATM3", false}, {"PENTAGON", false}})

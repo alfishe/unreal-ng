@@ -476,7 +476,7 @@ TEST_F(TTDSprinterMachine_Test, DssFloppyBoot_RecordAndReplayWithKeysAndMouse)
     auto watch = [&] {
         const size_t idx = _ttd->GetCheckpointCount() - 1;
         const vg93::State& chip = fdc->Chip().Chip();
-        if (!midSector && fdc->getLastDecodedCommand() == WD1793::WD_CMD_READ_SECTOR && chip.busy && chip.drqPin)
+        if (!midSector && fdc->getLastDecodedCommand() == WD1793::WD_CMD_READ_SECTOR && chip.busy && chip.rg)
             midSector = idx;
         if (!midPs2 && _decoder->GetInput().KeyboardStream().GetState().count != 0)
             midPs2 = idx;

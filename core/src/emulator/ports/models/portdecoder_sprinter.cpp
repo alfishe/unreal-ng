@@ -177,9 +177,10 @@ PortDecoder_Sprinter::PortDecoder_Sprinter(EmulatorContext* context) : PortDecod
         _cpuEngine->SetInterruptObserver(this);
     }
 
-    // The WD1793 runs on its own clock. At 21 MHz the BIOS writes a register and the
-    // command 2 - 4 us apart. The PLD's port wait is 0.5 us at most (DCP.TDF), yet the BIOS boots floppies on the
-    // board, so something there keeps the writes apart: what it is, is not known
+    // At 1.44 MB the BIOS keeps a register write and the command apart by itself: with the waits of the ROM and of the
+    // controller's ports they are 4 - 7 us apart, and the chip at 2 MHz needs 4. At 720 KB without a step before, and in
+    // TR-DOS at 21 MHz, the chip runs at 1 MHz and needs up to 8: a third of the writes and more would be lost. What
+    // helps there on the board is not known
     if (_context->pBetaDisk)
         _context->pBetaDisk->SetRegisterWriteHold(true);
     // A tape plays in real time: at 21 MHz the ROM loader times its pulses six times too long and fails, as on
@@ -1027,13 +1028,13 @@ bool PortDecoder_Sprinter::OrigWaitsActive() const
     return core && _origWaits && core->IsBusOverlayInstalled(_origWaits.get());
 }
 
-void PortDecoder_Sprinter::AddPortWait()
+void PortDecoder_Sprinter::AddPortWait(uint8_t code)
 {
     if (_state->hw_turbo_ratio <= 1)
         return;
     Z80* z80 = _context->pCore ? _context->pCore->GetZ80() : nullptr;
     if (z80)
-        z80->AddWaitStates(SprinterWaits::Rule(SprinterWaits::IoCycleStart(z80->AccessStartClock()), SprinterWaits::kPortTaken));
+        z80->AddWaitStates(SprinterWaits::PortRule(code, SprinterWaits::IoCycleStart(z80->AccessStartClock())));
 }
 
 void PortDecoder_Sprinter::OnBanksChanged()
@@ -1043,9 +1044,14 @@ void PortDecoder_Sprinter::OnBanksChanged()
         _origWaits->SetSlotWaits(3, SprinterOrigWaits::WindowWaits(3, _pld.pn));
     if (!_waits)
         return;
-    // Main RAM waits; ROM and fast RAM do not (MAME: only ram_r / ram_w / isa_r / isa_w call do_mem_wait)
+    // Main RAM waits by the DRAM slot, ROM a fixed time, fast RAM never
     for (uint8_t bank = 0; bank < 4; bank++)
-        _waits->SetSlotWaits(bank, _memory->GetMemoryBankMode(bank) == BANK_RAM);
+    {
+        const auto mode = _memory->GetMemoryBankMode(bank);
+        _waits->SetWindow(bank, mode == BANK_RAM   ? SprinterWaits::Window::Ram
+                                : mode == BANK_ROM ? SprinterWaits::Window::Rom
+                                                   : SprinterWaits::Window::NoWaits);
+    }
 }
 
 void PortDecoder_Sprinter::OnTtdStateLoaded()
@@ -1243,9 +1249,8 @@ uint8_t PortDecoder_Sprinter::DecodePortIn(uint16_t port, uint16_t pc)
             _pld.cacheOn = (port >> 7) & 1;
             UpdateBanks();
         }
-        AddPortWait();
-
         const uint8_t code = LookupCode(port, true);
+        AddPortWait(code);
         disp.internalCode = code;
         NoteMachineEvent(GSCardEvent::PldRead, code, port);
         if (!ActiveModule().ReadCode(*this, code, port, value))
@@ -1306,9 +1311,8 @@ void PortDecoder_Sprinter::DecodePortOut(uint16_t port, uint8_t value, uint16_t 
             _pld.sysPg |= (_pld.romRg >> 4) & 1;
             UpdateBanks();
         }
-        AddPortWait();
-
         const uint8_t code = LookupCode(port, false);
+        AddPortWait(code);
         if (!z84Port)
             disp.internalCode = code;
         NoteMachineEvent(GSCardEvent::PldWrite, code, port);

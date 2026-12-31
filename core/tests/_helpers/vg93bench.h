@@ -208,7 +208,7 @@ struct Pins
     void WriteEnd() { gate = false; }
     void Busy(bool, Time) {}
     void DataRequest() {}
-    unsigned ClkPeriod() const { return 0; }  // the bench tells the chip itself
+    unsigned ClkPeriod(bool) const { return 0; }  // the bench tells the chip itself
 };
 
 /// The same pins for the lazy chip. It looks at the past, so the pins keep still until it has run up to a change
@@ -250,7 +250,7 @@ struct LatePins
     void WriteEnd() { now.WriteEnd(); }
     void Busy(bool, Time) {}
     void DataRequest() {}
-    unsigned ClkPeriod() const { return 0; }
+    unsigned ClkPeriod(bool) const { return 0; }
 };
 
 inline bool seenWord[256];

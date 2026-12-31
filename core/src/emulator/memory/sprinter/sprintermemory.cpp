@@ -426,7 +426,7 @@ void SprinterMemory::FusedWait(uint16_t addr)
     if (!_fusedWaits->SlotWaits(static_cast<uint8_t>(addr >> 14)))
         return;
     const uint32_t start = _fusedCpu->AccessStartClock();
-    const uint32_t clocks = _fusedTurbo ? SprinterWaits::Rule(start, SprinterWaits::kMemoryTaken) : SprinterOrigWaits::Rule(start);
+    const uint32_t clocks = _fusedTurbo ? static_cast<const SprinterWaits*>(_fusedWaits)->WindowRule(addr, start) : SprinterOrigWaits::Rule(start);
     if (clocks)
         _fusedCpu->AddWaitStates(clocks);
 }

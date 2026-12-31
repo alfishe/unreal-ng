@@ -121,7 +121,7 @@ public:
     /// The PLD journal (PldJournal below)
     MachineEventJournal* GetMachineEventJournal() override { return &_journal; }
     /// The WD1793 clock and data separator follow the #BD density latch (codes #16 / #17)
-    /// alone: STEP and DRQ never change them, [Beta128] TurboVG= cannot override them
+    /// and the PLD's step turbo (WD1793::SetLatchedClock); [Beta128] TurboVG= cannot override them
     FdcClockPolicy DefaultFdcClockPolicy() const override { return FdcClockPolicy::Latched; }
     /// Code #15 (port #FF in TR-DOS, #1F / #0F outside it) carries the Kempston bits
     bool BoardHasKempstonJoystick() const override { return true; }
@@ -325,7 +325,7 @@ private:
     uint64_t ChipClock() const;
     /// The CPU clock the Z84C15 counts (CTC timers, watchdog) at `multiplier` x 3.5 MHz
     void SyncChipClock(uint8_t multiplier);
-    void AddPortWait();
+    void AddPortWait(uint8_t code);
     void RefreshStepHook();
     void InstallHooks();
     /// Ask the active module for its accelerator (hook 4) and make it the CPU's bus agent

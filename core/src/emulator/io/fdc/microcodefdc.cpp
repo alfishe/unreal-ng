@@ -157,8 +157,11 @@ void MicrocodeFdc::SetClock(FdcClockPolicy policy, FdcClock clock, FdcDataRate r
     // The new CLK is taken at the end of the word (Vg93Drive::ClkPeriod)
     ChangePins(tstates, [&] {
         Vg93Drive::State& lines = _drive.Lines();
+        // The Sprinter's latch going to 720 KB does not end 2 MHz: a gate does (Vg93Drive::StepTurboUntilGate)
+        const bool fast = policy == FdcClockPolicy::Latched && lines.clockPolicy == static_cast<uint8_t>(policy) &&
+                          lines.clkPeriod == 14 && !_chip.s.rg && !lines.writing;
         lines.clockPolicy = static_cast<uint8_t>(policy);
-        lines.clkPeriod = clock == FdcClock::Clock2MHz ? 14 : 28;
+        lines.clkPeriod = fast || clock == FdcClock::Clock2MHz ? 14 : 28;
         lines.rate500 = rate == FdcDataRate::Rate500Kbps;
     });
 }

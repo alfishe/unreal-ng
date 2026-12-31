@@ -193,6 +193,9 @@ file is refused with exit code 2.
 
 ## Status
 
+2026-12-30, later: the Sprinter fixture (`sprinter_boot`) re-recorded alone: the ROM and the floppy controller's ports wait at
+21 MHz as the PLD makes them, so its POST takes longer.
+
 2026-12-30: both corpora re-recorded: the Beta 128's WD1793 runs the chip's own microprogram, its state is another one, and a
 session of the former state machine cannot be loaded. The port-journal recorder switches the fast tape off (on by default
 since the last recording, it left no EAR edges) and compares with the file only what the file can know; the hits in

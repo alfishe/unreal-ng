@@ -565,9 +565,12 @@ StateNode WaitsSummary(PortDecoder_Sprinter& decoder, EmulatorContext* context)
     const bool turbo = context->emulatorState.hw_turbo_ratio > 1;
     w["active"] = turbo && waits != nullptr;
     w["rule"] = "an access started at CPU clock t waits ((6 - t mod 6) mod 6) + 6 - taken clocks: taken 3 for "
-                "memory, 4 for a port (MAME do_mem_wait); main RAM and ports only, ROM and fast RAM never";
+                "memory, 4 for a port (MAME do_mem_wait); the ROM waits rom_waits clocks (PLD WAIT_ROM), the floppy "
+                "controller's ports fdc_port_waits (PLD class 7), fast RAM never";
     w["memory_taken"] = static_cast<uint64_t>(SprinterWaits::kMemoryTaken);
     w["port_taken"] = static_cast<uint64_t>(SprinterWaits::kPortTaken);
+    w["rom_waits"] = static_cast<uint64_t>(SprinterWaits::kRomWaits);
+    w["fdc_port_waits"] = static_cast<uint64_t>(SprinterWaits::kFdcPortWaits);
     StateNode windows = StateNode::Array();
     for (uint8_t slot = 0; slot < 4; slot++)
         windows.push(turbo && waits && waits->SlotWaits(slot));

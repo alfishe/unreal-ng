@@ -72,9 +72,10 @@ PortDecoder_Profi::PortDecoder_Profi(EmulatorContext* context)
     // when slower (v3 hi-res). The VG93 then reports Lost Data on reads polled through #BF: SP-DOS's boot loader
     // (UNICOPY, KLUG's BBS) retried every sector on a v5 forever
     //
-    // At 5 MHz the BIOS writes the sector register and the command 7.7 us apart, the chip needs up to 8: without a hold
-    // one read in ten would search for a sector that is not there. The Karabas Pro slows its CPU down for 18 us after an
-    // access to the controller for this; what the Profi's own boards do is not known
+    // At 5 MHz (ZQ3 20 MHz) the BIOS writes the sector register and the command 7.7 us apart, the chip needs up to 8:
+    // without a hold one read in ten would search for a sector that is not there. The boards have nothing for it in their
+    // drawings, with a crystal of 16 or 18 MHz the time is enough. The Karabas Pro slows its CPU down for 18 us after an
+    // access to the controller. The hold stays until somebody has looked at a board with 20 MHz
     if (_context->pBetaDisk)
         _context->pBetaDisk->SetRegisterWriteHold(true);
     if (_context->pTape)
@@ -286,9 +287,10 @@ void PortDecoder_Profi::SyncTurbo()
     Z80* z80 = core ? core->GetZ80() : nullptr;
     const bool pressed = _state->profi.turboSwitch != 0;
 
-    // v3: the VG93's HLD pin is the board's /TURBO, so a loaded head holds 3.5 MHz; follow it while the switch is
-    // pressed (the machine step hook costs nothing otherwise). The v5 board has no such link in its drawings
-    const bool followHld = pressed && !_board.palette;
+    // The VG93's HLD pin drives the boards' /TURBO (v3: research-profi-v3-turbo-floatbus.md A2; v5: album 5.0, sheet of
+    // the controller, HLD and READY on the net TURBO of the system bus), so a loaded head holds the normal clock; follow
+    // it while the switch is pressed (the machine step hook costs nothing otherwise). The Karabas-Pro does not
+    const bool followHld = pressed && !ProfiKarabas(_context->config);
     if (z80)
     {
         if (followHld && z80->GetMachineStepHook() != this)

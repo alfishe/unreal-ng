@@ -335,9 +335,11 @@ Overview of everything open, owner-approved 2026-10-03: [open-items-2026-10-03.m
   codes), TTD v2 (PLAN #40), video mappers (PLAN #42), media manager (PLAN #58),
   IDE core (PLAN #13a), ZX-Evo E2b keyboard event (PLAN #55), TSConf (PLAN #41).
 - Floppy follow-ups after S3a ([roadmap-and-plan.md](roadmap-and-plan.md) §8):
-  - optional: DD-mode turbo VG ending at the PLD read/write strobe (`TURBING`, `SP2_MAX.TDF:272-306`);
-    not modeled, only seek time differs. Settle first which pins `WSTB`/`RSTB` are (research open
-    question 2);
+  - [x] DD-mode turbo VG ending at the PLD read/write strobe (`TURBING`, `SP2_MAX.TDF:272-306`), 2026-12-30: `RSTB` is the
+    chip's RG (pin 25), `WSTB` its WG (pin 30), schematic 2022d sheet 7;
+  - [ ] what keeps two register writes 8 us apart with the chip at 1 MHz (720 KB without a step, TR-DOS at 21 MHz):
+    [wd1793-microcode-engine.md](../../emulator/design/io/fdc/wd1793-microcode-engine.md#the-sprinter), needs a board;
+  - [ ] the PLD's wait classes for the other ports (`W_TAB`, `DCP.MIF`): only the floppy controller's are modeled;
   - a Type II command (READ / WRITE SECTOR) does not re-run its ID search when the latch changes the rate
     mid-command (READ ADDRESS and Type I verify do); nothing seen needs it;
   - the WD1793 rate-retry state is not in the TTD blob (S7 decides with the `SprinterPld` blob);
@@ -359,10 +361,9 @@ Overview of everything open, owner-approved 2026-10-03: [open-items-2026-10-03.m
     host clock ([bios-versions.md](bios-versions.md) §3.2, §5.3).
   - [ ] When the BIOS author pushes the build with the newer fixes: build it, run `SprinterFloppyExe_Test` and
     dontBlink to the end logo, then add it or replace the default (owner decides).
-- Flex Navigator (ACC-8, S4) stops after its splash: the BIOS `RESETD` RESTORE from track 71 (213 ms)
-  outlasts the BIOS `WREST` wait (65 536 polls, ~184 ms here), the BIOS zeroes the track register and
-  the RESTORE ends at track 9 ([roadmap-and-plan.md](roadmap-and-plan.md) §8). The wait needs at least
-  68 T per poll at 21 MHz (ours ~59 T): settle with the origin of the wait rule (below).
+- [x] Flex Navigator (ACC-8, S4) stopped after its splash: the BIOS `RESETD` RESTORE from track 71 (213 ms) outlasted the
+  BIOS `WREST` wait (65 536 polls, 184 ms here; at least 68 T per poll were needed). Settled 2026-12-30: the ROM waits at 21 MHz
+  (PLD `WAIT_ROM`), the poll loop runs from it. The boot test needs no workaround any more.
 - Configuration end, not visible in MAME (no PLD model): when CONF_DONE rises, the extra clocks
   before the PLD starts and the CPU reset (tdd-ports-memory §6). Needs the PLD sources or real
   hardware.

@@ -81,8 +81,9 @@ public:
     FdcClock GetClock() const { return _chip.Lines().clkPeriod == 14 ? FdcClock::Clock2MHz : FdcClock::Clock1MHz; }
     /// The rate the data separator reads at: 250 kbit/s (Beta 128), 500 (the Sprinter's 1.44 MB)
     FdcDataRate GetDataRate() const { return _chip.Lines().rate500 ? FdcDataRate::Rate500Kbps : FdcDataRate::Rate250Kbps; }
-    /// Clock and separator rate of a machine with a latch for them (the Sprinter's port #BD). False, and nothing changes,
-    /// under another policy
+    /// Clock and separator rate of a machine with a latch for them (the Sprinter's port #BD: 720 KB or 1.44 MB). At 250
+    /// kbit/s its PLD also runs the chip at 2 MHz from a STEP pulse, or from 1.44 MB before, until the read or write gate
+    /// opens. False, and nothing changes, under another policy
     bool SetLatchedClock(FdcClock clock, FdcDataRate rate);
     /// READY is wired to HLD (every Beta 128 board): the drive is ready while the head is loaded. Off: ready with a disk
     void SetReadyFromHeadLoad(bool on);

@@ -76,22 +76,52 @@ What the sources say:
 - **Other emulators** show nothing of it: Unreal Speccy, its ZX Evo fork, Xpeccy and ZXMAK2 load a register at once, MAME
   delays each register by itself, without the shared latch.
 - **Boards that do help:** the Profi core of the Karabas Go holds the CPU with WAIT, the Karabas Pro slows it down around
-  controller accesses, the Profi 3 drops its turbo while the head is loaded.
+  controller accesses, the Profi drops its turbo while the head is loaded.
 
 So the engine does what the sources of the board and of the chip add up to: the ERS catalogue of a disk in drive A takes about
 11 s more (nine lost reads of nineteen) than with the state machine. Nobody has compared it with a ZX Evolution yet: there, "TR-DOS boot" on a real drive
 would have to pause for a second several times while it reads the catalogue.
 
-### The Sprinter and the Profi
+### The Sprinter
 
-Their BIOS writes a register and the command back to back: 2 - 4 us apart on the Sprinter at 21 MHz, 7.7 us on the Profi at
-5 MHz. The chip needs up to 8 us (4 at 2 MHz), so the Sprinter would never boot a floppy and the Profi would search for a
-missing sector for a second again and again. Both boot on the real boards, so there a write waits until the chip has taken
-the one before (`WD1793::SetRegisterWriteHold`, set by the two port decoders).
+The schematic (Sprinter 2022d, sheet 7) and the PLD sources (`SP2_MAX.TDF`, `SP2_ACEX.TDF`, `DCP.TDF`, `DCP.MIF`, two source
+sets) have nothing that waits until the controller has taken a byte: a write goes through a latch and a strobe. Three other
+things set the pace, all modeled:
 
-What keeps the writes apart on the boards is **not known**. The Sprinter's PLD waits at most 10 clocks of 21 MHz at a port
-(`DCP.TDF`), 0.5 us. The Karabas Pro, a clone of the Profi, slows its CPU down to 3.5 MHz for 18 us after an access to the
-controller; nothing like that has been found for the Profi itself.
+- **The ROM waits.** The PLD holds /WAIT for five 42 MHz clocks at every access to the system ROM (`WAIT_ROM`, counter `WT_R`):
+  three CPU clocks at 21 MHz by the drawing, two if the CPU's /MREQ is faster than its data sheet (`SprinterWaits::kRomWaits`). The
+  BIOS and its floppy driver run from there. MAME has none.
+- **The controller's ports wait** 18 - 20 clocks: the port lookup and the longest of the PLD's wait classes
+  (`SprinterWaits::kFdcPortWaits`). MAME's rule for every port gives 2 - 7; the other ports still follow it.
+- **CLK.** 2 MHz at 1.44 MB. At 720 KB 1 MHz, but 2 MHz from a STEP pulse until the read gate (RG, pin 25) or the write gate
+  (WG, pin 30) opens (`TURBING`). Going from 1.44 MB to 720 KB leaves 2 MHz until then too.
+
+| Writes, CPU at 21 MHz | Apart | Needed at 2 MHz | at 1 MHz |
+|---|---|---|---|
+| BIOS 3.04, density probe: data and SEEK | 4.0 us | 4: just | 8: no |
+| BIOS 3.04 - 3.07: data and SEEK | 6.2 - 6.4 us | 4: yes | 8: no |
+| BIOS 3.04 - 3.07: sector and READ SECTOR | 6.6 - 11.4 us | 4: yes | 8: some of them |
+| TR-DOS in a ZX mode: sector and READ SECTOR | 6.0 us | 4: yes | 8: no |
+| TR-DOS in a ZX mode: data and SEEK | 6.6 us, or 14 | 4: yes | 8: some of them |
+
+So at 1.44 MB the BIOS needs no help: 3.04, 3.06 and 3.07 boot and run a program with nothing holding a write
+(`SprinterBoot_Test.EveryBiosReadsBothDensities`). The ROM's waits also explain why its poll for the end of a RESTORE is long
+enough (281 ms for the 213 ms from track 71; 178 without them): Flex Navigator starts by itself now.
+
+At 1 MHz it is **not explained**: 720 KB with the head already on the track, and TR-DOS at 21 MHz, where the launcher leaves it. A
+third of the writes and more would be lost, SEEK then goes to track 24 (#18, the command). So a write still waits until the chip
+has taken the one before (`WD1793::SetRegisterWriteHold`). A measurement on a board would settle it.
+
+### The Profi
+
+The BIOS writes the sector and the command 7.7 us apart with the CPU at 5 MHz, the chip needs up to 8. The album of the 5.0 and
+the netlist of the 5.06 have no WAIT for the controller (the one-shot on /READY is for ROM reads). The time follows the third
+crystal: 9.6 us with 16 MHz, 8.6 with 18, 7.7 with the 20 of the 5.06 kit, where one write in 14 would be lost. Such a board may
+well do that now and then, each time a second of searching; nobody has looked. The hold stays until somebody does.
+
+HLD drives the line TURBO of the system bus, on the 3.2 and the 5.0 (sheet of the controller): a loaded head takes the CPU out of
+turbo. Two builders of the 5.x describe it too ([zx-pk 25719, p. 21 - 22](https://zx-pk.ru/threads/25719-podskazhite-po-profi/page21.html)). The
+Karabas Pro, a clone, slows its CPU down to 3.5 MHz for 18 us after an access to the controller instead.
 
 ## Fast disk
 

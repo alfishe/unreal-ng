@@ -362,7 +362,8 @@ stops at track 9 (track register = data register). The next READ SECTOR (track 0
 the BIOS read loop times out (4 x 65 536 polls) and its error path (`ERR_XRD`) pops the return address
 as the retry counter. The same happens on the pre-merge CPU, so it is not a CPU library regression. To
 pass, the `WREST` loop must take at least 68 T per poll at 21 MHz (ours: ~59 T with the wait states):
-it points at the board's wait states, the open question "origin of the wait rule" (TODO).
+it pointed at the board's wait states. **Settled 2026-12-30:** the PLD makes the CPU wait at every ROM access at 21 MHz
+(`WAIT_ROM`, `SprinterWaits::kRomWaits`), and `WREST` runs from the ROM.
 
 **The density probe** (ROM page 0 `FddProbeDensity`): latch at 720 KB, SEEK, READ ADDRESS; the BIOS polls
 `#FF` for `#F000` loops, which at 21 MHz is **175.55 ms**, shorter than the chip's 5-revolution Record Not
