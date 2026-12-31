@@ -57,13 +57,13 @@ wires its latch to it in S3a.
 
 | Item | Design | Source |
 |---|---|---|
-| Clock policy | the Sprinter decoder returns `FdcClockPolicy::Latched` from `PortDecoder::DefaultFdcClockPolicy()`: STEP and DRQ never change the clock, only the latch does; `[Beta128] TurboVG=` cannot override it | landed API |
+| Clock policy | the Sprinter decoder returns `FdcClockPolicy::Latched` from `PortDecoder::DefaultFdcClockPolicy()`: the latch sets the clock, and in DD a STEP pulse gives 2 MHz until a gate opens (below); `[Beta128] TurboVG=` cannot override it | landed API |
 | Density latch | codes `#16` (DD) / `#17` (HD), i.e. `OUT (#BD),A` with A = `#01` / `#21` (A13 selects), call `WD1793::SetLatchedClock(FdcClock, FdcDataRate)`: DD = `Clock1MHz` + `Rate250Kbps`, HD = `Clock2MHz` + `Rate500Kbps`. Machine reset = DD (ZXMAK2 resets to "720", `SprinterFdd.cs:318`) | HW §10; PLD `SP2_MAX.TDF:272, 285, 396-402` |
 | WD1793 clock | at HD the chip runs at 2 MHz: step rates 3/6/10/15 ms, head settle 15 ms; the chip also writes (WRITE TRACK / WRITE SECTOR) at 500 kbit/s | datasheet p.6, p.19 |
 | Medium density | from each track's raw length (images have no density field): HD when the track is at least 1.5x the DD nominal, i.e. 9 375 MFM bytes or more; `LoaderRawPcFloppy` builds 1.44 MB images with 12 500-byte tracks (§2.4), 720 KB and TRD with 6 250 | `DiskImage::RawTrack::RecordedDataRate()` |
 | **Mismatch** | the data-rate check is **always on** in the WD1793, for every model (no option): a track at the other rate shows no address mark, so READ ADDRESS / READ SECTOR end in Record Not Found after the normal index count, verify in Seek Error. This is what the BIOS density probe relies on (`FDD_DRIVER.asm:626-650`). Other models are unaffected because their separator is 250 kbit/s and their disks are DD | FR-21 |
 | FDC off | value bit 1 = 1 on a density write disables the FDC ports (MAME `:730-733`); keep it, **unverified** in the PLD | MAME |
-| DD-mode turbo VG | in DD the PLD also runs the chip at 2 MHz while positioning (`TURBING` set by STEP, held until the read/write strobe). **Not modeled** in v1: `Latched` keeps 1 MHz in DD, so seeks take the standard time; the data is unaffected. A follow-up in [TODO.md](TODO.md) | PLD `SP2_MAX.TDF:272-306` |
+| DD-mode turbo VG | in DD the PLD also runs the chip at 2 MHz while positioning: `TURBING` is set by STEP (pin 15) and by HD, and held until RG (pin 25, `RSTB`) or WG (pin 30, `WSTB`) goes high (pins: schematic 2022d, sheet 7). Modeled since 2026-12-30 (`Vg93Drive::StepTurboUntilGate`) | PLD `SP2_MAX.TDF:272-306` |
 
 Why the КР1818ВГ93 can do HD at all: the chip has no "HD mode", but its datasheet has two clocks,
 1 MHz for 5.25"/3.5" drives and 2 MHz for 8" drives. The 8" MFM rate is 500 kbit/s, the same bit

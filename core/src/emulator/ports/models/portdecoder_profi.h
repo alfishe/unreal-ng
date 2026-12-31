@@ -118,7 +118,7 @@ public:
     /// The Profi IDE answers in EXT mode only (IDE design §3.2)
     IdeAdapter::Gate IdeGate() override;
 
-    /// The front-panel TURBO switch (both boards): 7 MHz while it is pressed and, on v3, while the VG93's HLD is low
+    /// The front-panel TURBO switch (both boards): the fast clock while it is pressed and the VG93's HLD is low
     /// (the HLD pin drives the board's /TURBO; research-profi-v3-turbo-floatbus.md A2)
     /// TURBO on both boards; the CP/M switch on v5 (the v3 drawings have none)
     /// TTD units per base T: the numerators the board can select (ProfiTtdClockUnits)
@@ -133,7 +133,7 @@ public:
     bool GetFrontPanelSwitch(FrontPanelSwitch sw) const override;
     bool SetFrontPanelSwitch(FrontPanelSwitch sw, bool on) override;
 
-    /// The clock the board runs at now, from the switch and (v3) the HLD pin; applies a change at once
+    /// The clock the board runs at now, from the switch and the HLD pin; applies a change at once
     void SyncTurbo();
     /// The frame and INT of the sync PROM half in use (hi-res: the upper half) into CONFIG
     void SyncFrame(bool hires);
@@ -148,7 +148,7 @@ public:
     /// The v3 floating bus in hi-res, at T3 given in ns from the frame start (design-hires.md H3)
     uint8_t FloatingBusV3Hires(double t3Ns) const;
 
-    /// IMachineStepHook: on v3 with the switch pressed, follows the HLD pin
+    /// IMachineStepHook: with the switch pressed, follows the HLD pin
     void OnMachineStep(uint32_t t) override;
     /// #DFFD bit 4 (WOROM) lifts the #7FFD lock (UnrealSpeccy io.cpp)
     bool IsPagingLocked() const override

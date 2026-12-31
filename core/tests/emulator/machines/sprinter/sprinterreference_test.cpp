@@ -38,6 +38,7 @@
 #include "base/featuremanager.h"
 #include "pch.h"
 #include "sprinterfixture.h"
+#include "emulator/memory/sprinter/sprinterwaits.h"
 #include "stdafx.h"
 #include "common/stringhelper.h"
 
@@ -248,7 +249,15 @@ TEST_F(SprinterReference_Test, Bios304_PortTraceMatchesMame)
     recorder->setCapacity(bios.size());
     recorder->setOverflowMode(PortTraceOverflowMode::StopWhenFull);
     recorder->start();
+    // The ROM accesses at 21 MHz before each port access: their waits are not in MAME's times
+    std::vector<uint64_t> romAccesses(bios.size() + 1, 0);
+    uint64_t romTurbo = 0;
+    _z80->busTraceHook = [&](char type, uint16_t addr, uint8_t) {
+        romTurbo += type == 'R' && _context->emulatorState.hw_turbo_ratio > 1 && _context->pMemory->IsWindowRom(static_cast<uint8_t>(addr >> 14));
+        romAccesses[std::min<size_t>(recorder->eventCount(), bios.size())] = romTurbo;
+    };
     EmulatorTestHelper::RunUntil(_emulator.get(), [&] { return recorder->eventCount() >= bios.size(); }, 60, 1);
+    _z80->busTraceHook = nullptr;
     const std::vector<PortTraceEvent> events = recorder->getAll();
     ASSERT_EQ(events.size(), bios.size());
 
@@ -337,8 +346,13 @@ TEST_F(SprinterReference_Test, Bios304_PortTraceMatchesMame)
     const size_t from = turboRow + 1;
     const size_t last = events.size() - 1;
     const double mameUs = bios[last].timeUs - bios[from].timeUs;
-    const double unrealUs = (unrealT[last] - unrealT[from]) / 3.5;
-    EXPECT_NEAR(unrealUs, mameUs, 20.0) << "21 MHz part: MAME " << mameUs << " us, unreal-ng " << unrealUs << " us";
+    // The ROM's waits (SprinterWaits::kRomWaits) come off; they also move the RAM accesses of a loop in the ROM
+    // to another phase of their 6-clock slots, so the rest agrees to a few percent (4 measured)
+    const double romUs = static_cast<double>(romAccesses[last] - romAccesses[from]) * SprinterWaits::kRomWaits / 21.0;
+    const double unrealUs = (unrealT[last] - unrealT[from]) / 3.5 - romUs;
+    EXPECT_GT(romUs, 10000.0) << "the POST runs from the ROM";
+    EXPECT_NEAR(unrealUs, mameUs, mameUs / 20) << "21 MHz part: MAME " << mameUs << " us, unreal-ng " << unrealUs << " us and " << romUs
+                                                 << " us of ROM waits";
 }
 
 // palette.csv: the BIOS logo's palette reaches its full value at frame 58 and fades one
@@ -353,17 +367,19 @@ TEST_F(SprinterReference_Test, Bios304_LogoPaletteMatchesMame)
     ASSERT_EQ(mame.count(58), 1u);
     ASSERT_EQ(mame.count(100), 1u);
 
+    // The ROM's waits at 21 MHz, which MAME has not, make the POST longer: the same frames, later
+    int later = 0;
+    RunToEndOfFrame(58);
+    while (PaletteSum() != mame.at(58) && later < 4)
+        RunToEndOfFrame(static_cast<uint64_t>(58 + ++later));
     uint32_t expected = 0;
-    for (int frame = 1; frame <= 100; frame++)
+    for (int frame = 58; frame <= 100; frame++)
     {
-        RunToEndOfFrame(static_cast<uint64_t>(frame));
+        RunToEndOfFrame(static_cast<uint64_t>(frame + later));
         const auto it = mame.find(frame);
         if (it != mame.end())
             expected = it->second;
-        if (frame >= 58)
-        {
-            ASSERT_EQ(PaletteSum(), expected) << "frame " << frame;
-        }
+        ASSERT_EQ(PaletteSum(), expected) << "MAME's frame " << frame << ", " << later << " later here";
     }
     EXPECT_EQ(mame.at(60), 302548u);
 

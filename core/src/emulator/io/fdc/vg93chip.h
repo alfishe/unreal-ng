@@ -255,7 +255,7 @@ static_assert(std::has_unique_object_representations_v<State>, "no padding: equa
 /// The board
 ///   void Busy(bool on, Time)            a command (State::cmd) begins / has ended
 ///   void DataRequest()                  DRQ has risen
-///   unsigned ClkPeriod()                the CLK period from the next word on, 0: the board calls ClockChanged() itself
+///   unsigned ClkPeriod(bool rg)         the CLK period from the next word on, 0: the board calls ClockChanged() itself
 template <class Drive>
 class Vg93
 {
@@ -925,7 +925,7 @@ private:
         s.settleDue = s.bus != 0;
         s.wordBegin = s.now;
         s.intrqPin = s.intrq && !(s.bus & BUS_COMMAND);
-        const unsigned clk = drive.ClkPeriod();
+        const unsigned clk = drive.ClkPeriod(s.rg);
         if (clk && clk != s.clkPeriod)
             ClockChanged(s.now, s.now + clk, clk);
     }

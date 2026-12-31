@@ -147,6 +147,17 @@ protected:
     }
 
     /// The rendered frame as a PNG in scratch (for a failure report)
+    /// The frame of logo.png, by its palette (palette.csv): 60 in MAME, later here by the ROM's waits at 21 MHz, which MAME
+    /// has not
+    void RunToTheLogoFrame()
+    {
+        uint64_t frame = 60;
+        RunToEndOfFrame(frame);
+        while (PaletteSum() != 302548u && frame < 64)
+            RunToEndOfFrame(++frame);
+        ASSERT_EQ(PaletteSum(), 302548u) << "not the frame of logo.png";
+    }
+
     std::string SaveFrame(const char* name)
     {
         const FramebufferDescriptor& fb = _context->pScreen->GetFramebufferDescriptor();
@@ -177,9 +188,8 @@ TEST_F(SprinterVideoBoot_Test, Bios304_LogoFrameMatchesMame)
 
     _emulator->EnableTurboMode();
     RunToEndOfFrame(57);
-    _emulator->DisableTurboMode();  // frames 58-60 are rendered in full
-    RunToEndOfFrame(60);
-    ASSERT_EQ(PaletteSum(), 302548u) << "not the frame of logo.png (palette.csv)";
+    _emulator->DisableTurboMode();  // the frames up to the logo's are rendered in full
+    RunToTheLogoFrame();
 
     const FramebufferDescriptor& fb = _context->pScreen->GetFramebufferDescriptor();
     ASSERT_EQ(fb.videoMode, M_SPRINTER);
@@ -205,7 +215,7 @@ TEST_F(SprinterVideoBoot_Test, Bios304_LogoIsBlue)
     _emulator->EnableTurboMode();
     RunToEndOfFrame(57);
     _emulator->DisableTurboMode();
-    RunToEndOfFrame(60);
+    RunToTheLogoFrame();
 
     // LOGPAL entry 11 = #AD,#08,#08 (B, G, R): video RAM row 11, column #3E0 holds it
     // reversed, #08,#08,#AD less the fade steps so far (two levels a frame from frame 59)

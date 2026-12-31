@@ -1491,6 +1491,101 @@ bool PutRootFile(std::vector<uint8_t>& disk, const std::string& name11, const st
 // : LD L,L : LD A,(HL) (64 bytes into the buffer) : LD (DE),A (64 bytes into row PORT_Y) : LD B,B. The video RAM
 // rows 0-63, columns 0-63 then hold the file's picture (load address #8100, picture at #8300).
 // Boot-bound (BIOS, DSS from the floppy, the program): ~3 s host time with the turbo mode
+// Every BIOS boots DSS from 1.44 MB and runs ACCTEST.EXE. From the same disk with nothing holding its register writes: the
+// waits of the ROM and of the controller's ports at 21 MHz keep them apart (PLD WAIT_ROM, W_TAB; the chip runs at 2 MHz).
+// From cylinder 56 of a 720 KB disk in the other drive with the board's hold: without a step before it the chip runs at
+// 1 MHz there. BIOS 3.04 boots from drive B, the later ones from A first.
+// Boot-bound (BIOS, DSS) six times, 1 - 2 s each
+TEST_F(SprinterBoot_Test, EveryBiosReadsBothDensities)
+{
+    SKIP_UNLESS_LONG();
+    const std::string image = TestPathHelper::GetTestDataPath("machines/sprinter/dss_1_62_92.img");
+    const std::string program = TestPathHelper::GetTestDataPath("machines/sprinter/software/acctest.exe");
+    if (!FileHelper::FileExists(image) || !FileHelper::FileExists(program))
+        GTEST_SKIP() << "the DSS floppy or ACCTEST.EXE is missing";
+    const std::vector<uint8_t> exe = ReadAll(program);
+    ASSERT_EQ(exe.size(), 4632u);
+    const std::vector<uint8_t> system = ReadAll(image);
+
+    // FAT12, 720 KB: 9 sectors, 2 heads, 1 KB clusters, 3 sectors a FAT, 112 root entries
+    std::vector<uint8_t> dd(737280, 0);
+    const uint8_t boot[] = {0xEB, 0x3C, 0x90, 'U', 'N', 'R', 'E', 'A', 'L', ' ', ' ', 0x00, 0x02, 2, 1, 0, 2, 112, 0, 0xA0, 0x05, 0xF9, 3, 0, 9, 0, 2, 0};
+    std::copy(std::begin(boot), std::end(boot), dd.begin());
+    dd[510] = 0x55;
+    dd[511] = 0xAA;
+    constexpr unsigned kCluster = 500, kClusters = 5;
+    for (size_t fat : {size_t(512), size_t(4 * 512)})
+    {
+        const auto set = [&](unsigned cluster, unsigned value) {
+            uint8_t* at = &dd[fat + cluster * 3 / 2];
+            if (cluster & 1)
+            {
+                at[0] = static_cast<uint8_t>((at[0] & 0x0F) | value << 4);
+                at[1] = static_cast<uint8_t>(value >> 4);
+            }
+            else
+            {
+                at[0] = static_cast<uint8_t>(value);
+                at[1] = static_cast<uint8_t>((at[1] & 0xF0) | value >> 8);
+            }
+        };
+        set(0, 0xFF9);
+        set(1, 0xFFF);
+        for (unsigned i = 0; i < kClusters; i++)
+            set(kCluster + i, i + 1 < kClusters ? kCluster + i + 1 : 0xFFF);
+    }
+    uint8_t* entry = &dd[7 * 512];
+    std::memcpy(entry, "ACCTEST EXE", 11);
+    entry[11] = 0x20;
+    entry[26] = kCluster & 0xFF;
+    entry[27] = kCluster >> 8;
+    entry[28] = static_cast<uint8_t>(exe.size());
+    entry[29] = static_cast<uint8_t>(exe.size() >> 8);
+    std::copy(exe.begin(), exe.end(), dd.begin() + (14 + (kCluster - 2) * 2) * 512);
+
+    for (const char* bios : {"sp2k-3.04.rom", "sp2k-3.06-hf2.rom", "sp2k-3.07-beta1.rom"})
+    for (const bool lowDensity : {false, true})
+    {
+        SCOPED_TRACE(std::string(bios) + (lowDensity ? ", 720 KB" : ", 1.44 MB without the hold"));
+        TearDown();
+        SetUp();
+        if (!SprinterFixture::SelectBios(_context, bios))
+            continue;  // not in this checkout
+        _emulator->Reset();
+        std::string error;
+        const uint8_t bootDrive = std::string(bios) == "sp2k-3.04.rom" ? 1 : 0;
+        const std::string bat = std::string("@echo off\r\n") + ((bootDrive == 1) == lowDensity ? "a" : "b") + ":\\acctest.exe\r\n";
+        std::vector<uint8_t> hd = system;
+        ASSERT_TRUE(PutRootFile(hd, "ACCTEST EXE", exe));
+        ASSERT_TRUE(PutRootFile(hd, "SYSTEM  BAT", std::vector<uint8_t>(bat.begin(), bat.end())));
+        const std::string hdPath = TestPathHelper::GetUniqueTestScratchPath("dss-both.img");
+        ASSERT_TRUE(FileHelper::SaveBufferToFile(hdPath, hd.data(), hd.size()));
+        ASSERT_TRUE(_emulator->LoadDisk(hdPath, bootDrive, &error)) << error;
+        if (lowDensity)
+        {
+            const std::string ddPath = TestPathHelper::GetUniqueTestScratchPath("dd-both.img");
+            ASSERT_TRUE(FileHelper::SaveBufferToFile(ddPath, dd.data(), dd.size()));
+            ASSERT_TRUE(_emulator->LoadDisk(ddPath, bootDrive ^ 1, &error)) << error;
+        }
+        else
+        {
+            _context->pBetaDisk->SetRegisterWriteHold(false);
+        }
+
+        const auto drawn = [&] {
+            const SprinterVideoRam& vram = _decoder->GetVideoRam();
+            for (uint32_t y = 0; y < 64; y++)
+                for (uint32_t x = 0; x < 64; x++)
+                    if (vram.Read(y * 1024 + x) != exe[0x216 + y * 64 + x])
+                        return false;
+            return true;
+        };
+        EmulatorTestHelper::RunUntil(_emulator.get(), drawn, 2000, 5);
+        EXPECT_TRUE(drawn()) << ScreenText();
+        EXPECT_EQ(_decoder->IsFdcHighDensity(), !lowDensity) << "the disk the program came from";
+    }
+}
+
 TEST_F(SprinterBoot_Test, Dss162_AccTestCopiesItsPictureWithTheAccelerator)
 {
     SKIP_UNLESS_LONG();
@@ -1539,8 +1634,8 @@ TEST_F(SprinterBoot_Test, Dss162_AccTestCopiesItsPictureWithTheAccelerator)
 // Flex Navigator (SYSTEM.BAT's "fn") clears its graphics screen with the accelerator (#86CB: OUT (#A2),#50 puts the
 // video RAM into window 1, then LD D,D : LD A,0 sets the length 256 and every column of 320 runs LD E,E : LD (HL),E
 // : LD B,B: a vertical fill of 256 rows), then draws its panels: the text glyphs through the accelerator's copies.
-// The floppy RESTORE of the BIOS RESETD is too slow for its poll loop at 21 MHz (roadmap §8, the open wait-state
-// question): until that is fixed the test puts the head on track 20 when RESETD starts, so the RESTORE ends in time.
+// The BIOS's RESETD polls 65 536 times for the end of a RESTORE from track 71 (213 ms at 2 MHz): long enough only with the
+// ROM's waits at 21 MHz (281 ms; 178 without them).
 // Boot-bound (BIOS, DSS, Flex Navigator loading from the floppy): ~6 s host time with the turbo mode
 TEST_F(SprinterBoot_Test, Dss162_FlexNavigatorDrawsWithTheAccelerator)
 {
@@ -1550,14 +1645,6 @@ TEST_F(SprinterBoot_Test, Dss162_FlexNavigatorDrawsWithTheAccelerator)
         GTEST_SKIP() << "testdata/machines/sprinter/dss_1_62_92.img is missing";
     std::string error;
     ASSERT_TRUE(_emulator->LoadDisk(image, 1, &error)) << error;
-
-    Z80* z80 = _context->pCore->GetZ80();
-    z80->busTraceHook = [this, z80](char type, uint16_t addr, uint8_t) {
-        // ROM page 0 RESETD (#0609) fetched: the head from FN's last read (track 71) to track 20
-        FDD* drive = _context->pBetaDisk->getDrive();
-        if (type == 'R' && addr == 0x0609 && (z80->pc == 0x0609 || z80->pc == 0x060A) && drive && drive->getTrack() > 20)
-            drive->setTrack(20);
-    };
 
     const SprinterVideoRam& vram = _decoder->GetVideoRam();
     const auto cleared = [&]() {
@@ -1571,13 +1658,13 @@ TEST_F(SprinterBoot_Test, Dss162_FlexNavigatorDrawsWithTheAccelerator)
 
     SkipIdeDetection();
     EmulatorTestHelper::RunUntil(_emulator.get(), [&] { return ScreenHas("B:\\>"); }, 3000, 5);
-    EmulatorTestHelper::RunUntil(_emulator.get(), cleared, 1000, 1);
+    // The last columns may hold the value before their fill
+    EmulatorTestHelper::RunUntil(_emulator.get(), [&] { return cleared() && _decoder->GetAccelerator()->State().operations >= 320; }, 1000, 1);
     ASSERT_TRUE(cleared()) << "320 columns x 256 rows of one value";
     EXPECT_EQ(_decoder->GetAccelerator()->State().operations, 320u) << "one vertical fill per column";
 
     // The panels with the file list of B:\FN (the RTC is fixed: the clock shows the same time every run)
     EmulatorTestHelper::RunFramesFast(_emulator.get(), 600);
-    z80->busTraceHook = nullptr;
     ExpectScreenMatchesGolden("fn-panels.png");
 }
 

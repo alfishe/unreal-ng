@@ -61,7 +61,7 @@ void Vg93Drive::Step(bool in, Time)
 {
     if (FDD* fdd = Selected())
         fdd->setTrack(static_cast<int8_t>(fdd->getTrack() + (in ? 1 : -1)));
-    if (_s.clockPolicy == static_cast<uint8_t>(FdcClockPolicy::AutoStepTurbo))
+    if (_s.clockPolicy != static_cast<uint8_t>(FdcClockPolicy::Fixed1MHz))  // AutoStepTurbo, and Latched at either rate
         _s.clkPeriod = 14;
     Refresh();
     _host.OnChipStep(in);
@@ -114,6 +114,8 @@ uint16_t Vg93Drive::Encode(size_t byte, Time revolution) const
 
 void Vg93Drive::WriteBegin(Time t)
 {
+    if (StepTurboUntilGate())
+        _s.clkPeriod = 28;
     FDD* fdd = Selected();
     _s.wholeTrack = _command && *_command >> 4 == 0xF;
     // The chip may be catching up while the disk is being changed: nothing goes to the new one

@@ -33,6 +33,8 @@ protected:
 
     void Create(const char* model)
     {
+        if (_emulator)
+            EmulatorTestHelper::CleanupEmulator(_emulator);
         _emulator = EmulatorTestHelper::CreateStandardEmulator(model, LoggerLevel::LogError);
         ASSERT_NE(_emulator, nullptr);
         _context = _emulator->GetContext();
@@ -209,24 +211,33 @@ TEST_F(ProfiWaitOverlay_Test, V3TurboRamLoopMatchesTheMeasuredRatio)
     EXPECT_EQ(pass, 26u);
 }
 
-/// The VG93's HLD pin drives the v3 board's /TURBO: a loaded head holds 3.5 MHz while the switch stays pressed
-TEST_F(ProfiWaitOverlay_Test, V3HeadLoadHoldsTheBaseClock)
+/// The VG93's HLD pin drives the boards' /TURBO: a loaded head holds the normal clock while the switch stays pressed
+TEST_F(ProfiWaitOverlay_Test, HeadLoadHoldsTheNormalClock)
 {
-    Create("PROFI3");
-    ASSERT_NE(_context->pBetaDisk, nullptr);
-    ASSERT_TRUE(_emulator->SetFrontPanelSwitch(FrontPanelSwitch::Turbo, true));
-    EXPECT_EQ(_context->emulatorState.hw_turbo_ratio, 2);
+    for (const char* model : {"PROFI3", "PROFI"})
+        for (const bool hires : {false, true})
+        {
+            SCOPED_TRACE(std::string(model) + (hires ? " hi-res" : ""));
+            Create(model);
+            ASSERT_NE(_context->pBetaDisk, nullptr);
+            if (hires)
+                _decoder->DecodePortOut(0xDFFD, 0x80, 0x0000);
+            const EmulatorState& state = _context->emulatorState;
+            const uint8_t normal = state.hw_turbo_ratio;
+            ASSERT_TRUE(_emulator->SetFrontPanelSwitch(FrontPanelSwitch::Turbo, true));
+            EXPECT_EQ(state.hw_turbo_ratio, 2 * normal);
 
-    // Restore with h = 1 loads the head
-    _context->emulatorState.flags |= CF_TRDOS;
-    _context->pMemory->UpdateZ80Banks();
-    _decoder->DecodePortOut(0x001F, 0x08, 0x0000);
-    for (int i = 0; i < 2000 && !_context->pBetaDisk->IsHeadLoaded(); i++)
-        _z80->Z80Step();
-    if (!_context->pBetaDisk->IsHeadLoaded())
-        GTEST_SKIP() << "the controller did not load the head without a drive";
-    _decoder->OnMachineStep(_z80->t);
-    EXPECT_EQ(_context->emulatorState.hw_turbo_ratio, 1) << "HLD high: 3.5 MHz";
+            _context->pBetaDisk->portDeviceOutMethod(WD1793::PORT_FF, 0x3C);
+            _context->pBetaDisk->portDeviceOutMethod(WD1793::PORT_1F, 0x08);  // RESTORE, h = 1
+            for (int i = 0; i < 2000 && !_context->pBetaDisk->IsHeadLoaded(); i++)
+                _z80->Z80Step();
+            ASSERT_TRUE(_context->pBetaDisk->IsHeadLoaded());
+            _decoder->OnMachineStep(_z80->t);
+            EXPECT_EQ(state.hw_turbo_ratio, normal) << "HLD high";
+
+            ASSERT_TRUE(_emulator->SetFrontPanelSwitch(FrontPanelSwitch::Turbo, false));
+            EXPECT_EQ(state.hw_turbo_ratio, normal);
+        }
 }
 
 TEST_F(ProfiWaitOverlay_Test, V5TurboSwitchToo)

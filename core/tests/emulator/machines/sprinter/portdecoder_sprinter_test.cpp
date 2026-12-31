@@ -405,7 +405,7 @@ TEST_F(PortDecoderSprinter_Test, Fdc_LatchedClockPolicy_DdAfterReset)
     ASSERT_TRUE(fdc->SetLatchedClock(FdcClock::Clock2MHz, FdcDataRate::Rate500Kbps));
     Pld().fdcHd = 1;
     _core->Reset();
-    EXPECT_EQ(fdc->GetClock(), FdcClock::Clock1MHz) << "RESET: the latch is back at 720 KB";
+    EXPECT_EQ(fdc->GetClock(), FdcClock::Clock2MHz) << "RESET: the latch is back at 720 KB, the step turbo until a gate opens";
     EXPECT_EQ(fdc->GetDataRate(), FdcDataRate::Rate250Kbps);
     EXPECT_FALSE(_decoder->IsFdcHighDensity());
 }
@@ -430,7 +430,7 @@ TEST_F(PortDecoderSprinter_Test, Fdc_DensityLatch_CodesSixteenAndSeventeen)
 
     Out(0x01BD, 0x01);  // FddSetDensityDD (#0977)
     EXPECT_FALSE(_decoder->IsFdcHighDensity());
-    EXPECT_EQ(fdc->GetClock(), FdcClock::Clock1MHz);
+    EXPECT_EQ(fdc->GetClock(), FdcClock::Clock2MHz) << "until the read or the write gate opens (PLD TURBING)";
     EXPECT_EQ(fdc->GetDataRate(), FdcDataRate::Rate250Kbps);
 
     // The data byte does not choose the density, the address does
@@ -543,8 +543,8 @@ TEST_F(PortDecoderSprinter_Test, Fdc_Bios307SectorReadLoop_HdSide1)
     ASSERT_NE(fdc, nullptr);
     OpenDcp();
 
-    // The PLD's floppy codes for every value of A on A15-A8 (OUT (n),A / IN A,(n) put A there); #1F from RAM is
-    // rewritten to #xx0F (T-FDD-6), so the command / status port is entered under both
+    // The PLD's floppy codes for every value of A on A15-A8 (OUT (n),A / IN A,(n) put A there); the ROM uses
+    // #0F for the command / status port, #1F from RAM is rewritten to it (T-FDD-6): entered under both
     for (uint16_t hi = 0; hi < 0x100; hi += 0x20)
     {
         const uint16_t h = static_cast<uint16_t>(hi << 8);
@@ -588,7 +588,7 @@ TEST_F(PortDecoderSprinter_Test, Fdc_Bios307SectorReadLoop_HdSide1)
         0x3E, 0x21, 0xD3, 0xBD,        // #00 LD A,#21 : OUT (#BD),A   SET_SPEED: HD
         0x3E, 0x2D, 0xD3, 0xFF,        // #04 LD A,#2D : OUT (#FF),A   SEEK: drive B, head 1
         0x3E, 0x03, 0xD3, 0x7F,        // #08 LD A,3 : OUT (#7F),A
-        0x3E, 0x18, 0xD3, 0x1F,        // #0C LD A,#18 : OUT (#1F),A   EXECOM: SEEK
+        0x3E, 0x18, 0xD3, 0x0F,        // #0C LD A,#18 : OUT (#0F),A   EXECOM: SEEK
         0xDB, 0xFF, 0xE6, 0x80,        // #10 IN A,(#FF) : AND #80
         0x28, 0xFA,                    // #14 JR Z,#10                 INTRQ
         0x3E, 0x0C, 0xD3, 0x5F,        // #16 LD A,12 : OUT (#5F),A    FDD_RW_SECTOR: the sector
@@ -597,7 +597,7 @@ TEST_F(PortDecoderSprinter_Test, Fdc_Bios307SectorReadLoop_HdSide1)
         0x11, 0x01, 0x02,              // #20 LD DE,#0201               BytesPerSector + 1
         0xCB, 0x68, 0x08, 0x78, 0xD9,  // #23 BIT 5,B : EX AF,AF' : LD A,B : EXX
         0x4F, 0x79,                    // #28 LD C,A : LD A,C
-        0xD3, 0x1F,                    // #2A OUT (#1F),A              READ SECTOR
+        0xD3, 0x0F,                    // #2A OUT (#0F),A              READ SECTOR
         0x01, 0x7F, 0x04,              // #2C LD BC,#047F               INTRQorDRQ * 256 + Data
         0x11, 0x00, 0x00,              // #2F LD DE,0
         0xDB, 0xFF, 0xE6, 0x40,        // #32 .wait_loop: IN A,(#FF) : AND #40
@@ -608,8 +608,8 @@ TEST_F(PortDecoderSprinter_Test, Fdc_Bios307SectorReadLoop_HdSide1)
         0xED, 0xA2,                    // #42 INI
         0xDB, 0xFF, 0xE6, 0xC0,        // #44 .wait_data_r: IN A,(#FF) : AND #C0
         0x28, 0xFA,                    // #48 JR Z,.wait_data_r
-        0xF2, 0x3B, 0x80,              // #4A JP P,.read_loop
-        0xDB, 0x1F,                    // #4D IN A,(#1F)                the status
+        0xF2, 0x3B, 0x01,              // #4A JP P,.read_loop
+        0xDB, 0x0F,                    // #4D IN A,(#0F)                the status
         0x32, 0x00, 0x8F,              // #4F LD (kResult),A
         0x18, 0x0C,                    // #52 JR .end (#60)
         0x13, 0x7B, 0xB2,              // #54 .wait_loop_next: INC DE : LD A,E : OR D
@@ -619,11 +619,15 @@ TEST_F(PortDecoderSprinter_Test, Fdc_Bios307SectorReadLoop_HdSide1)
         0x32, 0x00, 0x8F,              // #5D LD (kResult),A
     };
     // clang-format on
-    for (size_t i = 0; i < code.size(); i++)
-        _memory->DirectWriteToZ80Memory(static_cast<uint16_t>(0x8000 + i), code[i]);
+    // In the ROM, as the BIOS: the loop from main RAM is too slow at 21 MHz for a byte every 16 us
+    constexpr uint16_t kCode = 0x0100;
+    ASSERT_EQ(_memory->GetMemoryBankMode(0), BANK_ROM);
+    uint8_t* rom = _memory->MapZ80AddressToPhysicalAddress(kCode);
+    ASSERT_NE(rom, nullptr);
+    std::copy(code.begin(), code.end(), rom);
     _memory->DirectWriteToZ80Memory(kResult, 0xEE);
-    _z80->pc = 0x8000;
-    const uint16_t end = static_cast<uint16_t>(0x8000 + code.size());
+    _z80->pc = kCode;
+    const uint16_t end = static_cast<uint16_t>(kCode + code.size());
     for (int guard = 0; guard < 4000000 && _z80->pc != end; guard++)
         Step();
     driveB->ejectDisk();

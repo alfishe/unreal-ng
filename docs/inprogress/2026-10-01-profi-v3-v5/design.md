@@ -208,9 +208,10 @@ Both boards switch turbo with a front-panel switch, not a port (R32). The emulat
 | Qt | Machine > TURBO Switch, checkable, enabled only on a Profi; the status line shows the clock |
 | TTD | an outside input: `TTDInputKind::FrontPanelSwitch`, recorded at its T-state through `SubmitLiveInput` and replayed from the track (sealed replay); the switch position also travels in the `ProfiPaging` blob (byte 33, the former padding) |
 
-On v3 the VG93's HLD pin is the board's `/TURBO` (E3, A3): a loaded floppy head holds 3.5 MHz while the switch is
-on. `PortDecoder_Profi` follows HLD with a machine step hook, armed only while the switch is on, so a v3 at 3.5 MHz
-pays nothing. The v5 drawings have no such link.
+The VG93's HLD pin is the boards' `/TURBO` (v3: E3, A3; v5: album 5.0, the controller's sheet, HLD and READY on the line TURBO
+of the system bus, B1): a loaded floppy head holds the normal clock while the switch is on, 3.5 MHz or, in hi-res, ZQ3 / 4.
+`PortDecoder_Profi` follows HLD with a machine step hook, armed only while the switch is on, so nothing is paid without it.
+Not the Karabas-Pro. (Until 2026-12-30 this said that the v5 drawings have no such link: wrong.)
 
 ### 6.2 Wait states: one overlay, both boards
 
@@ -313,7 +314,7 @@ Other machines pay nothing. The v5 pays about 3 % for its video WAIT, the overla
 | 3 | `SyncProm=` table and per-board defaults (5.1); v5 TTD fixtures re-recorded for the new INT position | - | R30 |
 | 3b | v5 video WAIT (`ProfiWaitOverlay`, 6.2, 6.4) | E4 | R36 |
 | 4 | v3 floating bus | E3 | R21 |
-| 5 | Turbo switch for both boards; the turbo waits in `ProfiWaitOverlay`; HLD holds 3.5 MHz on v3 | E3 | R32, R33 |
+| 5 | Turbo switch for both boards; the turbo waits in `ProfiWaitOverlay`; HLD holds the normal clock | E3 | R32, R33 |
 | 6 | Automation, Qt, docs, TTD fixture | 1-5 | R40-R43 |
 | 7 | v5 open items: palette gate, 15 MHz clock, the CP/M boot switch | sources | Q5, Q6, R34 |
 | 8 | Keyboard: the PROFI-XT controller on a new MCS-48 core, the table fallback, `#FE` bit 5, routing, TTD, automation (section 9) | research-profi-keyboard.md | R23 |

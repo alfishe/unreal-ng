@@ -183,6 +183,18 @@ const char* const kPortabilityEnumeration = "VK_KHR_portability_enumeration";
 const char* const kPortabilitySubset = "VK_KHR_portability_subset";
 
 // A device with a compute queue and 64-bit integers in shaders, and the functions to drive it
+// The Vulkan loader loads the driver libraries at vkCreateInstance and the instance-level enumerations, and unloads
+// them again (vkDestroyInstance, the end of an enumeration). Two threads doing so at once - chips opening and closing
+// their devices side by side - can leave one inside a library the other has just unloaded: on Linux with NVIDIA's
+// driver a call through a null pointer, about once in 40 runs of the random GPU sequences, four copies side by side.
+// Every instance's making and destroying holds this lock; it is never destroyed (a device may outlive static
+// destruction, GpuDevicePool).
+std::mutex& InstanceLock()
+{
+    static std::mutex* const lock = new std::mutex();
+    return *lock;
+}
+
 struct Device
 {
     VkInstance instance = VK_NULL_HANDLE;
@@ -199,6 +211,7 @@ struct Device
 
     ~Device()
     {
+        const std::lock_guard<std::mutex> guard(InstanceLock());
         if (device)
             vkDestroyDevice(device, nullptr);
         if (instance && vkDestroyInstance)
@@ -230,6 +243,7 @@ uint32_t ComputeFamily(const Device& d, VkPhysicalDevice physical)
 // A discrete GPU first, then an integrated one, then any other but a CPU's; nullptr + `error` when there is none
 bool OpenDevice(Device& d, std::string& error)
 {
+    const std::lock_guard<std::mutex> guard(InstanceLock()); // the loader's driver libraries: InstanceLock
     const Loader& loader = VulkanLoader();
     if (!loader.getInstanceProcAddr || !loader.createInstance || !loader.enumerateInstanceExtensions)
     {
