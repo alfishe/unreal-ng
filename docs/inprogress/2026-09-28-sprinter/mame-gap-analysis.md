@@ -80,7 +80,7 @@ completeness, after S7-TTD), **S6** (sound), **S7** (Qt docks, ATAPI CD wiring, 
 | C2 | 3.5 / 21 MHz (x6) | `set_clock_scale(6)`, `:384-388` | `hw_turbo_ratio = 6`, `core/src/emulator/ports/models/portdecoder_sprinter.cpp:436-460` | **equal** | done |
 | C3 | Turbo bit (SYS/CNF write with data bit 1 = 1: bit 0 = turbo) | `:864-871` | `portdecoder_sprinter.cpp:836-843` | **equal** | done |
 | C4 | Front-panel turbo key F12 | a host input `TURBO` (`:1941-1942`, `:1767-1771`), outside the keyboard | a bare F12 in the PS/2 stream, as the PLD sees it (`core/src/emulator/ports/models/sprinter/sprinterinput.cpp:64-65`), plus `[SPRINTER] Turbo=1` | **ours better** | done (S4) |
-| C5 | Wait states at 21 MHz: align to a 6-clock phase, then `6 - taken` (RAM 3, port 4; none for ROM, fast RAM, or at 3.5 MHz). Example: a RAM read starting at clock 100 costs 2 + 3 = 5 extra clocks | `do_mem_wait`, `:1720-1731` | `core/src/emulator/memory/sprinter/sprinterwaits.h:23-47`, `portdecoder_sprinter.cpp:462-478` | **equal** (the rule's origin is open on both sides: Flex Navigator needs >= 68 T per poll, ours gives ~59 T, [TODO.md](TODO.md)) | open TODO |
+| C5 | Wait states at 21 MHz: align to a 6-clock phase, then `6 - taken` (RAM 3, port 4; none for fast RAM or at 3.5 MHz; the ROM waits 3 clocks here by the PLD's `WAIT_ROM`, none in MAME). Example: a RAM read starting at clock 100 costs 2 + 3 = 5 extra clocks | `do_mem_wait`, `:1720-1731` | `core/src/emulator/memory/sprinter/sprinterwaits.h:23-47`, `portdecoder_sprinter.cpp:462-478` | **equal** but for two PLD rules MAME lacks (2026-12-30): the ROM's waits and the floppy controller's ports (18 - 20 clocks); the rule's origin for RAM and the other ports is open | [TODO.md](TODO.md) |
 | C6 | PLD wait on writes to Z84C15 ports | the write tap reaches `dcp_w` (`:1445-1458`); no wait measured (roadmap §6.1) | adds the port wait | **open** | Audit |
 | C7 | Z84C15 wait generator (WCR / MWBR) | registers stored, no waits (`z84c015.cpp:99-103`, `:123-133`) | `core/src/3rdparty/z84c15/z84waits.cpp:20-60`; the PLD loader takes 142 T per bitstream byte, MAME 113 T | **ours better** | done |
 | C8 | Chip selects CS0 / CS1 (the loader's fast RAM window) | `z84c015.cpp:55-62`, `sprinter.cpp:1139-1166` | `core/src/3rdparty/z84c15/z84c15.h:220-229`, `core/src/emulator/memory/sprinter/sprintermemory.cpp:187` | **equal** | done |
@@ -269,9 +269,9 @@ Each item names what unreal-ng does instead and the evidence.
    worked example; [TODO.md](TODO.md) CPU library entry).
 2. **The 21 MHz wait rule is a model, not the board.** MAME's "align to 6, then 6 - taken"
    (`:1720-1731`) is not taken from the PLD, whose `/IO` wait counter has per-code lengths. unreal-ng
-   copies MAME's rule (`sprinterwaits.h:23-47`) so traces match, but Flex Navigator suggests the board is
-   slower: BIOS `WREST` needs at least 68 T per poll, the rule gives ~59 T ([TODO.md](TODO.md)). Real
-   hardware has to settle this; MAME cannot.
+   copies MAME's rule for RAM and most ports (`sprinterwaits.h`). Since 2026-12-30 the ROM and the floppy
+   controller's ports wait as the PLD makes them, so Flex Navigator starts and a run at 21 MHz is up to 4 %
+   slower than MAME's. The other ports: [TODO.md](TODO.md).
 3. **Acknowledging an on-chip interrupt drops the PLD's requests.** `take_interrupt` calls `irqack_cb`
    for every acknowledge (`z80.lst:958`), also when the vector comes from the Z84C15's CTC, SIO or PIO, and
    the driver wires that callback to clear the frame, keyboard and Covox-Blaster requests

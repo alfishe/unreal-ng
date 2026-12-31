@@ -145,7 +145,15 @@ public:
         if (_s.clockPolicy == static_cast<uint8_t>(FdcClockPolicy::AutoStepTurbo))
             _s.clkPeriod = 28;
     }
-    unsigned ClkPeriod() const { return _s.clkPeriod; }
+    /// The Sprinter's PLD at 720 KB (SP2_MAX.TDF, TURBING): a STEP pulse selects 2 MHz until the read or the write gate
+    /// opens. At 1.44 MB the clock is 2 MHz always
+    bool StepTurboUntilGate() const { return _s.clockPolicy == static_cast<uint8_t>(FdcClockPolicy::Latched) && !_s.rate500; }
+    unsigned ClkPeriod(bool readGate)
+    {
+        if (readGate && StepTurboUntilGate())
+            _s.clkPeriod = 28;
+        return _s.clkPeriod;
+    }
 
     /// The command register, for telling WRITE TRACK from WRITE SECTOR when the gate opens
     void SetCommandRegister(const uint8_t* command) { _command = command; }

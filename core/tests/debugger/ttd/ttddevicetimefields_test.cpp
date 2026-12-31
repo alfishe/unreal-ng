@@ -2,9 +2,9 @@
 // measured field by field 2026-10-09, docs/inprogress/2026-09-25-ttd-v2-migration/e6-comparison.md): the engine keeps
 // their residual from a straight line, so an idle frame costs a few bytes, not the clocks' changing bytes.
 // Bytes per recorded frame (150 frames after 10 that settle the lines), with the time fields / without them:
-//   VDAC2 card 0.0 / 13.2, Sprinter PLD 0.3 / 8.6, ZX-Evo AVR volatile bytes 3.8 / 6.5, WD1793 on the Sprinter 13.6 /
-//   19.7, Profi XT KBC 35.5 / 44.5 (the rest: real state - the controller's fraction, the MCU's registers). Each bound
-//   lies between the two.
+//   VDAC2 card 0.0 / 13.2, Sprinter PLD 0.3 / 8.6, ZX-Evo AVR volatile bytes 3.8 / 6.5, WD1793 on the Sprinter
+//   20 - 30.4 / 33.6 - 34.8, Profi XT KBC 35.5 / 44.5 (the rest: real state - the controller's fraction, the MCU's
+//   registers). Each bound lies between the two.
 // The 16550s a ZiFi peer clocks (the ZiFi line and the #xxEF port) are not time fields: their clock is the time of
 // the last Advance, a few T-states off the frame's end, so a residual would change sign from frame to frame. The
 // UART saves its clocks as 0 while no character is on a line instead: 0.0 / 6.8 each.
@@ -87,10 +87,11 @@ TEST_P(TTDDeviceTimeFields_Test, AnIdleFrameCostsTheClocksNothing)
     EmulatorTestHelper::CleanupEmulator(emulator);
 }
 
-// betadisk: measured 22.5. An idle WD1793 runs its idle loop, a frame ends at another place of a microword each time
+// betadisk: an idle WD1793 runs its idle loop, a frame ends at another place of a microword each time. What that costs
+// depends on where the recording starts: 20 - 30.4 over 88 starts (2026-12-31), so any change of the boot's timing moves it
 INSTANTIATE_TEST_SUITE_P(Devices, TTDDeviceTimeFields_Test,
                          ::testing::Values(Case{"TSL-VDAC2", "vdac2", 4.0}, Case{"SPRINTER", "sprinterpld", 3.0},
-                                           Case{"TSL", "evoavrvolatile", 5.0}, Case{"SPRINTER", "betadisk", 23.5},
+                                           Case{"TSL", "evoavrvolatile", 5.0}, Case{"SPRINTER", "betadisk", 32.0},
                                            Case{"PROFI", "profixtkbc", 40.0},
                                            Case{"TSL", "zifi.uart", 0.5, "ZIFI-NATIVE,S3"},
                                            Case{"TSL", "uart", 0.5, "ZIFI-NATIVE,S3"}),

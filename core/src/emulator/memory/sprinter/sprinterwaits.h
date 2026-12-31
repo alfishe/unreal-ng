@@ -11,8 +11,13 @@
 /// 6-clock slot. MAME's model (sprinter.cpp do_mem_wait, :1720-1731): an access
 /// that started at CPU clock t costs ((6 - t mod 6) mod 6) + 6 - taken extra
 /// clocks, where `taken` is the part of the slot the CPU cycle covers itself:
-/// 3 for memory, 4 for a port access. Fast RAM and ROM have no waits; at 3.5 MHz
-/// nothing is added (the overlay is not installed).
+/// 3 for memory, 4 for a port access. Fast RAM has no waits; at 3.5 MHz nothing is
+/// added (the overlay is not installed).
+///
+/// ROM waits kRomWaits clocks, whatever the phase (PLD WAIT_ROM, SP2_ACEX.TDF:587-596, in both source sets; MAME has
+/// none): the counter WT_R holds /WAIT for five 42 MHz edges from the ROM's chip select. In 42 MHz clocks from T1: /MREQ falls at 1
+/// plus the delays of the Z84C15 and the PLD, about 1.5 - 2; the fifth edge after it lies at 7.5, and the CPU looks at
+/// 3, 5, 7 and 9: three waits. With delays under 1.5 it would be two; nobody has measured it on a board.
 ///
 /// Worked example: a RAM read at t = 100: 100 mod 6 = 4, (6 - 4) mod 6 = 2,
 /// plus 6 - 3 gives 5 extra clocks; at t = 102 (mod 6 = 0) it costs 3.
@@ -23,6 +28,8 @@ class SprinterWaits : public MemoryWaitOverlay
 public:
     static constexpr uint32_t kMemoryTaken = 3;
     static constexpr uint32_t kPortTaken = 4;
+    static constexpr uint32_t kRomWaits = 3;
+    static constexpr uint32_t kFdcPortWaits = 19;
 
     explicit SprinterWaits(Z80* cpu) : MemoryWaitOverlay(cpu) {}
 
@@ -43,12 +50,37 @@ public:
     /// sees that clock (technical-design §4)
     static uint32_t IoCycleStart(uint32_t accessStartClock) { return accessStartClock + 2u; }
 
-    uint32_t ExtraClocks([[maybe_unused]] MemoryWaitAccess kind, [[maybe_unused]] uint16_t addr, uint32_t startClock) override
+    /// The extra clocks of a port access by the PLD's code of the port. The floppy controller's ports (codes #10 - #17) have
+    /// the longest of the PLD's wait classes (7 in DCP.MIF): the port lookup, a DRAM cycle, then WT_CT counts 10 clocks:
+    /// 18 - 20 by the phase (DCP.TDF, register by register). The others follow MAME's one rule until a board is measured
+    static uint32_t PortRule(uint8_t code, uint32_t startClock)
     {
-        return Rule(startClock, kMemoryTaken);
+        return code >= 0x10 && code <= 0x17 ? kFdcPortWaits : Rule(startClock, kPortTaken);
+    }
+
+    /// What a window shows: the system ROM and main RAM wait, each by its own rule, fast RAM does not
+    enum class Window : uint8_t { NoWaits, Ram, Rom };
+    void SetWindow(uint8_t slot, Window window)
+    {
+        SetSlotWaits(slot, window != Window::NoWaits);
+        _rom[slot & 3] = window == Window::Rom;
+    }
+    bool RomWaits(uint8_t slot) const { return _rom[slot & 3]; }
+
+    /// The extra clocks of an access to a waiting window
+    uint32_t WindowRule(uint16_t addr, uint32_t startClock) const
+    {
+        return _rom[addr >> 14] ? kRomWaits : Rule(startClock, kMemoryTaken);
+    }
+    uint32_t ExtraClocks([[maybe_unused]] MemoryWaitAccess kind, uint16_t addr, uint32_t startClock) override
+    {
+        return WindowRule(addr, startClock);
     }
     /// The 6-clock slot
     uint32_t PhasePeriod() const override { return 6; }
+
+private:
+    bool _rom[4] = {};
 };
 
 /// The Sprinter's "original waits" (PLD WAIT_ORIG, SP2_ACEX.TDF:558-559; research-zx-mode.md §7.3,

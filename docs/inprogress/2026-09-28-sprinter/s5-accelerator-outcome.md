@@ -80,6 +80,8 @@ workaround the accelerator was left armed in `LD A,A` by the crashed code, so th
 256-access copies on every operand read: a symptom of the crash, not a cause. The full FN panels from
 an HDD need S3b (IDE).
 
+**2026-12-30:** the workaround is gone: the ROM's waits at 21 MHz (PLD `WAIT_ROM`) make the poll loop long enough.
+
 Screenshots: `golden/fn-panels.png`, `golden/acctest.png` (ours), `reference/mame-*.png` (MAME).
 
 ## For the automation branch (`state/sprinter`)

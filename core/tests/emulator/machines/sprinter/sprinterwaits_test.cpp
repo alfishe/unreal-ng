@@ -21,12 +21,20 @@ TEST_F(SprinterWaits_Test, Rule_PhaseTable)
         EXPECT_EQ(SprinterWaits::Rule(600 + phase, SprinterWaits::kMemoryTaken), memory[phase]) << phase;
         EXPECT_EQ(SprinterWaits::Rule(600 + phase, SprinterWaits::kPortTaken), port[phase]) << phase;
     }
+    // By the port's code: the floppy controller's have the PLD's longest class, at any phase
+    for (uint32_t phase = 0; phase < 6; phase++)
+    {
+        EXPECT_EQ(SprinterWaits::PortRule(0x0F, 600 + phase), port[phase]) << phase;
+        EXPECT_EQ(SprinterWaits::PortRule(0x10, 600 + phase), SprinterWaits::kFdcPortWaits) << phase;
+        EXPECT_EQ(SprinterWaits::PortRule(0x17, 600 + phase), SprinterWaits::kFdcPortWaits) << phase;
+        EXPECT_EQ(SprinterWaits::PortRule(0x18, 600 + phase), port[phase]) << phase;
+    }
     // The worked example: t = 100 costs 5, t = 102 costs 3
     EXPECT_EQ(SprinterWaits::Rule(100, 3), 5u);
     EXPECT_EQ(SprinterWaits::Rule(102, 3), 3u);
 }
 
-// At 3.5 MHz nothing waits; at 21 MHz RAM waits, ROM and fast RAM do not
+// At 3.5 MHz nothing waits; at 21 MHz RAM does, fast RAM does not
 TEST_F(SprinterWaits_Test, Turbo_RamSlowerThanFastRam)
 {
     OpenDcp();
@@ -59,6 +67,47 @@ TEST_F(SprinterWaits_Test, Turbo_RamSlowerThanFastRam)
     for (int i = 0; i < 3; i++)
         Step();
     EXPECT_EQ(_z80->t - start, 3u * 13) << "fast RAM: no waits at 21 MHz";
+}
+
+// PLD WAIT_ROM: every access to the ROM waits the same at 21 MHz, whatever its phase; nothing at 3.5 MHz
+TEST_F(SprinterWaits_Test, Turbo_RomWaitsAFixedTime)
+{
+    OpenDcp();
+    SetCode(0x007C, false, 0xC6);
+    ASSERT_EQ(_memory->GetMemoryBankMode(0), BANK_ROM);
+    const auto read = [&](unsigned phase) {
+        // LD A,(#0000) from fast time zero: the code in RAM, one operand in the ROM
+        _z80->t = 6000 + phase;
+        const uint32_t start = _z80->t;
+        RunCode({0x3A, 0x00, 0x00}, 0x8100);
+        return _z80->t - start;
+    };
+    EXPECT_EQ(read(0), 13u);
+
+    Out(0x007C, 0x03);  // turbo on
+    ASSERT_EQ(_context->emulatorState.hw_turbo_ratio, 6);
+    ASSERT_TRUE(_decoder->GetWaits()->SlotWaits(0));
+    ASSERT_TRUE(_decoder->GetWaits()->RomWaits(0));
+    EXPECT_FALSE(_decoder->GetWaits()->RomWaits(2));
+    for (uint32_t clock = 600; clock < 606; clock++)
+    {
+        EXPECT_EQ(_decoder->GetWaits()->WindowRule(0x0000, clock), SprinterWaits::kRomWaits) << clock;
+        EXPECT_EQ(_decoder->GetWaits()->WindowRule(0x8000, clock), SprinterWaits::Rule(clock, SprinterWaits::kMemoryTaken)) << clock;
+    }
+    // Three RAM accesses in their slots, from a slot's start: M1 4 + 3 -> 7; 5 + 4 ...; the ROM byte adds kRomWaits
+    uint32_t t = 6000, expected = 0;
+    for (const uint32_t length : {4u, 3u, 3u})
+    {
+        const uint32_t cycle = length + SprinterWaits::Rule(t, SprinterWaits::kMemoryTaken);
+        t += cycle;
+        expected += cycle;
+    }
+    EXPECT_EQ(read(0), expected + 3 + SprinterWaits::kRomWaits);
+
+    In(0x00FB);  // fast RAM instead of the ROM
+    ASSERT_EQ(_memory->GetMemoryBankMode(0), BANK_CACHE);
+    EXPECT_FALSE(_decoder->GetWaits()->SlotWaits(0));
+    EXPECT_FALSE(_decoder->GetWaits()->RomWaits(0));
 }
 
 /// region <Original waits (ZX mode, ALL_MODE bit 2 = 0 at 3.5 MHz; tdd-zx-mode.md §3.3, T-ZX-9)>

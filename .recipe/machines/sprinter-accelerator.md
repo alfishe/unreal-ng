@@ -71,7 +71,7 @@ pixels (`testdata/machines/sprinter/reference/mame-acctest-306.png`).
 |---|---|
 | Only column 0 of the picture is drawn (one byte per row) | no accelerator: each `LD (DE),A` stores one byte |
 | Flex Navigator's text is drawn as horizontal segments | the same: its glyphs are vertical copies (`LD A,A`) |
-| Flex Navigator stops after its screen clear (`DI : HALT` at `#0000`) | not the accelerator: the BIOS floppy RESTORE timing (roadmap §8) |
+| Flex Navigator stops after its screen clear (`DI : HALT` at `#0000`) | a build before 2026-12-30: the BIOS floppy RESTORE timing, not the accelerator (roadmap §8) |
 
 ## Accelerator state (debugger and automation)
 

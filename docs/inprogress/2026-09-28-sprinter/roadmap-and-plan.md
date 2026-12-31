@@ -241,7 +241,8 @@ Open (recorded, not changed in S1):
   goes into a separate vendored CPU library later. Sprinter timing code stays in Sprinter classes.
 - **Origin of the wait rule** (MAME's "align to 6, then 6 − taken" vs the PLD's `/IO` wait
   counter with per-code lengths and its memory-cycle wait, and the Z84C15's own wait generator):
-  pending the same research; numbers in technical-design §4.
+  pending the same research; numbers in technical-design §4. The ROM and the floppy controller's ports follow the PLD
+  since 2026-12-30.
 - **PLD wait on Z84C15 port writes**: unreal-ng adds it (the PLD sees every IORQ write), MAME adds
   none (16 writes in the first 10 000 accesses, 6 clocks each). Pending the CPU research (whether
   the Z84C15 shows its internal I/O cycles on the external bus).
@@ -352,7 +353,7 @@ at every bus callback; the base-clock time base is set next to the engine instal
 loader's 142 T per bitstream byte does not apply, and the 5-frame polling of the prompt hides any
 difference of a few frames from the chip's wait generator.
 
-**Flex Navigator (ACC-8, open for S4).** `fn` loads from drive B, prints "The Flex Navigator, ver 1.10,
+**Flex Navigator (ACC-8, open for S4; settled 2026-12-30, see the end).** `fn` loads from drive B, prints "The Flex Navigator, ver 1.10,
 Copyright (C) 1999 by Enin Anton", draws its splash logo (graphics mode, frame ~688), then the machine
 stops (`DI : HALT` at ROM page 0 `#0000`, frame ~735). Traced: Flex Navigator calls the BIOS `RESETD`
 (page 0 `#0609`) with the head on track 71. `RESETD` runs the density probe, then RESTORE (`#08`, 3 ms
@@ -362,7 +363,8 @@ stops at track 9 (track register = data register). The next READ SECTOR (track 0
 the BIOS read loop times out (4 x 65 536 polls) and its error path (`ERR_XRD`) pops the return address
 as the retry counter. The same happens on the pre-merge CPU, so it is not a CPU library regression. To
 pass, the `WREST` loop must take at least 68 T per poll at 21 MHz (ours: ~59 T with the wait states):
-it points at the board's wait states, the open question "origin of the wait rule" (TODO).
+it pointed at the board's wait states. **Settled 2026-12-30:** the PLD makes the CPU wait at every ROM access at 21 MHz
+(`WAIT_ROM`, `SprinterWaits::kRomWaits`), and `WREST` runs from the ROM.
 
 **The density probe** (ROM page 0 `FddProbeDensity`): latch at 720 KB, SEEK, READ ADDRESS; the BIOS polls
 `#FF` for `#F000` loops, which at 21 MHz is **175.55 ms**, shorter than the chip's 5-revolution Record Not
