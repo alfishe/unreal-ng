@@ -57,9 +57,13 @@ struct Options
     /// [ISA] Slot1= / Slot2= at create (sprinterisa::CardKind; -1 = as configured). The population is fixed
     /// for the instance's lifetime (ISA design Q5 = A): runtime selections refuse it
     int isaSlot[2] = {-1, -1};
+    /// ULTRAGS: the board (sprinterisa::UltraGsBoardKind) and 1 = the stock firmware; -1 = as configured
+    int ultraGsBoard[2] = {-1, -1};
+    int ultraGsStock[2] = {-1, -1};
 };
 
 /// "none" | "zxbus" | "ram" | "ne2000" | ... (the [ISA] SlotN= names, any case) into options.isaSlot[slot]
+/// ULTRAGS takes its options behind colons: "ultrags:picomem", "ultrags:stock", "ultrags:picogus:media"
 /// (0-based); empty = keep. False with `error`
 bool IsaSlotFromString(const std::string& text, int slot, Options& options, std::string& error);
 

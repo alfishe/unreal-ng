@@ -142,6 +142,32 @@ bool ParseEl3Chip(const std::string& text, El3Chip& chip)
     return true;
 }
 
+const char* UltraGsBoardName(UltraGsBoardKind board)
+{
+    return board == UltraGsBoardKind::PicoMem ? "PICOMEM" : "PICOGUS";
+}
+
+bool ParseUltraGsBoard(const std::string& text, UltraGsBoardKind& board)
+{
+    const std::string upper = Upper(text);
+    if (upper == "PICOGUS")
+        board = UltraGsBoardKind::PicoGus;
+    else if (upper == "PICOMEM")
+        board = UltraGsBoardKind::PicoMem;
+    else
+        return false;
+    return true;
+}
+
+bool ParseUltraGsFirmware(const std::string& text, bool& stock)
+{
+    const std::string upper = Upper(text);
+    if (upper != "MEDIA" && upper != "STOCK")
+        return false;
+    stock = upper == "STOCK";
+    return true;
+}
+
 std::string SlotChipName(const SlotConfig& slot)
 {
     switch (static_cast<CardKind>(slot.kind))
@@ -379,7 +405,8 @@ std::vector<SlotSummary> SlotSummaries(const CONFIG& config)
                 slot.name = "Wild Sound (Robus)";
                 break;
             case CardKind::UltraGs:
-                slot.name = "Ultra GS (PicoGUS)";
+                slot.name = static_cast<UltraGsBoardKind>(isa.board) == UltraGsBoardKind::PicoMem ? "Ultra GS (PicoMEM)"
+                                                                                                  : "Ultra GS (PicoGUS)";
                 break;
         }
         slot.details = SlotChipName(isa);
@@ -392,9 +419,9 @@ std::vector<SlotSummary> SlotSummaries(const CONFIG& config)
         }
         if (kind == CardKind::UltraGs)
         {
-            char resources[32] = {};
-            std::snprintf(resources, sizeof(resources), "#%03X%s", static_cast<unsigned>(isa.base),
-                          isa.gsAlias ? ", GS alias" : "");
+            char resources[48] = {};
+            std::snprintf(resources, sizeof(resources), "#%03X%s%s", static_cast<unsigned>(isa.base),
+                          isa.gsAlias ? ", GS alias" : "", isa.stockFirmware ? ", stock firmware" : "");
             slot.details = resources;
         }
         out.push_back(std::move(slot));

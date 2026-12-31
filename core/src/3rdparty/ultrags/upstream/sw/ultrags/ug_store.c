@@ -51,7 +51,11 @@ uint8_t ug_store_aux(ug_store_t *s,uint16_t handle,uint32_t size) {
     o->aux_offset=off;o->aux_reserved=n;return 0;
 }
 uint8_t ug_store_reserve(ug_store_t *s,uint8_t kind,uint32_t size,ug_object_t **out) {
+#ifdef UG_MEDIA
+    if(kind>UG_KIND_MEDIA_STREAM) return UG_ERR_BAD_ARGUMENT;
+#else
     if(kind>UG_KIND_S3M) return UG_ERR_BAD_ARGUMENT;
+#endif
     if(!size) return UG_ERR_LENGTH;
     if(size>UINT32_MAX-15) return UG_ERR_RANGE;
     if(s->count==UG_OBJECT_LIMIT || s->next_handle>65535) return UG_ERR_NO_HANDLES;

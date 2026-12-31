@@ -540,6 +540,23 @@ bool Config::ParseConfig(IniFile& inimanager)
 			slot.irq = 0;
 		}
 		slot.gsAlias = inimanager.GetLongValue("ISA", (prefix + "GsAlias").c_str(), 0) ? 1 : 0;
+		if (const char* v = inimanager.GetValue("ISA", (prefix + "Board").c_str(), nullptr))
+		{
+			sprinterisa::UltraGsBoardKind board;
+			if (sprinterisa::ParseUltraGsBoard(v, board))
+				slot.board = static_cast<uint8_t>(board);
+			else
+				MLOGWARNING("Config: [ISA] %sBoard=%s: PICOGUS | PICOMEM, %s used", prefix.c_str(), v,
+				            sprinterisa::UltraGsBoardName(static_cast<sprinterisa::UltraGsBoardKind>(slot.board)));
+		}
+		if (const char* v = inimanager.GetValue("ISA", (prefix + "Firmware").c_str(), nullptr))
+		{
+			bool stock = false;
+			if (sprinterisa::ParseUltraGsFirmware(v, stock))
+				slot.stockFirmware = stock ? 1 : 0;
+			else
+				MLOGWARNING("Config: [ISA] %sFirmware=%s: MEDIA | STOCK, MEDIA used", prefix.c_str(), v);
+		}
 		if (const char* v = inimanager.GetValue("ISA", (prefix + "Base").c_str(), nullptr))
 		{
 			uint16_t base = 0;

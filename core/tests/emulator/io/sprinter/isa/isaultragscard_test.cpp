@@ -7,13 +7,17 @@
 #include <string>
 #include <vector>
 
+#include "_helpers/scratchfolder.h"
+#include "_helpers/ultragshost.h"
 #include "emulator/emulator.h"
 #include "emulator/emulatorcontext.h"
 #include "emulator/emulatormanager.h"
 #include "emulator/io/sprinter/isa/cards/isaultragscard.h"
 #include "emulator/io/sprinter/isa/isaslotconfig.h"
+#include "emulator/media/mediamanager.h"
 #include "emulator/ports/models/portdecoder_sprinter.h"
 #include "emulator/ports/models/sprinter/sprinterbios.h"
+#include "emulator/state/devicestate.h"
 
 using sprinterisa::CardKind;
 using sprinterisa::IsaCycle;
@@ -288,4 +292,141 @@ TEST(IsaUltraGsCard_Test, TheBiosRebootsTheCardAtAMachineReset)
     const std::string id = emulator->GetId();
     emulator.reset();
     manager->RemoveEmulator(id);
+}
+
+/// A Sprinter with the card in ISA slot 1, `kind` as `isa_slot1` takes it
+class IsaUltraGsMachine_Test : public ::testing::Test
+{
+protected:
+    void Create(const std::string& kind, const std::string& second = "none")
+    {
+        std::string error;
+        _emulator = EmulatorManager::GetInstance()->CreateEmulatorWithModelAndRAM(
+            "sprinter-ultrags-media", "SPRINTER", 4096, LoggerLevel::LogError, nullptr, [&](CONFIG& config) {
+                SprinterBios::Options options;
+                EXPECT_TRUE(SprinterBios::IsaSlotFromString(kind, 0, options, error)) << error;
+                EXPECT_TRUE(SprinterBios::IsaSlotFromString(second, 1, options, error)) << error;
+                SprinterBios::ApplyToConfig(config, options, error);
+                config.sprinter.fast_start = 1;
+            });
+        ASSERT_NE(_emulator, nullptr) << error;
+        _emulator->EnableTurboMode();
+        auto* decoder = dynamic_cast<PortDecoder_Sprinter*>(_emulator->GetContext()->pPortDecoder);
+        ASSERT_NE(decoder, nullptr);
+        _card = dynamic_cast<IsaUltraGsCard*>(decoder->GetIsaBus().Card(0));
+        ASSERT_NE(_card, nullptr);
+    }
+    void TearDown() override
+    {
+        _card = nullptr;
+        if (_emulator)
+        {
+            const std::string id = _emulator->GetId();
+            _emulator.reset();
+            EmulatorManager::GetInstance()->RemoveEmulator(id);
+        }
+    }
+    MediaManager& Media() { return *_emulator->GetContext()->pMediaManager; }
+    /// One request on BASE+3, frames run until the answer; the reply's status in `_status`
+    std::vector<uint8_t> Call(uint8_t op, const std::vector<uint8_t>& request = {})
+    {
+        Out(*_card, 0x2A3, op);
+        Out(*_card, 0x2A3, static_cast<uint8_t>(request.size()));
+        for (const uint8_t b : request)
+            Out(*_card, 0x2A3, b);
+        for (int i = 0; i < 200 && !(In(*_card, 0x2A1) & 4); ++i)
+            _emulator->RunNFrames(1, true);
+        _status = In(*_card, 0x2A3);
+        std::vector<uint8_t> reply(In(*_card, 0x2A3));
+        for (uint8_t& b : reply)
+            b = In(*_card, 0x2A3);
+        return reply;
+    }
+    std::vector<uint8_t> CallPath(uint8_t op, const std::string& path, const std::vector<uint8_t>& request)
+    {
+        std::vector<uint8_t> q{0};
+        q.insert(q.end(), path.begin(), path.end());
+        Call(ultragstest::kPath, q);
+        return Call(op, request);
+    }
+
+    std::shared_ptr<Emulator> _emulator;
+    IsaUltraGsCard* _card = nullptr;
+    uint8_t _status = 0xFF;
+};
+
+TEST_F(IsaUltraGsMachine_Test, TheBoardDecidesTheMediaSlots)
+{
+    Create("ultrags");
+    EXPECT_EQ(_card->MediaSlotIds(), (std::vector<std::string>{"usb.ultrags", "sd.ultrags"}));
+    EXPECT_TRUE(Media().HasSlot("usb.ultrags"));
+    EXPECT_TRUE(Media().HasSlot("sd.ultrags"));
+    TearDown();
+    Create("ultrags:picomem");
+    EXPECT_EQ(_card->MediaSlotIds(), std::vector<std::string>{"sd.ultrags"});
+    EXPECT_FALSE(Media().HasSlot("usb.ultrags"));
+    TearDown();
+    Create("ultrags:stock");
+    EXPECT_TRUE(_card->MediaSlotIds().empty());
+    EXPECT_FALSE(Media().HasSlot("sd.ultrags"));
+}
+
+TEST_F(IsaUltraGsMachine_Test, TwoCardsHaveSlotsOfTheirOwn)
+{
+    Create("ultrags", "ultrags:picomem");
+    for (const char* id : {"usb.ultrags", "sd.ultrags", "sd.ultrags2"})
+        EXPECT_TRUE(Media().HasSlot(id)) << id;
+}
+
+/// A host folder in the slot is a FAT32 stick for the firmware: a track plays from it, the report names it, an eject
+/// ends it; the medium stays through a machine reset
+TEST_F(IsaUltraGsMachine_Test, AFolderInTheUsbSlotPlays)
+{
+    Create("ultrags");
+    const std::vector<uint8_t> flac = ultragstest::MakeFlac(ultragstest::Tune(48000 * 6), 48000);
+    ScratchFolder folder("ultrags-stick");
+    folder.File("Music/A tune with a long name.flac", std::string(flac.begin(), flac.end()));
+    MediaSource source;
+    const auto u8 = folder.Path().u8string();
+    source.path = std::string(u8.begin(), u8.end());
+    const MediaResult inserted = Media().Insert("usb.ultrags", source);
+    ASSERT_TRUE(inserted.Ok()) << inserted.message;
+    EXPECT_EQ(Media().Info("usb.ultrags")->format, "folder-fat32");
+
+    _emulator->Reset();
+    _emulator->RunNFrames(110, true);   // the BIOS's reset pulse, the card's boot, the stick's enumeration
+    CallPath(ultragstest::kOpen, "Music/A tune with a long name.flac", {0, 0});
+    ASSERT_EQ(_status, 0);
+    Call(ultragstest::kPlay, {0, 0, 0, 0});
+    ASSERT_EQ(_status, 0);
+    _emulator->RunNFrames(20, true);
+
+    StateNode report = DeviceState::UltraGs(_emulator->GetContext());
+    StateNode& card = report["cards"].items.at(0)["ultra_gs"];
+    EXPECT_EQ(card["board"].s, "picogus");
+    EXPECT_EQ(card["music"]["format"].s, "flac");
+    StateNode& media = card["media"];
+    EXPECT_EQ(media["state"].s, "playing");
+    EXPECT_EQ(media["drives"].items.at(0)["slot"].s, "usb.ultrags");
+    EXPECT_EQ(media["drives"].items.at(0)["filesystem"].s, "fat32");
+    EXPECT_EQ(media["track"]["duration_ms"].i, 6000);
+    EXPECT_EQ(media["underruns"].i, 0);
+
+    ASSERT_TRUE(Media().Eject("usb.ultrags").Ok());
+    _emulator->RunNFrames(2, true);
+    UltraGsMediaStatus status{};
+    _card->GetMedia(status);
+    EXPECT_EQ(status.unit[0].state, 0);
+}
+
+TEST(IsaUltraGsCard_Test, BoardAndFirmwareAreParsed)
+{
+    SprinterBios::Options options;
+    std::string error;
+    EXPECT_TRUE(SprinterBios::IsaSlotFromString("ULTRAGS:PicoMEM:stock", 0, options, error));
+    EXPECT_EQ(options.ultraGsBoard[0], static_cast<int>(sprinterisa::UltraGsBoardKind::PicoMem));
+    EXPECT_EQ(options.ultraGsStock[0], 1);
+    EXPECT_FALSE(SprinterBios::IsaSlotFromString("ultrags:sdcard", 0, options, error));
+    EXPECT_FALSE(SprinterBios::IsaSlotFromString("ne2000:picomem", 0, options, error));
+    EXPECT_NE(error.find(":picomem"), std::string::npos) << error;
 }

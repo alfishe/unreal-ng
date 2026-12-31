@@ -26,6 +26,9 @@
 /// Slot1Irq=3             ; DUAL16552: jumper J5 joins COM1's INTR to IRQ 3 (default) or 2; 0 = open
 /// Slot1IrqB=0            ; DUAL16552: jumper J6 joins COM2's INTR to IRQ 4 or 2; 0 = open (default)
 /// Slot1Decode=FULL       ; DUAL16552: FULL (D3 fitted: A15-A10 decoded) | PARTIAL (D3 left out, J1 + J2 closed)
+/// Slot1=ULTRAGS          ; Ultra GS; Slot1Base=0x2A0, Slot1GsAlias=0|1
+/// Slot1Board=PICOGUS     ; ULTRAGS: PICOGUS (USB port) | PICOMEM (microSD socket)
+/// Slot1Firmware=MEDIA    ; ULTRAGS: MEDIA (USB / SD, MP3, FLAC) | STOCK (without them)
 /// ```
 ///
 /// Slot numbers are 1 and 2 everywhere a person reads them (config, reports, automation), as on the board and in
@@ -70,6 +73,13 @@ enum class El3Chip : uint8_t
     Tp = 1,    ///< 3C509B-TP, product ID #9050
 };
 
+/// The board the Ultra GS firmware runs on: the storage it can reach (docs/inprogress/2026-12-27-ultrags/media.md)
+enum class UltraGsBoardKind : uint8_t
+{
+    PicoGus = 0,   ///< PicoGUS 2.0: a USB port (a stick, or SD cards in a reader), no SD socket
+    PicoMem = 1,   ///< PicoMEM 1.x: its own microSD socket, no USB host
+};
+
 constexpr int kSlots = 2;
 
 /// One slot's settings (plain fields: the struct lives in CONFIG, which is copied as bytes)
@@ -86,6 +96,8 @@ struct SlotConfig
     uint8_t irqB;        ///< DUAL16552: J6 (COM2's INTR): 4 | 2 | 0 open
     uint8_t partialDecode;   ///< DUAL16552: 1 = D3 not fitted, J1 + J2 closed (A15-A10 not decoded)
     uint8_t gsAlias;         ///< ULTRAGS: 1 = the card also answers on #B3 / #BB (its GSALIAS setting)
+    uint8_t board;           ///< ULTRAGS: UltraGsBoardKind
+    uint8_t stockFirmware;   ///< ULTRAGS: 1 = the published firmware, without the media player (no USB / SD drives)
 };
 
 /// The SprinterESP card's fixed resources (rev 1.0.5 schematic: 74HC30 + 74HC27 decode A13-A3 = #3E8 >> 3, INTR to
@@ -110,6 +122,12 @@ constexpr uint8_t kSerialDefaultIrqA = 3;
 
 /// The Ultra GS card's factory I/O base (32 ports; #200..#3E0 in steps of #20 except #380)
 constexpr uint16_t kUltraGsDefaultBase = 0x2A0;
+
+/// "PICOGUS" / "PICOMEM"; case-insensitive
+const char* UltraGsBoardName(UltraGsBoardKind board);
+bool ParseUltraGsBoard(const std::string& text, UltraGsBoardKind& board);
+/// "MEDIA" (default: the build with USB / SD, MP3 and FLAC) / "STOCK"; case-insensitive
+bool ParseUltraGsFirmware(const std::string& text, bool& stock);
 
 /// The configured slots ([ISA] section)
 struct IsaConfig

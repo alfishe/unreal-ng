@@ -30,7 +30,34 @@ extern "C" {
 #define ULTRAGS_FIFO_FRAMES 8192u
 #define ULTRAGS_DISPATCH_US 8u
 
+/* Drives of the media player: 0..3 the logical units of the USB device, 4 the SD card of the board's own socket */
+#define ULTRAGS_MEDIA_UNITS 5u
+#define ULTRAGS_UNIT_SD 4u
+#define ULTRAGS_SECTOR_BYTES 512u
+
 typedef struct UltraGsCard UltraGsCard;
+
+/* Which board the firmware runs on: it decides what storage there is. */
+typedef enum UltraGsBoard
+{
+    UltraGsBoardPicoGus = 0, /* PicoGUS 2.0: a USB port, no SD socket */
+    UltraGsBoardPicoMem = 1  /* PicoMEM 1.x: a microSD socket, no USB host */
+} UltraGsBoard;
+
+/* How long the storage takes, in microseconds; 0 = the defaults of the model (ultragscard.c). */
+typedef struct UltraGsMediaTiming
+{
+    uint32_t usbCommandUs, usbSectorUs, sdSectorUs;
+    uint32_t usbAttachUs, sdAttachUs; /* from plugging in to the firmware's seeing the medium */
+} UltraGsMediaTiming;
+
+/* A medium in one of the drives. "read" fills count * 512 bytes and returns false when the medium does not read.
+ * It is called from inside UltraGsRead / Write / Advance, only while the drive holds the medium. */
+typedef struct UltraGsDisk
+{
+    bool (*read)(void* context, uint32_t sector, uint8_t* out, unsigned count);
+    void* context;
+} UltraGsDisk;
 
 /* What the real card keeps in its flash. */
 typedef struct UltraGsConfig
@@ -41,6 +68,9 @@ typedef struct UltraGsConfig
     uint8_t oplVolume;    /* 0..100 */
     bool gsAliases;       /* also answer on #B3 / #BB */
     uint64_t sessionId;   /* the firmware takes a random one at boot */
+    uint8_t board;        /* UltraGsBoard */
+    bool noMedia;         /* the firmware without the media player: no drives, no MEDIA_* commands */
+    UltraGsMediaTiming mediaTiming;
 } UltraGsConfig;
 
 /* For reports. Reading it changes nothing. */
@@ -77,6 +107,35 @@ typedef struct UltraGsStatus
     uint64_t framesDropped;
 } UltraGsStatus;
 
+/* The media player, for reports. Reading it changes nothing. */
+typedef struct UltraGsMediaStatus
+{
+    bool fitted;          /* the firmware has the player */
+    uint8_t board;        /* UltraGsBoard */
+    struct
+    {
+        uint8_t state;      /* 0 empty, 1 present, 2 mounted, 3 no readable volume */
+        uint8_t usb;
+        uint8_t filesystem; /* 1 FAT12, 2 FAT16, 3 FAT32, 4 exFAT */
+        uint16_t changes;   /* insertions and removals */
+        uint32_t sectors;
+    } unit[ULTRAGS_MEDIA_UNITS];
+
+    uint8_t state;        /* 0 idle, 1 ready, 2 playing, 3 paused, 4 ended, 5 failed, 6 buffering */
+    uint8_t reason;       /* MEDIA_STATE.reason */
+    bool open, fromHost;
+    uint8_t format;       /* 0 none, 1 MP3, 2 FLAC */
+    uint8_t trackUnit, channels, bits;
+    uint32_t rate, bitrate, positionMs, durationMs, badFrames;
+    char text[3][64];     /* title, artist, album; CP866 */
+    uint32_t bufferedBytes, bufferBytes, underruns;
+
+    bool loading;         /* MEDIA_LOAD: a module on its way into sample memory */
+    uint32_t loadedBytes, loadBytes;
+
+    uint32_t decodedFrames, decodeUs, decodeMaxUs, readBytes, readUs, readMaxUs, readRetries;
+} UltraGsMediaStatus;
+
 /* "psram" is ULTRAGS_PSRAM_BYTES owned by the caller and outliving the card; its content is left as it is.
  * "config" may be NULL (factory settings). Returns NULL when out of memory or psram is NULL. */
 UltraGsCard* UltraGsCreate(const UltraGsConfig* config, uint8_t* psram);
@@ -101,11 +160,19 @@ size_t UltraGsFetch(UltraGsCard* card, int16_t* out, size_t frames);
 
 void UltraGsGetStatus(const UltraGsCard* card, UltraGsStatus* out);
 
+void UltraGsGetMedia(const UltraGsCard* card, UltraGsMediaStatus* out);
+/* Whether the board has that drive and the firmware uses it */
+bool UltraGsHasUnit(const UltraGsCard* card, unsigned unit);
+/* A medium of "sectors" 512-byte sectors goes into a drive (the firmware sees it after the attach time) or, with
+ * disk == NULL, out of it. The medium itself is the caller's and not part of a saved state: after UltraGsLoad call
+ * this again; a drive that already holds "sectors" in that state just gets its reader back, without a change. */
+void UltraGsSetDisk(UltraGsCard* card, uint64_t now, unsigned unit, const UltraGsDisk* disk, uint32_t sectors);
+
 /* One bit per ULTRAGS_PAGE_BYTES page written since the last clear: ULTRAGS_PAGE_COUNT / 64 words. */
 const uint64_t* UltraGsDirtyPages(const UltraGsCard* card);
 void UltraGsClearDirtyPages(UltraGsCard* card);
 
-/* The complete card except PSRAM, which the caller saves (see the dirty pages). The blob holds no pointers and
+/* The complete card except PSRAM and the media in its drives, which the caller saves (see the dirty pages). The blob holds no pointers and
  * is valid for the same build only. UltraGsSave returns UltraGsStateSize(), or 0 if "size" is too small.
  * UltraGsLoad returns false and changes nothing when the blob does not fit this build. */
 size_t UltraGsStateSize(const UltraGsCard* card);

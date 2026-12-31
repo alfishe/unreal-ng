@@ -1465,6 +1465,16 @@ bool FormatInspectSoundAspect(std::ostringstream& out, const std::string& aspect
                 out << " " << music["format"].asString() << " " << music["channels"].asInt() << " ch, order "
                     << music["order"].asInt() << "/" << music["song_length"].asInt() << " row " << music["row"].asInt()
                     << ", speed " << music["speed"].asInt() << " BPM " << music["bpm"].asInt();
+            const Json::Value& media = ug["media"];
+            for (const Json::Value& drive : media["drives"])
+                out << "\n[audio_ultrags]   " << drive["slot"].asString() << ": " << drive["state"].asString() << " "
+                    << drive["filesystem"].asString();
+            if (media.isMember("track"))
+                out << "\n[audio_ultrags]   " << media["state"].asString() << " " << media["track"]["format"].asString()
+                    << " \"" << media["track"]["title"].asString() << "\" " << media["track"]["position_ms"].asUInt() << "/"
+                    << media["track"]["duration_ms"].asUInt() << " ms, " << media["underruns"].asUInt() << " underruns";
+            if (!media["reason"].asString().empty())
+                out << "\n[audio_ultrags]   media: " << media["reason"].asString();
         }
     }
     else if (aspect == "audio_wildsound")
@@ -2687,7 +2697,7 @@ void RegisterInspectState(ToolRegistry& registry)
         "/state/audio/gs/events): ISR bars and the host #B3 / #BB accesses, DAC fetches, page and volume writes in "
         "card cycles (the ISR bars need the profiler on, the rest the GS port trace capturing); 'gs_events_first' / "
         "'gs_events_count' the period rows; both take 'gs_cpu'; "
-        "'audio_ultrags' = the Sprinter ISA Ultra GS (base, sample memory, MOD / S3M position, voices); "
+        "'audio_ultrags' = the Sprinter ISA Ultra GS (base, sample memory, MOD / S3M position, voices, its USB / SD drives and the MP3 / FLAC track); "
         "'audio_wildsound' = the Sprinter ISA Wild Sound (mode AY / XM, stream command and position, storage, the "
         "uploaded track, the XM player's position and channels, both AY chips), "
         "'audio_multisound' = the ZX-MultiSound card (options, the built-ins its slot shadows, CPLD latches, the YM2203 "

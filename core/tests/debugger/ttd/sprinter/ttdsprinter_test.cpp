@@ -57,6 +57,10 @@
 #include "emulator/memory/sprinter/sprintermemory.h"
 #include "emulator/ports/models/sprinter/sprinterbios.h"
 #include "emulator/sound/soundmanager.h"
+#include "_helpers/scratchfolder.h"
+#include "_helpers/ultragshost.h"
+#include "emulator/io/sprinter/isa/cards/isaultragscard.h"
+#include "emulator/media/mediamanager.h"
 #include "emulator/ports/models/portdecoder_sprinter.h"
 #include "emulator/video/screen.h"
 #include "emulator/video/sprinter/screensprinter.h"
@@ -1150,8 +1154,11 @@ INSTANTIATE_TEST_SUITE_P(Populations, TTDSprinterIsa_Test,
                                            std::make_pair("dual16552", "sprinteresp"), std::make_pair("ne2000", "ne2000"),
                                            std::make_pair("zxbus", "zxbus"), std::make_pair("none", "none"),
                                            std::make_pair("wildsound", "none"), std::make_pair("ne2000", "wildsound"),
-                                           std::make_pair("ultrags", "none"), std::make_pair("zxbus", "ultrags")),
-                         [](const auto& info) { return std::string(info.param.first) + "_" + info.param.second; });
+                                           std::make_pair("ultrags", "none"), std::make_pair("zxbus", "ultrags"),
+                                           std::make_pair("ultrags:picomem", "none")),
+                         [](const auto& info) { std::string name = std::string(info.param.first) + "_" + info.param.second;
+                             std::replace(name.begin(), name.end(), ':', '_');
+                             return name; });
 
 /// The Wild Sound card's upload store is an engine region (wildsound.flash, about 1 MB, its card state in the
 /// SprinterIsa blob): bytes uploaded before the recording are in every checkpoint, a seek after the live store changed
@@ -1213,3 +1220,68 @@ TEST_F(TTDSprinterWildSound_Test, TheUploadStoreIsRestoredBySeek)
     ExpectExactReplay(0, 5, "wildsound from the start");
 }
 
+/// The Ultra GS card's media player inside a recording: a track plays from a stick (its sectors come from the media read
+/// journal in a replay), the decoder's memory, FatFs and the sound ring are part of the card's state. A replay from any
+/// checkpoint ends every frame with the recorded bytes, also after the stick was taken out live
+class TTDSprinterUltraGsMedia_Test : public TTDSprinterShipped_Test
+{
+protected:
+    void ConfigureMachine(CONFIG& config) override
+    {
+        SprinterBios::Options options;
+        std::string error;
+        ASSERT_TRUE(SprinterBios::IsaSlotFromString("ultrags", 0, options, error)) << error;
+        ASSERT_TRUE(SprinterBios::IsaSlotFromString("none", 1, options, error)) << error;
+        ASSERT_TRUE(SprinterBios::ApplyToConfig(config, options, error)) << error;
+    }
+    sprinterisa::IsaUltraGsCard* Card() const
+    {
+        return dynamic_cast<sprinterisa::IsaUltraGsCard*>(_decoder->GetIsaBus().Card(0));
+    }
+    /// A request before the recording starts (a host program's part)
+    uint8_t Call(uint8_t op, const std::vector<uint8_t>& request)
+    {
+        using sprinterisa::IsaCycle;
+        Card()->IoWrite(IsaCycle{0x2A3, false}, op);
+        Card()->IoWrite(IsaCycle{0x2A3, false}, static_cast<uint8_t>(request.size()));
+        for (const uint8_t b : request)
+            Card()->IoWrite(IsaCycle{0x2A3, false}, b);
+        uint8_t value = 0;
+        for (int i = 0; i < 100 && Card()->IoRead(IsaCycle{0x2A1, false}, value) && !(value & 4); ++i)
+            Skip(1);
+        uint8_t status = 0xFF, length = 0;
+        Card()->IoRead(IsaCycle{0x2A3, false}, status);
+        Card()->IoRead(IsaCycle{0x2A3, false}, length);
+        while (length--)
+            Card()->IoRead(IsaCycle{0x2A3, false}, value);
+        return status;
+    }
+};
+
+TEST_F(TTDSprinterUltraGsMedia_Test, ATrackFromAStickReplaysExactly)
+{
+    PowerOn(true);
+    const std::vector<uint8_t> flac = ultragstest::MakeFlac(ultragstest::Tune(48000 * 5), 48000);
+    ScratchFolder folder("ttd-ultrags-stick");
+    folder.File("TUNE.FLA", std::string(flac.begin(), flac.end()));
+    MediaSource source;
+    const auto u8 = folder.Path().u8string();
+    source.path = std::string(u8.begin(), u8.end());
+    const MediaResult inserted = _context->pMediaManager->Insert("usb.ultrags", source);
+    ASSERT_TRUE(inserted.Ok()) << inserted.message;
+    Skip(85);   // the BIOS's reset pulse, the card's boot, the stick's enumeration
+    ASSERT_EQ(Call(ultragstest::kPath, {0, 'T', 'U', 'N', 'E', '.', 'F', 'L', 'A'}), 0);
+    ASSERT_EQ(Call(ultragstest::kOpen, {0, 0}), 0);
+    ASSERT_EQ(Call(ultragstest::kPlay, {0, 0, 0, 0}), 0);
+
+    StartRecording();
+    Record(8);
+    _ttd->StopRecording();
+    ASSERT_GE(_ttd->GetCheckpointCount(), 9u);
+    UltraGsMediaStatus status{};
+    Card()->GetMedia(status);
+    EXPECT_GT(status.decodedFrames, 2u);
+    EXPECT_GT(status.readBytes, 0u);
+    ExpectExactReplay(0, 8, "a FLAC from the stick");
+    ExpectExactReplay(5, 3, "a FLAC from the stick, from the middle");
+}

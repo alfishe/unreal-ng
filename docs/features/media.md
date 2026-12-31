@@ -41,6 +41,7 @@ common way to get a disk image rejected.
 | Profi | `fdd.a` … `fdd.d`, `tape`, `ide0.master`, `ide0.slave` (Profi IDE) |
 | ATM Turbo 2+ | `fdd.a` … `fdd.d`, `tape`, `ide0.master`, `ide0.slave` (ATM IDE) |
 | ZX-Evo | `fdd.a` … `fdd.d`, `tape`, `sd.zc` (`sd`), `ide0.master`, `ide0.slave` (NemoIDE) |
+| Sprinter with an Ultra GS card | its own `usb.ultrags` (`usb`) and `sd.ultrags` beside the machine's slots ([sprinter-slots.md](sprinter-slots.md#ultra-gs)) |
 | ZX Spectrum Next | `fdd.a` … `fdd.d`, `tape`, `sd.next0` (`sd`), `sd.next1`: the two SD sockets; `[NEXT] SdCard` is only the card put into an empty `sd.next0` at the power-on and at every reset |
 
 Every slot reports: id, kind, label, index, aliases, tags, whether it is removable and takes
@@ -410,6 +411,7 @@ will not see it).
 | Profi IDE hard disks (`ide0.*`) | FAT12 / FAT16 only | PQ-DOS 2023-09 boots from FAT16 and ignores a FAT32 partition (checked 2026-10-06) |
 | TS-Conf SD card (`sd.zc`) | FAT32 only | TS-BIOS and Wild Commander mount FAT32 |
 | ZX-Evo SD card, the other IDE boards, NeoGS SD, ZX Next | FAT16 (default) and FAT32 | their drivers read both |
+| Ultra GS USB / SD | FAT32 (default) and FAT16 | the card's FatFs reads both, FAT12 and exFAT images too |
 | CD-ROM drives | ISO 9660 | a composite there is always an ISO |
 
 Where an MBR is needed and where it must not be (an IDE disk on ZX-Evo vs. an SD card on TS-Conf) is in

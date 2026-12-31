@@ -2,7 +2,7 @@
 /*
  * The hardware around the vendored Ultra GS firmware code: what sw/picogus.cpp (the configuration ports),
  * ug_play.cpp (the core1 loop), ug_maintenance.cpp (settings save) and ug_psram.c (the PSRAM driver) do on the
- * RP2040, on virtual time and a plain array.
+ * RP2040, on virtual time and a plain array. The media player's hardware: ug_media_hal.inc.
  */
 #include "ultrags/ultragscard.h"
 
@@ -18,10 +18,11 @@
 #include "ug_psram.h"
 #include "ug_s4.h"
 #include "ug_storage.h"
+#include "um_player.h"
 #include "pico/stdlib.h"
 
 #define UG_STATE_MAGIC 0x53475355u /* "USGS" */
-#define UG_STATE_VERSION 1u
+#define UG_STATE_VERSION 2u
 #define UG_MODE 8u
 
 UG_THREAD_LOCAL ug_modules *ug_current;
@@ -39,6 +40,12 @@ typedef struct
     uint8_t controlActive, selector, stringIndex, rebootRequested;
     Settings flash; /* what the last SAVE left: a restart begins with it */
     int16_t fifo[ULTRAGS_FIFO_FRAMES * 2];
+    /* the media player's task and drives (ug_media_hal.inc) */
+    uint64_t mediaBusyUntil, mediaIdleUntil;
+    uint64_t diskSeenAt[ULTRAGS_MEDIA_UNITS]; /* when the firmware notices the medium, 0 = it has */
+    uint32_t diskSectors[ULTRAGS_MEDIA_UNITS];
+    uint32_t mediaStepUs; /* time used up inside the running step */
+    uint8_t mediaHeld;    /* a served request waits for mediaBusyUntil */
 } ug_hal_state;
 
 struct UltraGsCard
@@ -50,12 +57,13 @@ struct UltraGsCard
     ug_psram_t psram;
     uint8_t *memory;
     uint64_t dirty[ULTRAGS_PAGE_COUNT / 64];
+    UltraGsDisk disk[ULTRAGS_MEDIA_UNITS];
     ug_hal_state hal;
 };
 
 typedef struct
 {
-    uint32_t magic, version, halSize, settingsSize, configSize, storageSize, minimalSize, oplSize;
+    uint32_t magic, version, halSize, settingsSize, configSize, storageSize, minimalSize, oplSize, mediaSize;
 } ug_state_header;
 
 /* The current card, for the duration of one public call. */
@@ -141,7 +149,11 @@ static void ugDispatch(UltraGsCard *card)
     {
         bool idle = ug_minimal_idle();
         if (idle)
+        {
+            if (card->modules.media_fitted)
+                ug_storage_media_reset(); /* ug_save_prepare(): the write takes the decoder's memory */
             card->hal.flash = card->cfg.save_snapshot;
+        }
         ug_config_save_done(&card->cfg, idle);
     }
     ug_minimal_dispatch();
@@ -168,8 +180,11 @@ static void ugRenderQuantum(UltraGsCard *card)
     hal->framesRendered += ULTRAGS_QUANTUM_FRAMES;
 }
 
+static uint64_t ugMediaDue(const UltraGsCard *card);
+static void ugMediaStep(UltraGsCard *card);
+
 /* Quanta due at or before "now", dispatch steps on the grid points after the current time while there is work.
- * A quantum goes first when both fall on the same microsecond. */
+ * A quantum goes first when both fall on the same microsecond, a step of the media player second. */
 static void ugRun(UltraGsCard *card, uint64_t now)
 {
     ug_hal_state *hal = &card->hal;
@@ -180,13 +195,21 @@ static void ugRun(UltraGsCard *card, uint64_t now)
         uint64_t quantum = ugQuantumTime(hal->framesRendered);
         uint64_t step = (hal->timeUs / ULTRAGS_DISPATCH_US + 1) * ULTRAGS_DISPATCH_US;
         bool work = step <= now && (ug_minimal_work() || ug_config_busy(&card->cfg));
-        if (quantum <= now && (!work || quantum <= step))
+        uint64_t media = ugMediaDue(card);
+        if (media < hal->timeUs)
+            media = hal->timeUs;
+        if (quantum <= now && quantum <= media && (!work || quantum <= step))
         {
             if (quantum > hal->timeUs)
                 hal->timeUs = quantum;
             ugRenderQuantum(card);
             /* The firmware's loop dispatches right after refilling the audio. */
             ugDispatch(card);
+        }
+        else if (media <= now && (!work || media <= step))
+        {
+            hal->timeUs = media;
+            ugMediaStep(card);
         }
         else if (work)
         {
@@ -200,6 +223,12 @@ static void ugRun(UltraGsCard *card, uint64_t now)
 }
 
 /* endregion </Scheduler> */
+
+/* region <Media player> */
+
+#include "ug_media_hal.inc"
+
+/* endregion </Media player> */
 
 /* region <Firmware start> */
 
@@ -265,6 +294,7 @@ static void ugBoot(UltraGsCard *card)
     ug_storage_bind(&card->psram, card->config.sessionId + card->hal.resetCount);
     ug_storage_publish(ULTRAGS_PSRAM_BYTES, 0, 0);
     ugApplyVolumes(card);
+    ugMediaBoot(card);
 }
 
 UltraGsCard *UltraGsCreate(const UltraGsConfig *config, uint8_t *psram)
@@ -277,10 +307,11 @@ UltraGsCard *UltraGsCreate(const UltraGsConfig *config, uint8_t *psram)
     card->modules.storage = (struct ug_storage_state *)calloc(1, ug_storage_state_size());
     card->modules.minimal = (struct ug_minimal_state *)calloc(1, ug_minimal_state_size());
     card->modules.opl = (struct ug_opl_state *)calloc(1, ug_opl_state_size());
+    card->modules.media = (struct ug_media_state *)calloc(1, ug_media_state_size());
     card->modules.cfg = &card->cfg;
     card->modules.psram = &card->psram;
     card->memory = psram;
-    if (!card->modules.storage || !card->modules.minimal || !card->modules.opl)
+    if (!card->modules.storage || !card->modules.minimal || !card->modules.opl || !card->modules.media)
     {
         UltraGsDestroy(card);
         return NULL;
@@ -292,6 +323,7 @@ UltraGsCard *UltraGsCreate(const UltraGsConfig *config, uint8_t *psram)
         card->config.mainVolume = 100;
         card->config.oplVolume = 100;
     }
+    card->modules.media_fitted = !card->config.noMedia;
     ug_modules *previous = ugEnter(card);
     ugDefaultSettings(card);
     card->hal.flash = card->settings;
@@ -307,6 +339,7 @@ void UltraGsDestroy(UltraGsCard *card)
     free(card->modules.storage);
     free(card->modules.minimal);
     free(card->modules.opl);
+    free(card->modules.media);
     free(card);
 }
 
@@ -444,7 +477,7 @@ static uint8_t ugConfigRead(UltraGsCard *card, uint16_t port, bool peek)
         case CMD_OPLVOL:
             return card->settings.Volume.oplVol;
         case CMD_HWTYPE:
-            return PICOGUS_2;
+            return card->config.board == UltraGsBoardPicoMem ? PICO_BASED : PICOGUS_2;
         default:
             return 0xFF;
     }
@@ -576,7 +609,8 @@ static ug_state_header ugHeader(void)
                          (uint32_t)sizeof(ug_config),
                          (uint32_t)ug_storage_state_size(),
                          (uint32_t)ug_minimal_state_size(),
-                         (uint32_t)ug_opl_state_size()};
+                         (uint32_t)ug_opl_state_size(),
+                         (uint32_t)ug_media_state_size()};
     return h;
 }
 
@@ -584,7 +618,8 @@ size_t UltraGsStateSize(const UltraGsCard *card)
 {
     (void)card;
     ug_state_header h = ugHeader();
-    return sizeof(h) + (size_t)h.halSize + h.settingsSize + h.configSize + h.storageSize + h.minimalSize + h.oplSize;
+    return sizeof(h) + (size_t)h.halSize + h.settingsSize + h.configSize + h.storageSize + h.minimalSize + h.oplSize +
+           h.mediaSize;
 }
 
 size_t UltraGsSave(UltraGsCard *card, uint8_t *out, size_t size)
@@ -609,6 +644,8 @@ size_t UltraGsSave(UltraGsCard *card, uint8_t *out, size_t size)
     ug_minimal_state_save(out);
     out += h.minimalSize;
     ug_opl_state_save(out);
+    out += h.oplSize;
+    ug_media_state_save(out);
     ugLeave(previous);
     return need;
 }
@@ -632,6 +669,8 @@ bool UltraGsLoad(UltraGsCard *card, const uint8_t *in, size_t size)
     ug_minimal_state_load(in);
     in += h.minimalSize;
     ug_opl_state_load(in);
+    in += h.oplSize;
+    ug_media_state_load(in);
     ugLeave(previous);
     return true;
 }

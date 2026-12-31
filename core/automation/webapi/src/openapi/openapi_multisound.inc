@@ -32,9 +32,13 @@
         ug["summary"] = "Get the Sprinter ISA Ultra GS card";
         ug["tags"].append("Audio State");
         ug["description"] =
-            "available, cards[] {slot, ultra_gs (base, gs_alias, bulk_alias, mode, status, last_error, gs_status, "
+            "available, cards[] {slot, ultra_gs (base, gs_alias, bulk_alias, mode, board picogus | picomem, status, last_error, gs_status, "
             "gs_error, memory {pool_bytes, free_bytes, largest_free_bytes, objects, transfer_active}, music {state, "
-            "format, channels, order, song_length, row, speed, bpm}, voices_in_use, effects, music_volume, "
+            "format mod | s3m | mp3 | flac | pcm, channels, order, song_length, row, speed, bpm}, media {available, drives[] "
+            "{slot (the media slot: usb.ultrags, sd.ultrags), unit, connection, state, filesystem, sectors, changes}, "
+            "state, reason, track {format, source, title, artist, album, rate_hz, channels, bits, bitrate, position_ms, "
+            "duration_ms, bad_frames}, buffered_bytes, buffer_bytes, underruns, module_load {active, loaded_bytes, "
+            "total_bytes}, work {decoded_frames, decode_us, read_bytes, read_us, ...}}, voices_in_use, effects, music_volume, "
             "effects_volume, main_volume, frames_rendered)}";
         idParameter(ug);
         ug["responses"]["200"]["description"] = "The card's report";

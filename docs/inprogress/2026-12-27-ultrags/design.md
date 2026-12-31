@@ -101,7 +101,7 @@ OPL2 timers: 80 us and 320 us steps, as on the chip.
 | What | Size |
 |:--|:--|
 | Sample memory (PSRAM) | 8 MiB, accessed in chunks of up to 256 bytes |
-| Card state without PSRAM | 108 396 bytes (64-bit build), of which a 8192-frame output FIFO of the emulator is 32 KiB |
+| Card state without PSRAM | about 140 KB (64-bit build): a 8192-frame output FIFO of the emulator 32 KiB, the media player with its decoder and FatFs about 30 KB |
 | Code | about 6 000 lines of C, 2 100 of them the OPL core |
 | Voices | 32 lanes, each with two 256-byte sample cache lines |
 
@@ -113,6 +113,7 @@ OPL2 timers: 80 us and 320 us steps, as on the chip.
 - Time travel: the card state is part of the `SprinterIsa` blob, PSRAM is the region `ultrags.psram` (4 KiB dirty
   pages).
 - Reports: `ultrags` on CLI, Python, Lua, MCP, REST and WebSocket.
+- Storage of the card (USB, SD), MP3 and FLAC: [media.md](media.md).
 - A fixed session id replaces the firmware's random one.
 
 ## Building it in an FPGA core
@@ -145,7 +146,8 @@ the firmware catalogue, so `UGCFG` cannot switch to another PicoGUS mode.
 
 ## License
 
-The firmware code is GPL-2.0-or-later, `emu8950` is MIT. A core that includes the firmware code takes on the GPL.
+The firmware code is GPL-2.0-or-later (the MP3 transform is libmad's, the same license), `emu8950` is MIT, FatFs has
+its own BSD-like license. A core that includes the firmware code takes on the GPL.
 
 ## References
 

@@ -1937,7 +1937,7 @@ void PortDecoder_Sprinter::BeforeRelease()
     // Card rows leave the mixer while SoundManager exists (it goes before the decoder)
     for (int n = 0; n < SprinterIsaBus::kSlots; ++n)
         if (auto* card = dynamic_cast<sprinterisa::IsaUltraGsCard*>(_isaBus.Card(n)))
-            card->DetachAudio();
+            card->Detach();
     for (int n = 0; n < SprinterIsaBus::kSlots; ++n)
         if (auto* card = dynamic_cast<sprinterisa::IsaWildSoundCard*>(_isaBus.Card(n)))
             card->DetachAudio();
@@ -1961,7 +1961,9 @@ void PortDecoder_Sprinter::FitUltraGsCards()
     {
         const sprinterisa::SlotConfig& slot = _isaBus.Configured(n);
         if (static_cast<sprinterisa::CardKind>(slot.kind) == sprinterisa::CardKind::UltraGs)
-            _isaBus.Fit(n, std::make_unique<sprinterisa::IsaUltraGsCard>(_context, slot.base, slot.gsAlias != 0));
+            _isaBus.Fit(n, std::make_unique<sprinterisa::IsaUltraGsCard>(
+                                _context, slot.base, slot.gsAlias != 0,
+                                static_cast<sprinterisa::UltraGsBoardKind>(slot.board), slot.stockFirmware != 0));
     }
 }
 

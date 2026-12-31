@@ -148,6 +148,10 @@ bool ApplyToConfig(CONFIG& config, const Options& options, std::string& error)
             }
         }
         slot.kind = static_cast<uint8_t>(options.isaSlot[n]);
+        if (options.ultraGsBoard[n] >= 0)
+            slot.board = static_cast<uint8_t>(options.ultraGsBoard[n]);
+        if (options.ultraGsStock[n] >= 0)
+            slot.stockFirmware = static_cast<uint8_t>(options.ultraGsStock[n]);
         // A kind's own defaults where the configured values do not fit it (an INI written for an NE2000)
         uint16_t base = 0;
         if (options.isaSlot[n] == static_cast<int>(sprinterisa::CardKind::Modem) &&
@@ -168,10 +172,31 @@ bool IsaSlotFromString(const std::string& text, int slot, Options& options, std:
     if (text.empty())
         return true;
     sprinterisa::CardKind kind = sprinterisa::CardKind::None;
-    if (slot < 0 || slot > 1 || !sprinterisa::ParseKind(text, kind))
+    std::vector<std::string> parts(1);
+    for (const char c : text)
+    {
+        if (c == ':')
+            parts.emplace_back();
+        else
+            parts.back().push_back(c);
+    }
+    bool known = slot >= 0 && slot <= 1 && sprinterisa::ParseKind(parts[0], kind);
+    for (size_t i = 1; known && i < parts.size(); i++)
+    {
+        sprinterisa::UltraGsBoardKind board;
+        bool stock = false;
+        if (kind == sprinterisa::CardKind::UltraGs && sprinterisa::ParseUltraGsBoard(parts[i], board))
+            options.ultraGsBoard[slot] = static_cast<int>(board);
+        else if (kind == sprinterisa::CardKind::UltraGs && sprinterisa::ParseUltraGsFirmware(parts[i], stock))
+            options.ultraGsStock[slot] = stock ? 1 : 0;
+        else
+            known = false;
+    }
+    if (!known)
     {
         error = "isa_slot" + std::to_string(slot + 1) +
-                ": none | zxbus | ram | ne2000 | el3c509b | sprinteresp | modem | dual16552 | wildsound | ultrags";
+                ": none | zxbus | ram | ne2000 | el3c509b | sprinteresp | modem | dual16552 | wildsound | "
+                "ultrags[:picogus | :picomem][:media | :stock]";
         return false;
     }
     options.isaSlot[slot] = static_cast<int>(kind);

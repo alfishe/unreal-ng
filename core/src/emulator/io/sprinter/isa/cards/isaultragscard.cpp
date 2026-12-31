@@ -4,10 +4,13 @@
 #include <cstdio>
 #include <cstring>
 
+#include "common/unicodehelper.h"
 #include "debugger/ttd/ttdserializable.h"
 #include "emulator/cpu/core.h"
 #include "emulator/cpu/z80.h"
 #include "emulator/emulatorcontext.h"
+#include "emulator/media/mediamanager.h"
+#include "emulator/media/medium.h"
 #include "emulator/platform.h"
 #include "emulator/sound/soundmanager.h"
 
@@ -35,10 +38,25 @@ const char* MusicStateName(uint8_t state)
     static const char* const kNames[] = {"none", "playing", "paused", "ended", "failed"};
     return state < 5 ? kNames[state] : "unknown";
 }
+
+const char* MediaFormatName(uint8_t format)
+{
+    static const char* const kNames[] = {"", "MP3", "FLAC"};
+    return format < 3 ? kNames[format] : "unknown";
+}
+
+std::string FromCp866(const char* text, size_t size)
+{
+    std::string out;
+    for (size_t i = 0; i < size && text[i]; ++i)
+        UnicodeHelper::AppendUtf8(out, UnicodeHelper::FromCodePage(CodePage::Cp866, static_cast<uint8_t>(text[i])));
+    return out;
+}
 }  // namespace
 
-IsaUltraGsCard::IsaUltraGsCard(EmulatorContext* context, uint16_t base, bool gsAliases)
-    : _context(context), _base(base), _gsAliases(gsAliases), _psram(new uint8_t[ULTRAGS_PSRAM_BYTES]())
+IsaUltraGsCard::IsaUltraGsCard(EmulatorContext* context, uint16_t base, bool gsAliases, UltraGsBoardKind board,
+                               bool stockFirmware)
+    : _context(context), _base(base), _gsAliases(gsAliases), _psram(new uint8_t[ULTRAGS_PSRAM_BYTES]()), _board(board)
 {
     UltraGsConfig config{};
     config.basePort = base;
@@ -46,6 +64,8 @@ IsaUltraGsCard::IsaUltraGsCard(EmulatorContext* context, uint16_t base, bool gsA
     config.oplVolume = 100;
     config.gsAliases = gsAliases;
     config.sessionId = kSessionId;
+    config.board = board == UltraGsBoardKind::PicoMem ? UltraGsBoardPicoMem : UltraGsBoardPicoGus;
+    config.noMedia = stockFirmware;
     _card = UltraGsCreate(&config, _psram.get());
 
     UltraGsStatus status{};
@@ -58,20 +78,102 @@ IsaUltraGsCard::IsaUltraGsCard(EmulatorContext* context, uint16_t base, bool gsA
         _context->pSoundManager->attachSlotCard(this);
         _audioAttached = true;
     }
+
+    if (board == UltraGsBoardKind::PicoMem)
+        AddDrive(ULTRAGS_UNIT_SD, true);
+    else
+    {
+        AddDrive(0, false);
+        AddDrive(1, true);
+    }
 }
 
 IsaUltraGsCard::~IsaUltraGsCard()
 {
-    DetachAudio();
+    Detach();
     UltraGsDestroy(_card);
 }
 
-void IsaUltraGsCard::DetachAudio()
+void IsaUltraGsCard::Detach()
 {
+    // The media are parked with the manager until a card with these drives returns
+    if (_drivesRegistered && _context && _context->pMediaManager)
+        for (const auto& drive : _drives)
+            _context->pMediaManager->UnregisterSlot(drive->Descriptor().id);
+    _drivesRegistered = false;
     if (_audioAttached && _context && _context->pSoundManager)
         _context->pSoundManager->detachSlotCard(this);
     _audioAttached = false;
 }
+
+/// region <Drives>
+
+void IsaUltraGsCard::AddDrive(unsigned unit, bool sd)
+{
+    if (!UltraGsHasUnit(_card, unit))
+        return;   // the stock firmware
+    SlotDescriptor d;
+    const std::string id = sd ? "sd.ultrags" : "usb.ultrags";
+    MediaManager* manager = _context ? _context->pMediaManager : nullptr;
+    // A second Ultra GS in the machine: usb.ultrags2, sd.ultrags2
+    d.id = manager && manager->HasSlot(id) ? id + "2" : id;
+    d.kind = MediaKind::Block;
+    d.label = !sd ? "USB stick (Ultra GS)"
+              : unit == ULTRAGS_UNIT_SD ? "SD card (Ultra GS)"
+                                        : "SD card in a USB reader (Ultra GS)";
+    d.removable = true;
+    d.swapDelayMs = 500;
+    d.acceptsFolder = true;
+    d.defaultAccess = AccessMode::Session;   // the firmware has no write command
+    d.defaultFs = FatType::Fat32;
+    d.fsCompatibility = {FatType::Fat16, FatType::Fat32};   // FatFs with exFAT: FAT12 / 16 / 32 and exFAT images
+    d.hasCardDetect = true;
+    d.tags = {sd ? "sd" : "usb", "ultrags", "isa"};
+    if (!sd)
+        d.aliases = {"usb"};
+    d.guestName = sd ? "the Ultra GS card's SD drive (MP3, FLAC, MOD, S3M)" : "the Ultra GS card's USB drive (MP3, FLAC, MOD, S3M)";
+    _drives.push_back(std::make_unique<Drive>(*this, unit, std::move(d)));
+    if (manager)
+    {
+        manager->RegisterSlot(*_drives.back());
+        _drivesRegistered = true;
+    }
+}
+
+std::vector<std::string> IsaUltraGsCard::MediaSlotIds() const
+{
+    std::vector<std::string> ids;
+    for (const auto& drive : _drives)
+        ids.push_back(drive->Descriptor().id);
+    return ids;
+}
+
+void IsaUltraGsCard::Drive::Attach(Medium& medium)
+{
+    _device = medium.Block();
+    if (!_device)
+        return;
+    const UltraGsDisk disk{&Drive::Read, this};
+    const uint64_t sectors = std::min<uint64_t>(_device->SectorCount(), UINT32_MAX);
+    UltraGsSetDisk(_owner._card, _owner.NowUs(), _unit, &disk, static_cast<uint32_t>(sectors));
+}
+
+void IsaUltraGsCard::Drive::Detach()
+{
+    _device = nullptr;
+    UltraGsSetDisk(_owner._card, _owner.NowUs(), _unit, nullptr, 0);
+}
+
+bool IsaUltraGsCard::Drive::Read(void* context, uint32_t sector, uint8_t* out, unsigned count)
+{
+    IBlockDevice* device = static_cast<Drive*>(context)->_device;
+    for (unsigned i = 0; i < count; ++i)
+        if (!device || !device->ReadSector(static_cast<uint64_t>(sector) + i, out + i * ULTRAGS_SECTOR_BYTES))
+            return false;
+    return true;
+}
+
+/// endregion </Drives>
 
 /// region <Time>
 
@@ -344,14 +446,101 @@ void IsaUltraGsCard::LoadState(const uint8_t* src)
 
 /// endregion </TTD>
 
+std::string IsaUltraGsCard::MusicFormat(const UltraGsStatus& s) const
+{
+    if (s.musicKind == 2)
+        return s.isS3m ? "S3M" : "MOD";
+    if (s.musicKind == 1)
+        return "PCM";
+    UltraGsMediaStatus m{};
+    UltraGsGetMedia(_card, &m);
+    return m.bufferBytes ? MediaFormatName(m.format) : "PCM";   // MEDIA_* or the host's STREAM_*
+}
+
 std::string IsaUltraGsCard::SummaryNote() const
 {
     UltraGsStatus s{};
     GetStatus(s);
     std::string note = std::string(" -> Ultra GS (music ") + MusicStateName(s.musicState);
     if (s.musicState == 1 || s.musicState == 2)
-        note += std::string(": ") + (s.isS3m ? "S3M" : "MOD") + ", " + std::to_string(s.musicChannels) + " channels";
+        note += ": " + MusicFormat(s) + ", " + std::to_string(s.musicChannels) + " channels";
     return note + ")";
+}
+
+void IsaUltraGsCard::DescribeMedia(StateNode& card) const
+{
+    UltraGsMediaStatus m{};
+    UltraGsGetMedia(_card, &m);
+    StateNode media = StateNode::Object();
+    media["available"] = m.fitted;
+    if (!m.fitted)
+    {
+        media["description"] = "the stock firmware has no media player ([ISA] SlotNFirmware=MEDIA fits it)";
+        card["media"] = media;
+        return;
+    }
+    static const char* const kDriveStates[] = {"empty", "present", "mounted", "unreadable"};
+    static const char* const kFilesystems[] = {"", "fat12", "fat16", "fat32", "exfat"};
+    static const char* const kStates[] = {"idle", "ready", "playing", "paused", "ended", "failed", "buffering"};
+    static const char* const kReasons[] = {"",          "no medium",   "medium removed", "medium does not read",
+                                           "no filesystem", "not found", "not an MP3 or FLAC", "damaged",
+                                           "outside the limits", "not enough sample memory", "stopped", "busy"};
+    StateNode drives = StateNode::Array();
+    for (const auto& drive : _drives)
+    {
+        const auto& u = m.unit[drive->Unit()];
+        StateNode d = StateNode::Object();
+        d["slot"] = drive->Descriptor().id;
+        d["unit"] = static_cast<int>(drive->Unit());
+        d["connection"] = drive->Unit() == ULTRAGS_UNIT_SD ? "sd" : "usb";
+        d["state"] = u.state < 4 ? kDriveStates[u.state] : "unknown";
+        d["filesystem"] = u.filesystem < 5 ? kFilesystems[u.filesystem] : "unknown";
+        d["sectors"] = u.sectors;
+        d["changes"] = u.changes;
+        drives.push(d);
+    }
+    media["drives"] = drives;
+    media["state"] = m.state < 7 ? kStates[m.state] : "unknown";
+    media["reason"] = m.reason < 12 ? kReasons[m.reason] : "unknown";
+    if (m.open)
+    {
+        StateNode track = StateNode::Object();
+        std::string format = MediaFormatName(m.format);
+        std::transform(format.begin(), format.end(), format.begin(), [](unsigned char c) { return std::tolower(c); });
+        track["format"] = format;
+        track["source"] = m.fromHost ? "host" : "drive";
+        if (!m.fromHost)
+            track["unit"] = m.trackUnit;
+        track["title"] = FromCp866(m.text[0], sizeof(m.text[0]));
+        track["artist"] = FromCp866(m.text[1], sizeof(m.text[1]));
+        track["album"] = FromCp866(m.text[2], sizeof(m.text[2]));
+        track["rate_hz"] = m.rate;
+        track["channels"] = m.channels;
+        track["bits"] = m.bits;
+        track["bitrate"] = m.bitrate;
+        track["position_ms"] = m.positionMs;
+        track["duration_ms"] = m.durationMs;
+        track["bad_frames"] = m.badFrames;
+        media["track"] = track;
+    }
+    media["buffered_bytes"] = m.bufferedBytes;
+    media["buffer_bytes"] = m.bufferBytes;
+    media["underruns"] = m.underruns;
+    StateNode load = StateNode::Object();
+    load["active"] = m.loading;
+    load["loaded_bytes"] = m.loadedBytes;
+    load["total_bytes"] = m.loadBytes;
+    media["module_load"] = load;
+    StateNode work = StateNode::Object();
+    work["decoded_frames"] = m.decodedFrames;
+    work["decode_us"] = m.decodeUs;
+    work["decode_max_us"] = m.decodeMaxUs;
+    work["read_bytes"] = m.readBytes;
+    work["read_us"] = m.readUs;
+    work["read_max_us"] = m.readMaxUs;
+    work["read_retries"] = m.readRetries;
+    media["work"] = work;
+    card["media"] = media;
 }
 
 void IsaUltraGsCard::Describe(StateNode& out) const
@@ -360,11 +549,12 @@ void IsaUltraGsCard::Describe(StateNode& out) const
     GetStatus(s);
     StateNode card = StateNode::Object();
     card["card"] = "Ultra GS: PicoGUS firmware mode 8 (witchcraft2001/picogus, branch ultrags), 8 MiB sample memory, "
-                   "48 kHz, MOD / S3M and the General Sound music commands; docs/inprogress/2026-12-27-ultrags";
+                   "48 kHz, MOD / S3M, MP3 / FLAC from its USB / SD drives, the General Sound music commands; docs/inprogress/2026-12-27-ultrags";
     card["base"] = Hex(s.basePort, 3);
     card["gs_alias"] = s.gsAliases;
     card["bulk_alias"] = Hex(s.bulkAlias, 3);
     card["mode"] = s.mode;
+    card["board"] = _board == UltraGsBoardKind::PicoMem ? "picomem" : "picogus";
     card["status"] = Hex(s.status, 2);
     card["last_error"] = Hex(s.lastError, 2);
     card["gs_status"] = Hex(s.gsStatus, 2);
@@ -383,7 +573,9 @@ void IsaUltraGsCard::Describe(StateNode& out) const
 
     StateNode music = StateNode::Object();
     music["state"] = MusicStateName(s.musicState);
-    music["format"] = s.musicState == 0 ? "" : (s.isS3m ? "s3m" : "mod");
+    std::string format = s.musicState == 0 ? "" : MusicFormat(s);
+    std::transform(format.begin(), format.end(), format.begin(), [](unsigned char c) { return std::tolower(c); });
+    music["format"] = format;
     music["channels"] = s.musicChannels;
     music["order"] = s.trackOrder;
     music["song_length"] = s.songLength;
@@ -391,6 +583,7 @@ void IsaUltraGsCard::Describe(StateNode& out) const
     music["speed"] = s.trackSpeed;
     music["bpm"] = s.trackBpm;
     card["music"] = music;
+    DescribeMedia(card);
 
     card["voices_in_use"] = s.voicesInUse;
     card["effects"] = s.effectCount;

@@ -3,10 +3,15 @@
 - Upstream: `witchcraft2001/picogus` (PicoGUS firmware with the UltraGS mode), commit
   `7bc87e969f6b81fce72e098338b93c07b6414f9b`.
 - Vendored: the portable files of `sw/ultrags/`, `sw/multifw/ug_catalog.[ch]`, the emu8950 OPL core of `sw/opl/`,
-  `sw/system/flash_settings.h`, `common/picogus.h`, `common/ultrags_protocol.h`. Paths under `upstream/` are the
+  `sw/system/flash_settings.h`, `common/picogus.h`, `common/ultrags_protocol.h`; for the media player `sw/fatfs/source/`
+  (`ff.[ch]`, `ffunicode.c`, `diskio.h`). Paths under `upstream/` are the
   upstream paths (the sources include each other relatively).
+- **The media player** (`sw/ultrags/media/`, the `UG_MEDIA` parts of `ug_storage.c` / `ug_store.c`, the `MEDIA_*` part of the
+  wire schema) is an addition on top of that commit, written for this emulator and the real card in 2026-12 and not
+  published upstream yet: MP3 (libmad's transform), FLAC (own, RFC 9639), FatFs glue, commands `#60`-`#6C`.
 - Not vendored: the RP2040 side (`ug_play.cpp`, `ug_maintenance.cpp`, `ug_audio`, `ug_psram.c`, `ug_hwmap`, PIO,
-  handshake, diagnostics). `src/ultragscard.c` replaces it, mirroring the relevant parts of `sw/picogus.cpp`.
+  handshake, diagnostics; of the media player `um_board.c`, `um_usb.c`, `um_sd*.c`). `src/ultragscard.c` and
+  `src/ug_media_hal.inc` replace it, mirroring the relevant parts of `sw/picogus.cpp`.
 
 ## Layout
 
@@ -29,6 +34,7 @@ names redirect the unchanged upstream code to the current card's struct:
 | `ug_storage.c` + `ug_legacy.inc` | `src/ug_storage_state.h` | `src/ug_storage_port.inc` |
 | `ug_minimal.c` | `src/ug_minimal_state.h` | `src/ug_minimal_port.inc` |
 | `ug_opl.c` | `src/ug_opl_state.h` | `src/ug_opl_port.inc` |
+| `media/um_player.c` (the player, the decoder's memory), `ff.c` (FatFs's work area) | `src/ug_media_state.h`, `src/ug_ff_state.h` | `src/ug_media_port.inc` |
 | `ug_config.c` (`ug_cfg`) | `src/ug_current.h` | `src/ultragscard.c` |
 
 - The current card is a thread-local pointer (`ug_current`) set by every public call.
@@ -46,6 +52,11 @@ One change is a warning fix, not state: `emu8950.c` undefines `min` / `max` befo
 Windows CRT headers have both (MSVC C4005). `ug_opl.c` initialises the command it pops, because MinGW gcc does
 not see that the pop cannot fail once `assert` is compiled out (-Wmaybe-uninitialized).
 
+Changes for the media player besides its state: it is switched off at run time (`ug_current->media_fitted`, the stock
+firmware) in two places of `ug_storage.c`; `ff.h` does not pull in `<windows.h>`; the tables of `ffunicode.c` for other
+code pages than 866 are cut (2 MB of text), which the patch does not list. The
+FatFs files have LF line ends here (CRLF upstream): convert them before applying the patch.
+
 ## Re-vendoring
 
 1. Copy the files listed above from the new commit into `upstream/`.
@@ -61,6 +72,8 @@ A saved state is a raw copy of the state structs (pointers cleared, rebound on l
 `sw/ultrags/`, `sw/multifw/` and `common/ultrags_protocol.h` carry `SPDX: GPL-2.0-or-later`; `emu8950.c` carries
 `SPDX: MIT` (Mitsutaka Okazaki). Exceptions, files without a full license statement:
 
+- `sw/ultrags/media/mad/`: libmad 0.15.1b, GPL-2.0-or-later (`COPYING`, `COPYRIGHT`, `CREDITS` beside it).
+- `sw/fatfs/`: FatFs, its own BSD-like license (`LICENSE.txt`).
 - `sw/system/flash_settings.h`: GPL-2.0-or-later text, no SPDX line.
 - `common/picogus.h`: no license header.
 - `sw/opl/emu8950.h`: no header (belongs to the MIT emu8950).

@@ -175,7 +175,7 @@ Write I/O bases as `0x300` or `300h`: a `#` starts a comment in the INI file.
 | `MODEM` | ISA Hayes modem (16550A) | `SlotNBase` = `0x3F8` \| `0x2F8` \| `0x3E8` \| `0x2E8`; `SlotNIrq` = 2 \| 3 \| 4 \| 5 \| 7; `SlotNPeer` = `MODEM` |
 | `DUAL16552` | SprinterSerial: COM1 `#3F8` + COM2 `#2F8` | `SlotNPeer` / `SlotNPeerB` (COM1 / COM2 line); `SlotNIrq` = 3 \| 2 \| 0 (J5); `SlotNIrqB` = 4 \| 2 \| 0 (J6); `SlotNDecode` = `FULL` \| `PARTIAL` |
 | `WILDSOUND` | Robus's Wild Sound: two AY chips and an XM player (I/O `#000` / `#001`, no IRQ) | - |
-| `ULTRAGS` | Ultra GS: PicoGUS / PicoMEM in firmware mode 8, a General Sound compatible card that plays MOD (1-32 channels, MOD15) and S3M itself (32 ports, no IRQ) | `SlotNBase` = `0x2A0` (default), `0x200`..`0x3E0` step `0x20` except `0x380`; `SlotNGsAlias` = 0 \| 1 (also answer on `#B3` / `#BB`) |
+| `ULTRAGS` | Ultra GS: PicoGUS / PicoMEM in firmware mode 8, a General Sound compatible card that plays MOD (1-32 channels, MOD15) and S3M itself (32 ports, no IRQ) | `SlotNBase` = `0x2A0` (default), `0x200`..`0x3E0` step `0x20` except `0x380`; `SlotNGsAlias` = 0 \| 1 (also answer on `#B3` / `#BB`), `SlotNBoard` = `PICOGUS` \| `PICOMEM`, `SlotNFirmware` = `MEDIA` \| `STOCK` |
 
 NE2000 in slot 2 (the shipped setting):
 
@@ -266,6 +266,12 @@ code to a General Sound need `gs` or `neogs`). The emulator runs the card's own 
 Slot1=ULTRAGS
 Slot1GsAlias=1                       ; also answer on #B3 / #BB, for programs written for a General Sound
 ```
+
+**Its own USB stick and SD card.** The firmware plays MP3 and FLAC and loads modules from media in the card's drives:
+`usb.ultrags` and `sd.ultrags` in the media panel and in every `media` command (an image, FAT or exFAT, or a host
+folder). `Slot1Board=PICOMEM` is the board with a microSD socket (`sd.ultrags` only), the default `PICOGUS` the one with a
+USB port. This part of the firmware is new and published in a fork only (alfishe/picogus, branch `feat/ultrags-media`); `Slot1Firmware=STOCK` is the
+card without it. Commands and timing: [media.md](../inprogress/2026-12-27-ultrags/media.md).
 
 It takes the place of the adapter and its NeoGS: leave out the `isa.1` lines of `[SLOTS]`. `Slot2=ULTRAGS` beside a
 NeoGS works too and is meant for comparing the two; see [which card goes in which

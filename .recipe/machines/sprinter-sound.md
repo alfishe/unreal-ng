@@ -187,3 +187,19 @@ tools/machines/sprinter/patefon/patefon-run.py --base http://localhost:8090 --di
 By hand: `POST /start {"model":"SPRINTER","sprinter":{"isa_slot1":"ultrags"}}`, the disk on `ide0.master`, reset,
 900 frames to Patefon's window, `enter` plays the first entry; `GET /state/audio/ultrags` shows order / row, the
 capture source is `ug`. Arrow keys do not reach Patefon's list: use its buttons with the mouse.
+
+### Its USB stick and SD card (MP3, FLAC)
+
+The card has media slots of its own: `usb.ultrags` and `sd.ultrags` (`"isa_slot1":"ultrags:picomem"`: `sd.ultrags` only,
+`"ultrags:stock"`: none). An image (FAT12 / 16 / 32, exFAT) or a host folder:
+
+```bash
+curl -s -X POST $B/$ID/media/usb.ultrags/insert -H 'Content-Type: application/json' -d '{"path":"/path/to/music"}'
+curl -s $B/$ID/state/audio/ultrags | jq '.cards[0].ultra_gs.media'
+# drives[0].state "present" about 0.7 s later (1 s after a card reset); "mounted" after the first command that reads it
+```
+
+Playing takes a program that knows the commands `#60`-`#6C`
+([media.md](../../docs/inprogress/2026-12-27-ultrags/media.md)); none exists yet. By hand, one ISA cycle at a time:
+`POST $B/$ID/control/isa {"action":"io_write","slot":1,"address":"#2A3","value":...}` sends a request (opcode, length,
+payload), bit 2 of `io_read #2A1` says that the reply is ready, `io_read #2A3` takes it.

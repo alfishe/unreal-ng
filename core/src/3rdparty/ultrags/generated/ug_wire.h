@@ -14,6 +14,12 @@
 #endif
 
 /* limits */
+#define UG_MEDIA_FEATURE 0x4000
+#define UG_MEDIA_VERSION 1
+#define UG_MEDIA_UNITS 5
+#define UG_MEDIA_PATH_MAX 0xFF
+#define UG_MEDIA_FEED_MIN 0x8000
+#define UG_OP_MEDIA_MS 0x3A98
 #define UG_ADLIB_OPL2_FEATURE 0x2000
 #define UG_MOD_F00_POLICY_FEATURE 0x1000
 #define UG_MOD_LOOP 1
@@ -103,6 +109,7 @@
 #define UG_ERR_BAD_REGISTER 0x14
 #define UG_ERR_CANCELLED 0x15
 #define UG_ERR_INTERNAL 0x16
+#define UG_ERR_MEDIA 0x17
 
 /* object kinds / states */
 #define UG_KIND_BLOB 0
@@ -111,6 +118,7 @@
 #define UG_KIND_MOD 3
 #define UG_KIND_PCM_STREAM 4
 #define UG_KIND_S3M 5
+#define UG_KIND_MEDIA_STREAM 6
 #define UG_STATE_UPLOADING 0
 #define UG_STATE_READY 1
 #define UG_STATE_INVALID 2
@@ -152,6 +160,19 @@
 #define UG_CFG_SEL_FW_BOOT_RESULT 0xE5
 
 /* EXT opcodes */
+#define UG_OP_MEDIA_INFO 0x60
+#define UG_OP_MEDIA_VOLUME 0x61
+#define UG_OP_MEDIA_PATH 0x62
+#define UG_OP_MEDIA_DIR 0x63
+#define UG_OP_MEDIA_OPEN 0x64
+#define UG_OP_MEDIA_PLAY 0x65
+#define UG_OP_MEDIA_SEEK 0x66
+#define UG_OP_MEDIA_STATE 0x67
+#define UG_OP_MEDIA_TEXT 0x68
+#define UG_OP_MEDIA_LOAD 0x69
+#define UG_OP_MEDIA_CLOSE 0x6A
+#define UG_OP_MEDIA_FEED 0x6B
+#define UG_OP_MEDIA_STATS 0x6C
 #define UG_OP_STREAM_CLOSE 0x49
 #define UG_OP_STREAM_EOF 0x48
 #define UG_OP_STREAM_FEED 0x47
@@ -259,6 +280,32 @@
 #define UG_MAX_FRAME 0x86
 
 /* per-opcode payload lengths: _LEN=FAST, _VLEN=VERIFIED */
+#define UG_OP_MEDIA_INFO_REQ_LEN 0
+#define UG_OP_MEDIA_INFO_RESP_LEN 0x12
+#define UG_OP_MEDIA_VOLUME_REQ_LEN 1
+#define UG_OP_MEDIA_VOLUME_RESP_LEN 0x28
+#define UG_OP_MEDIA_PATH_REQ_LEN 1
+#define UG_OP_MEDIA_PATH_RESP_LEN 1
+#define UG_OP_MEDIA_DIR_REQ_LEN 3
+#define UG_OP_MEDIA_DIR_RESP_LEN 4
+#define UG_OP_MEDIA_OPEN_REQ_LEN 2
+#define UG_OP_MEDIA_OPEN_RESP_LEN 0x18
+#define UG_OP_MEDIA_PLAY_REQ_LEN 4
+#define UG_OP_MEDIA_PLAY_RESP_LEN 2
+#define UG_OP_MEDIA_SEEK_REQ_LEN 4
+#define UG_OP_MEDIA_SEEK_RESP_LEN 0
+#define UG_OP_MEDIA_STATE_REQ_LEN 0
+#define UG_OP_MEDIA_STATE_RESP_LEN 0x30
+#define UG_OP_MEDIA_TEXT_REQ_LEN 2
+#define UG_OP_MEDIA_TEXT_RESP_LEN 1
+#define UG_OP_MEDIA_LOAD_REQ_LEN 2
+#define UG_OP_MEDIA_LOAD_RESP_LEN 6
+#define UG_OP_MEDIA_CLOSE_REQ_LEN 0
+#define UG_OP_MEDIA_CLOSE_RESP_LEN 0
+#define UG_OP_MEDIA_FEED_REQ_LEN 4
+#define UG_OP_MEDIA_FEED_RESP_LEN 2
+#define UG_OP_MEDIA_STATS_REQ_LEN 0
+#define UG_OP_MEDIA_STATS_RESP_LEN 0x30
 #define UG_OP_STREAM_CLOSE_REQ_LEN 2
 #define UG_OP_STREAM_CLOSE_RESP_LEN 0
 #define UG_OP_STREAM_EOF_REQ_LEN 2
@@ -1045,6 +1092,209 @@ typedef struct {
     uint32_t catalog_crc32;
 } ug_fw_catalog_t;
 UG_STATIC_ASSERT(sizeof(ug_fw_catalog_t) == 148, "ug_fw_catalog_t size");
+
+#define UG_MEDIA_INFO_LEN 0x12
+typedef struct {
+#define UG_MEDIA_INFO_VERSION_OFF 0
+    uint8_t version;
+#define UG_MEDIA_INFO_UNITS_OFF 1
+    uint8_t units;
+#define UG_MEDIA_INFO_FORMATS_OFF 2
+    uint8_t formats;
+#define UG_MEDIA_INFO_PORTS_OFF 3
+    uint8_t ports;
+#define UG_MEDIA_INFO_CHANGE_OFF 4
+    uint16_t change;
+#define UG_MEDIA_INFO_KINDS_OFF 6
+    uint8_t kinds[6];
+#define UG_MEDIA_INFO_STATES_OFF 0xC
+    uint8_t states[6];
+} ug_media_info_t;
+UG_STATIC_ASSERT(sizeof(ug_media_info_t) == 18, "ug_media_info_t size");
+
+#define UG_MEDIA_VOLUME_LEN 0x28
+typedef struct {
+#define UG_MEDIA_VOLUME_UNIT_OFF 0
+    uint8_t unit;
+#define UG_MEDIA_VOLUME_KIND_OFF 1
+    uint8_t kind;
+#define UG_MEDIA_VOLUME_STATE_OFF 2
+    uint8_t state;
+#define UG_MEDIA_VOLUME_FILESYSTEM_OFF 3
+    uint8_t filesystem;
+#define UG_MEDIA_VOLUME_CHANGE_OFF 4
+    uint16_t change;
+#define UG_MEDIA_VOLUME_SECTORS_OFF 6
+    uint32_t sectors;
+#define UG_MEDIA_VOLUME_SERIAL_OFF 0xA
+    uint32_t serial;
+#define UG_MEDIA_VOLUME_LABEL_OFF 0xE
+    uint8_t label[24];
+#define UG_MEDIA_VOLUME_REASON_OFF 0x26
+    uint8_t reason;
+#define UG_MEDIA_VOLUME_RESERVED_OFF 0x27
+    uint8_t reserved;
+} ug_media_volume_t;
+UG_STATIC_ASSERT(sizeof(ug_media_volume_t) == 40, "ug_media_volume_t size");
+
+#define UG_MEDIA_DIR_REQ_LEN 3
+typedef struct {
+#define UG_MEDIA_DIR_REQ_UNIT_OFF 0
+    uint8_t unit;
+#define UG_MEDIA_DIR_REQ_FIRST_OFF 1
+    uint16_t first;
+} ug_media_dir_req_t;
+UG_STATIC_ASSERT(sizeof(ug_media_dir_req_t) == 3, "ug_media_dir_req_t size");
+
+#define UG_MEDIA_DIR_HEADER_LEN 4
+typedef struct {
+#define UG_MEDIA_DIR_HEADER_NEXT_OFF 0
+    uint16_t next;
+#define UG_MEDIA_DIR_HEADER_COUNT_OFF 2
+    uint8_t count;
+#define UG_MEDIA_DIR_HEADER_END_OFF 3
+    uint8_t end;
+} ug_media_dir_header_t;
+UG_STATIC_ASSERT(sizeof(ug_media_dir_header_t) == 4, "ug_media_dir_header_t size");
+
+#define UG_MEDIA_ENTRY_LEN 0xB
+typedef struct {
+#define UG_MEDIA_ENTRY_SIZE_OFF 0
+    uint32_t size;
+#define UG_MEDIA_ENTRY_DATE_OFF 4
+    uint16_t date;
+#define UG_MEDIA_ENTRY_TIME_OFF 6
+    uint16_t time;
+#define UG_MEDIA_ENTRY_ATTR_OFF 8
+    uint8_t attr;
+#define UG_MEDIA_ENTRY_NAME_LENGTH_OFF 9
+    uint8_t name_length;
+#define UG_MEDIA_ENTRY_ALT_LENGTH_OFF 0xA
+    uint8_t alt_length;
+} ug_media_entry_t;
+UG_STATIC_ASSERT(sizeof(ug_media_entry_t) == 11, "ug_media_entry_t size");
+
+#define UG_MEDIA_OPEN_REQ_LEN 2
+typedef struct {
+#define UG_MEDIA_OPEN_REQ_UNIT_OFF 0
+    uint8_t unit;
+#define UG_MEDIA_OPEN_REQ_FLAGS_OFF 1
+    uint8_t flags;
+} ug_media_open_req_t;
+UG_STATIC_ASSERT(sizeof(ug_media_open_req_t) == 2, "ug_media_open_req_t size");
+
+#define UG_MEDIA_TRACK_LEN 0x18
+typedef struct {
+#define UG_MEDIA_TRACK_FORMAT_OFF 0
+    uint8_t format;
+#define UG_MEDIA_TRACK_CHANNELS_OFF 1
+    uint8_t channels;
+#define UG_MEDIA_TRACK_BITS_OFF 2
+    uint8_t bits;
+#define UG_MEDIA_TRACK_FLAGS_OFF 3
+    uint8_t flags;
+#define UG_MEDIA_TRACK_RATE_OFF 4
+    uint32_t rate;
+#define UG_MEDIA_TRACK_DURATION_MS_OFF 8
+    uint32_t duration_ms;
+#define UG_MEDIA_TRACK_BITRATE_OFF 0xC
+    uint32_t bitrate;
+#define UG_MEDIA_TRACK_FILE_SIZE_OFF 0x10
+    uint32_t file_size;
+#define UG_MEDIA_TRACK_RESERVED_OFF 0x14
+    uint32_t reserved;
+} ug_media_track_t;
+UG_STATIC_ASSERT(sizeof(ug_media_track_t) == 24, "ug_media_track_t size");
+
+#define UG_MEDIA_STATE_LEN 0x30
+typedef struct {
+#define UG_MEDIA_STATE_STATE_OFF 0
+    uint8_t state;
+#define UG_MEDIA_STATE_REASON_OFF 1
+    uint8_t reason;
+#define UG_MEDIA_STATE_FORMAT_OFF 2
+    uint8_t format;
+#define UG_MEDIA_STATE_CHANNELS_OFF 3
+    uint8_t channels;
+#define UG_MEDIA_STATE_BITS_OFF 4
+    uint8_t bits;
+#define UG_MEDIA_STATE_UNIT_OFF 5
+    uint8_t unit;
+#define UG_MEDIA_STATE_PLAY_ID_OFF 6
+    uint16_t play_id;
+#define UG_MEDIA_STATE_RATE_OFF 8
+    uint32_t rate;
+#define UG_MEDIA_STATE_POSITION_MS_OFF 0xC
+    uint32_t position_ms;
+#define UG_MEDIA_STATE_DURATION_MS_OFF 0x10
+    uint32_t duration_ms;
+#define UG_MEDIA_STATE_BITRATE_OFF 0x14
+    uint32_t bitrate;
+#define UG_MEDIA_STATE_FILL_OFF 0x18
+    uint32_t fill;
+#define UG_MEDIA_STATE_BUFFER_OFF 0x1C
+    uint32_t buffer;
+#define UG_MEDIA_STATE_UNDERRUNS_OFF 0x20
+    uint32_t underruns;
+#define UG_MEDIA_STATE_BAD_FRAMES_OFF 0x24
+    uint32_t bad_frames;
+#define UG_MEDIA_STATE_CHANGE_OFF 0x28
+    uint16_t change;
+#define UG_MEDIA_STATE_FLAGS_OFF 0x2A
+    uint8_t flags;
+#define UG_MEDIA_STATE_REQUEST_OFF 0x2B
+    uint8_t request;
+#define UG_MEDIA_STATE_LOADED_OFF 0x2C
+    uint32_t loaded;
+} ug_media_state_t;
+UG_STATIC_ASSERT(sizeof(ug_media_state_t) == 48, "ug_media_state_t size");
+
+#define UG_MEDIA_LOAD_REQ_LEN 2
+typedef struct {
+#define UG_MEDIA_LOAD_REQ_UNIT_OFF 0
+    uint8_t unit;
+#define UG_MEDIA_LOAD_REQ_KIND_OFF 1
+    uint8_t kind;
+} ug_media_load_req_t;
+UG_STATIC_ASSERT(sizeof(ug_media_load_req_t) == 2, "ug_media_load_req_t size");
+
+#define UG_MEDIA_LOAD_RESP_LEN 6
+typedef struct {
+#define UG_MEDIA_LOAD_RESP_HANDLE_OFF 0
+    uint16_t handle;
+#define UG_MEDIA_LOAD_RESP_SIZE_OFF 2
+    uint32_t size;
+} ug_media_load_resp_t;
+UG_STATIC_ASSERT(sizeof(ug_media_load_resp_t) == 6, "ug_media_load_resp_t size");
+
+#define UG_MEDIA_STATS_LEN 0x30
+typedef struct {
+#define UG_MEDIA_STATS_DECODE_US_OFF 0
+    uint32_t decode_us;
+#define UG_MEDIA_STATS_DECODE_MAX_US_OFF 4
+    uint32_t decode_max_us;
+#define UG_MEDIA_STATS_DECODE_FRAMES_OFF 8
+    uint32_t decode_frames;
+#define UG_MEDIA_STATS_READ_BYTES_OFF 0xC
+    uint32_t read_bytes;
+#define UG_MEDIA_STATS_READ_US_OFF 0x10
+    uint32_t read_us;
+#define UG_MEDIA_STATS_READ_MAX_US_OFF 0x14
+    uint32_t read_max_us;
+#define UG_MEDIA_STATS_RETRIES_OFF 0x18
+    uint32_t retries;
+#define UG_MEDIA_STATS_SLICE_MAX_US_OFF 0x1C
+    uint32_t slice_max_us;
+#define UG_MEDIA_STATS_STACK_FREE_OFF 0x20
+    uint32_t stack_free;
+#define UG_MEDIA_STATS_SD_LATE_OFF 0x24
+    uint32_t sd_late;
+#define UG_MEDIA_STATS_USB_EVENTS_OFF 0x28
+    uint32_t usb_events;
+#define UG_MEDIA_STATS_RESERVED_OFF 0x2C
+    uint32_t reserved;
+} ug_media_stats_t;
+UG_STATIC_ASSERT(sizeof(ug_media_stats_t) == 48, "ug_media_stats_t size");
 
 #define UG_PAGE_REQ_LEN 0x10
 typedef struct {

@@ -24,6 +24,13 @@ add_library(ultrags STATIC
     upstream/sw/ultrags/ug_store.c
     upstream/sw/ultrags/ug_stream.c
     upstream/sw/ultrags/ug_tracker.c
+    upstream/sw/ultrags/media/um_flac.c
+    upstream/sw/ultrags/media/um_mp3.c
+    upstream/sw/ultrags/media/um_player.c
+    upstream/sw/ultrags/media/um_source.c
+    upstream/sw/ultrags/media/um_text.c
+    upstream/sw/fatfs/source/ff.c
+    upstream/sw/fatfs/source/ffunicode.c
     upstream/sw/opl/emu8950.c
     upstream/sw/opl/slot_render.cpp
 )
@@ -42,11 +49,15 @@ target_include_directories(ultrags PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/generated
     ${ULTRAGS_UPSTREAM}
     ${ULTRAGS_UPSTREAM}/ultrags
+    ${ULTRAGS_UPSTREAM}/ultrags/media
+    ${ULTRAGS_UPSTREAM}/fatfs/source
     ${CMAKE_CURRENT_SOURCE_DIR}/upstream/common
 )
 # The emu8950 profile of the upstream UltraGS build (sw/CMakeLists.txt)
 target_compile_definitions(ultrags PRIVATE
     UG_ADLIB=1
+    UG_MEDIA=1
+    UG_MEDIA_FF=1
     UG_BUILD_ID="7bc87e969f6b81fc"
     USE_EMU8950_OPL=1
     EMU8950_ASM=1
@@ -78,4 +89,9 @@ else()
     # emu8950 wants the anonymous struct member of OPL_SLOT
     set_source_files_properties(upstream/sw/opl/emu8950.c upstream/sw/ultrags/ug_opl.c
         PROPERTIES COMPILE_OPTIONS "-fms-extensions")
+    # Damaged files may overflow a sum: defined, wrong sound for one frame (as the upstream build)
+    # (um_mp3.c includes libmad's sources, which compare int with unsigned int)
+    set_source_files_properties(upstream/sw/ultrags/media/um_flac.c PROPERTIES COMPILE_OPTIONS "-fwrapv")
+    set_source_files_properties(upstream/sw/ultrags/media/um_mp3.c
+        PROPERTIES COMPILE_OPTIONS "-fwrapv;-Wno-sign-compare")
 endif()

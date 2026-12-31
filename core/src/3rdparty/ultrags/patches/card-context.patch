@@ -1,3 +1,43 @@
+--- a/sw/fatfs/source/ff.c
++++ b/sw/fatfs/source/ff.c
+@@ -22,6 +22,7 @@
+ #include <string.h>
+ #include "ff.h"			/* Declarations of FatFs API */
+ #include "diskio.h"		/* Declarations of device I/O functions */
++#include "ug_ff_state.h"	/* FatFs, Fsid, DirBuf and LfnBuf are per card */
+ 
+ 
+ /*--------------------------------------------------------------------------
+@@ -462,8 +463,6 @@
+ #if FF_VOLUMES < 1 || FF_VOLUMES > 10
+ #error Wrong FF_VOLUMES setting
+ #endif
+-static FATFS *FatFs[FF_VOLUMES];	/* Pointer to the filesystem objects (logical drives) */
+-static WORD Fsid;					/* Filesystem mount ID */
+ 
+ #if FF_FS_RPATH != 0
+ static BYTE CurrVol;				/* Current drive number set by f_chdrive() */
+@@ -520,9 +519,7 @@
+ 
+ #if FF_USE_LFN == 1		/* LFN enabled with static working buffer */
+ #if FF_FS_EXFAT
+-static BYTE	DirBuf[MAXDIRB(FF_MAX_LFN)];	/* Directory entry block scratchpad buffer */
+ #endif
+-static WCHAR LfnBuf[FF_MAX_LFN + 1];		/* LFN working buffer */
+ #define DEF_NAMBUF
+ #define INIT_NAMBUF(fs)
+ #define FREE_NAMBUF()
+--- a/sw/fatfs/source/ff.h
++++ b/sw/fatfs/source/ff.h
+@@ -42,7 +42,7 @@
+ 
+ /* Integer types used for FatFs API */
+ 
+-#if defined(_WIN32)		/* Windows VC++ (for development only) */
++#if defined(_WIN32) && !defined(UG_MEDIA_FF)		/* Windows VC++ (for development only) */
+ #define FF_INTDEF 2
+ #include <windows.h>
+ typedef unsigned __int64 QWORD;
 --- a/sw/opl/emu8950.c
 +++ b/sw/opl/emu8950.c
 @@ -8,6 +8,7 @@
@@ -8,7 +48,17 @@
  #include <math.h>
  #include <stdio.h>
  #include <stdlib.h>
-@@ -1774,15 +1775,15 @@
+@@ -210,6 +211,9 @@
+ #endif
+ static int32_t rks_table[2][32][2];
+ 
++// unreal-ng: MSVC's and MinGW's <stdlib.h> define both already (warning C4005)
++#undef min
++#undef max
+ #define min(i, j) (((i) < (j)) ? (i) : (j))
+ #define max(i, j) (((i) > (j)) ? (i) : (j))
+ 
+@@ -1774,15 +1778,15 @@
      // kind of a nit pick, but so cheap - saves a bug every 24 hours due to an optimization
      // (we require that incrementing eg_counter is never zero during the rendering loop)
      opl->eg_counter = (opl->eg_counter & 0x3fffffffu) | 0x80000000u;
@@ -27,6 +77,32 @@
  
      opl->mod_buffer = mod_buffer;
      opl->buffer = buffer;
+--- a/sw/ultrags/media/um_player.c
++++ b/sw/ultrags/media/um_player.c
+@@ -7,7 +7,6 @@
+ #include "ultrags_protocol.h"
+ #include <string.h>
+ 
+-um_player ug_media;
+ #define P ug_media
+ #define PCM_RING_DEFAULT (512u*1024u)
+ 
+@@ -412,3 +411,4 @@
+     P.in_task=false;
+     return more;
+ }
++#include "ug_media_port.inc"
+--- a/sw/ultrags/media/um_player.h
++++ b/sw/ultrags/media/um_player.h
+@@ -87,7 +87,7 @@
+     uint8_t copy[512] __attribute__((aligned(4)));
+ } um_player;
+ 
+-extern um_player ug_media;          /* one card: one player */
++#include "ug_media_state.h" /* ug_media is per card */
+ 
+ /* --- called by the card --- */
+ void um_player_init(void *decoder_memory);
 --- a/sw/ultrags/ug_config.c
 +++ b/sw/ultrags/ug_config.c
 @@ -7,7 +7,6 @@
@@ -501,6 +577,15 @@
  bool ug_opl_enqueue(ug_opl_queue *q,uint8_t reg,uint8_t value) {
      uint32_t p=__atomic_load_n(&q->producer,__ATOMIC_RELAXED);
      uint32_t c=__atomic_load_n(&q->consumer,__ATOMIC_ACQUIRE);
+@@ -123,7 +109,7 @@
+     assert(count<=UG_OPL_CAPACITY);
+     if(count) __atomic_store_n(&sounding,true,__ATOMIC_RELEASE);
+     for(unsigned i=0;i<count;i++) {
+-        ug_opl_command cmd; bool ok=ug_opl_pop(&queue,&cmd); assert(ok);
++        ug_opl_command cmd={0}; bool ok=ug_opl_pop(&queue,&cmd); assert(ok);
+         OPL_writeReg(&synth,cmd.reg,cmd.value);
+     }
+     /* A fully released chip has no audio state to advance. Keep the native
 @@ -158,3 +144,4 @@
      ug_opl_init();
  }
@@ -532,7 +617,7 @@
  #endif
 --- a/sw/ultrags/ug_storage.c
 +++ b/sw/ultrags/ug_storage.c
-@@ -19,12 +19,7 @@
+@@ -19,26 +19,14 @@
  #include "pico/stdlib.h"
  #include <string.h>
  #include "ultrags_protocol.h"
@@ -541,12 +626,26 @@
 -static ug_stream stream;
 -static uint16_t stream_handle;
 -static bool stream_closing;
--static int16_t stream_samples[256];
 +#include "ug_storage_state.h"
+ #ifdef UG_MEDIA
+-#include "media/um_player.h"
+-static ug_stream packed;            /* compressed bytes from the host */
+-static uint16_t packed_handle;
+-static ug_stream *feed=&stream;     /* the ring STREAM_FEED fills */
+-static uint16_t media_handle;       /* PCM ring + scratch of the media player */
+-static uint16_t media_play_id;
+-static uint32_t media_scratch;
+ static bool media_command(uint8_t op,const uint8_t *q,uint8_t n,uint8_t *r,uint8_t *len,uint8_t *status);
+ static void media_cancel(void);
+ static bool media_busy(void);
+ #else
+ #define feed (&stream)
+ #endif
+-static int16_t stream_samples[256];
  static void stream_destroy(void) {
      if(stream_handle) {
          ug_store_pin(&store,stream_handle,false);
-@@ -32,19 +27,6 @@
+@@ -46,19 +34,6 @@
      }
      stream_handle=0;stream_closing=false;memset(&stream,0,sizeof(stream));
  }
@@ -566,7 +665,7 @@
  static unsigned music_index(unsigned logical,unsigned side) {
      for(unsigned i=0;i<foreground.channels;i++)
          if(foreground.music_channel[i]==logical && foreground.side[i]==side)return i;
-@@ -64,36 +46,6 @@
+@@ -78,36 +53,6 @@
  static void advance_hidden(uint32_t frames) {
      for(unsigned i=0;i<foreground.channels;i++)if(music_overridden(i))ug_lane_advance_silent(music_lane(i),frames);
  }
@@ -603,7 +702,7 @@
  static void boot(void);
  static void stop_all_playback(void);
  static void update_playback_busy(void);
-@@ -192,40 +144,26 @@
+@@ -206,40 +151,26 @@
      while(n--) crc=crc_table[(crc^*p++)&255]^(crc>>8);
      return crc;
  }
@@ -651,7 +750,7 @@
  #ifdef UG_S4_TEST
  void ug_storage_test_tokens(uint32_t next) { transfer.next_token=next; }
  uint32_t ug_storage_test_crc_step(uint32_t crc,const uint8_t *p,unsigned n) { return crc_step(crc,p,n); }
-@@ -297,18 +235,10 @@
+@@ -311,18 +242,10 @@
  /* Three SRAM snapshots: published, held by core0, and writer's spare.
   * Ownership is exchanged in one atomic word. No PSRAM or wait for core1
   * is possible in the ISA latch/read paths. */
@@ -671,7 +770,7 @@
      put16(r+42,mixer.peaks[0]);put16(r+44,mixer.peaks[1]);
      if(foreground.state) {
          put16(r+20,foreground.id);r[24]=foreground.state;r[25]=foreground.kind;
-@@ -336,7 +266,7 @@
+@@ -350,7 +273,7 @@
              if(!counted[v]) { ++voices;counted[v]=true; }
          }
          if(n) {
@@ -680,7 +779,7 @@
              put16(rec+4,in->handle);rec[6]=in->paused?2:1;rec[7]=in->channels;
              ug_put32(rec+8,(uint32_t)(mixer.lanes[in->voice[0]].phase>>32));
              rec[12]=in->gain;rec[13]=in->pan;rec[14]=in->priority;rec[15]=(in->legacy?1:0)|(!in->repeats?2:0);
-@@ -373,7 +303,7 @@
+@@ -387,7 +310,7 @@
      if(count>108/size) count=108/size;
      if(count>total-first) count=total-first;
      memcpy(r,q,14);put16(r+14,(uint16_t)count);put16(r+16,(uint16_t)total);put16(r+18,(uint16_t)size);
@@ -689,31 +788,26 @@
      *len=(uint8_t)(20+count*size);return 0;
  }
  static void publish_snapshot(void) {
-@@ -1487,3 +1417,4 @@
- }
- 
- #include "ug_legacy.inc"
-+#include "ug_storage_port.inc"
---- a/sw/opl/emu8950.c
-+++ b/sw/opl/emu8950.c
-@@ -211,6 +211,9 @@ static uint32_t tll_table[8 * 16][1 << TL_BITS][4];
- #endif
- static int32_t rks_table[2][32][2];
- 
-+// unreal-ng: MSVC's and MinGW's <stdlib.h> define both already (warning C4005)
-+#undef min
-+#undef max
- #define min(i, j) (((i) < (j)) ? (i) : (j))
- #define max(i, j) (((i) > (j)) ? (i) : (j))
- 
---- a/sw/ultrags/ug_opl.c
-+++ b/sw/ultrags/ug_opl.c
-@@ -109,7 +109,7 @@ const int32_t *ug_opl_render(unsigned frames) {
-     assert(count<=UG_OPL_CAPACITY);
-     if(count) __atomic_store_n(&sounding,true,__ATOMIC_RELEASE);
-     for(unsigned i=0;i<count;i++) {
--        ug_opl_command cmd; bool ok=ug_opl_pop(&queue,&cmd); assert(ok);
-+        ug_opl_command cmd={0}; bool ok=ug_opl_pop(&queue,&cmd); assert(ok);
-         OPL_writeReg(&synth,cmd.reg,cmd.value);
+@@ -1132,7 +1055,7 @@
+         return true;
      }
-     /* A fully released chip has no audio state to advance. Keep the native
+ #ifdef UG_MEDIA
+-    if(op>=UG_OP_MEDIA_INFO && op<=UG_OP_MEDIA_STATS) return media_command(op,q,n,r,len,status);
++    if(ug_current->media_fitted && op>=UG_OP_MEDIA_INFO && op<=UG_OP_MEDIA_STATS) return media_command(op,q,n,r,len,status);
+ #endif
+     unsigned expected;
+     switch(op) {
+@@ -1178,7 +1101,7 @@
+         ug_put32(r,ug_get32(r)|UG_ADLIB_OPL2_FEATURE);
+ #endif
+ #ifdef UG_MEDIA
+-        if(mixer_ready) ug_put32(r,ug_get32(r)|UG_MEDIA_FEATURE);
++        if(mixer_ready && ug_current->media_fitted) ug_put32(r,ug_get32(r)|UG_MEDIA_FEATURE);
+ #endif
+         if(mixer_ready) ug_put32(r+4,511u); /* RAW8/16, WAV, MOD4, 8CHN, FLT8, MOD 1..32, S3M, WAV IMA ADPCM */
+         ug_put32(r+8,48000); put16(r+12,1024); put16(r+14,128); put16(r+16,128);
+@@ -1530,3 +1453,4 @@
+ #ifdef UG_MEDIA
+ #include "media/ug_media.inc"
+ #endif
++#include "ug_storage_port.inc"

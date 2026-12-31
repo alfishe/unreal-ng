@@ -16,6 +16,10 @@
 /// Time: the card runs on emulated microseconds, the sum of the finished frames' lengths plus the position inside
 /// the frame. It renders 48 kHz stereo; the mixer row is that stream resampled to the mixer's core rate.
 ///
+/// Storage (docs/inprogress/2026-12-27-ultrags/media.md): the firmware's media player reads the board's own drives,
+/// slots of the media manager: `usb.ultrags` (a stick) and `sd.ultrags` (an SD card: in a reader on the USB port of a
+/// PicoGUS, in the microSD socket of a PicoMEM). The guest never writes to them.
+///
 /// Worked example (Patefon finds the card): `#1FFD` <- #11, `OUT (#E2),#D4`, `#9FBD` <- #00, `LD (#C1D0),#CC`
 /// unlocks the configuration, `LD (#C1D0),#E4` selects the mode register, `LD A,(#C1D2)` reads 8.
 
@@ -26,6 +30,9 @@
 
 #include "debugger/ttd/engine/ttdregiontracker.h"
 #include "emulator/io/sprinter/isa/iisacard.h"
+#include "emulator/io/sprinter/isa/isaslotconfig.h"
+#include "emulator/io/storage/iblockdevice.h"
+#include "emulator/media/mediaslot.h"
 #include "emulator/sound/cardaudio.h"
 #include "ultrags/ultragscard.h"
 
@@ -44,7 +51,8 @@ public:
 
     /// With a context the card attaches its sound to the machine's SoundManager (null: the bus side alone, for
     /// tests, with the time given by SetTestTimeUs)
-    IsaUltraGsCard(EmulatorContext* context, uint16_t base = kDefaultBase, bool gsAliases = false);
+    IsaUltraGsCard(EmulatorContext* context, uint16_t base = kDefaultBase, bool gsAliases = false,
+                   UltraGsBoardKind board = UltraGsBoardKind::PicoGus, bool stockFirmware = false);
     ~IsaUltraGsCard() override;
     IsaUltraGsCard(const IsaUltraGsCard&) = delete;
     IsaUltraGsCard& operator=(const IsaUltraGsCard&) = delete;
@@ -79,15 +87,43 @@ public:
     void TTDRegions(std::vector<ttd::TTDDeviceRegion>& out) override;
     void TTDArmRegions(bool on) override;
 
-    /// The machine goes away: leave SoundManager while it exists (PortDecoder_Sprinter::BeforeRelease)
-    void DetachAudio();
+    /// The drives of the card: the media manager's ids (empty with the stock firmware)
+    std::vector<std::string> MediaSlotIds() const;
+
+    /// The machine goes away: leave SoundManager and the media manager while they exist
+    /// (PortDecoder_Sprinter::BeforeRelease)
+    void Detach();
 
     void GetStatus(UltraGsStatus& out) const { UltraGsGetStatus(_card, &out); }
+    void GetMedia(UltraGsMediaStatus& out) const { UltraGsGetMedia(_card, &out); }
     uint16_t Base() const { return _base; }
     bool GsAliases() const { return _gsAliases; }
     void SetTestTimeUs(uint64_t us) { _testUs = us; }
 
 private:
+    /// A drive of the card as a slot of the media manager
+    class Drive final : public IMediaSlot
+    {
+    public:
+        Drive(IsaUltraGsCard& owner, unsigned unit, SlotDescriptor descriptor)
+            : _owner(owner), _unit(unit), _descriptor(std::move(descriptor)) {}
+        const SlotDescriptor& Descriptor() const override { return _descriptor; }
+        unsigned Unit() const { return _unit; }
+        void Attach(Medium& medium) override;
+        void Detach() override;
+
+    private:
+        static bool Read(void* context, uint32_t sector, uint8_t* out, unsigned count);
+
+        IsaUltraGsCard& _owner;
+        unsigned _unit;
+        SlotDescriptor _descriptor;
+        IBlockDevice* _device = nullptr;
+    };
+    void AddDrive(unsigned unit, bool sd);
+    void DescribeMedia(StateNode& card) const;
+    std::string MusicFormat(const UltraGsStatus& status) const;
+
     /// In reset or still booting: the card drives nothing
     bool Offline() const { return _resetHeld || NowUs() < _bootedAtUs; }
     /// The card's clock now, emulated microseconds
@@ -109,6 +145,9 @@ private:
     bool _gsAliases;
     std::unique_ptr<uint8_t[]> _psram;
     UltraGsCard* _card = nullptr;
+    UltraGsBoardKind _board;
+    std::vector<std::unique_ptr<Drive>> _drives;
+    bool _drivesRegistered = false;
 
     uint64_t _baseUs = 0;   ///< the start of the current frame on the card's clock
     uint64_t _testUs = 0;

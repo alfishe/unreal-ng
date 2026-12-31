@@ -5,6 +5,7 @@
  * member fx -> fxrec. */
 #pragma once
 #include "ug_current.h"
+#include "um_player.h"
 
 typedef struct {
     uint16_t id,handle,repeats;
@@ -103,6 +104,13 @@ struct ug_storage_state {
     ug_mod_info legacy_mod_info;
     ug_mod_parser legacy_mod_parser;
     unsigned legacy_busy;
+    /* the media player (ug_media.inc) */
+    ug_stream packed;            /* compressed bytes from the host */
+    uint16_t packed_handle;
+    ug_stream *feed;             /* the ring STREAM_FEED fills: stream or packed */
+    uint16_t media_handle;       /* PCM ring + scratch of the media player */
+    uint16_t media_play_id;
+    uint32_t media_scratch;
 };
 
 #define store (ug_current->storage->store)
@@ -170,3 +178,9 @@ struct ug_storage_state {
 #define legacy_mod_info (ug_current->storage->legacy_mod_info)
 #define legacy_mod_parser (ug_current->storage->legacy_mod_parser)
 #define legacy_busy (ug_current->storage->legacy_busy)
+#define packed (ug_current->storage->packed)
+#define packed_handle (ug_current->storage->packed_handle)
+#define feed (ug_current->storage->feed)
+#define media_handle (ug_current->storage->media_handle)
+#define media_play_id (ug_current->storage->media_play_id)
+#define media_scratch (ug_current->storage->media_scratch)

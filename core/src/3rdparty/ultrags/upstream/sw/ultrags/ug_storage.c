@@ -20,6 +20,13 @@
 #include <string.h>
 #include "ultrags_protocol.h"
 #include "ug_storage_state.h"
+#ifdef UG_MEDIA
+static bool media_command(uint8_t op,const uint8_t *q,uint8_t n,uint8_t *r,uint8_t *len,uint8_t *status);
+static void media_cancel(void);
+static bool media_busy(void);
+#else
+#define feed (&stream)
+#endif
 static void stream_destroy(void) {
     if(stream_handle) {
         ug_store_pin(&store,stream_handle,false);
@@ -318,19 +325,19 @@ static uint8_t commit_step(void) {
     unsigned n=transfer.length-transfer.cursor;if(n>256)n=256;
     uint32_t offset=transfer.offset+transfer.cursor;
     if(transfer.streaming) {
-        offset=(stream.write_offset+transfer.cursor)%stream.capacity;
-        if(n>stream.capacity-offset)n=stream.capacity-offset;
+        offset=(feed->write_offset+transfer.cursor)%feed->capacity;
+        if(n>feed->capacity-offset)n=feed->capacity-offset;
     }
     if(!o || ug_psram_write(ps,o->offset+offset,
         transfer.buffers[transfer.streaming?transfer.buffer_index:0]+transfer.cursor,n)) {
         if(o)o->state=2;
-        if(transfer.streaming)stream.error=UG_ERR_PSRAM;
+        if(transfer.streaming)feed->error=UG_ERR_PSRAM;
         ug_stat_add(10,1);release_transfer();return UG_ERR_PSRAM;
     }
     uint32_t elapsed=time_us_32()-start;if(elapsed>ug_spi_slice_max_us)ug_spi_slice_max_us=elapsed;
     transfer.cursor+=n;
     if(transfer.cursor==transfer.length) {
-        if(transfer.streaming)ug_stream_publish(&stream,transfer.length);
+        if(transfer.streaming)ug_stream_publish(feed,transfer.length);
         else {
             uint32_t end=transfer.offset+transfer.length;
             if(end>o->uploaded)o->uploaded=end;
@@ -341,6 +348,9 @@ static uint8_t commit_step(void) {
 }
 bool ug_storage_abort(uint32_t now) {
     transfer.cancelled_command=false;transfer.stream_failure=0;
+#ifdef UG_MEDIA
+    media_cancel();
+#endif
     if(phase()==T_COMMIT) { uint8_t e=commit_step(); if(e) ug_minimal_error(e); if(phase()==T_COMMIT) return false; }
     else if(phase()!=T_NONE) release_transfer();
     if(sealing.active) { ug_store_aux(&store,sealing.handle,0);ug_store_pin(&store,sealing.handle,false); __atomic_store_n(&sealing.active,false,__ATOMIC_RELEASE); }
@@ -399,6 +409,9 @@ void ug_storage_bind(ug_psram_t *p,uint64_t session) {
     running=false; gs_job=false; memory_error=0; audio_error=0;
     memset(&transfer,0,sizeof(transfer)); transfer.next_token=1; memset(&sealing,0,sizeof(sealing));
     ug_legacy_reset(true);ug_stats_clear();
+#ifdef UG_MEDIA
+    packed_handle=media_handle=media_play_id=0;memset(&packed,0,sizeof(packed));feed=&stream;
+#endif
     __atomic_store_n(&busy,1,__ATOMIC_RELEASE); ug_minimal_ready(2,session);
 }
 void ug_storage_publish(uint32_t physical,uint8_t error,uint8_t ae) {
@@ -415,6 +428,9 @@ bool ug_storage_audio_active(void) {
 bool ug_storage_playback_busy(void) {
 #ifdef UG_ADLIB
     if(ug_opl_busy()) return true;
+#endif
+#ifdef UG_MEDIA
+    if(media_busy()) return true;
 #endif
     return __atomic_load_n(&playback_busy,__ATOMIC_ACQUIRE)!=0; }
 void ug_storage_cancel(uint32_t now) {
@@ -966,7 +982,7 @@ bool ug_storage_command(uint8_t op,const uint8_t *q,uint8_t n,uint8_t *r,
         *status=commit_step();
         if(phase()==T_COMMIT)return false;
         if(!*status && transfer.streaming) {
-            ug_put32(r,stream.next_sequence);memcpy(r+4,&stream.published,8);*len=12;
+            ug_put32(r,feed->next_sequence);memcpy(r+4,&feed->published,8);*len=12;
         }
         return true;
     }
@@ -1038,6 +1054,9 @@ bool ug_storage_command(uint8_t op,const uint8_t *q,uint8_t n,uint8_t *r,
         else if(!*status) { *len=8; memcpy(r,&store.session,8); }
         return true;
     }
+#ifdef UG_MEDIA
+    if(ug_current->media_fitted && op>=UG_OP_MEDIA_INFO && op<=UG_OP_MEDIA_STATS) return media_command(op,q,n,r,len,status);
+#endif
     unsigned expected;
     switch(op) {
     case UG_OP_LEGACY_INFO: case UG_OP_CAPS: case UG_OP_MEM_INFO: case UG_OP_STATS: case UG_OP_CLEAR_STATS: case UG_OP_SNAPSHOT: expected=0; break;
@@ -1081,6 +1100,9 @@ bool ug_storage_command(uint8_t op,const uint8_t *q,uint8_t n,uint8_t *r,
 #ifdef UG_ADLIB
         ug_put32(r,ug_get32(r)|UG_ADLIB_OPL2_FEATURE);
 #endif
+#ifdef UG_MEDIA
+        if(mixer_ready && ug_current->media_fitted) ug_put32(r,ug_get32(r)|UG_MEDIA_FEATURE);
+#endif
         if(mixer_ready) ug_put32(r+4,511u); /* RAW8/16, WAV, MOD4, 8CHN, FLT8, MOD 1..32, S3M, WAV IMA ADPCM */
         ug_put32(r+8,48000); put16(r+12,1024); put16(r+14,128); put16(r+16,128);
         put16(r+20,UG_LANES);put16(r+22,UG_LANES);put16(r+24,mixer_ready?UG_LANES:0);
@@ -1116,7 +1138,7 @@ bool ug_storage_command(uint8_t op,const uint8_t *q,uint8_t n,uint8_t *r,
         uint32_t offset=ug_get32(q+2); uint16_t count=get16(q+6);
         if(!o) *status=UG_ERR_HANDLE;
         else if(!count || count>1024) *status=UG_ERR_LENGTH;
-        else if(o->kind==UG_KIND_PCM_STREAM)*status=UG_ERR_STATE;
+        else if(o->kind==UG_KIND_PCM_STREAM || o->kind==UG_KIND_MEDIA_STREAM)*status=UG_ERR_STATE;
         else if(o->state==2 || (op==UG_OP_WRITE_BEGIN && o->state!=0)) *status=UG_ERR_STATE;
         else if(op==UG_OP_WRITE_BEGIN && o->pins && !legacy_pending(o->handle)) *status=UG_ERR_PINNED;
         else if(offset>o->size || count>o->size-offset) *status=UG_ERR_RANGE;
@@ -1173,21 +1195,32 @@ bool ug_storage_command(uint8_t op,const uint8_t *q,uint8_t n,uint8_t *r,
     }
     if(op>=UG_OP_STREAM_STATE && op<=UG_OP_STREAM_CLOSE) {
         ug_object_t *o=ug_store_find(&store,get16(q));
+#ifdef UG_MEDIA
+        if(o && o->handle==packed_handle && op!=UG_OP_STREAM_START) {
+            feed=&packed;
+            if(op==UG_OP_STREAM_CLOSE) { *status=UG_ERR_STATE;return true; } /* MEDIA_CLOSE */
+        } else if(o && o->handle==media_handle && op!=UG_OP_STREAM_STATE) { *status=UG_ERR_STATE;return true; }
+        else {
+        feed=&stream;
+#endif
         if(!o || o->handle!=stream_handle) { *status=UG_ERR_HANDLE;return true; }
-        if(op==UG_OP_STREAM_STATE) {
-            memset(r,0,UG_STREAM_STATE_LEN);put16(r,stream_handle);
-            r[2]=stream.error?4:!stream.started?0:foreground.state==3?3:
-                 foreground.paused?2:stream.buffering?5:1;
-            r[3]=stream.eof | ((stream.buffering || ug_stream_fill(&stream)<=stream.low)?2:0) | (stream_closing?4:0);
-            ug_put32(r+4,stream.capacity);ug_put32(r+8,stream.prefill);ug_put32(r+12,stream.low);
-            ug_put32(r+16,ug_stream_fill(&stream));ug_put32(r+20,ug_stream_free(&stream));
-            memcpy(r+24,&stream.published,8);memcpy(r+32,&stream.consumed,8);
-            ug_put32(r+40,stream.next_sequence);ug_put32(r+44,stream.underruns);ug_put32(r+48,stream.rate);
-            put16(r+52,stream.started?pending_foreground.kind==4?pending_foreground.id:foreground.id:0);
-            r[54]=stream.channels;r[55]=stream.bits;r[56]=stream.error;ug_put32(r+58,stream.fraction);
-            memcpy(r+62,&stream.position,8);*len=UG_STREAM_STATE_LEN;return true;
+#ifdef UG_MEDIA
         }
-        if(stream_closing) { *status=UG_ERR_STATE;return true; }
+#endif
+        if(op==UG_OP_STREAM_STATE) {
+            memset(r,0,UG_STREAM_STATE_LEN);put16(r,o->handle);
+            r[2]=feed->error?4:!feed->started?0:foreground.state==3?3:
+                 foreground.paused?2:feed->buffering?5:1;
+            r[3]=feed->eof | ((feed->buffering || ug_stream_fill(feed)<=feed->low)?2:0) | (stream_closing?4:0);
+            ug_put32(r+4,feed->capacity);ug_put32(r+8,feed->prefill);ug_put32(r+12,feed->low);
+            ug_put32(r+16,ug_stream_fill(feed));ug_put32(r+20,ug_stream_free(feed));
+            memcpy(r+24,&feed->published,8);memcpy(r+32,&feed->consumed,8);
+            ug_put32(r+40,feed->next_sequence);ug_put32(r+44,feed->underruns);ug_put32(r+48,feed->rate);
+            put16(r+52,feed->started?pending_foreground.kind==4?pending_foreground.id:foreground.id:0);
+            r[54]=feed->channels;r[55]=feed->bits;r[56]=feed->error;ug_put32(r+58,feed->fraction);
+            memcpy(r+62,&feed->position,8);*len=UG_STREAM_STATE_LEN;return true;
+        }
+        if(feed==&stream && stream_closing) { *status=UG_ERR_STATE;return true; }
         if(op==UG_OP_STREAM_CLOSE) {
             if(event_count==UG_AUDIO_EVENTS)*status=UG_ERR_BUSY;
             else { project_playback();stream_closing=true;
@@ -1196,8 +1229,8 @@ bool ug_storage_command(uint8_t op,const uint8_t *q,uint8_t n,uint8_t *r,
             }
             return true;
         }
-        if(stream.error) { *status=stream.error;return true; }
-        if(op==UG_OP_STREAM_EOF) { stream.eof=1;return true; }
+        if(feed->error) { *status=feed->error;return true; }
+        if(op==UG_OP_STREAM_EOF) { feed->eof=1;return true; }
         if(op==UG_OP_STREAM_START) {
             if(stream.started)*status=UG_ERR_STATE;
             else if(q[2]>64)*status=UG_ERR_BAD_ARGUMENT;
@@ -1215,11 +1248,11 @@ bool ug_storage_command(uint8_t op,const uint8_t *q,uint8_t n,uint8_t *r,
         }
         uint16_t count=get16(q+6);
         if(q[8]!=0 && q[8]!=128)*status=UG_ERR_BAD_ARGUMENT;
-        else if(stream.eof)*status=UG_ERR_STATE;
-        else if(!count || count>1024 || (count&(stream.frame_bytes-1)))*status=UG_ERR_LENGTH;
-        else if(!stream.next_sequence || stream.published>UINT64_MAX-count/stream.frame_bytes)*status=UG_ERR_OVERFLOW;
-        else if(ug_get32(q+2)!=stream.next_sequence)*status=UG_ERR_RANGE;
-        else if(count>ug_stream_free(&stream))*status=UG_ERR_NO_MEMORY;
+        else if(feed->eof)*status=UG_ERR_STATE;
+        else if(!count || count>1024 || (count&(feed->frame_bytes-1)))*status=UG_ERR_LENGTH;
+        else if(!feed->next_sequence || feed->published>UINT64_MAX-count/feed->frame_bytes)*status=UG_ERR_OVERFLOW;
+        else if(ug_get32(q+2)!=feed->next_sequence)*status=UG_ERR_RANGE;
+        else if(count>ug_stream_free(feed))*status=UG_ERR_NO_MEMORY;
         else {
             transfer.streaming=1;transfer.token=0;transfer.buffer_index^=1;transfer.handle=o->handle;
             transfer.length=count;transfer.cursor=0;transfer.direction=transfer.transport=0;
@@ -1417,4 +1450,7 @@ bool ug_storage_command(uint8_t op,const uint8_t *q,uint8_t n,uint8_t *r,
 }
 
 #include "ug_legacy.inc"
+#ifdef UG_MEDIA
+#include "media/ug_media.inc"
+#endif
 #include "ug_storage_port.inc"

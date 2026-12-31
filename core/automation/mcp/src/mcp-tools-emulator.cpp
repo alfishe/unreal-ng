@@ -227,7 +227,7 @@ void RegisterEmulatorManage(ToolRegistry& registry)
         schema["properties"][key]["type"] = "string";
         schema["properties"][key]["description"] =
             "'create' with model SPRINTER: the card in ISA slot 1 / 2 - none | ne2000 | zxbus | ram | el3c509b | "
-            "sprinteresp | modem | dual16552 | wildsound | ultrags (default [ISA] Slot1 = none, Slot2 = ne2000; a kind not built yet is "
+            "sprinteresp | modem | dual16552 | wildsound | ultrags[:picomem][:stock] (default [ISA] Slot1 = none, Slot2 = ne2000; a kind not built yet is "
             "refused in the slot report /state/isa); fixed for the instance's lifetime";
     }
     schema["properties"]["profi_keyboard"]["type"] = "string";
