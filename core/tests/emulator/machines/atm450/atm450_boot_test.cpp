@@ -39,7 +39,9 @@ namespace
 
 /// CP/M console capture: every character CP/M prints goes through the ATM BIOS CONOUT vector #F809
 /// (C = the character; `CPM-ATM dizasm` lea5a -> #F809). The step hook sees the next instruction's PC,
-/// so PC == #F809 means CONOUT is about to run with its argument in C - at full emulation speed
+/// so PC == #F809 means CONOUT is about to run with its argument in C - at full emulation speed.
+/// An interrupt taken there pushes #F809 and its handler returns to it: the same call, seen again with the
+/// stack as it was, before the vector's jump ran. Counted once (a timing shift made "SYSGEN" read "SYSGENN")
 class CpmConsoleHook : public IMachineStepHook
 {
 public:
@@ -47,8 +49,15 @@ public:
     void OnMachineStep(uint32_t t) override
     {
         (void)t;
-        if (_z80->pc == 0xF809 && _z80->pc != _lastPc)
+        // The vector's jump ran: the step after #F809 with the stack unchanged (an interrupt pushed #F809)
+        if (_lastPc == 0xF809 && _z80->sp == _entrySp)
+            _inCall = false;
+        if (_z80->pc == 0xF809 && _z80->pc != _lastPc && !(_inCall && _z80->sp == _entrySp))
+        {
             text += static_cast<char>(_z80->c & 0x7F);
+            _inCall = true;
+            _entrySp = _z80->sp;
+        }
 
         _lastPc = _z80->pc;
     }
@@ -57,6 +66,8 @@ public:
 private:
     Z80* _z80;
     uint16_t _lastPc = 0;
+    bool _inCall = false;    ///< a call caught at #F809 whose jump has not run yet
+    uint16_t _entrySp = 0;   ///< the stack pointer at that call
 };
 
 class ATM450Boot_Test : public ::testing::Test

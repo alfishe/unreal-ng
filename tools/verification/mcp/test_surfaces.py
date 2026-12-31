@@ -251,6 +251,14 @@ def test_the_position_polled_at_50_hz_does_not_slow_a_recording_machine(s):
     p99 of any local request reaches 100 ms, which made the old absolute bounds fail one run in three"""
     emu = instance(s)
     release_mcp_session(s)
+    if not position(s, emu)['history']:
+        # Alone (-k), or the checks before it stopped early: a stopped history of its own, the cursor in its past
+        s.call('time_travel', {'action': 'start'})
+        s.call('control_execution', {'action': 'run_frames', 'frames': 20})
+        s.call('time_travel', {'action': 'stop'})
+        release_mcp_session(s)
+        _, session = seek_by(s, emu, -2)
+        end_session(s, emu, session)
     # Leave the past: record from here (the resume runs the machine)
     status, body, session = rest(s, 'POST', f'/api/v1/emulator/{emu}/ttd/resume', {})
     expect(status == 200 and body.get('resumed'), 'recording again from the position', body)
