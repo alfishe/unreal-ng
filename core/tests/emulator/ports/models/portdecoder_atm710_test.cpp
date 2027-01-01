@@ -66,8 +66,8 @@ TEST_F(PortDecoder_ATM710_Test, IsPort_7FFD)
     // Port: #7FFD
     // Sensitivity: 0xxxxxxx xxxxx10x (A15=0, A2=1, A1=0)
     // Same decoding as Pentagon/Spectrum128
-    static const uint16_t mask_7FFD  = 0b1000'0000'0000'0110;  // A15, A2, A1
-    static const uint16_t match_7FFD = 0b0000'0000'0000'0100;  // A15=0, A2=1, A1=0
+    static const uint16_t mask_7FFD  = 0b1000'0000'0000'0010;  // A15, A1 (the write decoder D17; A9 out with the fix)
+    static const uint16_t match_7FFD = 0b0000'0000'0000'0000;  // A15=0, A1=0
     static char message[256];
 
     for (int i = 0; i <= 0xFFFF; i++)
@@ -82,6 +82,23 @@ TEST_F(PortDecoder_ATM710_Test, IsPort_7FFD)
             FAIL() << message << std::endl;
         }
     }
+}
+
+// A2 is no input of the board's write decoder (D17): a write with A2 = 0 (#7FF9, #3FF1) pages as #7FFD does; A1 = 1
+// (#7FFB, the CT latch / Covox) or A15 = 1 (#FFF9) does not
+TEST_F(PortDecoder_ATM710_Test, Port7FFD_AWriteWithA2LowPagesToo)
+{
+    EmulatorState& state = _context->emulatorState;
+    state.p7FFD = 0x00;
+
+    _portDecoder->DecodePortOut(0x7FF9, 0x03, 0x0000);
+    EXPECT_EQ(state.p7FFD, 0x03);
+    _portDecoder->DecodePortOut(0x3FF1, 0x05, 0x0000);
+    EXPECT_EQ(state.p7FFD, 0x05);
+    _portDecoder->DecodePortOut(0x7FFB, 0x07, 0x0000);
+    EXPECT_EQ(state.p7FFD, 0x05) << "A1 = 1: not #7FFD";
+    _portDecoder->DecodePortOut(0xFFF9, 0x06, 0x0000);
+    EXPECT_EQ(state.p7FFD, 0x05) << "A15 = 1: not #7FFD";
 }
 
 /// endregion </Port 7FFD tests>
@@ -945,10 +962,14 @@ TEST(PortDecoderAtmMachine_Test, TheCovoxAndAFittedSoundriveHearTheirWrites)
 
             ports->DecodePortOut(0xFFFD, 7, 0x0000);
             ASSERT_EQ(chip->getCurrentRegister(), 7);
+            context->emulatorState.p7FFD = 0x00;
             if (!soundrive)
             {
                 ports->DecodePortOut(0xFEF9, 11, 0x0000);  // no card: the AY's #FFFD decode (A15, A14, A9 = 1, A1 = 0)
                 EXPECT_EQ(chip->getCurrentRegister(), 11);
+                // No card: #F1 is a #7FFD address of the 7.10 (A15 = 0, A1 = 0); the 4.50's decode needs A9 = 1
+                ports->DecodePortOut(0x00F1, 0x01, 0x0000);
+                EXPECT_EQ(context->emulatorState.p7FFD, v710 ? 0x01 : 0x00);
                 EmulatorTestHelper::CleanupEmulator(emulator);
                 continue;
             }
@@ -963,6 +984,7 @@ TEST(PortDecoderAtmMachine_Test, TheCovoxAndAFittedSoundriveHearTheirWrites)
             EXPECT_EQ(latch(Covox::Channel::RightA), 0x43);
             EXPECT_EQ(latch(Covox::Channel::RightB), 0x44);
             EXPECT_EQ(chip->getCurrentRegister(), 7) << "the card took #FEF9";
+            EXPECT_EQ(context->emulatorState.p7FFD, 0x00) << "the card took #F1, a #7FFD address of the 7.10";
 
             // Mode 1
             ports->DecodePortOut(0x000F, 0x51, 0x0000);

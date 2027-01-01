@@ -301,7 +301,7 @@ uint8_t PortDecoder_ATM710::DecodePortIn(uint16_t port, uint16_t pc)
     // Full-decode low-byte claim override (see portdecoder.h): a registered
     // low-byte card (e.g. ZXM-MoonSound on #C4-#C7) owns this cycle, so the
     // motherboard's partial decode below must stand down. Without this, ATM's
-    // A0-only #FE match and A15/A2/A1-only #7FFD match steal the card's own
+    // A0-only #FE match and A15/A1-only #7FFD match steal the card's own
     // addr (#C4/#C6, A0=0) and data (#C5/#C7, A15=0) ports. isRead=true: a
     // registered-but-non-claiming port (e.g. #C6/#7E, write-only address
     // latches) falls through below and lets the real ULA answer instead of
@@ -450,7 +450,7 @@ void PortDecoder_ATM710::DecodePortOut(uint16_t port, uint8_t value, uint16_t pc
     // Full-decode low-byte claim override (see portdecoder.h): a registered
     // low-byte card (e.g. ZXM-MoonSound on #C4-#C7) owns this cycle, so the
     // motherboard's partial decode below must stand down. Without this, ATM's
-    // A0-only #FE match and A15/A2/A1-only #7FFD match steal the card's own
+    // A0-only #FE match and A15/A1-only #7FFD match steal the card's own
     // addr (#C4/#C6, A0=0) and data (#C5/#C7, A15=0) ports - writes leaked
     // into the border/beeper and paged RAM/ROM instead of reaching the card.
     // isRead=false: a write always stands the model decode down for a
@@ -707,10 +707,13 @@ bool PortDecoder_ATM710::IsPort_FE(uint16_t port)
 
 bool PortDecoder_ATM710::IsPort_7FFD(uint16_t port)
 {
-    // Port #7FFD: A15=0, A2=1, A1=0
-    // Mask 0x8006, match 0x0004
-    static const uint16_t mask  = 0b1000'0000'0000'0110;
-    static const uint16_t match = 0b0000'0000'0000'0100;
+    // Port #7FFD: A15=0, A1=0 (mask 0x8002). The write decoder D17 (555ID7) takes A9, A15 and /WR on its select
+    // inputs and A1 on an enable; its Y1 output is the #7FFD strobe S128. The NedoPC fix ("the A9 line out of the #7FFD
+    // select", diodes from D17.14 and D17.15) joins Y0 to Y1, so A9 drops out. A2 is not an input of D17 (green board
+    // schematic CP7; UnrealSpeccy and ZXMAK2 decode 0x8002, Xpeccy 0x8202 for the board without the fix). A fitted
+    // SounDrive takes its #F1 / #F9 first (TrySoundriveOut)
+    static const uint16_t mask  = 0b1000'0000'0000'0010;
+    static const uint16_t match = 0b0000'0000'0000'0000;
     return (port & mask) == match;
 }
 
