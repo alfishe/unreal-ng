@@ -13,7 +13,7 @@
 /// ATM Turbo 2+ v7.10 Port Decoder
 ///
 /// Key ports:
-/// - 0x7FFD: Standard 128K paging (A15=0, A2=1, A1=0)
+/// - 0x7FFD: Standard 128K paging (A15=0, A1=0; A9 out with the NedoPC fix)
 /// - 0xFF77: ATM control register (video mode, turbo, mem swap, INT gate)
 /// - 0xFFF7: Memory manager registers for 4 windows (low byte F7, window = A15:A14)
 /// - 0xEFF7: Extended control (turbo 3.5MHz, ROCACHE)
