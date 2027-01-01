@@ -51,6 +51,41 @@ protected:
     {
         return _emulator->GetContext()->config;
     }
+
+    /// Park the CPU in an EI / HALT loop in RAM (IM 1): every frame's INT is accepted, from HALT. Right after a reset the ROM runs its RAM test under DI, so RunUntilInterrupt would only stop at its
+    /// 2-frame limit. IY points at the system variables the ROM's handler at #0038 writes (FRAMES)
+    void parkInEiHaltLoop()
+    {
+        static constexpr uint16_t kLoop = 0x8000;
+        static constexpr uint8_t kCode[] = {0xFB, 0x76, 0x18, 0xFC};  // EI; HALT; JR kLoop
+        Memory* memory = _emulator->GetMemory();
+        for (uint16_t i = 0; i < sizeof(kCode); i++)
+            memory->DirectWriteToZ80Memory(static_cast<uint16_t>(kLoop + i), kCode[i]);
+
+        Z80State* state = _emulator->GetZ80State();
+        state->pc = kLoop;
+        state->sp = 0xBF00;
+        state->iy = 0x5C3A;
+        state->im = 1;
+        state->iff1 = 0;
+        state->iff2 = 0;
+    }
+
+    /// The CPU sits at the IM 1 entry, with interrupts off, just after the frame's INT pulse began. HALT repeats a
+    /// 4 T-state idle M1, the CPU samples INT on the last T-state of each, so the M1 that ends 1 to 4 T-states after
+    /// the pulse start takes it, then the IM 1 acknowledge takes 13: the CPU is at #0038 at intstart + 14 ... 17.
+    /// Which of the four moves from frame to frame (the ROM's handler is not a multiple of 4 T-states long), as on
+    /// the machine
+    void expectAtInterruptEntry(const char* when)
+    {
+        const Z80State* state = _emulator->GetZ80State();
+        const CONFIG& config = getConfig();
+        EXPECT_EQ(state->pc, 0x0038) << when << ": the IM 1 entry";
+        EXPECT_EQ(state->iff1, 0) << when << ": accepting an INT clears IFF1";
+        EXPECT_EQ(state->iff2, 0) << when << ": accepting an INT clears IFF2";
+        EXPECT_GE(state->t, config.intstart + 1 + 13) << when << ": after the pulse start and the acknowledge";
+        EXPECT_LE(state->t, config.intstart + 4 + 13) << when << ": at the first idle M1 of HALT in the pulse";
+    }
 };
 
 /// region <Direct stepping flag>
@@ -224,6 +259,7 @@ TEST_F(AtomicStepping_Test, RunNScanlines_Single)
 {
     const CONFIG& config = getConfig();
     unsigned startT = getCurrentT();
+    uint64_t startFrame = getFrameCounter();
 
     _emulator->RunNScanlines(1);
 
@@ -233,6 +269,9 @@ TEST_F(AtomicStepping_Test, RunNScanlines_Single)
     unsigned expectedMinT = startT + config.t_line;
     EXPECT_GE(endT, expectedMinT)
         << "Should advance by at least one scanline (" << config.t_line << " t-states)";
+
+    // One scanline from the frame start stays in the same frame
+    EXPECT_EQ(getFrameCounter(), startFrame) << "1 scanline should stay in the same frame";
 }
 
 TEST_F(AtomicStepping_Test, RunNScanlines_Multiple)
@@ -354,48 +393,35 @@ TEST_F(AtomicStepping_Test, RunFrame_TStateResets)
 
 TEST_F(AtomicStepping_Test, RunUntilInterrupt_ReachesInterrupt)
 {
+    parkInEiHaltLoop();
     uint64_t startFrame = getFrameCounter();
 
     _emulator->RunUntilInterrupt();
 
-    uint64_t endFrame = getFrameCounter();
-
-    // After accepting an interrupt, iff1 should be 0 (interrupts disabled by INT handler)
-    // Unless the handler re-enables immediately, which is uncommon in the first instruction
-    // The test verifies we actually ran (frame counter advanced or t-states moved)
-    EXPECT_GE(endFrame, startFrame)
-        << "Should have advanced at least within the current frame";
-
-    // T-state counter should be non-zero (we ran something)
-    unsigned endT = getCurrentT();
-    EXPECT_GT(endT, 0u) << "Should have executed some instructions";
+    // The first INT of the frame, taken in this frame (not the 2-frame safety limit)
+    EXPECT_EQ(getFrameCounter(), startFrame) << "the INT at the end of this frame";
+    expectAtInterruptEntry("first INT");
 }
 
 TEST_F(AtomicStepping_Test, RunUntilInterrupt_ConsistentPosition)
 {
-    uint64_t startFrame = getFrameCounter();
+    parkInEiHaltLoop();
 
-    // Run until interrupt up to 3 times and verify frame counter advances each time
+    // Each call stops at the next frame's INT, in the same 4 T-state window of the frame
     _emulator->RunUntilInterrupt();
     uint64_t frame1 = getFrameCounter();
+    expectAtInterruptEntry("first INT");
 
-    // Frame counter should have advanced from start
-    EXPECT_GT(frame1, startFrame)
-        << "RunUntilInterrupt should advance frame counter";
-
-    // Run again — should advance further
     _emulator->RunUntilInterrupt();
     uint64_t frame2 = getFrameCounter();
+    expectAtInterruptEntry("second INT");
 
-    EXPECT_GT(frame2, frame1)
-        << "Second RunUntilInterrupt should advance beyond first";
-
-    // Run a third time
     _emulator->RunUntilInterrupt();
     uint64_t frame3 = getFrameCounter();
+    expectAtInterruptEntry("third INT");
 
-    EXPECT_GT(frame3, frame2)
-        << "Third RunUntilInterrupt should advance beyond second";
+    EXPECT_EQ(frame2, frame1 + 1) << "one INT per frame";
+    EXPECT_EQ(frame3, frame2 + 1) << "one INT per frame";
 }
 
 /// endregion </RunUntilInterrupt tests>
