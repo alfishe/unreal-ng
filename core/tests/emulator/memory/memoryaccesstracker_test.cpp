@@ -418,9 +418,9 @@ TEST_F(MemoryAccessTracker_Test, DataFlowTracking)
     const uint8_t value2 = 0x34;
 
     _memory->MemoryWriteDebug(TEST_ADDRESS, value1);
-    _memory->MemoryReadDebug(TEST_ADDRESS, false);
+    EXPECT_EQ(_memory->MemoryReadDebug(TEST_ADDRESS, false), value1) << "The first read does not see the first write";
     _memory->MemoryWriteDebug(TEST_ADDRESS, value2);
-    _memory->MemoryReadDebug(TEST_ADDRESS, false);
+    EXPECT_EQ(_memory->MemoryReadDebug(TEST_ADDRESS, false), value2) << "The second read does not see the second write";
 
     // Verify data flow was tracked
     const AccessStats* regionStats = _tracker->GetRegionStats(TEST_REGION_NAME);
@@ -727,10 +727,15 @@ TEST_F(MemoryAccessTracker_Test, FeatureFlag_ResetRequiresAllocation)
     // Reset counters
     _tracker->ResetCounters();
 
-    // Region stats should be cleared
-    [[maybe_unused]] const AccessStats* statsAfterReset = _tracker->GetRegionStats("ResetTestRegion");
-    // Note: After reset, the region is still registered but stats are cleared
-    // Need to re-add the region since _monitoredRegions was also reset
+    // The region stays registered, its stats are cleared
+    const AccessStats* statsAfterReset = _tracker->GetRegionStats("ResetTestRegion");
+    ASSERT_NE(statsAfterReset, nullptr) << "ResetCounters must keep the monitored regions";
+    EXPECT_EQ(statsAfterReset->readCount, 0u) << "Region read count should be cleared";
+    EXPECT_EQ(statsAfterReset->writeCount, 0u) << "Region write count should be cleared";
+    EXPECT_TRUE(statsAfterReset->callerAddresses.empty()) << "Region callers should be cleared";
+    EXPECT_TRUE(statsAfterReset->dataValues.empty()) << "Region data values should be cleared";
+
+    // A region added after the reset starts from zero too
     _tracker->AddMonitoredRegion("ResetTestRegion2", 0x7000, 16, options);
     const AccessStats* newStats = _tracker->GetRegionStats("ResetTestRegion2");
     ASSERT_NE(newStats, nullptr);
