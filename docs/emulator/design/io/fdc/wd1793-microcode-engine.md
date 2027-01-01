@@ -96,6 +96,24 @@ things set the pace, all modeled:
 - **CLK.** 2 MHz at 1.44 MB. At 720 KB 1 MHz, but 2 MHz from a STEP pulse until the read gate (RG, pin 25) or the write gate
   (WG, pin 30) opens (`TURBING`). Going from 1.44 MB to 720 KB leaves 2 MHz until then too.
 
+What the sources show about the write itself:
+
+- **The chip.** The 2022d board carries a Fujitsu MB8877A (U1, sheet 7), a КР1818ВГ93 fits in its place (the sheet's note:
+  with the ВГ93, VD6, VD8 and C4 must be fitted: its +12 V). The MB8877A's data sheet shows the FD1793's design: a command PLA of
+  232 x 19 (the size of the die's ROM) and one data I/O buffer for all the registers. It gives a /WE of at least 200 ns and no
+  time between two writes.
+- **The bus.** /CS (pin 3) is tied low. DAL comes from a 74ALS374 (DD15) that `WR_DWG` loads from MD8 - MD15, enabled by
+  `FDD_C1`. /WE is `/WG_WR` of the CPLD, set by the PLD's code on MA[4..2] and ended by `FDD_C2`: in the netlist of the
+  FPGA sources it is low for about 0.5 us, inside the I/O cycle.
+- **The waits.** `DCP.MIF` maps the controller's ports to `7018` - `701B`, wait class 7, `W_TAB` = 10 in turbo: the
+  18 - 20 clocks above. The netlist gives 2 clocks of ROM wait per access, so the real gap is a little shorter than the
+  modeled one. The BIOS sets the Z84C15's own wait states to 0, and its jump to a ZX mode leaves the turbo on (`TB_SW`
+  changes only by a write with bit 1 set).
+- **The programs.** TR-DOS 5.04T on a Pentagon at 3.5 MHz writes two registers at least 47 T (13.4 us) apart. BIOS 3.07
+  writes the sector 11.1 us before READ SECTOR (the author's comment puts the code there for the delay). Data and SEEK stay
+  6.6 us apart in every BIOS and in TR-DOS at 21 MHz; at 1 MHz (a SEEK after a read, with no step between) the chip has not
+  taken the data yet in 16 of the 35 such SEEKs of `SprinterBoot_Test.EveryBiosReadsBothDensities` with BIOS 3.07.
+
 | Writes, CPU at 21 MHz | Apart | Needed at 2 MHz | at 1 MHz |
 |---|---|---|---|
 | BIOS 3.04, density probe: data and SEEK | 4.0 us | 4: just | 8: no |
