@@ -557,17 +557,25 @@ StateNode AcceleratorSummary(PortDecoder_Sprinter& decoder, EmulatorContext* con
     return a;
 }
 
-/// The 21 MHz wait rule (SprinterWaits, MAME do_mem_wait): which windows wait now
+/// The 21 MHz wait rule (SprinterWaits): which windows wait now
 StateNode WaitsSummary(PortDecoder_Sprinter& decoder, EmulatorContext* context)
 {
     StateNode w = StateNode::Object();
     const SprinterWaits* waits = decoder.GetWaits();
     const bool turbo = context->emulatorState.hw_turbo_ratio > 1;
     w["active"] = turbo && waits != nullptr;
-    w["rule"] = "an access started at CPU clock t waits ((6 - t mod 6) mod 6) + 6 - taken clocks: taken 3 for "
-                "memory, 4 for a port (MAME do_mem_wait); the ROM waits rom_waits clocks (PLD WAIT_ROM), the floppy "
+    w["rule"] = "a RAM access started at CPU clock t waits ram_read_waits / ram_write_waits [t mod 3] clocks (the PLD's DRAM "
+                "cycle); a port ((6 - t mod 6) mod 6) + 6 - port_taken (MAME do_mem_wait); the ROM waits rom_waits clocks (PLD WAIT_ROM), the floppy "
                 "controller's ports fdc_port_waits (PLD class 7), fast RAM never";
-    w["memory_taken"] = static_cast<uint64_t>(SprinterWaits::kMemoryTaken);
+    StateNode reads = StateNode::Array();
+    StateNode writes = StateNode::Array();
+    for (uint32_t phase = 0; phase < SprinterWaits::kRamCycle; phase++)
+    {
+        reads.push(static_cast<uint64_t>(SprinterWaits::kRamReadWaits[phase]));
+        writes.push(static_cast<uint64_t>(SprinterWaits::kRamWriteWaits[phase]));
+    }
+    w["ram_read_waits"] = reads;
+    w["ram_write_waits"] = writes;
     w["port_taken"] = static_cast<uint64_t>(SprinterWaits::kPortTaken);
     w["rom_waits"] = static_cast<uint64_t>(SprinterWaits::kRomWaits);
     w["fdc_port_waits"] = static_cast<uint64_t>(SprinterWaits::kFdcPortWaits);

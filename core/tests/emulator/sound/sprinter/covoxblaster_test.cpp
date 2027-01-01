@@ -523,10 +523,10 @@ TEST_F(SprinterSoundTurbo_Test, CovoxBlaster_SampleRateAt21MHz)
 }
 
 
-// The CPU clock the sound runs beside: `INC BC : JR -3` from RAM at 21 MHz makes 11 947 passes a frame -
-// 36 clocks a pass (18 T by the book + the PLD's memory waits, MAME's phase rule), the same count MAME's
-// sprinter driver gives on BIOS 3.06 / DSS 1.71 (tools/machines/sprinter/mame-capture loop mode, S6)
-TEST_F(SprinterSoundTurbo_Test, CpuThroughput_MatchesMameAt21MHz)
+// The CPU clock the sound runs beside: `INC BC : JR -3` from RAM at 21 MHz makes 13 032.7 passes a frame - 33 clocks
+// a pass (18 T by the book + the PLD's memory waits), as the simulated netlist of the PLD does (sprinterwaits.h). MAME's
+// phase rule gives 36 clocks and 11 947 passes
+TEST_F(SprinterSoundTurbo_Test, CpuThroughput_MatchesThePldAt21MHz)
 {
     Memory* memory = _context->pMemory;
     const uint8_t loop[4] = {0xF3, 0x03, 0x18, 0xFD};  // DI : loop: INC BC : JR loop
@@ -539,7 +539,7 @@ TEST_F(SprinterSoundTurbo_Test, CpuThroughput_MatchesMameAt21MHz)
     {
         const uint16_t before = z80->bc;
         _emulator->RunFrame(true);
-        EXPECT_NEAR(static_cast<uint16_t>(z80->bc - before), 11947, 1) << "frame " << frame;
+        EXPECT_NEAR(static_cast<uint16_t>(z80->bc - before), 13033, 1) << "frame " << frame;
     }
 }
 

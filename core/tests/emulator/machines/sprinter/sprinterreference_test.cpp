@@ -346,12 +346,12 @@ TEST_F(SprinterReference_Test, Bios304_PortTraceMatchesMame)
     const size_t from = turboRow + 1;
     const size_t last = events.size() - 1;
     const double mameUs = bios[last].timeUs - bios[from].timeUs;
-    // The ROM's waits (SprinterWaits::kRomWaits) come off; they also move the RAM accesses of a loop in the ROM
-    // to another phase of their 6-clock slots, so the rest agrees to a few percent (4 measured)
+    // The ROM's waits (SprinterWaits::kRomWaits) come off. The rest is not MAME's either: its RAM waits follow a rule
+    // of its own, ours the PLD's DRAM cycle (8 % more here)
     const double romUs = static_cast<double>(romAccesses[last] - romAccesses[from]) * SprinterWaits::kRomWaits / 21.0;
     const double unrealUs = (unrealT[last] - unrealT[from]) / 3.5 - romUs;
     EXPECT_GT(romUs, 10000.0) << "the POST runs from the ROM";
-    EXPECT_NEAR(unrealUs, mameUs, mameUs / 20) << "21 MHz part: MAME " << mameUs << " us, unreal-ng " << unrealUs << " us and " << romUs
+    EXPECT_NEAR(unrealUs, mameUs, mameUs / 10) << "21 MHz part: MAME " << mameUs << " us, unreal-ng " << unrealUs << " us and " << romUs
                                                  << " us of ROM waits";
 }
 

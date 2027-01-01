@@ -92,7 +92,7 @@ things set the pace, all modeled:
   three CPU clocks at 21 MHz by the drawing, two if the CPU's /MREQ is faster than its data sheet (`SprinterWaits::kRomWaits`). The
   BIOS and its floppy driver run from there. MAME has none.
 - **The controller's ports wait** 18 - 20 clocks: the port lookup and the longest of the PLD's wait classes
-  (`SprinterWaits::kFdcPortWaits`). MAME's rule for every port gives 2 - 7; the other ports still follow it.
+  (`SprinterWaits::kFdcPortWaits`); the netlist of the published FPGA sources gives the same 18 - 20. MAME's rule for every port gives 2 - 7; the other ports still follow it.
 - **CLK.** 2 MHz at 1.44 MB. At 720 KB 1 MHz, but 2 MHz from a STEP pulse until the read gate (RG, pin 25) or the write gate
   (WG, pin 30) opens (`TURBING`). Going from 1.44 MB to 720 KB leaves 2 MHz until then too.
 

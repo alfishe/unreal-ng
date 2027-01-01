@@ -94,6 +94,10 @@ per access.
 > normal access); the instruction length and the phase are exact. Port waits:
 > `PortDecoder_Sprinter` adds them with `Z80::AddWaitStates`.
 
+> **Replaced for main RAM (2026-12-31)** by the waits of the PLD's own DRAM cycle, from a simulation of its sources:
+> [sprinter-cpu-and-peripherals.md](../../emulator/design/core/sprinter-cpu-and-peripherals.md#331-where-the-ram-waits-come-from).
+> Ports other than the floppy controller's still follow the v1 rule.
+
 v1 rule (MAME, `sprinter.cpp:1720-1731`): in turbo, a RAM access costs
 `((6 − (t mod 6)) mod 6) + 6 − 3` extra CPU clocks (21 MHz clocks, `t` = the CPU clock count); a
 port access uses the same rule with 4 instead of 3 (MAME calls `do_mem_wait(3)` for memory and

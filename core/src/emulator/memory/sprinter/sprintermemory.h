@@ -216,7 +216,7 @@ public:
 
 private:
     /// The waits of the configuration FusedBusMatches accepted: the overlay (null: none) and its rule
-    void FusedWait(uint16_t addr);
+    void FusedWait(bool write, uint16_t addr);
     MemoryWaitOverlay* _turboWaits = nullptr;
     MemoryWaitOverlay* _originalWaits = nullptr;
     MemoryWaitOverlay* _fusedWaits = nullptr;

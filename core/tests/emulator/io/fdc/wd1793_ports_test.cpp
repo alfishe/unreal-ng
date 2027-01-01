@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -151,6 +152,35 @@ TEST_F(WD1793_Ports_Test, RestoreLeavesTheDataRegisterAtZero)
         EXPECT_EQ(_fdc->getDrive()->getTrack(), 0) << from;
         EXPECT_EQ(_fdc->getTrackRegister(), 0) << from;
         EXPECT_EQ(In(WD1793::PORT_7F), 0x00) << "RESTORE from " << from;
+    }
+}
+
+/// Two writes in a row without a hold, at CLK 1 MHz (a microword = 4 us = 14 T): the end of /WE (2 T after the OUT) arms
+/// the register, the next word end makes that a one-word enable, and the register takes the bus latch at the end of that
+/// word. A second write that starts before then puts its own byte in the latch, and DATA gets it: SEEK 0x18 after
+/// DATA = 5, g T apart, seeks to 0x18 in max(0, min(14, 30 - g)) of the 14 phases of the word. The RTL of the die in
+/// Verilator (its Z80 bench drives /WE for 3 T) loses it in min(14, 31 - g): the same one T later
+TEST_F(WD1793_Ports_Test, ASecondWriteBeforeTheRegisterTakesTheFirstOneReplacesIt)
+{
+    _fdc->SetRegisterWriteHold(false);
+    for (uint64_t gap = 14; gap <= 32; gap++)
+    {
+        int lost = 0;
+        for (uint64_t phase = 0; phase < 14; phase++)
+        {
+            Out(WD1793::PORT_3F, 0);
+            Advance(1000 + (phase + 14 - _context->emulatorState.t_states % 14) % 14);
+            _fdc->portDeviceOutMethod(WD1793::PORT_7F, 5);
+            Advance(gap);
+            _fdc->portDeviceOutMethod(WD1793::PORT_1F, 0x18);
+            Advance(100);
+            Out(WD1793::PORT_1F, 0xD0);  // stop it before the first step
+            RunUntilNotBusy();
+            const uint8_t data = In(WD1793::PORT_7F);
+            ASSERT_TRUE(data == 5 || data == 0x18) << "gap " << gap << " phase " << phase << ": " << int(data);
+            lost += data == 0x18;
+        }
+        EXPECT_EQ(lost, static_cast<int>(std::clamp<int64_t>(30 - static_cast<int64_t>(gap), 0, 14))) << "gap " << gap << " T";
     }
 }
 

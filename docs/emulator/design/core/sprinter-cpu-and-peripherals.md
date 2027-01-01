@@ -239,14 +239,31 @@ graphics video address or run an ISA cycle (`core/src/emulator/memory/sprinter/s
 `MemoryWaitOverlay::Wait` asks the rule with `Z80::AccessStartClock()` (`tt / rate - 3`, the cycle's first T)
 and adds the result with `AddWaitStates` (`core/src/emulator/memory/memorywaitoverlay.cpp:5-12`; `z80.h:559`).
 
-- **21 MHz** (`SprinterWaits::Rule`, `core/src/emulator/memory/sprinter/sprinterwaits.h:30-34`): extra clocks =
-  `(6 - t mod 6) mod 6 + 6 - taken`, `taken` = 3 for memory, 4 for a port. Example: a RAM read starting at clock
-  100: 100 mod 6 = 4, so 2 + 3 = 5 extra clocks; at clock 102: 3. Only windows that show main RAM wait
+- **21 MHz, main RAM** (`SprinterWaits::RamRule`, `core/src/emulator/memory/sprinter/sprinterwaits.h`): the PLD's DRAM cycle
+  takes 3 CPU clocks. An access that starts at CPU clock t waits by t mod 3: 6, 5, 4 clocks for a fetch or a read, 6, 5, 7 for
+  a write. Repeated from RAM, `NOP` takes 9 clocks, `LD A,n` 18, `LD A,(nn)` and `LD (nn),A` 36 (MAME's rule: 12, 18, 30, 30).
+  From a simulation of the PLD's published sources; section 3.3.1 has the evidence and its limit. Only windows that show main RAM wait
   (`OnBanksChanged`, `portdecoder_sprinter.cpp:959-969`).
 - **ZX "original waits"** (`SprinterOrigWaits::Rule`, `sprinterwaits.h:96-99`): by `(T1 - 2) mod 4` in base T
   the waits are 0, 2, 1, 0. Example: a data read starting at frame T 1 003: (1 003 - 2) mod 4 = 1, so 2 T; at
   T 1 004: 1 T; at 1 005 and 1 006: none. Window 1 always, window 3 while `#7FFD` bit 2 is set (`:102-105`).
 - **Chip waits** come from the library's wait generator, after the host's (section 5.4).
+
+#### 3.3.1 Where the RAM waits come from
+
+Quartus II 9.0 turns the published sources (`SP2_1K30.TDF` with `DCP.TDF`, `UPDATE = 1`) into a netlist; a Z80 bus model ran on it
+and counted the wait states by phase. One thing decides between two sets of numbers: the time from the 42 MHz edge that starts
+the CPU's clock edge until /MREQ and /RD are at the register `MC_RQ`.
+
+| In all | Read by t mod 3 | Write by t mod 3 | `NOP` | `LD A,n` | `LD A,(nn)` | `LD (nn),A` |
+|---|---|---|---|---|---|---|
+| under 23.8 ns | 3 5 4 | 6 5 4 | 9 | 15 | 27 | 30 |
+| 23.8 - 47.6 ns (**used**) | 6 5 4 | 6 5 7 | 9 | 18 | 36 | 36 |
+
+The PLD's share in a fit for the board's EP1K30QC208-3 is 19.6 ns at worst: 12.4 to the CPU's clock pin, 7.2 from /RD to `MC_RQ`.
+The Z84C15-16 adds up to 40 ns (Zilog DC2992, parameter 8); more than 18 would bring /WAIT too late for its T2 (parameter 17).
+So 4 - 18 ns of the CPU give the second row. With a PLD much faster than its worst case and a fast CPU the first row is
+possible. The fit is ours, not the board's firmware. `LD A,(nn)` in a loop from RAM on a board tells the two apart: 36 clocks or 27.
 
 ### 3.4 The accelerator as the bus agent
 
@@ -593,8 +610,8 @@ The repeatable load since then is `BM_SprinterDemo_*` (§8.10). The structural c
 | the halted quantum is a real M1 read: the M1 hook, the overlay interface, the accelerator's `OnOpcodeFetch` | `z84c15engine.cpp:161-172` |
 | screen catch-up after every step (`CpuToBaseT` and `DrawTo`'s early return) | `mainloop.cpp:646-649`; `screensprinter.cpp:202-205`, `:284-290` |
 
-At 21 MHz an idle cycle is 4 CPU T plus the turbo's wait to the next 6-clock slot (`SprinterWaits`), about 11 T:
-some 39 000 of them in a frame spent in HALT.
+At 21 MHz an idle cycle is 4 CPU T plus the turbo's RAM wait (`SprinterWaits`), 9 T from RAM and 7 from ROM:
+some 47 000 of them in a frame spent in HALT.
 
 ### 8.2 Idle cycles in one go (`Z84C15Engine::RunIdleCycles`)
 

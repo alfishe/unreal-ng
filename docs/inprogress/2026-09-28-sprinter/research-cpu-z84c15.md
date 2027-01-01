@@ -436,7 +436,9 @@ has two parts.
 - So a CPU access waits for the next free slot, which is where MAME's "align to the next
   boundary" comes from.
 - MAME uses a 6-clock boundary, which is two counter turns. That fits if CPU and video take turns
-  on the DRAM, but this pass did not prove it from the PLD source (Q2).
+  on the DRAM, but this pass did not prove it from the PLD source (Q2). **Settled 2026-12-31:** they do not, the video has its
+  own RAM; the simulated PLD takes one request per turn, 3 CPU clocks
+  ([sprinter-cpu-and-peripherals.md](../../emulator/design/core/sprinter-cpu-and-peripherals.md#331-where-the-ram-waits-come-from)).
 
 **I/O: `/IO_WAIT`** (`DCP.TDF:537-565`):
 

@@ -66,7 +66,8 @@ Questions from the owner's live test ("choppy, not synchronized", "too fast?"), 
   reads `frame_duration_us` every frame, so the pacing and the FPS figure follow a switch; asserted in
   `ScreenSprinter_Test.FrameLength_312And320`.
 - **CPU throughput.** `INC BC : JR -3` from RAM at 21 MHz: 11 947 passes per frame here, 11 946.7 on MAME (new
-  `loop` mode of the capture tool), 36 clocks a pass both. `SprinterSoundTurbo_Test.CpuThroughput_MatchesMameAt21MHz`.
+  `loop` mode of the capture tool), 36 clocks a pass both. Since 2026-12-31 the RAM waits are the
+  PLD's, not MAME's: 33 clocks, 13 032.7 passes. `SprinterSoundTurbo_Test.CpuThroughput_MatchesThePldAt21MHz`.
 - **Rates at 21 MHz.** An AY tone (period 250: 437.5 Hz) and a Covox-Blaster square (15.625 kHz / 16 = 976.56 Hz)
   measured in the mixed output within 0.2 %, every period within 2 samples of the mean (no gap, no repeat), and
   320 play ticks per frame (`SprinterSoundTurbo_Test`).

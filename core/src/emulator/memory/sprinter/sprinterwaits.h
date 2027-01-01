@@ -7,33 +7,52 @@
 
 /// The Sprinter's turbo wait rule (Sprinter technical-design §4, decision D4).
 ///
-/// At 21 MHz the main RAM cannot keep up: every access is stretched to the next
-/// 6-clock slot. MAME's model (sprinter.cpp do_mem_wait, :1720-1731): an access
-/// that started at CPU clock t costs ((6 - t mod 6) mod 6) + 6 - taken extra
-/// clocks, where `taken` is the part of the slot the CPU cycle covers itself:
-/// 3 for memory, 4 for a port access. Fast RAM has no waits; at 3.5 MHz nothing is
-/// added (the overlay is not installed).
+/// At 21 MHz the main RAM cannot keep up. The PLD runs one DRAM cycle per six 42 MHz clocks, three CPU clocks, and holds
+/// /WAIT from /MREQ until the cycle that took the request ends (DCP.TDF: MC_RQ, MC_BEGIN, MC_END, /MR_WAIT). So the waits
+/// depend on where in that grid of three the access starts, and a write, whose /WR falls one clock after /MREQ, can
+/// miss a cycle that a read still gets:
+///
+///   T1 at CPU clock t mod 3      0  1  2
+///   opcode fetch, read           6  5  4
+///   write                        6  5  7
+///
+/// The tables come from the netlist Quartus makes of the published sources (SP2_1K30.TDF), driven by a Z80 bus model. They
+/// hold while /MREQ reaches the register MC_RQ 23.8 - 47.6 ns after the 42 MHz edge that started the CPU's clock edge: the
+/// PLD's own share is up to 19.6 ns, the Z84C15's up to 40 by its data sheet, at most 18 if /WAIT is to come in time. Under
+/// 23.8 ns in all it would be 3 5 4 and 6 5 4. Nobody has measured it on a board. Clock 0 of the grid is a 3.5 MHz T-state's
+/// start: both CPU clocks come from the same counter CT (DCP.TDF, CLK_Z80).
+///
+/// Worked example: LD A,(nn) in RAM from t mod 3 = 0: fetch 4 + 6 = 10 (1), read 3 + 5 = 8 (0), then 3 + 6 = 9 twice: 36.
+///
+/// Fast RAM has no waits; at 3.5 MHz nothing is added (the overlay is not installed). The ports still follow MAME's rule
+/// (sprinter.cpp do_mem_wait): ((6 - t mod 6) mod 6) + 6 - 4 clocks. MAME has the same rule with 3 for the memory.
 ///
 /// ROM waits kRomWaits clocks, whatever the phase (PLD WAIT_ROM, SP2_ACEX.TDF:587-596, in both source sets; MAME has
 /// none): the counter WT_R holds /WAIT for five 42 MHz edges from the ROM's chip select. In 42 MHz clocks from T1: /MREQ falls at 1
 /// plus the delays of the Z84C15 and the PLD, about 1.5 - 2; the fifth edge after it lies at 7.5, and the CPU looks at
 /// 3, 5, 7 and 9: three waits. With delays under 1.5 it would be two; nobody has measured it on a board.
 ///
-/// Worked example: a RAM read at t = 100: 100 mod 6 = 4, (6 - 4) mod 6 = 2,
-/// plus 6 - 3 gives 5 extra clocks; at t = 102 (mod 6 = 0) it costs 3.
-///
-/// The rule lives only here, so a measured model can replace it.
+/// The rules live only here, so a measured model can replace them.
 class SprinterWaits : public MemoryWaitOverlay
 {
 public:
-    static constexpr uint32_t kMemoryTaken = 3;
     static constexpr uint32_t kPortTaken = 4;
+    /// CPU clocks per DRAM cycle, and the waits by the clock of it an access starts at
+    static constexpr uint32_t kRamCycle = 3;
+    static constexpr uint8_t kRamReadWaits[kRamCycle] = {6, 5, 4};
+    static constexpr uint8_t kRamWriteWaits[kRamCycle] = {6, 5, 7};
     static constexpr uint32_t kRomWaits = 3;
     static constexpr uint32_t kFdcPortWaits = 19;
 
     explicit SprinterWaits(Z80* cpu) : MemoryWaitOverlay(cpu) {}
 
-    /// Extra CPU clocks for an access of a component that takes `taken` clocks, started at `startClock`
+    /// Extra CPU clocks of a main RAM access whose T1 is CPU clock `startClock`
+    static uint32_t RamRule(bool write, uint32_t startClock)
+    {
+        return (write ? kRamWriteWaits : kRamReadWaits)[startClock % kRamCycle];
+    }
+
+    /// MAME's rule: extra CPU clocks for an access of a component that takes `taken` clocks, started at `startClock`
     static uint32_t Rule(uint32_t startClock, uint32_t taken)
     {
         const uint32_t phase = startClock % 6;
@@ -68,16 +87,16 @@ public:
     bool RomWaits(uint8_t slot) const { return _rom[slot & 3]; }
 
     /// The extra clocks of an access to a waiting window
-    uint32_t WindowRule(uint16_t addr, uint32_t startClock) const
+    uint32_t WindowRule(bool write, uint16_t addr, uint32_t startClock) const
     {
-        return _rom[addr >> 14] ? kRomWaits : Rule(startClock, kMemoryTaken);
+        return _rom[addr >> 14] ? kRomWaits : RamRule(write, startClock);
     }
-    uint32_t ExtraClocks([[maybe_unused]] MemoryWaitAccess kind, uint16_t addr, uint32_t startClock) override
+    uint32_t ExtraClocks(MemoryWaitAccess kind, uint16_t addr, uint32_t startClock) override
     {
-        return WindowRule(addr, startClock);
+        return WindowRule(kind == MemoryWaitAccess::Write, addr, startClock);
     }
-    /// The 6-clock slot
-    uint32_t PhasePeriod() const override { return 6; }
+    /// The DRAM cycle
+    uint32_t PhasePeriod() const override { return kRamCycle; }
 
 private:
     bool _rom[4] = {};

@@ -420,13 +420,14 @@ bool SprinterMemory::FusedBusMatches()
     return true;
 }
 
-void SprinterMemory::FusedWait(uint16_t addr)
+void SprinterMemory::FusedWait(bool write, uint16_t addr)
 {
-    // MemoryWaitOverlay::Wait with the rule the overlay's ExtraClocks has (the access kind does not matter to either)
+    // MemoryWaitOverlay::Wait with the rule the overlay's ExtraClocks has (a write waits by its own table)
     if (!_fusedWaits->SlotWaits(static_cast<uint8_t>(addr >> 14)))
         return;
     const uint32_t start = _fusedCpu->AccessStartClock();
-    const uint32_t clocks = _fusedTurbo ? static_cast<const SprinterWaits*>(_fusedWaits)->WindowRule(addr, start) : SprinterOrigWaits::Rule(start);
+    const uint32_t clocks = _fusedTurbo ? static_cast<const SprinterWaits*>(_fusedWaits)->WindowRule(write, addr, start)
+                                        : SprinterOrigWaits::Rule(start);
     if (clocks)
         _fusedCpu->AddWaitStates(clocks);
 }
@@ -435,7 +436,7 @@ uint8_t SprinterMemory::FusedRead(uint16_t addr, bool isExecution)
 {
     const uint8_t value = SprinterMemory::MemoryReadFast(addr, isExecution);  // the plain read and the redirects
     if (_fusedWaits)
-        FusedWait(addr);
+        FusedWait(false, addr);
     return value;
 }
 
@@ -445,7 +446,7 @@ void SprinterMemory::FusedWrite(uint16_t addr, uint8_t value)
     if (_fusedIntercept)
         OnWrite(addr, value);
     if (_fusedWaits)
-        FusedWait(addr);
+        FusedWait(true, addr);
 }
 
 /// endregion </The bus in one call>

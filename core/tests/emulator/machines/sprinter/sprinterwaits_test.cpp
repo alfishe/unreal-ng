@@ -11,14 +11,16 @@ class SprinterWaits_Test : public SprinterFixture
 {
 };
 
-// T-MEM-10: extra clocks for t mod 6 = 0..5, memory (3 taken) and port (4 taken)
+// T-MEM-10: extra clocks by the phase: RAM by the PLD's DRAM cycle, a port by MAME's rule (4 taken)
 TEST_F(SprinterWaits_Test, Rule_PhaseTable)
 {
-    const uint32_t memory[6] = {3, 8, 7, 6, 5, 4};
+    const uint32_t read[3] = {6, 5, 4};
+    const uint32_t write[3] = {6, 5, 7};
     const uint32_t port[6] = {2, 7, 6, 5, 4, 3};
     for (uint32_t phase = 0; phase < 6; phase++)
     {
-        EXPECT_EQ(SprinterWaits::Rule(600 + phase, SprinterWaits::kMemoryTaken), memory[phase]) << phase;
+        EXPECT_EQ(SprinterWaits::RamRule(false, 600 + phase), read[phase % 3]) << phase;
+        EXPECT_EQ(SprinterWaits::RamRule(true, 600 + phase), write[phase % 3]) << phase;
         EXPECT_EQ(SprinterWaits::Rule(600 + phase, SprinterWaits::kPortTaken), port[phase]) << phase;
     }
     // By the port's code: the floppy controller's have the PLD's longest class, at any phase
@@ -29,9 +31,6 @@ TEST_F(SprinterWaits_Test, Rule_PhaseTable)
         EXPECT_EQ(SprinterWaits::PortRule(0x17, 600 + phase), SprinterWaits::kFdcPortWaits) << phase;
         EXPECT_EQ(SprinterWaits::PortRule(0x18, 600 + phase), port[phase]) << phase;
     }
-    // The worked example: t = 100 costs 5, t = 102 costs 3
-    EXPECT_EQ(SprinterWaits::Rule(100, 3), 5u);
-    EXPECT_EQ(SprinterWaits::Rule(102, 3), 3u);
 }
 
 // At 3.5 MHz nothing waits; at 21 MHz RAM does, fast RAM does not
@@ -69,6 +68,27 @@ TEST_F(SprinterWaits_Test, Turbo_RamSlowerThanFastRam)
     EXPECT_EQ(_z80->t - start, 3u * 13) << "fast RAM: no waits at 21 MHz";
 }
 
+// Whole instructions in RAM, repeated, against the simulated netlist of the PLD (see sprinterwaits.h): the
+// T-states each of them settles at
+TEST_F(SprinterWaits_Test, Turbo_RamInstructionsTakeThePldsTime)
+{
+    OpenDcp();
+    SetCode(0x007C, false, 0xC6);
+    Out(0x007C, 0x03);  // turbo on
+    ASSERT_EQ(_context->emulatorState.hw_turbo_ratio, 6);
+    const auto settled = [&](const std::vector<uint8_t>& code) {
+        for (int i = 0; i < 8; i++)
+            RunCode(code, 0x8100);
+        const uint32_t start = _z80->t;
+        RunCode(code, 0x8100);
+        return _z80->t - start;
+    };
+    EXPECT_EQ(settled({0x00}), 9u) << "NOP";
+    EXPECT_EQ(settled({0x3E, 0x00}), 18u) << "LD A,n";
+    EXPECT_EQ(settled({0x3A, 0x00, 0x90}), 36u) << "LD A,(nn)";
+    EXPECT_EQ(settled({0x32, 0x00, 0x90}), 36u) << "LD (nn),A";
+}
+
 // PLD WAIT_ROM: every access to the ROM waits the same at 21 MHz, whatever its phase; nothing at 3.5 MHz
 TEST_F(SprinterWaits_Test, Turbo_RomWaitsAFixedTime)
 {
@@ -91,14 +111,15 @@ TEST_F(SprinterWaits_Test, Turbo_RomWaitsAFixedTime)
     EXPECT_FALSE(_decoder->GetWaits()->RomWaits(2));
     for (uint32_t clock = 600; clock < 606; clock++)
     {
-        EXPECT_EQ(_decoder->GetWaits()->WindowRule(0x0000, clock), SprinterWaits::kRomWaits) << clock;
-        EXPECT_EQ(_decoder->GetWaits()->WindowRule(0x8000, clock), SprinterWaits::Rule(clock, SprinterWaits::kMemoryTaken)) << clock;
+        EXPECT_EQ(_decoder->GetWaits()->WindowRule(false, 0x0000, clock), SprinterWaits::kRomWaits) << clock;
+        EXPECT_EQ(_decoder->GetWaits()->WindowRule(false, 0x8000, clock), SprinterWaits::RamRule(false, clock)) << clock;
+        EXPECT_EQ(_decoder->GetWaits()->WindowRule(true, 0x8000, clock), SprinterWaits::RamRule(true, clock)) << clock;
     }
-    // Three RAM accesses in their slots, from a slot's start: M1 4 + 3 -> 7; 5 + 4 ...; the ROM byte adds kRomWaits
+    // Three RAM accesses, each from the phase the one before left; the ROM byte adds kRomWaits
     uint32_t t = 6000, expected = 0;
     for (const uint32_t length : {4u, 3u, 3u})
     {
-        const uint32_t cycle = length + SprinterWaits::Rule(t, SprinterWaits::kMemoryTaken);
+        const uint32_t cycle = length + SprinterWaits::RamRule(false, t);
         t += cycle;
         expected += cycle;
     }

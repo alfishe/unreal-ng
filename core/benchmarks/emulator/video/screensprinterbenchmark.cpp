@@ -96,6 +96,7 @@ static void BM_SprinterFrame_ScreenReads(benchmark::State& state)
         context->pMemory->DirectWriteToZ80Memory(static_cast<uint16_t>(0x8000 + i), loop[i]);
     z80->pc = 0x8000;
     z80->iff1 = z80->iff2 = 0;
+    z80->halted = 0;  // frame 60 may find the BIOS in a HALT: with the interrupts off the loop would never start
     SprinterPldState& pld = decoder->GetPldState();
     pld.turbo = 0;
     pld.allMode = state.range(0) ? 0xFA : 0xFE;
