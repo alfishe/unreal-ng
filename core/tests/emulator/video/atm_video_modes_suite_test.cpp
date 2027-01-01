@@ -40,7 +40,7 @@ protected:
     {
         _context = new EmulatorContext(LoggerLevel::LogError);
         _cpu = new Core(_context);
-        (void)_cpu->Init();
+        ASSERT_TRUE(_cpu->Init()) << "Core::Init() failed";
         _screen = dynamic_cast<ScreenZX*>(_context->pScreen);
         _memory = _context->pMemory;
         ASSERT_NE(_screen, nullptr);
@@ -61,7 +61,7 @@ protected:
         _context->config.mem_model = model;
         SetATMTiming();
         _cpu = new Core(_context);
-        (void)_cpu->Init();
+        ASSERT_TRUE(_cpu->Init()) << "Core::Init() failed";
         _screen = dynamic_cast<ScreenZX*>(_context->pScreen);
         _memory = _context->pMemory;
         ASSERT_NE(_screen, nullptr);

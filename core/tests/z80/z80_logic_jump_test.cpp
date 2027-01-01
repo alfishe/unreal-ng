@@ -15,7 +15,7 @@ void Z80_Logic_Jump_Test::SetUp()
     _context = new EmulatorContext(LoggerLevel::LogError);
 
     _cpu = new Core(_context);
-    (void)_cpu->Init();
+    ASSERT_TRUE(_cpu->Init()) << "Core::Init() failed";
 
     // Use Spectrum48K / Pentagon memory layout
     _cpu->GetMemory()->DefaultBanksFor48k();

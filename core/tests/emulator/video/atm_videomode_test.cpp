@@ -24,7 +24,7 @@ protected:
     {
         _context = new EmulatorContext(LoggerLevel::LogError);
         _cpu = new Core(_context);
-        (void)_cpu->Init();
+        ASSERT_TRUE(_cpu->Init()) << "Core::Init() failed";
         _screen = dynamic_cast<ScreenZX*>(_context->pScreen);
         _memory = _context->pMemory;
     }
@@ -272,7 +272,7 @@ TEST_F(ATMVideoMode_Test, PortDecoderFF77_TriggersVideoModeChange)
     _context->config.frame = 69888;
     _context->config.t_line = 224;
     _cpu = new Core(_context);
-    (void)_cpu->Init();
+    ASSERT_TRUE(_cpu->Init()) << "Core::Init() failed";
     _screen = dynamic_cast<ScreenZX*>(_context->pScreen);
     _memory = _context->pMemory;
 
@@ -313,7 +313,7 @@ TEST_F(ATMVideoMode_Test, PortDecoderFF77_TriggersFullModeSwitch)
     _context->config.frame = 69888;
     _context->config.t_line = 224;
     _cpu = new Core(_context);
-    (void)_cpu->Init();
+    ASSERT_TRUE(_cpu->Init()) << "Core::Init() failed";
     _screen = dynamic_cast<ScreenZX*>(_context->pScreen);
 
     PortDecoder* portDecoder = _context->pPortDecoder;
@@ -361,7 +361,7 @@ TEST_F(ATMVideoMode_Test, PortDecoderFF77_NotifiesOnModeChange)
     _context->config.frame = 69888;
     _context->config.t_line = 224;
     _cpu = new Core(_context);
-    (void)_cpu->Init();
+    ASSERT_TRUE(_cpu->Init()) << "Core::Init() failed";
     _screen = dynamic_cast<ScreenZX*>(_context->pScreen);
 
     PortDecoder* portDecoder = _context->pPortDecoder;

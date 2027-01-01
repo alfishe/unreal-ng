@@ -126,8 +126,7 @@ TEST_F(BreakpointManager_test, executionBreakpoint)
 
     /// region <Initialize>
     Emulator* emulator = new Emulator(LoggerLevel::LogError);
-    bool init = emulator->Init();
-    EXPECT_EQ(init, true) << "Unable to initialize emulator instance";
+    ASSERT_TRUE(emulator->Init()) << "Unable to initialize emulator instance";
     emulator->DebugOn();
 
     BreakpointManager* breakpointManager = emulator->GetBreakpointManager();
@@ -185,7 +184,7 @@ TEST_F(BreakpointManager_test, memoryReadBreakpoint)
 
     /// region <Initialize>
     Emulator* emulator = new Emulator(LoggerLevel::LogError);
-    (void)emulator->Init();
+    ASSERT_TRUE(emulator->Init()) << "Unable to initialize emulator instance";
 
     EmulatorContext* context = emulator->GetContext();
     BreakpointManager* breakpointManager = emulator->GetBreakpointManager();
@@ -264,7 +263,7 @@ TEST_F(BreakpointManager_test, memoryWriteBreakpoint)
 
     /// region <Initialize>
     Emulator* emulator = new Emulator(LoggerLevel::LogError);
-    (void)emulator->Init();
+    ASSERT_TRUE(emulator->Init()) << "Unable to initialize emulator instance";
 
     EmulatorContext* context = emulator->GetContext();
     BreakpointManager* breakpointManager = emulator->GetBreakpointManager();
@@ -344,7 +343,7 @@ TEST_F(BreakpointManager_test, portInBreakpoint)
 
     /// region <Initialize>
     Emulator* emulator = new Emulator(LoggerLevel::LogError);
-    (void)emulator->Init();
+    ASSERT_TRUE(emulator->Init()) << "Unable to initialize emulator instance";
     emulator->DebugOn();
 
     EmulatorContext* context = emulator->GetContext();
@@ -420,7 +419,7 @@ TEST_F(BreakpointManager_test, portOutBreakpoint)
 
     /// region <Initialize>
     Emulator* emulator = new Emulator(LoggerLevel::LogError);
-    (void)emulator->Init();
+    ASSERT_TRUE(emulator->Init()) << "Unable to initialize emulator instance";
     emulator->DebugOn();
 
     BreakpointManager* breakpointManager = emulator->GetBreakpointManager();

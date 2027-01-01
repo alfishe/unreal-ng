@@ -14,7 +14,7 @@ void ScreenZX_Test::SetUp()
     // Instantiate emulator with all peripherals, but no configuration loaded
     _context = new EmulatorContext(LoggerLevel::LogError);
     _cpu = new Core(_context);
-    (void)_cpu->Init();
+    ASSERT_TRUE(_cpu->Init()) << "Core::Init() failed";
     _screenzx = new ScreenZXCUT(_context);
 }
 

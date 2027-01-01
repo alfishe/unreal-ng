@@ -27,7 +27,7 @@ protected:
     {
         _context = new EmulatorContext(LoggerLevel::LogError);
         _core = new Core(_context);
-        (void)_core->Init();
+        ASSERT_TRUE(_core->Init()) << "Core::Init() failed";
         _screen = new ScreenZXCUT(_context);
     }
 
