@@ -142,7 +142,6 @@ TEST_F(LoaderSCL_Test, load)
     for (size_t i = 0; i < fileCount; i++)
     {
         const TRDFile& file = catalog->files[i];
-        const TRDFile& refFile = referenceFiles[i];
         const std::string refChecksum = referenceFileChecksums[i];
 
         // Verify file data integrity
@@ -155,7 +154,7 @@ TEST_F(LoaderSCL_Test, load)
 
         while (sectorsRemaining > 0)
         {
-            DiskImage::Track* fileTrack = diskImage->getTrack(currentTrack);
+            DiskImage::Track* fileTrack = diskImage->getTrack(static_cast<uint8_t>(currentTrack));
             ASSERT_NE(fileTrack, nullptr) << "File track not found for track " << currentTrack;
 
             uint8_t* sectorData = fileTrack->getSector(static_cast<uint8_t>(currentSector))->data;

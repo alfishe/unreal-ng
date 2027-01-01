@@ -202,8 +202,6 @@ TEST_F(AtomicStepping_Test, RunUntilScanline_WrapsToNextFrame)
 
 TEST_F(AtomicStepping_Test, RunUntilScanline_FirstLine)
 {
-    const CONFIG& config = getConfig();
-
     // Advance to scanline 100 first
     _emulator->RunUntilScanline(100);
     uint64_t frameAfterFirstStep = getFrameCounter();
@@ -226,7 +224,6 @@ TEST_F(AtomicStepping_Test, RunNScanlines_Single)
 {
     const CONFIG& config = getConfig();
     unsigned startT = getCurrentT();
-    uint64_t startFrame = getFrameCounter();
 
     _emulator->RunNScanlines(1);
 
@@ -280,7 +277,6 @@ TEST_F(AtomicStepping_Test, RunNScanlines_CrossesFrame)
 
 TEST_F(AtomicStepping_Test, RunUntilNextScreenPixel_FromFrameStart)
 {
-    const CONFIG& config = getConfig();
     uint64_t startFrame = getFrameCounter();
 
     // CPU starts near frame start (t≈0), paper area is ~64 scanlines in
@@ -306,8 +302,6 @@ TEST_F(AtomicStepping_Test, RunUntilNextScreenPixel_FromFrameStart)
 
 TEST_F(AtomicStepping_Test, RunUntilNextScreenPixel_AfterPaperStart)
 {
-    const CONFIG& config = getConfig();
-
     // Advance to scanline 200 (well past paper start at ~64)
     _emulator->RunUntilScanline(200);
     uint64_t frameAfterPosition = getFrameCounter();
@@ -344,8 +338,6 @@ TEST_F(AtomicStepping_Test, RunFrame_AdvancesOneFrame)
 
 TEST_F(AtomicStepping_Test, RunFrame_TStateResets)
 {
-    const CONFIG& config = getConfig();
-
     _emulator->RunFrame();
 
     unsigned endT = getCurrentT();
@@ -367,7 +359,6 @@ TEST_F(AtomicStepping_Test, RunUntilInterrupt_ReachesInterrupt)
     _emulator->RunUntilInterrupt();
 
     uint64_t endFrame = getFrameCounter();
-    Z80State* state = _emulator->GetZ80State();
 
     // After accepting an interrupt, iff1 should be 0 (interrupts disabled by INT handler)
     // Unless the handler re-enables immediately, which is uncommon in the first instruction
@@ -382,13 +373,11 @@ TEST_F(AtomicStepping_Test, RunUntilInterrupt_ReachesInterrupt)
 
 TEST_F(AtomicStepping_Test, RunUntilInterrupt_ConsistentPosition)
 {
-    const CONFIG& config = getConfig();
     uint64_t startFrame = getFrameCounter();
 
     // Run until interrupt up to 3 times and verify frame counter advances each time
     _emulator->RunUntilInterrupt();
     uint64_t frame1 = getFrameCounter();
-    unsigned t1 = getCurrentT();
 
     // Frame counter should have advanced from start
     EXPECT_GT(frame1, startFrame)
@@ -397,7 +386,6 @@ TEST_F(AtomicStepping_Test, RunUntilInterrupt_ConsistentPosition)
     // Run again — should advance further
     _emulator->RunUntilInterrupt();
     uint64_t frame2 = getFrameCounter();
-    unsigned t2 = getCurrentT();
 
     EXPECT_GT(frame2, frame1)
         << "Second RunUntilInterrupt should advance beyond first";
@@ -416,8 +404,6 @@ TEST_F(AtomicStepping_Test, RunUntilInterrupt_ConsistentPosition)
 
 TEST_F(AtomicStepping_Test, RunUntilCondition_PCMatch)
 {
-    const CONFIG& config = getConfig();
-
     // Use a t-state threshold as the condition — this is ROM-independent
     // and tests that the predicate mechanism actually works
     unsigned target = 5000;
@@ -436,11 +422,10 @@ TEST_F(AtomicStepping_Test, RunUntilCondition_PCMatch)
 TEST_F(AtomicStepping_Test, RunUntilCondition_SafetyLimit)
 {
     unsigned startT = getCurrentT();
-    uint64_t startFrame = getFrameCounter();
 
     // Run with impossible condition but with safety limit
     _emulator->RunUntilCondition(
-        [](const Z80State& state) { return false; },  // Never true
+        [](const Z80State& /*state*/) { return false; },  // Never true
         1000  // Stop after 1000 t-states
     );
 

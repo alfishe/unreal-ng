@@ -585,7 +585,6 @@ TEST_F(SoundAdaptivity_Test, DRC_WindupRecoveryAfterSustainedOverfill)
     _context->config.frame = 71680;
     const double devRate = 44100.0;
     const double consumePerFrame = 71680.0 * devRate / 3500000.0;  // Real-time DAC
-    const double targetFrames = SoundManager::DRC_TARGET_MS * devRate / 1000.0;
 
     sound->reset();
 
@@ -796,7 +795,7 @@ TEST_F(SoundAdaptivity_Test, LowLatencyBudget)
     // target 10 -> trough 8.5 ms), so the setpoint is the margin against a gap, not the mean. It must clear the
     // device's own buffering pull (macOS 2 x 128 frames, the Deck 2 x 256, WASAPI shared one 10 ms engine period)
     // and stay well under the default
-    constexpr double DEVICE_PULL_MS = 256.0 * 1000.0 / 48000.0;  // the largest pull a callback makes off Windows
+    [[maybe_unused]] constexpr double DEVICE_PULL_MS = 256.0 * 1000.0 / 48000.0;  // the largest pull a callback makes off Windows
     constexpr double WASAPI_SHARED_ENGINE_PERIOD_MS = 10.0;
     EXPECT_LT(SoundManager::LOW_LATENCY_DRC_TARGET_MS, SoundManager::DRC_TARGET_MS / 2.0)
         << "Low latency must cut the ring delay well below the default";

@@ -61,7 +61,7 @@ TEST(TapePulseExtractor_Test, RecoversHalfPeriods)
     ASSERT_EQ(track.entries.size(), periods.size());
     for (size_t i = 0; i < periods.size(); i++)
     {
-        EXPECT_NEAR(track.entries[i], static_cast<double>(periods[i]), ToleranceT(44100))
+        EXPECT_NEAR(track.entries[i], static_cast<double>(periods[i]), static_cast<double>(ToleranceT(44100)))
             << "entry " << i;
     }
     EXPECT_EQ(track.signalEdges, periods.size());
@@ -78,7 +78,7 @@ TEST(TapePulseExtractor_Test, NormalizesDcOffsetAndGain)
     ASSERT_EQ(track.entries.size(), periods.size());
     for (size_t i = 0; i < periods.size(); i++)
     {
-        EXPECT_NEAR(track.entries[i], static_cast<double>(periods[i]), ToleranceT(44100))
+        EXPECT_NEAR(track.entries[i], static_cast<double>(periods[i]), static_cast<double>(ToleranceT(44100)))
             << "entry " << i;
     }
 }
@@ -112,7 +112,7 @@ TEST(TapePulseExtractor_Test, SilenceBetweenSignalsBecomesGapEntry)
     ASSERT_EQ(track.entries.size(), 5u);
     EXPECT_EQ(track.signalEdges, 4u);
     EXPECT_EQ(track.gapCount, 1u);
-    EXPECT_NEAR(track.entries[2], 100.0 * 3500, ToleranceT(44100));
+    EXPECT_NEAR(track.entries[2], 100.0 * 3500, static_cast<double>(ToleranceT(44100)));
 
     const uint32_t gapMs = track.entries[2] / 3500;
     EXPECT_NEAR(gapMs, 100u, 2u);

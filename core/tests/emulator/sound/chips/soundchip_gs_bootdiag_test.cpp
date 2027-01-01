@@ -171,16 +171,6 @@ void patchFixedRam(SoundChip_GeneralSound& chip, uint16_t addr, uint8_t value)
     blob[ramOffset + SoundChip_GeneralSound::FIXED_WINDOW_RAM_PAGE * SoundChip_GeneralSound::PAGE_SIZE + (addr - 0x4000)] = value;
     chip.TTDLoadState(blob.data());
 }
-
-// Read one byte of the fixed window (__MAIN.a80 PHASE variables live there:
-// PROCESS=0x4084, CURMOD=0x4096, MODVOL=0x40A4, FXVOL=0x40A5)
-uint8_t readFixedRam(SoundChip_GeneralSound& chip, uint16_t addr)
-{
-    std::vector<uint8_t> blob(chip.TTDStateSize());
-    chip.TTDSaveState(blob.data());
-    const size_t ramOffset = chip.TTDStateSize() - chip.getRamSizeKB() * 1024;
-    return blob[ramOffset + SoundChip_GeneralSound::FIXED_WINDOW_RAM_PAGE * SoundChip_GeneralSound::PAGE_SIZE + (addr - 0x4000)];
-}
 } // namespace
 
 TEST(SoundChip_GeneralSound_BootDiag, 1_PostCompletes)
@@ -311,13 +301,13 @@ TEST(SoundChip_GeneralSound_BootDiag, 4_InterruptPathDacFetch)
     // Handler at #4040 (IM2 target): LD A,(#6000) [DAC fetch]; EI; RET
     static const uint8_t kHandler[] = {0x3A, 0x00, 0x60, 0xFB, 0xC9};
     for (size_t i = 0; i < sizeof(kHandler); i++)
-        ASSERT_TRUE(h.putByte(0x4040 + i, kHandler[i])) << "putByte #" << i;
+        ASSERT_TRUE(h.putByte(static_cast<uint16_t>(0x4040 + i), kHandler[i])) << "putByte #" << i;
 
     // Stub at #5000: DI; IM 2; LD A,#17; LD I,A; LD SP,#4400; EI; JR self
     static const uint8_t kStub[] = {0xF3, 0xED, 0x5E, 0x3E, 0x17, 0xED, 0x47,
                                     0x31, 0x00, 0x44, 0xFB, 0x18, 0xFE};
     for (size_t i = 0; i < sizeof(kStub); i++)
-        ASSERT_TRUE(h.putByte(0x5000 + i, kStub[i])) << "putByte #" << i;
+        ASSERT_TRUE(h.putByte(static_cast<uint16_t>(0x5000 + i), kStub[i])) << "putByte #" << i;
 
     // COM13 (jump to address): lo at dispatch time, hi via WTDTL
     ASSERT_TRUE(h.jumpTo(0x5000));
@@ -365,14 +355,14 @@ TEST(SoundChip_GeneralSound_BootDiag, 5_InterruptLevelHoldNoLoss)
     // Handler at #4040 (IM2 target): LD A,(#6000); EI; RET
     static const uint8_t kHandler[] = {0x3A, 0x00, 0x60, 0xFB, 0xC9};
     for (size_t i = 0; i < sizeof(kHandler); i++)
-        ASSERT_TRUE(h.putByte(0x4040 + i, kHandler[i])) << "putByte #" << i;
+        ASSERT_TRUE(h.putByte(static_cast<uint16_t>(0x4040 + i), kHandler[i])) << "putByte #" << i;
 
     // Stub A (#5000): classic park - DI; IM 2; LD A,#17; LD I,A; LD SP,#4400;
     // EI; JR self. Measures the fully-unmasked cadence.
     static const uint8_t kStubA[] = {0xF3, 0xED, 0x5E, 0x3E, 0x17, 0xED, 0x47,
                                      0x31, 0x00, 0x44, 0xFB, 0x18, 0xFE};
     for (size_t i = 0; i < sizeof(kStubA); i++)
-        ASSERT_TRUE(h.putByte(0x5000 + i, kStubA[i])) << "putByte #" << i;
+        ASSERT_TRUE(h.putByte(static_cast<uint16_t>(0x5000 + i), kStubA[i])) << "putByte #" << i;
 
     // Stub B (#5100): same init, then an endless loop with a ~193-cycle DI
     // window every ~398 cycles (48% duty). Each window is shorter than the
@@ -390,7 +380,7 @@ TEST(SoundChip_GeneralSound_BootDiag, 5_InterruptLevelHoldNoLoss)
         0x18, 0xF4, // JR loop (#510B)
     };
     for (size_t i = 0; i < sizeof(kStubB); i++)
-        ASSERT_TRUE(h.putByte(0x5100 + i, kStubB[i])) << "putByte #" << i;
+        ASSERT_TRUE(h.putByte(static_cast<uint16_t>(0x5100 + i), kStubB[i])) << "putByte #" << i;
 
     ASSERT_TRUE(h.jumpTo(0x5000));
 
@@ -407,7 +397,7 @@ TEST(SoundChip_GeneralSound_BootDiag, 5_InterruptLevelHoldNoLoss)
     uint64_t delta = h.chip->getActivityCounters().interruptsAccepted - before;
     printf("level-hold A (EI park): %llu interrupts in 25 frames (expected ~%llu)\n",
            (unsigned long long)delta, (unsigned long long)kExpected);
-    EXPECT_NEAR(static_cast<int64_t>(delta), static_cast<int64_t>(kExpected), 1)
+    EXPECT_NEAR(static_cast<double>(delta), static_cast<double>(kExpected), 1.0)
         << "unmasked cadence: interrupt requests lost";
 
     // Switch to the masking stub by patching PC through the TTD blob (the
@@ -425,7 +415,7 @@ TEST(SoundChip_GeneralSound_BootDiag, 5_InterruptLevelHoldNoLoss)
     delta = h.chip->getActivityCounters().interruptsAccepted - before;
     printf("level-hold B (48%% DI duty): %llu interrupts in 25 frames (expected ~%llu)\n",
            (unsigned long long)delta, (unsigned long long)kExpected);
-    EXPECT_NEAR(static_cast<int64_t>(delta), static_cast<int64_t>(kExpected), 1)
+    EXPECT_NEAR(static_cast<double>(delta), static_cast<double>(kExpected), 1.0)
         << "masked-window cadence: interrupt requests lost";
 }
 

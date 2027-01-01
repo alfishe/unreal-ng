@@ -138,7 +138,7 @@ protected:
         const uint32_t originShift = PortDecoderP2666::kFrameOriginShift;
         z80->pc = 0;
         z80->t = static_cast<uint32_t>((firstEdge + originShift - 2) / 4);
-        const uint32_t startFrame = state.frame_counter;
+        const uint32_t startFrame = static_cast<uint32_t>(state.frame_counter);
 
         std::vector<Start> starts;
         starts.reserve(1 << 20);

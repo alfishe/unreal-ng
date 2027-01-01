@@ -74,8 +74,8 @@ TEST(P2666Snapshot_Test, ASpectrumSnapshotRunsOnTheBoardAsAPentagon128)
         EXPECT_EQ(b.pMemory->GetRAMPageForBank2(), 2);
         EXPECT_EQ(b.pMemory->GetRAMPageForBank3(), p.pMemory->GetRAMPageForBank3());
         EXPECT_EQ(b.pScreen->GetVideoMode(), M_PENTAGON128K);
-        EXPECT_EQ(std::memcmp(b.pMemory->ROMPageHostAddress(b.pMemory->GetROMPage()),
-                              p.pMemory->ROMPageHostAddress(p.pMemory->GetROMPage()), 0x4000),
+        EXPECT_EQ(std::memcmp(b.pMemory->ROMPageHostAddress(static_cast<uint8_t>(b.pMemory->GetROMPage())),
+                              p.pMemory->ROMPageHostAddress(static_cast<uint8_t>(p.pMemory->GetROMPage())), 0x4000),
                   0)
             << "the BASIC the file names";
 

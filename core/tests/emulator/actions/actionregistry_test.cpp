@@ -268,7 +268,7 @@ TEST_F(ActionRegistry_Test, AnActionThatNeedsAPauseIsRefusedNotNowWhileTheMachin
 TEST_F(ActionRegistry_Test, TheGuiAndHostDevicesAreRefusedAChangeWhileAnotherSurfaceHoldsControl)
 {
     Add("t.change", ValueKind::Press, [](const ActionCall&) { return ActionResult::Success(); },
-        ActionRules{ActionRules::Fixed(automation_gate::ScopeRun), false, nullptr, "not_now"});
+        ActionRules{ActionRules::Fixed(automation_gate::ScopeRun), false, nullptr, "not_now", nullptr, "", ""});
     Add("t.read", ValueKind::Press, [](const ActionCall&) { return ActionResult::Success(); });
     EmulatorContext* context = _emulator->GetContext();
     const unreal::UUID gdb = unreal::UUID::Generate();
@@ -294,7 +294,7 @@ TEST_F(ActionRegistry_Test, AnAutomationClientGetsTheImplicitSessionAndAnotherIs
         std::lock_guard<std::mutex> lock(mutex);
         requesters.push_back(call.requester);
         return ActionResult::Success();
-    }, ActionRules{ActionRules::Fixed(automation_gate::ScopeRun), false, nullptr, "not_now"});
+    }, ActionRules{ActionRules::Fixed(automation_gate::ScopeRun), false, nullptr, "not_now", nullptr, "", ""});
     EmulatorContext* context = _emulator->GetContext();
     ActionOrigin client = Origin(execution::Origin::WebApi, "webapi|127.0.0.1|curl/8");
     client.lease = std::chrono::seconds(15);
@@ -344,9 +344,9 @@ TEST_F(ActionRegistry_Test, ACompanionIsCheckedAgainstItsScopes)
     ASSERT_TRUE(deck.has_value());
 
     Add("t.run", ValueKind::Press, [](const ActionCall&) { return ActionResult::Success(); },
-        ActionRules{ActionRules::Fixed(automation_gate::ScopeRun), false, nullptr, "not_now"});
+        ActionRules{ActionRules::Fixed(automation_gate::ScopeRun), false, nullptr, "not_now", nullptr, "", ""});
     Add("t.input", ValueKind::Press, [](const ActionCall&) { return ActionResult::Success(); },
-        ActionRules{ActionRules::Fixed(automation_gate::ScopeInput), false, nullptr, "not_now"});
+        ActionRules{ActionRules::Fixed(automation_gate::ScopeInput), false, nullptr, "not_now", nullptr, "", ""});
     const ActionOrigin origin = Origin(execution::Origin::Companion, deck->id);
     const ActionResult forbidden = _registry->Run("t.run", Press(), _id, origin);
     EXPECT_EQ(forbidden.error, "companion_forbidden");

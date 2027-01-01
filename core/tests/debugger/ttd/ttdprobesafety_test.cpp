@@ -104,7 +104,7 @@ TEST_F(TTD_Probe_Safety_Test, ProbeDisarmed_AfterFindLastAccess_ReplayFallback)
     q.addrFrom = 0;
     q.addrTo   = 0xFFFF;
     q.access   = ttd::TTDAccessType::Read;
-    auto result = _ttd->FindLastAccess(q);
+    _ttd->FindLastAccess(q);
 
     // Probe must be disarmed regardless of whether a match was found.
     EXPECT_FALSE(_context->ttdProbe.IsArmed());
@@ -215,7 +215,7 @@ TEST_F(TTD_Probe_Safety_Test, ProbeDisarmed_AfterMarkerBarrier)
     q.access   = ttd::TTDAccessType::Read;
 
     ttd::TTDExternalEvent blockingMarker;
-    auto result = _ttd->FindLastAccess(q, &blockingMarker);
+    _ttd->FindLastAccess(q, &blockingMarker);
 
     // Marker may block or not — either way, probe must be disarmed.
     EXPECT_FALSE(_context->ttdProbe.IsArmed());

@@ -31,7 +31,7 @@
 
 /// region <Test types>
 
-static constexpr size_t const Z80_FREQUENCY = 3.5 * 1'000'000;
+static constexpr size_t const Z80_FREQUENCY = static_cast<size_t>(3.5 * 1'000'000);
 static constexpr size_t const TSTATES_IN_MS = Z80_FREQUENCY / 1000;
 
 /// Fixed seed for the randomized FSM property tests: an unseeded random_device
@@ -208,7 +208,6 @@ TEST_F(WD1772_StateMachine_Test, FDD_Motor_StartStop)
 
     // Initialize time tracking
     int64_t currentTime = 10;  // Start at 10 T-states
-    int64_t prevTime = 0;
 
     // Set initial time
     fdc._time = currentTime;
@@ -224,7 +223,7 @@ TEST_F(WD1772_StateMachine_Test, FDD_Motor_StartStop)
     fdc._index = false;
 
     // Store initial index pulse counter
-    uint32_t initialIndexPulseCount = fdc._indexPulseCounter;
+    uint32_t initialIndexPulseCount = static_cast<uint32_t>(fdc._indexPulseCounter);
 
     // Trigger motor start
     fdc.prolongFDDMotorRotation();
@@ -247,7 +246,6 @@ TEST_F(WD1772_StateMachine_Test, FDD_Motor_StartStop)
     for (clk = currentTime; clk < TEST_DURATION_TSTATES; clk += TEST_INCREMENT_TSTATES)
     {
         // Calculate time difference for this iteration
-        prevTime = currentTime;
         currentTime = clk;
         int64_t diffTime = TEST_INCREMENT_TSTATES;  // Fixed time increment
 
@@ -296,7 +294,7 @@ TEST_F(WD1772_StateMachine_Test, FDD_Motor_StartStop)
     // Calculate motor runtime statistics
     size_t estimatedMotorOnTStates = 9 * WD1772::DISK_ROTATION_PERIOD_TSTATES;  // 1.8 s
     size_t motorWasOnForTSTates = std::abs(motorStopTStates - motorStartTStates);
-    uint32_t finalIndexPulseCount = fdc._indexPulseCounter;
+    uint32_t finalIndexPulseCount = static_cast<uint32_t>(fdc._indexPulseCounter);
     uint32_t indexPulsesDuringTest = finalIndexPulseCount - initialIndexPulseCount;
 
     // Calculate expected index pulses (5 per second at 300 RPM)
@@ -476,7 +474,7 @@ TEST_F(WD1772_StateMachine_Test, FDD_Rotation_Index)
                     estimatedMotorOnTStates - WD1772::DISK_ROTATION_PERIOD_TSTATES - TEST_INCREMENT_TSTATES,
                     estimatedMotorOnTStates + TEST_INCREMENT_TSTATES);
 
-    size_t estimatedIndexPulses = std::ceil((double)motorWasOnForTSTates * FDD_RPS / (double)Z80_FREQUENCY);
+    size_t estimatedIndexPulses = static_cast<size_t>(std::ceil((double)motorWasOnForTSTates * FDD_RPS / (double)Z80_FREQUENCY));
     size_t indexPulses = fdc._indexPulseCounter;
     EXPECT_IN_RANGE(indexPulses, estimatedIndexPulses - 1, estimatedIndexPulses + 1);
     /// endregion </Check results>
@@ -583,7 +581,7 @@ TEST_F(WD1772_StateMachine_Test, FDD_Rotation_Index_NotCountingIfMotorStops)
     EXPECT_IN_RANGE(motorWasOnForTSTates, estimatedMotorOnTStates - TEST_INCREMENT_TSTATES,
                     estimatedMotorOnTStates + TEST_INCREMENT_TSTATES);
 
-    size_t estimatedIndexPulses = std::ceil((double)motorWasOnForTSTates * FDD_RPS / (double)Z80_FREQUENCY);
+    size_t estimatedIndexPulses = static_cast<size_t>(std::ceil((double)motorWasOnForTSTates * FDD_RPS / (double)Z80_FREQUENCY));
     size_t indexPulses = fdc._indexPulseCounter;
     EXPECT_IN_RANGE(indexPulses, estimatedIndexPulses - 1, estimatedIndexPulses + 1);
     /// endregion </Check results>
@@ -680,7 +678,6 @@ TEST_F(WD1772_StateMachine_Test, SleepMode_HandleStepSkipsWhenSleeping)
 
     // Store initial state
     WD1772::WDSTATE initialState = fdc._state;
-    uint64_t initialTime = fdc._time;
 
     // Call handleStep - should return immediately without changing state
     fdc.handleStep();
@@ -1058,7 +1055,7 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Restore_OnReset)
 
     for (size_t i = 0; i < MAX_CYLINDERS; i++)
     {
-        fdc._selectedDrive->setTrack(i);
+        fdc._selectedDrive->setTrack(static_cast<int8_t>(i));
 
         // Mock parameters
         const uint8_t restoreCommand = 0b0000'0000;  // RESTORE on reset is done with all bits zeroed: no load head, no
@@ -1278,7 +1275,7 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Restore_Verify)
 
     for (size_t i = 0; i < MAX_CYLINDERS; i++)
     {
-        fdc._selectedDrive->setTrack(i);
+        fdc._selectedDrive->setTrack(static_cast<int8_t>(i));
 
         // Mock parameters
         const uint8_t restoreCommand = 0b0000'1100;  // RESTORE on reset is done with all bits zeroed: no load head, no
@@ -1344,7 +1341,7 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Restore_Verify)
         estimatedExecutionTime += 15;  // the head settle
 
         // Verify then waits for the next ID field of track 0: up to one TR-DOS sector spacing (~12.4 ms)
-        size_t timeTolerance = 0.1 * estimatedExecutionTime + 13;
+        size_t timeTolerance = static_cast<size_t>(0.1 * estimatedExecutionTime + 13);
         EXPECT_IN_RANGE(elapsedTimeMs, estimatedExecutionTime, estimatedExecutionTime + timeTolerance)
             << "Abnormal execution time";
         /// endregion </Check results>
@@ -1425,7 +1422,7 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Restore_AlreadyAtTrack0_BusyStaysVisibl
 TEST_F(WD1772_StateMachine_Test, FSM_CMD_Seek)
 {
     static constexpr double const TEST_DURATION_SEC = 1.0;
-    static constexpr size_t const TEST_DURATION_TSTATES = Z80_FREQUENCY * TEST_DURATION_SEC;
+    static constexpr size_t const TEST_DURATION_TSTATES = static_cast<size_t>(Z80_FREQUENCY * TEST_DURATION_SEC);
     static constexpr size_t const TEST_INCREMENT_TSTATES = 100;  // Time increments during simulation
 
     // Internal logging messages are done on Info level
@@ -1500,7 +1497,6 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Seek)
         /// endregion </Perform simulation loop>
 
         /// region <Check results>
-        size_t elapsedTimeTStates = clk;
         size_t elapsedTimeMs = TestTimingHelper::convertTStatesToMs(clk);
 
         bool isAccomplishedCorrectly = !(fdc._statusRegister & WD1772::WDS_BUSY) &&  // Controller is not BUSY anymore
@@ -1514,7 +1510,7 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Seek)
 
         size_t estimatedExecutionTime =
             std::abs(targetTrack - i) * fdc._steppingMotorRate;    // We're performing single positioning step 6ms long
-        size_t estimationError = std::abs(targetTrack - i) * 0.5;  // No more than 0.5ms estimation error per step
+        size_t estimationError = static_cast<size_t>(std::abs(targetTrack - i) * 0.5);  // No more than 0.5ms estimation error per step
         EXPECT_IN_RANGE(elapsedTimeMs, estimatedExecutionTime, estimatedExecutionTime + estimationError)
             << "Abnormal execution time" << StringHelper::Format(" from trk: %d to trk: %d", i, targetTrack);
         /// endregion </Check results>
@@ -1526,7 +1522,7 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Seek)
 TEST_F(WD1772_StateMachine_Test, FSM_CMD_Seek_All_Rates)
 {
     static constexpr double const TEST_DURATION_SEC = 5.0;
-    static constexpr size_t const TEST_DURATION_TSTATES = Z80_FREQUENCY * TEST_DURATION_SEC;
+    static constexpr size_t const TEST_DURATION_TSTATES = static_cast<size_t>(Z80_FREQUENCY * TEST_DURATION_SEC);
     static constexpr size_t const TEST_INCREMENT_TSTATES = 100;  // Time increments during simulation
 
     // Internal logging messages are done on Info level
@@ -1598,7 +1594,6 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Seek_All_Rates)
             /// endregion </Perform simulation loop>
 
             /// region <Check results>
-            size_t elapsedTimeTStates = clk;
             size_t elapsedTimeMs = TestTimingHelper::convertTStatesToMs(clk);
 
             bool isAccomplishedCorrectly =
@@ -1614,7 +1609,7 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Seek_All_Rates)
             size_t estimatedExecutionTime =
                 std::abs(targetTrack - i) *
                 fdc._steppingMotorRate;  // We're performing single positioning step 6ms long
-            size_t estimationError = std::abs(targetTrack - i) * 0.5;  // No more than 0.5ms estimation error per step
+            size_t estimationError = static_cast<size_t>(std::abs(targetTrack - i) * 0.5);  // No more than 0.5ms estimation error per step
             EXPECT_IN_RANGE(elapsedTimeMs, estimatedExecutionTime, estimatedExecutionTime + estimationError)
                 << "Abnormal execution time"
                 << StringHelper::Format(" stepRate: %d, from trk: %d to trk: %d", stepRate, i, targetTrack);
@@ -1685,7 +1680,7 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Seek_AlreadyAtTargetTrack_BusyStaysVisi
 TEST_F(WD1772_StateMachine_Test, FSM_CMD_Step_Increasing)
 {
     static constexpr double const TEST_DURATION_SEC = 0.3;
-    static constexpr size_t const TEST_DURATION_TSTATES = Z80_FREQUENCY * TEST_DURATION_SEC;
+    static constexpr size_t const TEST_DURATION_TSTATES = static_cast<size_t>(Z80_FREQUENCY * TEST_DURATION_SEC);
     static constexpr size_t const TEST_INCREMENT_TSTATES = 100;  // Time increments during simulation
 
     // Internal logging messages are done on Info level
@@ -1696,11 +1691,11 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Step_Increasing)
     /// region <Main test loop>
     for (size_t i = 0; i < MAX_CYLINDERS - 1; i++)
     {
-        uint8_t targetTrack = i + 1;
+        uint8_t targetTrack = static_cast<uint8_t>(i + 1);
 
         // Set initial conditions
-        fdc._selectedDrive->setTrack(i);
-        fdc._trackRegister = i;
+        fdc._selectedDrive->setTrack(static_cast<int8_t>(i));
+        fdc._trackRegister = static_cast<uint8_t>(i);
         fdc._dataRegister = 0xFF;  // Set to non-matching value for STEP commands
         fdc._stepDirectionIn = true;
 
@@ -1756,7 +1751,6 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Step_Increasing)
         /// endregion </Perform simulation loop>
 
         /// region <Check results>
-        size_t elapsedTimeTStates = clk;
         size_t elapsedTimeMs = TestTimingHelper::convertTStatesToMs(clk);
 
         bool isAccomplishedCorrectly = !(fdc._statusRegister & WD1772::WDS_BUSY) &&  // Controller is not BUSY anymore
@@ -1777,7 +1771,7 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Step_Increasing)
 TEST_F(WD1772_StateMachine_Test, FSM_CMD_Step_Decreasing)
 {
     static constexpr double const TEST_DURATION_SEC = 0.3;
-    static constexpr size_t const TEST_DURATION_TSTATES = Z80_FREQUENCY * TEST_DURATION_SEC;
+    static constexpr size_t const TEST_DURATION_TSTATES = static_cast<size_t>(Z80_FREQUENCY * TEST_DURATION_SEC);
     static constexpr size_t const TEST_INCREMENT_TSTATES = 100;  // Time increments during simulation
 
     // Internal logging messages are done on Info level
@@ -1788,11 +1782,11 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Step_Decreasing)
     /// region <Main test loop>
     for (size_t i = MAX_CYLINDERS - 1; i > 0; i--)
     {
-        uint8_t targetTrack = i - 1;
+        uint8_t targetTrack = static_cast<uint8_t>(i - 1);
 
         // Set initial conditions
-        fdc._selectedDrive->setTrack(i);
-        fdc._trackRegister = i;
+        fdc._selectedDrive->setTrack(static_cast<int8_t>(i));
+        fdc._trackRegister = static_cast<uint8_t>(i);
         fdc._dataRegister = 0xFF;  // Set to non-matching value for STEP commands
         fdc._stepDirectionIn = false;
 
@@ -1848,7 +1842,6 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Step_Decreasing)
         /// endregion </Perform simulation loop>
 
         /// region <Check results>
-        size_t elapsedTimeTStates = clk;
         size_t elapsedTimeMs = TestTimingHelper::convertTStatesToMs(clk);
 
         bool isAccomplishedCorrectly = !(fdc._statusRegister & WD1772::WDS_BUSY) &&  // Controller is not BUSY anymore
@@ -1873,7 +1866,7 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Step_Decreasing)
 TEST_F(WD1772_StateMachine_Test, FSM_CMD_Step_In)
 {
     static constexpr double const TEST_DURATION_SEC = 0.3;
-    static constexpr size_t const TEST_DURATION_TSTATES = Z80_FREQUENCY * TEST_DURATION_SEC;
+    static constexpr size_t const TEST_DURATION_TSTATES = static_cast<size_t>(Z80_FREQUENCY * TEST_DURATION_SEC);
     static constexpr size_t const TEST_INCREMENT_TSTATES = 100;  // Time increments during simulation
 
     // Internal logging messages are done on Info level
@@ -1884,11 +1877,11 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Step_In)
     /// region <Main test loop>
     for (size_t i = 0; i < MAX_CYLINDERS - 1; i++)
     {
-        uint8_t targetTrack = i + 1;
+        uint8_t targetTrack = static_cast<uint8_t>(i + 1);
 
         // Set initial conditions
-        fdc._selectedDrive->setTrack(i);
-        fdc._trackRegister = i;
+        fdc._selectedDrive->setTrack(static_cast<int8_t>(i));
+        fdc._trackRegister = static_cast<uint8_t>(i);
         fdc._dataRegister = 0xFF;  // Set to non-matching value for STEP commands
 
         // Mock parameters
@@ -1942,7 +1935,6 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Step_In)
         /// endregion </Perform simulation loop>
 
         /// region <Check results>
-        size_t elapsedTimeTStates = clk;
         size_t elapsedTimeMs = TestTimingHelper::convertTStatesToMs(clk);
 
         bool isAccomplishedCorrectly = !(fdc._statusRegister & WD1772::WDS_BUSY) &&  // Controller is not BUSY anymore
@@ -1967,7 +1959,7 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Step_In)
 TEST_F(WD1772_StateMachine_Test, FSM_CMD_Step_Out)
 {
     static constexpr double const RESTORE_TEST_DURATION_SEC = 0.3;
-    static constexpr size_t const TEST_DURATION_TSTATES = Z80_FREQUENCY * RESTORE_TEST_DURATION_SEC;
+    static constexpr size_t const TEST_DURATION_TSTATES = static_cast<size_t>(Z80_FREQUENCY * RESTORE_TEST_DURATION_SEC);
     static constexpr size_t const TEST_INCREMENT_TSTATES = 100;  // Time increments during simulation
 
     // Internal logging messages are done on Info level
@@ -2035,7 +2027,6 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Step_Out)
         /// endregion </Perform simulation loop>
 
         /// region <Check results>
-        size_t elapsedTimeTStates = clk;
         size_t elapsedTimeMs = TestTimingHelper::convertTStatesToMs(clk);
 
         bool isAccomplishedCorrectly = !(fdc._statusRegister & WD1772::WDS_BUSY) &&  // Controller is not BUSY anymore
@@ -2184,8 +2175,8 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Read_Sector_Single)
             fdc._lastDecodedCmd = decodedCommand;
 
             uint16_t physicalTrack = track / 2;
-            fdc._trackRegister = physicalTrack;
-            fdc._selectedDrive->setTrack(physicalTrack);
+            fdc._trackRegister = static_cast<uint8_t>(physicalTrack);
+            fdc._selectedDrive->setTrack(static_cast<int8_t>(physicalTrack));
             fdc._sectorRegister = sector + 1;  // WD1793 register accepts only 1..26 values
             /// endregion </Create parameters for READ_SECTOR>
 
@@ -2235,7 +2226,6 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Read_Sector_Single)
             /// endregion </Perform simulation loop>
 
             /// region <Check results>
-            size_t elapsedTimeTStates = clk;
             size_t elapsedTimeMs = TestTimingHelper::convertTStatesToMs(clk);
 
             bool isAccomplishedCorrectly =
@@ -2577,8 +2567,8 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Write_Sector_Single)
             fdc._lastDecodedCmd = decodedCommand;
 
             uint16_t physicalTrack = track / 2;
-            fdc._trackRegister = physicalTrack;
-            fdc._selectedDrive->setTrack(physicalTrack);
+            fdc._trackRegister = static_cast<uint8_t>(physicalTrack);
+            fdc._selectedDrive->setTrack(static_cast<int8_t>(physicalTrack));
             fdc._sectorRegister = sector + 1;  // WD1793 register accepts only values from range 1..26
             /// endregion </Create parameters for READ_SECTOR>
 
@@ -2621,7 +2611,6 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Write_Sector_Single)
             /// endregion </Perform simulation loop>
 
             /// region <Check results>
-            size_t elapsedTimeTStates = clk;
             size_t elapsedTimeMs = TestTimingHelper::convertTStatesToMs(clk);
 
             bool isAccomplishedCorrectly =
@@ -2818,7 +2807,7 @@ TEST_F(WD1772_StateMachine_Test, FSM_CMD_Write_Sector_MultiSector)
     DiskImage::Track* track = diskImage.getTrack(0);
     for (size_t sector = 0; sector < SECTORS_TO_WRITE; sector++)
     {
-        uint8_t* sectorData = track->getDataForSector(sector);
+        uint8_t* sectorData = track->getDataForSector(static_cast<uint8_t>(sector));
         ASSERT_TRUE(areUint8ArraysEqual(testData[sector], sectorData, TRD_SECTORS_SIZE_BYTES))
             << "Sector " << sector << " data mismatch";
     }
@@ -3092,8 +3081,6 @@ TEST_F(WD1772_StateMachine_Test, ForceInterrupt_D0_NoInterrupt)
 
 TEST_F(WD1772_StateMachine_Test, ForceInterrupt_Terminate)
 {
-    static constexpr size_t const TEST_DURATION_SEC = 1;
-    static constexpr size_t const TEST_DURATION_TSTATES = Z80_FREQUENCY * TEST_DURATION_SEC;
     static constexpr size_t const TEST_INCREMENT_TSTATES = 100;  // Time increments during simulation
     static constexpr size_t const TEST_TRACKS = 40;
 
@@ -3351,9 +3338,6 @@ TEST_F(WD1772_StateMachine_Test, Integration_TRDOS_SectorInterleave)
     LoaderTRDCUT loaderTrd(_context, TestPathHelper::GetTestScratchPath("test.trd"));
     bool formatted = loaderTrd.format(&diskImage);
     ASSERT_TRUE(formatted) << "Failed to format TRD disk image";
-
-    // Standard TR-DOS 1:2 interleave pattern
-    static const uint8_t TRDOS_INTERLEAVE[] = {1, 9, 2, 10, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15, 8, 16};
 
     // Check Track 1 (Track 0 is special system track)
     DiskImage::Track* track1 = diskImage.getTrackForCylinderAndSide(1, 0);
@@ -3986,7 +3970,7 @@ TEST_F(WD1772_StateMachine_Test, ReadSector_LostData_When_DRQ_Not_Serviced)
     fdc.cmdReadSector(0x80);
 
     // Run simulation but DON'T read any bytes - simulate CPU not responding
-    size_t drqCount = 0;
+    [[maybe_unused]] size_t drqCount = 0;
     for (size_t clk = 0; clk < TEST_DURATION_TSTATES; clk += TEST_INCREMENT_TSTATES)
     {
         fdc._time = clk;

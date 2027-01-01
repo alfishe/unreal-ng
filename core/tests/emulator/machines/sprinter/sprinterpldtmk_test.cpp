@@ -308,9 +308,9 @@ TEST_F(SprinterPldTmk_Test, DeviceState_ReportsTheTmkBlock)
     RectWidth(15);
     Acc()->State().length = 8;
     const StateNode report = DeviceState::Sprinter(_context);
-    const StateNode& accel = Member(report, "accelerator");
+    const StateNode accel = Member(report, "accelerator");
     EXPECT_EQ(Member(accel, "length").i, 32);
-    const StateNode& tmk = Member(accel, "tmk");
+    const StateNode tmk = Member(accel, "tmk");
     EXPECT_EQ(Member(tmk, "buffer_size").i, 1024);
     EXPECT_TRUE(Member(tmk, "rectangle").b);
     EXPECT_TRUE(Member(tmk, "length_x4").b);

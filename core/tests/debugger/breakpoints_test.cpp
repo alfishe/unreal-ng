@@ -130,12 +130,11 @@ TEST_F(BreakpointManager_test, executionBreakpoint)
     EXPECT_EQ(init, true) << "Unable to initialize emulator instance";
     emulator->DebugOn();
 
-    EmulatorContext* context = emulator->GetContext();
     BreakpointManager* breakpointManager = emulator->GetBreakpointManager();
 
     // Register MessageCenter event handler as lambda
     MessageCenter& messageCenter = MessageCenter::DefaultMessageCenter();
-    auto handler = [&breakpointTriggered, emulator](int id, Message* message) {
+    auto handler = [&breakpointTriggered, emulator](int /*id*/, Message* /*message*/) {
         breakpointTriggered.store(true);
         emulator->Resume();  // Resume via Emulator (single source of truth)
     };
@@ -186,7 +185,7 @@ TEST_F(BreakpointManager_test, memoryReadBreakpoint)
 
     /// region <Initialize>
     Emulator* emulator = new Emulator(LoggerLevel::LogError);
-    bool init = emulator->Init();
+    (void)emulator->Init();
 
     EmulatorContext* context = emulator->GetContext();
     BreakpointManager* breakpointManager = emulator->GetBreakpointManager();
@@ -206,14 +205,14 @@ TEST_F(BreakpointManager_test, memoryReadBreakpoint)
     // Manually update feature cache to ensure it's propagated
     memory->UpdateFeatureCache();
 
-    for (int i = 0; i < sizeof(testCommands) / sizeof(testCommands[0]); i++)
+    for (int i = 0; i < static_cast<int>(sizeof(testCommands) / sizeof(testCommands[0])); i++)
     {
         memory->DirectWriteToZ80Memory(i, testCommands[i]);
     }
 
     // Register MessageCenter event handler as lambda
     MessageCenter& messageCenter = MessageCenter::DefaultMessageCenter();
-    auto handler = [&breakpointTriggered, emulator](int id, Message* message) {
+    auto handler = [&breakpointTriggered, emulator](int /*id*/, Message* /*message*/) {
         breakpointTriggered.store(true);
         emulator->Resume();  // Resume via Emulator (single source of truth)
     };
@@ -265,7 +264,7 @@ TEST_F(BreakpointManager_test, memoryWriteBreakpoint)
 
     /// region <Initialize>
     Emulator* emulator = new Emulator(LoggerLevel::LogError);
-    bool init = emulator->Init();
+    (void)emulator->Init();
 
     EmulatorContext* context = emulator->GetContext();
     BreakpointManager* breakpointManager = emulator->GetBreakpointManager();
@@ -285,14 +284,14 @@ TEST_F(BreakpointManager_test, memoryWriteBreakpoint)
     // Manually update feature cache to ensure it's propagated
     memory->UpdateFeatureCache();
 
-    for (int i = 0; i < sizeof(testCommands) / sizeof(testCommands[0]); i++)
+    for (int i = 0; i < static_cast<int>(sizeof(testCommands) / sizeof(testCommands[0])); i++)
     {
         memory->DirectWriteToZ80Memory(i, testCommands[i]);
     }
 
     // Register MessageCenter event handler as lambda
     MessageCenter& messageCenter = MessageCenter::DefaultMessageCenter();
-    auto handler = [&breakpointTriggered, emulator](int id, Message* message) {
+    auto handler = [&breakpointTriggered, emulator](int /*id*/, Message* /*message*/) {
         breakpointTriggered.store(true);
         emulator->Resume();  // Resume via Emulator (single source of truth)
     };
@@ -345,7 +344,7 @@ TEST_F(BreakpointManager_test, portInBreakpoint)
 
     /// region <Initialize>
     Emulator* emulator = new Emulator(LoggerLevel::LogError);
-    bool init = emulator->Init();
+    (void)emulator->Init();
     emulator->DebugOn();
 
     EmulatorContext* context = emulator->GetContext();
@@ -358,14 +357,14 @@ TEST_F(BreakpointManager_test, portInBreakpoint)
     // Transfer test Z80 command sequence to ROM space (From address $0000)
     Memory* memory = emulator->GetMemory();
 
-    for (int i = 0; i < sizeof(testCommands) / sizeof(testCommands[0]); i++)
+    for (int i = 0; i < static_cast<int>(sizeof(testCommands) / sizeof(testCommands[0])); i++)
     {
         memory->DirectWriteToZ80Memory(i, testCommands[i]);
     }
 
     // Register MessageCenter event handler as lambda
     MessageCenter& messageCenter = MessageCenter::DefaultMessageCenter();
-    auto handler = [&breakpointTriggered, emulator](int id, Message* message) {
+    auto handler = [&breakpointTriggered, emulator](int /*id*/, Message* /*message*/) {
         breakpointTriggered.store(true);
         emulator->Resume();  // Resume via Emulator (single source of truth)
     };
@@ -421,23 +420,22 @@ TEST_F(BreakpointManager_test, portOutBreakpoint)
 
     /// region <Initialize>
     Emulator* emulator = new Emulator(LoggerLevel::LogError);
-    bool init = emulator->Init();
+    (void)emulator->Init();
     emulator->DebugOn();
 
-    EmulatorContext* context = emulator->GetContext();
     BreakpointManager* breakpointManager = emulator->GetBreakpointManager();
 
     // Transfer test Z80 command sequence to ROM space (From address $0000)
     Memory* memory = emulator->GetMemory();
 
-    for (int i = 0; i < sizeof(testCommands) / sizeof(testCommands[0]); i++)
+    for (int i = 0; i < static_cast<int>(sizeof(testCommands) / sizeof(testCommands[0])); i++)
     {
         memory->DirectWriteToZ80Memory(i, testCommands[i]);
     }
 
     // Register MessageCenter event handler as lambda
     MessageCenter& messageCenter = MessageCenter::DefaultMessageCenter();
-    auto handler = [&breakpointTriggered, emulator](int id, Message* message) {
+    auto handler = [&breakpointTriggered, emulator](int /*id*/, Message* /*message*/) {
         breakpointTriggered.store(true);
         emulator->Resume();  // Resume via Emulator (single source of truth)
     };
@@ -1119,7 +1117,7 @@ TEST_F(BreakpointManager_test, ROMPagingBeforeBreakpointDispatch)
 
     // Register MessageCenter event handler
     MessageCenter& messageCenter = MessageCenter::DefaultMessageCenter();
-    auto handler = [&breakpointTriggered, emulator](int id, Message* message) {
+    auto handler = [&breakpointTriggered, emulator](int /*id*/, Message* /*message*/) {
         breakpointTriggered.store(true);
         emulator->Resume();
     };

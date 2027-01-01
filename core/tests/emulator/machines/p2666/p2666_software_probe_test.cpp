@@ -140,7 +140,9 @@ TEST(P2666SoftwareProbe_Test, DISABLED_Run)
 
     const char* bus = Env("P2666_PROBE_BUS");
     if (bus)
+    {
         ASSERT_TRUE(bustest::Enable(context, bus)) << "no bus " << bus;
+    }
 
     const char* out = Env("P2666_PROBE_OUT");
     std::istringstream script(Env("P2666_PROBE_SCRIPT") ? Env("P2666_PROBE_SCRIPT") : "200:");

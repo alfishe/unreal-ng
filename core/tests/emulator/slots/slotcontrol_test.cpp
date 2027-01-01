@@ -149,7 +149,7 @@ TEST_F(SlotControl_Test, QueriesServeTheCoreReports)
     }
     ASSERT_NE(multisound, nullptr);
     ASSERT_NE(neogs, nullptr);
-    const StateNode& here = Field(*multisound, "thisMachine");
+    const StateNode here = Field(*multisound, "thisMachine");
     EXPECT_EQ(Field(here, "outcome").s, "needs-replace") << "it would push out the TSFM and the GS";
     EXPECT_EQ(Field(here, "removes").size(), 2u);
     EXPECT_EQ(Field(here, "fit").s, "real");
@@ -227,7 +227,7 @@ TEST_F(SlotControl_Test, ParityScriptPlugRefusedReplacedOptionsRemove)
     EXPECT_EQ(refused.status, "refused");
     EXPECT_EQ(refused.httpStatus, 409);
     EXPECT_EQ(refused.message, expected.refusal);
-    const StateNode& plan = Field(refused.body, "plan");
+    const StateNode plan = Field(refused.body, "plan");
     EXPECT_EQ(StateNodeToJsonText(plan), StateNodeToJsonText(SlotControl::PlanValue(expected)))
         << "the reply's plan is the core plan, field by field";
     EXPECT_TRUE(Field(plan, "needsReplaceIfIncompatible").b);
@@ -245,7 +245,7 @@ TEST_F(SlotControl_Test, ParityScriptPlugRefusedReplacedOptionsRemove)
     ASSERT_NE(applied.emulator, nullptr);
     const std::string secondId = applied.emulator->GetId();
     EXPECT_NE(secondId, firstId);
-    const StateNode& restart = Field(applied.body, "restart");
+    const StateNode restart = Field(applied.body, "restart");
     EXPECT_TRUE(Field(restart, "restarted").b);
     EXPECT_EQ(Field(restart, "previousEmulatorId").s, firstId);
     EXPECT_EQ(Field(restart, "emulatorId").s, secondId);
@@ -501,7 +501,7 @@ TEST_F(SlotControl_Test, NetworkCardChangeIsASlotChange)
     ASSERT_EQ(swap.status, "applied") << swap.message;
     EXPECT_EQ(FittedOf(*swap.emulator), (std::vector<std::string>{"ay-socket = ay", "zxbus.1 = zxnetusb"}));
     EXPECT_EQ(Field(swap.body, "card").s, "ZXNETUSB");
-    const StateNode& removed = Field(Field(swap.body, "plan"), "removed");
+    const StateNode removed = Field(Field(swap.body, "plan"), "removed");
     ASSERT_EQ(removed.size(), 1u) << swap.ToText();
     EXPECT_EQ(Field(removed.items[0], "card").s, "zx-wifi");
     EXPECT_EQ(swap.emulator->GetContext()->pComPort, nullptr);
@@ -724,7 +724,7 @@ TEST_F(SlotControl_Test, SprinterIsaSlotsInTheReport)
     ASSERT_NE(both, nullptr) << error;
     _ids.push_back(both->GetId());
     const StateNode isa = DeviceState::Isa(both->GetContext());
-    const StateNode& slots = Field(isa, "slots");
+    const StateNode slots = Field(isa, "slots");
     ASSERT_EQ(slots.items.size(), 2u);
     EXPECT_NE(Field(Field(slots.items[0], "zx_bus"), "empty").s.find("ISA slot 2 ([SLOTS] isa.2)"), std::string::npos)
         << "the GS is not on the first adapter";
@@ -802,7 +802,7 @@ TEST_F(SlotControl_Test, ARestartKeepsThePausedRunState)
     ASSERT_EQ(applied.status, "applied") << applied.message;
     ASSERT_NE(applied.emulator, nullptr);
     _ids.push_back(applied.emulator->GetId());
-    const StateNode& restart = Field(applied.body, "restart");
+    const StateNode restart = Field(applied.body, "restart");
     EXPECT_TRUE(Field(restart, "wasPaused").b);
     EXPECT_FALSE(Field(restart, "wasRunning").b);
     EXPECT_TRUE(Field(restart, "started").b);

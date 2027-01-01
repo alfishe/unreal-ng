@@ -68,7 +68,9 @@ Written Write(size_t bigSize, bool finalize, bool compressible)
         EXPECT_TRUE(writer.EndPart({part * 50ull, 50, 0, {}, {}})) << writer.Error().text;
     }
     if (finalize)
+    {
         EXPECT_TRUE(writer.Finalize());
+    }
     w.file = std::move(sink.bytes);
     return w;
 }

@@ -149,7 +149,9 @@ TEST(SmoothLite_Test, AScrollIsDrawnHalfWay)
         if (exact && exactFrom < 0)
             exactFrom = k;
         if (exactFrom >= 0)
+        {
             EXPECT_TRUE(exact) << "pair " << k << " lost the scroll found at pair " << exactFrom;
+        }
     }
     EXPECT_GE(exactFrom, 0);
     EXPECT_LE(exactFrom, 3) << "the scroll's vector was found too late";

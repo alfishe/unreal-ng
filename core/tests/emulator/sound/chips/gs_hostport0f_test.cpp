@@ -70,7 +70,9 @@ void ExpectSame(const Port0FCase& c, int none, int ngs, int gs)
     EXPECT_EQ(none, c.value) << c.model << ", no card";
     EXPECT_EQ(ngs, c.value) << c.model << ", NeoGS";
     if (gs != kNotRead)
+    {
         EXPECT_EQ(gs, c.value) << c.model << ", the classic GS";
+    }
 }
 }  // namespace
 

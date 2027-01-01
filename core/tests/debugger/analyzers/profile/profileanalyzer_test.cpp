@@ -618,8 +618,10 @@ protected:
         }
         EXPECT_EQ(total, s.totals.tstates) << "every T-state in exactly one path";
         if (s.totals.pathOverflows == 0)
+        {
             for (const profile::RoutineView& r : s.routines)
                 EXPECT_EQ(perRoutine[r.id], r.self) << "routine " << r.id;
+        }
     }
 };
 

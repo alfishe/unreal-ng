@@ -90,13 +90,17 @@ TEST_F(TTDActivity_Test, TheCpuViewLightsTheBandsTheLoopTouchedEveryFrame)
     {
         const uint64_t frame = r.fromFrame + c;
         if (frame >= r.coveredFrom && frame <= r.coveredTo)
+        {
             EXPECT_EQ(r.cells[kWritten][18 * r.columnCount + c], 1u) << "frame " << frame;
+        }
     }
     EXPECT_EQ(r.max[kWritten], 1u);
     // The loop's four instructions every frame, and DI with them in the first
     EXPECT_EQ(r.max[kExecuted], 5u);
     if (r.coveredTo == r.toFrame)
+    {
         EXPECT_EQ(r.cells[kExecuted][16 * r.columnCount + r.columnCount - 1], 4u) << "the loop in the last frame";
+    }
 
     // Fewer columns than frames: a column counts an address once however many of its frames touched it
     q.columns = 2;

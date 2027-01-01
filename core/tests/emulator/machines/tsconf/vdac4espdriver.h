@@ -162,7 +162,7 @@ public:
         _req[4] = room;
         std::memcpy(_req + kHeader, _tx, _txLen);
         uint8_t sum = 0;
-        for (size_t i = 0; i < kHeader + _txLen; ++i)
+        for (size_t i = 0; i < static_cast<size_t>(kHeader + _txLen); ++i)
             sum = static_cast<uint8_t>(sum + _req[i]);
         _req[kHeader + _txLen] = static_cast<uint8_t>(~sum);
         _lastRequestLength = kHeader + _txLen + 1;

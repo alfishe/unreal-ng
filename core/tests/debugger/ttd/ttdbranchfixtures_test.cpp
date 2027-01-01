@@ -232,8 +232,8 @@ struct Tree
         TTDByteWriter state;
         state.U8(1);
         state.Varint(active);
-        const std::vector<uint8_t> trunk = ControllerRecord(fixture, 0, Meta{"trunk", 1'763'100'000'000'000ull, "qt"},
-                                                            ends[0]);
+        const std::vector<uint8_t> trunk =
+            ControllerRecord(fixture, 0, Meta{"trunk", 1'763'100'000'000'000ull, "qt", "", "", {}, "", false}, ends[0]);
         state.Bytes(trunk.data(), trunk.size());
         params.holderStreams.push_back({18, "branch-state", std::move(state.bytes)});
         TTDMemorySink sink;
@@ -250,7 +250,7 @@ std::vector<uint8_t> TwoBranches()
 {
     Tree t;
     t.Run(0, 30);
-    t.Run(t.Fork(0, 12, 1500, 1, {"resume 1", kBase, "qt", "", "resume"}), 10);
+    t.Run(t.Fork(0, 12, 1500, 1, {"resume 1", kBase, "qt", "", "resume", {}, "", false}), 10);
     return t.Save(1, 1);
 }
 
@@ -281,7 +281,8 @@ std::vector<uint8_t> MidFrame()
     const uint32_t ts[] = {1, 34'944, 69'887};
     const char* names[] = {"t first", "t mid", "t last"};
     for (uint32_t k = 0; k < 3; ++k)
-        t.Run(t.Fork(0, 8, ts[k], static_cast<uint8_t>(k + 1), {names[k], kBase, "gdb", "", "resume"}), 4);
+        t.Run(t.Fork(0, 8, ts[k], static_cast<uint8_t>(k + 1), {names[k], kBase, "gdb", "", "resume", {}, "", false}),
+              4);
     return t.Save(3, 0);
 }
 
@@ -293,7 +294,7 @@ std::vector<uint8_t> ManyShort()
     for (uint32_t k = 0; k < 24; ++k)
     {
         Meta m{"experiment " + std::to_string(k + 1), kBase + k * 2 * kDay, k % 5 == 4 ? "qt" : "analyzer",
-               k < 16 ? "run-1" : "run-2", "create"};
+               k < 16 ? "run-1" : "run-2", "create", {}, "", false};
         if (k == 3 || k == 10 || k == 20)
             m.tags = {"keep"};
         m.pinned = k == 5 || k == 17;

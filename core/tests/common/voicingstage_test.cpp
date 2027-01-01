@@ -19,7 +19,6 @@ using Preset = FilterVoicing::Preset;
 
 constexpr double kRate = 48000.0;
 constexpr size_t kFrame = 960;  // 20 ms at 48 kHz
-constexpr double kPi = 3.14159265358979323846;
 
 /// One frame of a stereo AY-like tone: a square after the 5 Hz coupling is a
 /// bipolar square around zero; left 41.2 Hz, right 110 Hz, -6 dBFS

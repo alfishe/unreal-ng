@@ -202,7 +202,7 @@ TEST_F(WD1793_Integration_Test, AllTracksPopulated)
             int validSectors = 0;
             for (size_t i = 0; i < 16; i++)
             {
-                if (track->getSector(i) != nullptr)
+                if (track->getSector(static_cast<uint8_t>(i)) != nullptr)
                     validSectors++;
             }
             EXPECT_EQ(validSectors, 16) << "Track C" << (int)cylinder << "S" << (int)side << " should have 16 sectors";
@@ -486,7 +486,7 @@ TEST_F(WD1793_Integration_Test, TRDOS_FORMAT_FullOperation)
             {
                 for (size_t i = 0; i < 16; i++)
                 {
-                    if (track->getDataForSector(i + 1) != nullptr)
+                    if (track->getDataForSector(static_cast<uint8_t>(i + 1)) != nullptr)
                     {
                         tracksWithData++;
                         break;

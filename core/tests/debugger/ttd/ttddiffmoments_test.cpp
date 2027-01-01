@@ -527,13 +527,17 @@ TEST_F(TTDDiffMoments_Test, D12_TheAyRegisterInTheDiffAndOnlyCountersLater)
     ASSERT_TRUE(later.error.empty()) << later.error;
     for (const ttd::TTDDiffDevice& d : later.devices)
         if (d.described)
+        {
             EXPECT_TRUE(d.CountersOnly()) << d.name << " in\n" << Text(later);
+        }
     // Those devices whose counters alone moved come after the others
     bool seenCounters = false;
     for (const ttd::TTDDiffDevice& d : later.devices)
     {
         if (seenCounters)
+        {
             EXPECT_TRUE(d.CountersOnly()) << Text(later);
+        }
         seenCounters = seenCounters || d.CountersOnly();
     }
 }

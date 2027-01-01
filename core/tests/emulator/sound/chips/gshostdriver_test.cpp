@@ -97,7 +97,7 @@ TEST(GSHostDriver_Test, SendsACommandAndReadsItsReply)
     card.startLog();
 
     std::string error;
-    const uint32_t id = card.driver->Submit(*card.chip, {.command = 0x23}, error);
+    const uint32_t id = card.driver->Submit(*card.chip, {.command = 0x23, .pre = {}, .params = {}, .replies = {}}, error);
     ASSERT_NE(id, 0u) << error;
     EXPECT_EQ(card.driver->Find(0)->state, GSConversation::State::Queued) << "nothing before the frames";
 
@@ -115,14 +115,16 @@ TEST(GSHostDriver_Test, SendsACommandAndReadsItsReply)
         reply = reply || (e.kind == GSCommandLogKind::Reply && !(e.flags & GSCommandLogFlags::kNotReady));
         anomaly = anomaly || e.kind == GSCommandLogKind::Anomaly;
         if (e.kind == GSCommandLogKind::Command)
+        {
             EXPECT_TRUE(e.flags & GSCommandLogFlags::kAutomation);
+        }
     }
     EXPECT_TRUE(reply);
     EXPECT_FALSE(anomaly);
 
     // #2C reads its pre byte after writing the reply, which clears the data flag: the reply is read once the card
     // took the command, not waited for
-    const uint32_t set = card.driver->Submit(*card.chip, {.command = 0x2C, .pre = 0x00}, error);
+    const uint32_t set = card.driver->Submit(*card.chip, {.command = 0x2C, .pre = 0x00, .params = {}, .replies = {}}, error);
     ASSERT_NE(set, 0u) << error;
     const GSConversation s = card.run(set);
     ASSERT_EQ(s.state, GSConversation::State::Done) << s.Text();
@@ -136,15 +138,15 @@ TEST(GSHostDriver_Test, ChecksAndNamesTheParameters)
 {
     LwCard card;
     std::string error;
-    EXPECT_EQ(card.driver->Submit(*card.chip, {.command = 0x2C}, error), 0u);
+    EXPECT_EQ(card.driver->Submit(*card.chip, {.command = 0x2C, .pre = {}, .params = {}, .replies = {}}, error), 0u);
     EXPECT_NE(error.find("takes a pre byte"), std::string::npos) << error;
-    EXPECT_EQ(card.driver->Submit(*card.chip, {.command = 0x2F, .pre = 0x34}, error), 0u);
+    EXPECT_EQ(card.driver->Submit(*card.chip, {.command = 0x2F, .pre = 0x34, .params = {}, .replies = {}}, error), 0u);
     EXPECT_NE(error.find("takes 1 parameter byte"), std::string::npos) << error;
-    EXPECT_EQ(card.driver->Submit(*card.chip, {.command = 0x23, .pre = 1}, error), 0u);
+    EXPECT_EQ(card.driver->Submit(*card.chip, {.command = 0x23, .pre = 1, .params = {}, .replies = {}}, error), 0u);
     EXPECT_NE(error.find("takes no pre byte"), std::string::npos) << error;
     EXPECT_FALSE(card.driver->Active()) << "refused: nothing queued";
 
-    const uint32_t id = card.driver->Submit(*card.chip, {.command = 0x2F, .pre = 0x34, .params = {0x12}}, error);
+    const uint32_t id = card.driver->Submit(*card.chip, {.command = 0x2F, .pre = 0x34, .params = {0x12}, .replies = {}}, error);
     ASSERT_NE(id, 0u) << error;
     const GSConversation c = card.run(id);
     ASSERT_EQ(c.state, GSConversation::State::Done) << c.Text();
@@ -158,7 +160,7 @@ TEST(GSHostDriver_Test, DrainsTimesOutAndRefuses)
         LleCard card;  // no ROM: the card's CPU runs nothing, nothing is ever taken
         card.chip->portDeviceOutMethod(kCommand, 0x01);
         std::string error;
-        const uint32_t id = card.driver->Submit(*card.chip, {.command = 0x23}, error);
+        const uint32_t id = card.driver->Submit(*card.chip, {.command = 0x23, .pre = {}, .params = {}, .replies = {}}, error);
         const GSConversation c = card.run(id, GSHostDriver::kStepFrames + 5);
         EXPECT_EQ(c.state, GSConversation::State::Failed);
         EXPECT_NE(c.error.find("status bit 0"), std::string::npos) << c.error;
@@ -167,7 +169,7 @@ TEST(GSHostDriver_Test, DrainsTimesOutAndRefuses)
         LwCard card;
         card.chip->portDeviceOutMethod(kCommand, 0x23);  // its reply left unread
         std::string error;
-        const uint32_t id = card.driver->Submit(*card.chip, {.command = 0x23}, error);
+        const uint32_t id = card.driver->Submit(*card.chip, {.command = 0x23, .pre = {}, .params = {}, .replies = {}}, error);
         const GSConversation c = card.run(id);
         ASSERT_EQ(c.state, GSConversation::State::Done) << c.Text();
         EXPECT_TRUE(c.drained) << c.Text();
@@ -177,7 +179,7 @@ TEST(GSHostDriver_Test, DrainsTimesOutAndRefuses)
         LwCard card;
         card.refuse = true;
         std::string error;
-        const uint32_t id = card.driver->Submit(*card.chip, {.command = 0x23}, error);
+        const uint32_t id = card.driver->Submit(*card.chip, {.command = 0x23, .pre = {}, .params = {}, .replies = {}}, error);
         const GSConversation c = card.run(id);
         EXPECT_EQ(c.state, GSConversation::State::Failed);
         EXPECT_NE(c.error.find("replay"), std::string::npos) << c.error;

@@ -32,7 +32,6 @@ namespace
 
 // Raw #FFBA bit roles: SDA out = bit 4, WP = bit 5, SCL out = bit 6
 constexpr uint8_t SdaOut = 0x10;
-constexpr uint8_t WriteProtect = 0x20;
 constexpr uint8_t SclOut = 0x40;
 
 /// A manager-created instance removed from the (process-wide) manager when

@@ -477,7 +477,6 @@ TEST_F(GIFEncoderTest, ThresholdZX_BGRAByteOrder_Blue)
 {
     // Blue pixel in BGRA format: B=0xCD, G=0x00, R=0x00, A=0xFF
     // As uint32_t (ABGR): 0xFF0000CD
-    const uint32_t bluePixel = 0xFF0000CD;  // ABGR: Alpha=FF, B=00, G=00, R=CD in wrong order
     // Actually in memory as bytes: [0xCD, 0x00, 0x00, 0xFF] = B, G, R, A
     uint8_t input[4] = {0xCD, 0x00, 0x00, 0xFF};  // BGRA: Blue=CD, Green=0, Red=0
     uint8_t output[4] = {0};

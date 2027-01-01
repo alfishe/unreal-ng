@@ -567,7 +567,7 @@ TEST(Ds12887_Test, ChipsAnchorAtTheSessionWallTime)
     for (Ds12887* chip : {&a, &b})
     {
         chip->SetEmulatedClock([&now]() { return now; });
-        chip->SetSessionWall([wall]() { return wall; });
+        chip->SetSessionWall([]() { return wall; });
     }
     auto read = [](Ds12887& chip, uint8_t index) {
         chip.WriteAddress(index);

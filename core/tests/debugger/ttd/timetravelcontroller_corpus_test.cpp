@@ -242,7 +242,7 @@ TEST_F(TimeTravelControllerCorpus_Test, EveryFixtureLoadsRestoresAndContinuesExa
         ttd::TTDSeekResult seek;
         ASSERT_TRUE(_controller->SeekTo(start, &seek));
         ASSERT_TRUE(_controller->ResumeRecordingFrom(start)) << "a loaded session continues";
-        _emulator->RunNFrames(replay, /*skipBreakpoints=*/true);
+        _emulator->RunNFrames(static_cast<unsigned>(replay), /*skipBreakpoints=*/true);
         _controller->StopRecording();
         ASSERT_GE(_controller->GetCheckpointCount(), kFrom + 1 + replay);
         // The checkpoints captured live restore what the recorded ones did
@@ -291,7 +291,9 @@ TEST_F(TimeTravelControllerCorpus_Test, TheBaselineIntervalReplaysExactlyOnEvery
         {
             ASSERT_NO_FATAL_FAILURE(SeekToCheckpoint(index));
             if (index == 0)
+            {
                 ASSERT_GT(_context->pCore->GetZ80()->t, 0u) << "the baseline is inside a frame";
+            }
             const uint64_t frame = _context->emulatorState.frame_counter;
             _emulator->RunUntilCondition([&](const Z80State&) { return _context->emulatorState.frame_counter != frame; },
                                          /*maxTStates=*/10'000'000, /*notifyDebugger=*/false);

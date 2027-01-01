@@ -209,7 +209,7 @@ TEST(TTD_TimePoint_Test, Monotonicity_GlobalTOrderingMatchesTimePointOrdering)
         {100, 0},
     };
 
-    auto toGlobalT = [frameT](const ttd::TTDTimePoint& tp) {
+    auto toGlobalT = [](const ttd::TTDTimePoint& tp) {
         return tp.frame * frameT + tp.tInFrame;
     };
 

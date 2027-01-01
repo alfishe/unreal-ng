@@ -38,7 +38,7 @@ constexpr uint8_t RightMode(unsigned code) { return static_cast<uint8_t>(((code 
 constexpr unsigned kSinclair2 = 0, kKempston1 = 1, kKempston2 = 4, kMd1 = 5, kIoMode = 7;
 // #FFFD: bit 7 and bits 4:2 set selects a chip; bits 1:0 the chip (3 = AY 0, 2 = AY 1, 1 = AY 2), bit 6 pan left, bit 5 pan right
 constexpr uint8_t kSelectChipBits = 0x9C;
-constexpr uint8_t kPanLeftBit = 0x40, kPanRightBit = 0x20;
+constexpr uint8_t kPanLeftBit = 0x40;
 constexpr uint8_t kChipAy1 = 2;
 // AY registers: A's tone period is R0 (fine) and R1 (coarse, 4 bits)
 constexpr uint8_t kRegToneFineA = 0, kRegToneCoarseA = 1;

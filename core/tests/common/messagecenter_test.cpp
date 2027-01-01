@@ -73,7 +73,7 @@ TEST_F(MessageCenterDisposal_Test, DisposesObserverDescriptors)
     MessageCenter& mc = MessageCenter::DefaultMessageCenter(false);
 
     // Add several observers using explicit function type
-    ObserverCallbackFunc callback = [](int id, Message* msg) {};
+    ObserverCallbackFunc callback = [](int /*id*/, Message* /*msg*/) {};
 
     uint64_t id1 = mc.AddObserver("TOPIC_A", callback);
     uint64_t id2 = mc.AddObserver("TOPIC_A", callback);

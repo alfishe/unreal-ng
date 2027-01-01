@@ -683,7 +683,9 @@ TEST_F(ExecutionArbiterMachine_Test, ALongDirectRunLetsAHoldInBetweenFrames)
             EXPECT_TRUE(hold.Held());
             heldDuringTheRun = !runDone.load() && _emulator->IsDirectStepping();
             if (heldDuringTheRun)
+            {
                 EXPECT_TRUE(_emulator->IsEmulationParked() || _emulator->IsDirectStepping());
+            }
         }
         run.Join();
         EXPECT_EQ(Frame(_emulator), before + frames) << "the run ran exactly its frames around the lent hold";

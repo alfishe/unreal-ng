@@ -466,7 +466,9 @@ TEST_F(AnalysisL3_Test, ReviewQueueSelectsDecisionsCapsAndDropsResolved)
     {
         const Finding& f = findings[item.finding];
         if (f.kind == FindingKind::Claim)
+        {
             EXPECT_LT(f.confidence, confidence::kReview) << item.id << ": a confident claim needs no decision";
+        }
     }
     // The sheet: <= 1 KB, with the resolve line
     ReviewTools tools;
@@ -481,7 +483,9 @@ TEST_F(AnalysisL3_Test, ReviewQueueSelectsDecisionsCapsAndDropsResolved)
     const ReviewQueue one = SelectReview(findings, b.l2, capped);
     ASSERT_EQ(one.items.size(), 1u);
     if (queue.total > 1)
+    {
         EXPECT_NE(one.summary.find("more items"), std::string::npos) << one.summary;
+    }
     // A decision leaves the queue
     findings[queue.items.front().finding].verdict = "ok";
     const ReviewQueue after = SelectReview(findings, b.l2, options);
@@ -781,7 +785,9 @@ TEST_F(AnalysisL3_Test, ReviewResolveWritesIntoTheRegisterAndTheDraft)
     const Reply after = Execute(emulator, "findings", {{"kind", "claim"}, {"range", "8000-80FF"}, {"limit", "500"}});
     for (const StateNode& f : Member(after.body, "findings").items)
         if (Member(f, "id").s == rareId)
+        {
             EXPECT_EQ(Member(f, "status").s, "observed");
+        }
 
     // Coverage: the flip is a finding and a draft note
     const Reply cover = Execute(emulator, "cover", {{"frames", "3"}, {"parallel", "1"}});
@@ -1021,7 +1027,9 @@ TEST_F(AnalysisL3_Test, ReviewEntryCandidatesAndKindChangesReachTheDraft)
     const Reply retyped = Execute(emulator, "findings", {{"kind", "claim"}, {"range", n.substr(1) + "-" + n.substr(1)}});
     for (const StateNode& f : Member(retyped.body, "findings").items)
         if (Member(f, "id").s == nId)
+        {
             EXPECT_EQ(Member(f, "status").s, "refuted") << "a kind alone decides the claim: it is not what it said";
+        }
     // The naming batch of n: the label the finding gave is kept, not skipped
     std::string nBatch;
     const Reply names = Execute(emulator, "review", {{"op", "list"}, {"reason", "name"}, {"limit", "1000"}});
@@ -1092,7 +1100,9 @@ TEST_F(AnalysisL3_Test, AnalysisDetectorCodeMap_StackAndRomCopyAreUnused)
     // Unused explains the bytes: no unknown finding over them
     for (const Finding& f : BaseFindings(b.l1, b.l2))
         if (f.kind == FindingKind::Unknown)
+        {
             EXPECT_TRUE(f.end < top - 4 || f.start >= copyEnd) << f.claim;
+        }
 
     // Only the fallback over the stack area (its guard byte, the 12 bytes never pushed, the 4 pushed): the unknown
     // area names the stack, not plain data

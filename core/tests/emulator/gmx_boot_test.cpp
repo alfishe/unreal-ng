@@ -335,7 +335,9 @@ TEST_F(GmxBoot_Test, SmucPeripheralsAnswerTheFastTestProbes)
     decoder->DecodePortOut(0x7BFE, 0x03, 0x2024);
     state.flags = flags & ~static_cast<unsigned>(CF_DOSPORTS | CF_TRDOS);
     if ((state.p1FFD & 0x02) == 0 && !state.scorpion.dosTrigger)
+    {
         EXPECT_NE(decoder->DecodePortIn(0x7FFE, 0x0000), 0x5A) << "outside DOS the row port is the keyboard";
+    }
 
     // The Shadow Monitor (#1FFD bit 1, no TR-DOS) scans the keyboard with #FFBA = #77: the latch does not open the
     // window, #7FFE is the Space - B row and not the modem's scratch register (the monitor's keys were dead)

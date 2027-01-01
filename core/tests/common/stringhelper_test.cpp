@@ -38,7 +38,7 @@ TEST_F(StringHelper_Test, Compare)
         }
     };
 
-    for (int i = 0; i < sizeof(test[0]) / sizeof(test[0][0]); i++)
+    for (size_t i = 0; i < sizeof(test[0]) / sizeof(test[0][0]); i++)
     {
         int result = StringHelper::Compare(test[0][i], test[1][i]);
         if (i % 2 == 0)

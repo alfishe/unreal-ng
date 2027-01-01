@@ -542,7 +542,9 @@ TEST_F(WD1793_Ports_Test, DiskChangeDuringReadSectorEndsTheCommandWithoutTouchin
         {
             const uint8_t byte = In(WD1793::PORT_7F);
             if (++bytesAfterSwap > 2)  // one may wait in the data register, one be half read
+            {
                 EXPECT_EQ(byte, NEW_FILL) << "byte " << bytesAfterSwap << " after the swap";
+            }
         }
     }
     EXPECT_FALSE(Busy()) << "the command ends";

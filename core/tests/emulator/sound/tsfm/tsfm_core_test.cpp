@@ -453,7 +453,7 @@ TEST_F(TsfmBusy_Test, PlayerWaitLoop)
     // with a data write, enter the loop on the real Z80 and count instructions
     // until it falls through. §12.1: terminates, in a fixed instruction count,
     // on a real Z80 instance — run twice on fresh instances for determinism.
-    auto runOnce = [this](int& instructionCount)
+    auto runOnce = [](int& instructionCount)
     {
         Emulator* fm = CreateFmEmulator(LoggerLevel::LogError);
         ASSERT_NE(fm, nullptr) << "failed to boot a TurboSound=FM emulator";

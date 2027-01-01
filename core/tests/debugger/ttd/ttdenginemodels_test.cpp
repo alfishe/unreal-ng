@@ -388,7 +388,9 @@ TEST_F(TTDEngineModels_Fixture, Vdac2MemoryWrittenWhileRecording)
     // The chip's memory is in those regions only: its device blob is the 8-byte header, not a copy of it all
     for (uint32_t r = 0; r < Engine().Regions().size(); ++r)
         if (Engine().IsDeviceStateRegion(r) && Engine().Regions()[r].name.find("vdac2memory") != std::string::npos)
+        {
             EXPECT_LE(Engine().Regions()[r].bytes, ttd::kTTDPieceSize) << Engine().Regions()[r].name;
+        }
     uint32_t ramG = 0;
     while (Engine().Regions()[ramG].name != "vdac2.RAM_G")
         ++ramG;
@@ -624,7 +626,9 @@ TEST_F(TTDEngineModels_Fixture, Vdac4Quake2CoreRestoresAtEveryCheckpoint)
         // checkpoint is a keyframe of its own here. The ESP's firmware has no app and goes on with its own FT812
         // traffic, which reaches the core too (bad words there): recorded as well, it changes nothing here
         if (f == kLoadAt || f == kReloadAt)
+        {
             ASSERT_NO_FATAL_FAILURE(load());
+        }
         if (f == kBackAt)
         {
             ASSERT_TRUE(tang->CoreBack());
@@ -824,7 +828,9 @@ TEST_F(TTDEngineModels_Fixture, Vdac4EspMemoryBetweenKeyframesReplaysExactly)
     ASSERT_NE(first, last) << "the app's load writes the ESP memory between keyframes";
     for (const ttd::TTDRegionDesc& r : Engine().Regions())
         if (r.name.rfind("vdac4.esp.", 0) == 0)
+        {
             EXPECT_TRUE(r.storedAtKeyframes) << r.name;
+        }
 
     // The frames after the start: the test's APP_START comes from outside the machine, so a re-run of its own frame
     // has none (a Z80's would); after it, every ESP restore replays the journal with it

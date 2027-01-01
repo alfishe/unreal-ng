@@ -18,7 +18,7 @@
 /// the way TR-DOS 5.03 loads BLOK (catalog: track 9 / sector 0, 3 sectors) and the way
 /// a ROM that keeps the logical track number in the track register would do it.
 
-static constexpr size_t const Z80_FREQUENCY = 3.5 * 1'000'000;
+static constexpr size_t const Z80_FREQUENCY = static_cast<size_t>(3.5 * 1'000'000);
 
 class UdiZvezdnoeDiag_Test : public ::testing::Test
 {

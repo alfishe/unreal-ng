@@ -42,7 +42,9 @@ protected:
         std::function<void(CONFIG&)> slotSet;
         std::string error;
         if (withCard)
+        {
             ASSERT_TRUE(SlotControl::CreateOverride({{"edge.1", "plusd"}}, slotSet, error)) << error;
+        }
         _emulator = EmulatorTestHelper::CreateStandardEmulator("48K", LoggerLevel::LogError, RamPowerOn::Zero, slotSet);
         ASSERT_NE(_emulator, nullptr);
         _context = _emulator->GetContext();

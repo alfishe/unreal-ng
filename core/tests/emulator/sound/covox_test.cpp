@@ -318,8 +318,6 @@ TEST_F(CovoxTest, DCRemovalReducesOffset)
     covox->setDCRemovalEnabled(true);
 
     // Fill with a constant DC offset (not centered)
-    int16_t dcValue = static_cast<int16_t>((0xC0 - 128) * 256);  // 16384
-
     // Run multiple frames to let the DC filter settle
     for (int frame = 0; frame < 10; frame++)
     {

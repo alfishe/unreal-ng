@@ -407,7 +407,7 @@ TEST_F(ScreenTSConf_Test, TSO2_RendererMatchesTheReference)
         ASSERT_EQ(size, 720u * 288u * 4u);
         const uint64_t whole = frameHash(0xcbf29ce484222325ULL);
         std::vector<uint32_t> reference(720u * 288u);
-        ReferenceFrame(ts, engine, ram, _context->emulatorState.frame_counter, reference.data());
+        ReferenceFrame(ts, engine, ram, static_cast<uint32_t>(_context->emulatorState.frame_counter), reference.data());
         for (size_t i = 0; i < reference.size(); i++)
         {
             if (buffer[i] != reference[i])

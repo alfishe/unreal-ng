@@ -154,7 +154,7 @@ TEST_F(SprinterPldGame_Test, Reports_NameTheModuleAndWhy)
 {
     LoadGame();
     const StateNode machine = DeviceState::Sprinter(_context);
-    const StateNode& pld = Member(machine, "pld");
+    const StateNode pld = Member(machine, "pld");
     EXPECT_EQ(Str(pld, "module"), "Game");
     EXPECT_EQ(Str(pld, "selected_by"), "full_hash");
     EXPECT_NE(Str(pld, "why").find("C0FA3055"), std::string::npos) << Str(pld, "why");
@@ -164,7 +164,7 @@ TEST_F(SprinterPldGame_Test, Reports_NameTheModuleAndWhy)
 
     for (const StateNode& report : {DeviceState::SprinterBios(_context), DeviceState::SprinterZxMode(_context, false)})
     {
-        const StateNode& module = Member(report, "pld");
+        const StateNode module = Member(report, "pld");
         EXPECT_EQ(Str(module, "module"), "Game") << DeviceState::ToText(report);
         EXPECT_EQ(Str(module, "selected_by"), "full_hash");
     }

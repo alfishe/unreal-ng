@@ -261,7 +261,7 @@ TEST_F(NextSkeleton_Test, DmaReadsOfThePortEbWaitForTheSpiByte)
     for (uint8_t b : {uint8_t(0x83), uint8_t(0x7D), uint8_t(0xEB), uint8_t(0x00), uint8_t(0x08), uint8_t(0x00), uint8_t(0x2C), uint8_t(0x10), uint8_t(0xAD), uint8_t(0x00), uint8_t(0xC0),
                       uint8_t(0xCF), uint8_t(0x87)})
         _ports->DecodePortOut(0x6B, b, 0);
-    const double before = _ports->Now28();
+    const double before = static_cast<double>(_ports->Now28());
     _z80->EngineStep();
     _z80->EngineStep();
     EXPECT_EQ(_ports->SpiTooFastCount(), 0u);

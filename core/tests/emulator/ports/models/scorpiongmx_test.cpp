@@ -339,7 +339,7 @@ TEST(ScorpionGmxBoot_Test, LoaderReachesThePlane4Menu)
 
     ROM* rom = context->pCore->GetROM();
     ASSERT_NE(rom, nullptr);
-    EXPECT_EQ(context->pMemory->GetROMPage() / 4, 4) << rom->GetROMPageRole(context->pMemory->GetROMPage());
+    EXPECT_EQ(context->pMemory->GetROMPage() / 4, 4) << rom->GetROMPageRole(static_cast<uint8_t>(context->pMemory->GetROMPage()));
 
     EmulatorTestHelper::CleanupEmulator(emulator);
 }

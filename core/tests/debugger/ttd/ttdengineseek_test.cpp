@@ -142,7 +142,9 @@ protected:
         for (int f = 0; f < frames; ++f)
         {
             if (during)
+            {
                 ASSERT_NO_FATAL_FAILURE(during(f));
+            }
             if (f == 1 || f == frames / 3 || f == frames / 2 || f == frames - 2)
             {
                 const uint32_t step = Span() / static_cast<uint32_t>(perFrame + 1);
@@ -411,11 +413,15 @@ TEST_P(TTDEngineSeekModels_Test, SeeksLandOnTheLiveMachine)
     ASSERT_NO_FATAL_FAILURE(StartMachine(GetParam(), GSTypeKind::Z80, false));
     ASSERT_NO_FATAL_FAILURE(RecordKeeping(150, 2));
     if (std::string(GetParam()) != "SPRINTER")   // its BIOS reads no port in its first 150 frames
+    {
         EXPECT_GT(Engine().BusReads().Size(), 0u) << "every IN, on every machine";
+    }
 
     ASSERT_NO_FATAL_FAILURE(ExpectEverySeekShowsLive());
     if (Engine().BusReads().Size() > 0)
+    {
         EXPECT_GT(_busPlayed, 0u) << "the replays read the engine's IN journal";
+    }
 }
 
 /// The interrupt-vector journal: a TS-Conf program in IM 2 (its own vector

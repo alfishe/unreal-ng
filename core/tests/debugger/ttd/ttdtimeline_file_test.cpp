@@ -209,7 +209,9 @@ TEST_F(TTDTimelineFile_Test, AnotherModelNamesThePortsMissing)
     EXPECT_TRUE(MissingFacts(r).count("ports"));
     for (const ttd::TTDTimelineMissing& m : r.missing)
         if (m.fact == "ports")
+        {
             EXPECT_NE(m.reason.find("PENTAGON"), std::string::npos) << m.reason;
+        }
     EXPECT_FALSE(r.phases.empty());
     uint64_t in = 0;
     for (const ttd::TTDTimelinePhase& p : r.phases)

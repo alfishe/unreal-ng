@@ -262,11 +262,13 @@ TEST_F(Plan_Test, AnOutputNeverOverwritesAnInput)
     std::error_code ec;
     std::filesystem::create_symlink(planPath, dir / "alias.json", ec);
     if (!ec)
+    {
         EXPECT_NE(Message(plan::Control(_emulator, planFile, false,
                                         utf8::utf8::encode((dir / "alias.json").generic_wstring())))
                       .find("is an input"),
                   std::string::npos)
             << "a symlink to the plan is the plan";
+    }
 }
 
 /// start {snapshot}: the state and the counters come from the file, so two runs from it give the same report

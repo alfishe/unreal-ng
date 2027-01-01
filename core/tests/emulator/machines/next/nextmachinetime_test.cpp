@@ -142,7 +142,9 @@ TEST_F(NextMachineTime_Test, Nr11MovesCLK28InConfigModeAndResets)
     EXPECT_LT(_context->config.frame_duration_us, frameUs);
     EXPECT_EQ(_ports->Uart().SystemClock(), 28571429u);
     if (_context->pSoundManager)
+    {
         EXPECT_DOUBLE_EQ(SoundScale(), 28571429.0 / 28000000.0);
+    }
 
     // the same timing again: nothing happens
     board.Write(0x11, 0x03);
@@ -159,7 +161,9 @@ TEST_F(NextMachineTime_Test, Nr11MovesCLK28InConfigModeAndResets)
     EXPECT_EQ(_context->config.frame_duration_us, frameUs);
     EXPECT_EQ(_ports->Uart().SystemClock(), 28000000u);
     if (_context->pSoundManager)
+    {
         EXPECT_DOUBLE_EQ(SoundScale(), 1.0);
+    }
 
     ASSERT_TRUE(NextStateCodec::Load(*_ports, vga1.data(), vga1.size()));
     EXPECT_EQ(board.SystemClockHz(), 28571429u);

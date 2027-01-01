@@ -880,7 +880,9 @@ TEST_P(TTD_CardStepForward_Test, LandsWhereALiveStepWouldAndStopsAtTheHistorysEn
         ASSERT_TRUE(r.Ok()) << r.message;
         EXPECT_EQ(r.position.instruction, *back);
         if (backOver)
+        {
             EXPECT_EQ(*back, *call) << "over and back over the same routine";
+        }
     }
     // Step over a plain instruction: one instruction
     check(*plain, true, *plain + 1, name + " over a plain instruction");

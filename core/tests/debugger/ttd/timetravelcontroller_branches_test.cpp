@@ -850,7 +850,9 @@ TEST_F(TimeTravelController_Branches_Test, ADamagedBranchTableLeavesTheBranchOut
         const auto loaded = EveryFrame();
         EXPECT_EQ(loaded.at(ttd::kTTDTrunk), frames.at(ttd::kTTDTrunk));
         if (d.branches > 1)
+        {
             EXPECT_EQ(loaded.at(1), frames.at(1));
+        }
         if (d.branches > 2)
         {
             EXPECT_EQ(loaded.at(2), frames.at(2));

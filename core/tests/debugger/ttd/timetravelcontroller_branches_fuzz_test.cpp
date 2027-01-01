@@ -230,7 +230,9 @@ protected:
     {
         ASSERT_TRUE(_ttd->SeekTo(At(_active, frame))) << "seek " << frame << "\n" << Program();
         if (const std::optional<uint64_t> h = RamOn(_active, frame))
+        {
             EXPECT_EQ(Ram(), *h) << "frame " << frame << " on branch " << _active << "\n" << Program();
+        }
     }
 
     void RunSeed(uint64_t seed, int operations)
@@ -310,7 +312,9 @@ protected:
                 ASSERT_TRUE(_ttd->SwitchBranch(target, At(target, frame), error)) << error << "\n" << Program();
                 _active = target;
                 if (const std::optional<uint64_t> h = RamOn(target, frame))
+                {
                     EXPECT_EQ(Ram(), *h) << "switch to " << target << " at " << frame << "\n" << Program();
+                }
             }
             else
             {
@@ -360,7 +364,9 @@ protected:
                 ASSERT_TRUE(_ttd->SwitchBranch(id, At(id, frame), error)) << error << "\n" << Program();
                 _active = id;
                 if (const std::optional<uint64_t> h = RamOn(id, frame))
+                {
                     EXPECT_EQ(Ram(), *h) << "final: frame " << frame << " on branch " << id << "\n" << Program();
+                }
             }
         }
         _ttd->StopRecording();

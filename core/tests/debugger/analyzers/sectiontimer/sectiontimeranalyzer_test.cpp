@@ -213,11 +213,11 @@ TEST_F(SectionTimerAnalyzer_Test, SpecsResolveLabelsAndNumbers)
     EXPECT_EQ(config.extra, std::vector<uint16_t>{0x8000});
 
     for (const auto& bad : std::vector<SectionTimerAnalyzer::Spec>{
-             {{"Nope"}, {}, {}, false, 0, 10},
-             {{"x=#8000"}, {}, {}, false, 0, 10},
-             {{"Work"}, {}, {"Other>5"}, false, 0, 10},
-             {{"Work"}, {}, {"Work~5"}, false, 0, 10},
-             {{"Work", "Work=#1:#2"}, {}, {}, false, 0, 10}})
+             {{"Nope"}, {}, {}, false, 0, 10, false, SectionTimerAnalyzer::Opcodes::Default, {}, {}},
+             {{"x=#8000"}, {}, {}, false, 0, 10, false, SectionTimerAnalyzer::Opcodes::Default, {}, {}},
+             {{"Work"}, {}, {"Other>5"}, false, 0, 10, false, SectionTimerAnalyzer::Opcodes::Default, {}, {}},
+             {{"Work"}, {}, {"Work~5"}, false, 0, 10, false, SectionTimerAnalyzer::Opcodes::Default, {}, {}},
+             {{"Work", "Work=#1:#2"}, {}, {}, false, 0, 10, false, SectionTimerAnalyzer::Opcodes::Default, {}, {}}})
     {
         EXPECT_FALSE(_timer->Resolve(bad, config, error)) << bad.sections[0];
         EXPECT_FALSE(error.empty());
@@ -225,7 +225,10 @@ TEST_F(SectionTimerAnalyzer_Test, SpecsResolveLabelsAndNumbers)
 
     // A spec that does not resolve leaves a running timer as it was
     ASSERT_TRUE(_timer->Start(spec, error)) << error;
-    EXPECT_FALSE(_timer->Start(SectionTimerAnalyzer::Spec{{"Nope"}}, error));
+    EXPECT_FALSE(_timer->Start(SectionTimerAnalyzer::Spec{{"Nope"}, {}, {}, false, 0,
+                                                          SectionTimerAnalyzer::kDefaultCapacity, false,
+                                                          SectionTimerAnalyzer::Opcodes::Default, {}, {}},
+                               error));
     EXPECT_TRUE(_timer->IsActive());
     EXPECT_EQ(_timer->GetResult(0, 0).sections.size(), 2u);
     EXPECT_TRUE(_timer->Stop());
@@ -331,7 +334,9 @@ protected:
         _timer = SectionTimerAnalyzer::Find(_context);
         ASSERT_NE(_timer, nullptr);
         if (feature)
+        {
             ASSERT_TRUE(_context->pFeatureManager->setFeature(Features::kSectionTimer, true));
+        }
     }
 
     const SectionTimerAnalyzer::Stats& StatsOf(const SectionTimerAnalyzer::Result& r, const std::string& name)
@@ -486,7 +491,9 @@ TEST_F(SectionTimerMarkers_Test, SprinterAndNextHaveNoOpcodeMarkers)
         ASSERT_EQ(r.sections.size(), 1u) << model;
         EXPECT_GT(r.stats[0].count, 3u) << model;
         if (std::string(model) == "NEXT")
+        {
             EXPECT_EQ(r.stats[0].max, 8u) << "two NOPs";  // the Sprinter's memory adds its own wait states
+        }
 
         _context->pFeatureManager->setFeature(Features::kSectionTimer, false);
         EmulatorTestHelper::CleanupEmulator(_emulator);

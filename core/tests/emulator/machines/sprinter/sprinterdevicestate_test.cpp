@@ -36,7 +36,7 @@ protected:
     StateNode Window(uint8_t window)
     {
         const StateNode report = DeviceState::Sprinter(_context);
-        const StateNode& windows = Member(report, "windows");
+        const StateNode windows = Member(report, "windows");
         return window < windows.items.size() ? windows.items[window] : StateNode();
     }
 
@@ -76,17 +76,17 @@ TEST_F(SprinterDeviceState_Test, ReportFollowsThePld)
 
     const StateNode report = DeviceState::Sprinter(_context);
     ASSERT_TRUE(Bool(report, "available")) << DeviceState::ToText(report);
-    const StateNode& pld = Member(report, "pld");
+    const StateNode pld = Member(report, "pld");
     EXPECT_EQ(Str(pld, "state"), "configured");
     EXPECT_EQ(Str(pld, "module"), "Standard");
     EXPECT_TRUE(Bool(pld, "dcp_open"));
     EXPECT_TRUE(Bool(Member(pld, "bitstream"), "fast_start"));
 
-    const StateNode& decoder = Member(report, "decoder");
+    const StateNode decoder = Member(report, "decoder");
     EXPECT_EQ(Int(decoder, "map"), 1);
     EXPECT_EQ(Str(decoder, "cnf"), "0x0C");
 
-    const StateNode& registers = Member(report, "registers");
+    const StateNode registers = Member(report, "registers");
     EXPECT_TRUE(Bool(Member(registers, "all_mode"), "keyboard_int"));
     EXPECT_FALSE(Bool(Member(registers, "all_mode"), "zx_screen_shadow"));
     EXPECT_EQ(Int(Member(registers, "rgmod"), "mode_page"), 1);
@@ -316,7 +316,7 @@ TEST_F(SprinterDeviceState_Test, TextReadsTheModeTable)
     const StateNode text = DeviceState::SprinterText(_context);
     ASSERT_TRUE(Bool(text, "available"));
     EXPECT_EQ(Int(text, "columns"), 80);
-    const StateNode& lines = Member(text, "lines");
+    const StateNode lines = Member(text, "lines");
     ASSERT_EQ(lines.items.size(), 32u);
     EXPECT_EQ(Str(lines.items[2], "text"), "OK!");
     EXPECT_EQ(Str(lines.items[2], "codes").substr(0, 8), "4F4B2120");
@@ -349,7 +349,7 @@ TEST_F(SprinterDeviceState_Test, VideoMapDecodesEverySquareKind)
     ASSERT_TRUE(Bool(video, "available")) << DeviceState::ToText(video);
     EXPECT_EQ(Int(video, "mode_page"), 0);
     EXPECT_TRUE(Bool(video, "displayed"));
-    const StateNode& map = Member(video, "map");
+    const StateNode map = Member(video, "map");
     ASSERT_EQ(map.items.size(), 32u);
     EXPECT_EQ(map.items[0].s.size(), 40u);
     EXPECT_EQ(map.items[0].s.substr(0, 7), "GgTtB*.");
@@ -397,7 +397,7 @@ TEST_F(SprinterDeviceState_Test, ScreenDescriptionSharesTheClassifier)
     DeviceState::SprinterVideoQuery query;
     query.squares = false;
     const StateNode video = DeviceState::SprinterVideo(_context, query);
-    const StateNode& counts = Member(video, "counts");
+    const StateNode counts = Member(video, "counts");
     const ScreenState screen = _context->pScreen->DescribeScreenState();
     auto expect = [&](const char* key, const char* label) {
         const std::string fragment = std::string(label) + " " + std::to_string(Int(counts, key));
@@ -411,7 +411,7 @@ TEST_F(SprinterDeviceState_Test, ScreenDescriptionSharesTheClassifier)
 
     // The machine report's video summary counts the same kinds (over the whole table)
     const StateNode machine = DeviceState::Sprinter(_context);
-    const StateNode& squares = Member(Member(machine, "video"), "squares");
+    const StateNode squares = Member(Member(machine, "video"), "squares");
     EXPECT_GE(Int(squares, "blank"), Int(counts, "blank"));
     EXPECT_EQ(Int(squares, "border"), Int(counts, "border")) << "no border squares outside the picture here";
 }
@@ -442,7 +442,7 @@ TEST_F(SprinterDeviceState_Test, SpectrumScreenIsItsOwnMode)
     EXPECT_FALSE(Bool(video, "picture_mixed"));
     EXPECT_EQ(Str(video, "picture_brief"), "Spectrum 256x192, screen 7");
     EXPECT_EQ(Int(Member(video, "counts"), "spectrum"), 768);
-    const StateNode& map = Member(video, "map");
+    const StateNode map = Member(video, "map");
     ASSERT_EQ(map.items.size(), 32u);
     EXPECT_EQ(map.items[3].s, std::string(40, 'B'));
     EXPECT_EQ(map.items[13].s, std::string(4, 'B') + std::string(32, 'Z') + std::string(4, 'B'));
@@ -524,7 +524,7 @@ TEST_F(SprinterDeviceState_Test, PaletteReadsRgbInVideoRamOrder)
     vram.Write(at + 2, 0x56);
 
     const StateNode report = DeviceState::SprinterPalette(_context, 2);
-    const StateNode& palettes = Member(report, "palettes");
+    const StateNode palettes = Member(report, "palettes");
     ASSERT_EQ(palettes.items.size(), 1u);
     EXPECT_EQ(Int(palettes.items[0], "k"), 2);
     EXPECT_EQ(Str(palettes.items[0], "role"), "graphics 2");
@@ -565,7 +565,7 @@ TEST_F(SprinterDeviceState_Test, AcceleratorAndWaitsAreReported)
     Pld().allMode = 0x01;
 
     const StateNode report = DeviceState::Sprinter(_context);
-    const StateNode& accel = Member(report, "accelerator");
+    const StateNode accel = Member(report, "accelerator");
     EXPECT_TRUE(Bool(accel, "available"));
     EXPECT_TRUE(Bool(accel, "enabled"));
     EXPECT_EQ(Str(accel, "mode_name"), "copy");
@@ -577,7 +577,7 @@ TEST_F(SprinterDeviceState_Test, AcceleratorAndWaitsAreReported)
     EXPECT_EQ(Str(accel, "buffer_head").substr(0, 2), "0D");
     EXPECT_EQ(Str(accel, "buffer_crc32").size(), 10u);
 
-    const StateNode& waits = Member(Member(report, "clock"), "waits");
+    const StateNode waits = Member(Member(report, "clock"), "waits");
     EXPECT_FALSE(Bool(waits, "active")) << "3.5 MHz";
     OpenDcp();
     SetCode(0x007C, false, 0xC6);
@@ -590,7 +590,7 @@ TEST_F(SprinterDeviceState_Test, AcceleratorAndWaitsAreReported)
         anyWindow = anyWindow || w.b;
     EXPECT_TRUE(anyWindow) << DeviceState::ToText(turbo);
 
-    const StateNode& z84 = Member(report, "z84c15");
+    const StateNode z84 = Member(report, "z84c15");
     EXPECT_EQ(Member(Member(z84, "daisy_chain"), "sources").items.size(), 8u);
     EXPECT_FALSE(Str(Member(z84, "daisy_chain"), "order").empty());
     EXPECT_TRUE(Member(z84, "wait_generator").find("memory") != nullptr);
@@ -611,7 +611,7 @@ TEST_F(SprinterDeviceState_Test, CtcShowsInputsCountsAndRates)
     _context->emulatorState.t_states += 4 * 112 * 10;  // channel 3 counted 10 pulses
 
     const StateNode z84 = Member(DeviceState::Sprinter(_context), "z84c15");
-    const StateNode& ctc = Member(z84, "ctc");
+    const StateNode ctc = Member(z84, "ctc");
     EXPECT_EQ(Int(ctc, "time_base_hz"), 42000000);
     EXPECT_DOUBLE_EQ(Member(ctc, "cpu_clock_hz").d, 3500000.0);
     const std::vector<StateNode>& channels = Member(ctc, "channels").items;
@@ -625,7 +625,7 @@ TEST_F(SprinterDeviceState_Test, CtcShowsInputsCountsAndRates)
     EXPECT_EQ(Int(channels[3], "count"), 150);
     EXPECT_NEAR(Member(channels[3], "zc_to_hz").d, 48.828125, 1e-9);
     EXPECT_NEAR(Member(channels[0], "zc_to_hz").d, 875000.0 / 45, 1e-6);
-    const StateNode& mouse = Member(z84, "mouse");
+    const StateNode mouse = Member(z84, "mouse");
     EXPECT_NEAR(Member(mouse, "sio_b_baud").d, 875000.0 / 45 / 16, 1e-6);
     EXPECT_TRUE(Bool(mouse, "sio_b_in_tune"));
 }
@@ -640,7 +640,7 @@ TEST_F(SprinterDeviceState_Test, SoundRingMarksPlayAndWrite)
     ASSERT_TRUE(Bool(ring, "available"));
     EXPECT_EQ(Member(ring, "words").items.size(), 256u);
     EXPECT_EQ(Member(ring, "words").items[0x10].i, 0x1234);
-    const StateNode& rows = Member(ring, "rows");
+    const StateNode rows = Member(ring, "rows");
     ASSERT_EQ(rows.items.size(), 16u);
     EXPECT_NE(rows.items[1].s.find("[1234]"), std::string::npos) << rows.items[1].s;
     EXPECT_EQ(Str(ring, "play_index"), "0x10");
@@ -663,17 +663,17 @@ TEST_F(SprinterDeviceState_Test, VideoChangesLogLatchesAndTables)
 
     const StateNode report = DeviceState::VideoChanges(_context, 2);
     ASSERT_TRUE(Bool(report, "available"));
-    const StateNode& frames = Member(report, "frames");
+    const StateNode frames = Member(report, "frames");
     ASSERT_FALSE(frames.items.empty());
     const StateNode& current = frames.items.back();
     EXPECT_TRUE(Bool(current, "current"));
     EXPECT_EQ(Str(Member(current, "start"), "frame_lines"), "320");
-    const StateNode& writes = Member(current, "writes");
+    const StateNode writes = Member(current, "writes");
     ASSERT_GE(writes.items.size(), 2u) << DeviceState::ToText(current);
     EXPECT_EQ(Str(Member(writes.items[0], "changes"), "rgmod"), "0x00 -> 0x01");
     EXPECT_EQ(Str(writes.items[0], "pc"), "0x8123");
     EXPECT_EQ(Str(Member(writes.items[1], "changes"), "hold"), "0x77 -> 0x66");
-    const StateNode& tables = Member(current, "tables");
+    const StateNode tables = Member(current, "tables");
     EXPECT_EQ(Int(Member(tables, "palette"), "count"), 1);
     EXPECT_EQ(Int(Member(tables, "mode_table"), "count"), 1);
 }
@@ -827,13 +827,13 @@ TEST_F(SprinterZxReport_Test, SprinterZxIsRecognizedWithItsOptions)
     // #01FD reaches the #1FFD latch (the Across the Edge write)
     const StateNode* p01fd = PortRow(report, "0x01FD");
     ASSERT_NE(p01fd, nullptr);
-    const StateNode& out = Member(Member(*p01fd, "tr_dos_off"), "out");
+    const StateNode out = Member(Member(*p01fd, "tr_dos_off"), "out");
     EXPECT_EQ(Str(out, "code"), "0xC0");
     EXPECT_NE(Str(out, "effect").find("Scorpion paging"), std::string::npos) << Str(out, "effect");
     EXPECT_EQ(Str(Member(*p01fd, "ttd_query"), "port_mask"), "0xE0E7");
 
     // The clock: requested, the F12 switch and the MHz
-    const StateNode& clock = Member(report, "clock");
+    const StateNode clock = Member(report, "clock");
     EXPECT_TRUE(Bool(clock, "requested"));
     EXPECT_EQ(Str(clock, "mhz"), Pld().turboHard ? "21" : "3.5");
     const DeviceState::SprinterZxBrief brief = DeviceState::SprinterZxModeBrief(_context);
@@ -890,7 +890,7 @@ TEST_F(SprinterZxReport_Test, LauncherTextInRamIsTheAuthority)
     std::memcpy(_memory->RAMPageAddress(0xFF), text, sizeof(text));
     EnterZx(0x07, 0xFE, false);
     const StateNode report = DeviceState::SprinterZxMode(_context);
-    const StateNode& launcher = Member(report, "launcher");
+    const StateNode launcher = Member(report, "launcher");
     EXPECT_TRUE(Bool(launcher, "mode_text_found"));
     EXPECT_EQ(Str(launcher, "mode_name"), "Default (Sprinter ZX)");
     EXPECT_EQ(Str(launcher, "option_line"), "/sprinter /turbo /7FFD /1FFD /ret-fn");

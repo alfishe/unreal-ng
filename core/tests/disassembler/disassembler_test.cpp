@@ -79,9 +79,9 @@ TEST_F(Disassembler_Test, parseOperands)
         try
         {
             result = _disasm->parseOperands(mnemonic);
-            resultValue = result.size();
+            resultValue = static_cast<uint8_t>(result.size());
         }
-        catch (std::logic_error e)
+        catch ([[maybe_unused]] const std::logic_error& e)
         {
 #ifdef _DEBUG
             std::cout << e.what();
@@ -194,7 +194,7 @@ TEST_F(Disassembler_Test, formatOperandString)
             // Probe method under test and get result
             result = _disasm->formatOperandString(decoded, mnemonic, values);
         }
-        catch (std::logic_error e)
+        catch ([[maybe_unused]] const std::logic_error& e)
         {
 #ifdef _DEBUG
             std::cout << e.what();
@@ -235,7 +235,6 @@ TEST_F(Disassembler_Test, formatOperandString)
 TEST_F(Disassembler_Test, disassembleSingleCommand)
 {
     static char message[256];
-    static constexpr const char* ERROR_OPERANDS = "<FAIL>";
 
     std::vector<std::vector<uint8_t>> testData =
     {

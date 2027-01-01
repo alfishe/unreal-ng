@@ -109,7 +109,7 @@ TEST_F(MachinePreset_Test, DefaultsAreTheReproducibleMachine)
     EXPECT_TRUE(Field(reply.body, "paused").b);
     EXPECT_TRUE(emulator.IsRunning()) << "started: runs and steps are accepted";
     EXPECT_TRUE(emulator.IsPaused());
-    const StateNode& position = Field(reply.body, "position");
+    const StateNode position = Field(reply.body, "position");
     EXPECT_EQ(position.find("frame")->i, static_cast<int64_t>(context->emulatorState.frame_counter));
     EXPECT_EQ(position.find("frame")->i, 0) << "paused at power-on";
     EXPECT_EQ(position.find("t")->i, 3) << "the reset's three T-states: no instruction has run";
@@ -122,7 +122,7 @@ TEST_F(MachinePreset_Test, DefaultsAreTheReproducibleMachine)
     EXPECT_FALSE(Field(reply.body, "fast_tape").b);
     EXPECT_FALSE(emulator.GetFeatureManager()->isEnabled(Features::kFastTape));
     EXPECT_FALSE(emulator.GetFeatureManager()->isEnabled(Features::kTurboTape));
-    const StateNode& notDefault = Field(Field(reply.body, "features"), "not_default");
+    const StateNode notDefault = Field(Field(reply.body, "features"), "not_default");
     ASSERT_NE(notDefault.find(Features::kFastTape), nullptr) << "on by default, off on a preset machine: listed";
     EXPECT_FALSE(notDefault.find(Features::kFastTape)->b);
 
@@ -162,7 +162,7 @@ TEST_F(MachinePreset_Test, CardFeatureAndControlInOneCall)
     ASSERT_NE(slot, nullptr);
     EXPECT_EQ(slot->entry.card, "kempston");
     EXPECT_FALSE(slot->entry.disabled);
-    const StateNode& cards = Field(reply.body, "cards");
+    const StateNode cards = Field(reply.body, "cards");
     bool listed = false;
     for (const StateNode& card : cards.items)
     {
@@ -175,7 +175,7 @@ TEST_F(MachinePreset_Test, CardFeatureAndControlInOneCall)
 
     // The feature
     EXPECT_FALSE(emulator.GetFeatureManager()->isEnabled(Features::kKempstonMouse));
-    const StateNode& features = Field(reply.body, "features");
+    const StateNode features = Field(reply.body, "features");
     ASSERT_NE(Field(features, "asked").find(Features::kKempstonMouse), nullptr);
     EXPECT_FALSE(Field(features, "asked").find(Features::kKempstonMouse)->b);
     EXPECT_NE(Field(features, "not_default").find(Features::kKempstonMouse), nullptr);
@@ -187,7 +187,7 @@ TEST_F(MachinePreset_Test, CardFeatureAndControlInOneCall)
     EXPECT_EQ(Field(features, "not_default").find(Features::kFastTape), nullptr) << "at its default: not listed";
 
     // Control
-    const StateNode& control = Field(reply.body, "control");
+    const StateNode control = Field(reply.body, "control");
     EXPECT_TRUE(Field(control, "held").b);
     EXPECT_EQ(Field(control, "session").s, owner.toString());
     EXPECT_EQ(Field(control, "client").s, "preset-test");

@@ -738,7 +738,9 @@ TEST(GSCommandLog_Test, TheTestModeTakesTestNumbers)
     EXPECT_EQ(commands[4].Text().rfind("#0E LPT Covox mode", 0), 0u) << "out of the mode: the command again";
     for (const GSCommandLogEntry& e : card.of(Kind::CardTook))
         if (e.command == 0x0B)
+        {
             EXPECT_EQ(e.Text(), "card took #0B (test selection)");
+        }
 }
 
 /// region <Time travel (D3)>
@@ -922,7 +924,9 @@ TEST(GSCommandLog_Test, TtdRunAfterSeekBackLogsAsAStraightRun)
         const std::vector<GSCommandLogEntry> straight = log.History().Snapshot();
         const history::Stats straightStats = log.History().GetStats();
         if (limit)
+        {
             ASSERT_GT(straightStats.dropped, 0u) << "the ring wrapped";
+        }
 
         // The wrapped ring holds less than a frame: the seek goes back to a #2F in its older half
         const GSCommandLogEntry* back = nullptr;

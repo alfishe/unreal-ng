@@ -158,7 +158,6 @@ TEST(ExecutionArbiter_Test, PauseFromTheDriverSupersedesQueuedIntents)
 TEST(ExecutionArbiter_Test, AbortEndsALongDrivingCommand)
 {
     ExecutionArbiter arbiter;
-    DriveMonitor monitor;
     CommandOptions options;
     options.drivesZ80 = true;
     std::atomic<bool> running{false};

@@ -76,7 +76,7 @@ public:
         size_t sent = 0;
         while (sent < data.size())
         {
-            ssize_t n = send(_sock, data.data() + sent, data.size() - sent, 0);
+            ssize_t n = send(_sock, data.data() + sent, static_cast<int>(data.size() - sent), 0);
             ASSERT_GT(n, 0);
             sent += static_cast<size_t>(n);
         }

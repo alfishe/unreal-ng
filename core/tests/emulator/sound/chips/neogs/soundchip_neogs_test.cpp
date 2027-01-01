@@ -315,7 +315,7 @@ TEST(SoundChip_NeoGS, TimerIs37500HzAtEveryCpuClock)
         // cycles), but the period itself is exact: 3,200 base ticks
         const int64_t slack = 12 * SoundChip_NeoGS::ticksPerCycleFor(clock) + 1;
         for (size_t i = 1; i < times.size(); i++)
-            EXPECT_NEAR(times[i] - times[i - 1], 3200, slack) << "period " << i;
+            EXPECT_NEAR(static_cast<double>(times[i] - times[i - 1]), 3200.0, static_cast<double>(slack)) << "period " << i;
         const size_t n = times.size() - 1;
         EXPECT_NEAR(static_cast<double>(times[n] - times[0]), 3200.0 * static_cast<double>(n), static_cast<double>(slack));
     }

@@ -329,7 +329,9 @@ TEST_F(FlattenFlat_Test, CompactDefragmentsAndOracleAgrees)
         ASSERT_NE(disk, nullptr) << error;
         EXPECT_EQ(Tree(*disk), oracle) << fs;
         if (std::string(fs) == "same")  // the FAT32 one is 256 MiB of mostly zeros: not read whole
+        {
             EXPECT_FALSE(HasSectorOf(Slurp(out), 'Z')) << "deleted data is not carried";
+        }
         FatVolumeReader reader;
         ASSERT_TRUE(reader.Open(*disk));
         EXPECT_EQ(reader.Type(), std::string(fs) == "fat32" ? FatReaderType::Fat32 : FatReaderType::Fat16) << fs;

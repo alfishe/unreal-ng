@@ -501,7 +501,9 @@ TEST(TTDPortJournal, TallyMatchesTheRecordsWithoutDecodingAPollingJournal)
         for (size_t f = 0; f + 1 < starts.size(); ++f)
             AddByTally(journal, starts[f], starts[f + 1], byTally);
         if (expectNoDecode)
+        {
             EXPECT_EQ(journal.BlocksDecoded(), decodedBefore) << "frame-aligned ranges of summarised blocks";
+        }
         Totals byRecords;
         AddByRecords(journal, 0, total, byRecords);
         EXPECT_TRUE(byTally == byRecords);

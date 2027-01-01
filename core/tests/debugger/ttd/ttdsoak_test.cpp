@@ -351,7 +351,9 @@ void RunSoak(const std::string& model, const std::string& snapshot, double minut
             ++c.trunkEndResumeFailures;
             c.Note("resume at the trunk's end (frame " + std::to_string(trunkEnd.frame) + "): " + error);
             if (m.ttd->GetSessionInfo().state != ttd::TTDSessionState::Recording)
+            {
                 ASSERT_TRUE(m.ttd->ResumeRecordingLive()) << "the soak cannot go on";
+            }
         }
 
         // Prune at six branches: the oldest goes with its subtree
@@ -495,7 +497,9 @@ void RunSoak(const std::string& model, const std::string& snapshot, double minut
     EXPECT_EQ(c.trunkEndResumeFailures, 0u);
     // A short soak may stay under the history limit; once segments went to disk the seeks must read some back
     if (info.evictedToDiskSegments > 0)
+    {
         EXPECT_GT(info.readBackLoads, 0u) << "segments went to disk and no seek read one back";
+    }
 
     std::error_code ec;
     fs::remove_all(dumps, ec);

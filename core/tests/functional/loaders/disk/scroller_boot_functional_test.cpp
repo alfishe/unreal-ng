@@ -325,7 +325,7 @@ void Scroller_Boot_Functional::BootAndRunScroller(bool via128KMenu, const std::s
         }
     };
 
-    auto handler = [&](int id, Message* msg)
+    auto handler = [&](int /*id*/, Message* /*msg*/)
     {
         uint16_t pc = cpu->pc;
         EmulatorState& state = _context->emulatorState;

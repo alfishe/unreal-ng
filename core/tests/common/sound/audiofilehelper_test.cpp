@@ -30,9 +30,9 @@ TEST_F(AudioFileHelper_Test, FlowTestInterleaved)
     std::vector<float> samples(NUM_CHANNELS * SAMPLE_RATE * durationInSec);
 
     // Generate 440 Hz sinusoidal signal
-    for (int i = 0; i < SAMPLE_RATE * durationInSec; i++)
+    for (int i = 0; i < static_cast<int>(SAMPLE_RATE * durationInSec); i++)
     {
-        float sample = sin(((float)i / SAMPLE_RATE) * frequencyInHz * 2.0f * M_PI);
+        float sample = static_cast<float>(sin(((float)i / SAMPLE_RATE) * frequencyInHz * 2.0f * M_PI));
         samples[i * NUM_CHANNELS] = sample;      // Left channel
         samples[i * NUM_CHANNELS + 1] = sample;  // Right channel
     }
@@ -50,7 +50,6 @@ TEST_F(AudioFileHelper_Test, FlowTestInterleaved)
 TEST_F(AudioFileHelper_Test, FlowTestSeparate)
 {
     const std::string filepath = TestPathHelper::GetTestScratchPath("test_separate.wav");
-    const uint8_t NUM_CHANNELS = 2;
     const uint32_t SAMPLE_RATE = 44100;
     const float frequencyInHz = 880.f;
     const uint32_t durationInSec = 5;
@@ -59,9 +58,9 @@ TEST_F(AudioFileHelper_Test, FlowTestSeparate)
     std::vector<float> samplesLeft(samplesLen);
     std::vector<float> samplesRight(samplesLen);
 
-    for (int i = 0; i < samplesLen; i++)
+    for (int i = 0; i < static_cast<int>(samplesLen); i++)
     {
-        float sample = sin(((float)i / SAMPLE_RATE) * frequencyInHz * 2.0f * M_PI);
+        float sample = static_cast<float>(sin(((float)i / SAMPLE_RATE) * frequencyInHz * 2.0f * M_PI));
         samplesLeft[i] = sample;
         samplesRight[i] = sample;
     }
@@ -95,9 +94,9 @@ TEST_F(AudioFileHelper_Test, FlowTestMultiblock)
         std::vector<float> samples(NUM_CHANNELS * SAMPLE_RATE * durationInSec);
 
         // Generate 440 Hz sinusoidal signal
-        for (int i = 0; i < SAMPLE_RATE * durationInSec; i++)
+        for (int i = 0; i < static_cast<int>(SAMPLE_RATE * durationInSec); i++)
         {
-            float sample = sin(((float)i / SAMPLE_RATE) * frequencyInHz * 2.0f * M_PI);
+            float sample = static_cast<float>(sin(((float)i / SAMPLE_RATE) * frequencyInHz * 2.0f * M_PI));
             samples[i * NUM_CHANNELS] = sample;      // Left channel
             samples[i * NUM_CHANNELS + 1] = sample;  // Right channel
         }
@@ -121,9 +120,9 @@ TEST_F(AudioFileHelper_Test, SquareTestInterleaved)
     std::vector<float> samples(NUM_CHANNELS * SAMPLE_RATE * durationInSec);
 
     // Generate 440 Hz square-wave signal
-    for (int i = 0; i < SAMPLE_RATE * durationInSec; i++)
+    for (int i = 0; i < static_cast<int>(SAMPLE_RATE * durationInSec); i++)
     {
-        float sample = (i % (int)(SAMPLE_RATE / frequencyInHz) < (int)(SAMPLE_RATE / frequencyInHz / 2)) ? 1.0 : -1.0;
+        float sample = (i % (int)(SAMPLE_RATE / frequencyInHz) < (int)(SAMPLE_RATE / frequencyInHz / 2)) ? 1.0f : -1.0f;
         samples[i * NUM_CHANNELS] = sample;      // Left channel
         samples[i * NUM_CHANNELS + 1] = sample;  // Right channel
     }

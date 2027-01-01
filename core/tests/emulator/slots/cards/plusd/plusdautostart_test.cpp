@@ -181,7 +181,9 @@ protected:
         std::function<void(CONFIG&)> slotSet;
         std::string error;
         if (withCard)
+        {
             ASSERT_TRUE(SlotControl::CreateOverride({{"edge.1", card}}, slotSet, error)) << error;
+        }
         _emulator = EmulatorTestHelper::CreateStandardEmulator(model, LoggerLevel::LogError, RamPowerOn::Zero, slotSet);
         ASSERT_NE(_emulator, nullptr);
         _context = _emulator->GetContext();

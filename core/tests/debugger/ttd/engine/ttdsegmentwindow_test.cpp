@@ -334,7 +334,9 @@ TEST(TTDSegmentWindow_Test, AFileWithoutASeekIndexIsReadFromItsStart)
     for (const TTDPartRef& part : reader.Parts())
     {
         if (part.index == 0)
+        {
             ASSERT_TRUE(writer.AddRecord(sessionstream::kWriteJournal, std::vector<uint8_t>{0, 0}));
+        }
         std::vector<uint8_t> stored;
         for (const TTDRecordRef& record : part.physical)
         {

@@ -116,9 +116,13 @@ struct Machine
             return;
         EmulatorContext* context = emulator->GetContext();
         if (gs != GSTypeKind::NONE)
+        {
             EXPECT_TRUE(FitGeneralSoundCard(context->pSoundManager, gs)) << model;
+        }
         if (selectCard)
+        {
             EXPECT_EQ(CpuView::SetSelected(context, "gs"), "") << "a card a front-end shows follows in tight mode";
+        }
         emulator->RunTStates(12345);  // off the timeline: the ROM's boot runs for a while
         // A loop whose period (47 T) divides no frame length, so every run ends a few T past its target and a split
         // that dropped those T-states would drift; it writes the screen, the border and the General Sound's data
@@ -190,9 +194,11 @@ void ExpectSplitIndependent(const std::string& model, GSTypeKind gs, unsigned fr
         variant.run(*m.emulator, frames, m.frameLimit);
         digests.push_back(Capture(m.emulator));
         if (digests.size() > 1)
+        {
             EXPECT_TRUE(digests.back() == digests.front())
                 << model << ", " << variant.name << " vs " << Variants().front().name << ":\n  "
                 << digests.back().Text() << "\n  " << digests.front().Text();
+        }
     }
     EXPECT_GE(digests.front().frame, frames) << model;
 }

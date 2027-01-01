@@ -334,7 +334,9 @@ void FuzzBranched(const char* name, const std::vector<uint8_t>& original, TimeTr
         // A loaded branch's parent is loaded too
         for (uint32_t line = 1; line < engine.LineIds(); ++line)
             if (engine.HasLine(line))
+            {
                 ASSERT_TRUE(engine.HasLine(engine.LineParent(line))) << "round " << round << ": branch " << line;
+            }
         std::string notes;
         for (const std::string& note : report.notes)
             notes += "\n  " + note;

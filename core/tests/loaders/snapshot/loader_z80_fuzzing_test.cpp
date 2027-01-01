@@ -336,10 +336,10 @@ TEST_F(LoaderZ80_Fuzzing_Test, extremeValues_MaxExtendedHeaderLen)
     for (size_t i = 8; i < 30; ++i) file.put(0x00);
     
     // Extended header length = 0xFFFF
-    file.put(0xFF); file.put(0xFF);
+    file.put(static_cast<char>(0xFF)); file.put(static_cast<char>(0xFF));
     
     // Some random data
-    for (size_t i = 0; i < 100; ++i) file.put(0xAA);
+    for (size_t i = 0; i < 100; ++i) file.put(static_cast<char>(0xAA));
     file.close();
 
     LoaderZ80CUT loader(_context, testPath);
@@ -369,11 +369,11 @@ TEST_F(LoaderZ80_Fuzzing_Test, extremeValues_HugeMemoryBlockSizes)
     for (size_t i = 0; i < 23; ++i) file.put(0x01);
     
     // Memory block descriptor with huge size
-    file.put(0xFF); file.put(0xFE);  // compressedSize = 0xFEFF (65279)
+    file.put(static_cast<char>(0xFF)); file.put(static_cast<char>(0xFE));  // compressedSize = 0xFEFF (65279)
     file.put(0x04);                  // page = 4
     
     // Only provide small amount of data (should trigger bounds check)
-    for (size_t i = 0; i < 100; ++i) file.put(0xED);
+    for (size_t i = 0; i < 100; ++i) file.put(static_cast<char>(0xED));
     file.close();
 
     LoaderZ80CUT loader(_context, testPath);

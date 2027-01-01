@@ -205,8 +205,6 @@ TEST_F(PortDecoder_Pentagon128_Test, DecodePort_FF)
 {
     for (int i = 0; i <= 0xFFFF; i++)
     {
-        uint16_t port = i & 0xFFFF;
-
         if ((i & 0x00FF) == 0x00FF)
         {
             uint16_t result = _portDecoder->decodePort(i);
