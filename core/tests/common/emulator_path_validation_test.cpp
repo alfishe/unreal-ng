@@ -4,6 +4,7 @@
 #include <emulator/emulator.h>
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <fstream>
 
 /**
@@ -63,10 +64,12 @@ TEST_F(EmulatorPathValidationTest, LoadTape_NonexistentFile_ReturnsFalse)
     ASSERT_FALSE(FileHelper::FileExists(invalidFile));
 
     // When: attempting to load
-    bool result = Machine().LoadTape(invalidFile);
+    std::string reason;
+    bool result = Machine().LoadTape(invalidFile, &reason);
 
-    // Then: operation fails
+    // Then: operation fails, and says why
     EXPECT_FALSE(result);
+    EXPECT_NE(reason.find("file not found"), std::string::npos) << reason;
 }
 
 TEST_F(EmulatorPathValidationTest, LoadTape_InvalidExtension_ReturnsFalse)
@@ -123,21 +126,19 @@ TEST_F(EmulatorPathValidationTest, LoadTape_WithoutAMachine_ReturnsFalse)
 
 TEST_F(EmulatorPathValidationTest, LoadTape_RelativePath_ResolvesAndLoads)
 {
-    // Given: a relative path to tape file
-    std::string relativePath = TestPathHelper::GetTestScratchPath("test_relative.tap");
-    std::ofstream out(relativePath, std::ios::binary);
-    out << "TAPE DATA";
-    out.close();
+    // Given: the test tape named relative to the working directory
+    const std::filesystem::path relativePath =
+        std::filesystem::path(testTapeFile).lexically_relative(std::filesystem::current_path());
+    ASSERT_FALSE(relativePath.empty()) << "No relative path from " << std::filesystem::current_path() << " to "
+                                       << testTapeFile;
+    ASSERT_TRUE(relativePath.is_relative()) << relativePath;
 
-    // When: loading with relative path
-    Machine().LoadTape(relativePath);
+    // When: loading it by the relative path
+    std::string reason;
+    const bool result = Machine().LoadTape(relativePath.string(), &reason);
 
-    // Then: path is resolved and loaded (may succeed or fail depending on resolution)
-    // Just verify it doesn't crash
-    // EXPECT_TRUE/FALSE depending on whether FileHelper resolves correctly
-
-    // Cleanup
-    std::remove(relativePath.c_str());
+    // Then: the path is resolved against the working directory and the tape loads
+    EXPECT_TRUE(result) << relativePath << ": " << reason;
 }
 
 /// endregion </Tape Loading Tests>
@@ -146,15 +147,16 @@ TEST_F(EmulatorPathValidationTest, LoadTape_RelativePath_ResolvesAndLoads)
 
 TEST_F(EmulatorPathValidationTest, LoadDisk_ValidTRDFile_Succeeds)
 {
-    // Given: a valid .trd disk file exists
-    ASSERT_TRUE(FileHelper::FileExists(testDiskFile));
+    // Given: a valid .trd disk image
+    const std::string file = testDiskFile;
+    ASSERT_TRUE(FileHelper::FileExists(file)) << file;
 
-    // When: loading the disk
-    emulator->LoadDisk(testDiskFile);
+    // When: loading it into drive A of a Pentagon
+    std::string reason;
+    const bool result = Machine().LoadDisk(file, 0, &reason);
 
-    // Then: validation passes (actual loading may fail due to invalid image format, but validation should pass)
-    // Note: This tests path validation, not actual disk image loading
-    // We expect path validation to succeed, though image loading might fail
+    // Then: the disk is in
+    EXPECT_TRUE(result) << file << ": " << reason;
 }
 
 TEST_F(EmulatorPathValidationTest, LoadDisk_NonexistentFile_ReturnsFalse)
@@ -163,11 +165,13 @@ TEST_F(EmulatorPathValidationTest, LoadDisk_NonexistentFile_ReturnsFalse)
     std::string nonexistent = "/tmp/nonexistent_disk.trd";
     ASSERT_FALSE(FileHelper::FileExists(nonexistent));
 
-    // When: attempting to load
-    bool result = emulator->LoadDisk(nonexistent);
+    // When: attempting to load it into a Pentagon's drive A
+    std::string reason;
+    bool result = Machine().LoadDisk(nonexistent, 0, &reason);
 
-    // Then: operation fails
+    // Then: operation fails, and says why
     EXPECT_FALSE(result);
+    EXPECT_NE(reason.find("file not found"), std::string::npos) << reason;
 }
 
 TEST_F(EmulatorPathValidationTest, LoadDisk_InvalidExtension_ReturnsFalse)
@@ -178,11 +182,15 @@ TEST_F(EmulatorPathValidationTest, LoadDisk_InvalidExtension_ReturnsFalse)
     out << "ISO DATA";
     out.close();
 
-    // When: attempting to load
-    bool result = emulator->LoadDisk(wrongExt);
+    // When: attempting to load it into a Pentagon's drive A
+    std::string reason;
+    bool result = Machine().LoadDisk(wrongExt, 0, &reason);
 
-    // Then: operation fails due to invalid extension
+    // Then: operation fails at the image, not before it (the drive is there, the file exists)
     EXPECT_FALSE(result);
+    EXPECT_FALSE(reason.empty());
+    EXPECT_EQ(reason.find("is not present"), std::string::npos) << reason;
+    EXPECT_EQ(reason.find("file not found"), std::string::npos) << reason;
 
     // Cleanup
     std::remove(wrongExt.c_str());
@@ -190,55 +198,44 @@ TEST_F(EmulatorPathValidationTest, LoadDisk_InvalidExtension_ReturnsFalse)
 
 TEST_F(EmulatorPathValidationTest, LoadDisk_SCLFormat_Succeeds)
 {
-    // Given: a valid .scl file
-    std::string sclFile = TestPathHelper::GetUniqueTestScratchPath("test.scl");
-    std::ofstream out(sclFile, std::ios::binary);
-    out << "SCL DATA";
-    out.close();
+    // Given: a valid .scl disk image
+    const std::string file = TestPathHelper::GetTestDataPath("loaders/scl/eyeache2.scl");
+    ASSERT_TRUE(FileHelper::FileExists(file)) << file;
 
-    // When: loading the scl disk
-    emulator->LoadDisk(sclFile);
+    // When: loading it into drive A of a Pentagon
+    std::string reason;
+    const bool result = Machine().LoadDisk(file, 0, &reason);
 
-    // Then: path validation passes
-    // (actual loading may fail, but we're testing validation)
-
-    // Cleanup
-    std::remove(sclFile.c_str());
+    // Then: the disk is in
+    EXPECT_TRUE(result) << file << ": " << reason;
 }
 
 TEST_F(EmulatorPathValidationTest, LoadDisk_FDIFormat_Accepted)
 {
-    // Given: a valid .fdi file
-    std::string fdiFile = TestPathHelper::GetUniqueTestScratchPath("test.fdi");
-    std::ofstream out(fdiFile, std::ios::binary);
-    out << "FDI DATA";
-    out.close();
+    // Given: a valid .fdi disk image
+    const std::string file = TestPathHelper::GetTestDataPath("loaders/fdi/VORON1.FDI");
+    ASSERT_TRUE(FileHelper::FileExists(file)) << file;
 
-    // When: loading the fdi disk
-    emulator->LoadDisk(fdiFile);
+    // When: loading it into drive A of a Pentagon
+    std::string reason;
+    const bool result = Machine().LoadDisk(file, 0, &reason);
 
-    // Then: extension is accepted (path validation passes)
-    // Note: Actual image loading not tested here
-
-    // Cleanup
-    std::remove(fdiFile.c_str());
+    // Then: the disk is in
+    EXPECT_TRUE(result) << file << ": " << reason;
 }
 
 TEST_F(EmulatorPathValidationTest, LoadDisk_UDIFormat_Accepted)
 {
-    // Given: a valid .udi file
-    std::string udiFile = TestPathHelper::GetUniqueTestScratchPath("test.udi");
-    std::ofstream out(udiFile, std::ios::binary);
-    out << "UDI DATA";
-    out.close();
+    // Given: a valid .udi disk image
+    const std::string file = TestPathHelper::GetTestDataPath("loaders/udi/VORON1.UDI");
+    ASSERT_TRUE(FileHelper::FileExists(file)) << file;
 
-    // When: loading the udi disk
-    emulator->LoadDisk(udiFile);
+    // When: loading it into drive A of a Pentagon
+    std::string reason;
+    const bool result = Machine().LoadDisk(file, 0, &reason);
 
-    // Then: extension is accepted
-
-    // Cleanup
-    std::remove(udiFile.c_str());
+    // Then: the disk is in
+    EXPECT_TRUE(result) << file << ": " << reason;
 }
 
 /// endregion </Disk Loading Tests>
@@ -257,13 +254,6 @@ TEST_F(EmulatorPathValidationTest, PathResolution_AbsolutePath_Used)
     EXPECT_TRUE(result);
 }
 
-TEST_F(EmulatorPathValidationTest, PathResolution_TildeExpansion_Works)
-{
-    // This test verifies FileHelper handles ~/ paths correctly
-    // Note: Actual behavior depends on FileHelper implementation
-
-    // Skip test if FileHelper doesn't support tilde expansion
-    // (this is a placeholder for comprehensive path testing)
-}
+// "~/" expansion: FileHelper_Test (filehelper_test.cpp)
 
 /// endregion </Path Resolution Tests>
