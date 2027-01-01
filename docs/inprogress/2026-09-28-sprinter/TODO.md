@@ -337,11 +337,12 @@ Overview of everything open, owner-approved 2026-10-03: [open-items-2026-10-03.m
 - Floppy follow-ups after S3a ([roadmap-and-plan.md](roadmap-and-plan.md) §8):
   - [x] DD-mode turbo VG ending at the PLD read/write strobe (`TURBING`, `SP2_MAX.TDF:272-306`), 2026-12-30: `RSTB` is the
     chip's RG (pin 25), `WSTB` its WG (pin 30), schematic 2022d sheet 7;
-  - [x] what keeps two register writes 8 us apart with the chip at 1 MHz (720 KB without a step, TR-DOS at 21 MHz): nothing,
-    2026-12-31, by the schematic, the PLD sources and the decoded CPLD firmware; the emulator's hold stays as its own aid
-    ([wd1793-microcode-engine.md](../../emulator/design/io/fdc/wd1793-microcode-engine.md#the-sprinter));
-  - [ ] confirm on a board: a 720 KB disk read without a step, and a loop of `LD A,(nn)` in RAM at 21 MHz (36 clocks or 27,
-    [sprinter-cpu-and-peripherals.md](../../emulator/design/core/sprinter-cpu-and-peripherals.md#331-where-the-ram-waits-come-from));
+  - [ ] what keeps two register writes apart with the chip at 1 MHz (720 KB without a step, TR-DOS at 21 MHz): the BIOS
+    writes DATA and SEEK 6.6 us apart with the PLD's waits (ROM 3, VG93 ports 19 clocks), and the chip takes a register
+    4 - 8 us after /WE (the core as the RTL of the die: `WD1793_Ports_Test.ASecondWriteBeforeTheRegisterTakesTheFirstOneReplacesIt`);
+    the emulator holds the CPU ([wd1793-microcode-engine.md](../../emulator/design/io/fdc/wd1793-microcode-engine.md#the-sprinter));
+  - [ ] confirm on a board: a loop of `LD A,(nn)` in RAM at 21 MHz takes 36 clocks or 27
+    ([sprinter-cpu-and-peripherals.md](../../emulator/design/core/sprinter-cpu-and-peripherals.md#331-where-the-ram-waits-come-from));
   - [ ] the PLD's wait classes for the other ports (`W_TAB`, `DCP.MIF`): only the floppy controller's are modeled;
   - a Type II command (READ / WRITE SECTOR) does not re-run its ID search when the latch changes the rate
     mid-command (READ ADDRESS and Type I verify do); nothing seen needs it;
