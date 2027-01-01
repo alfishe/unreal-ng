@@ -337,13 +337,16 @@ Overview of everything open, owner-approved 2026-10-03: [open-items-2026-10-03.m
 - Floppy follow-ups after S3a ([roadmap-and-plan.md](roadmap-and-plan.md) §8):
   - [x] DD-mode turbo VG ending at the PLD read/write strobe (`TURBING`, `SP2_MAX.TDF:272-306`), 2026-12-30: `RSTB` is the
     chip's RG (pin 25), `WSTB` its WG (pin 30), schematic 2022d sheet 7;
-  - [ ] what keeps two register writes apart with the chip at 1 MHz (720 KB without a step, TR-DOS at 21 MHz): the BIOS
+  - [x] what keeps two register writes apart with the chip at 1 MHz (720 KB without a step, TR-DOS at 21 MHz): the BIOS
     writes DATA and SEEK 6.6 us apart with the PLD's waits (ROM 3, VG93 ports 19 clocks), and the chip takes a register
     4 - 8 us after /WE (the core as the RTL of the die: `WD1793_Ports_Test.ASecondWriteBeforeTheRegisterTakesTheFirstOneReplacesIt`);
     the emulator holds the CPU ([wd1793-microcode-engine.md](../../emulator/design/io/fdc/wd1793-microcode-engine.md#the-sprinter)).
     Checked 2027-01-01: the 2022d board's MB8877A (the FD1793's design), /WE 0.5 us from the CPLD, ROM waits 2 clocks in the
     netlist, the ports' wait class 7 (`DCP.MIF`), the Z84C15's wait states 0, the turbo kept in a ZX mode; TR-DOS at 3.5 MHz
-    keeps 13.4 us, BIOS 3.07 keeps the sector 11.1 us before READ SECTOR; only data and SEEK (6.6 us) remain;
+    keeps 13.4 us, BIOS 3.07 keeps the sector 11.1 us before READ SECTOR; only data and SEEK (6.6 us) remain.
+    Closed 2027-01-01: the latch timing is known only from the die of the FD1793 / VG93, the board's chip is an MB8877A,
+    whose datasheet gives /WE of at least 200 ns and no spacing between writes; nothing on the board found spaces them;
+    the emulator's Sprinter keeps the write hold (`WD1793::SetRegisterWriteHold`), all disk tests pass with it;
   - [ ] confirm on a board: a loop of `LD A,(nn)` in RAM at 21 MHz takes 36 clocks or 27
     ([sprinter-cpu-and-peripherals.md](../../emulator/design/core/sprinter-cpu-and-peripherals.md#331-where-the-ram-waits-come-from));
   - [ ] the PLD's wait classes for the other ports (`W_TAB`, `DCP.MIF`): only the floppy controller's are modeled;
