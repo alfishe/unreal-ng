@@ -676,14 +676,21 @@ TEST_F(WD1772_StateMachine_Test, SleepMode_HandleStepSkipsWhenSleeping)
     // Verify FDD is sleeping
     EXPECT_TRUE(fdc._sleeping);
 
+    // Work an awake step would do: a motor countdown makes it run the FSM (process() clocks _lastTime to _time and
+    // counts the countdown down). Idle with the motor off, an awake step does nothing visible, so it could not tell
+    fdc._motorTimeoutTStates = 1'000'000;
+
     // Store initial state
     WD1772::WDSTATE initialState = fdc._state;
+    const size_t initialLastTime = fdc._lastTime;
 
     // Call handleStep - should return immediately without changing state
     fdc.handleStep();
 
     // State should not have changed (no processing occurred)
     EXPECT_EQ(fdc._state, initialState) << "State should not change when sleeping";
+    EXPECT_EQ(fdc._lastTime, initialLastTime) << "The FSM should not be clocked when sleeping";
+    EXPECT_EQ(fdc._motorTimeoutTStates, 1'000'000) << "The motor countdown should not advance when sleeping";
     EXPECT_TRUE(fdc._sleeping) << "Should still be sleeping after handleStep";
 }
 
@@ -3327,40 +3334,46 @@ TEST_F(WD1772_StateMachine_Test, Integration_TRDOS_CatalogStructure)
     }
 }
 
-/// @brief Verify sector interleave pattern matches TR-DOS standard
-/// TR-DOS uses 1:2 interleave: 1, 9, 2, 10, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15, 8, 16
+/// @brief The physical sector order of a formatted TRD track follows the [BETA128] IL setting
+/// IL=1 (trdos_interleave 0): 1:1, TR-DOS 5.03; IL=2 (1): 1:2, TR-DOS 5.04T; IL=3 (2): 1:3
 TEST_F(WD1772_StateMachine_Test, Integration_TRDOS_SectorInterleave)
 {
     _context->pModuleLogger->SetLoggingLevel(LogError);
 
-    // Create and format disk image
-    DiskImage diskImage(80, 2);
-    LoaderTRDCUT loaderTrd(_context, TestPathHelper::GetTestScratchPath("test.trd"));
-    bool formatted = loaderTrd.format(&diskImage);
-    ASSERT_TRUE(formatted) << "Failed to format TRD disk image";
+    static constexpr uint8_t const EXPECTED_ORDER[3][16] = {
+        {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
+        {1, 9, 2, 10, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15, 8, 16},
+        {1, 12, 7, 2, 13, 8, 3, 14, 9, 4, 15, 10, 5, 16, 11, 6},
+    };
 
-    // Check Track 1 (Track 0 is special system track)
-    DiskImage::Track* track1 = diskImage.getTrackForCylinderAndSide(1, 0);
-    ASSERT_NE(track1, nullptr) << "Track 1 not found";
-
-    // Verify each sector ID in the track matches the interleave pattern
-    // Note: Physical sector order on disk should follow interleave
-    // But logical sector numbers 1-16 should all be present
-    std::set<uint8_t> foundSectors;
-    for (int i = 0; i < 16; i++)
+    const uint8_t savedInterleave = _context->config.trdos_interleave;
+    for (uint8_t interleave = 0; interleave < 3; interleave++)
     {
-        uint8_t sectorNumber = track1->getRawSector(i)->number();
-        EXPECT_GE(sectorNumber, 1) << "Sector number should be >= 1";
-        EXPECT_LE(sectorNumber, 16) << "Sector number should be <= 16";
-        foundSectors.insert(sectorNumber);
-    }
+        _context->config.trdos_interleave = interleave;
 
-    // All 16 sectors (1-16) should be present
-    EXPECT_EQ(foundSectors.size(), 16) << "All 16 sectors should be present on track";
-    for (uint8_t s = 1; s <= 16; s++)
-    {
-        EXPECT_TRUE(foundSectors.count(s) > 0) << "Sector " << (int)s << " not found on track";
+        DiskImage diskImage(80, 2);
+        LoaderTRDCUT loaderTrd(_context, TestPathHelper::GetTestScratchPath("test.trd"));
+        ASSERT_TRUE(loaderTrd.format(&diskImage)) << "Failed to format TRD disk image, interleave " << (int)interleave;
+
+        // Track 0 holds the catalog, track 1 only data: both are formatted alike, on both sides
+        for (int cylinder : {0, 1})
+        {
+            for (int side : {0, 1})
+            {
+                DiskImage::Track* track =
+                    diskImage.getTrackForCylinderAndSide(static_cast<uint8_t>(cylinder), static_cast<uint8_t>(side));
+                ASSERT_NE(track, nullptr) << "Track not found: cylinder " << cylinder << " side " << side;
+
+                for (int i = 0; i < 16; i++)
+                {
+                    EXPECT_EQ(track->getRawSector(i)->number(), EXPECTED_ORDER[interleave][i])
+                        << "Physical sector " << i << ", interleave " << (int)interleave << ", cylinder "
+                        << cylinder << " side " << side;
+                }
+            }
+        }
     }
+    _context->config.trdos_interleave = savedInterleave;
 }
 
 /// @brief Test that verifies WD1793 format operation populates all tracks
@@ -3970,7 +3983,7 @@ TEST_F(WD1772_StateMachine_Test, ReadSector_LostData_When_DRQ_Not_Serviced)
     fdc.cmdReadSector(0x80);
 
     // Run simulation but DON'T read any bytes - simulate CPU not responding
-    [[maybe_unused]] size_t drqCount = 0;
+    size_t drqCount = 0;
     for (size_t clk = 0; clk < TEST_DURATION_TSTATES; clk += TEST_INCREMENT_TSTATES)
     {
         fdc._time = clk;
@@ -3987,6 +4000,9 @@ TEST_F(WD1772_StateMachine_Test, ReadSector_LostData_When_DRQ_Not_Serviced)
             break;
         }
     }
+
+    // The controller did offer the bytes: the Lost Data is from the CPU not taking them, not from a sector never read
+    EXPECT_GT(drqCount, 0u) << "DRQ was never raised during the read";
 
     // Per datasheet: Lost Data is set but command completes normally
     bool lostData = fdc._statusRegister & WD1772::WDS_LOSTDATA;
