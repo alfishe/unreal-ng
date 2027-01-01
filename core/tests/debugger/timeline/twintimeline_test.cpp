@@ -150,7 +150,7 @@ TEST(TwinTimeline_Test, MainDurationsAreTheMeasuredTStates)
     const uint64_t frame = context->emulatorState.frame_counter;
     std::vector<uint32_t> starts;
     std::vector<bool> interrupts;
-    while (z80->t + 64 < frameLength && starts.size() < 20000)
+    while (z80->t + 64u < frameLength && starts.size() < 20000)
     {
         starts.push_back(z80->t);
         interrupts.push_back(z80->StepInstruction(true).intAccepted);

@@ -25,7 +25,7 @@
 /// non-TR-DOS geometries, ID-only sectors, CRC regeneration on write, variable track length,
 /// clock marks written by WRITE TRACK, datasheet READ ADDRESS behaviour.
 
-static constexpr size_t const Z80_FREQUENCY = 3.5 * 1'000'000;
+static constexpr size_t const Z80_FREQUENCY = static_cast<size_t>(3.5 * 1'000'000);
 
 using Spec = DiskImage::TrackFormatSpec;
 

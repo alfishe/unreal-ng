@@ -26,8 +26,8 @@ using namespace controllers;
 
 namespace
 {
-const HostDeviceInfo kPad{"fake:1", "Pad 1", "xbox", {}};
-const HostDeviceInfo kPad2{"fake:2", "Pad 2", "playstation", {}};
+const HostDeviceInfo kPad{"fake:1", "Pad 1", "xbox", {}, {}};
+const HostDeviceInfo kPad2{"fake:2", "Pad 2", "playstation", {}, {}};
 
 Binding Bind(std::vector<std::string> sources, const std::string& target, BindingOptions options = {})
 {
@@ -852,7 +852,7 @@ TEST_F(InputRouter_Test, Context_TheLayerKeyReportsTheDebugLayer)
 /// held for a turn gives its own binding nothing, a press alone acts on its release
 TEST_F(InputRouter_Test, Encoder_StepsAndButtonsHeldWhileItTurns)
 {
-    const HostDeviceInfo dial{"fake:9", "Dial", "surface-dial", {}};
+    const HostDeviceInfo dial{"fake:9", "Dial", "surface-dial", {}, {}};
     _router.OnDeviceAdded(dial);
     _router.SetRole("fake:9", DeviceRole::DebuggerRemote);
     Binding held = To({"push", "knob"}, ActionTarget("ttd.jog_instructions"), kDebugLayer);
@@ -1088,7 +1088,9 @@ TEST_F(InputRouter_Test, TouchpadMouse_InertiaCoastsAfterTheLiftAndStops)
         total += counts[i];
         // Whole counts carry a fraction from frame to frame (+-1): the trend is checked four frames apart
         if (counts[i] > 8 && i + 4 < counts.size())
+        {
             EXPECT_LT(counts[i + 4], counts[i]) << "slowing at " << i;
+        }
     }
     EXPECT_GT(total, 150) << "after travelling on a while (the geometric tail of 25 at 0.9 is about 250)";
     EXPECT_LT(total, 300) << "and no farther";
@@ -1115,7 +1117,7 @@ TEST_F(InputRouter_Test, TouchpadMouse_AStickStillSetsASpeed)
 /// mapping-and-profiles.md §4.2
 TEST_F(InputRouter_Test, Consume_KeyboardBindings)
 {
-    const HostDeviceInfo keyboard{"kbd:system", "Keyboard", "keyboard", {}};
+    const HostDeviceInfo keyboard{"kbd:system", "Keyboard", "keyboard", {}, {}};
     _router.OnDeviceAdded(keyboard);
     Binding pass = Bind({"key.kp5"}, "kempston:fire2");
     pass.options.consume = false;

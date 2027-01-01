@@ -47,7 +47,7 @@ void UploadTrack(WildSoundStorage& st, const std::vector<std::vector<Cell>>& pat
             p.insert(p.end(), {c.note, c.ins, c.vol, c.eff, c.param});  // unpacked form: note byte, then 4
         packed.push_back(p);
     }
-    const uint32_t header = WildSoundStorage::kHeaderSize + WildSoundStorage::kPatternRecordSize * patterns.size();
+    const uint32_t header = static_cast<uint32_t>(WildSoundStorage::kHeaderSize + WildSoundStorage::kPatternRecordSize * patterns.size());
     std::vector<uint8_t> pack(header, 0);
     Put16(pack, 24, 1);
     Put16(pack, 26, speed);

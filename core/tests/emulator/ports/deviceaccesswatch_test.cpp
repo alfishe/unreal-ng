@@ -307,7 +307,9 @@ TEST(DeviceAccessWatch_Test, EveryMachineDeclaresItsKeyboardAndAy)
         for (const slots::BuiltInDef& def : machine.builtIns)
             hasAy = hasAy || std::string(def.id) == "ay";
         if (hasAy)
+        {
             EXPECT_NE(evidence.Find(InputRole::AyIo, 14), nullptr) << machine.name;
+        }
     }
 }
 

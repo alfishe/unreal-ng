@@ -30,7 +30,7 @@ std::string FileHelperTestDir(const std::string& leafName = "filehelper_test")
 
 /// Swap backslashes for forward slashes (Windows variant-path tests derive
 /// their forward-slash and mixed-separator inputs from the scratch dir).
-std::string ToForwardSlashes(const std::string& path)
+[[maybe_unused]] std::string ToForwardSlashes(const std::string& path)
 {
     std::string result = path;
     std::replace(result.begin(), result.end(), '\\', '/');
@@ -205,7 +205,7 @@ TEST_F(FileHelper_Test, NormalizePath)
                                     "/Volumes/Disk/Applications/Unreal.app/Contents/MacOS/unreal",
                                     "/opt/mixed/path/folder/subfolder"};
 
-    for (int i = 0; i < sizeof(testPaths) / sizeof(testPaths[i]); i++)
+    for (size_t i = 0; i < sizeof(testPaths) / sizeof(testPaths[i]); i++)
     {
         string result = FileHelper::NormalizePath(testPaths[i], '\\');
         bool isEqual = equal(result.begin(), result.end(), referenceWindows[i].begin(), referenceWindows[i].end());
@@ -231,7 +231,7 @@ TEST_F(FileHelper_Test, AbsolutePath_NonPlatformSpecific)
         "/opt/mixed/path/folder/subfolder"  // On Unix/macOS, backslashes converted to forward slashes
     };
 
-    for (int i = 0; i < sizeof(testPaths) / sizeof(testPaths[i]); i++)
+    for (size_t i = 0; i < sizeof(testPaths) / sizeof(testPaths[i]); i++)
     {
         string result = FileHelper::AbsolutePath(testPaths[i]);
         std::string expected = reference[i];
@@ -720,7 +720,7 @@ TEST_F(FileHelper_Test, FileExists_PathNormalization)
     std::string tempFile = tempDir + "\\test_file.txt";
 
     // Create test directory and file
-    int ret = system(("mkdir \"" + tempDir + "\" 2>nul").c_str());
+    [[maybe_unused]] int ret = system(("mkdir \"" + tempDir + "\" 2>nul").c_str());
     ret = system(("type nul > \"" + tempFile + "\"").c_str());
 
     if (FileHelper::FileExists(tempFile))

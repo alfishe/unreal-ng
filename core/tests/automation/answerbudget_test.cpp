@@ -47,8 +47,12 @@ TEST(AnswerBudget_Test, OneLongLineIsCutAndNeverInsideAUtf8Sequence)
     EXPECT_NE(fitted.find("...\n... "), std::string::npos) << fitted;
     // Every lead byte is followed by its continuation byte
     for (size_t i = 0; i < fitted.size(); i++)
+    {
         if (static_cast<unsigned char>(fitted[i]) == 0xD0)
+        {
             EXPECT_EQ(static_cast<unsigned char>(fitted[i + 1]), 0x96u) << i;
+        }
+    }
 }
 
 TEST(AnswerBudget_Test, JsonLosesTheTailOfItsBiggestArrayAndSaysWhere)

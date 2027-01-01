@@ -69,7 +69,9 @@ protected:
         std::function<void(CONFIG&)> slotSet;
         std::string error;
         if (!slots.empty())
+        {
             ASSERT_TRUE(SlotControl::CreateOverride(slots, slotSet, error)) << error;
+        }
         _emulator = EmulatorTestHelper::CreateStandardEmulator(model, LoggerLevel::LogError, RamPowerOn::Zero, slotSet);
         ASSERT_NE(_emulator, nullptr);
         _context = _emulator->GetContext();

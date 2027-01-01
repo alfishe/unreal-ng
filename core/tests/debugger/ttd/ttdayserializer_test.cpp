@@ -48,26 +48,6 @@
 
 namespace
 {
-/// Serialize a device, then re-serialize after restore, and return true iff
-/// the two byte buffers are identical. This is the full-state round-trip
-/// identity check: if any serialized field fails to restore, the buffers
-/// diverge.
-bool RoundTripIdentity(ttd::TTDSerializable* dev)
-{
-    std::vector<uint8_t> saved(dev->TTDStateSize());
-    dev->TTDSaveState(saved.data());
-
-    // Re-serialize into a second buffer immediately — this is the reference.
-    std::vector<uint8_t> probe(dev->TTDStateSize());
-    dev->TTDSaveState(probe.data());
-
-    // The two consecutive saves must be byte-identical (save is a pure read).
-    if (saved != probe)
-        return false;
-
-    return true;  // (the load step happens in the caller before calling this)
-}
-
 /// Save dev into buffer, then later reload and compare — returns the two
 /// buffers so the caller can assert equality.
 struct RoundTripBuffers

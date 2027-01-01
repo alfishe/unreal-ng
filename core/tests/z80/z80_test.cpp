@@ -176,7 +176,7 @@ TEST_F(Z80_Test, Z80OpcodeTimings_ED)
         OpDescriptor& descriptor = _opcode->_prefixED[i];
         try
         {
-            uint8_t len = _opcode->PrepareInstruction(0xED, (uint8_t)i, memory);
+            (void)_opcode->PrepareInstruction(0xED, (uint8_t)i, memory);
         }
         catch (const char* err)
         {
@@ -224,7 +224,7 @@ TEST_F(Z80_Test, Z80OpcodeTimings_CB)
         OpDescriptor& descriptor = _opcode->_prefixCB[i];
         try
         {
-            uint8_t len = _opcode->PrepareInstruction(0xCB, (uint8_t)i, memory);
+            (void)_opcode->PrepareInstruction(0xCB, (uint8_t)i, memory);
         }
         catch (const char* err)
         {
@@ -274,7 +274,7 @@ TEST_F(Z80_Test, Z80OpcodeTimings_DD)
 
         try
         {
-            uint8_t len = _opcode->PrepareInstruction(0xDD, (uint8_t)i, memory);
+            (void)_opcode->PrepareInstruction(0xDD, (uint8_t)i, memory);
         }
         catch (const char* err)
         {
@@ -325,7 +325,7 @@ TEST_F(Z80_Test, Z80OpcodeTimings_DDCB)
 
         try
         {
-            uint8_t len = _opcode->PrepareInstruction(0xDD, (uint8_t)i, memory, 0xCB);
+            (void)_opcode->PrepareInstruction(0xDD, (uint8_t)i, memory, 0xCB);
         }
         catch (const char* err)
         {
@@ -376,7 +376,7 @@ TEST_F(Z80_Test, Z80OpcodeTimings_FD)
 
         try
         {
-            uint8_t len = _opcode->PrepareInstruction(0xFD, (uint8_t)i, memory);
+            (void)_opcode->PrepareInstruction(0xFD, (uint8_t)i, memory);
         }
         catch (const char* err)
         {
@@ -427,7 +427,7 @@ TEST_F(Z80_Test, Z80OpcodeTimings_FDCB)
 
         try
         {
-            uint8_t len = _opcode->PrepareInstruction(0xFD, (uint8_t)i, memory, 0xCB);
+            (void)_opcode->PrepareInstruction(0xFD, (uint8_t)i, memory, 0xCB);
         }
         catch (const char* err)
         {

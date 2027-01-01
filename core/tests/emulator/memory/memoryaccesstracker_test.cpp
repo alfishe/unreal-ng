@@ -418,9 +418,9 @@ TEST_F(MemoryAccessTracker_Test, DataFlowTracking)
     const uint8_t value2 = 0x34;
 
     _memory->MemoryWriteDebug(TEST_ADDRESS, value1);
-    uint8_t readValue1 = _memory->MemoryReadDebug(TEST_ADDRESS, false);
+    _memory->MemoryReadDebug(TEST_ADDRESS, false);
     _memory->MemoryWriteDebug(TEST_ADDRESS, value2);
-    uint8_t readValue2 = _memory->MemoryReadDebug(TEST_ADDRESS, false);
+    _memory->MemoryReadDebug(TEST_ADDRESS, false);
 
     // Verify data flow was tracked
     const AccessStats* regionStats = _tracker->GetRegionStats(TEST_REGION_NAME);
@@ -728,7 +728,7 @@ TEST_F(MemoryAccessTracker_Test, FeatureFlag_ResetRequiresAllocation)
     _tracker->ResetCounters();
 
     // Region stats should be cleared
-    const AccessStats* statsAfterReset = _tracker->GetRegionStats("ResetTestRegion");
+    [[maybe_unused]] const AccessStats* statsAfterReset = _tracker->GetRegionStats("ResetTestRegion");
     // Note: After reset, the region is still registered but stats are cleared
     // Need to re-add the region since _monitoredRegions was also reset
     _tracker->AddMonitoredRegion("ResetTestRegion2", 0x7000, 16, options);

@@ -523,7 +523,9 @@ TEST(Saa1099_Test, ClockGateHoldsOutputAcrossRegisterWrites)
         b.chip.SetClockEnabled(b.t, true);
         b.Run(7000);
         if (mode == Saa1099RenderMode::HiFi) // Authentic: one PDM slot, which may be 0 at this instant
+        {
             EXPECT_GT(b.chip.OutputLeft() + b.chip.OutputRight(), held) << "amplitudes, tones and sound enable act";
+        }
     }
 }
 

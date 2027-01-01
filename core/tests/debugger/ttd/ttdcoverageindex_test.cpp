@@ -779,12 +779,16 @@ void ExpectSummariesMatch(const TTDCoverageIndex& index, uint64_t frames)
                 const bool has = std::lower_bound(keys.begin(), keys.end(), lo) != std::lower_bound(keys.begin(), keys.end(), hi);
                 const bool may = index.BlockMayHaveKeyIn(TTDCoverageKind::Written, f, lo, hi);
                 if (has)
+                {
                     EXPECT_TRUE(may) << "frame " << f;
+                }
                 proven += !may;
                 // The frame's rows: an answer they give is the keys' answer
                 const int rows = index.FrameWroteIn(f, lo, hi);
                 if (rows >= 0)
+                {
                     EXPECT_EQ(rows == 1, has) << "frame " << f << " keys " << lo << ".." << hi;
+                }
                 rowAnswers += rows >= 0;
             }
     EXPECT_GT(proven, 128u) << "page 9 is never written: the sealed blocks prove it";

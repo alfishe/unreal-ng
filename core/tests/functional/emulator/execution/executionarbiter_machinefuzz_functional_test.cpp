@@ -254,14 +254,18 @@ TEST(ExecutionArbiterMachineFuzz_Functional, CommandsFromOtherThreadsNeverReachI
             });
         // The noise is running before the frames start (a test that nothing disturbed proves nothing)
         if (noiseThreads > 0)
+        {
             EXPECT_TRUE(TestWait::For([&] { return commands.load() > 0; }));
+        }
         emulator->RunNFrames(40);
         stop = true;
         for (auto& n : noise)
             n.join();
         // The noise was there: the commands ran (a test that nothing disturbed proves nothing)
         if (noiseThreads > 0)
+        {
             EXPECT_GT(commands.load(), 0u) << "no noise command ran: the check would be vacuous";
+        }
         return MachineHash(emulator);
     };
 

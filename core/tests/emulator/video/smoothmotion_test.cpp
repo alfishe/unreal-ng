@@ -661,10 +661,14 @@ TEST(SmoothMotion_Test, FlickerIsHeldAsTheFrameDue)
             EXPECT_EQ(out.At(x, 20), due.At(x, 20)) << ModeName(mode) << " x " << x;
             // The scroller: between the frames
             if (mode == Mode::Blend)
+            {
                 EXPECT_EQ(out.At(x, 8), Mix(due.At(x, 8), next.At(x, 8), r.weight)) << "x " << x;
+            }
         }
         if (mode == Mode::Interpolate)
+        {
             EXPECT_EQ(out.At(40, 4), Scroller(96, 32, 14, 0, 16).At(40, 4));
+        }
         EXPECT_EQ(feed.engine.GetStats().heldFlicker, 1u);
     }
 
@@ -949,7 +953,9 @@ TEST(SmoothMotion_Test, LayersKeepTheMostMatchedVectorsPastTheCap)
     };
     for (const auto& [v, count] : counts)
         if (std::find(layers.all.begin(), layers.all.end(), v) == layers.all.end() && inNext(v))
+        {
             EXPECT_LE(count, leastKept) << "a dropped vector matched more blocks than a kept one";
+        }
     for (const MotionField::Vector& v : layers.all)
         EXPECT_TRUE(v == MotionField::Vector{} || inNext(v)) << "a vector only the pair before matched";
     for (const auto& allowed : layers.allowed)

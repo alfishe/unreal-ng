@@ -403,7 +403,9 @@ void Fuzz(EveModel model, bool async, uint32_t threads = 1)
             fast.chip->parallelMinLines = 2;  // the scenes' catch-ups are a few lines each
         }
         if (async)
+        {
             ASSERT_EQ(EveSetAsyncDrawing(fast.chip, 1, nullptr, nullptr), 0) << EveLastError();
+        }
         const auto a = DrawScene(fast, scene);
         const auto b = DrawScene(reference, scene);
         for (size_t f = 0; f < a.size(); ++f)
@@ -417,9 +419,13 @@ void Fuzz(EveModel model, bool async, uint32_t threads = 1)
     }
     EXPECT_GE(richest, 16u) << "no scene drew more than a few colors";
     if (threads > 1 && !async)
+    {
         EXPECT_GT(parallelLines, 0u) << "no line went to the line workers";
+    }
     if (threads == 1 && !async)
+    {
         EXPECT_GT(repeatedLines, 0u) << "no line repeated the one before it (LineRepeat)";
+    }
 }
 
 } // namespace

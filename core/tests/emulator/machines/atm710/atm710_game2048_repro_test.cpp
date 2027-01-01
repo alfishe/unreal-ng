@@ -709,7 +709,7 @@ void ATM710Game2048Repro_Test::RunScenario(bool forensic)
                 PageProbe p{currentFrame, port, value, {}, {}};
                 for (int b = 0; b < 4; b++)
                 {
-                    p.w[b] = memory->GetPhysPageForZ80Address((uint16_t)(b * 0x4000));
+                    p.w[b] = static_cast<uint8_t>(memory->GetPhysPageForZ80Address((uint16_t)(b * 0x4000)));
                     unsigned fff7 = state.atm.pFFF7[regSetPr + b];
                     p.expected[b] = (fff7 & 0x100) ? 0xFF : (uint8_t)(fff7 & 0xFF);  // ROM -> 0xFF
                 }

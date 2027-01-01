@@ -37,11 +37,6 @@ namespace
         bool empty() const { return _path.empty(); }
         operator const std::string&() const { return _path; }
 
-        friend bool operator==(const ScopedTestFile& a, const std::string& b) { return a._path == b; }
-        friend bool operator==(const std::string& a, const ScopedTestFile& b) { return a == b._path; }
-        friend bool operator!=(const ScopedTestFile& a, const std::string& b) { return !(a == b); }
-        friend bool operator!=(const std::string& a, const ScopedTestFile& b) { return !(a == b); }
-
     private:
         std::string _path;
     };
@@ -124,7 +119,7 @@ TEST_F(RomSpace_Test, SyntheticTwoMegabyteBundleLoadsForProfScorpion)
 
     for (uint16_t page = 0; page < 128; page++)
     {
-        EXPECT_EQ(_memory->ROMPageHostAddress(page)[0], static_cast<uint8_t>(0x80 | page))
+        EXPECT_EQ(_memory->ROMPageHostAddress(static_cast<uint8_t>(page))[0], static_cast<uint8_t>(0x80 | page))
             << "ROM page " << page << " must hold its own tag";
     }
 }
@@ -139,7 +134,8 @@ TEST_F(RomSpace_Test, PageHostAddressesAreDistinct)
 
     for (uint16_t page = 1; page < 128; page++)
     {
-        EXPECT_EQ(_memory->ROMPageHostAddress(page) - _memory->ROMPageHostAddress(page - 1),
+        EXPECT_EQ(_memory->ROMPageHostAddress(static_cast<uint8_t>(page)) -
+                      _memory->ROMPageHostAddress(static_cast<uint8_t>(page - 1)),
                   static_cast<ptrdiff_t>(PAGE_SIZE))
             << "adjacent ROM page host addresses must be exactly one page apart";
     }

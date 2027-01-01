@@ -93,7 +93,7 @@ TEST_F(MarkupControl_Test, MarkShowUnmarkAndComment)
 
     reply = Run("show", {{"from", "$8000"}, {"to", "$81FF"}});
     ASSERT_TRUE(reply.Ok()) << reply.message;
-    const StateNode& spans = Member(reply.body, "spans");
+    const StateNode spans = Member(reply.body, "spans");
     ASSERT_EQ(spans.items.size(), 1u);
     EXPECT_EQ(Member(spans.items[0], "from").s, "$8000");
     EXPECT_EQ(Member(spans.items[0], "to").s, "$80FF");
@@ -121,7 +121,7 @@ TEST_F(MarkupControl_Test, LayersCountAndClear)
     ASSERT_TRUE(Run("mark", {{"from", "0x9000"}, {"kind", "data"}}).Ok());
     markup::Reply reply = Run("layers");
     ASSERT_TRUE(reply.Ok());
-    const StateNode& layers = Member(reply.body, "layers");
+    const StateNode layers = Member(reply.body, "layers");
     ASSERT_EQ(layers.items.size(), static_cast<size_t>(markup::kLayerCount));
     EXPECT_EQ(Member(layers.items.back(), "layer").s, "user");
     EXPECT_EQ(Member(layers.items.back(), "claims").i, 1);

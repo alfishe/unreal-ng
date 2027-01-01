@@ -132,7 +132,9 @@ TEST_F(IdeController_Test, OnlyTheSprinterPullsDd7Down)
         {
             EXPECT_EQ(ide.Channel(index).EmptyBus(), word) << model << " channel " << index;
             if (!ide.Channel(index).AnyPresent())  // a shipped CD unit is on the bus with no disc
+            {
                 EXPECT_EQ(ide.Channel(index).ReadRegister(StatusCommand), word & 0xFF) << model << " channel " << index;
+            }
         }
         EmulatorTestHelper::CleanupEmulator(_emulator);
         _emulator = nullptr;

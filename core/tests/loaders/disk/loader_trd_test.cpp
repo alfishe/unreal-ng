@@ -75,7 +75,8 @@ TEST_F(LoaderTRD_Test, DiskImage_getTrackForCylinderAndSide)
         {
             for (size_t side = 0; side < MAX_SIDES; side++)
             {
-                DiskImage::Track* track = diskImage->getTrackForCylinderAndSide(cylinder, side);
+                DiskImage::Track* track = diskImage->getTrackForCylinderAndSide(static_cast<uint8_t>(cylinder),
+                                                                                static_cast<uint8_t>(side));
 
                 auto it = uniqueTrackPointers.find(track);
                 if (it == uniqueTrackPointers.end())

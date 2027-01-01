@@ -149,8 +149,8 @@ TEST_F(SharedMemory_Test, EnableFeatureAllocatesSharedMemory)
     ASSERT_NE(memory, nullptr);
 
     // Store original memory base addresses
-    uint8_t* originalRAMBase = memory->RAMBase();
-    uint8_t* originalROMBase = memory->ROMBase();
+    [[maybe_unused]] uint8_t* originalRAMBase = memory->RAMBase();
+    [[maybe_unused]] uint8_t* originalROMBase = memory->ROMBase();
 
     // Enable the feature
     fm->setFeature(Features::kSharedMemory, true);
@@ -401,7 +401,7 @@ TEST_F(SharedMemory_Test, SharedMemoryCleanedUpOnEmulatorDestroy)
 /// @param outHandle Platform-specific handle for cleanup (Windows only)
 /// @return true if successful, false otherwise
 static bool OpenSharedMemoryExternal(const std::string& shmName, size_t size, void** outData,
-                                     void** outHandle = nullptr)
+                                     [[maybe_unused]] void** outHandle = nullptr)
 {
     if (outData == nullptr)
         return false;
@@ -450,7 +450,7 @@ static bool OpenSharedMemoryExternal(const std::string& shmName, size_t size, vo
 /// @param data The mapped memory address
 /// @param size Size of the mapped region
 /// @param handle Platform-specific handle (Windows only)
-static void CloseSharedMemoryExternal(void* data, size_t size, void* handle = nullptr)
+static void CloseSharedMemoryExternal(void* data, [[maybe_unused]] size_t size, [[maybe_unused]] void* handle = nullptr)
 {
     if (data == nullptr)
         return;

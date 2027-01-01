@@ -49,7 +49,7 @@ TEST_F(LoaderTAP_Test, loadTAP)
     EXPECT_EQ(result.size(), referenceBlockNumber);
 
     // Check all block data sizes
-    for (int i = 0; i < result.size(); i++)
+    for (size_t i = 0; i < result.size(); i++)
     {
         size_t blockSize = result[i].data.size();
         size_t referenceBlockSize = referenceBlockSizes[i];

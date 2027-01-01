@@ -19,8 +19,7 @@
 /// WD1793 Write Command Integration Tests
 /// Tests full write sequences: Format→Read, Format→Write→Read, Write→Read
 
-static constexpr size_t const Z80_FREQUENCY = 3.5 * 1'000'000;
-static constexpr size_t const TSTATES_IN_MS = Z80_FREQUENCY / 1000;
+static constexpr size_t const Z80_FREQUENCY = static_cast<size_t>(3.5 * 1'000'000);
 
 class WD1772_WriteIntegration_Test : public ::testing::Test
 {

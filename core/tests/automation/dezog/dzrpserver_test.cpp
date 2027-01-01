@@ -64,7 +64,7 @@ public:
         size_t sent = 0;
         while (sent < bytes.size())
         {
-            ssize_t n = send(_sock, reinterpret_cast<const char*>(bytes.data() + sent), bytes.size() - sent, 0);
+            ssize_t n = send(_sock, reinterpret_cast<const char*>(bytes.data() + sent), static_cast<int>(bytes.size() - sent), 0);
             ASSERT_GT(n, 0);
             sent += static_cast<size_t>(n);
         }
@@ -172,7 +172,7 @@ private:
             int ready = waitForSocketRead(_sock, timeoutMs);
             if (ready <= 0)
                 return false;
-            ssize_t n = recv(_sock, reinterpret_cast<char*>(buf.data() + got), buf.size() - got, 0);
+            ssize_t n = recv(_sock, reinterpret_cast<char*>(buf.data() + got), static_cast<int>(buf.size() - got), 0);
             if (n <= 0)
                 return false;
             got += static_cast<size_t>(n);

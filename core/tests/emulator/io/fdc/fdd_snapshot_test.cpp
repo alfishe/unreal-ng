@@ -209,7 +209,9 @@ protected:
         // The long tier asks for many overlapping reads and runs to its deadline for them; on a loaded machine the
         // readers, giving way to the writer by design, get fewer. A few are enough to prove the race happened
         if (withReader)
+        {
             EXPECT_GE(readsDuringWrites.load(), std::min(reads, 3)) << "no read overlapped the writer: the race did not happen";
+        }
         fdd.ejectDisk();
         return waits;
     }

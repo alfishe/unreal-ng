@@ -47,7 +47,7 @@ TEST(HostInputMachine_Test, FakePadDrivesTheKempstonPort)
     FakeBackend* pads = fake.get();
     std::string error;
     ASSERT_TRUE(service.AddBackend(std::move(fake), error)) << error;
-    ASSERT_TRUE(pads->Connect({"fake:1", "Pad", "xbox", {}}));
+    ASSERT_TRUE(pads->Connect({"fake:1", "Pad", "xbox", {}, {}}));
 
     Binding fire;
     fire.sources = {"south"};
@@ -84,7 +84,7 @@ TEST(HostInputMachine_Test, KeyTargetReachesTheMatrixAndKeyNamesAgree)
     FakeBackend* pads = fake.get();
     std::string error;
     ASSERT_TRUE(service.AddBackend(std::move(fake), error)) << error;
-    ASSERT_TRUE(pads->Connect({"fake:1", "Pad", "xbox", {}}));
+    ASSERT_TRUE(pads->Connect({"fake:1", "Pad", "xbox", {}, {}}));
     Binding edit;
     edit.sources = {"north"};
     ASSERT_TRUE(ParseKeysTarget("EDIT", edit.target, error)) << error;
@@ -136,7 +136,7 @@ TEST(HostInputMachine_Test, KeyTargetReachesTheSprinterPs2Keyboard)
     FakeBackend* pads = fake.get();
     std::string error;
     ASSERT_TRUE(service.AddBackend(std::move(fake), error)) << error;
-    ASSERT_TRUE(pads->Connect({"fake:1", "Pad", "xbox", {}}));
+    ASSERT_TRUE(pads->Connect({"fake:1", "Pad", "xbox", {}, {}}));
     Binding start;
     start.sources = {"menu"};
     ASSERT_TRUE(ParseKeysTarget("ENTER", start.target, error)) << error;

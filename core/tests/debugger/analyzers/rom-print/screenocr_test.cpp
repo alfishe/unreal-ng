@@ -42,7 +42,7 @@ protected:
     
     void WriteCharToScreen(int row, int col, char ch, bool inverse = false)
     {
-        if (ch < 0x20 || ch > 0x7F) return;
+        if (ch < 0x20 || static_cast<unsigned char>(ch) > 0x7F) return;
         const uint8_t* bitmap = ZXSpectrum::FONT_BITMAP[ch - 0x20];
         for (int line = 0; line < 8; line++)
         {

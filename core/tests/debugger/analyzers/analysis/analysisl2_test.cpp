@@ -1444,7 +1444,9 @@ TEST_F(AnalysisL2_Test, AnalysisCopies_InterruptedLdirIsOneCopy)
             // 6000 LDIR steps are about 126 000 T: the run starts in one frame and ends in a later one
             EXPECT_LE(c.firstFrame, c.lastFrame);
             if (c.length == 6000)
+            {
                 EXPECT_GT(c.lastFrame, c.firstFrame) << "the copy's frames";
+            }
         }
     EXPECT_GE(whole, 1u) << runs.str();
 }
@@ -1475,7 +1477,9 @@ TEST_F(AnalysisL2_Test, AnalysisDetectorSprites_LineBufferIsNoPicture)
     const uint16_t linebuf = At("linebuf");
     for (const Region& r : b.l2.store.Regions())
         if (r.kind == RegionKind::Sprite || r.kind == RegionKind::Tile || r.kind == RegionKind::Font)
+        {
             EXPECT_FALSE(r.z80 <= linebuf + 15 && r.Z80End() >= linebuf) << MediaClaims(b.l2);
+        }
     // The picture copied into it stays one
     const Region* picture = StartsAt(At("picture"), RegionKind::Sprite, DetectorId::Graphics);
     ASSERT_NE(picture, nullptr) << MediaClaims(b.l2);
@@ -1635,7 +1639,9 @@ TEST_F(AnalysisL2_Test, ReviewLabelInsideAnEntryRenamesItsIsubReferences)
     EXPECT_NE(named.text.find("@isub=LD H,SecondPage/256"), std::string::npos) << named.text;
     for (const std::string& line : Lines(named.text))
         if (line.rfind("@isub=", 0) == 0)
+        {
             EXPECT_EQ(line.find(old->second), std::string::npos) << "a stale name: " << line;
+        }
 }
 
 /// A kind the review gives a range inside a page-aligned buffer (a table in the cavern buffer made a level map, run
@@ -2003,7 +2009,9 @@ TEST_F(AnalysisL2_Test, AnalysisDetectorRecords_ShiftedReadersAreOneArray)
     EXPECT_EQ(read, 5u) << "the byte the first reader takes and the four the second does";
     for (const Region& r : b.l2.store.Regions())
         if (r.kind == RegionKind::RecordArray && r.z80 >= At("table") && r.z80 <= At("after"))
+        {
             EXPECT_EQ(r.z80, At("table")) << RegionTitle(r);
+        }
     EXPECT_TRUE(Claims(At("after"), RegionKind::RecordArray).empty());
 }
 
@@ -2037,7 +2045,7 @@ TEST_F(AnalysisL2_Test, AnalysisDetectorRecords_GatheredByShortCopies)
 /// no table one routine built
 TEST_F(AnalysisL2_Test, AnalysisDetectorSaveAreas_SavedAndRestoredStrips)
 {
-    const Built& b = Run("save-area.asm", 20);
+    Run("save-area.asm", 20);
     ASSERT_FALSE(HasFailure());
     const uint16_t save = At("save");
     EXPECT_TRUE(NoStrongClaim(save, static_cast<uint16_t>(save + 71), RegionKind::InitTable));
@@ -2051,7 +2059,7 @@ TEST_F(AnalysisL2_Test, AnalysisDetectorSaveAreas_SavedAndRestoredStrips)
 /// area; the score, which the game reads too, is the data saved, no save area
 TEST_F(AnalysisL2_Test, AnalysisDetectorSaveAreas_LiveDataIsNoSave)
 {
-    const Built& b = Run("save-live-score.asm", 6);
+    Run("save-live-score.asm", 6);
     ASSERT_FALSE(HasFailure());
     const uint16_t score = At("score");
     const uint16_t rows = At("rows");
@@ -2096,7 +2104,9 @@ TEST_F(AnalysisL2_Test, AnalysisDetectorCodeMap_FillIsUnusedLeftoverIsCode)
     // The fill and the code explain the bytes: no unknown finding over them
     for (const Finding& f : BaseFindings(b.l1, b.l2))
         if (f.kind == FindingKind::Unknown)
+        {
             EXPECT_TRUE(f.end < At("fill") || f.start > At("leftover_end")) << f.claim;
+        }
 }
 
 // ---------------------------------------------------------------------------------------------------- printer arguments
@@ -2415,7 +2425,9 @@ TEST_F(AnalysisL2_Test, AnalysisDetectorPointerTables_PopBeforeRecordingIsNoTabl
     ASSERT_NE(read->flags & use::kRead, 0) << "HL came from the slots";
     for (const PointerUse& p : b.l1.pointers)
         if (p.form == PointerForm::Word)
+        {
             EXPECT_TRUE(p.origin != b.l1.StartKey(0x9F00) && p.origin != b.l1.StartKey(0x9F02)) << p.z80;
+        }
     for (uint16_t z80 = 0x9F00; z80 < 0x9F04; ++z80)
     {
         EXPECT_TRUE(Claims(z80, RegionKind::PointerTable).empty()) << z80;

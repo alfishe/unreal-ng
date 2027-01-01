@@ -332,16 +332,11 @@ TEST_F(AnalyzerManager_test, BreakpointCleanupOnDeactivate)
 TEST_F(AnalyzerManager_test, UnregisterDeactivates)
 {
     auto analyzer = std::make_unique<MockAnalyzer>("test", "test-uuid");
-    MockAnalyzer* mock = analyzer.get();
     
     _manager->registerAnalyzer("test-id", std::move(analyzer));
     _manager->activate("test-id");
     
     EXPECT_TRUE(_manager->isActive("test-id"));
-    
-    // Capture the deactivateCalled flag BEFORE unregistering
-    // (after unregister, the analyzer is deleted and mock becomes invalid)
-    bool wasDeactivateCalled = false;
     
     // We can't directly check mock->deactivateCalled after unregister because
     // the analyzer is deleted. Instead, verify through side effects:

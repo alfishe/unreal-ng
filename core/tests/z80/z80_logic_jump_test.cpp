@@ -15,7 +15,7 @@ void Z80_Logic_Jump_Test::SetUp()
     _context = new EmulatorContext(LoggerLevel::LogError);
 
     _cpu = new Core(_context);
-    bool init = _cpu->Init();
+    (void)_cpu->Init();
 
     // Use Spectrum48K / Pentagon memory layout
     _cpu->GetMemory()->DefaultBanksFor48k();
@@ -79,8 +79,8 @@ TEST_F(Z80_Logic_Jump_Test, Z80RelativeJumps)
         };
 
         // Cover all test case data records
-        int i = 0;
-        int j = 0;
+        size_t i = 0;
+        size_t j = 0;
         for (i = 0; i < testData_0x18.size(); i++)
         {
             // 1. Create CPU command  (ROM bank, 0x0000)
@@ -132,8 +132,8 @@ TEST_F(Z80_Logic_Jump_Test, Z80RelativeJumps)
 
     // Positive cases (Flag condition met)
     {
-        int i = 0;
-        int j = 0;
+        size_t i = 0;
+        size_t j = 0;
         for (i = 0; i < testData_0x28.size(); i++)
         {
             // 1. Create CPU command (ROM bank, 0x0000)
@@ -162,8 +162,8 @@ TEST_F(Z80_Logic_Jump_Test, Z80RelativeJumps)
 
     // Negative cases (Flag condition not met)
     {
-        int i = 0;
-        int j = 0;
+        size_t i = 0;
+        size_t j = 0;
         for (i = 0; i < testData_0x28.size(); i++)
         {
             // 1. Create CPU command
@@ -219,8 +219,8 @@ TEST_F(Z80_Logic_Jump_Test, Z80RelativeJumps)
 
     // Positive cases (Flag condition met)
     {
-        int i = 0;
-        int j = 0;
+        size_t i = 0;
+        size_t j = 0;
         for (i = 0; i < testData_0x38.size(); i++)
         {
             // 1. Create CPU command
@@ -249,8 +249,8 @@ TEST_F(Z80_Logic_Jump_Test, Z80RelativeJumps)
 
     // Negative cases (Flag condition not met)
     {
-        int i = 0;
-        int j = 0;
+        size_t i = 0;
+        size_t j = 0;
         for (i = 0; i < testData_0x38.size(); i++)
         {
             // 1. Create CPU command
@@ -306,8 +306,8 @@ TEST_F(Z80_Logic_Jump_Test, Z80RelativeJumps)
 
     // Positive cases (Flag condition met)
     {
-        int i = 0;
-        int j = 0;
+        size_t i = 0;
+        size_t j = 0;
         for (i = 0; i < testData_0x20.size(); i++)
         {
             // 1. Create CPU command (ROM bank, 0x0000)
@@ -336,8 +336,8 @@ TEST_F(Z80_Logic_Jump_Test, Z80RelativeJumps)
 
     // Negative cases (Flag condition not met)
     {
-        int i = 0;
-        int j = 0;
+        size_t i = 0;
+        size_t j = 0;
         for (i = 0; i < testData_0x20.size(); i++)
         {
             // 1. Create CPU command
@@ -393,8 +393,8 @@ TEST_F(Z80_Logic_Jump_Test, Z80RelativeJumps)
 
     // Positive cases (Flag condition met)
     {
-        int i = 0;
-        int j = 0;
+        size_t i = 0;
+        size_t j = 0;
         for (i = 0; i < testData_0x30.size(); i++)
         {
             // 1. Create CPU command
@@ -423,8 +423,8 @@ TEST_F(Z80_Logic_Jump_Test, Z80RelativeJumps)
 
     // Negative cases (Flag condition not met)
     {
-        int i = 0;
-        int j = 0;
+        size_t i = 0;
+        size_t j = 0;
         for (i = 0; i < testData_0x30.size(); i++)
         {
             // 1. Create CPU command

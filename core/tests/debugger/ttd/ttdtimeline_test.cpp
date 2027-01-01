@@ -166,10 +166,12 @@ TEST_F(TTDTimeline_Test, PhasesFollowTheScript)
         const ttd::bench::TimelinePhase& script = _s->phases[i];
         const ttd::TTDTimelinePhase& p = r.phases[i];
         if (i > 0)
+        {
             EXPECT_LE(p.frameStart > script.firstFrame ? p.frameStart - script.firstFrame
                                                        : script.firstFrame - p.frameStart,
                       5u)
                 << "phase " << i << ": " << got;
+        }
         const uint32_t tags = PhaseAt(r, (script.firstFrame + script.endFrame) / 2)->tags;
         switch (script.kind)
         {

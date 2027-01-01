@@ -146,7 +146,7 @@ namespace {
     std::vector<CapturedDiskEvent> g_insertedDisks;
     std::vector<CapturedDiskEvent> g_ejectedDisks;
 
-    void onDiskInserted(int id, Message* msg)
+    void onDiskInserted(int /*id*/, Message* msg)
     {
         if (msg && msg->obj)
         {
@@ -160,7 +160,7 @@ namespace {
         }
     }
 
-    void onDiskEjected(int id, Message* msg)
+    void onDiskEjected(int /*id*/, Message* msg)
     {
         if (msg && msg->obj)
         {

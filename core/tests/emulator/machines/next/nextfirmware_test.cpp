@@ -226,7 +226,9 @@ TEST_F(NextFirmware_Test, SeeksOverTheBootGiveTheLiveRunsState)
     ASSERT_EQ(live.Size(), frames);
     ASSERT_GT(_ports->SdCard(0).blocksRead(), 20u) << "the boot ROM read the card while recording";
     if (TestTier::Long())
+    {
         EXPECT_FALSE(_memory->InConfigMode()) << "the firmware's soft reset into the personality is in the recording";
+    }
 
     // The reset leaves the CPU 3 T-states into frame 0 and the recording starts there: the picture of frame 0 holds
     // what was drawn before the first checkpoint, which no replay has. Its state is still compared

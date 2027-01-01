@@ -80,7 +80,6 @@ protected:
 TEST_F(ScorpionTurbo_Test, TurboFlipFlopDoublesFrameTStates)
 {
     EmulatorState& state = _context->emulatorState;
-    Z80* z80 = _context->pCore->GetZ80();
 
     CrossFrameBoundary();
     EXPECT_EQ(state.current_z80_frequency_multiplier, 1) << "power-on default is 3.5 MHz";
@@ -103,7 +102,6 @@ TEST_F(ScorpionTurbo_Test, TurboFlipFlopDoublesFrameTStates)
 TEST_F(ScorpionTurbo_Test, TurboComposesWithHostSpeedMultiplier)
 {
     EmulatorState& state = _context->emulatorState;
-    Z80* z80 = _context->pCore->GetZ80();
 
     state.next_z80_frequency_multiplier = 4;
     state.scorpion.turbo = 1;
@@ -155,7 +153,6 @@ TEST_F(ScorpionTurbo_Test, TurboStrobeAppliesMidFrame)
 TEST_F(ScorpionTurbo_Test, TurboStrobePostsCpuFreqChanged)
 {
     EmulatorState& state = _context->emulatorState;
-    Z80* z80 = _context->pCore->GetZ80();
 
     CrossFrameBoundary();  // settle: 1x applied at the frame boundary
 

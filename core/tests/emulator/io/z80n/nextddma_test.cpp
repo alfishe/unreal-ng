@@ -325,7 +325,9 @@ TEST(NextDdmaBoard_Test, PhysicalAddressesWrapInTheBoardsSram)
         EXPECT_EQ(memory->PhysicalRead(0x050000), board.mask < 0x100000 ? uint8_t{0xA2} : low1)
             << board.name << ": #150000 is #050000 (bank 4) only when bit 20 is dropped";
         if (board.mask >= 0x200000)
+        {
             EXPECT_EQ(memory->RAMPageAddress(116)[0], 0xA1) << board.name << ": bank 116, the upper half of a 4 MB SRAM";
+        }
         EmulatorTestHelper::CleanupEmulator(emulator);
     }
 }

@@ -329,7 +329,7 @@ TEST_F(AnalysisControlL1_Test, BuildThenExplainARoutine)
     EXPECT_NE(built.text.find("routines"), std::string::npos) << built.text;
 
     const analysis::Reply status = analysis::Execute(*_emulator, "status");
-    const StateNode& ready = Member(Member(status.body, "l1"), "ready");
+    const StateNode ready = Member(Member(status.body, "l1"), "ready");
     EXPECT_TRUE(Member(ready, "ready").b);
     EXPECT_GE(Member(ready, "routines").i, 2u);
     EXPECT_FALSE(Member(status.body, "recording").b) << "build ended the recording";

@@ -123,7 +123,7 @@ TEST_F(EmulatorManager_Test, CreateZXEvo_BootsBaseConfRomSet)
     EXPECT_EQ(memory->base_sys_rom, memory->ROMPageHostAddress(31));
 
     auto pageContains = [memory](uint16_t page, const char* text) {
-        const uint8_t* data = memory->ROMPageHostAddress(page);
+        const uint8_t* data = memory->ROMPageHostAddress(static_cast<uint8_t>(page));
         const size_t length = strlen(text);
         for (size_t i = 0; i + length <= PAGE_SIZE; ++i)
             if (memcmp(data + i, text, length) == 0)

@@ -14,7 +14,7 @@ void ScreenZX_Test::SetUp()
     // Instantiate emulator with all peripherals, but no configuration loaded
     _context = new EmulatorContext(LoggerLevel::LogError);
     _cpu = new Core(_context);
-    bool initialized = _cpu->Init();
+    (void)_cpu->Init();
     _screenzx = new ScreenZXCUT(_context);
 }
 
@@ -35,14 +35,14 @@ void ScreenZX_Test::TearDown()
 
 TEST_F(ScreenZX_Test, CalculateXYScreenAddress)
 {
-    char message[256];
-    uint16_t addr = 0;
+    [[maybe_unused]] char message[256];
+    [[maybe_unused]] uint16_t addr = 0;
 
     for (uint16_t x = 0; x <= 255; x++)
     {
         for (uint8_t y = 0; y < 192; y++)
         {
-            addr = _screenzx->CalculateXYScreenAddress(x, y, 0x4000);
+            addr = _screenzx->CalculateXYScreenAddress(static_cast<uint8_t>(x), y, 0x4000);
 
 #ifdef _DEBUG
             snprintf(message, sizeof message, "x: %03d, y: %03d, addr: 0x%04X", x, y, addr);
@@ -62,8 +62,8 @@ TEST_F(ScreenZX_Test, CalculateXYScreenAddressCorrectness)
     {
         for (uint8_t y = 0; y < 192; y++)
         {
-            addr = _screenzx->CalculateXYScreenAddress(x, y, 0x4000);
-            addrOptimized = _screenzx->CalculateXYScreenAddressOptimized(x, y, 0x4000);
+            addr = _screenzx->CalculateXYScreenAddress(static_cast<uint8_t>(x), y, 0x4000);
+            addrOptimized = _screenzx->CalculateXYScreenAddressOptimized(static_cast<uint8_t>(x), y, 0x4000);
 
             if (addr != addrOptimized)
             {
@@ -84,14 +84,14 @@ TEST_F(ScreenZX_Test, CalculateXYScreenAddressCorrectness)
 
 TEST_F(ScreenZX_Test, CalculateXYColorAttrAddress)
 {
-    char message[256];
-    uint16_t addr = 0;
+    [[maybe_unused]] char message[256];
+    [[maybe_unused]] uint16_t addr = 0;
 
     for (uint16_t x = 0; x <= 255; x++)
     {
         for (uint8_t y = 0; y < 192; y++)
         {
-            addr = _screenzx->CalculateXYColorAttrAddress(x, y, 0x4000);
+            addr = _screenzx->CalculateXYColorAttrAddress(static_cast<uint8_t>(x), y, 0x4000);
 
 #ifdef _DEBUG
             snprintf(message, sizeof message, "x: %03d, y: %03d, addr: 0x%04X", x, y, addr);
@@ -111,8 +111,8 @@ TEST_F(ScreenZX_Test, CalculateXYColorAddressCorrectness)
     {
         for (uint8_t y = 0; y < 192; y++)
         {
-            addr = _screenzx->CalculateXYColorAttrAddress(x, y, 0x4000);
-            addrOptimized = _screenzx->CalculateXYColorAttrAddressOptimized(x, y, 0x4000);
+            addr = _screenzx->CalculateXYColorAttrAddress(static_cast<uint8_t>(x), y, 0x4000);
+            addrOptimized = _screenzx->CalculateXYColorAttrAddressOptimized(static_cast<uint8_t>(x), y, 0x4000);
 
             if (addr != addrOptimized)
             {
@@ -202,7 +202,7 @@ TEST_F(ScreenZX_Test, GetRenderTypeByTiming)
     {
         RenderTypeEnum type = _screenzx->GetLineRenderTypeByTiming(tstate);
 
-        if (tstate >= 0 && tstate <= 5375)
+        if (tstate <= 5375)
         {
             if (type != RT_BLANK)
             {
@@ -267,7 +267,7 @@ TEST_F(ScreenZX_Test, GetRenderTypeByTiming)
     {
         RenderTypeEnum type = _screenzx->GetLineRenderTypeByTiming(tstate);
 
-        if (tstate >= 0 && tstate <= 7167)
+        if (tstate <= 7167)
         {
             if (type != RT_BLANK)
             {
@@ -346,7 +346,7 @@ TEST_F(ScreenZX_Test, TransformTstateToFramebufferCoords)
 
         coordsFound = _screenzx->TransformTstateToFramebufferCoords(tstate, &x, &y);
 
-        if (tstate >= 0 && tstate <= 5375)
+        if (tstate <= 5375)
         {
             if (coordsFound)
             {

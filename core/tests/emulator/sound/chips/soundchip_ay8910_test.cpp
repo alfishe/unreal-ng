@@ -37,8 +37,6 @@ void SoundChip_AY8910_Test::TearDown()
 
 TEST_F(SoundChip_AY8910_Test, writeRegister)
 {
-    SoundChip_AY8910& soundChip = *_soundChip;
-
     std::vector<std::tuple<uint16_t, uint8_t>> inputData =
     {
 
@@ -444,7 +442,7 @@ TEST_F(SoundChip_AY8910_Test, GetToneGeneratorFrequency)
         uint8_t coarse = i >> 8;        // Sending all 8 bits instead of 4 and expect that method under test will mask correctly
         uint8_t fine = i & 0b1111'1111;
 
-        double frequency = _soundChip->getToneGeneratorFrequency(1.75 * 1'000'000, fine, coarse);
+        double frequency = _soundChip->getToneGeneratorFrequency(static_cast<size_t>(1.75 * 1'000'000), fine, coarse);
 
         EXPECT_EQ(frequency, refFrequency);
 
@@ -483,7 +481,7 @@ TEST_F(SoundChip_AY8910_Test, GetNoiseGeneratorFrequency)
             refDivisor = 1;
         double refFrequency = baseFrequency / (16 * refDivisor);
 
-        double frequency = _soundChip->getNoiseGeneratorFrequency(1.75 * 1'000'000, i);
+        double frequency = _soundChip->getNoiseGeneratorFrequency(static_cast<size_t>(1.75 * 1'000'000), i);
 
         ASSERT_NEAR(frequency, refFrequency, 0.01);
 

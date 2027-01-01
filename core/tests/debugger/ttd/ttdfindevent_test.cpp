@@ -177,7 +177,9 @@ TEST_F(TTDFindEvent_Test, T1_CounterDecreased)
         EXPECT_EQ(three.hits[k].before, 5u - k);
         EXPECT_EQ(three.hits[k].after, 4u - k);
         if (k)
+        {
             EXPECT_EQ(three.hits[k].time.frame, three.hits[k - 1].time.frame + 2) << HitsText(three);
+        }
     }
 
     const ttd::TTDFindEventResult last = Mem(ttd::TTDFindEventCond::Decreased, 0, 1, true);

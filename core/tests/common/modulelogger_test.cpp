@@ -56,7 +56,7 @@ TEST_F(ModuleLogger_Test, DumpResolveFlags)
     refStrings.push_back("  <1>: on\n  <2>: on\n  <3>: on\n  <4>: on\n  <5>: on\n  <6>: on\n  <7>: on");
     refStrings.push_back("  <1>: off\n  <2>: on\n  <3>: off\n  <4>: on\n  <5>: off\n  <6>: on\n  <7>: off");
 
-    for (int i = 0; i < refInputs.size(); i++)
+    for (size_t i = 0; i < refInputs.size(); i++)
     {
         std::string result = _moduleLogger->DumpResolveFlags(refInputs[i], names, sizeof(names) / sizeof(names[0]));
         EXPECT_EQ(refStrings[i], result);
@@ -102,7 +102,7 @@ TEST_F(ModuleLogger_Test, DumpModules)
         "Core, Z80, Memory, I/O, Disk, Video, Sound, DMA, Loader, Debugger, Disassembler, Recording",
         "<Unknown>, Core, Z80, Memory, I/O, Disk, Video, Sound, DMA, Loader, Debugger, Disassembler, Recording"};
 
-    for (int i = 0; i < refInputs.size(); i++)
+    for (size_t i = 0; i < refInputs.size(); i++)
     {
         std::string result = _moduleLogger->DumpModules(refInputs[i]);
         EXPECT_EQ(refStrings[i], result);

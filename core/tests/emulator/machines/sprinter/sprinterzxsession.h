@@ -360,7 +360,6 @@ protected:
                 if (!device)
                     continue;
                 std::vector<uint8_t> live;
-                uint8_t region = 0;
                 if (auto* source = dynamic_cast<ttd::ITTDRegionSource*>(device); !(source && source->TTDStateWithoutRegions(live)))
                     device->TTDSaveStateTo(live);
                 if (live != recorded)

@@ -180,7 +180,6 @@ const uint8_t kEarPoller[] = {
     0xDD, 0x23,              // 801D INC IX
     0x18, 0xE9,              // 801F JR loop
 };
-constexpr uint16_t kEarPollerLoop = 0x800A;
 
 /// The same shape for the keyboard: all half-rows, keys only
 const uint8_t kKeyPoller[] = {

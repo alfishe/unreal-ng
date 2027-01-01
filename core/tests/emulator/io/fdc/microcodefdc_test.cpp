@@ -319,7 +319,9 @@ TEST_F(MicrocodeFdc_Test, ATrackOfAnotherRateOrDensityIsNoise)
         EXPECT_NEAR(static_cast<double>(noise.size()), other.bytes, 60.0);
         // (at exactly twice the rate all pulses fall into the clock cells: zeros)
         if (other.varied)
+        {
             EXPECT_LT(std::count(noise.begin(), noise.end(), noise[100]), static_cast<std::ptrdiff_t>(noise.size() * 9 / 10));
+        }
         RunCommand(0x08);
     }
     _fdc->SetLatchedClock(FdcClock::Clock1MHz, FdcDataRate::Rate250Kbps);

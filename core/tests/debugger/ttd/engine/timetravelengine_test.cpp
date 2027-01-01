@@ -1222,7 +1222,7 @@ TEST(TimeTravelEngine_Test, AMostlyUniformRegionCostsTheDeltaBaseItsContentOnly)
     r.name = "big";
     r.memory = mem.data();
     r.pieces = kPieces;
-    r.bytes = mem.size();
+    r.bytes = static_cast<uint32_t>(mem.size());
     TTDHistoryPolicy policy;
     policy.segmentFrames = 4;   // baselines store every piece whole, from the delta base
     engine.SetHistoryPolicy(policy);

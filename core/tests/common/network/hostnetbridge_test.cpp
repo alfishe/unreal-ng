@@ -221,8 +221,7 @@ bool Connects(const NetEndpoint& to)
 /// DISABLED (owner rule: enabled tests use no address beyond loopback): it needs the host's own non-loopback
 /// address. The enabled check of the setting is VirtualNetwork_Test (the address TcpListen gets, on the fake host).
 /// Run it by hand on a machine with a network:
-///   ./cmake-build-agent-release/bin/core-tests --gtest_also_run_disabled_tests \
-///       --gtest_filter='HostNetBridge_Test.DISABLED_ListenerBindsTheAddressItIsGiven'
+///   ./cmake-build-agent-release/bin/core-tests --gtest_also_run_disabled_tests --gtest_filter='HostNetBridge_Test.DISABLED_ListenerBindsTheAddressItIsGiven'
 /// It skips when the machine has no non-loopback IPv4 address
 TEST(HostNetBridge_Test, DISABLED_ListenerBindsTheAddressItIsGiven)
 {

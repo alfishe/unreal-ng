@@ -70,17 +70,17 @@ TEST(MultiSoundDeviceState_Test, ReportsTheCardWithTheSharedChipReports)
     ASSERT_TRUE(Field(report, "available").b) << Field(report, "description").s;
     EXPECT_EQ(Field(report, "slot").s, "zxbus.1");
     EXPECT_EQ(Field(report, "fit").s, "real");
-    const StateNode& options = Field(report, "options");
+    const StateNode options = Field(report, "options");
     EXPECT_EQ(Field(options, "text").s, "dip=ym,saa,gs,sd gsRam=1m ctrlMask=classic");
     EXPECT_TRUE(Field(Field(options, "dip"), "saa").b);
     EXPECT_EQ(Field(options, "ctrl_mask").s, "classic");
     EXPECT_NE(Field(options, "ctrl_mask_note").s.find("unofficial"), std::string::npos);
-    const StateNode& shadowed = Field(report, "shadowed_devices");
+    const StateNode shadowed = Field(report, "shadowed_devices");
     ASSERT_EQ(shadowed.size(), 1u);
     EXPECT_EQ(Field(shadowed.items[0], "id").s, "ay");
     EXPECT_EQ(Field(shadowed.items[0], "state").s, "shadowed by zxbus.1");
 
-    const StateNode& ym = Field(report, "ym");
+    const StateNode ym = Field(report, "ym");
     EXPECT_EQ(Field(ym, "master_clock_hz").i, 3500000);
     ASSERT_EQ(Field(ym, "chips").size(), 2u);
     const StateNode& u4 = Field(ym, "chips").items[0];
@@ -178,7 +178,7 @@ TEST(MultiSoundDeviceState_Test, TheCardsGsHasTheGsReportAndTheCardPanes)
     ASSERT_TRUE(m.Ok());
     const StateNode report = DeviceState::MultiSound(m.Context());
     ASSERT_TRUE(Field(report, "available").b) << Field(report, "description").s;
-    const StateNode& gs = Field(report, "gs");
+    const StateNode gs = Field(report, "gs");
     for (const char* key : {"device", "implementation", "status", "channels", "cpu", "strip"})
         EXPECT_NE(gs.find(key), nullptr) << key;
     EXPECT_EQ(Field(gs, "implementation").s, "lle");
@@ -224,7 +224,9 @@ TEST(MultiSoundDeviceState_Test, TheCardsGsHasTheGsReportAndTheCardPanes)
     const StateNode none = DeviceState::Catalog(plain.Context(), true);
     for (const StateNode& r : none.find("reports")->items)
         if (r.find("id")->s.rfind("ms-gs-", 0) == 0)
+        {
             EXPECT_FALSE(Field(r, "available").b) << r.find("id")->s;
+        }
     query.cpu = "ms";
     EXPECT_EQ(GSStatsRead(plain.Context(), query).status, 404);
 }

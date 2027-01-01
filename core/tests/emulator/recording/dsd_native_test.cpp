@@ -173,7 +173,7 @@ TEST(NativeDSDConverterTest, SineAveragesToHalfDensity)
     std::vector<float> frames(frameCount * 2);
     for (size_t i = 0; i < frameCount; i++)
     {
-        float s = 0.5f * std::sin(2.0 * M_PI * 1000.0 * i / NATIVE_RATE);
+        float s = static_cast<float>(0.5f * std::sin(2.0 * M_PI * 1000.0 * i / NATIVE_RATE));
         frames[i * 2] = s;
         frames[i * 2 + 1] = s;
     }

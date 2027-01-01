@@ -20,9 +20,6 @@
 
 /// region <Test types>
 
-static constexpr size_t const Z80_FREQUENCY = 3.5 * 1'000'000;
-static constexpr size_t const TSTATES_IN_MS = Z80_FREQUENCY / 1000;
-
 class WD1772_WriteCommands_Test : public ::testing::Test
 {
 protected:
@@ -361,7 +358,7 @@ TEST_F(WD1772_WriteCommands_Test, WriteTrack_F7_CRC_Matches_Helper)
 /// Test that write track stops at 6250 bytes (no buffer overflow)
 TEST_F(WD1772_WriteCommands_Test, WriteTrack_Buffer_Overflow_Protected)
 {
-    static constexpr size_t const TEST_DURATION_TSTATES = 3.5 * 1'000'000 * 2;  // 2 seconds
+    static constexpr size_t const TEST_DURATION_TSTATES = static_cast<size_t>(3.5 * 1'000'000 * 2);  // 2 seconds
     static constexpr size_t const TEST_INCREMENT_TSTATES = 100;
     
     WD1772TestCUT fdc(_context);
@@ -409,7 +406,7 @@ TEST_F(WD1772_WriteCommands_Test, WriteTrack_Buffer_Overflow_Protected)
 /// Test that write sector stops at sector size bytes
 TEST_F(WD1772_WriteCommands_Test, WriteSector_Stops_At_SectorSize)
 {
-    static constexpr size_t const TEST_DURATION_TSTATES = 3.5 * 1'000'000 * 2;  // 2 seconds
+    static constexpr size_t const TEST_DURATION_TSTATES = static_cast<size_t>(3.5 * 1'000'000 * 2);  // 2 seconds
     static constexpr size_t const TEST_INCREMENT_TSTATES = 100;
     
     WD1772TestCUT fdc(_context);
@@ -459,7 +456,7 @@ TEST_F(WD1772_WriteCommands_Test, WriteSector_Stops_At_SectorSize)
 /// Test that data is written at correct buffer offset
 TEST_F(WD1772_WriteCommands_Test, WriteSector_Buffer_Alignment)
 {
-    static constexpr size_t const TEST_DURATION_TSTATES = 3.5 * 1'000'000 * 2;
+    static constexpr size_t const TEST_DURATION_TSTATES = static_cast<size_t>(3.5 * 1'000'000 * 2);
     static constexpr size_t const TEST_INCREMENT_TSTATES = 100;
     
     WD1772TestCUT fdc(_context);

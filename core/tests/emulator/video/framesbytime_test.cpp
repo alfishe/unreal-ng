@@ -646,7 +646,9 @@ TEST_F(FramesByTime_Test, NextFrameServedOnceItsTemporalOutputIsIn)
             served++;
         }
         if (k >= 6)
+        {
             EXPECT_EQ(static_cast<int>(serial), k - 5) << "latch " << k + 1 << ": every frame with its output in";
+        }
     }
     EXPECT_EQ(served, 14);
     EXPECT_EQ(_screen->GetTemporalStats().restarts, 0u);

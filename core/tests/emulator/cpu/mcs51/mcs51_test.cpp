@@ -12,7 +12,6 @@ using mcs51::Mcs51;
 
 namespace
 {
-constexpr uint8_t kPsw = Mcs51::kPsw, kAcc = Mcs51::kAcc;
 constexpr uint8_t CY = 0x80, AC = 0x40, OV = 0x04, P = 0x01;
 
 /// Runs `code` from address 0 for exactly `instructions` instructions

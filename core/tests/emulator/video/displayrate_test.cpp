@@ -226,7 +226,9 @@ TEST(DisplayRate_Test, SmoothGuardStepsDownOnLateOrSlowPictures)
                 late++;
             down = g.Note(&g == &guard ? late : 0, i < slow ? slowNs : QUICK, REFRESH);
             if (i + 1 < SmoothGuard::kWindow)
+            {
                 EXPECT_FALSE(down) << "picture " << i;
+            }
         }
         return down;
     };

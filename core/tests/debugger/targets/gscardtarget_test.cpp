@@ -721,7 +721,9 @@ TEST(GSCardTarget_Test, ACardBreakpointParksTheMainCpuNearby)
     else
         EXPECT_GT(tight.tInInstruction, tight.totalT) << "an interrupt's acknowledge after it";
     if (tight.elapsedT < tight.totalT)
+    {
         EXPECT_GE(tight.busCycle, 0);
+    }
     const MainPosition lazy = stopWith(false);
     EXPECT_TRUE(lazy.frameEnd || lazy.gapT > 1000) << "lazy: main ran on to a port access or the frame end; gap "
                                                    << lazy.gapT;
@@ -1025,11 +1027,15 @@ TEST(GSCardTarget_Test, TheMachinesCardStepsThroughRunControl)
         const StateNode* main = stop->find("main");
         EXPECT_NE(main, nullptr) << kind;
         if (main)
+        {
             EXPECT_GE(main->find("gap_t")->i, 0) << kind;
+        }
         EXPECT_EQ(reply.body.find("state")->s, "paused") << kind;
         EXPECT_TRUE(emulator->IsPaused());
         if (std::string(kind) == "to")
+        {
             EXPECT_EQ(reply.body.find("hit")->b, std::string(reason) == "step") << "to #" << std::hex << cursor;
+        }
     };
     step("in", 1, "step", kRoutine);  // paused between frames: the first boundary is the CALL's own
     step("in", 2, "step", kRoutine + 2);
@@ -1168,7 +1174,9 @@ TEST(GSCardRunTo_Test, ACardCycleIsReachedAndReported)
         << reached.message;
     EXPECT_TRUE(m.emulator->IsPaused());
     if (!wraps)
+    {
         EXPECT_EQ(reached.body["frame"].i, frameBefore);
+    }
 
     // Already past in this frame: the next frame's
     const int64_t behind = got / 2;

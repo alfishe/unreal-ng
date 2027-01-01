@@ -48,7 +48,7 @@ our build.
 
 | Covered | Not yet (MSVC `/W1`; gcc / clang without `-Wall`, or a set of their own) |
 |---------|-------------------------------------------------------------|
-| core/src, core/automation (all planes but Python), apps/unreal-runner, companions/streamdeck, unreal-qt (the app, unreal-qt-tests, hud-core-tests, crt-render, unreal-gui-catalogue), unreal-videowall, unreal-screen-viewer, debuggers/qt (adapter, plane, unreal-debugger) | core/tests, apps/ttd-studio; a set of their own: guicontrol (the same plus `/WX`), shared/websocket (`/W4`, no `-Werror`), debuggers/tui (frozen); eCat3's views in debuggers/qt (vendored) |
+| core/src, core/automation (all planes but Python), apps/unreal-runner, companions/streamdeck, unreal-qt (the app, unreal-qt-tests, hud-core-tests, crt-render, unreal-gui-catalogue), unreal-videowall, unreal-screen-viewer, debuggers/qt (adapter, plane, unreal-debugger), core-tests (the test sources, `core/tests/*`; googletest is a SYSTEM include) | apps/ttd-studio; a set of their own: guicontrol (the same plus `/WX`), shared/websocket (`/W4`, no `-Werror`), debuggers/tui (frozen); eCat3's views in debuggers/qt (vendored) |
 
 Unused parameters are commented out (`const HttpRequestPtr& /*req*/`). Winsock takes `int` lengths where POSIX takes
 `size_t`: `static_cast<SocketLength>(...)` (`core/automation/cli/include/platform-sockets.h`) is explicit on Windows

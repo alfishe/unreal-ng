@@ -681,7 +681,7 @@ TEST_F(ATM710CpmBoot_Test, CpmDirListsPrinceCatalog)
         Memory* mem = context->pMemory;
         uint16_t base = lastFdcPc > 96 ? lastFdcPc - 96 : 0;
         diag << "[MONITOR CODE @" << Hex(lastFdcPc) << "] ";
-        for (uint32_t a = base; a < base + 192 && a < 0x10000; a++)
+        for (uint32_t a = base; a < base + 192u && a < 0x10000; a++)
             diag << Hex(mem->DirectReadFromZ80Memory(static_cast<uint16_t>(a)));
         diag << "\n";
         // Wider window for offline disassembly: the whole FDC driver + callers

@@ -130,7 +130,7 @@ TEST_F(EmulatorPathValidationTest, LoadTape_RelativePath_ResolvesAndLoads)
     out.close();
 
     // When: loading with relative path
-    bool result = Machine().LoadTape(relativePath);
+    Machine().LoadTape(relativePath);
 
     // Then: path is resolved and loaded (may succeed or fail depending on resolution)
     // Just verify it doesn't crash
@@ -150,7 +150,7 @@ TEST_F(EmulatorPathValidationTest, LoadDisk_ValidTRDFile_Succeeds)
     ASSERT_TRUE(FileHelper::FileExists(testDiskFile));
 
     // When: loading the disk
-    bool result = emulator->LoadDisk(testDiskFile);
+    emulator->LoadDisk(testDiskFile);
 
     // Then: validation passes (actual loading may fail due to invalid image format, but validation should pass)
     // Note: This tests path validation, not actual disk image loading
@@ -197,7 +197,7 @@ TEST_F(EmulatorPathValidationTest, LoadDisk_SCLFormat_Succeeds)
     out.close();
 
     // When: loading the scl disk
-    bool result = emulator->LoadDisk(sclFile);
+    emulator->LoadDisk(sclFile);
 
     // Then: path validation passes
     // (actual loading may fail, but we're testing validation)
@@ -215,7 +215,7 @@ TEST_F(EmulatorPathValidationTest, LoadDisk_FDIFormat_Accepted)
     out.close();
 
     // When: loading the fdi disk
-    bool result = emulator->LoadDisk(fdiFile);
+    emulator->LoadDisk(fdiFile);
 
     // Then: extension is accepted (path validation passes)
     // Note: Actual image loading not tested here
@@ -233,7 +233,7 @@ TEST_F(EmulatorPathValidationTest, LoadDisk_UDIFormat_Accepted)
     out.close();
 
     // When: loading the udi disk
-    bool result = emulator->LoadDisk(udiFile);
+    emulator->LoadDisk(udiFile);
 
     // Then: extension is accepted
 

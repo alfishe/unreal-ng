@@ -172,10 +172,6 @@ TEST_F(Memory_Test, GetPhysicalOffsetForZ80Address)
 {
     // Use default 48k memory bank layout (ROM, RAM5, RAM2, RAM0)
     _memory->DefaultBanksFor48k();
-    const uint8_t* rom0Page = _memory->ROMBase() + PAGE_SIZE * 0;
-    const uint8_t* ram0Page = _memory->RAMBase() + PAGE_SIZE * 0;
-    const uint8_t* ram2Page = _memory->RAMBase() + PAGE_SIZE * 2;
-    const uint8_t* ram5Page = _memory->RAMBase() + PAGE_SIZE * 5;
 
     // Positive cases
     for (uint32_t i = 0; i <= 0xFFFF; i++)
@@ -184,7 +180,7 @@ TEST_F(Memory_Test, GetPhysicalOffsetForZ80Address)
         uint16_t addressInPage = addr & 0b0011'1111'1111'1111;
         size_t offsetReference;
 
-        if (i >= 0 && i < 0x4000)
+        if (i < 0x4000)
         {
             uint16_t romPage = _memory->GetROMPage();
             offsetReference = (_memory->ROMBase() - _memory->RAMBase()) + PAGE_SIZE * romPage + addressInPage;

@@ -55,7 +55,6 @@ protected:
 TEST_F(ROMPrintDetector_test, RegisterAndActivate)
 {
     auto detector = std::make_unique<ROMPrintDetector>();
-    ROMPrintDetector* detectorPtr = detector.get();
     
     // Register
     _manager->registerAnalyzer("rom-print", std::move(detector));
@@ -257,7 +256,6 @@ TEST_F(ROMPrintDetector_test, GetNewLines)
 TEST_F(ROMPrintDetector_test, AutomaticCleanup)
 {
     auto detector = std::make_unique<ROMPrintDetector>();
-    ROMPrintDetector* detectorPtr = detector.get();
     
     _manager->registerAnalyzer("rom-print", std::move(detector));
     _manager->activate("rom-print");

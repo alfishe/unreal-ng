@@ -58,7 +58,7 @@ TEST(WebAPIJobsRoutes_Test, LongVerbsPassAsyncOn)
     // analysis: OptionsFor names async for the long actions, so the query and body pass it
     for (const char* action : {"build", "trace", "experiment", "cover"})
     {
-        const std::vector<std::string>& options = analysis::OptionsFor(action);
+        const std::vector<std::string> options = analysis::OptionsFor(action);
         EXPECT_NE(std::find(options.begin(), options.end(), "async"), options.end()) << action;
     }
 }

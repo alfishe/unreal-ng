@@ -527,7 +527,7 @@ TEST_F(UdiZvezdnoeBoot_Test, CatThenLoadFiles)
     // STEP 6: LOAD "boot" - 1 sector of BASIC at logical track 14 sector 10. The program
     // auto-runs (line 60) and starts the game's own loader.
     resetTrace();
-    std::string bootScreen = runTrdosCommand("LOAD \"boot\"", 400, [&](int f, std::string&) {
+    std::string bootScreen = runTrdosCommand("LOAD \"boot\"", 400, [&](int /*f*/, std::string&) {
         return diskIoEvents > 20 && lastDiskIoFrame > 0 && (currentFrame - lastDiskIoFrame >= 25);
     });
     std::cout << "[STEP 6] LOAD \"boot\" screen:\n" << FirstLines(bootScreen, 8) << "\n";

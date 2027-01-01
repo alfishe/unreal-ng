@@ -18,7 +18,6 @@ using namespace cdtest;
 namespace
 {
     constexpr uint32_t kPentagonFrame = 71680;  ///< T-states of a Pentagon frame
-    constexpr int64_t kUnits = CdAudioPlayer::kUnitsPerSample;
 
     class CdAudioPlayer_Test : public ::testing::Test
     {

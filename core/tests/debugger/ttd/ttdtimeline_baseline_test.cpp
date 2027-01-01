@@ -76,7 +76,9 @@ TEST(TTDTimelineBaseline_Test, ASegmentStartIsNoChange)
         found = true;
         for (size_t k = 0; k < b.stateFrames.size(); ++k)
             if (!r.stateEveryFrame[k])
+            {
                 EXPECT_EQ(b.stateFrames[k], 0u) << r.states[k].name;
+            }
     }
     EXPECT_TRUE(found);
     EmulatorTestHelper::CleanupEmulator(emulator);

@@ -29,7 +29,7 @@ Z80State MakeCanonicalZ80()
 {
     Z80State z{};
     // Wipe everything first so padding is deterministic.
-    std::memset(&z, 0, sizeof(z));
+    std::memset(static_cast<void*>(&z), 0, sizeof(z));
 
     // Architectural fields — distinct pattern per register
     z.pc = 0x1234;
@@ -95,7 +95,7 @@ Z80State MakeCanonicalZ80()
 EmulatorState MakeCanonicalState()
 {
     EmulatorState s{};
-    std::memset(&s, 0, sizeof(s));
+    std::memset(static_cast<void*>(&s), 0, sizeof(s));
 
     s.t_states = 0x1234567890ABCDEF;
     s.frame_counter = 0xFEDCBA9876543210;
@@ -168,7 +168,7 @@ TEST(TTDCpuStateTest, CaptureRestore_RoundTrip_ArchitecturalFields)
 
     // Wipe a copy of the original so we can prove restore brings it back
     Z80State restored = original;
-    std::memset(&restored, 0, sizeof(restored));
+    std::memset(static_cast<void*>(&restored), 0, sizeof(restored));
 
     RestoreCpuState(captured, &restored);
 
@@ -183,7 +183,7 @@ TEST(TTDCpuStateTest, Restore_PreservesHostSideFields)
     // The live Z80State has its own host-side pointers/cursors set up.
     // Simulate that by starting from a different host-side state.
     Z80State live{};
-    std::memset(&live, 0, sizeof(live));
+    std::memset(static_cast<void*>(&live), 0, sizeof(live));
     live.FastMemIf = reinterpret_cast<const MemoryInterface*>(static_cast<uintptr_t>(0xCAFE0001));
     live.DbgMemIf = reinterpret_cast<const MemoryInterface*>(static_cast<uintptr_t>(0xCAFE0002));
     live.MemIf = reinterpret_cast<const MemoryInterface*>(static_cast<uintptr_t>(0xCAFE0003));
@@ -319,7 +319,7 @@ TEST(TTDChipsetStateTest, CaptureRestore_RoundTrip_PortLatches)
     TTDChipsetState captured = CaptureChipsetState(original, 0);
 
     EmulatorState restored{};
-    std::memset(&restored, 0xFF, sizeof(restored));  // All ones to expose misses
+    std::memset(static_cast<void*>(&restored), 0xFF, sizeof(restored));  // All ones to expose misses
 
     RestoreChipsetState(captured, &restored);
 
@@ -463,7 +463,7 @@ TEST(TTDChipsetStateTest, CaptureRestore_PaletteArrays)
     TTDChipsetState captured = CaptureChipsetState(src, 0);
 
     EmulatorState restored{};
-    std::memset(&restored, 0, sizeof(restored));
+    std::memset(static_cast<void*>(&restored), 0, sizeof(restored));
     RestoreChipsetState(captured, &restored);
 
     for (int i = 0; i < 16; ++i) EXPECT_EQ(restored.comp_pal[i], 0x10 + i);
@@ -537,8 +537,8 @@ TEST(TTDCheckpointTest, Composite_RoundTrip)
     // Now restore into fresh destination structs.
     Z80State cpuDst{};
     EmulatorState chipDst{};
-    std::memset(&cpuDst, 0, sizeof(cpuDst));
-    std::memset(&chipDst, 0, sizeof(chipDst));
+    std::memset(static_cast<void*>(&cpuDst), 0, sizeof(cpuDst));
+    std::memset(static_cast<void*>(&chipDst), 0, sizeof(chipDst));
 
     RestoreCpuState(cp.cpu, &cpuDst);
     RestoreChipsetState(cp.chipset, &chipDst);

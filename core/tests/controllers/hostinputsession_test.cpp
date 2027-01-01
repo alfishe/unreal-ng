@@ -31,7 +31,7 @@ TEST(HostInputSession_Test, AssignsKempstonTakesProgramKeysAndHonoursTheUserChoi
     FakeBackend* pads = fake.get();
     std::string error;
     ASSERT_TRUE(service.AddBackend(std::move(fake), error)) << error;
-    ASSERT_TRUE(pads->Connect({"fake:1", "Pad", "xbox", {}}));
+    ASSERT_TRUE(pads->Connect({"fake:1", "Pad", "xbox", {}, {}}));
 
     ProfileStore profiles;
     int signs = 0;

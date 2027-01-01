@@ -254,7 +254,9 @@ TEST_F(Vdac4Tang_Test, FtWorkerAppliesInOrder)
             EXPECT_EQ(Read32(kRamG + 4 * i), word(i)) << "word " << i << " threaded " << threaded;
         EXPECT_EQ(ft.GetStats().reads, 1u);
         if (threaded)
+        {
             EXPECT_EQ(ft.GetStats().ops, kWords + 3u);  // the writes and the job's end
+        }
     }
 }
 

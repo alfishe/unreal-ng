@@ -133,7 +133,9 @@ TEST(DeviceHistory_Test, StreamIsOnDiskWhileOpen)
     const bool onDisk = TestWait::For([&path] { return Lines(path).size() == 2; });
     EXPECT_TRUE(onDisk) << "lines in the file while open: " << Lines(path).size();
     if (onDisk)
+    {
         EXPECT_EQ(Lines(path)[1], R"({"value":2,"done":false})");
+    }
     ASSERT_TRUE(h.Configure({ .mode = history::Mode::Off }, error));
     EXPECT_EQ(Lines(path).size(), 3u) << "the close writes the open one";
 }

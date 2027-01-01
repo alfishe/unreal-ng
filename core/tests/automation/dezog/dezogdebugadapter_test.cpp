@@ -1100,7 +1100,7 @@ TEST_F(DezogHistory_test, HistoryStaysCoherentAfterPreSessionFreeRun128K)
     emulator->EnableTurboMode();
 
     DezogDebugAdapter adapter(emulator);
-    adapter.setPauseNotifier([this](dzrp::BreakReason, uint16_t, uint8_t) {});
+    adapter.setPauseNotifier([](dzrp::BreakReason, uint16_t, uint8_t) {});
 
     // Pre-session execution: real ROM frames + interrupts on the paged model.
     // Inline instance, so the fixture helper does not apply - same shape.

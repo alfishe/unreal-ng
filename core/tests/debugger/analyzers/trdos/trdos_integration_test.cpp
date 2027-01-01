@@ -929,7 +929,9 @@ TEST_F(TRDOSIntegration_test, RealExecution_DirectFormat_CollectsEvents)
     EXPECT_GT(_analyzer->getEventCount(), 0) 
         << "FORMAT should generate events through real execution";
     if (!TestTier::Long())
+    {
         EXPECT_GE(writeTrackEvents, kQuickWriteTracks) << "the first cylinders' Write Track commands must be reported";
+    }
 }
 
 /// @brief Prove that Z80 execution at TR-DOS entry triggers events

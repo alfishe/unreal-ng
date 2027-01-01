@@ -37,7 +37,6 @@ namespace
 {
 /// ATM710 fits a General Sound card by default (data/configs/atm710/unreal.ini)
 constexpr const char* kGsCapableModel = "ATM710";
-constexpr uint8_t kNeoGS = static_cast<uint8_t>(ttd::PeripheralId::NeoGS);
 
 struct Point
 {

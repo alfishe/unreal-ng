@@ -848,7 +848,7 @@ TEST_F(MoonSoundDevice_Test, TTD_SaveNeutralAndRestoreExact_ReplaysIdenticalAudi
     KeyOnFmCh0ThroughPorts(cpu);
 
     const size_t frameSamples = SAMPLES_PER_FRAME * AUDIO_CHANNELS;
-    const auto runFrameCapture = [moonsound, frameSamples](std::vector<int16_t>& audio)
+    const auto runFrameCapture = [moonsound](std::vector<int16_t>& audio)
     {
         moonsound->handleFrameStart();
         moonsound->handleFrameEnd(SAMPLES_PER_FRAME);
@@ -915,7 +915,7 @@ TEST_F(MoonSoundDevice_Test, TTD_RestoreHiFi_ConvergesAfterFilterWindow)
     KeyOnFmCh0ThroughPorts(cpu);
 
     const size_t frameSamples = SAMPLES_PER_FRAME * AUDIO_CHANNELS;
-    const auto runFrameCapture = [moonsound, frameSamples](std::vector<int16_t>& audio)
+    const auto runFrameCapture = [moonsound](std::vector<int16_t>& audio)
     {
         // No residual drain here: in HiFi the residual is real resampled
         // audio, and discarding it would cut the waveform at every frame.

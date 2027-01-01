@@ -72,11 +72,15 @@ include_directories(
     ${TESTS_DIR}
     ${CORE_DIR}
     ${CMAKE_BINARY_DIR}/generated                                   # emulator/buildinfo.h (test-side copy of core include)
-    ${GOOGLETEST_DIR}/googletest                                  # To serve src/gtest-internal-inl.h include
-    ${GOOGLETEST_DIR}/googletest/include
-    ${ROOT_DIR}/core/automation/dezog/include                     # DZRP protocol / adapter unit tests
+    ${ROOT_DIR}/core/automation/dezog/include                    # DZRP protocol / adapter unit tests
     ${ROOT_DIR}/core/automation/zesarux/include                   # ZRCP (ZEsarUX text protocol) unit tests
     ${ROOT_DIR}/core/automation/cli/include                       # platform-sockets.h (header-only) for dzrpserver.cpp
+)
+# GoogleTest is vendored: a SYSTEM include, so its templates say nothing about the types a test compares
+# (gcc 15 warned -Wsign-compare inside gtest.h for every EXPECT_EQ(unsigned, int))
+include_directories(SYSTEM
+    ${GOOGLETEST_DIR}/googletest                                  # To serve src/gtest-internal-inl.h include
+    ${GOOGLETEST_DIR}/googletest/include
 )
 
 # Add recording library include path if enabled
@@ -247,6 +251,14 @@ if (NOT TARGET ${PROJECT_NAME})
         list(FILTER _unreal_test_sources INCLUDE REGEX "^${TESTS_DIR}/")
         set_source_files_properties(${_unreal_test_sources} PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:-Og>")
     endif ()
+
+    # The project's warning level on the test sources (core/tests/*) only: the core sources and the DeZog / ZEsarUX
+    # sources compiled in above are built at it in their own libraries, googletest keeps its own.
+    # docs/guidelines/cross-platform-compatibility.md#warning-levels
+    include(${ROOT_DIR}/cmake/UnrealWarnings.cmake)
+    set(_unreal_warn_sources ${TEST_CPP_FILES})
+    list(FILTER _unreal_warn_sources INCLUDE REGEX "^${TESTS_DIR}/")
+    set_property(SOURCE ${_unreal_warn_sources} APPEND PROPERTY COMPILE_OPTIONS ${UNREAL_WARNINGS})
 
     # Declare _ALWAYS_USE_LOGGING for compiler
     target_compile_definitions(${PROJECT_NAME} PRIVATE _ALWAYS_USE_LOGGING)

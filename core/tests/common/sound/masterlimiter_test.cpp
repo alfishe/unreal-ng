@@ -134,7 +134,7 @@ TEST_F(MasterLimiter_Test, DcDecayTimeScalesWithRate)
         limiter.Configure(rate);
         float buf[2] = {8000.0f, 8000.0f};
         size_t n = 0;
-        const float threshold = 8000.0f * std::exp(-1.0);
+        const float threshold = static_cast<float>(8000.0f * std::exp(-1.0));
         while (n < 100000)
         {
             limiter.Process(buf, 1);

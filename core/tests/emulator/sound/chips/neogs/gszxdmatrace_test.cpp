@@ -147,7 +147,9 @@ TEST_F(GSZxDmaTrace_Test, ReadRowsCarryTheHostTimeTheCardAddressAndTheWait)
             EXPECT_GT(Field(row, "seq").i, Field(rows.items[k - 1], "seq").i);
             const bool sameFrame = Field(row, "frame").i == Field(rows.items[k - 1], "frame").i;
             if (sameFrame)
+            {
                 EXPECT_GT(Field(row, "host_t").i, Field(rows.items[k - 1], "host_t").i) << "the host's time moves on";
+            }
             EXPECT_GE(Field(row, "card_time").i, Field(rows.items[k - 1], "card_time").i);
         }
         EXPECT_GE(Field(row, "host_t").i, 0);

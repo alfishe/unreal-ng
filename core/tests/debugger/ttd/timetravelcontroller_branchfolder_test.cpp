@@ -581,7 +581,7 @@ TEST_F(TimeTravelController_BranchFolder_Test, AFolderCutByACrashLoads)
             default:
             {
                 std::vector<uint32_t> removed;
-                for (uint32_t id = _ttd->Branches().Ids(); id-- > 1;)
+                for (uint32_t id = static_cast<uint32_t>(_ttd->Branches().Ids()); id-- > 1;)
                     if (_ttd->Branches().Get(id) && _ttd->DeleteBranch(id, false, removed, error))
                         break;
                 break;
@@ -608,7 +608,9 @@ TEST_F(TimeTravelController_BranchFolder_Test, AFolderCutByACrashLoads)
         // The first file whole loads; one file cut before its first checkpoint holds nothing
         const bool loads = ttd::LoadRecording(loaded, ttd::TTDRecordingFolder::Open(copy)->Segments(), 0, error);
         if (segments.size() > 1)
+        {
             EXPECT_TRUE(loads) << error;
+        }
         std::string joinError;
         const std::string joined = TestPathHelper::GetUniqueTestScratchPath("ttd-branch-folder-fuzz-joined") + ".ttd";
         if (ttd::TTDRecordingFolder::Open(copy)->SaveAs(joined, true, joinError))

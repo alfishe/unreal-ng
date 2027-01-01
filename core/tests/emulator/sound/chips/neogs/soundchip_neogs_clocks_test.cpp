@@ -285,7 +285,7 @@ TEST(NeoGSClocks_Timer, KeepsItsPhaseWhileTheCpuClockChangesEveryTick)
     // which the total span over all periods shows
     const int64_t slack = (4 + 2 + 13) * 12;
     for (size_t i = 1; i < times.size(); i++)
-        ASSERT_NEAR(times[i] - times[i - 1], 3200, slack) << "period " << i;
+        ASSERT_NEAR(static_cast<double>(times[i] - times[i - 1]), 3200.0, static_cast<double>(slack)) << "period " << i;
     const size_t n = times.size() - 1;
     EXPECT_NEAR(static_cast<double>(times[n] - times[0]), 3200.0 * static_cast<double>(n), static_cast<double>(slack));
 }

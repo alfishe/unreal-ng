@@ -217,7 +217,9 @@ protected:
         key.key = ZXKEY_SPACE;
         key.pressed = pressed;
         if (twin)
+        {
             ASSERT_TRUE(Twin()->SubmitLiveInput(key));
+        }
         ASSERT_TRUE(_controller->SubmitLiveInput(key));
     }
 
@@ -227,7 +229,9 @@ protected:
     void Record(bool journal = false, bool twin = false)
     {
         if (twin)
+        {
             ASSERT_NE(A(), nullptr);
+        }
         _controller->SetEnableWriteJournal(journal);
         ASSERT_TRUE(_controller->StartRecording());
         if (twin)

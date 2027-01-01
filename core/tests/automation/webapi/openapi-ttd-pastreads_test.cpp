@@ -44,7 +44,8 @@ TEST(OpenApiTTDPastReads_Test, RoutesAndEveryOptionAreDescribed)
     for (const auto& [verb, var] : {std::pair<const char*, const char*>{"memory-series", "sb"}, {"screen-at", "qb"}})
     {
         EXPECT_NE(manifest.find(std::string("/api/v1/emulator/{id}/ttd/") + verb), std::string::npos) << verb;
-        for (const std::string& option : ttd::TTDControl::OptionsFor(verb))
+        const std::vector<std::string> options = ttd::TTDControl::OptionsFor(verb);
+        for (const std::string& option : options)
             EXPECT_NE(manifest.find(std::string(var) + "[\"properties\"][\"" + option + "\"]"), std::string::npos)
                 << verb << " option " << option << " is not described";
     }

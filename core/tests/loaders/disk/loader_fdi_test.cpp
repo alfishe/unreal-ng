@@ -44,9 +44,6 @@ namespace
         operator const std::string&() const { return _path; }
 
         friend bool operator==(const ScopedTestFile& a, const std::string& b) { return a._path == b; }
-        friend bool operator==(const std::string& a, const ScopedTestFile& b) { return a == b._path; }
-        friend bool operator!=(const ScopedTestFile& a, const std::string& b) { return !(a == b); }
-        friend bool operator!=(const std::string& a, const ScopedTestFile& b) { return !(a == b); }
 
     private:
         std::string _path;
@@ -338,11 +335,11 @@ namespace
             }
             if (!description.empty())
             {
-                hdr[8] = hdr.size() & 0xFF; hdr[9] = hdr.size() >> 8;
+                hdr[8] = static_cast<uint8_t>(hdr.size() & 0xFF); hdr[9] = static_cast<uint8_t>(hdr.size() >> 8);
                 hdr.insert(hdr.end(), description.begin(), description.end());
                 hdr.push_back(0);
             }
-            hdr[10] = hdr.size() & 0xFF; hdr[11] = hdr.size() >> 8;
+            hdr[10] = static_cast<uint8_t>(hdr.size() & 0xFF); hdr[11] = static_cast<uint8_t>(hdr.size() >> 8);
             hdr.insert(hdr.end(), data.begin(), data.end());
             return hdr;
         }

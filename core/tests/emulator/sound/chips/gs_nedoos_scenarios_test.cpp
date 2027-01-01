@@ -128,13 +128,17 @@ protected:
         ASSERT_NE(_emulator, nullptr);
         _context = _emulator->GetContext();
         if (_onCreate)
+        {
             ASSERT_NO_FATAL_FAILURE(_onCreate());
+        }
         if (auto* decoder = static_cast<PortDecoder_ATM3*>(_context->pPortDecoder))
             decoder->GetRtc().SetFixedTime(1767268830);  // deterministic RTC, as the ERS tests
         _emulator->EnableTurboMode();
         ASSERT_EQ(_context->pSoundManager->fittedGeneralSoundKind(), GSTypeKind::NGS) << "zxevo-ers fits a NeoGS";
         if (kind != GSTypeKind::NGS)
+        {
             ASSERT_TRUE(FitGeneralSoundCard(_context->pSoundManager, kind));
+        }
         _log = _context->pSoundManager->gsCommandLog();
         ASSERT_NE(_log, nullptr);
         std::string error;
@@ -154,7 +158,9 @@ protected:
         EmulatorTestHelper::RunUntil(_emulator.get(), atMenu, 300);
         ASSERT_TRUE(atMenu()) << "the ERS main menu";
         if (_atMenu)
+        {
             ASSERT_NO_FATAL_FAILURE(_atMenu());
+        }
         _context->pKeyboard->PressKey(ZXKEY_5);
         _emulator->RunNFrames(4, true);
         _context->pKeyboard->ReleaseKey(ZXKEY_5);
@@ -467,7 +473,9 @@ TEST_F(GSNedoOsGp_Test, V2GpCancelsAModLoadWithF4)
     EXPECT_EQ(anomalies, (std::map<GSCommandLogAnomaly, int>{{GSCommandLogAnomaly::CommandWhileBusy, 1}})) << Golden();
     for (const GSCommandLogEntry& e : Entries())
         if (e.kind == Kind::Anomaly && e.value == uint8_t(GSCommandLogAnomaly::CommandWhileBusy))
+        {
             EXPECT_EQ(e.command, 0xF4) << e.Text();
+        }
     ExpectGolden("v2-gp-cancel");
 }
 

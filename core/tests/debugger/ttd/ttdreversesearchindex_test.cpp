@@ -386,7 +386,9 @@ TEST_P(TTD_ReverseSearchIndex_Test, ConditionKeepsTheHitsWhereItHolds)
     const ttd::TTDReverseContinueResult one = s.ttd->ReverseContinue(single);
     ASSERT_EQ(one.matched, !expected.empty());
     if (one.matched)
+    {
         EXPECT_EQ(one.hits.front().globalT, expected.front());
+    }
     s.ExpectSameReverse(single, "FRAME condition, single");
 
     // A condition on the machine state: PC is the instruction's own address at its start
@@ -516,7 +518,9 @@ TEST(TTD_ModelPageBoundsAll_Test, EveryModelRecordsEveryPageItWrites)
             {
                 const ttd::PhysPage page = s.context->pMemory->GetPhysPageForZ80Address(static_cast<uint16_t>(bank * 0x4000));
                 if (page != ttd::kPhysPageNone && ttd::SpaceOfPage(page) == ttd::TTDMemorySpace::Ram)
+                {
                     ASSERT_LT(page, s.ttd->GetModelRamPages()) << model.ShortName << " frame " << f << " bank " << bank;
+                }
             }
         }
         s.ttd->StopRecording();

@@ -424,7 +424,6 @@ TEST_F(AnalyzerManagerIntegration_test, PageSpecificAnalyzerBreakpointIsSilent)
 {
     // Set up tracking analyzer
     auto analyzer = std::make_unique<TrackingAnalyzer>("page-test", "page-uuid");
-    TrackingAnalyzer* mock = analyzer.get();
     
     _manager->registerAnalyzer("page-test", std::move(analyzer));
     _manager->activate("page-test");

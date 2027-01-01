@@ -463,7 +463,9 @@ TEST_F(TTDExplainFrame_Test, T10_OutsideTheHistoryIsAnError)
     // The session end (a frame boundary): nothing ran in that frame
     q.frame = _ttd->SessionEndPosition().frame;
     if (_ttd->SessionEndPosition().tInFrame == 0)
+    {
         EXPECT_FALSE(_ttd->QueryExplainFrame(q).error.empty());
+    }
 }
 
 TEST_F(TTDExplainFrame_Test, T11_LimitSectionsAndTheVerb)

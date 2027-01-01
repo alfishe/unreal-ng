@@ -101,7 +101,6 @@ TEST_F(Disassembler_Opcode_Test, TestAllNoPrefixOpCodes)
         std::string referenceResult = mnemonic;
 
         // Format expected result with random values
-        uint8_t commandLength = command.size();
         if (op.flags & OF_MBYTE)
         {
             referenceResult = StringHelper::ReplaceAll(referenceResult, string(":1"), string("%s"));

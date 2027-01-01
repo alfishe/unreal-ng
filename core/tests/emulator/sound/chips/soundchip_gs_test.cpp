@@ -495,7 +495,7 @@ TEST_F(SoundChip_GeneralSound_Test, InterruptTiming_Every320Cycles)
     // Zeroed ROM: the coprocessor free-runs NOPs for one Pentagon frame
     // (239602 GS cycles at 12 MHz). The 37.5 kHz quantum bookkeeping must
     // keep _gsCyclesAbs on exact 320-cycle boundaries and consume the frame
-    const double frameGsCycles = std::llround(69888.0 * 12000000.0 / 3500000.0);
+    const double frameGsCycles = static_cast<double>(std::llround(69888.0 * 12000000.0 / 3500000.0));
     runOneFrame();
 
     const std::vector<uint8_t> blob = saveState();

@@ -295,7 +295,7 @@ TEST_F(BasicExtractorTest, ExtractBasic_FromMemory)
     std::vector<uint8_t> program = { 0x00, 0x0A, 0x06, 0x00, 0xF5, 0x22, 0x48, 0x49, 0x22, 0x0D };
 
     uint16_t progStart = 0x5CCB;  // Standard start
-    uint16_t varsStart = progStart + program.size();
+    uint16_t varsStart = static_cast<uint16_t>(progStart + program.size());
 
     // Write PROG system variable
     memory->DirectWriteToZ80Memory(SystemVariables48k::PROG, progStart & 0xFF);
@@ -309,7 +309,7 @@ TEST_F(BasicExtractorTest, ExtractBasic_FromMemory)
     // Write Program to memory
     for (size_t i = 0; i < program.size(); ++i)
     {
-        memory->DirectWriteToZ80Memory(progStart + i, program[i]);
+        memory->DirectWriteToZ80Memory(static_cast<uint16_t>(progStart + i), program[i]);
     }
 
     // Verify memory writes

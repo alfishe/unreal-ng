@@ -29,7 +29,8 @@ TEST(CardCandidates_Test, KempstonForTheBoardReadsOfA48K)
     EXPECT_TRUE(std::none_of(writes.begin(), writes.end(), [](const CardCandidate& c) { return c.card == "kempston"; }))
         << "the interface answers reads only";
 
-    const SlotSet fitted = { SlotEntry{ .slot = "edge.1", .card = "kempston" } };
+    const SlotSet fitted = { SlotEntry{
+        .slot = "edge.1", .card = "kempston", .options = {}, .adapter = {}, .disabledReason = {} } };
     const std::vector<CardCandidate> again = CardCandidates(MM_SPECTRUM48, fitted, 0x001F, false);
     EXPECT_TRUE(std::none_of(again.begin(), again.end(), [](const CardCandidate& c) { return c.card == "kempston"; }));
 }
@@ -47,8 +48,8 @@ TEST(CardCandidates_Test, RankedByWhatTheWindowExplains)
     const std::vector<CardCandidate> raw = CardCandidates(MM_SPECTRUM48, {}, 0x001F, false);
     ASSERT_TRUE(std::any_of(raw.begin(), raw.end(), [](const CardCandidate& c) { return c.card == "amx-mouse"; }))
         << "the AMX PIO's data A is #1F too";
-    EXPECT_EQ(first({ { .port = 0x001F } }), "kempston");
-    EXPECT_EQ(first({ { .port = 0x001F }, { .port = 0x005F, .out = true }, { .port = 0x007F, .out = true },
-                      { .port = 0x003F } }),
+    EXPECT_EQ(first({ { .port = 0x001F, .candidates = {} } }), "kempston");
+    EXPECT_EQ(first({ { .port = 0x001F, .candidates = {} }, { .port = 0x005F, .out = true, .candidates = {} },
+                      { .port = 0x007F, .out = true, .candidates = {} }, { .port = 0x003F, .candidates = {} } }),
               "amx-mouse");
 }
