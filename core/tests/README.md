@@ -559,7 +559,11 @@ ASSERT_TRUE(TestWait::ForFrames([&] { return emulator->IsPaused(); },
 in a file name. Frames, T-states and event counts are the clock of the emulated machine: drive it with `RunNFrames` /
 `RunTStates` on the test thread. A wait on a machine running on its own thread (`StartAsync`) is bounded by its
 frames, `TestWait::ForFrames`: a plain `TestWait::For` gives it 2 s of wall time, and in a loaded parallel run one
-frame has taken 780 ms and a boot of 122 frames more than 3 s. A component that reads the clock takes it as a
+frame has taken 780 ms and a boot of 122 frames more than 3 s. A wait for the frames themselves (the machine
+started, it runs again after a resume) has no frame budget to count:
+`TestWait::For([&] { return pCore->BoundaryFrame() > n; }, TestWait::kHangTimeout)`, which only a machine that stopped
+fails (a 2 s `For` on it failed `RunPacer_Test` and `ExecutionArbiterMachine_Test` in their `SetUp` under a 64-shard
+MSVC run). A component that reads the clock takes it as a
 parameter (`HapticMixer` takes a `NowFunction`; tests use `FixedMixerClock()`). What a component costs in time is a benchmark (`core/benchmarks/`),
 not a test. The test binary also switches the adaptive turbo render decimation off for the whole process
 (`MainLoop::AdaptiveDefault()`): it measured the host's frame rate.

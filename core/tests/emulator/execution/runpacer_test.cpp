@@ -80,7 +80,8 @@ protected:
         _pacer = RunPacer::For(_shared);
         ASSERT_NE(_pacer, nullptr);
         _emulator->StartAsync();
-        ASSERT_TRUE(TestWait::For([&]() { return _emulator->GetContext()->pCore->BoundaryFrame() > 1; }));
+        ASSERT_TRUE(TestWait::For([&]() { return _emulator->GetContext()->pCore->BoundaryFrame() > 1; },
+                                  TestWait::kHangTimeout));
     }
 
     void TearDown() override

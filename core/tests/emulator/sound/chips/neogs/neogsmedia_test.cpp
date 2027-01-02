@@ -261,7 +261,8 @@ TEST_F(NeoGSMedia_Test, EjectAndInsertStormWhileTheCardReadsTheSdCard)
         // Restart the loader so it reads the card again (also on the machine thread)
         _ctx->pTimeTravelController->SubmitMachineTask([this] { card()->resetCard(); });
         const uint64_t frame = _ctx->pCore->BoundaryFrame();
-        ASSERT_TRUE(TestWait::For([&] { return _ctx->pCore->BoundaryFrame() > frame; })) << "request " << i;
+        ASSERT_TRUE(TestWait::For([&] { return _ctx->pCore->BoundaryFrame() > frame; }, TestWait::kHangTimeout))
+            << "request " << i;
     }
     ASSERT_TRUE(TestWait::For([this] { return !_ctx->HasStepWork(EmulatorContext::kStepWorkTtdInput); }));
     ASSERT_TRUE(_ctx->pMediaManager->WaitApplied(SoundChip_NeoGS::SD_SLOT_ID, ScaledMs(2000)));

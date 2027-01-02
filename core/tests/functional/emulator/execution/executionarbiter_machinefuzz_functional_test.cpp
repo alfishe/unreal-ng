@@ -57,7 +57,7 @@ std::vector<std::string> RunMachineScenario(uint32_t seed)
         return {"emulator creation failed"};
     emulator->EnableTurboMode();
     emulator->StartAsync();
-    TestWait::For([&]() { return Frame(emulator) > 1; });
+    TestWait::For([&]() { return Frame(emulator) > 1; }, TestWait::kHangTimeout);
 
     std::mt19937 setup(seed);
     const int threads = 2 + static_cast<int>(setup() % 4);
@@ -157,7 +157,7 @@ std::vector<std::string> RunMachineScenario(uint32_t seed)
         problems.push_back("a pause after the run did not park the machine");
     const uint64_t frame = Frame(emulator);
     emulator->Resume();
-    if (!TestWait::For([&]() { return Frame(emulator) > frame; }))
+    if (!TestWait::For([&]() { return Frame(emulator) > frame; }, TestWait::kHangTimeout))
         problems.push_back("a resume after the run did not run the machine");
     EmulatorTestHelper::CleanupEmulator(emulator);
     return problems;
@@ -220,7 +220,8 @@ TEST(ExecutionArbiterMachineFuzz_Functional, CommandsFromOtherThreadsNeverReachI
     ASSERT_NE(emulator, nullptr);
     emulator->EnableTurboMode();
     emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&]() { return Frame(emulator) > 60; }));  // into the 128K menu's idle loop
+    ASSERT_TRUE(TestWait::For([&]() { return Frame(emulator) > 60; },
+                              TestWait::kHangTimeout));  // into the 128K menu's idle loop
     emulator->Pause();
     const std::string path = TestPathHelper::GetUniqueTestScratchPath("exec-determinism.szx");
     ASSERT_TRUE(emulator->SaveSnapshot(path));
@@ -297,7 +298,7 @@ TEST(ExecutionArbiterMachineFuzz_Functional, TtdRecordingUnderConcurrentControl)
         ASSERT_NE(ttdc, nullptr);
         emulator->EnableTurboMode();
         emulator->StartAsync();
-        TestWait::For([&]() { return Frame(emulator) > 1; });
+        TestWait::For([&]() { return Frame(emulator) > 1; }, TestWait::kHangTimeout);
 
         std::atomic<int> frameErrors{0};
         std::atomic<int> finished{0};
@@ -441,7 +442,7 @@ TEST(ExecutionArbiterMachineFuzz_Functional, ZXPolyGroupUnderConcurrentControl)
             group->GetInstance(m)->EnableTurboMode();
         if (!master->IsRunning())
             master->StartAsync();
-        TestWait::For([&]() { return Frame(master.get()) > 1; });
+        TestWait::For([&]() { return Frame(master.get()) > 1; }, TestWait::kHangTimeout);
 
         std::atomic<int> frameErrors{0};
         std::atomic<int> finished{0};
@@ -516,7 +517,7 @@ TEST(ExecutionArbiterMachineFuzz_Functional, RzxPlaybackUnderConcurrentControl)
         const rzx::PlayResult played = emulator->PlayRzx(rzx);
         ASSERT_TRUE(played.Ok()) << played.message;
         emulator->StartAsync();
-        TestWait::For([&]() { return Frame(emulator) > 1; });
+        TestWait::For([&]() { return Frame(emulator) > 1; }, TestWait::kHangTimeout);
 
         std::atomic<int> frameErrors{0};
         std::atomic<int> finished{0};
@@ -572,7 +573,7 @@ TEST(ExecutionArbiterMachineFuzz_Functional, DISABLED_ZXPolyMasterRunNFramesIsEx
         group->GetInstance(m)->EnableTurboMode();
     if (!master->IsRunning())
         master->StartAsync();
-    TestWait::For([&]() { return Frame(master.get()) > 1; });
+    TestWait::For([&]() { return Frame(master.get()) > 1; }, TestWait::kHangTimeout);
     std::mt19937 rng(7);
     int errors = 0;
     for (int i = 0; i < 3000; i++)

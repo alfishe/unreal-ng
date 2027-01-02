@@ -550,7 +550,8 @@ TEST_F(HostActionsMachine_Test, ClipLastWritesTheEndOfTheRecordingAndTheRecordin
 #endif
     EXPECT_EQ(Run("cap.clip_last", Press()).error, "not_now") << "no recording";
     _emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return _emulator->GetContext()->pCore->BoundaryFrame() > 1; }));
+    ASSERT_TRUE(
+        TestWait::For([&] { return _emulator->GetContext()->pCore->BoundaryFrame() > 1; }, TestWait::kHangTimeout));
     ASSERT_TRUE(Run("run.pause", Press()).ok);
     ASSERT_TRUE(TestWait::For([&] { return _emulator->IsPaused(); }));
     const ActionResult start = Run("ttd.start", Press());

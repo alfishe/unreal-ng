@@ -1000,7 +1000,7 @@ TEST(GSCardTarget_Test, TheMachinesCardStepsThroughRunControl)
     emulator->GetFeatureManager()->setFeature(Features::kDebugMode, true);
     emulator->EnableTurboMode();
     emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return context->pCore->BoundaryFrame() > 2; }));
+    ASSERT_TRUE(TestWait::For([&] { return context->pCore->BoundaryFrame() > 2; }, TestWait::kHangTimeout));
     emulator->Pause();
     ASSERT_TRUE(TestWait::For([&] { return emulator->IsEmulationParked(); }));
     GeneralSoundCard* card = context->pSoundManager->getGeneralSound();
@@ -1096,7 +1096,7 @@ struct CardRunMachine
         emulator->GetFeatureManager()->setFeature(Features::kDebugMode, true);
         emulator->EnableTurboMode();
         emulator->StartAsync();
-        if (!TestWait::For([&] { return context->pCore->BoundaryFrame() > 2; }))
+        if (!TestWait::For([&] { return context->pCore->BoundaryFrame() > 2; }, TestWait::kHangTimeout))
             return false;
         emulator->Pause();
         if (!TestWait::For([&] { return emulator->IsEmulationParked(); }))

@@ -151,7 +151,7 @@ TEST(Vdac2ControlMachine_Test, CaptureOnARunningMachineHoldsTheCpu)
     emulator->EnableTurboMode();  // only the frames have to move; nothing here looks at pixels
     emulator->GetArbiter().SetDecisionLog(true);
     emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&]() { return context->pCore->BoundaryFrame() > 1; }));
+    ASSERT_TRUE(TestWait::For([&]() { return context->pCore->BoundaryFrame() > 1; }, TestWait::kHangTimeout));
 
     const std::string path = TestPathHelper::GetUniqueTestScratchPath("vdac2control_test_running.evr");
     std::string error;

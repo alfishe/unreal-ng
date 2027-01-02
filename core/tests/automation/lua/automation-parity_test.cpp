@@ -180,7 +180,7 @@ TEST(AutomationParity_Test, ACardStopStepsAndReadsAgreeOnTheLuaAndCorePlanes)
     emulator->GetFeatureManager()->setFeature(Features::kDebugMode, true);
     emulator->EnableTurboMode();
     emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return context->pCore->BoundaryFrame() > 2; }));
+    ASSERT_TRUE(TestWait::For([&] { return context->pCore->BoundaryFrame() > 2; }, TestWait::kHangTimeout));
     emulator->Pause();
     ASSERT_TRUE(TestWait::For([&] { return emulator->IsEmulationParked(); }));
     GeneralSoundCard* card = context->pSoundManager->getGeneralSound();

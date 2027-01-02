@@ -367,7 +367,8 @@ protected:
         _emulator->EnableTurboMode();  // the frames only have to advance; nothing here looks at pixels
         _registry = std::make_unique<TestRegistry>(_emulator);
         _emulator->StartAsync();
-        ASSERT_TRUE(TestWait::For([&]() { return _emulator->GetContext()->pCore->BoundaryFrame() > 1; }));
+        ASSERT_TRUE(TestWait::For([&]() { return _emulator->GetContext()->pCore->BoundaryFrame() > 1; },
+                                  TestWait::kHangTimeout));
         _emulator->Pause();
         ASSERT_TRUE(TestWait::For([&]() {
             const execution::Snapshot s = _emulator->GetArbiter().GetSnapshot();

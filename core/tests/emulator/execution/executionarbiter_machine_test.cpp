@@ -57,7 +57,7 @@ protected:
         ASSERT_NE(_emulator, nullptr);
         _emulator->EnableTurboMode();  // the frames only have to advance; nothing here looks at pixels
         _emulator->StartAsync();
-        ASSERT_TRUE(TestWait::For([&]() { return Frame(_emulator) > 1; }));
+        ASSERT_TRUE(TestWait::For([&]() { return Frame(_emulator) > 1; }, TestWait::kHangTimeout));
     }
 
     void TearDown() override
@@ -131,7 +131,7 @@ TEST_F(ExecutionArbiterMachine_Test, APauseDuringACpuHoldSurvivesItsEnd)
     EXPECT_TRUE(_emulator->WaitForPauseConfirmation(1000));
     EXPECT_EQ(Frame(_emulator), frame) << "parked";
     _emulator->Resume();
-    EXPECT_TRUE(TestWait::For([&]() { return Frame(_emulator) > frame; }));
+    EXPECT_TRUE(TestWait::For([&]() { return Frame(_emulator) > frame; }, TestWait::kHangTimeout));
 }
 
 /// A hold inside a hold, and a step inside a hold, leave the intent alone
@@ -146,7 +146,8 @@ TEST_F(ExecutionArbiterMachine_Test, StepsAndNestedHoldsInsideACpuHoldKeepTheMac
         EXPECT_EQ(Frame(_emulator), before + 1);
     }
     EXPECT_FALSE(_emulator->IsPaused()) << "the step inside the hold did not leave a pause behind";
-    EXPECT_TRUE(TestWait::For([&]() { return Frame(_emulator) > before + 2; })) << "running again";
+    EXPECT_TRUE(TestWait::For([&]() { return Frame(_emulator) > before + 2; }, TestWait::kHangTimeout))
+        << "running again";
 }
 
 /// Stop() while this thread holds the CPU (ModelSwitch stops the old machine inside its hold): the loop exits, the hold
@@ -160,7 +161,7 @@ TEST_F(ExecutionArbiterMachine_Test, StopWhileHoldingTheCpu)
     EXPECT_FALSE(_emulator->GetArbiter().GetSnapshot().serving.has_value());
     _emulator->StartAsync();
     const uint64_t frame = Frame(_emulator);
-    EXPECT_TRUE(TestWait::For([&]() { return Frame(_emulator) > frame; }));
+    EXPECT_TRUE(TestWait::For([&]() { return Frame(_emulator) > frame; }, TestWait::kHangTimeout));
     EXPECT_FALSE(_emulator->IsPaused());
 }
 
@@ -242,7 +243,7 @@ TEST_F(ExecutionArbiterMachine_Test, AResumeDuringADirectRunAppliesAfterIt)
     run.Release();
     EXPECT_EQ(resume.Wait(std::chrono::seconds(1)).outcome, execution::Outcome::Applied);
     EXPECT_FALSE(_emulator->IsPaused()) << "the Resume submitted during the run applies after it";
-    EXPECT_TRUE(TestWait::For([&]() { return Frame(_emulator) > frame; })) << "running again";
+    EXPECT_TRUE(TestWait::For([&]() { return Frame(_emulator) > frame; }, TestWait::kHangTimeout)) << "running again";
 }
 
 /// X3: a reset and the media / video operations hold the CPU instead of a Pause() / Resume() bracket. They no longer
@@ -276,7 +277,7 @@ TEST_F(ExecutionArbiterMachine_Test, ResetAndMachineOperationsNeitherPauseNorBro
     _emulator->RequestNMI();
     EXPECT_FALSE(_emulator->IsPaused()) << "a running machine runs on";
     const uint64_t frame = Frame(_emulator);
-    EXPECT_TRUE(TestWait::For([&]() { return Frame(_emulator) > frame; }));
+    EXPECT_TRUE(TestWait::For([&]() { return Frame(_emulator) > frame; }, TestWait::kHangTimeout));
 
     // A sentinel: this pause's broadcast arrives after any the operations above posted
     _emulator->Pause();
