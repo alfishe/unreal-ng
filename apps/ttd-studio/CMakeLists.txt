@@ -6,6 +6,7 @@ project(unreal-ttd-studio LANGUAGES CXX)
 
 get_filename_component(ROOT_DIR ../../ ABSOLUTE BASE_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 include(${ROOT_DIR}/cmake/QtDiscovery.cmake)
+include(${ROOT_DIR}/cmake/UnrealWarnings.cmake)
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network Svg)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC OFF)
@@ -54,9 +55,11 @@ target_include_directories(ttd-studio-lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src
 # Header-only: the CRT shape of a picture (emulator/video/displaygeometry.h), the same the emulator's window draws in
 target_include_directories(ttd-studio-lib PRIVATE ${ROOT_DIR}/core/src)
 target_link_libraries(ttd-studio-lib PUBLIC Qt6::Widgets Qt6::Network Qt6::Svg unreal-wsframe guicontrol-widgets)
+unreal_warnings(ttd-studio-lib)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 add_executable(unreal-ttd-studio src/main.cpp)
+unreal_warnings(unreal-ttd-studio)
 # The resources sit in a static library: the linker keeps them only when the program references their initializer
 target_link_libraries(unreal-ttd-studio PRIVATE ttd-studio-lib)
 qt6_add_resources(TTD_STUDIO_ICON_RESOURCES "${ROOT_DIR}/unreal-qt/resources/appicon.qrc")
@@ -71,6 +74,7 @@ function(ttdstudio_add_tests)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     file(GLOB TTD_STUDIO_TEST_SOURCES CONFIGURE_DEPENDS ${TTD_STUDIO_DIR}/tests/*.cpp)
     add_executable(unreal-ttd-studio-tests ${TTD_STUDIO_TEST_SOURCES})
+    unreal_warnings(unreal-ttd-studio-tests)
     set_target_properties(unreal-ttd-studio-tests PROPERTIES AUTOMOC ON)
     target_link_libraries(unreal-ttd-studio-tests PRIVATE ttd-studio-lib Qt6::Test gtest)
     target_include_directories(unreal-ttd-studio-tests PRIVATE ${TTD_STUDIO_DIR}/../../core/tests)  # TestPathHelper

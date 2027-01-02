@@ -308,7 +308,9 @@ TEST(TtdStudioLiveSoak, TheStudioHoldsItsMemoryAndSpeedOverALongSession)
                 "repaint %.2f -> %.2f ms\n",
                 cycles, Mb(early), Mb(late), Mb(peak), samples[q].paintMs, samples.back().paintMs);
     if (early > 0)
+    {
         EXPECT_LT(late, early + early / 4 + 16u * 1024u * 1024u) << "the heap keeps growing: a leak";
+    }
 
     // Closing the window frees what it holds (ASan / valgrind report what is left at exit)
     window.reset();

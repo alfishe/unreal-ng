@@ -1050,7 +1050,7 @@ void TimelineView::PaintInputs(QPainter& p, const QRectF& content)
                 continue;
             QColor color = row.device == QLatin1String("keyboard") ? theme::kAccent : theme::kBranchFork;
             if (row.others)
-                color.setAlphaF(0.6);
+                color.setAlphaF(0.6f);
             if (run.spans.contains(_inputHover))
                 color = color.lighter(130);
             p.setPen(Qt::NoPen);
