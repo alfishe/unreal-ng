@@ -401,7 +401,8 @@ re-derived on load (`OnTtdStateLoaded` -> `ApplyTurbo` -> `ApplyOrigWaits`); the
 2. **BIOS 3.06 Hotfix 2 does not scroll the DSS text** at the bottom line, in MAME as well (MAME with HF2 in its
    v3.06 slot, `ver` x 7: the last lines overwrite each other); BIOS 3.06 of 2025 (MAME's) scrolls in both. After
    Ctrl+Alt+Del the launcher's "EXIT from Spectrum mode" therefore lands on the bottom line and the prompt
-   overwrites it. Not an emulation difference; reported as an open point (TODO).
+   overwrites it. Not an emulation difference: a bug of DSS 1.71.57 that Hotfix 1 and newer expose, fixed in newer DSS
+   ([bios-versions.md](bios-versions.md) §5.2).
 3. **Owner's report (a)**, `/ret-fn` going back into the 128 menu on the second Ctrl+Alt+Del: not reproduced - three
    rounds (SP, P128, SP), keys held 3-50 frames, from the DSS prompt and from Flex Navigator (command line and
    Enter on a TRD), fast and full start, BIOS 3.06 HF2 / 3.06 / 3.07 beta: DSS every time. The launcher swaps

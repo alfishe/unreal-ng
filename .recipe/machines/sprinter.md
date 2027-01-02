@@ -65,8 +65,9 @@ mismatch with `rom_file` is visible. A reset stops a TTD recording and a new ima
 remains the default for new machines: shipped `rom/sprinter/sp2k-3.06-hf2.rom` (owner decision 2026-10-03, back
 from 3.07 BETA 1 until the BIOS author publishes his fixed build; 3.04 and 3.07 BETA 1 stay selectable). DSS 1.71
 needs 3.06 or 3.07. **Warning:** on 3.07 BETA 1, DSS 1.71.57 (the MAME pack's disk) cannot start programs from a
-floppy or copy files off it (`known_issues` in the BIOS report; the beta's floppy driver changes IY). On 3.06
-Hotfix 2 DSS text does not scroll at the bottom line (firmware, MAME too). Background:
+floppy or copy files off it (`known_issues` in the BIOS report; the beta's floppy driver changes IY). DSS
+1.71.57 text does not scroll at the bottom line on 3.06 Hotfix 2 and 3.07 BETA 1 (a bug of that DSS, MAME too); `system.dos`
+and `system.exe` of [DSS 1.71.66](../../testdata/machines/sprinter/dss/1.71.66/README.md) copied to the disk cure it. Background:
 [bios-versions.md](../../docs/inprogress/2026-09-28-sprinter/bios-versions.md).
 
 **Full start vs fast start** (`fast_start` of the selection above, default `[SPRINTER] FastStart=`):

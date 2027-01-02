@@ -75,7 +75,8 @@ deleted. Take one only on the owner's request.
 
 ## 4. Small and deferred
 
-- BIOS 3.06 Hotfix 2 does not scroll DSS text at the bottom line (MAME too): a question for the BIOS author.
+- ~~BIOS 3.06 Hotfix 2 does not scroll DSS text at the bottom line (MAME too)~~: answered 2027-01-02, a bug of DSS
+  1.71.57, fixed in newer DSS ([bios-versions.md](bios-versions.md) §5.2).
 - BIOS 3.07 BETA 1 (the default until 2026-10-03; now 3.06 Hotfix 2) with DSS 1.71.57: programs on a floppy do not start ("Invalid EXE file" /
   "Bad command or file name") and `copy` from the floppy writes 0 bytes. Firmware, not emulation (found 2026-10-03):
   the beta's FDD driver returns with IY changed; MAME agrees; a 3.07 build saving IY works, as does the DSS of the

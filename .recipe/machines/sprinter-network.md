@@ -69,7 +69,7 @@ curl -s -X POST $B/$ID/reset
 curl -s -X POST $B/$ID/run_frames -d '{"count":1500}'        # BIOS, IDE scan, DSS: C:\>
 curl -s -X POST $B/$ID/resume
 
-# Type the kit's commands at the prompt (one at a time; BIOS 3.06 HF2 does not scroll the last line: CLS between)
+# Type the kit's commands at the prompt (one at a time; DSS 1.71.57 does not scroll the last line: CLS between)
 type() { curl -s -X POST $B/$ID/keyboard/type -H 'Content-Type: application/json' -d "{\"text\":\"$1\\n\"}"; }
 type 'B:'; type 'NETCFG -i'; type 'IFUP'          # IFUP: "DHCP: lease IP=10.0.2.15 (server 10.0.2.2 ...)"
 type 'PING -n 2 10.0.2.2'                         # "Reply from 10.0.2.2: bytes=32 ..."
@@ -290,8 +290,8 @@ curl -s $B/$ID/state/sprinter/text | jq -r '.lines[].text' | grep -v '^ *$'
 
 Checked live (2026-10-04, own instance on port 8317): `IFUP` -> lease `10.0.2.15`; `PING 10.0.2.2` -> 2 / 2 replies,
 9 ms; `NSLOOKUP example.com` -> a real address; `WGET` -> "Done. 20000 bytes received." from the host's HTTP server.
-`EL3INFO -v` prints the product (`9550`), I/O (`0300`), MAC, IRQ and both checksums. BIOS 3.06 HF2 does not scroll
-the last line: `CLS` between programs. The kit aligns DHCP waits to the DSS clock's next second: a frozen RTC (a fixed
+`EL3INFO -v` prints the product (`9550`), I/O (`0300`), MAC, IRQ and both checksums. DSS 1.71.57 does not scroll
+the last line: `CLS` between programs (DSS 1.71.66 does). The kit aligns DHCP waits to the DSS clock's next second: a frozen RTC (a fixed
 time) makes `IFUP` end with `RESULT FAIL code=4`.
 
 What is plugged and what it is doing:

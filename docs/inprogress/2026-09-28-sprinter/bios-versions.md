@@ -146,7 +146,7 @@ is Hotfix 2, the current release on `master`.
   256-color 128 x 72 logo; the port table built from a record list (`DCP.ASM`) instead of the
   packed 16 KB image of 3.04.
 - **3.06 Hotfix 1** (04.07.2025): ATAPI media eject fixed; `LP_PR_LINE_DIR` can switch scrolling
-  off; new RECOVERY image.
+  off (A' other than 0, §5.2); new RECOVERY image.
 - **3.06 Hotfix 2** (19.01.2026): a delay for the density switch of slow 5.25" drives, longer
   WD1793 wait in `EXECOM`; DSS from its hotfix 3 and FORMAT 1.17 in the recovery disk.
 - **3.07 beta** (2026-01..2026-09): the FDD driver rewritten on IY with a buffer per drive,
@@ -216,9 +216,16 @@ BIOS function DSS 1.71 needs is open (the public DSS sources end at 1.70). DSS 1
 
 ### 5.2 Known behavior of the community builds (2026-10-02)
 
-- **3.06 Hotfix 2: DSS text does not scroll at the bottom line.** Once DSS output reaches the last text
-  line, new lines overwrite it instead of scrolling the screen up. MAME (`-bios v3.06`) shows the same, so it is
-  the firmware, not the emulation (3.06 Hotfix 1's `LP_PR_LINE_DIR` scrolling switch is the likely area).
+- **DSS 1.71.57 text does not scroll at the bottom line on 3.06 Hotfix 1 and newer: a bug of that DSS, not of the
+  BIOS** (found 2027-01-02; this section blamed 3.06 Hotfix 2 before). New lines overwrite the last one, in MAME too.
+  DSS prints through BIOS function `#E0` (`LP_PR_LINE_DIR`). Since Hotfix 1 its A' is a switch: 0 scrolls, anything
+  else does not. DSS 1.71.57 (the MAME pack's `sp_hdd_sys`) leaves the console color in A' (`PCHARS`, `PUTCHAR`: `XOR A`
+  / `LD A,(shell_color)` / `LD B,A` / `EX AF,AF'`, Estex-DSS `eae2582` of 2025-04-02). A BIOS before Hotfix 1 has no
+  such switch, so 3.06 of 2025 scrolls. The authors fixed DSS the day after Hotfix 1 (`12c0287`, 2025-07-05).
+  - Checked on unreal-ng: DSS 1.71.57 scrolls neither on 3.06 Hotfix 2 nor on 3.07 BETA 1 (`dir`, a program's text);
+    with A' = 0 patched into its `PCHARS` it scrolls on 3.06 Hotfix 2; DSS 1.71.66 scrolls on both.
+  - Cure: copy `system.dos` and `system.exe` of
+    [testdata/machines/sprinter/dss/1.71.66](../../../testdata/machines/sprinter/dss/1.71.66/README.md) over the disk's.
 - **3.07 BETA 1 keeps ALL_MODE at `#FE` after the return to DSS** (the readable ALL_MODE of its new bitstream,
   §4: the SETUP starter reads the port before it clears bit 0). Seen on unreal-ng's Standard configuration; no
   program has been found to mind it so far.
@@ -290,7 +297,7 @@ The BIOS author said the upstream head has many fixes over "3.07 BETA 1". Checke
 | EXE from a floppy (`b:\netcfg.exe -i`, `SprinterFloppyExe_Test`) | runs | "Invalid EXE file" / "Bad command or file name" (IY, §5.2) | same as 3.07 BETA 1 |
 | `copy b:\file c:\` | correct copy | 0-byte file | same as 3.07 BETA 1 |
 | dontBlink (`C:\DEMOS\DNTBLINK\dntblink.exe`) | freezes at about 305 s too (the same race; an earlier "plays to the end" was one lucky run) | freezes at about 305-310 s (a race in the demo, branch `sprinter-dntblink-freeze`) | same as 3.07 BETA 1 |
-| DSS text scrolls at the bottom line | no (MAME too) | yes | same image |
+| DSS text scrolls at the bottom line (§5.2: depends on the DSS) | 1.71.57 no (MAME too), 1.71.66 yes | 1.71.57 no, 1.71.66 yes | same image |
 | ZX mode from the prompt (ESC), Spectrum 128 menu | yes | yes | same image |
 | ALL_MODE readable (stays `#FE` after the return to DSS) | no (old bitstream) | yes (§5.2) | same image |
 
