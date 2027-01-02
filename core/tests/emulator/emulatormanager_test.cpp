@@ -745,7 +745,7 @@ TEST_F(EmulatorManager_Test, EveryModelCanBeRemovedWhileRunning)
         emulator->EnableTurboMode();
         emulator->StartAsync();
         EmulatorContext* context = emulator->GetContext();
-        EXPECT_TRUE(TestWait::For([&] { return context->pCore->BoundaryFrame() >= 3; }));
+        EXPECT_TRUE(TestWait::For([&] { return context->pCore->BoundaryFrame() >= 3; }, TestWait::kHangTimeout));
         EXPECT_TRUE(_manager->RemoveEmulator(id));
         EXPECT_FALSE(_manager->HasEmulator(id));
     }

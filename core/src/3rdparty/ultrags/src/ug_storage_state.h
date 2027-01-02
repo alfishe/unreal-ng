@@ -4,6 +4,7 @@
  * member of the same name: stats -> ug_counters, legacy -> legacy_gs, and the snapshot
  * member fx -> fxrec. */
 #pragma once
+#include <stddef.h>
 #include "ug_current.h"
 #include "um_player.h"
 
@@ -12,10 +13,17 @@ typedef struct {
     uint16_t voice[UG_LANES];
     uint8_t active,paused,priority,gain,pan,channels,flags,state,kind,legacy,legacy_fine;
     uint8_t logical_channels,s3m,music_channel[UG_LANES],side[UG_LANES];
+    uint8_t align0;   /* ours: the alignment holes as members. An instance is built as a compound literal */
     uint16_t mod_song_length;
+    uint16_t align1;  /* (new_instance): a member it does not name is 0, a hole keeps the stack's bytes (clang) */
     uint32_t offset;
     ug_pcm_info pcm; /* independent of the movable object table */
 } ug_instance;
+/* No hole left: a saved state copies the instances byte for byte */
+_Static_assert(offsetof(ug_instance,mod_song_length)==offsetof(ug_instance,align0)+1,"ug_instance: a hole before mod_song_length");
+_Static_assert(offsetof(ug_instance,offset)==offsetof(ug_instance,align1)+2,"ug_instance: a hole before offset");
+_Static_assert(offsetof(ug_instance,pcm)==offsetof(ug_instance,offset)+4,"ug_instance: a hole before pcm");
+_Static_assert(sizeof(ug_instance)==offsetof(ug_instance,pcm)+sizeof(ug_pcm_info),"ug_instance: a hole at the end");
 enum { UG_AUDIO_EVENTS=16 };
 typedef struct { uint8_t op,q[6]; ug_instance instance; } ug_audio_event;
 /* NONE, PREPARING, ACK_PENDING, GRANTED, CRC_CHECKING, COMMITTING. The release of

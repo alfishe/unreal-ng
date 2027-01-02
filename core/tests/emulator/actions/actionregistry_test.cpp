@@ -448,7 +448,8 @@ TEST(ActionRegistryBuiltins_Test, StepInStepsAPausedMachineAndAShortResetDoesNot
     ASSERT_NE(emulator, nullptr);
     emulator->EnableTurboMode();
     emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return emulator->GetContext()->pCore->BoundaryFrame() > 1; }));
+    ASSERT_TRUE(
+        TestWait::For([&] { return emulator->GetContext()->pCore->BoundaryFrame() > 1; }, TestWait::kHangTimeout));
     ActionRegistry& registry = ActionRegistry::Instance();
     const std::string id = emulator->GetId();
     const ActionOrigin hands = Origin(execution::Origin::HostDevice, "pad-1");

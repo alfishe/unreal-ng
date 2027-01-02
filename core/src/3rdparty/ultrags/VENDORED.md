@@ -67,7 +67,9 @@ patch does not list. The FatFs files have LF line ends here (CRLF upstream): con
 4. Run the `UltraGsCard_Test` tests.
 
 A saved state is a raw copy of the state structs (pointers cleared, rebound on load; FatFs's name buffers of a
-mounted volume too), valid for the same build only.
+mounted volume too), valid for the same build only. A struct in it built as a compound literal has no alignment holes (`ug_instance`:
+the holes are named members, `_Static_assert` checks): a hole keeps the stack's bytes, a member the literal does not
+name is 0.
 
 ## Licenses
 

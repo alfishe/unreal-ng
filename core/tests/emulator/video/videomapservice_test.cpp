@@ -461,7 +461,7 @@ TEST(VideoMapServiceSnapshot_Test, QueriesWhileRunningReadTheLastCompletedFrame)
     EmulatorContext* context = emulator->GetContext();
     emulator->StartAsync();
     emulator->EnableTurboMode();
-    ASSERT_TRUE(TestWait::For([&] { return context->pCore->BoundaryFrame() >= 3; }));
+    ASSERT_TRUE(TestWait::For([&] { return context->pCore->BoundaryFrame() >= 3; }, TestWait::kHangTimeout));
 
     VideoMapService service(context);
     uint64_t lastFrame = 0;

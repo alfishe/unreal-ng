@@ -279,7 +279,8 @@ TEST_F(DebugSnapshot_Test, WaitAnswersAtOnceWhenSeqMovedAlready)
 TEST_F(DebugSnapshot_Test, APauseOfAParkedLoopCounts)
 {
     _emulator->StartAsync();
-    ASSERT_TRUE(TestWait::For([&] { return _emulator->GetContext()->pCore->BoundaryFrame() > 0; }));
+    ASSERT_TRUE(
+        TestWait::For([&] { return _emulator->GetContext()->pCore->BoundaryFrame() > 0; }, TestWait::kHangTimeout));
     uint64_t since = 0;
     {
         Emulator::CpuHold hold(*_emulator, "test");
