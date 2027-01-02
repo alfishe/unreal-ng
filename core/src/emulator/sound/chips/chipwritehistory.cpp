@@ -31,7 +31,7 @@ void RecordChipWrite(const EmulatorContext* context, ChipWriteHistory& history, 
         if (const Z80* z80 = context->pCore->GetZ80())
         {
             record.pc = z80->m1_pc;  // PC of the OUT instruction, not the next one
-            record.tacts = static_cast<uint16_t>(z80->t);
+            record.tacts = static_cast<uint32_t>(z80->t);
         }
         record.frame = context->emulatorState.frame_counter;
     }

@@ -21,7 +21,7 @@ constexpr size_t kChipWriteRing = 4096;
 struct ChipWriteRecord
 {
     uint64_t frame = 0;
-    uint16_t tacts = 0;     ///< the frame's T-state of the OUT
+    uint32_t tacts = 0;     ///< the frame's T-state of the OUT (a Pentagon frame has 71680, a Sprinter's 430080)
     uint16_t pc = 0;        ///< PC of the OUT (the main CPU's)
     uint16_t reg = 0;       ///< the register (OPL4: bank << 8 | register; DAC: the channel)
     SoundChipKind kind = SoundChipKind::Ay;
