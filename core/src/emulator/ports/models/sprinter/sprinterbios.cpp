@@ -146,10 +146,18 @@ bool ApplyToConfig(CONFIG& config, const Options& options, std::string& error)
                 slot.base = sprinterisa::kUltraGsDefaultBase;   // the configured base was the other card's
                 slot.irq = 0;
             }
+            if (options.isaSlot[n] == static_cast<int>(sprinterisa::CardKind::MoonSound))
+            {
+                slot.base = sprinterisa::kMoonSoundDefaultBase;
+                slot.irq = 0;
+                slot.board = static_cast<uint8_t>(sprinterisa::MoonSoundBoardKind::Opl4);
+            }
         }
         slot.kind = static_cast<uint8_t>(options.isaSlot[n]);
         if (options.ultraGsBoard[n] >= 0)
             slot.board = static_cast<uint8_t>(options.ultraGsBoard[n]);
+        if (options.moonSoundBoard[n] >= 0)
+            slot.board = static_cast<uint8_t>(options.moonSoundBoard[n]);
         if (options.ultraGsStock[n] >= 0)
             slot.stockFirmware = static_cast<uint8_t>(options.ultraGsStock[n]);
         // A kind's own defaults where the configured values do not fit it (an INI written for an NE2000)
@@ -184,11 +192,14 @@ bool IsaSlotFromString(const std::string& text, int slot, Options& options, std:
     for (size_t i = 1; known && i < parts.size(); i++)
     {
         sprinterisa::UltraGsBoardKind board;
+        sprinterisa::MoonSoundBoardKind moonSound;
         bool stock = false;
         if (kind == sprinterisa::CardKind::UltraGs && sprinterisa::ParseUltraGsBoard(parts[i], board))
             options.ultraGsBoard[slot] = static_cast<int>(board);
         else if (kind == sprinterisa::CardKind::UltraGs && sprinterisa::ParseUltraGsFirmware(parts[i], stock))
             options.ultraGsStock[slot] = stock ? 1 : 0;
+        else if (kind == sprinterisa::CardKind::MoonSound && sprinterisa::ParseMoonSoundBoard(parts[i], moonSound))
+            options.moonSoundBoard[slot] = static_cast<int>(moonSound);
         else
             known = false;
     }
@@ -196,7 +207,7 @@ bool IsaSlotFromString(const std::string& text, int slot, Options& options, std:
     {
         error = "isa_slot" + std::to_string(slot + 1) +
                 ": none | zxbus | ram | ne2000 | el3c509b | sprinteresp | modem | dual16552 | wildsound | "
-                "ultrags[:picogus | :picomem][:media | :stock]";
+                "ultrags[:picogus | :picomem][:media | :stock] | moonsound[:opl4 | :picogus]";
         return false;
     }
     options.isaSlot[slot] = static_cast<int>(kind);

@@ -18,6 +18,7 @@ void WaveMemory::Configure(uint32_t romSizeBytes, uint32_t ramSizeBytes)
 
     _romEnd = romSizeBytes;
     _ramEnd = romSizeBytes + ramSizeBytes;
+    _romWritable = false;
 
     // Exactly rom+ram bytes, value-initialized (zero fill on miss, D10 of
     // the integration doc). Never a fixed 4 MiB block.

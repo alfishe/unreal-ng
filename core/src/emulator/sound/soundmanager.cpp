@@ -26,6 +26,7 @@
 #include "stdafx.h"
 
 #ifdef UNREALNG_HAVE_OPL4
+#include "emulator/io/sprinter/isa/isaslotconfig.h"
 #include "emulator/sound/chips/soundchip_moonsound.h"
 #include "emulator/slots/card.h"
 #ifdef ENABLE_RECORDING
@@ -234,9 +235,16 @@ SoundManager::SoundManager(EmulatorContext* context)
     // MoonSound (ZXM-MoonSound / YMF278B / OPL4) if the legacy key is set
     // (D1/D2). Two registry sources (D5), legacy volume scale.
 #ifdef UNREALNG_HAVE_OPL4
-    if (_context->config.sound.moonsound)
+    // A Sprinter has it on an ISA card ([ISA] SlotN=MOONSOUND): the same chip behind the card's ports
+    const int isaMoonSound = sprinterisa::MoonSoundSlot(_context->config);
+    if (_context->config.sound.moonsound || isaMoonSound >= 0)
     {
-        _moonsound = new SoundChip_Moonsound(_context, _coreRate);
+        SoundChip_Moonsound::Board board = SoundChip_Moonsound::Board::ZxBus;
+        if (isaMoonSound >= 0)
+            board = sprinterisa::MoonSoundBoard(_context->config, isaMoonSound) == sprinterisa::MoonSoundBoardKind::PicoGus
+                        ? SoundChip_Moonsound::Board::IsaPicoGus
+                        : SoundChip_Moonsound::Board::Isa;
+        _moonsound = new SoundChip_Moonsound(_context, _coreRate, board);
         const float moonsoundVolume = std::clamp(_context->config.sound.moonsound_vol, 0, 8192) / 8192.0f;
         _devices.push_back({AudioSourceType::Moonsound_FM, "MoonSound FM (OPL3)", false, false, moonsoundVolume, 0.0f, false});
         _devices.push_back({AudioSourceType::Moonsound_PCM, "MoonSound PCM (wave)", false, false, moonsoundVolume, 0.0f, false});

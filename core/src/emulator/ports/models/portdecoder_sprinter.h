@@ -428,6 +428,7 @@ private:
     void FitZxBusAdapters();
     void FitWildSoundCards();
     void FitUltraGsCards();
+    void FitMoonSoundCards();
 
 public:
     void BeforeRelease() override;

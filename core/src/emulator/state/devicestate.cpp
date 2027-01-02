@@ -1227,7 +1227,8 @@ SoundChip_Moonsound* MoonSoundOf(EmulatorContext* context, StateNode& unavailabl
     }
     SoundChip_Moonsound* ms = sm->getMoonSound();
     if (!ms)
-        unavailable = Unavailable("MoonSound not fitted (configure [SOUND] MoonSound=1)");
+        unavailable = Unavailable("MoonSound not fitted (configure [SOUND] MoonSound=1; on a SPRINTER [ISA] "
+                                  "Slot1=MOONSOUND or create with sprinter isa_slot1 = moonsound)");
     return ms;
 }
 
@@ -1347,7 +1348,10 @@ StateNode MoonSound(EmulatorContext* context)
 
     StateNode ret = StateNode::Object();
     ret["available"] = true;
-    ret["device"] = "ZXM-MoonSound (YMF278B OPL4: 18-channel FM + 24-slot wavetable)";
+    const bool zxBus = ms->board() == SoundChip_Moonsound::Board::ZxBus;
+    ret["device"] = std::string(zxBus ? "ZXM-MoonSound" : "MoonSound, ISA card") +
+                    " (YMF278B OPL4: 18-channel FM + 24-slot wavetable)";
+    ret["board"] = zxBus ? "zxbus" : ms->board() == SoundChip_Moonsound::Board::IsaPicoGus ? "isa-picogus" : "isa-opl4";
     ret["new_mode"] = fm.newMode;
     ret["new2_mode"] = fm.new2;
     ret["status"] = int(fm.status);
@@ -1367,6 +1371,7 @@ StateNode MoonSound(EmulatorContext* context)
     const opl4::WaveMemory& memory = ms->waveMemory();
     StateNode wave = StateNode::Object();
     wave["rom_bytes"] = uint64_t(memory.RomEnd());
+    wave["rom_writable"] = memory.RomWritable();
     wave["rom_loaded_bytes"] = uint64_t(ms->waveRomLoadedBytes());
     wave["ram_bytes"] = uint64_t(memory.RamEnd() - memory.RomEnd());
     wave["ram_dirty_pages"] = uint64_t(memory.DirtyPageCount());

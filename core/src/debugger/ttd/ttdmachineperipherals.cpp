@@ -21,6 +21,7 @@
 #include "emulator/io/controllers/controllermanager.h"
 #include "emulator/io/joystick/joystick.h"
 #include "emulator/io/mouse/mouse.h"
+#include "emulator/io/sprinter/isa/isaslotconfig.h"
 #include "emulator/emulator.h"
 #include "emulator/io/tape/tape.h"
 #include "emulator/rzx/rzxttdstate.h"
@@ -36,6 +37,8 @@
 #endif
 #include "emulator/sound/soundmanager.h"
 #include "stdafx.h"
+
+#include <algorithm>
 
 namespace ttd
 {
@@ -119,6 +122,12 @@ bool RegisterMachinePeripherals(EmulatorContext* context, TTDPeripheralRegistry&
 #ifndef UNREALNG_HAVE_OPL4
             if (slotManager->Current().FindGroup(SlotCardGroup::MoonSound))
                 live.devices.push_back({TTDDeviceType::MoonSound, {}});
+#else
+            // A MoonSound in an ISA slot is not a card of the slot set: [ISA] names it
+            if (sprinterisa::MoonSoundSlot(context->config) >= 0)
+                live.devices.erase(std::remove_if(live.devices.begin(), live.devices.end(),
+                                                  [](const auto& d) { return d.type == TTDDeviceType::MoonSound; }),
+                                   live.devices.end());
 #endif
             std::string why;
             if (!SlotManager::TtdDevicesMatchPlan(slotManager->Current(), live, why))

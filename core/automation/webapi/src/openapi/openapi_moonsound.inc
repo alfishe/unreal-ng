@@ -5,16 +5,16 @@
     paths["/api/v1/emulator/{id}/state/audio/moonsound"]["get"]["summary"] = "Get MoonSound (OPL4) overview";
     paths["/api/v1/emulator/{id}/state/audio/moonsound"]["get"]["tags"].append("Audio State");
     paths["/api/v1/emulator/{id}/state/audio/moonsound"]["get"]["description"] =
-        "new_mode / new2_mode (OPL3 and OPL4-wave enables), status, the guest address latches, the block mix "
+        "board (zxbus, isa-opl4, isa-picogus), new_mode / new2_mode (OPL3 and OPL4-wave enables), status, the guest address latches, the block mix "
         "latches #F8 (FM) and #F9 (PCM) with per-side level, attenuation_db and muted, wave_memory (rom_bytes, "
-        "rom_loaded_bytes, ram_bytes, ram_dirty_pages), fm_keyed_channels and pcm_keyed_slots.";
+        "rom_writable (a PicoGUS whose ROM a program is loading), rom_loaded_bytes, ram_bytes, ram_dirty_pages), fm_keyed_channels and pcm_keyed_slots.";
     paths["/api/v1/emulator/{id}/state/audio/moonsound"]["get"]["parameters"][0]["name"] = "id";
     paths["/api/v1/emulator/{id}/state/audio/moonsound"]["get"]["parameters"][0]["in"] = "path";
     paths["/api/v1/emulator/{id}/state/audio/moonsound"]["get"]["parameters"][0]["required"] = true;
     paths["/api/v1/emulator/{id}/state/audio/moonsound"]["get"]["parameters"][0]["schema"]["type"] = "string";
     paths["/api/v1/emulator/{id}/state/audio/moonsound"]["get"]["responses"]["200"]["description"] = "MoonSound overview";
     paths["/api/v1/emulator/{id}/state/audio/moonsound"]["get"]["responses"]["404"]["description"] =
-        "Emulator not found, or no MoonSound fitted ([SOUND] MoonSound=1)";
+        "Emulator not found, or no MoonSound fitted ([SOUND] MoonSound=1, on a SPRINTER [ISA] Slot1=MOONSOUND)";
 
     paths["/api/v1/emulator/{id}/state/audio/moonsound/{part}"]["get"]["summary"] = "Get the MoonSound FM or PCM half";
     paths["/api/v1/emulator/{id}/state/audio/moonsound/{part}"]["get"]["tags"].append("Audio State");

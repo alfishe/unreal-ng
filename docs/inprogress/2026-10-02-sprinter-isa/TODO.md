@@ -64,6 +64,9 @@ Part of the Sprinter program ([2026-09-28-sprinter](../2026-09-28-sprinter/READM
   - [x] I5's reporting part, folded into the ZX-bus slots' SL-8 (2026-10-06, [slots tdd.md](../2026-10-03-zx-bus-slots/tdd.md)
     §17.4): both ISA slots in the slot report (`machineSlots`), the adapter's ZX-bus a bus hosted by its slot, the GS
     on it; the GS sits on the adapter its `[SLOTS] isa.N` line names; a GS card needs `[ISA] SlotN=ZXBUS`
+  - [x] MoonSound as an ISA card of its own (on master 2027-01-02): `[ISA] SlotN=MOONSOUND` at
+    `#380` / `#388`, boards `OPL4` and `PICOGUS` (a program loads the wave ROM); `IsaMoonSoundCard` in front of SoundManager's
+    chip; the DSS player `tools/machines/sprinter/moonsound/`. TTD replays a session with either board exactly. Open: a real card
   - [ ] I5 proper: the adapter hands its I/O cycles to the claim table (any ZX-bus card behind it, MoonSound first);
     until then the slot plan refuses non-GS cards behind it
 - [x] When I1 lands: research §10 corrections applied to the Sprinter `hardware-reference.md` §11; this folder linked

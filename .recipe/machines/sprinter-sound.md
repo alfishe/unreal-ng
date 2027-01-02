@@ -174,6 +174,18 @@ invoke_api {"method":"GET","path":"/api/v1/emulator/{id}/audio/capture/result?wa
 - Against an openmpt123 render of PROSIAK.XM (linear interpolation) over 25 s: envelope correlation 0.97, no tempo
   drift.
 
+## MoonSound ISA card (verified 2027-01-02)
+
+`[ISA] Slot1=MOONSOUND` or at creation `"isa_slot1":"moonsound"` (the wave ROM is on the card) / `"moonsound:picogus"` (a program
+loads it). `MOONPLAY.EXE TUNE.VGM` plays; how to build it and to make a VGM from a Spectrum program:
+[tools/machines/sprinter/moonsound](../../tools/machines/sprinter/moonsound/README.md).
+
+```bash
+curl -s $B/$ID/state/audio/moonsound | jq '{board, wave_memory, pcm_keyed_slots, fm_keyed_channels}'
+curl -s $B/$ID/state/isa | jq '.slots[0].moonsound'
+# capture sources: moonsound_fm, moonsound_pcm; the chip's writes: history device "moonsound"
+```
+
 ## Ultra GS ISA card with the Patefon player
 
 ```bash

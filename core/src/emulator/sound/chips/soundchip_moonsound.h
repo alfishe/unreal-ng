@@ -94,8 +94,17 @@ public:
     static constexpr uint16_t PORT_WAVE_ADDR = 0x007E;  // wave register addr latch (NEW2-gated)
     static constexpr uint16_t PORT_WAVE_DATA = 0x007F;  // wave register data write / read (NEW2-gated)
 
+    /// The board around the chip
+    enum class Board : uint8_t
+    {
+        ZxBus,        ///< ZXM-MoonSound: the six ports on the ZX bus, the configured wave ROM and RAM
+        Isa,          ///< an ISA card: the ISA slot's card hands the accesses over, the same memories
+        IsaPicoGus,   ///< a PicoGUS with the MoonSound firmware: RAM in place of the ROM (empty at power-on, a
+                      ///< program loads it) and 2 MB of RAM
+    };
+
     SoundChip_Moonsound() = delete;
-    explicit SoundChip_Moonsound(EmulatorContext* context, size_t coreRate = 44100);
+    explicit SoundChip_Moonsound(EmulatorContext* context, size_t coreRate = 44100, Board board = Board::ZxBus);
     virtual ~SoundChip_Moonsound();
 
     // Registry buffers (one frame of interleaved stereo int16 per source, D5)
@@ -168,6 +177,7 @@ public:
     uint8_t waveAddressLatch() const { return _waveLatch; }
 
     // Bytes of the wave ROM image actually loaded (0 = zero-filled region, D10)
+    Board board() const { return _board; }
     size_t waveRomLoadedBytes() const { return _waveRomLoadedBytes; }
 
     // TTDSerializable - Tier A (TTD integration 4.4): fixed POD blob, host
@@ -244,7 +254,11 @@ private:
     /// resolve like every other ROM image, warn and zero-fill on miss.
     void loadWaveRom();
 
+    /// Where the recorded wave memory starts: after the ROM, or at 0 when the ROM is loaded by the guest
+    uint32_t recordedMemoryStart() const { return _board == Board::IsaPicoGus ? 0 : _waveMemory.RomEnd(); }
+
     EmulatorContext* _context;
+    Board _board;
     ChipWriteHistory _history;  ///< the OPL4 FM and wave register writes (chipwritehistory.h)
     ModuleLogger* _logger = nullptr;
 

@@ -36,13 +36,18 @@ public:
     void Write(uint32_t addr, uint8_t v) override
     {
         addr &= kAddressMask;
-        if (addr < _romEnd)
+        if (addr < _romEnd && !_romWritable)
             return; // writes into ROM are discarded
         if (addr >= _ramEnd)
             return; // writes past the configured RAM window are discarded
         _data[addr] = v;
         _dirtyPages[addr / kDirtyPageSize] = 1;
     }
+
+    // A board with RAM in place of the ROM: a program loads the image through the
+    // chip while the host holds this open. Off by default and after Configure.
+    void SetRomWritable(bool writable) { _romWritable = writable; }
+    bool RomWritable() const { return _romWritable; }
 
     uint32_t RomEnd() const override { return _romEnd; }
     uint32_t RamEnd() const override { return _ramEnd; }
@@ -65,6 +70,7 @@ private:
     std::unique_ptr<uint8_t[]> _data; // value-initialized zero fill
     uint32_t _romEnd = 0;
     uint32_t _ramEnd = 0;
+    bool _romWritable = false;
     std::unique_ptr<uint8_t[]> _dirtyPages;
 };
 

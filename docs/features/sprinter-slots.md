@@ -31,7 +31,7 @@ Slot2=NE2000
 ## Two sections, two kinds of card
 
 - **`[ISA]`** says what physical ISA card sits in each slot: `Slot1=` and `Slot2=`, one of `NONE`, `ZXBUS`,
-  `NE2000`, `EL3C509B`, `SPRINTERESP`, `MODEM`, `DUAL16552`, `WILDSOUND`, `ULTRAGS`. The network, serial, Wild Sound and Ultra GS cards are complete here.
+  `NE2000`, `EL3C509B`, `SPRINTERESP`, `MODEM`, `DUAL16552`, `WILDSOUND`, `ULTRAGS`, `MOONSOUND`. The network, serial, Wild Sound, Ultra GS and MoonSound cards are complete here.
 - **`[SLOTS]`** says which ZX Spectrum card goes **on** the ZX-bus adapter (`isa.1`), and what is in the AY socket.
 
 So a General Sound needs both: the adapter in `[ISA]` (`Slot1=ZXBUS`) and the card in `[SLOTS]` (`isa.1 = ...`).
@@ -96,9 +96,10 @@ Ultra GS replaces a General Sound, it does not add to one. What each can do:
 - Programs written for a General Sound look at `#B3` / `#BB`. Ultra GS answers there only with `SlotNGsAlias=1`; without
   it they report no card.
 - `gs-lw` plays modules without the card's Z80, so it does not run a program's own code either.
-- FM follows the same rule: one FM synthesizer. On this machine only Ultra GS has one, because the adapter takes no
-  MoonSound. A build of the machine that has a MoonSound (an FPGA core) keeps it in slot 2 and gives it the FM; the
-  OPL2 of an Ultra GS in slot 1 is then left out.
+- FM follows the same rule: one FM synthesizer. Ultra GS has one and so has an ISA [MoonSound](#moonsound), at the same
+  `#388`. The emulator lets both sit in the two slots (a program selects the slot first, so they do not clash), but a
+  program that looks for FM finds the one in the slot it tries first. An FPGA core with a MoonSound keeps it in slot 2
+  and gives it the FM; the OPL2 of an Ultra GS in slot 1 is then left out.
 
 ## ISA slot 1 with the ZX-bus adapter: General Sound cards
 
@@ -151,8 +152,8 @@ No General Sound (the adapter stays, nothing on it): leave out every `isa.1` lin
 ay-socket = ay
 ```
 
-Other ZX-bus cards (MoonSound, Covox, SounDrive, ZX-MultiSound, ZXNETUSB, ZX-WiFi) are **not** supported on the
-Sprinter: the adapter carries the General Sound family only. Such an entry is left out with the reason (`the ZX-bus
+Other ZX-bus cards (ZXM-MoonSound, Covox, SounDrive, ZX-MultiSound, ZXNETUSB, ZX-WiFi) are **not** supported on the
+Sprinter: the adapter carries the General Sound family only (a MoonSound has an [ISA card of its own](#moonsound)). Such an entry is left out with the reason (`the ZX-bus
 adapter in isa.1 passes the General Sound's ports only ...`), and a slot change asking for one is refused.
 
 A General Sound card goes only where the ISA slot holds the adapter: `isa.2 = gs` needs `[ISA] Slot2=ZXBUS`, else it
@@ -176,6 +177,7 @@ Write I/O bases as `0x300` or `300h`: a `#` starts a comment in the INI file.
 | `DUAL16552` | SprinterSerial: COM1 `#3F8` + COM2 `#2F8` | `SlotNPeer` / `SlotNPeerB` (COM1 / COM2 line); `SlotNIrq` = 3 \| 2 \| 0 (J5); `SlotNIrqB` = 4 \| 2 \| 0 (J6); `SlotNDecode` = `FULL` \| `PARTIAL` |
 | `WILDSOUND` | Robus's Wild Sound: two AY chips and an XM player (I/O `#000` / `#001`, no IRQ) | - |
 | `ULTRAGS` | Ultra GS: PicoGUS / PicoMEM in firmware mode 8, a General Sound compatible card that plays MOD (1-32 channels, MOD15) and S3M itself (32 ports, no IRQ) | `SlotNBase` = `0x2A0` (default), `0x200`..`0x3E0` step `0x20` except `0x380`; `SlotNGsAlias` = 0 \| 1 (also answer on `#B3` / `#BB`), `SlotNBoard` = `PICOGUS` \| `PICOMEM`, `SlotNFirmware` = `MEDIA` \| `STOCK` |
+| `MOONSOUND` | MoonSound: a YMF278B (OPL4), 18 FM channels and 24 wavetable voices (no IRQ) | `SlotNBase` = `0x380` (default; the wavetable, FM 8 above at `0x388`), `SlotNBoard` = `OPL4` \| `PICOGUS` |
 
 NE2000 in slot 2 (the shipped setting):
 
@@ -281,6 +283,27 @@ card. A machine reset reboots the card, as on the board (the BIOS pulses the ISA
 uploaded files are gone. The mixer row is `Ultra GS` (capture source `ug`), the state report `ultrags` (CLI), `ultrags_state` (Lua /
 Python), `audio_ultrags` (MCP), `/state/audio/ultrags` (WebAPI). Design:
 [docs/inprogress/2026-12-27-ultrags/](../inprogress/2026-12-27-ultrags/README.md).
+
+### MoonSound
+
+An OPL4 at the ports ISA cards with this chip use: `#380` / `#381` the wavetable (register number, data), `#388`-`#38B` FM
+(number and data of bank 0, of bank 1; a read of `#388` or `#38A` is the status).
+
+```ini
+[ISA]
+Slot1=MOONSOUND
+Slot1Board=OPL4                      ; or PICOGUS
+```
+
+- `OPL4`: the wave ROM is on the card (the image of `[ROM] MOONSOUND`), `[MOONSOUND] RamSizeKb` of RAM after it.
+- `PICOGUS`: a PicoGUS with the MoonSound firmware (alfishe/picogus, branch `feat/moonsound`). It starts without the ROM:
+  a program writes `#CC`, then `#23` to `#1D0` and 1 to `#1D2`, sends the 2 MB through wavetable register 6, and writes 0 to
+  `#1D2`. 2 MB of RAM follow. A machine reset restarts the firmware, the loaded memory stays.
+
+Programs written for the ZX-bus card (`#C4`-`#C7`, `#7E`, `#7F`) do not find it: nothing on a Sprinter leads from an `OUT` to an
+ISA slot, a program maps the slot into window 3. One MoonSound per machine; in a second slot the card is silent. The mixer
+rows, the channel mutes and the state report (`state audio moonsound`, `/state/audio/moonsound`, `audio_moonsound`) are those
+of the ZX-bus card.
 
 ## At creation, without editing the file
 

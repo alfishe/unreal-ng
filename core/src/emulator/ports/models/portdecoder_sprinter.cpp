@@ -10,6 +10,7 @@
 #include "emulator/emulator.h"
 #include "emulator/io/sprinter/isa/cards/isabusdevicecard.h"
 #include "emulator/io/sprinter/isa/cards/isazxbusadapter.h"
+#include "emulator/io/sprinter/isa/cards/isamoonsoundcard.h"
 #include "emulator/io/sprinter/isa/cards/isaultragscard.h"
 #include "emulator/io/sprinter/isa/cards/isawildsoundcard.h"
 #include "debugger/ttd/ttdperipheralregistry.h"
@@ -145,6 +146,7 @@ PortDecoder_Sprinter::PortDecoder_Sprinter(EmulatorContext* context) : PortDecod
     FitZxBusAdapters();
     FitWildSoundCards();
     FitUltraGsCards();
+    FitMoonSoundCards();
     _isaBus.SetTracer([this](bool write, SprinterIsaBus::Space space, int slot, uint32_t address, uint8_t value) {
         TraceIsaCycle(write, space, slot, address, value);
     });
@@ -1968,6 +1970,21 @@ void PortDecoder_Sprinter::FitUltraGsCards()
             _isaBus.Fit(n, std::make_unique<sprinterisa::IsaUltraGsCard>(
                                 _context, slot.base, slot.gsAlias != 0,
                                 static_cast<sprinterisa::UltraGsBoardKind>(slot.board), slot.stockFirmware != 0));
+    }
+}
+
+void PortDecoder_Sprinter::FitMoonSoundCards()
+{
+    // MoonSound: SoundManager built the chip (the slot of sprinterisa::MoonSoundSlot), the card is its ISA ports
+    const int chipSlot = sprinterisa::MoonSoundSlot(_context->config);
+    for (int n = 0; n < SprinterIsaBus::kSlots; ++n)
+    {
+        const sprinterisa::SlotConfig& slot = _isaBus.Configured(n);
+        if (static_cast<sprinterisa::CardKind>(slot.kind) != sprinterisa::CardKind::MoonSound ||
+            !sprinterisa::KindAvailable(sprinterisa::CardKind::MoonSound))
+            continue;
+        _isaBus.Fit(n, std::make_unique<sprinterisa::IsaMoonSoundCard>(
+                            _context, slot.base, static_cast<sprinterisa::MoonSoundBoardKind>(slot.board), n == chipSlot));
     }
 }
 

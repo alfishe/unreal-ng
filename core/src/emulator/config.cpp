@@ -493,7 +493,7 @@ bool Config::ParseConfig(IniFile& inimanager)
 			if (sprinterisa::ParseKind(v, kind))
 				slot.kind = static_cast<uint8_t>(kind);
 			else
-				MLOGWARNING("Config: unknown [ISA] %s=%s (NONE | ZXBUS | RAM | NE2000 | EL3C509B | SPRINTERESP | MODEM | DUAL16552 | WILDSOUND | ULTRAGS), %s kept",
+				MLOGWARNING("Config: unknown [ISA] %s=%s (NONE | ZXBUS | RAM | NE2000 | EL3C509B | SPRINTERESP | MODEM | DUAL16552 | WILDSOUND | ULTRAGS | MOONSOUND), %s kept",
 				            prefix.c_str(), v, sprinterisa::KindName(static_cast<sprinterisa::CardKind>(slot.kind)));
 		}
 		const auto slotKind = static_cast<sprinterisa::CardKind>(slot.kind);
@@ -539,11 +539,24 @@ bool Config::ParseConfig(IniFile& inimanager)
 			slot.base = sprinterisa::kUltraGsDefaultBase;
 			slot.irq = 0;
 		}
+		else if (kind == sprinterisa::CardKind::MoonSound)
+		{
+			slot.base = sprinterisa::kMoonSoundDefaultBase;
+			slot.irq = 0;
+		}
 		slot.gsAlias = inimanager.GetLongValue("ISA", (prefix + "GsAlias").c_str(), 0) ? 1 : 0;
 		if (const char* v = inimanager.GetValue("ISA", (prefix + "Board").c_str(), nullptr))
 		{
 			sprinterisa::UltraGsBoardKind board;
-			if (sprinterisa::ParseUltraGsBoard(v, board))
+			if (kind == sprinterisa::CardKind::MoonSound)
+			{
+				sprinterisa::MoonSoundBoardKind moonSound;
+				if (sprinterisa::ParseMoonSoundBoard(v, moonSound))
+					slot.board = static_cast<uint8_t>(moonSound);
+				else
+					MLOGWARNING("Config: [ISA] %sBoard=%s: OPL4 | PICOGUS, OPL4 used", prefix.c_str(), v);
+			}
+			else if (sprinterisa::ParseUltraGsBoard(v, board))
 				slot.board = static_cast<uint8_t>(board);
 			else
 				MLOGWARNING("Config: [ISA] %sBoard=%s: PICOGUS | PICOMEM, %s used", prefix.c_str(), v,

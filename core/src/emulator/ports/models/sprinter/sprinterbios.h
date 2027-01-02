@@ -60,10 +60,13 @@ struct Options
     /// ULTRAGS: the board (sprinterisa::UltraGsBoardKind) and 1 = the stock firmware; -1 = as configured
     int ultraGsBoard[2] = {-1, -1};
     int ultraGsStock[2] = {-1, -1};
+    /// MOONSOUND: the board (sprinterisa::MoonSoundBoardKind); -1 = as configured
+    int moonSoundBoard[2] = {-1, -1};
 };
 
 /// "none" | "zxbus" | "ram" | "ne2000" | ... (the [ISA] SlotN= names, any case) into options.isaSlot[slot]
-/// ULTRAGS takes its options behind colons: "ultrags:picomem", "ultrags:stock", "ultrags:picogus:media"
+/// ULTRAGS takes its options behind colons: "ultrags:picomem", "ultrags:stock", "ultrags:picogus:media"; MOONSOUND its board:
+/// "moonsound:picogus"
 /// (0-based); empty = keep. False with `error`
 bool IsaSlotFromString(const std::string& text, int slot, Options& options, std::string& error);
 

@@ -44,9 +44,13 @@ static int16_t TrimToI16(float value)
 
 /// region <Constructors / destructors>
 
-SoundChip_Moonsound::SoundChip_Moonsound(EmulatorContext* context, size_t coreRate)
+SoundChip_Moonsound::SoundChip_Moonsound(EmulatorContext* context, size_t coreRate, Board board)
     : _context(context)
-    , _history(ChipHistoryRegistry(context), [context]() { return ChipHistoryDevice(context, PORT_FM_ADDR1, "moonsound"); },
+    , _board(board)
+    , _history(ChipHistoryRegistry(context), [context, board]() -> std::string {
+                   // #C4 names the ZX-bus card's slot; on an ISA card it belongs to another device
+                   return board == Board::ZxBus ? ChipHistoryDevice(context, PORT_FM_ADDR1, "moonsound") : "moonsound";
+               },
                "OPL4 register writes", kChipWriteRing)
     , _coreRate(coreRate)
 {
@@ -62,7 +66,7 @@ SoundChip_Moonsound::SoundChip_Moonsound(EmulatorContext* context, size_t coreRa
     opl4Config.hostTickRate = CPU_CLOCK_RATE;
     opl4Config.outputRate = static_cast<uint32_t>(coreRate);
     opl4Config.romSizeBytes = 2u << 20;  // YRW801 wave ROM (2 MiB)
-    opl4Config.ramSizeBytes = config.moonsound.ramSizeKb * 1024u;
+    opl4Config.ramSizeBytes = _board == Board::IsaPicoGus ? 2u << 20 : config.moonsound.ramSizeKb * 1024u;
     opl4Config.mode = config.moonsound.renderMode ? opl4::RenderMode::HiFi : opl4::RenderMode::Authentic;
     opl4Config.quality = config.moonsound.quality ? opl4::Quality::HighFidelity : opl4::Quality::Reference;
 
@@ -70,7 +74,9 @@ SoundChip_Moonsound::SoundChip_Moonsound(EmulatorContext* context, size_t coreRa
 
     // Wave ROM image (D10 / 6.2): the region is zero-filled by Configure; a
     // present image overwrites it, a missing one keeps it - never fatal.
-    loadWaveRom();
+    // A PicoGUS has none: the guest loads it
+    if (_board != Board::IsaPicoGus)
+        loadWaveRom();
 
     _opl4.Configure(opl4Config, &_waveMemory);
 
@@ -453,6 +459,10 @@ bool SoundChip_Moonsound::attachToPorts(PortDecoder* decoder)
 {
     bool result = false;
 
+    // On an ISA card the slot's card hands the accesses over
+    if (_board != Board::ZxBus)
+        return true;
+
     if (decoder)
     {
         _portDecoder = decoder;
@@ -630,7 +640,7 @@ uint64_t SoundChip_Moonsound::chipTimeNow()
 
 void SoundChip_Moonsound::TTDRegions(std::vector<ttd::TTDDeviceRegion>& out)
 {
-    const uint32_t ramStart = _waveMemory.RomEnd();
+    const uint32_t ramStart = recordedMemoryStart();
     const uint32_t ramBytes = _waveMemory.RamEnd() - ramStart;
     if (ramBytes == 0)
         return;
@@ -660,9 +670,9 @@ void SoundChip_Moonsound::TTDBeforeCapture()
     if (!_regionsArmed)
         return;
     // The bitmap has one byte per 4 KB page over the whole 22-bit space; the
-    // RAM starts after the ROM (both 4 KB aligned)
+    // recorded part starts after the ROM (both 4 KB aligned), or at 0
     const uint8_t* dirty = _waveMemory.DirtyBitmap();
-    const uint32_t firstPage = _waveMemory.RomEnd() / ttd::kTTDPieceSize;
+    const uint32_t firstPage = recordedMemoryStart() / ttd::kTTDPieceSize;
     const uint32_t lastPage = (_waveMemory.RamEnd() + ttd::kTTDPieceSize - 1) / ttd::kTTDPieceSize;
     for (uint32_t page = firstPage; page < lastPage && page < opl4::WaveMemory::kMaxDirtyPages; ++page)
         if (dirty[page])

@@ -29,6 +29,8 @@
 /// Slot1=ULTRAGS          ; Ultra GS; Slot1Base=0x2A0, Slot1GsAlias=0|1
 /// Slot1Board=PICOGUS     ; ULTRAGS: PICOGUS (USB port) | PICOMEM (microSD socket)
 /// Slot1Firmware=MEDIA    ; ULTRAGS: MEDIA (USB / SD, MP3, FLAC) | STOCK (without them)
+/// Slot1=MOONSOUND        ; an OPL4 card: the wavetable at Slot1Base=0x380, FM 8 above; no IRQ
+/// Slot1Board=OPL4        ; MOONSOUND: OPL4 (the wave ROM is on the card) | PICOGUS (a program loads the ROM)
 /// ```
 ///
 /// Slot numbers are 1 and 2 everywhere a person reads them (config, reports, automation), as on the board and in
@@ -56,6 +58,7 @@ enum class CardKind : uint8_t
     Dual16552 = 7,    ///< SprinterSerial: two 16550s (network phase SN4)
     WildSound = 8,    ///< Robus's ISA Wild Sound: two AY and an XM player on an STM32 (docs/inprogress/2026-10-09-wildsound)
     UltraGs = 9,      ///< Ultra GS: PicoGUS / PicoMEM in firmware mode 8 (docs/inprogress/2026-12-27-ultrags)
+    MoonSound = 10,   ///< MoonSound: a YMF278B (OPL4) at the ports of the ISA cards with this chip
 };
 
 /// NE2000 variants (network tdd §6.4)
@@ -80,6 +83,13 @@ enum class UltraGsBoardKind : uint8_t
     PicoMem = 1,   ///< PicoMEM 1.x: its own microSD socket, no USB host
 };
 
+/// What carries the MoonSound's chip: where its 2 MB wave ROM comes from
+enum class MoonSoundBoardKind : uint8_t
+{
+    Opl4 = 0,      ///< a card with the chip and its ROM
+    PicoGus = 1,   ///< a PicoGUS with the MoonSound firmware: a program loads the ROM into the card's memory
+};
+
 constexpr int kSlots = 2;
 
 /// One slot's settings (plain fields: the struct lives in CONFIG, which is copied as bytes)
@@ -96,7 +106,7 @@ struct SlotConfig
     uint8_t irqB;        ///< DUAL16552: J6 (COM2's INTR): 4 | 2 | 0 open
     uint8_t partialDecode;   ///< DUAL16552: 1 = D3 not fitted, J1 + J2 closed (A15-A10 not decoded)
     uint8_t gsAlias;         ///< ULTRAGS: 1 = the card also answers on #B3 / #BB (its GSALIAS setting)
-    uint8_t board;           ///< ULTRAGS: UltraGsBoardKind
+    uint8_t board;           ///< ULTRAGS: UltraGsBoardKind; MOONSOUND: MoonSoundBoardKind
     uint8_t stockFirmware;   ///< ULTRAGS: 1 = the published firmware, without the media player (no USB / SD drives)
 };
 
@@ -122,12 +132,20 @@ constexpr uint8_t kSerialDefaultIrqA = 3;
 
 /// The Ultra GS card's factory I/O base (32 ports; #200..#3E0 in steps of #20 except #380)
 constexpr uint16_t kUltraGsDefaultBase = 0x2A0;
+/// The MoonSound's base: the wavetable ports, FM 8 above at its usual #388
+constexpr uint16_t kMoonSoundDefaultBase = 0x380;
 
 /// "PICOGUS" / "PICOMEM"; case-insensitive
 const char* UltraGsBoardName(UltraGsBoardKind board);
 bool ParseUltraGsBoard(const std::string& text, UltraGsBoardKind& board);
 /// "MEDIA" (default: the build with USB / SD, MP3 and FLAC) / "STOCK"; case-insensitive
 bool ParseUltraGsFirmware(const std::string& text, bool& stock);
+/// "OPL4" / "PICOGUS"; case-insensitive
+bool ParseMoonSoundBoard(const std::string& text, MoonSoundBoardKind& board);
+/// The slot (0-based) whose MoonSound carries the machine's one OPL4: the first one on a SPRINTER; -1: none
+int MoonSoundSlot(const CONFIG& config);
+/// The board of the MoonSound in that slot
+MoonSoundBoardKind MoonSoundBoard(const CONFIG& config, int slot);
 
 /// The configured slots ([ISA] section)
 struct IsaConfig
@@ -139,7 +157,8 @@ struct IsaConfig
 /// (the NeoGS in the Sprinter config; ISA phase I2), slot 2 = the NE2000 (RTL8019AS at #300, IRQ 3, automatic MAC)
 IsaConfig DefaultConfig();
 
-/// "NONE", "ZXBUS", "RAM", "NE2000", "EL3C509B", "SPRINTERESP", "MODEM", "DUAL16552", "WILDSOUND", "ULTRAGS"
+/// "NONE", "ZXBUS", "RAM", "NE2000", "EL3C509B", "SPRINTERESP", "MODEM", "DUAL16552", "WILDSOUND", "ULTRAGS",
+/// "MOONSOUND"
 const char* KindName(CardKind kind);
 /// The lower-case form automation reports ("none", "zxbus", "ne2000", ...)
 std::string KindKey(CardKind kind);

@@ -32,7 +32,7 @@ constexpr KindEntry kKinds[] = {
     {CardKind::None, "NONE"},           {CardKind::ZxBus, "ZXBUS"},         {CardKind::Ram, "RAM"},
     {CardKind::Ne2000, "NE2000"},       {CardKind::El3c509b, "EL3C509B"},   {CardKind::SprinterEsp, "SPRINTERESP"},
     {CardKind::Modem, "MODEM"},         {CardKind::Dual16552, "DUAL16552"}, {CardKind::WildSound, "WILDSOUND"},
-    {CardKind::UltraGs, "ULTRAGS"},
+    {CardKind::UltraGs, "ULTRAGS"},     {CardKind::MoonSound, "MOONSOUND"},
 };
 }  // namespace
 
@@ -166,6 +166,30 @@ bool ParseUltraGsFirmware(const std::string& text, bool& stock)
         return false;
     stock = upper == "STOCK";
     return true;
+}
+
+bool ParseMoonSoundBoard(const std::string& text, MoonSoundBoardKind& board)
+{
+    const std::string upper = Upper(text);
+    if (upper != "OPL4" && upper != "PICOGUS")
+        return false;
+    board = upper == "PICOGUS" ? MoonSoundBoardKind::PicoGus : MoonSoundBoardKind::Opl4;
+    return true;
+}
+
+int MoonSoundSlot(const CONFIG& config)
+{
+    if (config.mem_model != MM_SPRINTER)
+        return -1;
+    for (int n = 0; n < kSlots; n++)
+        if (static_cast<CardKind>(config.sprinter.isa.slot[n].kind) == CardKind::MoonSound)
+            return n;
+    return -1;
+}
+
+MoonSoundBoardKind MoonSoundBoard(const CONFIG& config, int slot)
+{
+    return static_cast<MoonSoundBoardKind>(config.sprinter.isa.slot[slot].board);
 }
 
 std::string SlotChipName(const SlotConfig& slot)
@@ -359,6 +383,11 @@ bool KindAvailable(CardKind kind, std::string* why)
             break;   // the Sprinter decoder fits the card (docs/inprogress/2026-10-09-wildsound)
         case CardKind::UltraGs:
             break;   // the Sprinter decoder fits the card (docs/inprogress/2026-12-27-ultrags)
+        case CardKind::MoonSound:
+#ifndef UNREALNG_HAVE_OPL4
+            reason = "this build has no OPL4 (MoonSound) support";
+#endif
+            break;   // SoundManager builds the chip, the Sprinter decoder fits the card in front of it
     }
     if (why && reason)
         *why = reason;
@@ -408,6 +437,11 @@ std::vector<SlotSummary> SlotSummaries(const CONFIG& config)
                 slot.name = static_cast<UltraGsBoardKind>(isa.board) == UltraGsBoardKind::PicoMem ? "Ultra GS (PicoMEM)"
                                                                                                   : "Ultra GS (PicoGUS)";
                 break;
+            case CardKind::MoonSound:
+                slot.name = static_cast<MoonSoundBoardKind>(isa.board) == MoonSoundBoardKind::PicoGus
+                                ? "MoonSound (PicoGUS)"
+                                : "MoonSound (OPL4)";
+                break;
         }
         slot.details = SlotChipName(isa);
         if (kind == CardKind::Ne2000 || kind == CardKind::El3c509b || kind == CardKind::Modem)
@@ -422,6 +456,13 @@ std::vector<SlotSummary> SlotSummaries(const CONFIG& config)
             char resources[48] = {};
             std::snprintf(resources, sizeof(resources), "#%03X%s%s", static_cast<unsigned>(isa.base),
                           isa.gsAlias ? ", GS alias" : "", isa.stockFirmware ? ", stock firmware" : "");
+            slot.details = resources;
+        }
+        if (kind == CardKind::MoonSound)
+        {
+            char resources[32] = {};
+            std::snprintf(resources, sizeof(resources), "#%03X, FM #%03X", static_cast<unsigned>(isa.base),
+                          static_cast<unsigned>(isa.base) + 8u);
             slot.details = resources;
         }
         out.push_back(std::move(slot));
