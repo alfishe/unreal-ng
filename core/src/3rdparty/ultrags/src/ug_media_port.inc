@@ -18,6 +18,8 @@ static void ug_media_unbind(struct ug_media_state *m) {
     p->decoder=NULL;p->source.read=NULL;p->source.seek=NULL;p->source.yield=NULL;p->source.ctx=NULL;
     for(unsigned i=0;i<FF_VOLUMES;i++) m->ff_volumes[i]=NULL;
     p->file.obj.fs=NULL;p->load.obj.fs=NULL;p->dir.obj.fs=NULL;p->dir.dir=NULL;
+    /* f_mount points a volume at the card's name buffers (FF_USE_LFN 1): addresses, not state */
+    for(unsigned i=0;i<sizeof(p->fs)/sizeof(p->fs[0]);i++) {p->fs[i].lfnbuf=NULL;p->fs[i].dirbuf=NULL;}
     if(p->format==UM_FMT_MP3) {
         um_mp3 *d=&m->decoder.mp3;
         d->mad.f=NULL;d->mad.owner=NULL;d->emit=NULL;d->ctx=NULL;d->source=NULL;
@@ -35,6 +37,9 @@ static void ug_media_rebind(struct ug_media_state *m,const ug_media_links *l) {
     p->load.obj.fs=l->load?&p->fs[1]:NULL;
     p->dir.obj.fs=l->dir?&p->fs[1]:NULL;
     p->dir.dir=l->dir_item?p->fs[1].win+l->dir_item-1:NULL;
+    /* A mounted volume uses this card's name buffers, not those of the card the state came from */
+    for(unsigned i=0;i<sizeof(p->fs)/sizeof(p->fs[0]);i++)
+        if(p->fs[i].fs_type) {p->fs[i].lfnbuf=m->ff_name_buffer;p->fs[i].dirbuf=m->ff_dir_buffer;}
     if(p->format==UM_FMT_MP3) {
         um_mp3 *d=&m->decoder.mp3;
         d->mad.f=&p->filter;d->mad.owner=d;d->emit=emit;d->source=&p->source;

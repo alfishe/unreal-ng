@@ -27,6 +27,17 @@
  #define DEF_NAMBUF
  #define INIT_NAMBUF(fs)
  #define FREE_NAMBUF()
+@@ -3104,6 +3101,10 @@
+ 		dp->obj.stat = fs->dirbuf[XDIR_GenFlags] & 2;
+ 	}
+ #endif
++	if (fs->fs_type == FS_EXFAT && !dp->obj.sclust) {	/* The root directory has no size and status of its own: */
++		dp->obj.objsize = 0;				/* a file or folder in it took them as its container's, */
++		dp->obj.stat = 0;					/* from the caller's stack (f_open, the sub-directory walk) */
++	}
+ #endif
+ 
+ 	if ((UINT)*path < ' ') {				/* Null path name is the origin directory itself */
 --- a/sw/fatfs/source/ff.h
 +++ b/sw/fatfs/source/ff.h
 @@ -42,7 +42,7 @@

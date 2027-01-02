@@ -3101,6 +3101,10 @@ static FRESULT follow_path (	/* FR_OK(0): successful, !=0: error code */
 		dp->obj.stat = fs->dirbuf[XDIR_GenFlags] & 2;
 	}
 #endif
+	if (fs->fs_type == FS_EXFAT && !dp->obj.sclust) {	/* The root directory has no size and status of its own: */
+		dp->obj.objsize = 0;				/* a file or folder in it took them as its container's, */
+		dp->obj.stat = 0;					/* from the caller's stack (f_open, the sub-directory walk) */
+	}
 #endif
 
 	if ((UINT)*path < ' ') {				/* Null path name is the origin directory itself */

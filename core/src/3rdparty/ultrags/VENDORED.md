@@ -53,9 +53,10 @@ Windows CRT headers have both (MSVC C4005). `ug_opl.c` initialises the command i
 not see that the pop cannot fail once `assert` is compiled out (-Wmaybe-uninitialized).
 
 Changes for the media player besides its state: it is switched off at run time (`ug_current->media_fitted`, the stock
-firmware) in two places of `ug_storage.c`; `ff.h` does not pull in `<windows.h>`; the tables of `ffunicode.c` for other
-code pages than 866 are cut (2 MB of text), which the patch does not list. The
-FatFs files have LF line ends here (CRLF upstream): convert them before applying the patch.
+firmware) in two places of `ug_storage.c`; `ff.h` does not pull in `<windows.h>`; `follow_path` of `ff.c` gives the
+exFAT root directory size and status 0 (`f_open` of a file in the root took the container's size from the stack, and a
+saved state took it along); the tables of `ffunicode.c` for other code pages than 866 are cut (2 MB of text), which the
+patch does not list. The FatFs files have LF line ends here (CRLF upstream): convert them before applying the patch.
 
 ## Re-vendoring
 
@@ -65,7 +66,8 @@ FatFs files have LF line ends here (CRLF upstream): convert them before applying
    `CMakeLists.txt`.
 4. Run the `UltraGsCard_Test` tests.
 
-A saved state is a raw copy of the state structs (pointers cleared, rebound on load), valid for the same build only.
+A saved state is a raw copy of the state structs (pointers cleared, rebound on load; FatFs's name buffers of a
+mounted volume too), valid for the same build only.
 
 ## Licenses
 

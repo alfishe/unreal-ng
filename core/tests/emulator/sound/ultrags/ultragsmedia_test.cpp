@@ -358,18 +358,47 @@ TEST(UltraGsMedia_Test, ATrackFromTheHostPlaysWithoutAMedium)
 
 TEST(UltraGsMedia_Test, HowTheCallerSplitsTheTimeDoesNotMatter)
 {
-    std::vector<int16_t> audio[2];
+    // Both cards at once: a saved state that took an address along (FatFs's name buffers of a mounted volume) differs
+    // between them every time, not only when the second card happens to get the first one's memory
+    Playing t[2]{Playing(48000), Playing(48000)};
     std::vector<uint8_t> state[2];
     for (int run = 0; run < 2; ++run)
     {
-        Playing t(48000);
-        t.card.Run(700000, run ? 37 : 20000);
-        audio[run] = t.card.audio;
-        state[run].resize(UltraGsStateSize(t.card.card));
-        UltraGsSave(t.card.card, state[run].data(), state[run].size());
+        t[run].card.Run(700000, run ? 37 : 20000);
+        state[run].resize(UltraGsStateSize(t[run].card.card));
+        UltraGsSave(t[run].card.card, state[run].data(), state[run].size());
     }
-    EXPECT_EQ(audio[0], audio[1]);
+    EXPECT_EQ(t[0].card.audio, t[1].card.audio);
     EXPECT_EQ(state[0], state[1]);
+}
+
+/// A card that took another one's state reads long names in its own buffers: the other card may be gone (under ASan a
+/// volume still pointing at the first card's name buffers is a heap-use-after-free)
+TEST(UltraGsMedia_Test, ACardLoadedFromAnotherOnesStateKeepsNoLinkToIt)
+{
+    std::vector<NamedFile> files;
+    for (int i = 0; i < 5; ++i)
+        files.push_back({"A LONG FILE NAME NUMBER " + std::to_string(i) + ".TXT", {'x'}});
+    files.push_back({"A TRACK WITH A LONG NAME.FLA", MakeFlac(Tune(4800), 48000)});
+    Disk disk(MakeExFat(files, 2048));
+    auto a = std::make_unique<Card>();
+    Card b;
+    a->Insert(0, disk);
+    a->Run(kAttachUs);
+    const std::vector<std::string> names = a->List(0, "");
+    ASSERT_EQ(names.size(), files.size());
+
+    std::vector<uint8_t> blob(UltraGsStateSize(a->card));
+    ASSERT_EQ(UltraGsSave(a->card, blob.data(), blob.size()), blob.size());
+    std::memcpy(b.psram.get(), a->psram.get(), ULTRAGS_PSRAM_BYTES);
+    ASSERT_TRUE(UltraGsLoad(b.card, blob.data(), blob.size()));
+    b.now = a->now;
+    b.Insert(0, disk);  // the same medium: the volume stays mounted
+    a.reset();
+
+    EXPECT_EQ(b.List(0, ""), names);
+    b.Open(0, files.back().name);
+    EXPECT_EQ(b.status, 0) << files.back().name;
 }
 
 /// A saved state in the middle of a track, a folder half read and a module half loaded goes on in another card as in
